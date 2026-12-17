@@ -91,6 +91,9 @@ pub enum RawToken {
     #[regex(r"0x[0-9a-fA-F_]+([a-z][a-z0-9]*)?|0b[01_]+([a-z][a-z0-9]*)?|[0-9][0-9_]*([a-z][a-z0-9]*)?", |lex| lex.slice().to_string())]
     IntLit(String),
 
+    #[regex(r#""([^"\\]|\\.)*""#, |lex| lex.slice().to_string())]
+    StrLit(String),
+
     // Identifiers
     #[regex(r"[A-Za-z_][A-Za-z0-9_]*", |lex| lex.slice().to_string())]
     Ident(String),
@@ -204,6 +207,7 @@ pub enum TokenKind {
     // Literals
     FloatLit(f64),
     IntLit(u128, Option<String>),
+    StrLit(String),
     Ident(String),
 
     // Operators & delimiters
@@ -250,6 +254,7 @@ impl TokenKind {
             TokenKind::Ident(_)
                 | TokenKind::IntLit(_, _)
                 | TokenKind::FloatLit(_)
+                | TokenKind::StrLit(_)
                 | TokenKind::True
                 | TokenKind::False
                 | TokenKind::RParen
@@ -267,6 +272,31 @@ impl TokenKind {
 pub struct LexError {
     pub message: String,
     pub span: Span,
+}
+
+fn unescape_str(raw: &str) -> String {
+    let inner = &raw[1..raw.len() - 1];
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some('\\') => out.push('\\'),
+                Some('"') => out.push('"'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn parse_int_lit(raw: &str, span: Span) -> Result<TokenKind, LexError> {
@@ -362,6 +392,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 TokenKind::FloatLit(val)
             }
             RawToken::IntLit(s) => parse_int_lit(&s, span)?,
+            RawToken::StrLit(s) => TokenKind::StrLit(unescape_str(&s)),
             RawToken::Ident(s) => TokenKind::Ident(s),
             RawToken::Arrow => TokenKind::Arrow,
             RawToken::FatArrow => TokenKind::FatArrow,

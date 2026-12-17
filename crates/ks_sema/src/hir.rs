@@ -7,6 +7,7 @@ pub enum Ty {
     I64,
     Usize,
     F64,
+    Str,
     Struct(usize),
     Array { elem: Box<Ty>, len: usize },
 }
@@ -23,6 +24,7 @@ impl Ty {
             Ty::I64 => "i64".into(),
             Ty::Usize => "usize".into(),
             Ty::F64 => "f64".into(),
+            Ty::Str => "Str".into(),
             Ty::Struct(id) => structs[*id].name.clone(),
             Ty::Array { elem, len } => format!("Array[{}, {}]", elem.display(structs), len),
         }
@@ -126,6 +128,8 @@ pub enum Builtin {
     ArgI64,
     PrintF64,
     PrintI64,
+    PrintI64Inline,
+    PrintStr,
 }
 
 #[derive(Debug, Clone)]
@@ -153,9 +157,18 @@ pub enum HirExprKind {
     UsizeLit(u64),
     FloatLit(f64),
     BoolLit(bool),
+    StrLit(String),
     UnitLit,
     Place(HirPlace),
     ArrayLit(Vec<HirExpr>),
+    ArrayFilled {
+        value: Box<HirExpr>,
+        len: usize,
+    },
+    Cast {
+        expr: Box<HirExpr>,
+        to: Ty,
+    },
     StructLit {
         struct_id: usize,
         fields: Vec<HirExpr>,

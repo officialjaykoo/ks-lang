@@ -157,6 +157,18 @@ pub fn emit_module(
     let ctx = Context::create();
     let module = lower::build_module(&ctx, hir, module_name)?;
     let tm = host_target_machine()?;
+    let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
+    let features = TargetMachine::get_host_cpu_features()
+        .to_string_lossy()
+        .into_owned();
+    let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
+    let feat_attr = ctx.create_string_attribute("target-features", &features);
+    for func in module.get_functions() {
+        if func.count_basic_blocks() > 0 {
+            func.add_attribute(inkwell::attributes::AttributeLoc::Function, cpu_attr);
+            func.add_attribute(inkwell::attributes::AttributeLoc::Function, feat_attr);
+        }
+    }
     module.set_triple(&tm.get_triple());
     module.set_data_layout(&tm.get_target_data().get_data_layout());
     module
@@ -178,6 +190,18 @@ pub fn emit_smoke(obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
     let ctx = Context::create();
     let module = build_smoke_module(&ctx)?;
     let tm = host_target_machine()?;
+    let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
+    let features = TargetMachine::get_host_cpu_features()
+        .to_string_lossy()
+        .into_owned();
+    let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
+    let feat_attr = ctx.create_string_attribute("target-features", &features);
+    for func in module.get_functions() {
+        if func.count_basic_blocks() > 0 {
+            func.add_attribute(inkwell::attributes::AttributeLoc::Function, cpu_attr);
+            func.add_attribute(inkwell::attributes::AttributeLoc::Function, feat_attr);
+        }
+    }
     module.set_triple(&tm.get_triple());
     module.set_data_layout(&tm.get_target_data().get_data_layout());
     module

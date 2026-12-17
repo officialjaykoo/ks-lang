@@ -4,16 +4,16 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 1, milestone 1 done (2026-12-17).** `ksc build <file.ks> [-o <exe>] [--emit-llvm]` compiles KS-Lang source through `ks_syntax` -> `ks_sema` -> `ks_codegen` (LLVM 23.1.8 O3, `-march=native`) -> `clang` link. `bench/nbody/ks/nbody.ks` builds to a native exe, matches `bench/nbody/expected.txt` byte for byte, and runs in `bench/run.ps1` (`0.7702× Rust-safe`).
+- **Stage 1, milestone 2 done (2026-12-17).** `nbody.ks`, `spectral-norm.ks`, and `fannkuch-redux.ks` all compile with `ksc build`, match reference outputs byte for byte, and run in `bench/run.ps1`. Added `Array.filled(x)`, numeric conversions (`.to_f64()`, `.to_usize()`, `.to_i64()`), `Str` literals, contextual `for` index inference (`0..5` -> `usize`), and `target-cpu`/`target-features` LLVM function attributes.
 - **Stage 0 benchmark harness done (gate passed 2026-12-17).** `bench/` has `Rust-best` and `Rust-safe` for problems 1–4 and 8, byte-exact reference outputs, `bench/run.ps1` (`hyperfine --warmup 3 --runs 10`), and `bench/results/results.csv`. Gates compare safe KS-Lang against `Rust-safe` (`Rust-best` is reference only), and gates are targets, not blockers (`docs/BENCH.md`, `docs/DECISIONS.md`). Allocator choice (`mimalloc` vs system) is still to do.
-- Tests: `cargo test -p ksc --test smoke` (passes), `cargo test -p ksc --test stage1_nbody` (5 tests pass).
+- Tests: `cargo test -p ksc --test smoke`, `--test stage1_nbody` (5 tests), `--test stage1_bench` (3 tests) — all pass.
 - `docs/SPEC.md` is updated with all items from `docs/DECISIONS.md` (including `Copyable`/`.copy()`, no `Clone`), and `docs/SCOPE.md`, `docs/BENCH.md`, `docs/ROADMAP.md`, and `AGENTS.md` are reconciled. Strings, async (`io: Io`, `task_group`, Io names, backends) and closures are decided; only benchmark-decided details and a few syntax proposals remain.
 - Toolchain: Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps
 
-1. Stage 1, milestone 2: extend `ks_syntax`, `ks_sema`, and `ks_codegen` for the remaining stage 1 features (`enum`, `match`, `impl`, traits, generics, `Option`/`Result`/`?`, tuples, `@test`) and compile problems 2–4 (`spectral-norm`, `fannkuch-redux`, `mandelbrot`).
-2. Optimize `nbody` codegen (e.g., loop-unrolling / scoped `noalias` or keeping `bodies[i]` in registers across the inner `j` loop to close the `0.77×` gap vs `Rust-safe`).
+1. Stage 1, milestone 3: extend `ks_syntax`, `ks_sema`, and `ks_codegen` for the remaining stage 1 features (`enum`, `match`, `impl`, traits with associated types, monomorphized generics, `Option`/`Result`/`?`, tuples, modules, `@test`, `Io` with `BlockingIo`).
+2. Stage 2: heap containers (`List`, `Map`, `Box`), `String`/`Str`, `Drop`/`defer`, `region`, `Pool`, `par for` (closes the multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), and `aliasing-kernel`.
 3. Allocator benchmark: mimalloc vs. the system allocator, using binary-trees and the hashmap benchmark in Rust.
 4. Later polish: a fully static `ksc.exe` (no MSYS2 DLLs at runtime), and an embedded lld instead of the `clang` link driver.
 
@@ -31,6 +31,16 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 1, milestone 2 — nbody rewrite, spectral-norm, and fannkuch-redux
+- Recorded three spec decisions in `docs/SPEC.md` and `docs/DECISIONS.md`: array literals `[a, b, c]` and `Array.filled(x)` (no `[x; n]`); `arg_i64`/`print_f64` as stage 1 temporary builtins; Rust-style contextual integer literal inference (`0..5` used as array index is `usize`).
+- Added `"target-cpu"` and `"target-features"` function attributes in `ks_codegen` before `default<O3>`, and rewrote `bench/nbody/ks/nbody.ks` in value-semantics style (`var bi = bodies[i]`, write back once).
+- Extended `ks_syntax`, `ks_sema`, and `ks_codegen` with `MethodCall` (`Array.filled(x)`, `.to_f64()`, `.to_usize()`, `.to_i64()`), `Str` literals (`print_str`, `print_i64_inline`), and contextual `for`-loop index inference (`0..5` -> `usize`).
+- Wrote `bench/spectral-norm/ks/spectral-norm.ks` and `bench/fannkuch-redux/ks/fannkuch-redux.ks` (both single-threaded; `mandelbrot` skipped until `par for` in stage 2). Added `crates/ksc/tests/stage1_bench.rs` (3 tests); all 8 stage 1 tests pass.
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, same run, all below 1.0× named explicitly):**
+  - `nbody` (`50000000`): KS `1.941180 s` vs `Rust-safe` `1.500613 s` (`Rust-best` `1.423318 s`) -> **`0.7730× Rust-safe`**. Cause: `advance` outer `for i in 0..5` loop is not fully unrolled by LLVM (unlike Rust's `split_at_mut` iterator).
+  - `spectral-norm` (`5500`): KS `1.153424 s` vs `Rust-safe` `0.341271 s` (`Rust-best` `0.267537 s`) -> **`0.2959× Rust-safe`**. Cause: `Rust-safe` uses `rayon` multi-threading; Stage 1 KS-Lang is single-threaded until `par for` in stage 2.
+  - `fannkuch-redux` (`12`): KS `26.793973 s` vs `Rust-safe` `5.259420 s` (`Rust-best` `2.130202 s`) -> **`0.1963× Rust-safe`**. Cause: `Rust-safe` uses `rayon` multi-threading and `[u8; 16]`; Stage 1 KS-Lang is single-threaded using `Array[usize, 16]` until `par for` and `u8` land.
 
 ### 2026-12-17: stage 1, milestone 1 — n-body end-to-end
 - Added `crates/ks_syntax` (lexer with Go-style newline rule, extensible AST, LL(1) recursive-descent parser) and `crates/ks_sema` (type checker for `f64`/`i64`/`usize`/`bool`/`()`, `type` structs, `Array[T, N]`, `let`/`var` mutability, `inout` call-site `&x`, exclusivity checking, typed HIR).

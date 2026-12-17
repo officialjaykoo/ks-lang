@@ -140,6 +140,7 @@ fn resolve_type(ty: &TypeExpr, struct_map: &HashMap<String, usize>) -> Result<Ty
             "i64" => Ok(Ty::I64),
             "usize" => Ok(Ty::Usize),
             "f64" => Ok(Ty::F64),
+            "Str" => Ok(Ty::Str),
             "Array" => {
                 if args.len() != 2 {
                     return Err(err("`Array` expects 2 arguments: `Array[T, N]`", ty.span));
@@ -301,8 +302,17 @@ impl<'a> FnChecker<'a> {
                 end,
                 body,
             } => {
-                // Infer loop index type from start/end (supports `usize` or `i64`).
-                let end_hint = self.infer_int_hint(end).or_else(|| self.infer_int_hint(start));
+                // Infer loop index type from start/end, or from body index usage (SPEC §4).
+                let end_hint = self
+                    .infer_int_hint(end)
+                    .or_else(|| self.infer_int_hint(start))
+                    .or_else(|| {
+                        if block_uses_var_as_index(body, var) {
+                            Some(Ty::Usize)
+                        } else {
+                            None
+                        }
+                    });
                 let loop_ty = end_hint.unwrap_or(Ty::I64);
                 let s = self.check_expr(start, Some(&loop_ty))?;
                 let e = self.check_expr(end, Some(&loop_ty))?;
@@ -466,6 +476,11 @@ impl<'a> FnChecker<'a> {
                 ty: Ty::Bool,
                 span,
             }),
+            ExprKind::StrLit(s) => Ok(HirExpr {
+                kind: HirExprKind::StrLit(s.clone()),
+                ty: Ty::Str,
+                span,
+            }),
             ExprKind::UnitLit => Ok(HirExpr {
                 kind: HirExprKind::UnitLit,
                 ty: Ty::Unit,
@@ -569,6 +584,9 @@ impl<'a> FnChecker<'a> {
                 })
             }
             ExprKind::Call { callee, args } => self.check_call(callee, args, span),
+            ExprKind::MethodCall { base, method, args } => {
+                self.check_method_call(base, method, args, expected, span)
+            }
             ExprKind::Unary { op, expr: inner } => {
                 let he = self.check_expr(inner, expected)?;
                 match op {
@@ -755,6 +773,16 @@ impl<'a> FnChecker<'a> {
                 vec![(ParamConv::Let, Ty::I64)],
                 Ty::Unit,
             ),
+            "print_i64_inline" => (
+                HirCallee::Builtin(Builtin::PrintI64Inline),
+                vec![(ParamConv::Let, Ty::I64)],
+                Ty::Unit,
+            ),
+            "print_str" => (
+                HirCallee::Builtin(Builtin::PrintStr),
+                vec![(ParamConv::Let, Ty::Str)],
+                Ty::Unit,
+            ),
             _ => {
                 let &fid = self
                     .fn_map
@@ -875,6 +903,164 @@ impl<'a> FnChecker<'a> {
             ty: ret_ty,
             span,
         })
+    }
+
+    fn check_method_call(
+        &mut self,
+        base: &Expr,
+        method: &str,
+        args: &[ks_syntax::CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        // Array.filled(x) with N taken from the expected Array[T, N] type (SPEC §4).
+        if let ExprKind::Ident(name) = &base.kind
+            && name == "Array"
+            && method == "filled"
+        {
+            if args.len() != 1 {
+                return Err(err("`Array.filled` expects 1 argument", span));
+            }
+            let Some(Ty::Array { elem, len }) = expected else {
+                return Err(err(
+                    "`Array.filled` requires a known `Array[T, N]` type from context",
+                    span,
+                ));
+            };
+            let val = self.check_expr(&args[0].expr, Some(elem))?;
+            if &val.ty != elem.as_ref() {
+                return Err(err(
+                    format!(
+                        "`Array.filled` element mismatch: expected `{}`, found `{}`",
+                        elem.display(self.structs),
+                        val.ty.display(self.structs)
+                    ),
+                    args[0].span,
+                ));
+            }
+            return Ok(HirExpr {
+                kind: HirExprKind::ArrayFilled {
+                    value: Box::new(val),
+                    len: *len,
+                },
+                ty: Ty::Array {
+                    elem: elem.clone(),
+                    len: *len,
+                },
+                span,
+            });
+        }
+
+        // Numeric conversion methods: .to_f64(), .to_usize(), .to_i64() (SPEC §3 & §5).
+        let target_ty = match method {
+            "to_f64" => Some(Ty::F64),
+            "to_usize" => Some(Ty::Usize),
+            "to_i64" => Some(Ty::I64),
+            _ => None,
+        };
+        if let Some(to) = target_ty {
+            if !args.is_empty() {
+                return Err(err(format!("`.{method}()` takes no arguments"), span));
+            }
+            let recv = self.check_expr(base, None)?;
+            if !matches!(recv.ty, Ty::I64 | Ty::Usize | Ty::F64) {
+                return Err(err(
+                    format!(
+                        "cannot call `.{method}()` on `{}`",
+                        recv.ty.display(self.structs)
+                    ),
+                    span,
+                ));
+            }
+            return Ok(HirExpr {
+                kind: HirExprKind::Cast {
+                    expr: Box::new(recv),
+                    to: to.clone(),
+                },
+                ty: to,
+                span,
+            });
+        }
+
+        Err(err(format!("unknown method `.{method}()`"), span))
+    }
+}
+
+fn block_uses_var_as_index(block: &Block, var: &str) -> bool {
+    block.stmts.iter().any(|s| stmt_uses_var_as_index(s, var))
+        || block
+            .tail
+            .as_ref()
+            .is_some_and(|e| expr_uses_var_as_index(e, var))
+}
+
+fn stmt_uses_var_as_index(stmt: &Stmt, var: &str) -> bool {
+    match &stmt.kind {
+        StmtKind::Binding { value, .. } => expr_uses_var_as_index(value, var),
+        StmtKind::Assign { target, value, .. } => {
+            expr_uses_var_as_index(target, var) || expr_uses_var_as_index(value, var)
+        }
+        StmtKind::For {
+            start, end, body, ..
+        } => {
+            expr_uses_var_as_index(start, var)
+                || expr_uses_var_as_index(end, var)
+                || block_uses_var_as_index(body, var)
+        }
+        StmtKind::While { cond, body } => {
+            expr_uses_var_as_index(cond, var) || block_uses_var_as_index(body, var)
+        }
+        StmtKind::Loop { body } => block_uses_var_as_index(body, var),
+        StmtKind::Expr(e) => expr_uses_var_as_index(e, var),
+    }
+}
+
+fn expr_contains_ident(expr: &Expr, var: &str) -> bool {
+    match &expr.kind {
+        ExprKind::Ident(n) => n == var,
+        ExprKind::Binary { lhs, rhs, .. } => {
+            expr_contains_ident(lhs, var) || expr_contains_ident(rhs, var)
+        }
+        ExprKind::Unary { expr, .. } => expr_contains_ident(expr, var),
+        _ => false,
+    }
+}
+
+fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
+    match &expr.kind {
+        ExprKind::Index { base, index } => {
+            expr_contains_ident(index, var)
+                || expr_uses_var_as_index(base, var)
+                || expr_uses_var_as_index(index, var)
+        }
+        ExprKind::Field { base, .. } => expr_uses_var_as_index(base, var),
+        ExprKind::MethodCall { base, args, .. } => {
+            expr_uses_var_as_index(base, var)
+                || args.iter().any(|a| expr_uses_var_as_index(&a.expr, var))
+        }
+        ExprKind::Call { args, .. } => args.iter().any(|a| expr_uses_var_as_index(&a.expr, var)),
+        ExprKind::ArrayLit(elems) => elems.iter().any(|e| expr_uses_var_as_index(e, var)),
+        ExprKind::StructLit { fields, .. } => {
+            fields.iter().any(|f| expr_uses_var_as_index(&f.value, var))
+        }
+        ExprKind::Unary { expr, .. } => expr_uses_var_as_index(expr, var),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            expr_uses_var_as_index(lhs, var) || expr_uses_var_as_index(rhs, var)
+        }
+        ExprKind::If {
+            cond,
+            then_block,
+            else_branch,
+        } => {
+            expr_uses_var_as_index(cond, var)
+                || block_uses_var_as_index(then_block, var)
+                || else_branch
+                    .as_ref()
+                    .is_some_and(|e| expr_uses_var_as_index(e, var))
+        }
+        ExprKind::Block(b) => block_uses_var_as_index(b, var),
+        ExprKind::Return(Some(e)) => expr_uses_var_as_index(e, var),
+        _ => false,
     }
 }
 

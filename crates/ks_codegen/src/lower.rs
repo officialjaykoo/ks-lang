@@ -129,6 +129,8 @@ pub fn build_module<'ctx>(
         g_argv,
         fmt_f64: None,
         fmt_i64: None,
+        fmt_i64_inline: None,
+        fmt_str: None,
         locals: Vec::new(),
         loop_stack: Vec::new(),
     };
@@ -192,6 +194,7 @@ fn lower_basic_ty<'ctx>(
         Ty::Bool => ctx.bool_type().into(),
         Ty::I64 | Ty::Usize => ctx.i64_type().into(),
         Ty::F64 => ctx.f64_type().into(),
+        Ty::Str => ctx.ptr_type(AddressSpace::default()).into(),
         Ty::Struct(id) => struct_types[*id].into(),
         Ty::Array { elem, len } => lower_basic_ty(ctx, elem, struct_types)
             .array_type(*len as u32)
@@ -212,6 +215,8 @@ struct Lowerer<'a, 'ctx> {
     g_argv: GlobalValue<'ctx>,
     fmt_f64: Option<PointerValue<'ctx>>,
     fmt_i64: Option<PointerValue<'ctx>>,
+    fmt_i64_inline: Option<PointerValue<'ctx>>,
+    fmt_str: Option<PointerValue<'ctx>>,
     locals: Vec<PointerValue<'ctx>>,
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
 }
@@ -520,6 +525,48 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(())
             }
+            HirExprKind::ArrayFilled { value, len } => {
+                let val = self.lower_expr(value)?.unwrap();
+                let arr_ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types);
+                let i64_t = self.ctx.i64_type();
+                let idx_ptr = self.build_entry_alloca(i64_t.into(), "fill.i")?;
+                self.builder.build_store(idx_ptr, i64_t.const_zero()).map_err(b_err)?;
+
+                let fn_val = self.current_fn();
+                let hdr = self.ctx.append_basic_block(fn_val, "fill.hdr");
+                let body = self.ctx.append_basic_block(fn_val, "fill.body");
+                let exit = self.ctx.append_basic_block(fn_val, "fill.exit");
+
+                self.builder.build_unconditional_branch(hdr).map_err(b_err)?;
+                self.builder.position_at_end(hdr);
+                let cur = self
+                    .builder
+                    .build_load(i64_t, idx_ptr, "fi")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let cond = self
+                    .builder
+                    .build_int_compare(IntPredicate::ULT, cur, i64_t.const_int(*len as u64, false), "fcond")
+                    .map_err(b_err)?;
+                self.builder.build_conditional_branch(cond, body, exit).map_err(b_err)?;
+
+                self.builder.position_at_end(body);
+                let eptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(arr_ty, dst, &[i64_t.const_zero(), cur], "fe")
+                        .map_err(b_err)?
+                };
+                self.builder.build_store(eptr, val).map_err(b_err)?;
+                let next = self
+                    .builder
+                    .build_int_add(cur, i64_t.const_int(1, false), "fi.next")
+                    .map_err(b_err)?;
+                self.builder.build_store(idx_ptr, next).map_err(b_err)?;
+                self.builder.build_unconditional_branch(hdr).map_err(b_err)?;
+
+                self.builder.position_at_end(exit);
+                Ok(())
+            }
             _ => {
                 if let Some(v) = self.lower_expr(expr)?
                     && expr.ty != Ty::Unit
@@ -537,6 +584,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             HirExprKind::UsizeLit(v) => Ok(Some(self.ctx.i64_type().const_int(*v, false).into())),
             HirExprKind::FloatLit(v) => Ok(Some(self.ctx.f64_type().const_float(*v).into())),
             HirExprKind::BoolLit(v) => Ok(Some(self.ctx.bool_type().const_int(*v as u64, false).into())),
+            HirExprKind::StrLit(s) => {
+                let g = self
+                    .builder
+                    .build_global_string_ptr(s, "str")
+                    .map_err(b_err)?;
+                Ok(Some(g.as_pointer_value().into()))
+            }
             HirExprKind::UnitLit => Ok(None),
             HirExprKind::Place(p) => {
                 let ptr = self.lower_place_ptr(p)?;
@@ -544,12 +598,41 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let val = self.builder.build_load(ty, ptr, "ld").map_err(b_err)?;
                 Ok(Some(val))
             }
-            HirExprKind::StructLit { .. } | HirExprKind::ArrayLit(_) => {
+            HirExprKind::StructLit { .. }
+            | HirExprKind::ArrayLit(_)
+            | HirExprKind::ArrayFilled { .. } => {
                 let ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types);
                 let tmp = self.build_entry_alloca(ty, "lit")?;
                 self.lower_expr_into(expr, tmp)?;
                 let val = self.builder.build_load(ty, tmp, "lit.val").map_err(b_err)?;
                 Ok(Some(val))
+            }
+            HirExprKind::Cast { expr: inner, to } => {
+                let v = self.lower_expr(inner)?.unwrap();
+                let res: BasicValueEnum<'ctx> = match (&inner.ty, to) {
+                    (Ty::I64, Ty::F64) => self
+                        .builder
+                        .build_signed_int_to_float(v.into_int_value(), self.ctx.f64_type(), "sitofp")
+                        .map_err(b_err)?
+                        .into(),
+                    (Ty::Usize, Ty::F64) => self
+                        .builder
+                        .build_unsigned_int_to_float(v.into_int_value(), self.ctx.f64_type(), "uitofp")
+                        .map_err(b_err)?
+                        .into(),
+                    (Ty::F64, Ty::I64) => self
+                        .builder
+                        .build_float_to_signed_int(v.into_float_value(), self.ctx.i64_type(), "fptosi")
+                        .map_err(b_err)?
+                        .into(),
+                    (Ty::F64, Ty::Usize) => self
+                        .builder
+                        .build_float_to_unsigned_int(v.into_float_value(), self.ctx.i64_type(), "fptoui")
+                        .map_err(b_err)?
+                        .into(),
+                    _ => v,
+                };
+                Ok(Some(res))
             }
             HirExprKind::Unary { op, expr: inner } => {
                 let v = self.lower_expr(inner)?.unwrap();
@@ -779,6 +862,46 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .map_err(b_err)?;
                         let p = g.as_pointer_value();
                         self.fmt_i64 = Some(p);
+                        p
+                    }
+                };
+                self.builder
+                    .build_call(self.printf, &[fmt.into(), val.into()], "")
+                    .map_err(b_err)?;
+                Ok(None)
+            }
+            HirCallee::Builtin(Builtin::PrintI64Inline) => {
+                let HirArg::Value(val_e) = &args[0] else { unreachable!() };
+                let val = self.lower_expr(val_e)?.unwrap();
+                let fmt = match self.fmt_i64_inline {
+                    Some(p) => p,
+                    None => {
+                        let g = self
+                            .builder
+                            .build_global_string_ptr("%lld", "fmt_i64_inline")
+                            .map_err(b_err)?;
+                        let p = g.as_pointer_value();
+                        self.fmt_i64_inline = Some(p);
+                        p
+                    }
+                };
+                self.builder
+                    .build_call(self.printf, &[fmt.into(), val.into()], "")
+                    .map_err(b_err)?;
+                Ok(None)
+            }
+            HirCallee::Builtin(Builtin::PrintStr) => {
+                let HirArg::Value(val_e) = &args[0] else { unreachable!() };
+                let val = self.lower_expr(val_e)?.unwrap();
+                let fmt = match self.fmt_str {
+                    Some(p) => p,
+                    None => {
+                        let g = self
+                            .builder
+                            .build_global_string_ptr("%s", "fmt_str")
+                            .map_err(b_err)?;
+                        let p = g.as_pointer_value();
+                        self.fmt_str = Some(p);
                         p
                     }
                 };

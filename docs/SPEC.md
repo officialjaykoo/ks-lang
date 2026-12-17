@@ -18,7 +18,7 @@ The syntax follows no existing language. It is held to four tests:
 - **No semicolons.** A newline ends a statement when the last token on the line can end an expression: an identifier, a literal, `)`, `]`, `}`, `?`, or one of `return`, `break`, `continue`. Newlines are ignored inside `( )` and `[ ]`. A line cannot continue the previous expression by starting with a binary operator. Put the operator at the end of the line instead (*proposal*, Go-style).
 - An opening `{` must be on the same line as the construct it belongs to (`fn`, `if`, `for`, `match`, `type`, ...).
 - **Keywords** (*proposal*, minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout sink region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer self Self true false`. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
-- **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`, *proposal*) — integer literals default to `i64` when context cannot decide; floats `1.0`, `2.5e-3` (default `f64`); `char` literals `'a'` (one Unicode scalar, 4 bytes); `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
+- **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`, *proposal*) — integer literals take their type from context (as in Rust, e.g. `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal; floats `1.0`, `2.5e-3` (default `f64`); `char` literals `'a'` (one Unicode scalar, 4 bytes); `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
 
 ## 3. Syntax
 
@@ -120,10 +120,10 @@ fn main() -> Result[(), Error] {
 ## 4. Types
 
 - **Primitive types** (lowercase — the only exception to PascalCase, and all `Copy`):
-  - Integers: `i8 i16 i32 i64 i128`, `u8 u16 u32 u64 u128`, `isize usize` (indexes and lengths are `usize`). Integer literals default to `i64` when context cannot decide.
+  - Integers: `i8 i16 i32 i64 i128`, `u8 u16 u32 u64 u128`, `isize usize` (indexes and lengths are `usize`). Integer literals take their type from context (as in Rust: `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal.
   - Floats: `f32 f64` (default `f64` for float literals; fast math is enabled only via `@relaxed`).
   - Other primitives: `bool`, `char` (one Unicode scalar, 4 bytes), and the unit type `()`.
-- **Compound value types:** `Array[T, N]` (fixed array with `comptime N`, using generic notation to avoid semicolons; `Copy` if `T` is `Copy`) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
+- **Compound value types:** `Array[T, N]` (fixed array with `comptime N`, using generic notation to avoid semicolons; `Copy` if `T` is `Copy`; literal syntax `[a, b, c]`, fill syntax `Array.filled(x)` with `N` taken from the type, no `[x; n]` syntax) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
 - **`Copy`, `Copyable`, and `Drop`:** `Copy` is the implicit bit-copy marker for small types (primitives, `Array[T, N]` of `Copy` elements, tuples of `Copy` elements, and small structs with no heap ownership). Everything else moves. Explicit deep copy uses `.copy()` from the `Copyable` trait; there is no `Clone`. A `Drop` type cannot be `Copy`.
 - **Standard containers:** `List[T]`, `Map[K, V]`, `Box[T]`, `Rc[T]`, `Arc[T]`, `Pool[T]`, `Option[T]`, `Result[T, E]`.
 - **Second-class views:** `Slice[T]` (read) and `SliceMut[T]` (mutate), obtained via `list.as_slice()` or `list[a..b]`. They can be passed as parameters, but cannot be stored or returned. `Str` is also second-class; struct fields use `String`.
@@ -312,5 +312,7 @@ The three items originally left open are all decided. Only details to be settled
 - **Async:** direction, Io names and backends decided in §9. Nothing left except the benchmark-gated IoRing and RIO candidates (stage 3).
 - **Closures:** decided in §11. Nothing left.
 - Also decided by benchmark: the cache-layout defaults (§6 item 15, stage 3) and the global allocator (§6 item 16, stage 0).
+
+- **Stage 1 temporary builtins:** `arg_i64(idx, default)` and `print_f64(val, digits)` (plus `print_i64` / `print_str`) are temporary stage 1 builtins and will be removed when `env.args()` and `f"..."` land in stage 2.
 
 Proposals by the stage 0 session that still await J's confirmation: `//` comments only, the newline rule, construction syntax `Point(x: 1.0, y: 2.0)`, postfix `[...]` disambiguation, numeric conversion names, and the keyword list.

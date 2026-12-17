@@ -196,6 +196,7 @@ pub enum ExprKind {
     IntLit(u128, Option<String>),
     FloatLit(f64),
     BoolLit(bool),
+    StrLit(String),
     UnitLit,
     Ident(String),
     ArrayLit(Vec<Expr>),
@@ -206,6 +207,11 @@ pub enum ExprKind {
     Field {
         base: Box<Expr>,
         field: String,
+    },
+    MethodCall {
+        base: Box<Expr>,
+        method: String,
+        args: Vec<CallArg>,
     },
     Index {
         base: Box<Expr>,

@@ -105,24 +105,26 @@ fn energy(bodies: Array[Body, 5]) -> f64 {
 fn advance(inout bodies: Array[Body, 5], dt: f64) {
     let count: usize = 5
     for i in 0..count {
+        var bi = bodies[i]
         for j in (i + 1)..count {
-            let dx = bodies[i].x - bodies[j].x
-            let dy = bodies[i].y - bodies[j].y
-            let dz = bodies[i].z - bodies[j].z
+            let dx = bi.x - bodies[j].x
+            let dy = bi.y - bodies[j].y
+            let dz = bi.z - bodies[j].z
             let d2 = dx * dx + dy * dy + dz * dz
             let mag = dt / (d2 * sqrt(d2))
 
-            let mi = bodies[i].mass * mag
+            let mi = bi.mass * mag
             let mj = bodies[j].mass * mag
 
-            bodies[i].vx -= dx * mj
-            bodies[i].vy -= dy * mj
-            bodies[i].vz -= dz * mj
+            bi.vx -= dx * mj
+            bi.vy -= dy * mj
+            bi.vz -= dz * mj
 
             bodies[j].vx += dx * mi
             bodies[j].vy += dy * mi
             bodies[j].vz += dz * mi
         }
+        bodies[i] = bi
     }
     for i in 0..count {
         bodies[i].x += dt * bodies[i].vx

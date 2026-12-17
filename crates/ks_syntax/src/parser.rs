@@ -583,14 +583,48 @@ impl Parser {
         loop {
             if self.eat(&TokenKind::Dot) {
                 let (field, f_span) = self.expect_ident()?;
-                let span = expr.span.merge(f_span);
-                expr = Expr {
-                    kind: ExprKind::Field {
-                        base: Box::new(expr),
-                        field,
-                    },
-                    span,
-                };
+                if self.eat(&TokenKind::LParen) {
+                    let mut args = Vec::new();
+                    while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                        let a_start = self.peek().span;
+                        let mark = if self.eat(&TokenKind::Amp) {
+                            ArgMark::Inout
+                        } else if self.eat(&TokenKind::Move) {
+                            ArgMark::Move
+                        } else {
+                            ArgMark::None
+                        };
+                        let a_expr = self.parse_expr()?;
+                        let a_span = a_start.merge(a_expr.span);
+                        args.push(CallArg {
+                            mark,
+                            expr: a_expr,
+                            span: a_span,
+                        });
+                        if !self.eat(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                    let end = self.expect(TokenKind::RParen, "`)`")?;
+                    let span = expr.span.merge(end);
+                    expr = Expr {
+                        kind: ExprKind::MethodCall {
+                            base: Box::new(expr),
+                            method: field,
+                            args,
+                        },
+                        span,
+                    };
+                } else {
+                    let span = expr.span.merge(f_span);
+                    expr = Expr {
+                        kind: ExprKind::Field {
+                            base: Box::new(expr),
+                            field,
+                        },
+                        span,
+                    };
+                }
             } else if self.eat(&TokenKind::LBracket) {
                 let index = self.parse_expr()?;
                 let end = self.expect(TokenKind::RBracket, "`]`")?;
@@ -637,6 +671,13 @@ impl Parser {
                 self.bump();
                 Ok(Expr {
                     kind: ExprKind::BoolLit(false),
+                    span: tok.span,
+                })
+            }
+            TokenKind::StrLit(s) => {
+                self.bump();
+                Ok(Expr {
+                    kind: ExprKind::StrLit(s),
                     span: tok.span,
                 })
             }

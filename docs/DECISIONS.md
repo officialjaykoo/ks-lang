@@ -34,3 +34,6 @@ To reopen: write the evidence in HANDOFF.md and ask J. Only J changes this file'
 | 2026-12-17 | Benchmarks compare against Rust only; no C baseline | J: "just compare against Rust" |
 | 2026-12-17 | Bench gates are targets, not blockers | J: benchmarks are tests; finish the language either way |
 | 2026-12-17 | Gates compare safe KS-Lang against Rust-safe; Rust-best is reference only | J: safe against safe |
+| 2026-12-17 | Array literal is `[a, b, c]`; fill is `Array.filled(x)` (`N` from type); no `[x; n]` | No semicolons in KS-Lang syntax |
+| 2026-12-17 | `arg_i64` and `print_f64` are stage 1 temporary builtins, removed in stage 2 | Replaced by `env.args()` and `f"..."` in stage 2 |
+| 2026-12-17 | Integer literals take their type from context (Rust-style); `i64` only when unconstrained | Avoids redundant suffixes on `0..5` array index loops |
