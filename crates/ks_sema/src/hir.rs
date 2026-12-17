@@ -45,6 +45,8 @@ pub enum Ty {
     Enum(usize),
     Tuple(Vec<Ty>),
     Array { elem: Box<Ty>, len: usize },
+    /// Compile-time value used in generic/monomorphization substitutions (`comptime N: usize`).
+    Comptime(Box<crate::comptime::ComptimeVal>),
 }
 
 impl Ty {
@@ -185,6 +187,7 @@ impl Ty {
                     ret.display(structs, enums)
                 )
             }
+            Ty::Comptime(v) => format!("comptime({})", v.mangle_suffix()),
             _ => unreachable!(),
         }
     }
@@ -406,6 +409,8 @@ pub enum Builtin {
     FmtF64Buf,
     IoArgc,
     IoArgvAt,
+    // Comptime assertion/error builtin (Stage 2 M4)
+    CompileError,
 }
 
 #[derive(Debug, Clone)]

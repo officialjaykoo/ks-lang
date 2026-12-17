@@ -32,6 +32,8 @@ Generated from `crates/ks_syntax/src/diag.rs` via `ksc explain --list --markdown
 | [E0026](#e0026) | Invalid closure capture or escape |
 | [E0027](#e0027) | Invalid format string or placeholder |
 | [E0028](#e0028) | Invalid @derive attribute |
+| [E0029](#e0029) | Compile-time evaluation error |
+| [E0030](#e0030) | Compile-time evaluation limit exceeded |
 
 ## E0001
 
@@ -332,3 +334,21 @@ traits `Eq`, `Ord`, `Hash`, `Show`, `Debug`, and `Copyable`.
 Example:
     @derive(Eq, Hash, Show, Debug, Copyable)
     type Point { x: i64, y: i64 }
+
+## E0029
+
+**Compile-time evaluation error**
+
+A `comptime` block, `comptime let` constant, or `comptime` parameter argument
+failed to evaluate at compile time. Common causes include a failed `assert(...)`,
+a `compile_error("...")` call, division by zero, out-of-bounds indexing,
+passing a runtime variable to a `comptime` parameter, or attempting I/O or heap
+allocation during compile-time evaluation.
+
+## E0030
+
+**Compile-time evaluation limit exceeded**
+
+Compile-time evaluation exceeded the maximum step budget (1,000,000 steps) or
+recursion depth (64 calls). Check for infinite loops or unbounded recursion
+inside `comptime` code.

@@ -293,47 +293,90 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 *pspan,
                             ));
                         }
-                        let v_u64 = if val_ty == Ty::U64 {
-                            val
-                        } else {
-                            HirExpr {
-                                kind: HirExprKind::Cast {
-                                    expr: Box::new(val),
-                                    to: Ty::U64,
-                                    kind: CastKind::Wrapping,
-                                },
-                                ty: Ty::U64,
-                                span: *pspan,
-                            }
-                        };
                         let base_val: u128 = if spec.binary { 2 } else { 16 };
-                        let fid = self.mono.instantiate_fn(
-                            PRELUDE_MOD,
-                            "__fmt_u64_base",
-                            Vec::new(),
-                            *pspan,
-                        )?;
-                        out.push(HirStmt::Expr(HirExpr {
-                            kind: HirExprKind::Call {
-                                callee: HirCallee::Fn(fid),
-                                args: vec![
-                                    HirArg::Value(v_u64),
-                                    HirArg::Value(HirExpr {
-                                        kind: HirExprKind::IntVal(base_val),
-                                        ty: Ty::U64,
-                                        span: *pspan,
-                                    }),
-                                    HirArg::Value(HirExpr {
-                                        kind: HirExprKind::BoolLit(spec.upper_hex),
-                                        ty: Ty::Bool,
-                                        span: *pspan,
-                                    }),
-                                    HirArg::Inout(buf_place.clone()),
-                                ],
-                            },
-                            ty: Ty::Unit,
-                            span: *pspan,
-                        }));
+                        if matches!(val_ty, Ty::I128 | Ty::U128) {
+                            let v_u128 = if val_ty == Ty::U128 {
+                                val
+                            } else {
+                                HirExpr {
+                                    kind: HirExprKind::Cast {
+                                        expr: Box::new(val),
+                                        to: Ty::U128,
+                                        kind: CastKind::Wrapping,
+                                    },
+                                    ty: Ty::U128,
+                                    span: *pspan,
+                                }
+                            };
+                            let fid = self.mono.instantiate_fn(
+                                PRELUDE_MOD,
+                                "__fmt_u128_base",
+                                Vec::new(),
+                                *pspan,
+                            )?;
+                            out.push(HirStmt::Expr(HirExpr {
+                                kind: HirExprKind::Call {
+                                    callee: HirCallee::Fn(fid),
+                                    args: vec![
+                                        HirArg::Value(v_u128),
+                                        HirArg::Value(HirExpr {
+                                            kind: HirExprKind::IntVal(base_val),
+                                            ty: Ty::U128,
+                                            span: *pspan,
+                                        }),
+                                        HirArg::Value(HirExpr {
+                                            kind: HirExprKind::BoolLit(spec.upper_hex),
+                                            ty: Ty::Bool,
+                                            span: *pspan,
+                                        }),
+                                        HirArg::Inout(buf_place.clone()),
+                                    ],
+                                },
+                                ty: Ty::Unit,
+                                span: *pspan,
+                            }));
+                        } else {
+                            let v_u64 = if val_ty == Ty::U64 {
+                                val
+                            } else {
+                                HirExpr {
+                                    kind: HirExprKind::Cast {
+                                        expr: Box::new(val),
+                                        to: Ty::U64,
+                                        kind: CastKind::Wrapping,
+                                    },
+                                    ty: Ty::U64,
+                                    span: *pspan,
+                                }
+                            };
+                            let fid = self.mono.instantiate_fn(
+                                PRELUDE_MOD,
+                                "__fmt_u64_base",
+                                Vec::new(),
+                                *pspan,
+                            )?;
+                            out.push(HirStmt::Expr(HirExpr {
+                                kind: HirExprKind::Call {
+                                    callee: HirCallee::Fn(fid),
+                                    args: vec![
+                                        HirArg::Value(v_u64),
+                                        HirArg::Value(HirExpr {
+                                            kind: HirExprKind::IntVal(base_val),
+                                            ty: Ty::U64,
+                                            span: *pspan,
+                                        }),
+                                        HirArg::Value(HirExpr {
+                                            kind: HirExprKind::BoolLit(spec.upper_hex),
+                                            ty: Ty::Bool,
+                                            span: *pspan,
+                                        }),
+                                        HirArg::Inout(buf_place.clone()),
+                                    ],
+                                },
+                                ty: Ty::Unit,
+                                span: *pspan,
+                            }));
+                        }
                     } else if let Some(prec) = spec.precision {
                         if !val_ty.is_float() {
                             return Err(err(

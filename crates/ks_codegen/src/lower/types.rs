@@ -96,6 +96,7 @@ pub(super) fn estimate_ty_bytes(ty: &Ty, hir: &HirModule) -> u32 {
             let eb = estimate_ty_bytes(elem, hir);
             eb * (*len as u32)
         }
+        Ty::Comptime(_) => 0,
     }
 }
 
@@ -148,5 +149,6 @@ pub(super) fn lower_basic_ty<'ctx>(
         Ty::Array { elem, len } => lower_basic_ty(ctx, elem, hir, struct_types, enum_types)
             .array_type(*len as u32)
             .into(),
+        Ty::Comptime(_) => ctx.i8_type().into(),
     }
 }

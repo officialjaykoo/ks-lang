@@ -19,5 +19,6 @@ Short, example-driven guide to KS-Lang (Stage 1). Every `ks` code example in thi
 13. [Heap Memory, `Drop`, and `defer`](13-heap-memory.md) — `Drop`, drop flags, `defer`/`errdefer`, `Box`, `List`, `Slice`/`SliceMut`, `String`/`Str`/`Bytes`, `Map`, `Set`, `Copyable`
 14. [Closures and Iterators](14-closures-and-iterators.md) — non-escaping closures, captures (`let`/`&`/`move`), `Box[fn(..)]`, `Iter`, `for ... in`, adapters, consumers, container ops
 15. [Formatting, `@derive`, and Program Arguments](15-formatting-and-derive.md) — `Show`/`Debug`, compile-time `f"..."` strings, `@derive(Eq, Ord, Hash, Show, Debug, Copyable)`, `env.args()` / `io.args()`
+16. [Compile-Time Evaluation (`comptime`)](16-comptime.md) — `comptime let`, `comptime { ... }`, `comptime` generics and parameters, `compile_error`, evaluation limits
 
 See also: [Error Code Index](../errors.md) (`ksc explain <code>`).

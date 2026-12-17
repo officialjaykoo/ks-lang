@@ -67,6 +67,25 @@ impl Parser {
                 }
                 (ItemKind::Use(path), end)
             }
+            TokenKind::Comptime => {
+                self.bump();
+                if self.eat(&TokenKind::Let) {
+                    let (name, _) = self.expect_ident()?;
+                    let ty = if self.eat(&TokenKind::Colon) {
+                        Some(self.parse_type_expr()?)
+                    } else {
+                        None
+                    };
+                    self.expect(TokenKind::Eq, "`=`")?;
+                    let value = self.parse_expr()?;
+                    let end = value.span;
+                    (ItemKind::ComptimeConst { name, ty, value }, end)
+                } else {
+                    let b = self.parse_block()?;
+                    let end = b.span;
+                    (ItemKind::ComptimeBlock(b), end)
+                }
+            }
             other => {
                 return Err(ParseError {
                     code: "E0002",
@@ -95,20 +114,28 @@ impl Parser {
             let start = self.peek().span;
             let is_comptime = self.eat(&TokenKind::Comptime);
             let (name, mut end) = self.expect_ident()?;
+            let mut const_ty = None;
             let mut bounds = Vec::new();
             if self.eat(&TokenKind::Colon) {
-                let (b, s) = self.expect_ident()?;
-                bounds.push(b);
-                end = s;
-                while self.eat(&TokenKind::Plus) {
+                if is_comptime {
+                    let t = self.parse_type_expr()?;
+                    end = t.span;
+                    const_ty = Some(t);
+                } else {
                     let (b, s) = self.expect_ident()?;
                     bounds.push(b);
                     end = s;
+                    while self.eat(&TokenKind::Plus) {
+                        let (b, s) = self.expect_ident()?;
+                        bounds.push(b);
+                        end = s;
+                    }
                 }
             }
             params.push(GenericParam {
                 is_comptime,
                 name,
+                const_ty,
                 bounds,
                 span: start.merge(end),
             });
@@ -132,6 +159,8 @@ impl Parser {
                 ParamConv::Inout
             } else if self.eat(&TokenKind::Sink) {
                 ParamConv::Sink
+            } else if self.eat(&TokenKind::Comptime) {
+                ParamConv::Comptime
             } else {
                 ParamConv::Let
             };

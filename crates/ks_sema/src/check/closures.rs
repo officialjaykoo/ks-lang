@@ -304,6 +304,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             subst: self.subst,
             ret_ty: explicit_ret.clone().unwrap_or(Ty::Unit),
             in_defer: false,
+            in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
             borrowed: Vec::new(),
@@ -754,7 +755,7 @@ fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Ve
                 collect_free_vars_expr(&arm.body, &mut inner, out);
             }
         }
-        ExprKind::Block(b) => collect_free_vars_block(b, bound, out),
+        ExprKind::Block(b) | ExprKind::Comptime(b) => collect_free_vars_block(b, bound, out),
         ExprKind::Closure {
             captures,
             params,

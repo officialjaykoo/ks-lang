@@ -59,7 +59,14 @@ pub(super) fn register_module_items<'a>(
                 let is_test = item.attrs.iter().any(|a| a.name == "test");
                 mono.fn_defs.insert(key, (is_pub, is_test, f));
             }
-            ItemKind::Impl(_) | ItemKind::Use(_) => {}
+            ItemKind::ComptimeConst { name, .. } => {
+                let key = (mod_id, name.clone());
+                if mono.comptime_const_vis.contains_key(&key) {
+                    return Err(err(format!("duplicate comptime constant `{name}`"), item.span));
+                }
+                mono.comptime_const_vis.insert(key, is_pub);
+            }
+            ItemKind::Impl(_) | ItemKind::Use(_) | ItemKind::ComptimeBlock(_) => {}
         }
     }
     Ok(())
@@ -98,6 +105,8 @@ pub(super) fn resolve_module_imports(
                     Some(("trait", is_pub))
                 } else if let Some(&(is_pub, _, _)) = mono.fn_defs.get(&key) {
                     Some(("function", is_pub))
+                } else if let Some(&is_pub) = mono.comptime_const_vis.get(&key) {
+                    Some(("comptime constant", is_pub))
                 } else {
                     None
                 };
@@ -175,7 +184,9 @@ pub(super) fn seed_concrete_roots<'a>(
             ItemKind::Enum(e) if e.generics.is_empty() => {
                 mono.instantiate_enum(mod_id, &e.name, Vec::new(), e.span)?;
             }
-            ItemKind::Fn(f) if f.generics.is_empty() && !fn_has_fn_param(f) => {
+            ItemKind::Fn(f)
+                if f.generics.is_empty() && !fn_has_fn_param(f) && !fn_has_comptime_param(f) =>
+            {
                 mono.instantiate_fn(mod_id, &f.name, Vec::new(), f.span)?;
             }
             ItemKind::Impl(imp) if imp.generics.is_empty() => {
@@ -245,8 +256,59 @@ pub(super) fn seed_concrete_roots<'a>(
     Ok(())
 }
 
+pub(super) fn eval_module_comptimes<'a>(
+    mono: &mut MonoContext<'a>,
+    mod_id: usize,
+    module: &'a Module,
+) -> Result<(), SemaError> {
+    let empty_subst = HashMap::new();
+    for item in &module.items {
+        let is_pub = item.is_pub || mod_id == PRELUDE_MOD;
+        match &item.kind {
+            ItemKind::ComptimeConst { name, ty, value } => {
+                let expected = match ty {
+                    Some(t) => Some(mono.resolve_type(mod_id, t, &empty_subst)?),
+                    None => None,
+                };
+                let (val_ty, val) = super::comptime_eval::eval_comptime_expr(
+                    mono,
+                    mod_id,
+                    &empty_subst,
+                    value,
+                    expected.as_ref(),
+                )?;
+                if let Some(exp) = &expected
+                    && &val_ty != exp
+                {
+                    return Err(err(
+                        format!(
+                            "comptime error: constant `{name}` has type `{}`, expected `{}`",
+                            val_ty.display(&mono.structs, &mono.enums),
+                            exp.display(&mono.structs, &mono.enums)
+                        ),
+                        value.span,
+                    ));
+                }
+                mono.comptime_consts
+                    .insert((mod_id, name.clone()), (is_pub, val_ty, val));
+            }
+            ItemKind::ComptimeBlock(b) => {
+                super::comptime_eval::eval_comptime_block(mono, mod_id, &empty_subst, b, None)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn fn_has_fn_param(f: &ks_syntax::FnDef) -> bool {
     f.params
         .iter()
         .any(|p| matches!(p.ty.kind, ks_syntax::TypeExprKind::Fn { .. }))
+}
+
+pub(super) fn fn_has_comptime_param(f: &ks_syntax::FnDef) -> bool {
+    f.params
+        .iter()
+        .any(|p| p.conv == ks_syntax::ParamConv::Comptime)
 }

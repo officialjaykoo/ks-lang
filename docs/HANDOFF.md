@@ -4,20 +4,19 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 2, milestone 3 — formatting, `@derive`, and `env.args()` is DONE (2026-12-17).**
-  - **`Show` and `Debug` (`ks_sema/src/std/fmt.ks`, `ks_sema/src/check/fmt.rs`):** Added `trait Show` (`fn show(self, inout buf: String)`) and `trait Debug` (`fn debug(self, inout buf: String)`) writing directly into a single `String` buffer without intermediate allocations. Implemented for all primitives (`bool`, `char`, `i8..i128`, `isize`, `u8..u128`, `usize`, `f32`, `f64`), `Str`, `String`, `Option[T]`, `Result[T, E]`, tuples (structural compiler support in `ks_sema`), `Box[T]`, `List[T]`, `Bytes`, `Map[K, V]`, and `Set[T]`. Also added `Ord` for `Str` and `String` (lexicographic UTF-8 byte order).
-  - **Compile-time `f"..."` strings (`ks_syntax/src/parser/fstr.rs`, `ks_sema/src/check/fmt.rs`):** Lexed and parsed `f"..."` at compile time (`{{`/`}}` escapes, embedded `{expr}`, format specs `[[fill]align][0][width][.precision][?|x|X|b]`). Lowered directly into buffer writes with zero runtime format parsing: `buf.write_format(f"...")` appends into an existing buffer with zero extra allocations, and `f"...".to_string()` allocates one pre-sized `String`. Standalone `f"..."` and placeholder type mismatches emit `E0027` with hints.
-  - **`@derive(...)` (`ks_sema/src/derive.rs`):** AST-level expansion before semantic analysis for `Eq`, `Ord`, `Hash`, `Show`, `Debug`, and `Copyable` on concrete and generic `type` structs and `enum`s (including heap-owning fields via new read-only borrowed `match` bindings with `needs_drop = false` and move rejection `E0011`). Invalid `@derive` targets or traits emit `E0028`.
-  - **Program arguments (`env.args()` and `io.args()`):** Added `fn args(self) -> List[String]` on `trait Io` / `BlockingIo` and `env.args()`, backed by `__io_argc` / `__io_argv_at` intrinsics initialized in both normal `main` and `ksc test` harnesses.
-  - **Docs & tests:** Added Chapter 15 (`docs/guide/15-formatting-and-derive.md`), regenerated `docs/errors.md` (`E0027`, `E0028`), recorded decisions in `docs/DECISIONS.md` and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_fmt_derive.rs` (4 tests including 9 rejection cases).
-- **Tests:** `stage2_fmt_derive` (4), `stage2_heap` (7), `stage2_closures_iter` (4), `stage1_m9` (3), `doc_examples` (2, 15 guide chapters + `errors.md` sync) — all 20 pass, 0 warnings.
+- **Stage 2, milestone 4 — `comptime` & full-width 128-bit hex/bin formatting is DONE (2026-12-17).**
+  - **HIR `comptime` interpreter (`ks_sema/src/comptime.rs`, `ks_sema/src/check/comptime_eval.rs`):** Deterministic tree-walking interpreter over typed, monomorphized HIR supporting all pure value operations (primitives, casts, `sqrt`, control flow, `match`, `?`, `inout`, arrays, structs, enums, tuples, `assert`, `compile_error`). Strictly sandboxes against I/O and raw heap allocation (`E0029`, remapping prelude error spans back to the user call site) and enforces a 1,000,000-step budget and 64-call recursion limit (`E0030`).
+  - **Constants, blocks, and specialization (`ks_syntax`, `ks_sema/src/check/{mono,items,exprs,methods}.rs`):** Added `comptime let NAME[: T] = expr`, `comptime { ... }` (module-level and expression/statement), `[comptime N: usize]` generic parameters with automatic `N` inference from `Array[T, N]` and comptime expressions in `Array[T, N + 2usize]`, and `comptime` function parameters (`fn f(comptime k: i64, x: i64)`) that specialize one monomorphized copy per distinct value (omitting `comptime` params from the runtime LLVM signature and folding constant `if` branches at sema time so `compile_error` in dead branches never triggers).
+  - **128-bit hex/binary fix (`ks_sema/src/std/fmt.ks`, `ks_sema/src/check/fmt.rs`):** Added `__fmt_u128_base` so `:x`, `:X`, and `:b` on `i128`/`u128` format all 128 bits without truncating to 64 bits.
+  - **Docs & tests:** Added Chapter 16 (`docs/guide/16-comptime.md`), updated `docs/guide/README.md` and `doc_examples.rs` (16 chapters), regenerated `docs/errors.md` (`E0029`, `E0030`), recorded decisions in `docs/DECISIONS.md` and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_comptime.rs` (3 tests including LLVM IR specialization check and 9 rejection cases).
+- **Tests:** `stage2_comptime` (3), `stage2_fmt_derive` (4, including full-width 128-bit hex/bin), `doc_examples` (2, 16 guide chapters + `errors.md` sync) — all 9 pass, 0 warnings.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps (Stage 2 remaining milestones)
 
-1. **Stage 2, milestone 4:** `comptime` (compile-time functions/constants/generics) + `unsafe { }`, `*T`, `extern "C" fn` / `@export("name")` / `@c` layout, plus the Stage 2 `noalias` rule and tests from `docs/DECISIONS.md`.
-2. **Stage 2, milestone 5:** threads, `Mutex`/`RwLock`/`Atomic`, `par for`, `task_group`, then the first full benchmark run.
-3. **Stage 2, milestone 6:** `Rc[T]`/`Arc[T]` (copy-on-write), `region r { }` with escape checking, `Pool[T]`, and `aliasing-kernel`.
+1. **Stage 2, milestone 5:** `unsafe { }`, `*T`, `extern "C" fn` / `@export("name")` / `@c` layout, plus the Stage 2 `noalias` rule and tests from `docs/DECISIONS.md`.
+2. **Stage 2, milestone 6:** threads, `Mutex`/`RwLock`/`Atomic`, `par for`, `task_group`, then the first full benchmark run.
+3. **Stage 2, milestone 7:** `Rc[T]`/`Arc[T]` (copy-on-write), `region r { }` with escape checking, `Pool[T]`, and `aliasing-kernel`.
 4. **Allocator benchmark (Stage 3):** mimalloc vs. system allocator using `binary-trees` and hashmap workload (single-file swap in `crates/ks_codegen/src/lower/alloc.rs`).
 
 ## Open questions for J
@@ -34,6 +33,12 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 2, milestone 4 — `comptime` interpreter, specialization, and full-width 128-bit hex/bin
+- **HIR `comptime` interpreter (`ks_sema/src/comptime.rs`, `ks_sema/src/check/comptime_eval.rs`):** Added deterministic HIR tree-walking evaluator supporting pure functions, arithmetic/casts/`sqrt`, control flow, `match`, `?`, `inout`, arrays, structs, enums, tuples, `assert`, and `compile_error("...")`. Forbids I/O and heap allocation (`E0029`, remapping prelude spans to user call sites) and enforces `1,000,000` steps / `64` nested calls (`E0030`).
+- **Comptime syntax & monomorphization (`ks_syntax`, `ks_sema/src/check/{mono,items,exprs,methods}.rs`):** Added `comptime let` constants, `comptime { ... }` blocks, `[comptime N: usize]` generics (with automatic `N` inference from `Array[T, N]` and comptime expressions in array lengths), and `comptime` function parameters that specialize one copy per distinct value (stripping `comptime` params from runtime LLVM signatures and folding constant `if` branches).
+- **128-bit hex/binary formatting fix (`ks_sema/src/std/fmt.ks`, `ks_sema/src/check/fmt.rs`):** Added `__fmt_u128_base` so `:x`, `:X`, and `:b` on `i128`/`u128` output all 128 bits without 64-bit truncation.
+- **Guide, error catalog & tests:** Added Chapter 16 (`docs/guide/16-comptime.md`), updated `docs/guide/README.md` and `doc_examples.rs` (16 chapters), regenerated `docs/errors.md` (`E0029`, `E0030`), recorded decisions in `docs/DECISIONS.md` and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_comptime.rs` (3 tests including IR specialization and 9 rejection cases). All 9 related tests pass (`stage2_comptime`, `stage2_fmt_derive`, `doc_examples`).
 
 ### 2026-12-17: stage 2, milestone 3 — `Show`/`Debug`, compile-time `f"..."`, `@derive`, `env.args()`
 - **`Show` & `Debug` (`ks_sema/src/std/fmt.ks`, `ks_sema/src/check/fmt.rs`):** Added `trait Show` and `trait Debug` writing directly to `inout String` buffers (no intermediate `String` allocations), implemented for all primitives, `Str`, `String`, `Option`, `Result`, tuples, `Box`, `List`, `Bytes`, `Map`, and `Set`. Added `Ord` for `Str` and `String`.

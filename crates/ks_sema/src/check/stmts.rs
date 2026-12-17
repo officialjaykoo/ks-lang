@@ -688,7 +688,7 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
             expr_uses_var_as_index(scrutinee, var)
                 || arms.iter().any(|a| expr_uses_var_as_index(&a.body, var))
         }
-        ExprKind::Block(b) => block_uses_var_as_index(b, var),
+        ExprKind::Block(b) | ExprKind::Comptime(b) => block_uses_var_as_index(b, var),
         ExprKind::Return(Some(e)) => expr_uses_var_as_index(e, var),
         ExprKind::FStr(parts) => parts.iter().any(|p| match p {
             ks_syntax::FStrPart::Placeholder { expr, .. } => expr_uses_var_as_index(expr, var),

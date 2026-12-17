@@ -307,6 +307,24 @@ Example:
     @derive(Eq, Hash, Show, Debug, Copyable)
     type Point { x: i64, y: i64 }",
     },
+    ErrorInfo {
+        code: "E0029",
+        title: "Compile-time evaluation error",
+        explanation: "\
+A `comptime` block, `comptime let` constant, or `comptime` parameter argument
+failed to evaluate at compile time. Common causes include a failed `assert(...)`,
+a `compile_error(\"...\")` call, division by zero, out-of-bounds indexing,
+passing a runtime variable to a `comptime` parameter, or attempting I/O or heap
+allocation during compile-time evaluation.",
+    },
+    ErrorInfo {
+        code: "E0030",
+        title: "Compile-time evaluation limit exceeded",
+        explanation: "\
+Compile-time evaluation exceeded the maximum step budget (1,000,000 steps) or
+recursion depth (64 calls). Check for infinite loops or unbounded recursion
+inside `comptime` code.",
+    },
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

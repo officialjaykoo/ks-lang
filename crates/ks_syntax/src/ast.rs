@@ -28,6 +28,12 @@ pub enum ItemKind {
     Trait(TraitDef),
     Impl(ImplDef),
     Use(Vec<String>),
+    ComptimeConst {
+        name: String,
+        ty: Option<TypeExpr>,
+        value: Expr,
+    },
+    ComptimeBlock(Block),
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +93,7 @@ pub struct ImplDef {
 pub struct GenericParam {
     pub is_comptime: bool,
     pub name: String,
+    pub const_ty: Option<TypeExpr>,
     pub bounds: Vec<String>,
     pub span: Span,
 }
@@ -96,6 +103,7 @@ pub enum ParamConv {
     Let,
     Inout,
     Sink,
+    Comptime,
 }
 
 #[derive(Debug, Clone)]
@@ -157,6 +165,7 @@ pub enum TypeExprKind {
 pub enum TypeArg {
     Type(TypeExpr),
     ConstInt(u64, Span),
+    ConstExpr(Expr),
 }
 
 #[derive(Debug, Clone)]
@@ -445,6 +454,7 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     Block(Block),
+    Comptime(Block),
     Return(Option<Box<Expr>>),
     Break,
     Continue,

@@ -58,6 +58,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         vec![(ParamConv::Let, Ty::Bool)],
                         Ty::Unit,
                     ),
+                    "compile_error" => {
+                        if args.len() == 1
+                            && let ExprKind::StrLit(msg) = &args[0].expr.kind
+                            && !self.in_runtime_branch
+                        {
+                            return Err(err(format!("comptime error: {msg}"), span));
+                        }
+                        (
+                            HirCallee::Builtin(Builtin::CompileError),
+                            vec![(ParamConv::Let, Ty::Str)],
+                            Ty::Unit,
+                        )
+                    }
                     "__io_println" => (
                         HirCallee::Builtin(Builtin::IoPrintln),
                         vec![(ParamConv::Let, Ty::Str)],
@@ -105,17 +118,33 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         {
                             return Ok(called);
                         }
-                        let (c, ps, rt, pc) =
+                        let (c, ps, rt, pc, rt_args) =
                             self.resolve_user_fn_call(None, callee, type_args, args, expected, span)?;
                         prechecked = pc;
-                        (c, ps, rt)
+                        return self.check_call_with_sig_prechecked(
+                            callee,
+                            c,
+                            &ps,
+                            rt,
+                            &rt_args,
+                            prechecked,
+                            span,
+                        );
                     }
                 }
             } else {
-                let (c, ps, rt, pc) =
+                let (c, ps, rt, pc, rt_args) =
                     self.resolve_user_fn_call(qualifier, callee, type_args, args, expected, span)?;
                 prechecked = pc;
-                (c, ps, rt)
+                return self.check_call_with_sig_prechecked(
+                    callee,
+                    c,
+                    &ps,
+                    rt,
+                    &rt_args,
+                    prechecked,
+                    span,
+                );
             };
 
         self.check_call_with_sig_prechecked(
@@ -137,7 +166,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         args: &[CallArg],
         expected: Option<&Ty>,
         span: Span,
-    ) -> Result<(HirCallee, Vec<(ParamConv, Ty)>, Ty, HashMap<usize, HirExpr>), SemaError> {
+    ) -> Result<(HirCallee, Vec<(ParamConv, Ty)>, Ty, HashMap<usize, HirExpr>, Vec<CallArg>), SemaError> {
         let (fn_mod, fn_name) = self
             .mono
             .resolve_fn_target(self.mod_id, qualifier, callee, span)?
@@ -151,6 +180,72 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         } else {
             self.infer_fn_type_args(fn_mod, &fn_name, def, args, expected, span)?
         };
+        if super::items::fn_has_comptime_param(def) {
+            if args.len() != def.params.len() {
+                return Err(err(
+                    format!(
+                        "`{callee}` expects {} arguments, got {}",
+                        def.params.len(),
+                        args.len()
+                    ),
+                    span,
+                ));
+            }
+            let mut def_subst = HashMap::new();
+            for (gp, ty) in def.generics.iter().zip(concrete_args.iter()) {
+                def_subst.insert(gp.name.clone(), ty.clone());
+            }
+            let mut comptime_vals = Vec::new();
+            let mut runtime_args = Vec::new();
+            for (p, arg) in def.params.iter().zip(args.iter()) {
+                if p.conv == ParamConv::Comptime {
+                    let expected_ty = self.mono.resolve_type(fn_mod, &p.ty, &def_subst)?;
+                    let (val_ty, val) = super::comptime_eval::eval_comptime_expr(
+                        self.mono,
+                        self.mod_id,
+                        self.subst,
+                        &arg.expr,
+                        Some(&expected_ty),
+                    )
+                    .map_err(|e| {
+                        super::comptime_eval::refine_runtime_var_error(self, e, arg.span)
+                    })?;
+                    if val_ty != expected_ty {
+                        return Err(err(
+                            format!(
+                                "comptime parameter `{}` expects `{}`, found `{}`",
+                                p.name,
+                                expected_ty.display(&self.mono.structs, &self.mono.enums),
+                                val_ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            arg.span,
+                        ));
+                    }
+                    def_subst.insert(
+                        p.name.clone(),
+                        Ty::Comptime(Box::new(val.clone())),
+                    );
+                    comptime_vals.push((p.name.clone(), val));
+                } else {
+                    runtime_args.push(arg.clone());
+                }
+            }
+            let fid = self.mono.instantiate_fn_with_comptime(
+                fn_mod,
+                &fn_name,
+                concrete_args,
+                comptime_vals,
+                span,
+            )?;
+            let sig = &self.mono.fn_sigs[fid];
+            return Ok((
+                HirCallee::Fn(fid),
+                sig.params.clone(),
+                sig.ret_ty.clone(),
+                HashMap::new(),
+                runtime_args,
+            ));
+        }
         let (fid, prechecked) = if super::items::fn_has_fn_param(def) {
             let mut def_subst = HashMap::new();
             for (gp, ty) in def.generics.iter().zip(concrete_args.iter()) {
@@ -179,6 +274,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             sig.params.clone(),
             sig.ret_ty.clone(),
             prechecked,
+            args.to_vec(),
         ))
     }
 
@@ -347,6 +443,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         }
                     }
                     hir_args.push(HirArg::Value(val));
+                }
+                (ParamConv::Comptime, _) => {
+                    return Err(err(
+                        "comptime error: unexpected `comptime` parameter in runtime signature",
+                        arg.span,
+                    ));
                 }
                 (ParamConv::Let, _) => {
                     if let Some(root) = try_expr_root_local(&arg.expr, self) {
@@ -754,7 +856,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 all_args.push(HirArg::Value(val));
             }
-            ParamConv::Let => {
+            ParamConv::Let | ParamConv::Comptime => {
                 let val = self.check_expr(base, Some(recv_ty))?;
                 all_args.push(HirArg::Value(val));
             }

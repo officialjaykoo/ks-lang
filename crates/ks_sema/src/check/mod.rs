@@ -1,4 +1,5 @@
 mod closures;
+mod comptime_eval;
 mod ctors;
 mod exprs;
 mod fmt;
@@ -108,6 +109,10 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0027", Some("ensure placeholder types implement `Show` (or `Debug` for `:?`), integer types for `:x`/`:X`/`:b`, and float types for `:.N`".into()))
     } else if msg.contains("`@derive`") {
         ("E0028", Some("supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`".into()))
+    } else if msg.contains("comptime evaluation limit exceeded") {
+        ("E0030", Some("check for infinite loops or unbounded recursion inside `comptime` code".into()))
+    } else if msg.contains("comptime error") || msg.contains("comptime assertion") || msg.contains("compile_error") || msg.contains("comptime parameter") || msg.contains("comptime generic") {
+        ("E0029", Some("ensure all values used at comptime are compile-time constants and do not perform I/O or heap allocation".into()))
     } else {
         ("E0006", None)
     }
@@ -125,6 +130,7 @@ struct FnChecker<'a, 'm> {
     subst: &'m HashMap<String, Ty>,
     ret_ty: Ty,
     in_defer: bool,
+    in_runtime_branch: bool,
     locals: Vec<HirLocal>,
     moved: Vec<bool>,
     borrowed: Vec<bool>,
@@ -205,6 +211,12 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
         items::register_module_impls(&mut mono, mid, &sm.ast).map_err(|e| to_mod_err(mid, e))?;
     }
 
+    // Pass 3.5: evaluate module-level `comptime let` constants and `comptime { ... }` blocks.
+    for (idx, sm) in modules.iter().enumerate() {
+        let mid = idx + 1;
+        items::eval_module_comptimes(&mut mono, mid, &sm.ast).map_err(|e| to_mod_err(mid, e))?;
+    }
+
     // Pass 4: seed concrete roots from all user modules.
     for (idx, sm) in modules.iter().enumerate() {
         let mid = idx + 1;
@@ -218,70 +230,7 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
     let drop_trait_key = (PRELUDE_MOD, "Drop".to_string());
 
     loop {
-        while let Some(task) = mono.worklist.pop_front() {
-            let ret_ty = mono.fn_sigs[task.fn_id].ret_ty.clone();
-            let param_sigs = mono.fn_sigs[task.fn_id].params.clone();
-            let task_mod = task.mod_id;
-            let mut checker = FnChecker {
-                mono: &mut mono,
-                mod_id: task_mod,
-                subst: &task.subst,
-                ret_ty: ret_ty.clone(),
-                in_defer: false,
-                locals: Vec::new(),
-                moved: Vec::new(),
-                borrowed: Vec::new(),
-                scopes: vec![HashMap::new()],
-                capture_map: HashMap::new(),
-            };
-            let mut hir_params = Vec::with_capacity(task.body.params().len());
-            for (idx, p) in task.body.params().iter().enumerate() {
-                let (conv, ty) = param_sigs[idx].clone();
-                let is_param_ptr = matches!(conv, ParamConv::Inout) || ty.is_aggregate();
-                let mutable = matches!(conv, ParamConv::Inout | ParamConv::Sink);
-                let needs_drop =
-                    conv == ParamConv::Sink && checker.mono.ty_needs_drop(&ty);
-                let local_id = checker.add_local_with_drop(
-                    p.name.clone(),
-                    ty.clone(),
-                    mutable,
-                    is_param_ptr,
-                    needs_drop,
-                );
-                hir_params.push(HirParam {
-                    conv,
-                    name: p.name.clone(),
-                    ty,
-                    local_id,
-                });
-            }
-            let body = checker
-                .check_block(task.body.block(), Some(&ret_ty))
-                .map_err(|e| to_mod_err(task_mod, e))?;
-            if body.ty != ret_ty {
-                return Err(to_mod_err(
-                    task_mod,
-                    err(
-                        format!(
-                            "function `{}` returns `{}`, expected `{}`",
-                            task.body.name(),
-                            body.ty.display(&checker.mono.structs, &checker.mono.enums),
-                            ret_ty.display(&checker.mono.structs, &checker.mono.enums)
-                        ),
-                        task.body.block().span,
-                    ),
-                ));
-            }
-            let locals = checker.locals;
-            mono.functions[task.fn_id] = Some(HirFn {
-                name: task.mangled_name,
-                is_test: task.is_test,
-                params: hir_params,
-                ret_ty,
-                locals,
-                body,
-            });
-        }
+        comptime_eval::drain_worklist(&mut mono)?;
 
         // Instantiate `Drop.drop` for any newly created concrete structs and enums.
         let mut added_drop = false;

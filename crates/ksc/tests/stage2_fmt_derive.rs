@@ -26,6 +26,15 @@ fn test_primitives_and_strings() {
 @test
 fn test_format_specs() {
     assert(f"{255:x} {255:X} {10:b}".to_string().as_str() == "ff FF 1010")
+    // Full-width 128-bit hex and binary formatting
+    let big_u128: u128 = 340282366920938463463374607431768211455u128
+    assert(f"{big_u128:x}".to_string().as_str() == "ffffffffffffffffffffffffffffffff")
+    assert(f"{big_u128:X}".to_string().as_str() == "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF")
+    let big_bit: u128 = 18446744073709551616u128
+    assert(f"{big_bit:x}".to_string().as_str() == "10000000000000000")
+    assert(f"{big_bit:b}".to_string().as_str() == "10000000000000000000000000000000000000000000000000000000000000000")
+    let neg_i128: i128 = -1i128
+    assert(f"{neg_i128:x}".to_string().as_str() == "ffffffffffffffffffffffffffffffff")
     assert(f"{42:06}".to_string().as_str() == "000042")
     assert(f"{255:04X}".to_string().as_str() == "00FF")
     assert(f"{3.14159:.2}".to_string().as_str() == "3.14")

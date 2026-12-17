@@ -262,6 +262,19 @@ impl<'a> MonoContext<'a> {
         span: Span,
     ) -> Result<(), SemaError> {
         for (gp, cty) in generics.iter().zip(concrete_args.iter()) {
+            if gp.is_comptime {
+                if !matches!(cty, Ty::Comptime(_)) {
+                    return Err(err(
+                        format!(
+                            "comptime generic parameter `{}` requires a compile-time value, found type `{}`",
+                            gp.name,
+                            cty.display(&self.structs, &self.enums)
+                        ),
+                        span,
+                    ));
+                }
+                continue;
+            }
             for bound in &gp.bounds {
                 let trait_key = self.resolve_trait_target(from_mod, None, bound, gp.span)?;
                 if !self.implements_trait(&trait_key, cty) {

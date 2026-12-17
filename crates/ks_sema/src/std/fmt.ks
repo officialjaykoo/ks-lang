@@ -50,6 +50,35 @@ fn __fmt_i64(val: i64, inout buf: String) {
     }
 }
 
+fn __fmt_u128_base(val: u128, base: u128, upper: bool, inout buf: String) {
+    if val == 0u128 {
+        buf.push('0')
+        return
+    }
+    var tmp: Array[u8, 128] = Array.filled(0u8)
+    var n: usize = 0usize
+    var v = val
+    while v > 0u128 {
+        let d = (v % base).wrapping_to_u8()
+        let ch: u8 = if d < 10u8 {
+            48u8 + d
+        } else if upper {
+            55u8 + d
+        } else {
+            87u8 + d
+        }
+        tmp[n] = ch
+        n += 1usize
+        v = v / base
+    }
+    buf.buf.reserve(n)
+    var i = n
+    while i > 0usize {
+        i -= 1usize
+        buf.buf.push(tmp[i])
+    }
+}
+
 fn __fmt_u128(val: u128, inout buf: String) {
     if val == 0u128 {
         buf.push('0')

@@ -766,6 +766,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 Ok(None)
             }
+            Builtin::CompileError => {
+                self.builder.build_call(self.llvm_trap, &[], "").map_err(b_err)?;
+                Ok(None)
+            }
             Builtin::Assert => {
                 let HirArg::Value(cond_e) = &args[0] else { unreachable!() };
                 let c = self.lower_expr(cond_e)?.unwrap().into_int_value();

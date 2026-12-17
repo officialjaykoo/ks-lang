@@ -74,10 +74,67 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             ExprKind::Try(inner) => self.check_try_expr(inner, span),
             ExprKind::Ident(name) => self.check_ident_expr(expr, name, expected, span),
-            ExprKind::TypeApp { name, .. } => Err(err(
-                format!("unexpected type application `{name}[...]` as value"),
-                span,
-            )),
+            ExprKind::TypeApp { name, type_args } => {
+                // Uppercase comptime constant array indexing (`SQUARES[5usize]`) parses as `TypeApp`.
+                if type_args.len() == 1
+                    && let Some((Ty::Array { elem, len }, crate::comptime::ComptimeVal::Array(elems))) =
+                        self.mono
+                            .lookup_comptime_const(self.mod_id, None, name, span)?
+                {
+                    let idx_opt = match &type_args[0] {
+                        TypeArg::ConstInt(n, _) => Some(*n as usize),
+                        TypeArg::ConstExpr(e) => {
+                            let (_, v) = super::comptime_eval::eval_comptime_expr(
+                                self.mono,
+                                self.mod_id,
+                                self.subst,
+                                e,
+                                Some(&Ty::Usize),
+                            )?;
+                            v.as_usize()
+                        }
+                        TypeArg::Type(t) => {
+                            if let ks_syntax::TypeExprKind::Named {
+                                qualifier: None,
+                                name: idx_name,
+                                args: sub_a,
+                            } = &t.kind
+                                && sub_a.is_empty()
+                            {
+                                if let Some(Ty::Comptime(v)) = self.subst.get(idx_name) {
+                                    v.as_usize()
+                                } else if let Some((_, v)) = self.mono.lookup_comptime_const(
+                                    self.mod_id,
+                                    None,
+                                    idx_name,
+                                    t.span,
+                                )? {
+                                    v.as_usize()
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        }
+                    };
+                    if let Some(idx) = idx_opt {
+                        if idx >= len {
+                            return Err(err(
+                                format!(
+                                    "comptime error: array index {idx} out of bounds for `{name}` (len {len})"
+                                ),
+                                span,
+                            ));
+                        }
+                        return Ok(elems[idx].to_hir_expr(&elem, span));
+                    }
+                }
+                Err(err(
+                    format!("unexpected type application `{name}[...]` as value"),
+                    span,
+                ))
+            }
             ExprKind::Field { base, field } => {
                 self.check_field_expr(expr, base, field, expected, span)
             }
@@ -157,6 +214,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ty,
                     span,
                 })
+            }
+            ExprKind::Comptime(b) => {
+                let (ty, val) = super::comptime_eval::eval_comptime_block(
+                    self.mono,
+                    self.mod_id,
+                    self.subst,
+                    b,
+                    expected,
+                )
+                .map_err(|e| super::comptime_eval::refine_runtime_var_error(self, e, span))?;
+                Ok(val.to_hir_expr(&ty, span))
             }
             ExprKind::Return(val) => self.check_return(val.as_deref(), span),
             ExprKind::Break => {
@@ -451,6 +519,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             });
         }
+        if let Some(Ty::Comptime(val)) = self.subst.get(name) {
+            let ty = val.inferred_ty();
+            return Ok(val.to_hir_expr(&ty, span));
+        }
+        if let Some((cty, cval)) =
+            self.mono
+                .lookup_comptime_const(self.mod_id, None, name, span)?
+        {
+            return Ok(cval.to_hir_expr(&cty, span));
+        }
         if let Some((ename, vidx)) = prelude_variant(name) {
             return self.check_unit_enum_variant(PRELUDE_MOD, ename, &[], vidx, expected, span);
         }
@@ -486,6 +564,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        // 0. Module-qualified comptime constant: `mod.CONST`
+        if let ExprKind::Ident(mname) = &base.kind
+            && self.lookup_local(mname).is_none()
+            && let Some((cty, cval)) =
+                self.mono
+                    .lookup_comptime_const(self.mod_id, Some(mname), field, span)?
+        {
+            return Ok(cval.to_hir_expr(&cty, span));
+        }
         // 1. `mod.Enum.Variant` or `Enum.Variant` or `Enum[T].Variant`
         let enum_target: Option<(usize, String, &[TypeArg])> = match &base.kind {
             ExprKind::Ident(ename) => {
@@ -704,7 +791,36 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if c.ty != Ty::Bool {
             return Err(err("`if` condition must be `bool`", cond.span));
         }
+        // Constant-fold compile-time `if` conditions (e.g. from `comptime` parameters),
+        // skipping type-checking of the dead branch.
+        if hir_expr_is_pure_const(&c) {
+            let mut eval =
+                crate::comptime::ComptimeEval::new(&self.mono.functions, &self.mono.fn_is_prelude);
+            if let Ok(crate::comptime::ComptimeVal::Bool(taken)) =
+                eval.eval_expr(&c, &mut Vec::new())
+            {
+                if taken {
+                    let tb = self.check_block(then_block, expected)?;
+                    let ty = tb.ty.clone();
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Block(tb),
+                        ty,
+                        span,
+                    });
+                } else if let Some(eb) = else_branch {
+                    return self.check_expr(eb, expected);
+                } else {
+                    return Ok(HirExpr {
+                        kind: HirExprKind::UnitLit,
+                        ty: Ty::Unit,
+                        span,
+                    });
+                }
+            }
+        }
         let saved_moved = self.moved.clone();
+        let prev_branch = self.in_runtime_branch;
+        self.in_runtime_branch = true;
         let tb = self.check_block(then_block, expected)?;
         let then_moved = self.moved.clone();
 
@@ -716,6 +832,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let he = self.check_expr(e, exp_else)?;
                 let else_div = super::stmts::hir_expr_diverges(&he);
                 if !then_div && !else_div && he.ty != tb.ty {
+                    self.in_runtime_branch = prev_branch;
                     return Err(err(
                         format!(
                             "`if`/`else` branch mismatch: `{}` vs `{}`",
@@ -730,6 +847,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             None => (None, Ty::Unit),
         };
+        self.in_runtime_branch = prev_branch;
         let else_div = eb.as_deref().is_some_and(super::stmts::hir_expr_diverges);
         for i in 0..saved_moved.len() {
             self.moved[i] = match (then_div, else_div) {
@@ -785,5 +903,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: expected_ret,
             span,
         })
+    }
+}
+
+fn hir_expr_is_pure_const(e: &HirExpr) -> bool {
+    match &e.kind {
+        HirExprKind::BoolLit(_)
+        | HirExprKind::IntLit(_)
+        | HirExprKind::U8Lit(_)
+        | HirExprKind::UsizeLit(_)
+        | HirExprKind::IntVal(_)
+        | HirExprKind::FloatLit(_)
+        | HirExprKind::CharLit(_)
+        | HirExprKind::StrLit(_)
+        | HirExprKind::UnitLit => true,
+        HirExprKind::Unary { expr, .. } => hir_expr_is_pure_const(expr),
+        HirExprKind::Binary { lhs, rhs, .. } => {
+            hir_expr_is_pure_const(lhs) && hir_expr_is_pure_const(rhs)
+        }
+        HirExprKind::Cast { expr, .. } => hir_expr_is_pure_const(expr),
+        _ => false,
     }
 }

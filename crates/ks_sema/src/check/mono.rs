@@ -55,6 +55,10 @@ pub(super) struct MonoContext<'a> {
     pub(super) enum_defs: HashMap<(usize, String), (bool, &'a EnumDef)>,
     pub(super) trait_defs: HashMap<(usize, String), (bool, &'a TraitDef)>,
     pub(super) fn_defs: HashMap<(usize, String), (bool, bool, &'a FnDef)>,
+    /// Module-level `comptime let` constants: `(mod_id, name) -> (is_pub, ty, val)`.
+    pub(super) comptime_consts: HashMap<(usize, String), (bool, Ty, crate::comptime::ComptimeVal)>,
+    /// Names of module-level `comptime let` declarations registered in Pass 1 (for visibility checks).
+    pub(super) comptime_const_vis: HashMap<(usize, String), bool>,
     pub(super) impl_defs: HashMap<TargetKey, Vec<(usize, &'a ImplDef)>>,
     pub(super) trait_impls: HashMap<((usize, String), TargetKey), (usize, &'a ImplDef)>,
     /// Per-module unqualified user enum variant name -> owning enum name (for suggestion diagnostics).
@@ -71,6 +75,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) fn_sigs: Vec<FnSig>,
     pub(super) fn_insts: HashMap<(usize, String, Vec<Ty>), usize>,
     pub(super) functions: Vec<Option<HirFn>>,
+    pub(super) fn_is_prelude: Vec<bool>,
     pub(super) closures: Vec<HirClosure>,
     pub(super) worklist: VecDeque<MonoTask<'a>>,
 }
@@ -83,6 +88,8 @@ impl<'a> MonoContext<'a> {
             enum_defs: HashMap::new(),
             trait_defs: HashMap::new(),
             fn_defs: HashMap::new(),
+            comptime_consts: HashMap::new(),
+            comptime_const_vis: HashMap::new(),
             impl_defs: HashMap::new(),
             trait_impls: HashMap::new(),
             user_variant_owner: HashMap::new(),
@@ -95,6 +102,7 @@ impl<'a> MonoContext<'a> {
             fn_sigs: Vec::new(),
             fn_insts: HashMap::new(),
             functions: Vec::new(),
+            fn_is_prelude: Vec::new(),
             closures: Vec::new(),
             worklist: VecDeque::new(),
         }
@@ -123,9 +131,10 @@ impl<'a> MonoContext<'a> {
                 format!("fn_{}_r_{}", ps.join("_"), self.mangle_ty(ret))
             }
             Ty::BoxedFn { params, ret } => {
-                let ps: Vec<String> = params.iter().map(|p| self.mangle_ty(p)).collect();
+                let ps: Vec<String> = params.iter().map(|p| p.display(&self.structs, &self.enums)).collect();
                 format!("boxfn_{}_r_{}", ps.join("_"), self.mangle_ty(ret))
             }
+            Ty::Comptime(v) => v.mangle_suffix(),
             _ => unreachable!(),
         }
     }
@@ -225,6 +234,9 @@ impl<'a> MonoContext<'a> {
                             TypeArg::ConstInt(_, s) => {
                                 return Err(err(format!("argument to `{name}` must be a type"), *s));
                             }
+                            TypeArg::ConstExpr(e) => {
+                                return Err(err(format!("argument to `{name}` must be a type"), e.span));
+                            }
                         };
                         if elem.is_slice_view() {
                             return Err(err(
@@ -253,6 +265,9 @@ impl<'a> MonoContext<'a> {
                             TypeArg::ConstInt(_, s) => {
                                 return Err(err("first argument to `Array` must be a type", *s));
                             }
+                            TypeArg::ConstExpr(e) => {
+                                return Err(err("first argument to `Array` must be a type", e.span));
+                            }
                         };
                         if elem.is_slice_view() {
                             return Err(err(
@@ -263,15 +278,7 @@ impl<'a> MonoContext<'a> {
                                 ty.span,
                             ));
                         }
-                        let len = match &args[1] {
-                            TypeArg::ConstInt(n, _) => *n as usize,
-                            TypeArg::Type(t) => {
-                                return Err(err(
-                                    "second argument to `Array` must be a constant integer",
-                                    t.span,
-                                ));
-                            }
-                        };
+                        let len = self.resolve_array_len(from_mod, &args[1], subst)?;
                         return Ok(Ty::Array {
                             elem: Box::new(elem),
                             len,
@@ -310,6 +317,94 @@ impl<'a> MonoContext<'a> {
         }
     }
 
+    pub(super) fn lookup_comptime_const(
+        &self,
+        from_mod: usize,
+        qualifier: Option<&str>,
+        name: &str,
+        span: Span,
+    ) -> Result<Option<(Ty, crate::comptime::ComptimeVal)>, SemaError> {
+        if let Some(q) = qualifier {
+            let Some(target_mod) = self.lookup_imported_mod(from_mod, q) else {
+                return Ok(None);
+            };
+            if let Some((is_pub, ty, val)) = self.comptime_consts.get(&(target_mod, name.to_string())) {
+                self.check_visibility(from_mod, target_mod, *is_pub, "comptime constant", name, span)?;
+                return Ok(Some((ty.clone(), val.clone())));
+            }
+            return Ok(None);
+        }
+        if let Some((_, ty, val)) = self.comptime_consts.get(&(from_mod, name.to_string())) {
+            return Ok(Some((ty.clone(), val.clone())));
+        }
+        if let Some((target_mod, orig_name)) = self.mod_scopes[from_mod].imported_items.get(name)
+            && let Some((_, ty, val)) = self.comptime_consts.get(&(*target_mod, orig_name.clone()))
+        {
+            return Ok(Some((ty.clone(), val.clone())));
+        }
+        Ok(None)
+    }
+
+    fn resolve_array_len(
+        &mut self,
+        from_mod: usize,
+        arg: &TypeArg,
+        subst: &HashMap<String, Ty>,
+    ) -> Result<usize, SemaError> {
+        match arg {
+            TypeArg::ConstInt(n, _) => Ok(*n as usize),
+            TypeArg::ConstExpr(e) => {
+                let (_, val) = super::comptime_eval::eval_comptime_expr(
+                    self,
+                    from_mod,
+                    subst,
+                    e,
+                    Some(&Ty::Usize),
+                )?;
+                val.as_usize().ok_or_else(|| {
+                    err(
+                        "comptime error: `Array` length must evaluate to a non-negative integer",
+                        e.span,
+                    )
+                })
+            }
+            TypeArg::Type(t) => {
+                if let TypeExprKind::Named {
+                    qualifier,
+                    name,
+                    args,
+                } = &t.kind
+                    && args.is_empty()
+                {
+                    if qualifier.is_none()
+                        && let Some(Ty::Comptime(v)) = subst.get(name)
+                    {
+                        return v.as_usize().ok_or_else(|| {
+                            err(
+                                format!("comptime error: `Array` length `{name}` must be a non-negative integer"),
+                                t.span,
+                            )
+                        });
+                    }
+                    if let Some((_, v)) =
+                        self.lookup_comptime_const(from_mod, qualifier.as_deref(), name, t.span)?
+                    {
+                        return v.as_usize().ok_or_else(|| {
+                            err(
+                                format!("comptime error: `Array` length `{name}` must be a non-negative integer"),
+                                t.span,
+                            )
+                        });
+                    }
+                }
+                Err(err(
+                    "second argument to `Array` must be a constant integer or comptime value",
+                    t.span,
+                ))
+            }
+        }
+    }
+
     pub(super) fn resolve_type_args(
         &mut self,
         from_mod: usize,
@@ -319,12 +414,33 @@ impl<'a> MonoContext<'a> {
         let mut out = Vec::with_capacity(args.len());
         for a in args {
             match a {
-                TypeArg::Type(t) => out.push(self.resolve_type(from_mod, t, subst)?),
-                TypeArg::ConstInt(_, s) => {
-                    return Err(err(
-                        "const generic arguments are only supported on `Array`",
-                        *s,
-                    ));
+                TypeArg::Type(t) => {
+                    // Check if a bare identifier refers to a comptime constant rather than a type.
+                    if let TypeExprKind::Named {
+                        qualifier,
+                        name,
+                        args: sub_args,
+                    } = &t.kind
+                        && sub_args.is_empty()
+                        && !(qualifier.is_none() && subst.contains_key(name))
+                        && let Some((_, val)) =
+                            self.lookup_comptime_const(from_mod, qualifier.as_deref(), name, t.span)?
+                    {
+                        out.push(Ty::Comptime(Box::new(val)));
+                        continue;
+                    }
+                    out.push(self.resolve_type(from_mod, t, subst)?);
+                }
+                TypeArg::ConstInt(n, _) => {
+                    out.push(Ty::Comptime(Box::new(crate::comptime::ComptimeVal::UInt {
+                        val: *n as u128,
+                        ty: Ty::Usize,
+                    })));
+                }
+                TypeArg::ConstExpr(e) => {
+                    let (_, val) =
+                        super::comptime_eval::eval_comptime_expr(self, from_mod, subst, e, None)?;
+                    out.push(Ty::Comptime(Box::new(val)));
                 }
             }
         }
@@ -536,6 +652,88 @@ impl<'a> MonoContext<'a> {
         Ok(fn_id)
     }
 
+    pub(super) fn instantiate_fn_with_comptime(
+        &mut self,
+        mod_id: usize,
+        name: &str,
+        type_args: Vec<Ty>,
+        comptime_param_vals: Vec<(String, crate::comptime::ComptimeVal)>,
+        span: Span,
+    ) -> Result<usize, SemaError> {
+        let mut key_args = type_args.clone();
+        for (_, v) in &comptime_param_vals {
+            key_args.push(Ty::Comptime(Box::new(v.clone())));
+        }
+        let key = (mod_id, name.to_string(), key_args.clone());
+        if let Some(&id) = self.fn_insts.get(&key) {
+            return Ok(id);
+        }
+        let (_, is_test, def) = *self
+            .fn_defs
+            .get(&(mod_id, name.to_string()))
+            .ok_or_else(|| err(format!("undefined function `{name}`"), span))?;
+        if type_args.len() != def.generics.len() {
+            return Err(err(
+                format!(
+                    "function `{name}` expects {} type argument(s), got {}",
+                    def.generics.len(),
+                    type_args.len()
+                ),
+                span,
+            ));
+        }
+        self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
+        let mut subst = HashMap::new();
+        for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
+            subst.insert(gp.name.clone(), ty.clone());
+        }
+        for (pname, val) in &comptime_param_vals {
+            subst.insert(pname.clone(), Ty::Comptime(Box::new(val.clone())));
+        }
+        let mut params = Vec::new();
+        for p in &def.params {
+            if p.conv == ks_syntax::ParamConv::Comptime {
+                continue;
+            }
+            let ty = self.resolve_type(mod_id, &p.ty, &subst)?;
+            params.push((p.conv, ty));
+        }
+        let ret_ty = match &def.ret_ty {
+            Some(t) => self.resolve_type(mod_id, t, &subst)?,
+            None => Ty::Unit,
+        };
+        if mod_id != PRELUDE_MOD && self.ty_is_second_class(&ret_ty) {
+            return Err(err(
+                format!(
+                    "`{}` is second-class and cannot be returned from function `{name}`",
+                    ret_ty.display(&self.structs, &self.enums)
+                ),
+                def.span,
+            ));
+        }
+        if is_test && (!params.is_empty() || ret_ty != Ty::Unit || !def.generics.is_empty()) {
+            return Err(err(
+                "`@test` functions must take no parameters, no generics, and return `()`",
+                def.span,
+            ));
+        }
+        let base = self.mod_prefixed_name(mod_id, name);
+        let mangled_name = self.mangle_name(&base, &key_args);
+        let fn_id = self.fn_sigs.len();
+        self.fn_sigs.push(FnSig { params, ret_ty });
+        self.functions.push(None);
+        self.fn_insts.insert(key, fn_id);
+        self.worklist.push_back(MonoTask {
+            fn_id,
+            mod_id,
+            mangled_name,
+            is_test: is_test && mod_id == 1,
+            body: MonoBody::Fn(def),
+            subst,
+        });
+        Ok(fn_id)
+    }
+
     pub(super) fn instantiate_inherent_method(
         &mut self,
         from_mod: usize,
@@ -689,9 +887,28 @@ impl<'a> MonoContext<'a> {
                             }
                         }
                     }
-                    Ty::Array { elem, .. } if name == "Array" => {
+                    Ty::Array { elem, len } if name == "Array" => {
                         if let Some(TypeArg::Type(t)) = args.first() {
                             self.unify_type_expr(t, elem, generic_names, inferred);
+                        }
+                        if let Some(TypeArg::Type(TypeExpr {
+                            kind:
+                                TypeExprKind::Named {
+                                    qualifier: None,
+                                    name: n,
+                                    args: sub_a,
+                                },
+                            ..
+                        })) = args.get(1)
+                            && sub_a.is_empty()
+                            && generic_names.iter().any(|g| g == n)
+                        {
+                            inferred.entry(n.clone()).or_insert_with(|| {
+                                Ty::Comptime(Box::new(crate::comptime::ComptimeVal::UInt {
+                                    val: *len as u128,
+                                    ty: Ty::Usize,
+                                }))
+                            });
                         }
                     }
                     Ty::Slice(elem) if name == "Slice" => {

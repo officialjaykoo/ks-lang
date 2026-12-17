@@ -97,10 +97,40 @@ impl Parser {
     ) -> Result<(Vec<TypeArg>, crate::lexer::Span), ParseError> {
         let mut args = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
+            let next_is_expr_op = matches!(
+                self.peek_at(1).kind,
+                TokenKind::Plus
+                    | TokenKind::Minus
+                    | TokenKind::Star
+                    | TokenKind::Slash
+                    | TokenKind::Percent
+                    | TokenKind::EqEq
+                    | TokenKind::BangEq
+                    | TokenKind::Lt
+                    | TokenKind::LtEq
+                    | TokenKind::Gt
+                    | TokenKind::GtEq
+                    | TokenKind::AndAnd
+                    | TokenKind::OrOr
+                    | TokenKind::LParen
+            );
             match self.peek().kind {
-                TokenKind::IntLit(v, _) => {
+                TokenKind::IntLit(v, _) if !next_is_expr_op => {
                     let s = self.bump().span;
                     args.push(TypeArg::ConstInt(v as u64, s));
+                }
+                TokenKind::IntLit(_, _)
+                | TokenKind::True
+                | TokenKind::False
+                | TokenKind::CharLit(_)
+                | TokenKind::StrLit(_)
+                | TokenKind::Minus
+                | TokenKind::Bang
+                | TokenKind::Comptime => {
+                    args.push(TypeArg::ConstExpr(self.parse_expr()?));
+                }
+                TokenKind::Ident(_) if next_is_expr_op => {
+                    args.push(TypeArg::ConstExpr(self.parse_expr()?));
                 }
                 _ => {
                     args.push(TypeArg::Type(self.parse_type_expr()?));

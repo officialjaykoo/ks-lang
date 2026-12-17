@@ -124,3 +124,4 @@ KS-Lang shares no code with marmot.
 | Rust `core::fmt`, `format_args!`, `serde`/`#[derive]` | Buffer-writing `Show`/`Debug` traits, compile-time format-string lowering, and AST-level `@derive` impl expansion before type/coherence checking |
 | Zig `std.fmt` | Compile-time format-specifier parsing (`width`, `precision`, `align`, `fill`, `x`/`X`/`b`, `?`) with zero runtime format parser |
 | Swift `CustomStringConvertible` / `CustomDebugStringConvertible` | Clean split between user-facing `Show` and developer-facing `Debug` |
+| Zig `comptime` / `@compileError`, Rust CTFE / const generics, C++ `constexpr` limits | HIR-level `comptime` interpreter, `comptime` parameters/generics feeding monomorphization, `compile_error("...")`, and deterministic step/recursion limits (`E0029`/`E0030`) |
