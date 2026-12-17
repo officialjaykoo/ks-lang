@@ -7,7 +7,7 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 - **Stage 0, partly done.** The repo, docs (draft v0) and toolchain are done. The benchmark harness and allocator choice are not started.
 - `ksc` has no language features. `ksc version` prints the LLVM version. `ksc smoke -o x.exe [--emit-llvm]` builds a fixed module through LLVM 23.1.8, runs O3, emits an object, and links a native exe that prints `5050`.
 - Only test: `cargo test -p ksc --test smoke` (passes).
-- `docs/SPEC.md` is synced to the owner's spec doc rev 22 (draft v1). Strings, async (`io: Io`, `task_group`, Io names, backends) and closures are decided; only benchmark-decided details remain.
+- `docs/SPEC.md` is updated with J's spec decisions (primitive types, `Array[T, N]`, tuples, `Slice[T]`/`SliceMut[T]`/`Str` second-class rules, method receivers, `Drop`, `defer`/`errdefer`, and stage 2 FFI). Strings, async (`io: Io`, `task_group`, Io names, backends) and closures are decided; only benchmark-decided details and a few syntax proposals remain.
 - Toolchain: Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps
@@ -21,10 +21,9 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 1. **Gate baseline.** Do gates compare against idiomatic safe Rust or the fastest known Rust? Proposal: gate on safe Rust and always report both.
 2. **Data-parallel group.** Which benchmarks count toward the ≥ 1.20× target? Proposal: spectral-norm, mandelbrot, matmul, SoA particles, histogram/prefix sum, parallel reduce/sort (ROADMAP table).
-3. **SPEC proposals:** `//` comments only; the Go-style newline rule; construction with `Point(x: 1.0, y: 2.0)`; the postfix `[...]` disambiguated by name resolution; `xs.push(x)` without `&` for verb methods; numeric conversions as `to_f64()` / `try_to_i32()`; the keyword list (now including `task_group`, `select`, `cancel_shield`, `timeout`, `defer`); the stage 1 type set.
-4. **`defer`:** the async cancellation rule refers to `defer` blocks, but the spec does not define `defer` yet. Proposal: specify it in stage 1.
-5. **License** for the public repo (none chosen; MIT OR Apache-2.0 would match Rust).
-6. **Regression threshold** for flagging: proposal 3%.
+3. **SPEC proposals:** `//` comments only; the Go-style newline rule; construction with `Point(x: 1.0, y: 2.0)`; the postfix `[...]` disambiguated by name resolution; numeric conversions as `to_f64()` / `try_to_i32()`; the keyword list.
+4. **License** for the public repo (none chosen; MIT OR Apache-2.0 would match Rust).
+5. **Regression threshold** for flagging: proposal 3%.
 
 The string API, async syntax and closure syntax were decided in spec rev 22.
 
@@ -35,6 +34,11 @@ The string API, async syntax and closure syntax were decided in spec rev 22.
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: spec decisions (types, slices, receivers, Drop, defer/errdefer, FFI)
+- Updated `docs/SPEC.md` with confirmed decisions: `i32` in closure examples (no `Int`); lowercase `Copy` primitive types (`i8`–`i128`, `u8`–`u128`, `isize`/`usize`, `f32`/`f64` with `@relaxed`, `bool`, `char`, `()`), `Array[T, N]`, tuples `(A, B)`, and literal defaults (`i64`, `f64`); second-class `Slice[T]`, `SliceMut[T]`, and `Str` (struct fields use `String`); method receiver conventions (`self`, `inout self`, `sink self`) and `list.push(x)` without `&`; `Drop` destructors (reverse declaration order, not `Copy`); `defer` and `errdefer` semantics; stage 2 FFI (`extern "C" fn` inside `unsafe`, `@export("name")`).
+- Removed the `defer` open question from `docs/HANDOFF.md` and updated remaining proposals.
+- Added `GEMINI.md` at the repo root directing Gemini to follow `AGENTS.md`.
 
 ### 2026-12-17: spec sync to rev 22
 - Synced `docs/SPEC.md` to the owner's spec doc rev 22, read directly: memory items 12 (structured concurrency), 13 (regions and parallelism) and 15 (cache layout, stage 3); new sections §9 Async (with Io names and backends), §10 Strings, §11 Closures and §12 Research references; §13 lists the remaining benchmark-decided details. The region example now follows the source (`Tree.new() in r`). Closure examples use `i32` where the source writes `Int`.

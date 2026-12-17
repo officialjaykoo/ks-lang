@@ -17,8 +17,8 @@ The syntax follows no existing language. It is held to four tests:
 - **Comments** (*proposal*): `//` to end of line; `///` is a doc comment. There are no block comments, which keeps the lexer trivially LL(1).
 - **No semicolons.** A newline ends a statement when the last token on the line can end an expression: an identifier, a literal, `)`, `]`, `}`, `?`, or one of `return`, `break`, `continue`. Newlines are ignored inside `( )` and `[ ]`. A line cannot continue the previous expression by starting with a binary operator. Put the operator at the end of the line instead (*proposal*, Go-style).
 - An opening `{` must be on the same line as the construct it belongs to (`fn`, `if`, `for`, `match`, `type`, ...).
-- **Keywords** (*proposal*, minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout sink region unsafe comptime vector par task_group select cancel_shield timeout defer self Self true false`. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9. `defer` is referenced by the cancellation rule in §9; its exact semantics are specified in stage 1.
-- **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`, *proposal*); floats `1.0`, `2.5e-3`; `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
+- **Keywords** (*proposal*, minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout sink region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer self Self true false`. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
+- **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`, *proposal*) — integer literals default to `i64` when context cannot decide; floats `1.0`, `2.5e-3` (default `f64`); `char` literals `'a'` (one Unicode scalar, 4 bytes); `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
 
 ## 3. Syntax
 
@@ -41,8 +41,8 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Absence | `Option[T]` | No null |
 | Compile time | `comptime n: usize`, `comptime { ... }` | Replaces most macros |
 | Regions | `region r { let t = Tree.new() in r }` | Freed in bulk at block end |
-| Low level | `unsafe { ... }`, `*T` | Raw pointers only inside `unsafe` |
-| Attributes | `@inline`, `@soa`, `@relaxed`, `@c` | All optimization directives start with `@` |
+| Low level | `unsafe { ... }`, `*T`, `extern "C" fn` | Raw pointers and FFI only inside `unsafe` (FFI in stage 2) |
+| Attributes | `@inline`, `@soa`, `@relaxed`, `@c`, `@export("name")` | All optimization and ABI directives start with `@` |
 | Modules | file = module, `use std.io`, `pub` | Paths use `.` |
 
 **Rules**
@@ -52,7 +52,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 - Operator overloading exists only through the numeric traits (`Add`, `Sub`, `Mul`, `Div`, `Neg`, ...).
 - **Construction** (*proposal*): struct values are built with call syntax and named fields, `Point(x: 1.0, y: 2.0)`, the same shape as enum variants such as `Circle(r: 1.0)`. This avoids the `if x == S { ... }` ambiguity of brace literals and keeps the grammar LL(1).
 - **Bracket after an expression** (*proposal*): `name[...]` parses as a postfix bracket. Name resolution decides whether it is a type-argument list (`max[i32](a, b)`) or an index (`xs[i]`). Inside the brackets, types and expressions share one grammar (`TypeOrExpr`).
-- **Method receivers** follow the parameter conventions: `fn len(self) -> usize` reads, and `fn push(inout self, sink x: T)` mutates. A mutating method call is written `xs.push(x)` with no `&` (*proposal*): the verb name already shows the mutation (§5), and `xs` must be a `var` or an `inout` parameter.
+- **Method receivers** follow the parameter conventions: `fn len(self) -> usize` reads, `fn push(inout self, sink x: T)` mutates, and `fn into_bytes(sink self)` consumes `self`. A mutating method call is written `list.push(x)` with no `&` marker: the verb name already shows the mutation (§5), and `list` must be a `var` or an `inout` parameter.
 
 **Grammar sketch** (*proposal*, EBNF; `NL` is a statement-ending newline):
 
@@ -74,7 +74,8 @@ impl_def    = "impl" [ generics ] path [ "for" type ] "{" { fn_def NL } "}" ;
 block       = "{" { stmt NL } [ expr ] "}" ;
 stmt        = ( "let" | "var" ) pattern [ ":" type ] "=" expr [ "in" ident ]   (* in r: allocate in region r *)
             | ( [ "vector" | "par" ] "for" ) pattern "in" expr block
-            | "while" expr block | "region" ident block | "task_group" ident block | expr ;
+            | "while" expr block | "region" ident block | "task_group" ident block
+            | "defer" ( block | stmt ) | "errdefer" block | expr ;
 expr        = "if" expr block [ "else" ( block | expr ) ]
             | "match" expr "{" { arm } "}" | "loop" block | "unsafe" block | "comptime" block
             | "cancel_shield" block | "timeout" "(" expr ")" block | "select" "{" { arm } "}"
@@ -116,19 +117,24 @@ fn main() -> Result[(), Error] {
 }
 ```
 
-## 4. Types (*proposal* for the stage 1 set)
+## 4. Types
 
-- Integers `i8 i16 i32 i64 i128`, `u8 u16 u32 u64 u128`, `isize usize`; floats `f32 f64`; `bool`; the unit type `()`.
-- `Copy` types (numbers, `bool`, small structs with no heap ownership) copy implicitly. Everything else moves.
-- Fixed arrays `[T; N]` with `comptime N` (*proposal*); `List[T]`, `Map[K, V]`, `Box[T]`, `Rc[T]`, `Arc[T]`, `Pool[T]`, `Option[T]`, `Result[T, E]`.
-- SIMD vector types are portable, parameterized by element type and lane count. The exact spelling is decided in stage 3; the owner's draft writes `vec<f32, 8>`, which in KS-Lang bracket syntax would be `Vec[f32, 8]`.
-- Strings: `String` (owned), `Str` (view), `Bytes` (unvalidated data), `Format` (non-allocating format value); see §10.
-- Function types: `fn(i32) -> i32`; escaping closures are `Box[fn(i32) -> i32]`; see §11.
-- Async: `Io` (trait), `Task[T]`, `Duration`, `Instant`, `Channel[T]`, `IoError`; see §9.
+- **Primitive types** (lowercase — the only exception to PascalCase, and all `Copy`):
+  - Integers: `i8 i16 i32 i64 i128`, `u8 u16 u32 u64 u128`, `isize usize` (indexes and lengths are `usize`). Integer literals default to `i64` when context cannot decide.
+  - Floats: `f32 f64` (default `f64` for float literals; fast math is enabled only via `@relaxed`).
+  - Other primitives: `bool`, `char` (one Unicode scalar, 4 bytes), and the unit type `()`.
+- **Compound value types:** `Array[T, N]` (fixed array with `comptime N`, using generic notation to avoid semicolons; `Copy` if `T` is `Copy`) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
+- **`Copy` and `Drop`:** `Copy` types (primitives, `Array[T, N]` of `Copy` elements, tuples of `Copy` elements, and small structs with no heap ownership) copy implicitly. Everything else moves. A `Drop` type cannot be `Copy`.
+- **Standard containers:** `List[T]`, `Map[K, V]`, `Box[T]`, `Rc[T]`, `Arc[T]`, `Pool[T]`, `Option[T]`, `Result[T, E]`.
+- **Second-class views:** `Slice[T]` (read) and `SliceMut[T]` (mutate), obtained via `list.as_slice()` or `list[a..b]`. They can be passed as parameters, but cannot be stored or returned. `Str` is also second-class; struct fields use `String`.
+- **SIMD vector types** are portable, parameterized by element type and lane count. The exact spelling is decided in stage 3; the owner's draft writes `vec<f32, 8>`, which in KS-Lang bracket syntax would be `Vec[f32, 8]`.
+- **Strings:** `String` (owned), `Str` (second-class view), `Bytes` (unvalidated data), `Format` (non-allocating format value); see §10.
+- **Function types:** `fn(i32) -> i32`; escaping closures are `Box[fn(i32) -> i32]`; see §11.
+- **Async:** `Io` (trait), `Task[T]`, `Duration`, `Instant`, `Channel[T]`, `IoError`; see §9.
 
 ## 5. Naming rules
 
-Names show cost. The casing is the form models have seen most: types in PascalCase, everything else in snake_case.
+Names show cost. The casing is the form models have seen most: types in PascalCase (with primitive types in §4 as the only lowercase exception), everything else in snake_case.
 
 | Item | Case | Example |
 |---|---|---|
@@ -169,9 +175,15 @@ The default is value semantics. There is no GC and no default reference counting
 1. **Values.** Every variable holds a value. Assignment moves, and using a variable after it has been moved is a compile error. Only small types with the `Copy` trait copy implicitly: numbers and small structs with no pointers.
 2. **Deep copies are explicit.** A value that owns heap memory is copied only with `x.copy()`. There is no implicit deep copy.
 3. **Three parameter conventions.** `let` (the default, read-only), `inout` (exclusive mutation) and `sink` (takes ownership). The compiler chooses whether a value is passed in registers or by pointer.
-4. **References are second-class.** A reference cannot be stored in a struct or returned, so no lifetime annotations are needed. The exceptions are the subscript `list[i]` and `as_` views. They read or mutate in place without copying, but only within the statement where they appear.
+4. **References are second-class.** A reference cannot be stored in a struct or returned, so no lifetime annotations are needed. `Slice[T]` (read) and `SliceMut[T]` (mutate) — obtained via `list.as_slice()` or `list[a..b]` — as well as `Str` (§10) and subscript `list[i]` / `as_` views, can be passed as parameters or used in place without copying, but cannot be stored or returned. Struct fields use owned types such as `String` or `List[T]`.
 5. **Exclusivity.** In one call, an `inout` argument may not overlap any other argument. The compiler proves this at compile time; if it cannot, that is a compile error. Two elements of the same array are handled by methods such as `swap(i, j)`.
-6. **Heap containers.** `Box[T]`, `List[T]` and `Map[K, V]` each have a single owner and are freed at the end of their scope, in reverse order of declaration.
+6. **Heap containers and destructors.** `Box[T]`, `List[T]` and `Map[K, V]` each have a single owner and are freed at the end of their scope, in reverse order of declaration. Custom destructors implement the `Drop` trait:
+   ```
+   impl Drop for File {
+       fn drop(inout self) { ... }
+   }
+   ```
+   `drop` is called automatically at scope exit in reverse declaration order and is never called directly. A `Drop` type cannot be `Copy`.
 7. **Sharing is explicit.** Use `Rc[T]` (one thread) or `Arc[T]` (many threads) only when several places must hold the same value. Mutating through one writes in place if it is the only holder and copies otherwise (copy-on-write).
 8. **Regions.** Values created `in r` inside `region r { ... }` are all freed at the end of the block. A value escaping the region is a compile error. Use regions for trees, ASTs and temporary computation.
 9. **Graphs and cycles.** Use indices instead of pointers. The standard library provides `Pool[T]`, which hands out generational handles.
@@ -182,7 +194,7 @@ The default is value semantics. There is no GC and no default reference counting
 14. **Layout.** The compiler reorders struct fields. With `@soa`, a `List` of that type is stored as one array per field, and the code does not change.
 15. **Cache layout (stage 3).** `@cold` splits rarely used fields from hot ones, `@align(64)` aligns to a cache line, and per-task padding prevents false sharing. Which of these become defaults is decided by stage 3 benchmarks.
 16. **Allocator.** The global allocator is chosen by stage 0 benchmarks; mimalloc is a candidate. Containers can take a different allocator. Out of memory aborts.
-17. **unsafe.** Raw pointers, manual allocation and freeing, and FFI are allowed only inside `unsafe`. Safe code has no memory errors under the rules above, without any `unsafe`.
+17. **unsafe and FFI (stage 2).** Raw pointers, manual allocation and freeing, and FFI are allowed only inside `unsafe`. External C functions are declared with `extern "C" fn puts(s: *u8) -> i32` and are callable only inside `unsafe`; `@export("name")` exposes a KS-Lang function to C. FFI is implemented in stage 2. Safe code has no memory errors under the rules above, without any `unsafe`.
 
 ## 7. Performance constructs
 
@@ -198,11 +210,13 @@ The default is value semantics. There is no GC and no default reference counting
 | `region` | Bulk free, no per-object drop | Compile error on escape |
 | bounds checks | Removed where proven | Remaining checks listed by `--explain-opt` |
 
-## 8. Errors and panics
+## 8. Errors, panics, and cleanup
 
 - Recoverable errors use `Result[T, E]` and `?`. There are no exceptions.
 - Panics abort. There is no unwinding and there are no destructors on panic paths.
 - Out-of-memory aborts.
+- **`defer`:** `defer { ... }` or `defer stmt` runs in reverse order when the enclosing block exits — on normal exit, `?`, `return`, `break`, and task cancellation (§9). It does not run on panic (`panic = abort`). `?` and `return` are not allowed inside `defer`.
+- **`errdefer`:** `errdefer { ... }` runs only when the enclosing block exits with `Err` (Zig-style).
 
 ## 9. Async
 
@@ -254,7 +268,7 @@ Candidates: Windows IoRing is mostly for file reads and writes, so it is added o
 
 Strings are always UTF-8 bytes. Length and slicing are in bytes, and character-level work happens only through functions whose names show the cost.
 
-1. **Two types.** `String` is an owned UTF-8 value and moves by default. `Str` is a borrowed view, obtained with `s.as_str()`. String literals are static `Str`, with no allocation.
+1. **Two types.** `String` is an owned UTF-8 value and moves by default. `Str` is a second-class borrowed view, obtained with `s.as_str()`. It can be a parameter, but cannot be stored or returned; struct fields use `String`. String literals are static `Str`, with no allocation.
 2. **Length.** `s.byte_len()` is O(1). There is no ambiguous `len()`. The character count is `s.count_chars()`, which is O(n).
 3. **Character access.** `s.chars()` yields Unicode scalars in order. There is no operation that indexes the n-th character. Grapheme clusters are handled by a Unicode package outside the standard library.
 4. **Slicing.** `s[a..b]` is a byte range and aborts (panic=abort) if a bound is not on a character boundary. The unchecked `s.slice_unchecked(a..b)` is allowed only inside `unsafe`.
@@ -275,7 +289,7 @@ Closures are non-escaping by default. They live on the stack, are inlined, and d
 6. **Parallelism and async.** Closures passed to a `par for` body or to `g.start(fn() => …)` are non-escaping. They finish within the `task_group` scope, so they may borrow outer variables.
 7. **Reference.** Swift makes closures non-escaping by default and marks escaping ones with `@escaping` ([SE-0103](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0103-make-noescape-default.md)). KS-Lang shows the cost through `Box` instead of a marker.
 
-The source spec writes closure examples with a type `Int`. This document uses `i32`, since `Int` is not among the types in §4.
+Closure examples use `i32`, since `Int` is not a type in §4.
 
 ## 12. Research references
 
@@ -299,4 +313,4 @@ The three items originally left open are all decided. Only details to be settled
 - **Closures:** decided in §11. Nothing left.
 - Also decided by benchmark: the cache-layout defaults (§6 item 15, stage 3) and the global allocator (§6 item 16, stage 0).
 
-Proposals by the stage 0 session that still await J's confirmation: `//` comments only, the newline rule, construction syntax `Point(x: 1.0, y: 2.0)`, postfix `[...]` disambiguation, `xs.push(x)` without `&` for verb methods, numeric conversion names, the keyword list, and the stage 1 type set.
+Proposals by the stage 0 session that still await J's confirmation: `//` comments only, the newline rule, construction syntax `Point(x: 1.0, y: 2.0)`, postfix `[...]` disambiguation, numeric conversion names, and the keyword list.
