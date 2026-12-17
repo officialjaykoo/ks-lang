@@ -1,0 +1,20 @@
+# KS-Lang User Guide
+
+Short, example-driven guide to KS-Lang (Stage 1). Every `ks` code example in this guide is extracted and executed by the compiler test suite (`cargo test -p ksc --test doc_examples`).
+
+## Chapters
+
+1. [Getting Started](01-getting-started.md) — `ksc build`, `ksc run`, `ksc test`, `ksc explain`
+2. [Values and Types](02-values-and-types.md) — `let`/`var`, primitives, numeric conversions, tuples, arrays
+3. [Functions and Parameter Conventions](03-functions-and-conventions.md) — `let`/`inout`/`sink`, `&x`, `move`, exclusivity, value semantics vs. Rust
+4. [Control Flow and Match](04-control-flow-and-match.md) — `if`/`else`, loops, exhaustive `match`
+5. [Types and Enums](05-types-and-enums.md) — `type` structs, `enum` tagged unions, qualified variants
+6. [Impl and Methods](06-impl-and-methods.md) — `impl` blocks, `self`/`inout self`/`sink self`, constructors
+7. [Generics](07-generics.md) — generic functions, structs, enums, and `impl` blocks
+8. [Traits and Operator Traits](08-traits-and-operators.md) — `trait`, default methods, associated types, bounds, `+ - * / % == < []`, coherence
+9. [Option, Result, and `?`](09-option-result-try.md) — prelude `Option[T]` / `Result[T, E]` and postfix `?`
+10. [Modules](10-modules.md) — one file per module, `use`, `pub`, visibility
+11. [I/O (`Io` and `BlockingIo`)](11-io.md) — printing, reading/writing files, reading stdin
+12. [Testing](12-testing.md) — `@test`, `assert`, and `ksc test`
+
+See also: [Error Code Index](../errors.md) (`ksc explain <code>`).

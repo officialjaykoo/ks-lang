@@ -62,8 +62,22 @@ fn explain_cmd(args: &[String]) -> Result<(), String> {
         return Err("missing error code (try `ksc explain E0011` or `ksc explain --list`)".into());
     };
     if code == "--list" {
-        for info in ks_syntax::ERROR_CATALOG {
-            println!("{}: {}", info.code, info.title);
+        let markdown = args.iter().any(|a| a == "--markdown");
+        if markdown {
+            println!("# KS-Lang Error Code Index\n");
+            println!("Generated from `crates/ks_syntax/src/diag.rs` via `ksc explain --list --markdown`. Run `ksc explain <code>` from the CLI for any entry.\n");
+            println!("| Code | Title |");
+            println!("| --- | --- |");
+            for info in ks_syntax::ERROR_CATALOG {
+                println!("| [{}](#{}) | {} |", info.code, info.code.to_ascii_lowercase(), info.title);
+            }
+            for info in ks_syntax::ERROR_CATALOG {
+                println!("\n## {}\n\n**{}**\n\n{}", info.code, info.title, info.explanation);
+            }
+        } else {
+            for info in ks_syntax::ERROR_CATALOG {
+                println!("{}: {}", info.code, info.title);
+            }
         }
         return Ok(());
     }

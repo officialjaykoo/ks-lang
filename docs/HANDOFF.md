@@ -4,24 +4,21 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 1 complete (milestone 9 done, 2026-12-17).**
-  - Added all remaining SPEC primitives (`i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, `char` with `'a'`/`'\n'` literals and `match` patterns) and full numeric conversion methods (`to_T`, checked `try_to_T` returning `Option[T]`, `wrapping_to_T`, saturating `truncated_to_T`).
-  - Added `Index` operator trait (`type Idx`, `type Output`, `fn index(self, idx: Idx) -> Output`) for user types (arrays keep direct lowering with bounds-check elimination).
-  - Added `Io` trait, `IoError`, and `BlockingIo` (`print`, `println`, `write_file`, `read_file`, `read_line`) backed by portable C stdio calls (`getchar` loop for stdin, `fopen`/`fwrite`/`fread`/`fseek`/`ftell`/`fclose` for files).
-  - Added stable diagnostic error codes (`E0001`–`E0022`) and fix hints in `ariadne` output, plus `ksc explain <code>` / `ksc explain --list` backed by a single catalog in `crates/ks_syntax/src/diag.rs`.
-  - Added `.github/workflows/ci.yml` (Linux x64 `ubuntu-latest`, LLVM 23 via `apt.llvm.org`, `cargo test --workspace`).
-  - Synced `docs/DECISIONS.md`, `docs/SCOPE.md`, and `docs/ROADMAP.md` (BlockingIo-only, no WASM/embedded/`@no_std`, GitHub tag packages via `ksc add`, pipeline fusion deferred, Windows x64 + Linux x64 only, `noalias` only where exclusivity is proven).
-  - Every `.rs` file in `crates/` is <= 773 lines. Added `stage1_m9.rs` (3 tests); all pass (no benchmarks run this milestone).
-- **Remaining in stage 1:** None — all Stage 1 language and tooling items in `docs/SCOPE.md` are implemented. Ready to begin Stage 2.
-- Tests: `smoke` (1), `stage1_nbody` (5), `stage1_bench` (5), `stage1_features` (7), `stage1_generics` (2), `stage1_traits` (4), `stage1_modules` (2), `stage1_m9` (3) — all pass.
-- Toolchain: Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
+- **Stage 1 is DONE (milestone 10, user documentation, 2026-12-17).**
+  - Wrote the 12-chapter user guide under `docs/guide/` (`01-getting-started.md` through `12-testing.md`, plus `docs/guide/README.md`) with 17 runnable examples (including a multi-file module example).
+  - Added `crates/ksc/tests/doc_examples.rs`, which extracts and executes every `ks` code block in `docs/guide/` via `ksc test` / `ksc run` and verifies `docs/errors.md` matches `ksc explain --list --markdown`.
+  - Bug found & fixed via doc examples: `ks_sema/src/check/patterns.rs` previously rejected exhaustive tuple matches (`match (true, 5) { (true, n) => ..., (false, n) => ... }`); upgraded `check_exhaustiveness` to recursive Maranget-style matrix specialization for tuples.
+  - Added `ksc explain --list --markdown`, generated `docs/errors.md` from `crates/ks_syntax/src/diag.rs`, and linked both the User Guide and Error Code Index from `README.md`.
+- **Tests:** `smoke` (1), `stage1_nbody` (5), `stage1_bench` (5), `stage1_features` (7), `stage1_generics` (2), `stage1_traits` (4), `stage1_modules` (2), `stage1_m9` (3), `doc_examples` (2) — all pass.
+- **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
-## Next steps
+## Next steps (Stage 2 starting points)
 
-1. Stage 2, milestone 1: `unsafe { }`, raw pointers `*T`, C FFI (`extern "C" fn`, `@export("name")`, `@c`), `Drop`, `defer`/`errdefer`, and `Box[T]` / `List[T]` / `String`.
-2. Stage 2 continued: `Map[K, V]`, `Set[T]`, `Slice[T]`/`SliceMut[T]`, `Rc[T]`/`Arc[T]` (with Stage 2 `noalias` soundness rules & tests), `region r { }`, `Pool[T]`, closures, `par for` (closes the multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), `task_group`, and `aliasing-kernel`.
-3. Stage 3: performance constructs (`vector for`, `Vec[T, N]`, `@soa`, `@cold`, `@align`, `@relaxed`), Rust-style niche layout optimization for `Option`/enums, SSO benchmark.
-4. Allocator benchmark: mimalloc vs. the system allocator, using binary-trees and the hashmap benchmark in Rust.
+1. **Stage 2, milestone 1 — low-level foundation:** `unsafe { }`, raw pointers `*T`, C FFI (`extern "C" fn`, `@export("name")`, `@c` layout), `Drop` trait (reverse declaration order), and `defer` / `errdefer`.
+2. **Stage 2, milestone 2 — heap containers & strings:** `Box[T]`, `List[T]`, `String`/`Str`/`Bytes`, `Slice[T]`/`SliceMut[T]`, `Map[K, V]`, `Set[T]`, `f"..."` formatting (`Show`/`Debug`), and `env.args()` (retiring stage 1 temporary builtins).
+3. **Stage 2, milestone 3 — memory safety & regions:** `Rc[T]`/`Arc[T]` (copy-on-write, plus Stage 2 `noalias` soundness rules & tests for shared/slice/FFI pointers), `region r { }` with escape checking, and `Pool[T]`.
+4. **Stage 2, milestone 4 — closures, concurrency & benchmarks:** non-escaping closures + `Box[fn(..)]`, `Iter` + adapters, `comptime`, `@derive`, threads/`Mutex`/`RwLock`/`Atomic`, `par for` (closes multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), `task_group`, and Stage 2 benchmarks (`binary-trees`, `k-nucleotide`, `fasta`, `aliasing-kernel`, `graph BFS`, `JSON`).
+5. **Allocator benchmark:** mimalloc vs. system allocator using `binary-trees` and hashmap workload.
 
 ## Open questions for J
 
@@ -37,6 +34,12 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 1, milestone 10 — user guide, error index, runnable doc tests (Stage 1 closed)
+- **User guide (`docs/guide/`):** Added 12 chapters (`01-getting-started.md` through `12-testing.md`) plus `docs/guide/README.md`, with 17 runnable examples (including a multi-file module example) highlighting differences from Rust (mutable value semantics, no lifetimes, qualified enum variants).
+- **Error index (`docs/errors.md`):** Added `ksc explain --list --markdown` and generated `docs/errors.md` directly from `crates/ks_syntax/src/diag.rs`. Linked both the User Guide and Error Code Index from `README.md`.
+- **Doc-example test runner (`crates/ksc/tests/doc_examples.rs`):** Extracts and runs every `ks` block in `docs/guide/` via `ksc test`/`ksc run` and verifies `docs/errors.md` stays in sync with `ksc explain --list --markdown`.
+- **Bug fixed:** `04-control-flow-and-match.md` exposed that `ks_sema/src/check/patterns.rs` rejected exhaustive tuple matches (`match (true, 5) { (true, n) => ..., (false, n) => ... }`); upgraded `check_exhaustiveness` to recursive Maranget-style matrix specialization for tuples. Both `doc_examples` and `stage1_features` pass.
 
 ### 2026-12-17: stage 1, milestone 9 — full primitives, Index, Io/BlockingIo, diagnostics/explain, CI, docs sync (Stage 1 complete)
 - **Primitives & numeric conversions:** Added `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, and `char` (literals `'a'`, escapes, `match` patterns, LLVM `i32`). Implemented `to_T()`, checked `try_to_T()` returning `Option[T]` (with runtime range & Unicode surrogate validation in `ks_codegen/src/lower/builtins.rs`), `wrapping_to_T()`, and saturating `truncated_to_T()`.

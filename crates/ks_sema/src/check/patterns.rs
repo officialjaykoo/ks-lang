@@ -234,29 +234,19 @@ fn check_exhaustiveness(
     enums: &[HirEnum],
     span: Span,
 ) -> Result<(), SemaError> {
-    if arms.iter().any(|a| is_irrefutable(&a.pattern)) {
+    let pats: Vec<&HirPattern> = arms.iter().map(|a| &a.pattern).collect();
+    if is_exhaustive_ty(scr_ty, &pats, enums) {
         return Ok(());
     }
 
     match scr_ty {
-        Ty::Bool => {
-            let has_true = arms
-                .iter()
-                .any(|a| matches!(a.pattern, HirPattern::BoolLit(true)));
-            let has_false = arms
-                .iter()
-                .any(|a| matches!(a.pattern, HirPattern::BoolLit(false)));
-            if !has_true || !has_false {
-                return Err(err("non-exhaustive `match` on `bool`", span));
-            }
-            Ok(())
-        }
+        Ty::Bool => Err(err("non-exhaustive `match` on `bool`", span)),
         Ty::Enum(eid) => {
             let edef = &enums[*eid];
             let mut covered = vec![false; edef.variants.len()];
-            for arm in arms {
-                if let HirPattern::Variant { variant_idx, .. } = arm.pattern {
-                    covered[variant_idx] = true;
+            for p in &pats {
+                if let HirPattern::Variant { variant_idx, .. } = p {
+                    covered[*variant_idx] = true;
                 }
             }
             let missing: Vec<&str> = edef
@@ -266,21 +256,101 @@ fn check_exhaustiveness(
                 .filter(|(i, _)| !covered[*i])
                 .map(|(_, v)| v.name.as_str())
                 .collect();
-            if !missing.is_empty() {
-                return Err(err(
-                    format!(
-                        "non-exhaustive `match` on `{}`: missing {}",
-                        edef.name,
-                        missing.join(", ")
-                    ),
-                    span,
-                ));
-            }
-            Ok(())
+            Err(err(
+                format!(
+                    "non-exhaustive `match` on `{}`: missing {}",
+                    edef.name,
+                    missing.join(", ")
+                ),
+                span,
+            ))
         }
         _ => Err(err(
             "non-exhaustive `match`: add a wildcard `_ => ...` arm",
             span,
         )),
+    }
+}
+
+fn is_exhaustive_ty(ty: &Ty, pats: &[&HirPattern], enums: &[HirEnum]) -> bool {
+    if pats.iter().any(|p| is_irrefutable(p)) {
+        return true;
+    }
+    match ty {
+        Ty::Bool => {
+            let has_true = pats.iter().any(|p| matches!(p, HirPattern::BoolLit(true)));
+            let has_false = pats.iter().any(|p| matches!(p, HirPattern::BoolLit(false)));
+            has_true && has_false
+        }
+        Ty::Enum(eid) => {
+            let edef = &enums[*eid];
+            let mut covered = vec![false; edef.variants.len()];
+            for p in pats {
+                if let HirPattern::Variant { variant_idx, .. } = p {
+                    covered[*variant_idx] = true;
+                }
+            }
+            covered.into_iter().all(|c| c)
+        }
+        Ty::Tuple(elem_tys) => {
+            let rows: Vec<Vec<&HirPattern>> = pats
+                .iter()
+                .filter_map(|p| match p {
+                    HirPattern::Tuple(sub) if sub.len() == elem_tys.len() => {
+                        Some(sub.iter().collect())
+                    }
+                    _ => None,
+                })
+                .collect();
+            is_exhaustive_matrix(elem_tys, &rows, enums)
+        }
+        _ => false,
+    }
+}
+
+fn is_exhaustive_matrix(tys: &[Ty], rows: &[Vec<&HirPattern>], enums: &[HirEnum]) -> bool {
+    if rows.is_empty() {
+        return false;
+    }
+    if tys.is_empty() {
+        return true;
+    }
+    let first_ty = &tys[0];
+    let rest_tys = &tys[1..];
+
+    // If all rows have an irrefutable first column, check the remaining columns directly.
+    if rows.iter().all(|r| is_irrefutable(r[0])) {
+        let rest_rows: Vec<Vec<&HirPattern>> = rows.iter().map(|r| r[1..].to_vec()).collect();
+        return is_exhaustive_matrix(rest_tys, &rest_rows, enums);
+    }
+
+    match first_ty {
+        Ty::Bool => [true, false].iter().all(|&b| {
+            let specialized: Vec<Vec<&HirPattern>> = rows
+                .iter()
+                .filter(|r| matches!(r[0], HirPattern::BoolLit(v) if *v == b) || is_irrefutable(r[0]))
+                .map(|r| r[1..].to_vec())
+                .collect();
+            is_exhaustive_matrix(rest_tys, &specialized, enums)
+        }),
+        Ty::Enum(eid) => (0..enums[*eid].variants.len()).all(|vidx| {
+            let specialized: Vec<Vec<&HirPattern>> = rows
+                .iter()
+                .filter(|r| {
+                    matches!(r[0], HirPattern::Variant { variant_idx, .. } if *variant_idx == vidx)
+                        || is_irrefutable(r[0])
+                })
+                .map(|r| r[1..].to_vec())
+                .collect();
+            is_exhaustive_matrix(rest_tys, &specialized, enums)
+        }),
+        _ => {
+            let default_rows: Vec<Vec<&HirPattern>> = rows
+                .iter()
+                .filter(|r| is_irrefutable(r[0]))
+                .map(|r| r[1..].to_vec())
+                .collect();
+            is_exhaustive_matrix(rest_tys, &default_rows, enums)
+        }
     }
 }
