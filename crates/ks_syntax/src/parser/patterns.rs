@@ -43,6 +43,21 @@ impl Parser {
                     })
                 }
             }
+            TokenKind::LParen => {
+                self.bump();
+                let mut pats = Vec::new();
+                while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                    pats.push(self.parse_pattern()?);
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                let end = self.expect(TokenKind::RParen, "`)`")?;
+                Ok(Pattern {
+                    kind: PatternKind::Tuple(pats),
+                    span: tok.span.merge(end),
+                })
+            }
             TokenKind::Ident(name) => {
                 self.bump();
                 if name == "_" {

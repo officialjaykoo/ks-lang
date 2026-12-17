@@ -180,6 +180,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         }
                     }
                 }
+                HirPattern::Tuple(sub_pats) => {
+                    let Ty::Tuple(elem_tys) = &scrutinee.ty else {
+                        unreachable!();
+                    };
+                    let tup_ty = scr_ty.into_struct_type();
+                    self.lower_tuple_pattern_check(scr_slot, tup_ty, elem_tys, sub_pats, arm_bb, next_bb)?;
+                }
             }
 
             if !matches!(arm.pattern, HirPattern::Variant { .. }) {
@@ -209,5 +216,264 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         } else {
             Ok(None)
         }
+    }
+
+    fn lower_tuple_pattern_check(
+        &mut self,
+        tup_ptr: PointerValue<'ctx>,
+        tup_ty: inkwell::types::StructType<'ctx>,
+        elem_tys: &[Ty],
+        sub_pats: &[HirPattern],
+        arm_bb: inkwell::basic_block::BasicBlock<'ctx>,
+        next_bb: inkwell::basic_block::BasicBlock<'ctx>,
+    ) -> Result<(), CodegenError> {
+        let fn_val = self.current_fn();
+        for (i, (pat, ety)) in sub_pats.iter().zip(elem_tys.iter()).enumerate() {
+            let eptr = self
+                .builder
+                .build_struct_gep(tup_ty, tup_ptr, i as u32, "tp")
+                .map_err(b_err)?;
+            let el_llvm_ty = self.lower_ty(ety);
+            match pat {
+                HirPattern::Wildcard => {}
+                HirPattern::Bind(lid) => {
+                    let v = self
+                        .builder
+                        .build_load(el_llvm_ty, eptr, "tb")
+                        .map_err(b_err)?;
+                    self.builder
+                        .build_store(self.locals[*lid], v)
+                        .map_err(b_err)?;
+                }
+                HirPattern::BoolLit(b) => {
+                    let v = self
+                        .builder
+                        .build_load(el_llvm_ty, eptr, "tv")
+                        .map_err(b_err)?
+                        .into_int_value();
+                    let cmp = self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            v,
+                            self.ctx.bool_type().const_int(*b as u64, false),
+                            "tbcmp",
+                        )
+                        .map_err(b_err)?;
+                    let cont = self.ctx.append_basic_block(fn_val, "tup.ok");
+                    self.builder
+                        .build_conditional_branch(cmp, cont, next_bb)
+                        .map_err(b_err)?;
+                    self.builder.position_at_end(cont);
+                }
+                HirPattern::IntLit(n) => {
+                    let v = self
+                        .builder
+                        .build_load(el_llvm_ty, eptr, "tv")
+                        .map_err(b_err)?
+                        .into_int_value();
+                    let c = if *ety == Ty::U8 {
+                        self.ctx.i8_type().const_int(*n as u64, false)
+                    } else {
+                        self.ctx.i64_type().const_int(*n as u64, true)
+                    };
+                    let cmp = self
+                        .builder
+                        .build_int_compare(IntPredicate::EQ, v, c, "ticmp")
+                        .map_err(b_err)?;
+                    let cont = self.ctx.append_basic_block(fn_val, "tup.ok");
+                    self.builder
+                        .build_conditional_branch(cmp, cont, next_bb)
+                        .map_err(b_err)?;
+                    self.builder.position_at_end(cont);
+                }
+                HirPattern::Tuple(nested) => {
+                    let Ty::Tuple(nested_tys) = ety else {
+                        unreachable!();
+                    };
+                    let cont = self.ctx.append_basic_block(fn_val, "tup.nested");
+                    self.lower_tuple_pattern_check(
+                        eptr,
+                        el_llvm_ty.into_struct_type(),
+                        nested_tys,
+                        nested,
+                        cont,
+                        next_bb,
+                    )?;
+                    self.builder.position_at_end(cont);
+                }
+                HirPattern::Variant {
+                    enum_id,
+                    variant_idx,
+                    bindings,
+                } => {
+                    let ety_struct = self.enum_types[*enum_id];
+                    let tag_ptr = self
+                        .builder
+                        .build_struct_gep(ety_struct, eptr, 0, "ttagp")
+                        .map_err(b_err)?;
+                    let tag = self
+                        .builder
+                        .build_load(self.ctx.i32_type(), tag_ptr, "ttag")
+                        .map_err(b_err)?
+                        .into_int_value();
+                    let cmp = self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            tag,
+                            self.ctx.i32_type().const_int(*variant_idx as u64, false),
+                            "ttcmp",
+                        )
+                        .map_err(b_err)?;
+                    let cont = self.ctx.append_basic_block(fn_val, "tup.vok");
+                    self.builder
+                        .build_conditional_branch(cmp, cont, next_bb)
+                        .map_err(b_err)?;
+                    self.builder.position_at_end(cont);
+                    if !bindings.is_empty() {
+                        let payload_ptr = self
+                            .builder
+                            .build_struct_gep(ety_struct, eptr, 1, "tpayp")
+                            .map_err(b_err)?;
+                        let vty = self.variant_types[*enum_id][*variant_idx];
+                        for (fi, maybe_local) in bindings.iter().enumerate() {
+                            if let Some(lid) = maybe_local {
+                                let fptr = self
+                                    .builder
+                                    .build_struct_gep(vty, payload_ptr, fi as u32, "tbf")
+                                    .map_err(b_err)?;
+                                let fty = self.lower_ty(
+                                    &self.hir.enums[*enum_id].variants[*variant_idx].fields[fi].1,
+                                );
+                                let fval = self
+                                    .builder
+                                    .build_load(fty, fptr, "tbv")
+                                    .map_err(b_err)?;
+                                self.builder
+                                    .build_store(self.locals[*lid], fval)
+                                    .map_err(b_err)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.builder
+            .build_unconditional_branch(arm_bb)
+            .map_err(b_err)?;
+        Ok(())
+    }
+
+    pub(super) fn lower_try(
+        &mut self,
+        ok_ty: &Ty,
+        inner: &HirExpr,
+        ok_variant: usize,
+        err_variant: usize,
+        ret_enum_id: usize,
+        is_result: bool,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        let Ty::Enum(in_eid) = inner.ty else {
+            unreachable!();
+        };
+        let in_ety = self.enum_types[in_eid];
+        let in_slot = self.build_entry_alloca(in_ety.into(), "try.in")?;
+        self.lower_expr_into(inner, in_slot)?;
+
+        let tag_ptr = self
+            .builder
+            .build_struct_gep(in_ety, in_slot, 0, "try.tagp")
+            .map_err(b_err)?;
+        let tag = self
+            .builder
+            .build_load(self.ctx.i32_type(), tag_ptr, "try.tag")
+            .map_err(b_err)?
+            .into_int_value();
+        let is_ok = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                tag,
+                self.ctx.i32_type().const_int(ok_variant as u64, false),
+                "try.is_ok",
+            )
+            .map_err(b_err)?;
+
+        let fn_val = self.current_fn();
+        let ok_bb = self.ctx.append_basic_block(fn_val, "try.ok");
+        let err_bb = self.ctx.append_basic_block(fn_val, "try.err");
+        self.builder
+            .build_conditional_branch(is_ok, ok_bb, err_bb)
+            .map_err(b_err)?;
+
+        // Early return path: construct `None` or `Err(e)` of `ret_enum_id` and return it.
+        self.builder.position_at_end(err_bb);
+        let ret_ety = self.enum_types[ret_enum_id];
+        let ret_slot = self.build_entry_alloca(ret_ety.into(), "try.ret")?;
+        let ret_tag_ptr = self
+            .builder
+            .build_struct_gep(ret_ety, ret_slot, 0, "try.rtag")
+            .map_err(b_err)?;
+        self.builder
+            .build_store(
+                ret_tag_ptr,
+                self.ctx.i32_type().const_int(err_variant as u64, false),
+            )
+            .map_err(b_err)?;
+        if is_result {
+            let in_pay = self
+                .builder
+                .build_struct_gep(in_ety, in_slot, 1, "try.epay")
+                .map_err(b_err)?;
+            let in_evty = self.variant_types[in_eid][err_variant];
+            let in_efptr = self
+                .builder
+                .build_struct_gep(in_evty, in_pay, 0, "try.ef")
+                .map_err(b_err)?;
+            let err_field_ty =
+                self.lower_ty(&self.hir.enums[in_eid].variants[err_variant].fields[0].1);
+            let err_val = self
+                .builder
+                .build_load(err_field_ty, in_efptr, "try.ev")
+                .map_err(b_err)?;
+
+            let ret_pay = self
+                .builder
+                .build_struct_gep(ret_ety, ret_slot, 1, "try.rpay")
+                .map_err(b_err)?;
+            let ret_evty = self.variant_types[ret_enum_id][err_variant];
+            let ret_efptr = self
+                .builder
+                .build_struct_gep(ret_evty, ret_pay, 0, "try.ref")
+                .map_err(b_err)?;
+            self.builder.build_store(ret_efptr, err_val).map_err(b_err)?;
+        }
+        let ret_val = self
+            .builder
+            .build_load(ret_ety, ret_slot, "try.rval")
+            .map_err(b_err)?;
+        self.builder.build_return(Some(&ret_val)).map_err(b_err)?;
+
+        // Ok path: extract payload value.
+        self.builder.position_at_end(ok_bb);
+        if *ok_ty == Ty::Unit {
+            return Ok(None);
+        }
+        let in_pay = self
+            .builder
+            .build_struct_gep(in_ety, in_slot, 1, "try.opay")
+            .map_err(b_err)?;
+        let in_ovty = self.variant_types[in_eid][ok_variant];
+        let in_ofptr = self
+            .builder
+            .build_struct_gep(in_ovty, in_pay, 0, "try.of")
+            .map_err(b_err)?;
+        let ok_llvm_ty = self.lower_ty(ok_ty);
+        let ok_val = self
+            .builder
+            .build_load(ok_llvm_ty, in_ofptr, "try.ov")
+            .map_err(b_err)?;
+        Ok(Some(ok_val))
     }
 }

@@ -10,8 +10,8 @@ enum Shape {
 }
 fn area(s: Shape) -> f64 {
     match s {
-        Circle(r) => 3.0 * r * r,
-        Empty => 0.0,
+        Shape.Circle(r) => 3.0 * r * r,
+        Shape.Empty => 0.0,
     }
 }
 ";
@@ -121,8 +121,8 @@ enum Shape {
 
 fn measure(s: Shape) -> i64 {
     match s {
-        Circle(r) => r * r,
-        Rect(w, h) => w * h,
+        Shape.Circle(r) => r * r,
+        Shape.Rect(w, h) => w * h,
         Shape.Empty => 0,
     }
 }
@@ -134,8 +134,8 @@ fn take_point(sink p: Point) -> i64 {
 @test
 fn test_enum_and_match() {
     let c = Shape.Circle(r: 5)
-    let r = Rect(w: 3, h: 4)
-    let e = Empty
+    let r = Shape.Rect(w: 3, h: 4)
+    let e = Shape.Empty
     assert(measure(c) == 25)
     assert(measure(r) == 12)
     assert(measure(e) == 0)
@@ -204,4 +204,38 @@ fn main() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "42\n");
+}
+
+#[test]
+fn sema_rejects_unqualified_user_enum_variant() {
+    let expr_src = "\
+enum Shape { Circle(r: i64), Empty }
+fn main() {
+    let _c = Circle(r: 5)
+}
+";
+    let err = ks_sema::check_module(&ks_syntax::parse(expr_src).unwrap())
+        .expect_err("should reject unqualified Circle");
+    assert!(
+        err.message.contains("Shape.Circle"),
+        "expected qualified suggestion, got: {}",
+        err.message
+    );
+
+    let pat_src = "\
+enum Shape { Circle(r: i64), Empty }
+fn f(s: Shape) -> i64 {
+    match s {
+        Circle(r) => r,
+        Shape.Empty => 0,
+    }
+}
+";
+    let err = ks_sema::check_module(&ks_syntax::parse(pat_src).unwrap())
+        .expect_err("should reject unqualified pattern Circle");
+    assert!(
+        err.message.contains("Shape.Circle"),
+        "expected qualified suggestion, got: {}",
+        err.message
+    );
 }

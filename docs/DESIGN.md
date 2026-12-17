@@ -111,7 +111,7 @@ KS-Lang shares no code with marmot.
 
 | Reference | Taken |
 |---|---|
-| rustc | MIR-style middle IR before LLVM; monomorphization; how `noalias` is emitted and where it stops (raw pointers, `UnsafeCell`, memory reached through refs) |
+| rustc | MIR-style middle IR before LLVM; demand-driven monomorphization collector (`rustc_monomorphize::collector`: worklist + memoized `(def, concrete_args)` instantiation from concrete roots); niche layout optimization for `Option` / enums (stage 3 layout item); how `noalias` is emitted and where it stops (raw pointers, `UnsafeCell`, memory reached through refs) |
 | LLVM | `noalias`, scoped alias metadata, `!range`, `llvm.assume`; fast-math flags; `llvm.loop.vectorize.*` metadata and optimization remarks to detect vectorization failure; function multiversioning via `target-features` |
 | Hylo (Val) | Mutable value semantics; parameter conventions `let` / `inout` / `sink`; the law of exclusivity; projections (statement-scoped subscripts) instead of storable references |
 | Zig | `comptime` parameters and blocks replacing most macros; no hidden allocation or control flow; explicit allocator choice |

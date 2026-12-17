@@ -34,21 +34,9 @@ impl Parser {
                 let mut end = tok.span;
                 let mut args = Vec::new();
                 if self.eat(&TokenKind::LBracket) {
-                    while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
-                        match self.peek().kind {
-                            TokenKind::IntLit(v, _) => {
-                                let s = self.bump().span;
-                                args.push(TypeArg::ConstInt(v as u64, s));
-                            }
-                            _ => {
-                                args.push(TypeArg::Type(self.parse_type_expr()?));
-                            }
-                        }
-                        if !self.eat(&TokenKind::Comma) {
-                            break;
-                        }
-                    }
-                    end = self.expect(TokenKind::RBracket, "`]`")?;
+                    let (parsed_args, rbracket_span) = self.parse_type_arg_list()?;
+                    args = parsed_args;
+                    end = rbracket_span;
                 }
                 Ok(TypeExpr {
                     kind: TypeExprKind::Named { name, args },
@@ -60,5 +48,27 @@ impl Parser {
                 span: tok.span,
             }),
         }
+    }
+
+    pub(super) fn parse_type_arg_list(
+        &mut self,
+    ) -> Result<(Vec<TypeArg>, crate::lexer::Span), ParseError> {
+        let mut args = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
+            match self.peek().kind {
+                TokenKind::IntLit(v, _) => {
+                    let s = self.bump().span;
+                    args.push(TypeArg::ConstInt(v as u64, s));
+                }
+                _ => {
+                    args.push(TypeArg::Type(self.parse_type_expr()?));
+                }
+            }
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        let end = self.expect(TokenKind::RBracket, "`]`")?;
+        Ok((args, end))
     }
 }

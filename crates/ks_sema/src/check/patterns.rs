@@ -4,9 +4,10 @@ use ks_syntax::{Expr, MatchArm, Pattern, PatternKind, Span};
 
 use crate::hir::*;
 
+use super::prelude::prelude_variant;
 use super::{err, FnChecker, SemaError};
 
-impl<'a> FnChecker<'a> {
+impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn check_match(
         &mut self,
         scrutinee: &Expr,
@@ -37,8 +38,8 @@ impl<'a> FnChecker<'a> {
                     return Err(err(
                         format!(
                             "`match` arm type mismatch: expected `{}`, found `{}`",
-                            rt.display(self.structs, self.enums),
-                            body.ty.display(self.structs, self.enums)
+                            rt.display(&self.mono.structs, &self.mono.enums),
+                            body.ty.display(&self.mono.structs, &self.mono.enums)
                         ),
                         arm.body.span,
                     ));
@@ -57,7 +58,7 @@ impl<'a> FnChecker<'a> {
         }
 
         self.moved[..saved_moved.len()].copy_from_slice(&merged_moved);
-        check_exhaustiveness(&scr_ty, &hir_arms, self.enums, span)?;
+        check_exhaustiveness(&scr_ty, &hir_arms, &self.mono.enums, span)?;
 
         Ok(HirExpr {
             kind: HirExprKind::Match {
@@ -88,6 +89,32 @@ impl<'a> FnChecker<'a> {
                 }
                 Ok(HirPattern::IntLit(*n))
             }
+            PatternKind::Tuple(pats) => {
+                let Ty::Tuple(elem_tys) = scr_ty else {
+                    return Err(err(
+                        format!(
+                            "tuple pattern on non-tuple type `{}`",
+                            scr_ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        pat.span,
+                    ));
+                };
+                if pats.len() != elem_tys.len() {
+                    return Err(err(
+                        format!(
+                            "tuple pattern has {} elements, expected {}",
+                            pats.len(),
+                            elem_tys.len()
+                        ),
+                        pat.span,
+                    ));
+                }
+                let mut hir_pats = Vec::with_capacity(pats.len());
+                for (p, ety) in pats.iter().zip(elem_tys.iter()) {
+                    hir_pats.push(self.check_pattern(p, ety)?);
+                }
+                Ok(HirPattern::Tuple(hir_pats))
+            }
             PatternKind::Variant {
                 enum_name,
                 variant,
@@ -97,45 +124,62 @@ impl<'a> FnChecker<'a> {
                     return Err(err(
                         format!(
                             "variant pattern `{variant}` on non-enum type `{}`",
-                            scr_ty.display(self.structs, self.enums)
+                            scr_ty.display(&self.mono.structs, &self.mono.enums)
                         ),
                         pat.span,
                     ));
                 };
-                if let Some(en) = enum_name
-                    && en != &self.enums[eid].name
-                {
-                    return Err(err(
-                        format!(
-                            "pattern enum `{en}` does not match scrutinee `{}`",
-                            self.enums[eid].name
-                        ),
-                        pat.span,
-                    ));
-                }
-                let (vidx, vdef) = self.enums[eid]
-                    .variants
-                    .iter()
-                    .enumerate()
-                    .find(|(_, v)| v.name == *variant)
-                    .ok_or_else(|| {
-                        err(
-                            format!("no variant `{variant}` on enum `{}`", self.enums[eid].name),
+                let orig_enum_name = self.mono.enum_origin[eid].0.clone();
+                match enum_name {
+                    Some(en) if en != &orig_enum_name => {
+                        return Err(err(
+                            format!(
+                                "pattern enum `{en}` does not match scrutinee `{orig_enum_name}`"
+                            ),
                             pat.span,
-                        )
-                    })?;
-                if bindings.len() != vdef.fields.len() {
+                        ));
+                    }
+                    None => {
+                        let is_allowed_prelude = prelude_variant(variant)
+                            .is_some_and(|(pe, _)| pe == orig_enum_name);
+                        if !is_allowed_prelude {
+                            return Err(err(
+                                format!(
+                                    "enum variant `{variant}` must be qualified as `{orig_enum_name}.{variant}`"
+                                ),
+                                pat.span,
+                            ));
+                        }
+                    }
+                    Some(_) => {}
+                }
+                let (vidx, fields) = {
+                    let edef = &self.mono.enums[eid];
+                    let (vi, vdef) = edef
+                        .variants
+                        .iter()
+                        .enumerate()
+                        .find(|(_, v)| v.name == *variant)
+                        .ok_or_else(|| {
+                            err(
+                                format!("no variant `{variant}` on enum `{orig_enum_name}`"),
+                                pat.span,
+                            )
+                        })?;
+                    (vi, vdef.fields.clone())
+                };
+                if bindings.len() != fields.len() {
                     return Err(err(
                         format!(
                             "variant `{variant}` has {} fields, pattern has {}",
-                            vdef.fields.len(),
+                            fields.len(),
                             bindings.len()
                         ),
                         pat.span,
                     ));
                 }
                 let mut hir_bindings = Vec::with_capacity(bindings.len());
-                for (bname, (_, fty)) in bindings.iter().zip(vdef.fields.iter()) {
+                for (bname, (_, fty)) in bindings.iter().zip(fields.iter()) {
                     if bname == "_" {
                         hir_bindings.push(None);
                     } else {
@@ -153,6 +197,14 @@ impl<'a> FnChecker<'a> {
     }
 }
 
+fn is_irrefutable(pat: &HirPattern) -> bool {
+    match pat {
+        HirPattern::Wildcard | HirPattern::Bind(_) => true,
+        HirPattern::Tuple(sub) => sub.iter().all(is_irrefutable),
+        _ => false,
+    }
+}
+
 /// Maranget-style pattern exhaustiveness check (SPEC §3: non-exhaustive match is a compile error).
 fn check_exhaustiveness(
     scr_ty: &Ty,
@@ -160,10 +212,7 @@ fn check_exhaustiveness(
     enums: &[HirEnum],
     span: Span,
 ) -> Result<(), SemaError> {
-    let has_wildcard = arms
-        .iter()
-        .any(|a| matches!(a.pattern, HirPattern::Wildcard | HirPattern::Bind(_)));
-    if has_wildcard {
+    if arms.iter().any(|a| is_irrefutable(&a.pattern)) {
         return Ok(());
     }
 

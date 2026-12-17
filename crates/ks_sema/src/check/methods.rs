@@ -1,15 +1,19 @@
-use ks_syntax::{ArgMark, CallArg, Expr, ExprKind, ParamConv, Span};
+use std::collections::HashMap;
+
+use ks_syntax::{ArgMark, CallArg, Expr, ExprKind, ParamConv, Span, TypeArg};
 
 use crate::hir::*;
 
 use super::moves::{place_root_local, try_expr_root_local};
 use super::{err, FnChecker, SemaError};
 
-impl<'a> FnChecker<'a> {
+impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn check_call(
         &mut self,
         callee: &str,
+        type_args: &[TypeArg],
         args: &[CallArg],
+        expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         let (hir_callee, param_sigs, ret_ty): (HirCallee, Vec<(ParamConv, Ty)>, Ty) = match callee {
@@ -49,16 +53,57 @@ impl<'a> FnChecker<'a> {
                 Ty::Unit,
             ),
             _ => {
-                let &fid = self
-                    .fn_map
+                let (_, def) = *self
+                    .mono
+                    .fn_defs
                     .get(callee)
                     .ok_or_else(|| err(format!("undefined function `{callee}`"), span))?;
-                let sig = &self.fn_sigs[fid];
+                let concrete_args = if !type_args.is_empty() {
+                    self.mono.resolve_type_args(type_args, self.subst)?
+                } else if def.generics.is_empty() {
+                    Vec::new()
+                } else {
+                    self.infer_fn_type_args(callee, def, args, expected, span)?
+                };
+                let fid = self.mono.instantiate_fn(callee, concrete_args, span)?;
+                let sig = &self.mono.fn_sigs[fid];
                 (HirCallee::Fn(fid), sig.params.clone(), sig.ret_ty.clone())
             }
         };
 
         self.check_call_with_sig(callee, hir_callee, &param_sigs, ret_ty, args, span)
+    }
+
+    fn infer_fn_type_args(
+        &mut self,
+        name: &str,
+        def: &ks_syntax::FnDef,
+        args: &[CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<Vec<Ty>, SemaError> {
+        let gnames: Vec<String> = def.generics.iter().map(|g| g.name.clone()).collect();
+        let mut inferred = HashMap::new();
+        if let (Some(exp), Some(ret_pat)) = (expected, &def.ret_ty) {
+            self.mono.unify_type_expr(ret_pat, exp, &gnames, &mut inferred);
+        }
+        for (arg, param) in args.iter().zip(def.params.iter()) {
+            let hint = self.mono.resolve_type(&param.ty, &inferred).ok();
+            let aty = self.peek_expr_type_with_hint(&arg.expr, hint.as_ref())?;
+            self.mono
+                .unify_type_expr(&param.ty, &aty, &gnames, &mut inferred);
+        }
+        let mut out = Vec::with_capacity(gnames.len());
+        for gp in &gnames {
+            let ty = inferred.remove(gp).ok_or_else(|| {
+                err(
+                    format!("cannot infer type parameter `{gp}` for `{name}`; specify it explicitly (e.g. `{name}[T](...)`)"),
+                    span,
+                )
+            })?;
+            out.push(ty);
+        }
+        Ok(out)
     }
 
     pub(super) fn check_call_with_sig(
@@ -104,8 +149,8 @@ impl<'a> FnChecker<'a> {
                         return Err(err(
                             format!(
                                 "argument type mismatch: expected `{}`, found `{}`",
-                                pty.display(self.structs, self.enums),
-                                place.ty.display(self.structs, self.enums)
+                                pty.display(&self.mono.structs, &self.mono.enums),
+                                place.ty.display(&self.mono.structs, &self.mono.enums)
                             ),
                             arg.span,
                         ));
@@ -138,8 +183,8 @@ impl<'a> FnChecker<'a> {
                         return Err(err(
                             format!(
                                 "argument type mismatch: expected `{}`, found `{}`",
-                                pty.display(self.structs, self.enums),
-                                val.ty.display(self.structs, self.enums)
+                                pty.display(&self.mono.structs, &self.mono.enums),
+                                val.ty.display(&self.mono.structs, &self.mono.enums)
                             ),
                             arg.span,
                         ));
@@ -159,8 +204,8 @@ impl<'a> FnChecker<'a> {
                         return Err(err(
                             format!(
                                 "argument type mismatch: expected `{}`, found `{}`",
-                                pty.display(self.structs, self.enums),
-                                val.ty.display(self.structs, self.enums)
+                                pty.display(&self.mono.structs, &self.mono.enums),
+                                val.ty.display(&self.mono.structs, &self.mono.enums)
                             ),
                             arg.span,
                         ));
@@ -201,41 +246,25 @@ impl<'a> FnChecker<'a> {
             return self.check_array_filled(args, expected, span);
         }
 
-        // 2. Qualified enum variant constructor: `Shape.Circle(r: 2.0)` or `Shape.Circle(2.0)`
-        if let ExprKind::Ident(ename) = &base.kind
-            && let Some(&eid) = self.enum_map.get(ename)
-            && let Some(vidx) = self.enums[eid]
-                .variants
-                .iter()
-                .position(|v| v.name == method)
+        // 2. Qualified enum variant constructor: `Shape.Circle(r: 2.0)` or `Option[i64].Some(5)`
+        let static_target: Option<(&str, &[TypeArg])> = match &base.kind {
+            ExprKind::Ident(name) => Some((name.as_str(), &[])),
+            ExprKind::TypeApp { name, type_args } => Some((name.as_str(), type_args.as_slice())),
+            _ => None,
+        };
+        if let Some((ename, type_args)) = static_target
+            && let Some(&edef) = self.mono.enum_defs.get(ename)
+            && let Some(vidx) = edef.variants.iter().position(|v| v.name == method)
         {
-            return self.check_variant_call(eid, vidx, args, span);
+            return self.check_enum_variant_ctor(ename, type_args, vidx, args, expected, span);
         }
 
-        // 3. Associated function on a type: `Point.new(...)`
-        if let ExprKind::Ident(tname) = &base.kind {
-            let assoc_ty = self
-                .struct_map
-                .get(tname)
-                .map(|&id| Ty::Struct(id))
-                .or_else(|| self.enum_map.get(tname).map(|&id| Ty::Enum(id)));
-            if let Some(tty) = assoc_ty
-                && let Some(entry) = self.method_map.get(&(tty, method.to_string()))
-                && !entry.has_self
-            {
-                let fid = entry.fn_id;
-                let sig = &self.fn_sigs[fid];
-                let params = sig.params.clone();
-                let ret = sig.ret_ty.clone();
-                return self.check_call_with_sig(
-                    method,
-                    HirCallee::Fn(fid),
-                    &params,
-                    ret,
-                    args,
-                    span,
-                );
-            }
+        // 3. Associated function on a type: `Point.new(...)` or `Box[i64].new(42)`
+        if let Some((tname, type_args)) = static_target
+            && (self.mono.type_defs.contains_key(tname) || self.mono.enum_defs.contains_key(tname))
+            && let Some(res) = self.try_check_assoc_fn(tname, type_args, method, args, expected, span)?
+        {
+            return Ok(res);
         }
 
         // 4. Explicit `.copy()` (SPEC §6 item 2)
@@ -251,15 +280,94 @@ impl<'a> FnChecker<'a> {
             return self.check_numeric_cast(base, method, to, args, span);
         }
 
-        // 6. Instance method on struct/enum
+        // 6. Instance method on struct/enum (including monomorphized generic types!)
         let recv_ty = self.peek_expr_type(base)?;
-        if let Some(entry) = self.method_map.get(&(recv_ty.clone(), method.to_string()))
-            && entry.has_self
+        let origin = match &recv_ty {
+            Ty::Struct(sid) => Some(self.mono.struct_origin[*sid].clone()),
+            Ty::Enum(eid) => Some(self.mono.enum_origin[*eid].clone()),
+            _ => None,
+        };
+        if let Some((target_name, target_args)) = origin
+            && let Some((fid, true)) = self
+                .mono
+                .instantiate_method(&target_name, target_args, method, Vec::new(), span)?
         {
-            return self.check_instance_method(base, &recv_ty, method, entry.fn_id, args, span);
+            return self.check_instance_method(base, &recv_ty, method, fid, args, span);
         }
 
         Err(err(format!("unknown method `.{method}()`"), span))
+    }
+
+    fn try_check_assoc_fn(
+        &mut self,
+        tname: &str,
+        type_args: &[TypeArg],
+        method: &str,
+        args: &[CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<Option<HirExpr>, SemaError> {
+        let Some(impls) = self.mono.impl_defs.get(tname).cloned() else {
+            return Ok(None);
+        };
+        let mut found = None;
+        for imp in impls {
+            if let Some(m) = imp.methods.iter().find(|m| m.name == method) {
+                found = Some((imp, m));
+                break;
+            }
+        }
+        let Some((imp, m)) = found else {
+            return Ok(None);
+        };
+        if m.params.first().is_some_and(|p| p.is_self) {
+            return Ok(None);
+        }
+        let target_args = if !type_args.is_empty() {
+            self.mono.resolve_type_args(type_args, self.subst)?
+        } else if imp.generics.is_empty() {
+            Vec::new()
+        } else {
+            let gnames: Vec<String> = imp.generics.iter().map(|g| g.name.clone()).collect();
+            let mut inferred = HashMap::new();
+            if let (Some(exp), Some(ret_pat)) = (expected, &m.ret_ty) {
+                self.mono.unify_type_expr(ret_pat, exp, &gnames, &mut inferred);
+            }
+            for (arg, param) in args.iter().zip(m.params.iter()) {
+                let hint = self.mono.resolve_type(&param.ty, &inferred).ok();
+                let aty = self.peek_expr_type_with_hint(&arg.expr, hint.as_ref())?;
+                self.mono
+                    .unify_type_expr(&param.ty, &aty, &gnames, &mut inferred);
+            }
+            let mut out = Vec::with_capacity(gnames.len());
+            for gp in &gnames {
+                let ty = inferred.remove(gp).ok_or_else(|| {
+                    err(
+                        format!("cannot infer type parameter `{gp}` for `{tname}.{method}`; specify `{tname}[T].{method}(...)`"),
+                        span,
+                    )
+                })?;
+                out.push(ty);
+            }
+            out
+        };
+        let Some((fid, false)) = self
+            .mono
+            .instantiate_method(tname, target_args, method, Vec::new(), span)?
+        else {
+            return Ok(None);
+        };
+        let sig = &self.mono.fn_sigs[fid];
+        let params = sig.params.clone();
+        let ret = sig.ret_ty.clone();
+        Ok(Some(self.check_call_with_sig(
+            method,
+            HirCallee::Fn(fid),
+            &params,
+            ret,
+            args,
+            span,
+        )?))
     }
 
     fn check_array_filled(
@@ -282,8 +390,8 @@ impl<'a> FnChecker<'a> {
             return Err(err(
                 format!(
                     "`Array.filled` element mismatch: expected `{}`, found `{}`",
-                    elem.display(self.structs, self.enums),
-                    val.ty.display(self.structs, self.enums)
+                    elem.display(&self.mono.structs, &self.mono.enums),
+                    val.ty.display(&self.mono.structs, &self.mono.enums)
                 ),
                 args[0].span,
             ));
@@ -317,7 +425,7 @@ impl<'a> FnChecker<'a> {
             return Err(err(
                 format!(
                     "cannot call `.{method}()` on `{}`",
-                    recv.ty.display(self.structs, self.enums)
+                    recv.ty.display(&self.mono.structs, &self.mono.enums)
                 ),
                 span,
             ));
@@ -341,7 +449,7 @@ impl<'a> FnChecker<'a> {
         args: &[CallArg],
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        let sig = &self.fn_sigs[fid];
+        let sig = &self.mono.fn_sigs[fid];
         let recv_conv = sig.params[0].0;
         let rest_params = sig.params[1..].to_vec();
         let ret_ty = sig.ret_ty.clone();
@@ -431,9 +539,17 @@ impl<'a> FnChecker<'a> {
         })
     }
 
-    fn peek_expr_type(&mut self, expr: &Expr) -> Result<Ty, SemaError> {
+    pub(super) fn peek_expr_type(&mut self, expr: &Expr) -> Result<Ty, SemaError> {
+        self.peek_expr_type_with_hint(expr, None)
+    }
+
+    pub(super) fn peek_expr_type_with_hint(
+        &mut self,
+        expr: &Expr,
+        hint: Option<&Ty>,
+    ) -> Result<Ty, SemaError> {
         let saved_moved = self.moved.clone();
-        let res = self.check_expr(expr, None).map(|e| e.ty);
+        let res = self.check_expr(expr, hint).map(|e| e.ty);
         self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
         res
     }

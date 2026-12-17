@@ -39,24 +39,53 @@ impl Parser {
         match self.peek().kind {
             TokenKind::Let | TokenKind::Var => {
                 let mutable = matches!(self.bump().kind, TokenKind::Var);
-                let (name, _) = self.expect_ident()?;
-                let ty = if self.eat(&TokenKind::Colon) {
-                    Some(self.parse_type_expr()?)
+                if self.eat(&TokenKind::LParen) {
+                    let mut names = Vec::new();
+                    while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                        let (n, _) = self.expect_ident()?;
+                        names.push(n);
+                        if !self.eat(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RParen, "`)`")?;
+                    let ty = if self.eat(&TokenKind::Colon) {
+                        Some(self.parse_type_expr()?)
+                    } else {
+                        None
+                    };
+                    self.expect(TokenKind::Eq, "`=`")?;
+                    let value = self.parse_expr()?;
+                    let span = start.merge(value.span);
+                    Ok(Stmt {
+                        kind: StmtKind::TupleBinding {
+                            mutable,
+                            names,
+                            ty,
+                            value,
+                        },
+                        span,
+                    })
                 } else {
-                    None
-                };
-                self.expect(TokenKind::Eq, "`=`")?;
-                let value = self.parse_expr()?;
-                let span = start.merge(value.span);
-                Ok(Stmt {
-                    kind: StmtKind::Binding {
-                        mutable,
-                        name,
-                        ty,
-                        value,
-                    },
-                    span,
-                })
+                    let (name, _) = self.expect_ident()?;
+                    let ty = if self.eat(&TokenKind::Colon) {
+                        Some(self.parse_type_expr()?)
+                    } else {
+                        None
+                    };
+                    self.expect(TokenKind::Eq, "`=`")?;
+                    let value = self.parse_expr()?;
+                    let span = start.merge(value.span);
+                    Ok(Stmt {
+                        kind: StmtKind::Binding {
+                            mutable,
+                            name,
+                            ty,
+                            value,
+                        },
+                        span,
+                    })
+                }
             }
             TokenKind::For => {
                 self.bump();
@@ -363,6 +392,18 @@ impl Parser {
         let mut expr = self.parse_primary()?;
         loop {
             if self.eat(&TokenKind::Dot) {
+                if let TokenKind::IntLit(idx, None) = self.peek().kind {
+                    let idx_span = self.bump().span;
+                    let span = expr.span.merge(idx_span);
+                    expr = Expr {
+                        kind: ExprKind::TupleIndex {
+                            base: Box::new(expr),
+                            index: idx as usize,
+                        },
+                        span,
+                    };
+                    continue;
+                }
                 let (field, f_span) = self.expect_ident()?;
                 if self.eat(&TokenKind::LParen) {
                     let (args, end) = self.parse_call_args(true)?;
@@ -394,6 +435,13 @@ impl Parser {
                         base: Box::new(expr),
                         index: Box::new(index),
                     },
+                    span,
+                };
+            } else if self.eat(&TokenKind::Question) {
+                let q_span = self.tokens[self.pos - 1].span;
+                let span = expr.span.merge(q_span);
+                expr = Expr {
+                    kind: ExprKind::Try(Box::new(expr)),
                     span,
                 };
             } else {
@@ -449,9 +497,23 @@ impl Parser {
                         span: tok.span.merge(self.tokens[self.pos - 1].span),
                     });
                 }
-                let inner = self.parse_expr()?;
+                let first = self.parse_expr()?;
+                if self.eat(&TokenKind::Comma) {
+                    let mut elems = vec![first];
+                    while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                        elems.push(self.parse_expr()?);
+                        if !self.eat(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                    let end = self.expect(TokenKind::RParen, "`)`")?;
+                    return Ok(Expr {
+                        kind: ExprKind::TupleLit(elems),
+                        span: tok.span.merge(end),
+                    });
+                }
                 self.expect(TokenKind::RParen, "`)`")?;
-                Ok(inner)
+                Ok(first)
             }
             TokenKind::LBracket => {
                 self.bump();
@@ -470,6 +532,27 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.bump();
+                let mut type_args = Vec::new();
+                let mut end = tok.span;
+                // Check for explicit generic type arguments:
+                // - PascalCase type name followed by `[...]` (e.g. `Pair[i64, f64](...)`, `Option[i64].None`)
+                // - lowercase fn name followed by `[...](...)` (e.g. `id[i64](42)`)
+                if matches!(self.peek().kind, TokenKind::LBracket) {
+                    let is_pascal = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+                    let saved_pos = self.pos;
+                    self.bump(); // consume `[`
+                    if let Ok((parsed_args, rbracket_span)) = self.parse_type_arg_list() {
+                        let followed_by_call = matches!(self.peek().kind, TokenKind::LParen);
+                        if is_pascal || followed_by_call {
+                            type_args = parsed_args;
+                            end = rbracket_span;
+                        } else {
+                            self.pos = saved_pos;
+                        }
+                    } else {
+                        self.pos = saved_pos;
+                    }
+                }
                 if self.eat(&TokenKind::LParen) {
                     let is_struct_lit = matches!(self.peek().kind, TokenKind::Ident(_))
                         && matches!(self.peek_at(1).kind, TokenKind::Colon);
@@ -491,16 +574,29 @@ impl Parser {
                         }
                         let end = self.expect(TokenKind::RParen, "`)`")?;
                         Ok(Expr {
-                            kind: ExprKind::StructLit { name, fields },
+                            kind: ExprKind::StructLit {
+                                name,
+                                type_args,
+                                fields,
+                            },
                             span: tok.span.merge(end),
                         })
                     } else {
                         let (args, end) = self.parse_call_args(false)?;
                         Ok(Expr {
-                            kind: ExprKind::Call { callee: name, args },
+                            kind: ExprKind::Call {
+                                callee: name,
+                                type_args,
+                                args,
+                            },
                             span: tok.span.merge(end),
                         })
                     }
+                } else if !type_args.is_empty() {
+                    Ok(Expr {
+                        kind: ExprKind::TypeApp { name, type_args },
+                        span: tok.span.merge(end),
+                    })
                 } else {
                     Ok(Expr {
                         kind: ExprKind::Ident(name),

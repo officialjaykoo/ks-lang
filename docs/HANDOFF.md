@@ -4,17 +4,21 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 1, milestone 6 done (2026-12-17).** Implemented `enum` + `match` (tagged unions + Maranget-style exhaustiveness check), `impl` blocks + methods (`self`, `inout self` without `&`, `sink self`, associated constructors), Hylo-style move/consume checking (`sink`/`move`/use-after-move error/`.copy()`/`var` re-init), and `@test` + `assert` + `ksc run` / `ksc test`. All 16 stage 1 tests pass and all three benchmarks show no regression (`nbody` `0.8605×`, `spectral-norm` `0.3563×` / `1.0058×` 1t, `fannkuch-redux` `0.2300×` / `1.1387×` 1t).
-- **Remaining in stage 1:** `Option[T]` / `Result[T, E]` + postfix `?`, monomorphized generics, traits with associated types, tuples, multi-file modules (`use`), and `Io` trait with `BlockingIo`.
-- Tests: `cargo test -p ksc --test smoke`, `--test stage1_nbody` (5), `--test stage1_bench` (5), `--test stage1_features` (6) — all pass.
-- `docs/SPEC.md` is updated with all items from `docs/DECISIONS.md` (including `Copyable`/`.copy()`, no `Clone`), and `docs/SCOPE.md`, `docs/BENCH.md`, `docs/ROADMAP.md`, and `AGENTS.md` are reconciled. Strings, async (`io: Io`, `task_group`, Io names, backends) and closures are decided; only benchmark-decided details and a few syntax proposals remain.
+- **Stage 1, milestone 7 done (2026-12-17).**
+  - Reorganized `ks_syntax/src/parser/`, `ks_sema/src/check/`, and `ks_codegen/src/lower/` into feature modules (every file <= 703 lines; committed separately as `1e3bc40`).
+  - Recorded milestone 6 decisions in `docs/DECISIONS.md` and `docs/SPEC.md` and enforced qualified enum variants for user enums (`Shape.Circle(r: 5)`, `Shape.Empty`) with qualified suggestions on error, while allowing prelude `Some`, `None`, `Ok`, `Err` unqualified.
+  - Implemented demand-driven monomorphized generics (`fn f[T]`, generic `type`/`enum`/`impl`, explicit & inferred type arguments), `Option[T]` / `Result[T, E]` as ordinary generic enums in a built-in prelude with postfix `?`, and tuples `(A, B)` (literals, `.0`/`.1` indexing, mutation, destructuring, `match` patterns).
+  - All 19 stage 1 tests pass and all three benchmarks show no regression (`nbody` `0.8507×`, `spectral-norm` `0.3437×` / `1.0001×` 1t, `fannkuch-redux` `0.2201×` / `1.1365×` 1t).
+- **Remaining in stage 1:** traits with associated types (plus operator traits / trait bounds), multi-file modules (`use`), and `Io` trait with `BlockingIo`.
+- Tests: `cargo test -p ksc --test smoke` (1), `--test stage1_nbody` (5), `--test stage1_bench` (5), `--test stage1_features` (7), `--test stage1_generics` (2) — all pass.
+- `docs/SPEC.md`, `docs/DECISIONS.md`, and `docs/DESIGN.md` §8 are up to date.
 - Toolchain: Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps
 
-1. Stage 1, milestone 7: monomorphized generics (`fn f[T](...)`, `type`/`enum` generics), `Option[T]` / `Result[T, E]` + postfix `?`, and traits with associated types.
-2. Stage 1, milestone 8: tuples, multi-file modules (`use`), and `Io` trait with `BlockingIo`.
-3. Stage 2: heap containers (`List`, `Map`, `Box`), `String`/`Str`, `Drop`/`defer`, `region`, `Pool`, `par for` (closes the multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), and `aliasing-kernel`.
+1. Stage 1, milestone 8: traits with associated types (and trait bounds / operator traits), multi-file modules (`use`), and `Io` trait with `BlockingIo`.
+2. Stage 2: heap containers (`List`, `Map`, `Box`), `String`/`Str`, `Drop`/`defer`, `region`, `Pool`, `par for` (closes the multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), and `aliasing-kernel`.
+3. Stage 3: performance constructs (`vector for`, `Vec[T, N]`, `@soa`, `@cold`, `@align`, `@relaxed`), Rust-style niche layout optimization for `Option`/enums, SSO benchmark, `EpollIo`/`KqueueIo`.
 4. Allocator benchmark: mimalloc vs. the system allocator, using binary-trees and the hashmap benchmark in Rust.
 
 ## Open questions for J
@@ -31,6 +35,19 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 1, milestone 7 — module split, M6 decisions, generics, Option/Result/?, tuples
+- **Step 1 (refactor, commit `1e3bc40`):** Split `ks_syntax/src/parser.rs`, `ks_sema/src/check.rs`, and `ks_codegen/src/lower.rs` into feature modules (`parser/{mod,items,types,patterns,exprs}`, `check/{mod,items,stmts,exprs,ctors,methods,moves,patterns,mono,prelude}`, `lower/{mod,types,control,exprs,enums,harness}`). Every file is now <= 703 lines. All existing tests passed and benchmarks stayed within noise (`nbody` `0.8405×`, `spectral-norm` `0.3677×` / `0.9919×` 1t, `fannkuch-redux` `0.2207×` / `1.1358×` 1t).
+- **Step 2 (M6 decisions):** Recorded all 3 milestone 6 decisions in `docs/DECISIONS.md` and `docs/SPEC.md`. Removed unqualified user enum variants in expressions and patterns (error suggests `Enum.Variant`), while allowing prelude `Some`, `None`, `Ok`, `Err` unqualified.
+- **Step 3 (features & design choices):**
+  - *Monomorphized generics (`ks_sema/src/check/mono.rs`):* Modeled on `rustc_monomorphize::collector` (recorded in `docs/DESIGN.md` §8): concrete roots seed a worklist; generic `fn`, `type`, `enum`, and `impl` blocks are instantiated on demand into memoized concrete `HirStruct`/`HirEnum`/`HirFn` entries with mangled names and type-argument unification/inference. Codegen receives a 100% monomorphized HIR.
+  - *`Option[T]` / `Result[T, E]` prelude + postfix `?` (`ks_sema/src/check/prelude.rs`):* Parsed as ordinary KS-Lang generic enums + `impl` blocks (`is_some`/`is_none`/`unwrap`/`unwrap_or`/`is_ok`/`is_err`/`ok`/`err`), exercising generics end-to-end. Uses standard tagged-union layout in stage 1; Rust-style niche layout optimization is recorded in `docs/DESIGN.md` §8 as a stage 3 layout item.
+  - *Tuples `(A, B)`:* Full syntax, sema, and LLVM anonymous-struct lowering for tuple types, literals, `.0`/`.1` indexing (place and rvalue), mutation, `let (a, b) = ...` destructuring, and `match` patterns.
+  - Added `crates/ksc/tests/stage1_generics.rs` (2 tests) and unqualified-variant rejection test in `stage1_features.rs`.
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, no regressions; all gate ratios below 1.0× named explicitly):**
+  - `nbody` (`50000000`): KS `1.749912 s` vs `Rust-safe` `1.488647 s` (`Rust-best` `1.407344 s`) -> **`0.8507× Rust-safe`** (**`0.8507× Rust-safe-1t`**)
+  - `spectral-norm` (`5500`): KS `0.974499 s` vs `Rust-safe` `0.334887 s` (`Rust-best` `0.267214 s`) -> **`0.3437× Rust-safe`** (**`1.0001× Rust-safe-1t`** vs `0.974568 s`)
+  - `fannkuch-redux` (`12`): KS `22.525356 s` vs `Rust-safe` `4.958863 s` (`Rust-best` `2.121602 s`) -> **`0.2201× Rust-safe`** (**`1.1365× Rust-safe-1t`** vs `25.599125 s`)
 
 ### 2026-12-17: stage 1, milestone 6 — enum/match, impl/methods, move checking, ksc run/test
 - **Chosen slice:** `enum` + `match` (Maranget-style exhaustiveness), `impl` blocks + methods (`self`, `inout self`, `sink self`, associated constructors), Hylo-style move/consume checking (`sink`/`move`/use-after-move error/`.copy()`/`var` re-init), and `@test` + `assert` + `ksc run` / `ksc test`. Picked because these form the core value-semantics and data-modeling foundation needed before generics, `Option`/`Result`/`?`, and traits.

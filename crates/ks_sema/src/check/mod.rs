@@ -1,14 +1,20 @@
+mod ctors;
 mod exprs;
 mod items;
 mod methods;
+mod mono;
 mod moves;
 mod patterns;
+mod prelude;
+mod stmts;
 
 use std::collections::HashMap;
 
 use ks_syntax::{Module, ParamConv, Span};
 
 use crate::hir::*;
+
+use self::mono::MonoContext;
 
 #[derive(Debug, Clone)]
 pub struct SemaError {
@@ -23,64 +29,43 @@ pub(super) fn err(message: impl Into<String>, span: Span) -> SemaError {
     }
 }
 
-pub(super) struct FnSig {
-    pub(super) params: Vec<(ParamConv, Ty)>,
-    pub(super) ret_ty: Ty,
+struct FnSig {
+    params: Vec<(ParamConv, Ty)>,
+    ret_ty: Ty,
 }
 
-pub(super) struct MethodEntry {
-    pub(super) fn_id: usize,
-    pub(super) has_self: bool,
-}
-
-pub(super) struct FnChecker<'a> {
-    pub(super) structs: &'a [HirStruct],
-    pub(super) struct_map: &'a HashMap<String, usize>,
-    pub(super) enums: &'a [HirEnum],
-    pub(super) enum_map: &'a HashMap<String, usize>,
-    pub(super) variant_map: &'a HashMap<String, (usize, usize)>,
-    pub(super) fn_map: &'a HashMap<String, usize>,
-    pub(super) method_map: &'a HashMap<(Ty, String), MethodEntry>,
-    pub(super) fn_sigs: &'a [FnSig],
-    pub(super) ret_ty: Ty,
-    pub(super) locals: Vec<HirLocal>,
-    pub(super) moved: Vec<bool>,
-    pub(super) scopes: Vec<HashMap<String, usize>>,
+struct FnChecker<'a, 'm> {
+    mono: &'m mut MonoContext<'a>,
+    subst: &'m HashMap<String, Ty>,
+    ret_ty: Ty,
+    locals: Vec<HirLocal>,
+    moved: Vec<bool>,
+    scopes: Vec<HashMap<String, usize>>,
 }
 
 pub fn check_module(module: &Module) -> Result<HirModule, SemaError> {
-    let items::CollectedItems {
-        struct_map,
-        structs,
-        enum_map,
-        enums,
-        variant_map,
-        fn_map,
-        method_map,
-        fn_sigs,
-        fn_asts,
-    } = items::collect_items(module)?;
+    let prelude_mod = ks_syntax::parse(prelude::PRELUDE_SRC)
+        .expect("internal error: failed to parse builtin prelude");
+    let mut mono = MonoContext::new();
+    items::register_items(&mut mono, &prelude_mod, true)?;
+    items::register_items(&mut mono, module, false)?;
+    items::seed_concrete_roots(&mut mono, module)?;
 
-    // Pass 4: type-check each function/method body.
-    let mut functions = Vec::with_capacity(fn_asts.len());
-    for (fn_id, (mangled_name, is_test, f)) in fn_asts.iter().enumerate() {
+    // Drain the monomorphization worklist until all reachable instantiations are checked.
+    while let Some(task) = mono.worklist.pop_front() {
+        let ret_ty = mono.fn_sigs[task.fn_id].ret_ty.clone();
+        let param_sigs = mono.fn_sigs[task.fn_id].params.clone();
         let mut checker = FnChecker {
-            structs: &structs,
-            struct_map: &struct_map,
-            enums: &enums,
-            enum_map: &enum_map,
-            variant_map: &variant_map,
-            fn_map: &fn_map,
-            method_map: &method_map,
-            fn_sigs: &fn_sigs,
-            ret_ty: fn_sigs[fn_id].ret_ty.clone(),
+            mono: &mut mono,
+            subst: &task.subst,
+            ret_ty: ret_ty.clone(),
             locals: Vec::new(),
             moved: Vec::new(),
             scopes: vec![HashMap::new()],
         };
-        let mut hir_params = Vec::with_capacity(f.params.len());
-        for (idx, p) in f.params.iter().enumerate() {
-            let (conv, ty) = fn_sigs[fn_id].params[idx].clone();
+        let mut hir_params = Vec::with_capacity(task.def.params.len());
+        for (idx, p) in task.def.params.iter().enumerate() {
+            let (conv, ty) = param_sigs[idx].clone();
             let is_param_ptr = matches!(conv, ParamConv::Inout) || ty.is_aggregate();
             let mutable = matches!(conv, ParamConv::Inout | ParamConv::Sink);
             let local_id = checker.add_local(p.name.clone(), ty.clone(), mutable, is_param_ptr);
@@ -91,31 +76,38 @@ pub fn check_module(module: &Module) -> Result<HirModule, SemaError> {
                 local_id,
             });
         }
-        let body = checker.check_block(&f.body, Some(&checker.ret_ty.clone()))?;
-        if body.ty != checker.ret_ty {
+        let body = checker.check_block(&task.def.body, Some(&ret_ty))?;
+        if body.ty != ret_ty {
             return Err(err(
                 format!(
                     "function `{}` returns `{}`, expected `{}`",
-                    f.name,
-                    body.ty.display(&structs, &enums),
-                    checker.ret_ty.display(&structs, &enums)
+                    task.def.name,
+                    body.ty.display(&checker.mono.structs, &checker.mono.enums),
+                    ret_ty.display(&checker.mono.structs, &checker.mono.enums)
                 ),
-                f.body.span,
+                task.def.body.span,
             ));
         }
-        functions.push(HirFn {
-            name: mangled_name.clone(),
-            is_test: *is_test,
+        let locals = checker.locals;
+        mono.functions[task.fn_id] = Some(HirFn {
+            name: task.mangled_name,
+            is_test: task.is_test,
             params: hir_params,
-            ret_ty: checker.ret_ty,
-            locals: checker.locals,
+            ret_ty,
+            locals,
             body,
         });
     }
 
+    let functions = mono
+        .functions
+        .into_iter()
+        .map(|f| f.expect("monomorphized function body missing"))
+        .collect();
+
     Ok(HirModule {
-        structs,
-        enums,
+        structs: mono.structs,
+        enums: mono.enums,
         functions,
     })
 }

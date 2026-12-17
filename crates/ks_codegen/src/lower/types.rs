@@ -71,6 +71,10 @@ pub(super) fn estimate_ty_bytes(ty: &Ty, hir: &HirModule) -> u32 {
             .iter()
             .map(|(_, t)| ((estimate_ty_bytes(t, hir) + 7) / 8) * 8)
             .sum(),
+        Ty::Tuple(elems) => elems
+            .iter()
+            .map(|t| ((estimate_ty_bytes(t, hir) + 7) / 8) * 8)
+            .sum(),
         Ty::Enum(id) => {
             let max_v = hir.enums[*id]
                 .variants
@@ -110,6 +114,13 @@ pub(super) fn lower_basic_ty<'ctx>(
         Ty::Str => ctx.ptr_type(AddressSpace::default()).into(),
         Ty::Struct(id) => struct_types[*id].into(),
         Ty::Enum(id) => enum_types[*id].into(),
+        Ty::Tuple(elems) => {
+            let elem_tys: Vec<BasicTypeEnum<'ctx>> = elems
+                .iter()
+                .map(|t| lower_basic_ty(ctx, t, struct_types, enum_types))
+                .collect();
+            ctx.struct_type(&elem_tys, false).into()
+        }
         Ty::Array { elem, len } => lower_basic_ty(ctx, elem, struct_types, enum_types)
             .array_type(*len as u32)
             .into(),

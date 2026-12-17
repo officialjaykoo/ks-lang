@@ -45,7 +45,9 @@ pub struct EnumDef {
 
 #[derive(Debug, Clone)]
 pub struct ImplDef {
+    pub generics: Vec<GenericParam>,
     pub target: String,
+    pub target_args: Vec<TypeArg>,
     pub methods: Vec<FnDef>,
     pub span: Span,
 }
@@ -151,6 +153,12 @@ pub enum StmtKind {
         ty: Option<TypeExpr>,
         value: Expr,
     },
+    TupleBinding {
+        mutable: bool,
+        names: Vec<String>,
+        ty: Option<TypeExpr>,
+        value: Expr,
+    },
     Assign {
         target: Expr,
         op: AssignOp,
@@ -247,6 +255,7 @@ pub enum PatternKind {
         variant: String,
         bindings: Vec<String>,
     },
+    Tuple(Vec<Pattern>),
 }
 
 #[derive(Debug, Clone)]
@@ -257,10 +266,21 @@ pub enum ExprKind {
     StrLit(String),
     UnitLit,
     Ident(String),
+    TypeApp {
+        name: String,
+        type_args: Vec<TypeArg>,
+    },
     Move(Box<Expr>),
+    Try(Box<Expr>),
     ArrayLit(Vec<Expr>),
+    TupleLit(Vec<Expr>),
+    TupleIndex {
+        base: Box<Expr>,
+        index: usize,
+    },
     StructLit {
         name: String,
+        type_args: Vec<TypeArg>,
         fields: Vec<FieldInit>,
     },
     Field {
@@ -278,6 +298,7 @@ pub enum ExprKind {
     },
     Call {
         callee: String,
+        type_args: Vec<TypeArg>,
         args: Vec<CallArg>,
     },
     Unary {

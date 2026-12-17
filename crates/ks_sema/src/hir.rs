@@ -11,12 +11,16 @@ pub enum Ty {
     Str,
     Struct(usize),
     Enum(usize),
+    Tuple(Vec<Ty>),
     Array { elem: Box<Ty>, len: usize },
 }
 
 impl Ty {
     pub fn is_aggregate(&self) -> bool {
-        matches!(self, Ty::Struct(_) | Ty::Enum(_) | Ty::Array { .. })
+        matches!(
+            self,
+            Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_) | Ty::Array { .. }
+        )
     }
 
     pub fn display(&self, structs: &[HirStruct], enums: &[HirEnum]) -> String {
@@ -30,6 +34,10 @@ impl Ty {
             Ty::Str => "Str".into(),
             Ty::Struct(id) => structs[*id].name.clone(),
             Ty::Enum(id) => enums[*id].name.clone(),
+            Ty::Tuple(elems) => {
+                let parts: Vec<String> = elems.iter().map(|e| e.display(structs, enums)).collect();
+                format!("({})", parts.join(", "))
+            }
             Ty::Array { elem, len } => {
                 format!("Array[{}, {}]", elem.display(structs, enums), len)
             }
@@ -136,6 +144,10 @@ pub enum HirPlaceKind {
         base: Box<HirPlace>,
         field_idx: usize,
     },
+    TupleIndex {
+        base: Box<HirPlace>,
+        index: usize,
+    },
     Index {
         base: Box<HirPlace>,
         index: Box<HirExpr>,
@@ -182,6 +194,7 @@ pub enum HirPattern {
         variant_idx: usize,
         bindings: Vec<Option<usize>>,
     },
+    Tuple(Vec<HirPattern>),
 }
 
 #[derive(Debug, Clone)]
@@ -202,6 +215,18 @@ pub enum HirExprKind {
     UnitLit,
     Place(HirPlace),
     ArrayLit(Vec<HirExpr>),
+    TupleLit(Vec<HirExpr>),
+    TupleIndex {
+        base: Box<HirExpr>,
+        index: usize,
+    },
+    Try {
+        expr: Box<HirExpr>,
+        ok_variant: usize,
+        err_variant: usize,
+        ret_enum_id: usize,
+        is_result: bool,
+    },
     ArrayFilled {
         value: Box<HirExpr>,
         len: usize,

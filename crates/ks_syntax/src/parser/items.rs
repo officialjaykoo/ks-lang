@@ -101,7 +101,10 @@ impl Parser {
         Ok(params)
     }
 
-    pub(super) fn parse_fn(&mut self, self_type: Option<&str>) -> Result<FnDef, ParseError> {
+    pub(super) fn parse_fn(
+        &mut self,
+        self_type: Option<(&str, &[TypeArg])>,
+    ) -> Result<FnDef, ParseError> {
         let start = self.expect(TokenKind::Fn, "`fn`")?;
         let (name, _) = self.expect_ident()?;
         let generics = self.parse_generics()?;
@@ -118,14 +121,14 @@ impl Parser {
             };
             let (p_name, p_name_span) = self.expect_ident()?;
             let (is_self, ty, p_span) = if p_name == "self" {
-                let target = self_type.ok_or_else(|| ParseError {
+                let (target, target_args) = self_type.ok_or_else(|| ParseError {
                     message: "`self` parameter is only valid inside an `impl` block".into(),
                     span: p_name_span,
                 })?;
                 let ty = TypeExpr {
                     kind: TypeExprKind::Named {
                         name: target.to_string(),
-                        args: Vec::new(),
+                        args: target_args.to_vec(),
                     },
                     span: p_name_span,
                 };
@@ -230,18 +233,27 @@ impl Parser {
 
     pub(super) fn parse_impl_def(&mut self) -> Result<ImplDef, ParseError> {
         let start = self.expect(TokenKind::Impl, "`impl`")?;
+        let generics = self.parse_generics()?;
         let (target, _) = self.expect_ident()?;
+        let target_args = if self.eat(&TokenKind::LBracket) {
+            let (args, _) = self.parse_type_arg_list()?;
+            args
+        } else {
+            Vec::new()
+        };
         self.expect(TokenKind::LBrace, "`{`")?;
         self.skip_newlines();
         let mut methods = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
             let _is_pub = self.eat(&TokenKind::Pub);
-            methods.push(self.parse_fn(Some(&target))?);
+            methods.push(self.parse_fn(Some((&target, &target_args)))?);
             self.skip_newlines();
         }
         let end = self.expect(TokenKind::RBrace, "`}`")?;
         Ok(ImplDef {
+            generics,
             target,
+            target_args,
             methods,
             span: start.merge(end),
         })

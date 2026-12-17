@@ -38,9 +38,6 @@ To reopen: write the evidence in HANDOFF.md and ask J. Only J changes this file'
 | 2026-12-17 | `arg_i64` and `print_f64` are stage 1 temporary builtins, removed in stage 2 | Replaced by `env.args()` and `f"..."` in stage 2 |
 | 2026-12-17 | Integer literals take their type from context (Rust-style); `i64` only when unconstrained | Avoids redundant suffixes on `0..5` array index loops |
 | 2026-12-17 | Numeric conversions: `to_T()` (lossless, int->float allowed), `try_to_T()` (`Option`), `wrapping_to_T()` (bit truncation), `truncated_to_T()` (float->int saturating); `print_str` and `print_i64_inline` accepted as stage 1 temporary builtins | Cost and failure mode visible in the name; minimal stage 1 output builtins until stage 2 `f"..."` |
-
-## Spec additions (proposal, awaiting J's confirmation)
-
-1. **Enum variant qualification & positional fields:** Both qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) and unqualified (`Circle(r: 5)`, `Empty`) variant construction/matching are supported, as well as positional variant fields (for `Option`/`Result` ergonomics like `Some(x)`).
-2. **Re-initialization after move (Hylo-style):** A `var` binding consumed by `sink` / `move` may be re-initialized by direct assignment (`p = ...`), after which it is live again.
-3. **`@test` and `assert`:** `@test` functions take no parameters and return `()`; `assert(cond: bool)` aborts (`panic=abort`) on `false`.
+| 2026-12-17 | Enum variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) in expressions and patterns; only prelude variants `Some`, `None`, `Ok`, `Err` may be written unqualified | Avoids namespace pollution and ambiguity across enums while keeping `Option`/`Result` ergonomic |
+| 2026-12-17 | A moved `var` binding may be re-initialized by direct assignment (`x = ...`), after which it is live again | Matches Hylo mutable value semantics |
+| 2026-12-17 | `@test` functions take no parameters and return `()`; `assert(cond: bool)` aborts (`panic=abort`) on `false` | Minimal built-in test runner (`ksc test`) consistent with `panic=abort` |

@@ -31,8 +31,8 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Parameter conventions | `fn f(a: T, inout b: T, sink c: T)` | read (default) / exclusive mutate / take ownership |
 | Call-site marks | `f(x, &y, move z)` | A mutated argument shows `&`; a moved argument shows `move` |
 | Struct | `type Point { x: f32, y: f32 }` | The compiler reorders fields; `@c` fixes C order |
-| Enum | `enum Shape { Circle(r: f32), Rect(w: f32, h: f32) }` | Tagged union carrying data |
-| Match | `match s { Circle(r) => ..., Rect(w, h) => ... }` | A non-exhaustive match is a compile error |
+| Enum | `enum Shape { Circle(r: f32), Rect(w: f32, h: f32) }` | Tagged union carrying data; variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) except prelude `Some`, `None`, `Ok`, `Err` |
+| Match | `match s { Shape.Circle(r) => ..., Shape.Rect(w, h) => ... }` | A non-exhaustive match is a compile error; user enum variants must be qualified |
 | Trait | `trait Hash { fn hash(self) -> u64 }` / `impl Hash for Point { ... }` | No inheritance |
 | Generics | `fn max[T: Ord](a: T, b: T) -> T` | Monomorphized, zero runtime cost |
 | Loops | `for i in 0..n`, `while c { }`, `loop { }` | `0..n` is half-open |
@@ -50,7 +50,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 - Integer arithmetic wraps on overflow in release builds and traps in debug builds. Division by zero always traps (abort).
 - There are no implicit conversions. Numeric conversions are explicit method calls following the naming rules: `x.to_T()` when lossless (int to float is allowed and rounds to nearest), `x.try_to_T()` returning `Option` when it can fail, `x.wrapping_to_T()` for bit truncation of integers, and `x.truncated_to_T()` for float to int (toward zero, saturating).
 - Operator overloading exists only through the numeric traits (`Add`, `Sub`, `Mul`, `Div`, `Neg`, ...).
-- **Construction** (*proposal*): struct values are built with call syntax and named fields, `Point(x: 1.0, y: 2.0)`, the same shape as enum variants such as `Circle(r: 1.0)`. This avoids the `if x == S { ... }` ambiguity of brace literals and keeps the grammar LL(1).
+- **Construction** (*proposal*): struct values are built with call syntax and named fields, `Point(x: 1.0, y: 2.0)`, the same shape as qualified enum variants such as `Shape.Circle(r: 1.0)`. Enum variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) in both expressions and patterns; only the prelude variants `Some`, `None`, `Ok`, `Err` may be written unqualified. This avoids the `if x == S { ... }` ambiguity of brace literals and keeps the grammar LL(1).
 - **Bracket after an expression** (*proposal*): `name[...]` parses as a postfix bracket. Name resolution decides whether it is a type-argument list (`max[i32](a, b)`) or an index (`xs[i]`). Inside the brackets, types and expressions share one grammar (`TypeOrExpr`).
 - **Method receivers** follow the parameter conventions: `fn len(self) -> usize` reads, `fn push(inout self, sink x: T)` mutates, and `fn into_bytes(sink self)` consumes `self`. A mutating method call is written `list.push(x)` with no `&` marker: the verb name already shows the mutation (§5), and `list` must be a `var` or an `inout` parameter.
 
@@ -172,7 +172,7 @@ Prohibitions:
 
 The default is value semantics. There is no GC and no default reference counting. Memory is freed at the moment a scope ends, in a defined order.
 
-1. **Values.** Every variable holds a value. Assignment moves, and using a variable after it has been moved is a compile error. Only small types with the `Copy` trait copy implicitly: numbers and small structs with no pointers.
+1. **Values.** Every variable holds a value. Assignment moves, and using a variable after it has been moved is a compile error. A moved `var` binding may be re-initialized by direct assignment (`x = ...`), after which it is live again. Only small types with the `Copy` trait copy implicitly: numbers and small structs with no pointers.
 2. **Deep copies are explicit.** A value that owns heap memory is copied only with `x.copy()` (from the `Copyable` trait). There is no implicit deep copy and no `Clone`.
 3. **Three parameter conventions.** `let` (the default, read-only), `inout` (exclusive mutation) and `sink` (takes ownership). The compiler chooses whether a value is passed in registers or by pointer.
 4. **References are second-class.** A reference cannot be stored in a struct or returned, so no lifetime annotations are needed. `Slice[T]` (read) and `SliceMut[T]` (mutate) — obtained via `list.as_slice()` or `list[a..b]` — as well as `Str` (§10) and subscript `list[i]` / `as_` views, can be passed as parameters or used in place without copying, but cannot be stored or returned. Struct fields use owned types such as `String` or `List[T]`.
@@ -213,7 +213,7 @@ The default is value semantics. There is no GC and no default reference counting
 ## 8. Errors, panics, and cleanup
 
 - Recoverable errors use `Result[T, E]` and `?`. There are no exceptions.
-- Panics abort. There is no unwinding and there are no destructors on panic paths.
+- Panics abort. There is no unwinding and there are no destructors on panic paths. `assert(cond: bool)` aborts on `false`. `@test` functions take no parameters and return `()` and are executed by `ksc test`.
 - Out-of-memory aborts.
 - **`defer`:** `defer { ... }` or `defer stmt` runs in reverse order when the enclosing block exits — on normal exit, `?`, `return`, `break`, and task cancellation (§9). It does not run on panic (`panic = abort`). `?` and `return` are not allowed inside `defer`.
 - **`errdefer`:** `errdefer { ... }` runs only when the enclosing block exits with `Err` (Zig-style).

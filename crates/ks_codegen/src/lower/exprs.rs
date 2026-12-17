@@ -27,6 +27,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_struct_gep(self.struct_types[sid], base_ptr, *field_idx as u32, "field")
                     .map_err(b_err)
             }
+            HirPlaceKind::TupleIndex { base, index } => {
+                let base_ptr = self.lower_place_ptr(base)?;
+                let tup_ty = self.lower_ty(&base.ty).into_struct_type();
+                self.builder
+                    .build_struct_gep(tup_ty, base_ptr, *index as u32, "tup")
+                    .map_err(b_err)
+            }
             HirPlaceKind::Index { base, index } => {
                 let base_ptr = self.lower_place_ptr(base)?;
                 let Ty::Array { len, .. } = base.ty else {
@@ -95,6 +102,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 variant_idx,
                 fields,
             } => self.lower_enum_lit_into(*enum_id, *variant_idx, fields, dst),
+            HirExprKind::TupleLit(elems) => {
+                let tup_ty = self.lower_ty(&expr.ty).into_struct_type();
+                for (i, e) in elems.iter().enumerate() {
+                    let eptr = self
+                        .builder
+                        .build_struct_gep(tup_ty, dst, i as u32, "t")
+                        .map_err(b_err)?;
+                    self.lower_expr_into(e, eptr)?;
+                }
+                Ok(())
+            }
             HirExprKind::ArrayLit(elems) => {
                 let arr_ty = self.lower_ty(&expr.ty);
                 let zero = self.ctx.i64_type().const_zero();
@@ -207,6 +225,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             HirExprKind::StructLit { .. }
             | HirExprKind::EnumLit { .. }
+            | HirExprKind::TupleLit(_)
             | HirExprKind::ArrayLit(_)
             | HirExprKind::ArrayFilled { .. } => {
                 let ty = self.lower_ty(&expr.ty);
@@ -215,6 +234,25 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let val = self.builder.build_load(ty, tmp, "lit.val").map_err(b_err)?;
                 Ok(Some(val))
             }
+            HirExprKind::TupleIndex { base, index } => {
+                let base_ty = self.lower_ty(&base.ty).into_struct_type();
+                let tmp = self.build_entry_alloca(base_ty.into(), "tup.tmp")?;
+                self.lower_expr_into(base, tmp)?;
+                let eptr = self
+                    .builder
+                    .build_struct_gep(base_ty, tmp, *index as u32, "tup.e")
+                    .map_err(b_err)?;
+                let ety = self.lower_ty(&expr.ty);
+                let val = self.builder.build_load(ety, eptr, "tup.val").map_err(b_err)?;
+                Ok(Some(val))
+            }
+            HirExprKind::Try {
+                expr: inner,
+                ok_variant,
+                err_variant,
+                ret_enum_id,
+                is_result,
+            } => self.lower_try(&expr.ty, inner, *ok_variant, *err_variant, *ret_enum_id, *is_result),
             HirExprKind::Cast { expr: inner, to } => self.lower_cast(inner, to),
             HirExprKind::Unary { op, expr: inner } => {
                 let v = self.lower_expr(inner)?.unwrap();
@@ -436,7 +474,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     llvm_args.push(tmp.into());
                                 }
                             } else {
-                                let v = self.lower_expr(expr)?.unwrap();
+                                let v = self
+                                    .lower_expr(expr)?
+                                    .unwrap_or_else(|| self.ctx.i8_type().const_zero().into());
                                 llvm_args.push(v.into());
                             }
                         }

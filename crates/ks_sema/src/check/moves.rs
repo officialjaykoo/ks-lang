@@ -4,7 +4,7 @@ use crate::hir::*;
 
 use super::{err, FnChecker, SemaError};
 
-impl<'a> FnChecker<'a> {
+impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn add_local(
         &mut self,
         name: String,
@@ -86,18 +86,18 @@ impl<'a> FnChecker<'a> {
 pub(super) fn place_root_local(place: &HirPlace) -> usize {
     match &place.kind {
         HirPlaceKind::Local(id) => *id,
-        HirPlaceKind::Field { base, .. } | HirPlaceKind::Index { base, .. } => {
-            place_root_local(base)
-        }
+        HirPlaceKind::Field { base, .. }
+        | HirPlaceKind::TupleIndex { base, .. }
+        | HirPlaceKind::Index { base, .. } => place_root_local(base),
     }
 }
 
-pub(super) fn try_expr_root_local(expr: &Expr, checker: &FnChecker<'_>) -> Option<usize> {
+pub(super) fn try_expr_root_local(expr: &Expr, checker: &FnChecker<'_, '_>) -> Option<usize> {
     match &expr.kind {
         ExprKind::Ident(name) => checker.lookup_local(name),
-        ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => {
-            try_expr_root_local(base, checker)
-        }
+        ExprKind::Field { base, .. }
+        | ExprKind::TupleIndex { base, .. }
+        | ExprKind::Index { base, .. } => try_expr_root_local(base, checker),
         _ => None,
     }
 }
