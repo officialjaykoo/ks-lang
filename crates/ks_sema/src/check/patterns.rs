@@ -1,0 +1,215 @@
+use std::collections::HashMap;
+
+use ks_syntax::{Expr, MatchArm, Pattern, PatternKind, Span};
+
+use crate::hir::*;
+
+use super::{err, FnChecker, SemaError};
+
+impl<'a> FnChecker<'a> {
+    pub(super) fn check_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[MatchArm],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        if arms.is_empty() {
+            return Err(err("`match` must have at least one arm", span));
+        }
+        let scr = self.check_expr(scrutinee, None)?;
+        let scr_ty = scr.ty.clone();
+        let saved_moved = self.moved.clone();
+        let mut merged_moved = saved_moved.clone();
+
+        let mut hir_arms = Vec::with_capacity(arms.len());
+        let mut result_ty: Option<Ty> = expected.cloned();
+
+        for arm in arms {
+            self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
+            self.scopes.push(HashMap::new());
+            let hir_pat = self.check_pattern(&arm.pattern, &scr_ty)?;
+            let body = self.check_expr(&arm.body, result_ty.as_ref())?;
+            self.scopes.pop();
+
+            if let Some(ref rt) = result_ty {
+                if &body.ty != rt {
+                    return Err(err(
+                        format!(
+                            "`match` arm type mismatch: expected `{}`, found `{}`",
+                            rt.display(self.structs, self.enums),
+                            body.ty.display(self.structs, self.enums)
+                        ),
+                        arm.body.span,
+                    ));
+                }
+            } else {
+                result_ty = Some(body.ty.clone());
+            }
+
+            for i in 0..saved_moved.len() {
+                merged_moved[i] |= self.moved[i];
+            }
+            hir_arms.push(HirMatchArm {
+                pattern: hir_pat,
+                body,
+            });
+        }
+
+        self.moved[..saved_moved.len()].copy_from_slice(&merged_moved);
+        check_exhaustiveness(&scr_ty, &hir_arms, self.enums, span)?;
+
+        Ok(HirExpr {
+            kind: HirExprKind::Match {
+                scrutinee: Box::new(scr),
+                arms: hir_arms,
+            },
+            ty: result_ty.unwrap_or(Ty::Unit),
+            span,
+        })
+    }
+
+    fn check_pattern(&mut self, pat: &Pattern, scr_ty: &Ty) -> Result<HirPattern, SemaError> {
+        match &pat.kind {
+            PatternKind::Wildcard => Ok(HirPattern::Wildcard),
+            PatternKind::Ident(name) => {
+                let id = self.add_local(name.clone(), scr_ty.clone(), false, false);
+                Ok(HirPattern::Bind(id))
+            }
+            PatternKind::BoolLit(b) => {
+                if *scr_ty != Ty::Bool {
+                    return Err(err("bool pattern on non-`bool` scrutinee", pat.span));
+                }
+                Ok(HirPattern::BoolLit(*b))
+            }
+            PatternKind::IntLit(n) => {
+                if !matches!(scr_ty, Ty::I64 | Ty::Usize | Ty::U8) {
+                    return Err(err("integer pattern on non-integer scrutinee", pat.span));
+                }
+                Ok(HirPattern::IntLit(*n))
+            }
+            PatternKind::Variant {
+                enum_name,
+                variant,
+                bindings,
+            } => {
+                let Ty::Enum(eid) = *scr_ty else {
+                    return Err(err(
+                        format!(
+                            "variant pattern `{variant}` on non-enum type `{}`",
+                            scr_ty.display(self.structs, self.enums)
+                        ),
+                        pat.span,
+                    ));
+                };
+                if let Some(en) = enum_name
+                    && en != &self.enums[eid].name
+                {
+                    return Err(err(
+                        format!(
+                            "pattern enum `{en}` does not match scrutinee `{}`",
+                            self.enums[eid].name
+                        ),
+                        pat.span,
+                    ));
+                }
+                let (vidx, vdef) = self.enums[eid]
+                    .variants
+                    .iter()
+                    .enumerate()
+                    .find(|(_, v)| v.name == *variant)
+                    .ok_or_else(|| {
+                        err(
+                            format!("no variant `{variant}` on enum `{}`", self.enums[eid].name),
+                            pat.span,
+                        )
+                    })?;
+                if bindings.len() != vdef.fields.len() {
+                    return Err(err(
+                        format!(
+                            "variant `{variant}` has {} fields, pattern has {}",
+                            vdef.fields.len(),
+                            bindings.len()
+                        ),
+                        pat.span,
+                    ));
+                }
+                let mut hir_bindings = Vec::with_capacity(bindings.len());
+                for (bname, (_, fty)) in bindings.iter().zip(vdef.fields.iter()) {
+                    if bname == "_" {
+                        hir_bindings.push(None);
+                    } else {
+                        let id = self.add_local(bname.clone(), fty.clone(), false, false);
+                        hir_bindings.push(Some(id));
+                    }
+                }
+                Ok(HirPattern::Variant {
+                    enum_id: eid,
+                    variant_idx: vidx,
+                    bindings: hir_bindings,
+                })
+            }
+        }
+    }
+}
+
+/// Maranget-style pattern exhaustiveness check (SPEC §3: non-exhaustive match is a compile error).
+fn check_exhaustiveness(
+    scr_ty: &Ty,
+    arms: &[HirMatchArm],
+    enums: &[HirEnum],
+    span: Span,
+) -> Result<(), SemaError> {
+    let has_wildcard = arms
+        .iter()
+        .any(|a| matches!(a.pattern, HirPattern::Wildcard | HirPattern::Bind(_)));
+    if has_wildcard {
+        return Ok(());
+    }
+
+    match scr_ty {
+        Ty::Bool => {
+            let has_true = arms
+                .iter()
+                .any(|a| matches!(a.pattern, HirPattern::BoolLit(true)));
+            let has_false = arms
+                .iter()
+                .any(|a| matches!(a.pattern, HirPattern::BoolLit(false)));
+            if !has_true || !has_false {
+                return Err(err("non-exhaustive `match` on `bool`", span));
+            }
+            Ok(())
+        }
+        Ty::Enum(eid) => {
+            let edef = &enums[*eid];
+            let mut covered = vec![false; edef.variants.len()];
+            for arm in arms {
+                if let HirPattern::Variant { variant_idx, .. } = arm.pattern {
+                    covered[variant_idx] = true;
+                }
+            }
+            let missing: Vec<&str> = edef
+                .variants
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !covered[*i])
+                .map(|(_, v)| v.name.as_str())
+                .collect();
+            if !missing.is_empty() {
+                return Err(err(
+                    format!(
+                        "non-exhaustive `match` on `{}`: missing {}",
+                        edef.name,
+                        missing.join(", ")
+                    ),
+                    span,
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(err(
+            "non-exhaustive `match`: add a wildcard `_ => ...` arm",
+            span,
+        )),
+    }
+}

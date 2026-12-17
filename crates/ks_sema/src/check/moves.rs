@@ -1,0 +1,103 @@
+use ks_syntax::{Expr, ExprKind, Span};
+
+use crate::hir::*;
+
+use super::{err, FnChecker, SemaError};
+
+impl<'a> FnChecker<'a> {
+    pub(super) fn add_local(
+        &mut self,
+        name: String,
+        ty: Ty,
+        mutable: bool,
+        is_param_ptr: bool,
+    ) -> usize {
+        let id = self.locals.len();
+        self.locals.push(HirLocal {
+            name: name.clone(),
+            ty,
+            mutable,
+            is_param_ptr,
+        });
+        self.moved.push(false);
+        if name != "_" {
+            self.scopes.last_mut().unwrap().insert(name, id);
+        }
+        id
+    }
+
+    pub(super) fn lookup_local(&self, name: &str) -> Option<usize> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(&id) = scope.get(name) {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    pub(super) fn check_not_moved(&self, local_id: usize, span: Span) -> Result<(), SemaError> {
+        if self.moved[local_id] {
+            return Err(err(
+                format!("use of moved value `{}`", self.locals[local_id].name),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn mark_moved(&mut self, local_id: usize) {
+        self.moved[local_id] = true;
+    }
+
+    pub(super) fn check_exclusivity(
+        &self,
+        inout_roots: &[(usize, Span)],
+        read_roots: &[(usize, Span)],
+    ) -> Result<(), SemaError> {
+        for i in 0..inout_roots.len() {
+            let (r1, s1) = inout_roots[i];
+            for &(r2, s2) in &inout_roots[(i + 1)..] {
+                if r1 == r2 {
+                    return Err(err(
+                        format!(
+                            "exclusivity violation: `{}` passed as `inout` more than once in the same call",
+                            self.locals[r1].name
+                        ),
+                        s1.merge(s2),
+                    ));
+                }
+            }
+            for &(r2, s2) in read_roots {
+                if r1 == r2 {
+                    return Err(err(
+                        format!(
+                            "exclusivity violation: `{}` cannot be both read and mutated (`&`) in the same call",
+                            self.locals[r1].name
+                        ),
+                        s1.merge(s2),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn place_root_local(place: &HirPlace) -> usize {
+    match &place.kind {
+        HirPlaceKind::Local(id) => *id,
+        HirPlaceKind::Field { base, .. } | HirPlaceKind::Index { base, .. } => {
+            place_root_local(base)
+        }
+    }
+}
+
+pub(super) fn try_expr_root_local(expr: &Expr, checker: &FnChecker<'_>) -> Option<usize> {
+    match &expr.kind {
+        ExprKind::Ident(name) => checker.lookup_local(name),
+        ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => {
+            try_expr_root_local(base, checker)
+        }
+        _ => None,
+    }
+}
