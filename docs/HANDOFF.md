@@ -4,9 +4,9 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 1, milestone 3 done (2026-12-17).** Diagnosed `nbody` LLVM IR vs `Rust-safe`, enabled `default<O3>,lto<O3>` + explicit `PassBuilderOptions` (`loop_vectorization`, `loop_slp_vectorization`, `loop_unrolling`, `loop_interleaving`) in `ks_codegen`, added `u8` + `Array[u8, 16]` in `fannkuch-redux.ks`, and added the diagnostic `Rust-safe-1t` (`RAYON_NUM_THREADS=1`) column to `bench/run.ps1` and `bench/results/results.csv`. Single-threaded codegen is now at `0.8465×` (`nbody`), `0.9999×` (`spectral-norm`), and `1.0382×` (`fannkuch-redux`) vs `Rust-safe-1t`.
+- **Stage 1, milestone 4 done (2026-12-17).** Added general `llvm.loop.unroll.full` metadata for small comptime-bounded `for` loops (`<= 16`), added array bounds checks (`@llvm.trap()`, `panic=abort`) with compile-time proof elimination (constant indices and `for` loops bounded by `<= N`), cleaned up `nbody.ks` to plain `0..5`, and added `sqrt` to the stage 1 temporary builtin list in `docs/SPEC.md`. All 10 stage 1 compiler tests pass.
 - **Stage 0 benchmark harness done (gate passed 2026-12-17).** `bench/` has `Rust-best` and `Rust-safe` for problems 1–4 and 8, byte-exact reference outputs, `bench/run.ps1` (`hyperfine --warmup 3 --runs 10`), and `bench/results/results.csv`. Gates compare safe KS-Lang against `Rust-safe` (`Rust-best` is reference only), and gates are targets, not blockers (`docs/BENCH.md`, `docs/DECISIONS.md`). Allocator choice (`mimalloc` vs system) is still to do.
-- Tests: `cargo test -p ksc --test smoke`, `--test stage1_nbody` (5 tests), `--test stage1_bench` (3 tests) — all pass.
+- Tests: `cargo test -p ksc --test smoke`, `--test stage1_nbody` (5 tests), `--test stage1_bench` (5 tests) — all pass.
 - `docs/SPEC.md` is updated with all items from `docs/DECISIONS.md` (including `Copyable`/`.copy()`, no `Clone`), and `docs/SCOPE.md`, `docs/BENCH.md`, `docs/ROADMAP.md`, and `AGENTS.md` are reconciled. Strings, async (`io: Io`, `task_group`, Io names, backends) and closures are decided; only benchmark-decided details and a few syntax proposals remain.
 - Toolchain: Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
@@ -31,6 +31,16 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 1, milestone 4 — full-unroll metadata, bounds checks + proof elimination
+- Added general `llvm.loop.unroll.full` metadata in `crates/ks_codegen/src/lower.rs` (via `llvm-sys 231` self-referential `!llvm.loop` MDNode) for `for` loops whose comptime upper bound is `<= 16`.
+- Added SPEC §7 array bounds checks (`icmp ult` -> `@llvm.trap()`, `panic=abort`) on every `Array[T, N]` index, eliminating the check when statically proven in range (constant `k < N` or `for`-loop induction variable with comptime `end <= N`).
+- Cleaned up `bench/nbody/ks/nbody.ks` to plain `0..5` (removing `let count: usize = 5`) and documented `sqrt(x)` in `docs/SPEC.md` as a stage 1 temporary builtin (replaced by `math.sqrt` when `std.math` lands).
+- Added 2 tests in `crates/ksc/tests/stage1_bench.rs` (`out_of_bounds_array_index_aborts` and `nbody_proven_bounds_and_full_unroll`); all 10 tests pass.
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, all gate ratios below 1.0× and regressions named explicitly):**
+  - `nbody` (`50000000`): KS `1.916122 s` vs `Rust-safe` `1.494681 s` (`Rust-best` `1.413418 s`) -> **`0.7801× Rust-safe`** (**regression** from `0.8465×`!). Root cause in LLVM 23.1.8 IR: `llvm.loop.unroll.full` unrolled all 10 pairs into `3 × <2 x double>` + `1 × <4 x double> @llvm.sqrt` with zero `llvm.trap` checks, but with `advance` inlined into `main`, LLVM's SLP vectorizer merged the 30 live body fields into a `phi <20 x double>` + 4 × `<2 x double>` + 8 scalars (36 FP lanes > 16 XMM/YMM registers), causing register spills and shuffle overhead on every step.
+  - `spectral-norm` (`5500`): KS `0.970772 s` vs `Rust-safe` `0.337323 s` (`Rust-best` `0.271776 s`) -> **`0.3475× Rust-safe`** (**`1.0037× Rust-safe-1t`** vs `0.974397 s`). No slowdown from bounds checks.
+  - `fannkuch-redux` (`12`): KS `22.497581 s` vs `Rust-safe` `4.931740 s` (`Rust-best` `2.126081 s`) -> **`0.2192× Rust-safe`** (**`1.1390× Rust-safe-1t`** vs `25.624518 s`). Faster than before (`24.69 s` -> `22.50 s`) even with bounds checks enabled.
 
 ### 2026-12-17: stage 1, milestone 3 — nbody IR analysis, O3+LTO pipeline, u8, and Rust-safe-1t diagnostic
 - Recorded numeric conversion rules (`to_T`, `try_to_T`, `wrapping_to_T`, `truncated_to_T`) and stage 1 temporary builtins (`print_str`, `print_i64_inline`) in `docs/SPEC.md` and `docs/DECISIONS.md`.

@@ -17,6 +17,55 @@ use ks_syntax::{AssignOp, BinOp, ParamConv, UnaryOp};
 
 use crate::CodegenError;
 
+fn is_index_proven_in_bounds(
+    index: &HirExpr,
+    len: usize,
+    loop_upper_bounds: &HashMap<usize, u64>,
+) -> bool {
+    match &index.kind {
+        HirExprKind::UsizeLit(k) => *k < len as u64,
+        HirExprKind::Place(HirPlace {
+            kind: HirPlaceKind::Local(id),
+            ..
+        }) => loop_upper_bounds
+            .get(id)
+            .is_some_and(|&bound| bound <= len as u64),
+        _ => false,
+    }
+}
+
+unsafe fn attach_unroll_full<'ctx>(
+    ctx: &'ctx Context,
+    br: inkwell::values::InstructionValue<'ctx>,
+) {
+    use inkwell::context::AsContextRef;
+    use inkwell::values::AsValueRef;
+    use llvm_sys::core::*;
+    use llvm_sys::debuginfo::{LLVMMetadataReplaceAllUsesWith, LLVMTemporaryMDNode};
+
+    unsafe {
+        let ctx_ref = ctx.as_ctx_ref();
+        let tag_str = b"llvm.loop.unroll.full";
+        let tag_md = LLVMMDStringInContext2(ctx_ref, tag_str.as_ptr() as *const _, tag_str.len());
+        let mut tag_ops = [tag_md];
+        let unroll_node = LLVMMDNodeInContext2(ctx_ref, tag_ops.as_mut_ptr(), 1);
+
+        let tmp = LLVMTemporaryMDNode(ctx_ref, std::ptr::null_mut(), 0);
+        let mut loop_ops = [tmp, unroll_node];
+        let loop_md = LLVMMDNodeInContext2(ctx_ref, loop_ops.as_mut_ptr(), 2);
+        LLVMMetadataReplaceAllUsesWith(tmp, loop_md);
+
+        let kind_name = b"llvm.loop";
+        let kind_id = LLVMGetMDKindIDInContext(
+            ctx_ref,
+            kind_name.as_ptr() as *const _,
+            kind_name.len() as u32,
+        );
+        let md_val = LLVMMetadataAsValue(ctx_ref, loop_md);
+        LLVMSetMetadata(br.as_value_ref(), kind_id, md_val);
+    }
+}
+
 fn b_err(e: impl std::fmt::Display) -> CodegenError {
     CodegenError(format!("LLVM IR builder error: {e}"))
 }
@@ -42,6 +91,7 @@ pub fn build_module<'ctx>(
     );
     let llvm_sqrt_f64 =
         module.add_function("llvm.sqrt.f64", f64_t.fn_type(&[f64_t.into()], false), None);
+    let llvm_trap = module.add_function("llvm.trap", ctx.void_type().fn_type(&[], false), None);
 
     // Private globals for CLI arguments
     let g_argc = module.add_global(i32_t, None, "__ks_argc");
@@ -125,6 +175,7 @@ pub fn build_module<'ctx>(
         printf,
         strtoll,
         llvm_sqrt_f64,
+        llvm_trap,
         g_argc,
         g_argv,
         fmt_f64: None,
@@ -133,6 +184,7 @@ pub fn build_module<'ctx>(
         fmt_str: None,
         locals: Vec::new(),
         loop_stack: Vec::new(),
+        loop_upper_bounds: HashMap::new(),
     };
 
     for (idx, f) in hir.functions.iter().enumerate() {
@@ -212,6 +264,7 @@ struct Lowerer<'a, 'ctx> {
     printf: FunctionValue<'ctx>,
     strtoll: FunctionValue<'ctx>,
     llvm_sqrt_f64: FunctionValue<'ctx>,
+    llvm_trap: FunctionValue<'ctx>,
     g_argc: GlobalValue<'ctx>,
     g_argv: GlobalValue<'ctx>,
     fmt_f64: Option<PointerValue<'ctx>>,
@@ -220,6 +273,7 @@ struct Lowerer<'a, 'ctx> {
     fmt_str: Option<PointerValue<'ctx>>,
     locals: Vec<PointerValue<'ctx>>,
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
+    loop_upper_bounds: HashMap<usize, u64>,
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
@@ -256,6 +310,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.builder.position_at_end(entry);
         self.locals.clear();
         self.loop_stack.clear();
+        self.loop_upper_bounds.clear();
 
         // Map parameter local_ids -> parameter index
         let mut param_map: HashMap<usize, usize> = HashMap::new();
@@ -401,9 +456,26 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
 
                 self.builder.position_at_end(body_bb);
+                let const_end = match &end.kind {
+                    HirExprKind::UsizeLit(n) => Some(*n),
+                    HirExprKind::IntLit(n) if *n >= 0 => Some(*n as u64),
+                    _ => None,
+                };
+                let prev_bound = if let Some(b) = const_end {
+                    self.loop_upper_bounds.insert(*var_local, b)
+                } else {
+                    None
+                };
                 self.loop_stack.push((latch, exit));
                 self.lower_block(body)?;
                 self.loop_stack.pop();
+                if const_end.is_some() {
+                    if let Some(prev) = prev_bound {
+                        self.loop_upper_bounds.insert(*var_local, prev);
+                    } else {
+                        self.loop_upper_bounds.remove(var_local);
+                    }
+                }
                 if !self.current_block_terminated() {
                     self.builder.build_unconditional_branch(latch).map_err(b_err)?;
                 }
@@ -419,7 +491,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_int_add(cur2, i64_t.const_int(1, false), "i.next")
                     .map_err(b_err)?;
                 self.builder.build_store(var_ptr, next).map_err(b_err)?;
-                self.builder.build_unconditional_branch(header).map_err(b_err)?;
+                let back_br = self
+                    .builder
+                    .build_unconditional_branch(header)
+                    .map_err(b_err)?;
+                // General full-unroll hint for small comptime-bounded loops (trip count <= 16).
+                const FULL_UNROLL_LIMIT: u64 = 16;
+                let start_nonneg = start.ty == Ty::Usize
+                    || matches!(start.kind, HirExprKind::IntLit(n) if n >= 0);
+                if start_nonneg
+                    && let Some(bound) = const_end
+                    && bound <= FULL_UNROLL_LIMIT
+                {
+                    unsafe { attach_unroll_full(self.ctx, back_br) };
+                }
 
                 self.builder.position_at_end(exit);
             }
@@ -483,8 +568,38 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             HirPlaceKind::Index { base, index } => {
                 let base_ptr = self.lower_place_ptr(base)?;
+                let Ty::Array { len, .. } = base.ty else {
+                    unreachable!();
+                };
                 let arr_ty = lower_basic_ty(self.ctx, &base.ty, self.struct_types);
                 let idx_val = self.lower_expr(index)?.unwrap().into_int_value();
+
+                // SPEC §7: emit a bounds check (panic=abort) unless statically proven in range.
+                if !is_index_proven_in_bounds(index, len, &self.loop_upper_bounds) {
+                    let i64_t = self.ctx.i64_type();
+                    let in_bounds = self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::ULT,
+                            idx_val,
+                            i64_t.const_int(len as u64, false),
+                            "in_bounds",
+                        )
+                        .map_err(b_err)?;
+                    let fn_val = self.current_fn();
+                    let ok_bb = self.ctx.append_basic_block(fn_val, "idx.ok");
+                    let oob_bb = self.ctx.append_basic_block(fn_val, "idx.oob");
+                    self.builder
+                        .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+                        .map_err(b_err)?;
+
+                    self.builder.position_at_end(oob_bb);
+                    self.builder.build_call(self.llvm_trap, &[], "").map_err(b_err)?;
+                    self.builder.build_unreachable().map_err(b_err)?;
+
+                    self.builder.position_at_end(ok_bb);
+                }
+
                 let zero = self.ctx.i64_type().const_zero();
                 unsafe {
                     self.builder

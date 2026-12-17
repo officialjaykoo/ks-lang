@@ -83,6 +83,7 @@ dependencies = [
  "inkwell",
  "ks_sema",
  "ks_syntax",
+ "llvm-sys",
 ]
 
 [[package]]

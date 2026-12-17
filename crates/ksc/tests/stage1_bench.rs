@@ -95,3 +95,71 @@ fn compile_and_run_fannkuch_redux_matches_reference() {
         String::from_utf8_lossy(&expected)
     );
 }
+
+#[test]
+fn out_of_bounds_array_index_aborts() {
+    let tmp = std::env::temp_dir().join("ks_stage1_oob_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ks_file = tmp.join("oob.ks");
+    let exe = tmp.join(if cfg!(windows) { "oob.exe" } else { "oob" });
+    std::fs::write(
+        &ks_file,
+        "\
+fn main() {
+    let xs: Array[i64, 4] = [10, 20, 30, 40]
+    let idx = arg_i64(1, 4).wrapping_to_usize()
+    print_i64(xs[idx])
+}
+",
+    )
+    .unwrap();
+
+    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+        .status()
+        .expect("run ksc build");
+    assert!(status.success(), "ksc build oob.ks failed");
+
+    let ok_out = Command::new(&exe).arg("2").output().expect("run oob 2");
+    assert!(ok_out.status.success());
+    assert_eq!(String::from_utf8_lossy(&ok_out.stdout), "30\n");
+
+    let bad_out = Command::new(&exe).arg("4").output().expect("run oob 4");
+    assert!(
+        !bad_out.status.success(),
+        "expected out-of-bounds index to abort, but exited with {:?}",
+        bad_out.status
+    );
+}
+
+#[test]
+fn nbody_proven_bounds_and_full_unroll() {
+    let root = repo_root();
+    let src = root.join("bench/nbody/ks/nbody.ks");
+    let tmp = std::env::temp_dir().join("ks_stage1_nbody_ir_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let exe = tmp.join(if cfg!(windows) { "nbody.exe" } else { "nbody" });
+    let ll = exe.with_extension("ll");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
+            "--emit-llvm",
+        ])
+        .status()
+        .expect("run ksc build --emit-llvm");
+    assert!(status.success(), "ksc build nbody.ks --emit-llvm failed");
+
+    let ir = std::fs::read_to_string(&ll).expect("read nbody.ll");
+    assert!(
+        !ir.contains("llvm.trap"),
+        "expected all nbody array bounds checks to be proven and eliminated"
+    );
+    assert!(
+        ir.contains("llvm.sqrt.v2f64") || ir.contains("llvm.sqrt.v4f64"),
+        "expected vectorized sqrt in optimized nbody IR"
+    );
+}

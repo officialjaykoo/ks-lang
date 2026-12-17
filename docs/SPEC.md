@@ -313,6 +313,6 @@ The three items originally left open are all decided. Only details to be settled
 - **Closures:** decided in §11. Nothing left.
 - Also decided by benchmark: the cache-layout defaults (§6 item 15, stage 3) and the global allocator (§6 item 16, stage 0).
 
-- **Stage 1 temporary builtins:** `arg_i64(idx, default)`, `print_f64(val, digits)`, `print_i64(val)`, `print_i64_inline(val)`, and `print_str(s)` are temporary stage 1 builtins and will be removed when `env.args()` and `f"..."` land in stage 2.
+- **Stage 1 temporary builtins:** `arg_i64(idx, default)`, `print_f64(val, digits)`, `print_i64(val)`, `print_i64_inline(val)`, `print_str(s)`, and `sqrt(x)` (replaced by `math.sqrt` when `std.math` lands) are temporary stage 1 builtins and will be removed when `env.args()`, `f"..."`, and `std.math` land in stage 2.
 
 Proposals by the stage 0 session that still await J's confirmation: `//` comments only, the newline rule, construction syntax `Point(x: 1.0, y: 2.0)`, postfix `[...]` disambiguation, and the keyword list.

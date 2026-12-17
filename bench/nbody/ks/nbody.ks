@@ -71,8 +71,7 @@ fn init_bodies() -> Array[Body, 5] {
     var px = 0.0
     var py = 0.0
     var pz = 0.0
-    let count: usize = 5
-    for i in 0..count {
+    for i in 0..5 {
         px += bodies[i].vx * bodies[i].mass
         py += bodies[i].vy * bodies[i].mass
         pz += bodies[i].vz * bodies[i].mass
@@ -85,13 +84,12 @@ fn init_bodies() -> Array[Body, 5] {
 
 fn energy(bodies: Array[Body, 5]) -> f64 {
     var e = 0.0
-    let count: usize = 5
-    for i in 0..count {
+    for i in 0..5 {
         let vx = bodies[i].vx
         let vy = bodies[i].vy
         let vz = bodies[i].vz
         e += 0.5 * bodies[i].mass * (vx * vx + vy * vy + vz * vz)
-        for j in (i + 1)..count {
+        for j in (i + 1)..5 {
             let dx = bodies[i].x - bodies[j].x
             let dy = bodies[i].y - bodies[j].y
             let dz = bodies[i].z - bodies[j].z
@@ -103,10 +101,9 @@ fn energy(bodies: Array[Body, 5]) -> f64 {
 }
 
 fn advance(inout bodies: Array[Body, 5], dt: f64) {
-    let count: usize = 5
-    for i in 0..count {
+    for i in 0..5 {
         var bi = bodies[i]
-        for j in (i + 1)..count {
+        for j in (i + 1)..5 {
             let dx = bi.x - bodies[j].x
             let dy = bi.y - bodies[j].y
             let dz = bi.z - bodies[j].z
@@ -126,7 +123,7 @@ fn advance(inout bodies: Array[Body, 5], dt: f64) {
         }
         bodies[i] = bi
     }
-    for i in 0..count {
+    for i in 0..5 {
         bodies[i].x += dt * bodies[i].vx
         bodies[i].y += dt * bodies[i].vy
         bodies[i].z += dt * bodies[i].vz
