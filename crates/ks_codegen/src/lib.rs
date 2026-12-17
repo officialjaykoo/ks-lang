@@ -1,0 +1,166 @@
+//! LLVM backend for KS-Lang.
+//!
+//! Stage 0 only: there is no front end yet. This crate proves the toolchain
+//! works end to end by building a fixed module through LLVM, running the O3
+//! pipeline for the host CPU, and writing a native object file.
+
+use std::fmt;
+use std::path::Path;
+
+use inkwell::context::Context;
+use inkwell::module::{Linkage, Module};
+use inkwell::passes::PassBuilderOptions;
+use inkwell::targets::{
+    CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
+};
+use inkwell::{AddressSpace, IntPredicate, OptimizationLevel};
+
+/// The value the smoke program prints: `sum_to(100)`.
+pub const SMOKE_EXPECTED_OUTPUT: &str = "5050";
+
+#[derive(Debug)]
+pub struct CodegenError(String);
+
+impl fmt::Display for CodegenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CodegenError {}
+
+fn err(context: &str, e: impl fmt::Display) -> CodegenError {
+    CodegenError(format!("{context}: {e}"))
+}
+
+/// LLVM version linked into this compiler, as (major, minor, patch).
+pub fn llvm_version() -> (u32, u32, u32) {
+    inkwell::support::get_llvm_version()
+}
+
+/// Host target triple as LLVM reports it.
+pub fn host_triple() -> String {
+    TargetMachine::get_default_triple()
+        .as_str()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Target machine for the host CPU with all its features (`-march=native`).
+fn host_target_machine() -> Result<TargetMachine, CodegenError> {
+    Target::initialize_native(&InitializationConfig::default())
+        .map_err(|e| err("initializing native target", e))?;
+    let triple = TargetMachine::get_default_triple();
+    let target = Target::from_triple(&triple).map_err(|e| err("looking up target", e))?;
+    let cpu = TargetMachine::get_host_cpu_name();
+    let features = TargetMachine::get_host_cpu_features();
+    target
+        .create_target_machine(
+            &triple,
+            &cpu.to_string_lossy(),
+            &features.to_string_lossy(),
+            OptimizationLevel::Aggressive,
+            RelocMode::Default,
+            CodeModel::Default,
+        )
+        .ok_or_else(|| CodegenError("could not create target machine for host".into()))
+}
+
+/// Builds the smoke module:
+///
+/// ```text
+/// fn sum_to(n: i32) -> i32 { var acc = 0; for i in 1..n+1 { acc += i }; acc }
+/// fn main() -> i32 { printf("%d\n", sum_to(100)); 0 }
+/// ```
+fn build_smoke_module<'ctx>(ctx: &'ctx Context) -> Result<Module<'ctx>, CodegenError> {
+    let module = ctx.create_module("ks_smoke");
+    let builder = ctx.create_builder();
+    let i32_t = ctx.i32_type();
+    let ptr_t = ctx.ptr_type(AddressSpace::default());
+
+    // declare i32 @printf(ptr, ...)
+    let printf = module.add_function("printf", i32_t.fn_type(&[ptr_t.into()], true), None);
+
+    // define private i32 @sum_to(i32 %n)
+    let sum_to = module.add_function(
+        "sum_to",
+        i32_t.fn_type(&[i32_t.into()], false),
+        Some(Linkage::Private),
+    );
+    let n = sum_to.get_nth_param(0).unwrap().into_int_value();
+    let entry = ctx.append_basic_block(sum_to, "entry");
+    let header = ctx.append_basic_block(sum_to, "loop");
+    let body = ctx.append_basic_block(sum_to, "body");
+    let exit = ctx.append_basic_block(sum_to, "exit");
+
+    let b = |e| err("building IR", e);
+    builder.position_at_end(entry);
+    builder.build_unconditional_branch(header).map_err(b)?;
+
+    builder.position_at_end(header);
+    let i = builder.build_phi(i32_t, "i").map_err(b)?;
+    let acc = builder.build_phi(i32_t, "acc").map_err(b)?;
+    let iv = i.as_basic_value().into_int_value();
+    let accv = acc.as_basic_value().into_int_value();
+    let done = builder
+        .build_int_compare(IntPredicate::SGT, iv, n, "done")
+        .map_err(b)?;
+    builder.build_conditional_branch(done, exit, body).map_err(b)?;
+
+    builder.position_at_end(body);
+    let acc_next = builder.build_int_add(accv, iv, "acc.next").map_err(b)?;
+    let i_next = builder
+        .build_int_add(iv, i32_t.const_int(1, false), "i.next")
+        .map_err(b)?;
+    builder.build_unconditional_branch(header).map_err(b)?;
+
+    i.add_incoming(&[(&i32_t.const_int(1, false), entry), (&i_next, body)]);
+    acc.add_incoming(&[(&i32_t.const_zero(), entry), (&acc_next, body)]);
+
+    builder.position_at_end(exit);
+    builder.build_return(Some(&accv)).map_err(b)?;
+
+    // define i32 @main()
+    let main = module.add_function("main", i32_t.fn_type(&[], false), None);
+    builder.position_at_end(ctx.append_basic_block(main, "entry"));
+    let fmt = builder.build_global_string_ptr("%d\n", "fmt").map_err(b)?;
+    let r = builder
+        .build_call(sum_to, &[i32_t.const_int(100, false).into()], "r")
+        .map_err(b)?
+        .try_as_basic_value()
+        .basic()
+        .ok_or_else(|| CodegenError("sum_to returned no value".into()))?;
+    builder
+        .build_call(printf, &[fmt.as_pointer_value().into(), r.into()], "")
+        .map_err(b)?;
+    builder.build_return(Some(&i32_t.const_zero())).map_err(b)?;
+
+    Ok(module)
+}
+
+/// Outputs of [`emit_smoke`].
+pub struct SmokeOutput {
+    /// Optimized LLVM IR, for inspection.
+    pub ir: String,
+}
+
+/// Builds the smoke module, verifies it, runs `default<O3>` for the host CPU
+/// and writes a native object file to `obj_path`.
+pub fn emit_smoke(obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
+    let ctx = Context::create();
+    let module = build_smoke_module(&ctx)?;
+    let tm = host_target_machine()?;
+    module.set_triple(&tm.get_triple());
+    module.set_data_layout(&tm.get_target_data().get_data_layout());
+    module
+        .verify()
+        .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    module
+        .run_passes("default<O3>", &tm, PassBuilderOptions::create())
+        .map_err(|e| err("running O3 pipeline", e.to_string_lossy()))?;
+    tm.write_to_file(&module, FileType::Object, obj_path)
+        .map_err(|e| err("writing object file", e.to_string_lossy()))?;
+    Ok(SmokeOutput {
+        ir: module.print_to_string().to_string(),
+    })
+}

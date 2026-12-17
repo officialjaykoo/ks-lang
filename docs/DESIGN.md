@@ -1,0 +1,121 @@
+# KS-Lang Design
+
+Status: draft v0, 2026-12-17. Source: the owner's design and roadmap doc (Korean). The decisions below were confirmed by J on 2026-12-17 unless marked *proposal*.
+
+## 1. Goal
+
+KS-Lang is a native, statically typed language. Its only goal is **runtime speed**, and it aims to beat Rust. In the end it should cover what Rust covers. The difference is that its language rules guarantee optimizations that Rust cannot guarantee.
+
+Success is a number, measured on the same machine in the same run (see §2):
+
+| Target | Threshold |
+|---|---|
+| Whole benchmark suite, geometric mean | ≥ 1.00× Rust |
+| Data-parallel kernels, geometric mean | ≥ 1.20× Rust |
+| Any single benchmark | never below 0.90× Rust |
+
+The first milestone is not a feature count. It is a small language that **ties Rust on numeric kernels** (stage 1 gate).
+
+## 2. What "beat Rust" means
+
+- **Metric.** For each benchmark, `speedup = t_rust / t_ks`, where `t` is the median wall time. 1.20× means KS-Lang takes 1/1.2 of Rust's time. Suite numbers are geometric means of per-benchmark speedups.
+- **Same run.** Rust, C (clang) and KS-Lang binaries are built and timed in one harness invocation on one machine, interleaved, with the same input. Outputs are compared by hash. Numbers from different runs or machines are never compared.
+- **Two Rust baselines.** Every benchmark has (a) idiomatic safe Rust and (b) the fastest known Rust (unsafe, intrinsics, any crate). Both ratios are always reported. Which one the gates use is an open question for J. The *proposal* is to gate on (a) and always show (b); see HANDOFF.
+- **C alongside.** clang `-O3 -march=native` runs in the same harness as a sanity floor. If C is much faster than both Rust and KS-Lang, the benchmark or the baseline is suspect.
+- **Rust gets its best settings.** stable, `opt-level=3`, `target-cpu=native`, `codegen-units=1`, `lto="fat"`, `panic="abort"`.
+- **Never report a slowdown silently.** Every report lists every benchmark with its ratio. A ratio below 1.0 is called out by name, with the reason if known. Regressions between commits are flagged by the harness.
+
+## 3. Why the same backend can win
+
+Rust, C (clang) and KS-Lang all end in LLVM. On equal IR they produce equal code, so the floor is the same. The ceiling differs only by **what the front end can prove and tell LLVM**, or what it can transform before LLVM sees the code. Every KS-Lang advantage must trace back to a language rule that makes a fact provable.
+
+| Opportunity | Rust today | KS-Lang rule | How it reaches LLVM |
+|---|---|---|---|
+| No aliasing | `noalias` on `&mut T` and freeze `&T` params only. Memory reached *through* them (a `Vec`'s heap buffer, pointers stored in structs) carries no aliasing facts. Raw pointers and `UnsafeCell` disable it. | Mutable value semantics: references are second-class and `inout` is exclusive. Two distinct values never share storage. | `noalias` on every pointer param, plus `!alias.scope`/`!noalias` metadata for every buffer access, including heap buffers of distinct containers. |
+| Bounds checks | Checked by default. LLVM removes them when its own analysis succeeds; a failure is silent. | Index facts proven by the front end (range types, loop induction over `0..xs.len()`, length equalities). Checks that remain are listed by `--explain-opt`. | Proven accesses emit no check. Others emit a check that is cold and `abort`s. |
+| Data layout | Field reordering only. SoA is rewritten by hand. | `@soa` on a type stores a `List` of it as per-field arrays. The source code does not change. | Front-end layout transform. Field loads become unit-stride and vectorizable. |
+| Vectorization | Best effort; failure is silent. | `vector for` is a compile error if it does not vectorize. | Loop metadata plus checking LLVM's vectorizer remarks. Later, ISPC-style front-end SPMD lowering where needed. |
+| Floating point | Strict IEEE only, no stable scoped opt-in. FP reductions do not vectorize. | `@relaxed` (function or block) allows reassociation and contraction. | Per-instruction fast-math flags `reassoc contract`. `nnan`/`ninf` are never implied. |
+| Iterator pipelines | Fused only if everything inlines. | `map`/`filter`/`reduce`/`scan` pipelines are fused by language rule (Futhark-style). | Lowered to one loop in KS IR before LLVM. |
+| Allocation | Global allocator; arenas through crates. | `region r { }` with bulk free; no per-object drop inside regions. | Bump allocation, no destructor calls, a single free. |
+| Panics | Unwind by default. | `panic=abort` only; errors are `Result`. | `nounwind` everywhere, no landing pads. *Parity* with our tuned Rust baseline, not a win. |
+| Whole program | `codegen-units=1` and fat LTO are opt-in. | One LLVM module per program by default. | *Parity* with our tuned Rust baseline. |
+| Multicore | Through libraries (rayon). | `par for` with proven disjoint writes; `Atomic`/`Mutex[T]` only for shared mutation. | Front-end work splitting on a built-in pool. Bodies get `noalias` per chunk. |
+| SIMD dispatch | Manual `is_x86_feature_detected!` plus `#[target_feature]`. | Portable SIMD types and per-function multiversioning (AVX2, AVX-512, NEON) chosen by the compiler. | Function clones with `target-features`. Dispatch through a CPUID-resolved pointer (COFF has no `ifunc`). |
+
+Rows marked *parity* are listed so that we never lose them, not because they beat the tuned baseline.
+
+**Realistic limits.** Branch-heavy general code, hash maps and string handling top out at a tie with Rust. KS-Lang wins on numeric and data-processing kernels, which is why the data-parallel target is higher.
+
+## 4. Core decisions
+
+| Area | Decision | Reason |
+|---|---|---|
+| Compiler implementation language | Rust | Reuses marmot experience. Self-hosting is reviewed in stage 5. |
+| Backend | LLVM only. No Cranelift. | Same speed ceiling as Rust. Cranelift capped peak speed in marmot. |
+| LLVM version and binding | LLVM 23.1 through `inkwell` 0.11 (`llvm23-1`), linked statically. Raw `llvm-sys` 231 where inkwell lacks an API. | rustc 1.99 uses LLVM 23.1, so the comparison is like for like. See §6. |
+| Syntax | Own design, follows no language. No semicolons, braces, expression-based, LL(1). See SPEC. | No compatibility constraints; easy to read and parse. |
+| Types | Static, local inference, monomorphized generics, traits with bounds | Zero runtime cost |
+| Memory | Mutable value semantics (Hylo family) plus regions. No lifetime annotations. Confirmed 2026-12-17. | Aliasing is structurally impossible, so `noalias` applies globally. |
+| Heap sharing | Explicit `Rc[T]` / `Arc[T]` with copy-on-write | Reference counting costs only where it is used. |
+| Low level | `unsafe { }` with raw pointers `*T` | Systems programming and FFI |
+| Errors | `Result[T, E]` with postfix `?`. Panic aborts. | No unwind cost |
+| Compile time | `comptime` parameters and blocks (Zig-style). Macros only where comptime is not enough. | Specialization and table generation |
+| Parallelism | Structured: `par for`, scoped tasks | Value semantics rules out data races at the type level. |
+| Async | Stackless coroutines, late in stage 3. Syntax is open. | |
+| SIMD | Portable vector types plus per-function multiversioning | One binary runs at its best on each CPU. |
+| FFI | C ABI in both directions (stage 2) | |
+| Optimization policy | A provable problem is a compile error. No silent slowdowns. `--explain-opt` reports which optimizations did not happen and why. | |
+| CLI and files | Compiler binary `ksc`, source extension `.ks` | |
+
+**Risk.** Mutable value semantics is still a research direction (Hylo) with few large-scale users. The fallback would be a reduced Rust-style borrow checker. J chose value semantics on 2026-12-17. Stage 2 (safety tests and the containers gate) is where this risk is tested.
+
+## 5. Compiler architecture (*proposal*)
+
+```
+.ks source
+  → lexer (newline-aware) → parser (hand-written recursive descent, LL(1)) → AST
+  → name resolution → type check + inference → monomorphization
+  → ownership / exclusivity / region-escape checker
+  → KS IR: value-semantic, SSA-like, carries proof facts (index ranges, alias classes, layout)
+  → KS optimizations: bounds-proof, pipeline fusion, SoA layout, vector/par lowering
+  → LLVM IR (noalias + scoped alias metadata, fast-math flags per @relaxed, loop metadata)
+  → LLVM `default<O3>` for the target CPU → object file → link
+```
+
+- One LLVM module per program, the equivalent of `codegen-units=1` plus fat LTO.
+- KS IR exists because the wins in §3 need facts that the AST does not have and LLVM IR has already lost. This matches rustc's MIR layer.
+- `--explain-opt` reads KS IR decisions together with LLVM optimization remarks (`-pass-remarks-missed`).
+- Linking: currently through the C compiler driver (`clang`, overridable with `KS_CC`). Embedding lld comes later.
+
+**Crate layout.** Stage 0 has two crates: `crates/ksc` (the CLI driver) and `crates/ks_codegen` (LLVM backend). The *proposal* adds `ks_syntax` (lexer, parser, AST), `ks_sema` (resolve, types, ownership) and `ks_ir` as stage 1 needs them. The `bench/` harness lives beside them.
+
+## 6. Toolchain choices (stage 0)
+
+- **LLVM 23.1.x.** It is the newest stable release, and rustc 1.99.1 is built on LLVM 23.1.1, so the backend is the same version for both languages. The Windows dev copy is MSYS2 `mingw-w64-x86_64-llvm` 23.1.8.
+- **inkwell 0.11 over raw llvm-sys.** inkwell gives typed, lifetime-checked builders, which means fewer use-after-free bugs in codegen. It supports LLVM 23 through the `llvm23-1` feature and uses llvm-sys 231 underneath. For APIs it does not wrap (some metadata kinds and attributes), we call `llvm-sys` directly.
+- **Static LLVM** (`llvm23-1-force-static`), so `ksc` does not depend on `libLLVM-23.dll`.
+- **Windows host = `x86_64-pc-windows-gnu`, using MSYS2 MINGW64.** No admin rights or MSVC Build Tools are needed. Rust's GNU target links msvcrt, and MINGW64 is also msvcrt plus libstdc++, so the C runtime is consistent. KS-Lang, Rust and C benchmark binaries all link the same MinGW CRT, which keeps the comparison fair. An MSVC host is possible later with the official LLVM Windows tarball and Build Tools.
+- **Timing:** hyperfine for ad-hoc measurement. The stage 0 harness adds interleaved runs (see ROADMAP).
+
+## 7. Carried over from marmot
+
+1. Cranelift attached quickly but capped peak speed, so KS-Lang uses LLVM from day one.
+2. Performance is always measured A/B in the same run and reported as x-times the target language, which is now Rust.
+3. Perceus-style reference counting is not on the default path. Value semantics and moves let most code run with no counts at all.
+4. A provable problem is a compile error, and there are no silent slowdowns.
+
+KS-Lang shares no code with marmot.
+
+## 8. References and what we take from each
+
+| Reference | Taken |
+|---|---|
+| rustc | MIR-style middle IR before LLVM; monomorphization; how `noalias` is emitted and where it stops (raw pointers, `UnsafeCell`, memory reached through refs) |
+| LLVM | `noalias`, scoped alias metadata, `!range`, `llvm.assume`; fast-math flags; `llvm.loop.vectorize.*` metadata and optimization remarks to detect vectorization failure; function multiversioning via `target-features` |
+| Hylo (Val) | Mutable value semantics; parameter conventions `let` / `inout` / `sink`; the law of exclusivity; projections (statement-scoped subscripts) instead of storable references |
+| Zig | `comptime` parameters and blocks replacing most macros; no hidden allocation or control flow; explicit allocator choice |
+| Mojo | First-class SIMD types parameterized by element type and width; argument conventions in a systems language; compile-time parameters in brackets |
+| ISPC | Guaranteed vectorization via SPMD lowering, with a uniform/varying distinction; the model for `vector for` when LLVM's loop vectorizer is not enough |
+| Futhark | Guaranteed producer-consumer fusion of `map`/`reduce`/`scan`; the model for pipeline fusion |
+| Benchmarks Game | Workloads and rules for n-body, spectral-norm, mandelbrot, fannkuch-redux, binary-trees, k-nucleotide, regex-redux |

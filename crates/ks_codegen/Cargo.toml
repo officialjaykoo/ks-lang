@@ -1,0 +1,9 @@
+[package]
+name = "ks_codegen"
+description = "LLVM backend for the KS-Lang compiler"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+inkwell.workspace = true

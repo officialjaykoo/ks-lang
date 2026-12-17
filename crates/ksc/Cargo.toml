@@ -1,0 +1,13 @@
+[package]
+name = "ksc"
+description = "The KS-Lang compiler driver"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ksc"
+path = "src/main.rs"
+
+[dependencies]
+ks_codegen.workspace = true
