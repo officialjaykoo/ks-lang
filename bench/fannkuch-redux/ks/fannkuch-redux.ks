@@ -1,15 +1,15 @@
-// fannkuch-redux benchmark in KS-Lang (Stage 1, single-threaded; par for arrives in stage 2)
+// fannkuch-redux benchmark in KS-Lang (Stage 1, single-threaded; Array[u8, 16] like Rust-safe)
 
 fn main() {
     let n_i64 = arg_i64(1, 7)
-    let n = n_i64.to_usize()
+    let n = n_i64.wrapping_to_usize()
 
-    var perm1: Array[usize, 16] = Array.filled(0)
-    var perm: Array[usize, 16] = Array.filled(0)
-    var count: Array[usize, 16] = Array.filled(0)
+    var perm1: Array[u8, 16] = Array.filled(0)
+    var perm: Array[u8, 16] = Array.filled(0)
+    var count: Array[u8, 16] = Array.filled(0)
 
     for i in 0..n {
-        perm1[i] = i
+        perm1[i] = i.wrapping_to_u8()
     }
 
     var max_flips = 0
@@ -19,7 +19,7 @@ fn main() {
 
     loop {
         while r != 1 {
-            count[r - 1] = r
+            count[r - 1] = r.wrapping_to_u8()
             r -= 1
         }
 
@@ -29,7 +29,7 @@ fn main() {
             }
             var flips = 0
             while perm[0] != 0 {
-                let k = perm[0]
+                let k = perm[0].to_usize()
                 let half = (k + 1) / 2
                 for i in 0..half {
                     let t = perm[i]

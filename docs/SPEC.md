@@ -48,7 +48,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 **Rules**
 
 - Integer arithmetic wraps on overflow in release builds and traps in debug builds. Division by zero always traps (abort).
-- There are no implicit conversions. Numeric conversions are explicit method calls following the naming rules, for example `x.to_f64()` and `try_to_i32()` (*proposal*; the exact set is decided in stage 1).
+- There are no implicit conversions. Numeric conversions are explicit method calls following the naming rules: `x.to_T()` when lossless (int to float is allowed and rounds to nearest), `x.try_to_T()` returning `Option` when it can fail, `x.wrapping_to_T()` for bit truncation of integers, and `x.truncated_to_T()` for float to int (toward zero, saturating).
 - Operator overloading exists only through the numeric traits (`Add`, `Sub`, `Mul`, `Div`, `Neg`, ...).
 - **Construction** (*proposal*): struct values are built with call syntax and named fields, `Point(x: 1.0, y: 2.0)`, the same shape as enum variants such as `Circle(r: 1.0)`. This avoids the `if x == S { ... }` ambiguity of brace literals and keeps the grammar LL(1).
 - **Bracket after an expression** (*proposal*): `name[...]` parses as a postfix bracket. Name resolution decides whether it is a type-argument list (`max[i32](a, b)`) or an index (`xs[i]`). Inside the brackets, types and expressions share one grammar (`TypeOrExpr`).
@@ -313,6 +313,6 @@ The three items originally left open are all decided. Only details to be settled
 - **Closures:** decided in §11. Nothing left.
 - Also decided by benchmark: the cache-layout defaults (§6 item 15, stage 3) and the global allocator (§6 item 16, stage 0).
 
-- **Stage 1 temporary builtins:** `arg_i64(idx, default)` and `print_f64(val, digits)` (plus `print_i64` / `print_str`) are temporary stage 1 builtins and will be removed when `env.args()` and `f"..."` land in stage 2.
+- **Stage 1 temporary builtins:** `arg_i64(idx, default)`, `print_f64(val, digits)`, `print_i64(val)`, `print_i64_inline(val)`, and `print_str(s)` are temporary stage 1 builtins and will be removed when `env.args()` and `f"..."` land in stage 2.
 
-Proposals by the stage 0 session that still await J's confirmation: `//` comments only, the newline rule, construction syntax `Point(x: 1.0, y: 2.0)`, postfix `[...]` disambiguation, numeric conversion names, and the keyword list.
+Proposals by the stage 0 session that still await J's confirmation: `//` comments only, the newline rule, construction syntax `Point(x: 1.0, y: 2.0)`, postfix `[...]` disambiguation, and the keyword list.

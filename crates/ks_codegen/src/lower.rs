@@ -192,6 +192,7 @@ fn lower_basic_ty<'ctx>(
     match ty {
         Ty::Unit => ctx.i8_type().into(),
         Ty::Bool => ctx.bool_type().into(),
+        Ty::U8 => ctx.i8_type().into(),
         Ty::I64 | Ty::Usize => ctx.i64_type().into(),
         Ty::F64 => ctx.f64_type().into(),
         Ty::Str => ctx.ptr_type(AddressSpace::default()).into(),
@@ -336,7 +337,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .map_err(b_err)?
                             .into()
                         }
-                        Ty::I64 | Ty::Usize => {
+                        Ty::I64 | Ty::Usize | Ty::U8 => {
                             let l = cur.into_int_value();
                             let r = rhs.into_int_value();
                             match op {
@@ -344,7 +345,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 AssignOp::SubAssign => self.builder.build_int_sub(l, r, "sub"),
                                 AssignOp::MulAssign => self.builder.build_int_mul(l, r, "mul"),
                                 AssignOp::DivAssign => {
-                                    if target.ty == Ty::Usize {
+                                    if matches!(target.ty, Ty::Usize | Ty::U8) {
                                         self.builder.build_int_unsigned_div(l, r, "udiv")
                                     } else {
                                         self.builder.build_int_signed_div(l, r, "sdiv")
@@ -581,6 +582,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     fn lower_expr(&mut self, expr: &HirExpr) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         match &expr.kind {
             HirExprKind::IntLit(v) => Ok(Some(self.ctx.i64_type().const_int(*v as u64, true).into())),
+            HirExprKind::U8Lit(v) => Ok(Some(self.ctx.i8_type().const_int(*v as u64, false).into())),
             HirExprKind::UsizeLit(v) => Ok(Some(self.ctx.i64_type().const_int(*v, false).into())),
             HirExprKind::FloatLit(v) => Ok(Some(self.ctx.f64_type().const_float(*v).into())),
             HirExprKind::BoolLit(v) => Ok(Some(self.ctx.bool_type().const_int(*v as u64, false).into())),
@@ -615,7 +617,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .build_signed_int_to_float(v.into_int_value(), self.ctx.f64_type(), "sitofp")
                         .map_err(b_err)?
                         .into(),
-                    (Ty::Usize, Ty::F64) => self
+                    (Ty::Usize | Ty::U8, Ty::F64) => self
                         .builder
                         .build_unsigned_int_to_float(v.into_int_value(), self.ctx.f64_type(), "uitofp")
                         .map_err(b_err)?
@@ -628,6 +630,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     (Ty::F64, Ty::Usize) => self
                         .builder
                         .build_float_to_unsigned_int(v.into_float_value(), self.ctx.i64_type(), "fptoui")
+                        .map_err(b_err)?
+                        .into(),
+                    (Ty::F64, Ty::U8) => self
+                        .builder
+                        .build_float_to_unsigned_int(v.into_float_value(), self.ctx.i8_type(), "fptoui8")
+                        .map_err(b_err)?
+                        .into(),
+                    (Ty::U8, Ty::I64 | Ty::Usize) => self
+                        .builder
+                        .build_int_z_extend(v.into_int_value(), self.ctx.i64_type(), "zext")
+                        .map_err(b_err)?
+                        .into(),
+                    (Ty::I64 | Ty::Usize, Ty::U8) => self
+                        .builder
+                        .build_int_truncate(v.into_int_value(), self.ctx.i8_type(), "trunc")
                         .map_err(b_err)?
                         .into(),
                     _ => v,
@@ -682,10 +699,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             _ => unreachable!(),
                         }
                     }
-                    Ty::I64 | Ty::Usize => {
+                    Ty::I64 | Ty::Usize | Ty::U8 => {
                         let li = l.into_int_value();
                         let ri = r.into_int_value();
-                        let unsigned = lhs.ty == Ty::Usize;
+                        let unsigned = matches!(lhs.ty, Ty::Usize | Ty::U8);
                         match op {
                             BinOp::Add => self.builder.build_int_add(li, ri, "add").map_err(b_err)?.into(),
                             BinOp::Sub => self.builder.build_int_sub(li, ri, "sub").map_err(b_err)?.into(),

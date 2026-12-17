@@ -4,7 +4,7 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 1, milestone 2 done (2026-12-17).** `nbody.ks`, `spectral-norm.ks`, and `fannkuch-redux.ks` all compile with `ksc build`, match reference outputs byte for byte, and run in `bench/run.ps1`. Added `Array.filled(x)`, numeric conversions (`.to_f64()`, `.to_usize()`, `.to_i64()`), `Str` literals, contextual `for` index inference (`0..5` -> `usize`), and `target-cpu`/`target-features` LLVM function attributes.
+- **Stage 1, milestone 3 done (2026-12-17).** Diagnosed `nbody` LLVM IR vs `Rust-safe`, enabled `default<O3>,lto<O3>` + explicit `PassBuilderOptions` (`loop_vectorization`, `loop_slp_vectorization`, `loop_unrolling`, `loop_interleaving`) in `ks_codegen`, added `u8` + `Array[u8, 16]` in `fannkuch-redux.ks`, and added the diagnostic `Rust-safe-1t` (`RAYON_NUM_THREADS=1`) column to `bench/run.ps1` and `bench/results/results.csv`. Single-threaded codegen is now at `0.8465×` (`nbody`), `0.9999×` (`spectral-norm`), and `1.0382×` (`fannkuch-redux`) vs `Rust-safe-1t`.
 - **Stage 0 benchmark harness done (gate passed 2026-12-17).** `bench/` has `Rust-best` and `Rust-safe` for problems 1–4 and 8, byte-exact reference outputs, `bench/run.ps1` (`hyperfine --warmup 3 --runs 10`), and `bench/results/results.csv`. Gates compare safe KS-Lang against `Rust-safe` (`Rust-best` is reference only), and gates are targets, not blockers (`docs/BENCH.md`, `docs/DECISIONS.md`). Allocator choice (`mimalloc` vs system) is still to do.
 - Tests: `cargo test -p ksc --test smoke`, `--test stage1_nbody` (5 tests), `--test stage1_bench` (3 tests) — all pass.
 - `docs/SPEC.md` is updated with all items from `docs/DECISIONS.md` (including `Copyable`/`.copy()`, no `Clone`), and `docs/SCOPE.md`, `docs/BENCH.md`, `docs/ROADMAP.md`, and `AGENTS.md` are reconciled. Strings, async (`io: Io`, `task_group`, Io names, backends) and closures are decided; only benchmark-decided details and a few syntax proposals remain.
@@ -19,7 +19,7 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Open questions for J
 
-1. **SPEC proposals:** `//` comments only; the Go-style newline rule; construction with `Point(x: 1.0, y: 2.0)`; the postfix `[...]` disambiguated by name resolution; numeric conversions as `to_f64()` / `try_to_i32()`; the keyword list.
+1. **SPEC proposals:** `//` comments only; the Go-style newline rule; construction with `Point(x: 1.0, y: 2.0)`; the postfix `[...]` disambiguated by name resolution; the keyword list.
 2. **License** for the public repo (none chosen; MIT OR Apache-2.0 would match Rust).
 
 The string API, async syntax and closure syntax were decided in spec rev 22. Gate baseline (`Rust-best`), data-parallel group (`2, 4, 11, 12`), and regression threshold (`3%`) are decided in `docs/BENCH.md`.
@@ -31,6 +31,16 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 1, milestone 3 — nbody IR analysis, O3+LTO pipeline, u8, and Rust-safe-1t diagnostic
+- Recorded numeric conversion rules (`to_T`, `try_to_T`, `wrapping_to_T`, `truncated_to_T`) and stage 1 temporary builtins (`print_str`, `print_i64_inline`) in `docs/SPEC.md` and `docs/DECISIONS.md`.
+- **nbody LLVM IR finding (`nbody.ks` vs `nbody-rust-safe`):** Both have strict IEEE FP (no fast-math), zero bounds checks in `advance`, and `noalias`. However, `rustc -C lto=fat` ran the full LTO pipeline, fully unrolling `for i in 0..5` + `for j in (i+1)..5` into 10 flat pairs and SLP-vectorizing them into 5 × `<2 x double> @llvm.sqrt.v2f64` + `fdiv <2 x double>`. `ksc` only ran `default<O3>` once with default `PassBuilderOptions`, leaving `advance` as a scalar `llvm.sqrt.f64` loop. Switching `ks_codegen` to `default<O3>,lto<O3>` with explicit `PassBuilderOptions` (`loop_vectorization`, `loop_slp_vectorization`, `loop_unrolling`, `loop_interleaving`) enabled `<2 x double> @llvm.sqrt.v2f64` SLP vectorization in `advance` (though the outer `for i in 0..5` still keeps a loop + scalar prolog instead of full 10-pair unrolling), lifting `nbody` from `0.7730×` to `0.8465×` and `spectral-norm` from `0.2959×` to `0.3452×` (`0.9999×` 1t).
+- Added `u8` primitive (`Ty::U8`, LLVM `i8`, unsigned ops, `to_*`/`wrapping_to_*`/`truncated_to_*` casts) and switched `bench/fannkuch-redux/ks/fannkuch-redux.ks` to `Array[u8, 16]`. All 8 tests in `stage1_nbody` and `stage1_bench` pass.
+- Added diagnostic-only `rust_safe_1t_s` / `x_times_rust_1t` columns (`RAYON_NUM_THREADS=1`) to `bench/run.ps1` and `bench/results/results.csv` (gates still use normal multi-threaded `Rust-safe`).
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, all gate ratios below 1.0× named explicitly):**
+  - `nbody` (`50000000`): KS `1.761291 s` vs `Rust-safe` `1.490889 s` (`Rust-best` `1.417763 s`) -> **`0.8465× Rust-safe`** (**`0.8465× Rust-safe-1t`**). Remaining gap: outer `for i in 0..5` not fully unrolled into 10 flat pairs.
+  - `spectral-norm` (`5500`): KS `0.973551 s` vs `Rust-safe` `0.336090 s` (`Rust-best` `0.268866 s`) -> **`0.3452× Rust-safe`** (**`0.9999× Rust-safe-1t`** vs `0.973470 s`). Gap vs gate is multi-threading (`rayon` vs single-threaded stage 1).
+  - `fannkuch-redux` (`12`): KS `24.692100 s` vs `Rust-safe` `4.977653 s` (`Rust-best` `2.548103 s`) -> **`0.2016× Rust-safe`** (**`1.0382× Rust-safe-1t`** vs `25.634974 s`). Gap vs gate is multi-threading (`rayon` vs single-threaded stage 1).
 
 ### 2026-12-17: stage 1, milestone 2 — nbody rewrite, spectral-norm, and fannkuch-redux
 - Recorded three spec decisions in `docs/SPEC.md` and `docs/DECISIONS.md`: array literals `[a, b, c]` and `Array.filled(x)` (no `[x; n]`); `arg_i64`/`print_f64` as stage 1 temporary builtins; Rust-style contextual integer literal inference (`0..5` used as array index is `usize`).

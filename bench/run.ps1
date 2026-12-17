@@ -25,18 +25,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
     $specs = @{
-        "nbody" = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt" }
-        "spectral-norm" = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt" }
-        "fannkuch-redux" = @{ BenchArg = "12"; CheckArg = "7"; Expected = "bench\fannkuch-redux\expected.txt" }
-        "mandelbrot" = @{ BenchArg = "16000"; CheckArg = "200"; Expected = "bench\mandelbrot\expected.pbm" }
-        "aliasing-kernel" = @{ BenchArg = "1000"; CheckArg = "1000"; Expected = $null }
+        "nbody" = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt"; UsesRayon = $false }
+        "spectral-norm" = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt"; UsesRayon = $true }
+        "fannkuch-redux" = @{ BenchArg = "12"; CheckArg = "7"; Expected = "bench\fannkuch-redux\expected.txt"; UsesRayon = $true }
+        "mandelbrot" = @{ BenchArg = "16000"; CheckArg = "200"; Expected = "bench\mandelbrot\expected.pbm"; UsesRayon = $true }
+        "aliasing-kernel" = @{ BenchArg = "1000"; CheckArg = "1000"; Expected = $null; UsesRayon = $false }
     }
 
     $resultsDir = Join-Path $PSScriptRoot "results"
     New-Item -ItemType Directory -Force -Path $resultsDir | Out-Null
     $csvPath = Join-Path $resultsDir "results.csv"
     if (-not (Test-Path $csvPath)) {
-        Set-Content -Path $csvPath -Value "date,commit,problem,input_size,ks_s,rust_best_s,rust_safe_s,x_times_rust" -Encoding UTF8
+        Set-Content -Path $csvPath -Value "date,commit,problem,input_size,ks_s,rust_best_s,rust_safe_s,x_times_rust,rust_safe_1t_s,x_times_rust_1t" -Encoding UTF8
     }
 
     $date = (Get-Date).ToString("yyyy-MM-dd")
@@ -130,6 +130,7 @@ try {
             $data = Get-Content -Raw $jsonPath | ConvertFrom-Json
             $bestMed = [double]$data.results[0].summary.time_wall_clock.median
             $safeMed = [double]$data.results[1].summary.time_wall_clock.median
+            $ksMed = $null
             $ksMedStr = ""
             $ratioStr = ""
             if ($hasKs) {
@@ -137,9 +138,29 @@ try {
                 $ksMedStr = $ksMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
                 $ratioStr = ($safeMed / $ksMed).ToString("F4", [System.Globalization.CultureInfo]::InvariantCulture)
             }
+
+            # Diagnostic-only single-threaded Rust-safe (RAYON_NUM_THREADS=1)
+            $safe1tMed = $safeMed
+            if ($s.UsesRayon) {
+                $json1t = [System.IO.Path]::GetTempFileName()
+                try {
+                    & hyperfine --warmup 3 --runs $Runs --env "RAYON_NUM_THREADS=1" --export-json $json1t "$safeCmd $($s.BenchArg)"
+                    if ($LASTEXITCODE -ne 0) { throw "hyperfine (1t) failed for $name" }
+                    $data1t = Get-Content -Raw $json1t | ConvertFrom-Json
+                    $safe1tMed = [double]$data1t.results[0].summary.time_wall_clock.median
+                } finally {
+                    Remove-Item -Force -ErrorAction SilentlyContinue $json1t
+                }
+            }
+            $safe1tStr = $safe1tMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
+            $ratio1tStr = ""
+            if ($hasKs) {
+                $ratio1tStr = ($safe1tMed / $ksMed).ToString("F4", [System.Globalization.CultureInfo]::InvariantCulture)
+            }
+
             $bestStr = $bestMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
             $safeStr = $safeMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
-            $row = "$date,$commit,$name,$($s.BenchArg),$ksMedStr,$bestStr,$safeStr,$ratioStr"
+            $row = "$date,$commit,$name,$($s.BenchArg),$ksMedStr,$bestStr,$safeStr,$ratioStr,$safe1tStr,$ratio1tStr"
             Add-Content -Path $csvPath -Value $row -Encoding UTF8
             Write-Host "CSV: $row"
         } finally {

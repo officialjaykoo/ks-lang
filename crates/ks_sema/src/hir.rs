@@ -4,6 +4,7 @@ use ks_syntax::{AssignOp, BinOp, ParamConv, Span, UnaryOp};
 pub enum Ty {
     Unit,
     Bool,
+    U8,
     I64,
     Usize,
     F64,
@@ -21,6 +22,7 @@ impl Ty {
         match self {
             Ty::Unit => "()".into(),
             Ty::Bool => "bool".into(),
+            Ty::U8 => "u8".into(),
             Ty::I64 => "i64".into(),
             Ty::Usize => "usize".into(),
             Ty::F64 => "f64".into(),
@@ -154,6 +156,7 @@ pub struct HirExpr {
 #[derive(Debug, Clone)]
 pub enum HirExprKind {
     IntLit(i64),
+    U8Lit(u8),
     UsizeLit(u64),
     FloatLit(f64),
     BoolLit(bool),

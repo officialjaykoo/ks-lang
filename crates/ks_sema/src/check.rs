@@ -137,6 +137,7 @@ fn resolve_type(ty: &TypeExpr, struct_map: &HashMap<String, usize>) -> Result<Ty
         TypeExprKind::Unit => Ok(Ty::Unit),
         TypeExprKind::Named { name, args } => match name.as_str() {
             "bool" => Ok(Ty::Bool),
+            "u8" => Ok(Ty::U8),
             "i64" => Ok(Ty::I64),
             "usize" => Ok(Ty::Usize),
             "f64" => Ok(Ty::F64),
@@ -283,7 +284,7 @@ impl<'a> FnChecker<'a> {
                     ));
                 }
                 if *op != AssignOp::Assign
-                    && !matches!(place.ty, Ty::F64 | Ty::I64 | Ty::Usize)
+                    && !matches!(place.ty, Ty::F64 | Ty::I64 | Ty::Usize | Ty::U8)
                 {
                     return Err(err(
                         "compound assignment requires a numeric type",
@@ -450,17 +451,20 @@ impl<'a> FnChecker<'a> {
         match &expr.kind {
             ExprKind::IntLit(v, suffix) => {
                 let ty = match suffix.as_deref() {
+                    Some("u8") => Ty::U8,
                     Some("usize") => Ty::Usize,
                     Some("i64") => Ty::I64,
                     Some(other) => {
                         return Err(err(format!("unsupported integer suffix `{other}`"), span));
                     }
                     None => match expected {
+                        Some(Ty::U8) => Ty::U8,
                         Some(Ty::Usize) => Ty::Usize,
                         _ => Ty::I64,
                     },
                 };
                 let kind = match ty {
+                    Ty::U8 => HirExprKind::U8Lit(*v as u8),
                     Ty::Usize => HirExprKind::UsizeLit(*v as u64),
                     _ => HirExprKind::IntLit(*v as i64),
                 };
@@ -613,7 +617,7 @@ impl<'a> FnChecker<'a> {
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 let hint = expected
-                    .filter(|t| matches!(t, Ty::Usize | Ty::I64 | Ty::F64))
+                    .filter(|t| matches!(t, Ty::U8 | Ty::Usize | Ty::I64 | Ty::F64))
                     .cloned()
                     .or_else(|| self.infer_int_hint(lhs))
                     .or_else(|| self.infer_int_hint(rhs));
@@ -631,7 +635,7 @@ impl<'a> FnChecker<'a> {
                 }
                 let ty = match op {
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                        if !matches!(l.ty, Ty::F64 | Ty::I64 | Ty::Usize) {
+                        if !matches!(l.ty, Ty::F64 | Ty::I64 | Ty::Usize | Ty::U8) {
                             return Err(err("arithmetic operator requires numeric operands", span));
                         }
                         l.ty.clone()
@@ -951,11 +955,12 @@ impl<'a> FnChecker<'a> {
             });
         }
 
-        // Numeric conversion methods: .to_f64(), .to_usize(), .to_i64() (SPEC §3 & §5).
+        // Numeric conversion methods (SPEC §3): to_T, wrapping_to_T, truncated_to_T.
         let target_ty = match method {
             "to_f64" => Some(Ty::F64),
-            "to_usize" => Some(Ty::Usize),
-            "to_i64" => Some(Ty::I64),
+            "to_usize" | "wrapping_to_usize" | "truncated_to_usize" => Some(Ty::Usize),
+            "to_i64" | "wrapping_to_i64" | "truncated_to_i64" => Some(Ty::I64),
+            "to_u8" | "wrapping_to_u8" | "truncated_to_u8" => Some(Ty::U8),
             _ => None,
         };
         if let Some(to) = target_ty {
@@ -963,7 +968,7 @@ impl<'a> FnChecker<'a> {
                 return Err(err(format!("`.{method}()` takes no arguments"), span));
             }
             let recv = self.check_expr(base, None)?;
-            if !matches!(recv.ty, Ty::I64 | Ty::Usize | Ty::F64) {
+            if !matches!(recv.ty, Ty::U8 | Ty::I64 | Ty::Usize | Ty::F64) {
                 return Err(err(
                     format!(
                         "cannot call `.{method}()` on `{}`",

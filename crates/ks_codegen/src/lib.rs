@@ -174,9 +174,14 @@ pub fn emit_module(
     module
         .verify()
         .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    let opts = PassBuilderOptions::create();
+    opts.set_loop_vectorization(true);
+    opts.set_loop_slp_vectorization(true);
+    opts.set_loop_unrolling(true);
+    opts.set_loop_interleaving(true);
     module
-        .run_passes("default<O3>", &tm, PassBuilderOptions::create())
-        .map_err(|e| err("running O3 pipeline", e.to_string_lossy()))?;
+        .run_passes("default<O3>,lto<O3>", &tm, opts)
+        .map_err(|e| err("running O3+LTO pipeline", e.to_string_lossy()))?;
     tm.write_to_file(&module, FileType::Object, obj_path)
         .map_err(|e| err("writing object file", e.to_string_lossy()))?;
     Ok(SmokeOutput {
@@ -207,9 +212,14 @@ pub fn emit_smoke(obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
     module
         .verify()
         .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    let opts = PassBuilderOptions::create();
+    opts.set_loop_vectorization(true);
+    opts.set_loop_slp_vectorization(true);
+    opts.set_loop_unrolling(true);
+    opts.set_loop_interleaving(true);
     module
-        .run_passes("default<O3>", &tm, PassBuilderOptions::create())
-        .map_err(|e| err("running O3 pipeline", e.to_string_lossy()))?;
+        .run_passes("default<O3>,lto<O3>", &tm, opts)
+        .map_err(|e| err("running O3+LTO pipeline", e.to_string_lossy()))?;
     tm.write_to_file(&module, FileType::Object, obj_path)
         .map_err(|e| err("writing object file", e.to_string_lossy()))?;
     Ok(SmokeOutput {
