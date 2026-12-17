@@ -1,6 +1,6 @@
 use ks_syntax::{AssignOp, BinOp, ParamConv, Span, UnaryOp};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
     Unit,
     Bool,
@@ -10,15 +10,16 @@ pub enum Ty {
     F64,
     Str,
     Struct(usize),
+    Enum(usize),
     Array { elem: Box<Ty>, len: usize },
 }
 
 impl Ty {
     pub fn is_aggregate(&self) -> bool {
-        matches!(self, Ty::Struct(_) | Ty::Array { .. })
+        matches!(self, Ty::Struct(_) | Ty::Enum(_) | Ty::Array { .. })
     }
 
-    pub fn display(&self, structs: &[HirStruct]) -> String {
+    pub fn display(&self, structs: &[HirStruct], enums: &[HirEnum]) -> String {
         match self {
             Ty::Unit => "()".into(),
             Ty::Bool => "bool".into(),
@@ -28,7 +29,10 @@ impl Ty {
             Ty::F64 => "f64".into(),
             Ty::Str => "Str".into(),
             Ty::Struct(id) => structs[*id].name.clone(),
-            Ty::Array { elem, len } => format!("Array[{}, {}]", elem.display(structs), len),
+            Ty::Enum(id) => enums[*id].name.clone(),
+            Ty::Array { elem, len } => {
+                format!("Array[{}, {}]", elem.display(structs, enums), len)
+            }
         }
     }
 }
@@ -36,6 +40,7 @@ impl Ty {
 #[derive(Debug, Clone)]
 pub struct HirModule {
     pub structs: Vec<HirStruct>,
+    pub enums: Vec<HirEnum>,
     pub functions: Vec<HirFn>,
 }
 
@@ -43,6 +48,18 @@ pub struct HirModule {
 pub struct HirStruct {
     pub name: String,
     pub fields: Vec<(String, Ty)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HirVariant {
+    pub name: String,
+    pub fields: Vec<(String, Ty)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HirEnum {
+    pub name: String,
+    pub variants: Vec<HirVariant>,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +81,7 @@ pub struct HirLocal {
 #[derive(Debug, Clone)]
 pub struct HirFn {
     pub name: String,
+    pub is_test: bool,
     pub params: Vec<HirParam>,
     pub ret_ty: Ty,
     pub locals: Vec<HirLocal>,
@@ -132,6 +150,7 @@ pub enum Builtin {
     PrintI64,
     PrintI64Inline,
     PrintStr,
+    Assert,
 }
 
 #[derive(Debug, Clone)]
@@ -144,6 +163,25 @@ pub enum HirCallee {
 pub enum HirArg {
     Value(HirExpr),
     Inout(HirPlace),
+}
+
+#[derive(Debug, Clone)]
+pub struct HirMatchArm {
+    pub pattern: HirPattern,
+    pub body: HirExpr,
+}
+
+#[derive(Debug, Clone)]
+pub enum HirPattern {
+    Wildcard,
+    Bind(usize),
+    IntLit(i64),
+    BoolLit(bool),
+    Variant {
+        enum_id: usize,
+        variant_idx: usize,
+        bindings: Vec<Option<usize>>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -176,6 +214,11 @@ pub enum HirExprKind {
         struct_id: usize,
         fields: Vec<HirExpr>,
     },
+    EnumLit {
+        enum_id: usize,
+        variant_idx: usize,
+        fields: Vec<HirExpr>,
+    },
     Call {
         callee: HirCallee,
         args: Vec<HirArg>,
@@ -194,8 +237,14 @@ pub enum HirExprKind {
         then_block: HirBlock,
         else_branch: Option<Box<HirExpr>>,
     },
+    Match {
+        scrutinee: Box<HirExpr>,
+        arms: Vec<HirMatchArm>,
+    },
     Block(HirBlock),
-    Return(Option<Box<HirExpr>>),
+    Return(Option<Box<ExprOrNone>>),
     Break,
     Continue,
 }
+
+pub type ExprOrNone = HirExpr;

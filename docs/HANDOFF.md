@@ -4,18 +4,18 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 1, milestone 5 done (2026-12-17).** Diagnosed `nbody` regression against `rustc 1.99.1` (LLVM 23.1.1 vs `ksc` LLVM 23.1.8), added `nounwind` to all KS-Lang functions (`panic=abort`), and restricted `llvm.loop.unroll.full` to leaf (innermost) comptime-bounded loops (`<= 16`), eliminating the `<20 x double>` SLP register-spill regression (`nbody` recovered from `0.7801×` to `0.8317× Rust-safe`; `spectral-norm` `0.9933×` 1t; `fannkuch-redux` `1.1408×` 1t). Next milestone moves on to the remaining stage 1 language features (`enum`, `match`, `impl`, traits, generics, `Option`/`Result`/`?`, tuples, modules, `@test`, `Io`/`BlockingIo`).
-- **Stage 0 benchmark harness done (gate passed 2026-12-17).** `bench/` has `Rust-best` and `Rust-safe` for problems 1–4 and 8, byte-exact reference outputs, `bench/run.ps1` (`hyperfine --warmup 3 --runs 10`), and `bench/results/results.csv`. Gates compare safe KS-Lang against `Rust-safe` (`Rust-best` is reference only), and gates are targets, not blockers (`docs/BENCH.md`, `docs/DECISIONS.md`). Allocator choice (`mimalloc` vs system) is still to do.
-- Tests: `cargo test -p ksc --test smoke`, `--test stage1_nbody` (5 tests), `--test stage1_bench` (5 tests) — all pass.
+- **Stage 1, milestone 6 done (2026-12-17).** Implemented `enum` + `match` (tagged unions + Maranget-style exhaustiveness check), `impl` blocks + methods (`self`, `inout self` without `&`, `sink self`, associated constructors), Hylo-style move/consume checking (`sink`/`move`/use-after-move error/`.copy()`/`var` re-init), and `@test` + `assert` + `ksc run` / `ksc test`. All 16 stage 1 tests pass and all three benchmarks show no regression (`nbody` `0.8605×`, `spectral-norm` `0.3563×` / `1.0058×` 1t, `fannkuch-redux` `0.2300×` / `1.1387×` 1t).
+- **Remaining in stage 1:** `Option[T]` / `Result[T, E]` + postfix `?`, monomorphized generics, traits with associated types, tuples, multi-file modules (`use`), and `Io` trait with `BlockingIo`.
+- Tests: `cargo test -p ksc --test smoke`, `--test stage1_nbody` (5), `--test stage1_bench` (5), `--test stage1_features` (6) — all pass.
 - `docs/SPEC.md` is updated with all items from `docs/DECISIONS.md` (including `Copyable`/`.copy()`, no `Clone`), and `docs/SCOPE.md`, `docs/BENCH.md`, `docs/ROADMAP.md`, and `AGENTS.md` are reconciled. Strings, async (`io: Io`, `task_group`, Io names, backends) and closures are decided; only benchmark-decided details and a few syntax proposals remain.
 - Toolchain: Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps
 
-1. Stage 1, milestone 3: extend `ks_syntax`, `ks_sema`, and `ks_codegen` for the remaining stage 1 features (`enum`, `match`, `impl`, traits with associated types, monomorphized generics, `Option`/`Result`/`?`, tuples, modules, `@test`, `Io` with `BlockingIo`).
-2. Stage 2: heap containers (`List`, `Map`, `Box`), `String`/`Str`, `Drop`/`defer`, `region`, `Pool`, `par for` (closes the multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), and `aliasing-kernel`.
-3. Allocator benchmark: mimalloc vs. the system allocator, using binary-trees and the hashmap benchmark in Rust.
-4. Later polish: a fully static `ksc.exe` (no MSYS2 DLLs at runtime), and an embedded lld instead of the `clang` link driver.
+1. Stage 1, milestone 7: monomorphized generics (`fn f[T](...)`, `type`/`enum` generics), `Option[T]` / `Result[T, E]` + postfix `?`, and traits with associated types.
+2. Stage 1, milestone 8: tuples, multi-file modules (`use`), and `Io` trait with `BlockingIo`.
+3. Stage 2: heap containers (`List`, `Map`, `Box`), `String`/`Str`, `Drop`/`defer`, `region`, `Pool`, `par for` (closes the multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), and `aliasing-kernel`.
+4. Allocator benchmark: mimalloc vs. the system allocator, using binary-trees and the hashmap benchmark in Rust.
 
 ## Open questions for J
 
@@ -31,6 +31,16 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 1, milestone 6 — enum/match, impl/methods, move checking, ksc run/test
+- **Chosen slice:** `enum` + `match` (Maranget-style exhaustiveness), `impl` blocks + methods (`self`, `inout self`, `sink self`, associated constructors), Hylo-style move/consume checking (`sink`/`move`/use-after-move error/`.copy()`/`var` re-init), and `@test` + `assert` + `ksc run` / `ksc test`. Picked because these form the core value-semantics and data-modeling foundation needed before generics, `Option`/`Result`/`?`, and traits.
+- Extended `ks_syntax` (attributes `@test`, `enum`, `impl`, `self` receivers, `match` + patterns, `move` expr, named call args), `ks_sema` (enum/variant resolution, Maranget-style exhaustiveness check, method dispatch with `inout self` mutability/exclusivity and `sink self` consumption, control-flow move tracking), `ks_codegen` (tagged union `{ i32, [N x i64] }` layout, `match` lowering, `assert` trap, `emit_test_module`), and `ksc` (`ksc run`, `ksc test`).
+- Recorded 3 spec additions (proposals) under `docs/DECISIONS.md` "Spec additions" (enum variant qualification/positional fields, `var` re-init after move, `@test`/`assert`).
+- Added `crates/ksc/tests/stage1_features.rs` (6 tests); all 16 stage 1 tests pass.
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, no regressions; all gate ratios below 1.0× named explicitly):**
+  - `nbody` (`50000000`): KS `1.749680 s` vs `Rust-safe` `1.505665 s` -> **`0.8605× Rust-safe`** (**`0.8605× Rust-safe-1t`**)
+  - `spectral-norm` (`5500`): KS `0.967315 s` vs `Rust-safe` `0.344636 s` -> **`0.3563× Rust-safe`** (**`1.0058× Rust-safe-1t`** vs `0.972941 s`)
+  - `fannkuch-redux` (`12`): KS `22.508284 s` vs `Rust-safe` `5.177304 s` -> **`0.2300× Rust-safe`** (**`1.1387× Rust-safe-1t`** vs `25.629260 s`)
 
 ### 2026-12-17: stage 1, milestone 5 — nbody IR diagnosis vs rustc & leaf-only unroll fix
 - **IR diagnosis (`nbody_rust.ll` via `rustc 1.99.1` / LLVM 23.1.1 vs `nbody_ks.ll` via LLVM 23.1.8, same LLVM 23.1 major):**

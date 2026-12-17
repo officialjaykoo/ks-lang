@@ -9,6 +9,8 @@ use ariadne::{Color, Label, Report, ReportKind, Source};
 const USAGE: &str = "\
 usage:
   ksc build <file.ks> [-o <exe>] [--emit-llvm]  compile a .ks file to a native executable
+  ksc run <file.ks> [-- args...]                compile and run a .ks file
+  ksc test <file.ks>                            compile and run all @test functions
   ksc version                                   print ksc and LLVM versions
   ksc smoke -o <exe> [--emit-llvm]              build the toolchain smoke program
   ksc help                                      show this text
@@ -20,6 +22,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("build") => build(&args[1..]),
+        Some("run") => run_cmd(&args[1..]),
+        Some("test") => test_cmd(&args[1..]),
         Some("version" | "--version" | "-V") => {
             print_version();
             Ok(())
@@ -64,6 +68,44 @@ fn emit_diagnostic(path: &str, src: &str, message: &str, span: ks_syntax::Span) 
         .eprint((path, Source::from(src)));
 }
 
+fn compile_file(input: &Path, exe: &Path, emit_llvm: bool, test_mode: bool) -> Result<(), String> {
+    let obj = exe.with_extension("o");
+    let src = std::fs::read_to_string(input)
+        .map_err(|e| format!("reading {}: {e}", input.display()))?;
+    let path_str = input.to_string_lossy();
+
+    let ast = match ks_syntax::parse(&src) {
+        Ok(m) => m,
+        Err(e) => {
+            emit_diagnostic(&path_str, &src, &e.message, e.span);
+            return Err(String::new());
+        }
+    };
+
+    let hir = match ks_sema::check_module(&ast) {
+        Ok(h) => h,
+        Err(e) => {
+            emit_diagnostic(&path_str, &src, &e.message, e.span);
+            return Err(String::new());
+        }
+    };
+
+    let mod_name = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("ks_module");
+    let output = if test_mode {
+        ks_codegen::emit_test_module(&hir, mod_name, &obj).map_err(|e| e.to_string())?
+    } else {
+        ks_codegen::emit_module(&hir, mod_name, &obj).map_err(|e| e.to_string())?
+    };
+    if emit_llvm {
+        let ll = exe.with_extension("ll");
+        std::fs::write(&ll, output.ir).map_err(|e| format!("writing {}: {e}", ll.display()))?;
+    }
+    link(&obj, exe)
+}
+
 fn build(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
@@ -91,38 +133,47 @@ fn build(args: &[String]) -> Result<(), String> {
             input.with_extension("")
         }
     });
-    let obj = exe.with_extension("o");
+    compile_file(&input, &exe, emit_llvm, false)
+}
 
-    let src = std::fs::read_to_string(&input)
-        .map_err(|e| format!("reading {}: {e}", input.display()))?;
-    let path_str = input.to_string_lossy();
-
-    let ast = match ks_syntax::parse(&src) {
-        Ok(m) => m,
-        Err(e) => {
-            emit_diagnostic(&path_str, &src, &e.message, e.span);
-            return Err(String::new());
-        }
+fn run_cmd(args: &[String]) -> Result<(), String> {
+    let input = args.first().ok_or("missing input `.ks` file")?;
+    let rest = if args.get(1).map(String::as_str) == Some("--") {
+        &args[2..]
+    } else {
+        &args[1..]
     };
-
-    let hir = match ks_sema::check_module(&ast) {
-        Ok(h) => h,
-        Err(e) => {
-            emit_diagnostic(&path_str, &src, &e.message, e.span);
-            return Err(String::new());
-        }
-    };
-
-    let mod_name = input
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("ks_module");
-    let output = ks_codegen::emit_module(&hir, mod_name, &obj).map_err(|e| e.to_string())?;
-    if emit_llvm {
-        let ll = exe.with_extension("ll");
-        std::fs::write(&ll, output.ir).map_err(|e| format!("writing {}: {e}", ll.display()))?;
+    let tmp_dir = env::temp_dir().join(format!("ksc_run_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
+    let exe = tmp_dir.join(if cfg!(windows) { "prog.exe" } else { "prog" });
+    compile_file(Path::new(input), &exe, false, false)?;
+    let status = Command::new(&exe)
+        .args(rest)
+        .status()
+        .map_err(|e| format!("running {}: {e}", exe.display()))?;
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("program exited with {status}"))
     }
-    link(&obj, &exe)
+}
+
+fn test_cmd(args: &[String]) -> Result<(), String> {
+    let input = args.first().ok_or("missing input `.ks` file")?;
+    let tmp_dir = env::temp_dir().join(format!("ksc_test_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
+    let exe = tmp_dir.join(if cfg!(windows) { "tests.exe" } else { "tests" });
+    compile_file(Path::new(input), &exe, false, true)?;
+    let status = Command::new(&exe)
+        .status()
+        .map_err(|e| format!("running tests {}: {e}", exe.display()))?;
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("test suite failed with {status}"))
+    }
 }
 
 fn smoke(args: &[String]) -> Result<(), String> {

@@ -10,8 +10,8 @@ use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, Glo
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 use ks_sema::{
-    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirPlace,
-    HirPlaceKind, HirStmt, Ty,
+    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirPattern,
+    HirPlace, HirPlaceKind, HirStmt, Ty,
 };
 use ks_syntax::{AssignOp, BinOp, ParamConv, UnaryOp};
 
@@ -97,6 +97,7 @@ pub fn build_module<'ctx>(
     ctx: &'ctx Context,
     hir: &HirModule,
     name: &str,
+    test_mode: bool,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     let builder = ctx.create_builder();
@@ -125,18 +126,46 @@ pub fn build_module<'ctx>(
     g_argv.set_linkage(Linkage::Private);
     g_argv.set_initializer(&ptr_t.const_null());
 
-    // Build LLVM struct types
+    // Build LLVM struct and enum types
     let mut struct_types: Vec<StructType<'ctx>> = Vec::with_capacity(hir.structs.len());
     for s in &hir.structs {
         struct_types.push(ctx.opaque_struct_type(&s.name));
+    }
+    let mut enum_types: Vec<StructType<'ctx>> = Vec::with_capacity(hir.enums.len());
+    for e in &hir.enums {
+        enum_types.push(ctx.opaque_struct_type(&e.name));
     }
     for (idx, s) in hir.structs.iter().enumerate() {
         let field_tys: Vec<BasicTypeEnum<'ctx>> = s
             .fields
             .iter()
-            .map(|(_, ty)| lower_basic_ty(ctx, ty, &struct_types))
+            .map(|(_, ty)| lower_basic_ty(ctx, ty, &struct_types, &enum_types))
             .collect();
         struct_types[idx].set_body(&field_tys, false);
+    }
+    let mut variant_types: Vec<Vec<StructType<'ctx>>> = Vec::with_capacity(hir.enums.len());
+    for (eid, e) in hir.enums.iter().enumerate() {
+        let mut v_tys = Vec::with_capacity(e.variants.len());
+        let mut max_words: u32 = 0;
+        for v in &e.variants {
+            let f_tys: Vec<BasicTypeEnum<'ctx>> = v
+                .fields
+                .iter()
+                .map(|(_, ty)| lower_basic_ty(ctx, ty, &struct_types, &enum_types))
+                .collect();
+            let v_struct = ctx.struct_type(&f_tys, false);
+            let words = estimate_ty_words(&v.fields, hir);
+            if words > max_words {
+                max_words = words;
+            }
+            v_tys.push(v_struct);
+        }
+        if max_words == 0 {
+            enum_types[eid].set_body(&[i32_t.into()], false);
+        } else {
+            enum_types[eid].set_body(&[i32_t.into(), i64_t.array_type(max_words).into()], false);
+        }
+        variant_types.push(v_tys);
     }
 
     // Declare all functions
@@ -154,14 +183,14 @@ pub fn build_module<'ctx>(
                 if matches!(p.conv, ParamConv::Inout) || p.ty.is_aggregate() {
                     ptr_t.into()
                 } else {
-                    lower_basic_ty(ctx, &p.ty, &struct_types).into()
+                    lower_basic_ty(ctx, &p.ty, &struct_types, &enum_types).into()
                 }
             })
             .collect();
 
         let fn_type = match &f.ret_ty {
             Ty::Unit => ctx.void_type().fn_type(&param_tys, false),
-            other => lower_basic_ty(ctx, other, &struct_types).fn_type(&param_tys, false),
+            other => lower_basic_ty(ctx, other, &struct_types, &enum_types).fn_type(&param_tys, false),
         };
 
         let llvm_name = if f.name == "main" {
@@ -199,6 +228,8 @@ pub fn build_module<'ctx>(
         builder: &builder,
         hir,
         struct_types: &struct_types,
+        enum_types: &enum_types,
+        variant_types: &variant_types,
         fn_values: &fn_values,
         printf,
         strtoll,
@@ -219,8 +250,54 @@ pub fn build_module<'ctx>(
         lowerer.lower_fn(f, fn_values[idx])?;
     }
 
-    // Emit C entry point `int main(int argc, char** argv)` calling `__ks_main()`.
-    if let Some(ks_main) = main_fn_val {
+    // Emit C entry point `int main(int argc, char** argv)`.
+    if test_mode {
+        let c_main = module.add_function(
+            "main",
+            i32_t.fn_type(&[i32_t.into(), ptr_t.into()], false),
+            None,
+        );
+        let entry = ctx.append_basic_block(c_main, "entry");
+        builder.position_at_end(entry);
+        #[cfg(windows)]
+        {
+            let setmode = module.add_function(
+                "_setmode",
+                i32_t.fn_type(&[i32_t.into(), i32_t.into()], false),
+                None,
+            );
+            builder
+                .build_call(
+                    setmode,
+                    &[
+                        i32_t.const_int(1, false).into(),
+                        i32_t.const_int(0x8000, false).into(),
+                    ],
+                    "",
+                )
+                .map_err(b_err)?;
+        }
+        let mut test_count = 0usize;
+        for (idx, f) in hir.functions.iter().enumerate() {
+            if f.is_test {
+                builder.build_call(fn_values[idx], &[], "").map_err(b_err)?;
+                let msg = format!("test {} ... ok\n", f.name);
+                let g = builder.build_global_string_ptr(&msg, "tmsg").map_err(b_err)?;
+                builder
+                    .build_call(printf, &[g.as_pointer_value().into()], "")
+                    .map_err(b_err)?;
+                test_count += 1;
+            }
+        }
+        let summary = format!("test result: ok. {test_count} passed; 0 failed\n");
+        let gs = builder.build_global_string_ptr(&summary, "tsum").map_err(b_err)?;
+        builder
+            .build_call(printf, &[gs.as_pointer_value().into()], "")
+            .map_err(b_err)?;
+        builder
+            .build_return(Some(&i32_t.const_zero()))
+            .map_err(b_err)?;
+    } else if let Some(ks_main) = main_fn_val {
         let c_main = module.add_function(
             "main",
             i32_t.fn_type(&[i32_t.into(), ptr_t.into()], false),
@@ -264,10 +341,44 @@ pub fn build_module<'ctx>(
     Ok(module)
 }
 
+fn estimate_ty_bytes(ty: &Ty, hir: &HirModule) -> u32 {
+    match ty {
+        Ty::Unit | Ty::Bool | Ty::U8 => 1,
+        Ty::I64 | Ty::Usize | Ty::F64 | Ty::Str => 8,
+        Ty::Struct(id) => hir.structs[*id]
+            .fields
+            .iter()
+            .map(|(_, t)| ((estimate_ty_bytes(t, hir) + 7) / 8) * 8)
+            .sum(),
+        Ty::Enum(id) => {
+            let max_v = hir.enums[*id]
+                .variants
+                .iter()
+                .map(|v| estimate_ty_words(&v.fields, hir) * 8)
+                .max()
+                .unwrap_or(0);
+            8 + max_v
+        }
+        Ty::Array { elem, len } => {
+            let eb = estimate_ty_bytes(elem, hir);
+            eb * (*len as u32)
+        }
+    }
+}
+
+fn estimate_ty_words(fields: &[(String, Ty)], hir: &HirModule) -> u32 {
+    let bytes: u32 = fields
+        .iter()
+        .map(|(_, t)| ((estimate_ty_bytes(t, hir) + 7) / 8) * 8)
+        .sum();
+    (bytes + 7) / 8
+}
+
 fn lower_basic_ty<'ctx>(
     ctx: &'ctx Context,
     ty: &Ty,
     struct_types: &[StructType<'ctx>],
+    enum_types: &[StructType<'ctx>],
 ) -> BasicTypeEnum<'ctx> {
     match ty {
         Ty::Unit => ctx.i8_type().into(),
@@ -277,7 +388,8 @@ fn lower_basic_ty<'ctx>(
         Ty::F64 => ctx.f64_type().into(),
         Ty::Str => ctx.ptr_type(AddressSpace::default()).into(),
         Ty::Struct(id) => struct_types[*id].into(),
-        Ty::Array { elem, len } => lower_basic_ty(ctx, elem, struct_types)
+        Ty::Enum(id) => enum_types[*id].into(),
+        Ty::Array { elem, len } => lower_basic_ty(ctx, elem, struct_types, enum_types)
             .array_type(*len as u32)
             .into(),
     }
@@ -288,6 +400,8 @@ struct Lowerer<'a, 'ctx> {
     builder: &'a Builder<'ctx>,
     hir: &'a HirModule,
     struct_types: &'a [StructType<'ctx>],
+    enum_types: &'a [StructType<'ctx>],
+    variant_types: &'a [Vec<StructType<'ctx>>],
     fn_values: &'a [FunctionValue<'ctx>],
     printf: FunctionValue<'ctx>,
     strtoll: FunctionValue<'ctx>,
@@ -352,13 +466,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if local.is_param_ptr {
                     self.locals.push(param_val.into_pointer_value());
                 } else {
-                    let ty = lower_basic_ty(self.ctx, &local.ty, self.struct_types);
+                    let ty = lower_basic_ty(self.ctx, &local.ty, self.struct_types, self.enum_types);
                     let ptr = self.builder.build_alloca(ty, &local.name).map_err(b_err)?;
                     self.builder.build_store(ptr, param_val).map_err(b_err)?;
                     self.locals.push(ptr);
                 }
             } else {
-                let ty = lower_basic_ty(self.ctx, &local.ty, self.struct_types);
+                let ty = lower_basic_ty(self.ctx, &local.ty, self.struct_types, self.enum_types);
                 let ptr = self.builder.build_alloca(ty, &local.name).map_err(b_err)?;
                 self.locals.push(ptr);
             }
@@ -404,7 +518,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if *op == AssignOp::Assign {
                     self.builder.build_store(ptr, rhs).map_err(b_err)?;
                 } else {
-                    let lty = lower_basic_ty(self.ctx, &target.ty, self.struct_types);
+                    let lty = lower_basic_ty(self.ctx, &target.ty, self.struct_types, self.enum_types);
                     let cur = self.builder.build_load(lty, ptr, "cur").map_err(b_err)?;
                     let next: BasicValueEnum<'ctx> = match target.ty {
                         Ty::F64 => {
@@ -601,7 +715,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let Ty::Array { len, .. } = base.ty else {
                     unreachable!();
                 };
-                let arr_ty = lower_basic_ty(self.ctx, &base.ty, self.struct_types);
+                let arr_ty = lower_basic_ty(self.ctx, &base.ty, self.struct_types, self.enum_types);
                 let idx_val = self.lower_expr(index)?.unwrap().into_int_value();
 
                 // SPEC §7: emit a bounds check (panic=abort) unless statically proven in range.
@@ -657,8 +771,37 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(())
             }
+            HirExprKind::EnumLit {
+                enum_id,
+                variant_idx,
+                fields,
+            } => {
+                let ety = self.enum_types[*enum_id];
+                let tag_ptr = self
+                    .builder
+                    .build_struct_gep(ety, dst, 0, "tag")
+                    .map_err(b_err)?;
+                self.builder
+                    .build_store(tag_ptr, self.ctx.i32_type().const_int(*variant_idx as u64, false))
+                    .map_err(b_err)?;
+                if !fields.is_empty() {
+                    let payload_ptr = self
+                        .builder
+                        .build_struct_gep(ety, dst, 1, "payload")
+                        .map_err(b_err)?;
+                    let vty = self.variant_types[*enum_id][*variant_idx];
+                    for (i, f) in fields.iter().enumerate() {
+                        let fptr = self
+                            .builder
+                            .build_struct_gep(vty, payload_ptr, i as u32, "vf")
+                            .map_err(b_err)?;
+                        self.lower_expr_into(f, fptr)?;
+                    }
+                }
+                Ok(())
+            }
             HirExprKind::ArrayLit(elems) => {
-                let arr_ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types);
+                let arr_ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types, self.enum_types);
                 let zero = self.ctx.i64_type().const_zero();
                 for (i, e) in elems.iter().enumerate() {
                     let idx = self.ctx.i64_type().const_int(i as u64, false);
@@ -673,7 +816,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             HirExprKind::ArrayFilled { value, len } => {
                 let val = self.lower_expr(value)?.unwrap();
-                let arr_ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types);
+                let arr_ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types, self.enum_types);
                 let i64_t = self.ctx.i64_type();
                 let idx_ptr = self.build_entry_alloca(i64_t.into(), "fill.i")?;
                 self.builder.build_store(idx_ptr, i64_t.const_zero()).map_err(b_err)?;
@@ -741,14 +884,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             HirExprKind::UnitLit => Ok(None),
             HirExprKind::Place(p) => {
                 let ptr = self.lower_place_ptr(p)?;
-                let ty = lower_basic_ty(self.ctx, &p.ty, self.struct_types);
+                let ty = lower_basic_ty(self.ctx, &p.ty, self.struct_types, self.enum_types);
                 let val = self.builder.build_load(ty, ptr, "ld").map_err(b_err)?;
                 Ok(Some(val))
             }
             HirExprKind::StructLit { .. }
+            | HirExprKind::EnumLit { .. }
             | HirExprKind::ArrayLit(_)
             | HirExprKind::ArrayFilled { .. } => {
-                let ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types);
+                let ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types, self.enum_types);
                 let tmp = self.build_entry_alloca(ty, "lit")?;
                 self.lower_expr_into(expr, tmp)?;
                 let val = self.builder.build_load(ty, tmp, "lit.val").map_err(b_err)?;
@@ -900,7 +1044,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                 let result_slot = if expr.ty != Ty::Unit {
                     Some(self.build_entry_alloca(
-                        lower_basic_ty(self.ctx, &expr.ty, self.struct_types),
+                        lower_basic_ty(self.ctx, &expr.ty, self.struct_types, self.enum_types),
                         "if.res",
                     )?)
                 } else {
@@ -935,8 +1079,116 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                 self.builder.position_at_end(merge_bb);
                 if let Some(slot) = result_slot {
-                    let ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types);
+                    let ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types, self.enum_types);
                     Ok(Some(self.builder.build_load(ty, slot, "if.val").map_err(b_err)?))
+                } else {
+                    Ok(None)
+                }
+            }
+            HirExprKind::Match { scrutinee, arms } => {
+                let scr_ty = lower_basic_ty(self.ctx, &scrutinee.ty, self.struct_types, self.enum_types);
+                let scr_slot = self.build_entry_alloca(scr_ty, "match.scr")?;
+                self.lower_expr_into(scrutinee, scr_slot)?;
+
+                let fn_val = self.current_fn();
+                let merge_bb = self.ctx.append_basic_block(fn_val, "match.merge");
+                let result_slot = if expr.ty != Ty::Unit {
+                    Some(self.build_entry_alloca(
+                        lower_basic_ty(self.ctx, &expr.ty, self.struct_types, self.enum_types),
+                        "match.res",
+                    )?)
+                } else {
+                    None
+                };
+
+                for (arm_i, arm) in arms.iter().enumerate() {
+                    let arm_bb = self.ctx.append_basic_block(fn_val, &format!("match.arm.{arm_i}"));
+                    let next_bb = self.ctx.append_basic_block(fn_val, &format!("match.next.{arm_i}"));
+
+                    match &arm.pattern {
+                        HirPattern::Wildcard => {
+                            self.builder.build_unconditional_branch(arm_bb).map_err(b_err)?;
+                        }
+                        HirPattern::Bind(local_id) => {
+                            let v = self.builder.build_load(scr_ty, scr_slot, "bind").map_err(b_err)?;
+                            self.builder.build_store(self.locals[*local_id], v).map_err(b_err)?;
+                            self.builder.build_unconditional_branch(arm_bb).map_err(b_err)?;
+                        }
+                        HirPattern::BoolLit(b) => {
+                            let v = self.builder.build_load(scr_ty, scr_slot, "sv").map_err(b_err)?.into_int_value();
+                            let cmp = self.builder.build_int_compare(
+                                IntPredicate::EQ,
+                                v,
+                                self.ctx.bool_type().const_int(*b as u64, false),
+                                "bcmp",
+                            ).map_err(b_err)?;
+                            self.builder.build_conditional_branch(cmp, arm_bb, next_bb).map_err(b_err)?;
+                        }
+                        HirPattern::IntLit(n) => {
+                            let v = self.builder.build_load(scr_ty, scr_slot, "sv").map_err(b_err)?.into_int_value();
+                            let c = if scrutinee.ty == Ty::U8 {
+                                self.ctx.i8_type().const_int(*n as u64, false)
+                            } else {
+                                self.ctx.i64_type().const_int(*n as u64, true)
+                            };
+                            let cmp = self.builder.build_int_compare(IntPredicate::EQ, v, c, "icmp").map_err(b_err)?;
+                            self.builder.build_conditional_branch(cmp, arm_bb, next_bb).map_err(b_err)?;
+                        }
+                        HirPattern::Variant {
+                            enum_id,
+                            variant_idx,
+                            bindings,
+                        } => {
+                            let ety = self.enum_types[*enum_id];
+                            let tag_ptr = self.builder.build_struct_gep(ety, scr_slot, 0, "tagp").map_err(b_err)?;
+                            let tag = self.builder.build_load(self.ctx.i32_type(), tag_ptr, "tag").map_err(b_err)?.into_int_value();
+                            let cmp = self.builder.build_int_compare(
+                                IntPredicate::EQ,
+                                tag,
+                                self.ctx.i32_type().const_int(*variant_idx as u64, false),
+                                "tcmp",
+                            ).map_err(b_err)?;
+                            self.builder.build_conditional_branch(cmp, arm_bb, next_bb).map_err(b_err)?;
+
+                            self.builder.position_at_end(arm_bb);
+                            if !bindings.is_empty() {
+                                let payload_ptr = self.builder.build_struct_gep(ety, scr_slot, 1, "payp").map_err(b_err)?;
+                                let vty = self.variant_types[*enum_id][*variant_idx];
+                                for (fi, maybe_local) in bindings.iter().enumerate() {
+                                    if let Some(lid) = maybe_local {
+                                        let fptr = self.builder.build_struct_gep(vty, payload_ptr, fi as u32, "bf").map_err(b_err)?;
+                                        let fty = lower_basic_ty(
+                                            self.ctx,
+                                            &self.hir.enums[*enum_id].variants[*variant_idx].fields[fi].1,
+                                            self.struct_types,
+                                            self.enum_types,
+                                        );
+                                        let fval = self.builder.build_load(fty, fptr, "bv").map_err(b_err)?;
+                                        self.builder.build_store(self.locals[*lid], fval).map_err(b_err)?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if !matches!(arm.pattern, HirPattern::Variant { .. }) {
+                        self.builder.position_at_end(arm_bb);
+                    }
+                    let arm_val = self.lower_expr(&arm.body)?;
+                    if !self.current_block_terminated() {
+                        if let (Some(slot), Some(v)) = (result_slot, arm_val) {
+                            self.builder.build_store(slot, v).map_err(b_err)?;
+                        }
+                        self.builder.build_unconditional_branch(merge_bb).map_err(b_err)?;
+                    }
+                    self.builder.position_at_end(next_bb);
+                }
+
+                self.builder.build_unreachable().map_err(b_err)?;
+                self.builder.position_at_end(merge_bb);
+                if let Some(slot) = result_slot {
+                    let ty = lower_basic_ty(self.ctx, &expr.ty, self.struct_types, self.enum_types);
+                    Ok(Some(self.builder.build_load(ty, slot, "match.val").map_err(b_err)?))
                 } else {
                     Ok(None)
                 }
@@ -1072,6 +1324,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 Ok(None)
             }
+            HirCallee::Builtin(Builtin::Assert) => {
+                let HirArg::Value(cond_e) = &args[0] else { unreachable!() };
+                let c = self.lower_expr(cond_e)?.unwrap().into_int_value();
+                let fn_val = self.current_fn();
+                let ok_bb = self.ctx.append_basic_block(fn_val, "assert.ok");
+                let fail_bb = self.ctx.append_basic_block(fn_val, "assert.fail");
+                self.builder
+                    .build_conditional_branch(c, ok_bb, fail_bb)
+                    .map_err(b_err)?;
+                self.builder.position_at_end(fail_bb);
+                self.builder.build_call(self.llvm_trap, &[], "").map_err(b_err)?;
+                self.builder.build_unreachable().map_err(b_err)?;
+                self.builder.position_at_end(ok_bb);
+                Ok(None)
+            }
             HirCallee::Builtin(Builtin::ArgI64) => {
                 let HirArg::Value(idx_e) = &args[0] else { unreachable!() };
                 let HirArg::Value(def_e) = &args[1] else { unreachable!() };
@@ -1166,7 +1433,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     llvm_args.push(ptr.into());
                                 } else {
                                     let ty =
-                                        lower_basic_ty(self.ctx, &param.ty, self.struct_types);
+                                        lower_basic_ty(self.ctx, &param.ty, self.struct_types, self.enum_types);
                                     let tmp = self.build_entry_alloca(ty, "arg.tmp")?;
                                     self.lower_expr_into(expr, tmp)?;
                                     llvm_args.push(tmp.into());

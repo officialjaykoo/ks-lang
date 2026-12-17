@@ -147,15 +147,33 @@ pub struct SmokeOutput {
     pub ir: String,
 }
 
-/// Lowers a typed [`HirModule`], verifies it, runs `default<O3>` for the host CPU,
+/// Lowers a typed [`HirModule`], verifies it, runs `default<O3>,lto<O3>` for the host CPU,
 /// and writes a native object file to `obj_path`.
 pub fn emit_module(
     hir: &HirModule,
     module_name: &str,
     obj_path: &Path,
 ) -> Result<SmokeOutput, CodegenError> {
+    emit_module_inner(hir, module_name, obj_path, false)
+}
+
+/// Same as [`emit_module`], but emits a test runner `main` executing all `@test` functions.
+pub fn emit_test_module(
+    hir: &HirModule,
+    module_name: &str,
+    obj_path: &Path,
+) -> Result<SmokeOutput, CodegenError> {
+    emit_module_inner(hir, module_name, obj_path, true)
+}
+
+fn emit_module_inner(
+    hir: &HirModule,
+    module_name: &str,
+    obj_path: &Path,
+    test_mode: bool,
+) -> Result<SmokeOutput, CodegenError> {
     let ctx = Context::create();
-    let module = lower::build_module(&ctx, hir, module_name)?;
+    let module = lower::build_module(&ctx, hir, module_name, test_mode)?;
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
     let features = TargetMachine::get_host_cpu_features()

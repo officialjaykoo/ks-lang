@@ -6,7 +6,14 @@ pub struct Module {
 }
 
 #[derive(Debug, Clone)]
+pub struct Attr {
+    pub name: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub struct Item {
+    pub attrs: Vec<Attr>,
     pub is_pub: bool,
     pub kind: ItemKind,
     pub span: Span,
@@ -16,8 +23,31 @@ pub struct Item {
 pub enum ItemKind {
     Fn(FnDef),
     Type(TypeDef),
-    // Extensible hooks for the rest of stage 1 (enum, trait, impl, use)
+    Enum(EnumDef),
+    Impl(ImplDef),
     Use(Vec<String>),
+}
+
+#[derive(Debug, Clone)]
+pub struct VariantDef {
+    pub name: String,
+    pub fields: Vec<FieldDef>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumDef {
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub variants: Vec<VariantDef>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImplDef {
+    pub target: String,
+    pub methods: Vec<FnDef>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -39,6 +69,7 @@ pub enum ParamConv {
 pub struct Param {
     pub conv: ParamConv,
     pub name: String,
+    pub is_self: bool,
     pub ty: TypeExpr,
     pub span: Span,
 }
@@ -179,6 +210,7 @@ pub enum ArgMark {
 
 #[derive(Debug, Clone)]
 pub struct CallArg {
+    pub name: Option<String>,
     pub mark: ArgMark,
     pub expr: Expr,
     pub span: Span,
@@ -192,6 +224,32 @@ pub struct FieldInit {
 }
 
 #[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub body: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Pattern {
+    pub kind: PatternKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum PatternKind {
+    Wildcard,
+    Ident(String),
+    IntLit(i64),
+    BoolLit(bool),
+    Variant {
+        enum_name: Option<String>,
+        variant: String,
+        bindings: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub enum ExprKind {
     IntLit(u128, Option<String>),
     FloatLit(f64),
@@ -199,6 +257,7 @@ pub enum ExprKind {
     StrLit(String),
     UnitLit,
     Ident(String),
+    Move(Box<Expr>),
     ArrayLit(Vec<Expr>),
     StructLit {
         name: String,
@@ -234,6 +293,10 @@ pub enum ExprKind {
         cond: Box<Expr>,
         then_block: Block,
         else_branch: Option<Box<Expr>>,
+    },
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<MatchArm>,
     },
     Block(Block),
     Return(Option<Box<Expr>>),

@@ -1,0 +1,207 @@
+use std::process::Command;
+
+#[test]
+fn sema_rejects_non_exhaustive_enum_match() {
+    let src = "\
+enum Shape {
+    Circle(r: f64),
+    Rect(w: f64, h: f64),
+    Empty,
+}
+fn area(s: Shape) -> f64 {
+    match s {
+        Circle(r) => 3.0 * r * r,
+        Empty => 0.0,
+    }
+}
+";
+    let ast = ks_syntax::parse(src).expect("parse");
+    let err = ks_sema::check_module(&ast).expect_err("should reject missing Rect");
+    assert!(
+        err.message.contains("non-exhaustive") && err.message.contains("Rect"),
+        "unexpected error: {}",
+        err.message
+    );
+}
+
+#[test]
+fn sema_rejects_use_after_move_sink_param() {
+    let src = "\
+type Boxed { v: i64 }
+fn consume(sink b: Boxed) -> i64 { b.v }
+fn main() {
+    let b = Boxed(v: 42)
+    let x = consume(move b)
+    print_i64(x + b.v)
+}
+";
+    let ast = ks_syntax::parse(src).expect("parse");
+    let err = ks_sema::check_module(&ast).expect_err("should reject use after move");
+    assert!(
+        err.message.contains("moved"),
+        "unexpected error: {}",
+        err.message
+    );
+}
+
+#[test]
+fn sema_rejects_use_after_sink_self() {
+    let src = "\
+type Token { id: i64 }
+impl Token {
+    fn into_id(sink self) -> i64 { self.id }
+}
+fn main() {
+    let t = Token(id: 7)
+    let x = t.into_id()
+    print_i64(x + t.id)
+}
+";
+    let ast = ks_syntax::parse(src).expect("parse");
+    let err = ks_sema::check_module(&ast).expect_err("should reject use after sink self");
+    assert!(
+        err.message.contains("moved"),
+        "unexpected error: {}",
+        err.message
+    );
+}
+
+#[test]
+fn sema_rejects_mutating_method_on_immutable_let() {
+    let src = "\
+type Counter { n: i64 }
+impl Counter {
+    fn inc(inout self) { self.n += 1 }
+}
+fn main() {
+    let c = Counter(n: 0)
+    c.inc()
+}
+";
+    let ast = ks_syntax::parse(src).expect("parse");
+    let err = ks_sema::check_module(&ast).expect_err("should reject inout self on let");
+    assert!(
+        err.message.contains("immutable"),
+        "unexpected error: {}",
+        err.message
+    );
+}
+
+#[test]
+fn ksc_test_runs_enum_match_impl_and_move_copy() {
+    let tmp = std::env::temp_dir().join("ks_stage1_features_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ks_file = tmp.join("features.ks");
+    std::fs::write(
+        &ks_file,
+        "\
+type Point { x: i64, y: i64 }
+
+impl Point {
+    fn new(x: i64, y: i64) -> Point {
+        Point(x: x, y: y)
+    }
+    fn sum(self) -> i64 {
+        self.x + self.y
+    }
+    fn translate(inout self, dx: i64, dy: i64) {
+        self.x += dx
+        self.y += dy
+    }
+    fn into_sum(sink self) -> i64 {
+        self.x + self.y
+    }
+}
+
+enum Shape {
+    Circle(r: i64),
+    Rect(w: i64, h: i64),
+    Empty,
+}
+
+fn measure(s: Shape) -> i64 {
+    match s {
+        Circle(r) => r * r,
+        Rect(w, h) => w * h,
+        Shape.Empty => 0,
+    }
+}
+
+fn take_point(sink p: Point) -> i64 {
+    p.sum()
+}
+
+@test
+fn test_enum_and_match() {
+    let c = Shape.Circle(r: 5)
+    let r = Rect(w: 3, h: 4)
+    let e = Empty
+    assert(measure(c) == 25)
+    assert(measure(r) == 12)
+    assert(measure(e) == 0)
+}
+
+@test
+fn test_impl_methods_and_moves() {
+    var p = Point.new(2, 3)
+    p.translate(4, 5)
+    assert(p.sum() == 14)
+
+    // Explicit copy keeps p alive
+    let copied_sum = take_point(p.copy())
+    assert(copied_sum == 14)
+    assert(p.sum() == 14)
+
+    // Move consumes p, then reinit restores var p
+    let s1 = p.into_sum()
+    assert(s1 == 14)
+    p = Point.new(10, 20)
+    assert(p.sum() == 30)
+}
+",
+    )
+    .unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["test", ks_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc test");
+    assert!(
+        out.status.success(),
+        "ksc test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("test test_enum_and_match ... ok"));
+    assert!(stdout.contains("test test_impl_methods_and_moves ... ok"));
+    assert!(stdout.contains("2 passed; 0 failed"));
+}
+
+#[test]
+fn ksc_run_executes_with_args() {
+    let tmp = std::env::temp_dir().join("ks_stage1_run_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ks_file = tmp.join("echo_arg.ks");
+    std::fs::write(
+        &ks_file,
+        "\
+fn main() {
+    let x = arg_i64(1, 0)
+    print_i64(x * 2)
+}
+",
+    )
+    .unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["run", ks_file.to_str().unwrap(), "--", "21"])
+        .output()
+        .expect("run ksc run");
+    assert!(
+        out.status.success(),
+        "ksc run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "42\n");
+}
