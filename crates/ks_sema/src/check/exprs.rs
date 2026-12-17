@@ -53,6 +53,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }),
             ExprKind::Move(inner) => {
                 let val = self.check_expr(inner, expected)?;
+                if let HirExprKind::Place(HirPlace {
+                    kind: HirPlaceKind::Local(id),
+                    ..
+                }) = &val.kind
+                {
+                    let id = *id;
+                    self.mark_moved(id);
+                    return Ok(HirExpr {
+                        kind: HirExprKind::MoveLocal(id),
+                        ty: val.ty,
+                        span,
+                    });
+                }
                 if let Some(root) = try_expr_root_local(inner, self) {
                     self.mark_moved(root);
                 }
@@ -71,6 +84,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.check_tuple_index_expr(expr, base, *index, span)
             }
             ExprKind::Index { base, index } => self.check_index_expr(expr, base, index, span),
+            ExprKind::Slice { base, start, end } => {
+                self.check_slice_expr(base, start.as_deref(), end.as_deref(), span)
+            }
             ExprKind::ArrayLit(elems) => self.check_array_lit(elems, expected, span),
             ExprKind::TupleLit(elems) => self.check_tuple_lit(elems, expected, span),
             ExprKind::StructLit {
@@ -133,16 +149,32 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 })
             }
             ExprKind::Return(val) => self.check_return(val.as_deref(), span),
-            ExprKind::Break => Ok(HirExpr {
-                kind: HirExprKind::Break,
-                ty: Ty::Unit,
-                span,
-            }),
-            ExprKind::Continue => Ok(HirExpr {
-                kind: HirExprKind::Continue,
-                ty: Ty::Unit,
-                span,
-            }),
+            ExprKind::Break => {
+                if self.in_defer {
+                    return Err(err(
+                        "`break` is not allowed inside `defer` or `errdefer`",
+                        span,
+                    ));
+                }
+                Ok(HirExpr {
+                    kind: HirExprKind::Break,
+                    ty: Ty::Unit,
+                    span,
+                })
+            }
+            ExprKind::Continue => {
+                if self.in_defer {
+                    return Err(err(
+                        "`continue` is not allowed inside `defer` or `errdefer`",
+                        span,
+                    ));
+                }
+                Ok(HirExpr {
+                    kind: HirExprKind::Continue,
+                    ty: Ty::Unit,
+                    span,
+                })
+            }
         }
     }
 
@@ -207,7 +239,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     fn check_try_expr(&mut self, inner: &Expr, span: Span) -> Result<HirExpr, SemaError> {
+        if self.in_defer {
+            return Err(err(
+                "`?` is not allowed inside `defer` or `errdefer`",
+                span,
+            ));
+        }
         let he = self.check_expr(inner, None)?;
+        let he = self.consume_if_non_copy(he);
         let Ty::Enum(eid) = he.ty else {
             return Err(err(
                 format!(
@@ -328,7 +367,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         let base_ty = self.peek_expr_type(base)?;
-        if matches!(base_ty, Ty::Array { .. }) {
+        if matches!(
+            base_ty,
+            Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_)
+        ) {
             let place = self.check_place(expr)?;
             let ty = place.ty.clone();
             return Ok(HirExpr {
@@ -525,72 +567,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         })
     }
 
-    fn check_tuple_lit(
-        &mut self,
-        elems: &[Expr],
-        expected: Option<&Ty>,
-        span: Span,
-    ) -> Result<HirExpr, SemaError> {
-        let exp_elems = match expected {
-            Some(Ty::Tuple(es)) if es.len() == elems.len() => Some(es.as_slice()),
-            _ => None,
-        };
-        let mut hir_elems = Vec::with_capacity(elems.len());
-        let mut tys = Vec::with_capacity(elems.len());
-        for (i, e) in elems.iter().enumerate() {
-            let he = self.check_expr(e, exp_elems.map(|es| &es[i]))?;
-            tys.push(he.ty.clone());
-            hir_elems.push(he);
-        }
-        Ok(HirExpr {
-            kind: HirExprKind::TupleLit(hir_elems),
-            ty: Ty::Tuple(tys),
-            span,
-        })
-    }
-
-    fn check_array_lit(
-        &mut self,
-        elems: &[Expr],
-        expected: Option<&Ty>,
-        span: Span,
-    ) -> Result<HirExpr, SemaError> {
-        if elems.is_empty() {
-            return Err(err("empty array literals are not supported", span));
-        }
-        let exp_elem = match expected {
-            Some(Ty::Array { elem, .. }) => Some(elem.as_ref()),
-            _ => None,
-        };
-        let mut hir_elems = Vec::with_capacity(elems.len());
-        let first = self.check_expr(&elems[0], exp_elem)?;
-        let elem_ty = first.ty.clone();
-        hir_elems.push(first);
-        for e in &elems[1..] {
-            let he = self.check_expr(e, Some(&elem_ty))?;
-            if he.ty != elem_ty {
-                return Err(err(
-                    format!(
-                        "array element mismatch: expected `{}`, found `{}`",
-                        elem_ty.display(&self.mono.structs, &self.mono.enums),
-                        he.ty.display(&self.mono.structs, &self.mono.enums)
-                    ),
-                    e.span,
-                ));
-            }
-            hir_elems.push(he);
-        }
-        let len = hir_elems.len();
-        Ok(HirExpr {
-            kind: HirExprKind::ArrayLit(hir_elems),
-            ty: Ty::Array {
-                elem: Box::new(elem_ty),
-                len,
-            },
-            span,
-        })
-    }
-
     fn check_binary(
         &mut self,
         op: BinOp,
@@ -617,8 +593,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
 
-        // User-defined types dispatch through prelude operator traits (`Add`, `Sub`, ..., `Eq`, `Ord`).
-        if matches!(l.ty, Ty::Struct(_) | Ty::Enum(_)) {
+        // User-defined types (and fat-pointer `Str`) dispatch through prelude operator traits.
+        if matches!(l.ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Str) {
             if let Some((trait_name, method_name, swap, negate)) = binop_operator_trait(op) {
                 let trait_key = (PRELUDE_MOD, trait_name.to_string());
                 if let Some((fid, _)) = self.mono.instantiate_trait_method(
@@ -707,11 +683,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let tb = self.check_block(then_block, expected)?;
         let then_moved = self.moved.clone();
 
+        let then_div = hir_block_diverges(&tb);
         self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
-        let eb = match else_branch {
+        let (eb, ty) = match else_branch {
             Some(e) => {
-                let he = self.check_expr(e, Some(&tb.ty))?;
-                if he.ty != tb.ty {
+                let exp_else = if then_div { expected } else { Some(&tb.ty) };
+                let he = self.check_expr(e, exp_else)?;
+                let else_div = hir_expr_diverges(&he);
+                if !then_div && !else_div && he.ty != tb.ty {
                     return Err(err(
                         format!(
                             "`if`/`else` branch mismatch: `{}` vs `{}`",
@@ -721,14 +700,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         e.span,
                     ));
                 }
-                Some(Box::new(he))
+                let res_ty = if then_div { he.ty.clone() } else { tb.ty.clone() };
+                (Some(Box::new(he)), res_ty)
             }
-            None => None,
+            None => (None, Ty::Unit),
         };
+        let else_div = eb.as_deref().is_some_and(hir_expr_diverges);
         for i in 0..saved_moved.len() {
-            self.moved[i] = then_moved[i] || self.moved[i];
+            self.moved[i] = match (then_div, else_div) {
+                (true, false) => self.moved[i],
+                (false, true) => then_moved[i],
+                _ => then_moved[i] || self.moved[i],
+            };
         }
-        let ty = if eb.is_some() { tb.ty.clone() } else { Ty::Unit };
         Ok(HirExpr {
             kind: HirExprKind::If {
                 cond: Box::new(c),
@@ -741,10 +725,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     fn check_return(&mut self, val: Option<&Expr>, span: Span) -> Result<HirExpr, SemaError> {
+        if self.in_defer {
+            return Err(err(
+                "`return` is not allowed inside `defer` or `errdefer`",
+                span,
+            ));
+        }
         let expected_ret = self.ret_ty.clone();
         let hv = match val {
             Some(e) => {
                 let he = self.check_expr(e, Some(&expected_ret))?;
+                let he = self.consume_if_non_copy(he);
                 if he.ty != expected_ret {
                     return Err(err(
                         format!(
@@ -769,5 +760,30 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: expected_ret,
             span,
         })
+    }
+}
+
+fn hir_block_diverges(b: &HirBlock) -> bool {
+    if let Some(t) = &b.tail
+        && hir_expr_diverges(t)
+    {
+        return true;
+    }
+    b.stmts.iter().any(|s| match s {
+        HirStmt::Expr(e) => hir_expr_diverges(e),
+        _ => false,
+    })
+}
+
+fn hir_expr_diverges(e: &HirExpr) -> bool {
+    match &e.kind {
+        HirExprKind::Return(_) | HirExprKind::Break | HirExprKind::Continue => true,
+        HirExprKind::Block(b) => hir_block_diverges(b),
+        HirExprKind::If {
+            then_block,
+            else_branch: Some(eb),
+            ..
+        } => hir_block_diverges(then_block) && hir_expr_diverges(eb),
+        _ => false,
     }
 }

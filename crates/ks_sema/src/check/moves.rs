@@ -12,18 +12,50 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         mutable: bool,
         is_param_ptr: bool,
     ) -> usize {
+        let needs_drop = !is_param_ptr && self.mono.ty_needs_drop(&ty);
+        self.add_local_with_drop(name, ty, mutable, is_param_ptr, needs_drop)
+    }
+
+    pub(super) fn add_local_with_drop(
+        &mut self,
+        name: String,
+        ty: Ty,
+        mutable: bool,
+        is_param_ptr: bool,
+        needs_drop: bool,
+    ) -> usize {
         let id = self.locals.len();
         self.locals.push(HirLocal {
             name: name.clone(),
             ty,
             mutable,
             is_param_ptr,
+            needs_drop,
         });
         self.moved.push(false);
         if name != "_" {
             self.scopes.last_mut().unwrap().insert(name, id);
         }
         id
+    }
+
+    /// Moves a local variable out if its type is non-`Copy` (move-by-default semantics).
+    pub(super) fn consume_if_non_copy(&mut self, expr: HirExpr) -> HirExpr {
+        if let HirExprKind::Place(HirPlace {
+            kind: HirPlaceKind::Local(id),
+            ..
+        }) = &expr.kind
+            && !self.mono.ty_is_copy(&expr.ty)
+        {
+            let id = *id;
+            self.mark_moved(id);
+            return HirExpr {
+                kind: HirExprKind::MoveLocal(id),
+                ty: expr.ty,
+                span: expr.span,
+            };
+        }
+        expr
     }
 
     pub(super) fn lookup_local(&self, name: &str) -> Option<usize> {

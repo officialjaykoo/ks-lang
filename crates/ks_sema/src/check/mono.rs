@@ -111,6 +111,8 @@ impl<'a> MonoContext<'a> {
                 format!("tup_{}", parts.join("_"))
             }
             Ty::Array { elem, len } => format!("arr_{}_{}", self.mangle_ty(elem), len),
+            Ty::Slice(elem) => format!("slice_{}", self.mangle_ty(elem)),
+            Ty::SliceMut(elem) => format!("slicemut_{}", self.mangle_ty(elem)),
             _ => unreachable!(),
         }
     }
@@ -147,7 +149,17 @@ impl<'a> MonoContext<'a> {
                 }
                 let mut resolved = Vec::with_capacity(elems.len());
                 for e in elems {
-                    resolved.push(self.resolve_type(from_mod, e, subst)?);
+                    let et = self.resolve_type(from_mod, e, subst)?;
+                    if et.is_slice_view() {
+                        return Err(err(
+                            format!(
+                                "`{}` is second-class and cannot be stored in a tuple",
+                                et.display(&self.structs, &self.enums)
+                            ),
+                            e.span,
+                        ));
+                    }
+                    resolved.push(et);
                 }
                 Ok(Ty::Tuple(resolved))
             }
@@ -177,6 +189,34 @@ impl<'a> MonoContext<'a> {
                     if let Some(prim) = Ty::from_primitive_name(name) {
                         return Ok(prim);
                     }
+                    if name == "Slice" || name == "SliceMut" {
+                        if args.len() != 1 {
+                            return Err(err(
+                                format!("`{name}` expects 1 type argument: `{name}[T]`"),
+                                ty.span,
+                            ));
+                        }
+                        let elem = match &args[0] {
+                            TypeArg::Type(t) => self.resolve_type(from_mod, t, subst)?,
+                            TypeArg::ConstInt(_, s) => {
+                                return Err(err(format!("argument to `{name}` must be a type"), *s));
+                            }
+                        };
+                        if elem.is_slice_view() {
+                            return Err(err(
+                                format!(
+                                    "`{}` is second-class and cannot be nested inside `{name}`",
+                                    elem.display(&self.structs, &self.enums)
+                                ),
+                                ty.span,
+                            ));
+                        }
+                        return Ok(if name == "Slice" {
+                            Ty::Slice(Box::new(elem))
+                        } else {
+                            Ty::SliceMut(Box::new(elem))
+                        });
+                    }
                     if name == "Array" {
                         if args.len() != 2 {
                             return Err(err(
@@ -190,6 +230,15 @@ impl<'a> MonoContext<'a> {
                                 return Err(err("first argument to `Array` must be a type", *s));
                             }
                         };
+                        if elem.is_slice_view() {
+                            return Err(err(
+                                format!(
+                                    "`{}` is second-class and cannot be stored in an `Array`",
+                                    elem.display(&self.structs, &self.enums)
+                                ),
+                                ty.span,
+                            ));
+                        }
                         let len = match &args[1] {
                             TypeArg::ConstInt(n, _) => *n as usize,
                             TypeArg::Type(t) => {
@@ -291,6 +340,25 @@ impl<'a> MonoContext<'a> {
         let mut fields = Vec::with_capacity(def.fields.len());
         for f in &def.fields {
             let ty = self.resolve_type(mod_id, &f.ty, &subst)?;
+            if ty.is_slice_view() {
+                return Err(err(
+                    format!(
+                        "`{}` is second-class and cannot be stored in struct `{name}` field `{}`",
+                        ty.display(&self.structs, &self.enums),
+                        f.name
+                    ),
+                    f.span,
+                ));
+            }
+            if mod_id != PRELUDE_MOD && ty == Ty::Str {
+                return Err(err(
+                    format!(
+                        "`Str` is second-class and cannot be stored in struct `{name}` field `{}`; use `String` instead",
+                        f.name
+                    ),
+                    f.span,
+                ));
+            }
             fields.push((f.name.clone(), ty));
         }
         self.structs[id].fields = fields;
@@ -342,6 +410,16 @@ impl<'a> MonoContext<'a> {
             let mut fields = Vec::with_capacity(v.fields.len());
             for f in &v.fields {
                 let ty = self.resolve_type(mod_id, &f.ty, &subst)?;
+                if ty.is_slice_view() {
+                    return Err(err(
+                        format!(
+                            "`{}` is second-class and cannot be stored in enum `{name}` variant `{}`",
+                            ty.display(&self.structs, &self.enums),
+                            v.name
+                        ),
+                        f.span,
+                    ));
+                }
                 fields.push((f.name.clone(), ty));
             }
             variants.push(HirVariant {
@@ -392,6 +470,15 @@ impl<'a> MonoContext<'a> {
             Some(t) => self.resolve_type(mod_id, t, &subst)?,
             None => Ty::Unit,
         };
+        if mod_id != PRELUDE_MOD && ret_ty.is_slice_view() {
+            return Err(err(
+                format!(
+                    "`{}` is second-class and cannot be returned from function `{name}`",
+                    ret_ty.display(&self.structs, &self.enums)
+                ),
+                def.span,
+            ));
+        }
         if is_test && (!params.is_empty() || ret_ty != Ty::Unit || !def.generics.is_empty()) {
             return Err(err(
                 "`@test` functions must take no parameters, no generics, and return `()`",
@@ -504,6 +591,15 @@ impl<'a> MonoContext<'a> {
             Some(t) => self.resolve_type(impl_mod, t, &subst)?,
             None => Ty::Unit,
         };
+        if impl_mod != PRELUDE_MOD && ret_ty.is_slice_view() {
+            return Err(err(
+                format!(
+                    "`{}` is second-class and cannot be returned from method `{method_name}`",
+                    ret_ty.display(&self.structs, &self.enums)
+                ),
+                m.def.span,
+            ));
+        }
 
         let mangled_name = self.mangle_name(&inst_key_name, &all_args);
         let fn_id = self.fn_sigs.len();
@@ -560,6 +656,16 @@ impl<'a> MonoContext<'a> {
                         }
                     }
                     Ty::Array { elem, .. } if name == "Array" => {
+                        if let Some(TypeArg::Type(t)) = args.first() {
+                            self.unify_type_expr(t, elem, generic_names, inferred);
+                        }
+                    }
+                    Ty::Slice(elem) if name == "Slice" => {
+                        if let Some(TypeArg::Type(t)) = args.first() {
+                            self.unify_type_expr(t, elem, generic_names, inferred);
+                        }
+                    }
+                    Ty::SliceMut(elem) if name == "SliceMut" => {
                         if let Some(TypeArg::Type(t)) = args.first() {
                             self.unify_type_expr(t, elem, generic_names, inferred);
                         }

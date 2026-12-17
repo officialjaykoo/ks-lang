@@ -4,6 +4,7 @@ use ks_syntax::{ArgMark, CallArg, Expr, ExprKind, FieldInit, ParamConv, Span, Ty
 
 use crate::hir::*;
 
+use super::intrinsics::is_prelude_intrinsic;
 use super::modules::{ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::moves::{place_root_local, try_expr_root_local};
 use super::{err, FnChecker, SemaError};
@@ -93,6 +94,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             vec![],
                             Ty::Enum(res_ty),
                         )
+                    }
+                    callee if is_prelude_intrinsic(callee) => {
+                        self.resolve_prelude_intrinsic(callee, type_args, span)?
                     }
                     _ => self.resolve_user_fn_call(None, callee, type_args, args, expected, span)?,
                 }
@@ -234,13 +238,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 (ParamConv::Sink, mark) => {
                     let is_place = try_expr_root_local(&arg.expr, self);
-                    if is_place.is_some() && mark != ArgMark::Move {
+                    let is_prim_copy =
+                        pty.is_numeric() || matches!(pty, Ty::Bool | Ty::Char | Ty::Unit);
+                    if is_place.is_some() && !is_prim_copy && mark != ArgMark::Move {
                         return Err(err(
                             "parameter is `sink`; call site must mark moved variable with `move`",
                             arg.span,
                         ));
                     }
-                    let val = self.check_expr(&arg.expr, Some(pty))?;
+                    let mut val = self.check_expr(&arg.expr, Some(pty))?;
                     if &val.ty != pty {
                         return Err(err(
                             format!(
@@ -253,7 +259,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                     if let Some(root) = is_place {
                         read_roots.push((root, arg.span));
-                        to_move.push(root);
+                        if !is_prim_copy || mark == ArgMark::Move {
+                            to_move.push(root);
+                            if let HirExprKind::Place(HirPlace {
+                                kind: HirPlaceKind::Local(id),
+                                ..
+                            }) = &val.kind
+                            {
+                                val = HirExpr {
+                                    kind: HirExprKind::MoveLocal(*id),
+                                    ty: val.ty,
+                                    span: val.span,
+                                };
+                            }
+                        }
                     }
                     hir_args.push(HirArg::Value(val));
                 }
@@ -370,12 +389,40 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
 
-        // 4. Explicit `.copy()` (SPEC §6 item 2)
+        // 4. Forbid direct `.drop()` calls (SPEC §6.6)
+        if method == "drop" {
+            return Err(err(
+                "`Drop.drop` is called automatically at scope exit and cannot be called directly",
+                span,
+            ));
+        }
+
+        // 5. Explicit `.copy()` via `Copyable` trait or bit-copy for `Copy` types (SPEC §6 item 2)
         if method == "copy" {
             if !args.is_empty() {
                 return Err(err("`.copy()` takes no arguments", span));
             }
-            return self.check_expr(base, expected);
+            let recv_ty = self.peek_expr_type(base)?;
+            let copyable_key = (PRELUDE_MOD, "Copyable".to_string());
+            if let Some((fid, true)) = self.mono.instantiate_trait_method(
+                &copyable_key,
+                &recv_ty,
+                "copy",
+                Vec::new(),
+                span,
+            )? {
+                return self.check_instance_method(base, &recv_ty, "copy", fid, args, span);
+            }
+            if self.mono.ty_is_copy(&recv_ty) {
+                return self.check_expr(base, expected);
+            }
+            return Err(err(
+                format!(
+                    "type `{}` does not implement trait `Copyable` (required by `.copy()`)",
+                    recv_ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                span,
+            ));
         }
 
         // 5. Numeric conversion methods (SPEC §3: to_T, try_to_T, wrapping_to_T, truncated_to_T)
@@ -640,8 +687,23 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             ParamConv::Sink => {
                 let root = try_expr_root_local(base, self);
-                let val = self.check_expr(base, Some(recv_ty))?;
-                move_recv = root;
+                let is_prelude_copy_enum = matches!(recv_ty, Ty::Enum(eid) if self.mono.enum_origin[*eid].0 == PRELUDE_MOD)
+                    && self.mono.ty_is_copy(recv_ty);
+                let mut val = self.check_expr(base, Some(recv_ty))?;
+                if !is_prelude_copy_enum {
+                    if let HirExprKind::Place(HirPlace {
+                        kind: HirPlaceKind::Local(id),
+                        ..
+                    }) = &val.kind
+                    {
+                        val = HirExpr {
+                            kind: HirExprKind::MoveLocal(*id),
+                            ty: val.ty,
+                            span: val.span,
+                        };
+                    }
+                    move_recv = root;
+                }
                 all_args.push(HirArg::Value(val));
             }
             ParamConv::Let => {

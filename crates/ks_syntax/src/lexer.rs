@@ -79,6 +79,10 @@ pub enum RawToken {
     Sink,
     #[token("comptime")]
     Comptime,
+    #[token("defer")]
+    Defer,
+    #[token("errdefer")]
+    ErrDefer,
     #[token("true")]
     True,
     #[token("false")]
@@ -204,6 +208,8 @@ pub enum TokenKind {
     Inout,
     Sink,
     Comptime,
+    Defer,
+    ErrDefer,
     True,
     False,
 
@@ -428,6 +434,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             RawToken::Inout => TokenKind::Inout,
             RawToken::Sink => TokenKind::Sink,
             RawToken::Comptime => TokenKind::Comptime,
+            RawToken::Defer => TokenKind::Defer,
+            RawToken::ErrDefer => TokenKind::ErrDefer,
             RawToken::True => TokenKind::True,
             RawToken::False => TokenKind::False,
             RawToken::FloatLit(s) => {

@@ -1,0 +1,425 @@
+use ks_syntax::{Expr, ParamConv, Span, TypeArg};
+
+use crate::hir::{Builtin, HirArg, HirCallee, HirExpr, HirExprKind, Ty};
+
+use super::modules::{TargetKey, PRELUDE_MOD};
+use super::{err, FnChecker, SemaError};
+
+pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
+    matches!(
+        name,
+        "__mem_alloc"
+            | "__mem_realloc"
+            | "__mem_dealloc"
+            | "__mem_read"
+            | "__mem_write"
+            | "__mem_drop_in_place"
+            | "__mem_forget"
+            | "__mem_copy_nonoverlapping"
+            | "__mem_copy"
+            | "__mem_zero"
+            | "__mem_size_of"
+            | "__str_ptr"
+            | "__str_len"
+            | "__str_from_parts"
+            | "__slice_from_parts"
+            | "__slice_mut_from_parts"
+            | "__slice_ptr"
+            | "__slice_len"
+            | "__slice_mut_ptr"
+            | "__slice_mut_len"
+            | "__bit_and_u64"
+            | "__bit_or_u64"
+            | "__bit_xor_u64"
+            | "__bit_shl_u64"
+            | "__bit_shr_u64"
+            | "__wrapping_mul_u64"
+            | "__wrapping_add_u64"
+            | "__bit_and_u8"
+            | "__bit_or_u8"
+            | "__bit_shl_u8"
+            | "__bit_shr_u8"
+            | "__abort"
+    )
+}
+
+impl<'a, 'm> FnChecker<'a, 'm> {
+    pub(super) fn resolve_prelude_intrinsic(
+        &mut self,
+        callee: &str,
+        type_args: &[TypeArg],
+        span: Span,
+    ) -> Result<(HirCallee, Vec<(ParamConv, Ty)>, Ty), SemaError> {
+        if self.mod_id != PRELUDE_MOD {
+            return Err(err(
+                format!(
+                    "compiler intrinsic `{callee}` is internal to the standard library prelude and cannot be called from user code"
+                ),
+                span,
+            ));
+        }
+
+        let one_ty = |this: &mut Self| -> Result<Ty, SemaError> {
+            let resolved = this.mono.resolve_type_args(this.mod_id, type_args, this.subst)?;
+            if resolved.len() != 1 {
+                return Err(err(
+                    format!("`{callee}` expects 1 type argument, got {}", resolved.len()),
+                    span,
+                ));
+            }
+            Ok(resolved.into_iter().next().unwrap())
+        };
+
+        let res = match callee {
+            "__mem_alloc" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::MemAlloc(t)),
+                    vec![(ParamConv::Let, Ty::Usize)],
+                    Ty::Usize,
+                )
+            }
+            "__mem_realloc" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::MemRealloc(t)),
+                    vec![
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, Ty::Usize),
+                    ],
+                    Ty::Usize,
+                )
+            }
+            "__mem_dealloc" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::MemDealloc(t)),
+                    vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                    Ty::Unit,
+                )
+            }
+            "__mem_read" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::MemRead(t.clone())),
+                    vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                    t,
+                )
+            }
+            "__mem_write" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::MemWrite(t.clone())),
+                    vec![
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Sink, t),
+                    ],
+                    Ty::Unit,
+                )
+            }
+            "__mem_drop_in_place" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::MemDropInPlace(t)),
+                    vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                    Ty::Unit,
+                )
+            }
+            "__mem_forget" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::MemForget(t.clone())),
+                    vec![(ParamConv::Sink, t)],
+                    Ty::Unit,
+                )
+            }
+            "__mem_copy_nonoverlapping" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::MemCopyNonoverlapping(t)),
+                    vec![
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, Ty::Usize),
+                    ],
+                    Ty::Unit,
+                )
+            }
+            "__mem_copy" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::MemCopy(t)),
+                    vec![
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, Ty::Usize),
+                    ],
+                    Ty::Unit,
+                )
+            }
+            "__mem_zero" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::MemZero(t)),
+                    vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                    Ty::Unit,
+                )
+            }
+            "__mem_size_of" => {
+                let t = one_ty(self)?;
+                (HirCallee::Builtin(Builtin::MemSizeOf(t)), vec![], Ty::Usize)
+            }
+            "__str_ptr" => (
+                HirCallee::Builtin(Builtin::StrPtr),
+                vec![(ParamConv::Let, Ty::Str)],
+                Ty::Usize,
+            ),
+            "__str_len" => (
+                HirCallee::Builtin(Builtin::StrLen),
+                vec![(ParamConv::Let, Ty::Str)],
+                Ty::Usize,
+            ),
+            "__str_from_parts" => (
+                HirCallee::Builtin(Builtin::StrFromParts),
+                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                Ty::Str,
+            ),
+            "__slice_from_parts" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SliceFromParts(t.clone())),
+                    vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                    Ty::Slice(Box::new(t)),
+                )
+            }
+            "__slice_mut_from_parts" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SliceMutFromParts(t.clone())),
+                    vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                    Ty::SliceMut(Box::new(t)),
+                )
+            }
+            "__slice_ptr" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SlicePtr(t.clone())),
+                    vec![(ParamConv::Let, Ty::Slice(Box::new(t)))],
+                    Ty::Usize,
+                )
+            }
+            "__slice_len" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SliceLen(t.clone())),
+                    vec![(ParamConv::Let, Ty::Slice(Box::new(t)))],
+                    Ty::Usize,
+                )
+            }
+            "__slice_mut_ptr" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SliceMutPtr(t.clone())),
+                    vec![(ParamConv::Let, Ty::SliceMut(Box::new(t)))],
+                    Ty::Usize,
+                )
+            }
+            "__slice_mut_len" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SliceMutLen(t.clone())),
+                    vec![(ParamConv::Let, Ty::SliceMut(Box::new(t)))],
+                    Ty::Usize,
+                )
+            }
+            "__bit_and_u64" => (
+                HirCallee::Builtin(Builtin::BitAndU64),
+                vec![(ParamConv::Let, Ty::U64), (ParamConv::Let, Ty::U64)],
+                Ty::U64,
+            ),
+            "__bit_or_u64" => (
+                HirCallee::Builtin(Builtin::BitOrU64),
+                vec![(ParamConv::Let, Ty::U64), (ParamConv::Let, Ty::U64)],
+                Ty::U64,
+            ),
+            "__bit_xor_u64" => (
+                HirCallee::Builtin(Builtin::BitXorU64),
+                vec![(ParamConv::Let, Ty::U64), (ParamConv::Let, Ty::U64)],
+                Ty::U64,
+            ),
+            "__bit_shl_u64" => (
+                HirCallee::Builtin(Builtin::BitShlU64),
+                vec![(ParamConv::Let, Ty::U64), (ParamConv::Let, Ty::U64)],
+                Ty::U64,
+            ),
+            "__bit_shr_u64" => (
+                HirCallee::Builtin(Builtin::BitShrU64),
+                vec![(ParamConv::Let, Ty::U64), (ParamConv::Let, Ty::U64)],
+                Ty::U64,
+            ),
+            "__wrapping_mul_u64" => (
+                HirCallee::Builtin(Builtin::WrappingMulU64),
+                vec![(ParamConv::Let, Ty::U64), (ParamConv::Let, Ty::U64)],
+                Ty::U64,
+            ),
+            "__wrapping_add_u64" => (
+                HirCallee::Builtin(Builtin::WrappingAddU64),
+                vec![(ParamConv::Let, Ty::U64), (ParamConv::Let, Ty::U64)],
+                Ty::U64,
+            ),
+            "__bit_and_u8" => (
+                HirCallee::Builtin(Builtin::BitAndU8),
+                vec![(ParamConv::Let, Ty::U8), (ParamConv::Let, Ty::U8)],
+                Ty::U8,
+            ),
+            "__bit_or_u8" => (
+                HirCallee::Builtin(Builtin::BitOrU8),
+                vec![(ParamConv::Let, Ty::U8), (ParamConv::Let, Ty::U8)],
+                Ty::U8,
+            ),
+            "__bit_shl_u8" => (
+                HirCallee::Builtin(Builtin::BitShlU8),
+                vec![(ParamConv::Let, Ty::U8), (ParamConv::Let, Ty::U8)],
+                Ty::U8,
+            ),
+            "__bit_shr_u8" => (
+                HirCallee::Builtin(Builtin::BitShrU8),
+                vec![(ParamConv::Let, Ty::U8), (ParamConv::Let, Ty::U8)],
+                Ty::U8,
+            ),
+            "__abort" => (HirCallee::Builtin(Builtin::Abort), vec![], Ty::Unit),
+            _ => unreachable!(),
+        };
+        Ok(res)
+    }
+
+    pub(super) fn check_slice_expr(
+        &mut self,
+        base: &Expr,
+        start: Option<&Expr>,
+        end: Option<&Expr>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        let base_ty = self.peek_expr_type(base)?;
+        let (hir_base, res_ty) = match &base_ty {
+            Ty::Array { elem, .. } => {
+                let b = self.check_expr(base, Some(&base_ty))?;
+                (b, Ty::Slice(elem.clone()))
+            }
+            Ty::Slice(elem) => {
+                let b = self.check_expr(base, Some(&base_ty))?;
+                (b, Ty::Slice(elem.clone()))
+            }
+            Ty::SliceMut(elem) => {
+                let b = self.check_expr(base, Some(&base_ty))?;
+                (b, Ty::SliceMut(elem.clone()))
+            }
+            Ty::Str => {
+                let b = self.check_expr(base, Some(&Ty::Str))?;
+                (b, Ty::Str)
+            }
+            Ty::Struct(sid) => {
+                let (m, name, _) = self.mono.struct_origin[*sid].clone();
+                let view_method = if m == PRELUDE_MOD && name == "String" {
+                    Some("as_str")
+                } else if m == PRELUDE_MOD && (name == "List" || name == "Bytes") {
+                    Some("as_slice")
+                } else {
+                    None
+                };
+                if let Some(mname) = view_method {
+                    let tk = TargetKey::from_ty(&base_ty, self.mono).unwrap();
+                    let targs = self.mono.target_type_args(&base_ty);
+                    let (fid, true) = self
+                        .mono
+                        .instantiate_inherent_method(
+                            self.mod_id,
+                            &tk,
+                            &base_ty,
+                            targs,
+                            mname,
+                            Vec::new(),
+                            span,
+                        )?
+                        .expect("prelude view method missing")
+                    else {
+                        unreachable!();
+                    };
+                    let view_ty = self.mono.fn_sigs[fid].ret_ty.clone();
+                    let b = self.check_expr(base, Some(&base_ty))?;
+                    let view_expr = HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Fn(fid),
+                            args: vec![HirArg::Value(b)],
+                        },
+                        ty: view_ty.clone(),
+                        span: base.span,
+                    };
+                    (view_expr, view_ty)
+                } else {
+                    return Err(err(
+                        format!(
+                            "cannot slice type `{}`",
+                            base_ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        span,
+                    ));
+                }
+            }
+            _ => {
+                return Err(err(
+                    format!(
+                        "cannot slice type `{}`",
+                        base_ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    span,
+                ));
+            }
+        };
+
+        let hir_start = match start {
+            Some(s) => {
+                let hs = self.check_expr(s, Some(&Ty::Usize))?;
+                if hs.ty != Ty::Usize {
+                    return Err(err(
+                        format!(
+                            "slice start index must be `usize`, found `{}`",
+                            hs.ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        s.span,
+                    ));
+                }
+                Some(Box::new(hs))
+            }
+            None => None,
+        };
+        let hir_end = match end {
+            Some(e) => {
+                let he = self.check_expr(e, Some(&Ty::Usize))?;
+                if he.ty != Ty::Usize {
+                    return Err(err(
+                        format!(
+                            "slice end index must be `usize`, found `{}`",
+                            he.ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        e.span,
+                    ));
+                }
+                Some(Box::new(he))
+            }
+            None => None,
+        };
+
+        Ok(HirExpr {
+            kind: HirExprKind::Slice {
+                base: Box::new(hir_base),
+                start: hir_start,
+                end: hir_end,
+            },
+            ty: res_ty,
+            span,
+        })
+    }
+}

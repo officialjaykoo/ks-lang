@@ -126,13 +126,77 @@ impl<'a> MonoContext<'a> {
     }
 
     pub(super) fn implements_trait(&self, trait_key: &(usize, String), ty: &Ty) -> bool {
-        if trait_key.0 == PRELUDE_MOD && primitive_implements_prelude_trait(&trait_key.1, ty) {
-            return true;
+        if trait_key.0 == PRELUDE_MOD {
+            if trait_key.1 == "Copyable" && self.ty_is_copy(ty) {
+                return true;
+            }
+            if primitive_implements_prelude_trait(&trait_key.1, ty) {
+                return true;
+            }
         }
         if let Some(tk) = TargetKey::from_ty(ty, self) {
             return self.trait_impls.contains_key(&(trait_key.clone(), tk));
         }
         false
+    }
+
+    pub(super) fn ty_needs_drop(&self, ty: &Ty) -> bool {
+        let mut visited_structs = Vec::new();
+        let mut visited_enums = Vec::new();
+        self.ty_needs_drop_inner(ty, &mut visited_structs, &mut visited_enums)
+    }
+
+    fn ty_needs_drop_inner(
+        &self,
+        ty: &Ty,
+        visited_s: &mut Vec<usize>,
+        visited_e: &mut Vec<usize>,
+    ) -> bool {
+        let drop_key = (PRELUDE_MOD, "Drop".to_string());
+        match ty {
+            Ty::Struct(id) => {
+                if let Some(tk) = TargetKey::from_ty(ty, self)
+                    && self.trait_impls.contains_key(&(drop_key.clone(), tk))
+                {
+                    return true;
+                }
+                if visited_s.contains(id) {
+                    return false;
+                }
+                visited_s.push(*id);
+                self.structs[*id]
+                    .fields
+                    .iter()
+                    .any(|(_, fty)| self.ty_needs_drop_inner(fty, visited_s, visited_e))
+            }
+            Ty::Enum(id) => {
+                if let Some(tk) = TargetKey::from_ty(ty, self)
+                    && self.trait_impls.contains_key(&(drop_key.clone(), tk))
+                {
+                    return true;
+                }
+                if visited_e.contains(id) {
+                    return false;
+                }
+                visited_e.push(*id);
+                self.enums[*id].variants.iter().any(|v| {
+                    v.fields
+                        .iter()
+                        .any(|(_, fty)| self.ty_needs_drop_inner(fty, visited_s, visited_e))
+                })
+            }
+            Ty::Tuple(elems) => elems
+                .iter()
+                .any(|t| self.ty_needs_drop_inner(t, visited_s, visited_e)),
+            Ty::Array { elem, len } => {
+                *len > 0 && self.ty_needs_drop_inner(elem, visited_s, visited_e)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn ty_is_copy(&self, ty: &Ty) -> bool {
+        !self.ty_needs_drop(ty)
     }
 
     pub(super) fn check_trait_bounds(
@@ -164,6 +228,7 @@ impl<'a> MonoContext<'a> {
         match ty {
             Ty::Struct(id) => self.struct_origin[*id].2.clone(),
             Ty::Enum(id) => self.enum_origin[*id].2.clone(),
+            Ty::Slice(elem) | Ty::SliceMut(elem) => vec![(**elem).clone()],
             _ => Vec::new(),
         }
     }
@@ -230,6 +295,7 @@ impl<'a> MonoContext<'a> {
             return Ok(None);
         };
         let target_args = self.target_type_args(target_ty);
+        self.check_trait_bounds(impl_mod, &imp.generics, &target_args, span)?;
         let mut all_args = target_args.clone();
         all_args.extend(method_args.iter().cloned());
 

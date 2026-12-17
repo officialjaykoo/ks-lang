@@ -5,6 +5,7 @@ use ks_sema::{HirExpr, HirMatchArm, HirPattern, Ty};
 
 use crate::CodegenError;
 
+use super::drop::{CleanupItem, ScopeFrame};
 use super::{b_err, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
@@ -12,7 +13,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         &mut self,
         enum_id: usize,
         variant_idx: usize,
-        fields: &[HirExpr],
+        fields: &'a [HirExpr],
         dst: PointerValue<'ctx>,
     ) -> Result<(), CodegenError> {
         let ety = self.enum_types[enum_id];
@@ -46,8 +47,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn lower_match(
         &mut self,
         expr_ty: &Ty,
-        scrutinee: &HirExpr,
-        arms: &[HirMatchArm],
+        scrutinee: &'a HirExpr,
+        arms: &'a [HirMatchArm],
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let scr_ty = self.lower_ty(&scrutinee.ty);
         let scr_slot = self.build_entry_alloca(scr_ty, "match.scr")?;
@@ -205,7 +206,23 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             if !matches!(arm.pattern, HirPattern::Variant { .. }) {
                 self.builder.position_at_end(arm_bb);
             }
+            let arm_depth = self.scope_stack.len();
+            let mut arm_cleanups = Vec::new();
+            collect_pattern_bindings(&arm.pattern, &self.drop_flags, &mut arm_cleanups);
+            for item in &arm_cleanups {
+                if let CleanupItem::DropLocal(lid) = item {
+                    self.set_drop_flag(*lid, true)?;
+                }
+            }
+            self.scope_stack.push(ScopeFrame {
+                is_loop_body: false,
+                cleanups: arm_cleanups,
+            });
             let arm_val = self.lower_expr(&arm.body)?;
+            if !self.current_block_terminated() {
+                self.emit_cleanups_from(arm_depth, None)?;
+            }
+            self.scope_stack.pop();
             if !self.current_block_terminated() {
                 if let (Some(slot), Some(v)) = (result_slot, arm_val) {
                     self.builder.build_store(slot, v).map_err(b_err)?;
@@ -396,7 +413,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn lower_try(
         &mut self,
         ok_ty: &Ty,
-        inner: &HirExpr,
+        inner: &'a HirExpr,
         ok_variant: usize,
         err_variant: usize,
         ret_enum_id: usize,
@@ -481,7 +498,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .builder
             .build_load(ret_ety, ret_slot, "try.rval")
             .map_err(b_err)?;
-        self.builder.build_return(Some(&ret_val)).map_err(b_err)?;
+        let err_cond = if is_result {
+            Some(self.ctx.bool_type().const_int(1, false))
+        } else {
+            None
+        };
+        self.emit_cleanups_from(0, err_cond)?;
+        if !self.current_block_terminated() {
+            self.builder.build_return(Some(&ret_val)).map_err(b_err)?;
+        }
 
         // Ok path: extract payload value.
         self.builder.position_at_end(ok_bb);
@@ -503,5 +528,32 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .build_load(ok_llvm_ty, in_ofptr, "try.ov")
             .map_err(b_err)?;
         Ok(Some(ok_val))
+    }
+}
+
+fn collect_pattern_bindings<'a, 'ctx>(
+    pat: &HirPattern,
+    drop_flags: &[Option<PointerValue<'ctx>>],
+    out: &mut Vec<CleanupItem<'a, 'ctx>>,
+) {
+    match pat {
+        HirPattern::Bind(id) => {
+            if drop_flags.get(*id).copied().flatten().is_some() {
+                out.push(CleanupItem::DropLocal(*id));
+            }
+        }
+        HirPattern::Variant { bindings, .. } => {
+            for lid in bindings.iter().flatten() {
+                if drop_flags.get(*lid).copied().flatten().is_some() {
+                    out.push(CleanupItem::DropLocal(*lid));
+                }
+            }
+        }
+        HirPattern::Tuple(sub) => {
+            for p in sub {
+                collect_pattern_bindings(p, drop_flags, out);
+            }
+        }
+        _ => {}
     }
 }

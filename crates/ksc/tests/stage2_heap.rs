@@ -1,0 +1,515 @@
+use std::process::Command;
+
+#[test]
+fn ksc_run_drop_order_drop_flags_defer_and_errdefer() {
+    let tmp = std::env::temp_dir().join("ks_stage2_drop_defer_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ks_file = tmp.join("drop_defer.ks");
+    std::fs::write(
+        &ks_file,
+        r#"
+type Tracked {
+    id: i64,
+}
+
+impl Drop for Tracked {
+    fn drop(inout self) {
+        print_str("D")
+        print_i64_inline(self.id)
+        print_str(" ")
+    }
+}
+
+fn consume(sink t: Tracked) {
+    print_str("C")
+    print_i64_inline(t.id)
+    print_str(" ")
+}
+
+fn test_reverse_and_defer() {
+    let a = Tracked(id: 1)
+    defer { print_str("F1 ") }
+    let b = Tracked(id: 2)
+    defer print_str("F2 ")
+    let c = Tracked(id: 3)
+    print_str("BODY ")
+}
+
+fn test_drop_flag(do_move: bool) {
+    let t = Tracked(id: 10)
+    if do_move {
+        consume(move t)
+    }
+    print_str("END ")
+}
+
+fn test_reinit_and_overwrite() {
+    var x = Tracked(id: 20)
+    consume(move x)
+    x = Tracked(id: 21)
+    x = Tracked(id: 22)
+    print_str("DONE ")
+}
+
+fn may_fail(fail: bool) -> Result[i64, i64] {
+    if fail { Err(99) } else { Ok(7) }
+}
+
+fn test_errdefer(fail: bool) -> Result[i64, i64] {
+    let r = Tracked(id: 30)
+    defer { print_str("DF ") }
+    errdefer { print_str("EF ") }
+    let v = may_fail(fail)?
+    print_str("OK ")
+    Ok(v + r.id)
+}
+
+fn test_loop_break_defer() {
+    for i in 0..3 {
+        let t = Tracked(id: 40 + i)
+        defer { print_str("LD ") }
+        if i == 1 {
+            break
+        }
+    }
+}
+
+fn main() {
+    test_reverse_and_defer()
+    print_str("| ")
+    test_drop_flag(true)
+    print_str("| ")
+    test_drop_flag(false)
+    print_str("| ")
+    test_reinit_and_overwrite()
+    print_str("| ")
+    let r1 = test_errdefer(false)
+    assert(r1.is_ok())
+    print_str("| ")
+    let r2 = test_errdefer(true)
+    assert(r2.is_err())
+    print_str("| ")
+    test_loop_break_defer()
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let out = Command::new(ksc)
+        .args(["run", ks_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc run");
+    assert!(
+        out.status.success(),
+        "ksc run failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let expected = concat!(
+        // test_reverse_and_defer: reverse order c(3), F2, b(2), F1, a(1)
+        "BODY D3 F2 D2 F1 D1 | ",
+        // test_drop_flag(true): moved into consume -> C10 D10, then END (not dropped again!)
+        "C10 D10 END | ",
+        // test_drop_flag(false): not moved -> END, then D10 at scope exit
+        "END D10 | ",
+        // test_reinit_and_overwrite: consume 20 (C20 D20), reinit 21, overwrite with 22 (D21), DONE, scope exit (D22)
+        "C20 D20 D21 DONE D22 | ",
+        // test_errdefer(false): OK, then DF (no EF!), then D30
+        "OK DF D30 | ",
+        // test_errdefer(true): `?` triggers EF, then DF, then D30
+        "EF DF D30 | ",
+        // test_loop_break_defer: i=0 -> LD D40, i=1 break -> LD D41
+        "LD D40 LD D41 ",
+    );
+    assert_eq!(stdout, expected);
+}
+
+#[test]
+fn ksc_test_heap_containers_and_views() {
+    let tmp = std::env::temp_dir().join("ks_stage2_containers_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ks_file = tmp.join("containers.ks");
+    std::fs::write(
+        &ks_file,
+        r#"
+enum IntList {
+    Cons(i64, Box[IntList]),
+    Nil,
+}
+
+fn sum_int_list(sink xs: IntList) -> i64 {
+    match xs {
+        IntList.Nil => 0,
+        IntList.Cons(head, tail) => head + sum_int_list(tail.into_inner()),
+    }
+}
+
+fn sum_slice(s: Slice[i64]) -> i64 {
+    var total: i64 = 0
+    for i in 0usize..s.len() {
+        total += s[i]
+    }
+    total
+}
+
+fn double_slice(s: SliceMut[i64]) {
+    for i in 0usize..s.len() {
+        s[i] = s[i] * 2
+    }
+}
+
+@test
+fn test_box_and_recursive_enum() {
+    var b = Box.new(42)
+    assert(b.get() == 42)
+    b.set(100)
+    assert(b.get() == 100)
+
+    let b2 = b.copy()
+    b.set(200)
+    assert(b.get() == 200)
+    assert(b2.get() == 100)
+    assert(b2.into_inner() == 100)
+
+    let xs = IntList.Cons(10, Box.new(IntList.Cons(20, Box.new(IntList.Cons(30, Box.new(IntList.Nil))))))
+    assert(sum_int_list(move xs) == 60)
+}
+
+@test
+fn test_list_and_slices() {
+    var xs = List[i64].new()
+    assert(xs.is_empty())
+    for i in 0..20 {
+        xs.push(i * 3)
+    }
+    assert(xs.len() == 20usize)
+    assert(xs.capacity() >= 20usize)
+    assert(xs[0usize] == 0)
+    assert(xs[19usize] == 57)
+    assert(xs.first().unwrap() == 0)
+    assert(xs.last().unwrap() == 57)
+    assert(xs.get(99usize).is_none())
+
+    // Deep copy independence
+    var ys = xs.copy()
+    ys.set(0usize, 999)
+    assert(xs[0usize] == 0)
+    assert(ys[0usize] == 999)
+
+    // insert / remove / swap_remove / swap / reverse / pop
+    ys.insert(1usize, 555)
+    assert(ys[1usize] == 555)
+    assert(ys.remove(1usize) == 555)
+    assert(ys.swap_remove(0usize) == 999)
+    assert(ys.pop().is_some())
+    ys.reverse()
+    ys.truncate(5usize)
+    assert(ys.len() == 5usize)
+    ys.shrink()
+    assert(ys.capacity() == 5usize)
+
+    // Second-class Slice[T] and SliceMut[T]
+    var small = List[i64].new()
+    small.push(1)
+    small.push(2)
+    small.push(3)
+    small.push(4)
+    assert(sum_slice(small.as_slice()) == 10)
+    assert(sum_slice(small[1usize..3usize]) == 5)
+    assert(sum_slice(small[..2usize]) == 3)
+    assert(sum_slice(small[2usize..]) == 7)
+
+    double_slice(small.as_slice_mut())
+    assert(small[0usize] == 2)
+    assert(small[3usize] == 8)
+
+    // Array slicing
+    let arr: Array[i64, 4] = [10, 20, 30, 40]
+    assert(sum_slice(arr[1usize..3usize]) == 50)
+}
+
+@test
+fn test_string_str_and_bytes() {
+    let lit: Str = "  hello world  "
+    assert(lit.byte_len() == 15usize)
+    assert(lit.trim() == "hello world")
+    assert(lit.trim_start() == "hello world  ")
+    assert(lit.trim_end() == "  hello world")
+    assert(lit.contains("world"))
+    assert(lit.find("hello").unwrap() == 2usize)
+    assert(!lit.contains("xyz"))
+
+    var s = String.from_str("hello")
+    s.push(' ')
+    s.push_str("KS")
+    assert(s.as_str() == "hello KS")
+    assert(s.byte_len() == 8usize)
+    assert(s.count_chars() == 8usize)
+    assert(s.starts_with("hel"))
+    assert(s.ends_with("KS"))
+    assert(s[0usize..5usize] == "hello")
+
+    // Multi-byte UTF-8 push & char count
+    var u = String.new()
+    u.push('A')
+    u.push('é')
+    u.push('한')
+    u.push('🦀')
+    assert(u.byte_len() == 10usize)
+    assert(u.count_chars() == 4usize)
+    assert(u[0usize..1usize] == "A")
+    assert(u[1usize..3usize] == "é")
+
+    // Case & repeat & copy
+    let up = s.uppercased()
+    assert(up.as_str() == "HELLO KS")
+    assert(up.lowercased().as_str() == "hello ks")
+    assert(String.from_str("ab").repeated(3usize).as_str() == "ababab")
+
+    // Bytes & UTF-8 validation
+    let valid_bytes = s.copy().into_bytes()
+    assert(valid_bytes.len() == 8usize)
+    let ok_s = String.try_from_utf8(move valid_bytes)
+    assert(ok_s.is_ok())
+    assert(ok_s.unwrap().as_str() == "hello KS")
+
+    var bad = Bytes.new()
+    bad.push(0xFFu8)
+    bad.push(0xFEu8)
+    let err_s = String.try_from_utf8(move bad)
+    assert(err_s.is_err())
+}
+
+@test
+fn test_map_and_set() {
+    var m = Map[i64, i64].new()
+    assert(m.is_empty())
+    for i in 0..100 {
+        let prev = m.insert(i, i * 10)
+        assert(prev.is_none())
+    }
+    assert(m.len() == 100usize)
+    assert(m.has_key(50))
+    assert(m.get(50).unwrap() == 500)
+    assert(!m.has_key(999))
+
+    // Overwrite returns old value
+    assert(m.insert(50, 5050).unwrap() == 500)
+    assert(m.get(50).unwrap() == 5050)
+
+    // Remove & tombstone reuse
+    assert(m.remove(50).unwrap() == 5050)
+    assert(!m.has_key(50))
+    assert(m.len() == 99usize)
+    assert(m.insert(50, 777).is_none())
+    assert(m.get(50).unwrap() == 777)
+
+    // Deep copy of Map[String, List[i64]]
+    var sm = Map[String, List[i64]].new()
+    var v1 = List[i64].new()
+    v1.push(1)
+    v1.push(2)
+    let _ = sm.insert(String.from_str("alpha"), move v1)
+    let sm2 = sm.copy()
+    assert(sm2.get(String.from_str("alpha")).unwrap().len() == 2usize)
+
+    // Set[String]
+    var set = Set[String].new()
+    assert(set.insert(String.from_str("one")))
+    assert(!set.insert(String.from_str("one")))
+    assert(set.insert(String.from_str("two")))
+    assert(set.len() == 2usize)
+    assert(set.contains(String.from_str("one")))
+    assert(set.remove(String.from_str("one")))
+    assert(!set.contains(String.from_str("one")))
+    assert(set.len() == 1usize)
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let out = Command::new(ksc)
+        .args(["test", ks_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc test");
+    assert!(
+        out.status.success(),
+        "ksc test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn sema_rejects_use_after_move_and_conditional_move() {
+    let src1 = r#"
+fn main() {
+    let a = Box.new(1)
+    let b = a
+    let _ = a.get()
+}
+"#;
+    let err1 = ks_sema::check_module(&ks_syntax::parse(src1).unwrap()).unwrap_err();
+    assert_eq!(err1.code, "E0011", "unexpected: {:?}", err1);
+
+    let src2 = r#"
+fn f(cond: bool) {
+    let a = List[i64].new()
+    if cond {
+        let _ = a
+    }
+    let _ = a.len()
+}
+"#;
+    let err2 = ks_sema::check_module(&ks_syntax::parse(src2).unwrap()).unwrap_err();
+    assert_eq!(err2.code, "E0011", "unexpected: {:?}", err2);
+}
+
+#[test]
+fn sema_rejects_double_drop_and_direct_drop_call() {
+    let src1 = r#"
+type Res { id: i64 }
+impl Drop for Res {
+    fn drop(inout self) {}
+}
+fn main() {
+    var r = Res(id: 1)
+    r.drop()
+}
+"#;
+    let err1 = ks_sema::check_module(&ks_syntax::parse(src1).unwrap()).unwrap_err();
+    assert_eq!(err1.code, "E0025", "unexpected: {:?}", err1);
+
+    let src2 = r#"
+type Res { id: i64 }
+impl Drop for Res {
+    fn drop(inout self) {}
+}
+impl Drop for Res {
+    fn drop(inout self) {}
+}
+"#;
+    let err2 = ks_sema::check_module(&ks_syntax::parse(src2).unwrap()).unwrap_err();
+    assert_eq!(err2.code, "E0017", "unexpected: {:?}", err2);
+
+    // Calling .copy() on a Drop type that does not implement Copyable
+    let src3 = r#"
+type NoCopy { id: i64 }
+impl Drop for NoCopy {
+    fn drop(inout self) {}
+}
+fn main() {
+    let a = NoCopy(id: 1)
+    let _ = a.copy()
+}
+"#;
+    let err3 = ks_sema::check_module(&ks_syntax::parse(src3).unwrap()).unwrap_err();
+    assert_eq!(err3.code, "E0015", "unexpected: {:?}", err3);
+}
+
+#[test]
+fn sema_rejects_second_class_slice_and_str_escapes() {
+    let cases = [
+        // Returning Slice[T]
+        r#"
+fn bad(s: Slice[i64]) -> Slice[i64] { s }
+"#,
+        // Returning SliceMut[T]
+        r#"
+fn bad(s: SliceMut[i64]) -> SliceMut[i64] { s }
+"#,
+        // Storing Slice[T] in struct field
+        r#"
+type Holder { s: Slice[i64] }
+fn main() { let _ = Holder(s: [1, 2][..]) }
+"#,
+        // Storing Slice[T] in Option
+        r#"
+fn bad(s: Slice[i64]) {
+    let _: Option[Slice[i64]] = Some(s)
+}
+"#,
+        // Storing Str in struct field
+        r#"
+type Person { name: Str }
+fn main() { let _ = Person(name: "Ada") }
+"#,
+    ];
+    for (idx, src) in cases.iter().enumerate() {
+        let ast = ks_syntax::parse(src).expect("parse");
+        let err = ks_sema::check_module(&ast)
+            .expect_err(&format!("case {idx} should reject second-class escape"));
+        assert_eq!(err.code, "E0024", "case {idx} unexpected: {:?}", err);
+    }
+
+    // Mutating through read-only Slice[T]
+    let ro_src = r#"
+fn bad(s: Slice[i64]) {
+    s[0usize] = 42
+}
+"#;
+    let err = ks_sema::check_module(&ks_syntax::parse(ro_src).unwrap()).unwrap_err();
+    assert!(
+        err.message.contains("read-only"),
+        "unexpected error: {:?}",
+        err
+    );
+}
+
+#[test]
+fn sema_rejects_invalid_defer_and_user_mem_intrinsics() {
+    let bad_defer_ret = r#"
+fn bad() -> i64 {
+    defer { return 1 }
+    0
+}
+"#;
+    let e1 = ks_sema::check_module(&ks_syntax::parse(bad_defer_ret).unwrap()).unwrap_err();
+    assert_eq!(e1.code, "E0023", "unexpected: {:?}", e1);
+
+    let bad_errdefer = r#"
+fn bad() -> i64 {
+    errdefer { print_i64(1) }
+    0
+}
+"#;
+    let e2 = ks_sema::check_module(&ks_syntax::parse(bad_errdefer).unwrap()).unwrap_err();
+    assert_eq!(e2.code, "E0023", "unexpected: {:?}", e2);
+
+    let bad_intrinsic = r#"
+fn main() {
+    let _ = __mem_alloc[i64](1usize)
+}
+"#;
+    let e3 = ks_sema::check_module(&ks_syntax::parse(bad_intrinsic).unwrap()).unwrap_err();
+    assert_eq!(e3.code, "E0025", "unexpected: {:?}", e3);
+}
+
+#[test]
+fn utf8_mid_char_slice_aborts() {
+    let tmp = std::env::temp_dir().join("ks_stage2_utf8_abort_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ks_file = tmp.join("utf8_bad.ks");
+    std::fs::write(
+        &ks_file,
+        r#"
+fn main() {
+    let s: Str = "한"
+    let _ = s[0usize..1usize]
+}
+"#,
+    )
+    .unwrap();
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let out = Command::new(ksc)
+        .args(["run", ks_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc run");
+    assert!(
+        !out.status.success(),
+        "slicing mid-UTF-8 char must abort (panic=abort)"
+    );
+}

@@ -20,6 +20,8 @@ pub enum Ty {
     F32,
     F64,
     Str,
+    Slice(Box<Ty>),
+    SliceMut(Box<Ty>),
     Struct(usize),
     Enum(usize),
     Tuple(Vec<Ty>),
@@ -117,6 +119,14 @@ impl Ty {
         )
     }
 
+    pub fn is_slice_view(&self) -> bool {
+        matches!(self, Ty::Slice(_) | Ty::SliceMut(_))
+    }
+
+    pub fn is_second_class(&self) -> bool {
+        matches!(self, Ty::Str | Ty::Slice(_) | Ty::SliceMut(_))
+    }
+
     pub fn display(&self, structs: &[HirStruct], enums: &[HirEnum]) -> String {
         if let Some(p) = self.primitive_name() {
             return p.into();
@@ -132,6 +142,8 @@ impl Ty {
             Ty::Array { elem, len } => {
                 format!("Array[{}, {}]", elem.display(structs, enums), len)
             }
+            Ty::Slice(elem) => format!("Slice[{}]", elem.display(structs, enums)),
+            Ty::SliceMut(elem) => format!("SliceMut[{}]", elem.display(structs, enums)),
             _ => unreachable!(),
         }
     }
@@ -142,6 +154,34 @@ pub struct HirModule {
     pub structs: Vec<HirStruct>,
     pub enums: Vec<HirEnum>,
     pub functions: Vec<HirFn>,
+    /// Optional `Drop.drop` function id for each concrete `HirStruct`.
+    pub struct_drops: Vec<Option<usize>>,
+    /// Optional `Drop.drop` function id for each concrete `HirEnum`.
+    pub enum_drops: Vec<Option<usize>>,
+}
+
+impl HirModule {
+    pub fn ty_needs_drop(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Struct(id) => {
+                self.struct_drops.get(*id).copied().flatten().is_some()
+                    || self.structs[*id]
+                        .fields
+                        .iter()
+                        .any(|(_, fty)| self.ty_needs_drop(fty))
+            }
+            Ty::Enum(id) => {
+                self.enum_drops.get(*id).copied().flatten().is_some()
+                    || self.enums[*id]
+                        .variants
+                        .iter()
+                        .any(|v| v.fields.iter().any(|(_, fty)| self.ty_needs_drop(fty)))
+            }
+            Ty::Tuple(elems) => elems.iter().any(|t| self.ty_needs_drop(t)),
+            Ty::Array { elem, len } => *len > 0 && self.ty_needs_drop(elem),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -176,6 +216,7 @@ pub struct HirLocal {
     pub ty: Ty,
     pub mutable: bool,
     pub is_param_ptr: bool,
+    pub needs_drop: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -219,6 +260,8 @@ pub enum HirStmt {
     Loop {
         body: HirBlock,
     },
+    Defer(HirBlock),
+    ErrDefer(HirBlock),
     Expr(HirExpr),
 }
 
@@ -266,6 +309,41 @@ pub enum Builtin {
     IoWriteFile,
     IoReadFile,
     IoReadLine,
+    // Prelude-only raw memory & allocator intrinsics (Stage 2 M1)
+    MemAlloc(Ty),
+    MemRealloc(Ty),
+    MemDealloc(Ty),
+    MemRead(Ty),
+    MemWrite(Ty),
+    MemDropInPlace(Ty),
+    MemForget(Ty),
+    MemCopyNonoverlapping(Ty),
+    MemCopy(Ty),
+    MemZero(Ty),
+    MemSizeOf(Ty),
+    // Prelude-only fat-pointer view intrinsics
+    StrPtr,
+    StrLen,
+    StrFromParts,
+    SliceFromParts(Ty),
+    SliceMutFromParts(Ty),
+    SlicePtr(Ty),
+    SliceLen(Ty),
+    SliceMutPtr(Ty),
+    SliceMutLen(Ty),
+    // Prelude-only bitwise & wrapping arithmetic intrinsics
+    BitAndU64,
+    BitOrU64,
+    BitXorU64,
+    BitShlU64,
+    BitShrU64,
+    WrappingMulU64,
+    WrappingAddU64,
+    BitAndU8,
+    BitOrU8,
+    BitShlU8,
+    BitShrU8,
+    Abort,
 }
 
 #[derive(Debug, Clone)]
@@ -320,6 +398,14 @@ pub enum HirExprKind {
     StrLit(String),
     UnitLit,
     Place(HirPlace),
+    /// Moves a local variable out of its slot, clearing its drop flag.
+    MoveLocal(usize),
+    /// Sub-slicing a slice, array, `List`, `String`, `Bytes`, or `Str`.
+    Slice {
+        base: Box<HirExpr>,
+        start: Option<Box<HirExpr>>,
+        end: Option<Box<HirExpr>>,
+    },
     ArrayLit(Vec<HirExpr>),
     TupleLit(Vec<HirExpr>),
     TupleIndex {

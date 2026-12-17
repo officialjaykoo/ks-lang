@@ -1,0 +1,531 @@
+pub enum Utf8Error {
+    InvalidUtf8,
+}
+
+pub type Bytes {
+    data: List[u8],
+}
+
+impl Bytes {
+    pub fn new() -> Bytes {
+        Bytes(data: List[u8].new())
+    }
+
+    pub fn with_capacity(cap: usize) -> Bytes {
+        Bytes(data: List[u8].with_capacity(cap))
+    }
+
+    pub fn from_slice(s: Slice[u8]) -> Bytes {
+        let n = s.len()
+        var out = List[u8].with_capacity(n)
+        var i: usize = 0usize
+        while i < n {
+            out.push(s[i])
+            i += 1usize
+        }
+        Bytes(data: out)
+    }
+
+    pub fn len(self) -> usize {
+        self.data.len()
+    }
+
+    pub fn capacity(self) -> usize {
+        self.data.capacity()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.data.is_empty()
+    }
+
+    pub fn push(inout self, b: u8) {
+        self.data.push(b)
+    }
+
+    pub fn pop(inout self) -> Option[u8] {
+        self.data.pop()
+    }
+
+    pub fn get(self, idx: usize) -> Option[u8] {
+        self.data.get(idx)
+    }
+
+    pub fn set(inout self, idx: usize, b: u8) {
+        self.data.set(idx, b)
+    }
+
+    pub fn clear(inout self) {
+        self.data.clear()
+    }
+
+    pub fn as_slice(self) -> Slice[u8] {
+        self.data.as_slice()
+    }
+
+    pub fn as_slice_mut(inout self) -> SliceMut[u8] {
+        self.data.as_slice_mut()
+    }
+}
+
+impl Index for Bytes {
+    type Idx = usize
+    type Output = u8
+    fn index(self, idx: usize) -> u8 {
+        self.data[idx]
+    }
+}
+
+impl Copyable for Bytes {
+    fn copy(self) -> Bytes {
+        Bytes(data: self.data.copy())
+    }
+}
+
+impl Eq for Bytes {
+    fn eq(self, rhs: Bytes) -> bool {
+        if self.len() != rhs.len() {
+            return false
+        }
+        var i: usize = 0usize
+        while i < self.len() {
+            if self.data[i] != rhs.data[i] {
+                return false
+            }
+            i += 1usize
+        }
+        true
+    }
+}
+
+impl Hash for Bytes {
+    fn hash(self) -> u64 {
+        let s = self.data.as_slice()
+        __hash_bytes(__slice_ptr[u8](s), s.len())
+    }
+}
+
+fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
+    var i: usize = 0usize
+    while i < len {
+        let b0 = __mem_read[u8](ptr, i)
+        if b0 < 0x80u8 {
+            i += 1usize
+        } else if b0 >= 0xC2u8 && b0 <= 0xDFu8 {
+            if i + 1usize >= len {
+                return false
+            }
+            let b1 = __mem_read[u8](ptr, i + 1usize)
+            if __bit_and_u8(b1, 0xC0u8) != 0x80u8 {
+                return false
+            }
+            i += 2usize
+        } else if b0 >= 0xE0u8 && b0 <= 0xEFu8 {
+            if i + 2usize >= len {
+                return false
+            }
+            let b1 = __mem_read[u8](ptr, i + 1usize)
+            let b2 = __mem_read[u8](ptr, i + 2usize)
+            if __bit_and_u8(b1, 0xC0u8) != 0x80u8 || __bit_and_u8(b2, 0xC0u8) != 0x80u8 {
+                return false
+            }
+            if b0 == 0xE0u8 && b1 < 0xA0u8 {
+                return false
+            }
+            if b0 == 0xEDu8 && b1 >= 0xA0u8 {
+                return false
+            }
+            i += 3usize
+        } else if b0 >= 0xF0u8 && b0 <= 0xF4u8 {
+            if i + 3usize >= len {
+                return false
+            }
+            let b1 = __mem_read[u8](ptr, i + 1usize)
+            let b2 = __mem_read[u8](ptr, i + 2usize)
+            let b3 = __mem_read[u8](ptr, i + 3usize)
+            if __bit_and_u8(b1, 0xC0u8) != 0x80u8 || __bit_and_u8(b2, 0xC0u8) != 0x80u8 || __bit_and_u8(b3, 0xC0u8) != 0x80u8 {
+                return false
+            }
+            if b0 == 0xF0u8 && b1 < 0x90u8 {
+                return false
+            }
+            if b0 == 0xF4u8 && b1 >= 0x90u8 {
+                return false
+            }
+            i += 4usize
+        } else {
+            return false
+        }
+    }
+    true
+}
+
+fn __is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+impl Str {
+    pub fn byte_len(self) -> usize {
+        __str_len(self)
+    }
+
+    pub fn is_empty(self) -> bool {
+        __str_len(self) == 0usize
+    }
+
+    pub fn as_bytes(self) -> Slice[u8] {
+        __slice_from_parts[u8](__str_ptr(self), __str_len(self))
+    }
+
+    pub fn to_string(self) -> String {
+        String.from_str(self)
+    }
+
+    pub fn count_chars(self) -> usize {
+        let ptr = __str_ptr(self)
+        let len = __str_len(self)
+        var count: usize = 0usize
+        var i: usize = 0usize
+        while i < len {
+            let b = __mem_read[u8](ptr, i)
+            if __bit_and_u8(b, 0xC0u8) != 0x80u8 {
+                count += 1usize
+            }
+            i += 1usize
+        }
+        count
+    }
+
+    pub fn trim_start(self) -> Str {
+        let ptr = __str_ptr(self)
+        let len = __str_len(self)
+        var start: usize = 0usize
+        while start < len && __is_ascii_ws(__mem_read[u8](ptr, start)) {
+            start += 1usize
+        }
+        __str_from_parts(ptr + start, len - start)
+    }
+
+    pub fn trim_end(self) -> Str {
+        let ptr = __str_ptr(self)
+        var end = __str_len(self)
+        while end > 0usize && __is_ascii_ws(__mem_read[u8](ptr, end - 1usize)) {
+            end -= 1usize
+        }
+        __str_from_parts(ptr, end)
+    }
+
+    pub fn trim(self) -> Str {
+        self.trim_start().trim_end()
+    }
+
+    pub fn starts_with(self, prefix: Str) -> bool {
+        let plen = __str_len(prefix)
+        if plen > __str_len(self) {
+            return false
+        }
+        let sp = __str_ptr(self)
+        let pp = __str_ptr(prefix)
+        var i: usize = 0usize
+        while i < plen {
+            if __mem_read[u8](sp, i) != __mem_read[u8](pp, i) {
+                return false
+            }
+            i += 1usize
+        }
+        true
+    }
+
+    pub fn ends_with(self, suffix: Str) -> bool {
+        let slen = __str_len(self)
+        let xlen = __str_len(suffix)
+        if xlen > slen {
+            return false
+        }
+        let off = slen - xlen
+        let sp = __str_ptr(self)
+        let xp = __str_ptr(suffix)
+        var i: usize = 0usize
+        while i < xlen {
+            if __mem_read[u8](sp, off + i) != __mem_read[u8](xp, i) {
+                return false
+            }
+            i += 1usize
+        }
+        true
+    }
+
+    pub fn find(self, needle: Str) -> Option[usize] {
+        let slen = __str_len(self)
+        let nlen = __str_len(needle)
+        if nlen == 0usize {
+            return Some(0usize)
+        }
+        if nlen > slen {
+            return None
+        }
+        let sp = __str_ptr(self)
+        let np = __str_ptr(needle)
+        let limit = slen - nlen
+        var i: usize = 0usize
+        while i <= limit {
+            var j: usize = 0usize
+            var matched = true
+            while j < nlen {
+                if __mem_read[u8](sp, i + j) != __mem_read[u8](np, j) {
+                    matched = false
+                    break
+                }
+                j += 1usize
+            }
+            if matched {
+                return Some(i)
+            }
+            i += 1usize
+        }
+        None
+    }
+
+    pub fn contains(self, needle: Str) -> bool {
+        self.find(needle).is_some()
+    }
+}
+
+impl Eq for Str {
+    fn eq(self, rhs: Str) -> bool {
+        let len = __str_len(self)
+        if len != __str_len(rhs) {
+            return false
+        }
+        let p1 = __str_ptr(self)
+        let p2 = __str_ptr(rhs)
+        var i: usize = 0usize
+        while i < len {
+            if __mem_read[u8](p1, i) != __mem_read[u8](p2, i) {
+                return false
+            }
+            i += 1usize
+        }
+        true
+    }
+}
+
+impl Hash for Str {
+    fn hash(self) -> u64 {
+        __hash_bytes(__str_ptr(self), __str_len(self))
+    }
+}
+
+pub type String {
+    buf: List[u8],
+}
+
+impl String {
+    pub fn new() -> String {
+        String(buf: List[u8].new())
+    }
+
+    pub fn with_capacity(cap: usize) -> String {
+        String(buf: List[u8].with_capacity(cap))
+    }
+
+    pub fn from_str(s: Str) -> String {
+        let n = __str_len(s)
+        var out = List[u8].with_capacity(n)
+        if n > 0usize {
+            __mem_copy_nonoverlapping[u8](__str_ptr(s), out.ptr, n)
+            out.len = n
+        }
+        String(buf: out)
+    }
+
+    pub fn try_from_utf8(sink bytes: Bytes) -> Result[String, Utf8Error] {
+        let sl = bytes.as_slice()
+        let ok = __is_utf8_valid(__slice_ptr[u8](sl), sl.len())
+        if !ok {
+            return Err(Utf8Error.InvalidUtf8)
+        }
+        let data = bytes.data
+        __mem_forget[Bytes](move bytes)
+        Ok(String(buf: data))
+    }
+
+    pub fn byte_len(self) -> usize {
+        self.buf.len()
+    }
+
+    pub fn capacity(self) -> usize {
+        self.buf.capacity()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.buf.is_empty()
+    }
+
+    pub fn as_str(self) -> Str {
+        __str_from_parts(self.buf.ptr, self.buf.len)
+    }
+
+    pub fn as_bytes(self) -> Slice[u8] {
+        self.buf.as_slice()
+    }
+
+    pub fn into_bytes(sink self) -> Bytes {
+        let data = self.buf
+        __mem_forget[String](move self)
+        Bytes(data: data)
+    }
+
+    pub fn to_string(self) -> String {
+        self.copy()
+    }
+
+    pub fn count_chars(self) -> usize {
+        self.as_str().count_chars()
+    }
+
+    pub fn push(inout self, c: char) {
+        let cp = c.to_u32()
+        if cp < 0x80u32 {
+            self.buf.push(cp.wrapping_to_u8())
+        } else if cp < 0x800u32 {
+            let b0 = __bit_or_u8(0xC0u8, __bit_shr_u64(cp.to_u64(), 6u64).wrapping_to_u8())
+            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(cp.wrapping_to_u8(), 0x3Fu8))
+            self.buf.push(b0)
+            self.buf.push(b1)
+        } else if cp < 0x10000u32 {
+            let u = cp.to_u64()
+            let b0 = __bit_or_u8(0xE0u8, __bit_shr_u64(u, 12u64).wrapping_to_u8())
+            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 6u64).wrapping_to_u8(), 0x3Fu8))
+            let b2 = __bit_or_u8(0x80u8, __bit_and_u8(u.wrapping_to_u8(), 0x3Fu8))
+            self.buf.push(b0)
+            self.buf.push(b1)
+            self.buf.push(b2)
+        } else {
+            let u = cp.to_u64()
+            let b0 = __bit_or_u8(0xF0u8, __bit_shr_u64(u, 18u64).wrapping_to_u8())
+            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 12u64).wrapping_to_u8(), 0x3Fu8))
+            let b2 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 6u64).wrapping_to_u8(), 0x3Fu8))
+            let b3 = __bit_or_u8(0x80u8, __bit_and_u8(u.wrapping_to_u8(), 0x3Fu8))
+            self.buf.push(b0)
+            self.buf.push(b1)
+            self.buf.push(b2)
+            self.buf.push(b3)
+        }
+    }
+
+    pub fn push_str(inout self, s: Str) {
+        let n = __str_len(s)
+        if n == 0usize {
+            return
+        }
+        self.buf.reserve(n)
+        __mem_copy_nonoverlapping[u8](__str_ptr(s), self.buf.ptr + self.buf.len, n)
+        self.buf.len += n
+    }
+
+    pub fn clear(inout self) {
+        self.buf.clear()
+    }
+
+    pub fn truncate(inout self, new_len: usize) {
+        if new_len >= self.buf.len {
+            return
+        }
+        let b = __mem_read[u8](self.buf.ptr, new_len)
+        if __bit_and_u8(b, 0xC0u8) == 0x80u8 {
+            __abort()
+        }
+        self.buf.truncate(new_len)
+    }
+
+    pub fn trim(self) -> Str {
+        self.as_str().trim()
+    }
+
+    pub fn trim_start(self) -> Str {
+        self.as_str().trim_start()
+    }
+
+    pub fn trim_end(self) -> Str {
+        self.as_str().trim_end()
+    }
+
+    pub fn starts_with(self, prefix: Str) -> bool {
+        self.as_str().starts_with(prefix)
+    }
+
+    pub fn ends_with(self, suffix: Str) -> bool {
+        self.as_str().ends_with(suffix)
+    }
+
+    pub fn contains(self, needle: Str) -> bool {
+        self.as_str().contains(needle)
+    }
+
+    pub fn find(self, needle: Str) -> Option[usize] {
+        self.as_str().find(needle)
+    }
+
+    pub fn uppercase(inout self) {
+        var i: usize = 0usize
+        while i < self.buf.len {
+            let b = __mem_read[u8](self.buf.ptr, i)
+            if b >= 97u8 && b <= 122u8 {
+                __mem_write[u8](self.buf.ptr, i, b - 32u8)
+            }
+            i += 1usize
+        }
+    }
+
+    pub fn lowercase(inout self) {
+        var i: usize = 0usize
+        while i < self.buf.len {
+            let b = __mem_read[u8](self.buf.ptr, i)
+            if b >= 65u8 && b <= 90u8 {
+                __mem_write[u8](self.buf.ptr, i, b + 32u8)
+            }
+            i += 1usize
+        }
+    }
+
+    pub fn uppercased(self) -> String {
+        var out = self.copy()
+        out.uppercase()
+        out
+    }
+
+    pub fn lowercased(self) -> String {
+        var out = self.copy()
+        out.lowercase()
+        out
+    }
+
+    pub fn repeated(self, n: usize) -> String {
+        var out = String.with_capacity(self.buf.len * n)
+        let s = self.as_str()
+        var i: usize = 0usize
+        while i < n {
+            out.push_str(s)
+            i += 1usize
+        }
+        out
+    }
+}
+
+impl Copyable for String {
+    fn copy(self) -> String {
+        String(buf: self.buf.copy())
+    }
+}
+
+impl Eq for String {
+    fn eq(self, rhs: String) -> bool {
+        self.as_str() == rhs.as_str()
+    }
+}
+
+impl Hash for String {
+    fn hash(self) -> u64 {
+        self.as_str().hash()
+    }
+}

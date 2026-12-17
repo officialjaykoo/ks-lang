@@ -9,12 +9,13 @@ use ks_syntax::{BinOp, UnaryOp};
 use crate::CodegenError;
 
 use super::control::is_index_proven_in_bounds;
+use super::drop::CleanupItem;
 use super::{b_err, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn lower_place_ptr(
         &mut self,
-        place: &HirPlace,
+        place: &'a HirPlace,
     ) -> Result<PointerValue<'ctx>, CodegenError> {
         match &place.kind {
             HirPlaceKind::Local(id) => Ok(self.locals[*id]),
@@ -36,45 +37,84 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             HirPlaceKind::Index { base, index } => {
                 let base_ptr = self.lower_place_ptr(base)?;
-                let Ty::Array { len, .. } = base.ty else {
-                    unreachable!();
-                };
-                let arr_ty = self.lower_ty(&base.ty);
                 let idx_val = self.lower_expr(index)?.unwrap().into_int_value();
+                match &base.ty {
+                    Ty::Array { len, .. } => {
+                        let arr_ty = self.lower_ty(&base.ty);
+                        if !is_index_proven_in_bounds(index, *len, &self.loop_upper_bounds) {
+                            let i64_t = self.ctx.i64_type();
+                            let in_bounds = self
+                                .builder
+                                .build_int_compare(
+                                    IntPredicate::ULT,
+                                    idx_val,
+                                    i64_t.const_int(*len as u64, false),
+                                    "in_bounds",
+                                )
+                                .map_err(b_err)?;
+                            let fn_val = self.current_fn();
+                            let ok_bb = self.ctx.append_basic_block(fn_val, "idx.ok");
+                            let oob_bb = self.ctx.append_basic_block(fn_val, "idx.oob");
+                            self.builder
+                                .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+                                .map_err(b_err)?;
 
-                // SPEC §7: emit a bounds check (panic=abort) unless statically proven in range.
-                if !is_index_proven_in_bounds(index, len, &self.loop_upper_bounds) {
-                    let i64_t = self.ctx.i64_type();
-                    let in_bounds = self
-                        .builder
-                        .build_int_compare(
-                            IntPredicate::ULT,
-                            idx_val,
-                            i64_t.const_int(len as u64, false),
-                            "in_bounds",
-                        )
-                        .map_err(b_err)?;
-                    let fn_val = self.current_fn();
-                    let ok_bb = self.ctx.append_basic_block(fn_val, "idx.ok");
-                    let oob_bb = self.ctx.append_basic_block(fn_val, "idx.oob");
-                    self.builder
-                        .build_conditional_branch(in_bounds, ok_bb, oob_bb)
-                        .map_err(b_err)?;
+                            self.builder.position_at_end(oob_bb);
+                            self.builder
+                                .build_call(self.llvm_trap, &[], "")
+                                .map_err(b_err)?;
+                            self.builder.build_unreachable().map_err(b_err)?;
 
-                    self.builder.position_at_end(oob_bb);
-                    self.builder
-                        .build_call(self.llvm_trap, &[], "")
-                        .map_err(b_err)?;
-                    self.builder.build_unreachable().map_err(b_err)?;
-
-                    self.builder.position_at_end(ok_bb);
-                }
-
-                let zero = self.ctx.i64_type().const_zero();
-                unsafe {
-                    self.builder
-                        .build_in_bounds_gep(arr_ty, base_ptr, &[zero, idx_val], "elem")
-                        .map_err(b_err)
+                            self.builder.position_at_end(ok_bb);
+                        }
+                        let zero = self.ctx.i64_type().const_zero();
+                        unsafe {
+                            self.builder
+                                .build_in_bounds_gep(arr_ty, base_ptr, &[zero, idx_val], "elem")
+                                .map_err(b_err)
+                        }
+                    }
+                    Ty::Slice(elem) | Ty::SliceMut(elem) => {
+                        let fat_ty = self.fat_ptr_type();
+                        let fat = self
+                            .builder
+                            .build_load(fat_ty, base_ptr, "sl.fat")
+                            .map_err(b_err)?
+                            .into_struct_value();
+                        let data_ptr = self
+                            .builder
+                            .build_extract_value(fat, 0, "sl.p")
+                            .map_err(b_err)?
+                            .into_pointer_value();
+                        let sl_len = self
+                            .builder
+                            .build_extract_value(fat, 1, "sl.l")
+                            .map_err(b_err)?
+                            .into_int_value();
+                        let in_bounds = self
+                            .builder
+                            .build_int_compare(IntPredicate::ULT, idx_val, sl_len, "sl.ib")
+                            .map_err(b_err)?;
+                        let fn_val = self.current_fn();
+                        let ok_bb = self.ctx.append_basic_block(fn_val, "sl.ok");
+                        let oob_bb = self.ctx.append_basic_block(fn_val, "sl.oob");
+                        self.builder
+                            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+                            .map_err(b_err)?;
+                        self.builder.position_at_end(oob_bb);
+                        self.builder
+                            .build_call(self.llvm_trap, &[], "")
+                            .map_err(b_err)?;
+                        self.builder.build_unreachable().map_err(b_err)?;
+                        self.builder.position_at_end(ok_bb);
+                        let elem_ty = self.lower_ty(elem);
+                        unsafe {
+                            self.builder
+                                .build_in_bounds_gep(elem_ty, data_ptr, &[idx_val], "sl.elem")
+                                .map_err(b_err)
+                        }
+                    }
+                    _ => unreachable!(),
                 }
             }
         }
@@ -82,7 +122,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     pub(super) fn lower_expr_into(
         &mut self,
-        expr: &HirExpr,
+        expr: &'a HirExpr,
         dst: PointerValue<'ctx>,
     ) -> Result<(), CodegenError> {
         match &expr.kind {
@@ -195,7 +235,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     pub(super) fn lower_expr(
         &mut self,
-        expr: &HirExpr,
+        expr: &'a HirExpr,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         match &expr.kind {
             HirExprKind::IntLit(v) => {
@@ -229,7 +269,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_global_string_ptr(s, "str")
                     .map_err(b_err)?;
-                Ok(Some(g.as_pointer_value().into()))
+                let len = self.ctx.i64_type().const_int(s.len() as u64, false);
+                Ok(Some(self.build_fat_ptr(g.as_pointer_value(), len)?))
             }
             HirExprKind::UnitLit => Ok(None),
             HirExprKind::Place(p) => {
@@ -237,6 +278,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let ty = self.lower_ty(&p.ty);
                 let val = self.builder.build_load(ty, ptr, "ld").map_err(b_err)?;
                 Ok(Some(val))
+            }
+            HirExprKind::MoveLocal(id) => {
+                let ptr = self.locals[*id];
+                let ty = self.lower_ty(&expr.ty);
+                let val = self.builder.build_load(ty, ptr, "mv").map_err(b_err)?;
+                self.set_drop_flag(*id, false)?;
+                Ok(Some(val))
+            }
+            HirExprKind::Slice { base, start, end } => {
+                self.lower_slice(base, start.as_deref(), end.as_deref())
             }
             HirExprKind::StructLit { .. }
             | HirExprKind::EnumLit { .. }
@@ -318,33 +369,43 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             HirExprKind::Match { scrutinee, arms } => self.lower_match(&expr.ty, scrutinee, arms),
             HirExprKind::Block(b) => self.lower_block(b),
             HirExprKind::Return(val) => {
-                match val {
-                    Some(e) => {
-                        let v = self.lower_expr(e)?;
-                        if let Some(bv) = v {
-                            self.builder.build_return(Some(&bv)).map_err(b_err)?;
-                        } else {
-                            self.builder.build_return(None).map_err(b_err)?;
-                        }
-                    }
-                    None => {
+                let ret_val = match val {
+                    Some(e) => self.lower_expr(e)?,
+                    None => None,
+                };
+                if !self.current_block_terminated() {
+                    let err_cond = self.result_err_cond(ret_val)?;
+                    self.emit_cleanups_from(0, err_cond)?;
+                }
+                if !self.current_block_terminated() {
+                    if let Some(bv) = ret_val {
+                        self.builder.build_return(Some(&bv)).map_err(b_err)?;
+                    } else {
                         self.builder.build_return(None).map_err(b_err)?;
                     }
                 }
                 Ok(None)
             }
             HirExprKind::Break => {
-                let (_, exit) = *self.loop_stack.last().expect("break outside loop");
-                self.builder
-                    .build_unconditional_branch(exit)
-                    .map_err(b_err)?;
+                let loop_depth = self.nearest_loop_scope_depth();
+                self.emit_cleanups_from(loop_depth, None)?;
+                if !self.current_block_terminated() {
+                    let (_, exit) = *self.loop_stack.last().expect("break outside loop");
+                    self.builder
+                        .build_unconditional_branch(exit)
+                        .map_err(b_err)?;
+                }
                 Ok(None)
             }
             HirExprKind::Continue => {
-                let (cont, _) = *self.loop_stack.last().expect("continue outside loop");
-                self.builder
-                    .build_unconditional_branch(cont)
-                    .map_err(b_err)?;
+                let loop_depth = self.nearest_loop_scope_depth();
+                self.emit_cleanups_from(loop_depth, None)?;
+                if !self.current_block_terminated() {
+                    let (cont, _) = *self.loop_stack.last().expect("continue outside loop");
+                    self.builder
+                        .build_unconditional_branch(cont)
+                        .map_err(b_err)?;
+                }
                 Ok(None)
             }
         }
@@ -353,8 +414,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     fn lower_binary(
         &mut self,
         op: BinOp,
-        lhs: &HirExpr,
-        rhs: &HirExpr,
+        lhs: &'a HirExpr,
+        rhs: &'a HirExpr,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let l = self.lower_expr(lhs)?.unwrap();
         let r = self.lower_expr(rhs)?.unwrap();
@@ -424,7 +485,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     fn lower_call(
         &mut self,
         callee: &HirCallee,
-        args: &[HirArg],
+        args: &'a [HirArg],
         ret_ty: &Ty,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         match callee {
@@ -450,6 +511,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     let ty = self.lower_ty(&param.ty);
                                     let tmp = self.build_entry_alloca(ty, "arg.tmp")?;
                                     self.lower_expr_into(expr, tmp)?;
+                                    if matches!(param.conv, ks_syntax::ParamConv::Let)
+                                        && self.hir.ty_needs_drop(&param.ty)
+                                        && let Some(frame) = self.scope_stack.last_mut()
+                                    {
+                                        frame
+                                            .cleanups
+                                            .push(CleanupItem::DropTemp(tmp, param.ty.clone()));
+                                    }
                                     llvm_args.push(tmp.into());
                                 }
                             } else {
@@ -478,7 +547,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     fn lower_builtin_call(
         &mut self,
         builtin: &Builtin,
-        args: &[HirArg],
+        args: &'a [HirArg],
         ret_ty: &Ty,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         match builtin {
@@ -559,13 +628,26 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             Builtin::PrintStr => {
                 let HirArg::Value(val_e) = &args[0] else { unreachable!() };
-                let val = self.lower_expr(val_e)?.unwrap();
+                let val = self.lower_expr(val_e)?.unwrap().into_struct_value();
+                let s_ptr = self
+                    .builder
+                    .build_extract_value(val, 0, "ps.p")
+                    .map_err(b_err)?;
+                let s_len = self
+                    .builder
+                    .build_extract_value(val, 1, "ps.l")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let len_i32 = self
+                    .builder
+                    .build_int_truncate(s_len, self.ctx.i32_type(), "ps.l32")
+                    .map_err(b_err)?;
                 let fmt = match self.fmt_str {
                     Some(p) => p,
                     None => {
                         let g = self
                             .builder
-                            .build_global_string_ptr("%s", "fmt_str")
+                            .build_global_string_ptr("%.*s", "fmt_str")
                             .map_err(b_err)?;
                         let p = g.as_pointer_value();
                         self.fmt_str = Some(p);
@@ -573,7 +655,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 };
                 self.builder
-                    .build_call(self.printf, &[fmt.into(), val.into()], "")
+                    .build_call(self.printf, &[fmt.into(), len_i32.into(), s_ptr.into()], "")
                     .map_err(b_err)?;
                 Ok(None)
             }
@@ -599,10 +681,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::IoWriteFile => self.lower_io_write_file(args),
             Builtin::IoReadFile => self.lower_io_read_file(args, ret_ty),
             Builtin::IoReadLine => self.lower_io_read_line(ret_ty),
+            other => self.lower_stage2_builtin(other, args),
         }
     }
 
-    fn lower_arg_i64(&mut self, args: &[HirArg]) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+    fn lower_arg_i64(&mut self, args: &'a [HirArg]) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let HirArg::Value(idx_e) = &args[0] else { unreachable!() };
         let HirArg::Value(def_e) = &args[1] else { unreachable!() };
         let idx = self.lower_expr(idx_e)?.unwrap().into_int_value();

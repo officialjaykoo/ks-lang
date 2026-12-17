@@ -26,6 +26,9 @@ Generated from `crates/ks_syntax/src/diag.rs` via `ksc explain --list --markdown
 | [E0020](#e0020) | Module or item not found |
 | [E0021](#e0021) | Private item access |
 | [E0022](#e0022) | Invalid operator or numeric conversion |
+| [E0023](#e0023) | Invalid defer or errdefer usage |
+| [E0024](#e0024) | Second-class view escape |
+| [E0025](#e0025) | Invalid Drop or internal intrinsic usage |
 
 ## E0001
 
@@ -270,3 +273,29 @@ An operator or numeric conversion method is not valid for the given type.
 Use `.to_T()` for lossless conversions, `.try_to_T()` for checked conversions
 returning `Option[T]`, `.wrapping_to_T()` for bit truncation, and
 `.truncated_to_T()` for saturating float-to-int conversions.
+
+## E0023
+
+**Invalid defer or errdefer usage**
+
+`return`, `?`, `break`, and `continue` are not allowed inside `defer` or
+`errdefer` blocks because cleanup code must run to completion when exiting
+the enclosing scope. `errdefer` may only be used in a function returning
+`Result[T, E]`.
+
+## E0024
+
+**Second-class view escape**
+
+`Slice[T]`, `SliceMut[T]`, and `Str` are second-class borrowed views: they may
+be passed as function parameters or used in local expressions, but cannot be
+stored in struct fields or returned from functions (use owned `List[T]` or
+`String` instead).
+
+## E0025
+
+**Invalid Drop or internal intrinsic usage**
+
+`Drop.drop` is invoked automatically at scope exit in reverse declaration order
+and cannot be called directly. A `Drop` type cannot be `Copy`, and compiler
+memory intrinsics (`__mem_*`) are restricted to the standard library prelude.

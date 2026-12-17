@@ -1,0 +1,696 @@
+use inkwell::builder::Builder;
+use inkwell::context::Context;
+use inkwell::module::{Linkage, Module};
+use inkwell::types::BasicType;
+use inkwell::values::{BasicValueEnum, FunctionValue, IntValue};
+use inkwell::{AddressSpace, IntPredicate};
+
+use ks_sema::{Builtin, HirArg, HirExpr, Ty};
+
+use crate::CodegenError;
+
+use super::{b_err, Lowerer};
+
+/// Swappable allocator hooks emitted into the LLVM module.
+/// Stage 3 can swap the underlying calls (e.g. mimalloc) in this single place.
+pub(super) struct AllocFns<'ctx> {
+    pub(super) alloc: FunctionValue<'ctx>,
+    pub(super) realloc: FunctionValue<'ctx>,
+    pub(super) dealloc: FunctionValue<'ctx>,
+}
+
+pub(super) fn emit_allocator_fns<'ctx>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+    builder: &Builder<'ctx>,
+    malloc: FunctionValue<'ctx>,
+    realloc: FunctionValue<'ctx>,
+    free: FunctionValue<'ctx>,
+    llvm_trap: FunctionValue<'ctx>,
+) -> Result<AllocFns<'ctx>, CodegenError> {
+    let ptr_t = ctx.ptr_type(AddressSpace::default());
+    let i64_t = ctx.i64_type();
+    let void_t = ctx.void_type();
+
+    // __ks_alloc(size: i64, align: i64) -> ptr
+    let alloc_fn = module.add_function(
+        "__ks_alloc",
+        ptr_t.fn_type(&[i64_t.into(), i64_t.into()], false),
+        Some(Linkage::Private),
+    );
+    {
+        let entry = ctx.append_basic_block(alloc_fn, "entry");
+        let zero_bb = ctx.append_basic_block(alloc_fn, "zero");
+        let nonzero_bb = ctx.append_basic_block(alloc_fn, "nonzero");
+        let oom_bb = ctx.append_basic_block(alloc_fn, "oom");
+        let ok_bb = ctx.append_basic_block(alloc_fn, "ok");
+
+        builder.position_at_end(entry);
+        let size = alloc_fn.get_nth_param(0).unwrap().into_int_value();
+        let align = alloc_fn.get_nth_param(1).unwrap().into_int_value();
+        let is_zero = builder
+            .build_int_compare(IntPredicate::EQ, size, i64_t.const_zero(), "is_zero")
+            .map_err(b_err)?;
+        builder
+            .build_conditional_branch(is_zero, zero_bb, nonzero_bb)
+            .map_err(b_err)?;
+
+        builder.position_at_end(zero_bb);
+        let dangling = builder
+            .build_int_to_ptr(align, ptr_t, "dangling")
+            .map_err(b_err)?;
+        builder.build_return(Some(&dangling)).map_err(b_err)?;
+
+        builder.position_at_end(nonzero_bb);
+        let p = builder
+            .build_call(malloc, &[size.into()], "raw")
+            .map_err(b_err)?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let is_null = builder.build_is_null(p, "is_null").map_err(b_err)?;
+        builder
+            .build_conditional_branch(is_null, oom_bb, ok_bb)
+            .map_err(b_err)?;
+
+        builder.position_at_end(oom_bb);
+        builder.build_call(llvm_trap, &[], "").map_err(b_err)?;
+        builder.build_unreachable().map_err(b_err)?;
+
+        builder.position_at_end(ok_bb);
+        builder.build_return(Some(&p)).map_err(b_err)?;
+    }
+
+    // __ks_dealloc(ptr: ptr, size: i64, align: i64) -> void
+    let dealloc_fn = module.add_function(
+        "__ks_dealloc",
+        void_t.fn_type(&[ptr_t.into(), i64_t.into(), i64_t.into()], false),
+        Some(Linkage::Private),
+    );
+    {
+        let entry = ctx.append_basic_block(dealloc_fn, "entry");
+        let do_free = ctx.append_basic_block(dealloc_fn, "do_free");
+        let done = ctx.append_basic_block(dealloc_fn, "done");
+
+        builder.position_at_end(entry);
+        let p = dealloc_fn.get_nth_param(0).unwrap().into_pointer_value();
+        let size = dealloc_fn.get_nth_param(1).unwrap().into_int_value();
+        let non_zero = builder
+            .build_int_compare(IntPredicate::NE, size, i64_t.const_zero(), "nz")
+            .map_err(b_err)?;
+        let non_null = builder.build_is_not_null(p, "nn").map_err(b_err)?;
+        let should_free = builder
+            .build_and(non_zero, non_null, "should_free")
+            .map_err(b_err)?;
+        builder
+            .build_conditional_branch(should_free, do_free, done)
+            .map_err(b_err)?;
+
+        builder.position_at_end(do_free);
+        builder.build_call(free, &[p.into()], "").map_err(b_err)?;
+        builder.build_unconditional_branch(done).map_err(b_err)?;
+
+        builder.position_at_end(done);
+        builder.build_return(None).map_err(b_err)?;
+    }
+
+    // __ks_realloc(ptr: ptr, old_size: i64, new_size: i64, align: i64) -> ptr
+    let realloc_fn = module.add_function(
+        "__ks_realloc",
+        ptr_t.fn_type(&[ptr_t.into(), i64_t.into(), i64_t.into(), i64_t.into()], false),
+        Some(Linkage::Private),
+    );
+    {
+        let entry = ctx.append_basic_block(realloc_fn, "entry");
+        let old_zero = ctx.append_basic_block(realloc_fn, "old_zero");
+        let check_new = ctx.append_basic_block(realloc_fn, "check_new");
+        let new_zero = ctx.append_basic_block(realloc_fn, "new_zero");
+        let do_realloc = ctx.append_basic_block(realloc_fn, "do_realloc");
+        let oom_bb = ctx.append_basic_block(realloc_fn, "oom");
+        let ok_bb = ctx.append_basic_block(realloc_fn, "ok");
+
+        builder.position_at_end(entry);
+        let p = realloc_fn.get_nth_param(0).unwrap().into_pointer_value();
+        let old_sz = realloc_fn.get_nth_param(1).unwrap().into_int_value();
+        let new_sz = realloc_fn.get_nth_param(2).unwrap().into_int_value();
+        let align = realloc_fn.get_nth_param(3).unwrap().into_int_value();
+
+        let is_old_zero = builder
+            .build_int_compare(IntPredicate::EQ, old_sz, i64_t.const_zero(), "old_z")
+            .map_err(b_err)?;
+        builder
+            .build_conditional_branch(is_old_zero, old_zero, check_new)
+            .map_err(b_err)?;
+
+        builder.position_at_end(old_zero);
+        let fresh = builder
+            .build_call(alloc_fn, &[new_sz.into(), align.into()], "fresh")
+            .map_err(b_err)?
+            .try_as_basic_value()
+            .basic()
+            .unwrap();
+        builder.build_return(Some(&fresh)).map_err(b_err)?;
+
+        builder.position_at_end(check_new);
+        let is_new_zero = builder
+            .build_int_compare(IntPredicate::EQ, new_sz, i64_t.const_zero(), "new_z")
+            .map_err(b_err)?;
+        builder
+            .build_conditional_branch(is_new_zero, new_zero, do_realloc)
+            .map_err(b_err)?;
+
+        builder.position_at_end(new_zero);
+        builder
+            .build_call(dealloc_fn, &[p.into(), old_sz.into(), align.into()], "")
+            .map_err(b_err)?;
+        let dangling = builder
+            .build_int_to_ptr(align, ptr_t, "dangling")
+            .map_err(b_err)?;
+        builder.build_return(Some(&dangling)).map_err(b_err)?;
+
+        builder.position_at_end(do_realloc);
+        let np = builder
+            .build_call(realloc, &[p.into(), new_sz.into()], "raw_r")
+            .map_err(b_err)?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let is_null = builder.build_is_null(np, "is_null").map_err(b_err)?;
+        builder
+            .build_conditional_branch(is_null, oom_bb, ok_bb)
+            .map_err(b_err)?;
+
+        builder.position_at_end(oom_bb);
+        builder.build_call(llvm_trap, &[], "").map_err(b_err)?;
+        builder.build_unreachable().map_err(b_err)?;
+
+        builder.position_at_end(ok_bb);
+        builder.build_return(Some(&np)).map_err(b_err)?;
+    }
+
+    Ok(AllocFns {
+        alloc: alloc_fn,
+        realloc: realloc_fn,
+        dealloc: dealloc_fn,
+    })
+}
+
+impl<'a, 'ctx> Lowerer<'a, 'ctx> {
+    pub(super) fn ty_size_i64(&self, ty: &Ty) -> IntValue<'ctx> {
+        let lty = self.lower_ty(ty);
+        lty.size_of()
+            .unwrap_or_else(|| self.ctx.i64_type().const_int(1, false))
+    }
+
+    pub(super) fn lower_stage2_builtin(
+        &mut self,
+        builtin: &Builtin,
+        args: &'a [HirArg],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let align = i64_t.const_int(16, false);
+
+        match builtin {
+            Builtin::MemSizeOf(ty) => Ok(Some(self.ty_size_i64(ty).into())),
+            Builtin::MemAlloc(ty) => {
+                let HirArg::Value(cnt_e) = &args[0] else {
+                    unreachable!();
+                };
+                let count = self.lower_expr(cnt_e)?.unwrap().into_int_value();
+                let elem_sz = self.ty_size_i64(ty);
+                let total = self
+                    .builder
+                    .build_int_mul(count, elem_sz, "alloc.bytes")
+                    .map_err(b_err)?;
+                let ptr = self
+                    .builder
+                    .build_call(self.alloc_fns.alloc, &[total.into(), align.into()], "alloc")
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                let addr = self
+                    .builder
+                    .build_ptr_to_int(ptr, i64_t, "addr")
+                    .map_err(b_err)?;
+                Ok(Some(addr.into()))
+            }
+            Builtin::MemRealloc(ty) => {
+                let (HirArg::Value(p_e), HirArg::Value(o_e), HirArg::Value(n_e)) =
+                    (&args[0], &args[1], &args[2])
+                else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let old_c = self.lower_expr(o_e)?.unwrap().into_int_value();
+                let new_c = self.lower_expr(n_e)?.unwrap().into_int_value();
+                let elem_sz = self.ty_size_i64(ty);
+                let old_b = self
+                    .builder
+                    .build_int_mul(old_c, elem_sz, "old.bytes")
+                    .map_err(b_err)?;
+                let new_b = self
+                    .builder
+                    .build_int_mul(new_c, elem_sz, "new.bytes")
+                    .map_err(b_err)?;
+                let ptr = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "p")
+                    .map_err(b_err)?;
+                let np = self
+                    .builder
+                    .build_call(
+                        self.alloc_fns.realloc,
+                        &[ptr.into(), old_b.into(), new_b.into(), align.into()],
+                        "realloc",
+                    )
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                let naddr = self
+                    .builder
+                    .build_ptr_to_int(np, i64_t, "naddr")
+                    .map_err(b_err)?;
+                Ok(Some(naddr.into()))
+            }
+            Builtin::MemDealloc(ty) => {
+                let (HirArg::Value(p_e), HirArg::Value(c_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let count = self.lower_expr(c_e)?.unwrap().into_int_value();
+                let elem_sz = self.ty_size_i64(ty);
+                let total = self
+                    .builder
+                    .build_int_mul(count, elem_sz, "free.bytes")
+                    .map_err(b_err)?;
+                let ptr = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "p")
+                    .map_err(b_err)?;
+                self.builder
+                    .build_call(
+                        self.alloc_fns.dealloc,
+                        &[ptr.into(), total.into(), align.into()],
+                        "",
+                    )
+                    .map_err(b_err)?;
+                Ok(None)
+            }
+            Builtin::MemRead(ty) => {
+                let (HirArg::Value(p_e), HirArg::Value(i_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let base_ptr = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "p")
+                    .map_err(b_err)?;
+                let elem_ty = self.lower_ty(ty);
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_gep(elem_ty, base_ptr, &[idx], "ep")
+                        .map_err(b_err)?
+                };
+                let val = self
+                    .builder
+                    .build_load(elem_ty, elem_ptr, "mread")
+                    .map_err(b_err)?;
+                Ok(Some(val))
+            }
+            Builtin::MemWrite(ty) => {
+                let (HirArg::Value(p_e), HirArg::Value(i_e), HirArg::Value(v_e)) =
+                    (&args[0], &args[1], &args[2])
+                else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let base_ptr = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "p")
+                    .map_err(b_err)?;
+                let elem_ty = self.lower_ty(ty);
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_gep(elem_ty, base_ptr, &[idx], "ep")
+                        .map_err(b_err)?
+                };
+                self.lower_expr_into(v_e, elem_ptr)?;
+                Ok(None)
+            }
+            Builtin::MemDropInPlace(ty) => {
+                let (HirArg::Value(p_e), HirArg::Value(i_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                if self.hir.ty_needs_drop(ty) {
+                    let base_ptr = self
+                        .builder
+                        .build_int_to_ptr(addr, ptr_t, "p")
+                        .map_err(b_err)?;
+                    let elem_ty = self.lower_ty(ty);
+                    let elem_ptr = unsafe {
+                        self.builder
+                            .build_gep(elem_ty, base_ptr, &[idx], "ep")
+                            .map_err(b_err)?
+                    };
+                    self.emit_drop_in_place(elem_ptr, ty)?;
+                }
+                Ok(None)
+            }
+            Builtin::MemForget(_) => {
+                let HirArg::Value(v_e) = &args[0] else {
+                    unreachable!();
+                };
+                let _ = self.lower_expr(v_e)?;
+                Ok(None)
+            }
+            Builtin::MemCopyNonoverlapping(ty) | Builtin::MemCopy(ty) => {
+                let (HirArg::Value(s_e), HirArg::Value(d_e), HirArg::Value(c_e)) =
+                    (&args[0], &args[1], &args[2])
+                else {
+                    unreachable!();
+                };
+                let s_addr = self.lower_expr(s_e)?.unwrap().into_int_value();
+                let d_addr = self.lower_expr(d_e)?.unwrap().into_int_value();
+                let count = self.lower_expr(c_e)?.unwrap().into_int_value();
+                let elem_sz = self.ty_size_i64(ty);
+                let bytes = self
+                    .builder
+                    .build_int_mul(count, elem_sz, "copy.bytes")
+                    .map_err(b_err)?;
+                let s_ptr = self
+                    .builder
+                    .build_int_to_ptr(s_addr, ptr_t, "sp")
+                    .map_err(b_err)?;
+                let d_ptr = self
+                    .builder
+                    .build_int_to_ptr(d_addr, ptr_t, "dp")
+                    .map_err(b_err)?;
+                if matches!(builtin, Builtin::MemCopyNonoverlapping(_)) {
+                    self.builder
+                        .build_memcpy(d_ptr, 1, s_ptr, 1, bytes)
+                        .map_err(b_err)?;
+                } else {
+                    self.builder
+                        .build_memmove(d_ptr, 1, s_ptr, 1, bytes)
+                        .map_err(b_err)?;
+                }
+                Ok(None)
+            }
+            Builtin::MemZero(ty) => {
+                let (HirArg::Value(p_e), HirArg::Value(c_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let count = self.lower_expr(c_e)?.unwrap().into_int_value();
+                let elem_sz = self.ty_size_i64(ty);
+                let bytes = self
+                    .builder
+                    .build_int_mul(count, elem_sz, "zero.bytes")
+                    .map_err(b_err)?;
+                let ptr = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "zp")
+                    .map_err(b_err)?;
+                self.builder
+                    .build_memset(ptr, 1, self.ctx.i8_type().const_zero(), bytes)
+                    .map_err(b_err)?;
+                Ok(None)
+            }
+            Builtin::StrPtr | Builtin::SlicePtr(_) | Builtin::SliceMutPtr(_) => {
+                let HirArg::Value(v_e) = &args[0] else {
+                    unreachable!();
+                };
+                let fat = self.lower_expr(v_e)?.unwrap().into_struct_value();
+                let ptr = self
+                    .builder
+                    .build_extract_value(fat, 0, "fat.ptr")
+                    .map_err(b_err)?
+                    .into_pointer_value();
+                let addr = self
+                    .builder
+                    .build_ptr_to_int(ptr, i64_t, "fat.addr")
+                    .map_err(b_err)?;
+                Ok(Some(addr.into()))
+            }
+            Builtin::StrLen | Builtin::SliceLen(_) | Builtin::SliceMutLen(_) => {
+                let HirArg::Value(v_e) = &args[0] else {
+                    unreachable!();
+                };
+                let fat = self.lower_expr(v_e)?.unwrap().into_struct_value();
+                let len = self
+                    .builder
+                    .build_extract_value(fat, 1, "fat.len")
+                    .map_err(b_err)?;
+                Ok(Some(len))
+            }
+            Builtin::StrFromParts
+            | Builtin::SliceFromParts(_)
+            | Builtin::SliceMutFromParts(_) => {
+                let (HirArg::Value(p_e), HirArg::Value(l_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let len = self.lower_expr(l_e)?.unwrap().into_int_value();
+                let ptr = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "fp")
+                    .map_err(b_err)?;
+                let fat_ty = self.fat_ptr_type();
+                let mut fat = fat_ty.get_undef();
+                fat = self
+                    .builder
+                    .build_insert_value(fat, ptr, 0, "fat0")
+                    .map_err(b_err)?
+                    .into_struct_value();
+                fat = self
+                    .builder
+                    .build_insert_value(fat, len, 1, "fat1")
+                    .map_err(b_err)?
+                    .into_struct_value();
+                Ok(Some(fat.into()))
+            }
+            Builtin::BitAndU64 | Builtin::BitAndU8 => {
+                let (l, r) = self.lower_two_ints(args)?;
+                Ok(Some(self.builder.build_and(l, r, "band").map_err(b_err)?.into()))
+            }
+            Builtin::BitOrU64 | Builtin::BitOrU8 => {
+                let (l, r) = self.lower_two_ints(args)?;
+                Ok(Some(self.builder.build_or(l, r, "bor").map_err(b_err)?.into()))
+            }
+            Builtin::BitXorU64 => {
+                let (l, r) = self.lower_two_ints(args)?;
+                Ok(Some(self.builder.build_xor(l, r, "bxor").map_err(b_err)?.into()))
+            }
+            Builtin::BitShlU64 | Builtin::BitShlU8 => {
+                let (l, r) = self.lower_two_ints(args)?;
+                Ok(Some(
+                    self.builder.build_left_shift(l, r, "shl").map_err(b_err)?.into(),
+                ))
+            }
+            Builtin::BitShrU64 | Builtin::BitShrU8 => {
+                let (l, r) = self.lower_two_ints(args)?;
+                Ok(Some(
+                    self.builder
+                        .build_right_shift(l, r, false, "lshr")
+                        .map_err(b_err)?
+                        .into(),
+                ))
+            }
+            Builtin::WrappingMulU64 => {
+                let (l, r) = self.lower_two_ints(args)?;
+                Ok(Some(
+                    self.builder.build_int_mul(l, r, "wmul").map_err(b_err)?.into(),
+                ))
+            }
+            Builtin::WrappingAddU64 => {
+                let (l, r) = self.lower_two_ints(args)?;
+                Ok(Some(
+                    self.builder.build_int_add(l, r, "wadd").map_err(b_err)?.into(),
+                ))
+            }
+            Builtin::Abort => {
+                self.builder.build_call(self.llvm_trap, &[], "").map_err(b_err)?;
+                self.builder.build_unreachable().map_err(b_err)?;
+                Ok(None)
+            }
+            _ => unreachable!("unexpected builtin in lower_stage2_builtin: {builtin:?}"),
+        }
+    }
+
+    fn lower_two_ints(
+        &mut self,
+        args: &'a [HirArg],
+    ) -> Result<(IntValue<'ctx>, IntValue<'ctx>), CodegenError> {
+        let (HirArg::Value(le), HirArg::Value(re)) = (&args[0], &args[1]) else {
+            unreachable!();
+        };
+        let l = self.lower_expr(le)?.unwrap().into_int_value();
+        let r = self.lower_expr(re)?.unwrap().into_int_value();
+        Ok((l, r))
+    }
+
+    /// Lowers sub-slicing (`xs[a..b]`) on `Array[T, N]`, `Slice[T]`, `SliceMut[T]`, or `Str`.
+    pub(super) fn lower_slice(
+        &mut self,
+        base: &'a HirExpr,
+        start: Option<&'a HirExpr>,
+        end: Option<&'a HirExpr>,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        let i8_t = self.ctx.i8_type();
+
+        let (data_ptr, total_len, elem_ty, is_str) = match &base.ty {
+            Ty::Array { elem, len } => {
+                let arr_ptr = if let ks_sema::HirExprKind::Place(p) = &base.kind {
+                    self.lower_place_ptr(p)?
+                } else {
+                    let aty = self.lower_ty(&base.ty);
+                    let tmp = self.build_entry_alloca(aty, "sarr.tmp")?;
+                    self.lower_expr_into(base, tmp)?;
+                    tmp
+                };
+                (
+                    arr_ptr,
+                    i64_t.const_int(*len as u64, false),
+                    self.lower_ty(elem),
+                    false,
+                )
+            }
+            Ty::Slice(elem) | Ty::SliceMut(elem) => {
+                let fat = self.lower_expr(base)?.unwrap().into_struct_value();
+                let p = self
+                    .builder
+                    .build_extract_value(fat, 0, "sl.p")
+                    .map_err(b_err)?
+                    .into_pointer_value();
+                let l = self
+                    .builder
+                    .build_extract_value(fat, 1, "sl.l")
+                    .map_err(b_err)?
+                    .into_int_value();
+                (p, l, self.lower_ty(elem), false)
+            }
+            Ty::Str => {
+                let fat = self.lower_expr(base)?.unwrap().into_struct_value();
+                let p = self
+                    .builder
+                    .build_extract_value(fat, 0, "str.p")
+                    .map_err(b_err)?
+                    .into_pointer_value();
+                let l = self
+                    .builder
+                    .build_extract_value(fat, 1, "str.l")
+                    .map_err(b_err)?
+                    .into_int_value();
+                (p, l, i8_t.into(), true)
+            }
+            _ => unreachable!("unsupported slice base type"),
+        };
+
+        let s_val = match start {
+            Some(se) => self.lower_expr(se)?.unwrap().into_int_value(),
+            None => i64_t.const_zero(),
+        };
+        let e_val = match end {
+            Some(ee) => self.lower_expr(ee)?.unwrap().into_int_value(),
+            None => total_len,
+        };
+
+        // Bounds check: s <= e && e <= total_len
+        let s_le_e = self
+            .builder
+            .build_int_compare(IntPredicate::ULE, s_val, e_val, "s_le_e")
+            .map_err(b_err)?;
+        let e_le_len = self
+            .builder
+            .build_int_compare(IntPredicate::ULE, e_val, total_len, "e_le_len")
+            .map_err(b_err)?;
+        let in_bounds = self
+            .builder
+            .build_and(s_le_e, e_le_len, "slice.ok")
+            .map_err(b_err)?;
+
+        let fn_val = self.current_fn();
+        let ok_bb = self.ctx.append_basic_block(fn_val, "slice.ok");
+        let oob_bb = self.ctx.append_basic_block(fn_val, "slice.oob");
+        self.builder
+            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+            .map_err(b_err)?;
+        self.builder.position_at_end(oob_bb);
+        self.builder.build_call(self.llvm_trap, &[], "").map_err(b_err)?;
+        self.builder.build_unreachable().map_err(b_err)?;
+
+        self.builder.position_at_end(ok_bb);
+        if is_str {
+            // SPEC §10.4: abort if start or end is not on a UTF-8 char boundary.
+            for bound in [s_val, e_val] {
+                let not_end = self
+                    .builder
+                    .build_int_compare(IntPredicate::ULT, bound, total_len, "utf8.ne")
+                    .map_err(b_err)?;
+                let chk_bb = self.ctx.append_basic_block(fn_val, "utf8.chk");
+                let cont_bb = self.ctx.append_basic_block(fn_val, "utf8.ok");
+                let bad_bb = self.ctx.append_basic_block(fn_val, "utf8.bad");
+                self.builder
+                    .build_conditional_branch(not_end, chk_bb, cont_bb)
+                    .map_err(b_err)?;
+
+                self.builder.position_at_end(chk_bb);
+                let bp = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(i8_t, data_ptr, &[bound], "utf8.bp")
+                        .map_err(b_err)?
+                };
+                let b = self
+                    .builder
+                    .build_load(i8_t, bp, "utf8.b")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let masked = self
+                    .builder
+                    .build_and(b, i8_t.const_int(0xC0, false), "utf8.m")
+                    .map_err(b_err)?;
+                let is_cont = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        masked,
+                        i8_t.const_int(0x80, false),
+                        "utf8.cont",
+                    )
+                    .map_err(b_err)?;
+                self.builder
+                    .build_conditional_branch(is_cont, bad_bb, cont_bb)
+                    .map_err(b_err)?;
+
+                self.builder.position_at_end(bad_bb);
+                self.builder.build_call(self.llvm_trap, &[], "").map_err(b_err)?;
+                self.builder.build_unreachable().map_err(b_err)?;
+
+                self.builder.position_at_end(cont_bb);
+            }
+        }
+
+        let new_ptr = unsafe {
+            self.builder
+                .build_in_bounds_gep(elem_ty, data_ptr, &[s_val], "slice.p")
+                .map_err(b_err)?
+        };
+        let new_len = self
+            .builder
+            .build_int_sub(e_val, s_val, "slice.len")
+            .map_err(b_err)?;
+        Ok(Some(self.build_fat_ptr(new_ptr, new_len)?))
+    }
+}

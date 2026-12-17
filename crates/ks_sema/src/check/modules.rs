@@ -19,6 +19,8 @@ pub struct SourceModule {
 pub(super) enum TargetKey {
     Named(usize, String),
     Primitive(&'static str),
+    Slice,
+    SliceMut,
 }
 
 impl TargetKey {
@@ -35,6 +37,8 @@ impl TargetKey {
                 let (m, n, _) = &mono.enum_origin[*id];
                 Some(TargetKey::Named(*m, n.clone()))
             }
+            Ty::Slice(_) => Some(TargetKey::Slice),
+            Ty::SliceMut(_) => Some(TargetKey::SliceMut),
             _ => None,
         }
     }
@@ -43,13 +47,15 @@ impl TargetKey {
         match self {
             TargetKey::Named(_, n) => n,
             TargetKey::Primitive(p) => p,
+            TargetKey::Slice => "Slice",
+            TargetKey::SliceMut => "SliceMut",
         }
     }
 
     pub(super) fn is_foreign_to_package(&self) -> bool {
         match self {
             TargetKey::Named(m, _) => *m == PRELUDE_MOD,
-            TargetKey::Primitive(_) => true,
+            TargetKey::Primitive(_) | TargetKey::Slice | TargetKey::SliceMut => true,
         }
     }
 }
@@ -236,10 +242,16 @@ impl<'a> MonoContext<'a> {
         name: &str,
         span: Span,
     ) -> Result<TargetKey, SemaError> {
-        if qualifier.is_none()
-            && let Some(p) = Ty::from_primitive_name(name).and_then(|t| t.primitive_name())
-        {
-            return Ok(TargetKey::Primitive(p));
+        if qualifier.is_none() {
+            if name == "Slice" {
+                return Ok(TargetKey::Slice);
+            }
+            if name == "SliceMut" {
+                return Ok(TargetKey::SliceMut);
+            }
+            if let Some(p) = Ty::from_primitive_name(name).and_then(|t| t.primitive_name()) {
+                return Ok(TargetKey::Primitive(p));
+            }
         }
         match self.resolve_type_target(from_mod, qualifier, name, span)? {
             Some(ResolvedTypeTarget::Struct(m, n)) | Some(ResolvedTypeTarget::Enum(m, n)) => {

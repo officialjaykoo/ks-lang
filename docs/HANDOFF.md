@@ -4,21 +4,24 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 1 is DONE (milestone 10, user documentation, 2026-12-17).**
-  - Wrote the 12-chapter user guide under `docs/guide/` (`01-getting-started.md` through `12-testing.md`, plus `docs/guide/README.md`) with 17 runnable examples (including a multi-file module example).
-  - Added `crates/ksc/tests/doc_examples.rs`, which extracts and executes every `ks` code block in `docs/guide/` via `ksc test` / `ksc run` and verifies `docs/errors.md` matches `ksc explain --list --markdown`.
-  - Bug found & fixed via doc examples: `ks_sema/src/check/patterns.rs` previously rejected exhaustive tuple matches (`match (true, 5) { (true, n) => ..., (false, n) => ... }`); upgraded `check_exhaustiveness` to recursive Maranget-style matrix specialization for tuples.
-  - Added `ksc explain --list --markdown`, generated `docs/errors.md` from `crates/ks_syntax/src/diag.rs`, and linked both the User Guide and Error Code Index from `README.md`.
-- **Tests:** `smoke` (1), `stage1_nbody` (5), `stage1_bench` (5), `stage1_features` (7), `stage1_generics` (2), `stage1_traits` (4), `stage1_modules` (2), `stage1_m9` (3), `doc_examples` (2) — all pass.
+- **Stage 2, milestone 1 — heap memory is DONE (2026-12-17).**
+  - **Destructors, drop flags, `defer`/`errdefer`:** Implemented `Drop` (`fn drop(inout self)`) with automatic reverse-order scope destruction, recursive structural drop (structs, enums, tuples, arrays), per-local stack `i1` drop flags (cleared on move, checked on overwrite/scope exit so conditionally moved values drop at most once), and Zig-style `defer` / `errdefer` interleaved with local drops across normal exit, `return`, `?`, `break`, and `continue`.
+  - **Move-by-default & `Copyable`:** Non-`Copy` (`Drop`) types move by default; `.copy()` dispatches through `Copyable` for deep copies. Direct `.drop()` calls (`E0025`), duplicate `Drop` impls (`E0017`), use-after-move (`E0011`), and moving non-`Copy` payloads out of borrowed `let` parameters in `match` are compile errors.
+  - **Swappable allocator layer & prelude-only memory intrinsics:** Added `__ks_alloc`/`__ks_realloc`/`__ks_dealloc` in `crates/ks_codegen/src/lower/alloc.rs` (currently backed by C `malloc`/`realloc`/`free` with OOM abort and portable zero-size handling; Stage 3 can swap in `mimalloc` in one place) and prelude-only compiler intrinsics (`__mem_*`, `__str_*`, `__slice_*`, `__bit_*`, `__wrapping_*`, `__abort`) rejected in user code (`E0025`).
+  - **Containers & second-class views (in modular KS-Lang stdlib under `crates/ks_sema/src/std/`):**
+    - `Box[T]`, `List[T]` (Rust `Vec` doubling growth: initial cap 4, `cap * 2`), `Bytes`, `String` (with RFC 3629 UTF-8 validation in `try_from_utf8` and UTF-8 char boundary checks on slicing/truncation), `Map[K, V]` & `Set[T]` (SwissTable-inspired 1-byte control-tag array with 7/8 max load factor and FNV-1a + SplitMix64 hashing).
+    - `Str`, `Slice[T]`, and `SliceMut[T]` lowered as 16-byte `{ ptr, i64 }` fat pointers passed by value (no `noalias` on slice struct). Second-class escape checks (`E0024`) reject `Slice`/`SliceMut` in struct/enum fields, tuples, arrays, and user return types, and reject `Str` in user struct fields.
+  - **Docs & tests:** Added Chapter 13 (`docs/guide/13-heap-memory.md`), regenerated `docs/errors.md` (`E0023`–`E0025`), recorded design decisions in `docs/DECISIONS.md` and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_heap.rs` (7 tests covering runtime behavior, drop order/flags, `defer`/`errdefer`, all containers/views, UTF-8 abort, and all rejection cases).
+- **Tests:** `smoke` (1), `stage1_features` (7), `stage1_generics` (2), `stage1_traits` (4), `stage1_modules` (2), `stage1_m9` (3), `doc_examples` (2, 13 guide chapters), `stage2_heap` (7) — all pass. Every source file under `crates/` is under 800 lines.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
-## Next steps (Stage 2 starting points)
+## Next steps (Stage 2 remaining milestones)
 
-1. **Stage 2, milestone 1 — low-level foundation:** `unsafe { }`, raw pointers `*T`, C FFI (`extern "C" fn`, `@export("name")`, `@c` layout), `Drop` trait (reverse declaration order), and `defer` / `errdefer`.
-2. **Stage 2, milestone 2 — heap containers & strings:** `Box[T]`, `List[T]`, `String`/`Str`/`Bytes`, `Slice[T]`/`SliceMut[T]`, `Map[K, V]`, `Set[T]`, `f"..."` formatting (`Show`/`Debug`), and `env.args()` (retiring stage 1 temporary builtins).
-3. **Stage 2, milestone 3 — memory safety & regions:** `Rc[T]`/`Arc[T]` (copy-on-write, plus Stage 2 `noalias` soundness rules & tests for shared/slice/FFI pointers), `region r { }` with escape checking, and `Pool[T]`.
-4. **Stage 2, milestone 4 — closures, concurrency & benchmarks:** non-escaping closures + `Box[fn(..)]`, `Iter` + adapters, `comptime`, `@derive`, threads/`Mutex`/`RwLock`/`Atomic`, `par for` (closes multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), `task_group`, and Stage 2 benchmarks (`binary-trees`, `k-nucleotide`, `fasta`, `aliasing-kernel`, `graph BFS`, `JSON`).
-5. **Allocator benchmark:** mimalloc vs. system allocator using `binary-trees` and hashmap workload.
+1. **Stage 2, milestone 2:** closures (non-escaping by default, `Box[fn(..)]` to escape), `Iter` + adapters, `f"..."` formatting (`Show`/`Debug`), `@derive`, `comptime`, and `env.args()` (retiring stage 1 temporary builtins).
+2. **Stage 2, milestone 3:** `unsafe { }`, `*T`, `extern "C" fn` / `@export("name")` / `@c` layout, plus the Stage 2 `noalias` rule and tests from `docs/DECISIONS.md`.
+3. **Stage 2, milestone 4:** threads, `Mutex`/`RwLock`/`Atomic`, `par for`, `task_group`, then the first full benchmark run.
+4. **Stage 2, milestone 5:** `Rc[T]`/`Arc[T]` (copy-on-write), `region r { }` with escape checking, `Pool[T]`, and `aliasing-kernel`.
+5. **Allocator benchmark (Stage 3):** mimalloc vs. system allocator using `binary-trees` and hashmap workload (single-file swap in `crates/ks_codegen/src/lower/alloc.rs`).
 
 ## Open questions for J
 
@@ -34,6 +37,13 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 2, milestone 1 — heap memory (`Drop`, drop flags, `defer`/`errdefer`, containers, slices)
+- **Syntax & diagnostics (`ks_syntax`):** Added `defer` / `errdefer` statements, slice range expressions (`xs[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`), and error codes `E0023`–`E0025` (regenerated `docs/errors.md`).
+- **Allocator & prelude intrinsics (`ks_codegen/src/lower/alloc.rs`, `ks_sema/src/check/intrinsics.rs`):** Added swappable `__ks_alloc`/`__ks_realloc`/`__ks_dealloc` LLVM hooks (portable zero-size handling + OOM abort; single-place swap for mimalloc in Stage 3) and prelude-only compiler intrinsics (`__mem_*`, `__str_*`, `__slice_*`, `__bit_*`, `__wrapping_*`, `__abort`) rejected in user code (`E0025`).
+- **`Drop`, drop flags, `defer`/`errdefer`, `Copyable` (`ks_codegen/src/lower/drop.rs`, `ks_sema`):** Implemented `Drop` with reverse-order scope exit destruction, recursive structural drop, per-local `i1` stack drop flags (cleared on move, checked on overwrite/scope exit), Zig-style `defer`/`errdefer` interleaved with local drops across normal exit/`return`/`?`/`break`/`continue`, move-by-default for non-`Copy` types, `.copy()` via `Copyable`, diverging-branch move/type handling in `if`/`else`, and compile-time rejection of direct `.drop()` calls and moving non-`Copy` fields out of borrowed `let` parameters in `match`.
+- **Second-class views & stdlib containers (`crates/ks_sema/src/std/{core,box,list,bytes_string,map_set}.ks`):** Upgraded `Str` to a 16-byte `{ ptr, i64 }` fat pointer alongside `Slice[T]`/`SliceMut[T]` (with UTF-8 char boundary checks on `Str` slicing and `E0024` escape checks), and implemented `Box[T]`, `List[T]` (Rust `Vec` doubling growth), `Bytes`, `String` (RFC 3629 UTF-8 validation), `Map[K, V]` (SwissTable-inspired 1-byte control tags, 7/8 max load, FNV-1a + SplitMix64), and `Set[T]` in pure monomorphized KS-Lang.
+- **Guide & tests:** Added Chapter 13 (`docs/guide/13-heap-memory.md`), updated `docs/DECISIONS.md` and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_heap.rs` (7 tests). All related tests pass (`smoke`, `stage1_features`, `stage1_generics`, `stage1_traits`, `stage1_modules`, `stage1_m9`, `doc_examples`, `stage2_heap`). No benchmarks run. Every source file under `crates/` is < 800 lines.
 
 ### 2026-12-17: stage 1, milestone 10 — user guide, error index, runnable doc tests (Stage 1 closed)
 - **User guide (`docs/guide/`):** Added 12 chapters (`01-getting-started.md` through `12-testing.md`) plus `docs/guide/README.md`, with 17 runnable examples (including a multi-file module example) highlighting differences from Rust (mutable value semantics, no lifetimes, qualified enum variants).

@@ -111,7 +111,8 @@ KS-Lang shares no code with marmot.
 
 | Reference | Taken |
 |---|---|
-| rustc | MIR-style middle IR before LLVM; demand-driven monomorphization collector (`rustc_monomorphize::collector`: worklist + memoized `(def, concrete_args)` instantiation from concrete roots); trait coherence and package-level orphan rule (RFC 2451); private-by-default module visibility (`pub`); niche layout optimization for `Option` / enums (stage 3 layout item); how `noalias` is emitted and where it stops (raw pointers, `UnsafeCell`, memory reached through refs) |
+| rustc | MIR-style middle IR before LLVM; demand-driven monomorphization collector (`rustc_monomorphize::collector`: worklist + memoized `(def, concrete_args)` instantiation from concrete roots); drop elaboration and stack drop flags for conditionally moved locals; `Vec` doubling growth policy (initial capacity 4, `cap * 2`); trait coherence and package-level orphan rule (RFC 2451); private-by-default module visibility (`pub`); niche layout optimization for `Option` / enums (stage 3 layout item); how `noalias` is emitted and where it stops (raw pointers, `UnsafeCell`, memory reached through refs) |
+| hashbrown / SwissTable | 1-byte control metadata per slot (`0x00` empty, `0x7F` tombstone, `0x80 \| h2` full with top-7-bit hash tag) and 7/8 max load factor for `Map[K, V]` and `Set[T]` |
 | LLVM | `noalias`, scoped alias metadata, `!range`, `llvm.assume`; fast-math flags; `llvm.loop.vectorize.*` metadata and optimization remarks to detect vectorization failure; function multiversioning via `target-features` |
 | Hylo (Val) | Mutable value semantics; parameter conventions `let` / `inout` / `sink`; the law of exclusivity; projections (statement-scoped subscripts) instead of storable references; static trait conformances without inheritance or default vtables |
 | Zig | `comptime` parameters and blocks replacing most macros; no hidden allocation or control flow; explicit allocator choice |

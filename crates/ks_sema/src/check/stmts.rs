@@ -20,6 +20,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         let (tail, ty) = if let Some(t) = &block.tail {
             let e = self.check_expr(t, expected)?;
+            let e = self.consume_if_non_copy(e);
             let ty = e.ty.clone();
             (Some(Box::new(e)), ty)
         } else {
@@ -46,6 +47,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     None => None,
                 };
                 let val = self.check_expr(value, expected.as_ref())?;
+                let val = self.consume_if_non_copy(val);
                 if let Some(exp) = &expected
                     && &val.ty != exp
                 {
@@ -75,6 +77,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     None => None,
                 };
                 let val = self.check_expr(value, expected.as_ref())?;
+                let val = self.consume_if_non_copy(val);
                 if let Some(exp) = &expected
                     && &val.ty != exp
                 {
@@ -143,7 +146,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     *op == AssignOp::Assign && matches!(target.kind, ExprKind::Ident(_));
                 let place = self.check_place_inner(target, !is_direct_reinit)?;
                 let root = place_root_local(&place);
-                if !self.locals[root].mutable {
+                let is_slice_mut_write = matches!(
+                    &place.kind,
+                    HirPlaceKind::Index { base, .. } if matches!(base.ty, Ty::SliceMut(_))
+                );
+                let is_slice_ro_write = matches!(
+                    &place.kind,
+                    HirPlaceKind::Index { base, .. } if matches!(base.ty, Ty::Slice(_))
+                );
+                if is_slice_ro_write {
+                    return Err(err(
+                        "cannot mutate through read-only `Slice[T]`; use `SliceMut[T]`",
+                        target.span,
+                    ));
+                }
+                if !is_slice_mut_write && !self.locals[root].mutable {
                     return Err(err(
                         format!(
                             "cannot mutate immutable binding `{}` (declare it with `var`)",
@@ -153,6 +170,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
                 let val = self.check_expr(value, Some(&place.ty))?;
+                let val = self.consume_if_non_copy(val);
                 if val.ty != place.ty {
                     return Err(err(
                         format!(
@@ -228,6 +246,34 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             StmtKind::Loop { body } => {
                 let b = self.check_block(body, Some(&Ty::Unit))?;
                 out.push(HirStmt::Loop { body: b });
+            }
+            StmtKind::Defer(body) => {
+                let prev = self.in_defer;
+                self.in_defer = true;
+                let res = self.check_block(body, Some(&Ty::Unit));
+                self.in_defer = prev;
+                let hb = res?;
+                out.push(HirStmt::Defer(hb));
+            }
+            StmtKind::ErrDefer(body) => {
+                let is_result_ret = matches!(
+                    self.ret_ty,
+                    Ty::Enum(eid)
+                        if self.mono.enum_origin[eid].0 == super::modules::PRELUDE_MOD
+                            && self.mono.enum_origin[eid].1 == "Result"
+                );
+                if !is_result_ret {
+                    return Err(err(
+                        "`errdefer` may only be used in a function returning `Result[T, E]`",
+                        stmt.span,
+                    ));
+                }
+                let prev = self.in_defer;
+                self.in_defer = true;
+                let res = self.check_block(body, Some(&Ty::Unit));
+                self.in_defer = prev;
+                let hb = res?;
+                out.push(HirStmt::ErrDefer(hb));
             }
             StmtKind::Expr(e) => out.push(HirStmt::Expr(self.check_expr(e, None)?)),
         }
@@ -339,16 +385,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             ExprKind::Index { base, index } => {
                 let b = self.check_place_inner(base, require_live)?;
-                let Ty::Array { elem, .. } = &b.ty else {
-                    return Err(err(
-                        format!(
-                            "cannot index type `{}`",
-                            b.ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        expr.span,
-                    ));
+                let elem_ty = match &b.ty {
+                    Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::SliceMut(elem) => {
+                        (**elem).clone()
+                    }
+                    _ => {
+                        return Err(err(
+                            format!(
+                                "cannot index type `{}`",
+                                b.ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            expr.span,
+                        ));
+                    }
                 };
-                let elem_ty = (**elem).clone();
                 let idx = self.check_expr(index, Some(&Ty::Usize))?;
                 if idx.ty != Ty::Usize {
                     return Err(err(
@@ -399,7 +449,9 @@ fn stmt_uses_var_as_index(stmt: &Stmt, var: &str) -> bool {
         StmtKind::While { cond, body } => {
             expr_uses_var_as_index(cond, var) || block_uses_var_as_index(body, var)
         }
-        StmtKind::Loop { body } => block_uses_var_as_index(body, var),
+        StmtKind::Loop { body } | StmtKind::Defer(body) | StmtKind::ErrDefer(body) => {
+            block_uses_var_as_index(body, var)
+        }
         StmtKind::Expr(e) => expr_uses_var_as_index(e, var),
     }
 }
@@ -421,6 +473,11 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
             expr_contains_ident(index, var)
                 || expr_uses_var_as_index(base, var)
                 || expr_uses_var_as_index(index, var)
+        }
+        ExprKind::Slice { base, start, end } => {
+            expr_uses_var_as_index(base, var)
+                || start.as_ref().is_some_and(|e| expr_uses_var_as_index(e, var))
+                || end.as_ref().is_some_and(|e| expr_uses_var_as_index(e, var))
         }
         ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. } => {
             expr_uses_var_as_index(base, var)

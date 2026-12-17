@@ -9,14 +9,21 @@ use ks_syntax::AssignOp;
 
 use crate::CodegenError;
 
+use super::drop::CleanupItem;
 use super::{b_err, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    pub(super) fn lower_stmt(&mut self, stmt: &HirStmt) -> Result<(), CodegenError> {
+    pub(super) fn lower_stmt(&mut self, stmt: &'a HirStmt) -> Result<(), CodegenError> {
         match stmt {
             HirStmt::Let { local_id, value } => {
                 let ptr = self.locals[*local_id];
                 self.lower_expr_into(value, ptr)?;
+                if self.drop_flags[*local_id].is_some() {
+                    self.set_drop_flag(*local_id, true)?;
+                    if let Some(frame) = self.scope_stack.last_mut() {
+                        frame.cleanups.push(CleanupItem::DropLocal(*local_id));
+                    }
+                }
             }
             HirStmt::Assign { target, op, value } => self.lower_assign(target, *op, value)?,
             HirStmt::For {
@@ -27,8 +34,26 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             } => self.lower_for(*var_local, start, end, body)?,
             HirStmt::While { cond, body } => self.lower_while(cond, body)?,
             HirStmt::Loop { body } => self.lower_loop(body)?,
+            HirStmt::Defer(b) => {
+                if let Some(frame) = self.scope_stack.last_mut() {
+                    frame.cleanups.push(CleanupItem::Defer(b));
+                }
+            }
+            HirStmt::ErrDefer(b) => {
+                if let Some(frame) = self.scope_stack.last_mut() {
+                    frame.cleanups.push(CleanupItem::ErrDefer(b));
+                }
+            }
             HirStmt::Expr(e) => {
-                let _ = self.lower_expr(e)?;
+                let val = self.lower_expr(e)?;
+                if !self.current_block_terminated()
+                    && self.hir.ty_needs_drop(&e.ty)
+                    && let Some(v) = val
+                {
+                    let tmp = self.build_entry_alloca(self.lower_ty(&e.ty), "discard.tmp")?;
+                    self.builder.build_store(tmp, v).map_err(b_err)?;
+                    self.emit_drop_in_place(tmp, &e.ty)?;
+                }
             }
         }
         Ok(())
@@ -36,16 +61,30 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     fn lower_assign(
         &mut self,
-        target: &HirPlace,
+        target: &'a HirPlace,
         op: AssignOp,
-        value: &HirExpr,
+        value: &'a HirExpr,
     ) -> Result<(), CodegenError> {
-        let ptr = self.lower_place_ptr(target)?;
-        let rhs = self.lower_expr(value)?.unwrap();
         if op == AssignOp::Assign {
+            let rhs = self.lower_expr(value)?.unwrap();
+            if let HirPlaceKind::Local(id) = target.kind {
+                if self.drop_flags[id].is_some() {
+                    self.emit_drop_local_if_live(id)?;
+                }
+                let ptr = self.locals[id];
+                self.builder.build_store(ptr, rhs).map_err(b_err)?;
+                self.set_drop_flag(id, true)?;
+                return Ok(());
+            }
+            let ptr = self.lower_place_ptr(target)?;
+            if self.hir.ty_needs_drop(&target.ty) {
+                self.emit_drop_in_place(ptr, &target.ty)?;
+            }
             self.builder.build_store(ptr, rhs).map_err(b_err)?;
             return Ok(());
         }
+        let ptr = self.lower_place_ptr(target)?;
+        let rhs = self.lower_expr(value)?.unwrap();
         let lty = self.lower_ty(&target.ty);
         let cur = self.builder.build_load(lty, ptr, "cur").map_err(b_err)?;
         let next: BasicValueEnum<'ctx> = if target.ty.is_float() {
@@ -88,9 +127,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     fn lower_for(
         &mut self,
         var_local: usize,
-        start: &HirExpr,
-        end: &HirExpr,
-        body: &HirBlock,
+        start: &'a HirExpr,
+        end: &'a HirExpr,
+        body: &'a HirBlock,
     ) -> Result<(), CodegenError> {
         let s_val = self.lower_expr(start)?.unwrap().into_int_value();
         let e_val = self.lower_expr(end)?.unwrap().into_int_value();
@@ -139,7 +178,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             None
         };
         self.loop_stack.push((latch, exit));
-        self.lower_block(body)?;
+        self.lower_loop_block(body)?;
         self.loop_stack.pop();
         if const_end.is_some() {
             if let Some(prev) = prev_bound {
@@ -185,7 +224,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
-    fn lower_while(&mut self, cond: &HirExpr, body: &HirBlock) -> Result<(), CodegenError> {
+    fn lower_while(&mut self, cond: &'a HirExpr, body: &'a HirBlock) -> Result<(), CodegenError> {
         let fn_val = self.current_fn();
         let header = self.ctx.append_basic_block(fn_val, "while.hdr");
         let body_bb = self.ctx.append_basic_block(fn_val, "while.body");
@@ -202,7 +241,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         self.builder.position_at_end(body_bb);
         self.loop_stack.push((header, exit));
-        self.lower_block(body)?;
+        self.lower_loop_block(body)?;
         self.loop_stack.pop();
         if !self.current_block_terminated() {
             self.builder
@@ -214,7 +253,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
-    fn lower_loop(&mut self, body: &HirBlock) -> Result<(), CodegenError> {
+    fn lower_loop(&mut self, body: &'a HirBlock) -> Result<(), CodegenError> {
         let fn_val = self.current_fn();
         let body_bb = self.ctx.append_basic_block(fn_val, "loop.body");
         let exit = self.ctx.append_basic_block(fn_val, "loop.exit");
@@ -224,7 +263,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
         self.builder.position_at_end(body_bb);
         self.loop_stack.push((body_bb, exit));
-        self.lower_block(body)?;
+        self.lower_loop_block(body)?;
         self.loop_stack.pop();
         if !self.current_block_terminated() {
             self.builder
@@ -239,9 +278,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn lower_if(
         &mut self,
         expr_ty: &Ty,
-        cond: &HirExpr,
-        then_block: &HirBlock,
-        else_branch: Option<&HirExpr>,
+        cond: &'a HirExpr,
+        then_block: &'a HirBlock,
+        else_branch: Option<&'a HirExpr>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let c = self.lower_expr(cond)?.unwrap().into_int_value();
         let fn_val = self.current_fn();

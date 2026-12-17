@@ -18,8 +18,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if arms.is_empty() {
             return Err(err("`match` must have at least one arm", span));
         }
-        let scr = self.check_expr(scrutinee, None)?;
-        let scr_ty = scr.ty.clone();
+        let raw_scr = self.check_expr(scrutinee, None)?;
+        let scr_ty = raw_scr.ty.clone();
+        let is_borrowed_param = matches!(
+            &raw_scr.kind,
+            HirExprKind::Place(HirPlace {
+                kind: HirPlaceKind::Local(id),
+                ..
+            }) if self.locals[*id].is_param_ptr && !self.locals[*id].needs_drop
+        );
+        let any_arm_binds = arms.iter().any(|a| pattern_has_bindings(&a.pattern));
+        let (scr, pattern_owns) = if !is_borrowed_param && any_arm_binds && !self.mono.ty_is_copy(&scr_ty) {
+            (self.consume_if_non_copy(raw_scr), true)
+        } else {
+            (raw_scr, false)
+        };
         let saved_moved = self.moved.clone();
         let mut merged_moved = saved_moved.clone();
 
@@ -29,8 +42,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         for arm in arms {
             self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
             self.scopes.push(HashMap::new());
-            let hir_pat = self.check_pattern(&arm.pattern, &scr_ty)?;
+            let hir_pat = self.check_pattern(&arm.pattern, &scr_ty, pattern_owns)?;
             let body = self.check_expr(&arm.body, result_ty.as_ref())?;
+            let body = self.consume_if_non_copy(body);
             self.scopes.pop();
 
             if let Some(ref rt) = result_ty {
@@ -70,11 +84,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         })
     }
 
-    fn check_pattern(&mut self, pat: &Pattern, scr_ty: &Ty) -> Result<HirPattern, SemaError> {
+    fn check_pattern(
+        &mut self,
+        pat: &Pattern,
+        scr_ty: &Ty,
+        pattern_owns: bool,
+    ) -> Result<HirPattern, SemaError> {
         match &pat.kind {
             PatternKind::Wildcard => Ok(HirPattern::Wildcard),
             PatternKind::Ident(name) => {
-                let id = self.add_local(name.clone(), scr_ty.clone(), false, false);
+                if !pattern_owns && !self.mono.ty_is_copy(scr_ty) {
+                    return Err(err(
+                        format!(
+                            "cannot move non-Copy value `{name}` out of borrowed `match` scrutinee; declare parameter as `sink`"
+                        ),
+                        pat.span,
+                    ));
+                }
+                let needs_drop = pattern_owns && self.mono.ty_needs_drop(scr_ty);
+                let id = self.add_local_with_drop(name.clone(), scr_ty.clone(), false, false, needs_drop);
                 Ok(HirPattern::Bind(id))
             }
             PatternKind::BoolLit(b) => {
@@ -117,7 +145,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 let mut hir_pats = Vec::with_capacity(pats.len());
                 for (p, ety) in pats.iter().zip(elem_tys.iter()) {
-                    hir_pats.push(self.check_pattern(p, ety)?);
+                    hir_pats.push(self.check_pattern(p, ety, pattern_owns)?);
                 }
                 Ok(HirPattern::Tuple(hir_pats))
             }
@@ -205,7 +233,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     if bname == "_" {
                         hir_bindings.push(None);
                     } else {
-                        let id = self.add_local(bname.clone(), fty.clone(), false, false);
+                        if !pattern_owns && !self.mono.ty_is_copy(fty) {
+                            return Err(err(
+                                format!(
+                                    "cannot move non-Copy field `{bname}` out of borrowed `match` scrutinee; declare parameter as `sink`"
+                                ),
+                                pat.span,
+                            ));
+                        }
+                        let needs_drop = pattern_owns && self.mono.ty_needs_drop(fty);
+                        let id = self.add_local_with_drop(bname.clone(), fty.clone(), false, false, needs_drop);
                         hir_bindings.push(Some(id));
                     }
                 }
@@ -216,6 +253,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 })
             }
         }
+    }
+}
+
+fn pattern_has_bindings(pat: &Pattern) -> bool {
+    match &pat.kind {
+        PatternKind::Ident(_) => true,
+        PatternKind::Variant { bindings, .. } => bindings.iter().any(|b| b != "_"),
+        PatternKind::Tuple(sub) => sub.iter().any(pattern_has_bindings),
+        _ => false,
     }
 }
 

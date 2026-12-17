@@ -251,6 +251,32 @@ Use `.to_T()` for lossless conversions, `.try_to_T()` for checked conversions
 returning `Option[T]`, `.wrapping_to_T()` for bit truncation, and
 `.truncated_to_T()` for saturating float-to-int conversions.",
     },
+    ErrorInfo {
+        code: "E0023",
+        title: "Invalid defer or errdefer usage",
+        explanation: "\
+`return`, `?`, `break`, and `continue` are not allowed inside `defer` or
+`errdefer` blocks because cleanup code must run to completion when exiting
+the enclosing scope. `errdefer` may only be used in a function returning
+`Result[T, E]`.",
+    },
+    ErrorInfo {
+        code: "E0024",
+        title: "Second-class view escape",
+        explanation: "\
+`Slice[T]`, `SliceMut[T]`, and `Str` are second-class borrowed views: they may
+be passed as function parameters or used in local expressions, but cannot be
+stored in struct fields or returned from functions (use owned `List[T]` or
+`String` instead).",
+    },
+    ErrorInfo {
+        code: "E0025",
+        title: "Invalid Drop or internal intrinsic usage",
+        explanation: "\
+`Drop.drop` is invoked automatically at scope exit in reverse declaration order
+and cannot be called directly. A `Drop` type cannot be `Copy`, and compiler
+memory intrinsics (`__mem_*`) are restricted to the standard library prelude.",
+    },
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

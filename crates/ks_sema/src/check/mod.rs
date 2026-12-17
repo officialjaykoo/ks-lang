@@ -1,5 +1,6 @@
 mod ctors;
 mod exprs;
+mod intrinsics;
 mod items;
 mod methods;
 mod modules;
@@ -90,8 +91,14 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0020", Some("verify the `.ks` file path and exported item name".into()))
     } else if msg.contains("is private") {
         ("E0021", Some("mark the item or method with `pub` in its defining module".into()))
-    } else if msg.contains("cannot call `.to_") || msg.contains("cannot call `.try_to_") || msg.contains("cannot call `.wrapping_to_") || msg.contains("cannot call `.truncated_to_") || msg.contains("cannot apply unary") || msg.contains("is not implemented for") || msg.contains("cannot index type") || msg.contains("arithmetic operator") || msg.contains("compound assignment") {
+    } else if msg.contains("cannot call `.to_") || msg.contains("cannot call `.try_to_") || msg.contains("cannot call `.wrapping_to_") || msg.contains("cannot call `.truncated_to_") || msg.contains("cannot apply unary") || msg.contains("is not implemented for") || msg.contains("cannot index type") || msg.contains("cannot slice type") || msg.contains("arithmetic operator") || msg.contains("compound assignment") {
         ("E0022", Some("use a numeric type or implement the corresponding operator trait".into()))
+    } else if msg.contains("inside `defer`") || msg.contains("`errdefer`") {
+        ("E0023", Some("keep `defer`/`errdefer` blocks free of `return`, `?`, `break`, and `continue`".into()))
+    } else if msg.contains("second-class") {
+        ("E0024", Some("use an owned type such as `List[T]` or `String` when storing in fields or returning".into()))
+    } else if msg.contains("`Drop.drop`") || msg.contains("compiler intrinsic") {
+        ("E0025", Some("let scope exit call `Drop.drop` automatically; do not call internal intrinsics from user code".into()))
     } else {
         ("E0006", None)
     }
@@ -107,6 +114,7 @@ struct FnChecker<'a, 'm> {
     mod_id: usize,
     subst: &'m HashMap<String, Ty>,
     ret_ty: Ty,
+    in_defer: bool,
     locals: Vec<HirLocal>,
     moved: Vec<bool>,
     scopes: Vec<HashMap<String, usize>>,
@@ -128,7 +136,8 @@ pub fn check_module(module: &Module) -> Result<HirModule, SemaError> {
 
 /// Multi-file entry point: `modules[0]` is the root module, `modules[1..]` are imported modules.
 pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError> {
-    let prelude_mod = ks_syntax::parse(prelude::PRELUDE_SRC)
+    let prelude_src = prelude::prelude_source();
+    let prelude_mod = ks_syntax::parse(&prelude_src)
         .expect("internal error: failed to parse builtin prelude");
     let mut mono = MonoContext::new();
 
@@ -177,59 +186,107 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
         items::seed_concrete_roots(&mut mono, mid, &sm.ast).map_err(|e| to_mod_err(mid, e))?;
     }
 
-    // Pass 5: drain the monomorphization worklist until all reachable instantiations are checked.
-    while let Some(task) = mono.worklist.pop_front() {
-        let ret_ty = mono.fn_sigs[task.fn_id].ret_ty.clone();
-        let param_sigs = mono.fn_sigs[task.fn_id].params.clone();
-        let task_mod = task.mod_id;
-        let mut checker = FnChecker {
-            mono: &mut mono,
-            mod_id: task_mod,
-            subst: &task.subst,
-            ret_ty: ret_ty.clone(),
-            locals: Vec::new(),
-            moved: Vec::new(),
-            scopes: vec![HashMap::new()],
-        };
-        let mut hir_params = Vec::with_capacity(task.body.params().len());
-        for (idx, p) in task.body.params().iter().enumerate() {
-            let (conv, ty) = param_sigs[idx].clone();
-            let is_param_ptr = matches!(conv, ParamConv::Inout) || ty.is_aggregate();
-            let mutable = matches!(conv, ParamConv::Inout | ParamConv::Sink);
-            let local_id = checker.add_local(p.name.clone(), ty.clone(), mutable, is_param_ptr);
-            hir_params.push(HirParam {
-                conv,
-                name: p.name.clone(),
-                ty,
-                local_id,
+    // Pass 5: drain the monomorphization worklist, instantiating `Drop.drop` impls
+    // for all reachable structs/enums until a fixpoint is reached.
+    let mut struct_drops: Vec<Option<usize>> = Vec::new();
+    let mut enum_drops: Vec<Option<usize>> = Vec::new();
+    let drop_trait_key = (PRELUDE_MOD, "Drop".to_string());
+
+    loop {
+        while let Some(task) = mono.worklist.pop_front() {
+            let ret_ty = mono.fn_sigs[task.fn_id].ret_ty.clone();
+            let param_sigs = mono.fn_sigs[task.fn_id].params.clone();
+            let task_mod = task.mod_id;
+            let mut checker = FnChecker {
+                mono: &mut mono,
+                mod_id: task_mod,
+                subst: &task.subst,
+                ret_ty: ret_ty.clone(),
+                in_defer: false,
+                locals: Vec::new(),
+                moved: Vec::new(),
+                scopes: vec![HashMap::new()],
+            };
+            let mut hir_params = Vec::with_capacity(task.body.params().len());
+            for (idx, p) in task.body.params().iter().enumerate() {
+                let (conv, ty) = param_sigs[idx].clone();
+                let is_param_ptr = matches!(conv, ParamConv::Inout) || ty.is_aggregate();
+                let mutable = matches!(conv, ParamConv::Inout | ParamConv::Sink);
+                let needs_drop =
+                    conv == ParamConv::Sink && checker.mono.ty_needs_drop(&ty);
+                let local_id = checker.add_local_with_drop(
+                    p.name.clone(),
+                    ty.clone(),
+                    mutable,
+                    is_param_ptr,
+                    needs_drop,
+                );
+                hir_params.push(HirParam {
+                    conv,
+                    name: p.name.clone(),
+                    ty,
+                    local_id,
+                });
+            }
+            let body = checker
+                .check_block(task.body.block(), Some(&ret_ty))
+                .map_err(|e| to_mod_err(task_mod, e))?;
+            if body.ty != ret_ty {
+                return Err(to_mod_err(
+                    task_mod,
+                    err(
+                        format!(
+                            "function `{}` returns `{}`, expected `{}`",
+                            task.body.name(),
+                            body.ty.display(&checker.mono.structs, &checker.mono.enums),
+                            ret_ty.display(&checker.mono.structs, &checker.mono.enums)
+                        ),
+                        task.body.block().span,
+                    ),
+                ));
+            }
+            let locals = checker.locals;
+            mono.functions[task.fn_id] = Some(HirFn {
+                name: task.mangled_name,
+                is_test: task.is_test,
+                params: hir_params,
+                ret_ty,
+                locals,
+                body,
             });
         }
-        let body = checker
-            .check_block(task.body.block(), Some(&ret_ty))
-            .map_err(|e| to_mod_err(task_mod, e))?;
-        if body.ty != ret_ty {
-            return Err(to_mod_err(
-                task_mod,
-                err(
-                    format!(
-                        "function `{}` returns `{}`, expected `{}`",
-                        task.body.name(),
-                        body.ty.display(&checker.mono.structs, &checker.mono.enums),
-                        ret_ty.display(&checker.mono.structs, &checker.mono.enums)
-                    ),
-                    task.body.block().span,
-                ),
-            ));
+
+        // Instantiate `Drop.drop` for any newly created concrete structs and enums.
+        let mut added_drop = false;
+        while struct_drops.len() < mono.structs.len() {
+            let sid = struct_drops.len();
+            let ty = Ty::Struct(sid);
+            let span = Span::new(0, 0);
+            let drop_fid = mono
+                .instantiate_trait_method(&drop_trait_key, &ty, "drop", Vec::new(), span)
+                .map_err(|e| to_mod_err(mono.struct_origin[sid].0, e))?
+                .map(|(fid, _)| fid);
+            if drop_fid.is_some() {
+                added_drop = true;
+            }
+            struct_drops.push(drop_fid);
         }
-        let locals = checker.locals;
-        mono.functions[task.fn_id] = Some(HirFn {
-            name: task.mangled_name,
-            is_test: task.is_test,
-            params: hir_params,
-            ret_ty,
-            locals,
-            body,
-        });
+        while enum_drops.len() < mono.enums.len() {
+            let eid = enum_drops.len();
+            let ty = Ty::Enum(eid);
+            let span = Span::new(0, 0);
+            let drop_fid = mono
+                .instantiate_trait_method(&drop_trait_key, &ty, "drop", Vec::new(), span)
+                .map_err(|e| to_mod_err(mono.enum_origin[eid].0, e))?
+                .map(|(fid, _)| fid);
+            if drop_fid.is_some() {
+                added_drop = true;
+            }
+            enum_drops.push(drop_fid);
+        }
+        if !added_drop && mono.worklist.is_empty() {
+            break;
+        }
     }
 
     let functions = mono
@@ -242,5 +299,7 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
         structs: mono.structs,
         enums: mono.enums,
         functions,
+        struct_drops,
+        enum_drops,
     })
 }

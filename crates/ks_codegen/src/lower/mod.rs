@@ -1,5 +1,7 @@
+mod alloc;
 mod builtins;
 mod control;
+mod drop;
 mod enums;
 mod exprs;
 mod harness;
@@ -13,13 +15,16 @@ use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
-use inkwell::values::{BasicValueEnum, FunctionValue, GlobalValue, PointerValue};
-use inkwell::AddressSpace;
+use inkwell::values::{BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
+use inkwell::{AddressSpace, IntPredicate};
 
 use ks_sema::{HirBlock, HirFn, HirModule, Ty};
 use ks_syntax::ParamConv;
 
 use crate::CodegenError;
+
+use self::alloc::AllocFns;
+use self::drop::{CleanupItem, ScopeFrame};
 
 pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
     CodegenError(format!("LLVM IR builder error: {e}"))
@@ -40,7 +45,6 @@ pub fn build_module<'ctx>(
 
     // Runtime C declarations
     let printf = module.add_function("printf", i32_t.fn_type(&[ptr_t.into()], true), None);
-    let puts = module.add_function("puts", i32_t.fn_type(&[ptr_t.into()], false), None);
     let fopen = module.add_function("fopen", ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false), None);
     let fwrite = module.add_function(
         "fwrite",
@@ -59,8 +63,13 @@ pub fn build_module<'ctx>(
     );
     let ftell = module.add_function("ftell", i64_t.fn_type(&[ptr_t.into()], false), None);
     let fclose = module.add_function("fclose", i32_t.fn_type(&[ptr_t.into()], false), None);
-    let strlen = module.add_function("strlen", i64_t.fn_type(&[ptr_t.into()], false), None);
     let malloc = module.add_function("malloc", ptr_t.fn_type(&[i64_t.into()], false), None);
+    let realloc = module.add_function(
+        "realloc",
+        ptr_t.fn_type(&[ptr_t.into(), i64_t.into()], false),
+        None,
+    );
+    let free = module.add_function("free", ctx.void_type().fn_type(&[ptr_t.into()], false), None);
     let getchar = module.add_function("getchar", i32_t.fn_type(&[], false), None);
     let strtoll = module.add_function(
         "strtoll",
@@ -70,6 +79,8 @@ pub fn build_module<'ctx>(
     let llvm_sqrt_f64 =
         module.add_function("llvm.sqrt.f64", f64_t.fn_type(&[f64_t.into()], false), None);
     let llvm_trap = module.add_function("llvm.trap", ctx.void_type().fn_type(&[], false), None);
+    let alloc_fns =
+        alloc::emit_allocator_fns(ctx, &module, &builder, malloc, realloc, free, llvm_trap)?;
 
     // Private globals for CLI arguments
     let g_argc = module.add_global(i32_t, None, "__ks_argc");
@@ -148,15 +159,15 @@ pub fn build_module<'ctx>(
         variant_types: &llvm_types.variants,
         fn_values: &fn_values,
         printf,
-        puts,
         fopen,
         fwrite,
         fread,
         fseek,
         ftell,
         fclose,
-        strlen,
         malloc,
+        free,
+        alloc_fns,
         getchar,
         strtoll,
         llvm_sqrt_f64,
@@ -167,7 +178,13 @@ pub fn build_module<'ctx>(
         fmt_i64: None,
         fmt_i64_inline: None,
         fmt_str: None,
+        fmt_str_ln: None,
         locals: Vec::new(),
+        local_tys: Vec::new(),
+        drop_flags: Vec::new(),
+        scope_stack: Vec::new(),
+        cur_ret_ty: Ty::Unit,
+        cur_ret_is_result: false,
         loop_stack: Vec::new(),
         loop_upper_bounds: HashMap::new(),
     };
@@ -192,7 +209,7 @@ pub fn build_module<'ctx>(
     Ok(module)
 }
 
-pub(super) struct Lowerer<'a, 'ctx> {
+pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) ctx: &'ctx Context,
     pub(super) builder: &'a Builder<'ctx>,
     pub(super) hir: &'a HirModule,
@@ -201,15 +218,15 @@ pub(super) struct Lowerer<'a, 'ctx> {
     pub(super) variant_types: &'a [Vec<StructType<'ctx>>],
     pub(super) fn_values: &'a [FunctionValue<'ctx>],
     pub(super) printf: FunctionValue<'ctx>,
-    pub(super) puts: FunctionValue<'ctx>,
     pub(super) fopen: FunctionValue<'ctx>,
     pub(super) fwrite: FunctionValue<'ctx>,
     pub(super) fread: FunctionValue<'ctx>,
     pub(super) fseek: FunctionValue<'ctx>,
     pub(super) ftell: FunctionValue<'ctx>,
     pub(super) fclose: FunctionValue<'ctx>,
-    pub(super) strlen: FunctionValue<'ctx>,
     pub(super) malloc: FunctionValue<'ctx>,
+    pub(super) free: FunctionValue<'ctx>,
+    pub(super) alloc_fns: AllocFns<'ctx>,
     pub(super) getchar: FunctionValue<'ctx>,
     pub(super) strtoll: FunctionValue<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
@@ -220,7 +237,13 @@ pub(super) struct Lowerer<'a, 'ctx> {
     pub(super) fmt_i64: Option<PointerValue<'ctx>>,
     pub(super) fmt_i64_inline: Option<PointerValue<'ctx>>,
     pub(super) fmt_str: Option<PointerValue<'ctx>>,
+    pub(super) fmt_str_ln: Option<PointerValue<'ctx>>,
     pub(super) locals: Vec<PointerValue<'ctx>>,
+    pub(super) local_tys: Vec<Ty>,
+    pub(super) drop_flags: Vec<Option<PointerValue<'ctx>>>,
+    pub(super) scope_stack: Vec<ScopeFrame<'a, 'ctx>>,
+    pub(super) cur_ret_ty: Ty,
+    pub(super) cur_ret_is_result: bool,
     pub(super) loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     pub(super) loop_upper_bounds: HashMap<usize, u64>,
 }
@@ -262,20 +285,80 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         types::lower_basic_ty(self.ctx, ty, self.struct_types, self.enum_types)
     }
 
-    fn lower_fn(&mut self, f: &HirFn, fn_val: FunctionValue<'ctx>) -> Result<(), CodegenError> {
+    pub(super) fn fat_ptr_type(&self) -> StructType<'ctx> {
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let i64_t = self.ctx.i64_type();
+        self.ctx.struct_type(&[ptr_t.into(), i64_t.into()], false)
+    }
+
+    pub(super) fn build_fat_ptr(
+        &self,
+        ptr: PointerValue<'ctx>,
+        len: IntValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        let mut fat = self.fat_ptr_type().get_undef();
+        fat = self
+            .builder
+            .build_insert_value(fat, ptr, 0, "fat.p")
+            .map_err(b_err)?
+            .into_struct_value();
+        fat = self
+            .builder
+            .build_insert_value(fat, len, 1, "fat.l")
+            .map_err(b_err)?
+            .into_struct_value();
+        Ok(fat.into())
+    }
+
+    /// If the current function returns `Result[T, E]`, extracts `tag == 1` (`Err`).
+    pub(super) fn result_err_cond(
+        &self,
+        val: Option<BasicValueEnum<'ctx>>,
+    ) -> Result<Option<IntValue<'ctx>>, CodegenError> {
+        if !self.cur_ret_is_result {
+            return Ok(None);
+        }
+        let Some(v) = val else {
+            return Ok(None);
+        };
+        let tag = self
+            .builder
+            .build_extract_value(v.into_struct_value(), 0, "ret.tag")
+            .map_err(b_err)?
+            .into_int_value();
+        let is_err = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                tag,
+                self.ctx.i32_type().const_int(1, false),
+                "ret.is_err",
+            )
+            .map_err(b_err)?;
+        Ok(Some(is_err))
+    }
+
+    fn lower_fn(&mut self, f: &'a HirFn, fn_val: FunctionValue<'ctx>) -> Result<(), CodegenError> {
         let entry = self.ctx.append_basic_block(fn_val, "entry");
         self.builder.position_at_end(entry);
         self.locals.clear();
+        self.local_tys.clear();
+        self.drop_flags.clear();
+        self.scope_stack.clear();
         self.loop_stack.clear();
         self.loop_upper_bounds.clear();
+        self.cur_ret_ty = f.ret_ty.clone();
+        self.cur_ret_is_result = matches!(&f.ret_ty, Ty::Enum(eid) if self.hir.enums[*eid].name.starts_with("Result__"));
 
-        let mut param_map: HashMap<usize, usize> = HashMap::new();
+        let mut param_map: HashMap<usize, (usize, ParamConv)> = HashMap::new();
         for (i, p) in f.params.iter().enumerate() {
-            param_map.insert(p.local_id, i);
+            param_map.insert(p.local_id, (i, p.conv));
         }
 
+        let mut root_cleanups: Vec<CleanupItem<'a, 'ctx>> = Vec::new();
         for (local_id, local) in f.locals.iter().enumerate() {
-            if let Some(&p_idx) = param_map.get(&local_id) {
+            self.local_tys.push(local.ty.clone());
+            if let Some(&(p_idx, conv)) = param_map.get(&local_id) {
                 let param_val = fn_val.get_nth_param(p_idx as u32).unwrap();
                 if local.is_param_ptr {
                     self.locals.push(param_val.into_pointer_value());
@@ -285,14 +368,48 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     self.builder.build_store(ptr, param_val).map_err(b_err)?;
                     self.locals.push(ptr);
                 }
+                if local.needs_drop && conv == ParamConv::Sink {
+                    let flag = self
+                        .builder
+                        .build_alloca(self.ctx.bool_type(), &format!("{}.live", local.name))
+                        .map_err(b_err)?;
+                    self.builder
+                        .build_store(flag, self.ctx.bool_type().const_int(1, false))
+                        .map_err(b_err)?;
+                    self.drop_flags.push(Some(flag));
+                    root_cleanups.push(CleanupItem::DropLocal(local_id));
+                } else {
+                    self.drop_flags.push(None);
+                }
             } else {
                 let ty = self.lower_ty(&local.ty);
                 let ptr = self.builder.build_alloca(ty, &local.name).map_err(b_err)?;
                 self.locals.push(ptr);
+                if local.needs_drop {
+                    let flag = self
+                        .builder
+                        .build_alloca(self.ctx.bool_type(), &format!("{}.live", local.name))
+                        .map_err(b_err)?;
+                    self.builder
+                        .build_store(flag, self.ctx.bool_type().const_zero())
+                        .map_err(b_err)?;
+                    self.drop_flags.push(Some(flag));
+                } else {
+                    self.drop_flags.push(None);
+                }
             }
         }
 
-        let val = self.lower_block(&f.body)?;
+        self.scope_stack.push(ScopeFrame {
+            is_loop_body: false,
+            cleanups: root_cleanups,
+        });
+        let val = self.lower_block_inner(&f.body, false, true)?;
+        if !self.current_block_terminated() {
+            let err_cond = self.result_err_cond(val)?;
+            self.emit_cleanups_from(0, err_cond)?;
+        }
+        self.scope_stack.pop();
         if !self.current_block_terminated() {
             if f.ret_ty == Ty::Unit {
                 self.builder.build_return(None).map_err(b_err)?;
@@ -305,21 +422,51 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     pub(super) fn lower_block(
         &mut self,
-        block: &HirBlock,
+        block: &'a HirBlock,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        self.lower_block_inner(block, false, false)
+    }
+
+    pub(super) fn lower_loop_block(
+        &mut self,
+        block: &'a HirBlock,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        self.lower_block_inner(block, true, false)
+    }
+
+    fn lower_block_inner(
+        &mut self,
+        block: &'a HirBlock,
+        is_loop_body: bool,
+        is_fn_body: bool,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        let depth = self.scope_stack.len();
+        self.scope_stack.push(ScopeFrame {
+            is_loop_body,
+            cleanups: Vec::new(),
+        });
         for stmt in &block.stmts {
             if self.current_block_terminated() {
                 break;
             }
             self.lower_stmt(stmt)?;
         }
-        if self.current_block_terminated() {
-            return Ok(None);
-        }
-        if let Some(tail) = &block.tail {
-            self.lower_expr(tail)
+        let val = if self.current_block_terminated() {
+            None
+        } else if let Some(tail) = &block.tail {
+            self.lower_expr(tail)?
         } else {
-            Ok(None)
+            None
+        };
+        if !self.current_block_terminated() {
+            let err_cond = if is_fn_body {
+                self.result_err_cond(val)?
+            } else {
+                None
+            };
+            self.emit_cleanups_from(depth, err_cond)?;
         }
+        self.scope_stack.pop();
+        Ok(val)
     }
 }

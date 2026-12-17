@@ -208,6 +208,8 @@ pub enum StmtKind {
     Loop {
         body: Block,
     },
+    Defer(Block),
+    ErrDefer(Block),
     Expr(Expr),
 }
 
@@ -329,6 +331,11 @@ pub enum ExprKind {
     Index {
         base: Box<Expr>,
         index: Box<Expr>,
+    },
+    Slice {
+        base: Box<Expr>,
+        start: Option<Box<Expr>>,
+        end: Option<Box<Expr>>,
     },
     Call {
         callee: String,

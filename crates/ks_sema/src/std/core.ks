@@ -1,0 +1,282 @@
+pub trait Add {
+    fn add(self, rhs: Self) -> Self
+}
+
+pub trait Sub {
+    fn sub(self, rhs: Self) -> Self
+}
+
+pub trait Mul {
+    fn mul(self, rhs: Self) -> Self
+}
+
+pub trait Div {
+    fn div(self, rhs: Self) -> Self
+}
+
+pub trait Rem {
+    fn rem(self, rhs: Self) -> Self
+}
+
+pub trait Neg {
+    fn neg(self) -> Self
+}
+
+pub trait Eq {
+    fn eq(self, rhs: Self) -> bool
+}
+
+pub trait Ord {
+    fn lt(self, rhs: Self) -> bool
+}
+
+pub trait Index {
+    type Idx
+    type Output
+    fn index(self, idx: Idx) -> Output
+}
+
+pub trait Drop {
+    fn drop(inout self)
+}
+
+pub trait Copyable {
+    fn copy(self) -> Self
+}
+
+pub trait Hash {
+    fn hash(self) -> u64
+}
+
+fn __hash_mix_u64(x: u64) -> u64 {
+    var h = __wrapping_add_u64(x, 0x9e3779b97f4a7c15u64)
+    h = __wrapping_mul_u64(__bit_xor_u64(h, __bit_shr_u64(h, 30u64)), 0xbf58476d1ce4e5b9u64)
+    h = __wrapping_mul_u64(__bit_xor_u64(h, __bit_shr_u64(h, 27u64)), 0x94d049bb133111ebu64)
+    __bit_xor_u64(h, __bit_shr_u64(h, 31u64))
+}
+
+fn __hash_bytes(ptr: usize, len: usize) -> u64 {
+    var h: u64 = 0xcbf29ce484222325u64
+    var i: usize = 0usize
+    while i < len {
+        let b = __mem_read[u8](ptr, i)
+        h = __bit_xor_u64(h, b.to_u64())
+        h = __wrapping_mul_u64(h, 0x100000001b3u64)
+        i += 1usize
+    }
+    __hash_mix_u64(h)
+}
+
+impl Hash for i8 {
+    fn hash(self) -> u64 { __hash_mix_u64(self.wrapping_to_u64()) }
+}
+impl Hash for i16 {
+    fn hash(self) -> u64 { __hash_mix_u64(self.wrapping_to_u64()) }
+}
+impl Hash for i32 {
+    fn hash(self) -> u64 { __hash_mix_u64(self.wrapping_to_u64()) }
+}
+impl Hash for i64 {
+    fn hash(self) -> u64 { __hash_mix_u64(self.wrapping_to_u64()) }
+}
+impl Hash for isize {
+    fn hash(self) -> u64 { __hash_mix_u64(self.wrapping_to_u64()) }
+}
+impl Hash for u8 {
+    fn hash(self) -> u64 { __hash_mix_u64(self.to_u64()) }
+}
+impl Hash for u16 {
+    fn hash(self) -> u64 { __hash_mix_u64(self.to_u64()) }
+}
+impl Hash for u32 {
+    fn hash(self) -> u64 { __hash_mix_u64(self.to_u64()) }
+}
+impl Hash for u64 {
+    fn hash(self) -> u64 { __hash_mix_u64(self) }
+}
+impl Hash for usize {
+    fn hash(self) -> u64 { __hash_mix_u64(self.to_u64()) }
+}
+impl Hash for char {
+    fn hash(self) -> u64 { __hash_mix_u64(self.to_u32().to_u64()) }
+}
+impl Hash for bool {
+    fn hash(self) -> u64 {
+        if self { __hash_mix_u64(1u64) } else { __hash_mix_u64(0u64) }
+    }
+}
+
+pub enum IoError {
+    NotFound,
+    PermissionDenied,
+    Failed,
+}
+
+pub trait Io {
+    fn print(self, s: Str)
+    fn println(self, s: Str)
+    fn write_file(self, path: Str, content: Str) -> Result[(), IoError]
+    fn read_file(self, path: Str) -> Result[Str, IoError]
+    fn read_line(self) -> Result[Str, IoError]
+}
+
+pub type BlockingIo {
+    _tag: u8,
+}
+
+impl BlockingIo {
+    pub fn new() -> BlockingIo {
+        BlockingIo(_tag: 0u8)
+    }
+}
+
+impl Io for BlockingIo {
+    fn print(self, s: Str) {
+        print_str(s)
+    }
+
+    fn println(self, s: Str) {
+        __io_println(s)
+    }
+
+    fn write_file(self, path: Str, content: Str) -> Result[(), IoError] {
+        if __io_write_file(path, content) {
+            Ok(())
+        } else {
+            Err(IoError.Failed)
+        }
+    }
+
+    fn read_file(self, path: Str) -> Result[Str, IoError] {
+        __io_read_file(path)
+    }
+
+    fn read_line(self) -> Result[Str, IoError] {
+        __io_read_line()
+    }
+}
+
+pub enum Option[T] {
+    Some(T),
+    None,
+}
+
+pub enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+impl[T] Option[T] {
+    pub fn is_some(self) -> bool {
+        match self {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    pub fn is_none(self) -> bool {
+        match self {
+            Some(_) => false,
+            None => true,
+        }
+    }
+
+    pub fn unwrap(sink self) -> T {
+        match self {
+            Some(v) => v,
+            None => {
+                __abort()
+                __mem_read[T](0usize, 0usize)
+            }
+        }
+    }
+
+    pub fn unwrap_or(sink self, sink default: T) -> T {
+        match self {
+            Some(v) => v,
+            None => default,
+        }
+    }
+}
+
+impl[T, E] Result[T, E] {
+    pub fn is_ok(self) -> bool {
+        match self {
+            Ok(_) => true,
+            Err(_) => false,
+        }
+    }
+
+    pub fn is_err(self) -> bool {
+        match self {
+            Ok(_) => false,
+            Err(_) => true,
+        }
+    }
+
+    pub fn unwrap(sink self) -> T {
+        match self {
+            Ok(v) => v,
+            Err(_) => {
+                __abort()
+                __mem_read[T](0usize, 0usize)
+            }
+        }
+    }
+
+    pub fn unwrap_or(sink self, sink default: T) -> T {
+        match self {
+            Ok(v) => v,
+            Err(_) => default,
+        }
+    }
+
+    pub fn ok(sink self) -> Option[T] {
+        match self {
+            Ok(v) => Some(v),
+            Err(_) => None,
+        }
+    }
+
+    pub fn err(sink self) -> Option[E] {
+        match self {
+            Ok(_) => None,
+            Err(e) => Some(e),
+        }
+    }
+}
+
+impl[T] Slice[T] {
+    pub fn len(self) -> usize {
+        __slice_len[T](self)
+    }
+
+    pub fn is_empty(self) -> bool {
+        __slice_len[T](self) == 0usize
+    }
+}
+
+impl[T] SliceMut[T] {
+    pub fn len(self) -> usize {
+        __slice_mut_len[T](self)
+    }
+
+    pub fn is_empty(self) -> bool {
+        __slice_mut_len[T](self) == 0usize
+    }
+
+    pub fn swap(inout self, i: usize, j: usize) {
+        let n = __slice_mut_len[T](self)
+        if i >= n || j >= n {
+            __abort()
+        }
+        if i == j {
+            return
+        }
+        let p = __slice_mut_ptr[T](self)
+        let a = __mem_read[T](p, i)
+        let b = __mem_read[T](p, j)
+        __mem_write[T](p, i, move b)
+        __mem_write[T](p, j, move a)
+    }
+}

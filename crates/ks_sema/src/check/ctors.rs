@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ks_syntax::{CallArg, FieldInit, Span, TypeArg};
+use ks_syntax::{CallArg, Expr, FieldInit, Span, TypeArg};
 
 use crate::hir::*;
 
@@ -222,6 +222,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 return Err(err(format!("duplicate field `{}`", f.name), f.span));
             }
             let val = self.check_expr(&f.value, Some(fty))?;
+            let val = self.consume_if_non_copy(val);
             if &val.ty != fty {
                 return Err(err(
                     format!(
@@ -274,6 +275,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (pos, vfields[pos].1.clone())
             };
             let val = self.check_expr(&arg.expr, Some(&fty))?;
+            let val = self.consume_if_non_copy(val);
             if val.ty != fty {
                 return Err(err(
                     format!(
@@ -293,6 +295,75 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 fields: ordered.into_iter().map(Option::unwrap).collect(),
             },
             ty: Ty::Enum(eid),
+            span,
+        })
+    }
+
+    pub(super) fn check_tuple_lit(
+        &mut self,
+        elems: &[Expr],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        let exp_elems = match expected {
+            Some(Ty::Tuple(es)) if es.len() == elems.len() => Some(es.as_slice()),
+            _ => None,
+        };
+        let mut hir_elems = Vec::with_capacity(elems.len());
+        let mut tys = Vec::with_capacity(elems.len());
+        for (i, e) in elems.iter().enumerate() {
+            let he = self.check_expr(e, exp_elems.map(|es| &es[i]))?;
+            let he = self.consume_if_non_copy(he);
+            tys.push(he.ty.clone());
+            hir_elems.push(he);
+        }
+        Ok(HirExpr {
+            kind: HirExprKind::TupleLit(hir_elems),
+            ty: Ty::Tuple(tys),
+            span,
+        })
+    }
+
+    pub(super) fn check_array_lit(
+        &mut self,
+        elems: &[Expr],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        if elems.is_empty() {
+            return Err(err("empty array literals are not supported", span));
+        }
+        let exp_elem = match expected {
+            Some(Ty::Array { elem, .. }) => Some(elem.as_ref()),
+            _ => None,
+        };
+        let mut hir_elems = Vec::with_capacity(elems.len());
+        let first = self.check_expr(&elems[0], exp_elem)?;
+        let first = self.consume_if_non_copy(first);
+        let elem_ty = first.ty.clone();
+        hir_elems.push(first);
+        for e in &elems[1..] {
+            let he = self.check_expr(e, Some(&elem_ty))?;
+            let he = self.consume_if_non_copy(he);
+            if he.ty != elem_ty {
+                return Err(err(
+                    format!(
+                        "array element mismatch: expected `{}`, found `{}`",
+                        elem_ty.display(&self.mono.structs, &self.mono.enums),
+                        he.ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    e.span,
+                ));
+            }
+            hir_elems.push(he);
+        }
+        let len = hir_elems.len();
+        Ok(HirExpr {
+            kind: HirExprKind::ArrayLit(hir_elems),
+            ty: Ty::Array {
+                elem: Box::new(elem_ty),
+                len,
+            },
             span,
         })
     }

@@ -125,6 +125,29 @@ impl Parser {
                     span,
                 })
             }
+            TokenKind::Defer | TokenKind::ErrDefer => {
+                let is_err = matches!(self.bump().kind, TokenKind::ErrDefer);
+                let body = if matches!(self.peek().kind, TokenKind::LBrace) {
+                    self.parse_block()?
+                } else {
+                    let inner = self.parse_stmt()?;
+                    let sp = inner.span;
+                    Block {
+                        stmts: vec![inner],
+                        tail: None,
+                        span: sp,
+                    }
+                };
+                let span = start.merge(body.span);
+                Ok(Stmt {
+                    kind: if is_err {
+                        StmtKind::ErrDefer(body)
+                    } else {
+                        StmtKind::Defer(body)
+                    },
+                    span,
+                })
+            }
             _ => {
                 let expr = self.parse_expr()?;
                 let assign_op = match self.peek().kind {
@@ -427,16 +450,52 @@ impl Parser {
                     };
                 }
             } else if self.eat(&TokenKind::LBracket) {
-                let index = self.parse_expr()?;
-                let end = self.expect(TokenKind::RBracket, "`]`")?;
-                let span = expr.span.merge(end);
-                expr = Expr {
-                    kind: ExprKind::Index {
-                        base: Box::new(expr),
-                        index: Box::new(index),
-                    },
-                    span,
-                };
+                if self.eat(&TokenKind::DotDot) {
+                    let end_expr = if matches!(self.peek().kind, TokenKind::RBracket) {
+                        None
+                    } else {
+                        Some(Box::new(self.parse_expr()?))
+                    };
+                    let end = self.expect(TokenKind::RBracket, "`]`")?;
+                    let span = expr.span.merge(end);
+                    expr = Expr {
+                        kind: ExprKind::Slice {
+                            base: Box::new(expr),
+                            start: None,
+                            end: end_expr,
+                        },
+                        span,
+                    };
+                } else {
+                    let first = self.parse_expr()?;
+                    if self.eat(&TokenKind::DotDot) {
+                        let end_expr = if matches!(self.peek().kind, TokenKind::RBracket) {
+                            None
+                        } else {
+                            Some(Box::new(self.parse_expr()?))
+                        };
+                        let end = self.expect(TokenKind::RBracket, "`]`")?;
+                        let span = expr.span.merge(end);
+                        expr = Expr {
+                            kind: ExprKind::Slice {
+                                base: Box::new(expr),
+                                start: Some(Box::new(first)),
+                                end: end_expr,
+                            },
+                            span,
+                        };
+                    } else {
+                        let end = self.expect(TokenKind::RBracket, "`]`")?;
+                        let span = expr.span.merge(end);
+                        expr = Expr {
+                            kind: ExprKind::Index {
+                                base: Box::new(expr),
+                                index: Box::new(first),
+                            },
+                            span,
+                        };
+                    }
+                }
             } else if self.eat(&TokenKind::Question) {
                 let q_span = self.tokens[self.pos - 1].span;
                 let span = expr.span.merge(q_span);

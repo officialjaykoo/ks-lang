@@ -1,5 +1,5 @@
 use inkwell::values::{BasicValueEnum, IntValue};
-use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
+use inkwell::{FloatPredicate, IntPredicate};
 
 use ks_sema::{CastKind, HirArg, HirExpr, Ty};
 
@@ -10,7 +10,7 @@ use super::{b_err, Lowerer};
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn lower_cast(
         &mut self,
-        inner: &HirExpr,
+        inner: &'a HirExpr,
         to: &Ty,
         kind: CastKind,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
@@ -161,7 +161,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Lowers `x.try_to_T()` -> `Option[T]` (`Some(casted)` if in range, `None` otherwise).
     pub(super) fn lower_try_cast(
         &mut self,
-        inner: &HirExpr,
+        inner: &'a HirExpr,
         to: &Ty,
         option_enum_id: usize,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
@@ -321,23 +321,92 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(Some(out))
     }
 
+    /// Allocates a temporary NUL-terminated C string from a fat-pointer `Str` (`{ ptr, i64 }`).
+    fn build_cstr_from_str(
+        &mut self,
+        s_fat: BasicValueEnum<'ctx>,
+    ) -> Result<inkwell::values::PointerValue<'ctx>, CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        let i8_t = self.ctx.i8_type();
+        let sv = s_fat.into_struct_value();
+        let s_ptr = self
+            .builder
+            .build_extract_value(sv, 0, "cs.p")
+            .map_err(b_err)?
+            .into_pointer_value();
+        let s_len = self
+            .builder
+            .build_extract_value(sv, 1, "cs.l")
+            .map_err(b_err)?
+            .into_int_value();
+        let alloc_sz = self
+            .builder
+            .build_int_add(s_len, i64_t.const_int(1, false), "cs.sz")
+            .map_err(b_err)?;
+        let buf = self
+            .builder
+            .build_call(self.malloc, &[alloc_sz.into()], "cs.buf")
+            .map_err(b_err)?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.builder
+            .build_memcpy(buf, 1, s_ptr, 1, s_len)
+            .map_err(b_err)?;
+        let nul_ptr = unsafe {
+            self.builder
+                .build_in_bounds_gep(i8_t, buf, &[s_len], "cs.nul")
+                .map_err(b_err)?
+        };
+        self.builder
+            .build_store(nul_ptr, i8_t.const_zero())
+            .map_err(b_err)?;
+        Ok(buf)
+    }
+
     pub(super) fn lower_io_println(
         &mut self,
-        args: &[HirArg],
+        args: &'a [HirArg],
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let HirArg::Value(s_e) = &args[0] else {
             unreachable!()
         };
-        let s = self.lower_expr(s_e)?.unwrap();
+        let s = self.lower_expr(s_e)?.unwrap().into_struct_value();
+        let s_ptr = self
+            .builder
+            .build_extract_value(s, 0, "pl.p")
+            .map_err(b_err)?;
+        let s_len = self
+            .builder
+            .build_extract_value(s, 1, "pl.l")
+            .map_err(b_err)?
+            .into_int_value();
+        let len_i32 = self
+            .builder
+            .build_int_truncate(s_len, self.ctx.i32_type(), "pl.l32")
+            .map_err(b_err)?;
+        let fmt = match self.fmt_str_ln {
+            Some(p) => p,
+            None => {
+                let g = self
+                    .builder
+                    .build_global_string_ptr("%.*s\n", "fmt_str_ln")
+                    .map_err(b_err)?;
+                let p = g.as_pointer_value();
+                self.fmt_str_ln = Some(p);
+                p
+            }
+        };
         self.builder
-            .build_call(self.puts, &[s.into()], "")
+            .build_call(self.printf, &[fmt.into(), len_i32.into(), s_ptr.into()], "")
             .map_err(b_err)?;
         Ok(None)
     }
 
     pub(super) fn lower_io_write_file(
         &mut self,
-        args: &[HirArg],
+        args: &'a [HirArg],
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let HirArg::Value(p_e) = &args[0] else {
             unreachable!()
@@ -345,10 +414,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let HirArg::Value(c_e) = &args[1] else {
             unreachable!()
         };
-        let path = self.lower_expr(p_e)?.unwrap();
-        let content = self.lower_expr(c_e)?.unwrap();
+        let path_fat = self.lower_expr(p_e)?.unwrap();
+        let content_fat = self.lower_expr(c_e)?.unwrap().into_struct_value();
+        let cpath = self.build_cstr_from_str(path_fat)?;
 
-        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
         let mode = self
             .builder
@@ -356,12 +425,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
         let fp = self
             .builder
-            .build_call(self.fopen, &[path.into(), mode.as_pointer_value().into()], "fp")
+            .build_call(self.fopen, &[cpath.into(), mode.as_pointer_value().into()], "fp")
             .map_err(b_err)?
             .try_as_basic_value()
             .basic()
             .unwrap()
             .into_pointer_value();
+        self.builder
+            .build_call(self.free, &[cpath.into()], "")
+            .map_err(b_err)?;
 
         let is_null = self
             .builder
@@ -389,24 +461,24 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.builder.build_unconditional_branch(merge_bb).map_err(b_err)?;
 
         self.builder.position_at_end(ok_bb);
-        let len = self
+        let c_ptr = self
             .builder
-            .build_call(self.strlen, &[content.into()], "len")
-            .map_err(b_err)?
-            .try_as_basic_value()
-            .basic()
-            .unwrap();
+            .build_extract_value(content_fat, 0, "wf.cp")
+            .map_err(b_err)?;
+        let c_len = self
+            .builder
+            .build_extract_value(content_fat, 1, "wf.cl")
+            .map_err(b_err)?;
         self.builder
             .build_call(
                 self.fwrite,
-                &[content.into(), i64_t.const_int(1, false).into(), len.into(), fp.into()],
+                &[c_ptr.into(), i64_t.const_int(1, false).into(), c_len.into(), fp.into()],
                 "",
             )
             .map_err(b_err)?;
         self.builder
             .build_call(self.fclose, &[fp.into()], "")
             .map_err(b_err)?;
-        let _ = ptr_t;
         self.builder
             .build_store(res_slot, self.ctx.bool_type().const_int(1, false))
             .map_err(b_err)?;
@@ -422,7 +494,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     pub(super) fn lower_io_read_file(
         &mut self,
-        args: &[HirArg],
+        args: &'a [HirArg],
         ret_ty: &Ty,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let HirArg::Value(p_e) = &args[0] else {
@@ -431,7 +503,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let Ty::Enum(res_eid) = *ret_ty else {
             unreachable!()
         };
-        let path = self.lower_expr(p_e)?.unwrap();
+        let path_fat = self.lower_expr(p_e)?.unwrap();
+        let cpath = self.build_cstr_from_str(path_fat)?;
         let i32_t = self.ctx.i32_type();
         let i64_t = self.ctx.i64_type();
         let i8_t = self.ctx.i8_type();
@@ -442,12 +515,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
         let fp = self
             .builder
-            .build_call(self.fopen, &[path.into(), mode.as_pointer_value().into()], "fp")
+            .build_call(self.fopen, &[cpath.into(), mode.as_pointer_value().into()], "fp")
             .map_err(b_err)?
             .try_as_basic_value()
             .basic()
             .unwrap()
             .into_pointer_value();
+        self.builder
+            .build_call(self.free, &[cpath.into()], "")
+            .map_err(b_err)?;
 
         let is_null = self
             .builder
@@ -541,7 +617,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let opay_ptr = self.builder.build_struct_gep(ety, res_slot, 1, "rf.opay").map_err(b_err)?;
         let ovty = self.variant_types[res_eid][0];
         let ofptr = self.builder.build_struct_gep(ovty, opay_ptr, 0, "rf.of").map_err(b_err)?;
-        self.builder.build_store(ofptr, buf).map_err(b_err)?;
+        let str_fat = self.build_fat_ptr(buf, sz)?;
+        self.builder.build_store(ofptr, str_fat).map_err(b_err)?;
         self.builder.build_unconditional_branch(merge_bb).map_err(b_err)?;
 
         self.builder.position_at_end(merge_bb);
@@ -645,7 +722,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let opay_ptr = self.builder.build_struct_gep(ety, res_slot, 1, "rl.opay").map_err(b_err)?;
         let ovty = self.variant_types[res_eid][0];
         let ofptr = self.builder.build_struct_gep(ovty, opay_ptr, 0, "rl.of").map_err(b_err)?;
-        self.builder.build_store(ofptr, buf).map_err(b_err)?;
+        let str_fat = self.build_fat_ptr(buf, end_idx)?;
+        self.builder.build_store(ofptr, str_fat).map_err(b_err)?;
         let out = self.builder.build_load(ety, res_slot, "rl.val").map_err(b_err)?;
         Ok(Some(out))
     }
