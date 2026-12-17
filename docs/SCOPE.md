@@ -2,7 +2,7 @@
 
 Status: draft v0, 2026-12-17. Companion to `docs/SPEC.md`. Where they disagree, SPEC.md wins; fix this file.
 
-Goal: feature parity with Rust for writing real programs, with KS-Lang's own rules (mutable value semantics, second-class references, cost-in-name naming). Every stage still ends at its benchmark gate in `docs/BENCH.md`.
+Goal: feature parity with Rust for writing real programs, with KS-Lang's own rules (mutable value semantics, second-class references, cost-in-name naming). Each stage targets its benchmark gate in `docs/BENCH.md` (gates are targets, not blockers).
 
 ## 1. Feature map against Rust
 

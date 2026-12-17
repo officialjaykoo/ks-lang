@@ -4,7 +4,7 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 0, benchmark harness done (gate passed 2026-12-17).** `bench/` has `Rust-best` and `Rust-safe` for problems 1–4 and 8, byte-exact reference outputs, `bench/run.ps1` (`hyperfine --warmup 3 --runs 10`), and `bench/results/results.csv`. Allocator choice (`mimalloc` vs system) is still to do.
+- **Stage 0, benchmark harness done (gate passed 2026-12-17).** `bench/` has `Rust-best` and `Rust-safe` for problems 1–4 and 8, byte-exact reference outputs, `bench/run.ps1` (`hyperfine --warmup 3 --runs 10`), and `bench/results/results.csv`. Gates compare safe KS-Lang against `Rust-safe` (`Rust-best` is reference only), and gates are targets, not blockers (`docs/BENCH.md`, `docs/DECISIONS.md`). Allocator choice (`mimalloc` vs system) is still to do.
 - `ksc` has no language features. `ksc version` prints the LLVM version. `ksc smoke -o x.exe [--emit-llvm]` builds a fixed module through LLVM 23.1.8, runs O3, emits an object, and links a native exe that prints `5050`.
 - Only test: `cargo test -p ksc --test smoke` (passes).
 - `docs/SPEC.md` is updated with all items from `docs/DECISIONS.md` (including `Copyable`/`.copy()`, no `Clone`), and `docs/SCOPE.md`, `docs/BENCH.md`, `docs/ROADMAP.md`, and `AGENTS.md` are reconciled. Strings, async (`io: Io`, `task_group`, Io names, backends) and closures are decided; only benchmark-decided details and a few syntax proposals remain.
@@ -30,6 +30,12 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: safe-vs-safe gates, targets not blockers, mandelbrot Rust-safe update
+- Removed remaining C baseline mentions from `docs/ROADMAP.md`, `docs/BENCH.md`, `docs/SCOPE.md`, and `AGENTS.md`.
+- Updated `docs/BENCH.md`, `docs/ROADMAP.md`, `docs/SCOPE.md`, and `AGENTS.md`: bench gates are targets, not blockers (missed gates are recorded in `docs/HANDOFF.md` and never stop development); gates compare safe KS-Lang against `Rust-safe` (`rust_safe_time / ks_time`), with `Rust-best` as reference only; input sizes target 1–10 s of `Rust-safe`.
+- Replaced non-English quotes in `docs/DECISIONS.md` with English and appended the two new decisions.
+- Updated `bench/mandelbrot/rust_safe/src/main.rs` to use the already-safe Benchmarks Game Rust #4 implementation (`F64x8` + `rayon`, no `unsafe`, no intrinsics), updated `bench/run.ps1` to compute `x_times_rust` against `Rust-safe`, and re-ran `mandelbrot`: `Rust-best` `0.402596 s`, `Rust-safe` `0.401058 s`.
 
 ### 2026-12-17: stage 0 benchmark harness (gate passed)
 - Removed C baseline references from `docs/BENCH.md` and `docs/SCOPE.md`; recorded `"Benchmarks compare against Rust only; no C baseline"` in `docs/DECISIONS.md`.

@@ -28,7 +28,9 @@ To reopen: write the evidence in HANDOFF.md and ask J. Only J changes this file'
 | 2026-12-17 | Io backends: BlockingIo (1), IocpIo and UringIo (2), EpollIo and KqueueIo (3), WasiIo (5) | Windows first: dev PC is Windows |
 | 2026-12-17 | Strings: always UTF-8; `String`/`Str`; `byte_len()`, no `len()`; byte slicing | No hidden O(n) |
 | 2026-12-17 | Closures non-escaping by default; `Box[fn(..)]` to escape | No hidden allocation |
-| 2026-12-17 | Feature parity with Rust, minus lifetimes, macros, inheritance, exceptions, null, GC (`docs/SCOPE.md`) | J: "Rust 만큼" |
+| 2026-12-17 | Feature parity with Rust, minus lifetimes, macros, inheritance, exceptions, null, GC (`docs/SCOPE.md`) | J: "as much as Rust" |
 | 2026-12-17 | Benchmark suite and gates in `docs/BENCH.md` | The suite is the use case (marmot folded for lack of one) |
 | 2026-12-17 | Development moves from Claude Code to Gemini CLI; `AGENTS.md` is the shared rules file | Claude weekly limit used up |
-| 2026-12-17 | Benchmarks compare against Rust only; no C baseline | J: "그냥 rust 만 하자" |
+| 2026-12-17 | Benchmarks compare against Rust only; no C baseline | J: "just compare against Rust" |
+| 2026-12-17 | Bench gates are targets, not blockers | J: benchmarks are tests; finish the language either way |
+| 2026-12-17 | Gates compare safe KS-Lang against Rust-safe; Rust-best is reference only | J: safe against safe |

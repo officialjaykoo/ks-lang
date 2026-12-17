@@ -24,10 +24,10 @@ These rules apply to every coding session (human or agent) in this repository.
 - You choose libraries and code layout. Write down what you chose and why (DESIGN or HANDOFF).
 
 ## Performance
-- The only goal is runtime speed. Every performance claim is a ratio, **x-times Rust**, measured in the same run as Rust (both baselines) and C (clang), following ROADMAP "Measurement rules".
+- The only goal is runtime speed. Every performance claim is a ratio, **x-times Rust** (`rust_safe_time / ks_time`), measured in the same run as Rust (`Rust-safe` for gates, `Rust-best` as reference), following `docs/BENCH.md`.
 - **Never report a slowdown silently.** Name every benchmark below 1.0× and every regression.
 - If the compiler cannot prove something the language promises (vectorization, disjointness, region escape), it emits a compile error, never a silent fallback.
-- A stage is done only when its benchmark gate in `docs/BENCH.md` passes. Stage gates follow `docs/BENCH.md`.
+- Stage gates follow `docs/BENCH.md` and are targets, not blockers: if a gate is missed, record the result and likely cause in `docs/HANDOFF.md` and continue.
 
 ## Code
 - The compiler is written in Rust, in a Cargo workspace under `crates/`. The binary is `ksc`, and source files use `.ks`.

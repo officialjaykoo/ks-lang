@@ -126,7 +126,7 @@ try {
             if ($hasKs) {
                 $ksMed = [double]$data.results[2].summary.time_wall_clock.median
                 $ksMedStr = $ksMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
-                $ratioStr = ($bestMed / $ksMed).ToString("F4", [System.Globalization.CultureInfo]::InvariantCulture)
+                $ratioStr = ($safeMed / $ksMed).ToString("F4", [System.Globalization.CultureInfo]::InvariantCulture)
             }
             $bestStr = $bestMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
             $safeStr = $safeMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
