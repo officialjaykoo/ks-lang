@@ -54,7 +54,7 @@ Left out on purpose: lifetimes, macros, inheritance, exceptions, null, GC, impli
 Each stage lists what is built (**In**) and what must not be started yet (**Out**).
 
 ### Stage 0: benchmark harness
-- In: harness that runs KS-Lang (later), Rust and C versions in the same run, interleaved, reports x-times Rust; first problems chosen where Rust can't use noalias (see Tree Borrows in SPEC references).
+- In: harness that runs KS-Lang (later), Rust-best, and Rust-safe versions in the same run, interleaved, reports x-times Rust; first problems chosen where Rust can't use noalias (see Tree Borrows in SPEC references).
 - Out: any language features.
 
 ### Stage 1: minimal language + LLVM

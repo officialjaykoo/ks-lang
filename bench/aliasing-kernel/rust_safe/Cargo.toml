@@ -1,0 +1,4 @@
+[package]
+name = "aliasing-kernel-rust-safe"
+version = "0.1.0"
+edition = "2024"

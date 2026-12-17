@@ -4,7 +4,7 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 0, partly done.** The repo, docs (draft v0) and toolchain are done. The benchmark harness and allocator choice are not started.
+- **Stage 0, benchmark harness done (gate passed 2026-12-17).** `bench/` has `Rust-best` and `Rust-safe` for problems 1–4 and 8, byte-exact reference outputs, `bench/run.ps1` (`hyperfine --warmup 3 --runs 10`), and `bench/results/results.csv`. Allocator choice (`mimalloc` vs system) is still to do.
 - `ksc` has no language features. `ksc version` prints the LLVM version. `ksc smoke -o x.exe [--emit-llvm]` builds a fixed module through LLVM 23.1.8, runs O3, emits an object, and links a native exe that prints `5050`.
 - Only test: `cargo test -p ksc --test smoke` (passes).
 - `docs/SPEC.md` is updated with all items from `docs/DECISIONS.md` (including `Copyable`/`.copy()`, no `Clone`), and `docs/SCOPE.md`, `docs/BENCH.md`, `docs/ROADMAP.md`, and `AGENTS.md` are reconciled. Strings, async (`io: Io`, `task_group`, Io names, backends) and closures are decided; only benchmark-decided details and a few syntax proposals remain.
@@ -12,10 +12,9 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Next steps
 
-1. **Benchmark harness (stage 0 gate).** Create `bench/` per `docs/BENCH.md` and `docs/ROADMAP.md` "Harness design". Write Rust-best, Rust-safe, and C versions of the stage 0 gate problems first (1–4 and 8: n-body, spectral-norm, fannkuch-redux, mandelbrot, aliasing kernel), then the rest of the suite. Build the interleaved runner and its CSV/report output. Use Tree Borrows (PLDI 2025, SPEC §12) to shape problem 8 where Rust cannot apply `noalias`.
-2. Allocator benchmark: mimalloc vs. the system allocator, using binary-trees and the hashmap benchmark in Rust and C.
-3. Stage 1 front end: `ks_syntax` (lexer with the newline rule, LL(1) parser, AST), then `ks_sema`, then lowering to LLVM through `ks_codegen`. Get J's answers on the SPEC proposals first, since they shape the parser.
-4. Later polish: a fully static `ksc.exe` (no MSYS2 DLLs at runtime), and an embedded lld instead of the `clang` link driver.
+1. Allocator benchmark: mimalloc vs. the system allocator, using binary-trees and the hashmap benchmark in Rust.
+2. Stage 1 front end: `ks_syntax` (lexer with the newline rule, LL(1) parser, AST), then `ks_sema`, then lowering to LLVM through `ks_codegen`. Get J's answers on the SPEC proposals first, since they shape the parser.
+3. Later polish: a fully static `ksc.exe` (no MSYS2 DLLs at runtime), and an embedded lld instead of the `clang` link driver.
 
 ## Open questions for J
 
@@ -31,6 +30,20 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 0 benchmark harness (gate passed)
+- Removed C baseline references from `docs/BENCH.md` and `docs/SCOPE.md`; recorded `"Benchmarks compare against Rust only; no C baseline"` in `docs/DECISIONS.md`.
+- Built `bench/` as a standalone Cargo workspace (`opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`, `-C target-cpu=native`) with `rust_best` and `rust_safe` for problems 1–4 (`nbody`, `spectral-norm`, `fannkuch-redux`, `mandelbrot` from Benchmarks Game with BSD-3 headers and reference outputs) and problem 8 (`aliasing-kernel`, documented in `docs/bench/problem8.md`), plus `bench/<name>/ks/` slots for stage 1.
+- **Choices:**
+  - *Problem 8 shape:* 100,000-node / 400,000-edge graph relaxation updating two endpoints `(u, v)` per edge — `Rust-safe` uses `Vec<RefCell<Node>>` (loses `noalias` via `UnsafeCell` and pays borrow-flag checks) while `Rust-best` uses `unsafe` disjoint `&mut Node` pointers.
+  - *Harness language:* PowerShell (`bench/run.ps1`) — zero extra Rust compile dependencies and integrates directly with `scripts/devenv.ps1` and `hyperfine 2.0.0` on Windows.
+  - *Input sizes:* Benchmarks Game standard sizes for 1–4 (`50000000`, `5500`, `12`, `16000`), and `1000` iterations for problem 8 (2.62 s `Rust-best`, inside the 1–10 s target; recorded in `docs/BENCH.md` §4).
+- **Stage 0 gate result (`BENCH.md` §3):** PASSED. All 5 problems built, passed byte-exact output checks, ran interleaved in `hyperfine --warmup 3 --runs 10`, and wrote medians to `bench/results/results.csv`:
+  - `nbody` (`50000000`): `Rust-best` 1.427511 s, `Rust-safe` 1.502793 s
+  - `spectral-norm` (`5500`): `Rust-best` 0.274010 s, `Rust-safe` 0.348996 s
+  - `fannkuch-redux` (`12`): `Rust-best` 2.177395 s, `Rust-safe` 5.861646 s
+  - `mandelbrot` (`16000`): `Rust-best` 0.733179 s, `Rust-safe` 2.313308 s
+  - `aliasing-kernel` (`1000`): `Rust-best` 2.620542 s, `Rust-safe` 3.764464 s
 
 ### 2026-12-17: reconcile DECISIONS, SCOPE, BENCH, ROADMAP, SPEC, AGENTS
 - Applied item 8 (`Copyable` trait for `.copy()`, no `Clone`) from `docs/DECISIONS.md` to `docs/SPEC.md` and deleted the "Spec additions not yet in SPEC.md" section from `docs/DECISIONS.md`.

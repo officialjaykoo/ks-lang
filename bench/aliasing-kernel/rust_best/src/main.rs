@@ -1,0 +1,89 @@
+// Problem 8: Aliasing kernel (Rust-best, unsafe disjoint &mut references -> noalias).
+
+#[derive(Clone, Copy)]
+struct Node {
+    val: f64,
+    vel: f64,
+    acc: f64,
+    mass: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Edge {
+    u: usize,
+    v: usize,
+    k: f64,
+}
+
+#[inline(never)]
+fn relax_pair(a: &mut Node, b: &mut Node, k: f64) {
+    // Because a and b are distinct &mut Node references, LLVM emits `noalias` on both
+    // and can keep fields in registers across updates without reloading after writes to b.
+    let diff = a.val - b.val;
+    let force = k * diff + 0.001 * (a.vel - b.vel);
+    a.acc -= force / a.mass;
+    b.acc += force / b.mass;
+    a.val += 0.0001 * a.acc;
+    b.val += 0.0001 * b.acc;
+    a.vel = 0.999 * a.vel + 0.0001 * a.acc;
+    b.vel = 0.999 * b.vel + 0.0001 * b.acc;
+}
+
+fn build_graph(num_nodes: usize, num_edges: usize) -> (Vec<Node>, Vec<Edge>) {
+    let mut nodes = Vec::with_capacity(num_nodes);
+    for i in 0..num_nodes {
+        nodes.push(Node {
+            val: ((i % 97) as f64) * 0.01 - 0.5,
+            vel: 0.0,
+            acc: 0.0,
+            mass: 1.0 + ((i % 13) as f64) * 0.1,
+        });
+    }
+
+    let mut edges = Vec::with_capacity(num_edges);
+    let mut rng: u64 = 0x9E37_79B9_7F4A_7C15;
+    for _ in 0..num_edges {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        let u = (rng as usize) % num_nodes;
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        let mut v = (rng as usize) % num_nodes;
+        if v == u {
+            v = (u + 1) % num_nodes;
+        }
+        let k = 0.01 + ((rng & 0xFF) as f64) * 0.0001;
+        edges.push(Edge { u, v, k });
+    }
+    (nodes, edges)
+}
+
+fn main() {
+    let iters: usize = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(10);
+    let num_nodes = 100_000;
+    let num_edges = 400_000;
+    let (mut nodes, edges) = build_graph(num_nodes, num_edges);
+
+    let ptr = nodes.as_mut_ptr();
+    for _ in 0..iters {
+        for e in &edges {
+            // SAFETY: build_graph guarantees e.u < num_nodes, e.v < num_nodes, and e.u != e.v.
+            unsafe {
+                let a = &mut *ptr.add(e.u);
+                let b = &mut *ptr.add(e.v);
+                relax_pair(a, b, e.k);
+            }
+        }
+    }
+
+    let mut checksum = 0.0;
+    for node in &nodes {
+        checksum += node.val * node.mass + node.vel;
+    }
+    println!("{:.9}", checksum);
+}

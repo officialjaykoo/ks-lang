@@ -31,3 +31,4 @@ To reopen: write the evidence in HANDOFF.md and ask J. Only J changes this file'
 | 2026-12-17 | Feature parity with Rust, minus lifetimes, macros, inheritance, exceptions, null, GC (`docs/SCOPE.md`) | J: "Rust 만큼" |
 | 2026-12-17 | Benchmark suite and gates in `docs/BENCH.md` | The suite is the use case (marmot folded for lack of one) |
 | 2026-12-17 | Development moves from Claude Code to Gemini CLI; `AGENTS.md` is the shared rules file | Claude weekly limit used up |
+| 2026-12-17 | Benchmarks compare against Rust only; no C baseline | J: "그냥 rust 만 하자" |

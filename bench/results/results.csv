@@ -1,0 +1,6 @@
+﻿date,commit,problem,input_size,ks_s,rust_best_s,rust_safe_s,x_times_rust
+2026-12-17,563d6c6,nbody,50000000,,1.427511,1.502793,
+2026-12-17,563d6c6,spectral-norm,5500,,0.274010,0.348996,
+2026-12-17,563d6c6,fannkuch-redux,12,,2.177395,5.861646,
+2026-12-17,563d6c6,mandelbrot,16000,,0.733179,2.313308,
+2026-12-17,563d6c6,aliasing-kernel,1000,,2.620542,3.764464,

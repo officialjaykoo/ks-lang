@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = [
+    "nbody/rust_best",
+    "nbody/rust_safe",
+    "spectral-norm/rust_best",
+    "spectral-norm/rust_safe",
+    "fannkuch-redux/rust_best",
+    "fannkuch-redux/rust_safe",
+    "mandelbrot/rust_best",
+    "mandelbrot/rust_safe",
+    "aliasing-kernel/rust_best",
+    "aliasing-kernel/rust_safe",
+]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
