@@ -14,14 +14,18 @@ Status: draft v0, 2026-12-17. There are six stages, taken in order. A stage ends
 ### Stage 1: Minimal language plus native LLVM
 - Integers, floats and `bool`; functions; `type` structs; `enum` and `match`; arrays and slices; control flow; monomorphized generics; value semantics with `let`/`inout`/`sink` and the call-site marks; `panic=abort`; native executables.
 - Memory-model *rules* apply from stage 1. Code written now must not use rules that change later; only the full checker waits for stage 2.
+- The `Io` trait with `BlockingIo` (`start` runs inline, `start_concurrent` uses a thread pool), as the async benchmark baseline. Check whether misuse of `start` vs `start_concurrent` can be caught at compile time (SPEC §9).
 - **Gate:** n-body, spectral-norm, mandelbrot, fannkuch-redux, matmul and sieve are **each ≥ 0.95× Rust**.
 
 ### Stage 2: Memory and safety
 - Complete move and ownership checker, traits, heap containers (`List`, `Map`, `Box`), regions, `Rc`/`Arc`, `unsafe` and raw pointers, C FFI in both directions.
+- Io backends `IocpIo` (Windows, first, since the dev PC runs Windows) and `UringIo` (Linux).
 - **Gate:** binary-trees, k-nucleotide and hashmap insert/lookup are each **≥ 1.0× Rust**. Every safety test (use after move, aliasing violation, region escape, overlapping `inout`) is a **compile error**.
 
 ### Stage 3: Performance features
-- Global `noalias` plus scoped alias metadata, bounds-check elimination by proof, `@soa`, guaranteed `vector for`, `@relaxed`, guaranteed pipeline fusion, SIMD types with per-function multiversioning, `par for`, async (stackless coroutines).
+- Global `noalias` plus scoped alias metadata, bounds-check elimination by proof, `@soa`, guaranteed `vector for`, `@relaxed`, guaranteed pipeline fusion, SIMD types with per-function multiversioning, `par for`, async tasks as fixed-size state machines in `task_group` (SPEC §9).
+- Io backends `EpollIo` and `KqueueIo`. Windows IoRing and RIO are added only if a benchmark shows they beat IOCP.
+- Decided by benchmark: string SSO (SPEC §10), and the cache-layout defaults `@cold`, `@align(64)` and per-task padding (SPEC §6).
 - **Gate:** suite geomean **≥ 1.00× Rust**, data-parallel kernels geomean **≥ 1.20×**, no benchmark below **0.90×**.
 
 ### Stage 4: A usable language
@@ -29,7 +33,7 @@ Status: draft v0, 2026-12-17. There are six stages, taken in order. A stage ends
 - **Gate:** three real programs (JSON parser, HTTP server, image processing) are each **≥ 1.0× Rust**.
 
 ### Stage 5: Platforms
-- WASM, freestanding (`no_std`) mode for embedded and OS-kernel work, cross-compilation, self-hosting review.
+- WASM with the `WasiIo` backend (WASI 0.3), freestanding (`no_std`) mode for embedded and OS-kernel work (the user implements `Io`), cross-compilation, self-hosting review.
 
 GUI, games, operating systems and drivers belong to the ecosystem, not the language roadmap.
 

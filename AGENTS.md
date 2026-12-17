@@ -13,7 +13,7 @@ These rules apply to every coding session (human or agent) in this repository.
 
 ## Decisions
 - Decisions recorded in DESIGN and SPEC as confirmed are fixed. Do not reopen them without J.
-- Mark anything you invent as *proposal* in the docs and list it in HANDOFF under "Open questions for J". J decides open items: strings, async syntax, closure syntax, and every proposal.
+- Mark anything you invent as *proposal* in the docs and list it in HANDOFF under "Open questions for J". J decides every proposal. Strings, async and closures are decided (SPEC §9–§11); remaining details (SSO, IoRing/RIO, cache-layout defaults, allocator) are decided by benchmark.
 - You choose libraries and code layout. Write down what you chose and why (DESIGN or HANDOFF).
 
 ## Performance

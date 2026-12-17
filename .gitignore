@@ -1,5 +1,30 @@
-/target
+# Cargo build output
+/target/
+
+# Compiler and linker outputs (ksc smoke, benchmarks, C baselines)
 *.o
 *.obj
 *.exe
 *.ll
+*.bc
+*.s
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.a
+*.dll
+*.so
+*.dylib
+
+# Benchmark scratch output (committed reports live in bench/results/)
+/bench/**/target/
+/bench/**/build/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db

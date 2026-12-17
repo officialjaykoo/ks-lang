@@ -1,6 +1,6 @@
 # KS-Lang Specification
 
-Status: draft v0, 2026-12-17. Source: the owner's spec draft (syntax, naming, memory). Items marked *proposal* were filled in by the stage 0 session and need J's confirmation. Items marked *open* are undecided.
+Status: draft v1, 2026-12-17. Source: the owner's spec doc "KS-Lang 명세 초안: 문법·네이밍·메모리", rev 22 (syntax, naming, memory, async, strings, closures, references). Items marked *proposal* were filled in by the stage 0 session and need J's confirmation.
 
 ## 1. Principles
 
@@ -17,8 +17,8 @@ The syntax follows no existing language. It is held to four tests:
 - **Comments** (*proposal*): `//` to end of line; `///` is a doc comment. There are no block comments, which keeps the lexer trivially LL(1).
 - **No semicolons.** A newline ends a statement when the last token on the line can end an expression: an identifier, a literal, `)`, `]`, `}`, `?`, or one of `return`, `break`, `continue`. Newlines are ignored inside `( )` and `[ ]`. A line cannot continue the previous expression by starting with a binary operator. Put the operator at the end of the line instead (*proposal*, Go-style).
 - An opening `{` must be on the same line as the construct it belongs to (`fn`, `if`, `for`, `match`, `type`, ...).
-- **Keywords** (*proposal*, minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout sink region unsafe comptime vector par self Self true false`.
-- **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`, *proposal*); floats `1.0`, `2.5e-3`; `true`/`false`. String and char literals depend on the string API, which is *open*.
+- **Keywords** (*proposal*, minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout sink region unsafe comptime vector par task_group select cancel_shield timeout defer self Self true false`. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9. `defer` is referenced by the cancellation rule in §9; its exact semantics are specified in stage 1.
+- **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`, *proposal*); floats `1.0`, `2.5e-3`; `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
 
 ## 3. Syntax
 
@@ -40,7 +40,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Errors | `Result[T, E]`, postfix `?` | No exceptions; panic aborts |
 | Absence | `Option[T]` | No null |
 | Compile time | `comptime n: usize`, `comptime { ... }` | Replaces most macros |
-| Regions | `region r { let t = Tree.new_in(r) }` | Everything allocated in `r` is freed in bulk at block end |
+| Regions | `region r { let t = Tree.new() in r }` | Freed in bulk at block end |
 | Low level | `unsafe { ... }`, `*T` | Raw pointers only inside `unsafe` |
 | Attributes | `@inline`, `@soa`, `@relaxed`, `@c` | All optimization directives start with `@` |
 | Modules | file = module, `use std.io`, `pub` | Paths use `.` |
@@ -72,12 +72,17 @@ variant     = ident [ "(" field { "," field } ")" ] ;
 trait_def   = "trait" ident [ generics ] "{" { fn_sig NL } "}" ;
 impl_def    = "impl" [ generics ] path [ "for" type ] "{" { fn_def NL } "}" ;
 block       = "{" { stmt NL } [ expr ] "}" ;
-stmt        = ( "let" | "var" ) pattern [ ":" type ] "=" expr
+stmt        = ( "let" | "var" ) pattern [ ":" type ] "=" expr [ "in" ident ]   (* in r: allocate in region r *)
             | ( [ "vector" | "par" ] "for" ) pattern "in" expr block
-            | "while" expr block | "region" ident block | expr ;
+            | "while" expr block | "region" ident block | "task_group" ident block | expr ;
 expr        = "if" expr block [ "else" ( block | expr ) ]
             | "match" expr "{" { arm } "}" | "loop" block | "unsafe" block | "comptime" block
-            | "return" [ expr ] | "break" [ expr ] | "continue" | binary ;
+            | "cancel_shield" block | "timeout" "(" expr ")" block | "select" "{" { arm } "}"
+            | closure | "return" [ expr ] | "break" [ expr ] | "continue" | binary ;
+closure     = "fn" [ "[" capture { "," capture } "]" ] "(" [ cparam { "," cparam } ] ")"
+              ( "=>" expr | block ) ;
+capture     = ( "&" | "move" ) ident ;
+cparam      = ident [ ":" type ] ;
 postfix     = primary { "." ident | "(" [ args ] ")" | "[" type_or_expr { "," type_or_expr } "]" | "?" } ;
 arg         = [ "&" | "move" ] expr | ident ":" expr ;
 ```
@@ -117,7 +122,9 @@ fn main() -> Result[(), Error] {
 - `Copy` types (numbers, `bool`, small structs with no heap ownership) copy implicitly. Everything else moves.
 - Fixed arrays `[T; N]` with `comptime N` (*proposal*); `List[T]`, `Map[K, V]`, `Box[T]`, `Rc[T]`, `Arc[T]`, `Pool[T]`, `Option[T]`, `Result[T, E]`.
 - SIMD vector types are portable, parameterized by element type and lane count. The exact spelling is decided in stage 3; the owner's draft writes `vec<f32, 8>`, which in KS-Lang bracket syntax would be `Vec[f32, 8]`.
-- Strings: *open* (see §9).
+- Strings: `String` (owned), `Str` (view), `Bytes` (unvalidated data), `Format` (non-allocating format value); see §10.
+- Function types: `fn(i32) -> i32`; escaping closures are `Box[fn(i32) -> i32]`; see §11.
+- Async: `Io` (trait), `Task[T]`, `Duration`, `Instant`, `Channel[T]`, `IoError`; see §9.
 
 ## 5. Naming rules
 
@@ -170,9 +177,12 @@ The default is value semantics. There is no GC and no default reference counting
 9. **Graphs and cycles.** Use indices instead of pointers. The standard library provides `Pool[T]`, which hands out generational handles.
 10. **No hidden allocation.** Language features never allocate on their own. Closures live on the stack by default and are inlined; an escaping closure is written explicitly as `Box[fn]`.
 11. **Threads.** Values cross to another thread only by `sink`. A `par for` reads shared values, and the compiler splits any array it writes into disjoint pieces. Shared mutation uses only `Atomic` and `Mutex[T]`.
-12. **Layout.** The compiler reorders struct fields. With `@soa`, a `List` of that type is stored as one array per field, and the code does not change.
-13. **Allocator.** The global allocator is chosen by stage 0 benchmarks; mimalloc is a candidate. Containers can take a different allocator. Out of memory aborts.
-14. **unsafe.** Raw pointers, manual allocation and freeing, and FFI are allowed only inside `unsafe`. Safe code has no memory errors under the rules above, without any `unsafe`.
+12. **Structured concurrency.** A task lives only inside the scope that created it. A `task_group { ... }` block waits for all of its tasks when it ends, and no task outlives its scope: there are no detached background tasks. Because of this, a task may safely borrow outer variables, and tasks need no heap allocation or reference counting. Async code follows the same rule.
+13. **Regions and parallelism.** `par for` and `task_group` only read the outer region, and each task has its own region. The scope rule above guarantees the outer region is not freed before the tasks finish. These rules follow Elsman and Henriksen's work on regions with fork-join parallelism (PLDI 2023), but region inference is not adopted.
+14. **Layout.** The compiler reorders struct fields. With `@soa`, a `List` of that type is stored as one array per field, and the code does not change.
+15. **Cache layout (stage 3).** `@cold` splits rarely used fields from hot ones, `@align(64)` aligns to a cache line, and per-task padding prevents false sharing. Which of these become defaults is decided by stage 3 benchmarks.
+16. **Allocator.** The global allocator is chosen by stage 0 benchmarks; mimalloc is a candidate. Containers can take a different allocator. Out of memory aborts.
+17. **unsafe.** Raw pointers, manual allocation and freeing, and FFI are allowed only inside `unsafe`. Safe code has no memory errors under the rules above, without any `unsafe`.
 
 ## 7. Performance constructs
 
@@ -184,6 +194,7 @@ The default is value semantics. There is no GC and no default reference counting
 | `@relaxed` | Allows FP reassociation and contraction in its scope | none; it only widens what is allowed |
 | `@inline` | The function is always inlined | Compile error if recursive |
 | `@c` | C field order and C ABI layout | none |
+| `@cold`, `@align(64)` (stage 3) | Hot/cold field split; cache-line alignment | none |
 | `region` | Bulk free, no per-object drop | Compile error on escape |
 | bounds checks | Removed where proven | Remaining checks listed by `--explain-opt` |
 
@@ -193,9 +204,99 @@ The default is value semantics. There is no GC and no default reference counting
 - Panics abort. There is no unwinding and there are no destructors on panic paths.
 - Out-of-memory aborts.
 
-## 9. Open questions (later sessions propose, J decides)
+## 9. Async
 
-- **Strings.** Keep strings as UTF-8 bytes. How should character-level access look?
-- **Async syntax.** Stackless coroutines are decided; the syntax is not (`async fn` or another notation).
-- **Closure syntax.**
-- Also raised by this draft: comment syntax, the newline rule, construction syntax, the receiver call-site mark, and the numeric conversion names (the *proposals* above).
+I/O is passed in as a parameter, and tasks compile to fixed-size state machines. This avoids function coloring without heap allocation.
+
+1. **No function coloring.** There is no `async fn` or similar marker. A function that does I/O takes `io: Io` as a parameter. The same code runs synchronously (`BlockingIo`) or on an event loop (io_uring, IOCP, kqueue). This is the approach Zig adopted in 2025.
+2. **Starting tasks.** Inside a `task_group`, `g.start(f, args)` means "may run concurrently" and `g.start_concurrent(f, args)` means "must run concurrently". All tasks are awaited at block end. Stage 1 checks whether choosing the wrong one can be caught at compile time.
+3. **State machines.** Each task becomes a frame whose size is fixed at compile time. The frame is placed inside the `task_group`'s scope and never moves, so there is no heap allocation per task and no need for Rust's `Pin`.
+4. **Borrowing.** Tasks cannot leave their scope, so they borrow outer variables directly. Unlike Rust, there is no `'static` requirement and so no forced `Arc`. Exclusivity still holds: two tasks cannot mutate the same value at the same time.
+5. **Cancellation.** A task is canceled only at an await point. When it is canceled, `defer` blocks and destructors always run, and I/O is allowed during cleanup.
+6. **Recursion.** A recursive async call is a compile error, because its frame size cannot be fixed. Use an explicit `Box` if needed.
+7. **Rejected approaches.** Go-style per-task stacks (hidden allocation), and effect handlers (stack-switching cost, still research). References: [Zig's new async plan (LWN)](https://lwn.net/Articles/1046084/), [Rust 2026 async roadmap](https://goals.rust-lang.org/2026/roadmap-just-add-async.html).
+
+### 9.1 Io names
+
+These follow the naming rules (§5): a noun is O(1), and a verb does work. Everything that makes a system call is a verb. The names were chosen after Zig 0.16 `std.Io`, Swift `TaskGroup` and Trio's cancel scopes.
+
+| Category | Names | Meaning |
+|---|---|---|
+| Interface | `Io` | Trait responsible for I/O and running tasks. Functions that do I/O take `io: Io`. |
+| Task group | `task_group g { }` | Waits for all tasks at block end |
+| Starting | `g.start(f, args)`, `g.start_concurrent(f, args)` | May run concurrently / must run concurrently. Both return `Task[T]`. |
+| Task | `Task[T]`: `t.wait()`, `t.cancel()`, `t.is_done()` | Wait for the result, request cancellation, check whether done (O(1)) |
+| Group operations | `g.wait_next()`, `g.wait_all()`, `g.cancel_all()` | First task to finish, wait for all, cancel all |
+| Cancellation | `io.check_canceled()`, error `Canceled`, `cancel_shield { }` | Check for cancellation, the cancellation error, protect cleanup code from cancellation |
+| Time | `io.sleep(d)`, `io.now()`, `timeout(d) { }`, types `Duration`, `Instant`, error `TimedOut` | `now` is a system call, but it is short, so it is allowed as a noun (exception) |
+| Files | `File`, `Dir`: `f.read(&buf)`, `f.read_at(&buf, pos)`, `f.write(bytes)`, `f.write_all(bytes)`, `f.write_at(bytes, pos)`, `f.stat()` | Size is `f.stat().size`, not `f.size()`, so a system call never hides behind a noun |
+| Network | `TcpListener`, `TcpStream`, `UdpSocket`, `SocketAddr`: `l.accept()`, `s.connect(addr)`, `s.read(&buf)`, `s.write(bytes)` | The same verbs as files |
+| Communication | `Channel[T]`: `c.send(v)`, `c.receive()`, `c.close()` / `select { }` | Passing values (moved) between tasks; whichever of several waits is ready first |
+| Synchronization | `Mutex[T]`, `RwLock[T]`, `Semaphore`, `Event`, `Atomic[T]` | Waiting suspends the task, not the thread |
+| Errors | `IoError` enum | `NotFound`, `PermissionDenied`, `WouldBlock`, `Canceled`, `TimedOut`, ... |
+
+### 9.2 Backends
+
+Each platform has its own `Io` implementation, and `default_io()` picks the fastest one on that platform. Programmers can pass any implementation directly, and implementing the `Io` trait makes a custom backend. The dev PC runs Windows, so IOCP comes first.
+
+| Type | Platform | Mechanism | Stage |
+|---|---|---|---|
+| `BlockingIo` | all | Plain blocking calls. `start` runs inline, `start_concurrent` uses a thread pool. Benchmark baseline. | 1 |
+| `IocpIo` | Windows | Completion notification, for files and sockets. Metadata operations such as rename and delete have no async form and go to a thread pool. | 2 |
+| `UringIo` | Linux | io_uring. Batches system calls to reduce their number. | 2 |
+| `EpollIo` | Linux | Fallback where io_uring is disabled (some containers) | 3 |
+| `KqueueIo` | macOS, BSD | kqueue | 3 |
+| `WasiIo` | WebAssembly | Native async of WASI 0.3 (finalized June 2026), stream and future | 5 |
+
+Candidates: Windows IoRing is mostly for file reads and writes, so it is added only if a stage 3 benchmark shows it beats IOCP. The network-only RIO has the same condition. On embedded systems with no OS, the user implements `Io` (stage 5).
+
+## 10. Strings
+
+Strings are always UTF-8 bytes. Length and slicing are in bytes, and character-level work happens only through functions whose names show the cost.
+
+1. **Two types.** `String` is an owned UTF-8 value and moves by default. `Str` is a borrowed view, obtained with `s.as_str()`. String literals are static `Str`, with no allocation.
+2. **Length.** `s.byte_len()` is O(1). There is no ambiguous `len()`. The character count is `s.count_chars()`, which is O(n).
+3. **Character access.** `s.chars()` yields Unicode scalars in order. There is no operation that indexes the n-th character. Grapheme clusters are handled by a Unicode package outside the standard library.
+4. **Slicing.** `s[a..b]` is a byte range and aborts (panic=abort) if a bound is not on a character boundary. The unchecked `s.slice_unchecked(a..b)` is allowed only inside `unsafe`.
+5. **Validation.** `String.try_from_utf8(bytes)` uses SIMD validation (simdutf8, Lemire's method). Unvalidated data stays `Bytes`.
+6. **Small strings.** Storing short strings inside the value without a heap allocation (SSO) is a candidate. It is added only if it wins the stage 3 benchmark (for comparison: compact_str 24 bytes, Swift 15 bytes).
+7. **Formatting.** `f"x = {x}"` is a non-allocating `Format` value. Allocation happens only when `.to_string()` is called. To write into an existing buffer, use `buf.write_format(f"…")`.
+8. **Conversion names.** A function that returns a new value is a past participle (`s.uppercased()`), and one that changes the string in place is a verb (`s.uppercase()`), the same as the naming rules.
+
+## 11. Closures
+
+Closures are non-escaping by default. They live on the stack, are inlined, and do no hidden allocation. Only a closure that must escape uses `Box`.
+
+1. **Syntax.** A single-expression closure is `fn(x) => x * 2`, and a multi-line one is `fn(x) { … }`. Parameter types are inferred; written out, it is `fn(x: i32) => x * 2`.
+2. **Types.** A function type is written `fn(i32) -> i32`. Each closure has its own unique type, and functions that take closures are monomorphized. A call costs the same as an ordinary function call and is usually inlined.
+3. **Default capture.** Outer variables are borrowed read-only. References are second-class, so such a closure also cannot be stored as a value or returned.
+4. **Capture list.** Mutation and moves are written with the same marks as call sites: `fn[&count](x) { count += x }` mutates, and `fn[move buf]() { … }` moves ownership. Exclusivity applies as usual.
+5. **Escaping.** A closure that is stored, returned or passed to another task is built as `Box[fn(i32) -> i32]`. All of its captures must then be `move`; borrowing is a compile error.
+6. **Parallelism and async.** Closures passed to a `par for` body or to `g.start(fn() => …)` are non-escaping. They finish within the `task_group` scope, so they may borrow outer variables.
+7. **Reference.** Swift makes closures non-escaping by default and marks escaping ones with `@escaping` ([SE-0103](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0103-make-noescape-default.md)). KS-Lang shows the cost through `Box` instead of a marker.
+
+The source spec writes closure examples with a type `Int`. This document uses `i32`, since `Int` is not among the types in §4.
+
+## 12. Research references
+
+Research consulted for the memory rules and performance work. Only the methods are borrowed; performance is confirmed by our own benchmarks.
+
+| Work | Used for | Taken |
+|---|---|---|
+| [Hylo, mutable value semantics](https://hylo-lang.org/introduction/) | The whole memory model | Value semantics, second-class references, exclusivity |
+| [Tree Borrows (PLDI 2025)](https://iris-project.org/pdfs/2025-pldi-treeborrows.pdf) | Stage 0 benchmarks | Criterion for choosing benchmark problems where Rust cannot apply `noalias` optimizations |
+| [Parallelism in a Region Inference Context (PLDI 2023)](https://pldi23.sigplan.org/details/pldi-2023-pldi/37/Parallelism-in-a-Region-Inference-Context) | Regions and parallelism | Safety rules for combining regions with fork-join parallelism; region inference excluded |
+| [DisLog (POPL 2024)](https://popl24.sigplan.org/details/POPL-2024-popl-research-papers/13/DisLog-A-Separation-Logic-for-Disentanglement), [TypeDis (2025)](https://arxiv.org/abs/2511.23358) | Regions and parallelism | Disentanglement: tasks cannot see each other's allocations, so each task has its own heap |
+| [AoS-SoA compiler annotations (2025)](https://arxiv.org/abs/2512.05516) | Stage 3 layout | Switching layout with a single annotation; input to the `@soa` design |
+| [MEA2 (OOPSLA 2024)](https://2024.splashcon.org/details/splash-2024-oopsla/102/) | Stage 3 candidate | Escape analysis that moves small heap allocations to the stack |
+
+## 13. Remaining decisions
+
+The three items originally left open are all decided. Only details to be settled by benchmarks remain:
+
+- **Strings:** decided in §10. Only SSO is left, decided by a stage 3 benchmark.
+- **Async:** direction, Io names and backends decided in §9. Nothing left except the benchmark-gated IoRing and RIO candidates (stage 3).
+- **Closures:** decided in §11. Nothing left.
+- Also decided by benchmark: the cache-layout defaults (§6 item 15, stage 3) and the global allocator (§6 item 16, stage 0).
+
+Proposals by the stage 0 session that still await J's confirmation: `//` comments only, the newline rule, construction syntax `Point(x: 1.0, y: 2.0)`, postfix `[...]` disambiguation, `xs.push(x)` without `&` for verb methods, numeric conversion names, the keyword list, and the stage 1 type set.
