@@ -14,6 +14,9 @@ use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
 };
 use inkwell::{AddressSpace, IntPredicate, OptimizationLevel};
+use ks_sema::HirModule;
+
+mod lower;
 
 /// The value the smoke program prints: `sum_to(100)`.
 pub const SMOKE_EXPECTED_OUTPUT: &str = "5050";
@@ -138,10 +141,35 @@ fn build_smoke_module<'ctx>(ctx: &'ctx Context) -> Result<Module<'ctx>, CodegenE
     Ok(module)
 }
 
-/// Outputs of [`emit_smoke`].
+/// Outputs of [`emit_smoke`] / [`emit_module`].
 pub struct SmokeOutput {
     /// Optimized LLVM IR, for inspection.
     pub ir: String,
+}
+
+/// Lowers a typed [`HirModule`], verifies it, runs `default<O3>` for the host CPU,
+/// and writes a native object file to `obj_path`.
+pub fn emit_module(
+    hir: &HirModule,
+    module_name: &str,
+    obj_path: &Path,
+) -> Result<SmokeOutput, CodegenError> {
+    let ctx = Context::create();
+    let module = lower::build_module(&ctx, hir, module_name)?;
+    let tm = host_target_machine()?;
+    module.set_triple(&tm.get_triple());
+    module.set_data_layout(&tm.get_target_data().get_data_layout());
+    module
+        .verify()
+        .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    module
+        .run_passes("default<O3>", &tm, PassBuilderOptions::create())
+        .map_err(|e| err("running O3 pipeline", e.to_string_lossy()))?;
+    tm.write_to_file(&module, FileType::Object, obj_path)
+        .map_err(|e| err("writing object file", e.to_string_lossy()))?;
+    Ok(SmokeOutput {
+        ir: module.print_to_string().to_string(),
+    })
 }
 
 /// Builds the smoke module, verifies it, runs `default<O3>` for the host CPU

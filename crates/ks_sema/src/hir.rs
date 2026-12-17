@@ -1,0 +1,185 @@
+use ks_syntax::{AssignOp, BinOp, ParamConv, Span, UnaryOp};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ty {
+    Unit,
+    Bool,
+    I64,
+    Usize,
+    F64,
+    Struct(usize),
+    Array { elem: Box<Ty>, len: usize },
+}
+
+impl Ty {
+    pub fn is_aggregate(&self) -> bool {
+        matches!(self, Ty::Struct(_) | Ty::Array { .. })
+    }
+
+    pub fn display(&self, structs: &[HirStruct]) -> String {
+        match self {
+            Ty::Unit => "()".into(),
+            Ty::Bool => "bool".into(),
+            Ty::I64 => "i64".into(),
+            Ty::Usize => "usize".into(),
+            Ty::F64 => "f64".into(),
+            Ty::Struct(id) => structs[*id].name.clone(),
+            Ty::Array { elem, len } => format!("Array[{}, {}]", elem.display(structs), len),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HirModule {
+    pub structs: Vec<HirStruct>,
+    pub functions: Vec<HirFn>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HirStruct {
+    pub name: String,
+    pub fields: Vec<(String, Ty)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HirParam {
+    pub conv: ParamConv,
+    pub name: String,
+    pub ty: Ty,
+    pub local_id: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct HirLocal {
+    pub name: String,
+    pub ty: Ty,
+    pub mutable: bool,
+    pub is_param_ptr: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct HirFn {
+    pub name: String,
+    pub params: Vec<HirParam>,
+    pub ret_ty: Ty,
+    pub locals: Vec<HirLocal>,
+    pub body: HirBlock,
+}
+
+#[derive(Debug, Clone)]
+pub struct HirBlock {
+    pub stmts: Vec<HirStmt>,
+    pub tail: Option<Box<HirExpr>>,
+    pub ty: Ty,
+}
+
+#[derive(Debug, Clone)]
+pub enum HirStmt {
+    Let {
+        local_id: usize,
+        value: HirExpr,
+    },
+    Assign {
+        target: HirPlace,
+        op: AssignOp,
+        value: HirExpr,
+    },
+    For {
+        var_local: usize,
+        start: HirExpr,
+        end: HirExpr,
+        body: HirBlock,
+    },
+    While {
+        cond: HirExpr,
+        body: HirBlock,
+    },
+    Loop {
+        body: HirBlock,
+    },
+    Expr(HirExpr),
+}
+
+#[derive(Debug, Clone)]
+pub struct HirPlace {
+    pub kind: HirPlaceKind,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum HirPlaceKind {
+    Local(usize),
+    Field {
+        base: Box<HirPlace>,
+        field_idx: usize,
+    },
+    Index {
+        base: Box<HirPlace>,
+        index: Box<HirExpr>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum Builtin {
+    Sqrt,
+    ArgI64,
+    PrintF64,
+    PrintI64,
+}
+
+#[derive(Debug, Clone)]
+pub enum HirCallee {
+    Fn(usize),
+    Builtin(Builtin),
+}
+
+#[derive(Debug, Clone)]
+pub enum HirArg {
+    Value(HirExpr),
+    Inout(HirPlace),
+}
+
+#[derive(Debug, Clone)]
+pub struct HirExpr {
+    pub kind: HirExprKind,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum HirExprKind {
+    IntLit(i64),
+    UsizeLit(u64),
+    FloatLit(f64),
+    BoolLit(bool),
+    UnitLit,
+    Place(HirPlace),
+    ArrayLit(Vec<HirExpr>),
+    StructLit {
+        struct_id: usize,
+        fields: Vec<HirExpr>,
+    },
+    Call {
+        callee: HirCallee,
+        args: Vec<HirArg>,
+    },
+    Unary {
+        op: UnaryOp,
+        expr: Box<HirExpr>,
+    },
+    Binary {
+        op: BinOp,
+        lhs: Box<HirExpr>,
+        rhs: Box<HirExpr>,
+    },
+    If {
+        cond: Box<HirExpr>,
+        then_block: HirBlock,
+        else_branch: Option<Box<HirExpr>>,
+    },
+    Block(HirBlock),
+    Return(Option<Box<HirExpr>>),
+    Break,
+    Continue,
+}

@@ -1,0 +1,9 @@
+[package]
+name = "ks_syntax"
+description = "Lexer, AST, and LL(1) parser for KS-Lang"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+logos.workspace = true

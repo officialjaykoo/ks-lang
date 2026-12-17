@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ksc", "crates/ks_codegen"]
+members = ["crates/ksc", "crates/ks_syntax", "crates/ks_sema", "crates/ks_codegen"]
 
 [workspace.package]
 version = "0.0.1"
@@ -8,7 +8,11 @@ edition = "2024"
 repository = "https://github.com/officialjaykoo/ks-lang"
 
 [workspace.dependencies]
+ks_syntax = { path = "crates/ks_syntax" }
+ks_sema = { path = "crates/ks_sema" }
 ks_codegen = { path = "crates/ks_codegen" }
+logos = "0.15"
+ariadne = "0.5"
 # LLVM 23.1 through inkwell; LLVM is linked statically into ksc.
 # Only the x86 target is compiled in for now; add aarch64/webassembly when stages need them.
 inkwell = { version = "0.11", default-features = false, features = ["llvm23-1-force-static", "target-x86"] }

@@ -66,8 +66,17 @@ try {
         $s = $specs[$name]
         $rustBest = Join-Path $PSScriptRoot "target\release\$name-rust-best.exe"
         $rustSafe = Join-Path $PSScriptRoot "target\release\$name-rust-safe.exe"
-        # Stage 1+ slot: place compiled KS-Lang binary at bench/<name>/ks/main.exe
+        # Stage 1+ slot: if bench/<name>/ks/<name>.ks exists, build it with ksc
+        $ksSrc = Join-Path $PSScriptRoot "$name\ks\$name.ks"
         $ksBin = Join-Path $PSScriptRoot "$name\ks\main.exe"
+        if (Test-Path $ksSrc) {
+            Write-Host "Building KS-Lang $name via ksc..."
+            cargo build -p ksc --quiet
+            if ($LASTEXITCODE -ne 0) { throw "cargo build -p ksc failed" }
+            $kscExe = Join-Path $repoRoot "target\debug\ksc.exe"
+            & $kscExe build $ksSrc -o $ksBin
+            if ($LASTEXITCODE -ne 0) { throw "ksc build failed for $name" }
+        }
         $hasKs = Test-Path $ksBin
 
         Write-Host "`n=== $name (input=$($s.BenchArg)) ==="

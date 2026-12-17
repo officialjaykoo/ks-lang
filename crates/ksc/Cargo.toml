@@ -10,4 +10,7 @@ name = "ksc"
 path = "src/main.rs"
 
 [dependencies]
+ariadne.workspace = true
 ks_codegen.workspace = true
+ks_sema.workspace = true
+ks_syntax.workspace = true

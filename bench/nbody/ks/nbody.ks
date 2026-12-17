@@ -1,0 +1,142 @@
+// n-body benchmark in KS-Lang (Stage 1, milestone 1)
+
+type Body {
+    x: f64,
+    y: f64,
+    z: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    mass: f64,
+}
+
+fn init_bodies() -> Array[Body, 5] {
+    let pi = 3.141592653589793
+    let solar_mass = 4.0 * pi * pi
+    let days_per_year = 365.24
+
+    var bodies = [
+        // sun
+        Body(
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            vz: 0.0,
+            mass: solar_mass,
+        ),
+        // jupiter
+        Body(
+            x: 4.84143144246472090e+00,
+            y: -1.16032004402742839e+00,
+            z: -1.03622044471123109e-01,
+            vx: 1.66007664274403694e-03 * days_per_year,
+            vy: 7.69901118419740425e-03 * days_per_year,
+            vz: -6.90460016972063023e-05 * days_per_year,
+            mass: 9.54791938424326609e-04 * solar_mass,
+        ),
+        // saturn
+        Body(
+            x: 8.34336671824457987e+00,
+            y: 4.12479856412430479e+00,
+            z: -4.03523417114321381e-01,
+            vx: -2.76742510726862411e-03 * days_per_year,
+            vy: 4.99852801234917238e-03 * days_per_year,
+            vz: 2.30417297573763929e-05 * days_per_year,
+            mass: 2.85885980666130812e-04 * solar_mass,
+        ),
+        // uranus
+        Body(
+            x: 1.28943695621391310e+01,
+            y: -1.51111514016986312e+01,
+            z: -2.23307578892655734e-01,
+            vx: 2.96460137564761618e-03 * days_per_year,
+            vy: 2.37847173959480950e-03 * days_per_year,
+            vz: -2.96589568540237556e-05 * days_per_year,
+            mass: 4.36624404335156298e-05 * solar_mass,
+        ),
+        // neptune
+        Body(
+            x: 1.53796971148509165e+01,
+            y: -2.59193146099879641e+01,
+            z: 1.79258772950371181e-01,
+            vx: 2.68067772490389322e-03 * days_per_year,
+            vy: 1.62824170038242295e-03 * days_per_year,
+            vz: -9.51592254519715870e-05 * days_per_year,
+            mass: 5.15138902046611451e-05 * solar_mass,
+        ),
+    ]
+
+    var px = 0.0
+    var py = 0.0
+    var pz = 0.0
+    let count: usize = 5
+    for i in 0..count {
+        px += bodies[i].vx * bodies[i].mass
+        py += bodies[i].vy * bodies[i].mass
+        pz += bodies[i].vz * bodies[i].mass
+    }
+    bodies[0].vx = -px / solar_mass
+    bodies[0].vy = -py / solar_mass
+    bodies[0].vz = -pz / solar_mass
+    bodies
+}
+
+fn energy(bodies: Array[Body, 5]) -> f64 {
+    var e = 0.0
+    let count: usize = 5
+    for i in 0..count {
+        let vx = bodies[i].vx
+        let vy = bodies[i].vy
+        let vz = bodies[i].vz
+        e += 0.5 * bodies[i].mass * (vx * vx + vy * vy + vz * vz)
+        for j in (i + 1)..count {
+            let dx = bodies[i].x - bodies[j].x
+            let dy = bodies[i].y - bodies[j].y
+            let dz = bodies[i].z - bodies[j].z
+            let dist = sqrt(dx * dx + dy * dy + dz * dz)
+            e -= (bodies[i].mass * bodies[j].mass) / dist
+        }
+    }
+    e
+}
+
+fn advance(inout bodies: Array[Body, 5], dt: f64) {
+    let count: usize = 5
+    for i in 0..count {
+        for j in (i + 1)..count {
+            let dx = bodies[i].x - bodies[j].x
+            let dy = bodies[i].y - bodies[j].y
+            let dz = bodies[i].z - bodies[j].z
+            let d2 = dx * dx + dy * dy + dz * dz
+            let mag = dt / (d2 * sqrt(d2))
+
+            let mi = bodies[i].mass * mag
+            let mj = bodies[j].mass * mag
+
+            bodies[i].vx -= dx * mj
+            bodies[i].vy -= dy * mj
+            bodies[i].vz -= dz * mj
+
+            bodies[j].vx += dx * mi
+            bodies[j].vy += dy * mi
+            bodies[j].vz += dz * mi
+        }
+    }
+    for i in 0..count {
+        bodies[i].x += dt * bodies[i].vx
+        bodies[i].y += dt * bodies[i].vy
+        bodies[i].z += dt * bodies[i].vz
+    }
+}
+
+fn main() {
+    let n = arg_i64(1, 1000)
+    var bodies = init_bodies()
+    print_f64(energy(bodies), 9)
+    for _ in 0..n {
+        advance(&bodies, 0.01)
+    }
+    print_f64(energy(bodies), 9)
+}
