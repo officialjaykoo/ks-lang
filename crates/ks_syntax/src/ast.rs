@@ -8,6 +8,7 @@ pub struct Module {
 #[derive(Debug, Clone)]
 pub struct Attr {
     pub name: String,
+    pub args: Vec<String>,
     pub span: Span,
 }
 
@@ -323,12 +324,58 @@ pub enum PatternKind {
     Tuple(Vec<Pattern>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FmtAlign {
+    Default,
+    Left,
+    Right,
+    Center,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FmtSpec {
+    pub debug: bool,
+    pub lower_hex: bool,
+    pub upper_hex: bool,
+    pub binary: bool,
+    pub align: FmtAlign,
+    pub fill: char,
+    pub width: Option<usize>,
+    pub precision: Option<usize>,
+}
+
+impl Default for FmtSpec {
+    fn default() -> Self {
+        Self {
+            debug: false,
+            lower_hex: false,
+            upper_hex: false,
+            binary: false,
+            align: FmtAlign::Default,
+            fill: ' ',
+            width: None,
+            precision: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum FStrPart {
+    Literal(String),
+    Placeholder {
+        expr: Expr,
+        spec: FmtSpec,
+        span: Span,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     IntLit(u128, Option<String>),
     FloatLit(f64),
     BoolLit(bool),
     StrLit(String),
+    FStr(Vec<FStrPart>),
     CharLit(char),
     UnitLit,
     Ident(String),

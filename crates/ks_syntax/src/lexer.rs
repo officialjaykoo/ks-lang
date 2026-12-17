@@ -95,6 +95,9 @@ pub enum RawToken {
     #[regex(r"0x[0-9a-fA-F_]+([a-z][a-z0-9]*)?|0b[01_]+([a-z][a-z0-9]*)?|[0-9][0-9_]*([a-z][a-z0-9]*)?", |lex| lex.slice().to_string())]
     IntLit(String),
 
+    #[regex(r#"f"([^"\\]|\\.)*""#, |lex| lex.slice().to_string())]
+    FStrLit(String),
+
     #[regex(r#""([^"\\]|\\.)*""#, |lex| lex.slice().to_string())]
     StrLit(String),
 
@@ -217,6 +220,7 @@ pub enum TokenKind {
     FloatLit(f64),
     IntLit(u128, Option<String>),
     StrLit(String),
+    FStrLit(String),
     CharLit(char),
     Ident(String),
 
@@ -265,6 +269,7 @@ impl TokenKind {
                 | TokenKind::IntLit(_, _)
                 | TokenKind::FloatLit(_)
                 | TokenKind::StrLit(_)
+                | TokenKind::FStrLit(_)
                 | TokenKind::CharLit(_)
                 | TokenKind::True
                 | TokenKind::False
@@ -448,6 +453,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             }
             RawToken::IntLit(s) => parse_int_lit(&s, span)?,
             RawToken::StrLit(s) => TokenKind::StrLit(unescape_str(&s)),
+            RawToken::FStrLit(s) => TokenKind::FStrLit(unescape_str(&s[1..])),
             RawToken::CharLit(s) => TokenKind::CharLit(parse_char_lit(&s, span)?),
             RawToken::Ident(s) => TokenKind::Ident(s),
             RawToken::Arrow => TokenKind::Arrow,

@@ -1,6 +1,7 @@
 mod closures;
 mod ctors;
 mod exprs;
+mod fmt;
 mod intrinsics;
 mod items;
 mod iter_dispatch;
@@ -71,7 +72,7 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0009", Some("remove `&` from this argument".into()))
     } else if msg.contains("exclusivity violation") {
         ("E0010", Some("pass distinct variables or copy one argument first with `.copy()`".into()))
-    } else if msg.contains("use of moved value") {
+    } else if msg.contains("use of moved value") || msg.contains("cannot move out of borrowed") {
         ("E0011", Some("call `.copy()` before moving, or re-assign the `var` before reusing it".into()))
     } else if msg.contains("non-exhaustive `match`") {
         ("E0012", Some("add arms for the missing cases or a catch-all `_ => ...` arm".into()))
@@ -103,6 +104,10 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0025", Some("let scope exit call `Drop.drop` automatically; do not call internal intrinsics from user code".into()))
     } else if msg.contains("closure") || msg.contains("Box[fn") {
         ("E0026", Some("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations".into()))
+    } else if msg.contains("format string") || msg.contains("format placeholder") || msg.contains("format specifier") || msg.contains("format precision") || msg.contains("format argument") {
+        ("E0027", Some("ensure placeholder types implement `Show` (or `Debug` for `:?`), integer types for `:x`/`:X`/`:b`, and float types for `:.N`".into()))
+    } else if msg.contains("`@derive`") {
+        ("E0028", Some("supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`".into()))
     } else {
         ("E0006", None)
     }
@@ -122,6 +127,7 @@ struct FnChecker<'a, 'm> {
     in_defer: bool,
     locals: Vec<HirLocal>,
     moved: Vec<bool>,
+    borrowed: Vec<bool>,
     scopes: Vec<HashMap<String, usize>>,
     capture_map: HashMap<String, closures::CaptureBinding>,
 }
@@ -158,6 +164,19 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
         hint: e.hint,
         span: e.span,
     };
+
+    // Expand `@derive(...)` attributes into AST `impl` blocks before registration.
+    let mut expanded_mods: Vec<SourceModule> = Vec::with_capacity(modules.len());
+    for (idx, sm) in modules.iter().enumerate() {
+        let mid = idx + 1;
+        let expanded_ast =
+            crate::derive::expand_derives(&sm.ast).map_err(|e| to_mod_err(mid, e))?;
+        expanded_mods.push(SourceModule {
+            name: sm.name.clone(),
+            ast: expanded_ast,
+        });
+    }
+    let modules = &expanded_mods;
 
     // Pass 1: register top-level items in prelude (mod 0) and user modules (1..=N).
     items::register_module_items(&mut mono, PRELUDE_MOD, "prelude".into(), &prelude_mod)
@@ -211,6 +230,7 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
                 in_defer: false,
                 locals: Vec::new(),
                 moved: Vec::new(),
+                borrowed: Vec::new(),
                 scopes: vec![HashMap::new()],
                 capture_map: HashMap::new(),
             };

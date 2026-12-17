@@ -46,6 +46,12 @@ pub fn build_module<'ctx>(
 
     // Runtime C declarations
     let printf = module.add_function("printf", i32_t.fn_type(&[ptr_t.into()], true), None);
+    let snprintf = module.add_function(
+        "snprintf",
+        i32_t.fn_type(&[ptr_t.into(), i64_t.into(), ptr_t.into()], true),
+        None,
+    );
+    let strlen = module.add_function("strlen", i64_t.fn_type(&[ptr_t.into()], false), None);
     let fopen = module.add_function("fopen", ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false), None);
     let fwrite = module.add_function(
         "fwrite",
@@ -173,6 +179,8 @@ pub fn build_module<'ctx>(
         fn_values: &fn_values,
         env_drop_fns: HashMap::new(),
         printf,
+        snprintf,
+        strlen,
         fopen,
         fwrite,
         fread,
@@ -235,6 +243,8 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) fn_values: &'a [FunctionValue<'ctx>],
     pub(super) env_drop_fns: HashMap<usize, FunctionValue<'ctx>>,
     pub(super) printf: FunctionValue<'ctx>,
+    pub(super) snprintf: FunctionValue<'ctx>,
+    pub(super) strlen: FunctionValue<'ctx>,
     pub(super) fopen: FunctionValue<'ctx>,
     pub(super) fwrite: FunctionValue<'ctx>,
     pub(super) fread: FunctionValue<'ctx>,

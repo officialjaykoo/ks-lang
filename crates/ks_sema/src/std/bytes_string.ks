@@ -309,6 +309,26 @@ impl Eq for Str {
     }
 }
 
+impl Ord for Str {
+    fn lt(self, rhs: Str) -> bool {
+        let l1 = __str_len(self)
+        let l2 = __str_len(rhs)
+        let n = if l1 < l2 { l1 } else { l2 }
+        let p1 = __str_ptr(self)
+        let p2 = __str_ptr(rhs)
+        var i: usize = 0usize
+        while i < n {
+            let b1 = __mem_read[u8](p1, i)
+            let b2 = __mem_read[u8](p2, i)
+            if b1 != b2 {
+                return b1 < b2
+            }
+            i += 1usize
+        }
+        l1 < l2
+    }
+}
+
 impl Hash for Str {
     fn hash(self) -> u64 {
         __hash_bytes(__str_ptr(self), __str_len(self))
@@ -521,6 +541,12 @@ impl Copyable for String {
 impl Eq for String {
     fn eq(self, rhs: String) -> bool {
         self.as_str() == rhs.as_str()
+    }
+}
+
+impl Ord for String {
+    fn lt(self, rhs: String) -> bool {
+        self.as_str() < rhs.as_str()
     }
 }
 

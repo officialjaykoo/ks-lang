@@ -589,6 +589,14 @@ impl Parser {
                     span: tok.span,
                 })
             }
+            TokenKind::FStrLit(raw) => {
+                self.bump();
+                let parts = super::fstr::parse_fstr_parts(&raw, tok.span)?;
+                Ok(Expr {
+                    kind: ExprKind::FStr(parts),
+                    span: tok.span,
+                })
+            }
             TokenKind::CharLit(c) => {
                 self.bump();
                 Ok(Expr {

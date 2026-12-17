@@ -4,22 +4,21 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 2, milestone 2 — closures & iterators is DONE (2026-12-17).**
-  - **Closures & `Box[fn(..)]`:** Implemented `fn(x) => expr` and `fn(x) { ... }` closures with `let` (default read-only), `&x` (`inout`), and `move x` (`sink`) captures compiled to unique anonymous environment structs + monomorphized call functions (`__closure_N`). Functions and methods taking `fn(A) -> R` implicitly monomorphize per concrete callable (zero indirect calls, zero boxing). Escaping `Box[fn(A) -> R]` uses a 3-pointer heap-erased callable `{ call_fn, drop_fn, env_ptr }` with automatic environment `Drop` and compile-time rejection of borrowed captures (`E0026`).
-  - **`Iter`, `for ... in`, adapters & consumers:** Implemented `trait Iter` (`type Item`, `fn next(inout self) -> Option[Item]`), `for x in iter` / `for (a, b) in iter` desugaring, second-class escape enforcement (`E0024`) on borrowing iterators and adapters wrapping them, zero-cost adapters (`map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `chain`, `rev`), and consumers (`fold`, `sum`, `count`, `any`, `all`, `find`, `collect` into `List`/`Set`/`Map`/`String`).
-  - **Container leftovers from M1:** Added `iter`/`iter_mut`/`into_iter` on `List`, `Map`, `Set`, `Bytes`, `String`, `Slice`/`SliceMut` (with second-class `MutElem[T]` for safe lifetime-free `iter_mut()`), `chars`/`bytes`/`lines`/`split` on `Str`/`String`, `union`/`intersection`/`difference` on `Set`, and `sort`, `sort_by`, `retain`, `binary_search` on `List`.
-  - **LLVM IR cost check & `sret` upgrade:** Upgraded aggregate function returns to `sret` with direct field-by-field `lower_expr_into` stores and flat `{ i32, i64 }` 1-word enum layout. Verified in `-O3` LLVM IR that `for x in xs.iter()` (`sum_iter`) inlines 100% of calls, eliminates the `Option` tag completely, and auto-vectorizes to 4x-unrolled `<4 x i64>` SIMD identically to the index loop (`sum_index`); `xs.iter().map(...).filter(...).sum()` inlines 100% of calls with zero `Option` tags into a tight 4-instruction scalar loop.
-  - **Docs & tests:** Added Chapter 14 (`docs/guide/14-closures-and-iterators.md`), regenerated `docs/errors.md` (`E0026`), recorded design decisions in `docs/DECISIONS.md` and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_closures_iter.rs` (4 tests covering closures, `Box[fn]`, iterators/adapters/consumers, container ops, rejection cases, and LLVM IR verification).
-- **Tests:** `stage2_closures_iter` (4), `stage2_heap` (7), `doc_examples` (2, 14 guide chapters) — all pass. Every source file under `crates/` is under 800 lines.
+- **Stage 2, milestone 3 — formatting, `@derive`, and `env.args()` is DONE (2026-12-17).**
+  - **`Show` and `Debug` (`ks_sema/src/std/fmt.ks`, `ks_sema/src/check/fmt.rs`):** Added `trait Show` (`fn show(self, inout buf: String)`) and `trait Debug` (`fn debug(self, inout buf: String)`) writing directly into a single `String` buffer without intermediate allocations. Implemented for all primitives (`bool`, `char`, `i8..i128`, `isize`, `u8..u128`, `usize`, `f32`, `f64`), `Str`, `String`, `Option[T]`, `Result[T, E]`, tuples (structural compiler support in `ks_sema`), `Box[T]`, `List[T]`, `Bytes`, `Map[K, V]`, and `Set[T]`. Also added `Ord` for `Str` and `String` (lexicographic UTF-8 byte order).
+  - **Compile-time `f"..."` strings (`ks_syntax/src/parser/fstr.rs`, `ks_sema/src/check/fmt.rs`):** Lexed and parsed `f"..."` at compile time (`{{`/`}}` escapes, embedded `{expr}`, format specs `[[fill]align][0][width][.precision][?|x|X|b]`). Lowered directly into buffer writes with zero runtime format parsing: `buf.write_format(f"...")` appends into an existing buffer with zero extra allocations, and `f"...".to_string()` allocates one pre-sized `String`. Standalone `f"..."` and placeholder type mismatches emit `E0027` with hints.
+  - **`@derive(...)` (`ks_sema/src/derive.rs`):** AST-level expansion before semantic analysis for `Eq`, `Ord`, `Hash`, `Show`, `Debug`, and `Copyable` on concrete and generic `type` structs and `enum`s (including heap-owning fields via new read-only borrowed `match` bindings with `needs_drop = false` and move rejection `E0011`). Invalid `@derive` targets or traits emit `E0028`.
+  - **Program arguments (`env.args()` and `io.args()`):** Added `fn args(self) -> List[String]` on `trait Io` / `BlockingIo` and `env.args()`, backed by `__io_argc` / `__io_argv_at` intrinsics initialized in both normal `main` and `ksc test` harnesses.
+  - **Docs & tests:** Added Chapter 15 (`docs/guide/15-formatting-and-derive.md`), regenerated `docs/errors.md` (`E0027`, `E0028`), recorded decisions in `docs/DECISIONS.md` and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_fmt_derive.rs` (4 tests including 9 rejection cases).
+- **Tests:** `stage2_fmt_derive` (4), `stage2_heap` (7), `stage2_closures_iter` (4), `stage1_m9` (3), `doc_examples` (2, 15 guide chapters + `errors.md` sync) — all 20 pass, 0 warnings.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps (Stage 2 remaining milestones)
 
-1. **Stage 2, milestone 2b:** `f"..."` formatting (`Show`/`Debug`), `@derive`, `comptime`, and `env.args()` (retiring stage 1 temporary builtins).
-2. **Stage 2, milestone 3:** `unsafe { }`, `*T`, `extern "C" fn` / `@export("name")` / `@c` layout, plus the Stage 2 `noalias` rule and tests from `docs/DECISIONS.md`.
-3. **Stage 2, milestone 4:** threads, `Mutex`/`RwLock`/`Atomic`, `par for`, `task_group`, then the first full benchmark run.
-4. **Stage 2, milestone 5:** `Rc[T]`/`Arc[T]` (copy-on-write), `region r { }` with escape checking, `Pool[T]`, and `aliasing-kernel`.
-5. **Allocator benchmark (Stage 3):** mimalloc vs. system allocator using `binary-trees` and hashmap workload (single-file swap in `crates/ks_codegen/src/lower/alloc.rs`).
+1. **Stage 2, milestone 4:** `comptime` (compile-time functions/constants/generics) + `unsafe { }`, `*T`, `extern "C" fn` / `@export("name")` / `@c` layout, plus the Stage 2 `noalias` rule and tests from `docs/DECISIONS.md`.
+2. **Stage 2, milestone 5:** threads, `Mutex`/`RwLock`/`Atomic`, `par for`, `task_group`, then the first full benchmark run.
+3. **Stage 2, milestone 6:** `Rc[T]`/`Arc[T]` (copy-on-write), `region r { }` with escape checking, `Pool[T]`, and `aliasing-kernel`.
+4. **Allocator benchmark (Stage 3):** mimalloc vs. system allocator using `binary-trees` and hashmap workload (single-file swap in `crates/ks_codegen/src/lower/alloc.rs`).
 
 ## Open questions for J
 
@@ -35,6 +34,13 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 2, milestone 3 — `Show`/`Debug`, compile-time `f"..."`, `@derive`, `env.args()`
+- **`Show` & `Debug` (`ks_sema/src/std/fmt.ks`, `ks_sema/src/check/fmt.rs`):** Added `trait Show` and `trait Debug` writing directly to `inout String` buffers (no intermediate `String` allocations), implemented for all primitives, `Str`, `String`, `Option`, `Result`, tuples, `Box`, `List`, `Bytes`, `Map`, and `Set`. Added `Ord` for `Str` and `String`.
+- **Compile-time `f"..."` (`ks_syntax/src/parser/fstr.rs`, `ks_sema/src/check/fmt.rs`):** Added `f"..."` lexer/parser with `{{`/`}}`, `{expr}`, and format specs (`width`, `.precision`, `<`/`>`/`^` align, fill, zero-pad, `x`/`X`/`b`, `?`). Lowered at compile time to direct buffer writes (`buf.write_format(f"...")` and `f"...".to_string()`) with zero runtime format parsing and `E0027` diagnostics with hints.
+- **`@derive(...)` (`ks_sema/src/derive.rs`):** Implemented AST-level expansion for `Eq`, `Ord`, `Hash`, `Show`, `Debug`, and `Copyable` on concrete and generic `type` structs and `enum`s (`E0028` on invalid targets/traits). Added read-only borrowed `match` bindings (`borrowed: Vec<bool>`, `needs_drop = false`, moves rejected with `E0011`) so derived impls work cleanly on enums holding heap values (`String`/`List`/`Box`).
+- **`env.args()` & `io.args()` (`ks_sema/src/std/core.ks`, `ks_codegen/src/lower/{alloc,harness}.rs`):** Added `Io.args()` / `BlockingIo.args()` and `env.args()` returning `List[String]`, initializing `g_argc`/`g_argv` in both normal `main` and `ksc test` harnesses.
+- **Guide, error catalog & tests:** Added Chapter 15 (`docs/guide/15-formatting-and-derive.md`), updated `docs/guide/README.md` and `doc_examples.rs` (15 chapters), regenerated `docs/errors.md` (`E0027`, `E0028`), recorded design choices in `docs/DECISIONS.md` and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_fmt_derive.rs` (4 tests). All 20 related tests pass (`stage2_fmt_derive`, `stage2_heap`, `stage2_closures_iter`, `stage1_m9`, `doc_examples`).
 
 ### 2026-12-17: stage 2, milestone 2 — closures, `Box[fn(..)]`, `Iter` + adapters/consumers, container ops, `sret` IR optimization
 - **Closures (`ks_syntax`, `ks_sema/src/check/closures.rs`, `ks_codegen/src/lower/closures.rs`):** Added `fn(x) => expr` and `fn(x) { ... }` closures with `let`/`&`/`move` captures, unique per-closure env structs, implicit monomorphization for `fn(A) -> R` parameters (zero indirect calls), and escaping `Box[fn(A) -> R]` (3-pointer `{ call_fn, drop_fn, env_ptr }` with `move`-only capture enforcement `E0026`).

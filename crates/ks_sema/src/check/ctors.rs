@@ -222,7 +222,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 return Err(err(format!("duplicate field `{}`", f.name), f.span));
             }
             let val = self.check_expr(&f.value, Some(fty))?;
-            let val = self.consume_if_non_copy(val);
+            let val = self.consume_if_non_copy(val)?;
             if &val.ty != fty {
                 return Err(err(
                     format!(
@@ -275,7 +275,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (pos, vfields[pos].1.clone())
             };
             let val = self.check_expr(&arg.expr, Some(&fty))?;
-            let val = self.consume_if_non_copy(val);
+            let val = self.consume_if_non_copy(val)?;
             if val.ty != fty {
                 return Err(err(
                     format!(
@@ -313,7 +313,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut tys = Vec::with_capacity(elems.len());
         for (i, e) in elems.iter().enumerate() {
             let he = self.check_expr(e, exp_elems.map(|es| &es[i]))?;
-            let he = self.consume_if_non_copy(he);
+            let he = self.consume_if_non_copy(he)?;
             tys.push(he.ty.clone());
             hir_elems.push(he);
         }
@@ -339,12 +339,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         let mut hir_elems = Vec::with_capacity(elems.len());
         let first = self.check_expr(&elems[0], exp_elem)?;
-        let first = self.consume_if_non_copy(first);
+        let first = self.consume_if_non_copy(first)?;
         let elem_ty = first.ty.clone();
         hir_elems.push(first);
         for e in &elems[1..] {
             let he = self.check_expr(e, Some(&elem_ty))?;
-            let he = self.consume_if_non_copy(he);
+            let he = self.consume_if_non_copy(he)?;
             if he.ty != elem_ty {
                 return Err(err(
                     format!(

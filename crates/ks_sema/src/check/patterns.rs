@@ -29,7 +29,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         );
         let any_arm_binds = arms.iter().any(|a| pattern_has_bindings(&a.pattern));
         let (scr, pattern_owns) = if !is_borrowed_param && any_arm_binds && !self.mono.ty_is_copy(&scr_ty) {
-            (self.consume_if_non_copy(raw_scr), true)
+            (self.consume_if_non_copy(raw_scr)?, true)
         } else {
             (raw_scr, false)
         };
@@ -44,7 +44,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.scopes.push(HashMap::new());
             let hir_pat = self.check_pattern(&arm.pattern, &scr_ty, pattern_owns)?;
             let body = self.check_expr(&arm.body, result_ty.as_ref())?;
-            let body = self.consume_if_non_copy(body);
+            let body = self.consume_if_non_copy(body)?;
             self.scopes.pop();
 
             let arm_div = super::stmts::hir_expr_diverges(&body);
@@ -96,16 +96,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         match &pat.kind {
             PatternKind::Wildcard => Ok(HirPattern::Wildcard),
             PatternKind::Ident(name) => {
-                if !pattern_owns && !self.mono.ty_is_copy(scr_ty) {
-                    return Err(err(
-                        format!(
-                            "cannot move non-Copy value `{name}` out of borrowed `match` scrutinee; declare parameter as `sink`"
-                        ),
-                        pat.span,
-                    ));
-                }
-                let needs_drop = pattern_owns && self.mono.ty_needs_drop(scr_ty);
-                let id = self.add_local_with_drop(name.clone(), scr_ty.clone(), false, false, needs_drop);
+                let id = if !pattern_owns && !self.mono.ty_is_copy(scr_ty) {
+                    self.add_borrowed_local(name.clone(), scr_ty.clone())
+                } else {
+                    let needs_drop = pattern_owns && self.mono.ty_needs_drop(scr_ty);
+                    self.add_local_with_drop(name.clone(), scr_ty.clone(), false, false, needs_drop)
+                };
                 Ok(HirPattern::Bind(id))
             }
             PatternKind::BoolLit(b) => {
@@ -236,16 +232,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     if bname == "_" {
                         hir_bindings.push(None);
                     } else {
-                        if !pattern_owns && !self.mono.ty_is_copy(fty) {
-                            return Err(err(
-                                format!(
-                                    "cannot move non-Copy field `{bname}` out of borrowed `match` scrutinee; declare parameter as `sink`"
-                                ),
-                                pat.span,
-                            ));
-                        }
-                        let needs_drop = pattern_owns && self.mono.ty_needs_drop(fty);
-                        let id = self.add_local_with_drop(bname.clone(), fty.clone(), false, false, needs_drop);
+                        let id = if !pattern_owns && !self.mono.ty_is_copy(fty) {
+                            self.add_borrowed_local(bname.clone(), fty.clone())
+                        } else {
+                            let needs_drop = pattern_owns && self.mono.ty_needs_drop(fty);
+                            self.add_local_with_drop(bname.clone(), fty.clone(), false, false, needs_drop)
+                        };
                         hir_bindings.push(Some(id));
                     }
                 }

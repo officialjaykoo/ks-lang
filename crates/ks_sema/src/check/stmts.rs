@@ -20,7 +20,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         let (tail, ty) = if let Some(t) = &block.tail {
             let e = self.check_expr(t, expected)?;
-            let e = self.consume_if_non_copy(e);
+            let e = self.consume_if_non_copy(e)?;
             let ty = e.ty.clone();
             (Some(Box::new(e)), ty)
         } else {
@@ -47,7 +47,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     None => None,
                 };
                 let val = self.check_expr(value, expected.as_ref())?;
-                let val = self.consume_if_non_copy(val);
+                let val = self.consume_if_non_copy(val)?;
                 if let Some(exp) = &expected
                     && &val.ty != exp
                 {
@@ -77,7 +77,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     None => None,
                 };
                 let val = self.check_expr(value, expected.as_ref())?;
-                let val = self.consume_if_non_copy(val);
+                let val = self.consume_if_non_copy(val)?;
                 if let Some(exp) = &expected
                     && &val.ty != exp
                 {
@@ -170,7 +170,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
                 let val = self.check_expr(value, Some(&place.ty))?;
-                let val = self.consume_if_non_copy(val);
+                let val = self.consume_if_non_copy(val)?;
                 if val.ty != place.ty {
                     return Err(err(
                         format!(
@@ -443,7 +443,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         out: &mut Vec<HirStmt>,
     ) -> Result<(), SemaError> {
         let iter_hir = self.check_expr(iter_expr, None)?;
-        let iter_hir = self.consume_if_non_copy(iter_hir);
+        let iter_hir = self.consume_if_non_copy(iter_hir)?;
         let iter_ty = iter_hir.ty.clone();
         let iter_trait = (super::modules::PRELUDE_MOD, "Iter".to_string());
         let Some((next_fid, true)) =
@@ -690,6 +690,10 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
         }
         ExprKind::Block(b) => block_uses_var_as_index(b, var),
         ExprKind::Return(Some(e)) => expr_uses_var_as_index(e, var),
+        ExprKind::FStr(parts) => parts.iter().any(|p| match p {
+            ks_syntax::FStrPart::Placeholder { expr, .. } => expr_uses_var_as_index(expr, var),
+            ks_syntax::FStrPart::Literal(_) => false,
+        }),
         _ => false,
     }
 }

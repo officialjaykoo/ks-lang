@@ -306,6 +306,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             in_defer: false,
             locals: Vec::new(),
             moved: Vec::new(),
+            borrowed: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map,
         };
@@ -336,7 +337,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         let checked_body = child.check_expr(body, explicit_ret.as_ref())?;
-        let checked_body = child.consume_if_non_copy(checked_body);
+        let checked_body = child.consume_if_non_copy(checked_body)?;
         let actual_ret = checked_body.ty.clone();
         if let Some(exp) = &explicit_ret
             && &actual_ret != exp
@@ -770,6 +771,13 @@ fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Ve
                 inner.insert(p.name.clone());
             }
             collect_free_vars_expr(body, &mut inner, out);
+        }
+        ExprKind::FStr(parts) => {
+            for p in parts {
+                if let ks_syntax::FStrPart::Placeholder { expr, .. } = p {
+                    collect_free_vars_expr(expr, bound, out);
+                }
+            }
         }
         _ => {}
     }

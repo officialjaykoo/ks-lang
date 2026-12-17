@@ -178,7 +178,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let expected_sig = self.mono.resolve_type(def_mod, &p.ty, def_subst)?;
                 if let Some(arg) = args.get(arg_i) {
                     let checked = self.check_expr(&arg.expr, Some(&expected_sig))?;
-                    let checked = self.consume_if_non_copy(checked);
+                    let checked = self.consume_if_non_copy(checked)?;
                     self.verify_callable_matches(&checked.ty, &expected_sig, arg.span)?;
                     overrides.push((param_offset + arg_i, checked.ty.clone()));
                     prechecked.insert(arg_i, checked);
@@ -281,7 +281,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         let item_ty = self.mono.resolve_assoc_type(recv_ty, "Item", span)?;
         let recv_hir = self.check_expr(base, Some(recv_ty))?;
-        let recv_hir = self.consume_if_non_copy(recv_hir);
+        let recv_hir = self.consume_if_non_copy(recv_hir)?;
 
         let expect_arity = |n: usize| -> Result<(), SemaError> {
             if args.len() != n {
@@ -367,7 +367,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             "zip" => {
                 expect_arity(1)?;
                 let other = self.check_expr(&args[0].expr, None)?;
-                let other = self.consume_if_non_copy(other);
+                let other = self.consume_if_non_copy(other)?;
                 let other_ty = other.ty.clone();
                 let sid = self.mono.instantiate_struct(
                     PRELUDE_MOD,
@@ -423,7 +423,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             "chain" => {
                 expect_arity(1)?;
                 let other = self.check_expr(&args[0].expr, None)?;
-                let other = self.consume_if_non_copy(other);
+                let other = self.consume_if_non_copy(other)?;
                 let other_ty = other.ty.clone();
                 let sid = self.mono.instantiate_struct(
                     PRELUDE_MOD,
@@ -451,7 +451,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             "fold" => {
                 expect_arity(2)?;
                 let init = self.check_expr(&args[0].expr, expected)?;
-                let init = self.consume_if_non_copy(init);
+                let init = self.consume_if_non_copy(init)?;
                 let acc_ty = init.ty.clone();
                 let f_hir = self.check_iter_closure(
                     &args[1].expr,
@@ -663,7 +663,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_closure(captures, params, ret_ast.as_ref(), body, Some(&exp), span);
         }
         let e = self.check_expr(expr, None)?;
-        Ok(self.consume_if_non_copy(e))
+        self.consume_if_non_copy(e)
     }
 
     fn callable_ret_ty(&self, ty: &Ty, span: Span) -> Result<Ty, SemaError> {

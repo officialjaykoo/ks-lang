@@ -121,3 +121,6 @@ KS-Lang shares no code with marmot.
 | ISPC | Guaranteed vectorization via SPMD lowering, with a uniform/varying distinction; the model for `vector for` when LLVM's loop vectorizer is not enough |
 | Futhark | Guaranteed producer-consumer fusion of `map`/`reduce`/`scan`; the model for pipeline fusion |
 | Benchmarks Game | Workloads and rules for n-body, spectral-norm, mandelbrot, fannkuch-redux, binary-trees, k-nucleotide, regex-redux |
+| Rust `core::fmt`, `format_args!`, `serde`/`#[derive]` | Buffer-writing `Show`/`Debug` traits, compile-time format-string lowering, and AST-level `@derive` impl expansion before type/coherence checking |
+| Zig `std.fmt` | Compile-time format-specifier parsing (`width`, `precision`, `align`, `fill`, `x`/`X`/`b`, `?`) with zero runtime format parser |
+| Swift `CustomStringConvertible` / `CustomDebugStringConvertible` | Clean split between user-facing `Show` and developer-facing `Debug` |

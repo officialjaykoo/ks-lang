@@ -1,6 +1,7 @@
 //! Semantic analysis and typed HIR for KS-Lang.
 
 pub mod check;
+pub mod derive;
 pub mod hir;
 pub mod loader;
 

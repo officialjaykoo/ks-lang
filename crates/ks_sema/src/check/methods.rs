@@ -392,6 +392,43 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        // 0. `f"...".to_string()` — compile-time f-string lowering into a single `String` buffer
+        if let ExprKind::FStr(parts) = &base.kind {
+            if method == "to_string" && args.is_empty() && type_args.is_empty() {
+                return self.check_fstr_to_string(parts, span);
+            }
+            return Err(err(
+                format!(
+                    "format string only supports `.to_string()` (or pass directly to `buf.write_format(f\"...\")`), not `.{method}()`"
+                ),
+                span,
+            ));
+        }
+
+        // 0b. `env.args()` -> `List[String]` (consistent with `io.args()` on `BlockingIo`)
+        if let ExprKind::Ident(name) = &base.kind
+            && name == "env"
+            && method == "args"
+            && self.lookup_local("env").is_none()
+            && self.mono.lookup_imported_mod(self.mod_id, "env").is_none()
+        {
+            if !args.is_empty() {
+                return Err(err("`env.args()` takes no arguments", span));
+            }
+            let fid = self
+                .mono
+                .instantiate_fn(PRELUDE_MOD, "__collect_args", Vec::new(), span)?;
+            let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
+            return Ok(HirExpr {
+                kind: HirExprKind::Call {
+                    callee: HirCallee::Fn(fid),
+                    args: Vec::new(),
+                },
+                ty: ret_ty,
+                span,
+            });
+        }
+
         // 1. `Array.filled(x)`
         if let ExprKind::Ident(name) = &base.kind
             && name == "Array"
@@ -530,8 +567,31 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_numeric_cast(base, method, mode, to, args, span);
         }
 
-        // 6. Instance method: callable struct field, inherent impl, Iter adapters/consumers, then trait impl.
+        // 6. Instance method: `buf.write_format(f"...")`, tuple `.show`/`.debug`, callable struct field, inherent impl, Iter adapters/consumers, then trait impl.
         let recv_ty = self.peek_expr_type(base)?;
+        if method == "write_format" {
+            let str_sid = self
+                .mono
+                .instantiate_struct(PRELUDE_MOD, "String", Vec::new(), span)?;
+            if recv_ty == Ty::Struct(str_sid) {
+                if args.len() != 1 {
+                    return Err(err(
+                        format!("`write_format` expects 1 format string argument, got {}", args.len()),
+                        span,
+                    ));
+                }
+                if let ExprKind::FStr(parts) = &args[0].expr.kind {
+                    return self.check_write_format_call(base, parts, span);
+                }
+                return Err(err(
+                    "format argument to `write_format` must be an f-string literal (`f\"...\"`)",
+                    args[0].span,
+                ));
+            }
+        }
+        if matches!(recv_ty, Ty::Tuple(_)) && matches!(method, "show" | "debug") {
+            return self.check_tuple_fmt_method(base, method == "debug", args, span);
+        }
         if let Ty::Struct(sid) = recv_ty
             && let Some((fidx, fty)) = self.mono.structs[sid]
                 .fields
@@ -683,6 +743,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ..
                     }) = &val.kind
                     {
+                        self.check_can_move(*id, base.span)?;
                         val = HirExpr {
                             kind: HirExprKind::MoveLocal(*id),
                             ty: val.ty,

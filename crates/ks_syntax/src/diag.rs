@@ -285,6 +285,28 @@ Closures are non-escaping by default and borrow outer variables read-only.
 To escape (return, store in a struct, or wrap in `Box[fn(..)]`), every captured
 variable must be owned (`move`) rather than borrowed (`let` or `&`).",
     },
+    ErrorInfo {
+        code: "E0027",
+        title: "Invalid format string or placeholder",
+        explanation: "\
+An `f\"...\"` format string had malformed braces, an unsupported format
+specifier, or a placeholder expression whose type does not satisfy the required
+formatting trait (`Show`, `Debug`, integer for `x`/`X`/`b`, or float for `.N`).
+
+Example:
+    let s = f\"x = {x}, hex = {n:x}, dbg = {p:?}\".to_string()",
+    },
+    ErrorInfo {
+        code: "E0028",
+        title: "Invalid @derive attribute",
+        explanation: "\
+`@derive(...)` is only supported on `type` structs and `enum`s for the built-in
+traits `Eq`, `Ord`, `Hash`, `Show`, `Debug`, and `Copyable`.
+
+Example:
+    @derive(Eq, Hash, Show, Debug, Copyable)
+    type Point { x: i64, y: i64 }",
+    },
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

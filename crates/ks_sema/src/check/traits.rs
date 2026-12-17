@@ -130,6 +130,11 @@ impl<'a> MonoContext<'a> {
             if trait_key.1 == "Copyable" && self.ty_is_copy(ty) {
                 return true;
             }
+            if matches!(trait_key.1.as_str(), "Show" | "Debug")
+                && let Ty::Tuple(elems) = ty
+            {
+                return elems.iter().all(|e| self.implements_trait(trait_key, e));
+            }
             if primitive_implements_prelude_trait(&trait_key.1, ty) {
                 return true;
             }

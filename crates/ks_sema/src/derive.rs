@@ -1,0 +1,902 @@
+//! AST-level `@derive(...)` expansion for `Eq`, `Ord`, `Hash`, `Show`, `Debug`, and `Copyable`.
+//!
+//! Expanding derives at the AST level before semantic analysis ensures that generated
+//! `impl` blocks go through the exact same coherence, orphan-rule, trait-bound,
+//! type-checking, move-checking, and monomorphization passes as hand-written `impl`s.
+
+use ks_syntax::*;
+
+use crate::check::{err, SemaError};
+
+const SUPPORTED_DERIVES: &[&str] = &["Eq", "Ord", "Hash", "Show", "Debug", "Copyable"];
+
+/// Expands all `@derive(...)` attributes in a module into appended `ItemKind::Impl` items.
+pub fn expand_derives(module: &Module) -> Result<Module, SemaError> {
+    let mut out_items = module.items.clone();
+    let mut generated: Vec<Item> = Vec::new();
+
+    for item in &module.items {
+        for attr in &item.attrs {
+            if attr.name != "derive" {
+                continue;
+            }
+            if attr.args.is_empty() {
+                return Err(err(
+                    "`@derive` requires at least one trait name (e.g. `@derive(Eq, Debug)`)",
+                    attr.span,
+                ));
+            }
+            for trait_name in &attr.args {
+                if !SUPPORTED_DERIVES.contains(&trait_name.as_str()) {
+                    return Err(err(
+                        format!(
+                            "unknown `@derive` trait `{trait_name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`)"
+                        ),
+                        attr.span,
+                    ));
+                }
+                match &item.kind {
+                    ItemKind::Type(tdef) => {
+                        generated.push(derive_for_struct(tdef, trait_name, attr.span));
+                    }
+                    ItemKind::Enum(edef) => {
+                        generated.push(derive_for_enum(edef, trait_name, attr.span));
+                    }
+                    _ => {
+                        return Err(err(
+                            "`@derive` is only supported on `type` structs and `enum` definitions",
+                            attr.span,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    out_items.extend(generated);
+    Ok(Module { items: out_items })
+}
+
+// ---------------------------------------------------------------------------
+// AST construction helpers
+// ---------------------------------------------------------------------------
+
+fn ty_named(name: &str, span: Span) -> TypeExpr {
+    TypeExpr {
+        kind: TypeExprKind::Named {
+            qualifier: None,
+            name: name.to_string(),
+            args: Vec::new(),
+        },
+        span,
+    }
+}
+
+fn e_ident(name: &str, span: Span) -> Expr {
+    Expr {
+        kind: ExprKind::Ident(name.to_string()),
+        span,
+    }
+}
+
+fn e_bool(v: bool, span: Span) -> Expr {
+    Expr {
+        kind: ExprKind::BoolLit(v),
+        span,
+    }
+}
+
+fn e_u64(v: u128, span: Span) -> Expr {
+    Expr {
+        kind: ExprKind::IntLit(v, Some("u64".into())),
+        span,
+    }
+}
+
+fn e_i64(v: u128, span: Span) -> Expr {
+    Expr {
+        kind: ExprKind::IntLit(v, None),
+        span,
+    }
+}
+
+fn e_str(s: &str, span: Span) -> Expr {
+    Expr {
+        kind: ExprKind::StrLit(s.to_string()),
+        span,
+    }
+}
+
+fn e_field(base: Expr, field: &str, span: Span) -> Expr {
+    Expr {
+        kind: ExprKind::Field {
+            base: Box::new(base),
+            field: field.to_string(),
+        },
+        span,
+    }
+}
+
+fn e_bin(op: BinOp, lhs: Expr, rhs: Expr, span: Span) -> Expr {
+    Expr {
+        kind: ExprKind::Binary {
+            op,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+        },
+        span,
+    }
+}
+
+fn e_method(base: Expr, method: &str, args: Vec<CallArg>, span: Span) -> Expr {
+    Expr {
+        kind: ExprKind::MethodCall {
+            base: Box::new(base),
+            method: method.to_string(),
+            type_args: Vec::new(),
+            args,
+        },
+        span,
+    }
+}
+
+fn e_call(callee: &str, args: Vec<CallArg>, span: Span) -> Expr {
+    Expr {
+        kind: ExprKind::Call {
+            callee: callee.to_string(),
+            type_args: Vec::new(),
+            args,
+        },
+        span,
+    }
+}
+
+fn arg_val(expr: Expr) -> CallArg {
+    let span = expr.span;
+    CallArg {
+        name: None,
+        mark: ArgMark::None,
+        expr,
+        span,
+    }
+}
+
+fn arg_inout(expr: Expr) -> CallArg {
+    let span = expr.span;
+    CallArg {
+        name: None,
+        mark: ArgMark::Inout,
+        expr,
+        span,
+    }
+}
+
+fn stmt_expr(expr: Expr) -> Stmt {
+    let span = expr.span;
+    Stmt {
+        kind: StmtKind::Expr(expr),
+        span,
+    }
+}
+
+fn stmt_push_str(lit: &str, span: Span) -> Stmt {
+    stmt_expr(e_method(
+        e_ident("buf", span),
+        "push_str",
+        vec![arg_val(e_str(lit, span))],
+        span,
+    ))
+}
+
+fn stmt_fmt_call(target: Expr, debug: bool, span: Span) -> Stmt {
+    let m = if debug { "debug" } else { "show" };
+    stmt_expr(e_method(
+        target,
+        m,
+        vec![arg_inout(e_ident("buf", span))],
+        span,
+    ))
+}
+
+fn self_param(span: Span) -> Param {
+    Param {
+        conv: ParamConv::Let,
+        name: "self".into(),
+        is_self: true,
+        ty: ty_named("Self", span),
+        span,
+    }
+}
+
+fn param(conv: ParamConv, name: &str, ty_name: &str, span: Span) -> Param {
+    Param {
+        conv,
+        name: name.into(),
+        is_self: false,
+        ty: ty_named(ty_name, span),
+        span,
+    }
+}
+
+fn build_impl_generics(generics: &[GenericParam], extra_bounds: &[&str], span: Span) -> (Vec<GenericParam>, Vec<TypeArg>) {
+    let mut impl_gens = Vec::with_capacity(generics.len());
+    let mut target_args = Vec::with_capacity(generics.len());
+    for g in generics {
+        let mut gp = g.clone();
+        if !gp.is_comptime {
+            for &b in extra_bounds {
+                if !gp.bounds.iter().any(|eb| eb == b) {
+                    gp.bounds.push(b.to_string());
+                }
+            }
+        }
+        impl_gens.push(gp);
+        target_args.push(TypeArg::Type(ty_named(&g.name, span)));
+    }
+    (impl_gens, target_args)
+}
+
+fn wrap_impl(
+    generics: Vec<GenericParam>,
+    trait_name: &str,
+    target: &str,
+    target_args: Vec<TypeArg>,
+    method: FnDef,
+    span: Span,
+) -> Item {
+    Item {
+        attrs: Vec::new(),
+        is_pub: false,
+        kind: ItemKind::Impl(ImplDef {
+            generics,
+            trait_mod: None,
+            trait_name: Some(trait_name.to_string()),
+            target_mod: None,
+            target: target.to_string(),
+            target_args,
+            assoc_types: Vec::new(),
+            methods: vec![ImplMethod {
+                is_pub: false,
+                def: method,
+            }],
+            span,
+        }),
+        span,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Struct derives
+// ---------------------------------------------------------------------------
+
+fn derive_for_struct(tdef: &TypeDef, trait_name: &str, span: Span) -> Item {
+    let bounds: &[&str] = match trait_name {
+        "Ord" => &["Eq", "Ord"],
+        other => &[other],
+    };
+    let (impl_gens, target_args) = build_impl_generics(&tdef.generics, bounds, span);
+    let method = match trait_name {
+        "Eq" => derive_struct_eq(tdef, span),
+        "Ord" => derive_struct_ord(tdef, span),
+        "Hash" => derive_struct_hash(tdef, span),
+        "Show" => derive_struct_fmt(tdef, false, span),
+        "Debug" => derive_struct_fmt(tdef, true, span),
+        "Copyable" => derive_struct_copyable(tdef, span),
+        _ => unreachable!(),
+    };
+    wrap_impl(impl_gens, trait_name, &tdef.name, target_args, method, span)
+}
+
+fn derive_struct_eq(tdef: &TypeDef, span: Span) -> FnDef {
+    let tail = if tdef.fields.is_empty() {
+        e_bool(true, span)
+    } else {
+        let mut iter = tdef.fields.iter().map(|f| {
+            e_bin(
+                BinOp::Eq,
+                e_field(e_ident("self", span), &f.name, span),
+                e_field(e_ident("rhs", span), &f.name, span),
+                span,
+            )
+        });
+        let first = iter.next().unwrap();
+        iter.fold(first, |acc, cmp| e_bin(BinOp::And, acc, cmp, span))
+    };
+    FnDef {
+        name: "eq".into(),
+        generics: Vec::new(),
+        params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
+        ret_ty: Some(ty_named("bool", span)),
+        body: Block {
+            stmts: Vec::new(),
+            tail: Some(Box::new(tail)),
+            span,
+        },
+        span,
+    }
+}
+
+fn derive_struct_ord(tdef: &TypeDef, span: Span) -> FnDef {
+    let mut stmts = Vec::new();
+    for f in &tdef.fields {
+        let lhs = e_field(e_ident("self", span), &f.name, span);
+        let rhs = e_field(e_ident("rhs", span), &f.name, span);
+        let cond = e_bin(BinOp::Ne, lhs.clone(), rhs.clone(), span);
+        let ret_lt = Expr {
+            kind: ExprKind::Return(Some(Box::new(e_bin(BinOp::Lt, lhs, rhs, span)))),
+            span,
+        };
+        stmts.push(stmt_expr(Expr {
+            kind: ExprKind::If {
+                cond: Box::new(cond),
+                then_block: Block {
+                    stmts: vec![stmt_expr(ret_lt)],
+                    tail: None,
+                    span,
+                },
+                else_branch: None,
+            },
+            span,
+        }));
+    }
+    FnDef {
+        name: "lt".into(),
+        generics: Vec::new(),
+        params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
+        ret_ty: Some(ty_named("bool", span)),
+        body: Block {
+            stmts,
+            tail: Some(Box::new(e_bool(false, span))),
+            span,
+        },
+        span,
+    }
+}
+
+fn derive_struct_hash(tdef: &TypeDef, span: Span) -> FnDef {
+    let mut stmts = vec![Stmt {
+        kind: StmtKind::Binding {
+            mutable: true,
+            name: "__h".into(),
+            ty: Some(ty_named("u64", span)),
+            value: e_u64(0xcbf29ce484222325, span),
+        },
+        span,
+    }];
+    for f in &tdef.fields {
+        let fh = e_method(e_field(e_ident("self", span), &f.name, span), "hash", Vec::new(), span);
+        let comb = e_call(
+            "__hash_combine",
+            vec![arg_val(e_ident("__h", span)), arg_val(fh)],
+            span,
+        );
+        stmts.push(Stmt {
+            kind: StmtKind::Assign {
+                target: e_ident("__h", span),
+                op: AssignOp::Assign,
+                value: comb,
+            },
+            span,
+        });
+    }
+    FnDef {
+        name: "hash".into(),
+        generics: Vec::new(),
+        params: vec![self_param(span)],
+        ret_ty: Some(ty_named("u64", span)),
+        body: Block {
+            stmts,
+            tail: Some(Box::new(e_ident("__h", span))),
+            span,
+        },
+        span,
+    }
+}
+
+fn derive_struct_fmt(tdef: &TypeDef, debug: bool, span: Span) -> FnDef {
+    let mut stmts = Vec::new();
+    if tdef.fields.is_empty() {
+        stmts.push(stmt_push_str(&tdef.name, span));
+    } else if debug {
+        stmts.push(stmt_push_str(&format!("{} {{ ", tdef.name), span));
+        for (i, f) in tdef.fields.iter().enumerate() {
+            if i > 0 {
+                stmts.push(stmt_push_str(", ", span));
+            }
+            stmts.push(stmt_push_str(&format!("{}: ", f.name), span));
+            stmts.push(stmt_fmt_call(
+                e_field(e_ident("self", span), &f.name, span),
+                true,
+                span,
+            ));
+        }
+        stmts.push(stmt_push_str(" }", span));
+    } else {
+        stmts.push(stmt_push_str(&format!("{}(", tdef.name), span));
+        for (i, f) in tdef.fields.iter().enumerate() {
+            if i > 0 {
+                stmts.push(stmt_push_str(", ", span));
+            }
+            stmts.push(stmt_push_str(&format!("{}: ", f.name), span));
+            stmts.push(stmt_fmt_call(
+                e_field(e_ident("self", span), &f.name, span),
+                false,
+                span,
+            ));
+        }
+        stmts.push(stmt_push_str(")", span));
+    }
+    FnDef {
+        name: if debug { "debug" } else { "show" }.into(),
+        generics: Vec::new(),
+        params: vec![
+            self_param(span),
+            param(ParamConv::Inout, "buf", "String", span),
+        ],
+        ret_ty: None,
+        body: Block {
+            stmts,
+            tail: None,
+            span,
+        },
+        span,
+    }
+}
+
+fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
+    let fields = tdef
+        .fields
+        .iter()
+        .map(|f| FieldInit {
+            name: f.name.clone(),
+            value: e_method(
+                e_field(e_ident("self", span), &f.name, span),
+                "copy",
+                Vec::new(),
+                span,
+            ),
+            span,
+        })
+        .collect();
+    let tail = Expr {
+        kind: ExprKind::StructLit {
+            name: tdef.name.clone(),
+            type_args: Vec::new(),
+            fields,
+        },
+        span,
+    };
+    FnDef {
+        name: "copy".into(),
+        generics: Vec::new(),
+        params: vec![self_param(span)],
+        ret_ty: Some(ty_named("Self", span)),
+        body: Block {
+            stmts: Vec::new(),
+            tail: Some(Box::new(tail)),
+            span,
+        },
+        span,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Enum derives
+// ---------------------------------------------------------------------------
+
+fn derive_for_enum(edef: &EnumDef, trait_name: &str, span: Span) -> Item {
+    let bounds: &[&str] = match trait_name {
+        "Ord" => &["Eq", "Ord"],
+        other => &[other],
+    };
+    let (impl_gens, target_args) = build_impl_generics(&edef.generics, bounds, span);
+    let method = match trait_name {
+        "Eq" => derive_enum_eq(edef, span),
+        "Ord" => derive_enum_ord(edef, span),
+        "Hash" => derive_enum_hash(edef, span),
+        "Show" => derive_enum_fmt(edef, false, span),
+        "Debug" => derive_enum_fmt(edef, true, span),
+        "Copyable" => derive_enum_copyable(edef, span),
+        _ => unreachable!(),
+    };
+    wrap_impl(impl_gens, trait_name, &edef.name, target_args, method, span)
+}
+
+fn variant_pat(enum_name: &str, vname: &str, bindings: Vec<String>, span: Span) -> Pattern {
+    Pattern {
+        kind: PatternKind::Variant {
+            mod_name: None,
+            enum_name: Some(enum_name.to_string()),
+            variant: vname.to_string(),
+            bindings,
+        },
+        span,
+    }
+}
+
+fn wildcard_arm(body: Expr, span: Span) -> MatchArm {
+    MatchArm {
+        pattern: Pattern {
+            kind: PatternKind::Wildcard,
+            span,
+        },
+        body,
+        span,
+    }
+}
+
+fn derive_enum_eq(edef: &EnumDef, span: Span) -> FnDef {
+    let mut arms = Vec::with_capacity(edef.variants.len());
+    for v in &edef.variants {
+        let a_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__a{i}")).collect();
+        let b_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__b{i}")).collect();
+        let cmp = if v.fields.is_empty() {
+            e_bool(true, span)
+        } else {
+            let mut iter = a_names
+                .iter()
+                .zip(b_names.iter())
+                .map(|(a, b)| e_bin(BinOp::Eq, e_ident(a, span), e_ident(b, span), span));
+            let first = iter.next().unwrap();
+            iter.fold(first, |acc, c| e_bin(BinOp::And, acc, c, span))
+        };
+        let mut inner_arms = vec![MatchArm {
+            pattern: variant_pat(&edef.name, &v.name, b_names, span),
+            body: cmp,
+            span,
+        }];
+        if edef.variants.len() > 1 {
+            inner_arms.push(wildcard_arm(e_bool(false, span), span));
+        }
+        arms.push(MatchArm {
+            pattern: variant_pat(&edef.name, &v.name, a_names, span),
+            body: Expr {
+                kind: ExprKind::Match {
+                    scrutinee: Box::new(e_ident("rhs", span)),
+                    arms: inner_arms,
+                },
+                span,
+            },
+            span,
+        });
+    }
+    FnDef {
+        name: "eq".into(),
+        generics: Vec::new(),
+        params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
+        ret_ty: Some(ty_named("bool", span)),
+        body: Block {
+            stmts: Vec::new(),
+            tail: Some(Box::new(Expr {
+                kind: ExprKind::Match {
+                    scrutinee: Box::new(e_ident("self", span)),
+                    arms,
+                },
+                span,
+            })),
+            span,
+        },
+        span,
+    }
+}
+
+fn derive_enum_ord(edef: &EnumDef, span: Span) -> FnDef {
+    let tag_match = |scrut: &str| -> Expr {
+        let arms = edef
+            .variants
+            .iter()
+            .enumerate()
+            .map(|(idx, v)| MatchArm {
+                pattern: variant_pat(
+                    &edef.name,
+                    &v.name,
+                    vec!["_".into(); v.fields.len()],
+                    span,
+                ),
+                body: e_i64(idx as u128, span),
+                span,
+            })
+            .collect();
+        Expr {
+            kind: ExprKind::Match {
+                scrutinee: Box::new(e_ident(scrut, span)),
+                arms,
+            },
+            span,
+        }
+    };
+
+    let stmts = vec![
+        Stmt {
+            kind: StmtKind::Binding {
+                mutable: false,
+                name: "__t1".into(),
+                ty: None,
+                value: tag_match("self"),
+            },
+            span,
+        },
+        Stmt {
+            kind: StmtKind::Binding {
+                mutable: false,
+                name: "__t2".into(),
+                ty: None,
+                value: tag_match("rhs"),
+            },
+            span,
+        },
+        stmt_expr(Expr {
+            kind: ExprKind::If {
+                cond: Box::new(e_bin(
+                    BinOp::Ne,
+                    e_ident("__t1", span),
+                    e_ident("__t2", span),
+                    span,
+                )),
+                then_block: Block {
+                    stmts: vec![stmt_expr(Expr {
+                        kind: ExprKind::Return(Some(Box::new(e_bin(
+                            BinOp::Lt,
+                            e_ident("__t1", span),
+                            e_ident("__t2", span),
+                            span,
+                        )))),
+                        span,
+                    })],
+                    tail: None,
+                    span,
+                },
+                else_branch: None,
+            },
+            span,
+        }),
+    ];
+
+    let mut arms = Vec::with_capacity(edef.variants.len());
+    for v in &edef.variants {
+        let a_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__a{i}")).collect();
+        let b_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__b{i}")).collect();
+        let body = if v.fields.is_empty() {
+            e_bool(false, span)
+        } else {
+            let mut cmp_stmts = Vec::new();
+            for (a, b) in a_names.iter().zip(b_names.iter()) {
+                cmp_stmts.push(stmt_expr(Expr {
+                    kind: ExprKind::If {
+                        cond: Box::new(e_bin(BinOp::Ne, e_ident(a, span), e_ident(b, span), span)),
+                        then_block: Block {
+                            stmts: vec![stmt_expr(Expr {
+                                kind: ExprKind::Return(Some(Box::new(e_bin(
+                                    BinOp::Lt,
+                                    e_ident(a, span),
+                                    e_ident(b, span),
+                                    span,
+                                )))),
+                                span,
+                            })],
+                            tail: None,
+                            span,
+                        },
+                        else_branch: None,
+                    },
+                    span,
+                }));
+            }
+            let cmp_block = Expr {
+                kind: ExprKind::Block(Block {
+                    stmts: cmp_stmts,
+                    tail: Some(Box::new(e_bool(false, span))),
+                    span,
+                }),
+                span,
+            };
+            let mut inner_arms = vec![MatchArm {
+                pattern: variant_pat(&edef.name, &v.name, b_names, span),
+                body: cmp_block,
+                span,
+            }];
+            if edef.variants.len() > 1 {
+                inner_arms.push(wildcard_arm(e_bool(false, span), span));
+            }
+            Expr {
+                kind: ExprKind::Match {
+                    scrutinee: Box::new(e_ident("rhs", span)),
+                    arms: inner_arms,
+                },
+                span,
+            }
+        };
+        arms.push(MatchArm {
+            pattern: variant_pat(&edef.name, &v.name, a_names, span),
+            body,
+            span,
+        });
+    }
+
+    let tail = Expr {
+        kind: ExprKind::Match {
+            scrutinee: Box::new(e_ident("self", span)),
+            arms,
+        },
+        span,
+    };
+
+    FnDef {
+        name: "lt".into(),
+        generics: Vec::new(),
+        params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
+        ret_ty: Some(ty_named("bool", span)),
+        body: Block {
+            stmts,
+            tail: Some(Box::new(tail)),
+            span,
+        },
+        span,
+    }
+}
+
+fn derive_enum_hash(edef: &EnumDef, span: Span) -> FnDef {
+    let mut arms = Vec::with_capacity(edef.variants.len());
+    for (idx, v) in edef.variants.iter().enumerate() {
+        let a_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__a{i}")).collect();
+        let mut stmts = vec![Stmt {
+            kind: StmtKind::Binding {
+                mutable: true,
+                name: "__h".into(),
+                ty: Some(ty_named("u64", span)),
+                value: e_call(
+                    "__hash_combine",
+                    vec![
+                        arg_val(e_u64(0xcbf29ce484222325, span)),
+                        arg_val(e_u64(idx as u128, span)),
+                    ],
+                    span,
+                ),
+            },
+            span,
+        }];
+        for a in &a_names {
+            let fh = e_method(e_ident(a, span), "hash", Vec::new(), span);
+            let comb = e_call(
+                "__hash_combine",
+                vec![arg_val(e_ident("__h", span)), arg_val(fh)],
+                span,
+            );
+            stmts.push(Stmt {
+                kind: StmtKind::Assign {
+                    target: e_ident("__h", span),
+                    op: AssignOp::Assign,
+                    value: comb,
+                },
+                span,
+            });
+        }
+        arms.push(MatchArm {
+            pattern: variant_pat(&edef.name, &v.name, a_names, span),
+            body: Expr {
+                kind: ExprKind::Block(Block {
+                    stmts,
+                    tail: Some(Box::new(e_ident("__h", span))),
+                    span,
+                }),
+                span,
+            },
+            span,
+        });
+    }
+    FnDef {
+        name: "hash".into(),
+        generics: Vec::new(),
+        params: vec![self_param(span)],
+        ret_ty: Some(ty_named("u64", span)),
+        body: Block {
+            stmts: Vec::new(),
+            tail: Some(Box::new(Expr {
+                kind: ExprKind::Match {
+                    scrutinee: Box::new(e_ident("self", span)),
+                    arms,
+                },
+                span,
+            })),
+            span,
+        },
+        span,
+    }
+}
+
+fn derive_enum_fmt(edef: &EnumDef, debug: bool, span: Span) -> FnDef {
+    let mut arms = Vec::with_capacity(edef.variants.len());
+    for v in &edef.variants {
+        let a_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__a{i}")).collect();
+        let prefix = if debug {
+            format!("{}.{}", edef.name, v.name)
+        } else {
+            v.name.clone()
+        };
+        let mut stmts = Vec::new();
+        if v.fields.is_empty() {
+            stmts.push(stmt_push_str(&prefix, span));
+        } else {
+            stmts.push(stmt_push_str(&format!("{prefix}("), span));
+            for (i, a) in a_names.iter().enumerate() {
+                if i > 0 {
+                    stmts.push(stmt_push_str(", ", span));
+                }
+                stmts.push(stmt_fmt_call(e_ident(a, span), debug, span));
+            }
+            stmts.push(stmt_push_str(")", span));
+        }
+        arms.push(MatchArm {
+            pattern: variant_pat(&edef.name, &v.name, a_names, span),
+            body: Expr {
+                kind: ExprKind::Block(Block {
+                    stmts,
+                    tail: None,
+                    span,
+                }),
+                span,
+            },
+            span,
+        });
+    }
+    FnDef {
+        name: if debug { "debug" } else { "show" }.into(),
+        generics: Vec::new(),
+        params: vec![
+            self_param(span),
+            param(ParamConv::Inout, "buf", "String", span),
+        ],
+        ret_ty: None,
+        body: Block {
+            stmts: vec![stmt_expr(Expr {
+                kind: ExprKind::Match {
+                    scrutinee: Box::new(e_ident("self", span)),
+                    arms,
+                },
+                span,
+            })],
+            tail: None,
+            span,
+        },
+        span,
+    }
+}
+
+fn derive_enum_copyable(edef: &EnumDef, span: Span) -> FnDef {
+    let mut arms = Vec::with_capacity(edef.variants.len());
+    for v in &edef.variants {
+        let a_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__a{i}")).collect();
+        let ctor = if v.fields.is_empty() {
+            e_field(e_ident(&edef.name, span), &v.name, span)
+        } else {
+            let args = a_names
+                .iter()
+                .map(|a| arg_val(e_method(e_ident(a, span), "copy", Vec::new(), span)))
+                .collect();
+            e_method(e_ident(&edef.name, span), &v.name, args, span)
+        };
+        arms.push(MatchArm {
+            pattern: variant_pat(&edef.name, &v.name, a_names, span),
+            body: ctor,
+            span,
+        });
+    }
+    FnDef {
+        name: "copy".into(),
+        generics: Vec::new(),
+        params: vec![self_param(span)],
+        ret_ty: Some(ty_named("Self", span)),
+        body: Block {
+            stmts: Vec::new(),
+            tail: Some(Box::new(Expr {
+                kind: ExprKind::Match {
+                    scrutinee: Box::new(e_ident("self", span)),
+                    arms,
+                },
+                span,
+            })),
+            span,
+        },
+        span,
+    }
+}

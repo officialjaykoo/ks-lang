@@ -59,6 +59,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }) = &val.kind
                 {
                     let id = *id;
+                    self.check_can_move(id, span)?;
                     self.mark_moved(id);
                     return Ok(HirExpr {
                         kind: HirExprKind::MoveLocal(id),
@@ -184,6 +185,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 })
             }
+            ExprKind::FStr(_) => Err(err(
+                "format string cannot be used directly as a value; call `.to_string()` or pass to `buf.write_format(f\"...\")`",
+                span,
+            )),
         }
     }
 
@@ -255,7 +260,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let he = self.check_expr(inner, None)?;
-        let he = self.consume_if_non_copy(he);
+        let he = self.consume_if_non_copy(he)?;
         let Ty::Enum(eid) = he.ty else {
             return Err(err(
                 format!(
@@ -755,7 +760,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let hv = match val {
             Some(e) => {
                 let he = self.check_expr(e, Some(&expected_ret))?;
-                let he = self.consume_if_non_copy(he);
+                let he = self.consume_if_non_copy(he)?;
                 if he.ty != expected_ret {
                     return Err(err(
                         format!(

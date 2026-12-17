@@ -33,14 +33,34 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             needs_drop,
         });
         self.moved.push(false);
+        self.borrowed.push(false);
         if name != "_" {
             self.scopes.last_mut().unwrap().insert(name, id);
         }
         id
     }
 
+    pub(super) fn add_borrowed_local(&mut self, name: String, ty: Ty) -> usize {
+        let id = self.add_local_with_drop(name, ty, false, false, false);
+        self.borrowed[id] = true;
+        id
+    }
+
+    pub(super) fn check_can_move(&self, local_id: usize, span: Span) -> Result<(), SemaError> {
+        if self.borrowed[local_id] {
+            return Err(err(
+                format!(
+                    "cannot move out of borrowed value `{}`; call `.copy()` or declare parameter as `sink`",
+                    self.locals[local_id].name
+                ),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
     /// Moves a local variable out if its type is non-`Copy` (move-by-default semantics).
-    pub(super) fn consume_if_non_copy(&mut self, expr: HirExpr) -> HirExpr {
+    pub(super) fn consume_if_non_copy(&mut self, expr: HirExpr) -> Result<HirExpr, SemaError> {
         if let HirExprKind::Place(HirPlace {
             kind: HirPlaceKind::Local(id),
             ..
@@ -48,14 +68,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && !self.mono.ty_is_copy(&expr.ty)
         {
             let id = *id;
+            self.check_can_move(id, expr.span)?;
             self.mark_moved(id);
-            return HirExpr {
+            return Ok(HirExpr {
                 kind: HirExprKind::MoveLocal(id),
                 ty: expr.ty,
                 span: expr.span,
-            };
+            });
         }
-        expr
+        Ok(expr)
     }
 
     pub(super) fn lookup_local(&self, name: &str) -> Option<usize> {

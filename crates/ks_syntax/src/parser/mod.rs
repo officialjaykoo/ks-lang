@@ -1,4 +1,5 @@
 mod exprs;
+mod fstr;
 mod items;
 mod patterns;
 mod types;

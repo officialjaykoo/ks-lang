@@ -36,6 +36,15 @@ pub(super) fn emit_entry_point<'ctx>(
         builder.position_at_end(entry);
         emit_windows_binary_stdout(ctx, module, builder)?;
 
+        let argc = c_main.get_nth_param(0).unwrap();
+        let argv = c_main.get_nth_param(1).unwrap();
+        builder
+            .build_store(g_argc.as_pointer_value(), argc)
+            .map_err(b_err)?;
+        builder
+            .build_store(g_argv.as_pointer_value(), argv)
+            .map_err(b_err)?;
+
         let mut test_count = 0usize;
         for (idx, f) in hir.functions.iter().enumerate() {
             if f.is_test {

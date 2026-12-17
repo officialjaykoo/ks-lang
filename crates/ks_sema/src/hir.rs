@@ -402,6 +402,10 @@ pub enum Builtin {
     BitShlU8,
     BitShrU8,
     Abort,
+    // Formatting & CLI args intrinsics (Stage 2 M3)
+    FmtF64Buf,
+    IoArgc,
+    IoArgvAt,
 }
 
 #[derive(Debug, Clone)]

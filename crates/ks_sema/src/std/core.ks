@@ -118,6 +118,18 @@ pub trait Io {
     fn write_file(self, path: Str, content: Str) -> Result[(), IoError]
     fn read_file(self, path: Str) -> Result[Str, IoError]
     fn read_line(self) -> Result[Str, IoError]
+    fn args(self) -> List[String]
+}
+
+fn __collect_args() -> List[String] {
+    let n = __io_argc()
+    var out = List[String].with_capacity(n)
+    var i: usize = 0usize
+    while i < n {
+        out.push(String.from_str(__io_argv_at(i)))
+        i += 1usize
+    }
+    out
 }
 
 pub type BlockingIo {
@@ -153,6 +165,10 @@ impl Io for BlockingIo {
 
     fn read_line(self) -> Result[Str, IoError] {
         __io_read_line()
+    }
+
+    fn args(self) -> List[String] {
+        __collect_args()
     }
 }
 

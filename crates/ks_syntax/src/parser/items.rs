@@ -9,9 +9,21 @@ impl Parser {
         let mut attrs = Vec::new();
         while self.eat(&TokenKind::At) {
             let a_start = self.tokens[self.pos - 1].span;
-            let (name, a_end) = self.expect_ident()?;
+            let (name, mut a_end) = self.expect_ident()?;
+            let mut args = Vec::new();
+            if self.eat(&TokenKind::LParen) {
+                while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                    let (arg, _) = self.expect_ident()?;
+                    args.push(arg);
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                a_end = self.expect(TokenKind::RParen, "`)`")?;
+            }
             attrs.push(Attr {
                 name,
+                args,
                 span: a_start.merge(a_end),
             });
             self.skip_newlines();

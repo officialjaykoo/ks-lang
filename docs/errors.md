@@ -30,6 +30,8 @@ Generated from `crates/ks_syntax/src/diag.rs` via `ksc explain --list --markdown
 | [E0024](#e0024) | Second-class view escape |
 | [E0025](#e0025) | Invalid Drop or internal intrinsic usage |
 | [E0026](#e0026) | Invalid closure capture or escape |
+| [E0027](#e0027) | Invalid format string or placeholder |
+| [E0028](#e0028) | Invalid @derive attribute |
 
 ## E0001
 
@@ -308,3 +310,25 @@ memory intrinsics (`__mem_*`) are restricted to the standard library prelude.
 Closures are non-escaping by default and borrow outer variables read-only.
 To escape (return, store in a struct, or wrap in `Box[fn(..)]`), every captured
 variable must be owned (`move`) rather than borrowed (`let` or `&`).
+
+## E0027
+
+**Invalid format string or placeholder**
+
+An `f"..."` format string had malformed braces, an unsupported format
+specifier, or a placeholder expression whose type does not satisfy the required
+formatting trait (`Show`, `Debug`, integer for `x`/`X`/`b`, or float for `.N`).
+
+Example:
+    let s = f"x = {x}, hex = {n:x}, dbg = {p:?}".to_string()
+
+## E0028
+
+**Invalid @derive attribute**
+
+`@derive(...)` is only supported on `type` structs and `enum`s for the built-in
+traits `Eq`, `Ord`, `Hash`, `Show`, `Debug`, and `Copyable`.
+
+Example:
+    @derive(Eq, Hash, Show, Debug, Copyable)
+    type Point { x: i64, y: i64 }

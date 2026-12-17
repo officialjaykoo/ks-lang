@@ -524,6 +524,160 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder.build_unreachable().map_err(b_err)?;
                 Ok(None)
             }
+            Builtin::FmtF64Buf => {
+                let (HirArg::Value(v_e), HirArg::Value(p_e), HirArg::Value(d_e), HirArg::Value(c_e)) =
+                    (&args[0], &args[1], &args[2], &args[3])
+                else {
+                    unreachable!();
+                };
+                let val = self.lower_expr(v_e)?.unwrap();
+                let prec = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let dst_addr = self.lower_expr(d_e)?.unwrap().into_int_value();
+                let cap = self.lower_expr(c_e)?.unwrap().into_int_value();
+                let dst_ptr = self
+                    .builder
+                    .build_int_to_ptr(dst_addr, ptr_t, "f64.dst")
+                    .map_err(b_err)?;
+                let i32_t = self.ctx.i32_type();
+                let has_prec = self
+                    .builder
+                    .build_int_compare(IntPredicate::SGE, prec, i32_t.const_zero(), "has_prec")
+                    .map_err(b_err)?;
+                let fn_val = self.current_fn();
+                let prec_bb = self.ctx.append_basic_block(fn_val, "fmtf.prec");
+                let def_bb = self.ctx.append_basic_block(fn_val, "fmtf.def");
+                let merge_bb = self.ctx.append_basic_block(fn_val, "fmtf.merge");
+                let res_slot = self.build_entry_alloca(i32_t.into(), "fmtf.n")?;
+                self.builder
+                    .build_conditional_branch(has_prec, prec_bb, def_bb)
+                    .map_err(b_err)?;
+
+                self.builder.position_at_end(prec_bb);
+                let fmt_p = self
+                    .builder
+                    .build_global_string_ptr("%.*f", "fmt_f64_p")
+                    .map_err(b_err)?;
+                let n1 = self
+                    .builder
+                    .build_call(
+                        self.snprintf,
+                        &[
+                            dst_ptr.into(),
+                            cap.into(),
+                            fmt_p.as_pointer_value().into(),
+                            prec.into(),
+                            val.into(),
+                        ],
+                        "sn1",
+                    )
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(res_slot, n1).map_err(b_err)?;
+                self.builder
+                    .build_unconditional_branch(merge_bb)
+                    .map_err(b_err)?;
+
+                self.builder.position_at_end(def_bb);
+                let fmt_g = self
+                    .builder
+                    .build_global_string_ptr("%g", "fmt_f64_g")
+                    .map_err(b_err)?;
+                let n2 = self
+                    .builder
+                    .build_call(
+                        self.snprintf,
+                        &[
+                            dst_ptr.into(),
+                            cap.into(),
+                            fmt_g.as_pointer_value().into(),
+                            val.into(),
+                        ],
+                        "sn2",
+                    )
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(res_slot, n2).map_err(b_err)?;
+                self.builder
+                    .build_unconditional_branch(merge_bb)
+                    .map_err(b_err)?;
+
+                self.builder.position_at_end(merge_bb);
+                let n_i32 = self
+                    .builder
+                    .build_load(i32_t, res_slot, "fmtf.nv")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let is_neg = self
+                    .builder
+                    .build_int_compare(IntPredicate::SLT, n_i32, i32_t.const_zero(), "neg")
+                    .map_err(b_err)?;
+                let clamped_i32 = self
+                    .builder
+                    .build_select(is_neg, i32_t.const_zero(), n_i32, "nn")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let n_i64 = self
+                    .builder
+                    .build_int_z_extend(clamped_i32, i64_t, "n64")
+                    .map_err(b_err)?;
+                Ok(Some(n_i64.into()))
+            }
+            Builtin::IoArgc => {
+                let i32_t = self.ctx.i32_type();
+                let argc = self
+                    .builder
+                    .build_load(i32_t, self.g_argc.as_pointer_value(), "argc")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let is_neg = self
+                    .builder
+                    .build_int_compare(IntPredicate::SLT, argc, i32_t.const_zero(), "neg")
+                    .map_err(b_err)?;
+                let safe = self
+                    .builder
+                    .build_select(is_neg, i32_t.const_zero(), argc, "argc.s")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let out = self
+                    .builder
+                    .build_int_z_extend(safe, i64_t, "argc.u")
+                    .map_err(b_err)?;
+                Ok(Some(out.into()))
+            }
+            Builtin::IoArgvAt => {
+                let HirArg::Value(i_e) = &args[0] else {
+                    unreachable!();
+                };
+                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let argv = self
+                    .builder
+                    .build_load(ptr_t, self.g_argv.as_pointer_value(), "argv")
+                    .map_err(b_err)?
+                    .into_pointer_value();
+                let slot_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(ptr_t, argv, &[idx], "argv.p")
+                        .map_err(b_err)?
+                };
+                let cstr = self
+                    .builder
+                    .build_load(ptr_t, slot_ptr, "argv.s")
+                    .map_err(b_err)?
+                    .into_pointer_value();
+                let len = self
+                    .builder
+                    .build_call(self.strlen, &[cstr.into()], "argv.l")
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                Ok(Some(self.build_fat_ptr(cstr, len)?))
+            }
             _ => unreachable!("unexpected builtin in lower_stage2_builtin: {builtin:?}"),
         }
     }
