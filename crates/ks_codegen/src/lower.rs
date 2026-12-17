@@ -17,6 +17,29 @@ use ks_syntax::{AssignOp, BinOp, ParamConv, UnaryOp};
 
 use crate::CodegenError;
 
+fn block_contains_loop(block: &HirBlock) -> bool {
+    block.stmts.iter().any(|s| match s {
+        HirStmt::For { .. } | HirStmt::While { .. } | HirStmt::Loop { .. } => true,
+        HirStmt::Expr(e) => expr_contains_loop(e),
+        _ => false,
+    }) || block.tail.as_ref().is_some_and(|e| expr_contains_loop(e))
+}
+
+fn expr_contains_loop(expr: &HirExpr) -> bool {
+    match &expr.kind {
+        HirExprKind::Block(b) => block_contains_loop(b),
+        HirExprKind::If {
+            then_block,
+            else_branch,
+            ..
+        } => {
+            block_contains_loop(then_block)
+                || else_branch.as_ref().is_some_and(|e| expr_contains_loop(e))
+        }
+        _ => false,
+    }
+}
+
 fn is_index_proven_in_bounds(
     index: &HirExpr,
     len: usize,
@@ -119,6 +142,7 @@ pub fn build_module<'ctx>(
     // Declare all functions
     let noalias_id = Attribute::get_named_enum_kind_id("noalias");
     let readonly_id = Attribute::get_named_enum_kind_id("readonly");
+    let nounwind_id = Attribute::get_named_enum_kind_id("nounwind");
     let mut fn_values: Vec<FunctionValue<'ctx>> = Vec::with_capacity(hir.functions.len());
     let mut main_fn_val: Option<FunctionValue<'ctx>> = None;
 
@@ -146,6 +170,10 @@ pub fn build_module<'ctx>(
             f.name.as_str()
         };
         let fn_val = module.add_function(llvm_name, fn_type, Some(Linkage::Private));
+        fn_val.add_attribute(
+            AttributeLoc::Function,
+            ctx.create_enum_attribute(nounwind_id, 0),
+        );
 
         for (i, p) in f.params.iter().enumerate() {
             if matches!(p.conv, ParamConv::Inout) {
@@ -495,11 +523,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_unconditional_branch(header)
                     .map_err(b_err)?;
-                // General full-unroll hint for small comptime-bounded loops (trip count <= 16).
+                // General full-unroll hint for small comptime-bounded leaf loops (trip count <= 16).
+                // Restricting to leaf loops avoids blowing up register pressure / SLP widths on nested loops.
                 const FULL_UNROLL_LIMIT: u64 = 16;
                 let start_nonneg = start.ty == Ty::Usize
                     || matches!(start.kind, HirExprKind::IntLit(n) if n >= 0);
                 if start_nonneg
+                    && !block_contains_loop(body)
                     && let Some(bound) = const_end
                     && bound <= FULL_UNROLL_LIMIT
                 {

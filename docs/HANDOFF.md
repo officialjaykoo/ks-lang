@@ -4,7 +4,7 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 1, milestone 4 done (2026-12-17).** Added general `llvm.loop.unroll.full` metadata for small comptime-bounded `for` loops (`<= 16`), added array bounds checks (`@llvm.trap()`, `panic=abort`) with compile-time proof elimination (constant indices and `for` loops bounded by `<= N`), cleaned up `nbody.ks` to plain `0..5`, and added `sqrt` to the stage 1 temporary builtin list in `docs/SPEC.md`. All 10 stage 1 compiler tests pass.
+- **Stage 1, milestone 5 done (2026-12-17).** Diagnosed `nbody` regression against `rustc 1.99.1` (LLVM 23.1.1 vs `ksc` LLVM 23.1.8), added `nounwind` to all KS-Lang functions (`panic=abort`), and restricted `llvm.loop.unroll.full` to leaf (innermost) comptime-bounded loops (`<= 16`), eliminating the `<20 x double>` SLP register-spill regression (`nbody` recovered from `0.7801×` to `0.8317× Rust-safe`; `spectral-norm` `0.9933×` 1t; `fannkuch-redux` `1.1408×` 1t). Next milestone moves on to the remaining stage 1 language features (`enum`, `match`, `impl`, traits, generics, `Option`/`Result`/`?`, tuples, modules, `@test`, `Io`/`BlockingIo`).
 - **Stage 0 benchmark harness done (gate passed 2026-12-17).** `bench/` has `Rust-best` and `Rust-safe` for problems 1–4 and 8, byte-exact reference outputs, `bench/run.ps1` (`hyperfine --warmup 3 --runs 10`), and `bench/results/results.csv`. Gates compare safe KS-Lang against `Rust-safe` (`Rust-best` is reference only), and gates are targets, not blockers (`docs/BENCH.md`, `docs/DECISIONS.md`). Allocator choice (`mimalloc` vs system) is still to do.
 - Tests: `cargo test -p ksc --test smoke`, `--test stage1_nbody` (5 tests), `--test stage1_bench` (5 tests) — all pass.
 - `docs/SPEC.md` is updated with all items from `docs/DECISIONS.md` (including `Copyable`/`.copy()`, no `Clone`), and `docs/SCOPE.md`, `docs/BENCH.md`, `docs/ROADMAP.md`, and `AGENTS.md` are reconciled. Strings, async (`io: Io`, `task_group`, Io names, backends) and closures are decided; only benchmark-decided details and a few syntax proposals remain.
@@ -31,6 +31,17 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 1, milestone 5 — nbody IR diagnosis vs rustc & leaf-only unroll fix
+- **IR diagnosis (`nbody_rust.ll` via `rustc 1.99.1` / LLVM 23.1.1 vs `nbody_ks.ll` via LLVM 23.1.8, same LLVM 23.1 major):**
+  - *Inlining:* `advance` is inlined into `main` on both sides.
+  - *Memory vs SSA:* Both promote the 30 body fields into SSA PHIs across the `0..50_000_000` step loop.
+  - *SLP vector widths:* `rustc` uses only 128-bit `<2 x double>` + scalar `double` PHIs and 5 × `<2 x double> @llvm.sqrt.v2f64`. In milestone 4, forcing `llvm.loop.unroll.full` on nested loops caused LLVM 23's SLP vectorizer to form a 20-lane `phi <20 x double>` + 4 × `<2 x double>` + 8 scalars (36 FP lanes > 16 XMM/YMM registers), spilling on every step (`0.7801×`). Testing a single `default<O3>` pass still formed `phi <20 x double>` when the outer loop was force-unrolled, so `default<O3>,lto<O3>` was kept.
+- **Compiler fix (`crates/ks_codegen/src/lower.rs`):** Added `nounwind` to all KS-Lang functions (matching `panic=abort` / `rustc`) and restricted `llvm.loop.unroll.full` to **leaf (innermost)** comptime-bounded loops (`<= 16`, via `!block_contains_loop(body)`), keeping bounds checks and proof-based elimination intact. All 10 stage 1 compiler tests pass.
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, all gate ratios below 1.0× named explicitly):**
+  - `nbody` (`50000000`): KS `1.793787 s` vs `Rust-safe` `1.491973 s` (`Rust-best` `1.422750 s`) -> **`0.8317× Rust-safe`** (**`0.8317× Rust-safe-1t`**). Recovered from `0.7801×` (best recorded: `0.8465×` in milestone 3). Still below `0.9×` target; stopping `nbody` tuning here and moving to stage 1 language features next.
+  - `spectral-norm` (`5500`): KS `0.979226 s` vs `Rust-safe` `0.348146 s` (`Rust-best` `0.267145 s`) -> **`0.3555× Rust-safe`** (**`0.9933× Rust-safe-1t`** vs `0.972675 s`). No regression.
+  - `fannkuch-redux` (`12`): KS `22.452435 s` vs `Rust-safe` `4.981200 s` (`Rust-best` `2.134927 s`) -> **`0.2219× Rust-safe`** (**`1.1408× Rust-safe-1t`** vs `25.612971 s`). No regression.
 
 ### 2026-12-17: stage 1, milestone 4 — full-unroll metadata, bounds checks + proof elimination
 - Added general `llvm.loop.unroll.full` metadata in `crates/ks_codegen/src/lower.rs` (via `llvm-sys 231` self-referential `!llvm.loop` MDNode) for `for` loops whose comptime upper bound is `<= 16`.
