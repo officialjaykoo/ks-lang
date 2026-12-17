@@ -11,6 +11,9 @@ members = [
     "mandelbrot/rust_safe",
     "aliasing-kernel/rust_best",
     "aliasing-kernel/rust_safe",
+    "k-nucleotide/rust_safe",
+    "fasta-revcomp/rust_safe",
+    "json/rust_safe",
 ]
 
 [profile.release]

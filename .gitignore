@@ -20,6 +20,8 @@
 # Benchmark scratch output (committed reports live in bench/results/)
 /bench/**/target/
 /bench/**/build/
+/bench/*/input_*.fasta
+/bench/*/input_*.json
 
 # Editors and OS
 .vscode/

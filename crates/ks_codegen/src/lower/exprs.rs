@@ -497,6 +497,52 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         lhs: &'a HirExpr,
         rhs: &'a HirExpr,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        // Short-circuiting `&&` and `||`: only evaluate `rhs` when needed.
+        if matches!(op, BinOp::And | BinOp::Or) {
+            let l = self.lower_expr(lhs)?.unwrap().into_int_value();
+            let lhs_bb = self.builder.get_insert_block().unwrap();
+            let fn_val = self.current_fn();
+            let rhs_bb = self.ctx.append_basic_block(fn_val, "sc.rhs");
+            let merge_bb = self.ctx.append_basic_block(fn_val, "sc.merge");
+            let bool_t = self.ctx.bool_type();
+            let short_val = if op == BinOp::And {
+                self.builder
+                    .build_conditional_branch(l, rhs_bb, merge_bb)
+                    .map_err(b_err)?;
+                bool_t.const_zero()
+            } else {
+                self.builder
+                    .build_conditional_branch(l, merge_bb, rhs_bb)
+                    .map_err(b_err)?;
+                bool_t.const_all_ones()
+            };
+            self.builder.position_at_end(rhs_bb);
+            let rhs_depth = self.scope_stack.len();
+            self.scope_stack.push(super::ScopeFrame {
+                cleanups: Vec::new(),
+                is_loop_body: false,
+            });
+            let r_opt = self.lower_expr(rhs)?;
+            let rhs_terminated = self.current_block_terminated();
+            if !rhs_terminated {
+                self.emit_cleanups_from(rhs_depth, None)?;
+            }
+            self.scope_stack.pop();
+            let rhs_end_bb = self.builder.get_insert_block().unwrap();
+            if !rhs_terminated {
+                self.builder
+                    .build_unconditional_branch(merge_bb)
+                    .map_err(b_err)?;
+            }
+            self.builder.position_at_end(merge_bb);
+            let phi = self.builder.build_phi(bool_t, "sc.res").map_err(b_err)?;
+            phi.add_incoming(&[(&short_val, lhs_bb)]);
+            if !rhs_terminated {
+                let rv = r_opt.unwrap().into_int_value();
+                phi.add_incoming(&[(&rv, rhs_end_bb)]);
+            }
+            return Ok(Some(phi.as_basic_value()));
+        }
         let l = self.lower_expr(lhs)?.unwrap();
         let r = self.lower_expr(rhs)?.unwrap();
         let res: BasicValueEnum<'ctx> = if lhs.ty.is_float() {

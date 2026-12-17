@@ -1,5 +1,5 @@
 param(
-    [string[]]$Problems = @("nbody", "spectral-norm", "fannkuch-redux", "mandelbrot", "aliasing-kernel"),
+    [string[]]$Problems = @("nbody", "spectral-norm", "fannkuch-redux", "k-nucleotide", "fasta-revcomp", "json", "mandelbrot", "aliasing-kernel"),
     [int]$Runs = 10
 )
 
@@ -11,32 +11,60 @@ if ($Runs -lt 10) {
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 try {
-    # Ensure MSYS2 toolchain is on PATH if present
     $devenv = Join-Path $repoRoot "scripts\devenv.ps1"
     if (Test-Path $devenv) {
         . $devenv | Out-Null
     }
 
-    # Build all Rust benchmark binaries with BENCH.md flags:
-    # opt-level=3, lto="fat", codegen-units=1, panic="abort" (in bench/Cargo.toml) + -C target-cpu=native
     $env:RUSTFLAGS = "-C target-cpu=native"
-    Write-Host "Building bench workspace (release, target-cpu=native)..."
-    cargo build --release --manifest-path (Join-Path $PSScriptRoot "Cargo.toml")
-    if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    Write-Host "Ensuring release ksc and bench workspace dependencies are built..."
+    cargo build --release -p ksc --quiet
+    if ($LASTEXITCODE -ne 0) { throw "cargo build --release -p ksc failed" }
+    $kscExe = Join-Path $repoRoot "target\release\ksc.exe"
+
+    cargo build --release --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") --quiet
+    if ($LASTEXITCODE -ne 0) { throw "cargo build bench workspace failed" }
 
     $specs = @{
-        "nbody" = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt"; UsesRayon = $false }
-        "spectral-norm" = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt"; UsesRayon = $true }
-        "fannkuch-redux" = @{ BenchArg = "12"; CheckArg = "7"; Expected = "bench\fannkuch-redux\expected.txt"; UsesRayon = $true }
-        "mandelbrot" = @{ BenchArg = "16000"; CheckArg = "200"; Expected = "bench\mandelbrot\expected.pbm"; UsesRayon = $true }
-        "aliasing-kernel" = @{ BenchArg = "1000"; CheckArg = "1000"; Expected = $null; UsesRayon = $false }
+        "nbody"           = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt"; UsesRayon = $false; HasBest = $true }
+        "spectral-norm"   = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt"; UsesRayon = $true; HasBest = $true }
+        "fannkuch-redux"  = @{ BenchArg = "12"; CheckArg = "7"; Expected = "bench\fannkuch-redux\expected.txt"; UsesRayon = $true; HasBest = $true }
+        "k-nucleotide"    = @{ BenchArg = "bench/k-nucleotide/input_25m.fasta"; CheckArg = "bench/k-nucleotide/input_25k.fasta"; Expected = $null; UsesRayon = $false; HasBest = $false }
+        "fasta-revcomp"   = @{ BenchArg = "25000000"; CheckArg = "1000"; Expected = $null; UsesRayon = $false; HasBest = $false }
+        "json"            = @{ BenchArg = "bench/json/input_500k.json 10"; CheckArg = "bench/json/input_1k.json 1"; Expected = $null; UsesRayon = $false; HasBest = $false }
+        "mandelbrot"      = @{ BenchArg = "16000"; CheckArg = "200"; Expected = "bench\mandelbrot\expected.pbm"; UsesRayon = $true; HasBest = $true }
+        "aliasing-kernel" = @{ BenchArg = "1000"; CheckArg = "1000"; Expected = $null; UsesRayon = $false; HasBest = $true }
+    }
+
+    # Auto-generate large deterministic benchmark inputs if missing
+    $fastaExe = Join-Path $PSScriptRoot "target\release\fasta-revcomp-rust-safe.exe"
+    if ($Problems -contains "k-nucleotide") {
+        if (-not (Test-Path "bench\k-nucleotide\input_25k.fasta")) {
+            Write-Host "Generating bench/k-nucleotide/input_25k.fasta..."
+            Start-Process -FilePath $fastaExe -ArgumentList "25000","fasta" -NoNewWindow -Wait -RedirectStandardOutput "bench\k-nucleotide\input_25k.fasta"
+        }
+        if (-not (Test-Path "bench\k-nucleotide\input_25m.fasta")) {
+            Write-Host "Generating bench/k-nucleotide/input_25m.fasta (25M fasta)..."
+            Start-Process -FilePath $fastaExe -ArgumentList "25000000","fasta" -NoNewWindow -Wait -RedirectStandardOutput "bench\k-nucleotide\input_25m.fasta"
+        }
+    }
+    $jsonExe = Join-Path $PSScriptRoot "target\release\json-rust-safe.exe"
+    if ($Problems -contains "json") {
+        if (-not (Test-Path "bench\json\input_1k.json")) {
+            Write-Host "Generating bench/json/input_1k.json..."
+            Start-Process -FilePath $jsonExe -ArgumentList "--gen","1000" -NoNewWindow -Wait -RedirectStandardOutput "bench\json\input_1k.json"
+        }
+        if (-not (Test-Path "bench\json\input_500k.json")) {
+            Write-Host "Generating bench/json/input_500k.json (500k records)..."
+            Start-Process -FilePath $jsonExe -ArgumentList "--gen","500000" -NoNewWindow -Wait -RedirectStandardOutput "bench\json\input_500k.json"
+        }
     }
 
     $resultsDir = Join-Path $PSScriptRoot "results"
     New-Item -ItemType Directory -Force -Path $resultsDir | Out-Null
     $csvPath = Join-Path $resultsDir "results.csv"
     if (-not (Test-Path $csvPath)) {
-        Set-Content -Path $csvPath -Value "date,commit,problem,input_size,ks_s,rust_best_s,rust_safe_s,x_times_rust,rust_safe_1t_s,x_times_rust_1t" -Encoding UTF8
+        Set-Content -Path $csvPath -Value "date,commit,problem,input_size,ks_s,rust_best_s,rust_safe_s,x_times_rust,rust_safe_1t_s,x_times_rust_1t,ks_compile_s,rust_compile_s,ks_size_bytes,rust_size_bytes" -Encoding UTF8
     }
 
     $date = (Get-Date).ToString("yyyy-MM-dd")
@@ -50,12 +78,25 @@ try {
         return $true
     }
 
-    function Get-ExeOutput([string]$exe, [string]$arg) {
+    function Get-ExeOutput([string]$exe, [string]$argStr) {
         $tmp = [System.IO.Path]::GetTempFileName()
         try {
-            $p = Start-Process -FilePath $exe -ArgumentList $arg -NoNewWindow -Wait -PassThru -RedirectStandardOutput $tmp
-            if ($p.ExitCode -ne 0) { throw "$exe $arg exited with $($p.ExitCode)" }
+            $argList = $argStr -split ' '
+            $p = Start-Process -FilePath $exe -ArgumentList $argList -NoNewWindow -Wait -PassThru -RedirectStandardOutput $tmp
+            if ($p.ExitCode -ne 0) { throw "$exe $argStr exited with $($p.ExitCode)" }
             return [System.IO.File]::ReadAllBytes($tmp)
+        } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $tmp
+        }
+    }
+
+    function Get-StrippedSize([string]$exe) {
+        $tmp = [System.IO.Path]::GetTempFileName() + ".exe"
+        try {
+            Copy-Item -Force $exe $tmp
+            & strip $tmp
+            if ($LASTEXITCODE -ne 0) { throw "strip failed on $exe" }
+            return (Get-Item $tmp).Length
         } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue $tmp
         }
@@ -66,47 +107,66 @@ try {
         $s = $specs[$name]
         $rustBest = Join-Path $PSScriptRoot "target\release\$name-rust-best.exe"
         $rustSafe = Join-Path $PSScriptRoot "target\release\$name-rust-safe.exe"
-        # Stage 1+ slot: if bench/<name>/ks/<name>.ks exists, build it with ksc
+        $rustSafeMain = Join-Path $PSScriptRoot "$name\rust_safe\src\main.rs"
+
+        # Measure Rust-safe release compile time (touch main.rs -> incremental LTO rebuild of target crate)
+        (Get-Item $rustSafeMain).LastWriteTime = Get-Date
+        $swRust = [System.Diagnostics.Stopwatch]::StartNew()
+        cargo build --release --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") -p "$name-rust-safe" --quiet
+        $swRust.Stop()
+        if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $name-rust-safe" }
+        $rustCompileS = $swRust.Elapsed.TotalSeconds
+        $rustSize = Get-StrippedSize $rustSafe
+
+        # Measure KS-Lang release compile time and stripped size
         $ksSrc = Join-Path $PSScriptRoot "$name\ks\$name.ks"
         $ksBin = Join-Path $PSScriptRoot "$name\ks\main.exe"
+        $hasKs = $false
+        $ksCompileS = $null
+        $ksSize = $null
         if (Test-Path $ksSrc) {
-            Write-Host "Building KS-Lang $name via ksc..."
-            cargo build -p ksc --quiet
-            if ($LASTEXITCODE -ne 0) { throw "cargo build -p ksc failed" }
-            $kscExe = Join-Path $repoRoot "target\debug\ksc.exe"
+            Write-Host "Building KS-Lang $name via release ksc..."
+            $swKs = [System.Diagnostics.Stopwatch]::StartNew()
             & $kscExe build $ksSrc -o $ksBin
+            $swKs.Stop()
             if ($LASTEXITCODE -ne 0) { throw "ksc build failed for $name" }
+            $ksCompileS = $swKs.Elapsed.TotalSeconds
+            $ksSize = Get-StrippedSize $ksBin
+            $hasKs = $true
         }
-        $hasKs = Test-Path $ksBin
 
         Write-Host "`n=== $name (input=$($s.BenchArg)) ==="
+        if ($hasKs) {
+            $sizeRatio = $ksSize / [double]$rustSize
+            Write-Host ("Compile time: KS={0:F3}s  Rust-safe={1:F3}s" -f $ksCompileS, $rustCompileS)
+            Write-Host ("Stripped size: KS={0} B  Rust-safe={1} B ({2:F2}x Rust-safe)" -f $ksSize, $rustSize, $sizeRatio)
+            if ($sizeRatio -gt 2.0) {
+                Write-Warning "BINARY SIZE WARNING: KS-Lang stripped binary ($ksSize B) is > 2x Rust-safe ($rustSize B)!"
+            }
+        }
 
         # 1. Byte-exact output verification on check input
         if ($s.Expected) {
             $expBytes = [System.IO.File]::ReadAllBytes((Join-Path $repoRoot $s.Expected))
-            foreach ($pair in @(@("rust-best", $rustBest), @("rust-safe", $rustSafe))) {
-                $got = Get-ExeOutput $pair[1] $s.CheckArg
-                if (-not (Test-ByteEqual $expBytes $got)) {
-                    throw "$name ($($pair[0])) failed byte-exact check against $($s.Expected)"
-                }
+            if ($s.HasBest) {
+                $got = Get-ExeOutput $rustBest $s.CheckArg
+                if (-not (Test-ByteEqual $expBytes $got)) { throw "$name (rust-best) failed byte-exact check" }
             }
+            $gotSafe = Get-ExeOutput $rustSafe $s.CheckArg
+            if (-not (Test-ByteEqual $expBytes $gotSafe)) { throw "$name (rust-safe) failed byte-exact check" }
             if ($hasKs) {
                 $gotKs = Get-ExeOutput $ksBin $s.CheckArg
-                if (-not (Test-ByteEqual $expBytes $gotKs)) {
-                    throw "$name (ks) failed byte-exact check against $($s.Expected)"
-                }
+                if (-not (Test-ByteEqual $expBytes $gotKs)) { throw "$name (ks) failed byte-exact check" }
             }
         } else {
-            $bestCheck = Get-ExeOutput $rustBest $s.CheckArg
             $safeCheck = Get-ExeOutput $rustSafe $s.CheckArg
-            if (-not (Test-ByteEqual $bestCheck $safeCheck)) {
-                throw "$name rust-safe output does not match rust-best"
+            if ($s.HasBest) {
+                $bestCheck = Get-ExeOutput $rustBest $s.CheckArg
+                if (-not (Test-ByteEqual $bestCheck $safeCheck)) { throw "$name rust-safe does not match rust-best" }
             }
             if ($hasKs) {
                 $ksCheck = Get-ExeOutput $ksBin $s.CheckArg
-                if (-not (Test-ByteEqual $bestCheck $ksCheck)) {
-                    throw "$name ks output does not match rust-best"
-                }
+                if (-not (Test-ByteEqual $safeCheck $ksCheck)) { throw "$name ks output does not match rust-safe" }
             }
         }
         Write-Host "Output check passed (byte-exact)."
@@ -114,32 +174,33 @@ try {
         # 2. Interleaved hyperfine run
         $jsonPath = [System.IO.Path]::GetTempFileName()
         try {
-            $bestCmd = ($rustBest -replace '\\', '/')
-            $safeCmd = ($rustSafe -replace '\\', '/')
-            $cmds = @(
-                "$bestCmd $($s.BenchArg)",
-                "$safeCmd $($s.BenchArg)"
-            )
-            if ($hasKs) {
-                $ksCmd = ($ksBin -replace '\\', '/')
-                $cmds += "$ksCmd $($s.BenchArg)"
+            $cmds = @()
+            $bestIdx = -1
+            if ($s.HasBest) {
+                $bestIdx = $cmds.Count
+                $cmds += "$(($rustBest -replace '\\', '/')) $($s.BenchArg)"
             }
+            $safeIdx = $cmds.Count
+            $safeCmd = ($rustSafe -replace '\\', '/')
+            $cmds += "$safeCmd $($s.BenchArg)"
+            $ksIdx = -1
+            if ($hasKs) {
+                $ksIdx = $cmds.Count
+                $cmds += "$(($ksBin -replace '\\', '/')) $($s.BenchArg)"
+            }
+
             & hyperfine --warmup 3 --runs $Runs --export-json $jsonPath @cmds
             if ($LASTEXITCODE -ne 0) { throw "hyperfine failed for $name" }
 
             $data = Get-Content -Raw $jsonPath | ConvertFrom-Json
-            $bestMed = [double]$data.results[0].summary.time_wall_clock.median
-            $safeMed = [double]$data.results[1].summary.time_wall_clock.median
-            $ksMed = $null
-            $ksMedStr = ""
-            $ratioStr = ""
-            if ($hasKs) {
-                $ksMed = [double]$data.results[2].summary.time_wall_clock.median
-                $ksMedStr = $ksMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
-                $ratioStr = ($safeMed / $ksMed).ToString("F4", [System.Globalization.CultureInfo]::InvariantCulture)
-            }
+            $inv = [System.Globalization.CultureInfo]::InvariantCulture
+            $bestStr = if ($bestIdx -ge 0) { ([double]$data.results[$bestIdx].summary.time_wall_clock.median).ToString("F6", $inv) } else { "" }
+            $safeMed = [double]$data.results[$safeIdx].summary.time_wall_clock.median
+            $safeStr = $safeMed.ToString("F6", $inv)
+            $ksMed = if ($ksIdx -ge 0) { [double]$data.results[$ksIdx].summary.time_wall_clock.median } else { $null }
+            $ksMedStr = if ($null -ne $ksMed) { $ksMed.ToString("F6", $inv) } else { "" }
+            $ratioStr = if ($null -ne $ksMed) { ($safeMed / $ksMed).ToString("F4", $inv) } else { "" }
 
-            # Diagnostic-only single-threaded Rust-safe (RAYON_NUM_THREADS=1)
             $safe1tMed = $safeMed
             if ($s.UsesRayon) {
                 $json1t = [System.IO.Path]::GetTempFileName()
@@ -152,15 +213,15 @@ try {
                     Remove-Item -Force -ErrorAction SilentlyContinue $json1t
                 }
             }
-            $safe1tStr = $safe1tMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
-            $ratio1tStr = ""
-            if ($hasKs) {
-                $ratio1tStr = ($safe1tMed / $ksMed).ToString("F4", [System.Globalization.CultureInfo]::InvariantCulture)
-            }
+            $safe1tStr = $safe1tMed.ToString("F6", $inv)
+            $ratio1tStr = if ($null -ne $ksMed) { ($safe1tMed / $ksMed).ToString("F4", $inv) } else { "" }
 
-            $bestStr = $bestMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
-            $safeStr = $safeMed.ToString("F6", [System.Globalization.CultureInfo]::InvariantCulture)
-            $row = "$date,$commit,$name,$($s.BenchArg),$ksMedStr,$bestStr,$safeStr,$ratioStr,$safe1tStr,$ratio1tStr"
+            $ksCompStr = if ($null -ne $ksCompileS) { $ksCompileS.ToString("F3", $inv) } else { "" }
+            $rsCompStr = $rustCompileS.ToString("F3", $inv)
+            $ksSizeStr = if ($null -ne $ksSize) { "$ksSize" } else { "" }
+            $rsSizeStr = "$rustSize"
+
+            $row = "$date,$commit,$name,$($s.BenchArg),$ksMedStr,$bestStr,$safeStr,$ratioStr,$safe1tStr,$ratio1tStr,$ksCompStr,$rsCompStr,$ksSizeStr,$rsSizeStr"
             Add-Content -Path $csvPath -Value $row -Encoding UTF8
             Write-Host "CSV: $row"
         } finally {

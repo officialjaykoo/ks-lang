@@ -85,6 +85,21 @@ impl Hash for isize {
 impl Hash for u8 {
     fn hash(self) -> u64 { __hash_mix_u64(self.to_u64()) }
 }
+
+impl u64 {
+    pub fn bit_and(self, rhs: u64) -> u64 { __bit_and_u64(self, rhs) }
+    pub fn bit_or(self, rhs: u64) -> u64 { __bit_or_u64(self, rhs) }
+    pub fn bit_xor(self, rhs: u64) -> u64 { __bit_xor_u64(self, rhs) }
+    pub fn shl(self, bits: u64) -> u64 { __bit_shl_u64(self, bits) }
+    pub fn shr(self, bits: u64) -> u64 { __bit_shr_u64(self, bits) }
+}
+
+impl u8 {
+    pub fn bit_and(self, rhs: u8) -> u8 { __bit_and_u8(self, rhs) }
+    pub fn bit_or(self, rhs: u8) -> u8 { __bit_or_u8(self, rhs) }
+    pub fn shl(self, bits: u8) -> u8 { __bit_shl_u8(self, bits) }
+    pub fn shr(self, bits: u8) -> u8 { __bit_shr_u8(self, bits) }
+}
 impl Hash for u16 {
     fn hash(self) -> u64 { __hash_mix_u64(self.to_u64()) }
 }

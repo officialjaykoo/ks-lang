@@ -2,29 +2,41 @@
 
 Each session rewrites "Current state" and "Next steps" and appends one entry to "Session log". Newest entries go first.
 
-## Current state (2026-12-17)
+## Current state (2026-12-18)
 
-- **Stage 2, milestone 4 — `comptime` & full-width 128-bit hex/bin formatting is DONE (2026-12-17).**
-  - **HIR `comptime` interpreter (`ks_sema/src/comptime.rs`, `ks_sema/src/check/comptime_eval.rs`):** Deterministic tree-walking interpreter over typed, monomorphized HIR supporting all pure value operations (primitives, casts, `sqrt`, control flow, `match`, `?`, `inout`, arrays, structs, enums, tuples, `assert`, `compile_error`). Strictly sandboxes against I/O and raw heap allocation (`E0029`, remapping prelude error spans back to the user call site) and enforces a 1,000,000-step budget and 64-call recursion limit (`E0030`).
-  - **Constants, blocks, and specialization (`ks_syntax`, `ks_sema/src/check/{mono,items,exprs,methods}.rs`):** Added `comptime let NAME[: T] = expr`, `comptime { ... }` (module-level and expression/statement), `[comptime N: usize]` generic parameters with automatic `N` inference from `Array[T, N]` and comptime expressions in `Array[T, N + 2usize]`, and `comptime` function parameters (`fn f(comptime k: i64, x: i64)`) that specialize one monomorphized copy per distinct value (omitting `comptime` params from the runtime LLVM signature and folding constant `if` branches at sema time so `compile_error` in dead branches never triggers).
-  - **128-bit hex/binary fix (`ks_sema/src/std/fmt.ks`, `ks_sema/src/check/fmt.rs`):** Added `__fmt_u128_base` so `:x`, `:X`, and `:b` on `i128`/`u128` format all 128 bits without truncating to 64 bits.
-  - **Docs & tests:** Added Chapter 16 (`docs/guide/16-comptime.md`), updated `docs/guide/README.md` and `doc_examples.rs` (16 chapters), regenerated `docs/errors.md` (`E0029`, `E0030`), recorded decisions in `docs/DECISIONS.md` and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_comptime.rs` (3 tests including LLVM IR specialization check and 9 rejection cases).
-- **Tests:** `stage2_comptime` (3), `stage2_fmt_derive` (4, including full-width 128-bit hex/bin), `doc_examples` (2, 16 guide chapters + `errors.md` sync) — all 9 pass, 0 warnings.
+- **Stage 2, benchmark point 1 (problems 4–6) is DONE (2026-12-18).**
+  - **`docs/BENCH.md` & `bench/run.ps1` updated (owner-approved, recorded in `docs/DECISIONS.md`):** Renumbered problems in measurement order (`1–3`, `4 k-nucleotide`, `5 fasta-revcomp`, `6 json`, `7 mandelbrot`, `8 matmul`, `9 par-sort`, `10 binary-trees`, `11 graph-BFS`, `12 aliasing-kernel` [1.1× target], data-parallel = `2, 7, 8, 9`), added problems `13` (thread contention) and `14` (`Arc` clone/drop contention), added measurement schedule, iterator-chain parity rule, and release compile-time + stripped binary-size reporting (`>2×` Rust-safe warning).
+  - **Compiler bugs fixed while building problems 4–6 (`ks_codegen/src/lower/exprs.rs`):**
+    1. `&&` and `||` evaluated both operands eagerly instead of short-circuiting, causing out-of-bounds reads in guards like `while lo <= hi && s[lo] == 10u8`. Fixed to branch + PHI.
+    2. Temporary `DropTemp` cleanups created in the short-circuited `rhs` of `&&`/`||` (e.g. `args.len() >= 3usize && args[2usize].as_str() == "fasta"`) leaked into the enclosing scope and freed uninitialized stack memory when `rhs` was skipped. Fixed by scoping `rhs` cleanups inside `rhs_bb`.
+    3. Added public bitwise methods (`bit_and`, `bit_or`, `bit_xor`, `shl`, `shr`) on `u64` and `u8` in `crates/ks_sema/src/std/core.ks`.
+  - **Benchmark point 1 results (`hyperfine --warmup 3 --runs 10`, interleaved same run, byte-exact verified; all 3 below 1.0× named explicitly; NO tuning done yet):**
+    - **Problem 4 (`k-nucleotide`, `25M` fasta, single-threaded, `Rust-safe` uses `rustc-hash::FxHashMap`):**
+      KS `10.324043 s` vs `Rust-safe` `3.749041 s` -> **`0.3631× Rust-safe`**. Compile: KS `1.575 s` vs Rust `4.342 s`. Stripped size: KS `19,456 B` (`0.06×`) vs Rust `300,032 B`.
+      *Likely causes (IR evidence):* (1) No `Map.entry`/`update` API yet, so `count_kmers` does `map.get(key)` (inlined SplitMix64 + probe) followed by an out-of-line `call @Map__insert__u64__u32` (re-hashing + re-probing every k-mer, 875M times); (2) 3-stage SplitMix64 + scalar 1-byte control probe vs. 1-mul `FxHash` + SSE2 16-byte `hashbrown` probe.
+    - **Problem 5 (`fasta-revcomp`, `N = 25,000,000`, single-threaded):**
+      KS `4.050139 s` vs `Rust-safe` `3.533044 s` -> **`0.8723× Rust-safe`**. Compile: KS `0.380 s` vs Rust `3.620 s`. Stripped size: KS `15,360 B` (`0.06×`) vs Rust `260,096 B`.
+      *Likely causes (IR evidence):* (1) No raw `io.write_bytes(Slice[u8])` yet, so KS runs a 255 MB UTF-8 validation pass (`String.try_from_utf8`) and `printf("%.*s")` instead of `fwrite`; (2) per-byte `Bytes.push` capacity checks (`malloc`/`realloc` cold branches) and `SliceMut` bounds checks in `revcomp_range`.
+    - **Problem 6 (`json`, `500k` records / `102.9 MB` × 10 parse+validate iters, `Rust-safe` uses streaming `serde_json::Deserializer` + `Visitor`):**
+      KS `2.631764 s` vs `Rust-safe` `1.773410 s` -> **`0.6738× Rust-safe`**. Compile: KS `0.435 s` vs Rust `4.467 s`. Stripped size: KS `16,896 B` (`0.05×`) vs Rust `339,456 B`.
+      *Likely causes (IR evidence):* (1) `String.try_from_utf8` takes `sink Bytes`, forcing `Bytes.from_slice` to allocate+copy 103 MB × 10 (1.03 GB extra traffic) plus scalar byte-by-byte UTF-8 validation vs. zero-copy SIMD `std::str::from_utf8`; (2) redundant slice bounds checks (`self.len` vs `Slice.len` in `parse_string`/`parse_value`, two `icmp ult` per byte); (3) `Parser::parse_string` not inlined (`74M` calls) and scalar `switch` vs. `serde_json` 256-byte lookup table.
+- **Binary size:** All three KS-Lang stripped binaries are `0.05×–0.06×` `Rust-safe` (no `>2×` warnings).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps (Stage 2 remaining milestones)
 
-1. **Stage 2, milestone 5:** `unsafe { }`, `*T`, `extern "C" fn` / `@export("name")` / `@c` layout, plus the Stage 2 `noalias` rule and tests from `docs/DECISIONS.md`.
-2. **Stage 2, milestone 6:** threads, `Mutex`/`RwLock`/`Atomic`, `par for`, `task_group`, then the first full benchmark run.
-3. **Stage 2, milestone 7:** `Rc[T]`/`Arc[T]` (copy-on-write), `region r { }` with escape checking, `Pool[T]`, and `aliasing-kernel`.
-4. **Allocator benchmark (Stage 3):** mimalloc vs. system allocator using `binary-trees` and hashmap workload (single-file swap in `crates/ks_codegen/src/lower/alloc.rs`).
+1. **Performance tuning for problems 4–6** (next milestone): `Map` entry/in-place update + faster hashing/SIMD probing, `Str.try_from_utf8` zero-copy + SWAR/SIMD UTF-8 validation, `io.write_bytes` (`fwrite`), bounds-check & inlining improvements.
+2. **Stage 2, milestone 5:** `unsafe { }`, `*T`, `extern "C" fn` / `@export("name")` / `@c` layout, plus the Stage 2 `noalias` rule and tests from `docs/DECISIONS.md`.
+3. **Stage 2, milestone 6:** threads, `Mutex`/`RwLock`/`Atomic`, `par for`, `task_group`, then benchmark point 2 (problems 7–9 and 13).
+4. **Stage 2, milestone 7:** `Rc[T]`/`Arc[T]` (copy-on-write), `region r { }` with escape checking, `Pool[T]`, `aliasing-kernel`, then benchmark point 3 (problems 10–12 and 14).
+5. **Allocator benchmark (Stage 3):** mimalloc vs. system allocator using `binary-trees` and hashmap workload (single-file swap in `crates/ks_codegen/src/lower/alloc.rs`).
 
 ## Open questions for J
 
 1. **SPEC proposals:** `//` comments only; the Go-style newline rule; construction with `Point(x: 1.0, y: 2.0)`; the postfix `[...]` disambiguated by name resolution; the keyword list.
 2. **License** for the public repo (none chosen; MIT OR Apache-2.0 would match Rust).
 
-The string API, async syntax and closure syntax were decided in spec rev 22. Gate baseline (`Rust-best`), data-parallel group (`2, 4, 11, 12`), and regression threshold (`3%`) are decided in `docs/BENCH.md`.
+The string API, async syntax and closure syntax were decided in spec rev 22. Gate baseline (`Rust-best`), data-parallel group (`2, 7, 8, 9`), and regression threshold (`3%`) are decided in `docs/BENCH.md`.
 
 ## Known issues
 
@@ -33,6 +45,14 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 2 benchmark point 1 (problems 4–6) + `BENCH.md` v1 + short-circuit codegen fixes
+- **Updated `docs/BENCH.md`, `docs/DECISIONS.md`, `bench/run.ps1`:** Renumbered problems in measurement order (`1–14`), added problems `13` (thread contention) and `14` (`Arc` contention), measurement schedule, iterator-chain parity rule, and release compile-time + stripped binary-size tracking (`>2×` Rust-safe warning).
+- **Compiler bugs fixed (`ks_codegen/src/lower/exprs.rs`, `ks_sema/src/std/core.ks`):** Fixed eager `&&`/`||` evaluation to short-circuit with branch + PHI and scoped `DropTemp` cleanups inside `rhs_bb` so skipped temporaries are never double-freed/dropped uninitialized; added public bitwise methods (`bit_and`/`bit_or`/`bit_xor`/`shl`/`shr`) on `u64` and `u8`.
+- **Benchmarks built & measured (`hyperfine --warmup 3 --runs 10`, single-threaded, byte-exact verified; all below 1.0× named explicitly; no tuning yet):**
+  - **4. `k-nucleotide` (`25M` fasta):** KS `10.324043 s` vs `Rust-safe` (`FxHashMap`) `3.749041 s` -> **`0.3631× Rust-safe`** | compile `1.575 s` vs `4.342 s` | stripped `19,456 B` (`0.06×`) vs `300,032 B`. Cause: double lookup (`get` + out-of-line `insert`), SplitMix64 vs FxHash, scalar 1-byte probe vs SSE2 `hashbrown`.
+  - **5. `fasta-revcomp` (`25,000,000`):** KS `4.050139 s` vs `Rust-safe` `3.533044 s` -> **`0.8723× Rust-safe`** | compile `0.380 s` vs `3.620 s` | stripped `15,360 B` (`0.06×`) vs `260,096 B`. Cause: extra 255 MB UTF-8 validation + `printf("%.*s")` instead of `fwrite`, per-byte `push` cap checks and `SliceMut` bounds checks.
+  - **6. `json` (`500k` records / `102.9 MB` × 10):** KS `2.631764 s` vs `Rust-safe` (`serde_json` streaming `Visitor`) `1.773410 s` -> **`0.6738× Rust-safe`** | compile `0.435 s` vs `4.467 s` | stripped `16,896 B` (`0.05×`) vs `339,456 B`. Cause: 10× 103 MB `Bytes.from_slice` copy for `String.try_from_utf8` + scalar UTF-8 check, redundant slice bounds checks (`self.len` vs `Slice.len`), out-of-line `parse_string`.
 
 ### 2026-12-17: stage 2, milestone 4 — `comptime` interpreter, specialization, and full-width 128-bit hex/bin
 - **HIR `comptime` interpreter (`ks_sema/src/comptime.rs`, `ks_sema/src/check/comptime_eval.rs`):** Added deterministic HIR tree-walking evaluator supporting pure functions, arithmetic/casts/`sqrt`, control flow, `match`, `?`, `inout`, arrays, structs, enums, tuples, `assert`, and `compile_error("...")`. Forbids I/O and heap allocation (`E0029`, remapping prelude spans to user call sites) and enforces `1,000,000` steps / `64` nested calls (`E0030`).

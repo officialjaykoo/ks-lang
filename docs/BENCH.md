@@ -1,6 +1,6 @@
 # KS-Lang Benchmark Suite
 
-Status: draft v0, 2026-12-17. This suite is KS-Lang's use case: the language exists to win here. Every stage gate in `docs/ROADMAP.md` is measured with this file.
+Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14, schedule, iterator parity, compile-time & binary-size rules). This suite is KS-Lang's use case: the language exists to win here. Every stage gate in `docs/ROADMAP.md` is measured with this file.
 
 ## 1. How we measure
 
@@ -13,45 +13,57 @@ Status: draft v0, 2026-12-17. This suite is KS-Lang's use case: the language exi
 - **Build flags:**
   - Rust: `opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`, `-C target-cpu=native`.
   - KS-Lang: release mode with the same CPU target.
-- **Same algorithm.** The KS-Lang version may use language features (regions, `par for`, `@soa`) but not a different algorithm. Thread count is the same for all builds.
+- **Same algorithm & idiomatic parity.** The KS-Lang version may use language features (regions, `par for`, `@soa`) but not a different algorithm. Thread count is the same for all builds. If the `Rust-safe` version uses iterator chains, the KS-Lang version uses iterators too (same algorithm, idiomatic code).
 - **Output check.** Each run's output must match the reference output byte for byte, or the result doesn't count.
-- **Record.** Each run writes a CSV row: date, commit, problem, input size, ks/rust-best/rust-safe times (median), x-times Rust. Kept in `bench/results/`.
+- **Compile time and binary size.** Every run also records **release compile time** and **stripped release binary size** for both languages. A stripped KS-Lang binary size over **2× `Rust-safe`** is a warning: note the likely cause in `docs/HANDOFF.md`; it never blocks.
+- **Record.** Each run writes a CSV row: date, commit, problem, input size, ks/rust-best/rust-safe times (median), x-times Rust, plus compile times and stripped binary sizes. Kept in `bench/results/`.
 
 ## 2. Problems
 
-| # | Problem | What it stresses | KS-Lang feature it tests | Baseline source | From stage |
+| # | Problem | What it stresses | KS-Lang feature it tests | Baseline source | Measurement point |
 | --- | --- | --- | --- | --- | --- |
-| 1 | n-body | float math, small structs | value semantics, `@soa` | Benchmarks Game | 1 |
-| 2 | spectral-norm | float loops | `vector for` | Benchmarks Game | 1 |
-| 3 | fannkuch-redux | integer arrays, permutations | `Array`, noalias | Benchmarks Game | 1 |
-| 4 | mandelbrot | SIMD, bit output | `vector for`, `par for` | Benchmarks Game | 1 |
-| 5 | binary-trees | many small allocations | `region` | Benchmarks Game | 2 |
-| 6 | k-nucleotide | hash maps, strings | `Map`, `String` | Benchmarks Game | 2 |
-| 7 | fasta + reverse-complement | byte streams, I/O | `Bytes`, `Io` | Benchmarks Game | 2 |
-| 8 | aliasing kernel | in-place updates through several references | 2nd-class refs, global noalias | Write per Tree Borrows paper: a case where safe Rust needs `RefCell`, raw pointers or loses `noalias` | 2 |
-| 9 | graph BFS / shortest path | pointer-heavy graph | `Pool` handles | Rust with index vectors and with `Rc<RefCell>` | 2 |
-| 10 | JSON parse + validate | UTF-8 validation, branches | `String.try_from_utf8`, SIMD | serde_json / simd-json in Rust | 2 |
-| 11 | matrix multiply (dense f64) | cache, data parallel | `par for`, `@align` | hand-written Rust + rayon | 3 |
-| 12 | parallel sort / histogram | multicore | `par_sort`, task_group | Rust + rayon | 3 |
+| 1 | n-body | float math, small structs | value semantics, `@soa` | Benchmarks Game | Stage 1 |
+| 2 | spectral-norm | float loops | `vector for`, `par for` | Benchmarks Game | Stage 1 / Stage 2 |
+| 3 | fannkuch-redux | integer arrays, permutations | `Array`, noalias | Benchmarks Game | Stage 1 |
+| 4 | k-nucleotide | hash maps, strings | `Map`, `String`, iterators | Benchmarks Game | Stage 2 (point 1) |
+| 5 | fasta + reverse-complement | byte streams, I/O | `Bytes`, `Io`, iterators | Benchmarks Game | Stage 2 (point 1) |
+| 6 | JSON parse + validate | UTF-8 validation, branches | `String.try_from_utf8`, SIMD | `serde_json` / `simd-json` in Rust | Stage 2 (point 1) |
+| 7 | mandelbrot | SIMD, bit output | `vector for`, `par for` | Benchmarks Game | Stage 2 (after `par for`) |
+| 8 | matrix multiply (dense f64) | cache, data parallel | `par for`, `@align` | hand-written Rust + rayon | Stage 2 (after `par for`) |
+| 9 | parallel sort / histogram | multicore | `par_sort`, `task_group` | Rust + rayon | Stage 2 (after `par for`) |
+| 10 | binary-trees | many small allocations | `region` | Benchmarks Game | End of Stage 2 |
+| 11 | graph BFS / shortest path | pointer-heavy graph | `Pool` handles | Rust with index vectors and with `Rc<RefCell>` | End of Stage 2 |
+| 12 | aliasing kernel | in-place updates through several references | 2nd-class refs, global noalias | Write per Tree Borrows paper: a case where safe Rust needs `RefCell`, raw pointers or loses `noalias` | End of Stage 2 |
+| 13 | thread contention | shared `Atomic` counter + `Mutex<Map>` across threads | `Atomic`, `Mutex`, threads | Rust-safe (`Arc<AtomicI64>` + `Arc<Mutex<HashMap>>`) | Stage 2 (after `par for`) |
+| 14 | `Arc` clone/drop contention | atomic refcount traffic across threads | `Arc`, threads | Rust-safe (`Arc::clone` / `drop` across threads) | End of Stage 2 (after `Arc`) |
 
 Benchmarks Game programs and reference outputs: https://benchmarksgame-team.pages.debian.net/benchmarksgame/
 
-Problem 8 is the one KS-Lang is designed to win. Choose its concrete shape in stage 0 and write down why safe Rust can't get `noalias` there (see Tree Borrows, PLDI 2025, listed in SPEC references).
+Problem 12 (`aliasing kernel`) is the one KS-Lang is designed to win. Its concrete shape was chosen in stage 0 (see Tree Borrows, PLDI 2025, listed in SPEC references).
 
-## 3. Gates
+## 3. Measurement schedule
+
+1. **Stage 1:** problems 1–3.
+2. **Stage 2, benchmark point 1 (now):** problems 4–6 (single-threaded `Rust-safe` vs. KS-Lang).
+3. **Stage 2, after `par for` + threads/`Mutex`/`Atomic`:** problems 7–9 and 13.
+4. **End of Stage 2 (after `Rc`/`Arc`, `region`, `Pool`, `aliasing-kernel`):** problems 10–12 and 14.
+5. **End of Stage 3:** full rerun of all problems 1–14.
+
+## 4. Gates
 
 | Stage | Problems | Pass rule |
 | --- | --- | --- |
-| 0 | 1-4, 8 (Rust-best and Rust-safe) | Harness runs, outputs match, CSV written. No KS-Lang yet. |
-| 1 | 1-4 | Each problem at least 0.9x Rust-safe |
-| 2 | 1-10 | Geomean at least 0.95x Rust-safe; problem 8 at least 1.1x; none below 0.8x |
-| 3 | 1-12 | Geomean at least 1.0x Rust-safe; data-parallel problems (2, 4, 11, 12) geomean at least 1.2x; none below 0.9x |
-| 4-5 | 1-12 | No problem gets slower than its stage 3 result by more than 3% |
+| 0 | 1–3, 7, 12 (Rust-best and Rust-safe) | Harness runs, outputs match, CSV written. No KS-Lang yet. |
+| 1 | 1–3 | Each problem at least 0.9x Rust-safe |
+| 2 | 1–14 | Geomean at least 0.95x Rust-safe; problem 12 at least 1.1x; none below 0.8x |
+| 3 | 1–14 | Geomean at least 1.0x Rust-safe; data-parallel problems (2, 7, 8, 9) geomean at least 1.2x; none below 0.9x |
+| 4–5 | 1–14 | No problem gets slower than its stage 3 result by more than 3% |
 
 Bench gates are targets, not blockers: a missed gate never stops development. Record the result and likely cause in `docs/HANDOFF.md` and continue. Rules and problems cannot be changed to make numbers look better; changing this file needs J's approval and an entry in `docs/DECISIONS.md`.
 
-## 4. Inputs
+## 5. Inputs
 
-Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spectral-norm`: `5500`, `fannkuch-redux`: `12`, `mandelbrot`: `16000`). For problems 8-12, pick sizes where the `Rust-safe` time is between 1 and 10 seconds on J's laptop, and write them here:
+Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spectral-norm`: `5500`, `fannkuch-redux`: `12`, `k-nucleotide`: `25000000` fasta input, `fasta + reverse-complement`: `25000000`, `mandelbrot`: `16000`). For problems without a Benchmarks Game input size, pick sizes where `Rust-safe` takes between 1 and 10 seconds on J's laptop, and write them here:
 
-- **Problem 8 (`aliasing-kernel`):** `1000` iterations (`100,000` nodes, `400,000` edges; ~3.76 s for `Rust-safe`, ~2.62 s for `Rust-best`).
+- **Problem 6 (`json`):** `500,000` records (`102.9 MB` JSON file with UTF-8 strings, escapes, nested objects/arrays, numbers, bools, nulls), `10` UTF-8 validate + parse iterations (~2.1 s for `Rust-safe`).
+- **Problem 12 (`aliasing-kernel`):** `1000` iterations (`100,000` nodes, `400,000` edges; ~3.76 s for `Rust-safe`, ~2.62 s for `Rust-best`).
