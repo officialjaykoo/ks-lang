@@ -4,7 +4,7 @@ use ks_syntax::{ArgMark, CallArg, Expr, ExprKind, FieldInit, ParamConv, Span, Ty
 
 use crate::hir::*;
 
-use super::intrinsics::is_prelude_intrinsic;
+use super::intrinsics::{is_prelude_intrinsic, parse_numeric_cast};
 use super::modules::{ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::moves::{place_root_local, try_expr_root_local};
 use super::{err, FnChecker, SemaError};
@@ -19,6 +19,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        let mut prechecked: HashMap<usize, HirExpr> = HashMap::new();
         let (hir_callee, param_sigs, ret_ty): (HirCallee, Vec<(ParamConv, Ty)>, Ty) =
             if qualifier.is_none() {
                 match callee {
@@ -98,13 +99,34 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     callee if is_prelude_intrinsic(callee) => {
                         self.resolve_prelude_intrinsic(callee, type_args, span)?
                     }
-                    _ => self.resolve_user_fn_call(None, callee, type_args, args, expected, span)?,
+                    _ => {
+                        if type_args.is_empty()
+                            && let Some(called) = self.try_check_callable_var(callee, args, span)?
+                        {
+                            return Ok(called);
+                        }
+                        let (c, ps, rt, pc) =
+                            self.resolve_user_fn_call(None, callee, type_args, args, expected, span)?;
+                        prechecked = pc;
+                        (c, ps, rt)
+                    }
                 }
             } else {
-                self.resolve_user_fn_call(qualifier, callee, type_args, args, expected, span)?
+                let (c, ps, rt, pc) =
+                    self.resolve_user_fn_call(qualifier, callee, type_args, args, expected, span)?;
+                prechecked = pc;
+                (c, ps, rt)
             };
 
-        self.check_call_with_sig(callee, hir_callee, &param_sigs, ret_ty, args, span)
+        self.check_call_with_sig_prechecked(
+            callee,
+            hir_callee,
+            &param_sigs,
+            ret_ty,
+            args,
+            prechecked,
+            span,
+        )
     }
 
     fn resolve_user_fn_call(
@@ -115,7 +137,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         args: &[CallArg],
         expected: Option<&Ty>,
         span: Span,
-    ) -> Result<(HirCallee, Vec<(ParamConv, Ty)>, Ty), SemaError> {
+    ) -> Result<(HirCallee, Vec<(ParamConv, Ty)>, Ty, HashMap<usize, HirExpr>), SemaError> {
         let (fn_mod, fn_name) = self
             .mono
             .resolve_fn_target(self.mod_id, qualifier, callee, span)?
@@ -129,11 +151,35 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         } else {
             self.infer_fn_type_args(fn_mod, &fn_name, def, args, expected, span)?
         };
-        let fid = self
-            .mono
-            .instantiate_fn(fn_mod, &fn_name, concrete_args, span)?;
+        let (fid, prechecked) = if super::items::fn_has_fn_param(def) {
+            let mut def_subst = HashMap::new();
+            for (gp, ty) in def.generics.iter().zip(concrete_args.iter()) {
+                def_subst.insert(gp.name.clone(), ty.clone());
+            }
+            let (overrides, pc) =
+                self.resolve_fn_param_overrides(fn_mod, def, &def_subst, args, 0)?;
+            let fid = self.mono.instantiate_fn_with_overrides(
+                fn_mod,
+                &fn_name,
+                concrete_args,
+                overrides,
+                span,
+            )?;
+            (fid, pc)
+        } else {
+            (
+                self.mono
+                    .instantiate_fn(fn_mod, &fn_name, concrete_args, span)?,
+                HashMap::new(),
+            )
+        };
         let sig = &self.mono.fn_sigs[fid];
-        Ok((HirCallee::Fn(fid), sig.params.clone(), sig.ret_ty.clone()))
+        Ok((
+            HirCallee::Fn(fid),
+            sig.params.clone(),
+            sig.ret_ty.clone(),
+            prechecked,
+        ))
     }
 
     fn infer_fn_type_args(
@@ -181,6 +227,28 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         args: &[CallArg],
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        self.check_call_with_sig_prechecked(
+            callee_name,
+            hir_callee,
+            param_sigs,
+            ret_ty,
+            args,
+            HashMap::new(),
+            span,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn check_call_with_sig_prechecked(
+        &mut self,
+        callee_name: &str,
+        hir_callee: HirCallee,
+        param_sigs: &[(ParamConv, Ty)],
+        ret_ty: Ty,
+        args: &[CallArg],
+        mut prechecked: HashMap<usize, HirExpr>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
         if args.len() != param_sigs.len() {
             return Err(err(
                 format!(
@@ -197,7 +265,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut to_move: Vec<usize> = Vec::new();
         let mut hir_args = Vec::with_capacity(args.len());
 
-        for (arg, (conv, pty)) in args.iter().zip(param_sigs.iter()) {
+        for (arg_idx, (arg, (conv, pty))) in args.iter().zip(param_sigs.iter()).enumerate() {
+            if let Some(pre) = prechecked.remove(&arg_idx) {
+                hir_args.push(HirArg::Value(pre));
+                continue;
+            }
             match (conv, arg.mark) {
                 (ParamConv::Inout, ArgMark::Inout) => {
                     let place = self.check_place(&arg.expr)?;
@@ -315,6 +387,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         &mut self,
         base: &Expr,
         method: &str,
+        type_args: &[TypeArg],
         args: &[CallArg],
         expected: Option<&Ty>,
         span: Span,
@@ -325,6 +398,33 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && method == "filled"
         {
             return self.check_array_filled(args, expected, span);
+        }
+
+        // 1b. `Box.new(closure)` or `Box[fn(..)].new(closure)` -> `Box[fn(..)]`
+        if method == "new" && args.len() == 1 {
+            let is_box_fn = match &base.kind {
+                ExprKind::TypeApp { name, type_args: ta } if name == "Box" && ta.len() == 1 => {
+                    matches!(&ta[0], TypeArg::Type(t) if matches!(t.kind, ks_syntax::TypeExprKind::Fn { .. }))
+                }
+                ExprKind::Ident(name) if name == "Box" => {
+                    matches!(expected, Some(Ty::BoxedFn { .. }))
+                        || matches!(args[0].expr.kind, ExprKind::Closure { .. })
+                }
+                _ => false,
+            };
+            if is_box_fn {
+                let fn_exp = match &base.kind {
+                    ExprKind::TypeApp { type_args: ta, .. } => {
+                        if let TypeArg::Type(t) = &ta[0] {
+                            Some(self.mono.resolve_type(self.mod_id, t, self.subst)?)
+                        } else {
+                            expected.cloned()
+                        }
+                    }
+                    _ => expected.cloned(),
+                };
+                return self.check_box_closure(&args[0].expr, fn_exp.as_ref(), span);
+            }
         }
 
         // 2. Module-qualified function call or struct literal: `math.add(1, 2)` or `math.Point(x: 1, y: 2)`
@@ -430,10 +530,62 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_numeric_cast(base, method, mode, to, args, span);
         }
 
-        // 6. Instance method: inherent impl first, then trait impl (including default methods).
+        // 6. Instance method: callable struct field, inherent impl, Iter adapters/consumers, then trait impl.
         let recv_ty = self.peek_expr_type(base)?;
+        if let Ty::Struct(sid) = recv_ty
+            && let Some((fidx, fty)) = self.mono.structs[sid]
+                .fields
+                .iter()
+                .enumerate()
+                .find(|(_, (n, _))| n == method)
+                .map(|(i, (_, t))| (i, t.clone()))
+            && matches!(fty, Ty::Closure(_) | Ty::FnItem(_) | Ty::BoxedFn { .. })
+        {
+            let base_place = self.check_place(base)?;
+            let field_place = HirPlace {
+                kind: HirPlaceKind::Field {
+                    base: Box::new(base_place),
+                    field_idx: fidx,
+                },
+                ty: fty,
+                span,
+            };
+            if let Some(called) = self.try_call_place(method, field_place, args, span)? {
+                return Ok(called);
+            }
+        }
         if let Some(tk) = TargetKey::from_ty(&recv_ty, self.mono) {
             let target_args = self.mono.target_type_args(&recv_ty);
+            // Check if inherent method has `fn(...)` parameters requiring callable monomorphization.
+            if let Some(impls) = self.mono.impl_defs.get(&tk).cloned() {
+                for (impl_mod, imp) in impls {
+                    if let Some(m) = imp.methods.iter().find(|m| m.def.name == method)
+                        && super::items::fn_has_fn_param(&m.def)
+                    {
+                        let mut def_subst = HashMap::new();
+                        def_subst.insert("Self".into(), recv_ty.clone());
+                        for (gp, ty) in imp.generics.iter().zip(target_args.iter()) {
+                            def_subst.insert(gp.name.clone(), ty.clone());
+                        }
+                        let (overrides, pc) =
+                            self.resolve_fn_param_overrides(impl_mod, &m.def, &def_subst, args, 1)?;
+                        if let Some((fid, true)) = self.mono.instantiate_inherent_method_with_overrides(
+                            self.mod_id,
+                            &tk,
+                            &recv_ty,
+                            target_args.clone(),
+                            method,
+                            overrides,
+                            span,
+                        )? {
+                            return self.check_instance_method_prechecked(
+                                base, &recv_ty, method, fid, args, pc, span,
+                            );
+                        }
+                        break;
+                    }
+                }
+            }
             if let Some((fid, true)) = self.mono.instantiate_inherent_method(
                 self.mod_id,
                 &tk,
@@ -444,6 +596,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             )? {
                 return self.check_instance_method(base, &recv_ty, method, fid, args, span);
+            }
+            if let Some(iter_res) =
+                self.try_check_iter_method(base, &recv_ty, method, type_args, args, expected, span)?
+            {
+                return Ok(iter_res);
             }
             if let Some((fid, true)) = self
                 .mono
@@ -456,190 +613,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Err(err(format!("unknown method `.{method}()`"), span))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn try_check_assoc_fn(
-        &mut self,
-        tmod: usize,
-        tname: &str,
-        type_args: &[TypeArg],
-        method: &str,
-        args: &[CallArg],
-        expected: Option<&Ty>,
-        span: Span,
-    ) -> Result<Option<HirExpr>, SemaError> {
-        let tk = TargetKey::Named(tmod, tname.to_string());
-        let Some(impls) = self.mono.impl_defs.get(&tk).cloned() else {
-            return Ok(None);
-        };
-        let mut found = None;
-        for (impl_mod, imp) in impls {
-            if let Some(m) = imp.methods.iter().find(|m| m.def.name == method) {
-                found = Some((impl_mod, imp, m));
-                break;
-            }
-        }
-        let Some((impl_mod, imp, m)) = found else {
-            return Ok(None);
-        };
-        if m.def.params.first().is_some_and(|p| p.is_self) {
-            return Ok(None);
-        }
-        let target_args = if !type_args.is_empty() {
-            self.mono
-                .resolve_type_args(self.mod_id, type_args, self.subst)?
-        } else if imp.generics.is_empty() {
-            Vec::new()
-        } else {
-            let gnames: Vec<String> = imp.generics.iter().map(|g| g.name.clone()).collect();
-            let mut inferred = HashMap::new();
-            if let (Some(exp), Some(ret_pat)) = (expected, &m.def.ret_ty) {
-                self.mono
-                    .unify_type_expr(ret_pat, exp, &gnames, &mut inferred);
-            }
-            for (arg, param) in args.iter().zip(m.def.params.iter()) {
-                let hint = self.mono.resolve_type(impl_mod, &param.ty, &inferred).ok();
-                let aty = self.peek_expr_type_with_hint(&arg.expr, hint.as_ref())?;
-                self.mono
-                    .unify_type_expr(&param.ty, &aty, &gnames, &mut inferred);
-            }
-            let mut out = Vec::with_capacity(gnames.len());
-            for gp in &gnames {
-                let ty = inferred.remove(gp).ok_or_else(|| {
-                    err(
-                        format!(
-                            "cannot infer type parameter `{gp}` for `{tname}.{method}`; specify `{tname}[T].{method}(...)`"
-                        ),
-                        span,
-                    )
-                })?;
-                out.push(ty);
-            }
-            out
-        };
-        let target_ty = if self.mono.type_defs.contains_key(&(tmod, tname.to_string())) {
-            Ty::Struct(
-                self.mono
-                    .instantiate_struct(tmod, tname, target_args.clone(), span)?,
-            )
-        } else {
-            Ty::Enum(
-                self.mono
-                    .instantiate_enum(tmod, tname, target_args.clone(), span)?,
-            )
-        };
-        let Some((fid, false)) = self.mono.instantiate_inherent_method(
-            self.mod_id,
-            &tk,
-            &target_ty,
-            target_args,
-            method,
-            Vec::new(),
-            span,
-        )?
-        else {
-            return Ok(None);
-        };
-        let sig = &self.mono.fn_sigs[fid];
-        let params = sig.params.clone();
-        let ret = sig.ret_ty.clone();
-        Ok(Some(self.check_call_with_sig(
-            method,
-            HirCallee::Fn(fid),
-            &params,
-            ret,
-            args,
-            span,
-        )?))
-    }
-
-    fn check_array_filled(
-        &mut self,
-        args: &[CallArg],
-        expected: Option<&Ty>,
-        span: Span,
-    ) -> Result<HirExpr, SemaError> {
-        if args.len() != 1 {
-            return Err(err("`Array.filled` expects 1 argument", span));
-        }
-        let Some(Ty::Array { elem, len }) = expected else {
-            return Err(err(
-                "`Array.filled` requires a known `Array[T, N]` type from context",
-                span,
-            ));
-        };
-        let val = self.check_expr(&args[0].expr, Some(elem))?;
-        if &val.ty != elem.as_ref() {
-            return Err(err(
-                format!(
-                    "`Array.filled` element mismatch: expected `{}`, found `{}`",
-                    elem.display(&self.mono.structs, &self.mono.enums),
-                    val.ty.display(&self.mono.structs, &self.mono.enums)
-                ),
-                args[0].span,
-            ));
-        }
-        Ok(HirExpr {
-            kind: HirExprKind::ArrayFilled {
-                value: Box::new(val),
-                len: *len,
-            },
-            ty: Ty::Array {
-                elem: elem.clone(),
-                len: *len,
-            },
-            span,
-        })
-    }
-
-    fn check_numeric_cast(
-        &mut self,
-        base: &Expr,
-        method: &str,
-        mode: CastMode,
-        to: Ty,
-        args: &[CallArg],
-        span: Span,
-    ) -> Result<HirExpr, SemaError> {
-        if !args.is_empty() {
-            return Err(err(format!("`.{method}()` takes no arguments"), span));
-        }
-        let recv = self.check_expr(base, None)?;
-        if !(recv.ty.is_numeric() || recv.ty == Ty::Char) {
-            return Err(err(
-                format!(
-                    "cannot call `.{method}()` on `{}`",
-                    recv.ty.display(&self.mono.structs, &self.mono.enums)
-                ),
-                span,
-            ));
-        }
-        match mode {
-            CastMode::Try => {
-                let opt_id =
-                    self.mono
-                        .instantiate_enum(PRELUDE_MOD, "Option", vec![to.clone()], span)?;
-                Ok(HirExpr {
-                    kind: HirExprKind::TryCast {
-                        expr: Box::new(recv),
-                        to,
-                        option_enum_id: opt_id,
-                    },
-                    ty: Ty::Enum(opt_id),
-                    span,
-                })
-            }
-            CastMode::Direct(kind) => Ok(HirExpr {
-                kind: HirExprKind::Cast {
-                    expr: Box::new(recv),
-                    to: to.clone(),
-                    kind,
-                },
-                ty: to,
-                span,
-            }),
-        }
-    }
-
     fn check_instance_method(
         &mut self,
         base: &Expr,
@@ -647,6 +620,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         method: &str,
         fid: usize,
         args: &[CallArg],
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        self.check_instance_method_prechecked(base, recv_ty, method, fid, args, HashMap::new(), span)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_instance_method_prechecked(
+        &mut self,
+        base: &Expr,
+        recv_ty: &Ty,
+        method: &str,
+        fid: usize,
+        args: &[CallArg],
+        prechecked: HashMap<usize, HirExpr>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         let sig = &self.mono.fn_sigs[fid];
@@ -712,12 +699,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
 
-        let dummy = self.check_call_with_sig(
+        let dummy = self.check_call_with_sig_prechecked(
             method,
             HirCallee::Fn(fid),
             &rest_params,
             ret_ty.clone(),
             args,
+            prechecked,
             span,
         )?;
         if let HirExprKind::Call {
@@ -767,30 +755,5 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let res = self.check_expr(expr, hint).map(|e| e.ty);
         self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
         res
-    }
-}
-
-enum CastMode {
-    Direct(CastKind),
-    Try,
-}
-
-fn parse_numeric_cast(method: &str) -> Option<(CastMode, Ty)> {
-    let (mode, suf) = if let Some(s) = method.strip_prefix("try_to_") {
-        (CastMode::Try, s)
-    } else if let Some(s) = method.strip_prefix("wrapping_to_") {
-        (CastMode::Direct(CastKind::Wrapping), s)
-    } else if let Some(s) = method.strip_prefix("truncated_to_") {
-        (CastMode::Direct(CastKind::Truncated), s)
-    } else if let Some(s) = method.strip_prefix("to_") {
-        (CastMode::Direct(CastKind::Normal), s)
-    } else {
-        return None;
-    };
-    let ty = Ty::from_primitive_name(suf)?;
-    if ty.is_numeric() || ty == Ty::Char {
-        Some((mode, ty))
-    } else {
-        None
     }
 }

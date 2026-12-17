@@ -118,3 +118,91 @@ fn emit_windows_binary_stdout<'ctx>(
     }
     Ok(())
 }
+
+impl<'a, 'ctx> super::Lowerer<'a, 'ctx> {
+    pub(super) fn lower_arg_i64(
+        &mut self,
+        args: &'a [ks_sema::HirArg],
+    ) -> Result<Option<inkwell::values::BasicValueEnum<'ctx>>, crate::CodegenError> {
+        let ks_sema::HirArg::Value(idx_e) = &args[0] else { unreachable!() };
+        let ks_sema::HirArg::Value(def_e) = &args[1] else { unreachable!() };
+        let idx = self.lower_expr(idx_e)?.unwrap().into_int_value();
+        let def = self.lower_expr(def_e)?.unwrap().into_int_value();
+
+        let i32_t = self.ctx.i32_type();
+        let i64_t = self.ctx.i64_type();
+        let ptr_t = self.ctx.ptr_type(inkwell::AddressSpace::default());
+
+        let argc_i32 = self
+            .builder
+            .build_load(i32_t, self.g_argc.as_pointer_value(), "argc")
+            .map_err(super::b_err)?
+            .into_int_value();
+        let argc_i64 = self
+            .builder
+            .build_int_s_extend(argc_i32, i64_t, "argc64")
+            .map_err(super::b_err)?;
+        let has_arg = self
+            .builder
+            .build_int_compare(inkwell::IntPredicate::SLT, idx, argc_i64, "has_arg")
+            .map_err(super::b_err)?;
+
+        let fn_val = self.current_fn();
+        let parse_bb = self.ctx.append_basic_block(fn_val, "arg.parse");
+        let def_bb = self.ctx.append_basic_block(fn_val, "arg.def");
+        let merge_bb = self.ctx.append_basic_block(fn_val, "arg.merge");
+        let slot = self.build_entry_alloca(i64_t.into(), "arg.res")?;
+
+        self.builder
+            .build_conditional_branch(has_arg, parse_bb, def_bb)
+            .map_err(super::b_err)?;
+
+        self.builder.position_at_end(parse_bb);
+        let argv = self
+            .builder
+            .build_load(ptr_t, self.g_argv.as_pointer_value(), "argv")
+            .map_err(super::b_err)?
+            .into_pointer_value();
+        let arg_ptr_ptr = unsafe {
+            self.builder
+                .build_in_bounds_gep(ptr_t, argv, &[idx], "argv_i")
+                .map_err(super::b_err)?
+        };
+        let arg_str = self
+            .builder
+            .build_load(ptr_t, arg_ptr_ptr, "arg_str")
+            .map_err(super::b_err)?;
+        let parsed = self
+            .builder
+            .build_call(
+                self.strtoll,
+                &[
+                    arg_str.into(),
+                    ptr_t.const_null().into(),
+                    i32_t.const_int(10, false).into(),
+                ],
+                "parsed",
+            )
+            .map_err(super::b_err)?
+            .try_as_basic_value()
+            .basic()
+            .unwrap();
+        self.builder.build_store(slot, parsed).map_err(super::b_err)?;
+        self.builder
+            .build_unconditional_branch(merge_bb)
+            .map_err(super::b_err)?;
+
+        self.builder.position_at_end(def_bb);
+        self.builder.build_store(slot, def).map_err(super::b_err)?;
+        self.builder
+            .build_unconditional_branch(merge_bb)
+            .map_err(super::b_err)?;
+
+        self.builder.position_at_end(merge_bb);
+        let res = self
+            .builder
+            .build_load(i64_t, slot, "arg.val")
+            .map_err(super::b_err)?;
+        Ok(Some(res))
+    }
+}

@@ -160,7 +160,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         target.span,
                     ));
                 }
-                if !is_slice_mut_write && !self.locals[root].mutable {
+                if !is_slice_mut_write && !self.place_is_mutable(&place) {
                     return Err(err(
                         format!(
                             "cannot mutate immutable binding `{}` (declare it with `var`)",
@@ -235,6 +235,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     body: hir_body,
                 });
             }
+            StmtKind::ForIter {
+                bindings,
+                is_tuple,
+                iter,
+                body,
+            } => {
+                self.check_for_iter(bindings, *is_tuple, iter, body, stmt.span, out)?;
+            }
             StmtKind::While { cond, body } => {
                 let c = self.check_expr(cond, Some(&Ty::Bool))?;
                 if c.ty != Ty::Bool {
@@ -307,17 +315,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<HirPlace, SemaError> {
         match &expr.kind {
             ExprKind::Ident(name) => {
-                let id = self
-                    .lookup_local(name)
-                    .ok_or_else(|| err(format!("undefined variable `{name}`"), expr.span))?;
-                if require_live {
-                    self.check_not_moved(id, expr.span)?;
+                if let Some(id) = self.lookup_local(name) {
+                    if require_live {
+                        self.check_not_moved(id, expr.span)?;
+                    }
+                    Ok(HirPlace {
+                        kind: HirPlaceKind::Local(id),
+                        ty: self.locals[id].ty.clone(),
+                        span: expr.span,
+                    })
+                } else if let Some(cap_place) = self.lookup_capture_place(name, expr.span) {
+                    Ok(cap_place)
+                } else {
+                    Err(err(format!("undefined variable `{name}`"), expr.span))
                 }
-                Ok(HirPlace {
-                    kind: HirPlaceKind::Local(id),
-                    ty: self.locals[id].ty.clone(),
-                    span: expr.span,
-                })
             }
             ExprKind::Field { base, field } => {
                 let b = self.check_place_inner(base, require_live)?;
@@ -421,6 +432,166 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             _ => Err(err("expression is not a mutable place", expr.span)),
         }
     }
+
+    pub(super) fn check_for_iter(
+        &mut self,
+        bindings: &[String],
+        is_tuple: bool,
+        iter_expr: &Expr,
+        body: &Block,
+        span: ks_syntax::Span,
+        out: &mut Vec<HirStmt>,
+    ) -> Result<(), SemaError> {
+        let iter_hir = self.check_expr(iter_expr, None)?;
+        let iter_hir = self.consume_if_non_copy(iter_hir);
+        let iter_ty = iter_hir.ty.clone();
+        let iter_trait = (super::modules::PRELUDE_MOD, "Iter".to_string());
+        let Some((next_fid, true)) =
+            self.mono
+                .instantiate_trait_method(&iter_trait, &iter_ty, "next", Vec::new(), iter_expr.span)?
+        else {
+            return Err(err(
+                format!(
+                    "type `{}` does not implement trait `Iter` (required by `for ... in`)",
+                    iter_ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                iter_expr.span,
+            ));
+        };
+        let opt_ty = self.mono.fn_sigs[next_fid].ret_ty.clone();
+        let Ty::Enum(opt_eid) = opt_ty else {
+            return Err(err("`Iter.next` must return `Option[Item]`", iter_expr.span));
+        };
+        let item_ty = self.mono.enums[opt_eid].variants[0].fields[0].1.clone();
+
+        let it_local = self.add_local("__for_iter".into(), iter_ty.clone(), true, false);
+        out.push(HirStmt::Let {
+            local_id: it_local,
+            value: iter_hir,
+        });
+
+        let next_call = HirExpr {
+            kind: HirExprKind::Call {
+                callee: HirCallee::Fn(next_fid),
+                args: vec![HirArg::Inout(HirPlace {
+                    kind: HirPlaceKind::Local(it_local),
+                    ty: iter_ty,
+                    span: iter_expr.span,
+                })],
+            },
+            ty: opt_ty,
+            span: iter_expr.span,
+        };
+
+        self.scopes.push(HashMap::new());
+        let mut arm_stmts = Vec::new();
+        let item_local = self.add_local(
+            if is_tuple {
+                "__for_item".into()
+            } else {
+                bindings[0].clone()
+            },
+            item_ty.clone(),
+            false,
+            false,
+        );
+        if is_tuple {
+            let Ty::Tuple(elem_tys) = &item_ty else {
+                return Err(err(
+                    format!(
+                        "cannot destructure non-tuple `for` item type `{}`",
+                        item_ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    span,
+                ));
+            };
+            if bindings.len() != elem_tys.len() {
+                return Err(err(
+                    format!(
+                        "`for` tuple pattern has {} bindings, expected {}",
+                        bindings.len(),
+                        elem_tys.len()
+                    ),
+                    span,
+                ));
+            }
+            for (idx, (bname, ety)) in bindings.iter().zip(elem_tys.iter()).enumerate() {
+                if bname == "_" {
+                    continue;
+                }
+                let blid = self.add_local(bname.clone(), ety.clone(), false, false);
+                let place = HirPlace {
+                    kind: HirPlaceKind::TupleIndex {
+                        base: Box::new(HirPlace {
+                            kind: HirPlaceKind::Local(item_local),
+                            ty: item_ty.clone(),
+                            span,
+                        }),
+                        index: idx,
+                    },
+                    ty: ety.clone(),
+                    span,
+                };
+                arm_stmts.push(HirStmt::Let {
+                    local_id: blid,
+                    value: HirExpr {
+                        kind: HirExprKind::Place(place),
+                        ty: ety.clone(),
+                        span,
+                    },
+                });
+            }
+        }
+        let mut hir_body = self.check_block(body, Some(&Ty::Unit))?;
+        self.scopes.pop();
+        if !arm_stmts.is_empty() {
+            arm_stmts.append(&mut hir_body.stmts);
+            hir_body.stmts = arm_stmts;
+        }
+
+        let match_expr = HirExpr {
+            kind: HirExprKind::Match {
+                scrutinee: Box::new(next_call),
+                arms: vec![
+                    HirMatchArm {
+                        pattern: HirPattern::Variant {
+                            enum_id: opt_eid,
+                            variant_idx: 0,
+                            bindings: vec![Some(item_local)],
+                        },
+                        body: HirExpr {
+                            kind: HirExprKind::Block(hir_body),
+                            ty: Ty::Unit,
+                            span: body.span,
+                        },
+                    },
+                    HirMatchArm {
+                        pattern: HirPattern::Variant {
+                            enum_id: opt_eid,
+                            variant_idx: 1,
+                            bindings: Vec::new(),
+                        },
+                        body: HirExpr {
+                            kind: HirExprKind::Break,
+                            ty: Ty::Unit,
+                            span,
+                        },
+                    },
+                ],
+            },
+            ty: Ty::Unit,
+            span,
+        };
+
+        out.push(HirStmt::Loop {
+            body: HirBlock {
+                stmts: vec![HirStmt::Expr(match_expr)],
+                tail: None,
+                ty: Ty::Unit,
+            },
+        });
+        Ok(())
+    }
 }
 
 fn block_uses_var_as_index(block: &Block, var: &str) -> bool {
@@ -445,6 +616,9 @@ fn stmt_uses_var_as_index(stmt: &Stmt, var: &str) -> bool {
             expr_uses_var_as_index(start, var)
                 || expr_uses_var_as_index(end, var)
                 || block_uses_var_as_index(body, var)
+        }
+        StmtKind::ForIter { iter, body, .. } => {
+            expr_uses_var_as_index(iter, var) || block_uses_var_as_index(body, var)
         }
         StmtKind::While { cond, body } => {
             expr_uses_var_as_index(cond, var) || block_uses_var_as_index(body, var)
@@ -516,6 +690,31 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
         }
         ExprKind::Block(b) => block_uses_var_as_index(b, var),
         ExprKind::Return(Some(e)) => expr_uses_var_as_index(e, var),
+        _ => false,
+    }
+}
+
+pub(super) fn hir_block_diverges(b: &HirBlock) -> bool {
+    if let Some(t) = &b.tail
+        && hir_expr_diverges(t)
+    {
+        return true;
+    }
+    b.stmts.iter().any(|s| match s {
+        HirStmt::Expr(e) => hir_expr_diverges(e),
+        _ => false,
+    })
+}
+
+pub(super) fn hir_expr_diverges(e: &HirExpr) -> bool {
+    match &e.kind {
+        HirExprKind::Return(_) | HirExprKind::Break | HirExprKind::Continue => true,
+        HirExprKind::Block(b) => hir_block_diverges(b),
+        HirExprKind::If {
+            then_block,
+            else_branch: Some(eb),
+            ..
+        } => hir_block_diverges(then_block) && hir_expr_diverges(eb),
         _ => false,
     }
 }

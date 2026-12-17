@@ -505,7 +505,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         };
         self.emit_cleanups_from(0, err_cond)?;
         if !self.current_block_terminated() {
-            self.builder.build_return(Some(&ret_val)).map_err(b_err)?;
+            if let Some(sp) = self.cur_sret_ptr {
+                self.builder.build_store(sp, ret_val).map_err(b_err)?;
+                self.builder.build_return(None).map_err(b_err)?;
+            } else {
+                self.builder.build_return(Some(&ret_val)).map_err(b_err)?;
+            }
         }
 
         // Ok path: extract payload value.

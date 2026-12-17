@@ -126,9 +126,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 self.check_call(None, callee, type_args, args, expected, span)
             }
-            ExprKind::MethodCall { base, method, args } => {
-                self.check_method_call(base, method, args, expected, span)
-            }
+            ExprKind::MethodCall {
+                base,
+                method,
+                type_args,
+                args,
+            } => self.check_method_call(base, method, type_args, args, expected, span),
             ExprKind::Unary { op, expr: inner } => self.check_unary(*op, inner, expected, span),
             ExprKind::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, expected, span),
             ExprKind::If {
@@ -139,6 +142,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ExprKind::Match { scrutinee, arms } => {
                 self.check_match(scrutinee, arms, expected, span)
             }
+            ExprKind::Closure {
+                captures,
+                params,
+                ret_ty,
+                body,
+            } => self.check_closure(captures, params, ret_ty.as_ref(), body, expected, span),
             ExprKind::Block(b) => {
                 let hb = self.check_block(b, expected)?;
                 let ty = hb.ty.clone();
@@ -428,7 +437,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        if self.lookup_local(name).is_some() {
+        if self.lookup_local(name).is_some() || self.capture_map.contains_key(name) {
             let place = self.check_place(expr)?;
             let ty = place.ty.clone();
             return Ok(HirExpr {
@@ -449,6 +458,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 format!("enum variant `{name}` must be qualified as `{ename}.{name}`"),
                 span,
             ));
+        }
+        if let Some((fn_mod, fn_name)) = self.mono.resolve_fn_target(self.mod_id, None, name, span)? {
+            let (_, _, def) = self.mono.fn_defs[&(fn_mod, fn_name.clone())];
+            if def.generics.is_empty() {
+                let fid = self.mono.instantiate_fn(fn_mod, &fn_name, Vec::new(), span)?;
+                return Ok(HirExpr {
+                    kind: HirExprKind::FnItemLit(fid),
+                    ty: Ty::FnItem(fid),
+                    span,
+                });
+            }
         }
         Err(err(format!("undefined variable `{name}`"), span))
     }
@@ -683,13 +703,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let tb = self.check_block(then_block, expected)?;
         let then_moved = self.moved.clone();
 
-        let then_div = hir_block_diverges(&tb);
+        let then_div = super::stmts::hir_block_diverges(&tb);
         self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
         let (eb, ty) = match else_branch {
             Some(e) => {
                 let exp_else = if then_div { expected } else { Some(&tb.ty) };
                 let he = self.check_expr(e, exp_else)?;
-                let else_div = hir_expr_diverges(&he);
+                let else_div = super::stmts::hir_expr_diverges(&he);
                 if !then_div && !else_div && he.ty != tb.ty {
                     return Err(err(
                         format!(
@@ -705,7 +725,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             None => (None, Ty::Unit),
         };
-        let else_div = eb.as_deref().is_some_and(hir_expr_diverges);
+        let else_div = eb.as_deref().is_some_and(super::stmts::hir_expr_diverges);
         for i in 0..saved_moved.len() {
             self.moved[i] = match (then_div, else_div) {
                 (true, false) => self.moved[i],
@@ -760,30 +780,5 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: expected_ret,
             span,
         })
-    }
-}
-
-fn hir_block_diverges(b: &HirBlock) -> bool {
-    if let Some(t) = &b.tail
-        && hir_expr_diverges(t)
-    {
-        return true;
-    }
-    b.stmts.iter().any(|s| match s {
-        HirStmt::Expr(e) => hir_expr_diverges(e),
-        _ => false,
-    })
-}
-
-fn hir_expr_diverges(e: &HirExpr) -> bool {
-    match &e.kind {
-        HirExprKind::Return(_) | HirExprKind::Break | HirExprKind::Continue => true,
-        HirExprKind::Block(b) => hir_block_diverges(b),
-        HirExprKind::If {
-            then_block,
-            else_branch: Some(eb),
-            ..
-        } => hir_block_diverges(then_block) && hir_expr_diverges(eb),
-        _ => false,
     }
 }

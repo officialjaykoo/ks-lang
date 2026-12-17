@@ -175,7 +175,7 @@ pub(super) fn seed_concrete_roots<'a>(
             ItemKind::Enum(e) if e.generics.is_empty() => {
                 mono.instantiate_enum(mod_id, &e.name, Vec::new(), e.span)?;
             }
-            ItemKind::Fn(f) if f.generics.is_empty() => {
+            ItemKind::Fn(f) if f.generics.is_empty() && !fn_has_fn_param(f) => {
                 mono.instantiate_fn(mod_id, &f.name, Vec::new(), f.span)?;
             }
             ItemKind::Impl(imp) if imp.generics.is_empty() => {
@@ -213,7 +213,7 @@ pub(super) fn seed_concrete_roots<'a>(
                         imp.span,
                     )?;
                     for m in &imp.methods {
-                        if m.def.generics.is_empty() {
+                        if m.def.generics.is_empty() && !fn_has_fn_param(&m.def) {
                             mono.instantiate_trait_method(
                                 &tkey,
                                 &target_ty,
@@ -225,7 +225,7 @@ pub(super) fn seed_concrete_roots<'a>(
                     }
                 } else {
                     for m in &imp.methods {
-                        if m.def.generics.is_empty() {
+                        if m.def.generics.is_empty() && !fn_has_fn_param(&m.def) {
                             mono.instantiate_inherent_method(
                                 mod_id,
                                 &target_key,
@@ -243,4 +243,10 @@ pub(super) fn seed_concrete_roots<'a>(
         }
     }
     Ok(())
+}
+
+pub(super) fn fn_has_fn_param(f: &ks_syntax::FnDef) -> bool {
+    f.params
+        .iter()
+        .any(|p| matches!(p.ty.kind, ks_syntax::TypeExprKind::Fn { .. }))
 }

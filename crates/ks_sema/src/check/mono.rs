@@ -71,6 +71,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) fn_sigs: Vec<FnSig>,
     pub(super) fn_insts: HashMap<(usize, String, Vec<Ty>), usize>,
     pub(super) functions: Vec<Option<HirFn>>,
+    pub(super) closures: Vec<HirClosure>,
     pub(super) worklist: VecDeque<MonoTask<'a>>,
 }
 
@@ -94,6 +95,7 @@ impl<'a> MonoContext<'a> {
             fn_sigs: Vec::new(),
             fn_insts: HashMap::new(),
             functions: Vec::new(),
+            closures: Vec::new(),
             worklist: VecDeque::new(),
         }
     }
@@ -113,6 +115,17 @@ impl<'a> MonoContext<'a> {
             Ty::Array { elem, len } => format!("arr_{}_{}", self.mangle_ty(elem), len),
             Ty::Slice(elem) => format!("slice_{}", self.mangle_ty(elem)),
             Ty::SliceMut(elem) => format!("slicemut_{}", self.mangle_ty(elem)),
+            Ty::CapturePtr { ty, .. } => format!("cptr_{}", self.mangle_ty(ty)),
+            Ty::Closure(id) => format!("cls_{id}"),
+            Ty::FnItem(id) => format!("fni_{id}"),
+            Ty::FnSig { params, ret } => {
+                let ps: Vec<String> = params.iter().map(|p| self.mangle_ty(p)).collect();
+                format!("fn_{}_r_{}", ps.join("_"), self.mangle_ty(ret))
+            }
+            Ty::BoxedFn { params, ret } => {
+                let ps: Vec<String> = params.iter().map(|p| self.mangle_ty(p)).collect();
+                format!("boxfn_{}_r_{}", ps.join("_"), self.mangle_ty(ret))
+            }
             _ => unreachable!(),
         }
     }
@@ -162,6 +175,17 @@ impl<'a> MonoContext<'a> {
                     resolved.push(et);
                 }
                 Ok(Ty::Tuple(resolved))
+            }
+            TypeExprKind::Fn { params, ret } => {
+                let mut ps = Vec::with_capacity(params.len());
+                for p in params {
+                    ps.push(self.resolve_type(from_mod, p, subst)?);
+                }
+                let r = self.resolve_type(from_mod, ret, subst)?;
+                Ok(Ty::FnSig {
+                    params: ps,
+                    ret: Box::new(r),
+                })
             }
             TypeExprKind::Named {
                 qualifier,
@@ -255,6 +279,16 @@ impl<'a> MonoContext<'a> {
                     }
                 }
                 let resolved_args = self.resolve_type_args(from_mod, args, subst)?;
+                if qualifier.is_none()
+                    && name == "Box"
+                    && resolved_args.len() == 1
+                    && let Ty::FnSig { params, ret } = &resolved_args[0]
+                {
+                    return Ok(Ty::BoxedFn {
+                        params: params.clone(),
+                        ret: ret.clone(),
+                    });
+                }
                 match self.resolve_type_target(from_mod, qualifier.as_deref(), name, ty.span)? {
                     Some(ResolvedTypeTarget::Struct(m, n)) => {
                         let id = self.instantiate_struct(m, &n, resolved_args, ty.span)?;
@@ -340,7 +374,7 @@ impl<'a> MonoContext<'a> {
         let mut fields = Vec::with_capacity(def.fields.len());
         for f in &def.fields {
             let ty = self.resolve_type(mod_id, &f.ty, &subst)?;
-            if ty.is_slice_view() {
+            if ty.is_slice_view() || (mod_id != PRELUDE_MOD && self.ty_is_second_class(&ty)) {
                 return Err(err(
                     format!(
                         "`{}` is second-class and cannot be stored in struct `{name}` field `{}`",
@@ -470,7 +504,7 @@ impl<'a> MonoContext<'a> {
             Some(t) => self.resolve_type(mod_id, t, &subst)?,
             None => Ty::Unit,
         };
-        if mod_id != PRELUDE_MOD && ret_ty.is_slice_view() {
+        if mod_id != PRELUDE_MOD && self.ty_is_second_class(&ret_ty) {
             return Err(err(
                 format!(
                     "`{}` is second-class and cannot be returned from function `{name}`",
@@ -591,7 +625,7 @@ impl<'a> MonoContext<'a> {
             Some(t) => self.resolve_type(impl_mod, t, &subst)?,
             None => Ty::Unit,
         };
-        if impl_mod != PRELUDE_MOD && ret_ty.is_slice_view() {
+        if impl_mod != PRELUDE_MOD && self.ty_is_second_class(&ret_ty) {
             return Err(err(
                 format!(
                     "`{}` is second-class and cannot be returned from method `{method_name}`",

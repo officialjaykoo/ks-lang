@@ -1,5 +1,6 @@
 mod alloc;
 mod builtins;
+mod closures;
 mod control;
 mod drop;
 mod enums;
@@ -102,22 +103,28 @@ pub fn build_module<'ctx>(
     let mut main_fn_val: Option<FunctionValue<'ctx>> = None;
 
     for f in &hir.functions {
-        let param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = f
-            .params
-            .iter()
-            .map(|p| {
-                if matches!(p.conv, ParamConv::Inout) || p.ty.is_aggregate() {
-                    ptr_t.into()
-                } else {
-                    types::lower_basic_ty(ctx, &p.ty, &llvm_types.structs, &llvm_types.enums).into()
-                }
-            })
-            .collect();
+        let has_sret = f.ret_ty.is_aggregate();
+        let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
+            Vec::with_capacity(f.params.len() + usize::from(has_sret));
+        if has_sret {
+            param_tys.push(ptr_t.into());
+        }
+        for p in &f.params {
+            if matches!(p.conv, ParamConv::Inout) || p.ty.is_aggregate() {
+                param_tys.push(ptr_t.into());
+            } else {
+                param_tys.push(
+                    types::lower_basic_ty(ctx, &p.ty, hir, &llvm_types.structs, &llvm_types.enums)
+                        .into(),
+                );
+            }
+        }
 
-        let fn_type = match &f.ret_ty {
-            Ty::Unit => ctx.void_type().fn_type(&param_tys, false),
-            other => types::lower_basic_ty(ctx, other, &llvm_types.structs, &llvm_types.enums)
-                .fn_type(&param_tys, false),
+        let fn_type = if has_sret || f.ret_ty == Ty::Unit {
+            ctx.void_type().fn_type(&param_tys, false)
+        } else {
+            types::lower_basic_ty(ctx, &f.ret_ty, hir, &llvm_types.structs, &llvm_types.enums)
+                .fn_type(&param_tys, false)
         };
 
         let llvm_name = if f.name == "main" {
@@ -131,15 +138,20 @@ pub fn build_module<'ctx>(
             ctx.create_enum_attribute(nounwind_id, 0),
         );
 
+        let p_off = u32::from(has_sret);
+        if has_sret {
+            fn_val.add_attribute(AttributeLoc::Param(0), ctx.create_enum_attribute(noalias_id, 0));
+        }
         for (i, p) in f.params.iter().enumerate() {
+            let pidx = i as u32 + p_off;
             if matches!(p.conv, ParamConv::Inout) {
                 let noalias = ctx.create_enum_attribute(noalias_id, 0);
-                fn_val.add_attribute(AttributeLoc::Param(i as u32), noalias);
+                fn_val.add_attribute(AttributeLoc::Param(pidx), noalias);
             } else if p.ty.is_aggregate() {
                 let noalias = ctx.create_enum_attribute(noalias_id, 0);
                 let readonly = ctx.create_enum_attribute(readonly_id, 0);
-                fn_val.add_attribute(AttributeLoc::Param(i as u32), noalias);
-                fn_val.add_attribute(AttributeLoc::Param(i as u32), readonly);
+                fn_val.add_attribute(AttributeLoc::Param(pidx), noalias);
+                fn_val.add_attribute(AttributeLoc::Param(pidx), readonly);
             }
         }
 
@@ -152,12 +164,14 @@ pub fn build_module<'ctx>(
     // Lower function bodies
     let mut lowerer = Lowerer {
         ctx,
+        module: &module,
         builder: &builder,
         hir,
         struct_types: &llvm_types.structs,
         enum_types: &llvm_types.enums,
         variant_types: &llvm_types.variants,
         fn_values: &fn_values,
+        env_drop_fns: HashMap::new(),
         printf,
         fopen,
         fwrite,
@@ -185,6 +199,7 @@ pub fn build_module<'ctx>(
         scope_stack: Vec::new(),
         cur_ret_ty: Ty::Unit,
         cur_ret_is_result: false,
+        cur_sret_ptr: None,
         loop_stack: Vec::new(),
         loop_upper_bounds: HashMap::new(),
     };
@@ -211,12 +226,14 @@ pub fn build_module<'ctx>(
 
 pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) ctx: &'ctx Context,
+    pub(super) module: &'a Module<'ctx>,
     pub(super) builder: &'a Builder<'ctx>,
     pub(super) hir: &'a HirModule,
     pub(super) struct_types: &'a [StructType<'ctx>],
     pub(super) enum_types: &'a [StructType<'ctx>],
     pub(super) variant_types: &'a [Vec<StructType<'ctx>>],
     pub(super) fn_values: &'a [FunctionValue<'ctx>],
+    pub(super) env_drop_fns: HashMap<usize, FunctionValue<'ctx>>,
     pub(super) printf: FunctionValue<'ctx>,
     pub(super) fopen: FunctionValue<'ctx>,
     pub(super) fwrite: FunctionValue<'ctx>,
@@ -244,6 +261,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) scope_stack: Vec<ScopeFrame<'a, 'ctx>>,
     pub(super) cur_ret_ty: Ty,
     pub(super) cur_ret_is_result: bool,
+    pub(super) cur_sret_ptr: Option<PointerValue<'ctx>>,
     pub(super) loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     pub(super) loop_upper_bounds: HashMap<usize, u64>,
 }
@@ -282,7 +300,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     pub(super) fn lower_ty(&self, ty: &Ty) -> BasicTypeEnum<'ctx> {
-        types::lower_basic_ty(self.ctx, ty, self.struct_types, self.enum_types)
+        types::lower_basic_ty(self.ctx, ty, self.hir, self.struct_types, self.enum_types)
     }
 
     pub(super) fn fat_ptr_type(&self) -> StructType<'ctx> {
@@ -349,10 +367,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.loop_upper_bounds.clear();
         self.cur_ret_ty = f.ret_ty.clone();
         self.cur_ret_is_result = matches!(&f.ret_ty, Ty::Enum(eid) if self.hir.enums[*eid].name.starts_with("Result__"));
+        let has_sret = f.ret_ty.is_aggregate();
+        self.cur_sret_ptr = if has_sret {
+            Some(fn_val.get_nth_param(0).unwrap().into_pointer_value())
+        } else {
+            None
+        };
+        let p_off = usize::from(has_sret);
 
         let mut param_map: HashMap<usize, (usize, ParamConv)> = HashMap::new();
         for (i, p) in f.params.iter().enumerate() {
-            param_map.insert(p.local_id, (i, p.conv));
+            param_map.insert(p.local_id, (i + p_off, p.conv));
         }
 
         let mut root_cleanups: Vec<CleanupItem<'a, 'ctx>> = Vec::new();
@@ -411,7 +436,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
         self.scope_stack.pop();
         if !self.current_block_terminated() {
-            if f.ret_ty == Ty::Unit {
+            if let Some(sp) = self.cur_sret_ptr {
+                if let Some(v) = val {
+                    self.builder.build_store(sp, v).map_err(b_err)?;
+                }
+                self.builder.build_return(None).map_err(b_err)?;
+            } else if f.ret_ty == Ty::Unit {
                 self.builder.build_return(None).map_err(b_err)?;
             } else if let Some(v) = val {
                 self.builder.build_return(Some(&v)).map_err(b_err)?;
@@ -454,13 +484,51 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let val = if self.current_block_terminated() {
             None
         } else if let Some(tail) = &block.tail {
-            self.lower_expr(tail)?
+            if is_fn_body
+                && let Some(sp) = self.cur_sret_ptr
+            {
+                self.lower_expr_into(tail, sp)?;
+                None
+            } else {
+                self.lower_expr(tail)?
+            }
         } else {
             None
         };
         if !self.current_block_terminated() {
             let err_cond = if is_fn_body {
-                self.result_err_cond(val)?
+                if let Some(sp) = self.cur_sret_ptr {
+                    if self.cur_ret_is_result {
+                        let tag_p = self
+                            .builder
+                            .build_struct_gep(
+                                self.lower_ty(&self.cur_ret_ty).into_struct_type(),
+                                sp,
+                                0,
+                                "tail.tagp",
+                            )
+                            .map_err(b_err)?;
+                        let tag = self
+                            .builder
+                            .build_load(self.ctx.i32_type(), tag_p, "tail.tag")
+                            .map_err(b_err)?
+                            .into_int_value();
+                        Some(
+                            self.builder
+                                .build_int_compare(
+                                    IntPredicate::EQ,
+                                    tag,
+                                    self.ctx.i32_type().const_int(1, false),
+                                    "tail.is_err",
+                                )
+                                .map_err(b_err)?,
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    self.result_err_cond(val)?
+                }
             } else {
                 None
             };

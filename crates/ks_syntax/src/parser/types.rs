@@ -29,6 +29,35 @@ impl Parser {
                     span: tok.span.merge(end),
                 })
             }
+            TokenKind::Fn => {
+                self.bump();
+                self.expect(TokenKind::LParen, "`(`")?;
+                let mut params = Vec::new();
+                while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                    params.push(self.parse_type_expr()?);
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                let mut end = self.expect(TokenKind::RParen, "`)`")?;
+                let ret = if self.eat(&TokenKind::Arrow) {
+                    let r = self.parse_type_expr()?;
+                    end = r.span;
+                    r
+                } else {
+                    TypeExpr {
+                        kind: TypeExprKind::Unit,
+                        span: end,
+                    }
+                };
+                Ok(TypeExpr {
+                    kind: TypeExprKind::Fn {
+                        params,
+                        ret: Box::new(ret),
+                    },
+                    span: tok.span.merge(end),
+                })
+            }
             TokenKind::Ident(first) => {
                 self.bump();
                 let mut end = tok.span;
@@ -83,5 +112,84 @@ impl Parser {
         }
         let end = self.expect(TokenKind::RBracket, "`]`")?;
         Ok((args, end))
+    }
+
+    pub(super) fn parse_closure(&mut self) -> Result<Expr, ParseError> {
+        let start = self.expect(TokenKind::Fn, "`fn`")?;
+        let mut captures = Vec::new();
+        if self.eat(&TokenKind::LBracket) {
+            while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
+                let c_start = self.peek().span;
+                let mode = if self.eat(&TokenKind::Amp) {
+                    CaptureMode::Inout
+                } else if self.eat(&TokenKind::Move) {
+                    CaptureMode::Move
+                } else {
+                    return Err(ParseError {
+                        code: "E0002",
+                        message: "closure capture must start with `&` or `move`".into(),
+                        hint: None,
+                        span: c_start,
+                    });
+                };
+                let (name, c_end) = self.expect_ident()?;
+                captures.push(ClosureCapture {
+                    mode,
+                    name,
+                    span: c_start.merge(c_end),
+                });
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBracket, "`]`")?;
+        }
+        self.expect(TokenKind::LParen, "`(`")?;
+        let mut params = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+            let (pname, p_start) = self.expect_ident()?;
+            let mut p_end = p_start;
+            let pty = if self.eat(&TokenKind::Colon) {
+                let t = self.parse_type_expr()?;
+                p_end = t.span;
+                Some(t)
+            } else {
+                None
+            };
+            params.push(ClosureParam {
+                name: pname,
+                ty: pty,
+                span: p_start.merge(p_end),
+            });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(TokenKind::RParen, "`)`")?;
+        let ret_ty = if self.eat(&TokenKind::Arrow) {
+            Some(self.parse_type_expr()?)
+        } else {
+            None
+        };
+        let body = if self.eat(&TokenKind::FatArrow) {
+            self.parse_expr()?
+        } else {
+            let b = self.parse_block()?;
+            let sp = b.span;
+            Expr {
+                kind: ExprKind::Block(b),
+                span: sp,
+            }
+        };
+        let span = start.merge(body.span);
+        Ok(Expr {
+            kind: ExprKind::Closure {
+                captures,
+                params,
+                ret_ty,
+                body: Box::new(body),
+            },
+            span,
+        })
     }
 }

@@ -89,22 +89,49 @@ impl Parser {
             }
             TokenKind::For => {
                 self.bump();
-                let (var, _) = self.expect_ident()?;
+                let (bindings, is_tuple) = if self.eat(&TokenKind::LParen) {
+                    let mut names = Vec::new();
+                    while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                        let (n, _) = self.expect_ident()?;
+                        names.push(n);
+                        if !self.eat(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RParen, "`)`")?;
+                    (names, true)
+                } else {
+                    let (var, _) = self.expect_ident()?;
+                    (vec![var], false)
+                };
                 self.expect(TokenKind::In, "`in`")?;
-                let start_expr = self.parse_expr()?;
-                self.expect(TokenKind::DotDot, "`..`")?;
-                let end_expr = self.parse_expr()?;
-                let body = self.parse_block()?;
-                let span = start.merge(body.span);
-                Ok(Stmt {
-                    kind: StmtKind::For {
-                        var,
-                        start: start_expr,
-                        end: end_expr,
-                        body,
-                    },
-                    span,
-                })
+                let first_expr = self.parse_expr()?;
+                if !is_tuple && self.eat(&TokenKind::DotDot) {
+                    let end_expr = self.parse_expr()?;
+                    let body = self.parse_block()?;
+                    let span = start.merge(body.span);
+                    Ok(Stmt {
+                        kind: StmtKind::For {
+                            var: bindings.into_iter().next().unwrap(),
+                            start: first_expr,
+                            end: end_expr,
+                            body,
+                        },
+                        span,
+                    })
+                } else {
+                    let body = self.parse_block()?;
+                    let span = start.merge(body.span);
+                    Ok(Stmt {
+                        kind: StmtKind::ForIter {
+                            bindings,
+                            is_tuple,
+                            iter: first_expr,
+                            body,
+                        },
+                        span,
+                    })
+                }
             }
             TokenKind::While => {
                 self.bump();
@@ -186,6 +213,7 @@ impl Parser {
         match self.peek().kind {
             TokenKind::If => self.parse_if(),
             TokenKind::Match => self.parse_match(),
+            TokenKind::Fn => self.parse_closure(),
             TokenKind::Move => {
                 self.bump();
                 let inner = self.parse_expr()?;
@@ -428,6 +456,18 @@ impl Parser {
                     continue;
                 }
                 let (field, f_span) = self.expect_ident()?;
+                let mut m_type_args = Vec::new();
+                if matches!(self.peek().kind, TokenKind::LBracket) {
+                    let saved = self.pos;
+                    self.bump();
+                    if let Ok((targs, _)) = self.parse_type_arg_list()
+                        && matches!(self.peek().kind, TokenKind::LParen)
+                    {
+                        m_type_args = targs;
+                    } else {
+                        self.pos = saved;
+                    }
+                }
                 if self.eat(&TokenKind::LParen) {
                     let (args, end) = self.parse_call_args(true)?;
                     let span = expr.span.merge(end);
@@ -435,6 +475,7 @@ impl Parser {
                         kind: ExprKind::MethodCall {
                             base: Box::new(expr),
                             method: field,
+                            type_args: m_type_args,
                             args,
                         },
                         span,

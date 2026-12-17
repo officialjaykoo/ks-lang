@@ -47,19 +47,22 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let body = self.consume_if_non_copy(body);
             self.scopes.pop();
 
-            if let Some(ref rt) = result_ty {
-                if &body.ty != rt {
-                    return Err(err(
-                        format!(
-                            "`match` arm type mismatch: expected `{}`, found `{}`",
-                            rt.display(&self.mono.structs, &self.mono.enums),
-                            body.ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        arm.body.span,
-                    ));
+            let arm_div = super::stmts::hir_expr_diverges(&body);
+            if !arm_div {
+                if let Some(ref rt) = result_ty {
+                    if &body.ty != rt {
+                        return Err(err(
+                            format!(
+                                "`match` arm type mismatch: expected `{}`, found `{}`",
+                                rt.display(&self.mono.structs, &self.mono.enums),
+                                body.ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            arm.body.span,
+                        ));
+                    }
+                } else {
+                    result_ty = Some(body.ty.clone());
                 }
-            } else {
-                result_ty = Some(body.ty.clone());
             }
 
             for i in 0..saved_moved.len() {

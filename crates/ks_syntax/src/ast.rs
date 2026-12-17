@@ -146,6 +146,10 @@ pub enum TypeExprKind {
         args: Vec<TypeArg>,
     },
     Tuple(Vec<TypeExpr>),
+    Fn {
+        params: Vec<TypeExpr>,
+        ret: Box<TypeExpr>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -201,6 +205,12 @@ pub enum StmtKind {
         end: Expr,
         body: Block,
     },
+    ForIter {
+        bindings: Vec<String>,
+        is_tuple: bool,
+        iter: Expr,
+        body: Block,
+    },
     While {
         cond: Expr,
         body: Block,
@@ -254,6 +264,26 @@ pub struct CallArg {
     pub name: Option<String>,
     pub mark: ArgMark,
     pub expr: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureMode {
+    Inout,
+    Move,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClosureCapture {
+    pub mode: CaptureMode,
+    pub name: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClosureParam {
+    pub name: String,
+    pub ty: Option<TypeExpr>,
     pub span: Span,
 }
 
@@ -326,6 +356,7 @@ pub enum ExprKind {
     MethodCall {
         base: Box<Expr>,
         method: String,
+        type_args: Vec<TypeArg>,
         args: Vec<CallArg>,
     },
     Index {
@@ -359,6 +390,12 @@ pub enum ExprKind {
     Match {
         scrutinee: Box<Expr>,
         arms: Vec<MatchArm>,
+    },
+    Closure {
+        captures: Vec<ClosureCapture>,
+        params: Vec<ClosureParam>,
+        ret_ty: Option<TypeExpr>,
+        body: Box<Expr>,
     },
     Block(Block),
     Return(Option<Box<Expr>>),

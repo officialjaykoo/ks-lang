@@ -1,6 +1,6 @@
-use ks_syntax::{Expr, ParamConv, Span, TypeArg};
+use ks_syntax::{CallArg, Expr, ParamConv, Span, TypeArg};
 
-use crate::hir::{Builtin, HirArg, HirCallee, HirExpr, HirExprKind, Ty};
+use crate::hir::{Builtin, CastKind, HirArg, HirCallee, HirExpr, HirExprKind, Ty};
 
 use super::modules::{TargetKey, PRELUDE_MOD};
 use super::{err, FnChecker, SemaError};
@@ -421,5 +421,118 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: res_ty,
             span,
         })
+    }
+
+    pub(super) fn check_array_filled(
+        &mut self,
+        args: &[CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        if args.len() != 1 {
+            return Err(err("`Array.filled` expects 1 argument", span));
+        }
+        let Some(Ty::Array { elem, len }) = expected else {
+            return Err(err(
+                "`Array.filled` requires a known `Array[T, N]` type from context",
+                span,
+            ));
+        };
+        let val = self.check_expr(&args[0].expr, Some(elem))?;
+        if &val.ty != elem.as_ref() {
+            return Err(err(
+                format!(
+                    "`Array.filled` element mismatch: expected `{}`, found `{}`",
+                    elem.display(&self.mono.structs, &self.mono.enums),
+                    val.ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                args[0].span,
+            ));
+        }
+        Ok(HirExpr {
+            kind: HirExprKind::ArrayFilled {
+                value: Box::new(val),
+                len: *len,
+            },
+            ty: Ty::Array {
+                elem: elem.clone(),
+                len: *len,
+            },
+            span,
+        })
+    }
+
+    pub(super) fn check_numeric_cast(
+        &mut self,
+        base: &Expr,
+        method: &str,
+        mode: CastMode,
+        to: Ty,
+        args: &[CallArg],
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        if !args.is_empty() {
+            return Err(err(format!("`.{method}()` takes no arguments"), span));
+        }
+        let recv = self.check_expr(base, None)?;
+        if !(recv.ty.is_numeric() || recv.ty == Ty::Char) {
+            return Err(err(
+                format!(
+                    "cannot call `.{method}()` on `{}`",
+                    recv.ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                span,
+            ));
+        }
+        match mode {
+            CastMode::Try => {
+                let opt_id =
+                    self.mono
+                        .instantiate_enum(PRELUDE_MOD, "Option", vec![to.clone()], span)?;
+                Ok(HirExpr {
+                    kind: HirExprKind::TryCast {
+                        expr: Box::new(recv),
+                        to,
+                        option_enum_id: opt_id,
+                    },
+                    ty: Ty::Enum(opt_id),
+                    span,
+                })
+            }
+            CastMode::Direct(kind) => Ok(HirExpr {
+                kind: HirExprKind::Cast {
+                    expr: Box::new(recv),
+                    to: to.clone(),
+                    kind,
+                },
+                ty: to,
+                span,
+            }),
+        }
+    }
+}
+
+pub(super) enum CastMode {
+    Direct(CastKind),
+    Try,
+}
+
+pub(super) fn parse_numeric_cast(method: &str) -> Option<(CastMode, Ty)> {
+    let (mode, suf) = if let Some(s) = method.strip_prefix("try_to_") {
+        (CastMode::Try, s)
+    } else if let Some(s) = method.strip_prefix("wrapping_to_") {
+        (CastMode::Direct(CastKind::Wrapping), s)
+    } else if let Some(s) = method.strip_prefix("truncated_to_") {
+        (CastMode::Direct(CastKind::Truncated), s)
+    } else if let Some(s) = method.strip_prefix("to_") {
+        (CastMode::Direct(CastKind::Normal), s)
+    } else {
+        return None;
+    };
+    let ty = Ty::from_primitive_name(suf)?;
+    if ty.is_numeric() || ty == Ty::Char {
+        Some((mode, ty))
+    } else {
+        None
     }
 }

@@ -11,6 +11,10 @@ pub(super) fn prelude_source() -> String {
     out.push_str(include_str!("../std/bytes_string.ks"));
     out.push('\n');
     out.push_str(include_str!("../std/map_set.ks"));
+    out.push('\n');
+    out.push_str(include_str!("../std/iter.ks"));
+    out.push('\n');
+    out.push_str(include_str!("../std/iter_containers.ks"));
     out
 }
 

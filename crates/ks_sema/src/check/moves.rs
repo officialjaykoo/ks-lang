@@ -120,7 +120,8 @@ pub(super) fn place_root_local(place: &HirPlace) -> usize {
         HirPlaceKind::Local(id) => *id,
         HirPlaceKind::Field { base, .. }
         | HirPlaceKind::TupleIndex { base, .. }
-        | HirPlaceKind::Index { base, .. } => place_root_local(base),
+        | HirPlaceKind::Index { base, .. }
+        | HirPlaceKind::DerefCapture(base) => place_root_local(base),
     }
 }
 

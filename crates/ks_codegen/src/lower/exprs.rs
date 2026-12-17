@@ -19,10 +19,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<PointerValue<'ctx>, CodegenError> {
         match &place.kind {
             HirPlaceKind::Local(id) => Ok(self.locals[*id]),
+            HirPlaceKind::DerefCapture(inner) => {
+                let slot_ptr = self.lower_place_ptr(inner)?;
+                let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+                Ok(self
+                    .builder
+                    .build_load(ptr_t, slot_ptr, "cap.deref")
+                    .map_err(b_err)?
+                    .into_pointer_value())
+            }
             HirPlaceKind::Field { base, field_idx } => {
                 let base_ptr = self.lower_place_ptr(base)?;
-                let Ty::Struct(sid) = base.ty else {
-                    unreachable!();
+                let sid = match base.ty {
+                    Ty::Struct(sid) => sid,
+                    Ty::Closure(cid) => self.hir.closures[cid].env_struct_id,
+                    _ => unreachable!(),
                 };
                 self.builder
                     .build_struct_gep(self.struct_types[sid], base_ptr, *field_idx as u32, "field")
@@ -137,6 +148,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(())
             }
+            HirExprKind::ClosureLit { closure_id, fields } => {
+                let sid = self.hir.closures[*closure_id].env_struct_id;
+                let sty = self.struct_types[sid];
+                for (i, f) in fields.iter().enumerate() {
+                    let fptr = self
+                        .builder
+                        .build_struct_gep(sty, dst, i as u32, "cap")
+                        .map_err(b_err)?;
+                    self.lower_expr_into(f, fptr)?;
+                }
+                Ok(())
+            }
             HirExprKind::EnumLit {
                 enum_id,
                 variant_idx,
@@ -222,6 +245,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder.position_at_end(exit);
                 Ok(())
             }
+            HirExprKind::Call {
+                callee: HirCallee::Fn(fid),
+                args,
+            } if self.hir.functions[*fid].ret_ty.is_aggregate() => {
+                self.lower_fn_call_into(*fid, args, Some(dst))?;
+                Ok(())
+            }
             _ => {
                 if let Some(v) = self.lower_expr(expr)?
                     && expr.ty != Ty::Unit
@@ -286,10 +316,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.set_drop_flag(*id, false)?;
                 Ok(Some(val))
             }
+            HirExprKind::AddrOfLocal(id) => Ok(Some(self.locals[*id].into())),
+            HirExprKind::FnItemLit(_) => Ok(Some(self.ctx.i8_type().const_zero().into())),
+            HirExprKind::BoxClosure {
+                closure_id,
+                closure_expr,
+            } => self.lower_box_closure(*closure_id, closure_expr),
+            HirExprKind::CallBoxedFn { callee, args } => {
+                self.lower_call_boxed_fn(callee, args, &expr.ty)
+            }
             HirExprKind::Slice { base, start, end } => {
                 self.lower_slice(base, start.as_deref(), end.as_deref())
             }
             HirExprKind::StructLit { .. }
+            | HirExprKind::ClosureLit { .. }
             | HirExprKind::EnumLit { .. }
             | HirExprKind::TupleLit(_)
             | HirExprKind::ArrayLit(_)
@@ -369,6 +409,46 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             HirExprKind::Match { scrutinee, arms } => self.lower_match(&expr.ty, scrutinee, arms),
             HirExprKind::Block(b) => self.lower_block(b),
             HirExprKind::Return(val) => {
+                if let Some(sp) = self.cur_sret_ptr {
+                    if let Some(e) = val {
+                        self.lower_expr_into(e, sp)?;
+                    }
+                    if !self.current_block_terminated() {
+                        let err_cond = if self.cur_ret_is_result {
+                            let tag_p = self
+                                .builder
+                                .build_struct_gep(
+                                    self.lower_ty(&self.cur_ret_ty).into_struct_type(),
+                                    sp,
+                                    0,
+                                    "ret.tagp",
+                                )
+                                .map_err(b_err)?;
+                            let tag = self
+                                .builder
+                                .build_load(self.ctx.i32_type(), tag_p, "ret.tag")
+                                .map_err(b_err)?
+                                .into_int_value();
+                            Some(
+                                self.builder
+                                    .build_int_compare(
+                                        IntPredicate::EQ,
+                                        tag,
+                                        self.ctx.i32_type().const_int(1, false),
+                                        "ret.is_err",
+                                    )
+                                    .map_err(b_err)?,
+                            )
+                        } else {
+                            None
+                        };
+                        self.emit_cleanups_from(0, err_cond)?;
+                    }
+                    if !self.current_block_terminated() {
+                        self.builder.build_return(None).map_err(b_err)?;
+                    }
+                    return Ok(None);
+                }
                 let ret_val = match val {
                     Some(e) => self.lower_expr(e)?,
                     None => None,
@@ -490,57 +570,84 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         match callee {
             HirCallee::Builtin(b) => self.lower_builtin_call(b, args, ret_ty),
-            HirCallee::Fn(fid) => {
-                let fn_val = self.fn_values[*fid];
-                let hir_fn = &self.hir.functions[*fid];
-                let mut llvm_args: Vec<BasicMetadataValueEnum<'ctx>> =
-                    Vec::with_capacity(args.len());
+            HirCallee::Fn(fid) => self.lower_fn_call_into(*fid, args, None),
+        }
+    }
 
-                for (arg, param) in args.iter().zip(hir_fn.params.iter()) {
-                    match arg {
-                        HirArg::Inout(place) => {
-                            let ptr = self.lower_place_ptr(place)?;
+    fn lower_fn_call_into(
+        &mut self,
+        fid: usize,
+        args: &'a [HirArg],
+        sret_dst: Option<PointerValue<'ctx>>,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        let fn_val = self.fn_values[fid];
+        let hir_fn = &self.hir.functions[fid];
+        let has_sret = hir_fn.ret_ty.is_aggregate();
+        let sret_slot = if has_sret {
+            match sret_dst {
+                Some(d) => Some(d),
+                None => Some(self.build_entry_alloca(self.lower_ty(&hir_fn.ret_ty), "sret")?),
+            }
+        } else {
+            None
+        };
+        let mut llvm_args: Vec<BasicMetadataValueEnum<'ctx>> =
+            Vec::with_capacity(args.len() + usize::from(has_sret));
+        if let Some(slot) = sret_slot {
+            llvm_args.push(slot.into());
+        }
+
+        for (arg, param) in args.iter().zip(hir_fn.params.iter()) {
+            match arg {
+                HirArg::Inout(place) => {
+                    let ptr = self.lower_place_ptr(place)?;
+                    llvm_args.push(ptr.into());
+                }
+                HirArg::Value(expr) => {
+                    if param.ty.is_aggregate() {
+                        if let HirExprKind::Place(p) = &expr.kind {
+                            let ptr = self.lower_place_ptr(p)?;
                             llvm_args.push(ptr.into());
-                        }
-                        HirArg::Value(expr) => {
-                            if param.ty.is_aggregate() {
-                                if let HirExprKind::Place(p) = &expr.kind {
-                                    let ptr = self.lower_place_ptr(p)?;
-                                    llvm_args.push(ptr.into());
-                                } else {
-                                    let ty = self.lower_ty(&param.ty);
-                                    let tmp = self.build_entry_alloca(ty, "arg.tmp")?;
-                                    self.lower_expr_into(expr, tmp)?;
-                                    if matches!(param.conv, ks_syntax::ParamConv::Let)
-                                        && self.hir.ty_needs_drop(&param.ty)
-                                        && let Some(frame) = self.scope_stack.last_mut()
-                                    {
-                                        frame
-                                            .cleanups
-                                            .push(CleanupItem::DropTemp(tmp, param.ty.clone()));
-                                    }
-                                    llvm_args.push(tmp.into());
-                                }
-                            } else {
-                                let v = self
-                                    .lower_expr(expr)?
-                                    .unwrap_or_else(|| self.ctx.i8_type().const_zero().into());
-                                llvm_args.push(v.into());
+                        } else {
+                            let ty = self.lower_ty(&param.ty);
+                            let tmp = self.build_entry_alloca(ty, "arg.tmp")?;
+                            self.lower_expr_into(expr, tmp)?;
+                            if matches!(param.conv, ks_syntax::ParamConv::Let)
+                                && self.hir.ty_needs_drop(&param.ty)
+                                && let Some(frame) = self.scope_stack.last_mut()
+                            {
+                                frame
+                                    .cleanups
+                                    .push(CleanupItem::DropTemp(tmp, param.ty.clone()));
                             }
+                            llvm_args.push(tmp.into());
                         }
+                    } else {
+                        let v = self
+                            .lower_expr(expr)?
+                            .unwrap_or_else(|| self.ctx.i8_type().const_zero().into());
+                        llvm_args.push(v.into());
                     }
                 }
-
-                let call = self
-                    .builder
-                    .build_call(fn_val, &llvm_args, "")
-                    .map_err(b_err)?;
-                if hir_fn.ret_ty == Ty::Unit {
-                    Ok(None)
-                } else {
-                    Ok(call.try_as_basic_value().basic())
-                }
             }
+        }
+
+        let call = self
+            .builder
+            .build_call(fn_val, &llvm_args, "")
+            .map_err(b_err)?;
+        if let Some(slot) = sret_slot {
+            if sret_dst.is_some() {
+                Ok(None)
+            } else {
+                let ty = self.lower_ty(&hir_fn.ret_ty);
+                let val = self.builder.build_load(ty, slot, "sret.v").map_err(b_err)?;
+                Ok(Some(val))
+            }
+        } else if hir_fn.ret_ty == Ty::Unit {
+            Ok(None)
+        } else {
+            Ok(call.try_as_basic_value().basic())
         }
     }
 
@@ -683,88 +790,5 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::IoReadLine => self.lower_io_read_line(ret_ty),
             other => self.lower_stage2_builtin(other, args),
         }
-    }
-
-    fn lower_arg_i64(&mut self, args: &'a [HirArg]) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let HirArg::Value(idx_e) = &args[0] else { unreachable!() };
-        let HirArg::Value(def_e) = &args[1] else { unreachable!() };
-        let idx = self.lower_expr(idx_e)?.unwrap().into_int_value();
-        let def = self.lower_expr(def_e)?.unwrap().into_int_value();
-
-        let i32_t = self.ctx.i32_type();
-        let i64_t = self.ctx.i64_type();
-        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
-
-        let argc_i32 = self
-            .builder
-            .build_load(i32_t, self.g_argc.as_pointer_value(), "argc")
-            .map_err(b_err)?
-            .into_int_value();
-        let argc_i64 = self
-            .builder
-            .build_int_s_extend(argc_i32, i64_t, "argc64")
-            .map_err(b_err)?;
-        let has_arg = self
-            .builder
-            .build_int_compare(IntPredicate::SLT, idx, argc_i64, "has_arg")
-            .map_err(b_err)?;
-
-        let fn_val = self.current_fn();
-        let parse_bb = self.ctx.append_basic_block(fn_val, "arg.parse");
-        let def_bb = self.ctx.append_basic_block(fn_val, "arg.def");
-        let merge_bb = self.ctx.append_basic_block(fn_val, "arg.merge");
-        let slot = self.build_entry_alloca(i64_t.into(), "arg.res")?;
-
-        self.builder
-            .build_conditional_branch(has_arg, parse_bb, def_bb)
-            .map_err(b_err)?;
-
-        self.builder.position_at_end(parse_bb);
-        let argv = self
-            .builder
-            .build_load(ptr_t, self.g_argv.as_pointer_value(), "argv")
-            .map_err(b_err)?
-            .into_pointer_value();
-        let arg_ptr_ptr = unsafe {
-            self.builder
-                .build_in_bounds_gep(ptr_t, argv, &[idx], "argv_i")
-                .map_err(b_err)?
-        };
-        let arg_str = self
-            .builder
-            .build_load(ptr_t, arg_ptr_ptr, "arg_str")
-            .map_err(b_err)?;
-        let parsed = self
-            .builder
-            .build_call(
-                self.strtoll,
-                &[
-                    arg_str.into(),
-                    ptr_t.const_null().into(),
-                    i32_t.const_int(10, false).into(),
-                ],
-                "parsed",
-            )
-            .map_err(b_err)?
-            .try_as_basic_value()
-            .basic()
-            .unwrap();
-        self.builder.build_store(slot, parsed).map_err(b_err)?;
-        self.builder
-            .build_unconditional_branch(merge_bb)
-            .map_err(b_err)?;
-
-        self.builder.position_at_end(def_bb);
-        self.builder.build_store(slot, def).map_err(b_err)?;
-        self.builder
-            .build_unconditional_branch(merge_bb)
-            .map_err(b_err)?;
-
-        self.builder.position_at_end(merge_bb);
-        let res = self
-            .builder
-            .build_load(i64_t, slot, "arg.val")
-            .map_err(b_err)?;
-        Ok(Some(res))
     }
 }

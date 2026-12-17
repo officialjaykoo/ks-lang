@@ -26,7 +26,7 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, hir: &HirModule) -> Llv
         let field_tys: Vec<BasicTypeEnum<'ctx>> = s
             .fields
             .iter()
-            .map(|(_, ty)| lower_basic_ty(ctx, ty, &structs, &enums))
+            .map(|(_, ty)| lower_basic_ty(ctx, ty, hir, &structs, &enums))
             .collect();
         structs[idx].set_body(&field_tys, false);
     }
@@ -38,7 +38,7 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, hir: &HirModule) -> Llv
             let f_tys: Vec<BasicTypeEnum<'ctx>> = v
                 .fields
                 .iter()
-                .map(|(_, ty)| lower_basic_ty(ctx, ty, &structs, &enums))
+                .map(|(_, ty)| lower_basic_ty(ctx, ty, hir, &structs, &enums))
                 .collect();
             let v_struct = ctx.struct_type(&f_tys, false);
             let words = estimate_ty_words(&v.fields, hir);
@@ -49,6 +49,8 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, hir: &HirModule) -> Llv
         }
         if max_words == 0 {
             enums[eid].set_body(&[i32_t.into()], false);
+        } else if max_words == 1 {
+            enums[eid].set_body(&[i32_t.into(), i64_t.into()], false);
         } else {
             enums[eid].set_body(&[i32_t.into(), i64_t.array_type(max_words).into()], false);
         }
@@ -67,8 +69,11 @@ pub(super) fn estimate_ty_bytes(ty: &Ty, hir: &HirModule) -> u32 {
         Ty::Unit | Ty::Bool | Ty::I8 | Ty::U8 => 1,
         Ty::I16 | Ty::U16 => 2,
         Ty::I32 | Ty::U32 | Ty::F32 | Ty::Char => 4,
-        Ty::I64 | Ty::U64 | Ty::Isize | Ty::Usize | Ty::F64 => 8,
+        Ty::I64 | Ty::U64 | Ty::Isize | Ty::Usize | Ty::F64 | Ty::CapturePtr { .. } => 8,
         Ty::I128 | Ty::U128 | Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => 16,
+        Ty::BoxedFn { .. } => 24,
+        Ty::FnItem(_) | Ty::FnSig { .. } => 1,
+        Ty::Closure(cid) => estimate_ty_bytes(&Ty::Struct(hir.closures[*cid].env_struct_id), hir),
         Ty::Struct(id) => hir.structs[*id]
             .fields
             .iter()
@@ -105,11 +110,12 @@ pub(super) fn estimate_ty_words(fields: &[(String, Ty)], hir: &HirModule) -> u32
 pub(super) fn lower_basic_ty<'ctx>(
     ctx: &'ctx Context,
     ty: &Ty,
+    hir: &HirModule,
     struct_types: &[StructType<'ctx>],
     enum_types: &[StructType<'ctx>],
 ) -> BasicTypeEnum<'ctx> {
     match ty {
-        Ty::Unit => ctx.i8_type().into(),
+        Ty::Unit | Ty::FnItem(_) | Ty::FnSig { .. } => ctx.i8_type().into(),
         Ty::Bool => ctx.bool_type().into(),
         Ty::I8 | Ty::U8 => ctx.i8_type().into(),
         Ty::I16 | Ty::U16 => ctx.i16_type().into(),
@@ -118,21 +124,28 @@ pub(super) fn lower_basic_ty<'ctx>(
         Ty::I128 | Ty::U128 => ctx.i128_type().into(),
         Ty::F32 => ctx.f32_type().into(),
         Ty::F64 => ctx.f64_type().into(),
+        Ty::CapturePtr { .. } => ctx.ptr_type(AddressSpace::default()).into(),
         Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => {
             let ptr_t = ctx.ptr_type(AddressSpace::default());
             let i64_t = ctx.i64_type();
             ctx.struct_type(&[ptr_t.into(), i64_t.into()], false).into()
         }
+        Ty::BoxedFn { .. } => {
+            let ptr_t = ctx.ptr_type(AddressSpace::default());
+            ctx.struct_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false)
+                .into()
+        }
+        Ty::Closure(cid) => struct_types[hir.closures[*cid].env_struct_id].into(),
         Ty::Struct(id) => struct_types[*id].into(),
         Ty::Enum(id) => enum_types[*id].into(),
         Ty::Tuple(elems) => {
             let elem_tys: Vec<BasicTypeEnum<'ctx>> = elems
                 .iter()
-                .map(|t| lower_basic_ty(ctx, t, struct_types, enum_types))
+                .map(|t| lower_basic_ty(ctx, t, hir, struct_types, enum_types))
                 .collect();
             ctx.struct_type(&elem_tys, false).into()
         }
-        Ty::Array { elem, len } => lower_basic_ty(ctx, elem, struct_types, enum_types)
+        Ty::Array { elem, len } => lower_basic_ty(ctx, elem, hir, struct_types, enum_types)
             .array_type(*len as u32)
             .into(),
     }

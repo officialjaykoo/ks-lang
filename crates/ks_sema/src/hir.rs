@@ -22,6 +22,25 @@ pub enum Ty {
     Str,
     Slice(Box<Ty>),
     SliceMut(Box<Ty>),
+    /// Compiler-internal pointer to a captured outer local (never user-nameable).
+    CapturePtr {
+        ty: Box<Ty>,
+        mutable: bool,
+    },
+    /// Unique monomorphized closure type (index into `HirModule::closures`).
+    Closure(usize),
+    /// Zero-sized reference to a concrete top-level function (`fn_id`).
+    FnItem(usize),
+    /// Second-class callable parameter type `fn(A, B) -> R` (monomorphized per call).
+    FnSig {
+        params: Vec<Ty>,
+        ret: Box<Ty>,
+    },
+    /// First-class heap-allocated escaping closure `Box[fn(A, B) -> R]`.
+    BoxedFn {
+        params: Vec<Ty>,
+        ret: Box<Ty>,
+    },
     Struct(usize),
     Enum(usize),
     Tuple(Vec<Ty>),
@@ -115,7 +134,7 @@ impl Ty {
     pub fn is_aggregate(&self) -> bool {
         matches!(
             self,
-            Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_) | Ty::Array { .. }
+            Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_) | Ty::Array { .. } | Ty::Closure(_)
         )
     }
 
@@ -124,7 +143,14 @@ impl Ty {
     }
 
     pub fn is_second_class(&self) -> bool {
-        matches!(self, Ty::Str | Ty::Slice(_) | Ty::SliceMut(_))
+        matches!(
+            self,
+            Ty::Str
+                | Ty::Slice(_)
+                | Ty::SliceMut(_)
+                | Ty::FnSig { .. }
+                | Ty::CapturePtr { .. }
+        )
     }
 
     pub fn display(&self, structs: &[HirStruct], enums: &[HirEnum]) -> String {
@@ -144,9 +170,33 @@ impl Ty {
             }
             Ty::Slice(elem) => format!("Slice[{}]", elem.display(structs, enums)),
             Ty::SliceMut(elem) => format!("SliceMut[{}]", elem.display(structs, enums)),
+            Ty::CapturePtr { ty, .. } => format!("&{}", ty.display(structs, enums)),
+            Ty::Closure(id) => format!("closure#{id}"),
+            Ty::FnItem(id) => format!("fn#{id}"),
+            Ty::FnSig { params, ret } => {
+                let ps: Vec<String> = params.iter().map(|p| p.display(structs, enums)).collect();
+                format!("fn({}) -> {}", ps.join(", "), ret.display(structs, enums))
+            }
+            Ty::BoxedFn { params, ret } => {
+                let ps: Vec<String> = params.iter().map(|p| p.display(structs, enums)).collect();
+                format!(
+                    "Box[fn({}) -> {}]",
+                    ps.join(", "),
+                    ret.display(structs, enums)
+                )
+            }
             _ => unreachable!(),
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct HirClosure {
+    pub env_struct_id: usize,
+    pub call_fn_id: usize,
+    pub params: Vec<Ty>,
+    pub ret_ty: Ty,
+    pub is_non_escaping: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -154,6 +204,7 @@ pub struct HirModule {
     pub structs: Vec<HirStruct>,
     pub enums: Vec<HirEnum>,
     pub functions: Vec<HirFn>,
+    pub closures: Vec<HirClosure>,
     /// Optional `Drop.drop` function id for each concrete `HirStruct`.
     pub struct_drops: Vec<Option<usize>>,
     /// Optional `Drop.drop` function id for each concrete `HirEnum`.
@@ -163,6 +214,11 @@ pub struct HirModule {
 impl HirModule {
     pub fn ty_needs_drop(&self, ty: &Ty) -> bool {
         match ty {
+            Ty::BoxedFn { .. } => true,
+            Ty::Closure(cid) => {
+                let sid = self.closures[*cid].env_struct_id;
+                self.ty_needs_drop(&Ty::Struct(sid))
+            }
             Ty::Struct(id) => {
                 self.struct_drops.get(*id).copied().flatten().is_some()
                     || self.structs[*id]
@@ -287,6 +343,8 @@ pub enum HirPlaceKind {
         base: Box<HirPlace>,
         index: Box<HirExpr>,
     },
+    /// Dereferences a `Ty::CapturePtr` stored inside a closure environment struct.
+    DerefCapture(Box<HirPlace>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -400,6 +458,25 @@ pub enum HirExprKind {
     Place(HirPlace),
     /// Moves a local variable out of its slot, clearing its drop flag.
     MoveLocal(usize),
+    /// Compiler-internal: takes the address of a local variable for closure capture.
+    AddrOfLocal(usize),
+    /// Constructs a closure environment struct value of type `Ty::Closure(cid)`.
+    ClosureLit {
+        closure_id: usize,
+        fields: Vec<HirExpr>,
+    },
+    /// Zero-sized function item value of type `Ty::FnItem(fn_id)`.
+    FnItemLit(usize),
+    /// Boxes a move-only closure into a heap-allocated `Box[fn(..)]`.
+    BoxClosure {
+        closure_id: usize,
+        closure_expr: Box<HirExpr>,
+    },
+    /// Calls a `Box[fn(..)]` value indirectly through its function pointer.
+    CallBoxedFn {
+        callee: Box<HirExpr>,
+        args: Vec<HirExpr>,
+    },
     /// Sub-slicing a slice, array, `List`, `String`, `Bytes`, or `Str`.
     Slice {
         base: Box<HirExpr>,

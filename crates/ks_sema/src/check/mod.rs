@@ -1,7 +1,9 @@
+mod closures;
 mod ctors;
 mod exprs;
 mod intrinsics;
 mod items;
+mod iter_dispatch;
 mod methods;
 mod modules;
 mod mono;
@@ -59,7 +61,7 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0005", Some("import the type/trait with `use` or check its spelling".into()))
     } else if msg.contains("duplicate ") {
         ("E0007", Some("rename one of the duplicate definitions".into()))
-    } else if msg.contains("cannot mutate immutable") || msg.contains("cannot pass immutable") || msg.contains("cannot call mutating method") {
+    } else if msg.contains("cannot mutate immutable") || msg.contains("cannot pass immutable") || msg.contains("cannot call mutating method") || msg.contains("cannot capture immutable") {
         ("E0008", Some("declare the binding with `var` instead of `let`".into()))
     } else if msg.contains("parameter is `inout`") {
         ("E0009", Some("prefix the argument with `&` at the call site".into()))
@@ -99,11 +101,14 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0024", Some("use an owned type such as `List[T]` or `String` when storing in fields or returning".into()))
     } else if msg.contains("`Drop.drop`") || msg.contains("compiler intrinsic") {
         ("E0025", Some("let scope exit call `Drop.drop` automatically; do not call internal intrinsics from user code".into()))
+    } else if msg.contains("closure") || msg.contains("Box[fn") {
+        ("E0026", Some("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations".into()))
     } else {
         ("E0006", None)
     }
 }
 
+#[derive(Clone)]
 struct FnSig {
     params: Vec<(ParamConv, Ty)>,
     ret_ty: Ty,
@@ -118,6 +123,7 @@ struct FnChecker<'a, 'm> {
     locals: Vec<HirLocal>,
     moved: Vec<bool>,
     scopes: Vec<HashMap<String, usize>>,
+    capture_map: HashMap<String, closures::CaptureBinding>,
 }
 
 /// Single-module entry point (backwards compatible with existing tests).
@@ -206,6 +212,7 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
                 locals: Vec::new(),
                 moved: Vec::new(),
                 scopes: vec![HashMap::new()],
+                capture_map: HashMap::new(),
             };
             let mut hir_params = Vec::with_capacity(task.body.params().len());
             for (idx, p) in task.body.params().iter().enumerate() {
@@ -299,6 +306,7 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
         structs: mono.structs,
         enums: mono.enums,
         functions,
+        closures: mono.closures,
         struct_drops,
         enum_drops,
     })

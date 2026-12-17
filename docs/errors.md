@@ -29,6 +29,7 @@ Generated from `crates/ks_syntax/src/diag.rs` via `ksc explain --list --markdown
 | [E0023](#e0023) | Invalid defer or errdefer usage |
 | [E0024](#e0024) | Second-class view escape |
 | [E0025](#e0025) | Invalid Drop or internal intrinsic usage |
+| [E0026](#e0026) | Invalid closure capture or escape |
 
 ## E0001
 
@@ -299,3 +300,11 @@ stored in struct fields or returned from functions (use owned `List[T]` or
 `Drop.drop` is invoked automatically at scope exit in reverse declaration order
 and cannot be called directly. A `Drop` type cannot be `Copy`, and compiler
 memory intrinsics (`__mem_*`) are restricted to the standard library prelude.
+
+## E0026
+
+**Invalid closure capture or escape**
+
+Closures are non-escaping by default and borrow outer variables read-only.
+To escape (return, store in a struct, or wrap in `Box[fn(..)]`), every captured
+variable must be owned (`move`) rather than borrowed (`let` or `&`).

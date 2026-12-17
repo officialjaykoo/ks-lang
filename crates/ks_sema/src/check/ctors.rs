@@ -4,7 +4,7 @@ use ks_syntax::{CallArg, Expr, FieldInit, Span, TypeArg};
 
 use crate::hir::*;
 
-use super::modules::ResolvedTypeTarget;
+use super::modules::{ResolvedTypeTarget, TargetKey};
 use super::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
@@ -366,5 +366,101 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             },
             span,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_check_assoc_fn(
+        &mut self,
+        tmod: usize,
+        tname: &str,
+        type_args: &[TypeArg],
+        method: &str,
+        args: &[CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<Option<HirExpr>, SemaError> {
+        let tk = TargetKey::Named(tmod, tname.to_string());
+        let Some(impls) = self.mono.impl_defs.get(&tk).cloned() else {
+            return Ok(None);
+        };
+        let mut found = None;
+        for (impl_mod, imp) in impls {
+            if let Some(m) = imp.methods.iter().find(|m| m.def.name == method) {
+                found = Some((impl_mod, imp, m));
+                break;
+            }
+        }
+        let Some((impl_mod, imp, m)) = found else {
+            return Ok(None);
+        };
+        if m.def.params.first().is_some_and(|p| p.is_self) {
+            return Ok(None);
+        }
+        let target_args = if !type_args.is_empty() {
+            self.mono
+                .resolve_type_args(self.mod_id, type_args, self.subst)?
+        } else if imp.generics.is_empty() {
+            Vec::new()
+        } else {
+            let gnames: Vec<String> = imp.generics.iter().map(|g| g.name.clone()).collect();
+            let mut inferred = HashMap::new();
+            if let (Some(exp), Some(ret_pat)) = (expected, &m.def.ret_ty) {
+                self.mono
+                    .unify_type_expr(ret_pat, exp, &gnames, &mut inferred);
+            }
+            for (arg, param) in args.iter().zip(m.def.params.iter()) {
+                let hint = self.mono.resolve_type(impl_mod, &param.ty, &inferred).ok();
+                let aty = self.peek_expr_type_with_hint(&arg.expr, hint.as_ref())?;
+                self.mono
+                    .unify_type_expr(&param.ty, &aty, &gnames, &mut inferred);
+            }
+            let mut out = Vec::with_capacity(gnames.len());
+            for gp in &gnames {
+                let ty = inferred.remove(gp).ok_or_else(|| {
+                    err(
+                        format!(
+                            "cannot infer type parameter `{gp}` for `{tname}.{method}`; specify `{tname}[T].{method}(...)`"
+                        ),
+                        span,
+                    )
+                })?;
+                out.push(ty);
+            }
+            out
+        };
+        let target_ty = if self.mono.type_defs.contains_key(&(tmod, tname.to_string())) {
+            Ty::Struct(
+                self.mono
+                    .instantiate_struct(tmod, tname, target_args.clone(), span)?,
+            )
+        } else {
+            Ty::Enum(
+                self.mono
+                    .instantiate_enum(tmod, tname, target_args.clone(), span)?,
+            )
+        };
+        let Some((fid, false)) = self.mono.instantiate_inherent_method(
+            self.mod_id,
+            &tk,
+            &target_ty,
+            target_args,
+            method,
+            Vec::new(),
+            span,
+        )?
+        else {
+            return Ok(None);
+        };
+        let sig = &self.mono.fn_sigs[fid];
+        let params = sig.params.clone();
+        let ret = sig.ret_ty.clone();
+        Ok(Some(self.check_call_with_sig(
+            method,
+            HirCallee::Fn(fid),
+            &params,
+            ret,
+            args,
+            span,
+        )?))
     }
 }

@@ -277,6 +277,14 @@ stored in struct fields or returned from functions (use owned `List[T]` or
 and cannot be called directly. A `Drop` type cannot be `Copy`, and compiler
 memory intrinsics (`__mem_*`) are restricted to the standard library prelude.",
     },
+    ErrorInfo {
+        code: "E0026",
+        title: "Invalid closure capture or escape",
+        explanation: "\
+Closures are non-escaping by default and borrow outer variables read-only.
+To escape (return, store in a struct, or wrap in `Box[fn(..)]`), every captured
+variable must be owned (`move`) rather than borrowed (`let` or `&`).",
+    },
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

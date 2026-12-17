@@ -154,6 +154,11 @@ impl<'a> MonoContext<'a> {
     ) -> bool {
         let drop_key = (PRELUDE_MOD, "Drop".to_string());
         match ty {
+            Ty::BoxedFn { .. } => true,
+            Ty::Closure(cid) => {
+                let sid = self.closures[*cid].env_struct_id;
+                self.ty_needs_drop_inner(&Ty::Struct(sid), visited_s, visited_e)
+            }
             Ty::Struct(id) => {
                 if let Some(tk) = TargetKey::from_ty(ty, self)
                     && self.trait_impls.contains_key(&(drop_key.clone(), tk))
@@ -197,6 +202,51 @@ impl<'a> MonoContext<'a> {
 
     pub(super) fn ty_is_copy(&self, ty: &Ty) -> bool {
         !self.ty_needs_drop(ty)
+    }
+
+    /// Returns true if `ty` is a second-class view, non-escaping closure, or borrowing iterator.
+    pub(super) fn ty_is_second_class(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Slice(_) | Ty::SliceMut(_) | Ty::FnSig { .. } | Ty::CapturePtr { .. } => true,
+            Ty::Closure(_) => true,
+            Ty::Struct(id) => {
+                let (m, name, targs) = &self.struct_origin[*id];
+                if *m == PRELUDE_MOD
+                    && matches!(
+                        name.as_str(),
+                        "SliceIter"
+                            | "SliceRevIter"
+                            | "SliceMutIter"
+                            | "MutElem"
+                            | "Chars"
+                            | "Lines"
+                            | "Split"
+                            | "MapIter"
+                            | "MapIterMut"
+                            | "MapKeys"
+                            | "MapValues"
+                            | "SetIter"
+                            | "UnionIter"
+                            | "IntersectionIter"
+                            | "DifferenceIter"
+                    )
+                {
+                    return true;
+                }
+                targs.iter().any(|t| self.ty_is_second_class(t))
+                    || self.structs[*id]
+                        .fields
+                        .iter()
+                        .any(|(_, ft)| self.ty_is_second_class(ft))
+            }
+            Ty::Enum(id) => self.enums[*id]
+                .variants
+                .iter()
+                .any(|v| v.fields.iter().any(|(_, ft)| self.ty_is_second_class(ft))),
+            Ty::Tuple(es) => es.iter().any(|t| self.ty_is_second_class(t)),
+            Ty::Array { elem, .. } => self.ty_is_second_class(elem),
+            _ => false,
+        }
     }
 
     pub(super) fn check_trait_bounds(

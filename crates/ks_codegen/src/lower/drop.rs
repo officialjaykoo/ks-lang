@@ -31,6 +31,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             return Ok(());
         }
         match ty {
+            Ty::BoxedFn { .. } => {
+                self.emit_drop_boxed_fn(ptr)?;
+            }
+            Ty::Closure(cid) => {
+                let sid = self.hir.closures[*cid].env_struct_id;
+                self.emit_drop_in_place(ptr, &Ty::Struct(sid))?;
+            }
             Ty::Struct(sid) => {
                 if let Some(drop_fid) = self.hir.struct_drops[*sid] {
                     self.builder

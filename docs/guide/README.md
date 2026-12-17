@@ -17,5 +17,6 @@ Short, example-driven guide to KS-Lang (Stage 1). Every `ks` code example in thi
 11. [I/O (`Io` and `BlockingIo`)](11-io.md) — printing, reading/writing files, reading stdin
 12. [Testing](12-testing.md) — `@test`, `assert`, and `ksc test`
 13. [Heap Memory, `Drop`, and `defer`](13-heap-memory.md) — `Drop`, drop flags, `defer`/`errdefer`, `Box`, `List`, `Slice`/`SliceMut`, `String`/`Str`/`Bytes`, `Map`, `Set`, `Copyable`
+14. [Closures and Iterators](14-closures-and-iterators.md) — non-escaping closures, captures (`let`/`&`/`move`), `Box[fn(..)]`, `Iter`, `for ... in`, adapters, consumers, container ops
 
 See also: [Error Code Index](../errors.md) (`ksc explain <code>`).
