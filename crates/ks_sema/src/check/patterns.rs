@@ -116,6 +116,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 Ok(HirPattern::Tuple(hir_pats))
             }
             PatternKind::Variant {
+                mod_name,
                 enum_name,
                 variant,
                 bindings,
@@ -129,7 +130,22 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         pat.span,
                     ));
                 };
-                let orig_enum_name = self.mono.enum_origin[eid].0.clone();
+                let (orig_mod, orig_enum_name) = (
+                    self.mono.enum_origin[eid].0,
+                    self.mono.enum_origin[eid].1.clone(),
+                );
+                if let Some(mn) = mod_name {
+                    let target_mod = self
+                        .mono
+                        .lookup_imported_mod(self.mod_id, mn)
+                        .ok_or_else(|| err(format!("unknown module `{mn}`"), pat.span))?;
+                    if target_mod != orig_mod {
+                        return Err(err(
+                            format!("pattern module `{mn}` does not match scrutinee enum `{orig_enum_name}`"),
+                            pat.span,
+                        ));
+                    }
+                }
                 match enum_name {
                     Some(en) if en != &orig_enum_name => {
                         return Err(err(

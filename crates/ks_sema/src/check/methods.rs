@@ -1,81 +1,102 @@
 use std::collections::HashMap;
 
-use ks_syntax::{ArgMark, CallArg, Expr, ExprKind, ParamConv, Span, TypeArg};
+use ks_syntax::{ArgMark, CallArg, Expr, ExprKind, FieldInit, ParamConv, Span, TypeArg};
 
 use crate::hir::*;
 
+use super::modules::{ResolvedTypeTarget, TargetKey};
 use super::moves::{place_root_local, try_expr_root_local};
 use super::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn check_call(
         &mut self,
+        qualifier: Option<&str>,
         callee: &str,
         type_args: &[TypeArg],
         args: &[CallArg],
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        let (hir_callee, param_sigs, ret_ty): (HirCallee, Vec<(ParamConv, Ty)>, Ty) = match callee {
-            "sqrt" => (
-                HirCallee::Builtin(Builtin::Sqrt),
-                vec![(ParamConv::Let, Ty::F64)],
-                Ty::F64,
-            ),
-            "arg_i64" => (
-                HirCallee::Builtin(Builtin::ArgI64),
-                vec![(ParamConv::Let, Ty::I64), (ParamConv::Let, Ty::I64)],
-                Ty::I64,
-            ),
-            "print_f64" => (
-                HirCallee::Builtin(Builtin::PrintF64),
-                vec![(ParamConv::Let, Ty::F64), (ParamConv::Let, Ty::I64)],
-                Ty::Unit,
-            ),
-            "print_i64" => (
-                HirCallee::Builtin(Builtin::PrintI64),
-                vec![(ParamConv::Let, Ty::I64)],
-                Ty::Unit,
-            ),
-            "print_i64_inline" => (
-                HirCallee::Builtin(Builtin::PrintI64Inline),
-                vec![(ParamConv::Let, Ty::I64)],
-                Ty::Unit,
-            ),
-            "print_str" => (
-                HirCallee::Builtin(Builtin::PrintStr),
-                vec![(ParamConv::Let, Ty::Str)],
-                Ty::Unit,
-            ),
-            "assert" => (
-                HirCallee::Builtin(Builtin::Assert),
-                vec![(ParamConv::Let, Ty::Bool)],
-                Ty::Unit,
-            ),
-            _ => {
-                let (_, def) = *self
-                    .mono
-                    .fn_defs
-                    .get(callee)
-                    .ok_or_else(|| err(format!("undefined function `{callee}`"), span))?;
-                let concrete_args = if !type_args.is_empty() {
-                    self.mono.resolve_type_args(type_args, self.subst)?
-                } else if def.generics.is_empty() {
-                    Vec::new()
-                } else {
-                    self.infer_fn_type_args(callee, def, args, expected, span)?
-                };
-                let fid = self.mono.instantiate_fn(callee, concrete_args, span)?;
-                let sig = &self.mono.fn_sigs[fid];
-                (HirCallee::Fn(fid), sig.params.clone(), sig.ret_ty.clone())
-            }
-        };
+        let (hir_callee, param_sigs, ret_ty): (HirCallee, Vec<(ParamConv, Ty)>, Ty) =
+            if qualifier.is_none() {
+                match callee {
+                    "sqrt" => (
+                        HirCallee::Builtin(Builtin::Sqrt),
+                        vec![(ParamConv::Let, Ty::F64)],
+                        Ty::F64,
+                    ),
+                    "arg_i64" => (
+                        HirCallee::Builtin(Builtin::ArgI64),
+                        vec![(ParamConv::Let, Ty::I64), (ParamConv::Let, Ty::I64)],
+                        Ty::I64,
+                    ),
+                    "print_f64" => (
+                        HirCallee::Builtin(Builtin::PrintF64),
+                        vec![(ParamConv::Let, Ty::F64), (ParamConv::Let, Ty::I64)],
+                        Ty::Unit,
+                    ),
+                    "print_i64" => (
+                        HirCallee::Builtin(Builtin::PrintI64),
+                        vec![(ParamConv::Let, Ty::I64)],
+                        Ty::Unit,
+                    ),
+                    "print_i64_inline" => (
+                        HirCallee::Builtin(Builtin::PrintI64Inline),
+                        vec![(ParamConv::Let, Ty::I64)],
+                        Ty::Unit,
+                    ),
+                    "print_str" => (
+                        HirCallee::Builtin(Builtin::PrintStr),
+                        vec![(ParamConv::Let, Ty::Str)],
+                        Ty::Unit,
+                    ),
+                    "assert" => (
+                        HirCallee::Builtin(Builtin::Assert),
+                        vec![(ParamConv::Let, Ty::Bool)],
+                        Ty::Unit,
+                    ),
+                    _ => self.resolve_user_fn_call(None, callee, type_args, args, expected, span)?,
+                }
+            } else {
+                self.resolve_user_fn_call(qualifier, callee, type_args, args, expected, span)?
+            };
 
         self.check_call_with_sig(callee, hir_callee, &param_sigs, ret_ty, args, span)
     }
 
+    fn resolve_user_fn_call(
+        &mut self,
+        qualifier: Option<&str>,
+        callee: &str,
+        type_args: &[TypeArg],
+        args: &[CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<(HirCallee, Vec<(ParamConv, Ty)>, Ty), SemaError> {
+        let (fn_mod, fn_name) = self
+            .mono
+            .resolve_fn_target(self.mod_id, qualifier, callee, span)?
+            .ok_or_else(|| err(format!("undefined function `{callee}`"), span))?;
+        let (_, _, def) = self.mono.fn_defs[&(fn_mod, fn_name.clone())];
+        let concrete_args = if !type_args.is_empty() {
+            self.mono
+                .resolve_type_args(self.mod_id, type_args, self.subst)?
+        } else if def.generics.is_empty() {
+            Vec::new()
+        } else {
+            self.infer_fn_type_args(fn_mod, &fn_name, def, args, expected, span)?
+        };
+        let fid = self
+            .mono
+            .instantiate_fn(fn_mod, &fn_name, concrete_args, span)?;
+        let sig = &self.mono.fn_sigs[fid];
+        Ok((HirCallee::Fn(fid), sig.params.clone(), sig.ret_ty.clone()))
+    }
+
     fn infer_fn_type_args(
         &mut self,
+        fn_mod: usize,
         name: &str,
         def: &ks_syntax::FnDef,
         args: &[CallArg],
@@ -85,10 +106,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let gnames: Vec<String> = def.generics.iter().map(|g| g.name.clone()).collect();
         let mut inferred = HashMap::new();
         if let (Some(exp), Some(ret_pat)) = (expected, &def.ret_ty) {
-            self.mono.unify_type_expr(ret_pat, exp, &gnames, &mut inferred);
+            self.mono
+                .unify_type_expr(ret_pat, exp, &gnames, &mut inferred);
         }
         for (arg, param) in args.iter().zip(def.params.iter()) {
-            let hint = self.mono.resolve_type(&param.ty, &inferred).ok();
+            let hint = self.mono.resolve_type(fn_mod, &param.ty, &inferred).ok();
             let aty = self.peek_expr_type_with_hint(&arg.expr, hint.as_ref())?;
             self.mono
                 .unify_type_expr(&param.ty, &aty, &gnames, &mut inferred);
@@ -97,7 +119,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         for gp in &gnames {
             let ty = inferred.remove(gp).ok_or_else(|| {
                 err(
-                    format!("cannot infer type parameter `{gp}` for `{name}`; specify it explicitly (e.g. `{name}[T](...)`)"),
+                    format!(
+                        "cannot infer type parameter `{gp}` for `{name}`; specify it explicitly (e.g. `{name}[T](...)`)"
+                    ),
                     span,
                 )
             })?;
@@ -246,25 +270,66 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_array_filled(args, expected, span);
         }
 
-        // 2. Qualified enum variant constructor: `Shape.Circle(r: 2.0)` or `Option[i64].Some(5)`
-        let static_target: Option<(&str, &[TypeArg])> = match &base.kind {
-            ExprKind::Ident(name) => Some((name.as_str(), &[])),
-            ExprKind::TypeApp { name, type_args } => Some((name.as_str(), type_args.as_slice())),
-            _ => None,
-        };
-        if let Some((ename, type_args)) = static_target
-            && let Some(&edef) = self.mono.enum_defs.get(ename)
-            && let Some(vidx) = edef.variants.iter().position(|v| v.name == method)
+        // 2. Module-qualified function call or struct literal: `math.add(1, 2)` or `math.Point(x: 1, y: 2)`
+        if let ExprKind::Ident(mname) = &base.kind
+            && self.mono.lookup_imported_mod(self.mod_id, mname).is_some()
         {
-            return self.check_enum_variant_ctor(ename, type_args, vidx, args, expected, span);
+            let all_named = !args.is_empty() && args.iter().all(|a| a.name.is_some());
+            if all_named {
+                let fields: Vec<FieldInit> = args
+                    .iter()
+                    .map(|a| FieldInit {
+                        name: a.name.clone().unwrap(),
+                        value: a.expr.clone(),
+                        span: a.span,
+                    })
+                    .collect();
+                return self.check_struct_lit(Some(mname), method, &[], &fields, expected, span);
+            }
+            return self.check_call(Some(mname), method, &[], args, expected, span);
         }
 
-        // 3. Associated function on a type: `Point.new(...)` or `Box[i64].new(42)`
-        if let Some((tname, type_args)) = static_target
-            && (self.mono.type_defs.contains_key(tname) || self.mono.enum_defs.contains_key(tname))
-            && let Some(res) = self.try_check_assoc_fn(tname, type_args, method, args, expected, span)?
+        // 3. Qualified enum variant constructor: `Shape.Circle(...)`, `Option[i64].Some(5)`, `math.Shape.Circle(...)`
+        let static_target: Option<(Option<&str>, &str, &[TypeArg])> = match &base.kind {
+            ExprKind::Ident(name) => Some((None, name.as_str(), &[])),
+            ExprKind::TypeApp { name, type_args } => {
+                Some((None, name.as_str(), type_args.as_slice()))
+            }
+            ExprKind::Field {
+                base: mod_base,
+                field: tname,
+            } => {
+                if let ExprKind::Ident(mname) = &mod_base.kind
+                    && self.mono.lookup_imported_mod(self.mod_id, mname).is_some()
+                {
+                    Some((Some(mname.as_str()), tname.as_str(), &[]))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some((qmod, tname, type_args)) = static_target
+            && let Some(resolved) = self
+                .mono
+                .resolve_type_target(self.mod_id, qmod, tname, base.span)?
         {
-            return Ok(res);
+            if let ResolvedTypeTarget::Enum(em, ref en) = resolved {
+                let (_, edef) = self.mono.enum_defs[&(em, en.clone())];
+                if let Some(vidx) = edef.variants.iter().position(|v| v.name == method) {
+                    return self.check_enum_variant_ctor(
+                        em, en, type_args, vidx, args, expected, span,
+                    );
+                }
+            }
+            let (tmod, tname_owned) = match resolved {
+                ResolvedTypeTarget::Struct(m, n) | ResolvedTypeTarget::Enum(m, n) => (m, n),
+            };
+            if let Some(res) =
+                self.try_check_assoc_fn(tmod, &tname_owned, type_args, method, args, expected, span)?
+            {
+                return Ok(res);
+            }
         }
 
         // 4. Explicit `.copy()` (SPEC §6 item 2)
@@ -280,26 +345,36 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_numeric_cast(base, method, to, args, span);
         }
 
-        // 6. Instance method on struct/enum (including monomorphized generic types!)
+        // 6. Instance method: inherent impl first, then trait impl (including default methods).
         let recv_ty = self.peek_expr_type(base)?;
-        let origin = match &recv_ty {
-            Ty::Struct(sid) => Some(self.mono.struct_origin[*sid].clone()),
-            Ty::Enum(eid) => Some(self.mono.enum_origin[*eid].clone()),
-            _ => None,
-        };
-        if let Some((target_name, target_args)) = origin
-            && let Some((fid, true)) = self
+        if let Some(tk) = TargetKey::from_ty(&recv_ty, self.mono) {
+            let target_args = self.mono.target_type_args(&recv_ty);
+            if let Some((fid, true)) = self.mono.instantiate_inherent_method(
+                self.mod_id,
+                &tk,
+                &recv_ty,
+                target_args,
+                method,
+                Vec::new(),
+                span,
+            )? {
+                return self.check_instance_method(base, &recv_ty, method, fid, args, span);
+            }
+            if let Some((fid, true)) = self
                 .mono
-                .instantiate_method(&target_name, target_args, method, Vec::new(), span)?
-        {
-            return self.check_instance_method(base, &recv_ty, method, fid, args, span);
+                .find_trait_method_for_ty(&recv_ty, method, span)?
+            {
+                return self.check_instance_method(base, &recv_ty, method, fid, args, span);
+            }
         }
 
         Err(err(format!("unknown method `.{method}()`"), span))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn try_check_assoc_fn(
         &mut self,
+        tmod: usize,
         tname: &str,
         type_args: &[TypeArg],
         method: &str,
@@ -307,34 +382,37 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<Option<HirExpr>, SemaError> {
-        let Some(impls) = self.mono.impl_defs.get(tname).cloned() else {
+        let tk = TargetKey::Named(tmod, tname.to_string());
+        let Some(impls) = self.mono.impl_defs.get(&tk).cloned() else {
             return Ok(None);
         };
         let mut found = None;
-        for imp in impls {
-            if let Some(m) = imp.methods.iter().find(|m| m.name == method) {
-                found = Some((imp, m));
+        for (impl_mod, imp) in impls {
+            if let Some(m) = imp.methods.iter().find(|m| m.def.name == method) {
+                found = Some((impl_mod, imp, m));
                 break;
             }
         }
-        let Some((imp, m)) = found else {
+        let Some((impl_mod, imp, m)) = found else {
             return Ok(None);
         };
-        if m.params.first().is_some_and(|p| p.is_self) {
+        if m.def.params.first().is_some_and(|p| p.is_self) {
             return Ok(None);
         }
         let target_args = if !type_args.is_empty() {
-            self.mono.resolve_type_args(type_args, self.subst)?
+            self.mono
+                .resolve_type_args(self.mod_id, type_args, self.subst)?
         } else if imp.generics.is_empty() {
             Vec::new()
         } else {
             let gnames: Vec<String> = imp.generics.iter().map(|g| g.name.clone()).collect();
             let mut inferred = HashMap::new();
-            if let (Some(exp), Some(ret_pat)) = (expected, &m.ret_ty) {
-                self.mono.unify_type_expr(ret_pat, exp, &gnames, &mut inferred);
+            if let (Some(exp), Some(ret_pat)) = (expected, &m.def.ret_ty) {
+                self.mono
+                    .unify_type_expr(ret_pat, exp, &gnames, &mut inferred);
             }
-            for (arg, param) in args.iter().zip(m.params.iter()) {
-                let hint = self.mono.resolve_type(&param.ty, &inferred).ok();
+            for (arg, param) in args.iter().zip(m.def.params.iter()) {
+                let hint = self.mono.resolve_type(impl_mod, &param.ty, &inferred).ok();
                 let aty = self.peek_expr_type_with_hint(&arg.expr, hint.as_ref())?;
                 self.mono
                     .unify_type_expr(&param.ty, &aty, &gnames, &mut inferred);
@@ -343,7 +421,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             for gp in &gnames {
                 let ty = inferred.remove(gp).ok_or_else(|| {
                     err(
-                        format!("cannot infer type parameter `{gp}` for `{tname}.{method}`; specify `{tname}[T].{method}(...)`"),
+                        format!(
+                            "cannot infer type parameter `{gp}` for `{tname}.{method}`; specify `{tname}[T].{method}(...)`"
+                        ),
                         span,
                     )
                 })?;
@@ -351,9 +431,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             out
         };
-        let Some((fid, false)) = self
-            .mono
-            .instantiate_method(tname, target_args, method, Vec::new(), span)?
+        let target_ty = if self.mono.type_defs.contains_key(&(tmod, tname.to_string())) {
+            Ty::Struct(
+                self.mono
+                    .instantiate_struct(tmod, tname, target_args.clone(), span)?,
+            )
+        } else {
+            Ty::Enum(
+                self.mono
+                    .instantiate_enum(tmod, tname, target_args.clone(), span)?,
+            )
+        };
+        let Some((fid, false)) = self.mono.instantiate_inherent_method(
+            self.mod_id,
+            &tk,
+            &target_ty,
+            target_args,
+            method,
+            Vec::new(),
+            span,
+        )?
         else {
             return Ok(None);
         };

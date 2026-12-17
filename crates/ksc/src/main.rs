@@ -70,23 +70,28 @@ fn emit_diagnostic(path: &str, src: &str, message: &str, span: ks_syntax::Span) 
 
 fn compile_file(input: &Path, exe: &Path, emit_llvm: bool, test_mode: bool) -> Result<(), String> {
     let obj = exe.with_extension("o");
-    let src = std::fs::read_to_string(input)
-        .map_err(|e| format!("reading {}: {e}", input.display()))?;
-    let path_str = input.to_string_lossy();
-
-    let ast = match ks_syntax::parse(&src) {
-        Ok(m) => m,
+    let loaded = match ks_sema::load_program(input) {
+        Ok(files) => files,
         Err(e) => {
-            emit_diagnostic(&path_str, &src, &e.message, e.span);
-            return Err(String::new());
+            if let (Some(src), Some(span)) = (e.src.as_deref(), e.span) {
+                emit_diagnostic(&e.file_path, src, &e.message, span);
+                return Err(String::new());
+            }
+            return Err(e.message);
         }
     };
+    let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
 
-    let hir = match ks_sema::check_module(&ast) {
+    let hir = match ks_sema::check_modules(&source_mods) {
         Ok(h) => h,
         Err(e) => {
-            emit_diagnostic(&path_str, &src, &e.message, e.span);
-            return Err(String::new());
+            if let Some(idx) = e.mod_idx
+                && let Some((path, src)) = file_sources.get(idx)
+            {
+                emit_diagnostic(path, src, &e.message, e.span);
+                return Err(String::new());
+            }
+            return Err(e.message);
         }
     };
 

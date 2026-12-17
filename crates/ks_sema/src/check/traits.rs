@@ -1,0 +1,363 @@
+use std::collections::HashMap;
+
+use ks_syntax::{BinOp, GenericParam, ImplDef, Span};
+
+use crate::hir::Ty;
+
+use super::modules::{TargetKey, PRELUDE_MOD};
+use super::mono::{MonoBody, MonoContext, MonoTask};
+use super::prelude::primitive_implements_prelude_trait;
+use super::{err, FnSig, SemaError};
+
+impl<'a> MonoContext<'a> {
+    pub(super) fn register_trait_impl(
+        &mut self,
+        impl_mod: usize,
+        imp: &'a ImplDef,
+    ) -> Result<(), SemaError> {
+        let trait_name = imp.trait_name.as_deref().unwrap();
+        let trait_key =
+            self.resolve_trait_target(impl_mod, imp.trait_mod.as_deref(), trait_name, imp.span)?;
+        let target_key =
+            self.resolve_target_key(impl_mod, imp.target_mod.as_deref(), &imp.target, imp.span)?;
+
+        // Orphan rule (RFC 2451, package-level):
+        // Cannot implement a prelude/foreign trait for a primitive/prelude/foreign type.
+        if impl_mod != PRELUDE_MOD
+            && trait_key.0 == PRELUDE_MOD
+            && target_key.is_foreign_to_package()
+        {
+            return Err(err(
+                format!(
+                    "orphan rule violation: cannot implement foreign trait `{}` for `{}` (either the trait or the type must be defined in the current package)",
+                    trait_key.1,
+                    target_key.display_name()
+                ),
+                imp.span,
+            ));
+        }
+
+        // Coherence: at most one impl per (trait, type) pair globally.
+        let coh_key = (trait_key.clone(), target_key.clone());
+        if self.trait_impls.contains_key(&coh_key) {
+            return Err(err(
+                format!(
+                    "conflicting implementations of trait `{}` for type `{}`",
+                    trait_key.1,
+                    target_key.display_name()
+                ),
+                imp.span,
+            ));
+        }
+
+        let (_, tdef) = self.trait_defs[&trait_key];
+
+        // Validate associated type bindings.
+        for (aname, _, aspan) in &imp.assoc_types {
+            if !tdef.assoc_types.iter().any(|a| a == aname) {
+                return Err(err(
+                    format!("trait `{}` has no associated type `{aname}`", tdef.name),
+                    *aspan,
+                ));
+            }
+        }
+        for req_assoc in &tdef.assoc_types {
+            if !imp.assoc_types.iter().any(|(n, _, _)| n == req_assoc) {
+                return Err(err(
+                    format!(
+                        "missing associated type `{req_assoc}` in `impl {} for {}`",
+                        tdef.name,
+                        target_key.display_name()
+                    ),
+                    imp.span,
+                ));
+            }
+        }
+
+        // Validate required methods and signatures.
+        for im in &imp.methods {
+            let Some(tm) = tdef.methods.iter().find(|tm| tm.name == im.def.name) else {
+                return Err(err(
+                    format!("method `{}` is not a member of trait `{}`", im.def.name, tdef.name),
+                    im.def.span,
+                ));
+            };
+            if im.def.params.len() != tm.params.len() {
+                return Err(err(
+                    format!(
+                        "method `{}` in `impl {}` has {} parameter(s), trait expects {}",
+                        im.def.name,
+                        tdef.name,
+                        im.def.params.len(),
+                        tm.params.len()
+                    ),
+                    im.def.span,
+                ));
+            }
+            for (ip, tp) in im.def.params.iter().zip(tm.params.iter()) {
+                if ip.conv != tp.conv {
+                    return Err(err(
+                        format!(
+                            "parameter `{}` in method `{}` has convention `{:?}`, trait expects `{:?}`",
+                            ip.name, im.def.name, ip.conv, tp.conv
+                        ),
+                        ip.span,
+                    ));
+                }
+            }
+        }
+
+        for tm in &tdef.methods {
+            if tm.default_body.is_none() && !imp.methods.iter().any(|im| im.def.name == tm.name) {
+                return Err(err(
+                    format!(
+                        "missing required method `{}` in `impl {} for {}`",
+                        tm.name,
+                        tdef.name,
+                        target_key.display_name()
+                    ),
+                    imp.span,
+                ));
+            }
+        }
+
+        self.trait_impls.insert(coh_key, (impl_mod, imp));
+        Ok(())
+    }
+
+    pub(super) fn implements_trait(&self, trait_key: &(usize, String), ty: &Ty) -> bool {
+        if trait_key.0 == PRELUDE_MOD && primitive_implements_prelude_trait(&trait_key.1, ty) {
+            return true;
+        }
+        if let Some(tk) = TargetKey::from_ty(ty, self) {
+            return self.trait_impls.contains_key(&(trait_key.clone(), tk));
+        }
+        false
+    }
+
+    pub(super) fn check_trait_bounds(
+        &self,
+        from_mod: usize,
+        generics: &[GenericParam],
+        concrete_args: &[Ty],
+        span: Span,
+    ) -> Result<(), SemaError> {
+        for (gp, cty) in generics.iter().zip(concrete_args.iter()) {
+            for bound in &gp.bounds {
+                let trait_key = self.resolve_trait_target(from_mod, None, bound, gp.span)?;
+                if !self.implements_trait(&trait_key, cty) {
+                    return Err(err(
+                        format!(
+                            "type `{}` does not implement trait `{bound}` (required by bound on `{}`)",
+                            cty.display(&self.structs, &self.enums),
+                            gp.name
+                        ),
+                        span,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn target_type_args(&self, ty: &Ty) -> Vec<Ty> {
+        match ty {
+            Ty::Struct(id) => self.struct_origin[*id].2.clone(),
+            Ty::Enum(id) => self.enum_origin[*id].2.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn resolve_assoc_type(
+        &mut self,
+        ty: &Ty,
+        assoc_name: &str,
+        span: Span,
+    ) -> Result<Ty, SemaError> {
+        let Some(tk) = TargetKey::from_ty(ty, self) else {
+            return Err(err(
+                format!(
+                    "type `{}` has no associated type `{assoc_name}`",
+                    ty.display(&self.structs, &self.enums)
+                ),
+                span,
+            ));
+        };
+        let found = self.trait_impls.iter().find_map(|((_, tkey), &(imod, imp))| {
+            if *tkey == tk {
+                imp.assoc_types
+                    .iter()
+                    .find(|(n, _, _)| n == assoc_name)
+                    .map(|(_, aty, _)| (imod, imp, aty))
+            } else {
+                None
+            }
+        });
+        let Some((impl_mod, imp, assoc_ty_expr)) = found else {
+            return Err(err(
+                format!(
+                    "type `{}` has no associated type `{assoc_name}`",
+                    ty.display(&self.structs, &self.enums)
+                ),
+                span,
+            ));
+        };
+        let target_args = self.target_type_args(ty);
+        let mut subst = HashMap::new();
+        subst.insert("Self".into(), ty.clone());
+        for (gp, cty) in imp.generics.iter().zip(target_args.iter()) {
+            subst.insert(gp.name.clone(), cty.clone());
+        }
+        self.resolve_type(impl_mod, assoc_ty_expr, &subst)
+    }
+
+    pub(super) fn instantiate_trait_method(
+        &mut self,
+        trait_key: &(usize, String),
+        target_ty: &Ty,
+        method_name: &str,
+        method_args: Vec<Ty>,
+        span: Span,
+    ) -> Result<Option<(usize, bool)>, SemaError> {
+        let Some(tk) = TargetKey::from_ty(target_ty, self) else {
+            return Ok(None);
+        };
+        let Some(&(impl_mod, imp)) = self.trait_impls.get(&(trait_key.clone(), tk)) else {
+            return Ok(None);
+        };
+        let (_, tdef) = self.trait_defs[trait_key];
+        let Some(tm) = tdef.methods.iter().find(|m| m.name == method_name) else {
+            return Ok(None);
+        };
+        let target_args = self.target_type_args(target_ty);
+        let mut all_args = target_args.clone();
+        all_args.extend(method_args.iter().cloned());
+
+        let inst_key_name = format!(
+            "m{}__{}__for__{}__{}",
+            trait_key.0,
+            trait_key.1,
+            self.mangle_ty(target_ty),
+            method_name
+        );
+        let key = (impl_mod, inst_key_name.clone(), all_args.clone());
+        let has_self = tm.params.first().is_some_and(|p| p.is_self);
+        if let Some(&id) = self.fn_insts.get(&key) {
+            return Ok(Some((id, has_self)));
+        }
+
+        // Build substitution: Self, impl generics, associated types, and method generics.
+        let mut subst = HashMap::new();
+        subst.insert("Self".into(), target_ty.clone());
+        for (gp, cty) in imp.generics.iter().zip(target_args.iter()) {
+            subst.insert(gp.name.clone(), cty.clone());
+        }
+        for (aname, aty_expr, _) in &imp.assoc_types {
+            let concrete_assoc = self.resolve_type(impl_mod, aty_expr, &subst)?;
+            subst.insert(aname.clone(), concrete_assoc);
+        }
+
+        let (body_mod, body, params_ast, ret_ast, m_generics) =
+            if let Some(im) = imp.methods.iter().find(|m| m.def.name == method_name) {
+                (
+                    impl_mod,
+                    MonoBody::Fn(&im.def),
+                    &im.def.params,
+                    &im.def.ret_ty,
+                    &im.def.generics,
+                )
+            } else if tm.default_body.is_some() {
+                (
+                    trait_key.0,
+                    MonoBody::TraitDefault(tm),
+                    &tm.params,
+                    &tm.ret_ty,
+                    &tm.generics,
+                )
+            } else {
+                return Ok(None);
+            };
+
+        if method_args.len() != m_generics.len() {
+            return Err(err(
+                format!(
+                    "method `{method_name}` expects {} type argument(s), got {}",
+                    m_generics.len(),
+                    method_args.len()
+                ),
+                span,
+            ));
+        }
+        self.check_trait_bounds(body_mod, m_generics, &method_args, span)?;
+        for (gp, cty) in m_generics.iter().zip(method_args.iter()) {
+            subst.insert(gp.name.clone(), cty.clone());
+        }
+
+        let mut params = Vec::with_capacity(params_ast.len());
+        for p in params_ast {
+            let ty = self.resolve_type(body_mod, &p.ty, &subst)?;
+            params.push((p.conv, ty));
+        }
+        let ret_ty = match ret_ast {
+            Some(t) => self.resolve_type(body_mod, t, &subst)?,
+            None => Ty::Unit,
+        };
+
+        let mangled_name = self.mangle_name(&inst_key_name, &all_args);
+        let fn_id = self.fn_sigs.len();
+        self.fn_sigs.push(FnSig { params, ret_ty });
+        self.functions.push(None);
+        self.fn_insts.insert(key, fn_id);
+        self.worklist.push_back(MonoTask {
+            fn_id,
+            mod_id: body_mod,
+            mangled_name,
+            is_test: false,
+            body,
+            subst,
+        });
+        Ok(Some((fn_id, has_self)))
+    }
+
+    pub(super) fn find_trait_method_for_ty(
+        &mut self,
+        recv_ty: &Ty,
+        method_name: &str,
+        span: Span,
+    ) -> Result<Option<(usize, bool)>, SemaError> {
+        let Some(tk) = TargetKey::from_ty(recv_ty, self) else {
+            return Ok(None);
+        };
+        let matching_trait = self.trait_impls.keys().find_map(|(tkey, target_k)| {
+            if *target_k == tk {
+                let (_, tdef) = self.trait_defs[tkey];
+                if tdef.methods.iter().any(|m| m.name == method_name) {
+                    return Some(tkey.clone());
+                }
+            }
+            None
+        });
+        let Some(trait_key) = matching_trait else {
+            return Ok(None);
+        };
+        self.instantiate_trait_method(&trait_key, recv_ty, method_name, Vec::new(), span)
+    }
+}
+
+/// Maps binary operators on user types to `(prelude_trait, method, swap_args, negate_result)`.
+pub(super) fn binop_operator_trait(op: BinOp) -> Option<(&'static str, &'static str, bool, bool)> {
+    match op {
+        BinOp::Add => Some(("Add", "add", false, false)),
+        BinOp::Sub => Some(("Sub", "sub", false, false)),
+        BinOp::Mul => Some(("Mul", "mul", false, false)),
+        BinOp::Div => Some(("Div", "div", false, false)),
+        BinOp::Rem => Some(("Rem", "rem", false, false)),
+        BinOp::Eq => Some(("Eq", "eq", false, false)),
+        BinOp::Ne => Some(("Eq", "eq", false, true)),
+        BinOp::Lt => Some(("Ord", "lt", false, false)),
+        BinOp::Gt => Some(("Ord", "lt", true, false)),
+        BinOp::Le => Some(("Ord", "lt", true, true)),
+        BinOp::Ge => Some(("Ord", "lt", false, true)),
+        BinOp::And | BinOp::Or => None,
+    }
+}

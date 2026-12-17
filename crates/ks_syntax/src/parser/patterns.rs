@@ -67,15 +67,21 @@ impl Parser {
                     });
                 }
                 let mut end = tok.span;
-                // Support `Shape.Circle(r)` or `Some(x)` / `None`
-                let (enum_name, variant) = if self.eat(&TokenKind::Dot) {
-                    let (v, vs) = self.expect_ident()?;
-                    end = vs;
-                    (Some(name), v)
+                // Support `mod.Shape.Circle(r)`, `Shape.Circle(r)`, or `Some(x)` / `None`
+                let (mod_name, enum_name, variant) = if self.eat(&TokenKind::Dot) {
+                    let (second, s2) = self.expect_ident()?;
+                    end = s2;
+                    if self.eat(&TokenKind::Dot) {
+                        let (third, s3) = self.expect_ident()?;
+                        end = s3;
+                        (Some(name), Some(second), third)
+                    } else {
+                        (None, Some(name), second)
+                    }
                 } else {
                     let starts_upper = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
                     if starts_upper || matches!(self.peek().kind, TokenKind::LParen) {
-                        (None, name)
+                        (None, None, name)
                     } else {
                         return Ok(Pattern {
                             kind: PatternKind::Ident(name),
@@ -96,6 +102,7 @@ impl Parser {
                 }
                 Ok(Pattern {
                     kind: PatternKind::Variant {
+                        mod_name,
                         enum_name,
                         variant,
                         bindings,

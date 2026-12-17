@@ -2,6 +2,8 @@
 
 pub mod check;
 pub mod hir;
+pub mod loader;
 
-pub use check::{check_module, SemaError};
+pub use check::{check_module, check_modules, ModuleError, SemaError, SourceModule};
 pub use hir::*;
+pub use loader::{into_source_modules, load_program, LoadError, LoadedFile};

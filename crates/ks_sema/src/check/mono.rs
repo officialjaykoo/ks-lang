@@ -1,43 +1,75 @@
 use std::collections::{HashMap, VecDeque};
 
-use ks_syntax::{EnumDef, FnDef, ImplDef, Span, TypeArg, TypeDef, TypeExpr, TypeExprKind};
+use ks_syntax::{
+    Block, EnumDef, FnDef, ImplDef, Param, Span, TraitDef, TraitMethod, TypeArg, TypeDef, TypeExpr,
+    TypeExprKind,
+};
 
 use crate::hir::*;
 
+use super::modules::{ModScope, ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::{err, FnSig, SemaError};
+
+pub(super) enum MonoBody<'a> {
+    Fn(&'a FnDef),
+    TraitDefault(&'a TraitMethod),
+}
+
+impl<'a> MonoBody<'a> {
+    pub(super) fn name(&self) -> &str {
+        match self {
+            MonoBody::Fn(f) => &f.name,
+            MonoBody::TraitDefault(m) => &m.name,
+        }
+    }
+
+    pub(super) fn params(&self) -> &[Param] {
+        match self {
+            MonoBody::Fn(f) => &f.params,
+            MonoBody::TraitDefault(m) => &m.params,
+        }
+    }
+
+    pub(super) fn block(&self) -> &'a Block {
+        match self {
+            MonoBody::Fn(f) => &f.body,
+            MonoBody::TraitDefault(m) => m.default_body.as_ref().unwrap(),
+        }
+    }
+}
 
 pub(super) struct MonoTask<'a> {
     pub(super) fn_id: usize,
+    pub(super) mod_id: usize,
     pub(super) mangled_name: String,
     pub(super) is_test: bool,
-    pub(super) def: &'a FnDef,
+    pub(super) body: MonoBody<'a>,
     pub(super) subst: HashMap<String, Ty>,
 }
 
 /// Demand-driven monomorphization collector (inspired by `rustc_monomorphize::collector`).
-///
-/// Concrete roots (`main`, `@test` functions, and non-generic functions/methods) seed
-/// `worklist`; instantiating generic structs, enums, functions, and methods during
-/// type-checking memoizes concrete `HirStruct` / `HirEnum` / `HirFn` entries and enqueues
-/// newly discovered function bodies onto `worklist`.
 pub(super) struct MonoContext<'a> {
-    pub(super) type_defs: HashMap<String, &'a TypeDef>,
-    pub(super) enum_defs: HashMap<String, &'a EnumDef>,
-    pub(super) fn_defs: HashMap<String, (bool, &'a FnDef)>,
-    pub(super) impl_defs: HashMap<String, Vec<&'a ImplDef>>,
-    /// Maps unqualified user enum variant name -> owning enum name (for suggestion diagnostics).
-    pub(super) user_variant_owner: HashMap<String, String>,
+    pub(super) mod_scopes: Vec<ModScope>,
+
+    pub(super) type_defs: HashMap<(usize, String), (bool, &'a TypeDef)>,
+    pub(super) enum_defs: HashMap<(usize, String), (bool, &'a EnumDef)>,
+    pub(super) trait_defs: HashMap<(usize, String), (bool, &'a TraitDef)>,
+    pub(super) fn_defs: HashMap<(usize, String), (bool, bool, &'a FnDef)>,
+    pub(super) impl_defs: HashMap<TargetKey, Vec<(usize, &'a ImplDef)>>,
+    pub(super) trait_impls: HashMap<((usize, String), TargetKey), (usize, &'a ImplDef)>,
+    /// Per-module unqualified user enum variant name -> owning enum name (for suggestion diagnostics).
+    pub(super) user_variant_owner: HashMap<(usize, String), String>,
 
     pub(super) structs: Vec<HirStruct>,
-    pub(super) struct_insts: HashMap<(String, Vec<Ty>), usize>,
-    pub(super) struct_origin: Vec<(String, Vec<Ty>)>,
+    pub(super) struct_insts: HashMap<(usize, String, Vec<Ty>), usize>,
+    pub(super) struct_origin: Vec<(usize, String, Vec<Ty>)>,
 
     pub(super) enums: Vec<HirEnum>,
-    pub(super) enum_insts: HashMap<(String, Vec<Ty>), usize>,
-    pub(super) enum_origin: Vec<(String, Vec<Ty>)>,
+    pub(super) enum_insts: HashMap<(usize, String, Vec<Ty>), usize>,
+    pub(super) enum_origin: Vec<(usize, String, Vec<Ty>)>,
 
     pub(super) fn_sigs: Vec<FnSig>,
-    pub(super) fn_insts: HashMap<(String, Vec<Ty>), usize>,
+    pub(super) fn_insts: HashMap<(usize, String, Vec<Ty>), usize>,
     pub(super) functions: Vec<Option<HirFn>>,
     pub(super) worklist: VecDeque<MonoTask<'a>>,
 }
@@ -45,10 +77,13 @@ pub(super) struct MonoContext<'a> {
 impl<'a> MonoContext<'a> {
     pub(super) fn new() -> Self {
         Self {
+            mod_scopes: Vec::new(),
             type_defs: HashMap::new(),
             enum_defs: HashMap::new(),
+            trait_defs: HashMap::new(),
             fn_defs: HashMap::new(),
             impl_defs: HashMap::new(),
+            trait_impls: HashMap::new(),
             user_variant_owner: HashMap::new(),
             structs: Vec::new(),
             struct_insts: HashMap::new(),
@@ -91,8 +126,18 @@ impl<'a> MonoContext<'a> {
         }
     }
 
+    pub(super) fn mod_prefixed_name(&self, mod_id: usize, name: &str) -> String {
+        if mod_id <= 1 {
+            name.to_string()
+        } else {
+            let m = self.mod_scopes[mod_id].name.replace('.', "_");
+            format!("{m}__{name}")
+        }
+    }
+
     pub(super) fn resolve_type(
         &mut self,
+        from_mod: usize,
         ty: &TypeExpr,
         subst: &HashMap<String, Ty>,
     ) -> Result<Ty, SemaError> {
@@ -104,12 +149,24 @@ impl<'a> MonoContext<'a> {
                 }
                 let mut resolved = Vec::with_capacity(elems.len());
                 for e in elems {
-                    resolved.push(self.resolve_type(e, subst)?);
+                    resolved.push(self.resolve_type(from_mod, e, subst)?);
                 }
                 Ok(Ty::Tuple(resolved))
             }
-            TypeExprKind::Named { name, args } => {
-                if let Some(t) = subst.get(name) {
+            TypeExprKind::Named {
+                qualifier,
+                name,
+                args,
+            } => {
+                // Associated type projection `T.Item` or `Self.Item`
+                if let Some(q) = qualifier
+                    && let Some(base_ty) = subst.get(q).cloned()
+                {
+                    return self.resolve_assoc_type(&base_ty, name, ty.span);
+                }
+                if qualifier.is_none()
+                    && let Some(t) = subst.get(name)
+                {
                     if !args.is_empty() {
                         return Err(err(
                             format!("type parameter `{name}` does not take type arguments"),
@@ -118,48 +175,60 @@ impl<'a> MonoContext<'a> {
                     }
                     return Ok(t.clone());
                 }
-                match name.as_str() {
-                    "bool" => Ok(Ty::Bool),
-                    "u8" => Ok(Ty::U8),
-                    "i64" => Ok(Ty::I64),
-                    "usize" => Ok(Ty::Usize),
-                    "f64" => Ok(Ty::F64),
-                    "Str" => Ok(Ty::Str),
-                    "Array" => {
-                        if args.len() != 2 {
-                            return Err(err("`Array` expects 2 arguments: `Array[T, N]`", ty.span));
-                        }
-                        let elem = match &args[0] {
-                            TypeArg::Type(t) => self.resolve_type(t, subst)?,
-                            TypeArg::ConstInt(_, s) => {
-                                return Err(err("first argument to `Array` must be a type", *s));
-                            }
-                        };
-                        let len = match &args[1] {
-                            TypeArg::ConstInt(n, _) => *n as usize,
-                            TypeArg::Type(t) => {
+                if qualifier.is_none() {
+                    match name.as_str() {
+                        "bool" => return Ok(Ty::Bool),
+                        "u8" => return Ok(Ty::U8),
+                        "i64" => return Ok(Ty::I64),
+                        "usize" => return Ok(Ty::Usize),
+                        "f64" => return Ok(Ty::F64),
+                        "Str" => return Ok(Ty::Str),
+                        "Array" => {
+                            if args.len() != 2 {
                                 return Err(err(
-                                    "second argument to `Array` must be a constant integer",
-                                    t.span,
+                                    "`Array` expects 2 arguments: `Array[T, N]`",
+                                    ty.span,
                                 ));
                             }
-                        };
-                        Ok(Ty::Array {
-                            elem: Box::new(elem),
-                            len,
-                        })
-                    }
-                    other => {
-                        let resolved_args = self.resolve_type_args(args, subst)?;
-                        if self.type_defs.contains_key(other) {
-                            let id = self.instantiate_struct(other, resolved_args, ty.span)?;
-                            Ok(Ty::Struct(id))
-                        } else if self.enum_defs.contains_key(other) {
-                            let id = self.instantiate_enum(other, resolved_args, ty.span)?;
-                            Ok(Ty::Enum(id))
-                        } else {
-                            Err(err(format!("unknown type `{other}`"), ty.span))
+                            let elem = match &args[0] {
+                                TypeArg::Type(t) => self.resolve_type(from_mod, t, subst)?,
+                                TypeArg::ConstInt(_, s) => {
+                                    return Err(err("first argument to `Array` must be a type", *s));
+                                }
+                            };
+                            let len = match &args[1] {
+                                TypeArg::ConstInt(n, _) => *n as usize,
+                                TypeArg::Type(t) => {
+                                    return Err(err(
+                                        "second argument to `Array` must be a constant integer",
+                                        t.span,
+                                    ));
+                                }
+                            };
+                            return Ok(Ty::Array {
+                                elem: Box::new(elem),
+                                len,
+                            });
                         }
+                        _ => {}
+                    }
+                }
+                let resolved_args = self.resolve_type_args(from_mod, args, subst)?;
+                match self.resolve_type_target(from_mod, qualifier.as_deref(), name, ty.span)? {
+                    Some(ResolvedTypeTarget::Struct(m, n)) => {
+                        let id = self.instantiate_struct(m, &n, resolved_args, ty.span)?;
+                        Ok(Ty::Struct(id))
+                    }
+                    Some(ResolvedTypeTarget::Enum(m, n)) => {
+                        let id = self.instantiate_enum(m, &n, resolved_args, ty.span)?;
+                        Ok(Ty::Enum(id))
+                    }
+                    None => {
+                        let full = match qualifier {
+                            Some(q) => format!("{q}.{name}"),
+                            None => name.clone(),
+                        };
+                        Err(err(format!("unknown type `{full}`"), ty.span))
                     }
                 }
             }
@@ -168,15 +237,19 @@ impl<'a> MonoContext<'a> {
 
     pub(super) fn resolve_type_args(
         &mut self,
+        from_mod: usize,
         args: &[TypeArg],
         subst: &HashMap<String, Ty>,
     ) -> Result<Vec<Ty>, SemaError> {
         let mut out = Vec::with_capacity(args.len());
         for a in args {
             match a {
-                TypeArg::Type(t) => out.push(self.resolve_type(t, subst)?),
+                TypeArg::Type(t) => out.push(self.resolve_type(from_mod, t, subst)?),
                 TypeArg::ConstInt(_, s) => {
-                    return Err(err("const generic arguments are only supported on `Array`", *s));
+                    return Err(err(
+                        "const generic arguments are only supported on `Array`",
+                        *s,
+                    ));
                 }
             }
         }
@@ -185,17 +258,18 @@ impl<'a> MonoContext<'a> {
 
     pub(super) fn instantiate_struct(
         &mut self,
+        mod_id: usize,
         name: &str,
         type_args: Vec<Ty>,
         span: Span,
     ) -> Result<usize, SemaError> {
-        let key = (name.to_string(), type_args.clone());
+        let key = (mod_id, name.to_string(), type_args.clone());
         if let Some(&id) = self.struct_insts.get(&key) {
             return Ok(id);
         }
-        let def = *self
+        let (_, def) = *self
             .type_defs
-            .get(name)
+            .get(&(mod_id, name.to_string()))
             .ok_or_else(|| err(format!("unknown struct `{name}`"), span))?;
         if type_args.len() != def.generics.len() {
             return Err(err(
@@ -207,22 +281,24 @@ impl<'a> MonoContext<'a> {
                 span,
             ));
         }
+        self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
-        let mangled = self.mangle_name(name, &type_args);
+        let base = self.mod_prefixed_name(mod_id, name);
+        let mangled = self.mangle_name(&base, &type_args);
         let id = self.structs.len();
         self.structs.push(HirStruct {
             name: mangled,
             fields: Vec::new(),
         });
-        self.struct_origin.push((name.to_string(), type_args));
+        self.struct_origin.push((mod_id, name.to_string(), type_args));
         self.struct_insts.insert(key, id);
 
         let mut fields = Vec::with_capacity(def.fields.len());
         for f in &def.fields {
-            let ty = self.resolve_type(&f.ty, &subst)?;
+            let ty = self.resolve_type(mod_id, &f.ty, &subst)?;
             fields.push((f.name.clone(), ty));
         }
         self.structs[id].fields = fields;
@@ -231,17 +307,18 @@ impl<'a> MonoContext<'a> {
 
     pub(super) fn instantiate_enum(
         &mut self,
+        mod_id: usize,
         name: &str,
         type_args: Vec<Ty>,
         span: Span,
     ) -> Result<usize, SemaError> {
-        let key = (name.to_string(), type_args.clone());
+        let key = (mod_id, name.to_string(), type_args.clone());
         if let Some(&id) = self.enum_insts.get(&key) {
             return Ok(id);
         }
-        let def = *self
+        let (_, def) = *self
             .enum_defs
-            .get(name)
+            .get(&(mod_id, name.to_string()))
             .ok_or_else(|| err(format!("unknown enum `{name}`"), span))?;
         if type_args.len() != def.generics.len() {
             return Err(err(
@@ -253,24 +330,26 @@ impl<'a> MonoContext<'a> {
                 span,
             ));
         }
+        self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
-        let mangled = self.mangle_name(name, &type_args);
+        let base = self.mod_prefixed_name(mod_id, name);
+        let mangled = self.mangle_name(&base, &type_args);
         let id = self.enums.len();
         self.enums.push(HirEnum {
             name: mangled,
             variants: Vec::new(),
         });
-        self.enum_origin.push((name.to_string(), type_args));
+        self.enum_origin.push((mod_id, name.to_string(), type_args));
         self.enum_insts.insert(key, id);
 
         let mut variants = Vec::with_capacity(def.variants.len());
         for v in &def.variants {
             let mut fields = Vec::with_capacity(v.fields.len());
             for f in &v.fields {
-                let ty = self.resolve_type(&f.ty, &subst)?;
+                let ty = self.resolve_type(mod_id, &f.ty, &subst)?;
                 fields.push((f.name.clone(), ty));
             }
             variants.push(HirVariant {
@@ -284,17 +363,18 @@ impl<'a> MonoContext<'a> {
 
     pub(super) fn instantiate_fn(
         &mut self,
+        mod_id: usize,
         name: &str,
         type_args: Vec<Ty>,
         span: Span,
     ) -> Result<usize, SemaError> {
-        let key = (name.to_string(), type_args.clone());
+        let key = (mod_id, name.to_string(), type_args.clone());
         if let Some(&id) = self.fn_insts.get(&key) {
             return Ok(id);
         }
-        let (is_test, def) = *self
+        let (_, is_test, def) = *self
             .fn_defs
-            .get(name)
+            .get(&(mod_id, name.to_string()))
             .ok_or_else(|| err(format!("undefined function `{name}`"), span))?;
         if type_args.len() != def.generics.len() {
             return Err(err(
@@ -306,17 +386,18 @@ impl<'a> MonoContext<'a> {
                 span,
             ));
         }
+        self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
         let mut params = Vec::with_capacity(def.params.len());
         for p in &def.params {
-            let ty = self.resolve_type(&p.ty, &subst)?;
+            let ty = self.resolve_type(mod_id, &p.ty, &subst)?;
             params.push((p.conv, ty));
         }
         let ret_ty = match &def.ret_ty {
-            Some(t) => self.resolve_type(t, &subst)?,
+            Some(t) => self.resolve_type(mod_id, t, &subst)?,
             None => Ty::Unit,
         };
         if is_test && (!params.is_empty() || ret_ty != Ty::Unit || !def.generics.is_empty()) {
@@ -325,48 +406,66 @@ impl<'a> MonoContext<'a> {
                 def.span,
             ));
         }
-        let mangled_name = self.mangle_name(name, &type_args);
+        let base = self.mod_prefixed_name(mod_id, name);
+        let mangled_name = self.mangle_name(&base, &type_args);
         let fn_id = self.fn_sigs.len();
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);
         self.worklist.push_back(MonoTask {
             fn_id,
+            mod_id,
             mangled_name,
-            is_test,
-            def,
+            is_test: is_test && mod_id == 1,
+            body: MonoBody::Fn(def),
             subst,
         });
         Ok(fn_id)
     }
 
-    pub(super) fn instantiate_method(
+    pub(super) fn instantiate_inherent_method(
         &mut self,
-        target_name: &str,
+        from_mod: usize,
+        target_key: &TargetKey,
+        target_ty: &Ty,
         target_args: Vec<Ty>,
         method_name: &str,
         method_args: Vec<Ty>,
         span: Span,
     ) -> Result<Option<(usize, bool)>, SemaError> {
-        let Some(impls) = self.impl_defs.get(target_name).cloned() else {
+        let Some(impls) = self.impl_defs.get(target_key).cloned() else {
             return Ok(None);
         };
-        let mut found: Option<(&'a ImplDef, &'a FnDef)> = None;
-        for imp in impls {
-            if let Some(m) = imp.methods.iter().find(|m| m.name == method_name) {
-                found = Some((imp, m));
+        let mut found = None;
+        for (impl_mod, imp) in impls {
+            if let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name) {
+                found = Some((impl_mod, imp, m));
                 break;
             }
         }
-        let Some((imp, m)) = found else {
+        let Some((impl_mod, imp, m)) = found else {
             return Ok(None);
         };
-        let has_self = m.params.first().is_some_and(|p| p.is_self);
+        if impl_mod != from_mod && impl_mod != PRELUDE_MOD && !m.is_pub {
+            let mod_name = &self.mod_scopes[impl_mod].name;
+            return Err(err(
+                format!(
+                    "method `{method_name}` on `{}` in module `{mod_name}` is private",
+                    target_key.display_name()
+                ),
+                span,
+            ));
+        }
+        let has_self = m.def.params.first().is_some_and(|p| p.is_self);
 
         let mut all_args = target_args.clone();
         all_args.extend(method_args.iter().cloned());
-        let inst_key_name = format!("{target_name}__{method_name}");
-        let key = (inst_key_name.clone(), all_args.clone());
+        let inst_key_name = format!(
+            "{}__{}",
+            self.mod_prefixed_name(impl_mod, target_key.display_name()),
+            method_name
+        );
+        let key = (impl_mod, inst_key_name.clone(), all_args.clone());
         if let Some(&id) = self.fn_insts.get(&key) {
             return Ok(Some((id, has_self)));
         }
@@ -374,39 +473,43 @@ impl<'a> MonoContext<'a> {
         if target_args.len() != imp.generics.len() {
             return Err(err(
                 format!(
-                    "impl for `{target_name}` expects {} type argument(s), got {}",
+                    "impl for `{}` expects {} type argument(s), got {}",
+                    target_key.display_name(),
                     imp.generics.len(),
                     target_args.len()
                 ),
                 span,
             ));
         }
-        if method_args.len() != m.generics.len() {
+        if method_args.len() != m.def.generics.len() {
             return Err(err(
                 format!(
                     "method `{method_name}` expects {} type argument(s), got {}",
-                    m.generics.len(),
+                    m.def.generics.len(),
                     method_args.len()
                 ),
                 span,
             ));
         }
+        self.check_trait_bounds(impl_mod, &imp.generics, &target_args, span)?;
+        self.check_trait_bounds(impl_mod, &m.def.generics, &method_args, span)?;
 
         let mut subst = HashMap::new();
+        subst.insert("Self".into(), target_ty.clone());
         for (gp, ty) in imp.generics.iter().zip(target_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
-        for (gp, ty) in m.generics.iter().zip(method_args.iter()) {
+        for (gp, ty) in m.def.generics.iter().zip(method_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
 
-        let mut params = Vec::with_capacity(m.params.len());
-        for p in &m.params {
-            let ty = self.resolve_type(&p.ty, &subst)?;
+        let mut params = Vec::with_capacity(m.def.params.len());
+        for p in &m.def.params {
+            let ty = self.resolve_type(impl_mod, &p.ty, &subst)?;
             params.push((p.conv, ty));
         }
-        let ret_ty = match &m.ret_ty {
-            Some(t) => self.resolve_type(t, &subst)?,
+        let ret_ty = match &m.def.ret_ty {
+            Some(t) => self.resolve_type(impl_mod, t, &subst)?,
             None => Ty::Unit,
         };
 
@@ -417,16 +520,15 @@ impl<'a> MonoContext<'a> {
         self.fn_insts.insert(key, fn_id);
         self.worklist.push_back(MonoTask {
             fn_id,
+            mod_id: impl_mod,
             mangled_name,
             is_test: false,
-            def: m,
+            body: MonoBody::Fn(&m.def),
             subst,
         });
         Ok(Some((fn_id, has_self)))
     }
 
-    /// Best-effort unification of a generic `TypeExpr` pattern against a concrete `Ty`
-    /// to infer omitted type arguments (e.g. `id(42)` -> `T = i64`, `Some(42)` -> `T = i64`).
     pub(super) fn unify_type_expr(
         &self,
         pat: &TypeExpr,
@@ -435,14 +537,18 @@ impl<'a> MonoContext<'a> {
         inferred: &mut HashMap<String, Ty>,
     ) {
         match &pat.kind {
-            TypeExprKind::Named { name, args } => {
+            TypeExprKind::Named {
+                qualifier: None,
+                name,
+                args,
+            } => {
                 if generic_names.iter().any(|g| g == name) {
                     inferred.entry(name.clone()).or_insert_with(|| actual.clone());
                     return;
                 }
                 match actual {
                     Ty::Struct(sid) => {
-                        let (orig_name, orig_args) = &self.struct_origin[*sid];
+                        let (_, orig_name, orig_args) = &self.struct_origin[*sid];
                         if orig_name == name && args.len() == orig_args.len() {
                             for (a, ct) in args.iter().zip(orig_args.iter()) {
                                 if let TypeArg::Type(t) = a {
@@ -452,7 +558,7 @@ impl<'a> MonoContext<'a> {
                         }
                     }
                     Ty::Enum(eid) => {
-                        let (orig_name, orig_args) = &self.enum_origin[*eid];
+                        let (_, orig_name, orig_args) = &self.enum_origin[*eid];
                         if orig_name == name && args.len() == orig_args.len() {
                             for (a, ct) in args.iter().zip(orig_args.iter()) {
                                 if let TypeArg::Type(t) = a {
@@ -478,7 +584,7 @@ impl<'a> MonoContext<'a> {
                     }
                 }
             }
-            TypeExprKind::Unit => {}
+            _ => {}
         }
     }
 }

@@ -111,9 +111,9 @@ KS-Lang shares no code with marmot.
 
 | Reference | Taken |
 |---|---|
-| rustc | MIR-style middle IR before LLVM; demand-driven monomorphization collector (`rustc_monomorphize::collector`: worklist + memoized `(def, concrete_args)` instantiation from concrete roots); niche layout optimization for `Option` / enums (stage 3 layout item); how `noalias` is emitted and where it stops (raw pointers, `UnsafeCell`, memory reached through refs) |
+| rustc | MIR-style middle IR before LLVM; demand-driven monomorphization collector (`rustc_monomorphize::collector`: worklist + memoized `(def, concrete_args)` instantiation from concrete roots); trait coherence and package-level orphan rule (RFC 2451); private-by-default module visibility (`pub`); niche layout optimization for `Option` / enums (stage 3 layout item); how `noalias` is emitted and where it stops (raw pointers, `UnsafeCell`, memory reached through refs) |
 | LLVM | `noalias`, scoped alias metadata, `!range`, `llvm.assume`; fast-math flags; `llvm.loop.vectorize.*` metadata and optimization remarks to detect vectorization failure; function multiversioning via `target-features` |
-| Hylo (Val) | Mutable value semantics; parameter conventions `let` / `inout` / `sink`; the law of exclusivity; projections (statement-scoped subscripts) instead of storable references |
+| Hylo (Val) | Mutable value semantics; parameter conventions `let` / `inout` / `sink`; the law of exclusivity; projections (statement-scoped subscripts) instead of storable references; static trait conformances without inheritance or default vtables |
 | Zig | `comptime` parameters and blocks replacing most macros; no hidden allocation or control flow; explicit allocator choice |
 | Mojo | First-class SIMD types parameterized by element type and width; argument conventions in a systems language; compile-time parameters in brackets |
 | ISPC | Guaranteed vectorization via SPMD lowering, with a uniform/varying distinction; the model for `vector for` when LLVM's loop vectorizer is not enough |

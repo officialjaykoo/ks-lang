@@ -1,0 +1,260 @@
+use std::collections::HashMap;
+
+use ks_syntax::{Module, Span};
+
+use crate::hir::Ty;
+
+use super::mono::MonoContext;
+use super::{err, SemaError};
+
+pub const PRELUDE_MOD: usize = 0;
+
+/// A parsed module with its canonical dotted name (e.g. `"main"`, `"math"`, `"util.vec"`).
+pub struct SourceModule {
+    pub name: String,
+    pub ast: Module,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) enum TargetKey {
+    Named(usize, String),
+    Primitive(&'static str),
+}
+
+impl TargetKey {
+    pub(super) fn from_ty(ty: &Ty, mono: &MonoContext<'_>) -> Option<Self> {
+        match ty {
+            Ty::Struct(id) => {
+                let (m, n, _) = &mono.struct_origin[*id];
+                Some(TargetKey::Named(*m, n.clone()))
+            }
+            Ty::Enum(id) => {
+                let (m, n, _) = &mono.enum_origin[*id];
+                Some(TargetKey::Named(*m, n.clone()))
+            }
+            Ty::I64 => Some(TargetKey::Primitive("i64")),
+            Ty::F64 => Some(TargetKey::Primitive("f64")),
+            Ty::Usize => Some(TargetKey::Primitive("usize")),
+            Ty::U8 => Some(TargetKey::Primitive("u8")),
+            Ty::Bool => Some(TargetKey::Primitive("bool")),
+            Ty::Str => Some(TargetKey::Primitive("Str")),
+            _ => None,
+        }
+    }
+
+    pub(super) fn display_name(&self) -> &str {
+        match self {
+            TargetKey::Named(_, n) => n,
+            TargetKey::Primitive(p) => p,
+        }
+    }
+
+    pub(super) fn is_foreign_to_package(&self) -> bool {
+        match self {
+            TargetKey::Named(m, _) => *m == PRELUDE_MOD,
+            TargetKey::Primitive(_) => true,
+        }
+    }
+}
+
+pub(super) struct ModScope {
+    pub(super) name: String,
+    /// Imported module alias -> `mod_id` (e.g. `use math` -> `"math" -> 2`).
+    pub(super) imported_mods: HashMap<String, usize>,
+    /// Imported item alias -> `(owner_mod_id, item_name)` (e.g. `use math.add` -> `"add" -> (2, "add")`).
+    pub(super) imported_items: HashMap<String, (usize, String)>,
+}
+
+impl ModScope {
+    pub(super) fn new(name: String) -> Self {
+        Self {
+            name,
+            imported_mods: HashMap::new(),
+            imported_items: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum ResolvedTypeTarget {
+    Struct(usize, String),
+    Enum(usize, String),
+}
+
+impl<'a> MonoContext<'a> {
+    pub(super) fn check_visibility(
+        &self,
+        from_mod: usize,
+        owner_mod: usize,
+        is_pub: bool,
+        kind: &str,
+        name: &str,
+        span: Span,
+    ) -> Result<(), SemaError> {
+        if owner_mod != from_mod && owner_mod != PRELUDE_MOD && !is_pub {
+            let mod_name = &self.mod_scopes[owner_mod].name;
+            return Err(err(
+                format!("{kind} `{name}` in module `{mod_name}` is private"),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn lookup_imported_mod(&self, from_mod: usize, alias: &str) -> Option<usize> {
+        self.mod_scopes[from_mod].imported_mods.get(alias).copied()
+    }
+
+    pub(super) fn resolve_type_target(
+        &self,
+        from_mod: usize,
+        qualifier: Option<&str>,
+        name: &str,
+        span: Span,
+    ) -> Result<Option<ResolvedTypeTarget>, SemaError> {
+        if let Some(q) = qualifier {
+            let Some(target_mod) = self.lookup_imported_mod(from_mod, q) else {
+                return Ok(None);
+            };
+            if let Some(&(is_pub, _)) = self.type_defs.get(&(target_mod, name.to_string())) {
+                self.check_visibility(from_mod, target_mod, is_pub, "type", name, span)?;
+                return Ok(Some(ResolvedTypeTarget::Struct(target_mod, name.to_string())));
+            }
+            if let Some(&(is_pub, _)) = self.enum_defs.get(&(target_mod, name.to_string())) {
+                self.check_visibility(from_mod, target_mod, is_pub, "enum", name, span)?;
+                return Ok(Some(ResolvedTypeTarget::Enum(target_mod, name.to_string())));
+            }
+            let mod_name = &self.mod_scopes[target_mod].name;
+            return Err(err(
+                format!("no type `{name}` in module `{mod_name}`"),
+                span,
+            ));
+        }
+
+        // 1. Current module
+        if self.type_defs.contains_key(&(from_mod, name.to_string())) {
+            return Ok(Some(ResolvedTypeTarget::Struct(from_mod, name.to_string())));
+        }
+        if self.enum_defs.contains_key(&(from_mod, name.to_string())) {
+            return Ok(Some(ResolvedTypeTarget::Enum(from_mod, name.to_string())));
+        }
+
+        // 2. Imported item (`use math.Point`)
+        if let Some((owner_mod, orig_name)) = self.mod_scopes[from_mod].imported_items.get(name) {
+            if self.type_defs.contains_key(&(*owner_mod, orig_name.clone())) {
+                return Ok(Some(ResolvedTypeTarget::Struct(*owner_mod, orig_name.clone())));
+            }
+            if self.enum_defs.contains_key(&(*owner_mod, orig_name.clone())) {
+                return Ok(Some(ResolvedTypeTarget::Enum(*owner_mod, orig_name.clone())));
+            }
+        }
+
+        // 3. Prelude
+        if self.type_defs.contains_key(&(PRELUDE_MOD, name.to_string())) {
+            return Ok(Some(ResolvedTypeTarget::Struct(PRELUDE_MOD, name.to_string())));
+        }
+        if self.enum_defs.contains_key(&(PRELUDE_MOD, name.to_string())) {
+            return Ok(Some(ResolvedTypeTarget::Enum(PRELUDE_MOD, name.to_string())));
+        }
+
+        Ok(None)
+    }
+
+    pub(super) fn resolve_fn_target(
+        &self,
+        from_mod: usize,
+        qualifier: Option<&str>,
+        name: &str,
+        span: Span,
+    ) -> Result<Option<(usize, String)>, SemaError> {
+        if let Some(q) = qualifier {
+            let Some(target_mod) = self.lookup_imported_mod(from_mod, q) else {
+                return Ok(None);
+            };
+            if let Some(&(is_pub, _, _)) = self.fn_defs.get(&(target_mod, name.to_string())) {
+                self.check_visibility(from_mod, target_mod, is_pub, "function", name, span)?;
+                return Ok(Some((target_mod, name.to_string())));
+            }
+            let mod_name = &self.mod_scopes[target_mod].name;
+            return Err(err(
+                format!("no function `{name}` in module `{mod_name}`"),
+                span,
+            ));
+        }
+
+        if self.fn_defs.contains_key(&(from_mod, name.to_string())) {
+            return Ok(Some((from_mod, name.to_string())));
+        }
+        if let Some((owner_mod, orig_name)) = self.mod_scopes[from_mod].imported_items.get(name)
+            && self.fn_defs.contains_key(&(*owner_mod, orig_name.clone()))
+        {
+            return Ok(Some((*owner_mod, orig_name.clone())));
+        }
+        if self.fn_defs.contains_key(&(PRELUDE_MOD, name.to_string())) {
+            return Ok(Some((PRELUDE_MOD, name.to_string())));
+        }
+        Ok(None)
+    }
+
+    pub(super) fn resolve_trait_target(
+        &self,
+        from_mod: usize,
+        qualifier: Option<&str>,
+        name: &str,
+        span: Span,
+    ) -> Result<(usize, String), SemaError> {
+        if let Some(q) = qualifier {
+            let target_mod = self
+                .lookup_imported_mod(from_mod, q)
+                .ok_or_else(|| err(format!("unknown module `{q}`"), span))?;
+            if let Some(&(is_pub, _)) = self.trait_defs.get(&(target_mod, name.to_string())) {
+                self.check_visibility(from_mod, target_mod, is_pub, "trait", name, span)?;
+                return Ok((target_mod, name.to_string()));
+            }
+            let mod_name = &self.mod_scopes[target_mod].name;
+            return Err(err(
+                format!("no trait `{name}` in module `{mod_name}`"),
+                span,
+            ));
+        }
+
+        if self.trait_defs.contains_key(&(from_mod, name.to_string())) {
+            return Ok((from_mod, name.to_string()));
+        }
+        if let Some((owner_mod, orig_name)) = self.mod_scopes[from_mod].imported_items.get(name)
+            && self.trait_defs.contains_key(&(*owner_mod, orig_name.clone()))
+        {
+            return Ok((*owner_mod, orig_name.clone()));
+        }
+        if self.trait_defs.contains_key(&(PRELUDE_MOD, name.to_string())) {
+            return Ok((PRELUDE_MOD, name.to_string()));
+        }
+        Err(err(format!("unknown trait `{name}`"), span))
+    }
+
+    pub(super) fn resolve_target_key(
+        &self,
+        from_mod: usize,
+        qualifier: Option<&str>,
+        name: &str,
+        span: Span,
+    ) -> Result<TargetKey, SemaError> {
+        if qualifier.is_none() {
+            match name {
+                "i64" => return Ok(TargetKey::Primitive("i64")),
+                "f64" => return Ok(TargetKey::Primitive("f64")),
+                "usize" => return Ok(TargetKey::Primitive("usize")),
+                "u8" => return Ok(TargetKey::Primitive("u8")),
+                "bool" => return Ok(TargetKey::Primitive("bool")),
+                "Str" => return Ok(TargetKey::Primitive("Str")),
+                _ => {}
+            }
+        }
+        match self.resolve_type_target(from_mod, qualifier, name, span)? {
+            Some(ResolvedTypeTarget::Struct(m, n)) | Some(ResolvedTypeTarget::Enum(m, n)) => {
+                Ok(TargetKey::Named(m, n))
+            }
+            None => Err(err(format!("unknown type `{name}`"), span)),
+        }
+    }
+}

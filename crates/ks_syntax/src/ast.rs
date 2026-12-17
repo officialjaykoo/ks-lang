@@ -24,8 +24,28 @@ pub enum ItemKind {
     Fn(FnDef),
     Type(TypeDef),
     Enum(EnumDef),
+    Trait(TraitDef),
     Impl(ImplDef),
     Use(Vec<String>),
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitMethod {
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub params: Vec<Param>,
+    pub ret_ty: Option<TypeExpr>,
+    pub default_body: Option<Block>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitDef {
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub assoc_types: Vec<String>,
+    pub methods: Vec<TraitMethod>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -44,11 +64,21 @@ pub struct EnumDef {
 }
 
 #[derive(Debug, Clone)]
+pub struct ImplMethod {
+    pub is_pub: bool,
+    pub def: FnDef,
+}
+
+#[derive(Debug, Clone)]
 pub struct ImplDef {
     pub generics: Vec<GenericParam>,
+    pub trait_mod: Option<String>,
+    pub trait_name: Option<String>,
+    pub target_mod: Option<String>,
     pub target: String,
     pub target_args: Vec<TypeArg>,
-    pub methods: Vec<FnDef>,
+    pub assoc_types: Vec<(String, TypeExpr, Span)>,
+    pub methods: Vec<ImplMethod>,
     pub span: Span,
 }
 
@@ -111,6 +141,7 @@ pub struct TypeExpr {
 pub enum TypeExprKind {
     Unit,
     Named {
+        qualifier: Option<String>,
         name: String,
         args: Vec<TypeArg>,
     },
@@ -251,6 +282,7 @@ pub enum PatternKind {
     IntLit(i64),
     BoolLit(bool),
     Variant {
+        mod_name: Option<String>,
         enum_name: Option<String>,
         variant: String,
         bindings: Vec<String>,

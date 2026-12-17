@@ -42,7 +42,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 value,
             } => {
                 let expected = match ty {
-                    Some(t) => Some(self.mono.resolve_type(t, self.subst)?),
+                    Some(t) => Some(self.mono.resolve_type(self.mod_id, t, self.subst)?),
                     None => None,
                 };
                 let val = self.check_expr(value, expected.as_ref())?;
@@ -71,7 +71,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 value,
             } => {
                 let expected = match ty {
-                    Some(t) => Some(self.mono.resolve_type(t, self.subst)?),
+                    Some(t) => Some(self.mono.resolve_type(self.mod_id, t, self.subst)?),
                     None => None,
                 };
                 let val = self.check_expr(value, expected.as_ref())?;

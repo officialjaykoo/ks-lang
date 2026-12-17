@@ -2,8 +2,10 @@ use ks_syntax::{BinOp, Block, Expr, ExprKind, Span, TypeArg, UnaryOp};
 
 use crate::hir::*;
 
+use super::modules::{ResolvedTypeTarget, PRELUDE_MOD};
 use super::moves::try_expr_root_local;
 use super::prelude::prelude_variant;
+use super::traits::binop_operator_trait;
 use super::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
@@ -71,7 +73,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 name,
                 type_args,
                 fields,
-            } => self.check_struct_lit(name, type_args, fields, expected, span),
+            } => self.check_struct_lit(None, name, type_args, fields, expected, span),
             ExprKind::Call {
                 callee,
                 type_args,
@@ -79,6 +81,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             } => {
                 if let Some((ename, vidx)) = prelude_variant(callee) {
                     return self.check_enum_variant_ctor(
+                        PRELUDE_MOD,
                         ename,
                         type_args,
                         vidx,
@@ -87,43 +90,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     );
                 }
-                if !self.mono.fn_defs.contains_key(callee)
-                    && let Some(ename) = self.mono.user_variant_owner.get(callee)
+                if self
+                    .mono
+                    .resolve_fn_target(self.mod_id, None, callee, span)?
+                    .is_none()
+                    && let Some(ename) = self
+                        .mono
+                        .user_variant_owner
+                        .get(&(self.mod_id, callee.clone()))
                 {
                     return Err(err(
                         format!("enum variant `{callee}` must be qualified as `{ename}.{callee}`"),
                         span,
                     ));
                 }
-                self.check_call(callee, type_args, args, expected, span)
+                self.check_call(None, callee, type_args, args, expected, span)
             }
             ExprKind::MethodCall { base, method, args } => {
                 self.check_method_call(base, method, args, expected, span)
             }
-            ExprKind::Unary { op, expr: inner } => {
-                let he = self.check_expr(inner, expected)?;
-                match op {
-                    UnaryOp::Neg => {
-                        if !matches!(he.ty, Ty::F64 | Ty::I64) {
-                            return Err(err("unary `-` requires `f64` or `i64`", span));
-                        }
-                    }
-                    UnaryOp::Not => {
-                        if he.ty != Ty::Bool {
-                            return Err(err("unary `!` requires `bool`", span));
-                        }
-                    }
-                }
-                let ty = he.ty.clone();
-                Ok(HirExpr {
-                    kind: HirExprKind::Unary {
-                        op: *op,
-                        expr: Box::new(he),
-                    },
-                    ty,
-                    span,
-                })
-            }
+            ExprKind::Unary { op, expr: inner } => self.check_unary(*op, inner, expected, span),
             ExprKind::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, expected, span),
             ExprKind::If {
                 cond,
@@ -156,6 +142,66 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
+    fn check_unary(
+        &mut self,
+        op: UnaryOp,
+        inner: &Expr,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        let he = self.check_expr(inner, expected)?;
+        match op {
+            UnaryOp::Neg => {
+                if matches!(he.ty, Ty::F64 | Ty::I64) {
+                    let ty = he.ty.clone();
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Unary {
+                            op,
+                            expr: Box::new(he),
+                        },
+                        ty,
+                        span,
+                    });
+                }
+                let trait_key = (PRELUDE_MOD, "Neg".to_string());
+                if let Some((fid, _)) =
+                    self.mono
+                        .instantiate_trait_method(&trait_key, &he.ty, "neg", Vec::new(), span)?
+                {
+                    let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Fn(fid),
+                            args: vec![HirArg::Value(he)],
+                        },
+                        ty: ret_ty,
+                        span,
+                    });
+                }
+                Err(err(
+                    format!(
+                        "cannot apply unary `-` to `{}` (implement trait `Neg`)",
+                        he.ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    span,
+                ))
+            }
+            UnaryOp::Not => {
+                if he.ty != Ty::Bool {
+                    return Err(err("unary `!` requires `bool`", span));
+                }
+                Ok(HirExpr {
+                    kind: HirExprKind::Unary {
+                        op,
+                        expr: Box::new(he),
+                    },
+                    ty: Ty::Bool,
+                    span,
+                })
+            }
+        }
+    }
+
     fn check_try_expr(&mut self, inner: &Expr, span: Span) -> Result<HirExpr, SemaError> {
         let he = self.check_expr(inner, None)?;
         let Ty::Enum(eid) = he.ty else {
@@ -167,7 +213,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         };
-        let (orig_name, orig_args) = self.mono.enum_origin[eid].clone();
+        let (orig_mod, orig_name, orig_args) = self.mono.enum_origin[eid].clone();
+        if orig_mod != PRELUDE_MOD {
+            return Err(err(
+                format!("`?` requires `Option[T]` or `Result[T, E]`, found `{orig_name}`"),
+                span,
+            ));
+        }
         match orig_name.as_str() {
             "Option" => {
                 let Ty::Enum(ret_eid) = self.ret_ty else {
@@ -176,7 +228,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 };
-                if self.mono.enum_origin[ret_eid].0 != "Option" {
+                if self.mono.enum_origin[ret_eid].0 != PRELUDE_MOD
+                    || self.mono.enum_origin[ret_eid].1 != "Option"
+                {
                     return Err(err(
                         "`?` on `Option` requires enclosing function to return `Option`",
                         span,
@@ -201,8 +255,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 };
-                let (ret_name, ret_args) = self.mono.enum_origin[ret_eid].clone();
-                if ret_name != "Result" {
+                let (ret_mod, ret_name, ret_args) = self.mono.enum_origin[ret_eid].clone();
+                if ret_mod != PRELUDE_MOD || ret_name != "Result" {
                     return Err(err(
                         "`?` on `Result` requires enclosing function to return `Result`",
                         span,
@@ -231,9 +285,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 })
             }
             _ => Err(err(
-                format!(
-                    "`?` requires `Option[T]` or `Result[T, E]`, found `{orig_name}`"
-                ),
+                format!("`?` requires `Option[T]` or `Result[T, E]`, found `{orig_name}`"),
                 span,
             )),
         }
@@ -284,9 +336,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             });
         }
         if let Some((ename, vidx)) = prelude_variant(name) {
-            return self.check_unit_enum_variant(ename, &[], vidx, expected, span);
+            return self.check_unit_enum_variant(PRELUDE_MOD, ename, &[], vidx, expected, span);
         }
-        if let Some(ename) = self.mono.user_variant_owner.get(name) {
+        if let Some(ename) = self
+            .mono
+            .user_variant_owner
+            .get(&(self.mod_id, name.to_string()))
+        {
             return Err(err(
                 format!("enum variant `{name}` must be qualified as `{ename}.{name}`"),
                 span,
@@ -303,23 +359,57 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        let enum_target: Option<(&str, &[TypeArg])> = match &base.kind {
-            ExprKind::Ident(ename) if self.mono.enum_defs.contains_key(ename) => {
-                Some((ename.as_str(), &[]))
+        // 1. `mod.Enum.Variant` or `Enum.Variant` or `Enum[T].Variant`
+        let enum_target: Option<(usize, String, &[TypeArg])> = match &base.kind {
+            ExprKind::Ident(ename) => {
+                if let Some(ResolvedTypeTarget::Enum(em, en)) =
+                    self.mono.resolve_type_target(self.mod_id, None, ename, base.span)?
+                {
+                    Some((em, en, &[]))
+                } else {
+                    None
+                }
             }
-            ExprKind::TypeApp { name, type_args } if self.mono.enum_defs.contains_key(name) => {
-                Some((name.as_str(), type_args.as_slice()))
+            ExprKind::TypeApp { name, type_args } => {
+                if let Some(ResolvedTypeTarget::Enum(em, en)) =
+                    self.mono.resolve_type_target(self.mod_id, None, name, base.span)?
+                {
+                    Some((em, en, type_args.as_slice()))
+                } else {
+                    None
+                }
+            }
+            ExprKind::Field {
+                base: mod_base,
+                field: ename,
+            } => {
+                if let ExprKind::Ident(mname) = &mod_base.kind
+                    && self.mono.lookup_imported_mod(self.mod_id, mname).is_some()
+                {
+                    if let Some(ResolvedTypeTarget::Enum(em, en)) = self.mono.resolve_type_target(
+                        self.mod_id,
+                        Some(mname),
+                        ename,
+                        base.span,
+                    )? {
+                        Some((em, en, &[]))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
             }
             _ => None,
         };
-        if let Some((ename, type_args)) = enum_target {
-            let edef = self.mono.enum_defs[ename];
+        if let Some((em, ename, type_args)) = enum_target {
+            let (_, edef) = self.mono.enum_defs[&(em, ename.clone())];
             let vidx = edef
                 .variants
                 .iter()
                 .position(|v| v.name == field)
                 .ok_or_else(|| err(format!("no variant `{field}` on enum `{ename}`"), span))?;
-            return self.check_unit_enum_variant(ename, type_args, vidx, expected, span);
+            return self.check_unit_enum_variant(em, &ename, type_args, vidx, expected, span);
         }
         let place = self.check_place(expr)?;
         let ty = place.ty.clone();
@@ -466,6 +556,55 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
+
+        // User-defined types dispatch through prelude operator traits (`Add`, `Sub`, ..., `Eq`, `Ord`).
+        if matches!(l.ty, Ty::Struct(_) | Ty::Enum(_)) {
+            if let Some((trait_name, method_name, swap, negate)) = binop_operator_trait(op) {
+                let trait_key = (PRELUDE_MOD, trait_name.to_string());
+                if let Some((fid, _)) = self.mono.instantiate_trait_method(
+                    &trait_key,
+                    &l.ty,
+                    method_name,
+                    Vec::new(),
+                    span,
+                )? {
+                    let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
+                    let args = if swap {
+                        vec![HirArg::Value(r), HirArg::Value(l)]
+                    } else {
+                        vec![HirArg::Value(l), HirArg::Value(r)]
+                    };
+                    let call_expr = HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Fn(fid),
+                            args,
+                        },
+                        ty: ret_ty,
+                        span,
+                    };
+                    if negate {
+                        return Ok(HirExpr {
+                            kind: HirExprKind::Unary {
+                                op: UnaryOp::Not,
+                                expr: Box::new(call_expr),
+                            },
+                            ty: Ty::Bool,
+                            span,
+                        });
+                    }
+                    return Ok(call_expr);
+                }
+                return Err(err(
+                    format!(
+                        "binary operator `{op:?}` is not implemented for `{}` (implement trait `{trait_name}`)",
+                        l.ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    span,
+                ));
+            }
+        }
+
+        // Primitives keep direct LLVM lowering.
         let ty = match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 if !matches!(l.ty, Ty::F64 | Ty::I64 | Ty::Usize | Ty::U8) {

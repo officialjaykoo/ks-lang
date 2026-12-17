@@ -4,18 +4,20 @@ use ks_syntax::{CallArg, FieldInit, Span, TypeArg};
 
 use crate::hir::*;
 
+use super::modules::ResolvedTypeTarget;
 use super::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn check_unit_enum_variant(
         &mut self,
+        enum_mod: usize,
         ename: &str,
         type_args: &[TypeArg],
         vidx: usize,
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        let edef = self.mono.enum_defs[ename];
+        let (_, edef) = self.mono.enum_defs[&(enum_mod, ename.to_string())];
         let vname = edef.variants[vidx].name.clone();
         if !edef.variants[vidx].fields.is_empty() {
             return Err(err(
@@ -24,13 +26,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let resolved_args = if !type_args.is_empty() {
-            self.mono.resolve_type_args(type_args, self.subst)?
+            self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?
         } else if edef.generics.is_empty() {
             Vec::new()
         } else if let Some(Ty::Enum(exp_eid)) = expected
-            && self.mono.enum_origin[*exp_eid].0 == ename
+            && self.mono.enum_origin[*exp_eid].0 == enum_mod
+            && self.mono.enum_origin[*exp_eid].1 == ename
         {
-            self.mono.enum_origin[*exp_eid].1.clone()
+            self.mono.enum_origin[*exp_eid].2.clone()
         } else {
             return Err(err(
                 format!(
@@ -39,7 +42,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         };
-        let eid = self.mono.instantiate_enum(ename, resolved_args, span)?;
+        let eid = self
+            .mono
+            .instantiate_enum(enum_mod, ename, resolved_args, span)?;
         Ok(HirExpr {
             kind: HirExprKind::EnumLit {
                 enum_id: eid,
@@ -53,24 +58,29 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn check_struct_lit(
         &mut self,
+        qualifier: Option<&str>,
         name: &str,
         type_args: &[TypeArg],
         fields: &[FieldInit],
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        if let Some(&tdef) = self.mono.type_defs.get(name) {
+        if let Some(ResolvedTypeTarget::Struct(smod, sname)) =
+            self.mono.resolve_type_target(self.mod_id, qualifier, name, span)?
+        {
+            let (_, tdef) = self.mono.type_defs[&(smod, sname.clone())];
             let resolved_args = if !type_args.is_empty() {
-                self.mono.resolve_type_args(type_args, self.subst)?
+                self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?
             } else if tdef.generics.is_empty() {
                 Vec::new()
             } else {
                 let gnames: Vec<String> = tdef.generics.iter().map(|g| g.name.clone()).collect();
                 let mut inferred = HashMap::new();
                 if let Some(Ty::Struct(exp_sid)) = expected
-                    && self.mono.struct_origin[*exp_sid].0 == name
+                    && self.mono.struct_origin[*exp_sid].0 == smod
+                    && self.mono.struct_origin[*exp_sid].1 == sname
                 {
-                    for (gp, ty) in gnames.iter().zip(self.mono.struct_origin[*exp_sid].1.iter()) {
+                    for (gp, ty) in gnames.iter().zip(self.mono.struct_origin[*exp_sid].2.iter()) {
                         inferred.insert(gp.clone(), ty.clone());
                     }
                 }
@@ -86,7 +96,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     let ty = inferred.remove(gp).ok_or_else(|| {
                         err(
                             format!(
-                                "cannot infer type parameter `{gp}` for `{name}`; specify it explicitly"
+                                "cannot infer type parameter `{gp}` for `{sname}`; specify it explicitly"
                             ),
                             span,
                         )
@@ -95,9 +105,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 out
             };
-            let sid = self.mono.instantiate_struct(name, resolved_args, span)?;
+            let sid = self
+                .mono
+                .instantiate_struct(smod, &sname, resolved_args, span)?;
             let expected_fields = self.mono.structs[sid].fields.clone();
-            let ordered = self.check_named_fields(name, &expected_fields, fields, span)?;
+            let ordered = self.check_named_fields(&sname, &expected_fields, fields, span)?;
             return Ok(HirExpr {
                 kind: HirExprKind::StructLit {
                     struct_id: sid,
@@ -107,7 +119,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             });
         }
-        if let Some(ename) = self.mono.user_variant_owner.get(name) {
+        if qualifier.is_none()
+            && let Some(ename) = self
+                .mono
+                .user_variant_owner
+                .get(&(self.mod_id, name.to_string()))
+        {
             return Err(err(
                 format!("enum variant `{name}` must be qualified as `{ename}.{name}`"),
                 span,
@@ -118,6 +135,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn check_enum_variant_ctor(
         &mut self,
+        enum_mod: usize,
         ename: &str,
         type_args: &[TypeArg],
         vidx: usize,
@@ -125,19 +143,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        let edef = self.mono.enum_defs[ename];
+        let (_, edef) = self.mono.enum_defs[&(enum_mod, ename.to_string())];
         let vdef = &edef.variants[vidx];
         let resolved_args = if !type_args.is_empty() {
-            self.mono.resolve_type_args(type_args, self.subst)?
+            self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?
         } else if edef.generics.is_empty() {
             Vec::new()
         } else {
             let gnames: Vec<String> = edef.generics.iter().map(|g| g.name.clone()).collect();
             let mut inferred = HashMap::new();
             if let Some(Ty::Enum(exp_eid)) = expected
-                && self.mono.enum_origin[*exp_eid].0 == ename
+                && self.mono.enum_origin[*exp_eid].0 == enum_mod
+                && self.mono.enum_origin[*exp_eid].1 == ename
             {
-                for (gp, ty) in gnames.iter().zip(self.mono.enum_origin[*exp_eid].1.iter()) {
+                for (gp, ty) in gnames.iter().zip(self.mono.enum_origin[*exp_eid].2.iter()) {
                     inferred.insert(gp.clone(), ty.clone());
                 }
             }
@@ -148,7 +167,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     vdef.fields.get(pos)
                 };
                 if let Some(fdef) = fdef {
-                    let hint = self.mono.resolve_type(&fdef.ty, &inferred).ok();
+                    let hint = self.mono.resolve_type(enum_mod, &fdef.ty, &inferred).ok();
                     let aty = self.peek_expr_type_with_hint(&arg.expr, hint.as_ref())?;
                     self.mono
                         .unify_type_expr(&fdef.ty, &aty, &gnames, &mut inferred);
@@ -169,7 +188,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             out
         };
-        let eid = self.mono.instantiate_enum(ename, resolved_args, span)?;
+        let eid = self
+            .mono
+            .instantiate_enum(enum_mod, ename, resolved_args, span)?;
         self.check_variant_call(eid, vidx, args, span)
     }
 

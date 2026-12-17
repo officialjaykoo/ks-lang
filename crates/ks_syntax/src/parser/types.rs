@@ -29,9 +29,16 @@ impl Parser {
                     span: tok.span.merge(end),
                 })
             }
-            TokenKind::Ident(name) => {
+            TokenKind::Ident(first) => {
                 self.bump();
                 let mut end = tok.span;
+                let (qualifier, name) = if self.eat(&TokenKind::Dot) {
+                    let (second, s_span) = self.expect_ident()?;
+                    end = s_span;
+                    (Some(first), second)
+                } else {
+                    (None, first)
+                };
                 let mut args = Vec::new();
                 if self.eat(&TokenKind::LBracket) {
                     let (parsed_args, rbracket_span) = self.parse_type_arg_list()?;
@@ -39,7 +46,11 @@ impl Parser {
                     end = rbracket_span;
                 }
                 Ok(TypeExpr {
-                    kind: TypeExprKind::Named { name, args },
+                    kind: TypeExprKind::Named {
+                        qualifier,
+                        name,
+                        args,
+                    },
                     span: tok.span.merge(end),
                 })
             }

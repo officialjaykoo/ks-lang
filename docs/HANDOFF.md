@@ -4,19 +4,18 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 1, milestone 7 done (2026-12-17).**
-  - Reorganized `ks_syntax/src/parser/`, `ks_sema/src/check/`, and `ks_codegen/src/lower/` into feature modules (every file <= 703 lines; committed separately as `1e3bc40`).
-  - Recorded milestone 6 decisions in `docs/DECISIONS.md` and `docs/SPEC.md` and enforced qualified enum variants for user enums (`Shape.Circle(r: 5)`, `Shape.Empty`) with qualified suggestions on error, while allowing prelude `Some`, `None`, `Ok`, `Err` unqualified.
-  - Implemented demand-driven monomorphized generics (`fn f[T]`, generic `type`/`enum`/`impl`, explicit & inferred type arguments), `Option[T]` / `Result[T, E]` as ordinary generic enums in a built-in prelude with postfix `?`, and tuples `(A, B)` (literals, `.0`/`.1` indexing, mutation, destructuring, `match` patterns).
-  - All 19 stage 1 tests pass and all three benchmarks show no regression (`nbody` `0.8507×`, `spectral-norm` `0.3437×` / `1.0001×` 1t, `fannkuch-redux` `0.2201×` / `1.1365×` 1t).
-- **Remaining in stage 1:** traits with associated types (plus operator traits / trait bounds), multi-file modules (`use`), and `Io` trait with `BlockingIo`.
-- Tests: `cargo test -p ksc --test smoke` (1), `--test stage1_nbody` (5), `--test stage1_bench` (5), `--test stage1_features` (7), `--test stage1_generics` (2) — all pass.
+- **Stage 1, milestone 8 done (2026-12-17).**
+  - Implemented traits: `trait` declarations, `impl Trait for Type`, default methods (inherited and overridable), associated types (`type Item`, `I.Item` projections), generic trait bounds (`fn f[T: Ord](a: T, b: T)`), static dispatch through the monomorphizer, operator traits (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`) for user types with direct LLVM lowering preserved for primitives, global coherence (one impl per `(Trait, Type)`), and Rust-style package-level orphan rule (recorded in `docs/DECISIONS.md` and `docs/DESIGN.md` §8).
+  - Implemented multi-file modules: one `.ks` file = one module, `use` imports (`use foo`, `use sub.bar`, `use foo.Item`), `pub` visibility (private by default for items and inherent methods), cross-module name mangling, and root-file module graph loading in `ksc build/run/test` with per-file `ariadne` diagnostics.
+  - Every Rust source file in `crates/` is <= 713 lines. Added `stage1_traits.rs` (4 tests) and `stage1_modules.rs` (2 tests); all related tests pass (no benchmarks run this milestone per plan).
+- **Remaining in stage 1:** `Io` trait with `BlockingIo` (and remaining primitive integer/float/char widths like `i32`/`f32`/`char` if needed before stage 2).
+- Tests: `cargo test -p ksc --test smoke` (1), `--test stage1_nbody` (5), `--test stage1_bench` (5), `--test stage1_features` (7), `--test stage1_generics` (2), `--test stage1_traits` (4), `--test stage1_modules` (2) — all pass.
 - `docs/SPEC.md`, `docs/DECISIONS.md`, and `docs/DESIGN.md` §8 are up to date.
 - Toolchain: Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps
 
-1. Stage 1, milestone 8: traits with associated types (and trait bounds / operator traits), multi-file modules (`use`), and `Io` trait with `BlockingIo`.
+1. Stage 1, milestone 9 (final stage 1 milestone): `Io` trait with `BlockingIo` (and any remaining stage 1 primitives like `i32`/`f32`/`char` and `Index` operator trait).
 2. Stage 2: heap containers (`List`, `Map`, `Box`), `String`/`Str`, `Drop`/`defer`, `region`, `Pool`, `par for` (closes the multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), and `aliasing-kernel`.
 3. Stage 3: performance constructs (`vector for`, `Vec[T, N]`, `@soa`, `@cold`, `@align`, `@relaxed`), Rust-style niche layout optimization for `Option`/enums, SSO benchmark, `EpollIo`/`KqueueIo`.
 4. Allocator benchmark: mimalloc vs. the system allocator, using binary-trees and the hashmap benchmark in Rust.
@@ -35,6 +34,16 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 1, milestone 8 — traits, operator traits, coherence, and multi-file modules
+- **Traits (`ks_sema/src/check/traits.rs`, `prelude.rs`, `ks_syntax/src/parser/items.rs`):**
+  - Added `trait` declarations (required methods, default methods, associated types), `impl Trait for Type` (with `type Item = ...` bindings, `Self` substitution, default method inheritance/override, and `T.Item` projections), and generic trait bounds (`fn f[T: Ord]`) checked during monomorphization with zero-cost static dispatch.
+  - Added prelude operator traits (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`) so `+ - * / % == != < <= > >=` and unary `-` on user types dispatch statically through trait impls (`Eq` derives `!=`, `Ord` requires `lt` and derives `<=`/`>`/`>=`), while primitives retain direct LLVM lowering and satisfy operator trait bounds.
+  - Enforced global coherence (at most one `impl Trait for Type` per `(Trait, Type)`) and Rust RFC 2451 package-level orphan rule (recorded in `docs/DECISIONS.md` and `docs/DESIGN.md` §8).
+- **Multi-file modules (`ks_sema/src/loader.rs`, `ks_sema/src/check/modules.rs`, `crates/ksc/src/main.rs`):**
+  - Added recursive root-file module loader (`use foo` -> `foo.ks` or `foo/mod.ks`, `use sub.bar` -> `sub/bar.ks`, `use foo.Item` -> item import from `foo.ks`) wired into `ksc build/run/test` with per-file `ariadne` error reporting.
+  - Enforced private-by-default visibility (`pub` required to export functions, types, enums, traits, and inherent methods across modules) with clear diagnostics for missing or private items, and module-prefixed name mangling so sibling modules can have private helpers with identical names.
+- **Tests:** Added `crates/ksc/tests/stage1_traits.rs` (4 tests: end-to-end traits/defaults/assoc types/bounds/operators + rejection tests for bounds, missing methods/assoc types, coherence, orphan rule) and `crates/ksc/tests/stage1_modules.rs` (2 tests: multi-file `ksc test`/`ksc run` + rejection tests for missing/private modules, functions, types, and methods). All related tests pass (`stage1_features`, `stage1_generics`, `stage1_traits`, `stage1_modules`). No benchmarks run this milestone.
 
 ### 2026-12-17: stage 1, milestone 7 — module split, M6 decisions, generics, Option/Result/?, tuples
 - **Step 1 (refactor, commit `1e3bc40`):** Split `ks_syntax/src/parser.rs`, `ks_sema/src/check.rs`, and `ks_codegen/src/lower.rs` into feature modules (`parser/{mod,items,types,patterns,exprs}`, `check/{mod,items,stmts,exprs,ctors,methods,moves,patterns,mono,prelude}`, `lower/{mod,types,control,exprs,enums,harness}`). Every file is now <= 703 lines. All existing tests passed and benchmarks stayed within noise (`nbody` `0.8405×`, `spectral-norm` `0.3677×` / `0.9919×` 1t, `fannkuch-redux` `0.2207×` / `1.1358×` 1t).
