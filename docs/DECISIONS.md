@@ -1,0 +1,33 @@
+# KS-Lang Decision Record
+
+Each line is a decision J made or accepted, with its date and reason. Newest at the bottom.
+
+## Rule for reopening
+
+A decision here is not reopened because an implementation is hard or another design looks nicer. It is reopened only when:
+- a benchmark in `docs/BENCH.md` shows it costs speed (with numbers from the same run), or
+- it makes a feature in `docs/SCOPE.md` impossible to build.
+
+To reopen: write the evidence in HANDOFF.md and ask J. Only J changes this file's decisions. When J agrees, add a new line that says what replaced what and why; never edit or delete an old line.
+
+## Decisions
+
+| Date | Decision | Reason |
+| --- | --- | --- |
+| 2026-12-17 | Goal: runtime speed only; beat Rust, measured as x-times Rust in the same run | The one goal the project is judged by |
+| 2026-12-17 | Own syntax, not TypeScript or any other language's | Borrowed syntax carried its semantics and limits (lesson from marmot) |
+| 2026-12-17 | LLVM backend; compiler written in Rust; CLI `ksc`; file extension `.ks` | Same optimizer as Rust, so wins come from language rules, not backend quality |
+| 2026-12-17 | Mutable value semantics (Hylo style): move by default, `.copy()` explicit, `let`/`inout`/`sink` | Removes aliasing so every pointer is `noalias`; no lifetimes needed |
+| 2026-12-17 | References are second-class: never stored or returned | Same reason; also removes the borrow checker's hardest parts |
+| 2026-12-17 | No GC, no implicit reference counting; `Rc`/`Arc` explicit with copy-on-write | Predictable cost |
+| 2026-12-17 | `region r { }` and `Pool[T]` built in | Fast allocation for trees and graphs without pointers |
+| 2026-12-17 | panic = abort; no exceptions; `Result` and `?` | No unwinding cost |
+| 2026-12-17 | Naming: cost in the name (noun O(1), verb in place, past participle new value, `as_`/`to_`/`into_`/`try_`/`_unchecked`/`par_`) | Cost readable from code; regular for AI to write |
+| 2026-12-17 | Structured concurrency only: `task_group`, no detached tasks | Tasks can borrow; no `'static`/`Arc` forcing |
+| 2026-12-17 | Async: no `async fn`; I/O functions take `io: Io`; fixed-size task frames, no `Pin` | No function coloring, no per-task heap |
+| 2026-12-17 | Io backends: BlockingIo (1), IocpIo and UringIo (2), EpollIo and KqueueIo (3), WasiIo (5) | Windows first: dev PC is Windows |
+| 2026-12-17 | Strings: always UTF-8; `String`/`Str`; `byte_len()`, no `len()`; byte slicing | No hidden O(n) |
+| 2026-12-17 | Closures non-escaping by default; `Box[fn(..)]` to escape | No hidden allocation |
+| 2026-12-17 | Feature parity with Rust, minus lifetimes, macros, inheritance, exceptions, null, GC (`docs/SCOPE.md`) | J: "Rust 만큼" |
+| 2026-12-17 | Benchmark suite and gates in `docs/BENCH.md` | The suite is the use case (marmot folded for lack of one) |
+| 2026-12-17 | Development moves from Claude Code to Gemini CLI; `AGENTS.md` is the shared rules file | Claude weekly limit used up |

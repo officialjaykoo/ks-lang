@@ -124,7 +124,7 @@ fn main() -> Result[(), Error] {
   - Floats: `f32 f64` (default `f64` for float literals; fast math is enabled only via `@relaxed`).
   - Other primitives: `bool`, `char` (one Unicode scalar, 4 bytes), and the unit type `()`.
 - **Compound value types:** `Array[T, N]` (fixed array with `comptime N`, using generic notation to avoid semicolons; `Copy` if `T` is `Copy`) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
-- **`Copy` and `Drop`:** `Copy` types (primitives, `Array[T, N]` of `Copy` elements, tuples of `Copy` elements, and small structs with no heap ownership) copy implicitly. Everything else moves. A `Drop` type cannot be `Copy`.
+- **`Copy`, `Copyable`, and `Drop`:** `Copy` is the implicit bit-copy marker for small types (primitives, `Array[T, N]` of `Copy` elements, tuples of `Copy` elements, and small structs with no heap ownership). Everything else moves. Explicit deep copy uses `.copy()` from the `Copyable` trait; there is no `Clone`. A `Drop` type cannot be `Copy`.
 - **Standard containers:** `List[T]`, `Map[K, V]`, `Box[T]`, `Rc[T]`, `Arc[T]`, `Pool[T]`, `Option[T]`, `Result[T, E]`.
 - **Second-class views:** `Slice[T]` (read) and `SliceMut[T]` (mutate), obtained via `list.as_slice()` or `list[a..b]`. They can be passed as parameters, but cannot be stored or returned. `Str` is also second-class; struct fields use `String`.
 - **SIMD vector types** are portable, parameterized by element type and lane count. The exact spelling is decided in stage 3; the owner's draft writes `vec<f32, 8>`, which in KS-Lang bracket syntax would be `Vec[f32, 8]`.
@@ -173,7 +173,7 @@ Prohibitions:
 The default is value semantics. There is no GC and no default reference counting. Memory is freed at the moment a scope ends, in a defined order.
 
 1. **Values.** Every variable holds a value. Assignment moves, and using a variable after it has been moved is a compile error. Only small types with the `Copy` trait copy implicitly: numbers and small structs with no pointers.
-2. **Deep copies are explicit.** A value that owns heap memory is copied only with `x.copy()`. There is no implicit deep copy.
+2. **Deep copies are explicit.** A value that owns heap memory is copied only with `x.copy()` (from the `Copyable` trait). There is no implicit deep copy and no `Clone`.
 3. **Three parameter conventions.** `let` (the default, read-only), `inout` (exclusive mutation) and `sink` (takes ownership). The compiler chooses whether a value is passed in registers or by pointer.
 4. **References are second-class.** A reference cannot be stored in a struct or returned, so no lifetime annotations are needed. `Slice[T]` (read) and `SliceMut[T]` (mutate) — obtained via `list.as_slice()` or `list[a..b]` — as well as `Str` (§10) and subscript `list[i]` / `as_` views, can be passed as parameters or used in place without copying, but cannot be stored or returned. Struct fields use owned types such as `String` or `List[T]`.
 5. **Exclusivity.** In one call, an `inout` argument may not overlap any other argument. The compiler proves this at compile time; if it cannot, that is a compile error. Two elements of the same array are handled by methods such as `swap(i, j)`.
