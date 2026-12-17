@@ -205,10 +205,25 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(self.ctx.i8_type().const_int(*v as u64, false).into()))
             }
             HirExprKind::UsizeLit(v) => Ok(Some(self.ctx.i64_type().const_int(*v, false).into())),
-            HirExprKind::FloatLit(v) => Ok(Some(self.ctx.f64_type().const_float(*v).into())),
+            HirExprKind::IntVal(v) => {
+                let it = self.lower_ty(&expr.ty).into_int_type();
+                let val = if expr.ty.int_bits() == Some(128) {
+                    it.const_int_arbitrary_precision(&[*v as u64, (*v >> 64) as u64])
+                } else {
+                    it.const_int(*v as u64, expr.ty.is_signed_int())
+                };
+                Ok(Some(val.into()))
+            }
+            HirExprKind::FloatLit(v) => {
+                let ft = self.lower_ty(&expr.ty).into_float_type();
+                Ok(Some(ft.const_float(*v).into()))
+            }
             HirExprKind::BoolLit(v) => Ok(Some(
                 self.ctx.bool_type().const_int(*v as u64, false).into(),
             )),
+            HirExprKind::CharLit(c) => {
+                Ok(Some(self.ctx.i32_type().const_int(*c as u64, false).into()))
+            }
             HirExprKind::StrLit(s) => {
                 let g = self
                     .builder
@@ -253,25 +268,38 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 ret_enum_id,
                 is_result,
             } => self.lower_try(&expr.ty, inner, *ok_variant, *err_variant, *ret_enum_id, *is_result),
-            HirExprKind::Cast { expr: inner, to } => self.lower_cast(inner, to),
+            HirExprKind::Cast {
+                expr: inner,
+                to,
+                kind,
+            } => self.lower_cast(inner, to, *kind),
+            HirExprKind::TryCast {
+                expr: inner,
+                to,
+                option_enum_id,
+            } => self.lower_try_cast(inner, to, *option_enum_id),
             HirExprKind::Unary { op, expr: inner } => {
                 let v = self.lower_expr(inner)?.unwrap();
                 match op {
-                    UnaryOp::Neg => match inner.ty {
-                        Ty::F64 => Ok(Some(
-                            self.builder
-                                .build_float_neg(v.into_float_value(), "fneg")
-                                .map_err(b_err)?
-                                .into(),
-                        )),
-                        Ty::I64 => Ok(Some(
-                            self.builder
-                                .build_int_neg(v.into_int_value(), "ineg")
-                                .map_err(b_err)?
-                                .into(),
-                        )),
-                        _ => unreachable!(),
-                    },
+                    UnaryOp::Neg => {
+                        if inner.ty.is_float() {
+                            Ok(Some(
+                                self.builder
+                                    .build_float_neg(v.into_float_value(), "fneg")
+                                    .map_err(b_err)?
+                                    .into(),
+                            ))
+                        } else if inner.ty.is_int() {
+                            Ok(Some(
+                                self.builder
+                                    .build_int_neg(v.into_int_value(), "ineg")
+                                    .map_err(b_err)?
+                                    .into(),
+                            ))
+                        } else {
+                            unreachable!()
+                        }
+                    }
                     UnaryOp::Not => Ok(Some(
                         self.builder
                             .build_not(v.into_int_value(), "not")
@@ -281,7 +309,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
             }
             HirExprKind::Binary { op, lhs, rhs } => self.lower_binary(*op, lhs, rhs),
-            HirExprKind::Call { callee, args } => self.lower_call(callee, args),
+            HirExprKind::Call { callee, args } => self.lower_call(callee, args, &expr.ty),
             HirExprKind::If {
                 cond,
                 then_block,
@@ -322,53 +350,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    fn lower_cast(
-        &mut self,
-        inner: &HirExpr,
-        to: &Ty,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let v = self.lower_expr(inner)?.unwrap();
-        let res: BasicValueEnum<'ctx> = match (&inner.ty, to) {
-            (Ty::I64, Ty::F64) => self
-                .builder
-                .build_signed_int_to_float(v.into_int_value(), self.ctx.f64_type(), "sitofp")
-                .map_err(b_err)?
-                .into(),
-            (Ty::Usize | Ty::U8, Ty::F64) => self
-                .builder
-                .build_unsigned_int_to_float(v.into_int_value(), self.ctx.f64_type(), "uitofp")
-                .map_err(b_err)?
-                .into(),
-            (Ty::F64, Ty::I64) => self
-                .builder
-                .build_float_to_signed_int(v.into_float_value(), self.ctx.i64_type(), "fptosi")
-                .map_err(b_err)?
-                .into(),
-            (Ty::F64, Ty::Usize) => self
-                .builder
-                .build_float_to_unsigned_int(v.into_float_value(), self.ctx.i64_type(), "fptoui")
-                .map_err(b_err)?
-                .into(),
-            (Ty::F64, Ty::U8) => self
-                .builder
-                .build_float_to_unsigned_int(v.into_float_value(), self.ctx.i8_type(), "fptoui8")
-                .map_err(b_err)?
-                .into(),
-            (Ty::U8, Ty::I64 | Ty::Usize) => self
-                .builder
-                .build_int_z_extend(v.into_int_value(), self.ctx.i64_type(), "zext")
-                .map_err(b_err)?
-                .into(),
-            (Ty::I64 | Ty::Usize, Ty::U8) => self
-                .builder
-                .build_int_truncate(v.into_int_value(), self.ctx.i8_type(), "trunc")
-                .map_err(b_err)?
-                .into(),
-            _ => v,
-        };
-        Ok(Some(res))
-    }
-
     fn lower_binary(
         &mut self,
         op: BinOp,
@@ -377,68 +358,65 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let l = self.lower_expr(lhs)?.unwrap();
         let r = self.lower_expr(rhs)?.unwrap();
-        let res: BasicValueEnum<'ctx> = match lhs.ty {
-            Ty::F64 => {
-                let lf = l.into_float_value();
-                let rf = r.into_float_value();
-                match op {
-                    BinOp::Add => self.builder.build_float_add(lf, rf, "fadd").map_err(b_err)?.into(),
-                    BinOp::Sub => self.builder.build_float_sub(lf, rf, "fsub").map_err(b_err)?.into(),
-                    BinOp::Mul => self.builder.build_float_mul(lf, rf, "fmul").map_err(b_err)?.into(),
-                    BinOp::Div => self.builder.build_float_div(lf, rf, "fdiv").map_err(b_err)?.into(),
-                    BinOp::Rem => self.builder.build_float_rem(lf, rf, "frem").map_err(b_err)?.into(),
-                    BinOp::Eq => self.builder.build_float_compare(FloatPredicate::OEQ, lf, rf, "feq").map_err(b_err)?.into(),
-                    BinOp::Ne => self.builder.build_float_compare(FloatPredicate::ONE, lf, rf, "fne").map_err(b_err)?.into(),
-                    BinOp::Lt => self.builder.build_float_compare(FloatPredicate::OLT, lf, rf, "flt").map_err(b_err)?.into(),
-                    BinOp::Le => self.builder.build_float_compare(FloatPredicate::OLE, lf, rf, "fle").map_err(b_err)?.into(),
-                    BinOp::Gt => self.builder.build_float_compare(FloatPredicate::OGT, lf, rf, "fgt").map_err(b_err)?.into(),
-                    BinOp::Ge => self.builder.build_float_compare(FloatPredicate::OGE, lf, rf, "fge").map_err(b_err)?.into(),
-                    _ => unreachable!(),
-                }
+        let res: BasicValueEnum<'ctx> = if lhs.ty.is_float() {
+            let lf = l.into_float_value();
+            let rf = r.into_float_value();
+            match op {
+                BinOp::Add => self.builder.build_float_add(lf, rf, "fadd").map_err(b_err)?.into(),
+                BinOp::Sub => self.builder.build_float_sub(lf, rf, "fsub").map_err(b_err)?.into(),
+                BinOp::Mul => self.builder.build_float_mul(lf, rf, "fmul").map_err(b_err)?.into(),
+                BinOp::Div => self.builder.build_float_div(lf, rf, "fdiv").map_err(b_err)?.into(),
+                BinOp::Rem => self.builder.build_float_rem(lf, rf, "frem").map_err(b_err)?.into(),
+                BinOp::Eq => self.builder.build_float_compare(FloatPredicate::OEQ, lf, rf, "feq").map_err(b_err)?.into(),
+                BinOp::Ne => self.builder.build_float_compare(FloatPredicate::ONE, lf, rf, "fne").map_err(b_err)?.into(),
+                BinOp::Lt => self.builder.build_float_compare(FloatPredicate::OLT, lf, rf, "flt").map_err(b_err)?.into(),
+                BinOp::Le => self.builder.build_float_compare(FloatPredicate::OLE, lf, rf, "fle").map_err(b_err)?.into(),
+                BinOp::Gt => self.builder.build_float_compare(FloatPredicate::OGT, lf, rf, "fgt").map_err(b_err)?.into(),
+                BinOp::Ge => self.builder.build_float_compare(FloatPredicate::OGE, lf, rf, "fge").map_err(b_err)?.into(),
+                _ => unreachable!(),
             }
-            Ty::I64 | Ty::Usize | Ty::U8 => {
-                let li = l.into_int_value();
-                let ri = r.into_int_value();
-                let unsigned = matches!(lhs.ty, Ty::Usize | Ty::U8);
-                match op {
-                    BinOp::Add => self.builder.build_int_add(li, ri, "add").map_err(b_err)?.into(),
-                    BinOp::Sub => self.builder.build_int_sub(li, ri, "sub").map_err(b_err)?.into(),
-                    BinOp::Mul => self.builder.build_int_mul(li, ri, "mul").map_err(b_err)?.into(),
-                    BinOp::Div => if unsigned {
-                        self.builder.build_int_unsigned_div(li, ri, "udiv")
-                    } else {
-                        self.builder.build_int_signed_div(li, ri, "sdiv")
-                    }
-                    .map_err(b_err)?
-                    .into(),
-                    BinOp::Rem => if unsigned {
-                        self.builder.build_int_unsigned_rem(li, ri, "urem")
-                    } else {
-                        self.builder.build_int_signed_rem(li, ri, "srem")
-                    }
-                    .map_err(b_err)?
-                    .into(),
-                    BinOp::Eq => self.builder.build_int_compare(IntPredicate::EQ, li, ri, "eq").map_err(b_err)?.into(),
-                    BinOp::Ne => self.builder.build_int_compare(IntPredicate::NE, li, ri, "ne").map_err(b_err)?.into(),
-                    BinOp::Lt => self.builder.build_int_compare(if unsigned { IntPredicate::ULT } else { IntPredicate::SLT }, li, ri, "lt").map_err(b_err)?.into(),
-                    BinOp::Le => self.builder.build_int_compare(if unsigned { IntPredicate::ULE } else { IntPredicate::SLE }, li, ri, "le").map_err(b_err)?.into(),
-                    BinOp::Gt => self.builder.build_int_compare(if unsigned { IntPredicate::UGT } else { IntPredicate::SGT }, li, ri, "gt").map_err(b_err)?.into(),
-                    BinOp::Ge => self.builder.build_int_compare(if unsigned { IntPredicate::UGE } else { IntPredicate::SGE }, li, ri, "ge").map_err(b_err)?.into(),
-                    _ => unreachable!(),
+        } else if lhs.ty.is_int() || lhs.ty == Ty::Char {
+            let li = l.into_int_value();
+            let ri = r.into_int_value();
+            let unsigned = lhs.ty.is_unsigned_int() || lhs.ty == Ty::Char;
+            match op {
+                BinOp::Add => self.builder.build_int_add(li, ri, "add").map_err(b_err)?.into(),
+                BinOp::Sub => self.builder.build_int_sub(li, ri, "sub").map_err(b_err)?.into(),
+                BinOp::Mul => self.builder.build_int_mul(li, ri, "mul").map_err(b_err)?.into(),
+                BinOp::Div => if unsigned {
+                    self.builder.build_int_unsigned_div(li, ri, "udiv")
+                } else {
+                    self.builder.build_int_signed_div(li, ri, "sdiv")
                 }
-            }
-            Ty::Bool => {
-                let lb = l.into_int_value();
-                let rb = r.into_int_value();
-                match op {
-                    BinOp::And => self.builder.build_and(lb, rb, "and").map_err(b_err)?.into(),
-                    BinOp::Or => self.builder.build_or(lb, rb, "or").map_err(b_err)?.into(),
-                    BinOp::Eq => self.builder.build_int_compare(IntPredicate::EQ, lb, rb, "eq").map_err(b_err)?.into(),
-                    BinOp::Ne => self.builder.build_int_compare(IntPredicate::NE, lb, rb, "ne").map_err(b_err)?.into(),
-                    _ => unreachable!(),
+                .map_err(b_err)?
+                .into(),
+                BinOp::Rem => if unsigned {
+                    self.builder.build_int_unsigned_rem(li, ri, "urem")
+                } else {
+                    self.builder.build_int_signed_rem(li, ri, "srem")
                 }
+                .map_err(b_err)?
+                .into(),
+                BinOp::Eq => self.builder.build_int_compare(IntPredicate::EQ, li, ri, "eq").map_err(b_err)?.into(),
+                BinOp::Ne => self.builder.build_int_compare(IntPredicate::NE, li, ri, "ne").map_err(b_err)?.into(),
+                BinOp::Lt => self.builder.build_int_compare(if unsigned { IntPredicate::ULT } else { IntPredicate::SLT }, li, ri, "lt").map_err(b_err)?.into(),
+                BinOp::Le => self.builder.build_int_compare(if unsigned { IntPredicate::ULE } else { IntPredicate::SLE }, li, ri, "le").map_err(b_err)?.into(),
+                BinOp::Gt => self.builder.build_int_compare(if unsigned { IntPredicate::UGT } else { IntPredicate::SGT }, li, ri, "gt").map_err(b_err)?.into(),
+                BinOp::Ge => self.builder.build_int_compare(if unsigned { IntPredicate::UGE } else { IntPredicate::SGE }, li, ri, "ge").map_err(b_err)?.into(),
+                _ => unreachable!(),
             }
-            _ => unreachable!(),
+        } else if lhs.ty == Ty::Bool {
+            let lb = l.into_int_value();
+            let rb = r.into_int_value();
+            match op {
+                BinOp::And => self.builder.build_and(lb, rb, "and").map_err(b_err)?.into(),
+                BinOp::Or => self.builder.build_or(lb, rb, "or").map_err(b_err)?.into(),
+                BinOp::Eq => self.builder.build_int_compare(IntPredicate::EQ, lb, rb, "eq").map_err(b_err)?.into(),
+                BinOp::Ne => self.builder.build_int_compare(IntPredicate::NE, lb, rb, "ne").map_err(b_err)?.into(),
+                _ => unreachable!(),
+            }
+        } else {
+            unreachable!()
         };
         Ok(Some(res))
     }
@@ -447,9 +425,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         &mut self,
         callee: &HirCallee,
         args: &[HirArg],
+        ret_ty: &Ty,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         match callee {
-            HirCallee::Builtin(b) => self.lower_builtin_call(b, args),
+            HirCallee::Builtin(b) => self.lower_builtin_call(b, args, ret_ty),
             HirCallee::Fn(fid) => {
                 let fn_val = self.fn_values[*fid];
                 let hir_fn = &self.hir.functions[*fid];
@@ -500,6 +479,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         &mut self,
         builtin: &Builtin,
         args: &[HirArg],
+        ret_ty: &Ty,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         match builtin {
             Builtin::Sqrt => {
@@ -615,6 +595,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::ArgI64 => self.lower_arg_i64(args),
+            Builtin::IoPrintln => self.lower_io_println(args),
+            Builtin::IoWriteFile => self.lower_io_write_file(args),
+            Builtin::IoReadFile => self.lower_io_read_file(args, ret_ty),
+            Builtin::IoReadLine => self.lower_io_read_line(ret_ty),
         }
     }
 

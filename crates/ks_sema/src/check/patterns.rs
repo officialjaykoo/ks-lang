@@ -84,10 +84,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 Ok(HirPattern::BoolLit(*b))
             }
             PatternKind::IntLit(n) => {
-                if !matches!(scr_ty, Ty::I64 | Ty::Usize | Ty::U8) {
+                if !scr_ty.is_int() {
                     return Err(err("integer pattern on non-integer scrutinee", pat.span));
                 }
                 Ok(HirPattern::IntLit(*n))
+            }
+            PatternKind::CharLit(c) => {
+                if *scr_ty != Ty::Char {
+                    return Err(err("char pattern on non-`char` scrutinee", pat.span));
+                }
+                Ok(HirPattern::CharLit(*c as u32))
             }
             PatternKind::Tuple(pats) => {
                 let Ty::Tuple(elem_tys) = scr_ty else {

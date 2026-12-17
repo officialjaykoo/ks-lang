@@ -4,7 +4,7 @@ use ks_syntax::{ArgMark, CallArg, Expr, ExprKind, FieldInit, ParamConv, Span, Ty
 
 use crate::hir::*;
 
-use super::modules::{ResolvedTypeTarget, TargetKey};
+use super::modules::{ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::moves::{place_root_local, try_expr_root_local};
 use super::{err, FnChecker, SemaError};
 
@@ -56,6 +56,44 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         vec![(ParamConv::Let, Ty::Bool)],
                         Ty::Unit,
                     ),
+                    "__io_println" => (
+                        HirCallee::Builtin(Builtin::IoPrintln),
+                        vec![(ParamConv::Let, Ty::Str)],
+                        Ty::Unit,
+                    ),
+                    "__io_write_file" => (
+                        HirCallee::Builtin(Builtin::IoWriteFile),
+                        vec![(ParamConv::Let, Ty::Str), (ParamConv::Let, Ty::Str)],
+                        Ty::Bool,
+                    ),
+                    "__io_read_file" => {
+                        let io_err = self.mono.instantiate_enum(PRELUDE_MOD, "IoError", Vec::new(), span)?;
+                        let res_ty = self.mono.instantiate_enum(
+                            PRELUDE_MOD,
+                            "Result",
+                            vec![Ty::Str, Ty::Enum(io_err)],
+                            span,
+                        )?;
+                        (
+                            HirCallee::Builtin(Builtin::IoReadFile),
+                            vec![(ParamConv::Let, Ty::Str)],
+                            Ty::Enum(res_ty),
+                        )
+                    }
+                    "__io_read_line" => {
+                        let io_err = self.mono.instantiate_enum(PRELUDE_MOD, "IoError", Vec::new(), span)?;
+                        let res_ty = self.mono.instantiate_enum(
+                            PRELUDE_MOD,
+                            "Result",
+                            vec![Ty::Str, Ty::Enum(io_err)],
+                            span,
+                        )?;
+                        (
+                            HirCallee::Builtin(Builtin::IoReadLine),
+                            vec![],
+                            Ty::Enum(res_ty),
+                        )
+                    }
                     _ => self.resolve_user_fn_call(None, callee, type_args, args, expected, span)?,
                 }
             } else {
@@ -340,9 +378,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_expr(base, expected);
         }
 
-        // 5. Numeric conversion methods (SPEC §3)
-        if let Some(to) = numeric_cast_target(method) {
-            return self.check_numeric_cast(base, method, to, args, span);
+        // 5. Numeric conversion methods (SPEC §3: to_T, try_to_T, wrapping_to_T, truncated_to_T)
+        if let Some((mode, to)) = parse_numeric_cast(method) {
+            return self.check_numeric_cast(base, method, mode, to, args, span);
         }
 
         // 6. Instance method: inherent impl first, then trait impl (including default methods).
@@ -510,6 +548,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         &mut self,
         base: &Expr,
         method: &str,
+        mode: CastMode,
         to: Ty,
         args: &[CallArg],
         span: Span,
@@ -518,7 +557,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Err(err(format!("`.{method}()` takes no arguments"), span));
         }
         let recv = self.check_expr(base, None)?;
-        if !matches!(recv.ty, Ty::U8 | Ty::I64 | Ty::Usize | Ty::F64) {
+        if !(recv.ty.is_numeric() || recv.ty == Ty::Char) {
             return Err(err(
                 format!(
                     "cannot call `.{method}()` on `{}`",
@@ -527,14 +566,31 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
-        Ok(HirExpr {
-            kind: HirExprKind::Cast {
-                expr: Box::new(recv),
-                to: to.clone(),
-            },
-            ty: to,
-            span,
-        })
+        match mode {
+            CastMode::Try => {
+                let opt_id =
+                    self.mono
+                        .instantiate_enum(PRELUDE_MOD, "Option", vec![to.clone()], span)?;
+                Ok(HirExpr {
+                    kind: HirExprKind::TryCast {
+                        expr: Box::new(recv),
+                        to,
+                        option_enum_id: opt_id,
+                    },
+                    ty: Ty::Enum(opt_id),
+                    span,
+                })
+            }
+            CastMode::Direct(kind) => Ok(HirExpr {
+                kind: HirExprKind::Cast {
+                    expr: Box::new(recv),
+                    to: to.clone(),
+                    kind,
+                },
+                ty: to,
+                span,
+            }),
+        }
     }
 
     fn check_instance_method(
@@ -652,12 +708,27 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 }
 
-fn numeric_cast_target(method: &str) -> Option<Ty> {
-    match method {
-        "to_f64" => Some(Ty::F64),
-        "to_usize" | "wrapping_to_usize" | "truncated_to_usize" => Some(Ty::Usize),
-        "to_i64" | "wrapping_to_i64" | "truncated_to_i64" => Some(Ty::I64),
-        "to_u8" | "wrapping_to_u8" | "truncated_to_u8" => Some(Ty::U8),
-        _ => None,
+enum CastMode {
+    Direct(CastKind),
+    Try,
+}
+
+fn parse_numeric_cast(method: &str) -> Option<(CastMode, Ty)> {
+    let (mode, suf) = if let Some(s) = method.strip_prefix("try_to_") {
+        (CastMode::Try, s)
+    } else if let Some(s) = method.strip_prefix("wrapping_to_") {
+        (CastMode::Direct(CastKind::Wrapping), s)
+    } else if let Some(s) = method.strip_prefix("truncated_to_") {
+        (CastMode::Direct(CastKind::Truncated), s)
+    } else if let Some(s) = method.strip_prefix("to_") {
+        (CastMode::Direct(CastKind::Normal), s)
+    } else {
+        return None;
+    };
+    let ty = Ty::from_primitive_name(suf)?;
+    if ty.is_numeric() || ty == Ty::Char {
+        Some((mode, ty))
+    } else {
+        None
     }
 }

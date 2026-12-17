@@ -1,0 +1,259 @@
+//! Canonical diagnostic error code catalog for KS-Lang (`ksc explain <code>`).
+
+pub struct ErrorInfo {
+    pub code: &'static str,
+    pub title: &'static str,
+    pub explanation: &'static str,
+}
+
+pub const ERROR_CATALOG: &[ErrorInfo] = &[
+    ErrorInfo {
+        code: "E0001",
+        title: "Lexical error",
+        explanation: "\
+The lexer encountered an invalid token, character, or malformed literal.
+
+Example:
+    let c = 'ab'   // error: char literal must contain a single Unicode scalar
+    let c = 'a'    // ok",
+    },
+    ErrorInfo {
+        code: "E0002",
+        title: "Syntax error",
+        explanation: "\
+The parser found an unexpected token that does not match the KS-Lang grammar.
+
+Remember that KS-Lang has no semicolons and requires opening `{` on the same
+line as `fn`, `if`, `match`, `for`, `type`, `enum`, `trait`, or `impl`.
+
+Example:
+    fn add(a: i64, b: i64) -> i64 {
+        a + b
+    }",
+    },
+    ErrorInfo {
+        code: "E0003",
+        title: "Undefined variable",
+        explanation: "\
+An identifier was used that is not bound in any enclosing scope.
+
+Example:
+    let x = 10
+    print_i64(x)   // ok; `y` would trigger E0003",
+    },
+    ErrorInfo {
+        code: "E0004",
+        title: "Undefined function or method",
+        explanation: "\
+A function or method name could not be resolved in the current scope or on the
+receiver type. Check the spelling, module imports (`use`), and `impl` blocks.
+
+Example:
+    use math
+    let s = math.add(1, 2)",
+    },
+    ErrorInfo {
+        code: "E0005",
+        title: "Unknown type or trait",
+        explanation: "\
+A type or trait name could not be found in the current module, its `use`
+imports, or the built-in prelude.
+
+Example:
+    use geo.Point
+    let p: Point = Point(x: 1, y: 2)",
+    },
+    ErrorInfo {
+        code: "E0006",
+        title: "Type mismatch",
+        explanation: "\
+An expression's type does not match the expected type. KS-Lang has no implicit
+numeric conversions; convert explicitly with `.to_T()`, `.try_to_T()`,
+`.wrapping_to_T()`, or `.truncated_to_T()`.
+
+Example:
+    let x: i32 = 10
+    let y: i64 = x.to_i64()",
+    },
+    ErrorInfo {
+        code: "E0007",
+        title: "Duplicate definition",
+        explanation: "\
+Two items, methods, or fields in the same scope share the same name. Rename one
+of the conflicting definitions.",
+    },
+    ErrorInfo {
+        code: "E0008",
+        title: "Cannot mutate immutable binding",
+        explanation: "\
+Bindings declared with `let` are immutable. To assign to a variable, pass it as
+`inout` (`&x`), or call an `inout self` method on it, declare it with `var`.
+
+Example:
+    var count = 0
+    count += 1",
+    },
+    ErrorInfo {
+        code: "E0009",
+        title: "Parameter convention mismatch",
+        explanation: "\
+Call sites must make mutation and ownership transfer visible:
+- `inout` parameters require `&x` at the call site.
+- `sink` parameters require `move x` when passing a local variable.
+- `let` (default) parameters must not use `&`.
+
+Example:
+    fn inc(inout n: i64) { n += 1 }
+    var x = 0
+    inc(&x)",
+    },
+    ErrorInfo {
+        code: "E0010",
+        title: "Exclusivity violation",
+        explanation: "\
+Under KS-Lang's mutable value semantics, an `inout` argument may not alias any
+other argument in the same call. This guarantees `noalias` without a lifetime
+system.
+
+Example:
+    // bad:  swap(&a, &a)
+    // good: swap(&a, &b)",
+    },
+    ErrorInfo {
+        code: "E0011",
+        title: "Use of moved value",
+        explanation: "\
+A value was consumed by `move` or a `sink` parameter and then used again.
+Either pass `x.copy()` before moving, or (if `x` is a `var`) re-initialize it
+by direct assignment `x = ...` before reading it again.
+
+Example:
+    var b = Boxed(v: 1)
+    let _ = consume(b.copy())
+    print_i64(b.v)",
+    },
+    ErrorInfo {
+        code: "E0012",
+        title: "Non-exhaustive match",
+        explanation: "\
+Every `match` expression must cover all possible values of the scrutinee. Add
+arms for the missing variants or a catch-all `_ => ...` arm.
+
+Example:
+    match s {
+        Shape.Circle(r) => r,
+        Shape.Empty => 0,
+    }",
+    },
+    ErrorInfo {
+        code: "E0013",
+        title: "Unqualified enum variant",
+        explanation: "\
+User-defined enum variants must always be qualified with their enum name
+(`Shape.Circle(r: 5)`, `Shape.Empty`) in both expressions and patterns. Only
+the prelude variants `Some`, `None`, `Ok`, and `Err` may be written unqualified.
+
+Example:
+    let s = Shape.Circle(r: 5)",
+    },
+    ErrorInfo {
+        code: "E0014",
+        title: "Generic argument or inference error",
+        explanation: "\
+A generic function, type, or enum received the wrong number of type arguments,
+or a type parameter could not be inferred from context. Specify the type
+arguments explicitly in brackets.
+
+Example:
+    let x = id[i64](42)
+    let n = Option[i64].None",
+    },
+    ErrorInfo {
+        code: "E0015",
+        title: "Unsatisfied trait bound",
+        explanation: "\
+A concrete type passed to a generic parameter does not implement a trait
+required by its bound. Implement the trait with `impl Trait for Type { ... }`.
+
+Example:
+    impl Ord for Meter {
+        fn lt(self, rhs: Self) -> bool { self.v < rhs.v }
+    }",
+    },
+    ErrorInfo {
+        code: "E0016",
+        title: "Invalid trait implementation",
+        explanation: "\
+An `impl Trait for Type` block is missing a required method or associated type,
+defines an item not in the trait, or has a mismatched parameter convention.
+
+Example:
+    impl Iter for Counter {
+        type Item = i64
+        fn next(inout self) -> Option[i64] { ... }
+    }",
+    },
+    ErrorInfo {
+        code: "E0017",
+        title: "Trait coherence violation",
+        explanation: "\
+At most one `impl Trait for Type` may exist for a given `(Trait, Type)` pair
+across the program. Remove the duplicate implementation.",
+    },
+    ErrorInfo {
+        code: "E0018",
+        title: "Orphan rule violation",
+        explanation: "\
+An `impl Trait for Type` is only allowed when either `Trait` or `Type` is
+defined in the current package. Implementing a prelude/foreign trait (such as
+`Add`) for a primitive or foreign type (such as `i64`) is forbidden.
+
+Workaround: wrap the type in a local newtype struct `type MyInt { v: i64 }`.",
+    },
+    ErrorInfo {
+        code: "E0019",
+        title: "Invalid `?` operator usage",
+        explanation: "\
+The postfix `?` operator can only be used on `Option[T]` inside a function
+returning `Option[_]`, or on `Result[T, E]` inside a function returning
+`Result[_, E]` with the same error type `E`.
+
+Example:
+    fn f(x: Option[i64]) -> Option[i64] {
+        let v = x?
+        Some(v + 1)
+    }",
+    },
+    ErrorInfo {
+        code: "E0020",
+        title: "Module or item not found",
+        explanation: "\
+A `use` declaration or qualified path references a module file or item that
+does not exist. One `.ks` file is one module resolved relative to the root
+file's directory (`use math` -> `math.ks` or `math/mod.ks`).",
+    },
+    ErrorInfo {
+        code: "E0021",
+        title: "Private item access",
+        explanation: "\
+Items and inherent methods are private to their defining module by default.
+Mark an item with `pub` to export it to other modules.
+
+Example:
+    pub fn add(a: i64, b: i64) -> i64 { a + b }",
+    },
+    ErrorInfo {
+        code: "E0022",
+        title: "Invalid operator or numeric conversion",
+        explanation: "\
+An operator or numeric conversion method is not valid for the given type.
+Use `.to_T()` for lossless conversions, `.try_to_T()` for checked conversions
+returning `Option[T]`, `.wrapping_to_T()` for bit truncation, and
+`.truncated_to_T()` for saturating float-to-int conversions.",
+    },
+];
+
+pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {
+    let normalized = code.trim().to_ascii_uppercase();
+    ERROR_CATALOG.iter().find(|e| e.code == normalized)
+}

@@ -19,14 +19,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ExprKind::IntLit(v, suffix) => {
                 self.check_int_lit(*v, suffix.as_deref(), expected, span)
             }
-            ExprKind::FloatLit(v) => Ok(HirExpr {
-                kind: HirExprKind::FloatLit(*v),
-                ty: Ty::F64,
-                span,
-            }),
+            ExprKind::FloatLit(v) => {
+                let ty = if matches!(expected, Some(Ty::F32)) {
+                    Ty::F32
+                } else {
+                    Ty::F64
+                };
+                Ok(HirExpr {
+                    kind: HirExprKind::FloatLit(*v),
+                    ty,
+                    span,
+                })
+            }
             ExprKind::BoolLit(v) => Ok(HirExpr {
                 kind: HirExprKind::BoolLit(*v),
                 ty: Ty::Bool,
+                span,
+            }),
+            ExprKind::CharLit(c) => Ok(HirExpr {
+                kind: HirExprKind::CharLit(*c as u32),
+                ty: Ty::Char,
                 span,
             }),
             ExprKind::StrLit(s) => Ok(HirExpr {
@@ -58,15 +70,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ExprKind::TupleIndex { base, index } => {
                 self.check_tuple_index_expr(expr, base, *index, span)
             }
-            ExprKind::Index { .. } => {
-                let place = self.check_place(expr)?;
-                let ty = place.ty.clone();
-                Ok(HirExpr {
-                    kind: HirExprKind::Place(place),
-                    ty,
-                    span,
-                })
-            }
+            ExprKind::Index { base, index } => self.check_index_expr(expr, base, index, span),
             ExprKind::ArrayLit(elems) => self.check_array_lit(elems, expected, span),
             ExprKind::TupleLit(elems) => self.check_tuple_lit(elems, expected, span),
             ExprKind::StructLit {
@@ -152,7 +156,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let he = self.check_expr(inner, expected)?;
         match op {
             UnaryOp::Neg => {
-                if matches!(he.ty, Ty::F64 | Ty::I64) {
+                if he.ty.is_signed_int() || he.ty.is_float() {
                     let ty = he.ty.clone();
                     return Ok(HirExpr {
                         kind: HirExprKind::Unary {
@@ -299,24 +303,80 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         let ty = match suffix {
-            Some("u8") => Ty::U8,
-            Some("usize") => Ty::Usize,
-            Some("i64") => Ty::I64,
-            Some(other) => {
-                return Err(err(format!("unsupported integer suffix `{other}`"), span));
-            }
+            Some(suf) => Ty::from_primitive_name(suf)
+                .filter(|t| t.is_int())
+                .ok_or_else(|| err(format!("unsupported integer suffix `{suf}`"), span))?,
             None => match expected {
-                Some(Ty::U8) => Ty::U8,
-                Some(Ty::Usize) => Ty::Usize,
+                Some(t) if t.is_int() => t.clone(),
                 _ => Ty::I64,
             },
         };
         let kind = match ty {
             Ty::U8 => HirExprKind::U8Lit(v as u8),
             Ty::Usize => HirExprKind::UsizeLit(v as u64),
-            _ => HirExprKind::IntLit(v as i64),
+            Ty::I64 => HirExprKind::IntLit(v as i64),
+            _ => HirExprKind::IntVal(v),
         };
         Ok(HirExpr { kind, ty, span })
+    }
+
+    fn check_index_expr(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        index: &Expr,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        let base_ty = self.peek_expr_type(base)?;
+        if matches!(base_ty, Ty::Array { .. }) {
+            let place = self.check_place(expr)?;
+            let ty = place.ty.clone();
+            return Ok(HirExpr {
+                kind: HirExprKind::Place(place),
+                ty,
+                span,
+            });
+        }
+        if matches!(base_ty, Ty::Struct(_) | Ty::Enum(_)) {
+            let trait_key = (PRELUDE_MOD, "Index".to_string());
+            if let Some((fid, _)) = self.mono.instantiate_trait_method(
+                &trait_key,
+                &base_ty,
+                "index",
+                Vec::new(),
+                span,
+            )? {
+                let idx_ty = self.mono.fn_sigs[fid].params[1].1.clone();
+                let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
+                let b_val = self.check_expr(base, Some(&base_ty))?;
+                let i_val = self.check_expr(index, Some(&idx_ty))?;
+                if i_val.ty != idx_ty {
+                    return Err(err(
+                        format!(
+                            "index type mismatch: expected `{}`, found `{}`",
+                            idx_ty.display(&self.mono.structs, &self.mono.enums),
+                            i_val.ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        index.span,
+                    ));
+                }
+                return Ok(HirExpr {
+                    kind: HirExprKind::Call {
+                        callee: HirCallee::Fn(fid),
+                        args: vec![HirArg::Value(b_val), HirArg::Value(i_val)],
+                    },
+                    ty: ret_ty,
+                    span,
+                });
+            }
+        }
+        Err(err(
+            format!(
+                "cannot index type `{}` (implement trait `Index`)",
+                base_ty.display(&self.mono.structs, &self.mono.enums)
+            ),
+            span,
+        ))
     }
 
     fn check_ident_expr(
@@ -540,7 +600,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         let hint = expected
-            .filter(|t| matches!(t, Ty::U8 | Ty::Usize | Ty::I64 | Ty::F64))
+            .filter(|t| t.is_numeric())
             .cloned()
             .or_else(|| self.infer_int_hint(lhs))
             .or_else(|| self.infer_int_hint(rhs));
@@ -607,7 +667,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // Primitives keep direct LLVM lowering.
         let ty = match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                if !matches!(l.ty, Ty::F64 | Ty::I64 | Ty::Usize | Ty::U8) {
+                if !l.ty.is_numeric() {
                     return Err(err("arithmetic operator requires numeric operands", span));
                 }
                 l.ty.clone()

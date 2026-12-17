@@ -1,3 +1,4 @@
+mod builtins;
 mod control;
 mod enums;
 mod exprs;
@@ -39,6 +40,28 @@ pub fn build_module<'ctx>(
 
     // Runtime C declarations
     let printf = module.add_function("printf", i32_t.fn_type(&[ptr_t.into()], true), None);
+    let puts = module.add_function("puts", i32_t.fn_type(&[ptr_t.into()], false), None);
+    let fopen = module.add_function("fopen", ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false), None);
+    let fwrite = module.add_function(
+        "fwrite",
+        i64_t.fn_type(&[ptr_t.into(), i64_t.into(), i64_t.into(), ptr_t.into()], false),
+        None,
+    );
+    let fread = module.add_function(
+        "fread",
+        i64_t.fn_type(&[ptr_t.into(), i64_t.into(), i64_t.into(), ptr_t.into()], false),
+        None,
+    );
+    let fseek = module.add_function(
+        "fseek",
+        i32_t.fn_type(&[ptr_t.into(), i64_t.into(), i32_t.into()], false),
+        None,
+    );
+    let ftell = module.add_function("ftell", i64_t.fn_type(&[ptr_t.into()], false), None);
+    let fclose = module.add_function("fclose", i32_t.fn_type(&[ptr_t.into()], false), None);
+    let strlen = module.add_function("strlen", i64_t.fn_type(&[ptr_t.into()], false), None);
+    let malloc = module.add_function("malloc", ptr_t.fn_type(&[i64_t.into()], false), None);
+    let getchar = module.add_function("getchar", i32_t.fn_type(&[], false), None);
     let strtoll = module.add_function(
         "strtoll",
         i64_t.fn_type(&[ptr_t.into(), ptr_t.into(), i32_t.into()], false),
@@ -125,6 +148,16 @@ pub fn build_module<'ctx>(
         variant_types: &llvm_types.variants,
         fn_values: &fn_values,
         printf,
+        puts,
+        fopen,
+        fwrite,
+        fread,
+        fseek,
+        ftell,
+        fclose,
+        strlen,
+        malloc,
+        getchar,
         strtoll,
         llvm_sqrt_f64,
         llvm_trap,
@@ -168,6 +201,16 @@ pub(super) struct Lowerer<'a, 'ctx> {
     pub(super) variant_types: &'a [Vec<StructType<'ctx>>],
     pub(super) fn_values: &'a [FunctionValue<'ctx>],
     pub(super) printf: FunctionValue<'ctx>,
+    pub(super) puts: FunctionValue<'ctx>,
+    pub(super) fopen: FunctionValue<'ctx>,
+    pub(super) fwrite: FunctionValue<'ctx>,
+    pub(super) fread: FunctionValue<'ctx>,
+    pub(super) fseek: FunctionValue<'ctx>,
+    pub(super) ftell: FunctionValue<'ctx>,
+    pub(super) fclose: FunctionValue<'ctx>,
+    pub(super) strlen: FunctionValue<'ctx>,
+    pub(super) malloc: FunctionValue<'ctx>,
+    pub(super) getchar: FunctionValue<'ctx>,
     pub(super) strtoll: FunctionValue<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
     pub(super) llvm_trap: FunctionValue<'ctx>,

@@ -55,7 +55,9 @@ impl Parser {
                 })
             }
             _ => Err(ParseError {
+                code: "E0002",
                 message: format!("expected type, found `{:?}`", tok.kind),
+                hint: None,
                 span: tok.span,
             }),
         }

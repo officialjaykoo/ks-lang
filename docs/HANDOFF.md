@@ -4,20 +4,23 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-17)
 
-- **Stage 1, milestone 8 done (2026-12-17).**
-  - Implemented traits: `trait` declarations, `impl Trait for Type`, default methods (inherited and overridable), associated types (`type Item`, `I.Item` projections), generic trait bounds (`fn f[T: Ord](a: T, b: T)`), static dispatch through the monomorphizer, operator traits (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`) for user types with direct LLVM lowering preserved for primitives, global coherence (one impl per `(Trait, Type)`), and Rust-style package-level orphan rule (recorded in `docs/DECISIONS.md` and `docs/DESIGN.md` §8).
-  - Implemented multi-file modules: one `.ks` file = one module, `use` imports (`use foo`, `use sub.bar`, `use foo.Item`), `pub` visibility (private by default for items and inherent methods), cross-module name mangling, and root-file module graph loading in `ksc build/run/test` with per-file `ariadne` diagnostics.
-  - Every Rust source file in `crates/` is <= 713 lines. Added `stage1_traits.rs` (4 tests) and `stage1_modules.rs` (2 tests); all related tests pass (no benchmarks run this milestone per plan).
-- **Remaining in stage 1:** `Io` trait with `BlockingIo` (and remaining primitive integer/float/char widths like `i32`/`f32`/`char` if needed before stage 2).
-- Tests: `cargo test -p ksc --test smoke` (1), `--test stage1_nbody` (5), `--test stage1_bench` (5), `--test stage1_features` (7), `--test stage1_generics` (2), `--test stage1_traits` (4), `--test stage1_modules` (2) — all pass.
-- `docs/SPEC.md`, `docs/DECISIONS.md`, and `docs/DESIGN.md` §8 are up to date.
+- **Stage 1 complete (milestone 9 done, 2026-12-17).**
+  - Added all remaining SPEC primitives (`i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, `char` with `'a'`/`'\n'` literals and `match` patterns) and full numeric conversion methods (`to_T`, checked `try_to_T` returning `Option[T]`, `wrapping_to_T`, saturating `truncated_to_T`).
+  - Added `Index` operator trait (`type Idx`, `type Output`, `fn index(self, idx: Idx) -> Output`) for user types (arrays keep direct lowering with bounds-check elimination).
+  - Added `Io` trait, `IoError`, and `BlockingIo` (`print`, `println`, `write_file`, `read_file`, `read_line`) backed by portable C stdio calls (`getchar` loop for stdin, `fopen`/`fwrite`/`fread`/`fseek`/`ftell`/`fclose` for files).
+  - Added stable diagnostic error codes (`E0001`–`E0022`) and fix hints in `ariadne` output, plus `ksc explain <code>` / `ksc explain --list` backed by a single catalog in `crates/ks_syntax/src/diag.rs`.
+  - Added `.github/workflows/ci.yml` (Linux x64 `ubuntu-latest`, LLVM 23 via `apt.llvm.org`, `cargo test --workspace`).
+  - Synced `docs/DECISIONS.md`, `docs/SCOPE.md`, and `docs/ROADMAP.md` (BlockingIo-only, no WASM/embedded/`@no_std`, GitHub tag packages via `ksc add`, pipeline fusion deferred, Windows x64 + Linux x64 only, `noalias` only where exclusivity is proven).
+  - Every `.rs` file in `crates/` is <= 773 lines. Added `stage1_m9.rs` (3 tests); all pass (no benchmarks run this milestone).
+- **Remaining in stage 1:** None — all Stage 1 language and tooling items in `docs/SCOPE.md` are implemented. Ready to begin Stage 2.
+- Tests: `smoke` (1), `stage1_nbody` (5), `stage1_bench` (5), `stage1_features` (7), `stage1_generics` (2), `stage1_traits` (4), `stage1_modules` (2), `stage1_m9` (3) — all pass.
 - Toolchain: Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps
 
-1. Stage 1, milestone 9 (final stage 1 milestone): `Io` trait with `BlockingIo` (and any remaining stage 1 primitives like `i32`/`f32`/`char` and `Index` operator trait).
-2. Stage 2: heap containers (`List`, `Map`, `Box`), `String`/`Str`, `Drop`/`defer`, `region`, `Pool`, `par for` (closes the multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), and `aliasing-kernel`.
-3. Stage 3: performance constructs (`vector for`, `Vec[T, N]`, `@soa`, `@cold`, `@align`, `@relaxed`), Rust-style niche layout optimization for `Option`/enums, SSO benchmark, `EpollIo`/`KqueueIo`.
+1. Stage 2, milestone 1: `unsafe { }`, raw pointers `*T`, C FFI (`extern "C" fn`, `@export("name")`, `@c`), `Drop`, `defer`/`errdefer`, and `Box[T]` / `List[T]` / `String`.
+2. Stage 2 continued: `Map[K, V]`, `Set[T]`, `Slice[T]`/`SliceMut[T]`, `Rc[T]`/`Arc[T]` (with Stage 2 `noalias` soundness rules & tests), `region r { }`, `Pool[T]`, closures, `par for` (closes the multi-threaded gap on `spectral-norm`, `fannkuch-redux`, `mandelbrot`), `task_group`, and `aliasing-kernel`.
+3. Stage 3: performance constructs (`vector for`, `Vec[T, N]`, `@soa`, `@cold`, `@align`, `@relaxed`), Rust-style niche layout optimization for `Option`/enums, SSO benchmark.
 4. Allocator benchmark: mimalloc vs. the system allocator, using binary-trees and the hashmap benchmark in Rust.
 
 ## Open questions for J
@@ -34,6 +37,14 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-17: stage 1, milestone 9 — full primitives, Index, Io/BlockingIo, diagnostics/explain, CI, docs sync (Stage 1 complete)
+- **Primitives & numeric conversions:** Added `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, and `char` (literals `'a'`, escapes, `match` patterns, LLVM `i32`). Implemented `to_T()`, checked `try_to_T()` returning `Option[T]` (with runtime range & Unicode surrogate validation in `ks_codegen/src/lower/builtins.rs`), `wrapping_to_T()`, and saturating `truncated_to_T()`.
+- **`Index` operator trait & `Io`/`BlockingIo`:** Added `Index`, `IoError`, `Io`, and `BlockingIo` to the prelude (`ks_sema/src/check/prelude.rs`). `BlockingIo` implements `print`, `println`, `write_file`, `read_file`, and `read_line` using portable C stdio (`fopen`/`fwrite`/`fread`/`fseek`/`ftell`/`fclose`, `puts`, and a `getchar()` loop for stdin so it works identically on Windows MinGW and Linux glibc).
+- **Diagnostics & `ksc explain`:** Added single-source error catalog `crates/ks_syntax/src/diag.rs` (`E0001`–`E0022`), attached stable error codes and fix hints to `ParseError`/`SemaError`/`ModuleError`/`LoadError` rendered via `ariadne`, and added `ksc explain <code>` / `ksc explain --list`.
+- **CI:** Added `.github/workflows/ci.yml` targeting `ubuntu-latest` (Linux x64) with LLVM 23 via `apt.llvm.org` and `cargo test --workspace` (pushed without waiting for CI results).
+- **Docs sync:** Recorded 6 decisions in `docs/DECISIONS.md` and applied them to `docs/SCOPE.md` and `docs/ROADMAP.md`.
+- **Tests:** Added `crates/ksc/tests/stage1_m9.rs` (3 tests covering all primitives/casts, `Index`, `BlockingIo` file roundtrip & stdin piping, error codes/hints, and `ksc explain`). All 3 pass.
 
 ### 2026-12-17: stage 1, milestone 8 — traits, operator traits, coherence, and multi-file modules
 - **Traits (`ks_sema/src/check/traits.rs`, `prelude.rs`, `ks_syntax/src/parser/items.rs`):**

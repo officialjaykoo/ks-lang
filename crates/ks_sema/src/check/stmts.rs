@@ -163,9 +163,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         value.span,
                     ));
                 }
-                if *op != AssignOp::Assign
-                    && !matches!(place.ty, Ty::F64 | Ty::I64 | Ty::Usize | Ty::U8)
-                {
+                if *op != AssignOp::Assign && !place.ty.is_numeric() {
                     return Err(err(
                         "compound assignment requires a numeric type",
                         stmt.span,
@@ -238,16 +236,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn infer_int_hint(&self, expr: &Expr) -> Option<Ty> {
         match &expr.kind {
-            ExprKind::IntLit(_, Some(suf)) => match suf.as_str() {
-                "usize" => Some(Ty::Usize),
-                "i64" => Some(Ty::I64),
-                "u8" => Some(Ty::U8),
-                _ => None,
-            },
+            ExprKind::IntLit(_, Some(suf)) => {
+                Ty::from_primitive_name(suf).filter(|t| t.is_int())
+            }
             ExprKind::Ident(name) => self
                 .lookup_local(name)
                 .map(|id| self.locals[id].ty.clone())
-                .filter(|t| matches!(t, Ty::Usize | Ty::I64 | Ty::U8)),
+                .filter(|t| t.is_int()),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.infer_int_hint(lhs).or_else(|| self.infer_int_hint(rhs))
             }

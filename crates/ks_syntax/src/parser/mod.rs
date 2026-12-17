@@ -8,13 +8,17 @@ use crate::lexer::{lex, Span, Token, TokenKind};
 
 #[derive(Debug, Clone)]
 pub struct ParseError {
+    pub code: &'static str,
     pub message: String,
+    pub hint: Option<String>,
     pub span: Span,
 }
 
 pub fn parse(src: &str) -> Result<Module, ParseError> {
     let tokens = lex(src).map_err(|e| ParseError {
+        code: "E0001",
         message: e.message,
+        hint: None,
         span: e.span,
     })?;
     let mut parser = Parser { tokens, pos: 0 };
@@ -65,7 +69,9 @@ impl Parser {
             Ok(tok.span)
         } else {
             Err(ParseError {
+                code: "E0002",
                 message: format!("expected {label}, found `{:?}`", tok.kind),
+                hint: None,
                 span: tok.span,
             })
         }
@@ -79,7 +85,9 @@ impl Parser {
                 Ok((name, tok.span))
             }
             _ => Err(ParseError {
+                code: "E0002",
                 message: format!("expected identifier, found `{:?}`", tok.kind),
+                hint: None,
                 span: tok.span,
             }),
         }

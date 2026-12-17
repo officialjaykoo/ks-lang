@@ -21,6 +21,13 @@ impl Parser {
                     span: tok.span,
                 })
             }
+            TokenKind::CharLit(c) => {
+                self.bump();
+                Ok(Pattern {
+                    kind: PatternKind::CharLit(c),
+                    span: tok.span,
+                })
+            }
             TokenKind::IntLit(v, _) => {
                 self.bump();
                 Ok(Pattern {
@@ -38,7 +45,9 @@ impl Parser {
                     })
                 } else {
                     Err(ParseError {
+                        code: "E0002",
                         message: "expected integer literal after `-` in pattern".into(),
+                        hint: None,
                         span: next.span,
                     })
                 }
@@ -111,7 +120,9 @@ impl Parser {
                 })
             }
             _ => Err(ParseError {
+                code: "E0002",
                 message: format!("expected pattern, found `{:?}`", tok.kind),
+                hint: None,
                 span: tok.span,
             }),
         }

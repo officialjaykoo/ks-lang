@@ -48,40 +48,38 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
         let lty = self.lower_ty(&target.ty);
         let cur = self.builder.build_load(lty, ptr, "cur").map_err(b_err)?;
-        let next: BasicValueEnum<'ctx> = match target.ty {
-            Ty::F64 => {
-                let l = cur.into_float_value();
-                let r = rhs.into_float_value();
-                match op {
-                    AssignOp::AddAssign => self.builder.build_float_add(l, r, "fadd"),
-                    AssignOp::SubAssign => self.builder.build_float_sub(l, r, "fsub"),
-                    AssignOp::MulAssign => self.builder.build_float_mul(l, r, "fmul"),
-                    AssignOp::DivAssign => self.builder.build_float_div(l, r, "fdiv"),
-                    AssignOp::Assign => unreachable!(),
-                }
-                .map_err(b_err)?
-                .into()
+        let next: BasicValueEnum<'ctx> = if target.ty.is_float() {
+            let l = cur.into_float_value();
+            let r = rhs.into_float_value();
+            match op {
+                AssignOp::AddAssign => self.builder.build_float_add(l, r, "fadd"),
+                AssignOp::SubAssign => self.builder.build_float_sub(l, r, "fsub"),
+                AssignOp::MulAssign => self.builder.build_float_mul(l, r, "fmul"),
+                AssignOp::DivAssign => self.builder.build_float_div(l, r, "fdiv"),
+                AssignOp::Assign => unreachable!(),
             }
-            Ty::I64 | Ty::Usize | Ty::U8 => {
-                let l = cur.into_int_value();
-                let r = rhs.into_int_value();
-                match op {
-                    AssignOp::AddAssign => self.builder.build_int_add(l, r, "add"),
-                    AssignOp::SubAssign => self.builder.build_int_sub(l, r, "sub"),
-                    AssignOp::MulAssign => self.builder.build_int_mul(l, r, "mul"),
-                    AssignOp::DivAssign => {
-                        if matches!(target.ty, Ty::Usize | Ty::U8) {
-                            self.builder.build_int_unsigned_div(l, r, "udiv")
-                        } else {
-                            self.builder.build_int_signed_div(l, r, "sdiv")
-                        }
+            .map_err(b_err)?
+            .into()
+        } else if target.ty.is_int() {
+            let l = cur.into_int_value();
+            let r = rhs.into_int_value();
+            match op {
+                AssignOp::AddAssign => self.builder.build_int_add(l, r, "add"),
+                AssignOp::SubAssign => self.builder.build_int_sub(l, r, "sub"),
+                AssignOp::MulAssign => self.builder.build_int_mul(l, r, "mul"),
+                AssignOp::DivAssign => {
+                    if target.ty.is_unsigned_int() {
+                        self.builder.build_int_unsigned_div(l, r, "udiv")
+                    } else {
+                        self.builder.build_int_signed_div(l, r, "sdiv")
                     }
-                    AssignOp::Assign => unreachable!(),
                 }
-                .map_err(b_err)?
-                .into()
+                AssignOp::Assign => unreachable!(),
             }
-            _ => unreachable!(),
+            .map_err(b_err)?
+            .into()
+        } else {
+            unreachable!()
         };
         self.builder.build_store(ptr, next).map_err(b_err)?;
         Ok(())
@@ -110,13 +108,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
 
         self.builder.position_at_end(header);
-        let i64_t = self.ctx.i64_type();
+        let loop_int_t = self.lower_ty(&start.ty).into_int_type();
         let cur = self
             .builder
-            .build_load(i64_t, var_ptr, "i")
+            .build_load(loop_int_t, var_ptr, "i")
             .map_err(b_err)?
             .into_int_value();
-        let pred = if start.ty == Ty::Usize {
+        let pred = if start.ty.is_unsigned_int() {
             IntPredicate::ULT
         } else {
             IntPredicate::SLT
@@ -159,12 +157,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.builder.position_at_end(latch);
         let cur2 = self
             .builder
-            .build_load(i64_t, var_ptr, "i.cur")
+            .build_load(loop_int_t, var_ptr, "i.cur")
             .map_err(b_err)?
             .into_int_value();
         let next = self
             .builder
-            .build_int_add(cur2, i64_t.const_int(1, false), "i.next")
+            .build_int_add(cur2, loop_int_t.const_int(1, false), "i.next")
             .map_err(b_err)?;
         self.builder.build_store(var_ptr, next).map_err(b_err)?;
         let back_br = self

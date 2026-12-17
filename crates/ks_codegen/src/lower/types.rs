@@ -64,8 +64,11 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, hir: &HirModule) -> Llv
 
 pub(super) fn estimate_ty_bytes(ty: &Ty, hir: &HirModule) -> u32 {
     match ty {
-        Ty::Unit | Ty::Bool | Ty::U8 => 1,
-        Ty::I64 | Ty::Usize | Ty::F64 | Ty::Str => 8,
+        Ty::Unit | Ty::Bool | Ty::I8 | Ty::U8 => 1,
+        Ty::I16 | Ty::U16 => 2,
+        Ty::I32 | Ty::U32 | Ty::F32 | Ty::Char => 4,
+        Ty::I64 | Ty::U64 | Ty::Isize | Ty::Usize | Ty::F64 | Ty::Str => 8,
+        Ty::I128 | Ty::U128 => 16,
         Ty::Struct(id) => hir.structs[*id]
             .fields
             .iter()
@@ -108,8 +111,12 @@ pub(super) fn lower_basic_ty<'ctx>(
     match ty {
         Ty::Unit => ctx.i8_type().into(),
         Ty::Bool => ctx.bool_type().into(),
-        Ty::U8 => ctx.i8_type().into(),
-        Ty::I64 | Ty::Usize => ctx.i64_type().into(),
+        Ty::I8 | Ty::U8 => ctx.i8_type().into(),
+        Ty::I16 | Ty::U16 => ctx.i16_type().into(),
+        Ty::I32 | Ty::U32 | Ty::Char => ctx.i32_type().into(),
+        Ty::I64 | Ty::U64 | Ty::Isize | Ty::Usize => ctx.i64_type().into(),
+        Ty::I128 | Ty::U128 => ctx.i128_type().into(),
+        Ty::F32 => ctx.f32_type().into(),
         Ty::F64 => ctx.f64_type().into(),
         Ty::Str => ctx.ptr_type(AddressSpace::default()).into(),
         Ty::Struct(id) => struct_types[*id].into(),

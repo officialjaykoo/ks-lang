@@ -112,14 +112,27 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .build_load(scr_ty, scr_slot, "sv")
                         .map_err(b_err)?
                         .into_int_value();
-                    let c = if scrutinee.ty == Ty::U8 {
-                        self.ctx.i8_type().const_int(*n as u64, false)
-                    } else {
-                        self.ctx.i64_type().const_int(*n as u64, true)
-                    };
+                    let c = scr_ty
+                        .into_int_type()
+                        .const_int(*n as u64, scrutinee.ty.is_signed_int());
                     let cmp = self
                         .builder
                         .build_int_compare(IntPredicate::EQ, v, c, "icmp")
+                        .map_err(b_err)?;
+                    self.builder
+                        .build_conditional_branch(cmp, arm_bb, next_bb)
+                        .map_err(b_err)?;
+                }
+                HirPattern::CharLit(ch) => {
+                    let v = self
+                        .builder
+                        .build_load(scr_ty, scr_slot, "sv")
+                        .map_err(b_err)?
+                        .into_int_value();
+                    let c = self.ctx.i32_type().const_int(*ch as u64, false);
+                    let cmp = self
+                        .builder
+                        .build_int_compare(IntPredicate::EQ, v, c, "ccmp")
                         .map_err(b_err)?;
                     self.builder
                         .build_conditional_branch(cmp, arm_bb, next_bb)
@@ -272,14 +285,29 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .build_load(el_llvm_ty, eptr, "tv")
                         .map_err(b_err)?
                         .into_int_value();
-                    let c = if *ety == Ty::U8 {
-                        self.ctx.i8_type().const_int(*n as u64, false)
-                    } else {
-                        self.ctx.i64_type().const_int(*n as u64, true)
-                    };
+                    let c = el_llvm_ty
+                        .into_int_type()
+                        .const_int(*n as u64, ety.is_signed_int());
                     let cmp = self
                         .builder
                         .build_int_compare(IntPredicate::EQ, v, c, "ticmp")
+                        .map_err(b_err)?;
+                    let cont = self.ctx.append_basic_block(fn_val, "tup.ok");
+                    self.builder
+                        .build_conditional_branch(cmp, cont, next_bb)
+                        .map_err(b_err)?;
+                    self.builder.position_at_end(cont);
+                }
+                HirPattern::CharLit(ch) => {
+                    let v = self
+                        .builder
+                        .build_load(el_llvm_ty, eptr, "tv")
+                        .map_err(b_err)?
+                        .into_int_value();
+                    let c = self.ctx.i32_type().const_int(*ch as u64, false);
+                    let cmp = self
+                        .builder
+                        .build_int_compare(IntPredicate::EQ, v, c, "tccmp")
                         .map_err(b_err)?;
                     let cont = self.ctx.append_basic_block(fn_val, "tup.ok");
                     self.builder

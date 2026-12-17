@@ -11,6 +11,7 @@ usage:
   ksc build <file.ks> [-o <exe>] [--emit-llvm]  compile a .ks file to a native executable
   ksc run <file.ks> [-- args...]                compile and run a .ks file
   ksc test <file.ks>                            compile and run all @test functions
+  ksc explain <code>                            explain a compiler error code (e.g. E0011)
   ksc version                                   print ksc and LLVM versions
   ksc smoke -o <exe> [--emit-llvm]              build the toolchain smoke program
   ksc help                                      show this text
@@ -24,6 +25,7 @@ fn main() -> ExitCode {
         Some("build") => build(&args[1..]),
         Some("run") => run_cmd(&args[1..]),
         Some("test") => test_cmd(&args[1..]),
+        Some("explain") => explain_cmd(&args[1..]),
         Some("version" | "--version" | "-V") => {
             print_version();
             Ok(())
@@ -55,17 +57,46 @@ fn print_version() {
     );
 }
 
-fn emit_diagnostic(path: &str, src: &str, message: &str, span: ks_syntax::Span) {
+fn explain_cmd(args: &[String]) -> Result<(), String> {
+    let Some(code) = args.first() else {
+        return Err("missing error code (try `ksc explain E0011` or `ksc explain --list`)".into());
+    };
+    if code == "--list" {
+        for info in ks_syntax::ERROR_CATALOG {
+            println!("{}: {}", info.code, info.title);
+        }
+        return Ok(());
+    }
+    let Some(info) = ks_syntax::lookup_error(code) else {
+        return Err(format!(
+            "unknown error code `{code}` (run `ksc explain --list` to see all codes)"
+        ));
+    };
+    println!("{} — {}\n\n{}", info.code, info.title, info.explanation);
+    Ok(())
+}
+
+fn emit_diagnostic(
+    path: &str,
+    src: &str,
+    code: &str,
+    message: &str,
+    hint: Option<&str>,
+    span: ks_syntax::Span,
+) {
     let range = span.start..span.end.max(span.start + 1).min(src.len().max(1));
-    let _ = Report::build(ReportKind::Error, (path, range.clone()))
+    let mut builder = Report::build(ReportKind::Error, (path, range.clone()))
+        .with_code(code)
         .with_message(message)
         .with_label(
             Label::new((path, range))
                 .with_message(message)
                 .with_color(Color::Red),
-        )
-        .finish()
-        .eprint((path, Source::from(src)));
+        );
+    if let Some(h) = hint {
+        builder = builder.with_help(h);
+    }
+    let _ = builder.finish().eprint((path, Source::from(src)));
 }
 
 fn compile_file(input: &Path, exe: &Path, emit_llvm: bool, test_mode: bool) -> Result<(), String> {
@@ -74,10 +105,17 @@ fn compile_file(input: &Path, exe: &Path, emit_llvm: bool, test_mode: bool) -> R
         Ok(files) => files,
         Err(e) => {
             if let (Some(src), Some(span)) = (e.src.as_deref(), e.span) {
-                emit_diagnostic(&e.file_path, src, &e.message, span);
+                emit_diagnostic(
+                    &e.file_path,
+                    src,
+                    e.code,
+                    &e.message,
+                    e.hint.as_deref(),
+                    span,
+                );
                 return Err(String::new());
             }
-            return Err(e.message);
+            return Err(format!("[{}] {}", e.code, e.message));
         }
     };
     let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
@@ -88,10 +126,10 @@ fn compile_file(input: &Path, exe: &Path, emit_llvm: bool, test_mode: bool) -> R
             if let Some(idx) = e.mod_idx
                 && let Some((path, src)) = file_sources.get(idx)
             {
-                emit_diagnostic(path, src, &e.message, e.span);
+                emit_diagnostic(path, src, e.code, &e.message, e.hint.as_deref(), e.span);
                 return Err(String::new());
             }
-            return Err(e.message);
+            return Err(format!("[{}] {}", e.code, e.message));
         }
     };
 

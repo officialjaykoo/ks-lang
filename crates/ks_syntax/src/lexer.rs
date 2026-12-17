@@ -94,6 +94,9 @@ pub enum RawToken {
     #[regex(r#""([^"\\]|\\.)*""#, |lex| lex.slice().to_string())]
     StrLit(String),
 
+    #[regex(r"'([^'\\]|\\.)+'", |lex| lex.slice().to_string())]
+    CharLit(String),
+
     // Identifiers
     #[regex(r"[A-Za-z_][A-Za-z0-9_]*", |lex| lex.slice().to_string())]
     Ident(String),
@@ -208,6 +211,7 @@ pub enum TokenKind {
     FloatLit(f64),
     IntLit(u128, Option<String>),
     StrLit(String),
+    CharLit(char),
     Ident(String),
 
     // Operators & delimiters
@@ -255,6 +259,7 @@ impl TokenKind {
                 | TokenKind::IntLit(_, _)
                 | TokenKind::FloatLit(_)
                 | TokenKind::StrLit(_)
+                | TokenKind::CharLit(_)
                 | TokenKind::True
                 | TokenKind::False
                 | TokenKind::RParen
@@ -272,6 +277,48 @@ impl TokenKind {
 pub struct LexError {
     pub message: String,
     pub span: Span,
+}
+
+fn parse_char_lit(raw: &str, span: Span) -> Result<char, LexError> {
+    let inner = &raw[1..raw.len() - 1];
+    let mut chars = inner.chars();
+    let ch = match chars.next() {
+        Some('\\') => match chars.next() {
+            Some('n') => '\n',
+            Some('t') => '\t',
+            Some('r') => '\r',
+            Some('0') => '\0',
+            Some('\\') => '\\',
+            Some('\'') => '\'',
+            Some('"') => '"',
+            Some(other) => {
+                return Err(LexError {
+                    message: format!("unknown escape `\\{other}` in char literal"),
+                    span,
+                });
+            }
+            None => {
+                return Err(LexError {
+                    message: "unterminated escape in char literal".into(),
+                    span,
+                });
+            }
+        },
+        Some(c) => c,
+        None => {
+            return Err(LexError {
+                message: "empty char literal".into(),
+                span,
+            });
+        }
+    };
+    if chars.next().is_some() {
+        return Err(LexError {
+            message: "char literal may only contain a single Unicode scalar".into(),
+            span,
+        });
+    }
+    Ok(ch)
 }
 
 fn unescape_str(raw: &str) -> String {
@@ -393,6 +440,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             }
             RawToken::IntLit(s) => parse_int_lit(&s, span)?,
             RawToken::StrLit(s) => TokenKind::StrLit(unescape_str(&s)),
+            RawToken::CharLit(s) => TokenKind::CharLit(parse_char_lit(&s, span)?),
             RawToken::Ident(s) => TokenKind::Ident(s),
             RawToken::Arrow => TokenKind::Arrow,
             RawToken::FatArrow => TokenKind::FatArrow,

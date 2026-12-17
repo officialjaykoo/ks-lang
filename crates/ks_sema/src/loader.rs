@@ -15,9 +15,11 @@ pub struct LoadedFile {
 
 #[derive(Debug, Clone)]
 pub struct LoadError {
+    pub code: &'static str,
     pub file_path: String,
     pub src: Option<String>,
     pub span: Option<Span>,
+    pub hint: Option<String>,
     pub message: String,
 }
 
@@ -44,15 +46,19 @@ pub fn load_program(root_file: &Path) -> Result<Vec<LoadedFile>, LoadError> {
 
     while let Some((mod_name, path)) = queue.pop_front() {
         let src = std::fs::read_to_string(&path).map_err(|e| LoadError {
+            code: "E0020",
             file_path: path.to_string_lossy().into_owned(),
             src: None,
             span: None,
+            hint: None,
             message: format!("reading {}: {e}", path.display()),
         })?;
         let ast = ks_syntax::parse(&src).map_err(|e| LoadError {
+            code: e.code,
             file_path: path.to_string_lossy().into_owned(),
             src: Some(src.clone()),
             span: Some(e.span),
+            hint: e.hint,
             message: e.message,
         })?;
 
@@ -86,9 +92,11 @@ pub fn load_program(root_file: &Path) -> Result<Vec<LoadedFile>, LoadError> {
                 }
                 let joined = segments.join(".");
                 return Err(LoadError {
+                    code: "E0020",
                     file_path: path.to_string_lossy().into_owned(),
                     src: Some(src.clone()),
                     span: Some(item.span),
+                    hint: Some(format!("create `{}.ks` relative to the root module", segments.join("/"))),
                     message: format!("cannot find module `{joined}`"),
                 });
             }

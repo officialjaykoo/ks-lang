@@ -22,7 +22,9 @@ use self::mono::MonoContext;
 
 #[derive(Debug, Clone)]
 pub struct SemaError {
+    pub code: &'static str,
     pub message: String,
+    pub hint: Option<String>,
     pub span: Span,
 }
 
@@ -30,14 +32,68 @@ pub struct SemaError {
 pub struct ModuleError {
     /// Index into the user `SourceModule` slice (`None` if originating in the prelude).
     pub mod_idx: Option<usize>,
+    pub code: &'static str,
     pub message: String,
+    pub hint: Option<String>,
     pub span: Span,
 }
 
 pub(super) fn err(message: impl Into<String>, span: Span) -> SemaError {
+    let message = message.into();
+    let (code, hint) = classify_sema_error(&message);
     SemaError {
-        message: message.into(),
+        code,
+        message,
+        hint,
         span,
+    }
+}
+
+fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
+    if msg.contains("undefined variable") {
+        ("E0003", Some("check the spelling or declare the binding with `let` / `var`".into()))
+    } else if msg.contains("undefined function") || msg.contains("unknown method") {
+        ("E0004", Some("check the name, receiver type, or `use` imports".into()))
+    } else if msg.contains("unknown type") || msg.contains("unknown trait") || msg.contains("unknown struct") || msg.contains("unknown enum") {
+        ("E0005", Some("import the type/trait with `use` or check its spelling".into()))
+    } else if msg.contains("duplicate ") {
+        ("E0007", Some("rename one of the duplicate definitions".into()))
+    } else if msg.contains("cannot mutate immutable") || msg.contains("cannot pass immutable") || msg.contains("cannot call mutating method") {
+        ("E0008", Some("declare the binding with `var` instead of `let`".into()))
+    } else if msg.contains("parameter is `inout`") {
+        ("E0009", Some("prefix the argument with `&` at the call site".into()))
+    } else if msg.contains("parameter is `sink`") {
+        ("E0009", Some("prefix the argument with `move` (or pass `x.copy()`)".into()))
+    } else if msg.contains("unexpected `&`") {
+        ("E0009", Some("remove `&` from this argument".into()))
+    } else if msg.contains("exclusivity violation") {
+        ("E0010", Some("pass distinct variables or copy one argument first with `.copy()`".into()))
+    } else if msg.contains("use of moved value") {
+        ("E0011", Some("call `.copy()` before moving, or re-assign the `var` before reusing it".into()))
+    } else if msg.contains("non-exhaustive `match`") {
+        ("E0012", Some("add arms for the missing cases or a catch-all `_ => ...` arm".into()))
+    } else if msg.contains("must be qualified as") {
+        ("E0013", Some("prefix user enum variants with their enum name (`Enum.Variant`)".into()))
+    } else if msg.contains("cannot infer type") || msg.contains("type argument(s)") {
+        ("E0014", Some("specify explicit type arguments in brackets, e.g. `f[i64](...)`".into()))
+    } else if msg.contains("does not implement trait") {
+        ("E0015", Some("add `impl Trait for Type { ... }` for this type".into()))
+    } else if msg.contains("missing required method") || msg.contains("missing associated type") || msg.contains("not a member of trait") || msg.contains("has no associated type") || msg.contains("has convention") {
+        ("E0016", Some("check the trait definition and implement all required methods and associated types".into()))
+    } else if msg.contains("conflicting implementations") {
+        ("E0017", Some("keep at most one `impl Trait for Type` per `(Trait, Type)` pair".into()))
+    } else if msg.contains("orphan rule violation") {
+        ("E0018", Some("define either the trait or a local wrapper `type` in the current package".into()))
+    } else if msg.contains("`?`") {
+        ("E0019", Some("use `?` only on `Option`/`Result` inside a function returning a matching `Option`/`Result`".into()))
+    } else if msg.contains("cannot find module") || msg.contains("no item `") || msg.contains("no function `") || msg.contains("no type `") || msg.contains("no trait `") || msg.contains("unknown module") {
+        ("E0020", Some("verify the `.ks` file path and exported item name".into()))
+    } else if msg.contains("is private") {
+        ("E0021", Some("mark the item or method with `pub` in its defining module".into()))
+    } else if msg.contains("cannot call `.to_") || msg.contains("cannot call `.try_to_") || msg.contains("cannot call `.wrapping_to_") || msg.contains("cannot call `.truncated_to_") || msg.contains("cannot apply unary") || msg.contains("is not implemented for") || msg.contains("cannot index type") || msg.contains("arithmetic operator") || msg.contains("compound assignment") {
+        ("E0022", Some("use a numeric type or implement the corresponding operator trait".into()))
+    } else {
+        ("E0006", None)
     }
 }
 
@@ -63,7 +119,9 @@ pub fn check_module(module: &Module) -> Result<HirModule, SemaError> {
         ast: module.clone(),
     }];
     check_modules(&wrapped).map_err(|e| SemaError {
+        code: e.code,
         message: e.message,
+        hint: e.hint,
         span: e.span,
     })
 }
@@ -80,7 +138,9 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
         } else {
             Some(mod_id - 1)
         },
+        code: e.code,
         message: e.message,
+        hint: e.hint,
         span: e.span,
     };
 

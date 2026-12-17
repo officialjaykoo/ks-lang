@@ -281,6 +281,7 @@ pub enum PatternKind {
     Ident(String),
     IntLit(i64),
     BoolLit(bool),
+    CharLit(char),
     Variant {
         mod_name: Option<String>,
         enum_name: Option<String>,
@@ -296,6 +297,7 @@ pub enum ExprKind {
     FloatLit(f64),
     BoolLit(bool),
     StrLit(String),
+    CharLit(char),
     UnitLit,
     Ident(String),
     TypeApp {

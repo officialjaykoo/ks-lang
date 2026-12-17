@@ -489,6 +489,13 @@ impl Parser {
                     span: tok.span,
                 })
             }
+            TokenKind::CharLit(c) => {
+                self.bump();
+                Ok(Expr {
+                    kind: ExprKind::CharLit(c),
+                    span: tok.span,
+                })
+            }
             TokenKind::LParen => {
                 self.bump();
                 if self.eat(&TokenKind::RParen) {
@@ -605,7 +612,9 @@ impl Parser {
                 }
             }
             _ => Err(ParseError {
+                code: "E0002",
                 message: format!("expected expression, found `{:?}`", tok.kind),
+                hint: None,
                 span: tok.span,
             }),
         }

@@ -33,6 +33,62 @@ pub trait Ord {
     fn lt(self, rhs: Self) -> bool
 }
 
+pub trait Index {
+    type Idx
+    type Output
+    fn index(self, idx: Idx) -> Output
+}
+
+pub enum IoError {
+    NotFound,
+    PermissionDenied,
+    Failed,
+}
+
+pub trait Io {
+    fn print(self, s: Str)
+    fn println(self, s: Str)
+    fn write_file(self, path: Str, content: Str) -> Result[(), IoError]
+    fn read_file(self, path: Str) -> Result[Str, IoError]
+    fn read_line(self) -> Result[Str, IoError]
+}
+
+pub type BlockingIo {
+    _tag: u8,
+}
+
+impl BlockingIo {
+    pub fn new() -> BlockingIo {
+        BlockingIo(_tag: 0u8)
+    }
+}
+
+impl Io for BlockingIo {
+    fn print(self, s: Str) {
+        print_str(s)
+    }
+
+    fn println(self, s: Str) {
+        __io_println(s)
+    }
+
+    fn write_file(self, path: Str, content: Str) -> Result[(), IoError] {
+        if __io_write_file(path, content) {
+            Ok(())
+        } else {
+            Err(IoError.Failed)
+        }
+    }
+
+    fn read_file(self, path: Str) -> Result[Str, IoError] {
+        __io_read_file(path)
+    }
+
+    fn read_line(self) -> Result[Str, IoError] {
+        __io_read_line()
+    }
+}
+
 pub enum Option[T] {
     Some(T),
     None,
@@ -140,10 +196,10 @@ pub(super) fn prelude_variant(name: &str) -> Option<(&'static str, usize)> {
 pub(super) fn primitive_implements_prelude_trait(trait_name: &str, ty: &crate::hir::Ty) -> bool {
     use crate::hir::Ty;
     match trait_name {
-        "Add" | "Sub" | "Mul" | "Div" | "Rem" => matches!(ty, Ty::F64 | Ty::I64 | Ty::Usize | Ty::U8),
-        "Neg" => matches!(ty, Ty::F64 | Ty::I64),
-        "Eq" => matches!(ty, Ty::F64 | Ty::I64 | Ty::Usize | Ty::U8 | Ty::Bool),
-        "Ord" => matches!(ty, Ty::F64 | Ty::I64 | Ty::Usize | Ty::U8),
+        "Add" | "Sub" | "Mul" | "Div" | "Rem" => ty.is_numeric(),
+        "Neg" => ty.is_signed_int() || ty.is_float(),
+        "Eq" => ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Char),
+        "Ord" => ty.is_numeric() || matches!(ty, Ty::Char),
         _ => false,
     }
 }

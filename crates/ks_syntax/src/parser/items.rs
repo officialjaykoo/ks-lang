@@ -57,9 +57,11 @@ impl Parser {
             }
             other => {
                 return Err(ParseError {
+                    code: "E0002",
                     message: format!(
                         "expected item (`fn`, `type`, `enum`, `impl`, `use`), found `{other:?}`"
                     ),
+                    hint: None,
                     span: self.peek().span,
                 });
             }
@@ -125,8 +127,10 @@ impl Parser {
             let (is_self, ty, p_span) = if p_name == "self" {
                 if !in_impl {
                     return Err(ParseError {
+                        code: "E0002",
                         message: "`self` parameter is only valid inside an `impl` or `trait` block"
                             .into(),
+                        hint: Some("move this function into an `impl Type { ... }` block or give the parameter an explicit type".into()),
                         span: p_name_span,
                     });
                 }

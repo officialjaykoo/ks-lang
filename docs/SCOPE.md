@@ -31,7 +31,7 @@ Goal: feature parity with Rust for writing real programs, with KS-Lang's own rul
 | `unsafe`, raw pointers | `unsafe { }`, `*T` | 2 |
 | FFI `extern "C"` | `extern "C" fn`, `@export("name")`, `@c` layout | 2 |
 | Closures, `Fn` traits | `fn(x) => e`, non-escaping by default, `Box[fn(..)]` to escape | 2 |
-| Iterators and adapters | `Iter` trait, adapters below, guaranteed fusion into loops | 2 |
+| Iterators and adapters | `Iter` trait, adapters below (automatic pipeline fusion deferred) | 2 |
 | Threads, `Send`/`Sync` | `sink` to other threads; `Send`/`Share` marker traits inferred | 2 |
 | `rayon` | `par for`, `par_` methods built in | 2 |
 | async/await, tokio | `io: Io`, `task_group`, backends (see SPEC) | 2 |
@@ -44,10 +44,10 @@ Goal: feature parity with Rust for writing real programs, with KS-Lang's own rul
 | SIMD (`std::simd`) | `vector for`, `Vec[T, N]` (spelling decided in stage 3, SPEC §4) | 3 |
 | `#[repr]`, alignment | `@c`, `@align(n)`, `@soa`, `@cold` | 3 |
 | Inline assembly | `asm { }` inside `unsafe` | 5 |
-| Cargo, crates.io | `ksc build/run/test/bench`, `ks.toml`, git-based packages | 4 |
-| `no_std` | `@no_std` module attribute, user `Io` | 5 |
+| Cargo, crates.io | `ksc build/run/test/bench/add`, `ks.toml`, GitHub repos with version tags (no central registry) | 4 |
+| `no_std`, WASM, embedded | **Not included.** Windows x64 and Linux x64 only (macOS/ARM later if needed) | - |
 
-Left out on purpose: lifetimes, macros, inheritance, exceptions, null, GC, implicit conversions, `RefCell`-style runtime borrow checks.
+Left out on purpose: lifetimes, macros, inheritance, exceptions, null, GC, implicit conversions, `RefCell`-style runtime borrow checks, WASM, embedded, `@no_std`, central package registry.
 
 ## 2. Stage scope
 
@@ -62,19 +62,19 @@ Each stage lists what is built (**In**) and what must not be started yet (**Out*
 - Out: heap containers, closures, regions, unsafe, FFI, async backends.
 
 ### Stage 2: memory and FFI
-- In: `Box`, `List`, `Map`, `Set`, `String`/`Str`/`Bytes`, `Slice`, `Drop`, `defer`/`errdefer`, `Rc`/`Arc`, `region`, `Pool`, `unsafe`, `*T`, `extern "C"`, `@export`, closures, `Iter` + adapters, `comptime`, `@derive`, `f"..."`/`Show`/`Debug`, threads, `Mutex`/`RwLock`/`Atomic`, `par for`, `task_group`, `IocpIo`, `UringIo`.
-- Out: SIMD types, layout attributes beyond `@c`, packages.
+- In: `Box`, `List`, `Map`, `Set`, `String`/`Str`/`Bytes`, `Slice`, `Drop`, `defer`/`errdefer`, `Rc`/`Arc`, `region`, `Pool`, `unsafe`, `*T`, `extern "C"`, `@export`, closures, `Iter` + adapters, `comptime`, `@derive`, `f"..."`/`Show`/`Debug`, threads, `Mutex`/`RwLock`/`Atomic`, `par for`, `task_group`. `noalias` only where exclusivity is proven; shared (`Rc`/`Arc`), slice, and FFI pointers get their own rule and tests.
+- Out: SIMD types, layout attributes beyond `@c`, packages, async I/O backends beyond `BlockingIo`.
 
 ### Stage 3: performance
-- In: `vector for` guarantee, `Vec[T, N]` (spelling decided in stage 3), `@soa`, `@cold`, `@align`, `@relaxed`, allocator choice, SSO decision, `EpollIo`, `KqueueIo`, IoRing/RIO bench.
-- Out: new syntax not needed for speed.
+- In: `vector for` guarantee, `Vec[T, N]` (spelling decided in stage 3), `@soa`, `@cold`, `@align`, `@relaxed`, allocator choice, SSO decision, Rust-style niche layout for `Option`/enums.
+- Out: new syntax not needed for speed, automatic pipeline fusion (deferred).
 
 ### Stage 4: standard library and packages
-- In: full std (below), `ks.toml`, git dependencies, `ksc fmt`, `ksc doc`, language server basics.
+- In: full std (below), `ks.toml`, GitHub repo dependencies with version tags via `ksc add`, `ksc fmt`, `ksc doc`, language server basics.
 - Out: central package registry.
 
 ### Stage 5: platforms
-- In: `WasiIo`, `@no_std`, `asm { }`, cross-compiling, embedded targets.
+- In: Windows x64 and Linux x64 polish, `asm { }`, self-hosting review (macOS and ARM later if needed; no WASM, no embedded, no `@no_std`).
 
 ## 3. Core type names
 

@@ -23,6 +23,9 @@ pub(super) enum TargetKey {
 
 impl TargetKey {
     pub(super) fn from_ty(ty: &Ty, mono: &MonoContext<'_>) -> Option<Self> {
+        if let Some(p) = ty.primitive_name() {
+            return Some(TargetKey::Primitive(p));
+        }
         match ty {
             Ty::Struct(id) => {
                 let (m, n, _) = &mono.struct_origin[*id];
@@ -32,12 +35,6 @@ impl TargetKey {
                 let (m, n, _) = &mono.enum_origin[*id];
                 Some(TargetKey::Named(*m, n.clone()))
             }
-            Ty::I64 => Some(TargetKey::Primitive("i64")),
-            Ty::F64 => Some(TargetKey::Primitive("f64")),
-            Ty::Usize => Some(TargetKey::Primitive("usize")),
-            Ty::U8 => Some(TargetKey::Primitive("u8")),
-            Ty::Bool => Some(TargetKey::Primitive("bool")),
-            Ty::Str => Some(TargetKey::Primitive("Str")),
             _ => None,
         }
     }
@@ -239,16 +236,10 @@ impl<'a> MonoContext<'a> {
         name: &str,
         span: Span,
     ) -> Result<TargetKey, SemaError> {
-        if qualifier.is_none() {
-            match name {
-                "i64" => return Ok(TargetKey::Primitive("i64")),
-                "f64" => return Ok(TargetKey::Primitive("f64")),
-                "usize" => return Ok(TargetKey::Primitive("usize")),
-                "u8" => return Ok(TargetKey::Primitive("u8")),
-                "bool" => return Ok(TargetKey::Primitive("bool")),
-                "Str" => return Ok(TargetKey::Primitive("Str")),
-                _ => {}
-            }
+        if qualifier.is_none()
+            && let Some(p) = Ty::from_primitive_name(name).and_then(|t| t.primitive_name())
+        {
+            return Ok(TargetKey::Primitive(p));
         }
         match self.resolve_type_target(from_mod, qualifier, name, span)? {
             Some(ResolvedTypeTarget::Struct(m, n)) | Some(ResolvedTypeTarget::Enum(m, n)) => {

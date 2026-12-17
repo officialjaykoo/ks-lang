@@ -19,21 +19,21 @@ Status: draft v0, 2026-12-17. There are six stages, taken in order. Each stage t
 
 ### Stage 2: Memory and safety
 - Complete move and ownership checker, traits, heap containers (`List`, `Map`, `Box`), regions, `Rc`/`Arc`, `unsafe` and raw pointers, C FFI in both directions.
-- Io backends `IocpIo` (Windows, first, since the dev PC runs Windows) and `UringIo` (Linux).
+- `noalias` only where exclusivity is proven; shared (`Rc`/`Arc`), slice, and FFI pointers get their own rule and tests.
+- `Io` keeps only `BlockingIo` (the `io: Io` parameter leaves room for a fast backend later without changing user code).
 - **Gate target (`docs/BENCH.md`):** problems 1–10 geomean **≥ 0.95× Rust-safe**; problem 8 (aliasing kernel) **≥ 1.1×**; none below **0.8×**. Every safety test (use after move, aliasing violation, region escape, overlapping `inout`) is a **compile error**.
 
 ### Stage 3: Performance features
-- Global `noalias` plus scoped alias metadata, bounds-check elimination by proof, `@soa`, guaranteed `vector for`, `@relaxed`, guaranteed pipeline fusion, SIMD types with per-function multiversioning, `par for`, async tasks as fixed-size state machines in `task_group` (SPEC §9).
-- Io backends `EpollIo` and `KqueueIo`. Windows IoRing and RIO are added only if a benchmark shows they beat IOCP.
+- Scoped alias metadata (where exclusivity is proven), bounds-check elimination by proof, `@soa`, guaranteed `vector for`, `@relaxed`, SIMD types with per-function multiversioning, `par for`, async tasks as fixed-size state machines in `task_group` (SPEC §9), niche layout for `Option`/enums. Automatic pipeline fusion is deferred (not planned for any stage yet).
 - Decided by benchmark: string SSO (SPEC §10), and the cache-layout defaults `@cold`, `@align(64)` and per-task padding (SPEC §6).
 - **Gate target (`docs/BENCH.md`):** problems 1–12 geomean **≥ 1.0× Rust-safe**; data-parallel problems (2, 4, 11, 12) geomean **≥ 1.2×**; none below **0.9×**.
 
 ### Stage 4: A usable language
-- Standard library (strings, files, IO, networking), package manager, extended comptime, macros only where comptime falls short, formatter, debug info.
+- Standard library (strings, files, IO, networking), package manager (`ksc add` fetching GitHub repos with version tags; no central registry), extended comptime, macros only where comptime falls short, formatter, debug info.
 - **Gate (`docs/BENCH.md`, stages 4–5):** problems 1–12 show no regression greater than **3%** against stage 3.
 
 ### Stage 5: Platforms
-- WASM with the `WasiIo` backend (WASI 0.3), freestanding (`no_std`) mode for embedded and OS-kernel work (the user implements `Io`), cross-compilation, self-hosting review.
+- Windows x64 and Linux x64 only (macOS and ARM later if needed); no WASM, no embedded, no `@no_std`. Self-hosting review.
 
 GUI, games, operating systems and drivers belong to the ecosystem, not the language roadmap.
 

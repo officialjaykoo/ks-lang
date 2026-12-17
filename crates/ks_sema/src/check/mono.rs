@@ -99,14 +99,11 @@ impl<'a> MonoContext<'a> {
     }
 
     pub(super) fn mangle_ty(&self, ty: &Ty) -> String {
+        if let Some(p) = ty.primitive_name() {
+            return p.into();
+        }
         match ty {
             Ty::Unit => "unit".into(),
-            Ty::Bool => "bool".into(),
-            Ty::U8 => "u8".into(),
-            Ty::I64 => "i64".into(),
-            Ty::Usize => "usize".into(),
-            Ty::F64 => "f64".into(),
-            Ty::Str => "Str".into(),
             Ty::Struct(id) => self.structs[*id].name.clone(),
             Ty::Enum(id) => self.enums[*id].name.clone(),
             Ty::Tuple(elems) => {
@@ -114,6 +111,7 @@ impl<'a> MonoContext<'a> {
                 format!("tup_{}", parts.join("_"))
             }
             Ty::Array { elem, len } => format!("arr_{}_{}", self.mangle_ty(elem), len),
+            _ => unreachable!(),
         }
     }
 
@@ -176,41 +174,35 @@ impl<'a> MonoContext<'a> {
                     return Ok(t.clone());
                 }
                 if qualifier.is_none() {
-                    match name.as_str() {
-                        "bool" => return Ok(Ty::Bool),
-                        "u8" => return Ok(Ty::U8),
-                        "i64" => return Ok(Ty::I64),
-                        "usize" => return Ok(Ty::Usize),
-                        "f64" => return Ok(Ty::F64),
-                        "Str" => return Ok(Ty::Str),
-                        "Array" => {
-                            if args.len() != 2 {
+                    if let Some(prim) = Ty::from_primitive_name(name) {
+                        return Ok(prim);
+                    }
+                    if name == "Array" {
+                        if args.len() != 2 {
+                            return Err(err(
+                                "`Array` expects 2 arguments: `Array[T, N]`",
+                                ty.span,
+                            ));
+                        }
+                        let elem = match &args[0] {
+                            TypeArg::Type(t) => self.resolve_type(from_mod, t, subst)?,
+                            TypeArg::ConstInt(_, s) => {
+                                return Err(err("first argument to `Array` must be a type", *s));
+                            }
+                        };
+                        let len = match &args[1] {
+                            TypeArg::ConstInt(n, _) => *n as usize,
+                            TypeArg::Type(t) => {
                                 return Err(err(
-                                    "`Array` expects 2 arguments: `Array[T, N]`",
-                                    ty.span,
+                                    "second argument to `Array` must be a constant integer",
+                                    t.span,
                                 ));
                             }
-                            let elem = match &args[0] {
-                                TypeArg::Type(t) => self.resolve_type(from_mod, t, subst)?,
-                                TypeArg::ConstInt(_, s) => {
-                                    return Err(err("first argument to `Array` must be a type", *s));
-                                }
-                            };
-                            let len = match &args[1] {
-                                TypeArg::ConstInt(n, _) => *n as usize,
-                                TypeArg::Type(t) => {
-                                    return Err(err(
-                                        "second argument to `Array` must be a constant integer",
-                                        t.span,
-                                    ));
-                                }
-                            };
-                            return Ok(Ty::Array {
-                                elem: Box::new(elem),
-                                len,
-                            });
-                        }
-                        _ => {}
+                        };
+                        return Ok(Ty::Array {
+                            elem: Box::new(elem),
+                            len,
+                        });
                     }
                 }
                 let resolved_args = self.resolve_type_args(from_mod, args, subst)?;

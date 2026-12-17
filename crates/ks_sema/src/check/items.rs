@@ -199,14 +199,9 @@ pub(super) fn seed_concrete_roots<'a>(
                             Ty::Enum(mono.instantiate_enum(*tm, tn, Vec::new(), imp.span)?)
                         }
                     }
-                    TargetKey::Primitive(p) => match *p {
-                        "i64" => Ty::I64,
-                        "f64" => Ty::F64,
-                        "usize" => Ty::Usize,
-                        "u8" => Ty::U8,
-                        "bool" => Ty::Bool,
-                        "Str" => Ty::Str,
-                        _ => continue,
+                    TargetKey::Primitive(p) => match Ty::from_primitive_name(p) {
+                        Some(ty) => ty,
+                        None => continue,
                     },
                 };
                 if let Some(tname) = &imp.trait_name {
