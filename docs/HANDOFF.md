@@ -46,9 +46,7 @@ None currently. (SPEC syntax proposals, MIT license, and `TaskGroup.start` vs `g
 
 ## Session log
 
-### 2026-12-19: Rust-style bitwise operators (`& | ^ << >>`, `&= |= ^= <<= >>=`, unary `!`, and bitwise operator traits)
-- **Syntax & precedence (`crates/ks_syntax/src/{lexer.rs,ast.rs,parser/{exprs.rs,types.rs}}`):** Added `&`, `|`, `^`, `<<`, `>>` and compound `&=`, `|=`, `^=`, `<<=`, `>>=` with exact Rust precedence (`* / %` > `+ -` > `<< >>` > `&` > `^` > `|` > comparisons > `&&` > `||`); infix `&` coexists with call-site `&x` so the grammar stays LL(1).
-- **Sema, traits, comptime & codegen (`crates/ks_sema/src/{std/core.ks,comptime.rs,check/{prelude.rs,traits.rs,exprs.rs,stmts.rs}}`, `crates/ks_codegen/src/lower/{exprs.rs,control.rs,vec_for.rs}`):** Added prelude traits `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Not`; unary `!` on integers and `bool`; `& | ^` on integers and `bool`; mixed-type integer shift amounts masked by `bit_width - 1` (never LLVM poison); arithmetic/logical `>>` for signed/unsigned. Existing `bit_*`/`shl`/`shr` methods kept untouched.
-- **Tests & docs (`crates/ksc/tests/bitwise_ops.rs`, `docs/SPEC.md`, `docs/guide/08-traits-and-operators.md`):** Added `bitwise_ops.rs` (all tests print results so LLVM cannot DCE them) and updated `SPEC.md` and guide chapter 8.
+### 2026-12-19: Cleanup — split `ks_sema/src/check/methods.rs` into receiver-kind sibling modules
+- **Pure move refactor (`crates/ks_sema/src/check/{mod.rs,methods.rs,methods_ptr.rs,methods_soa.rs,methods_sync.rs,methods_handles.rs}`):** Split `check_method_call` by receiver kind into `methods_ptr.rs`, `methods_soa.rs`, `methods_sync.rs`, and `methods_handles.rs`, keeping generic call resolution and dispatch in `methods.rs`. Zero behavior or diagnostic changes; verified byte-identical LLVM IR on `par-sort` and `nbody`.
 
 Older session entries are archived by stage in `docs/history/` (indexed in `docs/HISTORY.md`).
