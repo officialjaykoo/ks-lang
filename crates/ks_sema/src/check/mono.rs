@@ -70,6 +70,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) extern_fn_insts: HashMap<(usize, String), usize>,
     pub(super) link_libs: Vec<String>,
     pub(super) c_abi_fns: HashSet<usize>,
+    pub(super) uses_par_pool: bool,
     /// Module-level `comptime let` constants: `(mod_id, name) -> (is_pub, ty, val)`.
     pub(super) comptime_consts: HashMap<(usize, String), (bool, Ty, crate::comptime::ComptimeVal)>,
     /// Names of module-level `comptime let` declarations registered in Pass 1 (for visibility checks).
@@ -110,6 +111,7 @@ impl<'a> MonoContext<'a> {
             extern_fn_insts: HashMap::new(),
             link_libs: Vec::new(),
             c_abi_fns: HashSet::new(),
+            uses_par_pool: false,
             comptime_consts: HashMap::new(),
             comptime_const_vis: HashMap::new(),
             impl_defs: HashMap::new(),

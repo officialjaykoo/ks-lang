@@ -355,6 +355,18 @@ borrowed views cannot cross threads in safe code. Wrap shared mutable state in
 `Mutex[T]`, `RwLock[T]`, or an `Atomic*` type, and use `move` captures for
 unscoped `thread_spawn`.",
     },
+    ErrorInfo {
+        code: "E0034",
+        title: "Parallel loop (`par for`) disjointness or safety violation",
+        explanation: "\
+A `par for` loop could not be proven data-race-free at compile time. Each
+iteration may only write to its own disjoint element or chunk of an outer
+`SliceMut[T]`, `Array[T, N]`, or `List[T]` (indexed by `i` or `i * stride + j`
+for a bounded inner loop `j in 0..stride`), read `Sync` outer values, or mutate
+through `Atomic*`/`Mutex[T]`/`RwLock[T]`. Use `reduce(+: init)` / `reduce(min: init)` /
+`reduce(max: init)` / `reduce(fn(a, b) => ...: init)` for parallel reductions, and
+avoid `break`, `return`, or `?` inside `par for`.",
+    },
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

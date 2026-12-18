@@ -900,6 +900,16 @@ fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Ve
             }
         }
         ExprKind::Block(b) | ExprKind::Comptime(b) | ExprKind::Unsafe(b) => collect_free_vars_block(b, bound, out),
+        ExprKind::TaskGroup { name, body } => {
+            let mut inner = bound.clone();
+            inner.insert(name.clone());
+            collect_free_vars_block(body, &mut inner, out);
+        }
+        ExprKind::ParFor { var, body, .. } => {
+            let mut inner = bound.clone();
+            inner.insert(var.clone());
+            collect_free_vars_block(body, &mut inner, out);
+        }
         ExprKind::Closure {
             captures,
             params,

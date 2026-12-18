@@ -53,6 +53,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         vec![(ParamConv::Let, Ty::Str)],
                         Ty::Unit,
                     ),
+                    "par_set_threads" => {
+                        self.mono.uses_par_pool = true;
+                        (
+                            HirCallee::Builtin(Builtin::ParSetThreads),
+                            vec![(ParamConv::Let, Ty::Usize)],
+                            Ty::Unit,
+                        )
+                    }
+                    "par_num_threads" => {
+                        self.mono.uses_par_pool = true;
+                        (HirCallee::Builtin(Builtin::ParNumThreads), vec![], Ty::Usize)
+                    }
                     "thread_spawn" => {
                         if args.len() != 1 {
                             return Err(err(
@@ -1019,6 +1031,105 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
             }
+        }
+        if matches!(method, "spawn" | "start")
+            && let Ty::Struct(sid) = recv_ty
+            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
+            && self.mono.struct_origin[sid].1 == "TaskGroup"
+        {
+            self.mono.uses_par_pool = true;
+            if args.len() != 1 {
+                return Err(err(
+                    format!("`TaskGroup.{method}` expects 1 closure argument, got {}", args.len()),
+                    span,
+                ));
+            }
+            if let ExprKind::Closure { captures, .. } = &args[0].expr.kind {
+                for cap in captures {
+                    if cap.mode == ks_syntax::CaptureMode::Inout {
+                        return Err(err(
+                            format!(
+                                "data-race error: `task_group` task cannot mutably capture `&{}`; wrap shared mutable state in `Mutex[T]`, `RwLock[T]`, or an `Atomic*` type",
+                                cap.name
+                            ),
+                            cap.span,
+                        ));
+                    }
+                }
+            } else {
+                return Err(err(
+                    format!("data-race error: `TaskGroup.{method}` expects a zero-parameter closure `fn() {{ ... }}`"),
+                    args[0].span,
+                ));
+            }
+            let group_expr = self.check_expr(base, None)?;
+            let c_expr = self.check_expr(&args[0].expr, None)?;
+            let Ty::Closure(cid) = c_expr.ty else {
+                return Err(err("data-race error: `TaskGroup` expects a closure", args[0].span));
+            };
+            let cls = self.mono.closures[cid].clone();
+            if !cls.params.is_empty() {
+                return Err(err(
+                    format!(
+                        "data-race error: `task_group` task closure must take 0 parameters, got {}",
+                        cls.params.len()
+                    ),
+                    args[0].span,
+                ));
+            }
+            if cls.ret_ty != Ty::Unit {
+                return Err(err(
+                    format!(
+                        "data-race error: `task_group` task closure must return `()`, found `{}`",
+                        cls.ret_ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    args[0].span,
+                ));
+            }
+            let env_fields = self.mono.structs[cls.env_struct_id].fields.clone();
+            for (fname, fty) in &env_fields {
+                match fty {
+                    Ty::CapturePtr { mutable: true, .. } => {
+                        return Err(err(
+                            format!(
+                                "data-race error: `task_group` task cannot mutably capture `&{fname}`; wrap shared mutable state in `Mutex[T]`, `RwLock[T]`, or an `Atomic*` type"
+                            ),
+                            args[0].span,
+                        ));
+                    }
+                    Ty::CapturePtr { mutable: false, ty } => {
+                        if !self.mono.ty_is_sync(ty) {
+                            return Err(err(
+                                format!(
+                                    "data-race error: captured variable `{fname}` of type `{}` is not `Sync` and cannot be shared across tasks",
+                                    ty.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                    }
+                    other => {
+                        if !self.mono.ty_is_sendable(other) {
+                            return Err(err(
+                                format!(
+                                    "data-race error: captured variable `{fname}` of type `{}` is not `Sendable` and cannot be moved to another task",
+                                    other.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                    }
+                }
+            }
+            return Ok(HirExpr {
+                kind: HirExprKind::TaskGroupSpawn {
+                    group_expr: Box::new(group_expr),
+                    closure_id: cid,
+                    closure_expr: Box::new(c_expr),
+                },
+                ty: Ty::Unit,
+                span,
+            });
         }
         if method == "spawn"
             && let Ty::Struct(sid) = recv_ty

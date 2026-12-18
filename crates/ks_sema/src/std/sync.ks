@@ -93,6 +93,19 @@ pub fn thread_scope(f: fn(ThreadScope)) {
     f(s)
 }
 
+pub type TaskGroup {
+    ptr: usize,
+}
+
+impl Drop for TaskGroup {
+    fn drop(inout self) {
+        if self.ptr != 0usize {
+            __tg_wait(self.ptr)
+            self.ptr = 0usize
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Mutex[T] and MutexGuard[T]
 // ---------------------------------------------------------------------------

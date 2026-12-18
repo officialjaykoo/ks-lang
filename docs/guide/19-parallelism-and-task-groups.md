@@ -1,0 +1,80 @@
+# Chapter 19: Data Parallelism (`par for`) and `task_group`
+
+KS-Lang includes a lazily started, Chase-Lev work-stealing thread pool shared by `par for` and `task_group`. By default it sizes itself to the machine's CPU count; you can override the thread count via `KS_THREADS=<N>` in the environment or `par_set_threads(n: usize)` in code, and query it with `par_num_threads() -> usize`.
+
+## Parallel Loops (`par for`)
+
+`par for` executes iterations across the worker pool while statically proving at compile time that iterations cannot race (`E0034`):
+
+- Reading `Sync` outer variables is allowed.
+- Writing to an outer `Array[T, N]`, `SliceMut[T]`, or `List[T]` is allowed only when the compiler proves the index is disjoint across iterations: `out[i]` or `out[i * stride + j]` (where `j` is bounded by an inner `for j in 0..stride` loop).
+- Synchronized shared writes may go through `Atomic*`, `Mutex[T]`, or `RwLock[T]`.
+- Optional grain size can be specified with `par for(grain: 64) i in 0..n { ... }`.
+
+```ks
+fn main() {
+    par_set_threads(4usize)
+
+    var squares: Array[i64, 256] = Array.filled(0)
+    par for(grain: 32) i in 0..256 {
+        let v = i.to_i64()
+        squares[i] = v * v
+    }
+
+    assert(squares[0] == 0)
+    assert(squares[10] == 100)
+    assert(squares[255] == 65025)
+}
+```
+
+## Parallel Reductions (`reduce`)
+
+Use `reduce(op: init)` on a `par for` over a range or slice/array/list. Each worker accumulates into a private per-chunk value (letting LLVM auto-vectorize the chunk loop), and chunk results are combined deterministically left-to-right.
+
+Built-in associative ops are `+`, `*`, `min`, and `max`, or you can supply any associative `fn(T, T) -> T`:
+
+```ks
+fn main() {
+    var xs = List[i64].with_capacity(1000usize)
+    for i in 1..1001 {
+        xs.push(i)
+    }
+
+    let total = par for x in xs.as_slice() reduce(+: 0) {
+        x
+    }
+    let hi = par for x in xs reduce(max: 0) {
+        x
+    }
+    let fact = par for i in 1..11 reduce(fn(a: i64, b: i64) -> i64 { a * b }: 1) {
+        i
+    }
+
+    assert(total == 500500)
+    assert(hi == 1000)
+    assert(fact == 3628800)
+}
+```
+
+## Structured Fork-Join (`task_group`)
+
+`task_group g { ... }` runs tasks spawned via `g.spawn(fn() { ... })` (or `g.start(...)`) on the same work-stealing pool and waits for every task to finish before leaving the block. The waiting thread help-steals tasks, so nested `task_group` blocks never deadlock.
+
+`TaskGroup` is second-class (`E0024`) and enforces the same `Sendable`/`Sync` rules as `thread_scope` (`E0033`): `let` captures must be `Sync`, `move` captures must be `Sendable`, and `&` mutable captures are rejected.
+
+```ks
+fn main() {
+    let total = AtomicI64.new(0)
+
+    task_group g {
+        for i in 1..9 {
+            let v = i
+            g.spawn(fn[move v]() {
+                let _ = total.fetch_add(v * v, Ordering.Relaxed)
+            })
+        }
+    }
+
+    assert(total.load(Ordering.SeqCst) == 204)
+}
+```

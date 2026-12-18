@@ -247,6 +247,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 .map_err(|e| super::comptime_eval::refine_runtime_var_error(self, e, span))?;
                 Ok(val.to_hir_expr(&ty, span))
             }
+            ExprKind::ParFor {
+                var,
+                iter,
+                grain,
+                reduce,
+                body,
+            } => self.check_par_for(var, iter, grain.as_deref(), reduce.as_ref(), body, expected, span),
+            ExprKind::TaskGroup { name, body } => self.check_task_group(name, body, expected, span),
             ExprKind::Return(val) => self.check_return(val.as_deref(), span),
             ExprKind::Break => {
                 if self.in_defer {

@@ -37,6 +37,7 @@ Generated from `crates/ks_syntax/src/diag.rs` via `ksc explain --list --markdown
 | [E0031](#e0031) | Unsafe operation outside `unsafe` |
 | [E0032](#e0032) | Invalid FFI, `@c`, `@export`, or `@link` usage |
 | [E0033](#e0033) | Data-race safety violation (not Sendable or Sync) |
+| [E0034](#e0034) | Parallel loop (`par for`) disjointness or safety violation |
 
 ## E0001
 
@@ -385,3 +386,15 @@ variable. Raw pointers (`*T`), lock guards (`MutexGuard`, `RwLock*Guard`), and
 borrowed views cannot cross threads in safe code. Wrap shared mutable state in
 `Mutex[T]`, `RwLock[T]`, or an `Atomic*` type, and use `move` captures for
 unscoped `thread_spawn`.
+
+## E0034
+
+**Parallel loop (`par for`) disjointness or safety violation**
+
+A `par for` loop could not be proven data-race-free at compile time. Each
+iteration may only write to its own disjoint element or chunk of an outer
+`SliceMut[T]`, `Array[T, N]`, or `List[T]` (indexed by `i` or `i * stride + j`
+for a bounded inner loop `j in 0..stride`), read `Sync` outer values, or mutate
+through `Atomic*`/`Mutex[T]`/`RwLock[T]`. Use `reduce(+: init)` / `reduce(min: init)` /
+`reduce(max: init)` / `reduce(fn(a, b) => ...: init)` for parallel reductions, and
+avoid `break`, `return`, or `?` inside `par for`.

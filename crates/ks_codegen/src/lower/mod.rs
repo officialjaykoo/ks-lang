@@ -6,6 +6,7 @@ mod drop;
 mod enums;
 mod exprs;
 mod harness;
+mod par;
 mod sync;
 mod types;
 
@@ -27,6 +28,7 @@ use crate::CodegenError;
 
 use self::alloc::AllocFns;
 use self::drop::{CleanupItem, ScopeFrame};
+use self::par::PoolFns;
 use self::sync::SyncFns;
 
 pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
@@ -55,7 +57,7 @@ pub(super) fn ty_has_interior_mutability(ty: &Ty, hir: &HirModule) -> bool {
             let name = hir.structs[*sid].name.as_str();
             if matches!(
                 name,
-                "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "ThreadScope"
+                "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "ThreadScope" | "TaskGroup"
             ) || name.starts_with("AtomicPtr__")
                 || name.starts_with("Mutex__")
                 || name.starts_with("RwLock__")
@@ -185,6 +187,7 @@ pub fn build_module<'ctx>(
     let alloc_fns =
         alloc::emit_allocator_fns(ctx, &module, &builder, malloc, realloc, free, llvm_trap)?;
     let sync_fns = sync::emit_sync_fns(ctx, &module, &builder, malloc, free, llvm_trap)?;
+    let pool_fns = par::declare_pool_fns(ctx, &module);
 
     // Private globals for CLI arguments
     let g_argc = module.add_global(i32_t, None, "__ks_argc");
@@ -343,6 +346,7 @@ pub fn build_module<'ctx>(
         free,
         alloc_fns,
         sync_fns,
+        pool_fns,
         getchar,
         strtoll,
         llvm_sqrt_f64,
@@ -413,6 +417,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) free: FunctionValue<'ctx>,
     pub(super) alloc_fns: AllocFns<'ctx>,
     pub(super) sync_fns: SyncFns<'ctx>,
+    pub(super) pool_fns: PoolFns<'ctx>,
     pub(super) getchar: FunctionValue<'ctx>,
     pub(super) strtoll: FunctionValue<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,

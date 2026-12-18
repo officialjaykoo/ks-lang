@@ -395,6 +395,31 @@ pub enum FStrPart {
 }
 
 #[derive(Debug, Clone)]
+pub enum ParReduceOp {
+    Add,
+    Mul,
+    Min,
+    Max,
+    Custom(Box<Expr>),
+}
+
+#[derive(Debug, Clone)]
+pub struct ParReduce {
+    pub op: ParReduceOp,
+    pub init: Box<Expr>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum ParIter {
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+    },
+    Slice(Box<Expr>),
+}
+
+#[derive(Debug, Clone)]
 pub enum ExprKind {
     IntLit(u128, Option<String>),
     FloatLit(f64),
@@ -472,6 +497,17 @@ pub enum ExprKind {
     Block(Block),
     Unsafe(Block),
     Comptime(Block),
+    ParFor {
+        var: String,
+        iter: ParIter,
+        grain: Option<Box<Expr>>,
+        reduce: Option<ParReduce>,
+        body: Block,
+    },
+    TaskGroup {
+        name: String,
+        body: Block,
+    },
     Return(Option<Box<Expr>>),
     Break,
     Continue,

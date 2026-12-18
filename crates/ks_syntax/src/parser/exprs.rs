@@ -240,6 +240,17 @@ impl Parser {
                     span,
                 })
             }
+            TokenKind::Par => self.parse_par_for(),
+            TokenKind::TaskGroup => {
+                self.bump();
+                let (name, _) = self.expect_ident()?;
+                let body = self.parse_block()?;
+                let span = start.merge(body.span);
+                Ok(Expr {
+                    kind: ExprKind::TaskGroup { name, body },
+                    span,
+                })
+            }
             TokenKind::Return => {
                 self.bump();
                 if matches!(
@@ -275,6 +286,86 @@ impl Parser {
             }
             _ => self.parse_binary(1),
         }
+    }
+
+    fn parse_par_for(&mut self) -> Result<Expr, ParseError> {
+        let start = self.expect(TokenKind::Par, "`par`")?;
+        self.expect(TokenKind::For, "`for`")?;
+        let mut grain = None;
+        if self.eat(&TokenKind::LParen) {
+            let (k, kspan) = self.expect_ident()?;
+            if k != "grain" {
+                return Err(ParseError {
+                    code: "E0002",
+                    message: format!("expected `grain` option in `par for(...)`, found `{k}`"),
+                    hint: Some("write `par for(grain: 64) i in 0..n { ... }`".into()),
+                    span: kspan,
+                });
+            }
+            self.expect(TokenKind::Colon, "`:`")?;
+            grain = Some(Box::new(self.parse_expr()?));
+            self.expect(TokenKind::RParen, "`)`")?;
+        }
+        let (var, _) = self.expect_ident()?;
+        self.expect(TokenKind::In, "`in`")?;
+        let first_expr = self.parse_expr()?;
+        let iter = if self.eat(&TokenKind::DotDot) {
+            let end_expr = self.parse_expr()?;
+            ParIter::Range {
+                start: Box::new(first_expr),
+                end: Box::new(end_expr),
+            }
+        } else {
+            ParIter::Slice(Box::new(first_expr))
+        };
+        let reduce = if matches!(&self.peek().kind, TokenKind::Ident(s) if s == "reduce") {
+            let r_start = self.bump().span;
+            self.expect(TokenKind::LParen, "`(`")?;
+            let op = match &self.peek().kind {
+                TokenKind::Plus => {
+                    self.bump();
+                    ParReduceOp::Add
+                }
+                TokenKind::Star => {
+                    self.bump();
+                    ParReduceOp::Mul
+                }
+                TokenKind::Ident(s) if s == "min" => {
+                    self.bump();
+                    ParReduceOp::Min
+                }
+                TokenKind::Ident(s) if s == "max" => {
+                    self.bump();
+                    ParReduceOp::Max
+                }
+                _ => {
+                    let custom = self.parse_expr()?;
+                    ParReduceOp::Custom(Box::new(custom))
+                }
+            };
+            self.expect(TokenKind::Colon, "`:`")?;
+            let init = self.parse_expr()?;
+            let r_end = self.expect(TokenKind::RParen, "`)`")?;
+            Some(ParReduce {
+                op,
+                init: Box::new(init),
+                span: r_start.merge(r_end),
+            })
+        } else {
+            None
+        };
+        let body = self.parse_block()?;
+        let span = start.merge(body.span);
+        Ok(Expr {
+            kind: ExprKind::ParFor {
+                var,
+                iter,
+                grain,
+                reduce,
+                body,
+            },
+            span,
+        })
     }
 
     fn parse_if(&mut self) -> Result<Expr, ParseError> {

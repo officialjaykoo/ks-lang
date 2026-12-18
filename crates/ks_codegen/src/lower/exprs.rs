@@ -340,6 +340,32 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 closure_id,
                 closure_expr,
             } => self.lower_scope_spawn(scope_expr, *push_fn_id, *closure_id, closure_expr),
+            HirExprKind::TaskGroupSpawn {
+                group_expr,
+                closure_id,
+                closure_expr,
+            } => self.lower_task_group_spawn(group_expr, *closure_id, closure_expr),
+            HirExprKind::ParFor {
+                start,
+                end,
+                grain,
+                env_struct_id,
+                env_fields,
+                kernel_fn_id,
+                reduce_init,
+                combine_fn_id,
+                acc_ty,
+            } => self.lower_par_for(
+                start,
+                end,
+                grain.as_deref(),
+                *env_struct_id,
+                env_fields,
+                *kernel_fn_id,
+                reduce_init.as_deref(),
+                *combine_fn_id,
+                acc_ty.as_ref(),
+            ),
             HirExprKind::Slice { base, start, end } => {
                 self.lower_slice(base, start.as_deref(), end.as_deref())
             }

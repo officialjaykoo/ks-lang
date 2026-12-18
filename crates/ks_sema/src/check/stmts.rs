@@ -594,7 +594,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 }
 
-fn block_uses_var_as_index(block: &Block, var: &str) -> bool {
+pub(super) fn block_uses_var_as_index(block: &Block, var: &str) -> bool {
     block.stmts.iter().any(|s| stmt_uses_var_as_index(s, var))
         || block
             .tail
@@ -689,6 +689,7 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
                 || arms.iter().any(|a| expr_uses_var_as_index(&a.body, var))
         }
         ExprKind::Block(b) | ExprKind::Comptime(b) | ExprKind::Unsafe(b) => block_uses_var_as_index(b, var),
+        ExprKind::TaskGroup { body, .. } | ExprKind::ParFor { body, .. } => block_uses_var_as_index(body, var),
         ExprKind::Return(Some(e)) => expr_uses_var_as_index(e, var),
         ExprKind::FStr(parts) => parts.iter().any(|p| match p {
             ks_syntax::FStrPart::Placeholder { expr, .. } => expr_uses_var_as_index(expr, var),

@@ -10,6 +10,7 @@ mod methods;
 mod modules;
 mod mono;
 mod moves;
+mod par;
 mod patterns;
 mod prelude;
 mod stmts;
@@ -55,7 +56,11 @@ pub(super) fn err(message: impl Into<String>, span: Span) -> SemaError {
 }
 
 fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
-    if msg.contains("undefined variable") {
+    if msg.contains("par for error:") {
+        ("E0034", Some("write only to disjoint indices (`out[i]` or `out[i * stride + j]`), use `reduce(+: init)` for reductions, or use `Atomic*`/`Mutex[T]`".into()))
+    } else if msg.contains("data-race error:") || msg.contains("not `Sendable`") || msg.contains("not `Sync`") {
+        ("E0033", Some("use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`".into()))
+    } else if msg.contains("undefined variable") {
         ("E0003", Some("check the spelling or declare the binding with `let` / `var`".into()))
     } else if msg.contains("undefined function") || msg.contains("unknown method") {
         ("E0004", Some("check the name, receiver type, or `use` imports".into()))
@@ -107,8 +112,6 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0031", Some("wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`".into()))
     } else if msg.contains("FFI error:") || msg.contains("`@c`") || msg.contains("`@export`") || msg.contains("`@link`") {
         ("E0032", Some("use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`".into()))
-    } else if msg.contains("data-race error:") || msg.contains("not `Sendable`") || msg.contains("not `Sync`") {
-        ("E0033", Some("use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`".into()))
     } else if msg.contains("closure") || msg.contains("Box[fn") {
         ("E0026", Some("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations".into()))
     } else if msg.contains("format string") || msg.contains("format placeholder") || msg.contains("format specifier") || msg.contains("format precision") || msg.contains("format argument") {
@@ -292,5 +295,6 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
         closures: mono.closures,
         struct_drops,
         enum_drops,
+        uses_par_pool: mono.uses_par_pool,
     })
 }

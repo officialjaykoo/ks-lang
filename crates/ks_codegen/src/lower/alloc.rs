@@ -1011,6 +1011,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Builtin::AtomicFetchAdd(_)
             | Builtin::AtomicFetchSub(_)
             | Builtin::AtomicCmpXchg(_) => self.lower_sync_builtin(builtin, args),
+            Builtin::ParSetThreads
+            | Builtin::ParNumThreads
+            | Builtin::TaskGroupNew
+            | Builtin::TaskGroupWait => self.lower_pool_builtin(builtin, args),
             _ => unreachable!("unexpected builtin in lower_stage2_builtin: {builtin:?}"),
         }
     }

@@ -87,6 +87,10 @@ pub enum RawToken {
     Unsafe,
     #[token("extern")]
     Extern,
+    #[token("par")]
+    Par,
+    #[token("task_group")]
+    TaskGroup,
     #[token("true")]
     True,
     #[token("false")]
@@ -219,6 +223,8 @@ pub enum TokenKind {
     ErrDefer,
     Unsafe,
     Extern,
+    Par,
+    TaskGroup,
     True,
     False,
 
@@ -449,6 +455,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             RawToken::ErrDefer => TokenKind::ErrDefer,
             RawToken::Unsafe => TokenKind::Unsafe,
             RawToken::Extern => TokenKind::Extern,
+            RawToken::Par => TokenKind::Par,
+            RawToken::TaskGroup => TokenKind::TaskGroup,
             RawToken::True => TokenKind::True,
             RawToken::False => TokenKind::False,
             RawToken::FloatLit(s) => {

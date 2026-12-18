@@ -237,6 +237,8 @@ pub struct HirModule {
     pub struct_drops: Vec<Option<usize>>,
     /// Optional `Drop.drop` function id for each concrete `HirEnum`.
     pub enum_drops: Vec<Option<usize>>,
+    /// True if the program uses `par for`, `task_group`, or `par_set_threads`/`par_num_threads`.
+    pub uses_par_pool: bool,
 }
 
 impl HirModule {
@@ -477,6 +479,11 @@ pub enum Builtin {
     AtomicFetchAdd(Ty),
     AtomicFetchSub(Ty),
     AtomicCmpXchg(Ty),
+    // Work-stealing pool & task_group builtins (Stage 2 M7)
+    ParSetThreads,
+    ParNumThreads,
+    TaskGroupNew,
+    TaskGroupWait,
 }
 
 #[derive(Debug, Clone)]
@@ -568,6 +575,24 @@ pub enum HirExprKind {
         push_fn_id: usize,
         closure_id: usize,
         closure_expr: Box<HirExpr>,
+    },
+    /// Spawns a task onto a `task_group` running on the shared work-stealing pool.
+    TaskGroupSpawn {
+        group_expr: Box<HirExpr>,
+        closure_id: usize,
+        closure_expr: Box<HirExpr>,
+    },
+    /// Parallel `par for` loop (optionally with reduction) running on the shared work-stealing pool.
+    ParFor {
+        start: Box<HirExpr>,
+        end: Box<HirExpr>,
+        grain: Option<Box<HirExpr>>,
+        env_struct_id: usize,
+        env_fields: Vec<HirExpr>,
+        kernel_fn_id: usize,
+        reduce_init: Option<Box<HirExpr>>,
+        combine_fn_id: Option<usize>,
+        acc_ty: Option<Ty>,
     },
     /// Sub-slicing a slice, array, `List`, `String`, `Bytes`, or `Str`.
     Slice {

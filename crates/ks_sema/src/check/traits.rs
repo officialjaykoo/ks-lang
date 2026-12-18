@@ -238,6 +238,7 @@ impl<'a> MonoContext<'a> {
                             | "RwLockReadGuard"
                             | "RwLockWriteGuard"
                             | "ThreadScope"
+                            | "TaskGroup"
                     )
                 {
                     return true;
@@ -297,6 +298,7 @@ impl<'a> MonoContext<'a> {
                         | "RwLockReadGuard"
                         | "RwLockWriteGuard"
                         | "ThreadScope"
+                        | "TaskGroup"
                         | "SliceIter"
                         | "SliceRevIter"
                         | "SliceMutIter"
