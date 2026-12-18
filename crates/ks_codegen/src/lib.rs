@@ -181,6 +181,61 @@ pub fn emit_test_module(
     emit_module_inner(hir, module_name, obj_path, true, true)
 }
 
+/// Returns `true` if LLVM's target feature string enables AVX2.
+pub fn target_has_avx2(features: &str) -> bool {
+    features.split(',').any(|f| f.trim() == "+avx2")
+}
+
+/// Lowers and runs `default<O3>` with an explicit `has_avx2` override (for tests).
+pub fn emit_ir_with_avx2_override(
+    hir: &HirModule,
+    module_name: &str,
+    has_avx2: bool,
+) -> Result<String, CodegenError> {
+    let ctx = Context::create();
+    let module = lower::build_module(&ctx, hir, module_name, false, false, has_avx2)?;
+    let tm = host_target_machine()?;
+    let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
+    let raw_features = TargetMachine::get_host_cpu_features()
+        .to_string_lossy()
+        .into_owned();
+    let features = if has_avx2 {
+        raw_features
+    } else {
+        let mut filtered: Vec<&str> = raw_features
+            .split(',')
+            .filter(|f| {
+                let t = f.trim();
+                t != "+avx2" && !t.starts_with("+avx512")
+            })
+            .collect();
+        filtered.push("-avx2");
+        filtered.join(",")
+    };
+    let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
+    let feat_attr = ctx.create_string_attribute("target-features", &features);
+    for func in module.get_functions() {
+        if func.count_basic_blocks() > 0 {
+            func.add_attribute(inkwell::attributes::AttributeLoc::Function, cpu_attr);
+            func.add_attribute(inkwell::attributes::AttributeLoc::Function, feat_attr);
+        }
+    }
+    module.set_triple(&tm.get_triple());
+    module.set_data_layout(&tm.get_target_data().get_data_layout());
+    module
+        .verify()
+        .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    let opts = PassBuilderOptions::create();
+    opts.set_loop_vectorization(true);
+    opts.set_loop_slp_vectorization(true);
+    opts.set_loop_unrolling(true);
+    opts.set_loop_interleaving(true);
+    module
+        .run_passes("default<O3>", &tm, opts)
+        .map_err(|e| err("running O3 pipeline", e.to_string_lossy()))?;
+    Ok(module.print_to_string().to_string())
+}
+
 fn emit_module_inner(
     hir: &HirModule,
     module_name: &str,
@@ -188,13 +243,14 @@ fn emit_module_inner(
     test_mode: bool,
     count_allocs: bool,
 ) -> Result<SmokeOutput, CodegenError> {
-    let ctx = Context::create();
-    let module = lower::build_module(&ctx, hir, module_name, test_mode, count_allocs)?;
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
     let features = TargetMachine::get_host_cpu_features()
         .to_string_lossy()
         .into_owned();
+    let has_avx2 = target_has_avx2(&features);
+    let ctx = Context::create();
+    let module = lower::build_module(&ctx, hir, module_name, test_mode, count_allocs, has_avx2)?;
     let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
     let feat_attr = ctx.create_string_attribute("target-features", &features);
     for func in module.get_functions() {

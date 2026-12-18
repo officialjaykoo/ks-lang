@@ -7,6 +7,7 @@ mod enums;
 mod exprs;
 mod harness;
 mod par;
+mod simd;
 mod sync;
 mod types;
 mod vec_for;
@@ -202,6 +203,7 @@ pub fn build_module<'ctx>(
     name: &str,
     test_mode: bool,
     count_allocs: bool,
+    has_avx2: bool,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     let builder = ctx.create_builder();
@@ -474,6 +476,7 @@ pub fn build_module<'ctx>(
         all_list_elem_scopes_md: None,
         alias_scope_md_kind: ctx.get_kind_id("alias.scope"),
         noalias_md_kind: ctx.get_kind_id("noalias"),
+        has_avx2,
     };
 
     for (idx, f) in hir.functions.iter().enumerate() {
@@ -554,6 +557,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) all_list_elem_scopes_md: Option<inkwell::values::MetadataValue<'ctx>>,
     pub(super) alias_scope_md_kind: u32,
     pub(super) noalias_md_kind: u32,
+    pub(super) has_avx2: bool,
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {

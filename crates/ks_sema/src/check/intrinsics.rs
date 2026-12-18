@@ -68,6 +68,48 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__io_argv_at"
             | "__simd_match_u8x16"
             | "__ctz_u32"
+            | "__popcnt_u32"
+            | "__simd_has_avx2"
+            | "__simd_load_u64x4"
+            | "__simd_store_u64x4"
+            | "__simd_load_i64x4"
+            | "__simd_store_i64x4"
+            | "__simd_load_u32x8"
+            | "__simd_store_u32x8"
+            | "__simd_load_i32x8"
+            | "__simd_store_i32x8"
+            | "__simd_splat_u64x4"
+            | "__simd_splat_i64x4"
+            | "__simd_splat_u32x8"
+            | "__simd_splat_i32x8"
+            | "__simd_cmp_lt_u64x4"
+            | "__simd_cmp_lt_i64x4"
+            | "__simd_cmp_lt_u32x8"
+            | "__simd_cmp_lt_i32x8"
+            | "__simd_blend_u64x4"
+            | "__simd_blend_i64x4"
+            | "__simd_blend_u32x8"
+            | "__simd_blend_i32x8"
+            | "__simd_permute_u64x4"
+            | "__simd_permute_i64x4"
+            | "__simd_permute_u32x8"
+            | "__simd_permute_i32x8"
+            | "__simd_movemask_u64x4"
+            | "__simd_movemask_i64x4"
+            | "__simd_movemask_u32x8"
+            | "__simd_movemask_i32x8"
+            | "__simd_min_u64x4"
+            | "__simd_max_u64x4"
+            | "__simd_min_i64x4"
+            | "__simd_max_i64x4"
+            | "__simd_min_u32x8"
+            | "__simd_max_u32x8"
+            | "__simd_min_i32x8"
+            | "__simd_max_i32x8"
+            | "__simd_compress_store_u64x4"
+            | "__simd_compress_store_i64x4"
+            | "__simd_compress_store_u32x8"
+            | "__simd_compress_store_i32x8"
             | "__mem_read_u64_unaligned"
             | "__io_write_bytes"
             | "__io_write_stderr_bytes"
@@ -552,6 +594,223 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 HirCallee::Builtin(Builtin::CtzU32),
                 vec![(ParamConv::Let, Ty::U32)],
                 Ty::U32,
+            ),
+            "__popcnt_u32" => (
+                HirCallee::Builtin(Builtin::PopcntU32),
+                vec![(ParamConv::Let, Ty::U32)],
+                Ty::U32,
+            ),
+            "__simd_has_avx2" => (HirCallee::Builtin(Builtin::SimdHasAvx2), vec![], Ty::Bool),
+            "__simd_load_u64x4" => (
+                HirCallee::Builtin(Builtin::SimdLoadU64x4),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Array { elem: Box::new(Ty::U64), len: 4 },
+            ),
+            "__simd_store_u64x4" => (
+                HirCallee::Builtin(Builtin::SimdStoreU64x4),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::U64), len: 4 }),
+                ],
+                Ty::Unit,
+            ),
+            "__simd_load_i64x4" => (
+                HirCallee::Builtin(Builtin::SimdLoadI64x4),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Array { elem: Box::new(Ty::I64), len: 4 },
+            ),
+            "__simd_store_i64x4" => (
+                HirCallee::Builtin(Builtin::SimdStoreI64x4),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::I64), len: 4 }),
+                ],
+                Ty::Unit,
+            ),
+            "__simd_load_u32x8" => (
+                HirCallee::Builtin(Builtin::SimdLoadU32x8),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Array { elem: Box::new(Ty::U32), len: 8 },
+            ),
+            "__simd_store_u32x8" => (
+                HirCallee::Builtin(Builtin::SimdStoreU32x8),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::U32), len: 8 }),
+                ],
+                Ty::Unit,
+            ),
+            "__simd_load_i32x8" => (
+                HirCallee::Builtin(Builtin::SimdLoadI32x8),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Array { elem: Box::new(Ty::I32), len: 8 },
+            ),
+            "__simd_store_i32x8" => (
+                HirCallee::Builtin(Builtin::SimdStoreI32x8),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::I32), len: 8 }),
+                ],
+                Ty::Unit,
+            ),
+            "__simd_splat_u64x4" => (
+                HirCallee::Builtin(Builtin::SimdSplatU64x4),
+                vec![(ParamConv::Let, Ty::U64)],
+                Ty::Array { elem: Box::new(Ty::U64), len: 4 },
+            ),
+            "__simd_splat_i64x4" => (
+                HirCallee::Builtin(Builtin::SimdSplatI64x4),
+                vec![(ParamConv::Let, Ty::I64)],
+                Ty::Array { elem: Box::new(Ty::I64), len: 4 },
+            ),
+            "__simd_splat_u32x8" => (
+                HirCallee::Builtin(Builtin::SimdSplatU32x8),
+                vec![(ParamConv::Let, Ty::U32)],
+                Ty::Array { elem: Box::new(Ty::U32), len: 8 },
+            ),
+            "__simd_splat_i32x8" => (
+                HirCallee::Builtin(Builtin::SimdSplatI32x8),
+                vec![(ParamConv::Let, Ty::I32)],
+                Ty::Array { elem: Box::new(Ty::I32), len: 8 },
+            ),
+            "__simd_cmp_lt_u64x4" => {
+                let v = Ty::Array { elem: Box::new(Ty::U64), len: 4 };
+                (HirCallee::Builtin(Builtin::SimdCmpLtU64x4), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_cmp_lt_i64x4" => {
+                let v = Ty::Array { elem: Box::new(Ty::I64), len: 4 };
+                (HirCallee::Builtin(Builtin::SimdCmpLtI64x4), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_cmp_lt_u32x8" => {
+                let v = Ty::Array { elem: Box::new(Ty::U32), len: 8 };
+                (HirCallee::Builtin(Builtin::SimdCmpLtU32x8), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_cmp_lt_i32x8" => {
+                let v = Ty::Array { elem: Box::new(Ty::I32), len: 8 };
+                (HirCallee::Builtin(Builtin::SimdCmpLtI32x8), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_blend_u64x4" => {
+                let v = Ty::Array { elem: Box::new(Ty::U64), len: 4 };
+                (HirCallee::Builtin(Builtin::SimdBlendU64x4), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_blend_i64x4" => {
+                let v = Ty::Array { elem: Box::new(Ty::I64), len: 4 };
+                (HirCallee::Builtin(Builtin::SimdBlendI64x4), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_blend_u32x8" => {
+                let v = Ty::Array { elem: Box::new(Ty::U32), len: 8 };
+                (HirCallee::Builtin(Builtin::SimdBlendU32x8), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_blend_i32x8" => {
+                let v = Ty::Array { elem: Box::new(Ty::I32), len: 8 };
+                (HirCallee::Builtin(Builtin::SimdBlendI32x8), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_permute_u64x4" => {
+                let v = Ty::Array { elem: Box::new(Ty::U64), len: 4 };
+                let idx = Ty::Array { elem: Box::new(Ty::U32), len: 4 };
+                (HirCallee::Builtin(Builtin::SimdPermuteU64x4), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, idx)], v)
+            }
+            "__simd_permute_i64x4" => {
+                let v = Ty::Array { elem: Box::new(Ty::I64), len: 4 };
+                let idx = Ty::Array { elem: Box::new(Ty::U32), len: 4 };
+                (HirCallee::Builtin(Builtin::SimdPermuteI64x4), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, idx)], v)
+            }
+            "__simd_permute_u32x8" => {
+                let v = Ty::Array { elem: Box::new(Ty::U32), len: 8 };
+                (HirCallee::Builtin(Builtin::SimdPermuteU32x8), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_permute_i32x8" => {
+                let v = Ty::Array { elem: Box::new(Ty::I32), len: 8 };
+                let idx = Ty::Array { elem: Box::new(Ty::U32), len: 8 };
+                (HirCallee::Builtin(Builtin::SimdPermuteI32x8), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, idx)], v)
+            }
+            "__simd_movemask_u64x4" => (
+                HirCallee::Builtin(Builtin::SimdMovemaskU64x4),
+                vec![(ParamConv::Let, Ty::Array { elem: Box::new(Ty::U64), len: 4 })],
+                Ty::U32,
+            ),
+            "__simd_movemask_i64x4" => (
+                HirCallee::Builtin(Builtin::SimdMovemaskI64x4),
+                vec![(ParamConv::Let, Ty::Array { elem: Box::new(Ty::I64), len: 4 })],
+                Ty::U32,
+            ),
+            "__simd_movemask_u32x8" => (
+                HirCallee::Builtin(Builtin::SimdMovemaskU32x8),
+                vec![(ParamConv::Let, Ty::Array { elem: Box::new(Ty::U32), len: 8 })],
+                Ty::U32,
+            ),
+            "__simd_movemask_i32x8" => (
+                HirCallee::Builtin(Builtin::SimdMovemaskI32x8),
+                vec![(ParamConv::Let, Ty::Array { elem: Box::new(Ty::I32), len: 8 })],
+                Ty::U32,
+            ),
+            "__simd_min_u64x4" => {
+                let v = Ty::Array { elem: Box::new(Ty::U64), len: 4 };
+                (HirCallee::Builtin(Builtin::SimdMinU64x4), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_max_u64x4" => {
+                let v = Ty::Array { elem: Box::new(Ty::U64), len: 4 };
+                (HirCallee::Builtin(Builtin::SimdMaxU64x4), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_min_i64x4" => {
+                let v = Ty::Array { elem: Box::new(Ty::I64), len: 4 };
+                (HirCallee::Builtin(Builtin::SimdMinI64x4), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_max_i64x4" => {
+                let v = Ty::Array { elem: Box::new(Ty::I64), len: 4 };
+                (HirCallee::Builtin(Builtin::SimdMaxI64x4), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_min_u32x8" => {
+                let v = Ty::Array { elem: Box::new(Ty::U32), len: 8 };
+                (HirCallee::Builtin(Builtin::SimdMinU32x8), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_max_u32x8" => {
+                let v = Ty::Array { elem: Box::new(Ty::U32), len: 8 };
+                (HirCallee::Builtin(Builtin::SimdMaxU32x8), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_min_i32x8" => {
+                let v = Ty::Array { elem: Box::new(Ty::I32), len: 8 };
+                (HirCallee::Builtin(Builtin::SimdMinI32x8), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_max_i32x8" => {
+                let v = Ty::Array { elem: Box::new(Ty::I32), len: 8 };
+                (HirCallee::Builtin(Builtin::SimdMaxI32x8), vec![(ParamConv::Let, v.clone()), (ParamConv::Let, v.clone())], v)
+            }
+            "__simd_compress_store_u64x4" => (
+                HirCallee::Builtin(Builtin::SimdCompressStoreU64x4),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::U64), len: 4 }),
+                    (ParamConv::Let, Ty::U32),
+                ],
+                Ty::Usize,
+            ),
+            "__simd_compress_store_i64x4" => (
+                HirCallee::Builtin(Builtin::SimdCompressStoreI64x4),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::I64), len: 4 }),
+                    (ParamConv::Let, Ty::U32),
+                ],
+                Ty::Usize,
+            ),
+            "__simd_compress_store_u32x8" => (
+                HirCallee::Builtin(Builtin::SimdCompressStoreU32x8),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::U32), len: 8 }),
+                    (ParamConv::Let, Ty::U32),
+                ],
+                Ty::Usize,
+            ),
+            "__simd_compress_store_i32x8" => (
+                HirCallee::Builtin(Builtin::SimdCompressStoreI32x8),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::I32), len: 8 }),
+                    (ParamConv::Let, Ty::U32),
+                ],
+                Ty::Usize,
             ),
             "__mem_read_u64_unaligned" => (
                 HirCallee::Builtin(Builtin::MemReadU64Unaligned),
