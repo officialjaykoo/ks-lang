@@ -53,6 +53,17 @@ pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
 /// Returns `true` if `ty` has synchronized interior mutability (`Atomic*`, `Mutex`, `RwLock`,
 /// lock guards, or `ThreadScope`) so LLVM must never mark `let` pointers to it `readonly` or `noalias`.
 pub(super) fn ty_has_interior_mutability(ty: &Ty, hir: &HirModule) -> bool {
+    let mut visited_s = Vec::new();
+    let mut visited_e = Vec::new();
+    ty_has_interior_mutability_inner(ty, hir, &mut visited_s, &mut visited_e)
+}
+
+fn ty_has_interior_mutability_inner(
+    ty: &Ty,
+    hir: &HirModule,
+    visited_s: &mut Vec<usize>,
+    visited_e: &mut Vec<usize>,
+) -> bool {
     match ty {
         Ty::Struct(sid) => {
             let name = hir.structs[*sid].name.as_str();
@@ -72,20 +83,38 @@ pub(super) fn ty_has_interior_mutability(ty: &Ty, hir: &HirModule) -> bool {
             {
                 return true;
             }
+            if visited_s.contains(sid) {
+                return false;
+            }
+            visited_s.push(*sid);
             hir.structs[*sid]
                 .fields
                 .iter()
-                .any(|(_, fty)| ty_has_interior_mutability(fty, hir))
+                .any(|(_, fty)| ty_has_interior_mutability_inner(fty, hir, visited_s, visited_e))
         }
-        Ty::Enum(eid) => hir.enums[*eid]
-            .variants
+        Ty::Enum(eid) => {
+            if visited_e.contains(eid) {
+                return false;
+            }
+            visited_e.push(*eid);
+            hir.enums[*eid].variants.iter().any(|v| {
+                v.fields.iter().any(|(_, fty)| {
+                    ty_has_interior_mutability_inner(fty, hir, visited_s, visited_e)
+                })
+            })
+        }
+        Ty::Tuple(elems) => elems
             .iter()
-            .any(|v| v.fields.iter().any(|(_, fty)| ty_has_interior_mutability(fty, hir))),
-        Ty::Tuple(elems) => elems.iter().any(|t| ty_has_interior_mutability(t, hir)),
-        Ty::Array { elem, .. } => ty_has_interior_mutability(elem, hir),
-        Ty::Closure(cid) => {
-            ty_has_interior_mutability(&Ty::Struct(hir.closures[*cid].env_struct_id), hir)
+            .any(|t| ty_has_interior_mutability_inner(t, hir, visited_s, visited_e)),
+        Ty::Array { elem, .. } => {
+            ty_has_interior_mutability_inner(elem, hir, visited_s, visited_e)
         }
+        Ty::Closure(cid) => ty_has_interior_mutability_inner(
+            &Ty::Struct(hir.closures[*cid].env_struct_id),
+            hir,
+            visited_s,
+            visited_e,
+        ),
         _ => false,
     }
 }
@@ -94,6 +123,17 @@ pub(super) fn ty_can_alias(ty: &Ty, hir: &HirModule) -> bool {
     if ty_has_interior_mutability(ty, hir) {
         return true;
     }
+    let mut visited_s = Vec::new();
+    let mut visited_e = Vec::new();
+    ty_can_alias_inner(ty, hir, &mut visited_s, &mut visited_e)
+}
+
+fn ty_can_alias_inner(
+    ty: &Ty,
+    hir: &HirModule,
+    visited_s: &mut Vec<usize>,
+    visited_e: &mut Vec<usize>,
+) -> bool {
     match ty {
         Ty::Ptr(_)
         | Ty::Slice(_)
@@ -119,18 +159,36 @@ pub(super) fn ty_can_alias(ty: &Ty, hir: &HirModule) -> bool {
             {
                 return false;
             }
+            if visited_s.contains(sid) {
+                return false;
+            }
+            visited_s.push(*sid);
             hir.structs[*sid]
                 .fields
                 .iter()
-                .any(|(_, fty)| ty_can_alias(fty, hir))
+                .any(|(_, fty)| ty_can_alias_inner(fty, hir, visited_s, visited_e))
         }
-        Ty::Enum(eid) => hir.enums[*eid]
-            .variants
+        Ty::Enum(eid) => {
+            if visited_e.contains(eid) {
+                return false;
+            }
+            visited_e.push(*eid);
+            hir.enums[*eid].variants.iter().any(|v| {
+                v.fields
+                    .iter()
+                    .any(|(_, fty)| ty_can_alias_inner(fty, hir, visited_s, visited_e))
+            })
+        }
+        Ty::Tuple(elems) => elems
             .iter()
-            .any(|v| v.fields.iter().any(|(_, fty)| ty_can_alias(fty, hir))),
-        Ty::Tuple(elems) => elems.iter().any(|t| ty_can_alias(t, hir)),
-        Ty::Array { elem, .. } => ty_can_alias(elem, hir),
-        Ty::Closure(cid) => ty_can_alias(&Ty::Struct(hir.closures[*cid].env_struct_id), hir),
+            .any(|t| ty_can_alias_inner(t, hir, visited_s, visited_e)),
+        Ty::Array { elem, .. } => ty_can_alias_inner(elem, hir, visited_s, visited_e),
+        Ty::Closure(cid) => ty_can_alias_inner(
+            &Ty::Struct(hir.closures[*cid].env_struct_id),
+            hir,
+            visited_s,
+            visited_e,
+        ),
         _ => false,
     }
 }

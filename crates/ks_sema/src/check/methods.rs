@@ -1480,21 +1480,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             });
         }
-        // `Region.alloc[T](val)` and `Region.alloc_slice[T](count, fill)`:
+        // `Region.alloc[T](val)`, `Region.alloc_id[T](val)`, and `Region.alloc_slice[T](count, fill)`:
         // infer `T` from argument (or explicit type_args) and reject types with non-trivial `Drop` (E0035).
-        if matches!(method, "alloc" | "alloc_slice")
+        if matches!(method, "alloc" | "alloc_id" | "alloc_slice")
             && let Ty::Struct(sid) = recv_ty
             && self.mono.struct_origin[sid].0 == PRELUDE_MOD
             && self.mono.struct_origin[sid].1 == "Region"
         {
-            let expected_arity = if method == "alloc" { 1 } else { 2 };
+            let expected_arity = if method == "alloc_slice" { 2 } else { 1 };
             if args.len() != expected_arity {
                 return Err(err(
                     format!("`Region.{method}` expects {expected_arity} argument(s), got {}", args.len()),
                     span,
                 ));
             }
-            let val_arg_idx = if method == "alloc" { 0 } else { 1 };
+            let val_arg_idx = if method == "alloc_slice" { 1 } else { 0 };
             let elem_ty = if !type_args.is_empty() {
                 if type_args.len() != 1 {
                     return Err(err(
@@ -1526,6 +1526,71 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     args[val_arg_idx].span,
                 ));
             }
+            let tk = TargetKey::Named(PRELUDE_MOD, "Region".into());
+            let (fid, _) = self
+                .mono
+                .instantiate_inherent_method(
+                    PRELUDE_MOD,
+                    &tk,
+                    &recv_ty,
+                    Vec::new(),
+                    method,
+                    vec![elem_ty],
+                    span,
+                )?
+                .ok_or_else(|| err(format!("missing `Region.{method}`"), span))?;
+            return self.check_instance_method(base, &recv_ty, method, fid, args, span);
+        }
+        // `Region.get[T](id: RegionId[T])` and `Region.set[T](id: RegionId[T], val: T)`:
+        // infer `T` from the `RegionId[T]` first argument.
+        if matches!(method, "get" | "set")
+            && let Ty::Struct(sid) = recv_ty
+            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
+            && self.mono.struct_origin[sid].1 == "Region"
+        {
+            let expected_arity = if method == "get" { 1 } else { 2 };
+            if args.len() != expected_arity {
+                return Err(err(
+                    format!("`Region.{method}` expects {expected_arity} argument(s), got {}", args.len()),
+                    span,
+                ));
+            }
+            let elem_ty = if !type_args.is_empty() {
+                if type_args.len() != 1 {
+                    return Err(err(
+                        format!("`Region.{method}` expects 1 type argument, got {}", type_args.len()),
+                        span,
+                    ));
+                }
+                match &type_args[0] {
+                    ks_syntax::TypeArg::Type(te) => {
+                        self.mono.resolve_type(self.mod_id, te, self.subst)?
+                    }
+                    _ => {
+                        return Err(err(
+                            format!("`Region.{method}` expects a type argument, not a comptime expression"),
+                            span,
+                        ));
+                    }
+                }
+            } else {
+                let id_probed = self.check_expr(&args[0].expr, None)?;
+                match id_probed.ty {
+                    Ty::Struct(id_sid)
+                        if self.mono.struct_origin[id_sid].0 == PRELUDE_MOD
+                            && self.mono.struct_origin[id_sid].1 == "RegionId"
+                            && self.mono.struct_origin[id_sid].2.len() == 1 =>
+                    {
+                        self.mono.struct_origin[id_sid].2[0].clone()
+                    }
+                    _ => {
+                        return Err(err(
+                            format!("`Region.{method}` expects a `RegionId[T]` as its first argument"),
+                            args[0].span,
+                        ));
+                    }
+                }
+            };
             let tk = TargetKey::Named(PRELUDE_MOD, "Region".into());
             let (fid, _) = self
                 .mono

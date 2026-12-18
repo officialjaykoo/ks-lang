@@ -1,35 +1,30 @@
 // Problem 10: binary-trees (Benchmarks Game).
-// KS-Lang: lexical `region r { ... }` bump arena + `par for`, zero unsafe.
+// KS-Lang: per-node `Region.alloc_id` bump allocation + `par for`, zero unsafe.
 
 @derive(Copyable)
 type TreeNode {
-    left: i32,
-    right: i32,
+    left: RegionId[TreeNode],
+    right: RegionId[TreeNode],
 }
 
-fn make_tree(inout buf: SliceMut[TreeNode], inout next_id: usize, depth: i64) -> i32 {
-    let id = next_id
-    next_id += 1usize
+fn make_tree(inout r: Region, depth: i64) -> RegionId[TreeNode] {
     if depth == 0 {
-        buf[id] = TreeNode(left: -1i32, right: -1i32)
-        return id.wrapping_to_i32()
+        return r.alloc_id(TreeNode(
+            left: RegionId[TreeNode].invalid(),
+            right: RegionId[TreeNode].invalid(),
+        ))
     }
-    let l = make_tree(&buf, &next_id, depth - 1)
-    let r = make_tree(&buf, &next_id, depth - 1)
-    buf[id] = TreeNode(left: l, right: r)
-    id.wrapping_to_i32()
+    let l = make_tree(&r, depth - 1)
+    let r_node = make_tree(&r, depth - 1)
+    r.alloc_id(TreeNode(left: l, right: r_node))
 }
 
-fn check_tree(buf: Slice[TreeNode], id: i32) -> i64 {
-    let n = buf[id.to_usize()]
-    if n.left < 0i32 {
+fn check_tree(r: Region, id: RegionId[TreeNode]) -> i64 {
+    let n = r.get(id)
+    if !n.left.is_valid() {
         return 1
     }
-    1 + check_tree(buf, n.left) + check_tree(buf, n.right)
-}
-
-fn tree_node_count(depth: i64) -> usize {
-    (1u64.shl((depth + 1).to_u64()) - 1u64).to_usize()
+    1 + check_tree(r, n.left) + check_tree(r, n.right)
 }
 
 fn main() {
@@ -48,17 +43,13 @@ fn main() {
     let io = BlockingIo.new()
 
     let stretch_check = region r {
-        var buf = r.alloc_slice(tree_node_count(stretch_depth), TreeNode(left: -1i32, right: -1i32))
-        var next_id = 0usize
-        let root = make_tree(&buf, &next_id, stretch_depth)
-        check_tree(buf.as_slice(), root)
+        let root = make_tree(&r, stretch_depth)
+        check_tree(r, root)
     }
     io.println(f"stretch tree of depth {stretch_depth}\t check: {stretch_check}".to_string().as_str())
 
     region long_r {
-        var long_buf = long_r.alloc_slice(tree_node_count(max_depth), TreeNode(left: -1i32, right: -1i32))
-        var long_next = 0usize
-        let long_root = make_tree(&long_buf, &long_next, max_depth)
+        let long_root = make_tree(&long_r, max_depth)
 
         let num_depths = ((max_depth - min_depth) / 2 + 1).to_usize()
         var results = List[i64].with_capacity(num_depths)
@@ -70,14 +61,11 @@ fn main() {
             let depth = min_depth + idx.to_i64() * 2
             let shift = (max_depth - depth + min_depth).to_u64()
             let iterations = (1u64.shl(shift)).to_i64()
-            let count = tree_node_count(depth)
             var sum: i64 = 0
             for _ in 0..iterations {
                 let c = region r {
-                    var buf = r.alloc_slice(count, TreeNode(left: -1i32, right: -1i32))
-                    var next_id = 0usize
-                    let root = make_tree(&buf, &next_id, depth)
-                    check_tree(buf.as_slice(), root)
+                    let root = make_tree(&r, depth)
+                    check_tree(r, root)
                 }
                 sum += c
             }
@@ -92,7 +80,7 @@ fn main() {
             io.println(f"{iterations}\t trees of depth {depth}\t check: {sum}".to_string().as_str())
         }
 
-        let long_check = check_tree(long_buf.as_slice(), long_root)
+        let long_check = check_tree(long_r, long_root)
         io.println(f"long lived tree of depth {max_depth}\t check: {long_check}".to_string().as_str())
     }
 }

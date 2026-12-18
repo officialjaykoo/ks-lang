@@ -222,6 +222,17 @@ impl<'a> MonoContext<'a> {
 
     /// Returns true if `ty` is a second-class view, non-escaping closure, or borrowing iterator.
     pub(super) fn ty_is_second_class(&self, ty: &Ty) -> bool {
+        let mut visited_s = Vec::new();
+        let mut visited_e = Vec::new();
+        self.ty_is_second_class_inner(ty, &mut visited_s, &mut visited_e)
+    }
+
+    fn ty_is_second_class_inner(
+        &self,
+        ty: &Ty,
+        visited_s: &mut Vec<usize>,
+        visited_e: &mut Vec<usize>,
+    ) -> bool {
         match ty {
             Ty::Slice(_) | Ty::SliceMut(_) | Ty::FnSig { .. } | Ty::CapturePtr { .. } => true,
             Ty::Closure(_) => true,
@@ -256,24 +267,50 @@ impl<'a> MonoContext<'a> {
                 {
                     return true;
                 }
-                targs.iter().any(|t| self.ty_is_second_class(t))
+                if visited_s.contains(id) {
+                    return false;
+                }
+                visited_s.push(*id);
+                targs
+                    .iter()
+                    .any(|t| self.ty_is_second_class_inner(t, visited_s, visited_e))
                     || self.structs[*id]
                         .fields
                         .iter()
-                        .any(|(_, ft)| self.ty_is_second_class(ft))
+                        .any(|(_, ft)| self.ty_is_second_class_inner(ft, visited_s, visited_e))
             }
-            Ty::Enum(id) => self.enums[*id]
-                .variants
+            Ty::Enum(id) => {
+                if visited_e.contains(id) {
+                    return false;
+                }
+                visited_e.push(*id);
+                self.enums[*id].variants.iter().any(|v| {
+                    v.fields
+                        .iter()
+                        .any(|(_, ft)| self.ty_is_second_class_inner(ft, visited_s, visited_e))
+                })
+            }
+            Ty::Tuple(es) => es
                 .iter()
-                .any(|v| v.fields.iter().any(|(_, ft)| self.ty_is_second_class(ft))),
-            Ty::Tuple(es) => es.iter().any(|t| self.ty_is_second_class(t)),
-            Ty::Array { elem, .. } => self.ty_is_second_class(elem),
+                .any(|t| self.ty_is_second_class_inner(t, visited_s, visited_e)),
+            Ty::Array { elem, .. } => self.ty_is_second_class_inner(elem, visited_s, visited_e),
             _ => false,
         }
     }
 
     /// Returns true if a value of type `ty` may safely be moved across thread boundaries (`Sendable`).
     pub(super) fn ty_is_sendable(&self, ty: &Ty) -> bool {
+        let mut visited_s = Vec::new();
+        let mut visited_e = Vec::new();
+        self.ty_is_sendable_inner(ty, &mut visited_s, &mut visited_e)
+    }
+
+    fn ty_is_sendable_inner(
+        &self,
+        ty: &Ty,
+        visited_s: &mut Vec<usize>,
+        visited_e: &mut Vec<usize>,
+    ) -> bool {
         match ty {
             Ty::Unit
             | Ty::Bool
@@ -336,29 +373,53 @@ impl<'a> MonoContext<'a> {
                             return true;
                         }
                         "Arc" | "ArcWeak" => {
-                            return targs
-                                .iter()
-                                .all(|t| self.ty_is_sendable(t) && self.ty_is_sync(t));
+                            if visited_s.contains(id) {
+                                return true;
+                            }
+                            visited_s.push(*id);
+                            return targs.iter().all(|t| {
+                                self.ty_is_sendable_inner(t, visited_s, visited_e)
+                                    && self.ty_is_sync_inner(t, visited_s, visited_e)
+                            });
                         }
                         "Mutex" | "RwLock" | "JoinHandle" | "Box" | "List" | "Map" | "Set"
                         | "Pool" => {
-                            return targs.iter().all(|t| self.ty_is_sendable(t));
+                            if visited_s.contains(id) {
+                                return true;
+                            }
+                            visited_s.push(*id);
+                            return targs
+                                .iter()
+                                .all(|t| self.ty_is_sendable_inner(t, visited_s, visited_e));
                         }
                         "String" | "Bytes" | "CString" => return true,
                         _ => {}
                     }
                 }
+                if visited_s.contains(id) {
+                    return true;
+                }
+                visited_s.push(*id);
                 self.structs[*id]
                     .fields
                     .iter()
-                    .all(|(_, ft)| self.ty_is_sendable(ft))
+                    .all(|(_, ft)| self.ty_is_sendable_inner(ft, visited_s, visited_e))
             }
-            Ty::Enum(id) => self.enums[*id]
-                .variants
+            Ty::Enum(id) => {
+                if visited_e.contains(id) {
+                    return true;
+                }
+                visited_e.push(*id);
+                self.enums[*id].variants.iter().all(|v| {
+                    v.fields
+                        .iter()
+                        .all(|(_, ft)| self.ty_is_sendable_inner(ft, visited_s, visited_e))
+                })
+            }
+            Ty::Tuple(es) => es
                 .iter()
-                .all(|v| v.fields.iter().all(|(_, ft)| self.ty_is_sendable(ft))),
-            Ty::Tuple(es) => es.iter().all(|t| self.ty_is_sendable(t)),
-            Ty::Array { elem, .. } => self.ty_is_sendable(elem),
+                .all(|t| self.ty_is_sendable_inner(t, visited_s, visited_e)),
+            Ty::Array { elem, .. } => self.ty_is_sendable_inner(elem, visited_s, visited_e),
         }
     }
 
@@ -369,10 +430,30 @@ impl<'a> MonoContext<'a> {
         self.ty_is_sendable(ty)
     }
 
+    fn ty_is_sync_inner(
+        &self,
+        ty: &Ty,
+        visited_s: &mut Vec<usize>,
+        visited_e: &mut Vec<usize>,
+    ) -> bool {
+        self.ty_is_sendable_inner(ty, visited_s, visited_e)
+    }
+
     /// Returns true if a value of type `ty` can hold a pointer/view into a `Region`.
     /// Plain owned/primitive values (e.g. `i64`, `String`, `List[i64]`, user structs without
     /// views/pointers) return `false` and may freely leave a `region` block.
     pub(super) fn ty_can_carry_region_ref(&self, ty: &Ty) -> bool {
+        let mut visited_s = Vec::new();
+        let mut visited_e = Vec::new();
+        self.ty_can_carry_region_ref_inner(ty, &mut visited_s, &mut visited_e)
+    }
+
+    fn ty_can_carry_region_ref_inner(
+        &self,
+        ty: &Ty,
+        visited_s: &mut Vec<usize>,
+        visited_e: &mut Vec<usize>,
+    ) -> bool {
         match ty {
             Ty::Ptr(_)
             | Ty::Slice(_)
@@ -394,17 +475,32 @@ impl<'a> MonoContext<'a> {
                 {
                     return true;
                 }
+                if visited_s.contains(id) {
+                    return false;
+                }
+                visited_s.push(*id);
                 self.structs[*id]
                     .fields
                     .iter()
-                    .any(|(_, ft)| self.ty_can_carry_region_ref(ft))
+                    .any(|(_, ft)| self.ty_can_carry_region_ref_inner(ft, visited_s, visited_e))
             }
-            Ty::Enum(id) => self.enums[*id]
-                .variants
+            Ty::Enum(id) => {
+                if visited_e.contains(id) {
+                    return false;
+                }
+                visited_e.push(*id);
+                self.enums[*id].variants.iter().any(|v| {
+                    v.fields
+                        .iter()
+                        .any(|(_, ft)| self.ty_can_carry_region_ref_inner(ft, visited_s, visited_e))
+                })
+            }
+            Ty::Tuple(es) => es
                 .iter()
-                .any(|v| v.fields.iter().any(|(_, ft)| self.ty_can_carry_region_ref(ft))),
-            Ty::Tuple(es) => es.iter().any(|t| self.ty_can_carry_region_ref(t)),
-            Ty::Array { elem, .. } => self.ty_can_carry_region_ref(elem),
+                .any(|t| self.ty_can_carry_region_ref_inner(t, visited_s, visited_e)),
+            Ty::Array { elem, .. } => {
+                self.ty_can_carry_region_ref_inner(elem, visited_s, visited_e)
+            }
             _ => false,
         }
     }

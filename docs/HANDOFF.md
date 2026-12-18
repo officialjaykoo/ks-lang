@@ -4,10 +4,11 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
 
 ## Current state (2026-12-19)
 
-- **1t P-core pinning (`bench/run.ps1`), `rust_best` lint cleanup, and `nbody` fix 2 rejected:**
-  - **`bench/run.ps1`:** Added `-PinMask` (default `3`, P-core logical CPUs 0–1 on `i3-1315U`) around 1-thread measurements (inherited equally by KS, Rust-safe, and Rust-best; multi-thread runs unpinned). Cut 1t variance dramatically (σ `26% -> 0.5%`).
-  - **`nbody` fix 2 rejected:** Nested constant-trip full unroll + `noinline` regressed `nbody` to **`0.70×`** (KS `2.651 s` vs Rust-safe `1.863 s`, σ `0.5%`) and raised KS compile time `4.5×` (`0.33 s -> 1.5 s`). Reverted `control.rs` and `stage1_bench.rs`; **`nbody` stays open below the `0.90×` floor**.
-  - **`bench/{nbody,fannkuch-redux}/rust_best/src/main.rs`:** Silenced edition-2024 warnings with crate-level `#![allow(...)]` (no code/algorithm changes).
+- **Stage 3.5 (Region multi-thread) — IN PROGRESS (2026-12-19):**
+  - **Done:** per-worker regions in `par for`/`task_group`/`thread_scope`, read-only outer region views, `E0033`/`E0035` static safety, safe per-node `RegionId[T]` (`Region.alloc_id`, `Region.get`, `Region.set` in `crates/ks_sema/src/std/region.ks` and `crates/ks_sema/src/check/methods.rs`), cycle guards across all recursive type-walking passes in `ks_sema` (`traits.rs`, `hir.rs`) and `ks_codegen` (`mod.rs`, `types.rs`, `alloc.rs`, `drop.rs`), and fair per-node `bench/binary-trees/ks/binary-trees.ks` (matching `Rust-safe`'s `bumpalo::Bump::alloc` per node, with no precomputed node count).
+  - **Measured (`binary-trees`, same run, pinned 1t, byte-exact):** 1t **`0.6491×`** (KS median `3.530 s` vs `Rust-safe` `2.291 s`), 6t **`0.6006×`** (noisy, σ `7.3%`) — **below the `0.90×` floor**. The old `1.18×`/`1.51×` came from the precomputed single slice and is retired.
+  - **Next for 3.5:** find where the time goes by comparing KS and `Rust-safe` IR/asm for `make_tree` and `check` (`check_tree`), before making any fix. `Region.reset()` and a `mimalloc`-style global allocator remain deferred until a Stage 4 workload shows large-chunk contention.
+  - **After 3.5:** **Stage 3.6** (`par-sort` and `graph-bfs` above `0.90×` + guaranteed bounds-check elimination); `nbody` also remains open below the `0.90×` floor.
 - **Error catalog split into per-code pages (`docs/errors/E0001.md`–`E0037.md`, `docs/errors/README.md`, `crates/ks_syntax/src/diag.rs`, `crates/ksc/tests/error_pages.rs`) — DONE.**
 - **Stage 3.4a (`vector for` safety fix, `@soa`, Problem 16 `particles` bench, `SCOPE.md` spelling fix) is DONE (2026-12-18).**
   - **Updated Stage-3 edge geomean (5 clean 1t verdicts: #15 `1.5831×`, #2 `1.5961×`, #7 `1.0132×`, #16 `2.0216×`, #17 `4.5741×`):** **`1.8830×`** (**`1.5083×` without `#17`**).
@@ -20,8 +21,8 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
   - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `stage3_hidden_copy_audit` + M4 borrow-lock hardening).
   - **3.3 Relaxed float + `vector for`** — DONE (`spectral-norm` 2: `1.5961×` 1t clean; `float-reduce` 17: `4.5741×` 1t clean / `0.97×` vs FMA `Rust-best`; `mandelbrot` 7: `1.0132×` 1t clean vs restored BG #4 `F64x8`).
   - **3.4 `@soa`** — DONE (`particles` 16: `2.0216×` 1t clean, `1.13×` faster than manual-SoA `Rust-best`).
-  - **3.5 Region multi-thread** — NEXT.
-  - **3.6 Floor fixes + bounds checks:** bring problems 9 (`par-sort`) and 11 (`graph-bfs`) above `0.90×`, plus guaranteed bounds-check elimination where a loop range proves the index in range.
+  - **3.5 Region multi-thread** — IN PROGRESS (per-worker regions, `E0033`/`E0035`, `RegionId[T]` per-node API + cycle guards done; fair per-node `binary-trees` measures `0.6491×` 1t / `0.6006×` 6t, below `0.90×` floor; next: compare KS vs `Rust-safe` IR/asm for `make_tree` and `check`).
+  - **3.6 Floor fixes + bounds checks** — NEXT AFTER 3.5 (bring problems 9 `par-sort` and 11 `graph-bfs` above `0.90×`, plus guaranteed bounds-check elimination where a loop range proves the index in range).
 - **Stage 4 — Three real programs + async** (only the stdlib needed for 4.1–4.4; full Rust-level stdlib scope decided after the Stage-3 verdict):
   - **4.0 Explainability + partial moves (after the Stage-3 verdict, before 4.1):** performance explanation report (`ksc build --why-slow` or similar), machine-readable JSON diagnostics with fix suggestions, and the partial-field-move fix for owned structs.
   - **4.1 JSON parser** (includes SIMD UTF-8 validation).
@@ -44,9 +45,9 @@ None currently. (SPEC syntax proposals, MIT license, and `TaskGroup.start` vs `g
 
 ## Session log
 
-### 2026-12-19: 1t P-core pinning (`bench/run.ps1`), `rust_best` lint cleanup, and `nbody` nested-unroll rejected
-- **Harness (`bench/run.ps1`):** Added `-PinMask` (default `3`, P-core logical CPUs 0–1 on `i3-1315U`), printed in the header and applied around 1-thread `hyperfine` runs (inherited by KS, Rust-safe, and Rust-best; restored in `finally`; multi-thread runs unpinned). Stabilized 1t runs from σ `26%` down to `0.5%`.
-- **`nbody` fix 2 rejected (`control.rs`, `stage1_bench.rs`):** Nested constant-trip full unroll + `noinline` was tried and rejected on pinned 1t `nbody`: KS `2.651 s` vs Rust-safe `1.863 s` -> **`0.70×`** (σ `0.5%`, slower than fix 1 alone at `~2.2–2.3 s`), and KS compile time jumped `4.5×` (`0.33 s -> 1.5 s`). Reverted both files; **`nbody` remains open below the `0.90×` floor**.
-- **Bench lints (`bench/nbody/rust_best/src/main.rs`, `bench/fannkuch-redux/rust_best/src/main.rs`):** Added crate-level `#![allow(...)]` lines to silence edition-2024 warnings with no code or algorithm changes.
+### 2026-12-19: Stage 3.5 — per-node `RegionId[T]`, recursive-type cycle guards, and fair `binary-trees` baseline (`0.65×` 1t)
+- **Stdlib & sema (`crates/ks_sema/src/std/region.ks`, `crates/ks_sema/src/check/methods.rs`):** Added `Copyable` `RegionId[T] { chunk: u32, off: u32 }` (`invalid`, `is_valid`) and `Region.alloc_id[T]` / `Region.get[T]` / `Region.set[T]` with bounds-checked chunk lookup, automatic `T` inference, and `E0035` rejection of `Drop` types.
+- **Cycle guards (`ks_sema/src/{hir.rs,check/traits.rs}`, `ks_codegen/src/lower/{mod.rs,types.rs,alloc.rs,drop.rs}`):** Fixed stack overflow on structs holding `RegionId[Self]` in `ty_is_second_class` and added visited/active-stack cycle guards to all recursive type-walking passes (`ty_is_sendable`/`ty_is_sync`, `ty_can_carry_region_ref`, `HirModule::ty_needs_drop`, `ty_has_interior_mutability`, `ty_can_alias`, `estimate_ty_bytes`/`estimate_ty_words`, `ty_align`, `emit_drop_in_place`). Added `region_id_self_referential_struct_cycle_guard` alongside `region_alloc_id_recursive_tree_and_drop_rejection` in `crates/ksc/tests/stage2_region_pool.rs`; `stage2_region_pool` and `doc_examples` pass.
+- **Fair `binary-trees` (`bench/binary-trees/ks/binary-trees.ks`, `bench/results/results.csv`):** Rewrote KS `binary-trees` to allocate one 16-byte `TreeNode` at a time via `r.alloc_id(...)` inside per-worker `region r` blocks (matching `Rust-safe`'s `bumpalo::Bump::alloc` per node). Same-run pinned 1t: **`0.6491×`** (KS median `3.530 s` vs `Rust-safe` `2.291 s`, byte-exact); 6t: **`0.6006×`** (noisy, σ `7.3%`) — below the `0.90×` floor. Retired the old `1.18×`/`1.51×` single-slice numbers. Stage 3.5 remains **in progress**; next step is comparing KS and `Rust-safe` IR/asm for `make_tree` and `check` before any fix.
 
 Older session entries are archived in `docs/HISTORY.md`.

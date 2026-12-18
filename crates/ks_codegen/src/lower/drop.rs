@@ -27,6 +27,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         ptr: PointerValue<'ctx>,
         ty: &Ty,
     ) -> Result<(), CodegenError> {
+        let mut active_s = Vec::new();
+        let mut active_e = Vec::new();
+        self.emit_drop_in_place_inner(ptr, ty, &mut active_s, &mut active_e)
+    }
+
+    fn emit_drop_in_place_inner(
+        &mut self,
+        ptr: PointerValue<'ctx>,
+        ty: &Ty,
+        active_s: &mut Vec<usize>,
+        active_e: &mut Vec<usize>,
+    ) -> Result<(), CodegenError> {
         if !self.hir.ty_needs_drop(ty) {
             return Ok(());
         }
@@ -36,9 +48,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             Ty::Closure(cid) => {
                 let sid = self.hir.closures[*cid].env_struct_id;
-                self.emit_drop_in_place(ptr, &Ty::Struct(sid))?;
+                self.emit_drop_in_place_inner(ptr, &Ty::Struct(sid), active_s, active_e)?;
             }
             Ty::Struct(sid) => {
+                if active_s.contains(sid) {
+                    return Ok(());
+                }
+                active_s.push(*sid);
                 if let Some(drop_fid) = self.hir.struct_drops[*sid] {
                     self.builder
                         .build_call(self.fn_values[drop_fid], &[ptr.into()], "")
@@ -56,11 +72,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_struct_gep(sty, ptr, i as u32, "drop.f")
                             .map_err(b_err)?;
-                        self.emit_drop_in_place(fptr, fty)?;
+                        self.emit_drop_in_place_inner(fptr, fty, active_s, active_e)?;
                     }
                 }
+                active_s.pop();
             }
             Ty::Enum(eid) => {
+                if active_e.contains(eid) {
+                    return Ok(());
+                }
+                active_e.push(*eid);
                 if let Some(drop_fid) = self.hir.enum_drops[*eid] {
                     self.builder
                         .build_call(self.fn_values[drop_fid], &[ptr.into()], "")
@@ -71,6 +92,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .iter()
                     .any(|v| v.fields.iter().any(|(_, t)| self.hir.ty_needs_drop(t)));
                 if !any_variant_drops {
+                    active_e.pop();
                     return Ok(());
                 }
                 let ety = self.enum_types[*eid];
@@ -117,7 +139,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .builder
                                 .build_struct_gep(vty, payload_ptr, fi as u32, "drop.vf")
                                 .map_err(b_err)?;
-                            self.emit_drop_in_place(fptr, fty)?;
+                            self.emit_drop_in_place_inner(fptr, fty, active_s, active_e)?;
                         }
                     }
                     if !self.current_block_terminated() {
@@ -127,6 +149,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 }
                 self.builder.position_at_end(done_bb);
+                active_e.pop();
             }
             Ty::Tuple(elems) => {
                 let tup_ty = self.lower_ty(ty).into_struct_type();
@@ -136,7 +159,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_struct_gep(tup_ty, ptr, i as u32, "drop.t")
                             .map_err(b_err)?;
-                        self.emit_drop_in_place(eptr, ety)?;
+                        self.emit_drop_in_place_inner(eptr, ety, active_s, active_e)?;
                     }
                 }
             }
@@ -183,7 +206,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .build_in_bounds_gep(arr_ty, ptr, &[i64_t.const_zero(), cur], "de")
                         .map_err(b_err)?
                 };
-                self.emit_drop_in_place(eptr, elem)?;
+                self.emit_drop_in_place_inner(eptr, elem, active_s, active_e)?;
                 let next = self
                     .builder
                     .build_int_add(cur, i64_t.const_int(1, false), "di.next")

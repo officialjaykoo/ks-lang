@@ -243,28 +243,56 @@ pub struct HirModule {
 
 impl HirModule {
     pub fn ty_needs_drop(&self, ty: &Ty) -> bool {
+        let mut visited_s = Vec::new();
+        let mut visited_e = Vec::new();
+        self.ty_needs_drop_inner(ty, &mut visited_s, &mut visited_e)
+    }
+
+    fn ty_needs_drop_inner(
+        &self,
+        ty: &Ty,
+        visited_s: &mut Vec<usize>,
+        visited_e: &mut Vec<usize>,
+    ) -> bool {
         match ty {
             Ty::BoxedFn { .. } => true,
             Ty::Closure(cid) => {
                 let sid = self.closures[*cid].env_struct_id;
-                self.ty_needs_drop(&Ty::Struct(sid))
+                self.ty_needs_drop_inner(&Ty::Struct(sid), visited_s, visited_e)
             }
             Ty::Struct(id) => {
-                self.struct_drops.get(*id).copied().flatten().is_some()
-                    || self.structs[*id]
-                        .fields
-                        .iter()
-                        .any(|(_, fty)| self.ty_needs_drop(fty))
+                if self.struct_drops.get(*id).copied().flatten().is_some() {
+                    return true;
+                }
+                if visited_s.contains(id) {
+                    return false;
+                }
+                visited_s.push(*id);
+                self.structs[*id]
+                    .fields
+                    .iter()
+                    .any(|(_, fty)| self.ty_needs_drop_inner(fty, visited_s, visited_e))
             }
             Ty::Enum(id) => {
-                self.enum_drops.get(*id).copied().flatten().is_some()
-                    || self.enums[*id]
-                        .variants
+                if self.enum_drops.get(*id).copied().flatten().is_some() {
+                    return true;
+                }
+                if visited_e.contains(id) {
+                    return false;
+                }
+                visited_e.push(*id);
+                self.enums[*id].variants.iter().any(|v| {
+                    v.fields
                         .iter()
-                        .any(|v| v.fields.iter().any(|(_, fty)| self.ty_needs_drop(fty)))
+                        .any(|(_, fty)| self.ty_needs_drop_inner(fty, visited_s, visited_e))
+                })
             }
-            Ty::Tuple(elems) => elems.iter().any(|t| self.ty_needs_drop(t)),
-            Ty::Array { elem, len } => *len > 0 && self.ty_needs_drop(elem),
+            Ty::Tuple(elems) => elems
+                .iter()
+                .any(|t| self.ty_needs_drop_inner(t, visited_s, visited_e)),
+            Ty::Array { elem, len } => {
+                *len > 0 && self.ty_needs_drop_inner(elem, visited_s, visited_e)
+            }
             _ => false,
         }
     }

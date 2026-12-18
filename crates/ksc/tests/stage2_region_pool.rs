@@ -569,3 +569,103 @@ fn main() {
     );
     assert_eq!(out.trim(), "144");
 }
+
+#[test]
+fn region_alloc_id_recursive_tree_and_drop_rejection() {
+    let out = run_ks(
+        "region_alloc_id_tree",
+        r#"
+@derive(Copyable)
+type Node {
+    left: RegionId[Node],
+    right: RegionId[Node],
+    val: i64,
+}
+
+fn make_tree(inout r: Region, depth: i64) -> RegionId[Node] {
+    if depth == 0 {
+        return r.alloc_id(Node(
+            left: RegionId[Node].invalid(),
+            right: RegionId[Node].invalid(),
+            val: 1,
+        ))
+    }
+    let l = make_tree(&r, depth - 1)
+    let r_node = make_tree(&r, depth - 1)
+    r.alloc_id(Node(left: l, right: r_node, val: 1))
+}
+
+fn check_tree(r: Region, id: RegionId[Node]) -> i64 {
+    let n = r.get(id)
+    if !n.left.is_valid() {
+        return n.val
+    }
+    n.val + check_tree(r, n.left) + check_tree(r, n.right)
+}
+
+fn main() {
+    // Depth 8 -> 511 nodes x 16 B = 8176 B (spans multiple doubling chunks starting at 512 B).
+    let total = region r {
+        let root = make_tree(&r, 8)
+        assert(r.chunk_count() >= 4usize)
+        var n = r.get(root)
+        n.val = 10
+        r.set(root, move n)
+        check_tree(r, root)
+    }
+    BlockingIo.new().println(f"{total}".to_string().as_str())
+}
+"#,
+    );
+    assert_eq!(out.trim(), "520");
+
+    // `Region.alloc_id` must reject Drop types (`String`) with E0035.
+    expect_err(
+        "alloc_id_drop_rejected",
+        r#"
+fn main() {
+    region r {
+        let _ = r.alloc_id(String.from_str("nope"))
+    }
+}
+"#,
+        "E0035",
+    );
+}
+
+#[test]
+fn region_id_self_referential_struct_cycle_guard() {
+    let out = run_ks(
+        "region_id_self_ref",
+        r#"
+@derive(Copyable)
+type ChainNode {
+    next: RegionId[ChainNode],
+    val: i64,
+}
+
+fn sum_chain(r: Region, head: RegionId[ChainNode]) -> i64 {
+    var acc = 0i64
+    var cur = head
+    while cur.is_valid() {
+        let node = r.get(cur)
+        acc = acc + node.val
+        cur = node.next
+    }
+    acc
+}
+
+fn main() {
+    let total = region r {
+        var head = RegionId[ChainNode].invalid()
+        for i in 1..6 {
+            head = r.alloc_id(ChainNode(next: head, val: i))
+        }
+        sum_chain(r, head)
+    }
+    BlockingIo.new().println(f"{total}".to_string().as_str())
+}
+"#,
+    );
+    assert_eq!(out.trim(), "15");
+}

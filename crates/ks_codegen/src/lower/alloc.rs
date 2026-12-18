@@ -314,6 +314,17 @@ pub(super) fn emit_allocator_fns<'ctx>(
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn ty_align(&self, ty: &Ty) -> u64 {
+        let mut active_s = Vec::new();
+        let mut active_e = Vec::new();
+        self.ty_align_inner(ty, &mut active_s, &mut active_e)
+    }
+
+    fn ty_align_inner(
+        &self,
+        ty: &Ty,
+        active_s: &mut Vec<usize>,
+        active_e: &mut Vec<usize>,
+    ) -> u64 {
         match ty {
             Ty::Unit | Ty::Bool | Ty::I8 | Ty::U8 => 1,
             Ty::I16 | Ty::U16 => 2,
@@ -331,23 +342,45 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Ty::CapturePtr { .. }
             | Ty::BoxedFn { .. } => 8,
             Ty::I128 | Ty::U128 => 16,
-            Ty::Array { elem, .. } => self.ty_align(elem),
-            Ty::Tuple(es) => es.iter().map(|t| self.ty_align(t)).max().unwrap_or(1),
+            Ty::Array { elem, .. } => self.ty_align_inner(elem, active_s, active_e),
+            Ty::Tuple(es) => es
+                .iter()
+                .map(|t| self.ty_align_inner(t, active_s, active_e))
+                .max()
+                .unwrap_or(1),
             Ty::Struct(sid) => {
+                if active_s.contains(sid) {
+                    return 1;
+                }
+                active_s.push(*sid);
                 let s = &self.hir.structs[*sid];
-                let field_max = s.fields.iter().map(|(_, ft)| self.ty_align(ft)).max().unwrap_or(1);
+                let field_max = s
+                    .fields
+                    .iter()
+                    .map(|(_, ft)| self.ty_align_inner(ft, active_s, active_e))
+                    .max()
+                    .unwrap_or(1);
+                active_s.pop();
                 let explicit = s.align.map(u64::from).unwrap_or(1);
                 field_max.max(explicit)
             }
             Ty::Enum(eid) => {
+                if active_e.contains(eid) {
+                    return 4;
+                }
+                active_e.push(*eid);
                 let e = &self.hir.enums[*eid];
-                let v_max = e
-                    .variants
-                    .iter()
-                    .flat_map(|v| v.fields.iter().map(|(_, ft)| self.ty_align(ft)))
-                    .max()
-                    .unwrap_or(4);
-                v_max.max(4)
+                let mut v_max = 4u64;
+                for v in &e.variants {
+                    for (_, ft) in &v.fields {
+                        let a = self.ty_align_inner(ft, active_s, active_e);
+                        if a > v_max {
+                            v_max = a;
+                        }
+                    }
+                }
+                active_e.pop();
+                v_max
             }
             _ => 8,
         }

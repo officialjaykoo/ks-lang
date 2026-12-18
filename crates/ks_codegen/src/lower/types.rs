@@ -65,6 +65,17 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, hir: &HirModule) -> Llv
 }
 
 pub(super) fn estimate_ty_bytes(ty: &Ty, hir: &HirModule) -> u32 {
+    let mut active_s = Vec::new();
+    let mut active_e = Vec::new();
+    estimate_ty_bytes_inner(ty, hir, &mut active_s, &mut active_e)
+}
+
+fn estimate_ty_bytes_inner(
+    ty: &Ty,
+    hir: &HirModule,
+    active_s: &mut Vec<usize>,
+    active_e: &mut Vec<usize>,
+) -> u32 {
     match ty {
         Ty::Unit | Ty::Bool | Ty::I8 | Ty::U8 => 1,
         Ty::I16 | Ty::U16 => 2,
@@ -80,27 +91,45 @@ pub(super) fn estimate_ty_bytes(ty: &Ty, hir: &HirModule) -> u32 {
         Ty::I128 | Ty::U128 | Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => 16,
         Ty::BoxedFn { .. } => 24,
         Ty::FnItem(_) | Ty::FnSig { .. } => 1,
-        Ty::Closure(cid) => estimate_ty_bytes(&Ty::Struct(hir.closures[*cid].env_struct_id), hir),
-        Ty::Struct(id) => hir.structs[*id]
-            .fields
-            .iter()
-            .map(|(_, t)| ((estimate_ty_bytes(t, hir) + 7) / 8) * 8)
-            .sum(),
+        Ty::Closure(cid) => estimate_ty_bytes_inner(
+            &Ty::Struct(hir.closures[*cid].env_struct_id),
+            hir,
+            active_s,
+            active_e,
+        ),
+        Ty::Struct(id) => {
+            if active_s.contains(id) {
+                return 0;
+            }
+            active_s.push(*id);
+            let total: u32 = hir.structs[*id]
+                .fields
+                .iter()
+                .map(|(_, t)| ((estimate_ty_bytes_inner(t, hir, active_s, active_e) + 7) / 8) * 8)
+                .sum();
+            active_s.pop();
+            total
+        }
         Ty::Tuple(elems) => elems
             .iter()
-            .map(|t| ((estimate_ty_bytes(t, hir) + 7) / 8) * 8)
+            .map(|t| ((estimate_ty_bytes_inner(t, hir, active_s, active_e) + 7) / 8) * 8)
             .sum(),
         Ty::Enum(id) => {
+            if active_e.contains(id) {
+                return 8;
+            }
+            active_e.push(*id);
             let max_v = hir.enums[*id]
                 .variants
                 .iter()
-                .map(|v| estimate_ty_words(&v.fields, hir) * 8)
+                .map(|v| estimate_ty_words_inner(&v.fields, hir, active_s, active_e) * 8)
                 .max()
                 .unwrap_or(0);
+            active_e.pop();
             8 + max_v
         }
         Ty::Array { elem, len } => {
-            let eb = estimate_ty_bytes(elem, hir);
+            let eb = estimate_ty_bytes_inner(elem, hir, active_s, active_e);
             eb * (*len as u32)
         }
         Ty::Comptime(_) => 0,
@@ -108,9 +137,20 @@ pub(super) fn estimate_ty_bytes(ty: &Ty, hir: &HirModule) -> u32 {
 }
 
 pub(super) fn estimate_ty_words(fields: &[(String, Ty)], hir: &HirModule) -> u32 {
+    let mut active_s = Vec::new();
+    let mut active_e = Vec::new();
+    estimate_ty_words_inner(fields, hir, &mut active_s, &mut active_e)
+}
+
+fn estimate_ty_words_inner(
+    fields: &[(String, Ty)],
+    hir: &HirModule,
+    active_s: &mut Vec<usize>,
+    active_e: &mut Vec<usize>,
+) -> u32 {
     let bytes: u32 = fields
         .iter()
-        .map(|(_, t)| ((estimate_ty_bytes(t, hir) + 7) / 8) * 8)
+        .map(|(_, t)| ((estimate_ty_bytes_inner(t, hir, active_s, active_e) + 7) / 8) * 8)
         .sum();
     (bytes + 7) / 8
 }
