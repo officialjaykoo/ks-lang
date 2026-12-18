@@ -52,11 +52,28 @@ pub fn host_triple() -> String {
         .into_owned()
 }
 
+/// Chooses the LLVM relocation model for a target triple.
+///
+/// Modern Linux/BSD ELF toolchains link PIE executables by default, so non-PIC
+/// object files fail with `R_X86_64_32 ... can not be used when making a PIE
+/// object`. Keep `RelocMode::Default` on Windows (COFF) and Apple (Mach-O).
+fn reloc_mode_for_triple(triple: &str) -> RelocMode {
+    let is_windows =
+        triple.contains("windows") || triple.contains("mingw") || triple.contains("msvc");
+    let is_apple = triple.contains("apple") || triple.contains("darwin");
+    if !is_windows && !is_apple {
+        RelocMode::PIC
+    } else {
+        RelocMode::Default
+    }
+}
+
 /// Target machine for the host CPU with all its features (`-march=native`).
 fn host_target_machine() -> Result<TargetMachine, CodegenError> {
     Target::initialize_native(&InitializationConfig::default())
         .map_err(|e| err("initializing native target", e))?;
     let triple = TargetMachine::get_default_triple();
+    let triple_str = triple.as_str().to_string_lossy();
     let target = Target::from_triple(&triple).map_err(|e| err("looking up target", e))?;
     let cpu = TargetMachine::get_host_cpu_name();
     let features = TargetMachine::get_host_cpu_features();
@@ -66,7 +83,7 @@ fn host_target_machine() -> Result<TargetMachine, CodegenError> {
             &cpu.to_string_lossy(),
             &features.to_string_lossy(),
             OptimizationLevel::Aggressive,
-            RelocMode::Default,
+            reloc_mode_for_triple(&triple_str),
             CodeModel::Default,
         )
         .ok_or_else(|| CodegenError("could not create target machine for host".into()))
