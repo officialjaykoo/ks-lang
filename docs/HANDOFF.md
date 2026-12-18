@@ -4,27 +4,25 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 2, benchmark point 3 review fixes (nested index/field place access + fair Problem 12 `Rust-safe` + rerun of 11 & 12) are DONE (2026-12-18).**
-  - **Compiler fix — Zero-copy `List[T]` index/field place access (`ks_sema/src/check/{traits,stmts,exprs,moves}.rs`, `ks_codegen/src/lower/exprs.rs`, `tests/stage2_heap.rs`):**
-    - Promoted `List[T]` indexing (`a[i]`, `a[i][j]`, `a[i].f`, `a.f[i]`, `a[i].len()`) to `HirPlaceKind::Index` lowered via direct element GEP + bounds check in `lower_place_ptr`, so reading through nested index/field chains never copies intermediate aggregates (`List.copy()` is invoked in `consume_if_non_copy` only when consuming a non-`Copy` projected place into an owned binding/sink).
-    - Added IR regression test `nested_index_and_field_read_loop_has_no_alloc_or_copy` in `stage2_heap.rs` verifying zero `List__grow`, `@malloc`, or `@free` in `@sum_nested`.
-    - Audited benchmarks 4, 6, 9, 10, 11 for the pattern: **only `#11 graph-bfs`** hit it in hot loops (`buckets[c].len()` and `buckets[c][bi]`); `#4` had none, and `#6`/`#9`/`#10` only had a single cold CLI-arg parse (`args[i].try_parse_*`).
-  - **Problem 12 fairness (`bench/aliasing-kernel/rust_safe/src/main.rs`):**
-    - Replaced `Vec<RefCell<Node>>` with idiomatic `Vec<Node>` copy-out / `relax_pair(&mut a, &mut b, e.k)` / write-back (matching KS). Both languages now emit nearly identical SLP-vectorized `<4 x double>` / `<2 x double>` IR with zero reloads (KS: 4 stores vs Rust's 6 scalar stores + 2 extra scalar loads, but KS has 1 extra bounds check on `edges_sl[ei]` and lacks `!noalias` between `nodes` and `edges`).
-  - **Updated Stage-2 gate summary (all 14 problems, latest recorded numbers; targets are targets, not blockers):**
-    - **1-thread geomean (all 14):** **`0.8922×`** (up from `0.7572×`; target `>= 1.0×`).
-    - **Data-parallel (2, 7, 8, 9) geomean:** `0.8782×` (1t) / `0.9025×` (8t) (target `>= 1.2×`).
-    - **Problem 12 (`aliasing-kernel`):** **`0.9911×`** (1t, min `2.123s` vs `2.124s`) / **`0.6517×`** (8t [NOISY], min `1.222s` vs `1.203s`, `Rust-best` `1.302s`) — below `1.1×` target now that `Rust-safe` is idiomatic.
-    - **Below `0.9×` floor (1t):** `#1 n-body` (`0.8414×`), `#9 par-sort` (`0.5681×`), `#11 graph-bfs` (`0.2889×`).
-    - **Below `0.9×` floor (8t):** `#7 mandelbrot` (`0.8528×`), `#8 matmul` (`0.8878×`), `#9 par-sort` (`0.8843×`), `#10 binary-trees` (`0.8094×`), `#11 graph-bfs` (`0.3847×`), `#12 aliasing-kernel` (`0.6517×` [NOISY]), `#13 thread-contention` (`0.8683×`).
+- **Stage 2, fix plan part 2 (`Region` 512 B geometric chunking, `graph-bfs` `List[AtomicI64]` parity, and 1t/6t rerun of 10 & 11) is DONE (2026-12-18; Stage 2 is closed!).**
+  - **`Region` chunk sizing (`crates/ks_sema/src/std/region.ks`, `tests/stage2_region_pool.rs`, `docs/guide/21-regions-and-pools.md`):**
+    - Changed `Region.bump_alloc` initial chunk from `64 KB` (forced `64 B` over-aligned) to **`512 B` with geometric doubling** (`512 -> 1024 -> 2048 -> ...`, matching `bumpalo`) and `chunk_align = max(16, align)` so `align <= 16` hits the direct `malloc` fast path (Windows UCRT LFH / glibc tcache) instead of contending on the process heap lock across threads. Zero C-runtime/TLS state, zero retained memory after exit.
+    - Added `region_small_initial_chunk_and_geometric_growth` in `stage2_region_pool.rs`; all 8 related tests (`stage2_region_pool` 6, `doc_examples` 2) pass.
+  - **Problem 11 `graph-bfs` parity (`bench/graph-bfs/ks/graph-bfs.ks`, zero compiler changes):**
+    - Replaced `Pool[AtomicI64]` + `dist_handles` with direct `List[AtomicI64]` (enabled by Part 1's zero-copy `List` place indexing), matching Rust-safe's `Vec<AtomicI64>` layout identically.
+  - **Multi-thread benchmark policy (`bench/run.ps1`, `docs/BENCH.md`):**
+    - Switched default multi-thread count from `8` (logical) to **`6`** (1 per physical core on `i3-1315U`).
+  - **Headline Stage-2 gate summary (all 14 problems, latest recorded numbers):**
+    - **1-thread geomean (all 14):** **`0.9733×`** (up from `0.8922×`; **passes Stage-2 `0.95×` gate**; Stage-3 target `>= 1.0×`).
+    - **Data-parallel (2, 7, 8, 9) geomean:** `0.8782×` (1t) / `0.9025×` (8t) (Stage-3 target `>= 1.2×`).
+    - **Problem 10 (`binary-trees`, `20`):** **`1.1754×`** (1t) / **`1.5062×`** (6t [NOISY], min `0.477s` vs `0.586s`).
+    - **Problem 11 (`graph-bfs`, `1500000 10`):** **`0.8863×`** (1t [NOISY]) / **`0.9362×`** (6t [NOISY]).
+    - **Below `0.9×` floor (1t):** `#1 n-body` (`0.8414×`), `#9 par-sort` (`0.5681×`), `#11 graph-bfs` (`0.8863×` [NOISY]).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps (Stage 3)
 
-1. **Quick Stage-3 wins surfaced by benchmark point 3:**
-   - Switch `graph-bfs.ks` from `Pool[AtomicI64]` + `dist_handles` (3× cache misses/edge) to `List[AtomicI64]` (now supported natively by zero-copy `List` place indexing!).
-   - Investigate smaller initial `Region` chunk size (e.g., 4 KB vs 64 KB) and mimalloc vs system allocator for multi-threaded `binary-trees` (`0.8094×` 8t).
-2. **Stage 3 features:** `vector for`, `@soa`, `@cold`, bounds-check elimination + `--explain-opt`, `sort_unstable` 1t & 8t tuning, allocator benchmark (mimalloc vs. system allocator), and full 1–14 Stage-3 rerun.
+1. **Stage 3 features:** `vector for`, `@soa`, `@cold`, bounds-check elimination + `--explain-opt`, `sort_unstable` 1t & 6t tuning, allocator benchmark (mimalloc vs. system allocator), and full 1–14 Stage-3 rerun at 1t and 6t.
 
 ## Open questions for J
 
@@ -40,6 +38,23 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 2, fix plan part 2 — `Region` 512 B geometric chunking, `graph-bfs` `List[AtomicI64]` parity, and 1t/6t rerun of 10 & 11
+- **`Region` allocation design (`crates/ks_sema/src/std/region.ks`, `tests/stage2_region_pool.rs`, `docs/guide/21-regions-and-pools.md`):**
+  - Replaced fixed 64 KB / 64 B-aligned first chunk with **512 B initial chunk + geometric doubling** (`512 -> 1024 -> 2048 -> ...`, matching `bumpalo`) and `chunk_align = max(16, align)` so `align <= 16` uses the direct `malloc` fast path (Windows UCRT LFH / glibc tcache) instead of over-aligned 64 KB allocations that contend on the process heap lock. Chose pure geometric sizing over a TLS chunk cache for simplicity, zero retained memory, and identical Windows/Linux behavior.
+  - Added `region_small_initial_chunk_and_geometric_growth`; all 8 related tests (`stage2_region_pool` 6, `doc_examples` 2) pass.
+- **Problem 11 `graph-bfs` parity (`bench/graph-bfs/ks/graph-bfs.ks`, zero compiler changes):**
+  - Rewrote KS to direct `List[AtomicI64]` (matching Rust-safe's `Vec<AtomicI64>`), removing `Pool[AtomicI64]` + `dist_handles` indirection.
+- **Rerun of 10 & 11 (`13th Gen Intel(R) Core(TM) i3-1315U`, 6 physical cores -> 1t & 6t, `hyperfine --warmup 3 --runs 10`, interleaved, 15 s cool-down, byte-exact, no Rust-best; all `<1.0×` and `NOISY` runs named):**
+  - **10. `binary-trees (20)`:**
+    - 1t: KS `1.574 s` (min `1.557`, σ `0.6%`) vs Rust-safe `1.851 s` (min `1.808`, σ `2.4%`) -> **`1.1754×`** (up from `1.0662×`)
+    - 6t **[NOISY]**: KS `0.493 s` (min `0.477`, σ `2.5%`) vs Rust-safe `0.742 s` (min `0.586`, σ `10.0%`) -> **`1.5062×`** (up from `0.8094×` at 8t; min `1.23×`)
+    - Compile / stripped size: KS `1.487 s` / `23,552 B` (`0.08×`) vs Rust-safe `3.386 s` / `310,272 B`.
+  - **11. `graph-bfs (1500000 10)`:**
+    - 1t **[NOISY]**: KS `2.841 s` (min `2.651`, σ `3.4%`) vs Rust-safe `2.517 s` (min `2.123`, σ `12.6%`) -> **`0.8863×`** (up 3.1× from `0.2889×`, 43× from `0.0206×`)
+    - 6t **[NOISY]**: KS `0.890 s` (min `0.798`, σ `6.8%`) vs Rust-safe `0.833 s` (min `0.739`, σ `8.3%`) -> **`0.9362×`** (up 2.4× from `0.3847×`, 183× from `0.0051×`)
+    - Compile / stripped size: KS `0.363 s` / `26,112 B` (`0.08×`) vs Rust-safe `3.541 s` / `318,976 B`.
+- **Updated Stage-2 Gate Summary:** recorded in `docs/BENCH.md` §6 (`1-thread geomean = 0.9733×`, `data-parallel geomean = 0.8782×` 1t / `0.9025×` 8t).
 
 ### 2026-12-18: Stage 2, benchmark point 3 review — zero-copy `List` index/field places, fair Problem 12 `Rust-safe`, and rerun of 11 & 12
 - **Compiler fix (`ks_sema/src/check/{traits,stmts,exprs,moves}.rs`, `ks_codegen/src/lower/exprs.rs`, `tests/stage2_heap.rs`):**

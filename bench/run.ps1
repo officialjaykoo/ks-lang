@@ -2,7 +2,7 @@ param(
     [string[]]$Problems = @("spectral-norm", "fannkuch-redux", "mandelbrot", "matmul", "par-sort", "thread-contention"),
     [int]$Runs = 10,
     [int]$CooldownSeconds = 15,
-    [int]$Threads = [Environment]::ProcessorCount
+    [int]$Threads = 6
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,8 +41,8 @@ try {
         "mandelbrot"            = @{ BenchArg = "16000"; CheckArg = "200"; Expected = "bench\mandelbrot\expected.pbm"; ParallelMode = "env"; HasBest = $true; KsDir = "mandelbrot"; RustPkg = "mandelbrot-rust-safe"; RustMain = "mandelbrot\rust_safe\src\main.rs" }
         "matmul"                = @{ BenchArg = "2048"; CheckArg = "256"; Expected = $null; ParallelMode = "env"; HasBest = $false; KsDir = "matmul"; RustPkg = "matmul-rust-safe"; RustMain = "matmul\rust_safe\src\main.rs" }
         "par-sort"              = @{ BenchArg = "60000000"; CheckArg = "100000"; Expected = $null; ParallelMode = "env"; HasBest = $false; KsDir = "par-sort"; RustPkg = "par-sort-rust-safe"; RustMain = "par-sort\rust_safe\src\main.rs" }
-        "binary-trees"          = @{ BenchArg = "21"; CheckArg = "10"; Expected = $null; ParallelMode = "env"; HasBest = $false; KsDir = "binary-trees"; RustPkg = "binary-trees-rust-safe"; RustMain = "binary-trees\rust_safe\src\main.rs" }
-        "graph-bfs"             = @{ BenchArg = "1000000 6"; CheckArg = "50000 4"; Expected = $null; ParallelMode = "env"; HasBest = $false; KsDir = "graph-bfs"; RustPkg = "graph-bfs-rust-safe"; RustMain = "graph-bfs\rust_safe\src\main.rs" }
+        "binary-trees"          = @{ BenchArg = "20"; CheckArg = "10"; Expected = $null; ParallelMode = "env"; HasBest = $false; KsDir = "binary-trees"; RustPkg = "binary-trees-rust-safe"; RustMain = "binary-trees\rust_safe\src\main.rs" }
+        "graph-bfs"             = @{ BenchArg = "1500000 10"; CheckArg = "50000 4"; Expected = $null; ParallelMode = "env"; HasBest = $false; KsDir = "graph-bfs"; RustPkg = "graph-bfs-rust-safe"; RustMain = "graph-bfs\rust_safe\src\main.rs" }
         "aliasing-kernel"       = @{ BenchArg = "125"; CheckArg = "5"; Expected = $null; ParallelMode = "env"; HasBest = $true; KsDir = "aliasing-kernel"; RustPkg = "aliasing-kernel-rust-safe"; RustMain = "aliasing-kernel\rust_safe\src\main.rs" }
         "thread-contention"     = @{ BenchArg = "15000000"; CheckArg = "200000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "thread-contention"; RustPkg = "thread-contention-rust-safe"; RustMain = "thread-contention\rust_safe\src\main.rs" }
         "arc-contention"        = @{ BenchArg = "150000000"; CheckArg = "500000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "arc-contention"; RustPkg = "arc-contention-rust-safe"; RustMain = "arc-contention\rust_safe\src\main.rs" }

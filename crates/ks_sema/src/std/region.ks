@@ -1,7 +1,9 @@
-// Region (Bump Arena) — Stage 2, Milestone 9.
-// `region r { ... }` creates a scoped bump arena backed by large doubling chunks
-// (starting at 64 KB) allocated through `__ks_alloc`. All chunks are freed in bulk
-// when the region block exits, with zero per-object `free` and zero per-object `Drop`.
+// Region (Bump Arena) — Stage 2, Milestone 9 (updated: 512 B geometric chunks).
+// `region r { ... }` creates a scoped bump arena backed by doubling chunks
+// (starting at 512 B, matching bumpalo) allocated through `__ks_alloc`. All chunks
+// are freed in bulk when the region block exits, with zero per-object `free` and
+// zero per-object `Drop`. Small chunks with `align <= 16` hit the direct `malloc`
+// fast path (lock-free LFH/tcache) instead of forcing over-aligned 64 KB blocks.
 // Types with non-trivial `Drop` are statically rejected from region allocation (`E0035`),
 // and any region-allocated value/view escaping `r` is statically rejected (`E0035`).
 
@@ -66,11 +68,11 @@ impl Region {
                 align: self.cur_align,
             ))
         }
-        var new_cap = if self.cur_cap == 0usize { 65536usize } else { self.cur_cap * 2usize }
+        var new_cap = if self.cur_cap == 0usize { 512usize } else { self.cur_cap * 2usize }
         if new_cap < size {
             new_cap = size
         }
-        let chunk_align = if a > 64usize { a } else { 64usize }
+        let chunk_align = if a > 16usize { a } else { 16usize }
         let p = __mem_alloc_raw(new_cap, chunk_align)
         self.cur_ptr = p
         self.cur_cap = new_cap

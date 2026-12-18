@@ -69,8 +69,32 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 6 (`json`):** `500,000` records (`102.9 MB` JSON file with UTF-8 strings, escapes, nested objects/arrays, numbers, bools, nulls), `10` UTF-8 validate + parse iterations (~2.1 s for `Rust-safe`).
 - **Problem 8 (`matmul`):** `2048` (`2048 × 2048` dense `f64` matrices, `64 × 64` cache blocking; ~1.14 s for `Rust-safe` 1t).
 - **Problem 9 (`par-sort`):** `60,000,000` pseudo-random `u64` keys (SplitMix64, 256-bucket top-byte radix histogram + scatter + per-bucket sort; ~1.15 s for `Rust-safe` 1t).
-- **Problem 10 (`binary-trees`):** `21` (Benchmarks Game standard input; ~3.58 s for `Rust-safe` 1t using `bumpalo::Bump` + `rayon`).
-- **Problem 11 (`graph-bfs`):** `1000000 6` (`1,000,000`-node deterministic CSR graph, avg degree `7.5`, `6` level-synchronous BFS traversals; ~0.77 s for `Rust-safe` 1t, ~2.66 s for KS 1t).
+- **Problem 10 (`binary-trees`):** `20` (calibrated to 1–3 s/run; ~1.85 s for `Rust-safe` 1t using `bumpalo::Bump` + `rayon`, ~1.57 s for KS 1t).
+- **Problem 11 (`graph-bfs`):** `1500000 10` (`1,500,000`-node deterministic CSR graph, avg degree `7.5`, `10` level-synchronous BFS traversals; ~2.52 s for `Rust-safe` 1t, ~2.84 s for KS 1t).
 - **Problem 12 (`aliasing-kernel`):** `125` iterations × `8` independent graphs (`1,000` total graph-iterations, `100,000` nodes, `400,000` edges per graph = `400M` edge relaxations; ~2.16 s for idiomatic `Rust-safe` 1t, ~1.30 s for `Rust-best` 8t).
 - **Problem 13 (`thread-contention`):** `15,000,000` outer ops (`16` `AtomicI64::fetch_add` + `1` `Mutex<HashMap<i64, i64>>` update per op across `1024` keys; ~1.24 s for `Rust-safe` 1t).
 - **Problem 14 (`arc-contention`):** `150,000,000` `Arc` clone + payload read + drop ops across `1` and `8` threads (~1.28 s for `Rust-safe` 1t, ~6.61 s for `Rust-safe` 8t).
+
+## 6. Stage-2 Gate Summary (latest recorded numbers)
+
+Multi-thread policy: from `791f037` onward, multi-thread runs use **6 threads** (one per physical core on `i3-1315U`); earlier runs are marked `(8t)`.
+
+| # | Problem | 1t x-Rust | 1t Commit | 6t x-Rust (or prior 8t) | MT Commit | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | n-body | **0.8414×** | `9c9481f` | — | — | `<0.9×` floor (1t) |
+| 2 | spectral-norm | 0.9917× | `41c5dcf` | 0.9911× (8t) | `41c5dcf` | data-parallel |
+| 3 | fannkuch-redux | 1.1676× | `41c5dcf` | 0.9584× (8t) | `41c5dcf` | OK |
+| 4 | k-nucleotide | 1.0395× | `9c9481f` | — | — | OK |
+| 5 | fasta-revcomp | 0.9934× | `9c9481f` | — | — | OK |
+| 6 | json | 1.0950× | `c6edd10` | — | — | OK |
+| 7 | mandelbrot | 0.9323× | `41c5dcf` | **0.8528×** (8t) | `41c5dcf` | `<0.9×` (8t), data-parallel |
+| 8 | matmul | 1.1322× | `41c5dcf` | **0.8878×** (8t) | `41c5dcf` | `<0.9×` (8t), data-parallel |
+| 9 | par-sort | **0.5681×** | `41c5dcf` | **0.8843×** (8t) | `41c5dcf` | `<0.9×` (1t, 8t), data-parallel |
+| 10 | binary-trees | **1.1754×** | `791f037` | **1.5062×** (6t) | `791f037` | PASS |
+| 11 | graph-bfs | **0.8863×** | `791f037` | 0.9362× (6t) | `791f037` | `<0.9×` (1t NOISY) |
+| 12 | aliasing-kernel | 0.9911× | `8dd3a0f` | **0.6517×** (8t) | `8dd3a0f` | `<1.1×` target; `<0.9×` (8t NOISY) |
+| 13 | thread-contention | 0.9985× | `41c5dcf` | **0.8683×** (8t) | `41c5dcf` | `<0.9×` (8t) |
+| 14 | arc-contention | 1.0057× | `f2f3620` | 1.0302× (8t) | `f2f3620` | OK |
+
+- **1-thread geomean (all 14):** **`0.9733×`** (passes Stage-2 `0.95×` gate; Stage-3 target `>= 1.0×`).
+- **Data-parallel (2, 7, 8, 9) geomean:** `0.8782×` (1t) / `0.9025×` (8t) (Stage-3 target `>= 1.2×`).

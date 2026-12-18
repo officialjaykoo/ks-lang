@@ -1,5 +1,5 @@
 // Problem 11: Graph BFS (CSR graph, deterministic generator, level-synchronous BFS).
-// KS-Lang: `par for` parallel frontier + `Pool[AtomicI64]`, zero unsafe.
+// KS-Lang: `par for` parallel frontier + `List[AtomicI64]` (same direct layout as Rust-safe), zero unsafe.
 
 fn splitmix64(x_in: u64) -> u64 {
     var x = x_in + 0x9E3779B97F4A7C15u64
@@ -48,10 +48,9 @@ fn main() {
         }
     }
 
-    var dist_pool = Pool[AtomicI64].with_capacity(num_nodes)
-    var dist_handles = List[Handle[AtomicI64]].with_capacity(num_nodes)
+    var dist = List[AtomicI64].with_capacity(num_nodes)
     for _ in 0usize..num_nodes {
-        dist_handles.push(dist_pool.insert(AtomicI64.new(-1)))
+        dist.push(AtomicI64.new(-1))
     }
 
     var total_visited: i64 = 0
@@ -66,18 +65,12 @@ fn main() {
             let e_raw = s + 4096usize
             let e = if e_raw > num_nodes { num_nodes } else { e_raw }
             for i in s..e {
-                let _ = dist_pool.with_ref(dist_handles[i], fn(a) -> i64 {
-                    a.store(-1, Ordering.Relaxed)
-                    0
-                })
+                dist[i].store(-1, Ordering.Relaxed)
             }
         }
 
         let start_node = src % num_nodes
-        let _ = dist_pool.with_ref(dist_handles[start_node], fn(a) -> i64 {
-            a.store(0, Ordering.Relaxed)
-            0
-        })
+        dist[start_node].store(0, Ordering.Relaxed)
         var frontier = List[u32].with_capacity(64usize)
         frontier.push(start_node.wrapping_to_u32())
         var depth: i64 = 0
@@ -95,18 +88,11 @@ fn main() {
                     for ei in s..e {
                         let v32 = edges[ei]
                         let v = v32.to_usize()
-                        let claimed = dist_pool.with_ref(dist_handles[v], fn(a) -> bool {
-                            if a.load(Ordering.Relaxed) == -1 {
-                                match a.compare_exchange(-1, next_depth, Ordering.Relaxed, Ordering.Relaxed) {
-                                    Ok(_) => true,
-                                    Err(_) => false,
-                                }
-                            } else {
-                                false
+                        if dist[v].load(Ordering.Relaxed) == -1 {
+                            match dist[v].compare_exchange(-1, next_depth, Ordering.Relaxed, Ordering.Relaxed) {
+                                Ok(_) => { next_frontier.push(v32) },
+                                Err(_) => {},
                             }
-                        }).unwrap_or(false)
-                        if claimed {
-                            next_frontier.push(v32)
                         }
                     }
                 }
@@ -131,18 +117,11 @@ fn main() {
                         for ei in s..e {
                             let v32 = edges[ei]
                             let v = v32.to_usize()
-                            let claimed = dist_pool.with_ref(dist_handles[v], fn(a) -> bool {
-                                if a.load(Ordering.Relaxed) == -1 {
-                                    match a.compare_exchange(-1, next_depth, Ordering.Relaxed, Ordering.Relaxed) {
-                                        Ok(_) => true,
-                                        Err(_) => false,
-                                    }
-                                } else {
-                                    false
+                            if dist[v].load(Ordering.Relaxed) == -1 {
+                                match dist[v].compare_exchange(-1, next_depth, Ordering.Relaxed, Ordering.Relaxed) {
+                                    Ok(_) => { local.push(v32) },
+                                    Err(_) => {},
                                 }
-                            }).unwrap_or(false)
-                            if claimed {
-                                local.push(v32)
                             }
                         }
                     }
@@ -168,9 +147,7 @@ fn main() {
 
         total_levels += depth
         for i in 0usize..num_nodes {
-            let d = dist_pool.with_ref(dist_handles[i], fn(a) -> i64 {
-                a.load(Ordering.Relaxed)
-            }).unwrap_or(-1)
+            let d = dist[i].load(Ordering.Relaxed)
             if d >= 0 {
                 total_visited += 1
                 total_dist_sum += d

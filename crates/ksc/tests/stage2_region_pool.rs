@@ -122,15 +122,16 @@ fn main() {
         let lane_sum = av.with_ref(fn(v) { v.lanes[0] + v.lanes[3] })
         assert(lane_sum == 5.0)
 
-        // All 1000 boxes + 512-elem slice + AlignedVec fit in the single 64 KB chunk!
-        assert(r.chunk_count() == 1usize)
-        assert(alloc_count() - a0 == 1usize)
+        // 1000 boxes + 512-elem slice + AlignedVec fit in O(log N) geometric chunks
+        // (far fewer allocations than the 1513 individual objects; +1..2 for old_chunks List).
+        assert(r.chunk_count() >= 1usize && r.chunk_count() <= 8usize)
+        assert(alloc_count() - a0 <= r.chunk_count() + 2usize)
 
         sum + ssum
     }
 
-    // Exiting the region bulk-freed the single chunk.
-    assert(dealloc_count() - d0 == 1usize)
+    // Exiting the region bulk-freed every chunk allocated inside the region.
+    assert(dealloc_count() - d0 == alloc_count() - a0)
 
     // Test multi-chunk growth (> 64 KB).
     let a1 = alloc_count()
@@ -525,4 +526,46 @@ fn main() {
         !ir.contains("atomicrmw"),
         "normal release IR should not contain `atomicrmw` in __ks_alloc/__ks_dealloc"
     );
+}
+
+#[test]
+fn region_small_initial_chunk_and_geometric_growth() {
+    let out = run_ks(
+        "region_geom_growth",
+        r#"
+fn main() {
+    let a0 = alloc_count()
+    let d0 = dealloc_count()
+
+    let check = region r {
+        // 64 x i64 = 512 B -> fits exactly in the initial 512 B chunk (1 alloc).
+        let s1 = r.alloc_slice(64usize, 1i64)
+        assert(r.chunk_count() == 1usize)
+        assert(r.bytes_used() == 512usize)
+        assert(alloc_count() - a0 == 1usize)
+
+        // Next 8 B triggers 2nd chunk (doubled to 1024 B) + initial old_chunks List (cap 4).
+        let b1 = r.alloc(42i64)
+        assert(r.chunk_count() == 2usize)
+        assert(alloc_count() - a0 == 3usize)
+
+        // Fill remaining 1016 B of chunk 2 (127 x i64) -> still 2 chunks.
+        let s2 = r.alloc_slice(127usize, 2i64)
+        assert(r.chunk_count() == 2usize)
+
+        // Next 8 B triggers 3rd chunk (doubled to 2048 B); old_chunks already has cap 4.
+        let b2 = r.alloc(99i64)
+        assert(r.chunk_count() == 3usize)
+        assert(alloc_count() - a0 == 4usize)
+
+        s1[0usize] + b1.get() + s2[126usize] + b2.get()
+    }
+
+    // All 3 chunks + old_chunks List bulk-freed on exit.
+    assert(dealloc_count() - d0 == alloc_count() - a0)
+    BlockingIo.new().println(f"{check}".to_string().as_str())
+}
+"#,
+    );
+    assert_eq!(out.trim(), "144");
 }
