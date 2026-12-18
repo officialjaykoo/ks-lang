@@ -27,6 +27,36 @@ fn main() {
 }
 ```
 
+## Disjoint Mutable Chunks (`chunks_mut` and `split_at_offsets_mut`)
+
+When each parallel iteration owns a contiguous mutable slice of a `var` / `inout` `List[T]`, `SliceMut[T]`, or `Array[T, N]`, iterate its disjoint chunks directly without copying:
+
+- `xs.chunks_mut(chunk_size)` splits `xs` into non-overlapping `SliceMut[T]` chunks of length `chunk_size` (the last chunk may be shorter; `chunk_size == 0` traps).
+- `xs.split_at_offsets_mut(offsets)` splits `xs` into uneven non-overlapping `SliceMut[T]` chunks `xs[offsets[i]..offsets[i + 1]]` (monotonicity and bounds are validated once before spawning).
+- Bind either `chunk` or `(idx, chunk)` where `idx: usize` is the chunk index. Direct reads or writes to the chunked source container inside the `par for` body are rejected (`E0034`).
+
+```ks
+fn main() {
+    par_set_threads(4usize)
+
+    var xs = List[i64].with_capacity(8usize)
+    for i in 0..8 {
+        xs.push(8 - i)
+    }
+
+    let offs: Array[usize, 3] = [0usize, 4usize, 8usize]
+    par for(grain: 1) (b, bucket) in xs.split_at_offsets_mut(offs) {
+        bucket.sort_unstable()
+        if b == 0usize {
+            assert(bucket[0usize] == 5)
+        }
+    }
+
+    assert(xs[0usize] == 5 && xs[3usize] == 8)
+    assert(xs[4usize] == 1 && xs[7usize] == 4)
+}
+```
+
 ## Parallel Reductions (`reduce`)
 
 Use `reduce(op: init)` on a `par for` over a range or slice/array/list. Each worker accumulates into a private per-chunk value (letting LLVM auto-vectorize the chunk loop), and chunk results are combined deterministically left-to-right.

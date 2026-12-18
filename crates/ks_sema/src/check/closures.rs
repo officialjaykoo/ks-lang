@@ -905,8 +905,11 @@ fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Ve
             inner.insert(name.clone());
             collect_free_vars_block(body, &mut inner, out);
         }
-        ExprKind::ParFor { var, body, .. } => {
+        ExprKind::ParFor { idx_var, var, body, .. } => {
             let mut inner = bound.clone();
+            if let Some(iv) = idx_var {
+                inner.insert(iv.clone());
+            }
             inner.insert(var.clone());
             collect_free_vars_block(body, &mut inner, out);
         }

@@ -292,21 +292,39 @@ impl Parser {
         let start = self.expect(TokenKind::Par, "`par`")?;
         self.expect(TokenKind::For, "`for`")?;
         let mut grain = None;
+        let mut first_tuple: Option<(String, String)> = None;
         if self.eat(&TokenKind::LParen) {
             let (k, kspan) = self.expect_ident()?;
-            if k != "grain" {
-                return Err(ParseError {
-                    code: "E0002",
-                    message: format!("expected `grain` option in `par for(...)`, found `{k}`"),
-                    hint: Some("write `par for(grain: 64) i in 0..n { ... }`".into()),
-                    span: kspan,
-                });
+            if self.eat(&TokenKind::Colon) {
+                if k != "grain" {
+                    return Err(ParseError {
+                        code: "E0002",
+                        message: format!("expected `grain` option in `par for(...)`, found `{k}`"),
+                        hint: Some("write `par for(grain: 64) i in 0..n { ... }`".into()),
+                        span: kspan,
+                    });
+                }
+                grain = Some(Box::new(self.parse_expr()?));
+                self.expect(TokenKind::RParen, "`)`")?;
+            } else {
+                self.expect(TokenKind::Comma, "`,`")?;
+                let (v, _) = self.expect_ident()?;
+                self.expect(TokenKind::RParen, "`)`")?;
+                first_tuple = Some((k, v));
             }
-            self.expect(TokenKind::Colon, "`:`")?;
-            grain = Some(Box::new(self.parse_expr()?));
-            self.expect(TokenKind::RParen, "`)`")?;
         }
-        let (var, _) = self.expect_ident()?;
+        let (idx_var, var) = if let Some((iv, v)) = first_tuple {
+            (Some(iv), v)
+        } else if self.eat(&TokenKind::LParen) {
+            let (iv, _) = self.expect_ident()?;
+            self.expect(TokenKind::Comma, "`,`")?;
+            let (v, _) = self.expect_ident()?;
+            self.expect(TokenKind::RParen, "`)`")?;
+            (Some(iv), v)
+        } else {
+            let (v, _) = self.expect_ident()?;
+            (None, v)
+        };
         self.expect(TokenKind::In, "`in`")?;
         let first_expr = self.parse_expr()?;
         let iter = if self.eat(&TokenKind::DotDot) {
@@ -358,6 +376,7 @@ impl Parser {
         let span = start.merge(body.span);
         Ok(Expr {
             kind: ExprKind::ParFor {
+                idx_var,
                 var,
                 iter,
                 grain,

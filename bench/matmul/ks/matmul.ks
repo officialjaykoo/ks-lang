@@ -1,5 +1,6 @@
-// Blocked dense f64 matrix multiply in KS-Lang (Stage 2, parallel via `par for`).
-// Same BLIS-style 3-level cache blocking (BS=64, i-k-j order) as Rust-safe.
+// Blocked dense f64 matrix multiply in KS-Lang (Stage 2, parallel via `par for` + `chunks_mut`).
+// Same BLIS-style 3-level cache blocking (BS=64, i-k-j order) as Rust-safe, writing
+// directly into disjoint mutable row-band chunks with zero per-block allocation or copy.
 // Single-threaded mode: run with KS_THREADS=1 (matches RAYON_NUM_THREADS=1).
 
 fn main() {
@@ -23,18 +24,10 @@ fn main() {
 
     let a_s = a.as_slice()
     let b_s = b.as_slice()
-    var c_m = c.as_slice_mut()
-    let n_blocks = n / bs
     let band_stride = bs * n
 
-    par for(grain: 1) bi in 0..n_blocks {
+    par for(grain: 1) (bi, c_band) in c.chunks_mut(band_stride) {
         let ii = bi * bs
-        var band = List[f64].with_capacity(band_stride)
-        for _ in 0..band_stride {
-            band.push(0.0)
-        }
-        var band_m = band.as_slice_mut()
-
         var kk: usize = 0usize
         while kk < n {
             var jj: usize = 0usize
@@ -45,18 +38,16 @@ fn main() {
                     for k in kk..(kk + bs) {
                         let a_ik = a_s[a_row + k]
                         let b_row = k * n
+                        let c_off = c_row + jj
+                        let b_off = b_row + jj
                         for j in 0..bs {
-                            band_m[c_row + jj + j] += a_ik * b_s[b_row + jj + j]
+                            c_band[c_off + j] += a_ik * b_s[b_off + j]
                         }
                     }
                 }
                 jj += bs
             }
             kk += bs
-        }
-
-        for idx in 0..band_stride {
-            c_m[bi * band_stride + idx] = band_m[idx]
         }
     }
 

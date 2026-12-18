@@ -248,12 +248,22 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 Ok(val.to_hir_expr(&ty, span))
             }
             ExprKind::ParFor {
+                idx_var,
                 var,
                 iter,
                 grain,
                 reduce,
                 body,
-            } => self.check_par_for(var, iter, grain.as_deref(), reduce.as_ref(), body, expected, span),
+            } => self.check_par_for(
+                idx_var.as_deref(),
+                var,
+                iter,
+                grain.as_deref(),
+                reduce.as_ref(),
+                body,
+                expected,
+                span,
+            ),
             ExprKind::TaskGroup { name, body } => self.check_task_group(name, body, expected, span),
             ExprKind::Return(val) => self.check_return(val.as_deref(), span),
             ExprKind::Break => {

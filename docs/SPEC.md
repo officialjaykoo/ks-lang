@@ -201,7 +201,7 @@ The default is value semantics. There is no GC and no default reference counting
 | Construct | Guarantee | Failure mode |
 |---|---|---|
 | `vector for` | The loop body is vectorized for the target's vector width. | Compile error naming the blocking statement |
-| `par for` | Iterations run on the thread pool; writes are proven disjoint. | Compile error (unprovable disjointness, shared mutation) |
+| `par for` | Iterations run on the thread pool; writes are proven disjoint (or disjoint by construction via `xs.chunks_mut(n)` / `xs.split_at_offsets_mut(offsets)`). | Compile error (unprovable disjointness, shared mutation, aliasing chunked source) |
 | `@soa` | Struct-of-arrays storage for `List[T]` | Compile error if `T` cannot be split (e.g. `@c`) |
 | `@relaxed` | Allows FP reassociation and contraction in its scope | none; it only widens what is allowed |
 | `@inline` | The function is always inlined | Compile error if recursive |

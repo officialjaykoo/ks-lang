@@ -363,4 +363,255 @@ fn main() {}
 "#,
         "E0024",
     );
+
+    // 8. `chunks_mut` on immutable `let` List -> E0034
+    expect_err(
+        "par_chunks_immutable",
+        r#"
+fn main() {
+    let xs = List[i64].new()
+    par for chunk in xs.chunks_mut(4usize) {
+        let _ = chunk.len()
+    }
+}
+"#,
+        "E0034",
+    );
+
+    // 9. Direct access to chunked source inside `par for` body -> E0034
+    expect_err(
+        "par_chunks_alias_read",
+        r#"
+fn main() {
+    var xs = List[i64].with_capacity(8usize)
+    for i in 0..8 { xs.push(i) }
+    par for (bi, chunk) in xs.chunks_mut(4usize) {
+        chunk[0usize] = xs[bi]
+    }
+}
+"#,
+        "E0034",
+    );
+
+    // 10. Direct write to chunked source inside `split_at_offsets_mut` body -> E0034
+    expect_err(
+        "par_offsets_alias_write",
+        r#"
+fn main() {
+    var xs: Array[i64, 8] = Array.filled(0)
+    let offs: Array[usize, 3] = [0usize, 4usize, 8usize]
+    par for (bi, chunk) in xs.split_at_offsets_mut(offs) {
+        xs[bi] = 1
+        let _ = chunk.len()
+    }
+}
+"#,
+        "E0034",
+    );
+}
+
+#[test]
+fn par_for_chunks_mut_and_split_at_offsets() {
+    let out = run_ks(
+        "par_chunks_mut",
+        r#"
+fn main() {
+    par_set_threads(4usize)
+
+    // 1. Even chunks with uneven tail on List[i64]
+    var xs = List[i64].with_capacity(10usize)
+    for i in 0..10 {
+        xs.push(i)
+    }
+    par for(grain: 1) (bi, chunk) in xs.chunks_mut(4usize) {
+        let base = (bi * 100usize).to_i64()
+        for k in 0..chunk.len() {
+            chunk[k] = base + chunk[k]
+        }
+    }
+    assert(xs[0usize] == 0)
+    assert(xs[3usize] == 3)
+    assert(xs[4usize] == 104)
+    assert(xs[7usize] == 107)
+    assert(xs[8usize] == 208)
+    assert(xs[9usize] == 209)
+
+    // 2. Chunks without index on Array[i64, 8]
+    var arr: Array[i64, 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    par for chunk in arr.chunks_mut(3usize) {
+        for k in 0..chunk.len() {
+            chunk[k] = chunk[k] * 10
+        }
+    }
+    assert(arr[0] == 10)
+    assert(arr[7] == 80)
+
+    // 3. Uneven offsets (including an empty bucket) + in-place sort_unstable
+    var flat = List[i64].with_capacity(9usize)
+    let init_vals: Array[i64, 9] = [30, 10, 20, 99, 5, 4, 3, 2, 1]
+    for i in 0..9 {
+        flat.push(init_vals[i])
+    }
+    let offs: Array[usize, 5] = [0usize, 3usize, 3usize, 4usize, 9usize]
+    var lens: Array[usize, 4] = Array.filled(0usize)
+    par for(grain: 1) (b, bucket) in flat.split_at_offsets_mut(offs) {
+        lens[b] = bucket.len()
+        bucket.sort_unstable()
+    }
+    assert(lens[0] == 3usize)
+    assert(lens[1] == 0usize)
+    assert(lens[2] == 1usize)
+    assert(lens[3] == 5usize)
+    assert(flat[0usize] == 10 && flat[1usize] == 20 && flat[2usize] == 30)
+    assert(flat[3usize] == 99)
+    assert(flat[4usize] == 1 && flat[8usize] == 5)
+
+    BlockingIo.new().println("chunks-ok")
+}
+"#,
+    );
+    assert_eq!(out.trim(), "chunks-ok");
+}
+
+#[test]
+fn std_sort_unstable_and_stable_correctness_and_stability() {
+    let out = run_ks(
+        "std_sort_suite",
+        r#"
+type Pair {
+    key: i64,
+    orig: i64,
+}
+
+fn check_sorted(xs: List[i64]) {
+    var i: usize = 1usize
+    while i < xs.len() {
+        assert(xs[i - 1usize] <= xs[i])
+        i += 1usize
+    }
+}
+
+fn splitmix(inout s: u64) -> u64 {
+    s = s + 0x9E3779B97F4A7C15u64
+    var z = s
+    z = z.bit_xor(z.shr(30u64)) * 0xBF58476D1CE4E5B9u64
+    z = z.bit_xor(z.shr(27u64)) * 0x94D049BB133111EBu64
+    z.bit_xor(z.shr(31u64))
+}
+
+fn main() {
+    // 1. Edge cases: empty, 1, small
+    var e1 = List[i64].new()
+    e1.sort()
+    e1.sort_unstable()
+    assert(e1.len() == 0usize)
+
+    var one = List[i64].new()
+    one.push(42)
+    one.sort()
+    one.sort_unstable()
+    assert(one[0usize] == 42)
+
+    // 2. Random (2000 elements): both sort and sort_unstable produce identical sorted output
+    var rng: u64 = 0xDEADBEEF12345678u64
+    var r_stable = List[i64].with_capacity(2000usize)
+    var r_unstable = List[i64].with_capacity(2000usize)
+    for _ in 0..2000 {
+        let v = (splitmix(&rng) % 100000u64).wrapping_to_i64() - 50000
+        r_stable.push(v)
+        r_unstable.push(v)
+    }
+    r_stable.sort()
+    r_unstable.sort_unstable()
+    check_sorted(r_stable)
+    check_sorted(r_unstable)
+    for i in 0..2000 {
+        assert(r_stable[i] == r_unstable[i])
+    }
+
+    // 3. Already sorted (1000 elements)
+    var asc1 = List[i64].with_capacity(1000usize)
+    var asc2 = List[i64].with_capacity(1000usize)
+    for i in 0..1000 {
+        asc1.push(i)
+        asc2.push(i)
+    }
+    asc1.sort()
+    asc2.sort_unstable()
+    for i in 0..1000 {
+        assert(asc1[i] == i.to_i64() && asc2[i] == i.to_i64())
+    }
+
+    // 4. Strictly reversed (1000 elements)
+    var rev1 = List[i64].with_capacity(1000usize)
+    var rev2 = List[i64].with_capacity(1000usize)
+    for i in 0..1000 {
+        rev1.push(999 - i)
+        rev2.push(999 - i)
+    }
+    rev1.sort()
+    rev2.sort_unstable()
+    for i in 0..1000 {
+        assert(rev1[i] == i.to_i64() && rev2[i] == i.to_i64())
+    }
+
+    // 5. Many duplicates (1500 elements with only 7 distinct values) + all equal
+    var dup1 = List[i64].with_capacity(1500usize)
+    var dup2 = List[i64].with_capacity(1500usize)
+    for i in 0..1500 {
+        let v = (i * 37) % 7
+        dup1.push(v)
+        dup2.push(v)
+    }
+    dup1.sort()
+    dup2.sort_unstable()
+    check_sorted(dup1)
+    check_sorted(dup2)
+    for i in 0..1500 {
+        assert(dup1[i] == dup2[i])
+    }
+
+    var eq = List[i64].with_capacity(500usize)
+    for _ in 0..500 { eq.push(7) }
+    eq.sort_unstable()
+    eq.sort()
+    assert(eq[0usize] == 7 && eq[499usize] == 7)
+
+    // 6. Stability test for `sort_by` on 600 `(key, orig)` pairs with 11 distinct keys
+    var pairs = List[Pair].with_capacity(600usize)
+    for i in 0..600 {
+        pairs.push(Pair(key: (i * 13) % 11, orig: i))
+    }
+    pairs.sort_by(fn(a: Pair, b: Pair) => a.key < b.key)
+    var idx: usize = 1usize
+    while idx < pairs.len() {
+        let prev = pairs[idx - 1usize]
+        let cur = pairs[idx]
+        assert(prev.key <= cur.key)
+        if prev.key == cur.key {
+            assert(prev.orig < cur.orig)
+        }
+        idx += 1usize
+    }
+
+    // 7. Non-Copy `Drop` type (`List[String]`) with both `sort` and `sort_unstable`
+    var words = List[String].new()
+    words.push(String.from_str("delta"))
+    words.push(String.from_str("alpha"))
+    words.push(String.from_str("charlie"))
+    words.push(String.from_str("bravo"))
+    words.sort_unstable()
+    assert(words[0usize].as_str() == "alpha")
+    assert(words[1usize].as_str() == "bravo")
+    assert(words[2usize].as_str() == "charlie")
+    assert(words[3usize].as_str() == "delta")
+    words.sort_by(fn(a: String, b: String) => b < a)
+    assert(words[0usize].as_str() == "delta")
+    assert(words[3usize].as_str() == "alpha")
+
+    BlockingIo.new().println("sort-ok")
+}
+"#,
+    );
+    assert_eq!(out.trim(), "sort-ok");
 }

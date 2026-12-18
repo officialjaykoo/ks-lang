@@ -62,6 +62,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn check_par_for(
         &mut self,
+        idx_var: Option<&str>,
         var: &str,
         iter: &ParIter,
         grain_ast: Option<&Expr>,
@@ -72,10 +73,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<HirExpr, SemaError> {
         self.mono.uses_par_pool = true;
 
-        // 1. Resolve iteration domain (Range or Slice/Array/List).
+        // 1. Resolve iteration domain (Range, Slice/Array/List, or mutable chunks).
         let mut slice_src_info: Option<(HirExpr, Ty)> = None;
+        let mut chunk_plan: Option<super::par_chunks::ParChunkPlan> = None;
         let (start_i64, end_i64, idx_ty, elem_ty_opt) = match iter {
             ParIter::Range { start, end } => {
+                if idx_var.is_some() {
+                    return Err(err(
+                        "par for error: range `par for` binds a single index variable, not `(idx, elem)`",
+                        span,
+                    ));
+                }
                 let idx_hint = if super::stmts::block_uses_var_as_index(body, var) {
                     Some(Ty::Usize)
                 } else {
@@ -119,6 +127,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (s64, e64, ty, None)
             }
             ParIter::Slice(src_ast) => {
+                if let ExprKind::MethodCall {
+                    base,
+                    method,
+                    type_args,
+                    args,
+                } = &src_ast.kind
+                    && (method == "chunks_mut" || method == "split_at_offsets_mut")
+                    && type_args.is_empty()
+                {
+                    let plan = self.check_par_chunk_iter(base, method, args, src_ast.span)?;
+                    let start_zero = HirExpr {
+                        kind: HirExprKind::IntLit(0),
+                        ty: Ty::I64,
+                        span: src_ast.span,
+                    };
+                    let end_e = plan.end_i64.clone();
+                    chunk_plan = Some(plan);
+                    (start_zero, end_e, Ty::I64, None)
+                } else {
                 let hsrc = self.check_expr(src_ast, None)?;
                 let (elem_ty, len_expr) = match &hsrc.ty {
                     Ty::Slice(et) => {
@@ -217,6 +244,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 };
                 slice_src_info = Some((hsrc, elem_ty.clone()));
                 (start_zero, end_cast, Ty::I64, Some(elem_ty))
+                }
             }
         };
 
@@ -255,11 +283,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         let mut local_bound: HashSet<String> = HashSet::new();
         local_bound.insert(var.to_string());
+        if let Some(iv) = idx_var {
+            local_bound.insert(iv.to_string());
+        }
         let mut inner_bounds: HashMap<String, Expr> = HashMap::new();
         let mut written_outer: HashMap<String, DisjointWriteInfo> = HashMap::new();
         let mut read_outer: HashSet<String> = HashSet::new();
 
-        let loop_var_for_disjoint = if elem_ty_opt.is_some() { None } else { Some(var) };
+        let loop_var_for_disjoint = if chunk_plan.is_some() || elem_ty_opt.is_some() {
+            idx_var
+        } else {
+            Some(var)
+        };
         self.analyze_par_block(
             body,
             loop_var_for_disjoint,
@@ -271,10 +306,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             &mut read_outer,
         )?;
 
+        if let Some(ref plan) = chunk_plan {
+            if read_outer.contains(&plan.src_name) || written_outer.contains_key(&plan.src_name) {
+                return Err(err(
+                    format!(
+                        "par for error: cannot access `{}` directly inside `par for` while iterating its mutable chunks (use `{var}` instead)",
+                        plan.src_name
+                    ),
+                    span,
+                ));
+            }
+        }
+
         // Second pass: ensure no `written_outer` container is read at a non-disjoint index!
         if !written_outer.is_empty() {
             let mut local_bound2: HashSet<String> = HashSet::new();
             local_bound2.insert(var.to_string());
+            if let Some(iv) = idx_var {
+                local_bound2.insert(iv.to_string());
+            }
             let mut inner_bounds2: HashMap<String, Expr> = HashMap::new();
             self.verify_written_reads_block(
                 body,
@@ -430,6 +480,54 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         } else {
             None
         };
+
+        // If iterating mutable chunks, add `__par_cbase` + (`__par_csize` or `__par_offs`) to env.
+        let mut chunk_cap_indices: Option<(usize, usize, Ty, bool)> = None;
+        if let Some(ref plan) = chunk_plan {
+            let base_idx = cap_meta.len();
+            let sm_ty = Ty::SliceMut(Box::new(plan.elem_ty.clone()));
+            let (base_lid, extra_lid, extra_ty, extra_name, is_offsets) = match &plan.kind {
+                super::par_chunks::ParChunkKind::Even {
+                    base_slice_local,
+                    chunk_size_local,
+                } => (*base_slice_local, *chunk_size_local, Ty::Usize, "__par_csize", false),
+                super::par_chunks::ParChunkKind::Offsets {
+                    base_slice_local,
+                    offsets_slice_local,
+                } => (
+                    *base_slice_local,
+                    *offsets_slice_local,
+                    Ty::Slice(Box::new(Ty::Usize)),
+                    "__par_offs",
+                    true,
+                ),
+            };
+            env_fields_ty.push(("__par_cbase".into(), sm_ty.clone()));
+            env_init_exprs.push(HirExpr {
+                kind: HirExprKind::Place(HirPlace {
+                    kind: HirPlaceKind::Local(base_lid),
+                    ty: sm_ty.clone(),
+                    span,
+                }),
+                ty: sm_ty.clone(),
+                span,
+            });
+            cap_meta.push(("__par_cbase".into(), sm_ty, false, false));
+
+            let extra_idx = cap_meta.len();
+            env_fields_ty.push((extra_name.into(), extra_ty.clone()));
+            env_init_exprs.push(HirExpr {
+                kind: HirExprKind::Place(HirPlace {
+                    kind: HirPlaceKind::Local(extra_lid),
+                    ty: extra_ty.clone(),
+                    span,
+                }),
+                ty: extra_ty.clone(),
+                span,
+            });
+            cap_meta.push((extra_name.into(), extra_ty, false, false));
+            chunk_cap_indices = Some((base_idx, extra_idx, plan.elem_ty.clone(), is_offsets));
+        }
 
         if env_fields_ty.is_empty() {
             env_fields_ty.push(("_dummy".into(), Ty::U8));
@@ -598,6 +696,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             local_id: hi_local,
         });
         let mut src_local_id = None;
+        let mut chunk_param_ids: Option<(usize, usize)> = None;
         for (i, (cname, cty, is_w, _)) in cap_meta.iter().enumerate() {
             let conv = if *is_w && cty.is_aggregate() {
                 ParamConv::Inout
@@ -614,6 +713,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             });
             if slice_src_cap_idx == Some(i) {
                 src_local_id = Some(lid);
+            }
+            if let Some((bi, ei, _, _)) = &chunk_cap_indices {
+                if *bi == i {
+                    chunk_param_ids = Some((lid, 0));
+                } else if *ei == i {
+                    if let Some((b_lid, _)) = chunk_param_ids {
+                        chunk_param_ids = Some((b_lid, lid));
+                    }
+                }
             }
         }
         let (init_local_opt, out_acc_local_opt) = if let Some(ref aty) = acc_ty_opt {
@@ -666,7 +774,44 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         child.scopes.push(HashMap::new());
         let raw_idx_local = child.add_local_with_drop("__par_i".into(), Ty::I64, false, false, false);
         let mut loop_prefix: Vec<HirStmt> = Vec::new();
-        if let (Some(et), Some(src_lid)) = (&elem_ty_opt, src_local_id) {
+        if let (Some((_, _, cet, is_offsets)), Some((base_p, extra_p))) =
+            (&chunk_cap_indices, chunk_param_ids)
+        {
+            loop_prefix = super::par_chunks::build_chunk_loop_prefix(
+                &mut child,
+                idx_var,
+                var,
+                cet,
+                raw_idx_local,
+                base_p,
+                extra_p,
+                *is_offsets,
+                span,
+            );
+        } else if let (Some(et), Some(src_lid)) = (&elem_ty_opt, src_local_id) {
+            if let Some(iv) = idx_var {
+                let iv_local = child.add_local_with_drop(iv.to_string(), Ty::Usize, false, false, false);
+                loop_prefix.push(HirStmt::Let {
+                    local_id: iv_local,
+                    value: HirExpr {
+                        kind: HirExprKind::Cast {
+                            expr: Box::new(HirExpr {
+                                kind: HirExprKind::Place(HirPlace {
+                                    kind: HirPlaceKind::Local(raw_idx_local),
+                                    ty: Ty::I64,
+                                    span,
+                                }),
+                                ty: Ty::I64,
+                                span,
+                            }),
+                            to: Ty::Usize,
+                            kind: CastKind::Normal,
+                        },
+                        ty: Ty::Usize,
+                        span,
+                    },
+                });
+            }
             let elem_local = child.add_local_with_drop(var.to_string(), et.clone(), false, false, false);
             let idx_usize = HirExpr {
                 kind: HirExprKind::Cast {
@@ -859,7 +1004,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         });
 
         let expr_ty = acc_ty_opt.clone().unwrap_or(Ty::Unit);
-        Ok(HirExpr {
+        let par_expr = HirExpr {
             kind: HirExprKind::ParFor {
                 start: Box::new(start_i64),
                 end: Box::new(end_i64),
@@ -871,9 +1016,22 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 combine_fn_id,
                 acc_ty: acc_ty_opt,
             },
-            ty: expr_ty,
+            ty: expr_ty.clone(),
             span,
-        })
+        };
+        if let Some(plan) = chunk_plan {
+            Ok(HirExpr {
+                kind: HirExprKind::Block(HirBlock {
+                    stmts: plan.pre_stmts,
+                    tail: Some(Box::new(par_expr)),
+                    ty: expr_ty.clone(),
+                }),
+                ty: expr_ty,
+                span,
+            })
+        } else {
+            Ok(par_expr)
+        }
     }
 
     fn build_par_combine_fn(
@@ -1655,8 +1813,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     read_outer,
                 )?;
             }
-            ExprKind::ParFor { var, body, .. } => {
+            ExprKind::ParFor { idx_var, var, body, .. } => {
                 let mut inner_l = local_bound.clone();
+                if let Some(iv) = idx_var {
+                    inner_l.insert(iv.clone());
+                }
                 inner_l.insert(var.clone());
                 self.analyze_par_block(
                     body,

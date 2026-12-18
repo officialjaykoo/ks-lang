@@ -11,6 +11,7 @@ mod modules;
 mod mono;
 mod moves;
 mod par;
+mod par_chunks;
 mod patterns;
 mod prelude;
 mod stmts;

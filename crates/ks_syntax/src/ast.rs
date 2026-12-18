@@ -498,6 +498,7 @@ pub enum ExprKind {
     Unsafe(Block),
     Comptime(Block),
     ParFor {
+        idx_var: Option<String>,
         var: String,
         iter: ParIter,
         grain: Option<Box<Expr>>,

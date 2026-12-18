@@ -61,70 +61,10 @@ impl[T] List[T] {
     }
 
     // Iterative quicksort with insertion sort for small subarrays (O(n log n), in-place).
-    pub fn sort_by(inout self, cmp: fn(T, T) -> bool) {
-        if self.len <= 1usize {
-            return
-        }
-        var stack = List[(usize, usize)].new()
-        stack.push((0usize, self.len - 1usize))
-        while !stack.is_empty() {
-            let (lo, hi) = stack.pop().unwrap()
-            if hi <= lo {
-                continue
-            }
-            if hi - lo <= 16usize {
-                var i = lo + 1usize
-                while i <= hi {
-                    var j = i
-                    while j > lo {
-                        let a = __mem_read[T](self.ptr, j)
-                        let b = __mem_read[T](self.ptr, j - 1usize)
-                        let less = cmp(a, b)
-                        __mem_forget[T](move a)
-                        __mem_forget[T](move b)
-                        if less {
-                            self.swap(j, j - 1usize)
-                            j -= 1usize
-                        } else {
-                            break
-                        }
-                    }
-                    i += 1usize
-                }
-                continue
-            }
-            let mid = lo + (hi - lo) / 2usize
-            self.swap(mid, hi)
-            var store = lo
-            var k = lo
-            while k < hi {
-                let a = __mem_read[T](self.ptr, k)
-                let p = __mem_read[T](self.ptr, hi)
-                let less = cmp(a, p)
-                __mem_forget[T](move a)
-                __mem_forget[T](move p)
-                if less {
-                    self.swap(store, k)
-                    store += 1usize
-                }
-                k += 1usize
-            }
-            self.swap(store, hi)
-            if store > lo + 1usize {
-                stack.push((lo, store - 1usize))
-            }
-            if store + 1usize < hi {
-                stack.push((store + 1usize, hi))
-            }
-        }
-    }
+    // `sort`, `sort_by`, `sort_unstable`, `sort_unstable_by` live in `std/sort.ks`.
 }
 
 impl[T: Ord] List[T] {
-    pub fn sort(inout self) {
-        self.sort_by(fn(a: T, b: T) => a < b)
-    }
-
     pub fn binary_search(self, target: T) -> Result[usize, usize] {
         var lo: usize = 0usize
         var hi = self.len

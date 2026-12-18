@@ -1,6 +1,6 @@
-// Parallel sort / histogram in KS-Lang (Stage 2, parallel via `par for`).
+// Parallel sort / histogram in KS-Lang (Stage 2, parallel via `par for` + `split_at_offsets_mut`).
 // Same algorithm as Rust-safe: 256-bucket top-byte radix histogram + scatter +
-// parallel per-bucket `List.sort()`.
+// in-place parallel per-bucket `SliceMut.sort_unstable()` with zero per-bucket copy.
 // Single-threaded mode: run with KS_THREADS=1 (matches RAYON_NUM_THREADS=1).
 
 fn splitmix64(inout state: u64) -> u64 {
@@ -27,14 +27,15 @@ fn main() {
         keys.push(k)
     }
 
-    var starts: Array[usize, 256] = Array.filled(0usize)
+    var offsets: Array[usize, 257] = Array.filled(0usize)
     var cursors: Array[usize, 256] = Array.filled(0usize)
     var acc: usize = 0usize
     for b in 0..256 {
-        starts[b] = acc
+        offsets[b] = acc
         cursors[b] = acc
         acc += counts[b]
     }
+    offsets[256] = acc
 
     var flat = List[u64].with_capacity(n)
     for _ in 0..n {
@@ -50,34 +51,28 @@ fn main() {
         cursors[b] = pos + 1usize
     }
 
-    let flat_s = flat.as_slice()
     var non_empty: Array[bool, 256] = Array.filled(false)
     var first_vals: Array[u64, 256] = Array.filled(0u64)
     var last_vals: Array[u64, 256] = Array.filled(0u64)
     var hashes: Array[u64, 256] = Array.filled(0u64)
 
-    par for(grain: 1) b in 0..256 {
-        let start = starts[b]
-        let len = counts[b]
+    par for(grain: 1) (b, bucket) in flat.split_at_offsets_mut(offsets) {
+        let len = bucket.len()
         if len > 0usize {
-            var bucket = List[u64].with_capacity(len)
-            for i in 0..len {
-                bucket.push(flat_s[start + i])
-            }
-            bucket.sort()
-            let bs = bucket.as_slice()
+            bucket.sort_unstable()
+            let start = offsets[b]
             var h: u64 = 0u64
-            var prev = bs[0usize]
+            var prev = bucket[0usize]
             for i in 0..len {
-                let v = bs[i]
+                let v = bucket[i]
                 assert(prev <= v)
                 prev = v
                 let gidx = (start + i).to_u64()
                 h = h + v * (gidx + 1u64)
             }
             non_empty[b] = true
-            first_vals[b] = bs[0usize]
-            last_vals[b] = bs[len - 1usize]
+            first_vals[b] = bucket[0usize]
+            last_vals[b] = bucket[len - 1usize]
             hashes[b] = h
         }
     }
