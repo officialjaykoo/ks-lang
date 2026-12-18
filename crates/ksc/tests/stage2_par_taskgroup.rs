@@ -173,7 +173,7 @@ fn main() {
     task_group g {
         for i in 0..8 {
             let v = i + 1
-            g.spawn(fn[move v]() {
+            g.start(fn[move v]() {
                 assert(label.byte_len() == 5usize)
                 let _ = counter.fetch_add(v, Ordering.Relaxed)
                 var lk = mu.lock()
@@ -183,10 +183,10 @@ fn main() {
         // Nested task_group must never deadlock (help-stealing)
         g.start(fn() {
             task_group inner {
-                inner.spawn(fn() {
+                inner.start(fn() {
                     let _ = counter.fetch_add(100, Ordering.Relaxed)
                 })
-                inner.spawn(fn() {
+                inner.start(fn() {
                     let _ = counter.fetch_add(200, Ordering.Relaxed)
                 })
             }
@@ -343,7 +343,7 @@ fn main() {
 fn main() {
     var x: i64 = 0
     task_group g {
-        g.spawn(fn[&x]() { x += 1 })
+        g.start(fn[&x]() { x += 1 })
     }
 }
 "#,

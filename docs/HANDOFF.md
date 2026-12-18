@@ -4,43 +4,35 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
+- **Owner 2026-12-18 decisions recorded & applied:**
+  - Recorded 6 decisions in `docs/DECISIONS.md` and synced `docs/ROADMAP.md`, `docs/SPEC.md` (all `*proposal*` marks removed), `docs/SCOPE.md`, and `docs/HANDOFF.md` (all open questions closed).
+  - Removed `TaskGroup.spawn` (`g.spawn`) from `crates/ks_sema/src/check/methods.rs`, updated `crates/ksc/tests/stage2_par_taskgroup.rs` and `docs/guide/19-parallelism-and-task-groups.md` to `g.start`, and added MIT `LICENSE` (`Copyright (c) 2026 officialjaykoo`).
 - **Stage 3.4a (`vector for` safety fix, `@soa`, Problem 16 `particles` bench, `SCOPE.md` spelling fix) is DONE (2026-12-18).**
-  - **`vector for` `while` safety (`crates/ks_codegen/src/lower/vec_for.rs`, `crates/ksc/tests/stage3_vector_for.rs`):**
-    - Finding: `730bb7d`'s latch-hoisted `select` ran `while` bodies unmasked on inactive lanes even when they contained indexed loads (unmasked `idx0 + W <= len` trap / OOB read) or integer division/remainder (div-by-zero `#DE` trap on finished lanes). In addition, `lower_vec_unit_stride_base` read uniform `for` loop vars via scalar `lower_expr` instead of the `vector for` context.
-    - Fix: gated latch-hoisted `select` behind `block_is_trap_free_for_hoist` (no indexed loads/stores, no integer div/rem, no calls). Otherwise falls back to masked lowering (`cur_mask = Some(next_active)`) with per-lane masked unit-stride loads (`lower_vec_masked_unit_stride_load`), any-active-guarded uniform loads, masked integer divisors (`select(mask, rv, splat(1))` for `Div`/`Rem`/`DivAssign`), and short-circuit mask narrowing for non-trap-free `&&`/`||` RHS. Added `stage3_vector_for_while_masked_safety_oob_and_div_zero` (4/4 `stage3_vector_for` tests pass). `#7 mandelbrot`'s `while` body is trap-free, so its generated loop is unchanged (no re-bench needed).
-  - **`@soa` (`ks_sema/src/{hir.rs,check/{items,mod,mono,traits,stmts,methods,soa}.rs}`, `ks_codegen/src/lower/{mod,exprs,control}.rs`, `tests/stage3_soa.rs`):**
-    - `@soa` on a non-`@c`, non-empty `type` struct transforms `List[T]` into `{ __soa_0: *F0, ..., __soa_{K-1}: *F_{K-1}, len: usize, cap: usize }` with synthesized `List` methods (`new`, `with_capacity`, `len`, `capacity`, `is_empty`, `reserve`, `push`, `pop`, `set`, `swap`, `truncate`, `clear`, `Drop`, `Copyable`) and zero source changes at use sites. Rejects `@c` + `@soa`, empty `@soa` structs, and contiguous views (`.as_slice()`, `.as_slice_mut()`, `.as_ptr()`, `.chunks_mut()`, `.split_at_offsets_mut()`) with `E0037`.
-    - Chosen semantics: `ps[i].f` projects directly into field `f`'s array (never touching untouched fields); whole-element `let p = ps[i]` gathers into an independent `T` value and `ps[i] = val` scatters (preserving mutable value semantics); `for p in ps` / `for p in ps.iter()` / `for m in ps.iter_mut() { m.with_mut(fn(inout p) { ... }) }` lower to virtual SoA element projections over `0..ps.len()` so only touched fields are loaded/stored; each field pointer gets its own LLVM `!alias.scope` / `!noalias` (`AliasRoot::ParamSoaField`). Both `stage3_soa` tests (runtime + IR + 5 negative cases) pass.
-  - **Problem 16 `particles` (`bench/particles/`, `bench/run.ps1`, `docs/BENCH.md`):**
-    - `2,000,000` 64-byte particles (`128 MB`, well beyond L2/L3) with 9 fields (`x, y, z, vx, vy, vz, mass: f64`, `charge: f32`, `flags: u32`) and `250` 3D position-drift steps touching only `x, y, z, vx, vy, vz`. `Rust-safe`: idiomatic `Vec<Particle>` AoS with `.iter_mut()`; `Rust-best`: manual SoA in safe Rust; KS: identical struct & iterator loop with `@soa` on `Particle`.
-    - **1t (verdict, CLEAN, 39 interleaved runs, 15 s cool-down, byte-exact):** KS `0.977 s` (min `0.956`, σ `2.1%`) vs `Rust-safe` `1.976 s` (min `1.944`, σ `1.8%`; `Rust-best` `1.101 s`) -> **`2.0216× Rust-safe`** (**PASS `>= 1.1×` edge target**, and `1.13×` faster than manual-SoA `Rust-best`). Compile / stripped size: KS `0.233 s` / `14,336 B` (`0.05×`) vs `Rust-safe` `2.928 s` / `278,016 B`.
-  - **Docs:** Fixed `Send`/`Share` -> `Sendable`/`Sync` in `docs/SCOPE.md` lines 35 & 168; updated `docs/BENCH.md` and `docs/DESIGN.md` §8.
   - **Updated Stage-3 edge geomean (5 clean 1t verdicts: #15 `1.5831×`, #2 `1.5961×`, #7 `1.0132×`, #16 `2.0216×`, #17 `4.5741×`):** **`1.8830×`** (**`1.5083×` without `#17`**).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Stage plan
 
-- **Stage 3 — Edge proof** (verdict at 1 thread; targets: general problems 1t geomean `>= 0.95×`, edge problems each `>= 1.1×` and geomean `>= 1.2×`, no problem below `0.90×`):
+- **Stage 3 — Edge proof** (verdict at 1 thread; targets: general problems 1t geomean `>= 0.95×`, edge problems each `>= 1.1×` and geomean `>= 1.2×`, no problem below `0.90×`; problem 8 `matmul` has no special target beyond general targets):
   - **3.1 Aliasing** — DONE (`struct-buffers` 15: `1.5831×` 1t clean, `1.1097×` 6t clean).
   - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `stage3_hidden_copy_audit` + M4 borrow-lock hardening).
   - **3.3 Relaxed float + `vector for`** — DONE (`spectral-norm` 2: `1.5961×` 1t clean; `float-reduce` 17: `4.5741×` 1t clean / `0.97×` vs FMA `Rust-best`; `mandelbrot` 7: `1.0132×` 1t clean vs restored BG #4 `F64x8`).
   - **3.4 `@soa`** — DONE (`particles` 16: `2.0216×` 1t clean, `1.13×` faster than manual-SoA `Rust-best`).
   - **3.5 Region multi-thread** — NEXT.
-  - **3.6 Bring problem 9 (`par-sort`) above `0.90×`.**
+  - **3.6 Floor fixes + bounds checks:** bring problems 9 (`par-sort`) and 11 (`graph-bfs`) above `0.90×`, plus guaranteed bounds-check elimination where a loop range proves the index in range.
 - **Stage 4 — Three real programs + async** (only the stdlib needed for 4.1–4.4; full Rust-level stdlib scope decided after the Stage-3 verdict):
-  - **Stage 4 prerequisite:** fix partial field moves out of owned structs (currently copy).
-  - **4.1 JSON parser.**
+  - **4.0 Explainability + partial moves (after the Stage-3 verdict, before 4.1):** performance explanation report (`ksc build --why-slow` or similar), machine-readable JSON diagnostics with fix suggestions, and the partial-field-move fix for owned structs.
+  - **4.1 JSON parser** (includes SIMD UTF-8 validation).
   - **4.2 Image processing:** CLI filters on image files (not a viewer; direct real-program test of Stage 3 edges `vector for`, `@soa`, `@relaxed`).
+  - **Before 4.3:** `Condvar` and channels.
   - **4.3 HTTP server (`BlockingIo` + threads):** judged against idiomatic Rust `std` sync server; all I/O through `io: Io`.
   - **4.4 Async (`IocpIo` first evented backend):** measured on the same 4.3 server (`BlockingIo` vs `IocpIo` + `tokio` Rust async reference). Prerequisites: prove fixed-size stackless task frames through fn pointers & generics, make async recursion a compile error, and resolve the `Mutex` suspend-vs-OS-block contradiction.
+- **Stage 5 — Platforms:** Windows x64 and Linux x64 first (`asm { }`; no WASM, no embedded, no `@no_std`).
+- **Stage 6 — Self-hosting:** starts with the parser only (validated against the Rust parser); the Rust compiler stays as the bootstrap and reference, and whether to self-host the full compiler is decided after that.
 
 ## Open questions for J
 
-1. **SPEC proposals:** `//` comments only; the Go-style newline rule; construction with `Point(x: 1.0, y: 2.0)`; the postfix `[...]` disambiguated by name resolution; the keyword list.
-2. **License** for the public repo (none chosen; MIT OR Apache-2.0 would match Rust).
-3. **`TaskGroup.spawn` vs `TaskGroup.start`:** SPEC §9.1 specifies `g.start(f, args)` and `g.start_concurrent(f, args)` returning `Task[T]`, whereas the current compiler (`crates/ks_sema/src/check/methods.rs`) and `crates/ksc/tests/stage2_par_taskgroup.rs` accept both `g.spawn(fn() { ... })` and `g.start(fn() { ... })` as identical aliases that enqueue a zero-arg closure onto the work-stealing pool and return `()`. Should `g.spawn` be removed in favor of `g.start` (and later `g.start_concurrent` returning `Task[T]`)?
-
-The string API, async syntax and closure syntax were decided in spec rev 22. Gate baseline (`Rust-best`), data-parallel group (`2, 7, 8, 9`), and regression threshold (`3%`) are decided in `docs/BENCH.md`.
+None currently. (SPEC syntax proposals, MIT license, and `TaskGroup.start` vs `g.spawn` were all decided on 2026-12-18 and recorded in `docs/DECISIONS.md`.)
 
 ## Known issues
 
@@ -49,6 +41,11 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Owner decisions recorded, `TaskGroup.spawn` removed, MIT `LICENSE` added
+- **Decisions & docs (`docs/DECISIONS.md`, `docs/ROADMAP.md`, `docs/SPEC.md`, `docs/SCOPE.md`, `docs/HANDOFF.md`):** Recorded all 6 owner decisions from 2026-12-18 (`TaskGroup.start` only; problem 8 `matmul` general target only; Stage 6 parser-only self-hosting with Rust compiler kept as bootstrap/reference; MIT-only license; all SPEC syntax `*proposal*` items finalized and marks removed; roadmap placements for 3.6, 4.0, 4.1 SIMD UTF-8, and `Condvar`/channels before 4.3). Closed all open questions in `docs/HANDOFF.md`; left `README.md` untouched.
+- **Compiler, tests & guide (`crates/ks_sema/src/check/methods.rs`, `crates/ksc/tests/stage2_par_taskgroup.rs`, `docs/guide/19-parallelism-and-task-groups.md`):** Removed `g.spawn` alias on `TaskGroup` (keeping `g.start` only) and updated tests and guide chapter 19 to `g.start`.
+- **License (`LICENSE`):** Added MIT License at repo root (`Copyright (c) 2026 officialjaykoo`).
 
 ### 2026-12-18: Stage 3.4a — `vector for` `while` safety fix, `@soa`, Problem 16 (`particles`), and `SCOPE.md` fix
 - **`vector for` `while` safety (`crates/ks_codegen/src/lower/vec_for.rs`, `tests/stage3_vector_for.rs`):** Gated latch-hoisted unmasked `while` `select` behind `block_is_trap_free_for_hoist` (no indexed loads/stores, no integer div/rem, no calls). Non-trap-free `while` bodies fall back to masked lowering (`cur_mask = Some(next_active)`) with per-lane masked unit-stride loads, any-active-guarded uniform loads, masked integer divisors (`select(mask, rv, 1)`), and short-circuit mask narrowing for `&&`/`||`. Added `stage3_vector_for_while_masked_safety_oob_and_div_zero` (4/4 `stage3_vector_for` tests pass). `#7 mandelbrot`'s `while` body is trap-free, so its generated loop is unchanged.

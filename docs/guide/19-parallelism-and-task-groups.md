@@ -88,7 +88,7 @@ fn main() {
 
 ## Structured Fork-Join (`task_group`)
 
-`task_group g { ... }` runs tasks spawned via `g.spawn(fn() { ... })` (or `g.start(...)`) on the same work-stealing pool and waits for every task to finish before leaving the block. The waiting thread help-steals tasks, so nested `task_group` blocks never deadlock.
+`task_group g { ... }` runs tasks started via `g.start(fn() { ... })` on the same work-stealing pool and waits for every task to finish before leaving the block. The waiting thread help-steals tasks, so nested `task_group` blocks never deadlock.
 
 `TaskGroup` is second-class (`E0024`) and enforces the same `Sendable`/`Sync` rules as `thread_scope` (`E0033`): `let` captures must be `Sync`, `move` captures must be `Sendable`, and `&` mutable captures are rejected.
 
@@ -99,7 +99,7 @@ fn main() {
     task_group g {
         for i in 1..9 {
             let v = i
-            g.spawn(fn[move v]() {
+            g.start(fn[move v]() {
                 let _ = total.fetch_add(v * v, Ordering.Relaxed)
             })
         }

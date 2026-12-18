@@ -1036,7 +1036,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
         }
-        if matches!(method, "spawn" | "start")
+        if method == "start"
             && let Ty::Struct(sid) = recv_ty
             && self.mono.struct_origin[sid].0 == PRELUDE_MOD
             && self.mono.struct_origin[sid].1 == "TaskGroup"
@@ -1044,7 +1044,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.mono.uses_par_pool = true;
             if args.len() != 1 {
                 return Err(err(
-                    format!("`TaskGroup.{method}` expects 1 closure argument, got {}", args.len()),
+                    format!("`TaskGroup.start` expects 1 closure argument, got {}", args.len()),
                     span,
                 ));
             }
@@ -1062,7 +1062,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             } else {
                 return Err(err(
-                    format!("data-race error: `TaskGroup.{method}` expects a zero-parameter closure `fn() {{ ... }}`"),
+                    "data-race error: `TaskGroup.start` expects a zero-parameter closure `fn() { ... }`",
                     args[0].span,
                 ));
             }

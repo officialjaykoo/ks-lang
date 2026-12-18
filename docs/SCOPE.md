@@ -66,17 +66,20 @@ Each stage lists what is built (**In**) and what must not be started yet (**Out*
 - Out: SIMD types, layout attributes beyond `@c`, packages, async I/O backends beyond `BlockingIo`.
 
 ### Stage 3: edge proof
-- In: 3.1 aliasing (proven-exclusive scoped `!alias.scope`/`!noalias` on owned `List` params and struct-field `List`s, problem 15), 3.2 hidden-copy audit, 3.3 `@relaxed` + guaranteed `vector for` (problems 1, 2, 7, and new 17), 3.4 `@soa` (new problem 16), 3.5 region multi-thread, 3.6 bring problem 9 (`par-sort`) above `0.90×`.
+- In: 3.1 aliasing (proven-exclusive scoped `!alias.scope`/`!noalias` on owned `List` params and struct-field `List`s, problem 15), 3.2 hidden-copy audit, 3.3 `@relaxed` + guaranteed `vector for` (problems 1, 2, 7, and new 17), 3.4 `@soa` (new problem 16), 3.5 region multi-thread, 3.6 bring problems 9 (`par-sort`) and 11 (`graph-bfs`) above `0.90×` plus guaranteed bounds-check elimination where a loop range proves the index in range.
 - Verdict at 1 thread (6t reference only): general problems 1t geomean `>= 0.95×` Rust-safe, edge problems each `>= 1.1×` and geomean `>= 1.2×`, none below `0.90×`. If no edge problem reaches `1.1×`, the design is reviewed before Stage 4.
 - Out: new syntax not needed for speed, automatic pipeline fusion (deferred).
 
 ### Stage 4: three real programs + async
-- Prerequisite: fix partial field moves out of owned structs (currently copy).
-- In (ordered): only the stdlib needed for **4.1** JSON parser, **4.2** image processing (CLI filters on image files, not a viewer), **4.3** HTTP server on `BlockingIo` + threads (all I/O through `io: Io`, judged against idiomatic Rust `std` sync server), and **4.4** async (first evented `Io` backend `IocpIo` on the same 4.3 server + `tokio` Rust async reference; prerequisites: stackless frames through fn pointers/generics, async recursion compile error, resolve `Mutex` suspend-vs-OS-block contradiction). Full Rust-level stdlib scope, `ks.toml`, GitHub repo dependencies with version tags via `ksc add`, `ksc fmt`, `ksc doc`, and language server basics are decided after the Stage-3 verdict.
+- 4.0 (after the Stage-3 verdict, before 4.1): performance explanation report (e.g. `ksc build --why-slow`: failed vectorization, remaining hidden copies, kept bounds checks and why), machine-readable JSON diagnostics with fix suggestions, and the fix for partial field moves out of owned structs (currently copy).
+- In (ordered): only the stdlib needed for **4.1** JSON parser (including SIMD UTF-8 validation), **4.2** image processing (CLI filters on image files, not a viewer), `Condvar` and channels before **4.3** HTTP server on `BlockingIo` + threads (all I/O through `io: Io`, judged against idiomatic Rust `std` sync server), and **4.4** async (first evented `Io` backend `IocpIo` on the same 4.3 server + `tokio` Rust async reference; prerequisites: stackless frames through fn pointers/generics, async recursion compile error, resolve `Mutex` suspend-vs-OS-block contradiction). Full Rust-level stdlib scope, `ks.toml`, GitHub repo dependencies with version tags via `ksc add`, `ksc fmt`, `ksc doc`, and language server basics are decided after the Stage-3 verdict.
 - Out: central package registry.
 
 ### Stage 5: platforms
-- In: Windows x64 and Linux x64 first, `asm { }`, self-hosting review (macOS and ARM later if needed; no WASM, no embedded, no `@no_std`).
+- In: Windows x64 and Linux x64 first, `asm { }` (macOS and ARM later if needed; no WASM, no embedded, no `@no_std`).
+
+### Stage 6: self-hosting
+- In: a KS-written parser validated against the Rust parser; the Rust compiler stays as the bootstrap and reference. A full self-hosted compiler is decided after that.
 
 ## 3. Core type names
 

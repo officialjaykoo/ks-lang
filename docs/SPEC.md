@@ -1,6 +1,6 @@
 # KS-Lang Specification
 
-Status: draft v1, 2026-12-17. Source: the owner's spec doc "KS-Lang 명세 초안: 문법·네이밍·메모리", rev 22 (syntax, naming, memory, async, strings, closures, references). Items marked *proposal* were filled in by the stage 0 session and need J's confirmation.
+Status: draft v1, 2026-12-17 (all syntax proposals confirmed final by J 2026-12-18). Source: the owner's spec doc "KS-Lang 명세 초안: 문법·네이밍·메모리", rev 22 (syntax, naming, memory, async, strings, closures, references).
 
 ## 1. Principles
 
@@ -14,11 +14,11 @@ The syntax follows no existing language. It is held to four tests:
 ## 2. Lexical structure
 
 - Source files are UTF-8 with the extension `.ks`. One file is one module.
-- **Comments** (*proposal*): `//` to end of line; `///` is a doc comment. There are no block comments, which keeps the lexer trivially LL(1).
-- **No semicolons.** A newline ends a statement when the last token on the line can end an expression: an identifier, a literal, `)`, `]`, `}`, `?`, or one of `return`, `break`, `continue`. Newlines are ignored inside `( )` and `[ ]`. A line cannot continue the previous expression by starting with a binary operator. Put the operator at the end of the line instead (*proposal*, Go-style).
+- **Comments:** `//` to end of line; `///` is a doc comment. There are no block comments, which keeps the lexer trivially LL(1).
+- **No semicolons.** A newline ends a statement when the last token on the line can end an expression: an identifier, a literal, `)`, `]`, `}`, `?`, or one of `return`, `break`, `continue`. Newlines are ignored inside `( )` and `[ ]`. A line cannot continue the previous expression by starting with a binary operator. Put the operator at the end of the line instead (Go-style).
 - An opening `{` must be on the same line as the construct it belongs to (`fn`, `if`, `for`, `match`, `type`, ...).
-- **Keywords** (*proposal*, minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout sink region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer self Self true false`. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
-- **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`, *proposal*) — integer literals take their type from context (as in Rust, e.g. `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal; floats `1.0`, `2.5e-3` (default `f64`); `char` literals `'a'` (one Unicode scalar, 4 bytes); `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
+- **Keywords** (minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout sink region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer self Self true false`. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
+- **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`) — integer literals take their type from context (as in Rust, e.g. `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal; floats `1.0`, `2.5e-3` (default `f64`); `char` literals `'a'` (one Unicode scalar, 4 bytes); `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
 
 ## 3. Syntax
 
@@ -50,11 +50,11 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 - Integer arithmetic wraps on overflow in release builds and traps in debug builds. Division by zero always traps (abort).
 - There are no implicit conversions. Numeric conversions are explicit method calls following the naming rules: `x.to_T()` when lossless (int to float is allowed and rounds to nearest), `x.try_to_T()` returning `Option` when it can fail, `x.wrapping_to_T()` for bit truncation of integers, and `x.truncated_to_T()` for float to int (toward zero, saturating).
 - Operator overloading exists only through the numeric traits (`Add`, `Sub`, `Mul`, `Div`, `Neg`, ...).
-- **Construction** (*proposal*): struct values are built with call syntax and named fields, `Point(x: 1.0, y: 2.0)`, the same shape as qualified enum variants such as `Shape.Circle(r: 1.0)`. Enum variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) in both expressions and patterns; only the prelude variants `Some`, `None`, `Ok`, `Err` may be written unqualified. This avoids the `if x == S { ... }` ambiguity of brace literals and keeps the grammar LL(1).
-- **Bracket after an expression** (*proposal*): `name[...]` parses as a postfix bracket. Name resolution decides whether it is a type-argument list (`max[i32](a, b)`) or an index (`xs[i]`). Inside the brackets, types and expressions share one grammar (`TypeOrExpr`).
+- **Construction:** struct values are built with call syntax and named fields, `Point(x: 1.0, y: 2.0)`, the same shape as qualified enum variants such as `Shape.Circle(r: 1.0)`. Enum variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) in both expressions and patterns; only the prelude variants `Some`, `None`, `Ok`, `Err` may be written unqualified. This avoids the `if x == S { ... }` ambiguity of brace literals and keeps the grammar LL(1).
+- **Bracket after an expression:** `name[...]` parses as a postfix bracket. Name resolution decides whether it is a type-argument list (`max[i32](a, b)`) or an index (`xs[i]`). Inside the brackets, types and expressions share one grammar (`TypeOrExpr`).
 - **Method receivers** follow the parameter conventions: `fn len(self) -> usize` reads, `fn push(inout self, sink x: T)` mutates, and `fn into_bytes(sink self)` consumes `self`. A mutating method call is written `list.push(x)` with no `&` marker: the verb name already shows the mutation (§5), and `list` must be a `var` or an `inout` parameter.
 
-**Grammar sketch** (*proposal*, EBNF; `NL` is a statement-ending newline):
+**Grammar sketch** (EBNF; `NL` is a statement-ending newline):
 
 ```
 file        = { item NL } ;
@@ -316,4 +316,3 @@ The three items originally left open are all decided. Only details to be settled
 
 - **Stage 1 temporary builtins:** `arg_i64`, `print_f64`, `print_i64`, `print_i64_inline`, and `print_str` were removed in stage 2 (replaced by `io.args()`, `Str.try_parse_*`, `f"..."`, and `BlockingIo`). Only `sqrt(x)` remains as a temporary builtin until `std.math` lands.
 
-Proposals by the stage 0 session that still await J's confirmation: `//` comments only, the newline rule, construction syntax `Point(x: 1.0, y: 2.0)`, postfix `[...]` disambiguation, and the keyword list.
