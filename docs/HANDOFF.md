@@ -46,7 +46,7 @@ None currently. (SPEC syntax proposals, MIT license, and `TaskGroup.start` vs `g
 
 ## Session log
 
-### 2026-12-19: Cleanup — split `ks_sema/src/check/methods.rs` into receiver-kind sibling modules
-- **Pure move refactor (`crates/ks_sema/src/check/{mod.rs,methods.rs,methods_ptr.rs,methods_soa.rs,methods_sync.rs,methods_handles.rs}`):** Split `check_method_call` by receiver kind into `methods_ptr.rs`, `methods_soa.rs`, `methods_sync.rs`, and `methods_handles.rs`, keeping generic call resolution and dispatch in `methods.rs`. Zero behavior or diagnostic changes; verified byte-identical LLVM IR on `par-sort` and `nbody`.
+### 2026-12-19: Cleanup — split `ks_sema/src/check/par.rs` into `par.rs` + `par_analyze.rs`
+- **Pure move refactor (`crates/ks_sema/src/check/{mod.rs,par.rs,par_analyze.rs}`):** Moved `par for` disjointness/data-race analysis into `par_analyze.rs` and broke `check_par_for` in `par.rs` into named steps (`resolve_par_domain`, `check_par_captures`, `check_par_reduce`, `build_par_kernel`), keeping `check_task_group` in `par.rs`. Zero behavior or diagnostic changes; verified byte-identical LLVM IR on `par-sort`, `matmul`, and `nbody`.
 
 Older session entries are archived by stage in `docs/history/` (indexed in `docs/HISTORY.md`).

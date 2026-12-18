@@ -1,5 +1,8 @@
 # Session History — Stage 3
 
+### 2026-12-19: Cleanup — split `ks_sema/src/check/par.rs` into `par.rs` + `par_analyze.rs`
+- **Pure move refactor (`crates/ks_sema/src/check/{mod.rs,par.rs,par_analyze.rs}`):** Moved the `par for` disjointness/data-race static analysis (`analyze_par_block`/`stmt`/`expr`, `verify_written_reads_block`/`expr`, and AST index/pattern helpers) into `par_analyze.rs`, and broke `check_par_for` in `par.rs` into named steps (`resolve_par_domain`, `check_par_captures`, `check_par_reduce`, `build_par_kernel`, `build_par_combine_fn`) while keeping `check_task_group` in `par.rs`. Zero behavior or diagnostic changes (verified byte-identical LLVM IR on `par-sort`, `matmul`, and `nbody`).
+
 ### 2026-12-19: Cleanup — split `ks_sema/src/check/methods.rs` into receiver-kind sibling modules
 - **Pure move refactor (`crates/ks_sema/src/check/{mod.rs,methods.rs,methods_ptr.rs,methods_soa.rs,methods_sync.rs,methods_handles.rs}`):** Extracted receiver-specific inline branches out of `check_method_call` into sibling modules (`methods_ptr.rs` for `Ptr`/`*T`, `methods_soa.rs` for virtual SoA `with_mut`/`with_ref`, `methods_sync.rs` for `TaskGroup.start`, guard `with_mut`/`with_ref`, and `ThreadScope.spawn`, `methods_handles.rs` for `Rc`/`Arc`, `Region`, `Pool`, and `RegionBox`). Kept generic call machinery (`check_call`, `check_call_with_sig*`, `resolve_user_fn_call`, `infer_fn_type_args`) and top-level dispatch in `methods.rs`. Zero behavior or diagnostic changes (verified byte-identical LLVM IR on `par-sort` and `nbody`).
 

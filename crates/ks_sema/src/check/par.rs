@@ -1,17 +1,41 @@
 use std::collections::{HashMap, HashSet};
 
 use ks_syntax::{
-    ArgMark, AssignOp, BinOp, Block, Expr, ExprKind, ParamConv, ParIter, ParReduce, ParReduceOp,
-    Span, Stmt, StmtKind,
+    AssignOp, BinOp, Block, Expr, ExprKind, ParamConv, ParIter, ParReduce, ParReduceOp, Span,
 };
 
 use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
+use super::par_analyze::DisjointWriteInfo;
 use super::{err, FnChecker, FnSig, SemaError};
 
-#[derive(Clone)]
-struct DisjointWriteInfo;
+struct ParDomain {
+    start_i64: HirExpr,
+    end_i64: HirExpr,
+    idx_ty: Ty,
+    elem_ty_opt: Option<Ty>,
+    slice_src_info: Option<(HirExpr, Ty)>,
+    chunk_plan: Option<super::par_chunks::ParChunkPlan>,
+    grain_hir: Option<Box<HirExpr>>,
+}
+
+struct ParEnvPlan {
+    par_id: usize,
+    env_struct_id: usize,
+    env_init_exprs: Vec<HirExpr>,
+    /// `(name, ty, is_disjoint_mut, is_ptr_in_env)`
+    cap_meta: Vec<(String, Ty, bool, bool)>,
+    slice_src_cap_idx: Option<usize>,
+    chunk_cap_indices: Option<(usize, usize, Ty, bool)>,
+}
+
+struct ParReducePlan {
+    reduce_init_hir: Option<Box<HirExpr>>,
+    combine_fn_id: Option<usize>,
+    acc_ty_opt: Option<Ty>,
+    custom_op_fn: Option<(usize, Option<usize>)>,
+}
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn check_task_group(
@@ -60,6 +84,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_par_for(
         &mut self,
         idx_var: Option<&str>,
@@ -73,7 +98,67 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<HirExpr, SemaError> {
         self.mono.uses_par_pool = true;
 
-        // 1. Resolve iteration domain (Range, Slice/Array/List, or mutable chunks).
+        // 1–2. Resolve iteration domain and optional grain size.
+        let mut domain = self.resolve_par_domain(idx_var, var, iter, grain_ast, body, span)?;
+
+        // 3–4. Run disjointness/race analysis, validate captures, and build `__ParEnv_N`.
+        let env = self.check_par_captures(idx_var, var, body, &mut domain, span)?;
+
+        // 5. Handle optional reduction (`reduce(op: init)`) and `__par_combine_N`.
+        let reduce = self.check_par_reduce(env.par_id, reduce_ast, expected)?;
+
+        // 6. Build `__par_kernel_N(lo, hi, caps..., [init, inout out_acc])` and lower to HIR.
+        let kernel_fn_id = self.build_par_kernel(
+            idx_var,
+            var,
+            body,
+            &domain,
+            &env,
+            reduce_ast,
+            &reduce,
+            span,
+        )?;
+
+        let expr_ty = reduce.acc_ty_opt.clone().unwrap_or(Ty::Unit);
+        let par_expr = HirExpr {
+            kind: HirExprKind::ParFor {
+                start: Box::new(domain.start_i64),
+                end: Box::new(domain.end_i64),
+                grain: domain.grain_hir,
+                env_struct_id: env.env_struct_id,
+                env_fields: env.env_init_exprs,
+                kernel_fn_id,
+                reduce_init: reduce.reduce_init_hir,
+                combine_fn_id: reduce.combine_fn_id,
+                acc_ty: reduce.acc_ty_opt,
+            },
+            ty: expr_ty.clone(),
+            span,
+        };
+        if let Some(plan) = domain.chunk_plan {
+            Ok(HirExpr {
+                kind: HirExprKind::Block(HirBlock {
+                    stmts: plan.pre_stmts,
+                    tail: Some(Box::new(par_expr)),
+                    ty: expr_ty.clone(),
+                }),
+                ty: expr_ty,
+                span,
+            })
+        } else {
+            Ok(par_expr)
+        }
+    }
+
+    fn resolve_par_domain(
+        &mut self,
+        idx_var: Option<&str>,
+        var: &str,
+        iter: &ParIter,
+        grain_ast: Option<&Expr>,
+        body: &Block,
+        span: Span,
+    ) -> Result<ParDomain, SemaError> {
         let mut slice_src_info: Option<(HirExpr, Ty)> = None;
         let mut chunk_plan: Option<super::par_chunks::ParChunkPlan> = None;
         let (start_i64, end_i64, idx_ty, elem_ty_opt) = match iter {
@@ -146,109 +231,110 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     chunk_plan = Some(plan);
                     (start_zero, end_e, Ty::I64, None)
                 } else {
-                let hsrc = self.check_expr(src_ast, None)?;
-                let (elem_ty, len_expr) = match &hsrc.ty {
-                    Ty::Slice(et) => {
-                        let e = (**et).clone();
-                        let len_e = HirExpr {
-                            kind: HirExprKind::Call {
-                                callee: HirCallee::Builtin(Builtin::SliceLen(e.clone())),
-                                args: vec![HirArg::Value(hsrc.clone())],
-                            },
-                            ty: Ty::Usize,
-                            span: src_ast.span,
-                        };
-                        (e, len_e)
-                    }
-                    Ty::SliceMut(et) => {
-                        let e = (**et).clone();
-                        let len_e = HirExpr {
-                            kind: HirExprKind::Call {
-                                callee: HirCallee::Builtin(Builtin::SliceMutLen(e.clone())),
-                                args: vec![HirArg::Value(hsrc.clone())],
-                            },
-                            ty: Ty::Usize,
-                            span: src_ast.span,
-                        };
-                        (e, len_e)
-                    }
-                    Ty::Array { elem, len } => {
-                        let e = (**elem).clone();
-                        let len_e = HirExpr {
-                            kind: HirExprKind::UsizeLit(*len as u64),
-                            ty: Ty::Usize,
-                            span: src_ast.span,
-                        };
-                        (e, len_e)
-                    }
-                    Ty::Struct(sid)
-                        if self.mono.struct_origin[*sid].0 == PRELUDE_MOD
-                            && self.mono.struct_origin[*sid].1 == "List" =>
-                    {
-                        let e = self.mono.struct_origin[*sid].2[0].clone();
-                        let tk = super::modules::TargetKey::Named(PRELUDE_MOD, "List".into());
-                        let (len_fid, _) = self
-                            .mono
-                            .instantiate_inherent_method(
-                                PRELUDE_MOD,
-                                &tk,
-                                &hsrc.ty,
-                                vec![e.clone()],
-                                "len",
-                                Vec::new(),
+                    let hsrc = self.check_expr(src_ast, None)?;
+                    let (elem_ty, len_expr) = match &hsrc.ty {
+                        Ty::Slice(et) => {
+                            let e = (**et).clone();
+                            let len_e = HirExpr {
+                                kind: HirExprKind::Call {
+                                    callee: HirCallee::Builtin(Builtin::SliceLen(e.clone())),
+                                    args: vec![HirArg::Value(hsrc.clone())],
+                                },
+                                ty: Ty::Usize,
+                                span: src_ast.span,
+                            };
+                            (e, len_e)
+                        }
+                        Ty::SliceMut(et) => {
+                            let e = (**et).clone();
+                            let len_e = HirExpr {
+                                kind: HirExprKind::Call {
+                                    callee: HirCallee::Builtin(Builtin::SliceMutLen(e.clone())),
+                                    args: vec![HirArg::Value(hsrc.clone())],
+                                },
+                                ty: Ty::Usize,
+                                span: src_ast.span,
+                            };
+                            (e, len_e)
+                        }
+                        Ty::Array { elem, len } => {
+                            let e = (**elem).clone();
+                            let len_e = HirExpr {
+                                kind: HirExprKind::UsizeLit(*len as u64),
+                                ty: Ty::Usize,
+                                span: src_ast.span,
+                            };
+                            (e, len_e)
+                        }
+                        Ty::Struct(sid)
+                            if self.mono.struct_origin[*sid].0 == PRELUDE_MOD
+                                && self.mono.struct_origin[*sid].1 == "List" =>
+                        {
+                            let e = self.mono.struct_origin[*sid].2[0].clone();
+                            let tk = super::modules::TargetKey::Named(PRELUDE_MOD, "List".into());
+                            let (len_fid, _) = self
+                                .mono
+                                .instantiate_inherent_method(
+                                    PRELUDE_MOD,
+                                    &tk,
+                                    &hsrc.ty,
+                                    vec![e.clone()],
+                                    "len",
+                                    Vec::new(),
+                                    src_ast.span,
+                                )?
+                                .ok_or_else(|| {
+                                    err("par for error: missing List.len", src_ast.span)
+                                })?;
+                            let len_e = HirExpr {
+                                kind: HirExprKind::Call {
+                                    callee: HirCallee::Fn(len_fid),
+                                    args: vec![HirArg::Value(hsrc.clone())],
+                                },
+                                ty: Ty::Usize,
+                                span: src_ast.span,
+                            };
+                            (e, len_e)
+                        }
+                        other => {
+                            return Err(err(
+                                format!(
+                                    "par for error: cannot iterate `{}` in `par for` (expected range `a..b`, `Slice[T]`, `SliceMut[T]`, `Array[T, N]`, or `List[T]`)",
+                                    other.display(&self.mono.structs, &self.mono.enums)
+                                ),
                                 src_ast.span,
-                            )?
-                            .ok_or_else(|| err("par for error: missing List.len", src_ast.span))?;
-                        let len_e = HirExpr {
-                            kind: HirExprKind::Call {
-                                callee: HirCallee::Fn(len_fid),
-                                args: vec![HirArg::Value(hsrc.clone())],
-                            },
-                            ty: Ty::Usize,
-                            span: src_ast.span,
-                        };
-                        (e, len_e)
-                    }
-                    other => {
+                            ));
+                        }
+                    };
+                    if !self.mono.ty_is_sync(&elem_ty) {
                         return Err(err(
                             format!(
-                                "par for error: cannot iterate `{}` in `par for` (expected range `a..b`, `Slice[T]`, `SliceMut[T]`, `Array[T, N]`, or `List[T]`)",
-                                other.display(&self.mono.structs, &self.mono.enums)
+                                "par for error: element type `{}` is not `Sync` and cannot be shared across `par for` iterations",
+                                elem_ty.display(&self.mono.structs, &self.mono.enums)
                             ),
                             src_ast.span,
                         ));
                     }
-                };
-                if !self.mono.ty_is_sync(&elem_ty) {
-                    return Err(err(
-                        format!(
-                            "par for error: element type `{}` is not `Sync` and cannot be shared across `par for` iterations",
-                            elem_ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        src_ast.span,
-                    ));
-                }
-                let start_zero = HirExpr {
-                    kind: HirExprKind::IntLit(0),
-                    ty: Ty::I64,
-                    span: src_ast.span,
-                };
-                let end_cast = HirExpr {
-                    kind: HirExprKind::Cast {
-                        expr: Box::new(len_expr),
-                        to: Ty::I64,
-                        kind: CastKind::Normal,
-                    },
-                    ty: Ty::I64,
-                    span: src_ast.span,
-                };
-                slice_src_info = Some((hsrc, elem_ty.clone()));
-                (start_zero, end_cast, Ty::I64, Some(elem_ty))
+                    let start_zero = HirExpr {
+                        kind: HirExprKind::IntLit(0),
+                        ty: Ty::I64,
+                        span: src_ast.span,
+                    };
+                    let end_cast = HirExpr {
+                        kind: HirExprKind::Cast {
+                            expr: Box::new(len_expr),
+                            to: Ty::I64,
+                            kind: CastKind::Normal,
+                        },
+                        ty: Ty::I64,
+                        span: src_ast.span,
+                    };
+                    slice_src_info = Some((hsrc, elem_ty.clone()));
+                    (start_zero, end_cast, Ty::I64, Some(elem_ty))
                 }
             }
         };
 
-        // 2. Check optional grain size expression.
         let grain_hir = if let Some(g_ast) = grain_ast {
             let hg = self.check_expr(g_ast, Some(&Ty::I64))?;
             if hg.ty == Ty::I64 {
@@ -273,7 +359,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             None
         };
 
-        // 3. Disjointness & data-race static analysis over `body`.
+        Ok(ParDomain {
+            start_i64,
+            end_i64,
+            idx_ty,
+            elem_ty_opt,
+            slice_src_info,
+            chunk_plan,
+            grain_hir,
+        })
+    }
+
+    fn check_par_captures(
+        &mut self,
+        idx_var: Option<&str>,
+        var: &str,
+        body: &Block,
+        domain: &mut ParDomain,
+        span: Span,
+    ) -> Result<ParEnvPlan, SemaError> {
         let mut outer_locals: HashMap<String, (usize, Ty, bool)> = HashMap::new();
         for scope in &self.scopes {
             for (n, &lid) in scope {
@@ -290,7 +394,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut written_outer: HashMap<String, DisjointWriteInfo> = HashMap::new();
         let mut read_outer: HashSet<String> = HashSet::new();
 
-        let loop_var_for_disjoint = if chunk_plan.is_some() || elem_ty_opt.is_some() {
+        let loop_var_for_disjoint = if domain.chunk_plan.is_some() || domain.elem_ty_opt.is_some() {
             idx_var
         } else {
             Some(var)
@@ -306,7 +410,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             &mut read_outer,
         )?;
 
-        if let Some(ref plan) = chunk_plan {
+        if let Some(ref plan) = domain.chunk_plan {
             if read_outer.contains(&plan.src_name) || written_outer.contains_key(&plan.src_name) {
                 return Err(err(
                     format!(
@@ -335,7 +439,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             )?;
         }
 
-        // 4. Validate captured outer variables and build capture list.
+        // Validate captured outer variables and build capture list.
         let mut cap_names: Vec<String> = Vec::new();
         for n in written_outer.keys() {
             cap_names.push(n.clone());
@@ -349,7 +453,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         let mut env_fields_ty: Vec<(String, Ty)> = Vec::new();
         let mut env_init_exprs: Vec<HirExpr> = Vec::new();
-        // (name, ty, is_disjoint_mut, is_ptr_in_env)
         let mut cap_meta: Vec<(String, Ty, bool, bool)> = Vec::new();
 
         for cname in &cap_names {
@@ -445,7 +548,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         // If iterating a slice/array/list, add `__par_src` to env.
-        let slice_src_cap_idx = if let Some((hsrc, _)) = slice_src_info.take() {
+        let slice_src_cap_idx = if let Some((hsrc, _)) = domain.slice_src_info.take() {
             let idx = cap_meta.len();
             let st = hsrc.ty.clone();
             if st.is_aggregate() {
@@ -483,14 +586,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // If iterating mutable chunks, add `__par_cbase` + (`__par_csize` or `__par_offs`) to env.
         let mut chunk_cap_indices: Option<(usize, usize, Ty, bool)> = None;
-        if let Some(ref plan) = chunk_plan {
+        if let Some(ref plan) = domain.chunk_plan {
             let base_idx = cap_meta.len();
             let sm_ty = Ty::SliceMut(Box::new(plan.elem_ty.clone()));
             let (base_lid, extra_lid, extra_ty, extra_name, is_offsets) = match &plan.kind {
                 super::par_chunks::ParChunkKind::Even {
                     base_slice_local,
                     chunk_size_local,
-                } => (*base_slice_local, *chunk_size_local, Ty::Usize, "__par_csize", false),
+                } => (
+                    *base_slice_local,
+                    *chunk_size_local,
+                    Ty::Usize,
+                    "__par_csize",
+                    false,
+                ),
                 super::par_chunks::ParChunkKind::Offsets {
                     base_slice_local,
                     offsets_slice_local,
@@ -553,104 +662,138 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .struct_origin
             .push((PRELUDE_MOD, env_name, Vec::new()));
 
-        // 5. Handle optional reduction (`reduce(op: init)`).
-        let (reduce_init_hir, combine_fn_id, acc_ty_opt, custom_op_fn) =
-            if let Some(red) = reduce_ast {
-                let hinit = self.check_expr(&red.init, expected)?;
-                let acc_ty = hinit.ty.clone();
-                if !self.mono.ty_is_sendable(&acc_ty) {
-                    return Err(err(
-                        format!(
-                            "par for error: reduction type `{}` is not `Sendable`",
-                            acc_ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        red.span,
-                    ));
-                }
-                let custom_fn = if let ParReduceOp::Custom(op_ast) = &red.op {
-                    let exp_sig = Ty::FnSig {
-                        params: vec![acc_ty.clone(), acc_ty.clone()],
-                        ret: Box::new(acc_ty.clone()),
-                    };
-                    let hc = self.check_expr(op_ast, Some(&exp_sig))?;
-                    match hc.ty {
-                        Ty::Closure(cid) => {
-                            let cls = &self.mono.closures[cid];
-                            if cls.params != vec![acc_ty.clone(), acc_ty.clone()]
-                                || cls.ret_ty != acc_ty
-                            {
-                                return Err(err(
-                                    format!(
-                                        "par for error: custom reduction op must have signature `fn({0}, {0}) -> {0}`",
-                                        acc_ty.display(&self.mono.structs, &self.mono.enums)
-                                    ),
-                                    op_ast.span,
-                                ));
-                            }
-                            if !self.mono.structs[cls.env_struct_id]
-                                .fields
-                                .iter()
-                                .all(|(n, _)| n == "_dummy")
-                            {
-                                return Err(err(
-                                    "par for error: custom reduction op cannot capture outer variables",
-                                    op_ast.span,
-                                ));
-                            }
-                            Some((cls.call_fn_id, Some(cls.env_struct_id)))
-                        }
-                        Ty::FnItem(fid) => {
-                            let sig = &self.mono.fn_sigs[fid];
-                            if sig.params.len() != 2
-                                || sig.params[0].1 != acc_ty
-                                || sig.params[1].1 != acc_ty
-                                || sig.ret_ty != acc_ty
-                            {
-                                return Err(err(
-                                    format!(
-                                        "par for error: custom reduction op must have signature `fn({0}, {0}) -> {0}`",
-                                        acc_ty.display(&self.mono.structs, &self.mono.enums)
-                                    ),
-                                    op_ast.span,
-                                ));
-                            }
-                            Some((fid, None))
-                        }
-                        _ => {
-                            return Err(err(
-                                "par for error: custom reduction op must be a function or non-capturing closure",
-                                op_ast.span,
-                            ));
-                        }
+        Ok(ParEnvPlan {
+            par_id,
+            env_struct_id,
+            env_init_exprs,
+            cap_meta,
+            slice_src_cap_idx,
+            chunk_cap_indices,
+        })
+    }
+
+    fn check_par_reduce(
+        &mut self,
+        par_id: usize,
+        reduce_ast: Option<&ParReduce>,
+        expected: Option<&Ty>,
+    ) -> Result<ParReducePlan, SemaError> {
+        let Some(red) = reduce_ast else {
+            return Ok(ParReducePlan {
+                reduce_init_hir: None,
+                combine_fn_id: None,
+                acc_ty_opt: None,
+                custom_op_fn: None,
+            });
+        };
+        let hinit = self.check_expr(&red.init, expected)?;
+        let acc_ty = hinit.ty.clone();
+        if !self.mono.ty_is_sendable(&acc_ty) {
+            return Err(err(
+                format!(
+                    "par for error: reduction type `{}` is not `Sendable`",
+                    acc_ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                red.span,
+            ));
+        }
+        let custom_fn = if let ParReduceOp::Custom(op_ast) = &red.op {
+            let exp_sig = Ty::FnSig {
+                params: vec![acc_ty.clone(), acc_ty.clone()],
+                ret: Box::new(acc_ty.clone()),
+            };
+            let hc = self.check_expr(op_ast, Some(&exp_sig))?;
+            match hc.ty {
+                Ty::Closure(cid) => {
+                    let cls = &self.mono.closures[cid];
+                    if cls.params != vec![acc_ty.clone(), acc_ty.clone()] || cls.ret_ty != acc_ty {
+                        return Err(err(
+                            format!(
+                                "par for error: custom reduction op must have signature `fn({0}, {0}) -> {0}`",
+                                acc_ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            op_ast.span,
+                        ));
                     }
-                } else {
-                    if matches!(red.op, ParReduceOp::Add | ParReduceOp::Mul | ParReduceOp::Min | ParReduceOp::Max)
-                        && !acc_ty.is_numeric()
+                    if !self.mono.structs[cls.env_struct_id]
+                        .fields
+                        .iter()
+                        .all(|(n, _)| n == "_dummy")
+                    {
+                        return Err(err(
+                            "par for error: custom reduction op cannot capture outer variables",
+                            op_ast.span,
+                        ));
+                    }
+                    Some((cls.call_fn_id, Some(cls.env_struct_id)))
+                }
+                Ty::FnItem(fid) => {
+                    let sig = &self.mono.fn_sigs[fid];
+                    if sig.params.len() != 2
+                        || sig.params[0].1 != acc_ty
+                        || sig.params[1].1 != acc_ty
+                        || sig.ret_ty != acc_ty
                     {
                         return Err(err(
                             format!(
-                                "par for error: built-in reduction requires a numeric type, found `{}`",
+                                "par for error: custom reduction op must have signature `fn({0}, {0}) -> {0}`",
                                 acc_ty.display(&self.mono.structs, &self.mono.enums)
                             ),
-                            red.span,
+                            op_ast.span,
                         ));
                     }
-                    None
-                };
-                let comb_id =
-                    self.build_par_combine_fn(par_id, &red.op, &acc_ty, custom_fn, red.span)?;
-                (Some(Box::new(hinit)), Some(comb_id), Some(acc_ty), custom_fn)
-            } else {
-                (None, None, None, None)
-            };
+                    Some((fid, None))
+                }
+                _ => {
+                    return Err(err(
+                        "par for error: custom reduction op must be a function or non-capturing closure",
+                        op_ast.span,
+                    ));
+                }
+            }
+        } else {
+            if matches!(
+                red.op,
+                ParReduceOp::Add | ParReduceOp::Mul | ParReduceOp::Min | ParReduceOp::Max
+            ) && !acc_ty.is_numeric()
+            {
+                return Err(err(
+                    format!(
+                        "par for error: built-in reduction requires a numeric type, found `{}`",
+                        acc_ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    red.span,
+                ));
+            }
+            None
+        };
+        let comb_id = self.build_par_combine_fn(par_id, &red.op, &acc_ty, custom_fn, red.span)?;
+        Ok(ParReducePlan {
+            reduce_init_hir: Some(Box::new(hinit)),
+            combine_fn_id: Some(comb_id),
+            acc_ty_opt: Some(acc_ty),
+            custom_op_fn: custom_fn,
+        })
+    }
 
-        // 6. Build `__par_kernel_N(lo: i64, hi: i64, caps..., [init, inout out_acc])`.
+    #[allow(clippy::too_many_arguments)]
+    fn build_par_kernel(
+        &mut self,
+        idx_var: Option<&str>,
+        var: &str,
+        body: &Block,
+        domain: &ParDomain,
+        env: &ParEnvPlan,
+        reduce_ast: Option<&ParReduce>,
+        reduce: &ParReducePlan,
+        span: Span,
+    ) -> Result<usize, SemaError> {
         let kernel_fn_id = self.mono.fn_sigs.len();
-        let kernel_name = format!("__par_kernel_{par_id}");
+        let kernel_name = format!("__par_kernel_{}", env.par_id);
         let mut sig_params: Vec<(ParamConv, Ty)> = Vec::new();
         sig_params.push((ParamConv::Let, Ty::I64));
         sig_params.push((ParamConv::Let, Ty::I64));
-        for (_, cty, is_w, _) in &cap_meta {
+        for (_, cty, is_w, _) in &env.cap_meta {
             let conv = if *is_w && cty.is_aggregate() {
                 ParamConv::Inout
             } else {
@@ -658,7 +801,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             };
             sig_params.push((conv, cty.clone()));
         }
-        if let Some(ref aty) = acc_ty_opt {
+        if let Some(ref aty) = reduce.acc_ty_opt {
             sig_params.push((ParamConv::Let, aty.clone()));
             sig_params.push((ParamConv::Inout, aty.clone()));
         }
@@ -707,24 +850,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         });
         let mut src_local_id = None;
         let mut chunk_param_ids: Option<(usize, usize)> = None;
-        for (i, (cname, cty, is_w, _)) in cap_meta.iter().enumerate() {
+        for (i, (cname, cty, is_w, _)) in env.cap_meta.iter().enumerate() {
             let conv = if *is_w && cty.is_aggregate() {
                 ParamConv::Inout
             } else {
                 ParamConv::Let
             };
             let is_param_ptr = matches!(conv, ParamConv::Inout) || cty.is_aggregate();
-            let lid = child.add_local_with_drop(cname.clone(), cty.clone(), *is_w, is_param_ptr, false);
+            let lid =
+                child.add_local_with_drop(cname.clone(), cty.clone(), *is_w, is_param_ptr, false);
             hir_params.push(HirParam {
                 conv,
                 name: cname.clone(),
                 ty: cty.clone(),
                 local_id: lid,
             });
-            if slice_src_cap_idx == Some(i) {
+            if env.slice_src_cap_idx == Some(i) {
                 src_local_id = Some(lid);
             }
-            if let Some((bi, ei, _, _)) = &chunk_cap_indices {
+            if let Some((bi, ei, _, _)) = &env.chunk_cap_indices {
                 if *bi == i {
                     chunk_param_ids = Some((lid, 0));
                 } else if *ei == i {
@@ -734,7 +878,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
         }
-        let (init_local_opt, out_acc_local_opt) = if let Some(ref aty) = acc_ty_opt {
+        let (init_local_opt, out_acc_local_opt) = if let Some(ref aty) = reduce.acc_ty_opt {
             let init_l = child.add_local_with_drop(
                 "__init".into(),
                 aty.clone(),
@@ -748,7 +892,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ty: aty.clone(),
                 local_id: init_l,
             });
-            let out_l = child.add_local_with_drop("__out_acc".into(), aty.clone(), true, true, false);
+            let out_l =
+                child.add_local_with_drop("__out_acc".into(), aty.clone(), true, true, false);
             hir_params.push(HirParam {
                 conv: ParamConv::Inout,
                 name: "__out_acc".into(),
@@ -762,30 +907,33 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // Build loop body inside `child`.
         let mut kernel_stmts: Vec<HirStmt> = Vec::new();
-        let acc_local_opt = if let (Some(aty), Some(init_l)) = (&acc_ty_opt, init_local_opt) {
-            let acc_l = child.add_local_with_drop("__acc".into(), aty.clone(), true, false, false);
-            kernel_stmts.push(HirStmt::Let {
-                local_id: acc_l,
-                value: HirExpr {
-                    kind: HirExprKind::Place(HirPlace {
-                        kind: HirPlaceKind::Local(init_l),
+        let acc_local_opt =
+            if let (Some(aty), Some(init_l)) = (&reduce.acc_ty_opt, init_local_opt) {
+                let acc_l =
+                    child.add_local_with_drop("__acc".into(), aty.clone(), true, false, false);
+                kernel_stmts.push(HirStmt::Let {
+                    local_id: acc_l,
+                    value: HirExpr {
+                        kind: HirExprKind::Place(HirPlace {
+                            kind: HirPlaceKind::Local(init_l),
+                            ty: aty.clone(),
+                            span,
+                        }),
                         ty: aty.clone(),
                         span,
-                    }),
-                    ty: aty.clone(),
-                    span,
-                },
-            });
-            Some(acc_l)
-        } else {
-            None
-        };
+                    },
+                });
+                Some(acc_l)
+            } else {
+                None
+            };
 
         child.scopes.push(HashMap::new());
-        let raw_idx_local = child.add_local_with_drop("__par_i".into(), Ty::I64, false, false, false);
+        let raw_idx_local =
+            child.add_local_with_drop("__par_i".into(), Ty::I64, false, false, false);
         let mut loop_prefix: Vec<HirStmt> = Vec::new();
         if let (Some((_, _, cet, is_offsets)), Some((base_p, extra_p))) =
-            (&chunk_cap_indices, chunk_param_ids)
+            (&env.chunk_cap_indices, chunk_param_ids)
         {
             loop_prefix = super::par_chunks::build_chunk_loop_prefix(
                 &mut child,
@@ -798,9 +946,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 *is_offsets,
                 span,
             );
-        } else if let (Some(et), Some(src_lid)) = (&elem_ty_opt, src_local_id) {
+        } else if let (Some(et), Some(src_lid)) = (&domain.elem_ty_opt, src_local_id) {
             if let Some(iv) = idx_var {
-                let iv_local = child.add_local_with_drop(iv.to_string(), Ty::Usize, false, false, false);
+                let iv_local =
+                    child.add_local_with_drop(iv.to_string(), Ty::Usize, false, false, false);
                 loop_prefix.push(HirStmt::Let {
                     local_id: iv_local,
                     value: HirExpr {
@@ -822,7 +971,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     },
                 });
             }
-            let elem_local = child.add_local_with_drop(var.to_string(), et.clone(), false, false, false);
+            let elem_local =
+                child.add_local_with_drop(var.to_string(), et.clone(), false, false, false);
             let idx_usize = HirExpr {
                 kind: HirExprKind::Cast {
                     expr: Box::new(HirExpr {
@@ -889,8 +1039,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 local_id: elem_local,
                 value: elem_expr,
             });
-        } else if idx_ty == Ty::Usize {
-            let var_local = child.add_local_with_drop(var.to_string(), Ty::Usize, false, false, false);
+        } else if domain.idx_ty == Ty::Usize {
+            let var_local =
+                child.add_local_with_drop(var.to_string(), Ty::Usize, false, false, false);
             loop_prefix.push(HirStmt::Let {
                 local_id: var_local,
                 value: HirExpr {
@@ -913,13 +1064,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             });
         } else {
             // Alias `var` directly to `raw_idx_local` (`i64`)
-            child.scopes.last_mut().unwrap().insert(var.to_string(), raw_idx_local);
+            child
+                .scopes
+                .last_mut()
+                .unwrap()
+                .insert(var.to_string(), raw_idx_local);
         }
 
-        let mut checked_body = child.check_block(body, acc_ty_opt.as_ref())?;
+        let mut checked_body = child.check_block(body, reduce.acc_ty_opt.as_ref())?;
         child.scopes.pop();
 
-        if let (Some(aty), Some(acc_l), Some(red)) = (&acc_ty_opt, acc_local_opt, reduce_ast) {
+        if let (Some(aty), Some(acc_l), Some(red)) =
+            (&reduce.acc_ty_opt, acc_local_opt, reduce_ast)
+        {
             if &checked_body.ty != aty {
                 return Err(err(
                     format!(
@@ -931,7 +1088,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ));
             }
             if let Some(tail_e) = checked_body.tail.take() {
-                let val_l = child.add_local_with_drop("__rval".into(), aty.clone(), false, false, false);
+                let val_l =
+                    child.add_local_with_drop("__rval".into(), aty.clone(), false, false, false);
                 checked_body.stmts.push(HirStmt::Let {
                     local_id: val_l,
                     value: *tail_e,
@@ -941,7 +1099,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     val_l,
                     aty,
                     &red.op,
-                    custom_op_fn,
+                    reduce.custom_op_fn,
                     span,
                 );
                 checked_body.stmts.push(comb_stmt);
@@ -977,7 +1135,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             body: checked_body,
         });
 
-        if let (Some(aty), Some(acc_l), Some(out_l)) = (&acc_ty_opt, acc_local_opt, out_acc_local_opt) {
+        if let (Some(aty), Some(acc_l), Some(out_l)) =
+            (&reduce.acc_ty_opt, acc_local_opt, out_acc_local_opt)
+        {
             kernel_stmts.push(HirStmt::Assign {
                 target: HirPlace {
                     kind: HirPlaceKind::Local(out_l),
@@ -1014,36 +1174,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ty: Ty::Unit,
             },
         });
-
-        let expr_ty = acc_ty_opt.clone().unwrap_or(Ty::Unit);
-        let par_expr = HirExpr {
-            kind: HirExprKind::ParFor {
-                start: Box::new(start_i64),
-                end: Box::new(end_i64),
-                grain: grain_hir,
-                env_struct_id,
-                env_fields: env_init_exprs,
-                kernel_fn_id,
-                reduce_init: reduce_init_hir,
-                combine_fn_id,
-                acc_ty: acc_ty_opt,
-            },
-            ty: expr_ty.clone(),
-            span,
-        };
-        if let Some(plan) = chunk_plan {
-            Ok(HirExpr {
-                kind: HirExprKind::Block(HirBlock {
-                    stmts: plan.pre_stmts,
-                    tail: Some(Box::new(par_expr)),
-                    ty: expr_ty.clone(),
-                }),
-                ty: expr_ty,
-                span,
-            })
-        } else {
-            Ok(par_expr)
-        }
+        Ok(kernel_fn_id)
     }
 
     fn build_par_combine_fn(
@@ -1113,922 +1244,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             },
         });
         Ok(comb_id)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn analyze_par_block(
-        &self,
-        block: &Block,
-        loop_var: Option<&str>,
-        inner_loop_depth: usize,
-        outer_locals: &HashMap<String, (usize, Ty, bool)>,
-        local_bound: &mut HashSet<String>,
-        inner_bounds: &mut HashMap<String, Expr>,
-        written_outer: &mut HashMap<String, DisjointWriteInfo>,
-        read_outer: &mut HashSet<String>,
-    ) -> Result<(), SemaError> {
-        let mut inner_local = local_bound.clone();
-        for s in &block.stmts {
-            self.analyze_par_stmt(
-                s,
-                loop_var,
-                inner_loop_depth,
-                outer_locals,
-                &mut inner_local,
-                inner_bounds,
-                written_outer,
-                read_outer,
-            )?;
-        }
-        if let Some(t) = &block.tail {
-            self.analyze_par_expr(
-                t,
-                loop_var,
-                inner_loop_depth,
-                outer_locals,
-                &inner_local,
-                inner_bounds,
-                written_outer,
-                read_outer,
-            )?;
-        }
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn analyze_par_stmt(
-        &self,
-        stmt: &Stmt,
-        loop_var: Option<&str>,
-        inner_loop_depth: usize,
-        outer_locals: &HashMap<String, (usize, Ty, bool)>,
-        local_bound: &mut HashSet<String>,
-        inner_bounds: &mut HashMap<String, Expr>,
-        written_outer: &mut HashMap<String, DisjointWriteInfo>,
-        read_outer: &mut HashSet<String>,
-    ) -> Result<(), SemaError> {
-        match &stmt.kind {
-            StmtKind::Binding { name, value, .. } => {
-                self.analyze_par_expr(
-                    value,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                local_bound.insert(name.clone());
-            }
-            StmtKind::TupleBinding { names, value, .. } => {
-                self.analyze_par_expr(
-                    value,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                for n in names {
-                    local_bound.insert(n.clone());
-                }
-            }
-            StmtKind::Assign { target, value, .. } => {
-                self.analyze_par_expr(
-                    value,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                let root = expr_root_ident(target);
-                if let Some(rname) = root {
-                    if local_bound.contains(rname) {
-                        // Iteration-local write: check any index expressions inside target.
-                        self.analyze_par_expr(
-                            target,
-                            loop_var,
-                            inner_loop_depth,
-                            outer_locals,
-                            local_bound,
-                            inner_bounds,
-                            written_outer,
-                            read_outer,
-                        )?;
-                    } else if let Some((_, oty, omut)) = outer_locals.get(rname) {
-                        // Outer variable write: MUST be proven disjoint indexed write!
-                        if let ExprKind::Index { base, index } = &target.kind
-                            && matches!(&base.kind, ExprKind::Ident(b) if b == rname)
-                        {
-                            if !*omut && !matches!(oty, Ty::SliceMut(_)) {
-                                return Err(err(
-                                    format!(
-                                        "par for error: cannot write to immutable outer `{rname}`"
-                                    ),
-                                    stmt.span,
-                                ));
-                            }
-                            let Some(lv) = loop_var else {
-                                return Err(err(
-                                    format!(
-                                        "par for error: cannot write to outer `{rname}` inside element `par for`; use index range `par for i in 0..n`"
-                                    ),
-                                    stmt.span,
-                                ));
-                            };
-                            if !is_disjoint_index(index, lv, inner_bounds) {
-                                return Err(err(
-                                    format!(
-                                        "par for error: cannot prove index into `{rname}` is disjoint across iterations (use `{rname}[{lv}]` or `{rname}[{lv} * stride + j]`)"
-                                    ),
-                                    index.span,
-                                ));
-                            }
-                            self.analyze_par_expr(
-                                index,
-                                loop_var,
-                                inner_loop_depth,
-                                outer_locals,
-                                local_bound,
-                                inner_bounds,
-                                written_outer,
-                                read_outer,
-                            )?;
-                            written_outer.insert(
-                                rname.to_string(),
-                                DisjointWriteInfo,
-                            );
-                        } else {
-                            return Err(err(
-                                format!(
-                                    "par for error: cannot mutate outer variable `{rname}` inside `par for`; use `reduce(+: init)` for reductions or `Atomic*`/`Mutex[T]`"
-                                ),
-                                stmt.span,
-                            ));
-                        }
-                    }
-                }
-            }
-            StmtKind::For {
-                var,
-                start,
-                end,
-                body,
-            } => {
-                self.analyze_par_expr(
-                    start,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                self.analyze_par_expr(
-                    end,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                let mut inner_l = local_bound.clone();
-                inner_l.insert(var.clone());
-                let prev = if is_zero_lit(start) {
-                    inner_bounds.insert(var.clone(), end.clone())
-                } else {
-                    None
-                };
-                self.analyze_par_block(
-                    body,
-                    loop_var,
-                    inner_loop_depth + 1,
-                    outer_locals,
-                    &mut inner_l,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                if is_zero_lit(start) {
-                    if let Some(p) = prev {
-                        inner_bounds.insert(var.clone(), p);
-                    } else {
-                        inner_bounds.remove(var);
-                    }
-                }
-            }
-            StmtKind::ForIter {
-                bindings,
-                iter,
-                body,
-                ..
-            } => {
-                self.analyze_par_expr(
-                    iter,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                let mut inner_l = local_bound.clone();
-                for b in bindings {
-                    inner_l.insert(b.clone());
-                }
-                self.analyze_par_block(
-                    body,
-                    loop_var,
-                    inner_loop_depth + 1,
-                    outer_locals,
-                    &mut inner_l,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            StmtKind::While { cond, body } => {
-                self.analyze_par_expr(
-                    cond,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                self.analyze_par_block(
-                    body,
-                    loop_var,
-                    inner_loop_depth + 1,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            StmtKind::Loop { body } => {
-                self.analyze_par_block(
-                    body,
-                    loop_var,
-                    inner_loop_depth + 1,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            StmtKind::Defer(b) | StmtKind::ErrDefer(b) => {
-                self.analyze_par_block(
-                    b,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            StmtKind::Expr(e) => {
-                self.analyze_par_expr(
-                    e,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn analyze_par_expr(
-        &self,
-        expr: &Expr,
-        loop_var: Option<&str>,
-        inner_loop_depth: usize,
-        outer_locals: &HashMap<String, (usize, Ty, bool)>,
-        local_bound: &HashSet<String>,
-        inner_bounds: &mut HashMap<String, Expr>,
-        written_outer: &mut HashMap<String, DisjointWriteInfo>,
-        read_outer: &mut HashSet<String>,
-    ) -> Result<(), SemaError> {
-        match &expr.kind {
-            ExprKind::Return(_) => {
-                return Err(err(
-                    "par for error: `return` is not allowed inside `par for`",
-                    expr.span,
-                ));
-            }
-            ExprKind::Try(_) => {
-                return Err(err(
-                    "par for error: `?` is not allowed inside `par for`",
-                    expr.span,
-                ));
-            }
-            ExprKind::Break => {
-                if inner_loop_depth == 0 {
-                    return Err(err(
-                        "par for error: `break` is not allowed to exit a `par for` loop",
-                        expr.span,
-                    ));
-                }
-            }
-            ExprKind::Ident(n) => {
-                if !local_bound.contains(n) && outer_locals.contains_key(n) {
-                    read_outer.insert(n.clone());
-                }
-            }
-            ExprKind::Call { args, .. } => {
-                for a in args {
-                    if a.mark == ArgMark::Inout
-                        && let Some(rn) = expr_root_ident(&a.expr)
-                        && !local_bound.contains(rn)
-                        && outer_locals.contains_key(rn)
-                    {
-                        return Err(err(
-                            format!(
-                                "par for error: cannot pass outer variable `&{rn}` as `inout` inside `par for`"
-                            ),
-                            a.span,
-                        ));
-                    }
-                    self.analyze_par_expr(
-                        &a.expr,
-                        loop_var,
-                        inner_loop_depth,
-                        outer_locals,
-                        local_bound,
-                        inner_bounds,
-                        written_outer,
-                        read_outer,
-                    )?;
-                }
-            }
-            ExprKind::MethodCall {
-                base, method, args, ..
-            } => {
-                if let Some(rn) = expr_root_ident(base)
-                    && !local_bound.contains(rn)
-                    && let Some((_, oty, _)) = outer_locals.get(rn)
-                {
-                    // Reject mutating (`inout self`) methods on outer containers (e.g. `push`, `set`, `insert`).
-                    let is_sync_interior = matches!(
-                        oty,
-                        Ty::Struct(sid) if self.mono.struct_origin[*sid].0 == PRELUDE_MOD
-                            && matches!(
-                                self.mono.struct_origin[*sid].1.as_str(),
-                                "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "AtomicPtr" | "Mutex" | "RwLock"
-                            )
-                    );
-                    if !is_sync_interior
-                        && matches!(
-                            method.as_str(),
-                            "push"
-                                | "pop"
-                                | "set"
-                                | "insert"
-                                | "remove"
-                                | "clear"
-                                | "push_slice"
-                                | "push_str"
-                                | "push_char"
-                                | "push_byte"
-                                | "sort"
-                                | "sort_by"
-                                | "retain"
-                                | "swap"
-                                | "update"
-                                | "reserve"
-                        )
-                    {
-                        return Err(err(
-                            format!(
-                                "par for error: cannot call mutating method `.{method}()` on outer variable `{rn}` inside `par for`; wrap in `Mutex[T]` or write to disjoint indices"
-                            ),
-                            expr.span,
-                        ));
-                    }
-                }
-                self.analyze_par_expr(
-                    base,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                for a in args {
-                    if a.mark == ArgMark::Inout
-                        && let Some(rn) = expr_root_ident(&a.expr)
-                        && !local_bound.contains(rn)
-                        && outer_locals.contains_key(rn)
-                    {
-                        return Err(err(
-                            format!(
-                                "par for error: cannot pass outer variable `&{rn}` as `inout` inside `par for`"
-                            ),
-                            a.span,
-                        ));
-                    }
-                    self.analyze_par_expr(
-                        &a.expr,
-                        loop_var,
-                        inner_loop_depth,
-                        outer_locals,
-                        local_bound,
-                        inner_bounds,
-                        written_outer,
-                        read_outer,
-                    )?;
-                }
-            }
-            ExprKind::Index { base, index } => {
-                self.analyze_par_expr(
-                    base,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                self.analyze_par_expr(
-                    index,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            ExprKind::Slice { base, start, end } => {
-                self.analyze_par_expr(
-                    base,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                if let Some(s) = start {
-                    self.analyze_par_expr(
-                        s,
-                        loop_var,
-                        inner_loop_depth,
-                        outer_locals,
-                        local_bound,
-                        inner_bounds,
-                        written_outer,
-                        read_outer,
-                    )?;
-                }
-                if let Some(e) = end {
-                    self.analyze_par_expr(
-                        e,
-                        loop_var,
-                        inner_loop_depth,
-                        outer_locals,
-                        local_bound,
-                        inner_bounds,
-                        written_outer,
-                        read_outer,
-                    )?;
-                }
-            }
-            ExprKind::Field { base, .. }
-            | ExprKind::TupleIndex { base, .. }
-            | ExprKind::Unary { expr: base, .. }
-            | ExprKind::Move(base) => {
-                self.analyze_par_expr(
-                    base,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            ExprKind::Binary { lhs, rhs, .. } => {
-                self.analyze_par_expr(
-                    lhs,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                self.analyze_par_expr(
-                    rhs,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            ExprKind::ArrayLit(es) | ExprKind::TupleLit(es) => {
-                for e in es {
-                    self.analyze_par_expr(
-                        e,
-                        loop_var,
-                        inner_loop_depth,
-                        outer_locals,
-                        local_bound,
-                        inner_bounds,
-                        written_outer,
-                        read_outer,
-                    )?;
-                }
-            }
-            ExprKind::StructLit { fields, .. } => {
-                for f in fields {
-                    self.analyze_par_expr(
-                        &f.value,
-                        loop_var,
-                        inner_loop_depth,
-                        outer_locals,
-                        local_bound,
-                        inner_bounds,
-                        written_outer,
-                        read_outer,
-                    )?;
-                }
-            }
-            ExprKind::If {
-                cond,
-                then_block,
-                else_branch,
-            } => {
-                self.analyze_par_expr(
-                    cond,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                self.analyze_par_block(
-                    then_block,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    &mut local_bound.clone(),
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                if let Some(eb) = else_branch {
-                    self.analyze_par_expr(
-                        eb,
-                        loop_var,
-                        inner_loop_depth,
-                        outer_locals,
-                        local_bound,
-                        inner_bounds,
-                        written_outer,
-                        read_outer,
-                    )?;
-                }
-            }
-            ExprKind::Match { scrutinee, arms } => {
-                self.analyze_par_expr(
-                    scrutinee,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                for arm in arms {
-                    let mut inner_l = local_bound.clone();
-                    collect_pat_idents(&arm.pattern, &mut inner_l);
-                    self.analyze_par_expr(
-                        &arm.body,
-                        loop_var,
-                        inner_loop_depth,
-                        outer_locals,
-                        &inner_l,
-                        inner_bounds,
-                        written_outer,
-                        read_outer,
-                    )?;
-                }
-            }
-            ExprKind::Block(b)
-            | ExprKind::Unsafe(b)
-            | ExprKind::Relaxed(b)
-            | ExprKind::Comptime(b) => {
-                self.analyze_par_block(
-                    b,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    &mut local_bound.clone(),
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            ExprKind::Closure {
-                captures,
-                params,
-                body,
-                ..
-            } => {
-                for c in captures {
-                    if !local_bound.contains(&c.name) && outer_locals.contains_key(&c.name) {
-                        if c.mode == ks_syntax::CaptureMode::Inout {
-                            return Err(err(
-                                format!(
-                                    "par for error: cannot mutably capture `&{}` inside `par for`",
-                                    c.name
-                                ),
-                                c.span,
-                            ));
-                        }
-                        read_outer.insert(c.name.clone());
-                    }
-                }
-                let mut inner_l = local_bound.clone();
-                for p in params {
-                    inner_l.insert(p.name.clone());
-                }
-                self.analyze_par_expr(
-                    body,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    &inner_l,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            ExprKind::FStr(parts) => {
-                for p in parts {
-                    if let ks_syntax::FStrPart::Placeholder { expr: pe, .. } = p {
-                        self.analyze_par_expr(
-                            pe,
-                            loop_var,
-                            inner_loop_depth,
-                            outer_locals,
-                            local_bound,
-                            inner_bounds,
-                            written_outer,
-                            read_outer,
-                        )?;
-                    }
-                }
-            }
-            ExprKind::TaskGroup { name, body } | ExprKind::Region { name, body } => {
-                let mut inner_l = local_bound.clone();
-                inner_l.insert(name.clone());
-                self.analyze_par_block(
-                    body,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    &mut inner_l,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            ExprKind::VectorFor {
-                var,
-                start,
-                end,
-                body,
-                ..
-            } => {
-                self.analyze_par_expr(
-                    start,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                self.analyze_par_expr(
-                    end,
-                    loop_var,
-                    inner_loop_depth,
-                    outer_locals,
-                    local_bound,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-                let mut inner_l = local_bound.clone();
-                inner_l.insert(var.clone());
-                self.analyze_par_block(
-                    body,
-                    loop_var,
-                    inner_loop_depth + 1,
-                    outer_locals,
-                    &mut inner_l,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            ExprKind::ParFor { idx_var, var, body, .. } => {
-                let mut inner_l = local_bound.clone();
-                if let Some(iv) = idx_var {
-                    inner_l.insert(iv.clone());
-                }
-                inner_l.insert(var.clone());
-                self.analyze_par_block(
-                    body,
-                    loop_var,
-                    inner_loop_depth + 1,
-                    outer_locals,
-                    &mut inner_l,
-                    inner_bounds,
-                    written_outer,
-                    read_outer,
-                )?;
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn verify_written_reads_block(
-        &self,
-        block: &Block,
-        loop_var: Option<&str>,
-        written_outer: &HashMap<String, DisjointWriteInfo>,
-        local_bound: &mut HashSet<String>,
-        inner_bounds: &mut HashMap<String, Expr>,
-    ) -> Result<(), SemaError> {
-        let mut inner_l = local_bound.clone();
-        for s in &block.stmts {
-            match &s.kind {
-                StmtKind::Binding { name, value, .. } => {
-                    self.verify_written_reads_expr(value, loop_var, written_outer, &inner_l, inner_bounds)?;
-                    inner_l.insert(name.clone());
-                }
-                StmtKind::TupleBinding { names, value, .. } => {
-                    self.verify_written_reads_expr(value, loop_var, written_outer, &inner_l, inner_bounds)?;
-                    for n in names {
-                        inner_l.insert(n.clone());
-                    }
-                }
-                StmtKind::Assign { value, .. } => {
-                    self.verify_written_reads_expr(value, loop_var, written_outer, &inner_l, inner_bounds)?;
-                }
-                StmtKind::For {
-                    var,
-                    start,
-                    end,
-                    body,
-                } => {
-                    let mut il = inner_l.clone();
-                    il.insert(var.clone());
-                    let prev = if is_zero_lit(start) {
-                        inner_bounds.insert(var.clone(), end.clone())
-                    } else {
-                        None
-                    };
-                    self.verify_written_reads_block(body, loop_var, written_outer, &mut il, inner_bounds)?;
-                    if is_zero_lit(start) {
-                        if let Some(p) = prev {
-                            inner_bounds.insert(var.clone(), p);
-                        } else {
-                            inner_bounds.remove(var);
-                        }
-                    }
-                }
-                StmtKind::While { cond, body } => {
-                    self.verify_written_reads_expr(cond, loop_var, written_outer, &inner_l, inner_bounds)?;
-                    self.verify_written_reads_block(body, loop_var, written_outer, &mut inner_l, inner_bounds)?;
-                }
-                StmtKind::Loop { body } | StmtKind::Defer(body) | StmtKind::ErrDefer(body) => {
-                    self.verify_written_reads_block(body, loop_var, written_outer, &mut inner_l, inner_bounds)?;
-                }
-                StmtKind::ForIter { bindings, iter, body, .. } => {
-                    self.verify_written_reads_expr(iter, loop_var, written_outer, &inner_l, inner_bounds)?;
-                    let mut il = inner_l.clone();
-                    for b in bindings {
-                        il.insert(b.clone());
-                    }
-                    self.verify_written_reads_block(body, loop_var, written_outer, &mut il, inner_bounds)?;
-                }
-                StmtKind::Expr(e) => {
-                    self.verify_written_reads_expr(e, loop_var, written_outer, &inner_l, inner_bounds)?;
-                }
-            }
-        }
-        if let Some(t) = &block.tail {
-            self.verify_written_reads_expr(t, loop_var, written_outer, &inner_l, inner_bounds)?;
-        }
-        Ok(())
-    }
-
-    fn verify_written_reads_expr(
-        &self,
-        expr: &Expr,
-        loop_var: Option<&str>,
-        written_outer: &HashMap<String, DisjointWriteInfo>,
-        local_bound: &HashSet<String>,
-        inner_bounds: &mut HashMap<String, Expr>,
-    ) -> Result<(), SemaError> {
-        match &expr.kind {
-            ExprKind::Index { base, index } => {
-                if let ExprKind::Ident(n) = &base.kind
-                    && !local_bound.contains(n)
-                    && written_outer.contains_key(n)
-                {
-                    let ok = loop_var
-                        .is_some_and(|lv| is_disjoint_index(index, lv, inner_bounds));
-                    if !ok {
-                        return Err(err(
-                            format!(
-                                "par for error: reading `{n}` at a non-disjoint index while writing to `{n}` causes a data race"
-                            ),
-                            expr.span,
-                        ));
-                    }
-                }
-                self.verify_written_reads_expr(index, loop_var, written_outer, local_bound, inner_bounds)?;
-            }
-            ExprKind::Binary { lhs, rhs, .. } => {
-                self.verify_written_reads_expr(lhs, loop_var, written_outer, local_bound, inner_bounds)?;
-                self.verify_written_reads_expr(rhs, loop_var, written_outer, local_bound, inner_bounds)?;
-            }
-            ExprKind::Unary { expr: e, .. }
-            | ExprKind::Field { base: e, .. }
-            | ExprKind::TupleIndex { base: e, .. }
-            | ExprKind::Move(e) => {
-                self.verify_written_reads_expr(e, loop_var, written_outer, local_bound, inner_bounds)?;
-            }
-            ExprKind::Call { args, .. } => {
-                for a in args {
-                    self.verify_written_reads_expr(&a.expr, loop_var, written_outer, local_bound, inner_bounds)?;
-                }
-            }
-            ExprKind::MethodCall { base, args, .. } => {
-                self.verify_written_reads_expr(base, loop_var, written_outer, local_bound, inner_bounds)?;
-                for a in args {
-                    self.verify_written_reads_expr(&a.expr, loop_var, written_outer, local_bound, inner_bounds)?;
-                }
-            }
-            ExprKind::If {
-                cond,
-                then_block,
-                else_branch,
-            } => {
-                self.verify_written_reads_expr(cond, loop_var, written_outer, local_bound, inner_bounds)?;
-                self.verify_written_reads_block(then_block, loop_var, written_outer, &mut local_bound.clone(), inner_bounds)?;
-                if let Some(eb) = else_branch {
-                    self.verify_written_reads_expr(eb, loop_var, written_outer, local_bound, inner_bounds)?;
-                }
-            }
-            ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Relaxed(b) => {
-                self.verify_written_reads_block(b, loop_var, written_outer, &mut local_bound.clone(), inner_bounds)?;
-            }
-            _ => {}
-        }
-        Ok(())
     }
 }
 
@@ -2168,142 +1383,5 @@ fn build_reduce_update_stmt(
                 },
             }
         }
-    }
-}
-
-fn expr_root_ident(e: &Expr) -> Option<&str> {
-    match &e.kind {
-        ExprKind::Ident(s) => Some(s.as_str()),
-        ExprKind::Field { base, .. }
-        | ExprKind::TupleIndex { base, .. }
-        | ExprKind::Index { base, .. } => expr_root_ident(base),
-        _ => None,
-    }
-}
-
-fn strip_int_cast(e: &Expr) -> &Expr {
-    match &e.kind {
-        ExprKind::MethodCall {
-            base, method, args, ..
-        } if args.is_empty() && matches!(method.as_str(), "to_usize" | "to_i64" | "to_isize") => {
-            strip_int_cast(base)
-        }
-        _ => e,
-    }
-}
-
-fn is_zero_lit(e: &Expr) -> bool {
-    matches!(strip_int_cast(e).kind, ExprKind::IntLit(0, _))
-}
-
-fn expr_syntactically_eq(a: &Expr, b: &Expr) -> bool {
-    let a = strip_int_cast(a);
-    let b = strip_int_cast(b);
-    match (&a.kind, &b.kind) {
-        (ExprKind::Ident(x), ExprKind::Ident(y)) => x == y,
-        (ExprKind::IntLit(x, _), ExprKind::IntLit(y, _)) => x == y,
-        (
-            ExprKind::Binary {
-                op: op1,
-                lhs: l1,
-                rhs: r1,
-            },
-            ExprKind::Binary {
-                op: op2,
-                lhs: l2,
-                rhs: r2,
-            },
-        ) => op1 == op2 && expr_syntactically_eq(l1, l2) && expr_syntactically_eq(r1, r2),
-        _ => false,
-    }
-}
-
-/// Checks whether `idx` is provably injective/disjoint across iterations of `loop_var`:
-/// - `loop_var` (with optional `.to_usize()`/`.to_i64()`)
-/// - `loop_var * stride + offset` (or `stride * loop_var + offset`) where `offset` is either
-///   an inner loop variable bounded by `0..stride` or an integer constant `< stride`.
-fn is_disjoint_index(idx: &Expr, loop_var: &str, inner_bounds: &HashMap<String, Expr>) -> bool {
-    let idx = strip_int_cast(idx);
-    if matches!(&idx.kind, ExprKind::Ident(n) if n == loop_var) {
-        return true;
-    }
-    if let ExprKind::Binary {
-        op: BinOp::Add,
-        lhs,
-        rhs,
-    } = &idx.kind
-    {
-        if let Some(stride) = extract_mul_by_var(lhs, loop_var)
-            && is_bounded_by_stride(rhs, stride, inner_bounds)
-        {
-            return true;
-        }
-        if let Some(stride) = extract_mul_by_var(rhs, loop_var)
-            && is_bounded_by_stride(lhs, stride, inner_bounds)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn extract_mul_by_var<'a>(e: &'a Expr, var: &str) -> Option<&'a Expr> {
-    let e = strip_int_cast(e);
-    if let ExprKind::Binary {
-        op: BinOp::Mul,
-        lhs,
-        rhs,
-    } = &e.kind
-    {
-        if matches!(&strip_int_cast(lhs).kind, ExprKind::Ident(n) if n == var) {
-            return Some(rhs);
-        }
-        if matches!(&strip_int_cast(rhs).kind, ExprKind::Ident(n) if n == var) {
-            return Some(lhs);
-        }
-    }
-    None
-}
-
-fn is_bounded_by_stride(
-    offset: &Expr,
-    stride: &Expr,
-    inner_bounds: &HashMap<String, Expr>,
-) -> bool {
-    let off = strip_int_cast(offset);
-    let st = strip_int_cast(stride);
-    match &off.kind {
-        ExprKind::Ident(n) => {
-            if let Some(bound) = inner_bounds.get(n) {
-                return expr_syntactically_eq(bound, st);
-            }
-            false
-        }
-        ExprKind::IntLit(c, _) => {
-            if let ExprKind::IntLit(s, _) = &st.kind {
-                return *c < *s;
-            }
-            false
-        }
-        _ => false,
-    }
-}
-
-fn collect_pat_idents(pat: &ks_syntax::Pattern, out: &mut HashSet<String>) {
-    match &pat.kind {
-        ks_syntax::PatternKind::Ident(s) => {
-            out.insert(s.clone());
-        }
-        ks_syntax::PatternKind::Variant { bindings, .. } => {
-            for b in bindings {
-                out.insert(b.clone());
-            }
-        }
-        ks_syntax::PatternKind::Tuple(ps) => {
-            for p in ps {
-                collect_pat_idents(p, out);
-            }
-        }
-        _ => {}
     }
 }

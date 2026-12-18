@@ -15,6 +15,7 @@ mod modules;
 mod mono;
 mod moves;
 mod par;
+mod par_analyze;
 mod par_chunks;
 mod patterns;
 mod prelude;
