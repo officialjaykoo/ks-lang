@@ -17,7 +17,10 @@ members = [
     "json/rust_safe",
     "matmul/rust_safe",
     "par-sort/rust_safe",
+    "binary-trees/rust_safe",
+    "graph-bfs/rust_safe",
     "thread-contention/rust_safe",
+    "arc-contention/rust_safe",
 ]
 
 [profile.release]

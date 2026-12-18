@@ -8,9 +8,9 @@ use ariadne::{Color, Label, Report, ReportKind, Source};
 
 const USAGE: &str = "\
 usage:
-  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [--emit-llvm]  compile a .ks file to a native executable
-  ksc run <file.ks> [-L <dir>] [-l <lib>] [-- args...]                compile and run a .ks file
-  ksc test <file.ks> [-L <dir>] [-l <lib>]                            compile and run all @test functions
+  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [--emit-llvm] [--count-allocs]  compile a .ks file to a native executable
+  ksc run <file.ks> [-L <dir>] [-l <lib>] [--count-allocs] [-- args...]                compile and run a .ks file
+  ksc test <file.ks> [-L <dir>] [-l <lib>]                                             compile and run all @test functions
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
   ksc version                                                         print ksc and LLVM versions
   ksc smoke -o <exe> [--emit-llvm]                                    build the toolchain smoke program
@@ -128,6 +128,7 @@ fn compile_file(
     exe: &Path,
     emit_llvm: bool,
     test_mode: bool,
+    count_allocs: bool,
     link_opts: &LinkOpts,
 ) -> Result<(), String> {
     let obj = exe.with_extension("o");
@@ -167,11 +168,14 @@ fn compile_file(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("ks_module");
-    let output = if test_mode {
-        ks_codegen::emit_test_module(&hir, mod_name, &obj).map_err(|e| e.to_string())?
-    } else {
-        ks_codegen::emit_module(&hir, mod_name, &obj).map_err(|e| e.to_string())?
-    };
+    let output = ks_codegen::emit_module_with_opts(
+        &hir,
+        mod_name,
+        &obj,
+        test_mode,
+        test_mode || count_allocs,
+    )
+    .map_err(|e| e.to_string())?;
     if emit_llvm {
         let ll = exe.with_extension("ll");
         std::fs::write(&ll, output.ir).map_err(|e| format!("writing {}: {e}", ll.display()))?;
@@ -194,6 +198,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut emit_llvm = false;
+    let mut count_allocs = false;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -202,6 +207,7 @@ fn build(args: &[String]) -> Result<(), String> {
             "-L" => link_opts.lib_dirs.push(it.next().ok_or("`-L` needs a directory")?.clone()),
             "-l" => link_opts.libs.push(it.next().ok_or("`-l` needs a library name")?.clone()),
             "--emit-llvm" => emit_llvm = true,
+            "--count-allocs" => count_allocs = true,
             s if s.starts_with("-L") => link_opts.lib_dirs.push(s[2..].to_string()),
             s if s.starts_with("-l") => link_opts.libs.push(s[2..].to_string()),
             s if s.starts_with('-') => return Err(format!("unknown flag `{s}`")),
@@ -222,11 +228,12 @@ fn build(args: &[String]) -> Result<(), String> {
             input.with_extension("")
         }
     });
-    compile_file(&input, &exe, emit_llvm, false, &link_opts)
+    compile_file(&input, &exe, emit_llvm, false, count_allocs, &link_opts)
 }
 
 fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
+    let mut count_allocs = false;
     let mut link_opts = LinkOpts::default();
     let mut prog_args: Vec<String> = Vec::new();
     let mut i = 0;
@@ -235,11 +242,18 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
         if arg == "--" {
             prog_args.extend_from_slice(&args[i + 1..]);
             break;
-        } else if input.is_some() && !arg.starts_with("-L") && !arg.starts_with("-l") {
+        } else if input.is_some()
+            && !arg.starts_with("-L")
+            && !arg.starts_with("-l")
+            && arg != "--count-allocs"
+        {
             prog_args.extend_from_slice(&args[i..]);
             break;
         }
         match arg {
+            "--count-allocs" => {
+                count_allocs = true;
+            }
             "-L" => {
                 i += 1;
                 link_opts
@@ -264,7 +278,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let tmp_dir = env::temp_dir().join(format!("ksc_run_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "prog.exe" } else { "prog" });
-    compile_file(&input, &exe, false, false, &link_opts)?;
+    compile_file(&input, &exe, false, false, count_allocs, &link_opts)?;
     let status = Command::new(&exe)
         .args(&prog_args)
         .status()
@@ -300,7 +314,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let tmp_dir = env::temp_dir().join(format!("ksc_test_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "tests.exe" } else { "tests" });
-    compile_file(&input, &exe, false, true, &link_opts)?;
+    compile_file(&input, &exe, false, true, true, &link_opts)?;
     let status = Command::new(&exe)
         .status()
         .map_err(|e| format!("running tests {}: {e}", exe.display()))?;

@@ -5,10 +5,34 @@ version = 4
 [[package]]
 name = "aliasing-kernel-rust-best"
 version = "0.1.0"
+dependencies = [
+ "rayon",
+]
 
 [[package]]
 name = "aliasing-kernel-rust-safe"
 version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
+name = "arc-contention-rust-safe"
+version = "0.1.0"
+
+[[package]]
+name = "binary-trees-rust-safe"
+version = "0.1.0"
+dependencies = [
+ "bumpalo",
+ "rayon",
+]
+
+[[package]]
+name = "bumpalo"
+version = "3.20.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "crossbeam-deque"
@@ -58,6 +82,13 @@ dependencies = [
 [[package]]
 name = "fasta-revcomp-rust-safe"
 version = "0.1.0"
+
+[[package]]
+name = "graph-bfs-rust-safe"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
 
 [[package]]
 name = "itoa"

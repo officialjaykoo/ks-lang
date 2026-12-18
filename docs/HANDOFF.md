@@ -4,29 +4,30 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 2, milestone 9 (`Rc`/`Arc` alignment fix, `region r { ... }` bump arena, and `Pool[T]` generational slab) is DONE (2026-12-18; no benchmark run in this milestone; Stage 2 implementation is complete!).**
-  - **Fix (a) — `@align(N)` & over-aligned `Rc`/`Arc` layout (`ks_syntax`, `ks_sema`, `ks_codegen`, `std/rc.ks`):**
-    - Added `@align(N)` struct attribute (power of 2 in `1..=4096`) and `__mem_align_of[T]()` / `__mem_alloc_raw` / `__mem_dealloc_raw` intrinsics with portable over-aligned allocation in `__ks_alloc` / `__ks_dealloc` (`align > 16` over-allocates `size + align + 8` and stores raw base pointer at `aligned - 8`).
-    - Replaced hardcoded offset `16` in `Rc`/`Arc` with `max(16, align_of(T))` in both `std/rc.ks` and `lower_rc_access`. Verified with `@align(32)` SIMD struct test in `stage2_rc_arc.rs`.
-    - Confirmed root `README.md` was never modified since Stage 1 (`e2cd1ea`).
-  - **Lexical bump arena `region r { ... }` (`std/region.ks`, `ks_syntax`, `ks_sema/src/check/{exprs,stmts,methods,traits}.rs`):**
-    - `region r { ... }` binds `var r: Region` backed by 64 KB doubling 64-byte-aligned chunks allocated through `__ks_alloc`; bulk-freed on block exit with zero per-object `free`.
-    - **Drop decision:** Statically reject allocating types with non-trivial `Drop` (`ty_needs_drop`) in a region with `E0035` (matching `SPEC.md` & `DESIGN.md`: "bulk free, no per-object drop"; use `Pool[T]` for types needing `Drop`).
-    - **Static escape checker (`E0035`):** Depth-based region taint tracks `Region`, `RegionBox[T]`, `Slice[T]`/`SliceMut[T]` (added `SliceMut.as_slice`), and raw pointers derived from `r`, rejecting escape via block tail, `return`, assignment to outer `var`, or capture in an outer `thread_scope`/`task_group`.
-    - **Parallelism:** `Region` and `RegionBox[T]` are second-class and non-`Sendable`/`Sync` (`E0033`), while read-only `Slice[T]` views from `r` can be safely read inside nested `par for`, `thread_scope`, and `task_group`.
-  - **Typed generational slab `Pool[T]` & `Handle[T]` (`std/pool.ks`, `methods.rs`, `lower/sync.rs`):**
-    - **Handle safety decision:** 32-bit generation counters on `Copyable` `Handle[T] { idx: u32, gen: u32 }` (skipping `0`), backed by SoA `PoolMeta` + `T` slabs (64-slot initial slab, doubling via `__ks_alloc`/`__ks_realloc`), $O(1)$ intrusive free-list slot reuse, stale-handle detection (`is_alive`, `Option` returns), and exact-once `Drop` on `remove` and `Pool` drop.
-    - Compiler-lowered `HirExprKind::AddrAccess` for zero-copy `Pool[T].{with_ref, with_mut}` and `RegionBox[T].{with_ref, with_mut}`.
-  - **Allocation hooks & aliasing (`lower/alloc.rs`, `lower/mod.rs`):**
-    - Added atomic `@__ks_alloc_calls` / `@__ks_dealloc_calls` counters in `__ks_alloc` / `__ks_dealloc`, exposed as `alloc_count()` / `dealloc_count()` in `std/core.ks`.
-    - Added `Region` / `RegionBox__` to `ty_can_alias` and `has_shared_ref_param = true` on `RegionBox.with_ref`, while keeping `noalias` on exclusive `Pool` `inout` / `Pool.with_mut` and `RegionBox.with_mut`. Verified in LLVM IR.
-  - **Docs & tests:** Regenerated `docs/errors.md` (`E0035`), added Guide Chapter 21 (`docs/guide/21-regions-and-pools.md`), updated `docs/guide/README.md`, `docs/SPEC.md`, `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_region_pool.rs` (5 tests). All 20 related tests (`stage2_region_pool`, `stage2_rc_arc`, `stage2_par_taskgroup`, `doc_examples`) pass.
+- **Stage 2, benchmark point 3 (end of Stage 2; problems 10, 11, 12, 14 + Stage-2 gate summary; no tuning) is DONE (2026-12-18).**
+  - **Prerequisite 0 — Zero-cost alloc counters (`ks_codegen/src/{lib,lower/mod,lower/alloc}.rs`, `ksc/src/main.rs`, `tests/stage2_region_pool.rs`, `docs/guide/21-regions-and-pools.md`):**
+    - Gated `@__ks_alloc_calls` / `@__ks_dealloc_calls` and their `atomicrmw` increments in `__ks_alloc` / `__ks_dealloc` behind `count_allocs` (automatically enabled in `ksc test` and opt-in via `--count-allocs` on `ksc build` / `ksc run`; normal builds emit zero globals, zero `atomicrmw`, and fold `alloc_count()`/`dealloc_count()` to `0`).
+    - Verified in LLVM IR (`region_and_pool_ir_noalias_check`): normal release IR contains zero `@__ks_alloc_calls`, zero `@__ks_dealloc_calls`, and zero `atomicrmw`.
+  - **New benchmarks (`bench/{binary-trees,graph-bfs,aliasing-kernel,arc-contention}`, `bench/Cargo.toml`, `bench/run.ps1`, `docs/BENCH.md`):**
+    - `10. binary-trees (21)`: `Rust-safe` uses `bumpalo::Bump` + `rayon` (zero `unsafe`); KS uses `region r { r.alloc_slice(...) }` + `par for` (zero `unsafe`).
+    - `11. graph-bfs (1500000 12)`: deterministic CSR graph (SplitMix64, avg degree 7.5), level-synchronous parallel frontier BFS; `Rust-safe` uses `rayon` + `Vec<AtomicI64>`, KS uses `par for` + `Pool[AtomicI64]` (zero `unsafe`).
+    - `12. aliasing-kernel (125 × 8 graphs = 1000 graph-iters)`: `Rust-safe` uses `Vec<RefCell<Node>>` + `rayon` (removed Stage-0 `#[inline(never)]` so Rust optimizes freely), `Rust-best` uses `unsafe` disjoint `&mut` + `rayon`, KS uses value-semantic `var a = nodes_sl[e.u]; var b = nodes_sl[e.v]; relax_pair(&a, &b, e.k);` + `par for` (zero `unsafe`).
+    - `14. arc-contention (150000000)`: `std::thread::scope` / `thread_scope` threads cloning/reading/dropping shared `Arc[Payload]` (zero `unsafe`).
+  - **Headline Stage-2 gate summary (all 14 problems, latest recorded numbers; targets are targets, not blockers):**
+    - **1-thread geomean (all 14):** **`0.7572×`** (below `1.0×` target — dominated by `#11 graph-bfs` `0.0206×` O(N²) `buckets[c][bi]` copy bug; excluding `#11`, 13-problem 1t geomean is **`0.9992×`**).
+    - **Data-parallel (2, 7, 8, 9) geomean:** `0.8782×` (1t) / `0.9025×` (8t) (below `1.2×` target; Stage 3 `vector for` / `@soa` / `par-sort` tuning).
+    - **Problem 12 (`aliasing-kernel`):** **`1.3985×`** (1t) / **`1.1820×`** (8t) — **PASSES `>= 1.1×` target!**
+    - **Below `0.9×` floor (1t):** `#1 n-body` (`0.8414×`), `#9 par-sort` (`0.5681×`), `#11 graph-bfs` (`0.0206×`).
+    - **Below `0.9×` floor (8t):** `#7 mandelbrot` (`0.8528×`), `#8 matmul` (`0.8878×`), `#9 par-sort` (`0.8843×`), `#10 binary-trees` (`0.8094×`), `#11 graph-bfs` (`0.0051×`), `#13 thread-contention` (`0.8683×`).
+    - **Binary size check:** all KS stripped binaries are `0.05×`–`0.09×` `Rust-safe` (well below the `2×` warning threshold).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
-## Next steps (Stage 2 wrap-up / Stage 3)
+## Next steps (Stage 3)
 
-1. **Benchmark point 3:** `binary-trees` (10), `tree-traversal` (11), `graph-bfs` (12), and `aliasing-kernel` (14) using `Region` / `Pool[T]` / `noalias`.
-2. **Stage 3:** `vector for`, `@soa`, `@cold`, bounds-check elimination + `--explain-opt`, `sort_unstable` 1t & 8t tuning, and allocator benchmark (mimalloc vs. system allocator).
+1. **Quick Stage-3 fixes surfaced by benchmark point 3:**
+   - Fix `graph-bfs` O(N²) `buckets[c][bi]` copy (hoist/move bucket out of inner loop or add borrowing `List.with_ref` / `Slice.with_ref` so `List[AtomicI64]` also avoids `Pool` generation checks).
+   - Investigate smaller initial `Region` chunk size (e.g., 4 KB vs 64 KB) and mimalloc vs system allocator for multi-threaded `binary-trees` (`0.8094×` 8t).
+2. **Stage 3 features:** `vector for`, `@soa`, `@cold`, bounds-check elimination + `--explain-opt`, `sort_unstable` 1t & 8t tuning, allocator benchmark (mimalloc vs. system allocator), and full 1–14 Stage-3 rerun.
 
 ## Open questions for J
 
@@ -42,6 +43,57 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 2, benchmark point 3 — zero-cost alloc counters, problems 10/11/12/14, and Stage-2 gate summary (no tuning)
+- **Prerequisite 0 — Zero-cost alloc counters (`ks_codegen/src/{lib,lower/mod,lower/alloc}.rs`, `ksc/src/main.rs`, `tests/stage2_region_pool.rs`, `docs/guide/21-regions-and-pools.md`):**
+  - Gated `@__ks_alloc_calls` / `@__ks_dealloc_calls` and their `atomicrmw` increments in `__ks_alloc` / `__ks_dealloc` behind `count_allocs` (automatically on for `ksc test`, opt-in via `--count-allocs` on `ksc build` / `ksc run`; normal release builds emit zero globals and zero `atomicrmw`, folding `alloc_count()`/`dealloc_count()` to `0`).
+  - Verified in IR (`region_and_pool_ir_noalias_check`) and confirmed all 7 related tests (`stage2_region_pool` 5, `doc_examples` 2) pass.
+- **Problems 10, 11, 12, 14 implemented & measured (`13th Gen Intel(R) Core(TM) i3-1315U`, 6 cores / 8 logical, `hyperfine --warmup 3 --runs 10`, interleaved same run, 15 s cool-down, byte-exact verified; all `<1.0×` and `NOISY` runs named; no tuning, no reruns):**
+  - **10. `binary-trees (21)`** (`Rust-safe`: `bumpalo::Bump` + `rayon`; KS: `region r { r.alloc_slice(...) }` + `par for`, zero `unsafe`):
+    - 1t: KS `3.360 s` (min `3.298`, σ `0.8%`) vs Rust-safe `3.582 s` (min `3.411`, σ `2.1%`) -> **`1.0662×`**
+    - 8t **[NOISY]**: KS `1.342 s` (min `1.291`, σ `10.8%`) vs Rust-safe `1.086 s` (min `0.973`, σ `9.0%`) -> **`0.8094×`** *(below 0.9× floor)*
+    - Compile / stripped size: KS `0.260 s` / `24,064 B` (`0.08×`) vs Rust-safe `3.521 s` / `310,272 B`.
+  - **11. `graph-bfs (1500000 12)`** (deterministic CSR graph, level-synchronous parallel frontier BFS; `Rust-safe`: `rayon` + `Vec<AtomicI64>`; KS: `par for` + `Pool[AtomicI64]`, zero `unsafe`):
+    - 1t **[NOISY]**: KS `150.924 s` (min `144.808`, σ `2.5%`) vs Rust-safe `3.116 s` (min `2.951`, σ `7.9%`) -> **`0.0206×`** *(below 0.9× floor)*
+    - 8t: KS `147.635 s` (min `145.274`, σ `1.9%`) vs Rust-safe `0.753 s` (min `0.680`, σ `5.0%`) -> **`0.0051×`** *(below 0.9× floor)*
+    - Compile / stripped size: KS `0.361 s` / `28,160 B` (`0.09×`) vs Rust-safe `3.527 s` / `318,976 B`.
+  - **12. `aliasing-kernel (125)`** (8 independent graphs × 125 iters = 1000 graph-iters, 100k nodes, 400k edges; `Rust-safe`: `Vec<RefCell<Node>>` + `rayon` without `#[inline(never)]`; `Rust-best`: `unsafe` disjoint `&mut` + `rayon`; KS: value-semantic `relax_pair(&a, &b, e.k)` + `par for`, zero `unsafe`):
+    - 1t **[NOISY]**: KS `2.170 s` (min `2.012`, σ `5.3%`) vs Rust-safe `3.034 s` (min `3.007`, σ `0.8%`) -> **`1.3985×`** *(passes >= 1.1× target)*
+    - 8t **[NOISY]**: KS `1.633 s` (min `1.272`, σ `12.2%`) vs Rust-safe `1.930 s` (min `1.869`, σ `1.8%`; `Rust-best` `1.516 s`) -> **`1.1820×`** *(passes >= 1.1× target)*
+    - Compile / stripped size: KS `0.282 s` / `22,016 B` (`0.07×`) vs Rust-safe `3.910 s` / `330,752 B`.
+  - **14. `arc-contention (150000000)`** (`std::thread::scope` / `thread_scope` cloning/reading/dropping shared `Arc[Payload]`, zero `unsafe`):
+    - 1t: KS `1.272 s` (min `1.255`, σ `0.8%`) vs Rust-safe `1.279 s` (min `1.269`, σ `0.5%`) -> **`1.0057×`**
+    - 8t **[NOISY]**: KS `6.416 s` (min `5.486`, σ `11.9%`) vs Rust-safe `6.610 s` (min `5.725`, σ `8.2%`) -> **`1.0302×`**
+    - Compile / stripped size: KS `0.226 s` / `13,824 B` (`0.05×`) vs Rust-safe `3.054 s` / `272,384 B`.
+- **Problem 12 IR evidence (`bench/aliasing-kernel/ks/main.ll` lines 572–600):**
+  - KS's value-semantic `var a = nodes_sl[e.u]; var b = nodes_sl[e.v]; relax_pair(&a, &b, e.k); nodes_sl[e.u] = a; nodes_sl[e.v] = b;` gives LLVM two independent 32-byte `Node` values with `noalias` on both `inout` parameters. After inlining, LLVM emits single 256-bit `load <4 x double>` for both nodes, SLP-vectorizes `diff`/`vel` (`fsub <4 x double>`), `force/mass` (`fdiv <2 x double>`), and `val`/`vel` updates (`fmul <4 x double>`, `fadd <4 x double>`), with **zero reloads** of `a` after writing `b`, **zero** `RefCell` borrow-flag loads/checks/updates, and 32 B/node vs 40 B/node in `Vec<RefCell<Node>>`.
+- **Stage-2 Gate Summary (all 14 problems, latest recorded numbers):**
+
+| # | Problem | 1t x-Rust | 1t Commit | 8t x-Rust | 8t Commit | Floor (0.9×) / Target |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | n-body | **0.8414×** | `9c9481f` | — | — | **<0.9× floor (1t)** |
+| 2 | spectral-norm | 0.9917× | `41c5dcf` | 0.9911× | `41c5dcf` | data-parallel group |
+| 3 | fannkuch-redux | 1.1676× | `41c5dcf` | 0.9584× | `41c5dcf` | OK |
+| 4 | k-nucleotide | 1.0395× | `9c9481f` | — | — | OK |
+| 5 | fasta-revcomp | 0.9934× | `9c9481f` | — | — | OK |
+| 6 | json | 1.0950× | `c6edd10` | — | — | OK |
+| 7 | mandelbrot | 0.9323× | `41c5dcf` | **0.8528×** | `41c5dcf` | **<0.9× floor (8t)**, data-parallel |
+| 8 | matmul | 1.1322× | `41c5dcf` | **0.8878×** | `41c5dcf` | **<0.9× floor (8t)**, data-parallel |
+| 9 | par-sort | **0.5681×** | `41c5dcf` | **0.8843×** | `41c5dcf` | **<0.9× floor (1t, 8t)**, data-parallel |
+| 10 | binary-trees | 1.0662× | `f2f3620` | **0.8094×** | `f2f3620` | **<0.9× floor (8t)** |
+| 11 | graph-bfs | **0.0206×** | `f2f3620` | **0.0051×** | `f2f3620` | **<0.9× floor (1t, 8t)** |
+| 12 | aliasing-kernel | **1.3985×** | `f2f3620` | **1.1820×** | `f2f3620` | **PASS >= 1.1× target** |
+| 13 | thread-contention | 0.9985× | `41c5dcf` | **0.8683×** | `41c5dcf` | **<0.9× floor (8t)** |
+| 14 | arc-contention | 1.0057× | `f2f3620` | 1.0302× | `f2f3620` | OK |
+
+  - **1-thread geomean (all 14):** **`0.7572×`** (target `>= 1.0×`; excluding `#11` O(N²) bug: `0.9992×`).
+  - **Data-parallel (2, 7, 8, 9) geomean:** `0.8782×` (1t) / `0.9025×` (8t) (target `>= 1.2×`).
+- **IR / profile diagnosis for every below-target result (no tuning done):**
+  - **`#11 graph-bfs` (`0.0206×` 1t, `0.0051×` 8t):** IR (`bench/graph-bfs/ks/main.ll` lines 3360–3460) proves `next_frontier.push(buckets[c][bi])` calls `List[List[u32]].index(c)` on **every inner-loop iteration `bi`**, deep-copying the entire `buckets[c]` `List[u32]` (`@List__grow__u32` + element copy loop + `@free`) to read one `u32` — an O(|bucket|²) sequential loop taking ~147 s on both 1t and 8t. Secondary cost: `Pool[AtomicI64]` generation checks per edge because `List[AtomicI64]` lacks borrowing `with_ref`.
+  - **`#10 binary-trees` (`0.8094×` 8t, `1.0662×` 1t):** IR (`bench/binary-trees/ks/main.ll` lines 896 & 930 in `@__ks_par_chunk_22`) shows every tree iteration calls `malloc(max(65536, count*8)+72)` / `free` due to `Region`'s fixed 64 KB initial chunk. On 8t, 64 KB allocations miss Windows UCRT's small-block LFH and contend on the process heap lock, whereas `bumpalo::Bump` starts at 512 B.
+  - **`#9 par-sort` (`0.5681×` 1t, `0.8843×` 8t):** KS `sort_unstable` (pdqsort + BlockQuicksort) still lags Rust's ipnsort/driftsort on 1t due to per-element `SliceMut` bounds checks and branch structure, plus 2P+4E core tail imbalance on 8t.
+  - **`#1 n-body` (`0.8414×` 1t):** AoS `Body` layout without `@soa` / `vector for` (Stage 3).
+  - **`#7 mandelbrot` (`0.8528×` 8t, NOISY), `#8 matmul` (`0.8878×` 8t, NOISY), `#13 thread-contention` (`0.8683×` 8t, NOISY):** 8t laptop thermal throttling + 2P+4E heterogeneous core tail imbalance (all three are `>= 0.93×` on 1t; `matmul` is `1.1322×` 1t).
 
 ### 2026-12-18: Stage 2, milestone 9 — `@align(N)` / `Rc`/`Arc` alignment fix, `region r { ... }` bump arena, and `Pool[T]` generational slab
 - **Over-aligned `Rc`/`Arc` fix (`ks_syntax`, `ks_sema`, `ks_codegen`, `std/rc.ks`, `tests/stage2_rc_arc.rs`):** Added `@align(N)` (power-of-two `1..=4096`) on structs, portable over-aligned `__ks_alloc` / `__ks_dealloc`, `__mem_align_of[T]()`, and computed `Rc`/`Arc` payload offset `max(16, align_of(T))`. Added `@align(32)` `Rc`/`Arc` alignment test. Confirmed root `README.md` untouched.

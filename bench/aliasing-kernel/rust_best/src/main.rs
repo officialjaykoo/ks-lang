@@ -1,4 +1,6 @@
-// Problem 8: Aliasing kernel (Rust-best, unsafe disjoint &mut references -> noalias).
+// Problem 12: Aliasing kernel (Rust-best: unsafe disjoint &mut references + rayon).
+
+use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 struct Node {
@@ -15,10 +17,7 @@ struct Edge {
     k: f64,
 }
 
-#[inline(never)]
 fn relax_pair(a: &mut Node, b: &mut Node, k: f64) {
-    // Because a and b are distinct &mut Node references, LLVM emits `noalias` on both
-    // and can keep fields in registers across updates without reloading after writes to b.
     let diff = a.val - b.val;
     let force = k * diff + 0.001 * (a.vel - b.vel);
     a.acc -= force / a.mass;
@@ -29,7 +28,7 @@ fn relax_pair(a: &mut Node, b: &mut Node, k: f64) {
     b.vel = 0.999 * b.vel + 0.0001 * b.acc;
 }
 
-fn build_graph(num_nodes: usize, num_edges: usize) -> (Vec<Node>, Vec<Edge>) {
+fn run_graph(seed: u64, num_nodes: usize, num_edges: usize, iters: usize) -> f64 {
     let mut nodes = Vec::with_capacity(num_nodes);
     for i in 0..num_nodes {
         nodes.push(Node {
@@ -41,7 +40,7 @@ fn build_graph(num_nodes: usize, num_edges: usize) -> (Vec<Node>, Vec<Edge>) {
     }
 
     let mut edges = Vec::with_capacity(num_edges);
-    let mut rng: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut rng: u64 = seed;
     for _ in 0..num_edges {
         rng ^= rng << 13;
         rng ^= rng >> 7;
@@ -57,22 +56,11 @@ fn build_graph(num_nodes: usize, num_edges: usize) -> (Vec<Node>, Vec<Edge>) {
         let k = 0.01 + ((rng & 0xFF) as f64) * 0.0001;
         edges.push(Edge { u, v, k });
     }
-    (nodes, edges)
-}
-
-fn main() {
-    let iters: usize = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(10);
-    let num_nodes = 100_000;
-    let num_edges = 400_000;
-    let (mut nodes, edges) = build_graph(num_nodes, num_edges);
 
     let ptr = nodes.as_mut_ptr();
     for _ in 0..iters {
         for e in &edges {
-            // SAFETY: build_graph guarantees e.u < num_nodes, e.v < num_nodes, and e.u != e.v.
+            // SAFETY: e.u < num_nodes, e.v < num_nodes, and e.u != e.v.
             unsafe {
                 let a = &mut *ptr.add(e.u);
                 let b = &mut *ptr.add(e.v);
@@ -85,5 +73,29 @@ fn main() {
     for node in &nodes {
         checksum += node.val * node.mass + node.vel;
     }
-    println!("{:.9}", checksum);
+    checksum
+}
+
+fn main() {
+    let iters: usize = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(5);
+    let num_graphs: usize = 8;
+    let num_nodes = 100_000;
+    let num_edges = 400_000;
+
+    let results: Vec<f64> = (0..num_graphs)
+        .into_par_iter()
+        .map(|g| {
+            let seed = 0x9E37_79B9_7F4A_7C15u64 ^ ((g as u64).wrapping_mul(0x517C_C1B7_2722_0A95));
+            run_graph(seed, num_nodes, num_edges, iters)
+        })
+        .collect();
+
+    let mut total = 0.0;
+    for c in results {
+        total += c;
+    }
+    println!("{:.9}", total);
 }

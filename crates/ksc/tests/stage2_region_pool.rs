@@ -9,7 +9,7 @@ fn run_ks(name: &str, src: &str) -> String {
     std::fs::write(&src_path, src).unwrap();
 
     let out = Command::new(ksc)
-        .args(["run", src_path.to_str().unwrap()])
+        .args(["run", "--count-allocs", src_path.to_str().unwrap()])
         .output()
         .expect("run ksc run");
     let _ = std::fs::remove_dir_all(&dir);
@@ -469,7 +469,7 @@ fn read_rbox_param(b: RegionBox[Pair], depth: i64) -> i64 {
 fn main() {
     var p = Pool[Pair].new()
     let h1 = p.insert(Pair(a: 1, b: 2))
-    let depth = alloc_count().to_i64() + 1
+    let depth = env.args().len().to_i64() + 2
     let s1 = update_pool_slot(&p, h1, 5, depth)
 
     let s2 = region r {
@@ -514,5 +514,15 @@ fn main() {
         pool_grow_def.is_some_and(|l| l.contains("noalias")),
         "expected `noalias` on exclusive Pool.grow self param, got: {:?}",
         pool_grow_def
+    );
+
+    // 4. Normal release build (without `--count-allocs`) MUST NOT emit atomic counters or `atomicrmw`.
+    assert!(
+        !ir.contains("__ks_alloc_calls") && !ir.contains("__ks_dealloc_calls"),
+        "normal release IR should not emit alloc counter globals"
+    );
+    assert!(
+        !ir.contains("atomicrmw"),
+        "normal release IR should not contain `atomicrmw` in __ks_alloc/__ks_dealloc"
     );
 }

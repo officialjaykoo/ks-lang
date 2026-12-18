@@ -5,14 +5,15 @@ When a program allocates many temporary objects (AST nodes, scratch buffers, per
 - **`region r { ... }`** — a lexical bump-allocation arena that frees all chunks in bulk when the block exits.
 - **`Pool[T]`** — a typed generational slab allocator with $O(1)$ `insert`/`remove`/lookup, slot reuse, and safe stale-handle detection via `Handle[T]`.
 
-Both go through `__ks_alloc` in large doubling chunks (64 KB initial chunk for `Region`; 64-slot initial slab for `Pool`), and you can observe global allocation counts with `alloc_count()` and `dealloc_count()`.
+Both go through `__ks_alloc` in large doubling chunks (64 KB initial chunk for `Region`; 64-slot initial slab for `Pool`). In `ksc test` or with `--count-allocs`, you can observe global allocation counts with `alloc_count()` and `dealloc_count()` (in normal builds they are zero-cost and return `0`).
 
 ## Bump Allocation with `region r { ... }`
 
 A `region r { ... }` block binds a local `var r: Region`. Call `r.alloc(val)` to bump-allocate a single value (`RegionBox[T]`) or `r.alloc_slice(len, fill)` to allocate a contiguous `SliceMut[T]`. Plain values (like `i64` or structs with no views) can be returned from the region block; all chunk memory is freed in bulk on exit.
 
 ```ks
-fn main() {
+@test
+fn region_bump_example() {
     let a0 = alloc_count()
     let d0 = dealloc_count()
 

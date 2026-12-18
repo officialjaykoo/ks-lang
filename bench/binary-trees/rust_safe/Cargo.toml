@@ -1,0 +1,8 @@
+[package]
+name = "binary-trees-rust-safe"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bumpalo = "3"
+rayon = "1.10"

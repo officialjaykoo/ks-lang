@@ -127,6 +127,7 @@ pub fn build_module<'ctx>(
     hir: &HirModule,
     name: &str,
     test_mode: bool,
+    count_allocs: bool,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     let builder = ctx.create_builder();
@@ -189,8 +190,16 @@ pub fn build_module<'ctx>(
         i64_t.fn_type(&[i32_t.into(), ptr_t.into(), i64_t.into()], false),
         None,
     );
-    let alloc_fns =
-        alloc::emit_allocator_fns(ctx, &module, &builder, malloc, realloc, free, llvm_trap)?;
+    let alloc_fns = alloc::emit_allocator_fns(
+        ctx,
+        &module,
+        &builder,
+        malloc,
+        realloc,
+        free,
+        llvm_trap,
+        count_allocs,
+    )?;
     let sync_fns = sync::emit_sync_fns(ctx, &module, &builder, malloc, free, llvm_trap)?;
     let pool_fns = par::declare_pool_fns(ctx, &module);
 

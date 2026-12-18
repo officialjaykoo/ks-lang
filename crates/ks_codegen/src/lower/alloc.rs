@@ -17,8 +17,8 @@ pub(super) struct AllocFns<'ctx> {
     pub(super) alloc: FunctionValue<'ctx>,
     pub(super) realloc: FunctionValue<'ctx>,
     pub(super) dealloc: FunctionValue<'ctx>,
-    pub(super) alloc_calls: inkwell::values::GlobalValue<'ctx>,
-    pub(super) dealloc_calls: inkwell::values::GlobalValue<'ctx>,
+    pub(super) alloc_calls: Option<inkwell::values::GlobalValue<'ctx>>,
+    pub(super) dealloc_calls: Option<inkwell::values::GlobalValue<'ctx>>,
 }
 
 pub(super) fn emit_allocator_fns<'ctx>(
@@ -29,17 +29,23 @@ pub(super) fn emit_allocator_fns<'ctx>(
     realloc: FunctionValue<'ctx>,
     free: FunctionValue<'ctx>,
     llvm_trap: FunctionValue<'ctx>,
+    count_allocs: bool,
 ) -> Result<AllocFns<'ctx>, CodegenError> {
     let ptr_t = ctx.ptr_type(AddressSpace::default());
     let i64_t = ctx.i64_type();
     let void_t = ctx.void_type();
 
-    let alloc_calls = module.add_global(i64_t, None, "__ks_alloc_calls");
-    alloc_calls.set_linkage(Linkage::Internal);
-    alloc_calls.set_initializer(&i64_t.const_zero());
-    let dealloc_calls = module.add_global(i64_t, None, "__ks_dealloc_calls");
-    dealloc_calls.set_linkage(Linkage::Internal);
-    dealloc_calls.set_initializer(&i64_t.const_zero());
+    let (alloc_calls, dealloc_calls) = if count_allocs {
+        let ac = module.add_global(i64_t, None, "__ks_alloc_calls");
+        ac.set_linkage(Linkage::Internal);
+        ac.set_initializer(&i64_t.const_zero());
+        let dc = module.add_global(i64_t, None, "__ks_dealloc_calls");
+        dc.set_linkage(Linkage::Internal);
+        dc.set_initializer(&i64_t.const_zero());
+        (Some(ac), Some(dc))
+    } else {
+        (None, None)
+    };
 
     // __ks_alloc(size: i64, align: i64) -> ptr
     // Fast path for align <= 16: direct malloc(size).
@@ -76,14 +82,16 @@ pub(super) fn emit_allocator_fns<'ctx>(
         builder.build_return(Some(&dangling)).map_err(b_err)?;
 
         builder.position_at_end(nonzero_bb);
-        let _ = builder
-            .build_atomicrmw(
-                inkwell::AtomicRMWBinOp::Add,
-                alloc_calls.as_pointer_value(),
-                i64_t.const_int(1, false),
-                inkwell::AtomicOrdering::Monotonic,
-            )
-            .map_err(b_err)?;
+        if let Some(ac) = alloc_calls {
+            let _ = builder
+                .build_atomicrmw(
+                    inkwell::AtomicRMWBinOp::Add,
+                    ac.as_pointer_value(),
+                    i64_t.const_int(1, false),
+                    inkwell::AtomicOrdering::Monotonic,
+                )
+                .map_err(b_err)?;
+        }
         let is_over = builder
             .build_int_compare(IntPredicate::UGT, align, i64_t.const_int(16, false), "is_over")
             .map_err(b_err)?;
@@ -179,14 +187,16 @@ pub(super) fn emit_allocator_fns<'ctx>(
             .map_err(b_err)?;
 
         builder.position_at_end(do_free);
-        let _ = builder
-            .build_atomicrmw(
-                inkwell::AtomicRMWBinOp::Add,
-                dealloc_calls.as_pointer_value(),
-                i64_t.const_int(1, false),
-                inkwell::AtomicOrdering::Monotonic,
-            )
-            .map_err(b_err)?;
+        if let Some(dc) = dealloc_calls {
+            let _ = builder
+                .build_atomicrmw(
+                    inkwell::AtomicRMWBinOp::Add,
+                    dc.as_pointer_value(),
+                    i64_t.const_int(1, false),
+                    inkwell::AtomicOrdering::Monotonic,
+                )
+                .map_err(b_err)?;
+        }
         let is_over = builder
             .build_int_compare(IntPredicate::UGT, align, i64_t.const_int(16, false), "is_over")
             .map_err(b_err)?;
@@ -396,26 +406,34 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::AllocCount => {
-                let inst = self
-                    .builder
-                    .build_load(i64_t, self.alloc_fns.alloc_calls.as_pointer_value(), "acnt")
-                    .map_err(b_err)?;
-                let iv = inst.as_instruction_value().unwrap();
-                let _ = iv.set_alignment(8);
-                iv.set_atomic_ordering(inkwell::AtomicOrdering::Acquire)
-                    .map_err(b_err)?;
-                Ok(Some(inst))
+                if let Some(ac) = self.alloc_fns.alloc_calls {
+                    let inst = self
+                        .builder
+                        .build_load(i64_t, ac.as_pointer_value(), "acnt")
+                        .map_err(b_err)?;
+                    let iv = inst.as_instruction_value().unwrap();
+                    let _ = iv.set_alignment(8);
+                    iv.set_atomic_ordering(inkwell::AtomicOrdering::Acquire)
+                        .map_err(b_err)?;
+                    Ok(Some(inst))
+                } else {
+                    Ok(Some(i64_t.const_zero().into()))
+                }
             }
             Builtin::DeallocCount => {
-                let inst = self
-                    .builder
-                    .build_load(i64_t, self.alloc_fns.dealloc_calls.as_pointer_value(), "dcnt")
-                    .map_err(b_err)?;
-                let iv = inst.as_instruction_value().unwrap();
-                let _ = iv.set_alignment(8);
-                iv.set_atomic_ordering(inkwell::AtomicOrdering::Acquire)
-                    .map_err(b_err)?;
-                Ok(Some(inst))
+                if let Some(dc) = self.alloc_fns.dealloc_calls {
+                    let inst = self
+                        .builder
+                        .build_load(i64_t, dc.as_pointer_value(), "dcnt")
+                        .map_err(b_err)?;
+                    let iv = inst.as_instruction_value().unwrap();
+                    let _ = iv.set_alignment(8);
+                    iv.set_atomic_ordering(inkwell::AtomicOrdering::Acquire)
+                        .map_err(b_err)?;
+                    Ok(Some(inst))
+                } else {
+                    Ok(Some(i64_t.const_zero().into()))
+                }
             }
             Builtin::MemAlloc(ty) => {
                 let HirArg::Value(cnt_e) = &args[0] else {

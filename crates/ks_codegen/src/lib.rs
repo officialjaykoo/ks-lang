@@ -157,16 +157,28 @@ pub fn emit_module(
     module_name: &str,
     obj_path: &Path,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, false)
+    emit_module_inner(hir, module_name, obj_path, false, false)
 }
 
-/// Same as [`emit_module`], but emits a test runner `main` executing all `@test` functions.
+/// Same as [`emit_module`], with explicit control over allocation counters.
+pub fn emit_module_with_opts(
+    hir: &HirModule,
+    module_name: &str,
+    obj_path: &Path,
+    test_mode: bool,
+    count_allocs: bool,
+) -> Result<SmokeOutput, CodegenError> {
+    emit_module_inner(hir, module_name, obj_path, test_mode, count_allocs)
+}
+
+/// Same as [`emit_module`], but emits a test runner `main` executing all `@test` functions
+/// (with allocation counters enabled).
 pub fn emit_test_module(
     hir: &HirModule,
     module_name: &str,
     obj_path: &Path,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, true)
+    emit_module_inner(hir, module_name, obj_path, true, true)
 }
 
 fn emit_module_inner(
@@ -174,9 +186,10 @@ fn emit_module_inner(
     module_name: &str,
     obj_path: &Path,
     test_mode: bool,
+    count_allocs: bool,
 ) -> Result<SmokeOutput, CodegenError> {
     let ctx = Context::create();
-    let module = lower::build_module(&ctx, hir, module_name, test_mode)?;
+    let module = lower::build_module(&ctx, hir, module_name, test_mode, count_allocs)?;
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
     let features = TargetMachine::get_host_cpu_features()
