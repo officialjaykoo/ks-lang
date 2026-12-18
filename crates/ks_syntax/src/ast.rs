@@ -308,6 +308,7 @@ pub struct ClosureCapture {
 
 #[derive(Debug, Clone)]
 pub struct ClosureParam {
+    pub is_inout: bool,
     pub name: String,
     pub ty: Option<TypeExpr>,
     pub span: Span,

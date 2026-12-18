@@ -430,6 +430,9 @@ pub enum Builtin {
     BitOrU8,
     BitShlU8,
     BitShrU8,
+    BitAndBool,
+    BitOrBool,
+    BoolToU8,
     Abort,
     // Formatting & CLI args intrinsics (Stage 2 M3)
     FmtF64Buf,
@@ -575,6 +578,12 @@ pub enum HirExprKind {
     /// Spawns a task onto a `task_group` running on the shared work-stealing pool.
     TaskGroupSpawn {
         group_expr: Box<HirExpr>,
+        closure_id: usize,
+        closure_expr: Box<HirExpr>,
+    },
+    /// In-place mutable access to `MutexGuard[T]` / `RwLockWriteGuard[T]` data via `with_mut(fn(inout T) -> R)`.
+    GuardWithMut {
+        guard_expr: Box<HirExpr>,
         closure_id: usize,
         closure_expr: Box<HirExpr>,
     },

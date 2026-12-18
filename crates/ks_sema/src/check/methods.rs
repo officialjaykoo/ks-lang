@@ -858,7 +858,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         // 5. Numeric conversion methods (SPEC §3: to_T, try_to_T, wrapping_to_T, truncated_to_T)
-        if let Some((mode, to)) = parse_numeric_cast(method) {
+        if let Some((mode, to)) = parse_numeric_cast(method)
+            && !(method == "to_u8" && matches!(self.peek_expr_type(base), Ok(Ty::Bool)))
+        {
             return self.check_numeric_cast(base, method, mode, to, args, span);
         }
 
@@ -1108,6 +1110,77 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     closure_expr: Box::new(c_expr),
                 },
                 ty: Ty::Unit,
+                span,
+            });
+        }
+
+        // Direct in-place mutable access on `MutexGuard[T]` / `RwLockWriteGuard[T]`:
+        // `g.with_mut(fn(inout x) { ... })` — zero moves, zero drop checks in the critical section.
+        if method == "with_mut"
+            && let Ty::Struct(sid) = recv_ty
+            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
+            && matches!(
+                self.mono.struct_origin[sid].1.as_str(),
+                "MutexGuard" | "RwLockWriteGuard"
+            )
+        {
+            if args.len() != 1 {
+                return Err(err(
+                    format!("`with_mut` expects 1 closure argument, got {}", args.len()),
+                    span,
+                ));
+            }
+            if let Some(root_lid) = try_expr_root_local(base, self) {
+                if !self.locals[root_lid].mutable {
+                    return Err(err(
+                        format!(
+                            "cannot mutate through immutable `{}`; declare the guard with `var`",
+                            self.locals[root_lid].name
+                        ),
+                        base.span,
+                    ));
+                }
+            }
+            let guard_expr = self.check_expr(base, None)?;
+            let inner_ty = self.mono.struct_origin[sid].2[0].clone();
+            let ExprKind::Closure {
+                captures,
+                params,
+                ret_ty,
+                body,
+            } = &args[0].expr.kind
+            else {
+                return Err(err(
+                    "`with_mut` expects a closure `fn(inout x) { ... }`",
+                    args[0].span,
+                ));
+            };
+            if params.len() != 1 || !params[0].is_inout {
+                return Err(err(
+                    "`with_mut` expects a 1-parameter `inout` closure, e.g. `fn(inout x) { ... }`",
+                    args[0].span,
+                ));
+            }
+            let c_expr = self.check_closure_with_param_hints(
+                captures,
+                params,
+                ret_ty.as_ref(),
+                body,
+                &[inner_ty],
+                expected,
+                args[0].span,
+            )?;
+            let Ty::Closure(cid) = c_expr.ty else {
+                unreachable!()
+            };
+            let ret_t = self.mono.closures[cid].ret_ty.clone();
+            return Ok(HirExpr {
+                kind: HirExprKind::GuardWithMut {
+                    guard_expr: Box::new(guard_expr),
+                    closure_id: cid,
+                    closure_expr: Box::new(c_expr),
+                },
+                ty: ret_t,
                 span,
             });
         }

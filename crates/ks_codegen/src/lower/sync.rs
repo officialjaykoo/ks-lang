@@ -1090,4 +1090,54 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.builder.position_at_end(merge);
         Ok(())
     }
+
+    pub(super) fn lower_guard_with_mut(
+        &mut self,
+        guard_expr: &'a HirExpr,
+        closure_id: usize,
+        closure_expr: &'a HirExpr,
+        ret_ty: &Ty,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let g_val = self.lower_expr(guard_expr)?.unwrap().into_struct_value();
+        // Field 1 of MutexGuard[T] / RwLockWriteGuard[T] is `data: usize`.
+        let data_addr = self
+            .builder
+            .build_extract_value(g_val, 1, "gm.addr")
+            .map_err(b_err)?
+            .into_int_value();
+        let data_ptr = self
+            .builder
+            .build_int_to_ptr(data_addr, ptr_t, "gm.p")
+            .map_err(b_err)?;
+
+        let cls = &self.hir.closures[closure_id];
+        let env_ty = self.struct_types[cls.env_struct_id];
+        let env_alloca = self.build_entry_alloca(env_ty.into(), "gm.env")?;
+        self.lower_expr_into(closure_expr, env_alloca)?;
+
+        let call_fn = self.fn_values[cls.call_fn_id];
+        if ret_ty.is_aggregate() {
+            let sret_ty = self.lower_ty(ret_ty);
+            let sret_slot = self.build_entry_alloca(sret_ty, "gm.sret")?;
+            self.builder
+                .build_call(
+                    call_fn,
+                    &[sret_slot.into(), env_alloca.into(), data_ptr.into()],
+                    "",
+                )
+                .map_err(b_err)?;
+            let loaded = self
+                .builder
+                .build_load(sret_ty, sret_slot, "gm.res")
+                .map_err(b_err)?;
+            Ok(Some(loaded))
+        } else {
+            let call = self
+                .builder
+                .build_call(call_fn, &[env_alloca.into(), data_ptr.into()], "")
+                .map_err(b_err)?;
+            Ok(call.try_as_basic_value().basic())
+        }
+    }
 }

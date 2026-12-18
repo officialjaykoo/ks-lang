@@ -39,6 +39,9 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__bit_or_u8"
             | "__bit_shl_u8"
             | "__bit_shr_u8"
+            | "__bit_and_bool"
+            | "__bit_or_bool"
+            | "__bool_to_u8"
             | "__abort"
             | "__fmt_f64_buf"
             | "__io_argc"
@@ -302,6 +305,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             "__bit_and_u8" => (
                 HirCallee::Builtin(Builtin::BitAndU8),
                 vec![(ParamConv::Let, Ty::U8), (ParamConv::Let, Ty::U8)],
+                Ty::U8,
+            ),
+            "__bit_and_bool" => (
+                HirCallee::Builtin(Builtin::BitAndBool),
+                vec![(ParamConv::Let, Ty::Bool), (ParamConv::Let, Ty::Bool)],
+                Ty::Bool,
+            ),
+            "__bit_or_bool" => (
+                HirCallee::Builtin(Builtin::BitOrBool),
+                vec![(ParamConv::Let, Ty::Bool), (ParamConv::Let, Ty::Bool)],
+                Ty::Bool,
+            ),
+            "__bool_to_u8" => (
+                HirCallee::Builtin(Builtin::BoolToU8),
+                vec![(ParamConv::Let, Ty::Bool)],
                 Ty::U8,
             ),
             "__bit_or_u8" => (

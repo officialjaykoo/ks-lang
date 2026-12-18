@@ -1,9 +1,11 @@
 /*
- * KS-Lang Shared Work-Stealing Thread Pool Runtime (Stage 2, Milestone 7)
+ * KS-Lang Shared Work-Stealing Thread Pool Runtime (Stage 2)
  *
  * Implements a lazily-started Chase-Lev work-stealing pool backing `par for`,
- * parallel reductions, and `task_group`. Portable across Windows x64 (Win32
- * SRWLOCK + CONDITION_VARIABLE + CreateThread) and Linux x64 (POSIX pthreads).
+ * parallel reductions, and `task_group`, with Rayon/Tzannes-style adaptive
+ * lazy binary splitting and fast spin-before-sleep wakeups.
+ * Portable across Windows x64 (Win32 SRWLOCK + CONDITION_VARIABLE + CreateThread)
+ * and Linux x64 (POSIX pthreads).
  */
 
 #include <stdatomic.h>
@@ -23,6 +25,22 @@
 #define KS_MAX_WORKERS 128
 #define KS_DEQUE_CAP 4096
 #define KS_DEQUE_MASK (KS_DEQUE_CAP - 1)
+
+static inline void ks_cpu_relax(void) {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+    __asm__ __volatile__("pause" ::: "memory");
+#elif defined(__aarch64__)
+    __asm__ __volatile__("yield" ::: "memory");
+#endif
+}
+
+static inline void ks_thread_yield(void) {
+#ifdef _WIN32
+    SwitchToThread();
+#else
+    sched_yield();
+#endif
+}
 
 typedef struct {
     void (*fn)(void *);
@@ -92,7 +110,9 @@ typedef struct {
     KsDeque deques[KS_MAX_WORKERS];
     uint64_t num_workers; /* total participants including main thread = worker 0 */
     atomic_int started;
-    atomic_int_fast64_t queued_tasks;
+    _Alignas(64) atomic_int_fast64_t queued_tasks;
+    _Alignas(64) atomic_int_fast64_t idle_workers;
+    _Alignas(64) atomic_int_fast64_t sleeping_workers;
     atomic_uint_fast64_t configured_threads;
 #ifdef _WIN32
     SRWLOCK init_lock;
@@ -157,7 +177,12 @@ uint64_t __ks_pool_num_threads(void) {
     return ks_effective_threads();
 }
 
-static void ks_pool_wake_one(void) {
+/* Fast-path wake: skip kernel CV/mutex entirely when no workers are sleeping. */
+static inline void ks_pool_wake_one_if_sleeping(void) {
+    atomic_thread_fence(memory_order_seq_cst);
+    if (atomic_load_explicit(&g_pool.sleeping_workers, memory_order_relaxed) <= 0) {
+        return;
+    }
 #ifdef _WIN32
     AcquireSRWLockExclusive(&g_pool.wake_lock);
     WakeConditionVariable(&g_pool.wake_cv);
@@ -165,18 +190,6 @@ static void ks_pool_wake_one(void) {
 #else
     pthread_mutex_lock(&g_pool.wake_lock);
     pthread_cond_signal(&g_pool.wake_cv);
-    pthread_mutex_unlock(&g_pool.wake_lock);
-#endif
-}
-
-static void ks_pool_wake_all(void) {
-#ifdef _WIN32
-    AcquireSRWLockExclusive(&g_pool.wake_lock);
-    WakeAllConditionVariable(&g_pool.wake_cv);
-    ReleaseSRWLockExclusive(&g_pool.wake_lock);
-#else
-    pthread_mutex_lock(&g_pool.wake_lock);
-    pthread_cond_broadcast(&g_pool.wake_cv);
     pthread_mutex_unlock(&g_pool.wake_lock);
 #endif
 }
@@ -210,7 +223,7 @@ static void ks_pool_submit(KsTask t) {
     if (wid < 0 || (uint64_t)wid >= g_pool.num_workers) wid = 0;
     if (ks_deque_push(&g_pool.deques[wid], t)) {
         atomic_fetch_add_explicit(&g_pool.queued_tasks, 1, memory_order_release);
-        ks_pool_wake_one();
+        ks_pool_wake_one_if_sleeping();
     } else {
         /* Deque full: execute inline so we never drop work or deadlock. */
         t.fn(t.arg);
@@ -222,17 +235,36 @@ static void ks_worker_loop(int64_t id) {
     t_rng = 0x9e3779b97f4a7c15ULL ^ ((uint64_t)id * 0xbf58476d1ce4e5b9ULL);
     for (;;) {
         KsTask task;
-        int spun = 0;
-        while (!ks_pool_try_pop_or_steal(id, &task)) {
-            if (spun < 64) {
-                spun++;
-#ifdef _WIN32
-                SwitchToThread();
-#else
-                sched_yield();
-#endif
-                continue;
+        if (ks_pool_try_pop_or_steal(id, &task)) {
+            task.fn(task.arg);
+            continue;
+        }
+
+        /* Mark worker idle so active workers can adaptively split work for us. */
+        atomic_fetch_add_explicit(&g_pool.idle_workers, 1, memory_order_relaxed);
+        int found = 0;
+
+        /* Phase 1: short PAUSE spin (absorbs short inter-barrier gaps with zero syscalls). */
+        for (int spin = 0; spin < 128; spin++) {
+            ks_cpu_relax();
+            if (ks_pool_try_pop_or_steal(id, &task)) {
+                found = 1;
+                break;
             }
+        }
+        /* Phase 2: brief yield spin before sleeping on the OS condition variable. */
+        if (!found) {
+            for (int y = 0; y < 32; y++) {
+                ks_thread_yield();
+                if (ks_pool_try_pop_or_steal(id, &task)) {
+                    found = 1;
+                    break;
+                }
+            }
+        }
+        /* Phase 3: park on condition variable (Dekker-ordered against submit). */
+        while (!found) {
+            atomic_fetch_add_explicit(&g_pool.sleeping_workers, 1, memory_order_seq_cst);
 #ifdef _WIN32
             AcquireSRWLockExclusive(&g_pool.wake_lock);
             while (atomic_load_explicit(&g_pool.queued_tasks, memory_order_acquire) <= 0) {
@@ -246,8 +278,13 @@ static void ks_worker_loop(int64_t id) {
             }
             pthread_mutex_unlock(&g_pool.wake_lock);
 #endif
-            spun = 0;
+            atomic_fetch_sub_explicit(&g_pool.sleeping_workers, 1, memory_order_relaxed);
+            if (ks_pool_try_pop_or_steal(id, &task)) {
+                found = 1;
+            }
         }
+
+        atomic_fetch_sub_explicit(&g_pool.idle_workers, 1, memory_order_relaxed);
         task.fn(task.arg);
     }
 }
@@ -301,38 +338,128 @@ static void ks_pool_ensure_started(void) {
 #endif
 }
 
+static void ks_help_until_done(atomic_int *done) {
+    int64_t self_id = t_worker_id;
+    int spin = 0;
+    while (!atomic_load_explicit(done, memory_order_acquire)) {
+        KsTask task;
+        if (ks_pool_try_pop_or_steal(self_id, &task)) {
+            task.fn(task.arg);
+            spin = 0;
+        } else if (spin < 64) {
+            ks_cpu_relax();
+            spin++;
+        } else {
+            ks_thread_yield();
+        }
+    }
+}
+
 static void ks_help_until_zero(atomic_int_fast64_t *pending) {
     int64_t self_id = t_worker_id;
+    int spin = 0;
     while (atomic_load_explicit(pending, memory_order_acquire) > 0) {
         KsTask task;
         if (ks_pool_try_pop_or_steal(self_id, &task)) {
             task.fn(task.arg);
+            spin = 0;
+        } else if (spin < 64) {
+            ks_cpu_relax();
+            spin++;
         } else {
-#ifdef _WIN32
-            SwitchToThread();
-#else
-            sched_yield();
-#endif
+            ks_thread_yield();
         }
     }
 }
 
 /* -------------------------------------------------------------------------
- * par for (range)
+ * par for (adaptive lazy binary splitting — Rayon / Tzannes et al.)
  * ------------------------------------------------------------------------- */
 
 typedef struct {
     int64_t lo;
     int64_t hi;
+    int64_t min_grain;
+    int64_t splits;
     void (*chunk_fn)(int64_t, int64_t, void *);
     void *env;
-    atomic_int_fast64_t *pending;
-} KsParChunk;
+    atomic_int done;
+} KsParSplit;
 
-static void ks_par_chunk_run(void *p) {
-    KsParChunk *c = (KsParChunk *)p;
-    c->chunk_fn(c->lo, c->hi, c->env);
-    atomic_fetch_sub_explicit(c->pending, 1, memory_order_release);
+static void ks_par_split_exec(
+    int64_t lo,
+    int64_t hi,
+    int64_t min_grain,
+    int64_t splits,
+    void (*chunk_fn)(int64_t, int64_t, void *),
+    void *env
+);
+
+static void ks_par_split_run(void *p) {
+    KsParSplit *s = (KsParSplit *)p;
+    /* Stolen by another worker: refresh split budget if more workers are idle. */
+    int64_t sp = s->splits;
+    if (sp < (int64_t)g_pool.num_workers) {
+        sp = (int64_t)g_pool.num_workers;
+    }
+    ks_par_split_exec(s->lo, s->hi, s->min_grain, sp, s->chunk_fn, s->env);
+    atomic_store_explicit(&s->done, 1, memory_order_release);
+}
+
+static void ks_par_split_exec(
+    int64_t lo,
+    int64_t hi,
+    int64_t min_grain,
+    int64_t splits,
+    void (*chunk_fn)(int64_t, int64_t, void *),
+    void *env
+) {
+    while (hi - lo > min_grain) {
+        if (splits <= 0) {
+            if (atomic_load_explicit(&g_pool.idle_workers, memory_order_relaxed) > 0) {
+                splits = (int64_t)g_pool.num_workers;
+            } else {
+                break;
+            }
+        }
+        int64_t mid = lo + (hi - lo) / 2;
+        KsParSplit right;
+        right.lo = mid;
+        right.hi = hi;
+        right.min_grain = min_grain;
+        right.splits = splits / 2;
+        right.chunk_fn = chunk_fn;
+        right.env = env;
+        atomic_init(&right.done, 0);
+
+        int64_t wid = t_worker_id;
+        if (wid < 0 || (uint64_t)wid >= g_pool.num_workers) wid = 0;
+        KsTask t = { ks_par_split_run, &right };
+        if (ks_deque_push(&g_pool.deques[wid], t)) {
+            atomic_fetch_add_explicit(&g_pool.queued_tasks, 1, memory_order_release);
+            ks_pool_wake_one_if_sleeping();
+
+            ks_par_split_exec(lo, mid, min_grain, splits / 2, chunk_fn, env);
+
+            KsTask popped;
+            if (ks_deque_pop(&g_pool.deques[wid], &popped)) {
+                atomic_fetch_sub_explicit(&g_pool.queued_tasks, 1, memory_order_relaxed);
+                if (popped.arg == &right) {
+                    /* Right half was not stolen: continue iteratively on [mid, hi). */
+                    lo = mid;
+                    splits = splits / 2;
+                    continue;
+                }
+                popped.fn(popped.arg);
+            }
+            /* Right half was stolen: help-steal until thief finishes it. */
+            ks_help_until_done(&right.done);
+            return;
+        } else {
+            break;
+        }
+    }
+    chunk_fn(lo, hi, env);
 }
 
 void __ks_par_for(
@@ -345,69 +472,127 @@ void __ks_par_for(
     if (end <= start) return;
     int64_t total = end - start;
     uint64_t nt = ks_effective_threads();
-    if (nt <= 1 || total <= 1 || (grain > 0 && total <= grain)) {
+    int64_t min_grain = grain > 0 ? grain : 1;
+    if (nt <= 1 || total <= min_grain) {
         chunk_fn(start, end, env);
         return;
     }
     ks_pool_ensure_started();
-    int64_t g = grain > 0 ? grain : (total / (int64_t)(nt * 4));
-    if (g < 1) g = 1;
-    int64_t num_chunks = (total + g - 1) / g;
-    int64_t max_chunks = (int64_t)(nt * 8);
-    if (num_chunks > max_chunks) {
-        num_chunks = max_chunks;
-        g = (total + num_chunks - 1) / num_chunks;
-    }
-
-    KsParChunk stack_chunks[256];
-    KsParChunk *chunks = num_chunks <= 256
-        ? stack_chunks
-        : (KsParChunk *)malloc((size_t)num_chunks * sizeof(KsParChunk));
-    atomic_int_fast64_t pending;
-    atomic_init(&pending, num_chunks - 1);
-
-    /* Submit chunks 1..num_chunks-1 to the pool; run chunk 0 on the calling thread. */
-    for (int64_t k = 1; k < num_chunks; k++) {
-        int64_t lo = start + k * g;
-        int64_t hi = lo + g;
-        if (hi > end) hi = end;
-        chunks[k].lo = lo;
-        chunks[k].hi = hi;
-        chunks[k].chunk_fn = chunk_fn;
-        chunks[k].env = env;
-        chunks[k].pending = &pending;
-        KsTask t = { ks_par_chunk_run, &chunks[k] };
-        ks_pool_submit(t);
-    }
-    if (num_chunks > 2) {
-        ks_pool_wake_all();
-    }
-
-    int64_t hi0 = start + g;
-    if (hi0 > end) hi0 = end;
-    chunk_fn(start, hi0, env);
-    ks_help_until_zero(&pending);
-
-    if (chunks != stack_chunks) free(chunks);
+    int64_t init_splits = (int64_t)(nt * 2);
+    ks_par_split_exec(start, end, min_grain, init_splits, chunk_fn, env);
 }
 
 /* -------------------------------------------------------------------------
- * par for reduce
+ * par for reduce (adaptive lazy binary splitting with deterministic combine)
  * ------------------------------------------------------------------------- */
 
 typedef struct {
     int64_t lo;
     int64_t hi;
+    int64_t min_grain;
+    int64_t splits;
     void (*chunk_fn)(int64_t, int64_t, void *, void *);
+    void (*combine_fn)(void *, void *);
     void *env;
     void *acc_slot;
-    atomic_int_fast64_t *pending;
-} KsReduceChunk;
+    uint64_t acc_size;
+    atomic_int done;
+} KsReduceSplit;
 
-static void ks_reduce_chunk_run(void *p) {
-    KsReduceChunk *c = (KsReduceChunk *)p;
-    c->chunk_fn(c->lo, c->hi, c->env, c->acc_slot);
-    atomic_fetch_sub_explicit(c->pending, 1, memory_order_release);
+static void ks_reduce_split_exec(
+    int64_t lo,
+    int64_t hi,
+    int64_t min_grain,
+    int64_t splits,
+    void (*chunk_fn)(int64_t, int64_t, void *, void *),
+    void (*combine_fn)(void *, void *),
+    void *env,
+    void *out_acc,
+    uint64_t acc_size
+);
+
+static void ks_reduce_split_run(void *p) {
+    KsReduceSplit *s = (KsReduceSplit *)p;
+    int64_t sp = s->splits;
+    if (sp < (int64_t)g_pool.num_workers) {
+        sp = (int64_t)g_pool.num_workers;
+    }
+    ks_reduce_split_exec(
+        s->lo, s->hi, s->min_grain, sp,
+        s->chunk_fn, s->combine_fn, s->env, s->acc_slot, s->acc_size
+    );
+    atomic_store_explicit(&s->done, 1, memory_order_release);
+}
+
+static void ks_reduce_split_exec(
+    int64_t lo,
+    int64_t hi,
+    int64_t min_grain,
+    int64_t splits,
+    void (*chunk_fn)(int64_t, int64_t, void *, void *),
+    void (*combine_fn)(void *, void *),
+    void *env,
+    void *out_acc,
+    uint64_t acc_size
+) {
+    if (hi - lo > min_grain) {
+        if (splits <= 0 && atomic_load_explicit(&g_pool.idle_workers, memory_order_relaxed) > 0) {
+            splits = (int64_t)g_pool.num_workers;
+        }
+        if (splits > 0) {
+            int64_t mid = lo + (hi - lo) / 2;
+            _Alignas(16) uint8_t stack_acc[64];
+            void *right_acc = acc_size <= 64 ? (void *)stack_acc : malloc((size_t)acc_size);
+
+            KsReduceSplit right;
+            right.lo = mid;
+            right.hi = hi;
+            right.min_grain = min_grain;
+            right.splits = splits / 2;
+            right.chunk_fn = chunk_fn;
+            right.combine_fn = combine_fn;
+            right.env = env;
+            right.acc_slot = right_acc;
+            right.acc_size = acc_size;
+            atomic_init(&right.done, 0);
+
+            int64_t wid = t_worker_id;
+            if (wid < 0 || (uint64_t)wid >= g_pool.num_workers) wid = 0;
+            KsTask t = { ks_reduce_split_run, &right };
+            if (ks_deque_push(&g_pool.deques[wid], t)) {
+                atomic_fetch_add_explicit(&g_pool.queued_tasks, 1, memory_order_release);
+                ks_pool_wake_one_if_sleeping();
+
+                ks_reduce_split_exec(
+                    lo, mid, min_grain, splits / 2,
+                    chunk_fn, combine_fn, env, out_acc, acc_size
+                );
+
+                KsTask popped;
+                if (ks_deque_pop(&g_pool.deques[wid], &popped)) {
+                    atomic_fetch_sub_explicit(&g_pool.queued_tasks, 1, memory_order_relaxed);
+                    if (popped.arg == &right) {
+                        ks_reduce_split_exec(
+                            mid, hi, min_grain, splits / 2,
+                            chunk_fn, combine_fn, env, right_acc, acc_size
+                        );
+                    } else {
+                        popped.fn(popped.arg);
+                        ks_help_until_done(&right.done);
+                    }
+                } else {
+                    ks_help_until_done(&right.done);
+                }
+
+                /* Deterministic left-to-right combine. */
+                combine_fn(out_acc, right_acc);
+                if (right_acc != (void *)stack_acc) free(right_acc);
+                return;
+            }
+            if (right_acc != (void *)stack_acc) free(right_acc);
+        }
+    }
+    chunk_fn(lo, hi, env, out_acc);
 }
 
 void __ks_par_reduce(
@@ -423,58 +608,17 @@ void __ks_par_reduce(
     if (end <= start) return;
     int64_t total = end - start;
     uint64_t nt = ks_effective_threads();
-    if (nt <= 1 || total <= 1 || (grain > 0 && total <= grain)) {
+    int64_t min_grain = grain > 0 ? grain : 1;
+    if (nt <= 1 || total <= min_grain) {
         chunk_fn(start, end, env, out_acc);
         return;
     }
     ks_pool_ensure_started();
-    int64_t g = grain > 0 ? grain : (total / (int64_t)(nt * 4));
-    if (g < 1) g = 1;
-    int64_t num_chunks = (total + g - 1) / g;
-    int64_t max_chunks = (int64_t)(nt * 8);
-    if (num_chunks > max_chunks) {
-        num_chunks = max_chunks;
-        g = (total + num_chunks - 1) / num_chunks;
-    }
-
-    uint64_t stride = acc_size < 8 ? 8 : ((acc_size + 7) & ~7ULL);
-    uint8_t *acc_buf = (uint8_t *)malloc((size_t)num_chunks * (size_t)stride);
-    KsReduceChunk stack_chunks[256];
-    KsReduceChunk *chunks = num_chunks <= 256
-        ? stack_chunks
-        : (KsReduceChunk *)malloc((size_t)num_chunks * sizeof(KsReduceChunk));
-    atomic_int_fast64_t pending;
-    atomic_init(&pending, num_chunks - 1);
-
-    for (int64_t k = 1; k < num_chunks; k++) {
-        int64_t lo = start + k * g;
-        int64_t hi = lo + g;
-        if (hi > end) hi = end;
-        chunks[k].lo = lo;
-        chunks[k].hi = hi;
-        chunks[k].chunk_fn = chunk_fn;
-        chunks[k].env = env;
-        chunks[k].acc_slot = acc_buf + (size_t)k * (size_t)stride;
-        chunks[k].pending = &pending;
-        KsTask t = { ks_reduce_chunk_run, &chunks[k] };
-        ks_pool_submit(t);
-    }
-    if (num_chunks > 2) {
-        ks_pool_wake_all();
-    }
-
-    int64_t hi0 = start + g;
-    if (hi0 > end) hi0 = end;
-    chunk_fn(start, hi0, env, acc_buf);
-    ks_help_until_zero(&pending);
-
-    /* Deterministic left-to-right combine into out_acc. */
-    for (int64_t k = 0; k < num_chunks; k++) {
-        combine_fn(out_acc, acc_buf + (size_t)k * (size_t)stride);
-    }
-
-    free(acc_buf);
-    if (chunks != stack_chunks) free(chunks);
+    int64_t init_splits = (int64_t)(nt * 2);
+    ks_reduce_split_exec(
+        start, end, min_grain, init_splits,
+        chunk_fn, combine_fn, env, out_acc, acc_size
+    );
 }
 
 /* -------------------------------------------------------------------------

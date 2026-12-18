@@ -27,9 +27,9 @@ fn main() {
                     }
                     let key = op % num_keys
                     var g = map_mu.lock()
-                    var m = g.swap(Map[i64, i64].new())
-                    m.update(key, 0, fn(v) => v + 1)
-                    g.set(move m)
+                    g.with_mut(fn(inout m) {
+                        m.update(key, 0, fn(v) => v + 1)
+                    })
                 }
             })
         }

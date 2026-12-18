@@ -345,6 +345,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 closure_id,
                 closure_expr,
             } => self.lower_task_group_spawn(group_expr, *closure_id, closure_expr),
+            HirExprKind::GuardWithMut {
+                guard_expr,
+                closure_id,
+                closure_expr,
+            } => self.lower_guard_with_mut(guard_expr, *closure_id, closure_expr, &expr.ty),
             HirExprKind::ParFor {
                 start,
                 end,

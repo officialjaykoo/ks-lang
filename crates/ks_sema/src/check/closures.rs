@@ -421,8 +421,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let fn_name = format!("__closure_{closure_id}");
         let mut sig_params = Vec::with_capacity(param_tys.len() + 1);
         sig_params.push((ParamConv::Inout, Ty::Struct(env_struct_id)));
-        for pt in &param_tys {
-            sig_params.push((ParamConv::Let, pt.clone()));
+        for (p, pt) in params.iter().zip(param_tys.iter()) {
+            let conv = if p.is_inout { ParamConv::Inout } else { ParamConv::Let };
+            sig_params.push((conv, pt.clone()));
         }
         let provisional_ret = explicit_ret.clone().unwrap_or(Ty::Unit);
         self.mono.fn_sigs.push(FnSig {
@@ -468,11 +469,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             local_id: env_local,
         });
         for (p, pty) in params.iter().zip(param_tys.iter()) {
-            let is_param_ptr = pty.is_aggregate();
+            let conv = if p.is_inout { ParamConv::Inout } else { ParamConv::Let };
+            let is_param_ptr = p.is_inout || pty.is_aggregate();
             let lid =
-                child.add_local_with_drop(p.name.clone(), pty.clone(), false, is_param_ptr, false);
+                child.add_local_with_drop(p.name.clone(), pty.clone(), p.is_inout, is_param_ptr, false);
             hir_params.push(HirParam {
-                conv: ParamConv::Let,
+                conv,
                 name: p.name.clone(),
                 ty: pty.clone(),
                 local_id: lid,

@@ -110,6 +110,12 @@ impl u8 {
     pub fn shl(self, bits: u8) -> u8 { __bit_shl_u8(self, bits) }
     pub fn shr(self, bits: u8) -> u8 { __bit_shr_u8(self, bits) }
 }
+
+impl bool {
+    pub fn bit_and(self, rhs: bool) -> bool { __bit_and_bool(self, rhs) }
+    pub fn bit_or(self, rhs: bool) -> bool { __bit_or_bool(self, rhs) }
+    pub fn to_u8(self) -> u8 { __bool_to_u8(self) }
+}
 impl Hash for u16 {
     fn hash(self) -> u64 { __hash_mix_u64(self.to_u64()) }
 }

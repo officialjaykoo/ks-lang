@@ -615,3 +615,129 @@ fn main() {
     );
     assert_eq!(out.trim(), "sort-ok");
 }
+
+#[test]
+fn std_sort_randomized_hardening_all_sizes_and_patterns() {
+    let out = run_ks(
+        "std_sort_hardening",
+        r#"
+type Item {
+    key: i64,
+    orig: i64,
+}
+
+fn splitmix(inout s: u64) -> u64 {
+    s = s + 0x9E3779B97F4A7C15u64
+    var z = s
+    z = z.bit_xor(z.shr(30u64)) * 0xBF58476D1CE4E5B9u64
+    z = z.bit_xor(z.shr(27u64)) * 0x94D049BB133111EBu64
+    z.bit_xor(z.shr(31u64))
+}
+
+// Simple O(n^2) stable reference insertion sort.
+fn ref_sort(inout xs: List[i64]) {
+    let n = xs.len()
+    var i: usize = 1usize
+    while i < n {
+        var j = i
+        while j > 0usize && xs[j] < xs[j - 1usize] {
+            xs.swap(j, j - 1usize)
+            j -= 1usize
+        }
+        i += 1usize
+    }
+}
+
+fn verify_case(base: List[i64], do_ref: bool) {
+    let n = base.len()
+    var a = base.copy()
+    var b = base.copy()
+    a.sort_unstable()
+    b.sort()
+    var i: usize = 1usize
+    while i < n {
+        assert(a[i - 1usize] <= a[i])
+        assert(b[i - 1usize] <= b[i])
+        i += 1usize
+    }
+    for k in 0..n {
+        assert(a[k] == b[k])
+    }
+    if do_ref {
+        var r = base.copy()
+        ref_sort(&r)
+        for k in 0..n {
+            assert(a[k] == r[k])
+        }
+    }
+}
+
+fn test_size(n: usize, inout rng: u64, do_ref: bool) {
+    // Pattern 0: random
+    var p0 = List[i64].with_capacity(n)
+    for _ in 0..n { p0.push((splitmix(&rng) % 10000u64).wrapping_to_i64() - 5000) }
+    verify_case(p0, do_ref)
+
+    // Pattern 1: sorted
+    var p1 = List[i64].with_capacity(n)
+    for i in 0..n { p1.push(i.to_i64()) }
+    verify_case(p1, do_ref)
+
+    // Pattern 2: reversed
+    var p2 = List[i64].with_capacity(n)
+    for i in 0..n { p2.push((n - i).to_i64()) }
+    verify_case(p2, do_ref)
+
+    // Pattern 3: all-equal
+    var p3 = List[i64].with_capacity(n)
+    for _ in 0..n { p3.push(42) }
+    verify_case(p3, do_ref)
+
+    // Pattern 4: few distinct (% 5)
+    var p4 = List[i64].with_capacity(n)
+    for _ in 0..n { p4.push((splitmix(&rng) % 5u64).wrapping_to_i64()) }
+    verify_case(p4, do_ref)
+
+    // Pattern 5: sawtooth (i % 17)
+    var p5 = List[i64].with_capacity(n)
+    for i in 0..n { p5.push((i % 17usize).to_i64()) }
+    verify_case(p5, do_ref)
+
+    // Stability check for `sort_by`
+    var items = List[Item].with_capacity(n)
+    for i in 0..n {
+        items.push(Item(key: (splitmix(&rng) % 7u64).wrapping_to_i64(), orig: i.to_i64()))
+    }
+    items.sort_by(fn(x: Item, y: Item) => x.key < y.key)
+    var j: usize = 1usize
+    while j < n {
+        let prev = items[j - 1usize]
+        let cur = items[j]
+        assert(prev.key <= cur.key)
+        if prev.key == cur.key {
+            assert(prev.orig < cur.orig)
+        }
+        j += 1usize
+    }
+}
+
+fn main() {
+    var rng: u64 = 0xCAFEBABE12345678u64
+    // Exhaustive sizes 0..=130 (covers 0, 1, 24, 64, 128 and every boundary around them)
+    for sz in 0usize..131usize {
+        test_size(sz, &rng, true)
+    }
+    // Larger sizes around block boundaries (128, 192, 256, 384, 512, 1024)
+    let big: Array[usize, 12] = [
+        131usize, 150usize, 191usize, 192usize, 193usize, 255usize,
+        256usize, 257usize, 384usize, 511usize, 512usize, 1024usize,
+    ]
+    for k in 0..12 {
+        test_size(big[k], &rng, big[k] <= 257usize)
+    }
+    BlockingIo.new().println("hardening-ok")
+}
+"#,
+    );
+    assert_eq!(out.trim(), "hardening-ok");
+}

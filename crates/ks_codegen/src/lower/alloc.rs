@@ -480,13 +480,23 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_struct_value();
                 Ok(Some(fat.into()))
             }
-            Builtin::BitAndU64 | Builtin::BitAndU8 => {
+            Builtin::BitAndU64 | Builtin::BitAndU8 | Builtin::BitAndBool => {
                 let (l, r) = self.lower_two_ints(args)?;
                 Ok(Some(self.builder.build_and(l, r, "band").map_err(b_err)?.into()))
             }
-            Builtin::BitOrU64 | Builtin::BitOrU8 => {
+            Builtin::BitOrU64 | Builtin::BitOrU8 | Builtin::BitOrBool => {
                 let (l, r) = self.lower_two_ints(args)?;
                 Ok(Some(self.builder.build_or(l, r, "bor").map_err(b_err)?.into()))
+            }
+            Builtin::BoolToU8 => {
+                let HirArg::Value(e) = &args[0] else { unreachable!() };
+                let v = self.lower_expr(e)?.unwrap().into_int_value();
+                Ok(Some(
+                    self.builder
+                        .build_int_z_extend(v, self.ctx.i8_type(), "b2u8")
+                        .map_err(b_err)?
+                        .into(),
+                ))
             }
             Builtin::BitXorU64 => {
                 let (l, r) = self.lower_two_ints(args)?;

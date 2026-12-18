@@ -109,9 +109,9 @@ fn main() {
                     j += 1
                 }
                 var lg = list_mu.lock()
-                var cur = lg.swap(List[i64].new())
-                cur.push(tid)
-                lg.set(move cur)
+                lg.with_mut(fn(inout cur) {
+                    cur.push(tid)
+                })
             })
             t += 1
         }

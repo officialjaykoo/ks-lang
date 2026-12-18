@@ -60,9 +60,9 @@ fn main() {
 
 ## `Mutex[T]` and `RwLock[T]`
 
-`Mutex[T]` provides mutually exclusive access to a `Sendable` value `T`. Calling `mu.lock()` returns a second-class `MutexGuard[T]` that automatically unlocks when it leaves scope (`Drop`). Use `.get()` (for `Copyable` types), `.set(move v)`, `.swap(move v)`, or `.read_with(fn(v: T) -> R)`.
+`Mutex[T]` provides mutually exclusive access to a `Sendable` value `T`. Calling `mu.lock()` returns a second-class `MutexGuard[T]` that automatically unlocks when it leaves scope (`Drop`). Use `.with_mut(fn(inout v) { ... })` for zero-move in-place mutation under the lock, `.get()` (for `Copyable` types), `.set(move v)`, `.swap(move v)`, or `.read_with(fn(v: T) -> R)`.
 
-`RwLock[T]` allows multiple concurrent readers (`rw.read()`) or a single exclusive writer (`rw.write()`), also unlocked automatically via `Drop`.
+`RwLock[T]` allows multiple concurrent readers (`rw.read()`) or a single exclusive writer (`rw.write()`, which also supports `.with_mut(fn(inout v) { ... })`), also unlocked automatically via `Drop`.
 
 ```ks
 fn main() {

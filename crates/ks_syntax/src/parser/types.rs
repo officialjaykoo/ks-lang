@@ -229,6 +229,7 @@ impl Parser {
         self.expect(TokenKind::LParen, "`(`")?;
         let mut params = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+            let is_inout = self.eat(&TokenKind::Inout);
             let (pname, p_start) = self.expect_ident()?;
             let mut p_end = p_start;
             let pty = if self.eat(&TokenKind::Colon) {
@@ -239,6 +240,7 @@ impl Parser {
                 None
             };
             params.push(ClosureParam {
+                is_inout,
                 name: pname,
                 ty: pty,
                 span: p_start.merge(p_end),
