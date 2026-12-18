@@ -389,6 +389,7 @@ pub fn build_module<'ctx>(
         fmt_str_ln: None,
         locals: Vec::new(),
         local_tys: Vec::new(),
+        borrow_ptr_locals: Vec::new(),
         drop_flags: Vec::new(),
         scope_stack: Vec::new(),
         cur_ret_ty: Ty::Unit,
@@ -460,6 +461,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) fmt_str_ln: Option<PointerValue<'ctx>>,
     pub(super) locals: Vec<PointerValue<'ctx>>,
     pub(super) local_tys: Vec<Ty>,
+    pub(super) borrow_ptr_locals: Vec<bool>,
     pub(super) drop_flags: Vec<Option<PointerValue<'ctx>>>,
     pub(super) scope_stack: Vec<ScopeFrame<'a, 'ctx>>,
     pub(super) cur_ret_ty: Ty,
@@ -664,6 +666,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.builder.position_at_end(entry);
         self.locals.clear();
         self.local_tys.clear();
+        self.borrow_ptr_locals.clear();
         self.drop_flags.clear();
         self.scope_stack.clear();
         self.loop_stack.clear();
@@ -690,6 +693,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         for (local_id, local) in f.locals.iter().enumerate() {
             self.local_tys.push(local.ty.clone());
             if let Some(&(p_idx, conv)) = param_map.get(&local_id) {
+                self.borrow_ptr_locals.push(false);
                 let param_val = fn_val.get_nth_param(p_idx as u32).unwrap();
                 if !f.is_c_abi && local.is_param_ptr {
                     self.locals.push(param_val.into_pointer_value());
@@ -712,7 +716,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 } else {
                     self.drop_flags.push(None);
                 }
+            } else if local.is_param_ptr {
+                self.borrow_ptr_locals.push(true);
+                let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+                let ptr = self.builder.build_alloca(ptr_t, &local.name).map_err(b_err)?;
+                self.locals.push(ptr);
+                self.drop_flags.push(None);
             } else {
+                self.borrow_ptr_locals.push(false);
                 let ty = self.lower_ty(&local.ty);
                 let ptr = self.builder.build_alloca(ty, &local.name).map_err(b_err)?;
                 self.locals.push(ptr);
@@ -880,6 +891,7 @@ fn collect_reassigned_roots(
             ks_sema::HirStmt::Let { value, .. } | ks_sema::HirStmt::Expr(value) => {
                 collect_reassigned_in_expr(value, out);
             }
+            ks_sema::HirStmt::BindBorrow { .. } => {}
             ks_sema::HirStmt::For {
                 start, end, body, ..
             } => {

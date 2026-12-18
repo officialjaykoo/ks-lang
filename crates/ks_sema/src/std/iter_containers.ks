@@ -96,7 +96,7 @@ impl Bytes {
     }
 
     pub fn into_iter(sink self) -> ListIntoIter[u8] {
-        let data = self.data
+        let data = List[u8](ptr: self.data.ptr, len: self.data.len, cap: self.data.cap)
         __mem_forget[Bytes](move self)
         data.into_iter()
     }

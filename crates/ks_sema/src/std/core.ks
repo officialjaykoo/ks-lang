@@ -58,6 +58,15 @@ pub fn hash_unseeded_u64(x: u64) -> u64 {
     __folded_mul_u64(x, 0x2d358dccaa6c78a5u64)
 }
 
+pub fn swap[T](inout a: T, inout b: T) {
+    let pa = ptr_of(&a)
+    let pb = ptr_of(&b)
+    let va = __ptr_read[T](pa, 0usize)
+    let vb = __ptr_read[T](pb, 0usize)
+    __ptr_write[T](pa, 0usize, move vb)
+    __ptr_write[T](pb, 0usize, move va)
+}
+
 fn __hash_bytes(ptr: usize, len: usize) -> u64 {
     var h = __folded_mul_u64(__bit_xor_u64(__hash_seed(), len.to_u64()), 0x2d358dccaa6c78a5u64)
     var i: usize = 0usize

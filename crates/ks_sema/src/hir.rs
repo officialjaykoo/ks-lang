@@ -333,6 +333,10 @@ pub enum HirStmt {
         local_id: usize,
         value: HirExpr,
     },
+    BindBorrow {
+        local_id: usize,
+        place: HirPlace,
+    },
     Assign {
         target: HirPlace,
         op: AssignOp,

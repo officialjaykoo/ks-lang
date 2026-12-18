@@ -51,8 +51,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         arms: &'a [HirMatchArm],
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let scr_ty = self.lower_ty(&scrutinee.ty);
-        let scr_slot = self.build_entry_alloca(scr_ty, "match.scr")?;
-        self.lower_expr_into(scrutinee, scr_slot)?;
+        let scr_slot = if let ks_sema::HirExprKind::Place(p) = &scrutinee.kind {
+            self.lower_place_ptr(p)?
+        } else {
+            let slot = self.build_entry_alloca(scr_ty, "match.scr")?;
+            self.lower_expr_into(scrutinee, slot)?;
+            slot
+        };
 
         let fn_val = self.current_fn();
         let merge_bb = self.ctx.append_basic_block(fn_val, "match.merge");

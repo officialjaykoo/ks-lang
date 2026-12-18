@@ -4,23 +4,29 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 3, milestone 2 review (Problem 15 explicit thread control, stderr worker assertion, and clean rerun) is DONE (2026-12-18).**
-  - **Thread control & harness assertion (`crates/ks_sema/src/{hir.rs,check/intrinsics.rs,std/core.ks}`, `crates/ks_codegen/src/lower/alloc.rs`, `bench/struct-buffers/`, `bench/run.ps1`):**
-    - Added `BlockingIo.eprintln(self, s: Str)` (`__io_write_stderr_bytes`, fd 2).
-    - Switched all three Problem 15 binaries (`KS`, `Rust-safe`, `Rust-best`) to explicit CLI `<num_cells> <iters> <threads>` (`par_set_threads(threads)` in KS; `rayon::ThreadPoolBuilder::new().num_threads(threads)` in Rust), printing `workers=<actual>` once to stderr and asserted in `bench/run.ps1` (`workers=1` for 1t, `workers=6` for 6t).
-  - **Clean Problem 15 (`struct-buffers`, `16384 900`, `cell_size = 16`, 78 runs, byte-exact, σ < 5% on both modes):**
-    - **1t (verdict, CLEAN):** KS `1.140 s` (min `1.100`, σ `1.9%`) vs Rust-safe `1.804 s` (min `1.696`, σ `2.9%`; `Rust-best` `1.184 s`) -> **`1.5831× Rust-safe`** (**PASS `>= 1.1×` edge target**, and `1.039×` faster than `Rust-best`).
-    - **6t (reference, CLEAN):** KS `0.666 s` (min `0.628`, σ `4.8%`) vs Rust-safe `0.739 s` (min `0.696`, σ `2.9%`; `Rust-best` `0.683 s`) -> **`1.1097× Rust-safe`**.
-    - Compile / stripped size: KS `1.590 s` (cold `ksc.exe`) / `26,624 B` (`0.08×`) vs Rust-safe `3.841 s` / `340,480 B`.
-  - **`Rust-best` caveat (recorded plainly):** `Rust-best` is **100% safe Rust** — it avoids `vector.memcheck` by manually splitting the 9 `Vec<f64>` fields of `CellState` into 9 separate `&mut [f64]` / `&[f64]` parameters passed to a free function `step_slices(...)`. So a manual safe Rust refactoring can match KS (`1.184 s` vs `1.140 s`), whereas the idiomatic `&mut self` method (`Rust-safe`) pays a `1.58×` penalty because Rust cannot prove disjointness across owned `Vec` fields of `&mut self`.
+- **Stage 3, milestone 3 (3.2 hidden-copy audit + Step 0 doc sync) is DONE (2026-12-18).**
+  - **Step 0 doc sync (`d9dc68f`):** Synced `docs/ROADMAP.md`, `docs/DESIGN.md`, `docs/SCOPE.md`, `docs/BENCH.md`, and `docs/DECISIONS.md` with the 2026-12-18 Stage 3 (edge proof 3.1–3.6, problems 1–17, 1t verdict) and Stage 4 (three real programs) roadmap and targets. Root `README.md` untouched.
+  - **Hidden-copy audit & compiler/stdlib fixes (no benchmark runs in this milestone):**
+    - Audited 26 aggregate-copy patterns in `-O3` LLVM IR (`malloc`, `free`, `llvm.memcpy`, `List__grow`, `Copyable.copy`).
+    - **Fixed 8 avoidable copies / soundness bugs:**
+      1. **Zero-copy `for x in xs.iter()` over non-`Copy` `List[T]`/`Slice[T]`/`SliceMut[T]`** (`ks_sema/src/{hir.rs,comptime.rs,check/stmts.rs}`, `ks_codegen/src/lower/{mod,control,exprs}.rs`): lowered to a borrowed-pointer projection loop (`HirStmt::BindBorrow`), eliminating `SliceIter.next()` per-element deep copy (`malloc=1 free=1 grow=1` -> `0`) and enabling `for r in xs.iter()` even on non-`Copyable` structs.
+      2. **Zero-copy `MutElem[T].with_mut` & `MutElem[T].with_ref`** (`ks_sema/src/check/methods.rs`, `ks_codegen/src/lower/sync.rs`): in-place closure projection over `iter_mut()` elements without `m.get()` deep-copying (`malloc=1 free=1 grow=1` -> `0`).
+      3. **Zero-copy borrowed `match` on places & owned locals** (`ks_sema/src/check/patterns.rs`, `ks_codegen/src/lower/enums.rs`): projected places (`h.opt`, `opts[i]`, `h.res`) now borrow in place (previously failed to compile or deep-copied); owned locals (`match opt`) try borrowing first and only consume if an arm moves a binding (fixing a double-free crash when matching a local `Option[List[i64]]` inside a loop); `lower_match` reads `HirExprKind::Place` directly via `lower_place_ptr` instead of copying into `match.scr`.
+      4. **Disjoint struct-field `inout` projections & `swap[T]`** (`ks_sema/src/check/{moves,methods}.rs`, `std/core.ks`): upgraded `check_exclusivity` to path-aware `PlacePath` disjointness (allowing `&p.a, &p.b` while still rejecting `&p.a, &p.a`, `&p, &p.a`, and `&xs[i], &xs[j]`) and added zero-copy prelude `swap[T](inout a: T, inout b: T)`.
+      5. **Fixed `TupleBinding` double-free bug** (`ks_sema/src/check/stmts.rs`): `let (a, b) = make_pair(...)` on non-`Copy` tuples previously left `tmp_id.needs_drop = true`, double-freeing every tuple element.
+      6. **Fixed stdlib hidden copy + leak in `String.try_from_utf8`, `String.into_bytes`, and `Bytes.into_iter`** (`std/{bytes_string,iter_containers}.ks`): `let data = self.buf; __mem_forget(move self)` previously deep-copied `List[u8]` and leaked the original buffer.
+      7. **Eliminated `List__grow` inside `List.copy()`** (`std/list.ks`): replaced `out.push` with direct `__ptr_write` + `out.len = self.len`, so required copies do exactly 1 `malloc` and 0 `List__grow`.
+      8. **Fixed `check_can_move` gap on `sink` call arguments** (`ks_sema/src/check/methods.rs`): moving a borrowed local via `f(move r)` is now properly rejected.
+    - **Not fixed (documented):** Moving individual fields out of an owned struct (`a = p.a; b = p.b`) still copies because move tracking is whole-local rather than per-field partial moves / struct destructuring.
+    - **IR regression tests (`crates/ksc/tests/stage3_hidden_copy_audit.rs`):** 26 patterns verified in `-O3` IR + runtime execution + 5 negative borrow/exclusivity safety tests. All 17 related tests (`stage3_hidden_copy_audit` 2, `stage2_heap` 11, `stage2_closures_iter` 4) pass.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Stage plan
 
 - **Stage 3 — Edge proof** (verdict at 1 thread; targets: general problems 1t geomean `>= 0.95×`, edge problems each `>= 1.1×` and geomean `>= 1.2×`, no problem below `0.90×`):
   - **3.1 Aliasing** — DONE (`struct-buffers` 15: `1.5831×` 1t clean, `1.1097×` 6t clean).
-  - **3.2 Hidden-copy audit.**
-  - **3.3 Relaxed float + `vector for`** (problems 1, 2, 7 and new 17 float reduction).
+  - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `stage3_hidden_copy_audit` regression suite).
+  - **3.3 Relaxed float + `vector for`** (problems 1, 2, 7 and new 17 float reduction) — NEXT.
   - **3.4 `@soa`** (new 16 particles).
   - **3.5 Region multi-thread.**
   - **3.6 Bring problem 9 (`par-sort`) above `0.90×`.**
@@ -40,6 +46,17 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 3, milestone 3 (3.2 hidden-copy audit) & Step 0 doc sync
+- **Step 0 doc sync (`d9dc68f`):** Updated `docs/ROADMAP.md`, `docs/DESIGN.md`, `docs/SCOPE.md`, `docs/BENCH.md`, and `docs/DECISIONS.md` to match the 2026-12-18 Stage 3 (edge proof 3.1–3.6, problems 1–17, 1t verdict) and Stage 4 (three real programs) plan and targets; left `README.md` untouched.
+- **Hidden-copy audit & fixes (`ks_sema`, `ks_codegen`, `std/`, `tests/stage3_hidden_copy_audit.rs`, no benchmark runs):**
+  - Lowered `for x in xs.iter()` on non-`Copy` `List[T]`/`Slice[T]`/`SliceMut[T]` places to a zero-copy borrowed-pointer projection loop (`HirStmt::BindBorrow`), eliminating per-element `SliceIter.next()` deep copies (`malloc=1 free=1 grow=1` -> `0`).
+  - Added zero-copy `MutElem[T].with_mut` and `MutElem[T].with_ref` (via `HirExprKind::GuardWithMut`), eliminating `m.get()` deep copies in `iter_mut()` loops.
+  - Upgraded `match` on projected places (`h.opt`, `opts[i]`, `h.res`) and non-consuming owned locals (`match opt`) to borrow in place without moving/copying (fixing a double-free crash on local `match` in loops) and updated `lower_match` to use `lower_place_ptr` directly.
+  - Upgraded `check_exclusivity` to path-aware `PlacePath` disjointness (allowing disjoint struct fields `&p.a, &p.b`) and added zero-copy prelude `swap[T](inout a: T, inout b: T)`.
+  - Fixed `TupleBinding` double-free on non-`Copy` tuples, fixed stdlib hidden copy + leak in `String.try_from_utf8` / `String.into_bytes` / `Bytes.into_iter`, removed `List__grow` from `List.copy()`, and added missing `check_can_move` on `sink` call arguments.
+  - Added `crates/ksc/tests/stage3_hidden_copy_audit.rs` covering 26 IR patterns (zero-copy and exact-once required copies) plus 5 borrow/exclusivity safety tests.
+  - Deferred: per-field partial moves out of an owned struct (`a = p.a; b = p.b`) still copy because move tracking is whole-local.
 
 ### 2026-12-18: Stage 3, milestone 2 review — Problem 15 explicit thread control, worker-count assertion, and clean rerun
 - **Thread control & verification (`std/core.ks`, `ks_codegen/src/lower/alloc.rs`, `bench/struct-buffers/`, `bench/run.ps1`):** Added `BlockingIo.eprintln` (fd 2), switched all 3 Problem 15 binaries to explicit `<num_cells> <iters> <threads>` (`par_set_threads` / `rayon::ThreadPoolBuilder`), printed `workers=<N>` once to stderr, and asserted it in `bench/run.ps1`. All 19 related tests (`stage2_heap` 11, `stage2_par_taskgroup` 8) pass.

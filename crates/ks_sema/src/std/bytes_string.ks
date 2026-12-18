@@ -479,9 +479,9 @@ impl String {
         if !ok {
             return Err(Utf8Error.InvalidUtf8)
         }
-        let data = bytes.data
+        let data = List[u8](ptr: bytes.data.ptr, len: bytes.data.len, cap: bytes.data.cap)
         __mem_forget[Bytes](move bytes)
-        Ok(String(buf: data))
+        Ok(String(buf: move data))
     }
 
     pub fn byte_len(self) -> usize {
@@ -517,9 +517,9 @@ impl String {
     }
 
     pub fn into_bytes(sink self) -> Bytes {
-        let data = self.buf
+        let data = List[u8](ptr: self.buf.ptr, len: self.buf.len, cap: self.buf.cap)
         __mem_forget[String](move self)
-        Bytes(data: data)
+        Bytes(data: move data)
     }
 
     pub fn to_string(self) -> String {

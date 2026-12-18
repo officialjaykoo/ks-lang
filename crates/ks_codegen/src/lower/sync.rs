@@ -1115,21 +1115,47 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let g_val = self.lower_expr(guard_expr)?.unwrap().into_struct_value();
-        // Field 1 of MutexGuard[T] / RwLockWriteGuard[T] is `data: usize`.
-        let data_addr = self
-            .builder
-            .build_extract_value(g_val, 1, "gm.addr")
-            .map_err(b_err)?
-            .into_int_value();
-        let data_ptr = self
-            .builder
-            .build_int_to_ptr(data_addr, ptr_t, "gm.p")
-            .map_err(b_err)?;
+        let is_mut_elem = matches!(
+            guard_expr.ty,
+            Ty::Struct(sid) if self.hir.structs[sid].name.starts_with("MutElem__")
+        );
+        let data_ptr = if is_mut_elem {
+            // Field 0 of MutElem[T] is `ptr: *T` (already an LLVM `ptr`).
+            self.builder
+                .build_extract_value(g_val, 0, "me.p")
+                .map_err(b_err)?
+                .into_pointer_value()
+        } else {
+            // Field 1 of MutexGuard[T] / RwLockWriteGuard[T] is `data: usize`.
+            let data_addr = self
+                .builder
+                .build_extract_value(g_val, 1, "gm.addr")
+                .map_err(b_err)?
+                .into_int_value();
+            self.builder
+                .build_int_to_ptr(data_addr, ptr_t, "gm.p")
+                .map_err(b_err)?
+        };
 
         let cls = &self.hir.closures[closure_id];
         let env_ty = self.struct_types[cls.env_struct_id];
         let env_alloca = self.build_entry_alloca(env_ty.into(), "gm.env")?;
         self.lower_expr_into(closure_expr, env_alloca)?;
+
+        let call_hir_fn = &self.hir.functions[cls.call_fn_id];
+        let elem_param = &call_hir_fn.params[1];
+        let elem_arg: inkwell::values::BasicMetadataValueEnum<'ctx> =
+            if matches!(elem_param.conv, ks_syntax::ParamConv::Inout)
+                || elem_param.ty.is_aggregate()
+            {
+                data_ptr.into()
+            } else {
+                let elem_llvm_ty = self.lower_ty(&elem_param.ty);
+                self.builder
+                    .build_load(elem_llvm_ty, data_ptr, "me.v")
+                    .map_err(b_err)?
+                    .into()
+            };
 
         let call_fn = self.fn_values[cls.call_fn_id];
         if ret_ty.is_aggregate() {
@@ -1138,7 +1164,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             self.builder
                 .build_call(
                     call_fn,
-                    &[sret_slot.into(), env_alloca.into(), data_ptr.into()],
+                    &[sret_slot.into(), env_alloca.into(), elem_arg],
                     "",
                 )
                 .map_err(b_err)?;
@@ -1150,7 +1176,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         } else {
             let call = self
                 .builder
-                .build_call(call_fn, &[env_alloca.into(), data_ptr.into()], "")
+                .build_call(call_fn, &[env_alloca.into(), elem_arg], "")
                 .map_err(b_err)?;
             Ok(call.try_as_basic_value().basic())
         }

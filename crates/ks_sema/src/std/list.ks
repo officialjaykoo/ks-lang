@@ -265,9 +265,10 @@ impl[T: Copyable] Copyable for List[T] {
             let v = __ptr_read[T](self.ptr, i)
             let cloned = v.copy()
             __mem_forget[T](move v)
-            out.push(move cloned)
+            __ptr_write[T](out.ptr, i, move cloned)
             i += 1usize
         }
+        out.len = self.len
         out
     }
 }

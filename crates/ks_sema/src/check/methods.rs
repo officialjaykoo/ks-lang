@@ -474,8 +474,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
 
-        let mut inout_roots: Vec<(usize, Span)> = Vec::new();
-        let mut read_roots: Vec<(usize, Span)> = Vec::new();
+        let mut inout_paths: Vec<(super::moves::PlacePath, Span)> = Vec::new();
+        let mut read_paths: Vec<(super::moves::PlacePath, Span)> = Vec::new();
         let mut to_move: Vec<usize> = Vec::new();
         let mut hir_args = Vec::with_capacity(args.len());
 
@@ -507,7 +507,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             arg.span,
                         ));
                     }
-                    inout_roots.push((root, arg.span));
+                    if let Some(path) = super::moves::try_expr_place_path(&arg.expr, self) {
+                        inout_paths.push((path, arg.span));
+                    } else {
+                        inout_paths.push((
+                            super::moves::PlacePath {
+                                root,
+                                steps: Vec::new(),
+                            },
+                            arg.span,
+                        ));
+                    }
                     hir_args.push(HirArg::Inout(place));
                 }
                 (ParamConv::Inout, _) => {
@@ -544,7 +554,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ));
                     }
                     if let Some(root) = is_place {
-                        read_roots.push((root, arg.span));
+                        if let Some(path) = super::moves::try_expr_place_path(&arg.expr, self) {
+                            read_paths.push((path, arg.span));
+                        } else {
+                            read_paths.push((
+                                super::moves::PlacePath {
+                                    root,
+                                    steps: Vec::new(),
+                                },
+                                arg.span,
+                            ));
+                        }
                         if !is_prim_copy || mark == ArgMark::Move {
                             to_move.push(root);
                             if let HirExprKind::Place(HirPlace {
@@ -552,6 +572,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 ..
                             }) = &val.kind
                             {
+                                self.check_can_move(*id, arg.span)?;
                                 val = HirExpr {
                                     kind: HirExprKind::MoveLocal(*id),
                                     ty: val.ty,
@@ -569,8 +590,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
                 (ParamConv::Let, _) => {
-                    if let Some(root) = try_expr_root_local(&arg.expr, self) {
-                        read_roots.push((root, arg.span));
+                    if let Some(path) = super::moves::try_expr_place_path(&arg.expr, self) {
+                        read_paths.push((path, arg.span));
                     }
                     let val = self.check_expr(&arg.expr, Some(pty))?;
                     if &val.ty != pty {
@@ -588,7 +609,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
 
-        self.check_exclusivity(&inout_roots, &read_roots)?;
+        self.check_exclusivity(&inout_paths, &read_paths)?;
         for root in to_move {
             self.mark_moved(root);
         }
@@ -1147,30 +1168,35 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         // Direct in-place mutable access on `MutexGuard[T]` / `RwLockWriteGuard[T]`:
-        // `g.with_mut(fn(inout x) { ... })` — zero moves, zero drop checks in the critical section.
-        if method == "with_mut"
+        // `g.with_mut(fn(inout x) { ... })` on `MutexGuard` / `RwLockWriteGuard` / `MutElem`,
+        // and `m.with_ref(fn(x) { ... })` on `MutElem` — zero moves, zero copies, zero drops.
+        if matches!(method, "with_mut" | "with_ref")
             && let Ty::Struct(sid) = recv_ty
             && self.mono.struct_origin[sid].0 == PRELUDE_MOD
-            && matches!(
-                self.mono.struct_origin[sid].1.as_str(),
-                "MutexGuard" | "RwLockWriteGuard"
-            )
+            && ((method == "with_mut"
+                && matches!(
+                    self.mono.struct_origin[sid].1.as_str(),
+                    "MutexGuard" | "RwLockWriteGuard" | "MutElem"
+                ))
+                || (method == "with_ref" && self.mono.struct_origin[sid].1 == "MutElem"))
         {
             if args.len() != 1 {
                 return Err(err(
-                    format!("`with_mut` expects 1 closure argument, got {}", args.len()),
+                    format!("`{method}` expects 1 closure argument, got {}", args.len()),
                     span,
                 ));
             }
-            if let Some(root_lid) = try_expr_root_local(base, self) {
-                if !self.locals[root_lid].mutable {
-                    return Err(err(
-                        format!(
-                            "cannot mutate through immutable `{}`; declare the guard with `var`",
-                            self.locals[root_lid].name
-                        ),
-                        base.span,
-                    ));
+            if method == "with_mut" && self.mono.struct_origin[sid].1 != "MutElem" {
+                if let Some(root_lid) = try_expr_root_local(base, self) {
+                    if !self.locals[root_lid].mutable {
+                        return Err(err(
+                            format!(
+                                "cannot mutate through immutable `{}`; declare the guard with `var`",
+                                self.locals[root_lid].name
+                            ),
+                            base.span,
+                        ));
+                    }
                 }
             }
             let guard_expr = self.check_expr(base, None)?;
@@ -1183,13 +1209,23 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             } = &args[0].expr.kind
             else {
                 return Err(err(
-                    "`with_mut` expects a closure `fn(inout x) { ... }`",
+                    if method == "with_mut" {
+                        "`with_mut` expects a closure `fn(inout x) { ... }`"
+                    } else {
+                        "`with_ref` expects a closure `fn(x) { ... }`"
+                    },
                     args[0].span,
                 ));
             };
-            if params.len() != 1 || !params[0].is_inout {
+            if method == "with_mut" && (params.len() != 1 || !params[0].is_inout) {
                 return Err(err(
                     "`with_mut` expects a 1-parameter `inout` closure, e.g. `fn(inout x) { ... }`",
+                    args[0].span,
+                ));
+            }
+            if method == "with_ref" && (params.len() != 1 || params[0].is_inout) {
+                return Err(err(
+                    "`with_ref` expects a 1-parameter `let` closure, e.g. `fn(x) { ... }`",
                     args[0].span,
                 ));
             }

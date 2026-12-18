@@ -18,7 +18,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         place: &'a HirPlace,
     ) -> Result<PointerValue<'ctx>, CodegenError> {
         match &place.kind {
-            HirPlaceKind::Local(id) => Ok(self.locals[*id]),
+            HirPlaceKind::Local(id) => {
+                if self.borrow_ptr_locals[*id] {
+                    let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+                    Ok(self
+                        .builder
+                        .build_load(ptr_t, self.locals[*id], "borrow.p")
+                        .map_err(b_err)?
+                        .into_pointer_value())
+                } else {
+                    Ok(self.locals[*id])
+                }
+            }
             HirPlaceKind::DerefCapture(inner) => {
                 let slot_ptr = self.lower_place_ptr(inner)?;
                 let ptr_t = self.ctx.ptr_type(AddressSpace::default());

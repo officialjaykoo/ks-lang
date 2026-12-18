@@ -132,35 +132,89 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn check_exclusivity(
         &self,
-        inout_roots: &[(usize, Span)],
-        read_roots: &[(usize, Span)],
+        inout_paths: &[(PlacePath, Span)],
+        read_paths: &[(PlacePath, Span)],
     ) -> Result<(), SemaError> {
-        for i in 0..inout_roots.len() {
-            let (r1, s1) = inout_roots[i];
-            for &(r2, s2) in &inout_roots[(i + 1)..] {
-                if r1 == r2 {
+        for i in 0..inout_paths.len() {
+            let (p1, s1) = &inout_paths[i];
+            for (p2, s2) in &inout_paths[(i + 1)..] {
+                if place_paths_overlap(p1, p2) {
                     return Err(err(
                         format!(
                             "exclusivity violation: `{}` passed as `inout` more than once in the same call",
-                            self.locals[r1].name
+                            self.locals[p1.root].name
                         ),
-                        s1.merge(s2),
+                        s1.merge(*s2),
                     ));
                 }
             }
-            for &(r2, s2) in read_roots {
-                if r1 == r2 {
+            for (p2, s2) in read_paths {
+                if place_paths_overlap(p1, p2) {
                     return Err(err(
                         format!(
                             "exclusivity violation: `{}` cannot be both read and mutated (`&`) in the same call",
-                            self.locals[r1].name
+                            self.locals[p1.root].name
                         ),
-                        s1.merge(s2),
+                        s1.merge(*s2),
                     ));
                 }
             }
         }
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PlaceStep {
+    Field(String),
+    TupleIndex(usize),
+    Index,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct PlacePath {
+    pub(super) root: usize,
+    pub(super) steps: Vec<PlaceStep>,
+}
+
+fn place_paths_overlap(a: &PlacePath, b: &PlacePath) -> bool {
+    if a.root != b.root {
+        return false;
+    }
+    for (sa, sb) in a.steps.iter().zip(b.steps.iter()) {
+        match (sa, sb) {
+            (PlaceStep::Field(f1), PlaceStep::Field(f2)) if f1 != f2 => return false,
+            (PlaceStep::TupleIndex(i1), PlaceStep::TupleIndex(i2)) if i1 != i2 => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+pub(super) fn try_expr_place_path(expr: &Expr, checker: &FnChecker<'_, '_>) -> Option<PlacePath> {
+    let mut steps = Vec::new();
+    let mut cur = expr;
+    loop {
+        match &cur.kind {
+            ExprKind::Ident(name) => {
+                let root = checker.lookup_local(name)?;
+                steps.reverse();
+                return Some(PlacePath { root, steps });
+            }
+            ExprKind::Field { base, field } => {
+                steps.push(PlaceStep::Field(field.clone()));
+                cur = base;
+            }
+            ExprKind::TupleIndex { base, index } => {
+                steps.push(PlaceStep::TupleIndex(*index));
+                cur = base;
+            }
+            ExprKind::Index { base, .. } => {
+                steps.push(PlaceStep::Index);
+                cur = base;
+            }
+            _ => return None,
+        }
     }
 }
 

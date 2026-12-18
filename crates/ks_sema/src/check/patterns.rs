@@ -20,19 +20,79 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         let raw_scr = self.check_expr(scrutinee, None)?;
         let scr_ty = raw_scr.ty.clone();
-        let is_borrowed_param = matches!(
-            &raw_scr.kind,
+        let any_arm_binds = arms.iter().any(|a| pattern_has_bindings(&a.pattern));
+        let is_non_copy = !self.mono.ty_is_copy(&scr_ty);
+        let is_projected_or_borrowed_place = match &raw_scr.kind {
             HirExprKind::Place(HirPlace {
                 kind: HirPlaceKind::Local(id),
                 ..
-            }) if self.locals[*id].is_param_ptr && !self.locals[*id].needs_drop
-        );
-        let any_arm_binds = arms.iter().any(|a| pattern_has_bindings(&a.pattern));
-        let (scr, pattern_owns) = if !is_borrowed_param && any_arm_binds && !self.mono.ty_is_copy(&scr_ty) {
-            (self.consume_if_non_copy(raw_scr)?, true)
-        } else {
-            (raw_scr, false)
+            }) => (self.locals[*id].is_param_ptr && !self.locals[*id].needs_drop) || self.borrowed[*id],
+            HirExprKind::Place(_) => true,
+            _ => false,
         };
+        let is_owned_local_place = matches!(
+            &raw_scr.kind,
+            HirExprKind::Place(HirPlace {
+                kind: HirPlaceKind::Local(_),
+                ..
+            })
+        ) && !is_projected_or_borrowed_place;
+
+        let (scr, hir_arms, result_ty) = if !any_arm_binds || !is_non_copy || is_projected_or_borrowed_place {
+            let (hir_arms, result_ty) = self.check_match_arms(arms, &scr_ty, expected, false)?;
+            (raw_scr, hir_arms, result_ty)
+        } else if is_owned_local_place {
+            // Try borrowing the local scrutinee in place first (Hylo projection semantics):
+            // if all arms only read the bound payload, no move/copy/drop occurs and the
+            // local stays live (including across loop iterations). If any arm moves a
+            // pattern binding, roll back and consume the local instead.
+            let saved_locals_len = self.locals.len();
+            let saved_moved = self.moved.clone();
+            let saved_borrowed = self.borrowed.clone();
+            let saved_decl_reg = self.local_decl_region.clone();
+            let saved_taint = self.local_region_taint.clone();
+            let saved_scopes_len = self.scopes.len();
+            match self.check_match_arms(arms, &scr_ty, expected, false) {
+                Ok((hir_arms, result_ty)) => (raw_scr, hir_arms, result_ty),
+                Err(e) if e.message.contains("cannot move out of borrowed value") => {
+                    self.locals.truncate(saved_locals_len);
+                    self.moved = saved_moved;
+                    self.borrowed = saved_borrowed;
+                    self.local_decl_region = saved_decl_reg;
+                    self.local_region_taint = saved_taint;
+                    self.scopes.truncate(saved_scopes_len);
+                    let scr = self.consume_if_non_copy(raw_scr)?;
+                    let (hir_arms, result_ty) =
+                        self.check_match_arms(arms, &scr_ty, expected, true)?;
+                    (scr, hir_arms, result_ty)
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            let scr = self.consume_if_non_copy(raw_scr)?;
+            let (hir_arms, result_ty) = self.check_match_arms(arms, &scr_ty, expected, true)?;
+            (scr, hir_arms, result_ty)
+        };
+
+        check_exhaustiveness(&scr_ty, &hir_arms, &self.mono.enums, span)?;
+
+        Ok(HirExpr {
+            kind: HirExprKind::Match {
+                scrutinee: Box::new(scr),
+                arms: hir_arms,
+            },
+            ty: result_ty.unwrap_or(Ty::Unit),
+            span,
+        })
+    }
+
+    fn check_match_arms(
+        &mut self,
+        arms: &[MatchArm],
+        scr_ty: &Ty,
+        expected: Option<&Ty>,
+        pattern_owns: bool,
+    ) -> Result<(Vec<HirMatchArm>, Option<Ty>), SemaError> {
         let saved_moved = self.moved.clone();
         let mut merged_moved = saved_moved.clone();
 
@@ -42,7 +102,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         for arm in arms {
             self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
             self.scopes.push(HashMap::new());
-            let hir_pat = self.check_pattern(&arm.pattern, &scr_ty, pattern_owns)?;
+            let hir_pat = self.check_pattern(&arm.pattern, scr_ty, pattern_owns)?;
             let body = self.check_expr(&arm.body, result_ty.as_ref())?;
             let body = self.consume_if_non_copy(body)?;
             self.scopes.pop();
@@ -75,16 +135,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         self.moved[..saved_moved.len()].copy_from_slice(&merged_moved);
-        check_exhaustiveness(&scr_ty, &hir_arms, &self.mono.enums, span)?;
-
-        Ok(HirExpr {
-            kind: HirExprKind::Match {
-                scrutinee: Box::new(scr),
-                arms: hir_arms,
-            },
-            ty: result_ty.unwrap_or(Ty::Unit),
-            span,
-        })
+        Ok((hir_arms, result_ty))
     }
 
     fn check_pattern(

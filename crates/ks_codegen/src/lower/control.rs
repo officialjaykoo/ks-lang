@@ -25,6 +25,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 }
             }
+            HirStmt::BindBorrow { local_id, place } => {
+                let ptr = self.lower_place_ptr(place)?;
+                self.builder
+                    .build_store(self.locals[*local_id], ptr)
+                    .map_err(b_err)?;
+            }
             HirStmt::Assign { target, op, value } => self.lower_assign(target, *op, value)?,
             HirStmt::For {
                 var_local,
