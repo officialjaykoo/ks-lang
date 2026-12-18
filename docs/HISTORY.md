@@ -2,6 +2,11 @@
 
 Full archive of past KS-Lang session logs, newest first. For current state, stage plan, open questions, known issues, and the latest session entry, see `docs/HANDOFF.md`.
 
+### 2026-12-19: Stage 3.4b part 1 — `for`-loop `nuw`/`nsw` and `@relaxed` `sqrt` FMF (`@relaxed` on `nbody` rejected)
+- **Codegen (`crates/ks_codegen/src/lower/{control,exprs}.rs`):** Emitted `build_int_nuw_add` / `build_int_nsw_add` on `for`-loop induction increments (proven non-wrapping by `cur < end`) for better LLVM SCEV trip-count analysis, and propagated `@relaxed` (`reassoc contract`) fast-math flags to `Builtin::Sqrt` (`llvm.sqrt.f64`).
+- **`nbody` diagnosis:** Adding `@relaxed` to `advance` in `bench/nbody/ks/nbody.ks` was tried and rejected: LLVM's LoopVectorizer vectorized the short `for j in (i+1)..5` inner loop at VF=4 (falling back to scalar epilogue on 60% of pairs), doubling FP stack memory ops (`31 -> 60`) and running ~12% slower (`2.38–2.57 s` vs `2.13–2.15 s` without `@relaxed`). Reverted `nbody.ks`; next is Stage 3.4b part 2 (full unroll of small nested constant-trip loops).
+- **Tests (`crates/ksc/tests/{stage1_bench,stage3_relaxed_float}.rs`):** Kept `nuw`/`nsw` and byte-exact `nbody 1000` checks in `stage1_bench.rs`; moved the `@relaxed` `llvm.sqrt` `reassoc contract` IR check to `stage3_relaxed_float.rs`.
+
 ### 2026-12-19: Error pages part 2 — checked `bad`/`good` examples for `E0019`–`E0037` (all 37 codes covered)
 - **Error pages (`docs/errors/E0019.md`–`E0037.md`):** Added verified ````bad` and ````good` examples to all 19 remaining error pages (`E0019`–`E0037`), reusing failing patterns from the stage 1–3 test suites. Zero internal-only codes; all 37 codes are triggerable by `.ks` programs.
 - **Test enforcement (`crates/ksc/tests/error_pages.rs`):** Added multi-file `// file:` example loading (`ks_sema::load_program` + `check_modules`) for `E0020`/`E0021` and removed example skipping so every catalog page is required to have both ````bad` and ````good` blocks.

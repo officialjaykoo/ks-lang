@@ -168,4 +168,19 @@ fn nbody_proven_bounds_and_full_unroll() {
         ir.contains("llvm.sqrt.v2f64") || ir.contains("llvm.sqrt.v4f64"),
         "expected vectorized sqrt in optimized nbody IR"
     );
+    assert!(
+        ir.contains("add nuw") || ir.contains("add nsw"),
+        "expected non-wrapping `nuw`/`nsw` loop induction increment in nbody IR"
+    );
+
+    let expected = std::fs::read(root.join("bench/nbody/expected.txt")).unwrap();
+    let run_out = Command::new(&exe).arg("1000").output().expect("run nbody 1000");
+    assert!(run_out.status.success(), "nbody 1000 exited with {:?}", run_out.status);
+    assert_eq!(
+        run_out.stdout,
+        expected,
+        "nbody 1000 output mismatch: got {:?}, expected {:?}",
+        String::from_utf8_lossy(&run_out.stdout),
+        String::from_utf8_lossy(&expected)
+    );
 }

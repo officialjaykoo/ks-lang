@@ -260,10 +260,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .build_load(loop_int_t, var_ptr, "i.cur")
             .map_err(b_err)?
             .into_int_value();
-        let next = self
-            .builder
-            .build_int_add(cur2, loop_int_t.const_int(1, false), "i.next")
-            .map_err(b_err)?;
+        let one = loop_int_t.const_int(1, false);
+        let next = if loop_ty.is_unsigned_int() {
+            self.builder.build_int_nuw_add(cur2, one, "i.next")
+        } else {
+            self.builder.build_int_nsw_add(cur2, one, "i.next")
+        }
+        .map_err(b_err)?;
         self.builder.build_store(var_ptr, next).map_err(b_err)?;
         let back_br = self
             .builder

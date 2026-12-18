@@ -1026,7 +1026,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_call(self.llvm_sqrt_f64, &[x.into()], "sqrt")
                     .map_err(b_err)?;
-                Ok(call.try_as_basic_value().basic())
+                let res = call.try_as_basic_value().basic();
+                if let Some(BasicValueEnum::FloatValue(fv)) = res {
+                    self.apply_relaxed_fmf(fv);
+                }
+                Ok(res)
             }
             Builtin::IoPrint => {
                 let HirArg::Value(val_e) = &args[0] else { unreachable!() };

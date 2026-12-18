@@ -4,9 +4,10 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
 
 ## Current state (2026-12-19)
 
-- **Error catalog split into per-code pages (`docs/errors/E0001.md`–`E0037.md`, `docs/errors/README.md`, `crates/ks_syntax/src/diag.rs`, `crates/ksc/tests/error_pages.rs`):**
-  - All 37 codes (`E0001`–`E0037`, including `E0036` `vector for` and `E0037` `@soa`) have individual pages included via `include_str!` in `diag.rs`, with checked ````bad`/````good` examples on every page (no skips; multi-file `// file:` support for `E0020`/`E0021`).
-  - `crates/ksc/tests/error_pages.rs` enforces 1-to-1 catalog/README/page sync and validates every page's ````bad` and ````good` examples.
+- **Stage 3.4b part 1 (`for`-loop `nuw`/`nsw` & `@relaxed` `sqrt` FMF):**
+  - Added `nuw`/`nsw` to `for`-loop induction increments (`crates/ks_codegen/src/lower/control.rs`) and propagated `@relaxed` fast-math flags (`reassoc contract`) to `Builtin::Sqrt` (`crates/ks_codegen/src/lower/exprs.rs`), with IR/runtime tests in `stage1_bench.rs` and `stage3_relaxed_float.rs`.
+  - Tried and rejected `@relaxed` on `bench/nbody/ks/nbody.ks` `advance`: it triggered VF=4 LoopVectorizer on the short `for j in (i+1)..5` inner loop, doubling FP stack memory ops (`31 -> 60`) and running ~12% slower (`2.38–2.57 s` vs `2.13–2.15 s` without `@relaxed`). `nbody.ks` is unchanged. Next: Stage 3.4b part 2 (full unroll of small nested constant-trip loops without `phi <20 x double>` spills).
+- **Error catalog split into per-code pages (`docs/errors/E0001.md`–`E0037.md`, `docs/errors/README.md`, `crates/ks_syntax/src/diag.rs`, `crates/ksc/tests/error_pages.rs`) — DONE.**
 - **Stage 3.4a (`vector for` safety fix, `@soa`, Problem 16 `particles` bench, `SCOPE.md` spelling fix) is DONE (2026-12-18).**
   - **Updated Stage-3 edge geomean (5 clean 1t verdicts: #15 `1.5831×`, #2 `1.5961×`, #7 `1.0132×`, #16 `2.0216×`, #17 `4.5741×`):** **`1.8830×`** (**`1.5083×` without `#17`**).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
@@ -42,8 +43,9 @@ None currently. (SPEC syntax proposals, MIT license, and `TaskGroup.start` vs `g
 
 ## Session log
 
-### 2026-12-19: Error pages part 2 — checked `bad`/`good` examples for `E0019`–`E0037` (all 37 codes covered)
-- **Error pages (`docs/errors/E0019.md`–`E0037.md`):** Added verified ````bad` and ````good` examples to all 19 remaining error pages (`E0019`–`E0037`), reusing failing patterns from the stage 1–3 test suites. Zero internal-only codes; all 37 codes are triggerable by `.ks` programs.
-- **Test enforcement (`crates/ksc/tests/error_pages.rs`):** Added multi-file `// file:` example loading (`ks_sema::load_program` + `check_modules`) for `E0020`/`E0021` and removed example skipping so every catalog page is required to have both ````bad` and ````good` blocks.
+### 2026-12-19: Stage 3.4b part 1 — `for`-loop `nuw`/`nsw` and `@relaxed` `sqrt` FMF (`@relaxed` on `nbody` rejected)
+- **Codegen (`crates/ks_codegen/src/lower/{control,exprs}.rs`):** Emitted `build_int_nuw_add` / `build_int_nsw_add` on `for`-loop induction increments (proven non-wrapping by `cur < end`) for better LLVM SCEV trip-count analysis, and propagated `@relaxed` (`reassoc contract`) fast-math flags to `Builtin::Sqrt` (`llvm.sqrt.f64`).
+- **`nbody` diagnosis:** Adding `@relaxed` to `advance` in `bench/nbody/ks/nbody.ks` was tried and rejected: LLVM's LoopVectorizer vectorized the short `for j in (i+1)..5` inner loop at VF=4 (falling back to scalar epilogue on 60% of pairs), doubling FP stack memory ops (`31 -> 60`) and running ~12% slower (`2.38–2.57 s` vs `2.13–2.15 s` without `@relaxed`). Reverted `nbody.ks`; next is Stage 3.4b part 2 (full unroll of small nested constant-trip loops).
+- **Tests (`crates/ksc/tests/{stage1_bench,stage3_relaxed_float}.rs`):** Kept `nuw`/`nsw` and byte-exact `nbody 1000` checks in `stage1_bench.rs`; moved the `@relaxed` `llvm.sqrt` `reassoc contract` IR check to `stage3_relaxed_float.rs`.
 
 Older session entries are archived in `docs/HISTORY.md`.

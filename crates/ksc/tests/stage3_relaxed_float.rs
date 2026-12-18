@@ -202,3 +202,80 @@ fn main() {
         String::from_utf8_lossy(&run_out.stderr)
     );
 }
+
+#[test]
+fn stage3_relaxed_sqrt_emits_reassoc_contract() {
+    let dir = std::env::temp_dir().join(format!("ks_s3_relaxed_sqrt_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("relaxed_sqrt.ks");
+    let exe_file = dir.join(if cfg!(windows) {
+        "relaxed_sqrt.exe"
+    } else {
+        "relaxed_sqrt"
+    });
+
+    std::fs::write(
+        &ks_file,
+        r#"
+@relaxed
+fn sqrt_sum_relaxed(xs: List[f64], depth: i64) -> f64 {
+    var acc = 0.0
+    for i in 0usize..xs.len() {
+        acc += sqrt(xs[i])
+    }
+    if depth > 1 {
+        return acc + sqrt_sum_relaxed(xs, depth - 1) + sqrt_sum_relaxed(xs, depth - 2)
+    }
+    acc
+}
+
+fn main() {
+    let n = 64usize + env.args().len()
+    var xs = List[f64].with_capacity(n)
+    for i in 0usize..n {
+        xs.push((i + 1usize).to_f64())
+    }
+    let s = sqrt_sum_relaxed(xs, env.args().len().to_i64())
+    assert(s > 0.0)
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let build_out = Command::new(ksc)
+        .args([
+            "build",
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --emit-llvm");
+    assert!(
+        build_out.status.success(),
+        "relaxed sqrt build failed:\nstderr: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+
+    let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");
+    let fn_ir = extract_ir_fn(&ir, "sqrt_sum_relaxed");
+    assert!(
+        fn_ir.lines().any(|l| l.contains("reassoc contract") && l.contains("llvm.sqrt")),
+        "expected `reassoc contract` on `llvm.sqrt` in `sqrt_sum_relaxed`:\n{fn_ir}"
+    );
+    assert!(
+        !fn_ir.contains("nnan") && !fn_ir.contains("ninf"),
+        "`sqrt_sum_relaxed` must not emit `nnan` or `ninf`:\n{fn_ir}"
+    );
+
+    let run_out = Command::new(&exe_file).output().expect("run relaxed_sqrt exe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run_out.status.success(),
+        "relaxed sqrt runtime check failed:\nstderr: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+}
