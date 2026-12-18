@@ -742,6 +742,26 @@ impl Parser {
                     span,
                 })
             }
+            TokenKind::At => {
+                self.bump();
+                let (attr_name, attr_span) = self.expect_ident()?;
+                if attr_name != "relaxed" {
+                    return Err(ParseError {
+                        code: "E0001",
+                        message: format!(
+                            "unsupported block attribute `@{attr_name}`; only `@relaxed {{ ... }}` is supported"
+                        ),
+                        hint: None,
+                        span: tok.span.merge(attr_span),
+                    });
+                }
+                let b = self.parse_block()?;
+                let span = tok.span.merge(b.span);
+                Ok(Expr {
+                    kind: ExprKind::Relaxed(b),
+                    span,
+                })
+            }
             TokenKind::LParen => {
                 self.bump();
                 if self.eat(&TokenKind::RParen) {

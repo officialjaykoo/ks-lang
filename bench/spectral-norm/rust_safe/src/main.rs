@@ -38,15 +38,26 @@ fn main() {
         .nth(1)
         .and_then(|s| s.parse().ok())
         .unwrap_or(100);
+    let threads: usize = std::env::args()
+        .nth(2)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .expect("build rayon pool");
+    eprintln!("workers={}", pool.current_num_threads());
 
     let mut u = vec![1.0; n];
     let mut v = vec![0.0; n];
     let mut tmp = vec![0.0; n];
 
-    for _ in 0..10 {
-        eval_ata_times_u(&u, &mut v, &mut tmp);
-        eval_ata_times_u(&v, &mut u, &mut tmp);
-    }
+    pool.install(|| {
+        for _ in 0..10 {
+            eval_ata_times_u(&u, &mut v, &mut tmp);
+            eval_ata_times_u(&v, &mut u, &mut tmp);
+        }
+    });
 
     let mut v_bv = 0.0;
     let mut vv = 0.0;

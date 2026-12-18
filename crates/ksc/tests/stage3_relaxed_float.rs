@@ -1,0 +1,204 @@
+use std::process::Command;
+
+fn extract_ir_fn(ir: &str, fn_name: &str) -> String {
+    let needle = format!("@{fn_name}(");
+    let mut in_fn = false;
+    let mut out = String::new();
+    for line in ir.lines() {
+        if !in_fn && line.starts_with("define ") && line.contains(&needle) {
+            in_fn = true;
+        }
+        if in_fn {
+            out.push_str(line);
+            out.push('\n');
+            if line == "}" {
+                break;
+            }
+        }
+    }
+    assert!(
+        !out.is_empty(),
+        "expected `@{fn_name}` definition in emitted LLVM IR"
+    );
+    out
+}
+
+#[test]
+fn stage3_relaxed_float_sum_and_dot_vectorize_while_strict_stays_scalar() {
+    let dir = std::env::temp_dir().join(format!("ks_s3_relaxed_ir_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("relaxed.ks");
+    let exe_file = dir.join(if cfg!(windows) {
+        "relaxed.exe"
+    } else {
+        "relaxed"
+    });
+
+    std::fs::write(
+        &ks_file,
+        r#"
+fn sum_strict(xs: List[f64], depth: i64) -> f64 {
+    var acc = 0.0
+    for i in 0usize..xs.len() {
+        acc += xs[i]
+    }
+    if depth > 1 {
+        return acc + sum_strict(xs, depth - 1) + sum_strict(xs, depth - 2)
+    }
+    acc
+}
+
+fn sum_relaxed(xs: List[f64], depth: i64) -> f64 {
+    var acc = 0.0
+    @relaxed {
+        for i in 0usize..xs.len() {
+            acc += xs[i]
+        }
+    }
+    if depth > 1 {
+        return acc + sum_relaxed(xs, depth - 1) + sum_relaxed(xs, depth - 2)
+    }
+    acc
+}
+
+fn dot_strict(a: List[f64], b: List[f64], depth: i64) -> f64 {
+    let n = a.len()
+    var acc = 0.0
+    for i in 0usize..n {
+        acc += a[i] * b[i]
+    }
+    if depth > 1 {
+        return acc + dot_strict(a, b, depth - 1) + dot_strict(a, b, depth - 2)
+    }
+    acc
+}
+
+@relaxed
+fn dot_relaxed(a: List[f64], b: List[f64], depth: i64) -> f64 {
+    let n = a.len()
+    var acc = 0.0
+    for i in 0usize..n {
+        acc += a[i] * b[i]
+    }
+    if depth > 1 {
+        return acc + dot_relaxed(a, b, depth - 1) + dot_relaxed(a, b, depth - 2)
+    }
+    acc
+}
+
+fn check_nan_inf_preserved(zero: f64, one: f64) {
+    let inf_val = @relaxed { one / zero }
+    let nan_val = @relaxed { zero / zero }
+    let inf_plus = @relaxed { inf_val + one }
+    let nan_plus = @relaxed { nan_val + one }
+    // NaN != NaN must hold (no `nnan`), Inf == Inf must hold (no `ninf`)
+    assert(nan_val != nan_val)
+    assert(nan_plus != nan_plus)
+    assert(inf_val == inf_plus)
+    assert(inf_val > 1.0e300)
+}
+
+fn main() {
+    let n = 1024usize + env.args().len()
+    var a = List[f64].with_capacity(n)
+    var b = List[f64].with_capacity(n)
+    for i in 0usize..n {
+        let x = (i + 1usize).to_f64() * 0.001
+        a.push(x)
+        b.push(x * 0.5 + 1.0)
+    }
+    let depth = env.args().len().to_i64()
+    let s1 = sum_strict(a, depth)
+    let s2 = sum_relaxed(a, depth)
+    let d1 = dot_strict(a, b, depth)
+    let d2 = dot_relaxed(a, b, depth)
+    let sdiff = if s1 > s2 { s1 - s2 } else { s2 - s1 }
+    let ddiff = if d1 > d2 { d1 - d2 } else { d2 - d1 }
+    assert(sdiff <= 1.0e-11 * s1)
+    assert(ddiff <= 1.0e-11 * d1)
+
+    let z = (env.args().len() - 1usize).to_f64()
+    check_nan_inf_preserved(z, 1.0)
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let build_out = Command::new(ksc)
+        .args([
+            "build",
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --emit-llvm");
+    assert!(
+        build_out.status.success(),
+        "relaxed float build failed:\nstderr: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+
+    let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");
+
+    let strict_sum = extract_ir_fn(&ir, "sum_strict");
+    let relaxed_sum = extract_ir_fn(&ir, "sum_relaxed");
+    let strict_dot = extract_ir_fn(&ir, "dot_strict");
+    let relaxed_dot = extract_ir_fn(&ir, "dot_relaxed");
+
+    // Strict loops must NOT emit reassoc or vector FP reductions
+    assert!(
+        !strict_sum.contains("reassoc") && !strict_sum.contains("vector.reduce.fadd"),
+        "`sum_strict` must remain strict IEEE FP:\n{strict_sum}"
+    );
+    assert!(
+        !strict_dot.contains("reassoc") && !strict_dot.contains("vector.reduce.fadd"),
+        "`dot_strict` must remain strict IEEE FP:\n{strict_dot}"
+    );
+
+    // Relaxed loops must vectorize with multiple vector accumulators and NO nnan/ninf
+    for (label, body) in [("sum_relaxed", &relaxed_sum), ("dot_relaxed", &relaxed_dot)] {
+        assert!(
+            body.contains("reassoc") && body.contains("contract"),
+            "`{label}` must emit `reassoc contract` FMF:\n{body}"
+        );
+        assert!(
+            !body.contains("nnan") && !body.contains("ninf"),
+            "`{label}` must NEVER emit `nnan` or `ninf`:\n{body}"
+        );
+        let vec_acc_ops = body
+            .lines()
+            .filter(|l| {
+                (l.contains("fadd reassoc") || l.contains("fmuladd") || l.contains("fma"))
+                    && l.contains("x double>")
+            })
+            .count();
+        assert!(
+            vec_acc_ops >= 2,
+            "`{label}` must vectorize with multiple vector accumulators (found {vec_acc_ops}):\n{body}"
+        );
+        let vec_acc_phis = body
+            .lines()
+            .filter(|l| l.contains("phi <") && l.contains("x double>"))
+            .count();
+        assert!(
+            vec_acc_phis >= 2,
+            "`{label}` must have multiple vector accumulator PHIs (found {vec_acc_phis}):\n{body}"
+        );
+        assert!(
+            body.contains("vector.body"),
+            "`{label}` must emit a vectorized loop body:\n{body}"
+        );
+    }
+
+    let run_out = Command::new(&exe_file).output().expect("run relaxed exe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run_out.status.success(),
+        "relaxed float runtime check failed:\nstderr: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+}

@@ -657,7 +657,7 @@ impl<'a> ComptimeEval<'a> {
                     }))
                 }
             }
-            HirExprKind::Block(b) => self.eval_block_flow(b, locals),
+            HirExprKind::Block(b) | HirExprKind::Relaxed(b) => self.eval_block_flow(b, locals),
             HirExprKind::Return(val) => {
                 let v = match val {
                     Some(e) => match self.eval_expr_flow(e, locals)? {

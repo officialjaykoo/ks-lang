@@ -394,6 +394,7 @@ pub fn build_module<'ctx>(
         scope_stack: Vec::new(),
         cur_ret_ty: Ty::Unit,
         cur_ret_is_result: false,
+        in_relaxed: false,
         cur_sret_ptr: None,
         loop_stack: Vec::new(),
         loop_upper_bounds: HashMap::new(),
@@ -466,6 +467,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) scope_stack: Vec<ScopeFrame<'a, 'ctx>>,
     pub(super) cur_ret_ty: Ty,
     pub(super) cur_ret_is_result: bool,
+    pub(super) in_relaxed: bool,
     pub(super) cur_sret_ptr: Option<PointerValue<'ctx>>,
     pub(super) loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     pub(super) loop_upper_bounds: HashMap<usize, u64>,
@@ -661,6 +663,26 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
+    /// Attaches LLVM `reassoc contract` fast-math flags to an FP instruction when inside `@relaxed`.
+    /// Intentionally omits `nnan` and `ninf` (preserving NaN/Inf semantics), `nsz`, `arcp`, and `afn`.
+    pub(super) fn apply_relaxed_fmf(&self, val: inkwell::values::FloatValue<'ctx>) {
+        if !self.in_relaxed {
+            return;
+        }
+        if let Some(iv) = val.as_instruction() {
+            use inkwell::values::AsValueRef;
+            unsafe {
+                let vref = iv.as_value_ref();
+                if llvm_sys::core::LLVMCanValueUseFastMathFlags(vref) != 0 {
+                    llvm_sys::core::LLVMSetFastMathFlags(
+                        vref,
+                        llvm_sys::LLVMFastMathAllowReassoc | llvm_sys::LLVMFastMathAllowContract,
+                    );
+                }
+            }
+        }
+    }
+
     fn lower_fn(&mut self, f: &'a HirFn, fn_val: FunctionValue<'ctx>) -> Result<(), CodegenError> {
         let entry = self.ctx.append_basic_block(fn_val, "entry");
         self.builder.position_at_end(entry);
@@ -676,6 +698,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.populate_list_param_alias_md(f);
         self.cur_ret_ty = f.ret_ty.clone();
         self.cur_ret_is_result = matches!(&f.ret_ty, Ty::Enum(eid) if self.hir.enums[*eid].name.starts_with("Result__"));
+        self.in_relaxed = f.relaxed;
         let has_sret = !f.is_c_abi && f.ret_ty.is_aggregate();
         self.cur_sret_ptr = if has_sret {
             Some(fn_val.get_nth_param(0).unwrap().into_pointer_value())
@@ -918,7 +941,7 @@ fn collect_reassigned_in_expr(
     out: &mut std::collections::HashSet<AliasRoot>,
 ) {
     match &expr.kind {
-        ks_sema::HirExprKind::Block(b) => {
+        ks_sema::HirExprKind::Block(b) | ks_sema::HirExprKind::Relaxed(b) => {
             collect_reassigned_roots(b, out);
         }
         ks_sema::HirExprKind::Return(Some(inner)) => collect_reassigned_in_expr(inner, out),

@@ -11,8 +11,10 @@ fn eval_a(i: usize, j: usize) -> f64 {
 fn eval_a_times_u(u: Slice[f64], inout au: SliceMut[f64], n: usize) {
     par for i in 0..n {
         var sum = 0.0
-        for j in 0..n {
-            sum += eval_a(i, j) * u[j]
+        @relaxed {
+            for j in 0..n {
+                sum += eval_a(i, j) * u[j]
+            }
         }
         au[i] = sum
     }
@@ -21,8 +23,10 @@ fn eval_a_times_u(u: Slice[f64], inout au: SliceMut[f64], n: usize) {
 fn eval_at_times_u(u: Slice[f64], inout atu: SliceMut[f64], n: usize) {
     par for i in 0..n {
         var sum = 0.0
-        for j in 0..n {
-            sum += eval_a(j, i) * u[j]
+        @relaxed {
+            for j in 0..n {
+                sum += eval_a(j, i) * u[j]
+            }
         }
         atu[i] = sum
     }
@@ -39,6 +43,9 @@ fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     let n = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(100usize) } else { 100usize }
+    let threads = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(1usize) } else { 1usize }
+    par_set_threads(threads)
+    io.eprintln(f"workers={threads}".to_string().as_str())
 
     var u = List[f64].with_capacity(n)
     var v = List[f64].with_capacity(n)

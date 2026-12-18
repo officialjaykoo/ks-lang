@@ -236,6 +236,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 })
             }
+            ExprKind::Relaxed(b) => {
+                let prev = self.in_relaxed;
+                self.in_relaxed = true;
+                let res = self.check_block(b, expected);
+                self.in_relaxed = prev;
+                let hb = res?;
+                let ty = hb.ty.clone();
+                Ok(HirExpr {
+                    kind: HirExprKind::Relaxed(hb),
+                    ty,
+                    span,
+                })
+            }
             ExprKind::Comptime(b) => {
                 let (ty, val) = super::comptime_eval::eval_comptime_block(
                     self.mono,
@@ -1134,7 +1147,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 .max()
                 .unwrap_or(0),
             HirExprKind::ArrayFilled { value, .. } => self.expr_region_taint(value),
-            HirExprKind::Block(b) => b
+            HirExprKind::Block(b) | HirExprKind::Relaxed(b) => b
                 .tail
                 .as_ref()
                 .map(|t| self.expr_region_taint(t))

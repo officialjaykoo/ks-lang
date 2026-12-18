@@ -744,6 +744,124 @@ fn main() {}
             "cannot move out of borrowed value `v`",
         ),
         (
+            "move_from_borrowed_match_elem",
+            r#"
+fn sink_list(sink xs: List[i64]) {}
+fn check(opts: List[Option[List[i64]]]) {
+    match opts[0usize] {
+        Some(v) => sink_list(move v),
+        None => {},
+    }
+}
+fn main() {}
+"#,
+            "cannot move out of borrowed value `v`",
+        ),
+        (
+            "mutate_matched_local_while_borrowed",
+            r#"
+fn main() {
+    var opt: Option[List[i64]] = Some(List[i64].new())
+    match opt {
+        Some(v) => {
+            opt = None
+            let _ = v.len()
+        }
+        None => {}
+    }
+}
+"#,
+            "cannot mutate or move `opt` while it is borrowed",
+        ),
+        (
+            "mutate_matched_field_while_borrowed",
+            r#"
+type Holder { opt: Option[List[i64]] }
+fn main() {
+    var h = Holder(opt: Some(List[i64].new()))
+    match h.opt {
+        Some(v) => {
+            h.opt = None
+            let _ = v.len()
+        }
+        None => {}
+    }
+}
+"#,
+            "cannot mutate or move `h` while it is borrowed",
+        ),
+        (
+            "mutate_list_while_match_borrow_live",
+            r#"
+fn main() {
+    var opts = List[Option[List[i64]]].new()
+    opts.push(Some(List[i64].new()))
+    match opts[0usize] {
+        Some(v) => {
+            opts.clear()
+            let _ = v.len()
+        }
+        None => {}
+    }
+}
+"#,
+            "cannot mutate or move `opts` while it is borrowed",
+        ),
+        (
+            "mutate_list_while_for_iter_noncopy_live",
+            r#"
+type Row { data: List[i64] }
+fn main() {
+    var xs = List[Row].new()
+    for r in xs.iter() {
+        xs.push(Row(data: List[i64].new()))
+        let _ = r.data.len()
+    }
+}
+"#,
+            "cannot mutate or move `xs` while it is borrowed",
+        ),
+        (
+            "mutate_list_while_for_iter_copy_live",
+            r#"
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    for x in xs.iter() {
+        xs.push(x)
+    }
+}
+"#,
+            "cannot mutate or move `xs` while it is borrowed",
+        ),
+        (
+            "mutate_list_while_iter_mut_live",
+            r#"
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    for m in xs.iter_mut() {
+        xs.clear()
+        let _ = m.get()
+    }
+}
+"#,
+            "cannot mutate or move `xs` while it is borrowed",
+        ),
+        (
+            "overlapping_nested_field_paths",
+            r#"
+type Inner { x: List[i64] }
+type Outer { a: Inner }
+fn f(inout a: Inner, inout x: List[i64]) {}
+fn main() {
+    var p = Outer(a: Inner(x: List[i64].new()))
+    f(&p.a, &p.a.x)
+}
+"#,
+            "exclusivity violation",
+        ),
+        (
             "same_field_inout_conflict",
             r#"
 type Pair { a: List[i64], b: List[i64] }

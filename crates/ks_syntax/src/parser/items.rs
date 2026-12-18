@@ -36,16 +36,19 @@ impl Parser {
             });
             self.skip_newlines();
         }
+        let is_relaxed = attrs.iter().any(|a| a.name == "relaxed");
         let is_pub = self.eat(&TokenKind::Pub);
         let (kind, end) = match &self.peek().kind {
             TokenKind::Fn => {
-                let f = self.parse_fn(false, false)?;
+                let mut f = self.parse_fn(false, false)?;
+                f.is_relaxed = is_relaxed;
                 let end = f.span;
                 (ItemKind::Fn(f), end)
             }
             TokenKind::Unsafe => {
                 let u_start = self.bump().span;
                 let mut f = self.parse_fn(false, true)?;
+                f.is_relaxed = is_relaxed;
                 f.span = u_start.merge(f.span);
                 let end = f.span;
                 (ItemKind::Fn(f), end)
@@ -285,6 +288,7 @@ impl Parser {
         let span = start.merge(body.span);
         Ok(FnDef {
             is_unsafe,
+            is_relaxed: false,
             name,
             generics,
             params,
@@ -489,9 +493,18 @@ impl Parser {
                 self.skip_newlines();
                 continue;
             }
+            let mut m_relaxed = false;
+            while self.eat(&TokenKind::At) {
+                let (aname, _) = self.expect_ident()?;
+                if aname == "relaxed" {
+                    m_relaxed = true;
+                }
+                self.skip_newlines();
+            }
             let is_pub = self.eat(&TokenKind::Pub);
             let is_unsafe = self.eat(&TokenKind::Unsafe);
-            let def = self.parse_fn(true, is_unsafe)?;
+            let mut def = self.parse_fn(true, is_unsafe)?;
+            def.is_relaxed = m_relaxed;
             methods.push(ImplMethod { is_pub, def });
             self.skip_newlines();
         }

@@ -32,7 +32,7 @@ try {
 
     $specs = @{
         "nbody"                 = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt"; ParallelMode = "none"; HasBest = $true; KsDir = "nbody"; RustPkg = "nbody-rust-safe"; RustMain = "nbody\rust_safe\src\main.rs" }
-        "spectral-norm"         = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt"; ParallelMode = "env"; HasBest = $true; KsDir = "spectral-norm"; RustPkg = "spectral-norm-rust-safe"; RustMain = "spectral-norm\rust_safe\src\main.rs" }
+        "spectral-norm"         = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt"; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "spectral-norm"; RustPkg = "spectral-norm-rust-safe"; RustMain = "spectral-norm\rust_safe\src\main.rs" }
         "fannkuch-redux"        = @{ BenchArg = "12"; CheckArg = "7"; Expected = "bench\fannkuch-redux\expected.txt"; ParallelMode = "env"; HasBest = $true; KsDir = "fannkuch-redux"; RustPkg = "fannkuch-redux-rust-safe"; RustMain = "fannkuch-redux\rust_safe\src\main.rs" }
         "k-nucleotide"          = @{ BenchArg = "bench/k-nucleotide/input_25m.fasta"; CheckArg = "bench/k-nucleotide/input_25k.fasta"; Expected = $null; ParallelMode = "none"; HasBest = $false; KsDir = "k-nucleotide"; RustPkg = "k-nucleotide-rust-safe"; RustMain = "k-nucleotide\rust_safe\src\main.rs" }
         "k-nucleotide-defaults" = @{ BenchArg = "bench/k-nucleotide/input_25m.fasta"; CheckArg = "bench/k-nucleotide/input_25k.fasta"; Expected = $null; ParallelMode = "none"; HasBest = $false; KsDir = "k-nucleotide"; RustPkg = "k-nucleotide-rust-std"; RustMain = "k-nucleotide\rust_std\src\main.rs" }
@@ -47,6 +47,7 @@ try {
         "thread-contention"     = @{ BenchArg = "15000000"; CheckArg = "200000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "thread-contention"; RustPkg = "thread-contention-rust-safe"; RustMain = "thread-contention\rust_safe\src\main.rs" }
         "arc-contention"        = @{ BenchArg = "150000000"; CheckArg = "500000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "arc-contention"; RustPkg = "arc-contention-rust-safe"; RustMain = "arc-contention\rust_safe\src\main.rs" }
         "struct-buffers"        = @{ BenchArg = "16384 900"; CheckArg = "512 100"; Expected = $null; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "struct-buffers"; RustPkg = "struct-buffers-rust-safe"; RustMain = "struct-buffers\rust_safe\src\main.rs" }
+        "float-reduce"          = @{ BenchArg = "131072 16000"; CheckArg = "4096 20"; Expected = $null; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "float-reduce"; RustPkg = "float-reduce-rust-safe"; RustMain = "float-reduce\rust_safe\src\main.rs" }
     }
 
     $resultsDir = Join-Path $PSScriptRoot "results"

@@ -673,10 +673,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ret_ty: Ty::Unit,
             in_defer: false,
             in_unsafe: self.in_unsafe,
+            in_relaxed: self.in_relaxed,
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
             borrowed: Vec::new(),
+            borrow_locked: Vec::new(),
             region_depth: self.region_depth,
             local_decl_region: Vec::new(),
             local_region_taint: Vec::new(),
@@ -998,6 +1000,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             export_name: None,
             is_c_abi: false,
             has_shared_ref_param: false,
+            relaxed: self.in_relaxed,
             params: hir_params,
             ret_ty: Ty::Unit,
             locals: kernel_locals,
@@ -1095,6 +1098,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             export_name: None,
             is_c_abi: false,
             has_shared_ref_param: false,
+            relaxed: self.in_relaxed,
             params,
             ret_ty: Ty::Unit,
             locals,
@@ -1742,7 +1746,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     )?;
                 }
             }
-            ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Comptime(b) => {
+            ExprKind::Block(b)
+            | ExprKind::Unsafe(b)
+            | ExprKind::Relaxed(b)
+            | ExprKind::Comptime(b) => {
                 self.analyze_par_block(
                     b,
                     loop_var,
@@ -1972,7 +1979,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.verify_written_reads_expr(eb, loop_var, written_outer, local_bound, inner_bounds)?;
                 }
             }
-            ExprKind::Block(b) | ExprKind::Unsafe(b) => {
+            ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Relaxed(b) => {
                 self.verify_written_reads_block(b, loop_var, written_outer, &mut local_bound.clone(), inner_bounds)?;
             }
             _ => {}

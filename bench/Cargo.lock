@@ -84,6 +84,20 @@ name = "fasta-revcomp-rust-safe"
 version = "0.1.0"
 
 [[package]]
+name = "float-reduce-rust-best"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
+name = "float-reduce-rust-safe"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
 name = "graph-bfs-rust-safe"
 version = "0.1.0"
 dependencies = [

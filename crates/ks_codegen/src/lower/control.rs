@@ -100,15 +100,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let next: BasicValueEnum<'ctx> = if target.ty.is_float() {
             let l = cur.into_float_value();
             let r = rhs.into_float_value();
-            match op {
+            let fv = match op {
                 AssignOp::AddAssign => self.builder.build_float_add(l, r, "fadd"),
                 AssignOp::SubAssign => self.builder.build_float_sub(l, r, "fsub"),
                 AssignOp::MulAssign => self.builder.build_float_mul(l, r, "fmul"),
                 AssignOp::DivAssign => self.builder.build_float_div(l, r, "fdiv"),
                 AssignOp::Assign => unreachable!(),
             }
-            .map_err(b_err)?
-            .into()
+            .map_err(b_err)?;
+            self.apply_relaxed_fmf(fv);
+            fv.into()
         } else if target.ty.is_int() {
             let l = cur.into_int_value();
             let r = rhs.into_int_value();
@@ -376,7 +377,7 @@ fn block_contains_loop(block: &HirBlock) -> bool {
 
 fn expr_contains_loop(expr: &HirExpr) -> bool {
     match &expr.kind {
-        HirExprKind::Block(b) => block_contains_loop(b),
+        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => block_contains_loop(b),
         HirExprKind::If {
             then_block,
             else_branch,

@@ -34,6 +34,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         });
         self.moved.push(false);
         self.borrowed.push(false);
+        self.borrow_locked.push(0);
         self.local_decl_region.push(self.region_depth);
         self.local_region_taint.push(0);
         if name != "_" {
@@ -48,6 +49,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         id
     }
 
+    pub(super) fn check_not_borrow_locked(&self, local_id: usize, span: Span) -> Result<(), SemaError> {
+        if self.borrow_locked[local_id] > 0 {
+            return Err(err(
+                format!(
+                    "cannot mutate or move `{}` while it is borrowed",
+                    self.locals[local_id].name
+                ),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn check_can_move(&self, local_id: usize, span: Span) -> Result<(), SemaError> {
         if self.borrowed[local_id] {
             return Err(err(
@@ -58,6 +72,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
+        self.check_not_borrow_locked(local_id, span)?;
         Ok(())
     }
 

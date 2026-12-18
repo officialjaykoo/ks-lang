@@ -128,6 +128,7 @@ pub struct Param {
 #[derive(Debug, Clone)]
 pub struct FnDef {
     pub is_unsafe: bool,
+    pub is_relaxed: bool,
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
@@ -497,6 +498,7 @@ pub enum ExprKind {
     },
     Block(Block),
     Unsafe(Block),
+    Relaxed(Block),
     Comptime(Block),
     ParFor {
         idx_var: Option<String>,

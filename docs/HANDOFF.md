@@ -4,29 +4,34 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 3, milestone 3 (3.2 hidden-copy audit + Step 0 doc sync) is DONE (2026-12-18).**
-  - **Step 0 doc sync (`d9dc68f`):** Synced `docs/ROADMAP.md`, `docs/DESIGN.md`, `docs/SCOPE.md`, `docs/BENCH.md`, and `docs/DECISIONS.md` with the 2026-12-18 Stage 3 (edge proof 3.1–3.6, problems 1–17, 1t verdict) and Stage 4 (three real programs) roadmap and targets. Root `README.md` untouched.
-  - **Hidden-copy audit & compiler/stdlib fixes (no benchmark runs in this milestone):**
-    - Audited 26 aggregate-copy patterns in `-O3` LLVM IR (`malloc`, `free`, `llvm.memcpy`, `List__grow`, `Copyable.copy`).
-    - **Fixed 8 avoidable copies / soundness bugs:**
-      1. **Zero-copy `for x in xs.iter()` over non-`Copy` `List[T]`/`Slice[T]`/`SliceMut[T]`** (`ks_sema/src/{hir.rs,comptime.rs,check/stmts.rs}`, `ks_codegen/src/lower/{mod,control,exprs}.rs`): lowered to a borrowed-pointer projection loop (`HirStmt::BindBorrow`), eliminating `SliceIter.next()` per-element deep copy (`malloc=1 free=1 grow=1` -> `0`) and enabling `for r in xs.iter()` even on non-`Copyable` structs.
-      2. **Zero-copy `MutElem[T].with_mut` & `MutElem[T].with_ref`** (`ks_sema/src/check/methods.rs`, `ks_codegen/src/lower/sync.rs`): in-place closure projection over `iter_mut()` elements without `m.get()` deep-copying (`malloc=1 free=1 grow=1` -> `0`).
-      3. **Zero-copy borrowed `match` on places & owned locals** (`ks_sema/src/check/patterns.rs`, `ks_codegen/src/lower/enums.rs`): projected places (`h.opt`, `opts[i]`, `h.res`) now borrow in place (previously failed to compile or deep-copied); owned locals (`match opt`) try borrowing first and only consume if an arm moves a binding (fixing a double-free crash when matching a local `Option[List[i64]]` inside a loop); `lower_match` reads `HirExprKind::Place` directly via `lower_place_ptr` instead of copying into `match.scr`.
-      4. **Disjoint struct-field `inout` projections & `swap[T]`** (`ks_sema/src/check/{moves,methods}.rs`, `std/core.ks`): upgraded `check_exclusivity` to path-aware `PlacePath` disjointness (allowing `&p.a, &p.b` while still rejecting `&p.a, &p.a`, `&p, &p.a`, and `&xs[i], &xs[j]`) and added zero-copy prelude `swap[T](inout a: T, inout b: T)`.
-      5. **Fixed `TupleBinding` double-free bug** (`ks_sema/src/check/stmts.rs`): `let (a, b) = make_pair(...)` on non-`Copy` tuples previously left `tmp_id.needs_drop = true`, double-freeing every tuple element.
-      6. **Fixed stdlib hidden copy + leak in `String.try_from_utf8`, `String.into_bytes`, and `Bytes.into_iter`** (`std/{bytes_string,iter_containers}.ks`): `let data = self.buf; __mem_forget(move self)` previously deep-copied `List[u8]` and leaked the original buffer.
-      7. **Eliminated `List__grow` inside `List.copy()`** (`std/list.ks`): replaced `out.push` with direct `__ptr_write` + `out.len = self.len`, so required copies do exactly 1 `malloc` and 0 `List__grow`.
-      8. **Fixed `check_can_move` gap on `sink` call arguments** (`ks_sema/src/check/methods.rs`): moving a borrowed local via `f(move r)` is now properly rejected.
-    - **Not fixed (documented):** Moving individual fields out of an owned struct (`a = p.a; b = p.b`) still copies because move tracking is whole-local rather than per-field partial moves / struct destructuring.
-    - **IR regression tests (`crates/ksc/tests/stage3_hidden_copy_audit.rs`):** 26 patterns verified in `-O3` IR + runtime execution + 5 negative borrow/exclusivity safety tests. All 17 related tests (`stage3_hidden_copy_audit` 2, `stage2_heap` 11, `stage2_closures_iter` 4) pass.
+- **Stage 3, milestone 4 (Step 0 M3 safety hardening + 3.3 relaxed floating point `@relaxed` + Problems 2 & 17 bench) is DONE (2026-12-18).**
+  - **Step 0 — M3 borrow & exclusivity safety (`ks_sema/src/check/{mod,moves,stmts,patterns,methods,closures,comptime_eval,par}.rs`, `tests/stage3_hidden_copy_audit.rs`):**
+    - Added `borrow_locked: Vec<usize>` tracking active borrows from borrowed `match` arms (non-`Copy` scrutinees with bindings) and borrowing `for` iterators (`iter()`/`iter_mut()`/`as_slice()`/`as_slice_mut()`). Rejects mutating or moving any borrow-locked local (`cannot mutate or move \`x\` while it is borrowed`).
+    - Added 8 new negative safety tests (13 total in `stage3_borrowed_iteration_match_and_field_exclusivity_safety`): moving out of borrowed `match` field/element, mutating matched local/field/List while borrowed, mutating a `List` inside `for ... in xs.iter()` / `iter_mut()`, overlapping nested paths `&p.a` with `&p.a.x`, `&p.a` with `&p.a`, `&p` with `&p.a`, and `&xs[i]` with `&xs[j]`.
+  - **`@relaxed` floating point (`ks_syntax`, `ks_sema`, `ks_codegen`, `tests/stage3_relaxed_float.rs`):**
+    - Implemented `@relaxed { ... }` block expression and `@relaxed fn` / `@relaxed` method attribute (per SPEC §2/§4 & DESIGN §3), propagating into outlined `par for` kernels and closures.
+    - Emits LLVM `reassoc contract` (`LLVMFastMathAllowReassoc | LLVMFastMathAllowContract`) on FP arithmetic (`fadd`/`fsub`/`fmul`/`fdiv`/`frem`/`fneg` and float compound assigns). Intentionally omits `nnan` and `ninf` (preserving IEEE NaN/Infinity semantics), `nsz`, `arcp`, and `afn`.
+    - Also fixed IEEE float `!=` lowering from `FloatPredicate::ONE` to `FloatPredicate::UNE` in `ks_codegen/src/lower/exprs.rs` so `NaN != NaN` evaluates to `true`.
+    - Verified in `stage3_relaxed_float.rs`: `sum_relaxed` and `dot_relaxed` vectorize to 4× `<4 x double>` accumulators (`16` `f64`/iter) with `reassoc contract` and zero `nnan`/`ninf`, while `sum_strict` and `dot_strict` remain strict scalar IEEE FP, and NaN/Inf runtime checks pass.
+  - **Benchmarks (`bench/float-reduce/`, `bench/spectral-norm/`, `bench/run.ps1`, `13th Gen Intel(R) Core(TM) i3-1315U`, 1t & 6t, 156 runs, 15s cool-down, byte-exact verified, `workers=N` asserted):**
+    - **Problem 2 (`spectral-norm`, `5500`, 9 decimal places `1.274219991` byte-exact):**
+      - **1t (verdict, CLEAN):** KS `0.599 s` (min `0.593`, σ `1.0%`) vs `Rust-safe` `0.956 s` (min `0.949`, σ `1.0%`; `Rust-best` `0.736 s`) -> **`1.5961× Rust-safe`** (**PASS `>= 1.1×`**, `1.23×` faster than `Rust-best`).
+      - **6t (reference, `[NOISY]`):** KS `0.284 s` (min `0.277`, σ `1.5%`) vs `Rust-safe` `0.378 s` (min `0.377`, σ `71.1%`; `Rust-best` `0.303 s`) -> **`1.3278× Rust-safe`**.
+      - Compile / stripped size: KS `1.442 s` (cold) / `27,136 B` (`0.08×`) vs `Rust-safe` `3.767 s` / `340,992 B`.
+    - **Problem 17 (`float-reduce`, `131072 16000`, normalized 9 decimal places / `< 1e-9` rel tol byte-exact):**
+      - **1t (verdict, CLEAN):** KS `0.438 s` (min `0.407`, σ `2.8%`) vs `Rust-safe` `2.003 s` (min `1.985`, σ `1.2%`; `Rust-best` `0.631 s` [100% safe manual 8-way accumulators]) -> **`4.5741× Rust-safe`** (**PASS `>= 1.1×`**, `1.44×` faster than `Rust-best`).
+      - **6t (reference, `[NOISY]`):** KS `0.144 s` (min `0.135`, σ `7.7%`) vs `Rust-safe` `0.722 s` (min `0.708`, σ `1.7%`; `Rust-best` `0.386 s`) -> **`5.0078× Rust-safe`**.
+      - Compile / stripped size: KS `0.274 s` / `24,576 B` (`0.07×`) vs `Rust-safe` `3.982 s` / `338,944 B`.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Stage plan
 
 - **Stage 3 — Edge proof** (verdict at 1 thread; targets: general problems 1t geomean `>= 0.95×`, edge problems each `>= 1.1×` and geomean `>= 1.2×`, no problem below `0.90×`):
   - **3.1 Aliasing** — DONE (`struct-buffers` 15: `1.5831×` 1t clean, `1.1097×` 6t clean).
-  - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `stage3_hidden_copy_audit` regression suite).
-  - **3.3 Relaxed float + `vector for`** (problems 1, 2, 7 and new 17 float reduction) — NEXT.
+  - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `stage3_hidden_copy_audit` regression suite + M4 Step 0 borrow-lock hardening).
+  - **3.3 Relaxed float + `vector for`**:
+    - **First half (`@relaxed`)** — DONE (`spectral-norm` 2: `1.5961×` 1t clean; `float-reduce` 17: `4.5741×` 1t clean).
+    - **Second half (`vector for`, problems 1 & 7)** — NEXT.
   - **3.4 `@soa`** (new 16 particles).
   - **3.5 Region multi-thread.**
   - **3.6 Bring problem 9 (`par-sort`) above `0.90×`.**
@@ -46,6 +51,13 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 3, milestone 4 — M3 borrow-lock safety hardening, `@relaxed` floating point, and Problems 2 & 17 bench
+- **Step 0 safety (`ks_sema/src/check/`, `tests/stage3_hidden_copy_audit.rs`):** Added `borrow_locked` refcount per local during borrowed `match` arms and borrowing `for` iterators (`iter`/`iter_mut`/`as_slice`/`as_slice_mut`), rejecting mutations/moves of borrowed locals; expanded negative safety suite to 13 cases covering borrowed `match` field/element moves, post-mutation use, iterator mutation, and overlapping `PlacePath`/dynamic-index `inout` conflicts.
+- **`@relaxed` float (`ks_syntax`, `ks_sema`, `ks_codegen`, `tests/stage3_relaxed_float.rs`):** Added `@relaxed { ... }` blocks and `@relaxed fn`/method attributes (propagating into `par for` and closures), emitting LLVM `reassoc contract` without `nnan`/`ninf`/`nsz`/`arcp`/`afn`. Fixed float `!=` from `ONE` to `UNE` so `NaN != NaN` holds. Verified 4×`<4 x double>` accumulator vectorization in IR while strict loops stay scalar and NaN/Inf runtime checks pass.
+- **Benchmarks (`i3-1315U`, 1t & 6t, 156 runs, 15s cool-down, byte-exact, `workers=N` asserted):**
+  - **Problem 2 (`spectral-norm`, `5500`):** 1t (CLEAN) KS `0.599 s` (σ `1.0%`) vs Rust-safe `0.956 s` (σ `1.0%`; Rust-best `0.736 s`) -> **`1.5961×`** (**PASS**); 6t `[NOISY]` KS `0.284 s` (σ `1.5%`) vs Rust-safe `0.378 s` (σ `71.1%`; Rust-best `0.303 s`) -> `1.3278×`.
+  - **Problem 17 (`float-reduce`, `131072 16000`, `< 1e-9` rel tol):** 1t (CLEAN) KS `0.438 s` (σ `2.8%`) vs Rust-safe `2.003 s` (σ `1.2%`; Rust-best `0.631 s`) -> **`4.5741×`** (**PASS**); 6t `[NOISY]` KS `0.144 s` (σ `7.7%`) vs Rust-safe `0.722 s` (σ `1.7%`; Rust-best `0.386 s`) -> `5.0078×`.
 
 ### 2026-12-18: Stage 3, milestone 3 (3.2 hidden-copy audit) & Step 0 doc sync
 - **Step 0 doc sync (`d9dc68f`):** Updated `docs/ROADMAP.md`, `docs/DESIGN.md`, `docs/SCOPE.md`, `docs/BENCH.md`, and `docs/DECISIONS.md` to match the 2026-12-18 Stage 3 (edge proof 3.1–3.6, problems 1–17, 1t verdict) and Stage 4 (three real programs) plan and targets; left `README.md` untouched.

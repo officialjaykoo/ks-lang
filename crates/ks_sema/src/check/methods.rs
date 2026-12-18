@@ -497,6 +497,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             arg.span,
                         ));
                     }
+                    self.check_not_borrow_locked(root, arg.span)?;
                     if &place.ty != pty {
                         return Err(err(
                             format!(
@@ -1500,6 +1501,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         base.span,
                     ));
                 }
+                self.check_not_borrow_locked(place_root_local(&place), base.span)?;
             }
             let inner_ty = self.mono.struct_origin[sid].2[0].clone();
             let handle_sid = self.mono.instantiate_struct(
@@ -2015,11 +2017,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         base.span,
                     ));
                 }
+                self.check_not_borrow_locked(root, base.span)?;
                 recv_inout_root = Some(root);
                 all_args.push(HirArg::Inout(place));
             }
             ParamConv::Sink => {
                 let root = try_expr_root_local(base, self);
+                if let Some(r) = root {
+                    self.check_not_borrow_locked(r, base.span)?;
+                }
                 let is_prelude_copy_enum = matches!(recv_ty, Ty::Enum(eid) if self.mono.enum_origin[*eid].0 == PRELUDE_MOD)
                     && self.mono.ty_is_copy(recv_ty);
                 let mut val = self.check_expr(base, Some(recv_ty))?;

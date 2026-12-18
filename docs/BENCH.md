@@ -78,6 +78,7 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 13 (`thread-contention`):** `15,000,000` outer ops (`16` `AtomicI64::fetch_add` + `1` `Mutex<HashMap<i64, i64>>` update per op across `1024` keys; ~1.24 s for `Rust-safe` 1t).
 - **Problem 14 (`arc-contention`):** `150,000,000` `Arc` clone + payload read + drop ops across `1` and `8` threads (~1.28 s for `Rust-safe` 1t, ~6.61 s for `Rust-safe` 8t).
 - **Problem 15 (`struct-buffers`):** `16384 900` (`16,384` cells × `16` bodies × `9` `f64` buffers stepped `900` timesteps, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr; ~1.80 s for idiomatic `Rust-safe` 1t, ~1.18 s for `Rust-best` 1t [100% safe manual 9-slice split], ~1.14 s for KS 1t).
+- **Problem 17 (`float-reduce`):** `131072 16000` (`131,072`-element `f64` dot product + sum of squares over `16,000` iterations, `16,384`-element chunks, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr, normalized output rounded to 9 decimal places / `< 1e-9` relative tolerance; ~2.00 s for idiomatic `Rust-safe` 1t, ~0.63 s for `Rust-best` 1t [100% safe manual 8-way accumulators], ~0.44 s for KS `@relaxed` 1t).
 
 ## 6. Stage-2 Gate Summary (latest recorded numbers)
 
@@ -86,7 +87,7 @@ Multi-thread policy: from `791f037` onward, multi-thread runs use **6 threads** 
 | # | Problem | 1t x-Rust | 1t Commit | 6t x-Rust (or prior 8t) | MT Commit | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | n-body | **0.8414×** | `9c9481f` | — | — | `<0.9×` floor (1t) |
-| 2 | spectral-norm | 0.9917× | `41c5dcf` | 0.9911× (8t) | `41c5dcf` | data-parallel |
+| 2 | spectral-norm *(edge: `@relaxed`)* | **1.5961×** | `e879770`* | 1.3278× (6t NOISY) | `e879770`* | **PASS `>= 1.1×` edge target** (clean σ 1.0%/1.0%; 1.23× faster than `Rust-best`) |
 | 3 | fannkuch-redux | 1.1676× | `41c5dcf` | 0.9584× (8t) | `41c5dcf` | OK |
 | 4 | k-nucleotide | 1.0395× | `9c9481f` | — | — | OK |
 | 5 | fasta-revcomp | 0.9934× | `9c9481f` | — | — | OK |
@@ -100,6 +101,6 @@ Multi-thread policy: from `791f037` onward, multi-thread runs use **6 threads** 
 | 13 | thread-contention | 0.9985× | `41c5dcf` | **0.8683×** (8t) | `41c5dcf` | `<0.9×` (8t) |
 | 14 | arc-contention | 1.0057× | `f2f3620` | 1.0302× (8t) | `f2f3620` | OK |
 | 15 | struct-buffers *(edge: aliasing)* | **1.5831×** | `717aea1` | **1.1097×** (6t) | `717aea1` | **PASS `>= 1.1×` edge target** (clean σ 1.9%/2.9%; faster than `Rust-best`) |
+| 17 | float-reduce *(edge: `@relaxed`)* | **4.5741×** | `e879770`* | 5.0078× (6t NOISY) | `e879770`* | **PASS `>= 1.1×` edge target** (clean σ 2.8%/1.2%; 1.44× faster than `Rust-best`) |
 
-- **1-thread geomean (1–14):** **`0.9768×`** (passes `>= 0.95×` general target; Stage-2 target `>= 1.0×`).
-- **Stage-3 edge problem 15 (`struct-buffers`):** **`1.5831×`** (1t clean verdict; passes `>= 1.1×` edge target; note `Rust-best` achieves `1.184 s` in 100% safe Rust via manual 9-slice field splitting).
+- **Stage-3 edge problems measured so far (1t clean verdicts):** Problem 15 (`1.5831×`), Problem 2 (`1.5961×`), Problem 17 (`4.5741×`) -> **edge geomean `2.2610×`** (target `>= 1.20×`, each `>= 1.10×`). *(`e879770`* = Milestone 4 working tree on top of `e879770`, committed immediately after bench.)*

@@ -507,12 +507,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 match op {
                     UnaryOp::Neg => {
                         if inner.ty.is_float() {
-                            Ok(Some(
-                                self.builder
-                                    .build_float_neg(v.into_float_value(), "fneg")
-                                    .map_err(b_err)?
-                                    .into(),
-                            ))
+                            let fv = self
+                                .builder
+                                .build_float_neg(v.into_float_value(), "fneg")
+                                .map_err(b_err)?;
+                            self.apply_relaxed_fmf(fv);
+                            Ok(Some(fv.into()))
                         } else if inner.ty.is_int() {
                             Ok(Some(
                                 self.builder
@@ -541,6 +541,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             } => self.lower_if(&expr.ty, cond, then_block, else_branch.as_deref()),
             HirExprKind::Match { scrutinee, arms } => self.lower_match(&expr.ty, scrutinee, arms),
             HirExprKind::Block(b) => self.lower_block(b),
+            HirExprKind::Relaxed(b) => {
+                let prev = self.in_relaxed;
+                self.in_relaxed = true;
+                let res = self.lower_block(b);
+                self.in_relaxed = prev;
+                res
+            }
             HirExprKind::Return(val) => {
                 if let Some(sp) = self.cur_sret_ptr {
                     if let Some(e) = val {
@@ -682,13 +689,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let lf = l.into_float_value();
             let rf = r.into_float_value();
             match op {
-                BinOp::Add => self.builder.build_float_add(lf, rf, "fadd").map_err(b_err)?.into(),
-                BinOp::Sub => self.builder.build_float_sub(lf, rf, "fsub").map_err(b_err)?.into(),
-                BinOp::Mul => self.builder.build_float_mul(lf, rf, "fmul").map_err(b_err)?.into(),
-                BinOp::Div => self.builder.build_float_div(lf, rf, "fdiv").map_err(b_err)?.into(),
-                BinOp::Rem => self.builder.build_float_rem(lf, rf, "frem").map_err(b_err)?.into(),
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                    let fv = match op {
+                        BinOp::Add => self.builder.build_float_add(lf, rf, "fadd"),
+                        BinOp::Sub => self.builder.build_float_sub(lf, rf, "fsub"),
+                        BinOp::Mul => self.builder.build_float_mul(lf, rf, "fmul"),
+                        BinOp::Div => self.builder.build_float_div(lf, rf, "fdiv"),
+                        BinOp::Rem => self.builder.build_float_rem(lf, rf, "frem"),
+                        _ => unreachable!(),
+                    }
+                    .map_err(b_err)?;
+                    self.apply_relaxed_fmf(fv);
+                    fv.into()
+                }
                 BinOp::Eq => self.builder.build_float_compare(FloatPredicate::OEQ, lf, rf, "feq").map_err(b_err)?.into(),
-                BinOp::Ne => self.builder.build_float_compare(FloatPredicate::ONE, lf, rf, "fne").map_err(b_err)?.into(),
+                BinOp::Ne => self.builder.build_float_compare(FloatPredicate::UNE, lf, rf, "fne").map_err(b_err)?.into(),
                 BinOp::Lt => self.builder.build_float_compare(FloatPredicate::OLT, lf, rf, "flt").map_err(b_err)?.into(),
                 BinOp::Le => self.builder.build_float_compare(FloatPredicate::OLE, lf, rf, "fle").map_err(b_err)?.into(),
                 BinOp::Gt => self.builder.build_float_compare(FloatPredicate::OGT, lf, rf, "fgt").map_err(b_err)?.into(),

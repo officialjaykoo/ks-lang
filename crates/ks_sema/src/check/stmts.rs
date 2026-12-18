@@ -180,6 +180,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         target.span,
                     ));
                 }
+                self.check_not_borrow_locked(root, target.span)?;
                 let val = self.check_expr(value, Some(&place.ty))?;
                 let val = self.consume_if_non_copy(val)?;
                 if val.ty != place.ty {
@@ -535,7 +536,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ty: elem_ty,
                     span: iter_expr.span,
                 };
-                let hb = self.check_block(body, Some(&Ty::Unit))?;
+                let lock_root = place_root_local(&elem_place);
+                self.borrow_locked[lock_root] += 1;
+                let hb_res = self.check_block(body, Some(&Ty::Unit));
+                self.borrow_locked[lock_root] -= 1;
+                let hb = hb_res?;
                 self.scopes.pop();
                 let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 1);
                 loop_stmts.push(HirStmt::BindBorrow {
@@ -594,7 +599,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 callee: HirCallee::Fn(next_fid),
                 args: vec![HirArg::Inout(HirPlace {
                     kind: HirPlaceKind::Local(it_local),
-                    ty: iter_ty,
+                    ty: iter_ty.clone(),
                     span: iter_expr.span,
                 })],
             },
@@ -661,7 +666,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 });
             }
         }
-        let mut hir_body = self.check_block(body, Some(&Ty::Unit))?;
+        let lock_iter_root = if self.mono.ty_is_second_class(&iter_ty) {
+            borrowing_iter_root(iter_expr, self)
+        } else {
+            None
+        };
+        if let Some(lr) = lock_iter_root {
+            self.borrow_locked[lr] += 1;
+        }
+        let hir_body_res = self.check_block(body, Some(&Ty::Unit));
+        if let Some(lr) = lock_iter_root {
+            self.borrow_locked[lr] -= 1;
+        }
+        let mut hir_body = hir_body_res?;
         self.scopes.pop();
         if !arm_stmts.is_empty() {
             arm_stmts.append(&mut hir_body.stmts);
@@ -807,7 +824,10 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
             expr_uses_var_as_index(scrutinee, var)
                 || arms.iter().any(|a| expr_uses_var_as_index(&a.body, var))
         }
-        ExprKind::Block(b) | ExprKind::Comptime(b) | ExprKind::Unsafe(b) => block_uses_var_as_index(b, var),
+        ExprKind::Block(b)
+        | ExprKind::Comptime(b)
+        | ExprKind::Unsafe(b)
+        | ExprKind::Relaxed(b) => block_uses_var_as_index(b, var),
         ExprKind::TaskGroup { body, .. }
         | ExprKind::Region { body, .. }
         | ExprKind::ParFor { body, .. } => block_uses_var_as_index(body, var),
@@ -835,12 +855,27 @@ pub(super) fn hir_block_diverges(b: &HirBlock) -> bool {
 pub(super) fn hir_expr_diverges(e: &HirExpr) -> bool {
     match &e.kind {
         HirExprKind::Return(_) | HirExprKind::Break | HirExprKind::Continue => true,
-        HirExprKind::Block(b) => hir_block_diverges(b),
+        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => hir_block_diverges(b),
         HirExprKind::If {
             then_block,
             else_branch: Some(eb),
             ..
         } => hir_block_diverges(then_block) && hir_expr_diverges(eb),
         _ => false,
+    }
+}
+
+fn borrowing_iter_root(expr: &Expr, checker: &FnChecker<'_, '_>) -> Option<usize> {
+    let mut cur = expr;
+    loop {
+        match &cur.kind {
+            ExprKind::MethodCall { base, method, .. } => {
+                if matches!(method.as_str(), "iter" | "iter_mut" | "as_slice" | "as_slice_mut") {
+                    return super::moves::try_expr_root_local(base, checker);
+                }
+                cur = base;
+            }
+            _ => return None,
+        }
     }
 }

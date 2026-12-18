@@ -23,6 +23,8 @@ members = [
     "arc-contention/rust_safe",
     "struct-buffers/rust_safe",
     "struct-buffers/rust_best",
+    "float-reduce/rust_safe",
+    "float-reduce/rust_best",
 ]
 
 [profile.release]

@@ -119,6 +119,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         for cap in captures {
             if let Some(outer_id) = self.lookup_local(&cap.name) {
                 self.check_not_moved(outer_id, cap.span)?;
+                self.check_not_borrow_locked(outer_id, cap.span)?;
                 let var_ty = self.locals[outer_id].ty.clone();
                 let kind = match cap.mode {
                     CaptureMode::Inout => {
@@ -464,10 +465,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ret_ty: explicit_ret.clone().unwrap_or(Ty::Unit),
             in_defer: false,
             in_unsafe: self.in_unsafe,
+            in_relaxed: self.in_relaxed,
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
             borrowed: Vec::new(),
+            borrow_locked: Vec::new(),
             region_depth: self.region_depth,
             local_decl_region: Vec::new(),
             local_region_taint: Vec::new(),
@@ -531,6 +534,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             export_name: None,
             is_c_abi: false,
             has_shared_ref_param: false,
+            relaxed: self.in_relaxed,
             params: hir_params,
             ret_ty: self.mono.closures[closure_id].ret_ty.clone(),
             locals: child_locals,
@@ -922,7 +926,10 @@ fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Ve
                 collect_free_vars_expr(&arm.body, &mut inner, out);
             }
         }
-        ExprKind::Block(b) | ExprKind::Comptime(b) | ExprKind::Unsafe(b) => collect_free_vars_block(b, bound, out),
+        ExprKind::Block(b)
+        | ExprKind::Comptime(b)
+        | ExprKind::Unsafe(b)
+        | ExprKind::Relaxed(b) => collect_free_vars_block(b, bound, out),
         ExprKind::TaskGroup { name, body } | ExprKind::Region { name, body } => {
             let mut inner = bound.clone();
             inner.insert(name.clone());

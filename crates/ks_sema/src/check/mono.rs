@@ -43,6 +43,13 @@ impl<'a> MonoBody<'a> {
             MonoBody::TraitDefault(_) => false,
         }
     }
+
+    pub(super) fn is_relaxed(&self) -> bool {
+        match self {
+            MonoBody::Fn(f) => f.is_relaxed,
+            MonoBody::TraitDefault(_) => false,
+        }
+    }
 }
 
 pub(super) struct MonoTask<'a> {

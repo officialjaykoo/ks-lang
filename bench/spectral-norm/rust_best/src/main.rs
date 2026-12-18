@@ -134,6 +134,14 @@ fn main() {
     let n = std::env::args().nth(1)
         .and_then(|n| n.parse().ok())
         .unwrap_or(100);
-    let answer = simd::spectralnorm(n);
+    let threads = std::env::args().nth(2)
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(1);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .expect("build rayon pool");
+    eprintln!("workers={}", pool.current_num_threads());
+    let answer = pool.install(|| simd::spectralnorm(n));
     println!("{:.9}", answer);
 }
