@@ -260,6 +260,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 .map_err(|e| super::comptime_eval::refine_runtime_var_error(self, e, span))?;
                 Ok(val.to_hir_expr(&ty, span))
             }
+            ExprKind::VectorFor {
+                var,
+                start,
+                end,
+                width,
+                body,
+            } => self.check_vector_for(var, start, end, *width, body, span),
             ExprKind::ParFor {
                 idx_var,
                 var,

@@ -1,0 +1,745 @@
+use std::collections::{HashMap, HashSet};
+
+use ks_syntax::{AssignOp, Block, Expr, Span};
+
+use crate::hir::*;
+
+use super::moves::place_root_local;
+use super::{FnChecker, SemaError};
+
+fn vec_err(msg: impl Into<String>, span: Span) -> SemaError {
+    SemaError {
+        code: "E0036",
+        message: msg.into(),
+        hint: Some(
+            "`vector for` requires primitive lanes, unit-stride memory accesses, and no loop-carried dependencies or calls"
+                .into(),
+        ),
+        span,
+    }
+}
+
+fn is_vec_primitive(ty: &Ty) -> bool {
+    matches!(
+        ty,
+        Ty::F64
+            | Ty::F32
+            | Ty::I64
+            | Ty::I32
+            | Ty::U64
+            | Ty::U32
+            | Ty::U8
+            | Ty::Usize
+            | Ty::Isize
+            | Ty::Bool
+    )
+}
+
+fn is_indexable_container(ty: &Ty, structs: &[HirStruct]) -> Option<Ty> {
+    match ty {
+        Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::SliceMut(elem) => Some((**elem).clone()),
+        Ty::Struct(sid) if structs[*sid].name.starts_with("List__") => {
+            // Field 0 is `ptr: *T`
+            if let Some((_, Ty::Ptr(elem))) = structs[*sid].fields.first() {
+                Some((**elem).clone())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Classifies an index expression relative to the `vector for` induction variable `iv`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum IndexPattern {
+    /// Does not depend on `iv` or any varying local (uniform across all lanes).
+    Uniform,
+    /// Unit stride in `iv`: `iv`, `base + iv`, or `iv + base` where `base` is uniform.
+    UnitStride,
+    /// Anything else (non-unit stride, indirect/gather, reversed, etc.).
+    Unsupported,
+}
+
+fn expr_uses_any_local(expr: &HirExpr, set: &HashSet<usize>) -> bool {
+    match &expr.kind {
+        HirExprKind::Place(p) => place_uses_any_local(p, set),
+        HirExprKind::MoveLocal(id) | HirExprKind::AddrOfLocal(id) => set.contains(id),
+        HirExprKind::Unary { expr: e, .. }
+        | HirExprKind::Cast { expr: e, .. }
+        | HirExprKind::Return(Some(e)) => expr_uses_any_local(e, set),
+        HirExprKind::Binary { lhs, rhs, .. } => {
+            expr_uses_any_local(lhs, set) || expr_uses_any_local(rhs, set)
+        }
+        HirExprKind::If {
+            cond,
+            then_block,
+            else_branch,
+        } => {
+            expr_uses_any_local(cond, set)
+                || block_uses_any_local(then_block, set)
+                || else_branch
+                    .as_ref()
+                    .is_some_and(|e| expr_uses_any_local(e, set))
+        }
+        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => block_uses_any_local(b, set),
+        HirExprKind::Call { args, .. } => args.iter().any(|a| match a {
+            HirArg::Value(e) => expr_uses_any_local(e, set),
+            HirArg::Inout(p) => place_uses_any_local(p, set),
+        }),
+        _ => false,
+    }
+}
+
+fn place_uses_any_local(place: &HirPlace, set: &HashSet<usize>) -> bool {
+    match &place.kind {
+        HirPlaceKind::Local(id) => set.contains(id),
+        HirPlaceKind::Field { base, .. }
+        | HirPlaceKind::TupleIndex { base, .. }
+        | HirPlaceKind::DerefCapture(base) => place_uses_any_local(base, set),
+        HirPlaceKind::Index { base, index } => {
+            place_uses_any_local(base, set) || expr_uses_any_local(index, set)
+        }
+    }
+}
+
+fn block_uses_any_local(block: &HirBlock, set: &HashSet<usize>) -> bool {
+    block.stmts.iter().any(|s| match s {
+        HirStmt::Let { value, .. } | HirStmt::Expr(value) => expr_uses_any_local(value, set),
+        HirStmt::Assign { target, value, .. } => {
+            place_uses_any_local(target, set) || expr_uses_any_local(value, set)
+        }
+        HirStmt::For {
+            start, end, body, ..
+        } => {
+            expr_uses_any_local(start, set)
+                || expr_uses_any_local(end, set)
+                || block_uses_any_local(body, set)
+        }
+        HirStmt::While { cond, body } => {
+            expr_uses_any_local(cond, set) || block_uses_any_local(body, set)
+        }
+        HirStmt::Loop { body } | HirStmt::Defer(body) | HirStmt::ErrDefer(body) => {
+            block_uses_any_local(body, set)
+        }
+        HirStmt::BindBorrow { place, .. } => place_uses_any_local(place, set),
+    }) || block
+        .tail
+        .as_ref()
+        .is_some_and(|t| expr_uses_any_local(t, set))
+}
+
+fn classify_index(expr: &HirExpr, iv: usize, varying: &HashSet<usize>) -> IndexPattern {
+    if !expr_uses_any_local(expr, varying) {
+        return IndexPattern::Uniform;
+    }
+    match &expr.kind {
+        HirExprKind::Place(HirPlace {
+            kind: HirPlaceKind::Local(id),
+            ..
+        }) if *id == iv => IndexPattern::UnitStride,
+        HirExprKind::Binary {
+            op: ks_syntax::BinOp::Add,
+            lhs,
+            rhs,
+        } => {
+            let l_is_iv = matches!(
+                &lhs.kind,
+                HirExprKind::Place(HirPlace {
+                    kind: HirPlaceKind::Local(id),
+                    ..
+                }) if *id == iv
+            );
+            let r_is_iv = matches!(
+                &rhs.kind,
+                HirExprKind::Place(HirPlace {
+                    kind: HirPlaceKind::Local(id),
+                    ..
+                }) if *id == iv
+            );
+            if l_is_iv && !expr_uses_any_local(rhs, varying) {
+                IndexPattern::UnitStride
+            } else if r_is_iv && !expr_uses_any_local(lhs, varying) {
+                IndexPattern::UnitStride
+            } else {
+                IndexPattern::Unsupported
+            }
+        }
+        _ => IndexPattern::Unsupported,
+    }
+}
+
+impl<'a, 'm> FnChecker<'a, 'm> {
+    pub(super) fn check_vector_for(
+        &mut self,
+        var: &str,
+        start: &Expr,
+        end: &Expr,
+        width_opt: Option<usize>,
+        body: &Block,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        let width = width_opt.unwrap_or(4);
+        if !matches!(width, 2 | 4 | 8 | 16) {
+            return Err(vec_err(
+                format!("`vector for` width must be 2, 4, 8, or 16, found `{width}`"),
+                span,
+            ));
+        }
+
+        let end_hint = self
+            .infer_int_hint(end)
+            .or_else(|| self.infer_int_hint(start))
+            .or_else(|| {
+                if super::stmts::block_uses_var_as_index(body, var) {
+                    Some(Ty::Usize)
+                } else {
+                    None
+                }
+            });
+        let loop_ty = end_hint.unwrap_or(Ty::I64);
+        if !matches!(loop_ty, Ty::Usize | Ty::I64) {
+            return Err(vec_err(
+                format!(
+                    "`vector for` range bounds must be `usize` or `i64`, found `{}`",
+                    loop_ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                span,
+            ));
+        }
+        let s = self.check_expr(start, Some(&loop_ty))?;
+        let e = self.check_expr(end, Some(&loop_ty))?;
+        if s.ty != loop_ty || e.ty != loop_ty {
+            return Err(vec_err(
+                format!(
+                    "`vector for` range bounds must both have type `{}`",
+                    loop_ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                span,
+            ));
+        }
+
+        let locals_before = self.locals.len();
+        self.scopes.push(HashMap::new());
+        let var_local = self.add_local(var.to_string(), loop_ty, false, false);
+        let hir_body = self.check_block(body, Some(&Ty::Unit))?;
+        self.scopes.pop();
+
+        // Collect all locals declared inside the `vector for` body.
+        let mut inner_locals: HashSet<usize> = HashSet::new();
+        for lid in locals_before..self.locals.len() {
+            inner_locals.insert(lid);
+        }
+        let mut varying: HashSet<usize> = inner_locals.clone();
+        varying.insert(var_local);
+
+        // Pass 1: collect all outer containers written inside the body so we can detect
+        // loop-carried array dependencies (e.g. `a[i] = a[i - 1] + 1.0`).
+        let mut written_containers: HashSet<usize> = HashSet::new();
+        self.verify_vec_block(
+            &hir_body,
+            var_local,
+            &inner_locals,
+            &varying,
+            false,
+            &mut written_containers,
+            true,
+        )?;
+        // Pass 2: verify reads against `written_containers` as well.
+        self.verify_vec_block(
+            &hir_body,
+            var_local,
+            &inner_locals,
+            &varying,
+            false,
+            &mut written_containers,
+            false,
+        )?;
+
+        Ok(HirExpr {
+            kind: HirExprKind::VectorFor {
+                var_local,
+                start: Box::new(s),
+                end: Box::new(e),
+                width,
+                body: hir_body,
+            },
+            ty: Ty::Unit,
+            span,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn verify_vec_block(
+        &self,
+        block: &HirBlock,
+        iv: usize,
+        inner_locals: &HashSet<usize>,
+        varying: &HashSet<usize>,
+        in_divergent: bool,
+        written_containers: &mut HashSet<usize>,
+        collect_writes_only: bool,
+    ) -> Result<(), SemaError> {
+        for stmt in &block.stmts {
+            self.verify_vec_stmt(
+                stmt,
+                iv,
+                inner_locals,
+                varying,
+                in_divergent,
+                written_containers,
+                collect_writes_only,
+            )?;
+        }
+        if let Some(tail) = &block.tail {
+            self.verify_vec_expr(
+                tail,
+                iv,
+                inner_locals,
+                varying,
+                in_divergent,
+                written_containers,
+                collect_writes_only,
+            )?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn verify_vec_stmt(
+        &self,
+        stmt: &HirStmt,
+        iv: usize,
+        inner_locals: &HashSet<usize>,
+        varying: &HashSet<usize>,
+        in_divergent: bool,
+        written_containers: &mut HashSet<usize>,
+        collect_writes_only: bool,
+    ) -> Result<(), SemaError> {
+        match stmt {
+            HirStmt::Let { local_id, value } => {
+                let ty = &self.locals[*local_id].ty;
+                if !is_vec_primitive(ty) {
+                    return Err(vec_err(
+                        format!(
+                            "`vector for` cannot vectorize local `{}` of non-primitive type `{}`",
+                            self.locals[*local_id].name,
+                            ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        value.span,
+                    ));
+                }
+                self.verify_vec_expr(
+                    value,
+                    iv,
+                    inner_locals,
+                    varying,
+                    in_divergent,
+                    written_containers,
+                    collect_writes_only,
+                )
+            }
+            HirStmt::Assign { target, op, value } => {
+                self.verify_vec_expr(
+                    value,
+                    iv,
+                    inner_locals,
+                    varying,
+                    in_divergent,
+                    written_containers,
+                    collect_writes_only,
+                )?;
+                match &target.kind {
+                    HirPlaceKind::Local(id) => {
+                        if !inner_locals.contains(id) {
+                            return Err(vec_err(
+                                format!(
+                                    "`vector for` cannot write to outer variable `{}` (loop-carried dependency)",
+                                    self.locals[*id].name
+                                ),
+                                target.span,
+                            ));
+                        }
+                        if !is_vec_primitive(&target.ty) {
+                            return Err(vec_err(
+                                format!(
+                                    "`vector for` cannot assign non-primitive type `{}`",
+                                    target.ty.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                target.span,
+                            ));
+                        }
+                        if *op != AssignOp::Assign && !target.ty.is_numeric() {
+                            return Err(vec_err(
+                                "`vector for` compound assignment requires numeric type",
+                                target.span,
+                            ));
+                        }
+                        Ok(())
+                    }
+                    HirPlaceKind::Index { base, index } => {
+                        if in_divergent {
+                            return Err(vec_err(
+                                "`vector for` cannot store to memory inside divergent `if`/`while` (assign to a local and store after)",
+                                target.span,
+                            ));
+                        }
+                        let root = place_root_local(base);
+                        let elem_ty = is_indexable_container(&base.ty, &self.mono.structs)
+                            .ok_or_else(|| {
+                                vec_err(
+                                    format!(
+                                        "`vector for` cannot store into unsupported container `{}`",
+                                        self.locals[root].name
+                                    ),
+                                    target.span,
+                                )
+                            })?;
+                        if !is_vec_primitive(&elem_ty) {
+                            return Err(vec_err(
+                                format!(
+                                    "`vector for` cannot vectorize stores of non-primitive element type `{}`",
+                                    elem_ty.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                target.span,
+                            ));
+                        }
+                        if classify_index(index, iv, varying) != IndexPattern::UnitStride {
+                            return Err(vec_err(
+                                format!(
+                                    "`vector for` requires unit-stride index (`{}` or `base + {}`) on store to `{}`",
+                                    self.locals[iv].name,
+                                    self.locals[iv].name,
+                                    self.locals[root].name
+                                ),
+                                index.span,
+                            ));
+                        }
+                        written_containers.insert(root);
+                        Ok(())
+                    }
+                    _ => Err(vec_err(
+                        "`vector for` only supports assignments to inner locals or unit-stride array/slice/list elements",
+                        target.span,
+                    )),
+                }
+            }
+            HirStmt::For {
+                var_local,
+                start,
+                end,
+                body,
+            } => {
+                if expr_uses_any_local(start, varying) || expr_uses_any_local(end, varying) {
+                    return Err(vec_err(
+                        "`vector for` inner `for` loop bounds must be uniform (use `while` for lane-divergent loops)",
+                        start.span,
+                    ));
+                }
+                self.verify_vec_expr(
+                    start,
+                    iv,
+                    inner_locals,
+                    varying,
+                    in_divergent,
+                    written_containers,
+                    collect_writes_only,
+                )?;
+                self.verify_vec_expr(
+                    end,
+                    iv,
+                    inner_locals,
+                    varying,
+                    in_divergent,
+                    written_containers,
+                    collect_writes_only,
+                )?;
+                // Inner uniform `for` var is uniform across lanes
+                let mut inner_varying = varying.clone();
+                inner_varying.remove(var_local);
+                self.verify_vec_block(
+                    body,
+                    iv,
+                    inner_locals,
+                    &inner_varying,
+                    in_divergent,
+                    written_containers,
+                    collect_writes_only,
+                )
+            }
+            HirStmt::While { cond, body } => {
+                self.verify_vec_expr(
+                    cond,
+                    iv,
+                    inner_locals,
+                    varying,
+                    true,
+                    written_containers,
+                    collect_writes_only,
+                )?;
+                self.verify_vec_block(
+                    body,
+                    iv,
+                    inner_locals,
+                    varying,
+                    true,
+                    written_containers,
+                    collect_writes_only,
+                )
+            }
+            HirStmt::Expr(e) => self.verify_vec_expr(
+                e,
+                iv,
+                inner_locals,
+                varying,
+                in_divergent,
+                written_containers,
+                collect_writes_only,
+            ),
+            HirStmt::Loop { .. } => Err(vec_err(
+                "`vector for` does not support unbounded `loop` (use `while` with a lane condition)",
+                Span::new(0, 0),
+            )),
+            HirStmt::Defer(_) | HirStmt::ErrDefer(_) => Err(vec_err(
+                "`vector for` does not support `defer`/`errdefer`",
+                Span::new(0, 0),
+            )),
+            HirStmt::BindBorrow { .. } => Err(vec_err(
+                "`vector for` does not support iterator loops inside vector body",
+                Span::new(0, 0),
+            )),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn verify_vec_expr(
+        &self,
+        expr: &HirExpr,
+        iv: usize,
+        inner_locals: &HashSet<usize>,
+        varying: &HashSet<usize>,
+        in_divergent: bool,
+        written_containers: &mut HashSet<usize>,
+        collect_writes_only: bool,
+    ) -> Result<(), SemaError> {
+        match &expr.kind {
+            HirExprKind::IntLit(_)
+            | HirExprKind::U8Lit(_)
+            | HirExprKind::UsizeLit(_)
+            | HirExprKind::IntVal(_)
+            | HirExprKind::FloatLit(_)
+            | HirExprKind::BoolLit(_)
+            | HirExprKind::UnitLit => Ok(()),
+            HirExprKind::Place(place) => match &place.kind {
+                HirPlaceKind::Local(id) => {
+                    if !is_vec_primitive(&place.ty) {
+                        return Err(vec_err(
+                            format!(
+                                "`vector for` cannot use non-primitive variable `{}` of type `{}`",
+                                self.locals[*id].name,
+                                place.ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            place.span,
+                        ));
+                    }
+                    Ok(())
+                }
+                HirPlaceKind::Index { base, index } => {
+                    let root = place_root_local(base);
+                    let elem_ty =
+                        is_indexable_container(&base.ty, &self.mono.structs).ok_or_else(|| {
+                            vec_err(
+                                format!(
+                                    "`vector for` cannot index unsupported container `{}`",
+                                    self.locals[root].name
+                                ),
+                                place.span,
+                            )
+                        })?;
+                    if !is_vec_primitive(&elem_ty) {
+                        return Err(vec_err(
+                            format!(
+                                "`vector for` cannot load non-primitive element type `{}`",
+                                elem_ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            place.span,
+                        ));
+                    }
+                    let pat = classify_index(index, iv, varying);
+                    match pat {
+                        IndexPattern::UnitStride => Ok(()),
+                        IndexPattern::Uniform => {
+                            if !collect_writes_only && written_containers.contains(&root) {
+                                return Err(vec_err(
+                                    format!(
+                                        "`vector for` has loop-carried dependency on `{}` (read at uniform index while written)",
+                                        self.locals[root].name
+                                    ),
+                                    place.span,
+                                ));
+                            }
+                            Ok(())
+                        }
+                        IndexPattern::Unsupported => {
+                            if !collect_writes_only && written_containers.contains(&root) {
+                                return Err(vec_err(
+                                    format!(
+                                        "`vector for` has loop-carried dependency on `{}` (read at non-matching index)",
+                                        self.locals[root].name
+                                    ),
+                                    place.span,
+                                ));
+                            }
+                            Err(vec_err(
+                                format!(
+                                    "`vector for` requires unit-stride or uniform index on `{}` (gather/indirect indexing is not supported)",
+                                    self.locals[root].name
+                                ),
+                                index.span,
+                            ))
+                        }
+                    }
+                }
+                _ => Err(vec_err(
+                    "`vector for` does not support struct/tuple field projections inside vector body",
+                    place.span,
+                )),
+            },
+            HirExprKind::Unary { expr: e, .. } => self.verify_vec_expr(
+                e,
+                iv,
+                inner_locals,
+                varying,
+                in_divergent,
+                written_containers,
+                collect_writes_only,
+            ),
+            HirExprKind::Binary { lhs, rhs, .. } => {
+                self.verify_vec_expr(
+                    lhs,
+                    iv,
+                    inner_locals,
+                    varying,
+                    in_divergent,
+                    written_containers,
+                    collect_writes_only,
+                )?;
+                self.verify_vec_expr(
+                    rhs,
+                    iv,
+                    inner_locals,
+                    varying,
+                    in_divergent,
+                    written_containers,
+                    collect_writes_only,
+                )
+            }
+            HirExprKind::Cast { expr: e, to, .. } => {
+                if !is_vec_primitive(to) || !is_vec_primitive(&e.ty) {
+                    return Err(vec_err(
+                        "`vector for` only supports primitive numeric/bool casts",
+                        expr.span,
+                    ));
+                }
+                self.verify_vec_expr(
+                    e,
+                    iv,
+                    inner_locals,
+                    varying,
+                    in_divergent,
+                    written_containers,
+                    collect_writes_only,
+                )
+            }
+            HirExprKind::If {
+                cond,
+                then_block,
+                else_branch,
+            } => {
+                if expr.ty != Ty::Unit && !is_vec_primitive(&expr.ty) {
+                    return Err(vec_err(
+                        "`vector for` `if` expression must return unit or a primitive type",
+                        expr.span,
+                    ));
+                }
+                self.verify_vec_expr(
+                    cond,
+                    iv,
+                    inner_locals,
+                    varying,
+                    true,
+                    written_containers,
+                    collect_writes_only,
+                )?;
+                self.verify_vec_block(
+                    then_block,
+                    iv,
+                    inner_locals,
+                    varying,
+                    true,
+                    written_containers,
+                    collect_writes_only,
+                )?;
+                if let Some(eb) = else_branch {
+                    self.verify_vec_expr(
+                        eb,
+                        iv,
+                        inner_locals,
+                        varying,
+                        true,
+                        written_containers,
+                        collect_writes_only,
+                    )?;
+                }
+                Ok(())
+            }
+            HirExprKind::Block(b) | HirExprKind::Relaxed(b) => self.verify_vec_block(
+                b,
+                iv,
+                inner_locals,
+                varying,
+                in_divergent,
+                written_containers,
+                collect_writes_only,
+            ),
+            HirExprKind::Call {
+                callee: HirCallee::Builtin(Builtin::Sqrt),
+                args,
+            } => {
+                if let Some(HirArg::Value(e)) = args.first() {
+                    self.verify_vec_expr(
+                        e,
+                        iv,
+                        inner_locals,
+                        varying,
+                        in_divergent,
+                        written_containers,
+                        collect_writes_only,
+                    )
+                } else {
+                    Ok(())
+                }
+            }
+            HirExprKind::Call { .. } | HirExprKind::CallBoxedFn { .. } => Err(vec_err(
+                "`vector for` cannot call non-vectorizable functions (only `sqrt` and primitive casts are allowed)",
+                expr.span,
+            )),
+            HirExprKind::Return(_) => Err(vec_err(
+                "`vector for` does not support `return` inside vector loop",
+                expr.span,
+            )),
+            HirExprKind::Break | HirExprKind::Continue => Err(vec_err(
+                "`vector for` does not support `break`/`continue` (use `while` condition for lane exit)",
+                expr.span,
+            )),
+            HirExprKind::ParFor { .. } | HirExprKind::VectorFor { .. } => Err(vec_err(
+                "`vector for` cannot contain nested `par for` or `vector for`",
+                expr.span,
+            )),
+            _ => Err(vec_err(
+                "`vector for` contains an expression that cannot be vectorized",
+                expr.span,
+            )),
+        }
+    }
+}

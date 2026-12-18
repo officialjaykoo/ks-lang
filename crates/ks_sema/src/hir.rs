@@ -659,6 +659,13 @@ pub enum HirExprKind {
         combine_fn_id: Option<usize>,
         acc_ty: Option<Ty>,
     },
+    VectorFor {
+        var_local: usize,
+        start: Box<HirExpr>,
+        end: Box<HirExpr>,
+        width: usize,
+        body: HirBlock,
+    },
     /// Sub-slicing a slice, array, `List`, `String`, `Bytes`, or `Str`.
     Slice {
         base: Box<HirExpr>,

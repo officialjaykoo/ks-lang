@@ -508,6 +508,13 @@ pub enum ExprKind {
         reduce: Option<ParReduce>,
         body: Block,
     },
+    VectorFor {
+        var: String,
+        start: Box<Expr>,
+        end: Box<Expr>,
+        width: Option<usize>,
+        body: Block,
+    },
     TaskGroup {
         name: String,
         body: Block,

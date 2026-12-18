@@ -241,6 +241,15 @@ impl Parser {
                 })
             }
             TokenKind::Par => self.parse_par_for(),
+            TokenKind::Ident(ref s)
+                if s == "vector"
+                    && self
+                        .tokens
+                        .get(self.pos + 1)
+                        .is_some_and(|t| t.kind == TokenKind::For) =>
+            {
+                self.parse_vector_for()
+            }
             TokenKind::TaskGroup => {
                 self.bump();
                 let (name, _) = self.expect_ident()?;
@@ -296,6 +305,58 @@ impl Parser {
             }
             _ => self.parse_binary(1),
         }
+    }
+
+    fn parse_vector_for(&mut self) -> Result<Expr, ParseError> {
+        let start_tok = self.bump(); // `vector`
+        self.expect(TokenKind::For, "`for`")?;
+        let mut width: Option<usize> = None;
+        if self.eat(&TokenKind::LParen) {
+            let (opt_name, opt_span) = self.expect_ident()?;
+            if opt_name != "width" {
+                return Err(ParseError {
+                    code: "E0001",
+                    message: format!(
+                        "unknown `vector for` option `{opt_name}`; expected `width`"
+                    ),
+                    hint: Some("use `vector for(width: 4) i in 0..n { ... }`".into()),
+                    span: opt_span,
+                });
+            }
+            self.expect(TokenKind::Colon, "`:`")?;
+            match self.peek().kind.clone() {
+                TokenKind::IntLit(v, _) => {
+                    self.bump();
+                    width = Some(v as usize);
+                }
+                _ => {
+                    return Err(ParseError {
+                        code: "E0001",
+                        message: "expected integer lane width in `vector for(width: N)`".into(),
+                        hint: Some("valid widths are 2, 4, 8, or 16".into()),
+                        span: self.peek().span,
+                    });
+                }
+            }
+            self.expect(TokenKind::RParen, "`)`")?;
+        }
+        let (var, _) = self.expect_ident()?;
+        self.expect(TokenKind::In, "`in`")?;
+        let range_start = self.parse_expr()?;
+        self.expect(TokenKind::DotDot, "`..`")?;
+        let range_end = self.parse_expr()?;
+        let body = self.parse_block()?;
+        let span = start_tok.span.merge(body.span);
+        Ok(Expr {
+            kind: ExprKind::VectorFor {
+                var,
+                start: Box::new(range_start),
+                end: Box::new(range_end),
+                width,
+                body,
+            },
+            span,
+        })
     }
 
     fn parse_par_for(&mut self) -> Result<Expr, ParseError> {

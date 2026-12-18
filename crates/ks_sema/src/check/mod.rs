@@ -16,6 +16,7 @@ mod patterns;
 mod prelude;
 mod stmts;
 mod traits;
+mod vec_for;
 
 use std::collections::HashMap;
 

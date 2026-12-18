@@ -42,8 +42,8 @@ fn main() {
                     for (ax, bx) in a_ch.zip(b_ch) {
                         for k in 0..8 {
                             let x = ax[k];
-                            d[k] += x * bx[k];
-                            s[k] += x * x;
+                            d[k] = x.mul_add(bx[k], d[k]);
+                            s[k] = x.mul_add(x, s[k]);
                         }
                     }
                     let mut d_tot = ((d[0] + d[1]) + (d[2] + d[3])) + ((d[4] + d[5]) + (d[6] + d[7]));

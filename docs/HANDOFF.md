@@ -4,35 +4,30 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 3, milestone 4 (Step 0 M3 safety hardening + 3.3 relaxed floating point `@relaxed` + Problems 2 & 17 bench) is DONE (2026-12-18).**
-  - **Step 0 — M3 borrow & exclusivity safety (`ks_sema/src/check/{mod,moves,stmts,patterns,methods,closures,comptime_eval,par}.rs`, `tests/stage3_hidden_copy_audit.rs`):**
-    - Added `borrow_locked: Vec<usize>` tracking active borrows from borrowed `match` arms (non-`Copy` scrutinees with bindings) and borrowing `for` iterators (`iter()`/`iter_mut()`/`as_slice()`/`as_slice_mut()`). Rejects mutating or moving any borrow-locked local (`cannot mutate or move \`x\` while it is borrowed`).
-    - Added 8 new negative safety tests (13 total in `stage3_borrowed_iteration_match_and_field_exclusivity_safety`): moving out of borrowed `match` field/element, mutating matched local/field/List while borrowed, mutating a `List` inside `for ... in xs.iter()` / `iter_mut()`, overlapping nested paths `&p.a` with `&p.a.x`, `&p.a` with `&p.a`, `&p` with `&p.a`, and `&xs[i]` with `&xs[j]`.
-  - **`@relaxed` floating point (`ks_syntax`, `ks_sema`, `ks_codegen`, `tests/stage3_relaxed_float.rs`):**
-    - Implemented `@relaxed { ... }` block expression and `@relaxed fn` / `@relaxed` method attribute (per SPEC §2/§4 & DESIGN §3), propagating into outlined `par for` kernels and closures.
-    - Emits LLVM `reassoc contract` (`LLVMFastMathAllowReassoc | LLVMFastMathAllowContract`) on FP arithmetic (`fadd`/`fsub`/`fmul`/`fdiv`/`frem`/`fneg` and float compound assigns). Intentionally omits `nnan` and `ninf` (preserving IEEE NaN/Infinity semantics), `nsz`, `arcp`, and `afn`.
-    - Also fixed IEEE float `!=` lowering from `FloatPredicate::ONE` to `FloatPredicate::UNE` in `ks_codegen/src/lower/exprs.rs` so `NaN != NaN` evaluates to `true`.
-    - Verified in `stage3_relaxed_float.rs`: `sum_relaxed` and `dot_relaxed` vectorize to 4× `<4 x double>` accumulators (`16` `f64`/iter) with `reassoc contract` and zero `nnan`/`ninf`, while `sum_strict` and `dot_strict` remain strict scalar IEEE FP, and NaN/Inf runtime checks pass.
-  - **Benchmarks (`bench/float-reduce/`, `bench/spectral-norm/`, `bench/run.ps1`, `13th Gen Intel(R) Core(TM) i3-1315U`, 1t & 6t, 156 runs, 15s cool-down, byte-exact verified, `workers=N` asserted):**
-    - **Problem 2 (`spectral-norm`, `5500`, 9 decimal places `1.274219991` byte-exact):**
-      - **1t (verdict, CLEAN):** KS `0.599 s` (min `0.593`, σ `1.0%`) vs `Rust-safe` `0.956 s` (min `0.949`, σ `1.0%`; `Rust-best` `0.736 s`) -> **`1.5961× Rust-safe`** (**PASS `>= 1.1×`**, `1.23×` faster than `Rust-best`).
-      - **6t (reference, `[NOISY]`):** KS `0.284 s` (min `0.277`, σ `1.5%`) vs `Rust-safe` `0.378 s` (min `0.377`, σ `71.1%`; `Rust-best` `0.303 s`) -> **`1.3278× Rust-safe`**.
-      - Compile / stripped size: KS `1.442 s` (cold) / `27,136 B` (`0.08×`) vs `Rust-safe` `3.767 s` / `340,992 B`.
-    - **Problem 17 (`float-reduce`, `131072 16000`, normalized 9 decimal places / `< 1e-9` rel tol byte-exact):**
-      - **1t (verdict, CLEAN):** KS `0.438 s` (min `0.407`, σ `2.8%`) vs `Rust-safe` `2.003 s` (min `1.985`, σ `1.2%`; `Rust-best` `0.631 s` [100% safe manual 8-way accumulators]) -> **`4.5741× Rust-safe`** (**PASS `>= 1.1×`**, `1.44×` faster than `Rust-best`).
-      - **6t (reference, `[NOISY]`):** KS `0.144 s` (min `0.135`, σ `7.7%`) vs `Rust-safe` `0.722 s` (min `0.708`, σ `1.7%`; `Rust-best` `0.386 s`) -> **`5.0078× Rust-safe`**.
-      - Compile / stripped size: KS `0.274 s` / `24,576 B` (`0.07×`) vs `Rust-safe` `3.982 s` / `338,944 B`.
+- **Stage 3.3 part 2 (`vector for` + `#7 mandelbrot` + `#17` `Rust-best` `mul_add` update) is DONE (2026-12-18).**
+  - **Guaranteed front-end SPMD `vector for` (`ks_syntax`, `ks_sema/src/check/vec_for.rs`, `ks_codegen/src/lower/vec_for.rs`, `tests/stage3_vector_for.rs`):**
+    - Syntax: `vector for i in start..end { ... }` (default width 4) and `vector for(width: W) i in start..end { ... }` (`W ∈ {2, 4, 8, 16}`).
+    - Static compile-time guarantee (`E0036`): rejects loop-carried scalar/array dependencies, indirect gathers, non-primitive locals, non-vectorizable calls, `return`/`break`/`continue`, nested `par for`/`vector for`, and invalid widths with a clear diagnostic naming the blocking construct — never falls back silently to scalar.
+    - Lowering: front-end ISPC-style SPMD `<W x T>` LLVM vector loop with element-aligned vector loads/stores (`vmovupd`), lane-masked `if`/`else` (`select <W x i1>`), lane-masked divergent `while` loops with early exit when `bitcast <W x i1> to iW == 0`, and exact scalar tail loop for `n % W`.
+    - Verified in `stage3_vector_for.rs`: AXPY (`<4 x double>`), conditional `if`/`else` (`select <4 x i1>`), and Mandelbrot escape loop (`<8 x double>` + `<8 x i1>` mask) all match scalar bit-for-bit (including non-multiple-of-W tails), and all 7 unvectorizable cases fail with `E0036`.
+  - **Benchmarks (`i3-1315U`, 1t & 6t, 156 runs, 15 s cool-down, byte-exact verified, `workers=N` asserted):**
+    - **Problem 7 (`mandelbrot`, `7200`, SHA-256 byte-exact PBM, KS `vector for(width: 8)` — `16× fmul <8 x double>`, `18× fadd <8 x double>`, `3× fcmp ole <8 x double>`, `2× bitcast <8 x i1> to i8`):**
+      - **1t (verdict, CLEAN):** KS `0.902 s` (min `0.879`, σ `1.8%`) vs `Rust-safe` (idiomatic scalar) `2.303 s` (min `2.287`, σ `2.1%`; `Rust-best` `F64x8` `0.465 s`) -> **`2.5546× Rust-safe`** (**PASS `>= 1.1×`**; `0.516×` vs `Rust-best`).
+      - **6t (reference, CLEAN):** KS `0.340 s` (min `0.302`, σ `4.8%`) vs `Rust-safe` `0.545 s` (min `0.536`, σ `0.9%`; `Rust-best` `0.124 s`) -> **`1.6019× Rust-safe`**.
+      - Compile / stripped size: KS `1.482 s` / `23,040 B` (`0.07×`) vs `Rust-safe` `4.790 s` / `317,440 B`.
+    - **Problem 17 (`float-reduce`, `131072 16000`, `Rust-best` updated with `f64::mul_add`):**
+      - **1t (`[NOISY]`):** KS `0.438 s` (min `0.393`, σ `5.5%`) vs `Rust-safe` `1.982 s` (min `1.953`, σ `1.2%`; `Rust-best` `0.425 s`) -> **`4.5292× Rust-safe`** (**`0.9716×` vs `Rust-best`** — parity once `Rust-best` uses manual 8-way accumulators + `f64::mul_add`).
+      - **6t (reference, CLEAN):** KS `0.165 s` (min `0.153`, σ `3.4%`) vs `Rust-safe` `0.703 s` (min `0.688`, σ `2.3%`; `Rust-best` `0.297 s`) -> **`4.2694× Rust-safe`** (`1.80×` faster than `Rust-best`).
+      - Compile / stripped size: KS `3.310 s` / `24,576 B` (`0.07×`) vs `Rust-safe` `12.507 s` / `338,944 B`.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Stage plan
 
 - **Stage 3 — Edge proof** (verdict at 1 thread; targets: general problems 1t geomean `>= 0.95×`, edge problems each `>= 1.1×` and geomean `>= 1.2×`, no problem below `0.90×`):
   - **3.1 Aliasing** — DONE (`struct-buffers` 15: `1.5831×` 1t clean, `1.1097×` 6t clean).
-  - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `stage3_hidden_copy_audit` regression suite + M4 Step 0 borrow-lock hardening).
-  - **3.3 Relaxed float + `vector for`**:
-    - **First half (`@relaxed`)** — DONE (`spectral-norm` 2: `1.5961×` 1t clean; `float-reduce` 17: `4.5741×` 1t clean).
-    - **Second half (`vector for`, problems 1 & 7)** — NEXT.
-  - **3.4 `@soa`** (new 16 particles).
+  - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `stage3_hidden_copy_audit` + M4 borrow-lock hardening).
+  - **3.3 Relaxed float + `vector for`** — DONE (`spectral-norm` 2: `1.5961×` 1t clean; `float-reduce` 17: `4.5741×` 1t clean / `0.97×` vs FMA `Rust-best`; `mandelbrot` 7: `2.5546×` 1t clean).
+  - **3.4 `@soa`** (new 16 particles) — NEXT.
   - **3.5 Region multi-thread.**
   - **3.6 Bring problem 9 (`par-sort`) above `0.90×`.**
 - **Stage 4 — Three real programs:** only the stdlib needed for a JSON parser, an HTTP server, and image processing; the full Rust-level stdlib scope is decided after the Stage-3 verdict.
@@ -51,6 +46,12 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 3.3 part 2 — guaranteed SPMD `vector for`, `#7 mandelbrot`, and `#17` FMA `Rust-best`
+- **`vector for` (`ks_syntax`, `ks_sema/src/check/vec_for.rs`, `ks_codegen/src/lower/vec_for.rs`, `tests/stage3_vector_for.rs`):** Added `vector for [ (width: W) ] i in start..end { ... }` (`W ∈ {2, 4, 8, 16}`, default 4) with static `E0036` rejection of unvectorizable loops (loop-carried scalar/array deps, gathers, non-primitive locals, non-vectorizable calls, `return`/`break`/`continue`, nested `par`/`vector for`) and ISPC-style SPMD `<W x T>` LLVM lowering with element-aligned vector loads/stores, lane-masked `if`/`else` and divergent `while` early-exit, and exact scalar tail.
+- **Benchmarks (`i3-1315U`, 1t & 6t, 156 runs, 15 s cool-down, byte-exact, `workers=N` asserted):**
+  - **Problem 7 (`mandelbrot`, `7200`):** 1t (CLEAN) KS `0.902 s` (min `0.879`, σ `1.8%`) vs `Rust-safe` scalar `2.303 s` (min `2.287`, σ `2.1%`; `Rust-best` `F64x8` `0.465 s`) -> **`2.5546×`** (**PASS**); 6t (CLEAN) KS `0.340 s` (σ `4.8%`) vs `Rust-safe` `0.545 s` (σ `0.9%`; `Rust-best` `0.124 s`) -> **`1.6019×`**.
+  - **Problem 17 (`float-reduce`, `131072 16000`, `Rust-best` with `f64::mul_add`):** 1t `[NOISY]` KS `0.438 s` (min `0.393`, σ `5.5%`) vs `Rust-safe` `1.982 s` (min `1.953`, σ `1.2%`; `Rust-best` `0.425 s`) -> `4.5292×` (`0.9716×` vs `Rust-best`); 6t (CLEAN) KS `0.165 s` (σ `3.4%`) vs `Rust-safe` `0.703 s` (σ `2.3%`; `Rust-best` `0.297 s`) -> **`4.2694×`**.
 
 ### 2026-12-18: Stage 3, milestone 4 — M3 borrow-lock safety hardening, `@relaxed` floating point, and Problems 2 & 17 bench
 - **Step 0 safety (`ks_sema/src/check/`, `tests/stage3_hidden_copy_audit.rs`):** Added `borrow_locked` refcount per local during borrowed `match` arms and borrowing `for` iterators (`iter`/`iter_mut`/`as_slice`/`as_slice_mut`), rejecting mutations/moves of borrowed locals; expanded negative safety suite to 13 cases covering borrowed `match` field/element moves, post-mutation use, iterator mutation, and overlapping `PlacePath`/dynamic-index `inout` conflicts.

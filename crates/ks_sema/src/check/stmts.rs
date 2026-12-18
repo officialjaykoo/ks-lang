@@ -830,7 +830,8 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
         | ExprKind::Relaxed(b) => block_uses_var_as_index(b, var),
         ExprKind::TaskGroup { body, .. }
         | ExprKind::Region { body, .. }
-        | ExprKind::ParFor { body, .. } => block_uses_var_as_index(body, var),
+        | ExprKind::ParFor { body, .. }
+        | ExprKind::VectorFor { body, .. } => block_uses_var_as_index(body, var),
         ExprKind::Return(Some(e)) => expr_uses_var_as_index(e, var),
         ExprKind::FStr(parts) => parts.iter().any(|p| match p {
             ks_syntax::FStrPart::Placeholder { expr, .. } => expr_uses_var_as_index(expr, var),

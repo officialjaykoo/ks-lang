@@ -1,0 +1,323 @@
+use std::process::Command;
+
+fn extract_ir_fn(ir: &str, fn_name: &str) -> String {
+    let needle = format!("@{fn_name}(");
+    let mut in_fn = false;
+    let mut out = String::new();
+    for line in ir.lines() {
+        if !in_fn && line.starts_with("define ") && line.contains(&needle) {
+            in_fn = true;
+        }
+        if in_fn {
+            out.push_str(line);
+            out.push('\n');
+            if line == "}" {
+                break;
+            }
+        }
+    }
+    assert!(
+        !out.is_empty(),
+        "expected `@{fn_name}` definition in emitted LLVM IR"
+    );
+    out
+}
+
+#[test]
+fn stage3_vector_for_emits_simd_and_matches_scalar() {
+    let dir = std::env::temp_dir().join(format!("ks_s3_vec_for_ir_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("vec_for.ks");
+    let exe_file = dir.join(if cfg!(windows) {
+        "vec_for.exe"
+    } else {
+        "vec_for"
+    });
+
+    std::fs::write(
+        &ks_file,
+        r#"
+fn axpy_vec(a: List[f64], b: List[f64], inout out: List[f64], scale: f64, depth: i64) -> f64 {
+    let n = a.len()
+    vector for i in 0usize..n {
+        out[i] = a[i] * scale + b[i]
+    }
+    if depth > 1 {
+        return out[0usize] + axpy_vec(a, b, &out, scale, depth - 1) + axpy_vec(a, b, &out, scale, depth - 2)
+    }
+    out[0usize]
+}
+
+fn clamp_vec(x: List[f64], inout out: List[f64], depth: i64) -> f64 {
+    let n = x.len()
+    vector for i in 0usize..n {
+        let v = x[i]
+        out[i] = if v > 0.0 { v * 2.0 } else { -v }
+    }
+    if depth > 1 {
+        return out[0usize] + clamp_vec(x, &out, depth - 1) + clamp_vec(x, &out, depth - 2)
+    }
+    out[0usize]
+}
+
+fn mandel_row_vec(cr_arr: List[f64], ci: f64, inout bits: List[u8], depth: i64) -> u8 {
+    let n = cr_arr.len()
+    vector for(width: 8) i in 0usize..n {
+        let cr = cr_arr[i]
+        var zr = cr
+        var zi = ci
+        var tr = zr * zr
+        var ti = zi * zi
+        var iter = 0
+        while iter < 49 && (tr + ti <= 4.0) {
+            zi = (zr + zr) * zi + ci
+            zr = tr - ti + cr
+            tr = zr * zr
+            ti = zi * zi
+            iter += 1
+        }
+        bits[i] = if tr + ti <= 4.0 { 1u8 } else { 0u8 }
+    }
+    if depth > 1 {
+        return mandel_row_vec(cr_arr, ci, &bits, depth - 1).bit_or(mandel_row_vec(cr_arr, ci, &bits, depth - 2))
+    }
+    bits[0usize]
+}
+
+fn main() {
+    let n = 103usize // intentionally not a multiple of 4 or 8 to test scalar tail!
+    var a = List[f64].with_capacity(n)
+    var b = List[f64].with_capacity(n)
+    var out_v = List[f64].with_capacity(n)
+    var out_c = List[f64].with_capacity(n)
+    for i in 0usize..n {
+        let v = i.to_f64() - 50.0
+        a.push(v)
+        b.push(i.to_f64() * 0.25)
+        out_v.push(0.0)
+        out_c.push(0.0)
+    }
+
+    let depth = env.args().len().to_i64()
+    let _ = axpy_vec(a, b, &out_v, 3.5, depth)
+    for i in 0usize..n {
+        let expected = a[i] * 3.5 + b[i]
+        assert(out_v[i] == expected)
+    }
+
+    let _ = clamp_vec(a, &out_c, depth)
+    for i in 0usize..n {
+        let v = a[i]
+        let expected = if v > 0.0 { v * 2.0 } else { -v }
+        assert(out_c[i] == expected)
+    }
+
+    // Mandelbrot row parity (64 + 3 = 67 pixels)
+    let m = 67usize
+    var cr_arr = List[f64].with_capacity(m)
+    var bits = List[u8].with_capacity(m)
+    let inv = 2.0 / m.to_f64()
+    for i in 0usize..m {
+        cr_arr.push(i.to_f64() * inv - 1.5)
+        bits.push(0u8)
+    }
+    let ci = 0.15
+    let _ = mandel_row_vec(cr_arr, ci, &bits, depth)
+    for i in 0usize..m {
+        let cr = cr_arr[i]
+        var zr = cr
+        var zi = ci
+        var tr = zr * zr
+        var ti = zi * zi
+        var iter = 0
+        while iter < 49 && (tr + ti <= 4.0) {
+            zi = (zr + zr) * zi + ci
+            zr = tr - ti + cr
+            tr = zr * zr
+            ti = zi * zi
+            iter += 1
+        }
+        let expected: u8 = if tr + ti <= 4.0 { 1u8 } else { 0u8 }
+        assert(bits[i] == expected)
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let build_out = Command::new(ksc)
+        .args([
+            "build",
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --emit-llvm");
+    assert!(
+        build_out.status.success(),
+        "vector for build failed:\nstderr: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+
+    let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");
+    let axpy_ir = extract_ir_fn(&ir, "axpy_vec");
+    let clamp_ir = extract_ir_fn(&ir, "clamp_vec");
+    let mandel_ir = extract_ir_fn(&ir, "mandel_row_vec");
+
+    assert!(
+        axpy_ir.contains("<4 x double>")
+            && axpy_ir.contains("fmul <4 x double>")
+            && axpy_ir.contains("fadd <4 x double>"),
+        "`axpy_vec` must emit <4 x double> SIMD instructions:\n{axpy_ir}"
+    );
+    assert!(
+        clamp_ir.contains("<4 x double>") && clamp_ir.contains("select <4 x i1>"),
+        "`clamp_vec` must emit <4 x double> SIMD + masked select:\n{clamp_ir}"
+    );
+    assert!(
+        mandel_ir.contains("<8 x double>")
+            && mandel_ir.contains("fmul <8 x double>")
+            && mandel_ir.contains("<8 x i1>"),
+        "`mandel_row_vec` must emit <8 x double> SPMD SIMD + <8 x i1> active-lane mask:\n{mandel_ir}"
+    );
+
+    let run_out = Command::new(&exe_file).output().expect("run vec_for exe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run_out.status.success(),
+        "vector for runtime parity check failed:\nstderr: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+}
+
+#[test]
+fn stage3_vector_for_rejects_unvectorizable_loops_e0036() {
+    let dir = std::env::temp_dir().join(format!("ks_s3_vec_for_err_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "loop_carried_outer_scalar",
+            r#"
+fn main() {
+    var a = List[f64].new()
+    var sum = 0.0
+    vector for i in 0usize..a.len() {
+        sum += a[i]
+    }
+}
+"#,
+            "E0036",
+        ),
+        (
+            "loop_carried_array_dep",
+            r#"
+fn main() {
+    var a = List[f64].new()
+    vector for i in 1usize..a.len() {
+        a[i] = a[i - 1usize] + 1.0
+    }
+}
+"#,
+            "E0036",
+        ),
+        (
+            "indirect_gather",
+            r#"
+fn main() {
+    var a = List[f64].new()
+    var idx = List[usize].new()
+    var out = List[f64].new()
+    vector for i in 0usize..idx.len() {
+        out[i] = a[idx[i]]
+    }
+}
+"#,
+            "E0036",
+        ),
+        (
+            "non_vectorizable_call",
+            r#"
+fn opaque(x: f64) -> f64 { x + 1.0 }
+fn main() {
+    var a = List[f64].new()
+    var out = List[f64].new()
+    vector for i in 0usize..a.len() {
+        out[i] = opaque(a[i])
+    }
+}
+"#,
+            "E0036",
+        ),
+        (
+            "non_primitive_local",
+            r#"
+fn main() {
+    var out = List[f64].new()
+    vector for i in 0usize..out.len() {
+        let s = String.from_str("bad")
+        out[i] = 1.0
+    }
+}
+"#,
+            "E0036",
+        ),
+        (
+            "return_in_vector_for",
+            r#"
+fn f(inout out: List[f64]) {
+    vector for i in 0usize..out.len() {
+        if out[i] > 1.0 {
+            return
+        }
+    }
+}
+fn main() {}
+"#,
+            "E0036",
+        ),
+        (
+            "invalid_width",
+            r#"
+fn main() {
+    var out = List[f64].new()
+    vector for(width: 3) i in 0usize..out.len() {
+        out[i] = 1.0
+    }
+}
+"#,
+            "E0036",
+        ),
+    ];
+
+    for (name, src, expected_code) in cases {
+        let ks_file = dir.join(format!("{name}.ks"));
+        let exe_file = dir.join(format!("{name}.exe"));
+        std::fs::write(&ks_file, src).unwrap();
+        let out = Command::new(ksc)
+            .args([
+                "build",
+                ks_file.to_str().unwrap(),
+                "-o",
+                exe_file.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run ksc build");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "case `{name}` should fail with {expected_code} but compiled"
+        );
+        assert!(
+            stderr.contains(expected_code),
+            "case `{name}` expected `{expected_code}`, got:\n{stderr}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

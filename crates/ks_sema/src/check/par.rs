@@ -1826,6 +1826,46 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     read_outer,
                 )?;
             }
+            ExprKind::VectorFor {
+                var,
+                start,
+                end,
+                body,
+                ..
+            } => {
+                self.analyze_par_expr(
+                    start,
+                    loop_var,
+                    inner_loop_depth,
+                    outer_locals,
+                    local_bound,
+                    inner_bounds,
+                    written_outer,
+                    read_outer,
+                )?;
+                self.analyze_par_expr(
+                    end,
+                    loop_var,
+                    inner_loop_depth,
+                    outer_locals,
+                    local_bound,
+                    inner_bounds,
+                    written_outer,
+                    read_outer,
+                )?;
+                let mut inner_l = local_bound.clone();
+                inner_l.insert(var.clone());
+                self.analyze_par_block(
+                    body,
+                    loop_var,
+                    inner_loop_depth + 1,
+                    outer_locals,
+                    &mut inner_l,
+                    inner_bounds,
+                    written_outer,
+                    read_outer,
+                )?;
+            }
             ExprKind::ParFor { idx_var, var, body, .. } => {
                 let mut inner_l = local_bound.clone();
                 if let Some(iv) = idx_var {

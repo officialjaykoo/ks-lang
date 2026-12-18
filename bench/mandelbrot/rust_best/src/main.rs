@@ -146,6 +146,12 @@ fn mand8(cr: F64x8, ci: f64, last_char: u8) -> u8 {
 
 fn main() {
     let size = env::args().nth(1).and_then(|n| n.parse().ok()).unwrap_or(200);
+    let threads = env::args().nth(2).and_then(|t| t.parse().ok()).unwrap_or(1);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .expect("build rayon pool");
+    eprintln!("workers={}", pool.current_num_threads());
     let size = size / VLEN * VLEN;
 
     let inv = 2. / size as f64;
@@ -164,17 +170,19 @@ fn main() {
     }).collect::<Vec<_>>();
 
     let mut rows = vec![0; size * size / VLEN];
-    rows.par_chunks_mut(size / VLEN).enumerate().for_each(|(y, out)| {
-        assert_eq!(xloc.len(), size / VLEN);
-        assert_eq!(out.len(), size / VLEN);
+    pool.install(|| {
+        rows.par_chunks_mut(size / VLEN).enumerate().for_each(|(y, out)| {
+            assert_eq!(xloc.len(), size / VLEN);
+            assert_eq!(out.len(), size / VLEN);
 
-        let ci = y as f64 * inv - 1.;
-        let mut last_char = 0;
+            let ci = y as f64 * inv - 1.;
+            let mut last_char = 0;
 
-        for x in 0..size / VLEN {
-            last_char = mand8(xloc[x], ci, last_char);
-            out[x] = last_char;
-        }
+            for x in 0..size / VLEN {
+                last_char = mand8(xloc[x], ci, last_char);
+                out[x] = last_char;
+            }
+        });
     });
 
     println!("P4\n{} {}", size, size);

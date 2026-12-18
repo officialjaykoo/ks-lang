@@ -437,6 +437,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 inner_ty,
                 *option_enum_id,
             ),
+            HirExprKind::VectorFor {
+                var_local,
+                start,
+                end,
+                width,
+                body,
+            } => {
+                self.lower_vector_for(*var_local, start, end, *width, body)?;
+                Ok(None)
+            }
             HirExprKind::ParFor {
                 start,
                 end,

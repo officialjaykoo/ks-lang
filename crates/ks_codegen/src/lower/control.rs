@@ -145,6 +145,27 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<(), CodegenError> {
         let s_val = self.lower_expr(start)?.unwrap().into_int_value();
         let e_val = self.lower_expr(end)?.unwrap().into_int_value();
+        let const_end = match &end.kind {
+            HirExprKind::UsizeLit(n) => Some(*n),
+            HirExprKind::IntLit(n) if *n >= 0 => Some(*n as u64),
+            _ => None,
+        };
+        let start_nonneg =
+            start.ty == Ty::Usize || matches!(start.kind, HirExprKind::IntLit(n) if n >= 0);
+        self.lower_for_values(var_local, s_val, e_val, &start.ty, const_end, start_nonneg, body)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_for_values(
+        &mut self,
+        var_local: usize,
+        s_val: inkwell::values::IntValue<'ctx>,
+        e_val: inkwell::values::IntValue<'ctx>,
+        loop_ty: &Ty,
+        const_end: Option<u64>,
+        start_nonneg: bool,
+        body: &'a HirBlock,
+    ) -> Result<(), CodegenError> {
         let var_ptr = self.locals[var_local];
         self.builder.build_store(var_ptr, s_val).map_err(b_err)?;
 
@@ -159,13 +180,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
 
         self.builder.position_at_end(header);
-        let loop_int_t = self.lower_ty(&start.ty).into_int_type();
+        let loop_int_t = self.lower_ty(loop_ty).into_int_type();
         let cur = self
             .builder
             .build_load(loop_int_t, var_ptr, "i")
             .map_err(b_err)?
             .into_int_value();
-        let pred = if start.ty.is_unsigned_int() {
+        let pred = if loop_ty.is_unsigned_int() {
             IntPredicate::ULT
         } else {
             IntPredicate::SLT
@@ -179,11 +200,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
 
         self.builder.position_at_end(body_bb);
-        let const_end = match &end.kind {
-            HirExprKind::UsizeLit(n) => Some(*n),
-            HirExprKind::IntLit(n) if *n >= 0 => Some(*n as u64),
-            _ => None,
-        };
         let prev_bound = if let Some(b) = const_end {
             self.loop_upper_bounds.insert(var_local, b)
         } else {
@@ -222,8 +238,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
         // General full-unroll hint for small comptime-bounded leaf loops (trip count <= 16).
         const FULL_UNROLL_LIMIT: u64 = 16;
-        let start_nonneg =
-            start.ty == Ty::Usize || matches!(start.kind, HirExprKind::IntLit(n) if n >= 0);
         if start_nonneg
             && !block_contains_loop(body)
             && let Some(bound) = const_end

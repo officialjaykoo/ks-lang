@@ -9,6 +9,7 @@ mod harness;
 mod par;
 mod sync;
 mod types;
+mod vec_for;
 
 use std::collections::HashMap;
 
@@ -941,6 +942,13 @@ fn collect_reassigned_in_expr(
     out: &mut std::collections::HashSet<AliasRoot>,
 ) {
     match &expr.kind {
+        ks_sema::HirExprKind::VectorFor {
+            start, end, body, ..
+        } => {
+            collect_reassigned_in_expr(start, out);
+            collect_reassigned_in_expr(end, out);
+            collect_reassigned_roots(body, out);
+        }
         ks_sema::HirExprKind::Block(b) | ks_sema::HirExprKind::Relaxed(b) => {
             collect_reassigned_roots(b, out);
         }
