@@ -4,21 +4,19 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 3.3 part 2 (`vector for` + `#7 mandelbrot` + `#17` `Rust-best` `mul_add` update) is DONE (2026-12-18).**
-  - **Guaranteed front-end SPMD `vector for` (`ks_syntax`, `ks_sema/src/check/vec_for.rs`, `ks_codegen/src/lower/vec_for.rs`, `tests/stage3_vector_for.rs`):**
-    - Syntax: `vector for i in start..end { ... }` (default width 4) and `vector for(width: W) i in start..end { ... }` (`W ∈ {2, 4, 8, 16}`).
-    - Static compile-time guarantee (`E0036`): rejects loop-carried scalar/array dependencies, indirect gathers, non-primitive locals, non-vectorizable calls, `return`/`break`/`continue`, nested `par for`/`vector for`, and invalid widths with a clear diagnostic naming the blocking construct — never falls back silently to scalar.
-    - Lowering: front-end ISPC-style SPMD `<W x T>` LLVM vector loop with element-aligned vector loads/stores (`vmovupd`), lane-masked `if`/`else` (`select <W x i1>`), lane-masked divergent `while` loops with early exit when `bitcast <W x i1> to iW == 0`, and exact scalar tail loop for `n % W`.
-    - Verified in `stage3_vector_for.rs`: AXPY (`<4 x double>`), conditional `if`/`else` (`select <4 x i1>`), and Mandelbrot escape loop (`<8 x double>` + `<8 x i1>` mask) all match scalar bit-for-bit (including non-multiple-of-W tails), and all 7 unvectorizable cases fail with `E0036`.
-  - **Benchmarks (`i3-1315U`, 1t & 6t, 156 runs, 15 s cool-down, byte-exact verified, `workers=N` asserted):**
-    - **Problem 7 (`mandelbrot`, `7200`, SHA-256 byte-exact PBM, KS `vector for(width: 8)` — `16× fmul <8 x double>`, `18× fadd <8 x double>`, `3× fcmp ole <8 x double>`, `2× bitcast <8 x i1> to i8`):**
-      - **1t (verdict, CLEAN):** KS `0.902 s` (min `0.879`, σ `1.8%`) vs `Rust-safe` (idiomatic scalar) `2.303 s` (min `2.287`, σ `2.1%`; `Rust-best` `F64x8` `0.465 s`) -> **`2.5546× Rust-safe`** (**PASS `>= 1.1×`**; `0.516×` vs `Rust-best`).
-      - **6t (reference, CLEAN):** KS `0.340 s` (min `0.302`, σ `4.8%`) vs `Rust-safe` `0.545 s` (min `0.536`, σ `0.9%`; `Rust-best` `0.124 s`) -> **`1.6019× Rust-safe`**.
-      - Compile / stripped size: KS `1.482 s` / `23,040 B` (`0.07×`) vs `Rust-safe` `4.790 s` / `317,440 B`.
-    - **Problem 17 (`float-reduce`, `131072 16000`, `Rust-best` updated with `f64::mul_add`):**
-      - **1t (`[NOISY]`):** KS `0.438 s` (min `0.393`, σ `5.5%`) vs `Rust-safe` `1.982 s` (min `1.953`, σ `1.2%`; `Rust-best` `0.425 s`) -> **`4.5292× Rust-safe`** (**`0.9716×` vs `Rust-best`** — parity once `Rust-best` uses manual 8-way accumulators + `f64::mul_add`).
-      - **6t (reference, CLEAN):** KS `0.165 s` (min `0.153`, σ `3.4%`) vs `Rust-safe` `0.703 s` (min `0.688`, σ `2.3%`; `Rust-best` `0.297 s`) -> **`4.2694× Rust-safe`** (`1.80×` faster than `Rust-best`).
-      - Compile / stripped size: KS `3.310 s` / `24,576 B` (`0.07×`) vs `Rust-safe` `12.507 s` / `338,944 B`.
+- **Stage 3.3 part 2 review fix (`33bc460` review: restored `#7` BG #4 judge, `vector for` codegen optimization, alignment test, compile-time check, and `#7` rerun) is DONE (2026-12-18).**
+  - **Standing rule (benchmark judges):** **Never change a judge program's algorithm without asking first.** Restored `bench/mandelbrot/rust_safe/src/main.rs` to Benchmarks Game Rust #4 (`F64x8`, identical to `rust_best`, keeping explicit `<threads>` + `workers=N` on stderr) and restored `#7` input to `16000`.
+  - **`vector for` codegen optimizations (`crates/ks_codegen/src/lower/vec_for.rs`, `bench/mandelbrot/ks/mandelbrot.ks`):**
+    - Diagnosed why `33bc460`'s `vector for` `#7` was ~2× slower than BG #4: (1) 16 per-write `select <8 x i1>` (= 32 `vblendvpd`) on the inner dependency chain, (2) 20 YMM stack spills on AVX2 from keeping `old_*` + `<8 x i64>` `iter` live across `width: 8`, and (3) missing `last_char == 0` interior shortcut.
+    - Implemented three general compiler optimizations in `vec_for.rs`: (a) **latch-hoisted `select`** (run `while` body unmasked, merge once at latch), (b) **live-out `select` elimination** (skip `old_*` snapshots/blends for locals dead after `while`), and (c) **scalar `while`-counter promotion + scalar bound splitting** (keep uniform `iter += 1` in a GPR instead of `<W x i64>`).
+    - Rewrote `mandelbrot.ks` with plain `vector for(width: 8)` + `@relaxed` + `var inside` + `last_char == 0` (no manual `F64x8`, no manual unrolling): `vblendvpd: 32 -> 0`, `vfmadd: 12`, SHA-256 byte-exact PBM match.
+  - **Alignment regression test (`crates/ksc/tests/stage3_vector_for.rs`):** Added `stage3_vector_for_unaligned_list_and_odd_slice_release_runs` testing `vector for(width: 8)` over a `List[f64]` (16 B aligned) and odd-offset `Slice[f64]`/`SliceMut[f64]` (8 B aligned) compiled with `ksc build` (native AVX2). All 3 `stage3_vector_for` tests pass.
+  - **Compile-time check on `#7`:** Warm release `ksc.exe build` takes **`0.223–0.234 s`** (faster than Stage 2's `0.288 s`); the `1.4–1.5 s` figure in `run.ps1` is Windows Defender / OS cold-start on the first invocation after rebuilding `ksc.exe`.
+  - **Benchmark `#7 mandelbrot` (`16000`, restored BG #4 `F64x8` judge, `i3-1315U`, 1t & 6t, 78 runs, 15 s cool-down, byte-exact, `workers=N` asserted):**
+    - **1t (verdict, CLEAN):** KS `1.765 s` (min `1.751`, σ `0.7%`) vs `Rust-safe` `1.788 s` (min `1.766`, σ `1.0%`; `Rust-best` `1.784 s`) -> **`1.0132× Rust-safe`** (beats BG #4 `F64x8` and old KS `0.9323×`; below `1.1×` edge target because BG #4 is already manually vectorized safe Rust).
+    - **6t (reference, `[NOISY]`):** KS `0.545 s` (min `0.515`, σ `5.1%`) vs `Rust-safe` `0.489 s` (min `0.477`, σ `1.6%`; `Rust-best` `0.485 s`) -> **`0.8979× Rust-safe`** *(below `1.0×` / `<0.90×`, noisy 6t ref)*.
+    - Compile / stripped size: KS `1.414 s` (cold; `0.228 s` warm) / `23,040 B` (`0.07×`) vs `Rust-safe` `3.591 s` / `317,440 B`.
+  - **Honest Stage-3 edge geomean (4 clean 1t verdicts: #15 `1.5831×`, #2 `1.5961×`, #7 `1.0132×`, #17 `4.5741×`):** **`1.8501×`**.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Stage plan
@@ -26,7 +24,7 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 - **Stage 3 — Edge proof** (verdict at 1 thread; targets: general problems 1t geomean `>= 0.95×`, edge problems each `>= 1.1×` and geomean `>= 1.2×`, no problem below `0.90×`):
   - **3.1 Aliasing** — DONE (`struct-buffers` 15: `1.5831×` 1t clean, `1.1097×` 6t clean).
   - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `stage3_hidden_copy_audit` + M4 borrow-lock hardening).
-  - **3.3 Relaxed float + `vector for`** — DONE (`spectral-norm` 2: `1.5961×` 1t clean; `float-reduce` 17: `4.5741×` 1t clean / `0.97×` vs FMA `Rust-best`; `mandelbrot` 7: `2.5546×` 1t clean).
+  - **3.3 Relaxed float + `vector for`** — DONE (`spectral-norm` 2: `1.5961×` 1t clean; `float-reduce` 17: `4.5741×` 1t clean / `0.97×` vs FMA `Rust-best`; `mandelbrot` 7: `1.0132×` 1t clean vs restored BG #4 `F64x8`).
   - **3.4 `@soa`** (new 16 particles) — NEXT.
   - **3.5 Region multi-thread.**
   - **3.6 Bring problem 9 (`par-sort`) above `0.90×`.**
@@ -46,6 +44,12 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 3.3 part 2 review fix — restored `#7` BG #4 judge, `vector for` codegen opts, alignment test, and `#7` rerun
+- **Judge restoration & standing rule:** Restored `bench/mandelbrot/rust_safe/src/main.rs` to Benchmarks Game Rust #4 (`F64x8`, with `<threads>` + `workers=N`) and input `16000`. Recorded standing rule: never change a judge program's algorithm without asking first.
+- **`vector for` codegen (`crates/ks_codegen/src/lower/vec_for.rs`, `bench/mandelbrot/ks/mandelbrot.ks`):** Added latch-hoisted `while` `select`, live-out `select` elimination, and scalar `while`-counter promotion + scalar bound splitting. Rewrote `mandelbrot.ks` as plain `vector for(width: 8)` + `@relaxed` + `var inside` + `last_char == 0` (`vblendvpd: 32 -> 0`, `vfmadd: 12`, byte-exact PBM).
+- **Tests & compile time:** Added `stage3_vector_for_unaligned_list_and_odd_slice_release_runs` (3/3 `stage3_vector_for` tests pass). Measured warm `#7` compile time at `0.223–0.234 s` (confirming `1.4 s` was cold-start AV scan on rebuilt `ksc.exe`).
+- **Benchmark `#7 mandelbrot` (`16000`, 78 runs, 15 s cool-down, byte-exact, `workers=N` asserted):** 1t (CLEAN) KS `1.765 s` (min `1.751`, σ `0.7%`) vs `Rust-safe` `1.788 s` (min `1.766`, σ `1.0%`; `Rust-best` `1.784 s`) -> **`1.0132×`**; 6t `[NOISY]` KS `0.545 s` (σ `5.1%`) vs `Rust-safe` `0.489 s` (σ `1.6%`; `Rust-best` `0.485 s`) -> **`0.8979×`**. Updated honest 4-problem edge geomean to **`1.8501×`**.
 
 ### 2026-12-18: Stage 3.3 part 2 — guaranteed SPMD `vector for`, `#7 mandelbrot`, and `#17` FMA `Rust-best`
 - **`vector for` (`ks_syntax`, `ks_sema/src/check/vec_for.rs`, `ks_codegen/src/lower/vec_for.rs`, `tests/stage3_vector_for.rs`):** Added `vector for [ (width: W) ] i in start..end { ... }` (`W ∈ {2, 4, 8, 16}`, default 4) with static `E0036` rejection of unvectorizable loops (loop-carried scalar/array deps, gathers, non-primitive locals, non-vectorizable calls, `return`/`break`/`continue`, nested `par`/`vector for`) and ISPC-style SPMD `<W x T>` LLVM lowering with element-aligned vector loads/stores, lane-masked `if`/`else` and divergent `while` early-exit, and exact scalar tail.

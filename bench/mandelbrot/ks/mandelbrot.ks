@@ -1,6 +1,6 @@
-// Mandelbrot benchmark in KS-Lang (Stage 3.3: `par for` + `vector for(width: 8)`).
-// Uses front-end SPMD `vector for(width: 8)` with active-lane masking and early exit
-// on the Mandelbrot escape loop — no manual F64x8 boilerplate.
+// Mandelbrot benchmark in KS-Lang (Stage 3.3: `par for` + plain `vector for`).
+// Uses default native AVX2 `vector for` (width 4) with `last_char == 0` interior shortcut —
+// no manual F64x8 boilerplate and no manual loop unrolling.
 // CLI: mandelbrot <size> <threads>
 
 fn main() {
@@ -28,34 +28,53 @@ fn main() {
 
     par for (y, out) in rows.chunks_mut(bpr) {
         let ci = y.to_f64() * inv - 1.0
+        var last_char: u8 = 0u8
         for bx in 0usize..bpr {
             let base = bx * 8usize
             var bits: Array[u8, 8] = Array.filled(0u8)
-            vector for(width: 8) k in 0usize..8usize {
-                let cr = cr_s[base + k]
-                var zr = cr
-                var zi = ci
-                var tr = zr * zr
-                var ti = zi * zi
-                var iter = 0
-                while iter < 12 && (tr + ti <= 4.0) {
-                    for _ in 0..4 {
-                        zi = (zr + zr) * zi + ci
-                        zr = tr - ti + cr
-                        tr = zr * zr
-                        ti = zi * zi
+            if last_char == 0u8 {
+                @relaxed {
+                    vector for(width: 8) k in 0usize..8usize {
+                        let cr = cr_s[base + k]
+                        var zr = cr
+                        var zi = ci
+                        var tr = zr * zr
+                        var ti = zi * zi
+                        var inside = tr + ti <= 4.0
+                        var iter = 0
+                        while iter < 49 && inside {
+                            zi = (zr + zr) * zi + ci
+                            zr = tr - ti + cr
+                            tr = zr * zr
+                            ti = zi * zi
+                            inside = tr + ti <= 4.0
+                            iter += 1
+                        }
+                        bits[k] = if inside { 1u8 } else { 0u8 }
                     }
-                    iter += 1
                 }
-                zi = (zr + zr) * zi + ci
-                zr = tr - ti + cr
-                tr = zr * zr
-                ti = zi * zi
-                bits[k] = if tr + ti <= 4.0 { 1u8 } else { 0u8 }
+            } else {
+                @relaxed {
+                    vector for(width: 8) k in 0usize..8usize {
+                        let cr = cr_s[base + k]
+                        var zr = cr
+                        var zi = ci
+                        var tr = zr * zr
+                        var ti = zi * zi
+                        for _ in 0..49 {
+                            zi = (zr + zr) * zi + ci
+                            zr = tr - ti + cr
+                            tr = zr * zr
+                            ti = zi * zi
+                        }
+                        bits[k] = if tr + ti <= 4.0 { 1u8 } else { 0u8 }
+                    }
+                }
             }
             let lo = bits[7usize].bit_or(bits[6usize].shl(1u8)).bit_or(bits[5usize].shl(2u8)).bit_or(bits[4usize].shl(3u8))
             let hi = bits[3usize].shl(4u8).bit_or(bits[2usize].shl(5u8)).bit_or(bits[1usize].shl(6u8)).bit_or(bits[0usize].shl(7u8))
-            out[bx] = lo.bit_or(hi)
+            last_char = lo.bit_or(hi)
+            out[bx] = last_char
         }
     }
 

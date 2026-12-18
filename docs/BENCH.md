@@ -77,7 +77,7 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 12 (`aliasing-kernel`):** `125` iterations × `8` independent graphs (`1,000` total graph-iterations, `100,000` nodes, `400,000` edges per graph = `400M` edge relaxations; ~2.21 s for idiomatic `Rust-safe` 1t, ~2.12 s for KS 1t, ~1.38 s for `Rust-best` 6t).
 - **Problem 13 (`thread-contention`):** `15,000,000` outer ops (`16` `AtomicI64::fetch_add` + `1` `Mutex<HashMap<i64, i64>>` update per op across `1024` keys; ~1.24 s for `Rust-safe` 1t).
 - **Problem 14 (`arc-contention`):** `150,000,000` `Arc` clone + payload read + drop ops across `1` and `8` threads (~1.28 s for `Rust-safe` 1t, ~6.61 s for `Rust-safe` 8t).
-- **Problem 7 (`mandelbrot`):** `7200` (sized so idiomatic scalar `Rust-safe` 1t is ~2.30 s; KS uses `par for` + `vector for(width: 8)` ~0.90 s; `Rust-best` is Benchmarks Game Rust #4 `F64x8` ~0.47 s; explicit `<threads>` CLI arg verified via `workers=<N>` on stderr).
+- **Problem 7 (`mandelbrot`):** `16000` (Benchmarks Game input size; `Rust-safe` and `Rust-best` are Benchmarks Game Rust #4 `F64x8` ~1.79 s 1t; KS uses `par for` + plain `vector for(width: 8)` + `@relaxed` ~1.77 s 1t; explicit `<threads>` CLI arg verified via `workers=<N>` on stderr).
 - **Problem 15 (`struct-buffers`):** `16384 900` (`16,384` cells × `16` bodies × `9` `f64` buffers stepped `900` timesteps, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr; ~1.80 s for idiomatic `Rust-safe` 1t, ~1.18 s for `Rust-best` 1t [100% safe manual 9-slice split], ~1.14 s for KS 1t).
 - **Problem 17 (`float-reduce`):** `131072 16000` (`131,072`-element `f64` dot product + sum of squares over `16,000` iterations, `16,384`-element chunks, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr, normalized output rounded to 9 decimal places / `< 1e-9` relative tolerance; ~1.98–2.00 s for idiomatic `Rust-safe` 1t, ~0.43 s for `Rust-best` 1t [100% safe manual 8-way accumulators + `f64::mul_add`], ~0.44 s for KS `@relaxed` 1t).
 
@@ -93,7 +93,7 @@ Multi-thread policy: from `791f037` onward, multi-thread runs use **6 threads** 
 | 4 | k-nucleotide | 1.0395× | `9c9481f` | — | — | OK |
 | 5 | fasta-revcomp | 0.9934× | `9c9481f` | — | — | OK |
 | 6 | json | 1.0950× | `c6edd10` | — | — | OK |
-| 7 | mandelbrot *(edge: `vector for`)* | **2.5546×** | `010d29f`* | **1.6019×** (6t) | `010d29f`* | **PASS `>= 1.1×` edge target** (clean σ 1.8%/2.1%; `Rust-best` `F64x8` 0.465 s) |
+| 7 | mandelbrot *(edge: `vector for`)* | **1.0132×** | `33bc460`* | **0.8979×** (6t NOISY) | `33bc460`* | clean 1t σ 0.7%/1.0% vs BG #4 `F64x8` (`<1.1×` edge target; beats old KS `0.9323×`) |
 | 8 | matmul | 1.1322× | `41c5dcf` | **0.8878×** (8t) | `41c5dcf` | `<0.9×` (8t), data-parallel |
 | 9 | par-sort | **0.5681×** | `41c5dcf` | **0.8843×** (8t) | `41c5dcf` | `<0.9×` (1t, 8t), data-parallel |
 | 10 | binary-trees | **1.1754×** | `791f037` | **1.5062×** (6t) | `791f037` | PASS |
@@ -104,4 +104,4 @@ Multi-thread policy: from `791f037` onward, multi-thread runs use **6 threads** 
 | 15 | struct-buffers *(edge: aliasing)* | **1.5831×** | `717aea1` | **1.1097×** (6t) | `717aea1` | **PASS `>= 1.1×` edge target** (clean σ 1.9%/2.9%; faster than `Rust-best`) |
 | 17 | float-reduce *(edge: `@relaxed`)* | **4.5741×** | `010d29f` | **4.2694×** (6t) | `010d29f`* | **PASS `>= 1.1×` edge target** (1t clean σ 2.8%/1.2%; with `mul_add` `Rust-best` 0.425 s vs KS 0.438 s = `0.97×`) |
 
-- **Stage-3 edge problems measured so far (1t clean verdicts):** Problem 15 (`1.5831×`), Problem 2 (`1.5961×`), Problem 7 (`2.5546×`), Problem 17 (`4.5741×`) -> **edge geomean `2.3312×`** (target `>= 1.20×`, each `>= 1.10×`). *(`010d29f`* = Stage 3.3 part 2 working tree on top of `010d29f`, committed immediately after bench.)*
+- **Stage-3 edge problems measured so far (1t clean verdicts, restored `#7` BG #4 judge):** Problem 15 (`1.5831×`), Problem 2 (`1.5961×`), Problem 7 (`1.0132×`, `<1.1×` edge target vs BG #4 `F64x8`), Problem 17 (`4.5741×`) -> **edge geomean `1.8501×`** (target `>= 1.20×`). *(`33bc460`* = review fix working tree on top of `33bc460`, committed immediately after bench.)*

@@ -321,3 +321,82 @@ fn main() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Regression test for vector load/store alignment under native AVX2 (`ksc build`):
+/// a `List[f64]` (16-byte malloc alignment) and an odd-offset `Slice[f64]` (`a[1..n]`,
+/// 8-byte aligned — guaranteed NOT 16/32/64-byte aligned) must execute `vector for(width: 8)`
+/// without an aligned-load GPF (`vmovapd`).
+#[test]
+fn stage3_vector_for_unaligned_list_and_odd_slice_release_runs() {
+    let dir = std::env::temp_dir().join(format!("ks_s3_vec_align_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("vec_align.ks");
+    let exe_file = dir.join(if cfg!(windows) {
+        "vec_align.exe"
+    } else {
+        "vec_align"
+    });
+
+    std::fs::write(
+        &ks_file,
+        r#"
+fn run_slice(a: Slice[f64], inout out: SliceMut[f64]) {
+    let n = a.len()
+    vector for(width: 8) i in 0usize..n {
+        out[i] = a[i] * 2.0 + 1.0
+    }
+}
+
+fn main() {
+    let n = 73usize
+    var a = List[f64].with_capacity(n)
+    var out = List[f64].with_capacity(n)
+    for i in 0usize..n {
+        a.push(i.to_f64())
+        out.push(0.0)
+    }
+
+    // 1. Direct List[f64] (malloc 16B aligned, NOT 64B aligned for <8 x double>)
+    vector for(width: 8) i in 0usize..n {
+        out[i] = a[i] * 3.0
+    }
+    for i in 0usize..n {
+        assert(out[i] == a[i] * 3.0)
+    }
+
+    // 2. Odd-offset Slice[f64] / SliceMut[f64] (guaranteed 8B aligned, NOT 16/32/64B aligned)
+    let a_odd = a[1usize..n]
+    var out_odd = out.as_slice_mut()[1usize..n]
+    run_slice(a_odd, &out_odd)
+    for i in 1usize..n {
+        assert(out[i] == a[i] * 2.0 + 1.0)
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let build_out = Command::new(ksc)
+        .args([
+            "build",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build");
+    assert!(
+        build_out.status.success(),
+        "vec_align build failed:\nstderr: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+    let run_out = Command::new(&exe_file).output().expect("run vec_align exe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run_out.status.success(),
+        "vec_align runtime failed (possible aligned AVX2 load crash):\nstderr: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+}
