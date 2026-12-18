@@ -1,79 +1,119 @@
-// fannkuch-redux benchmark in KS-Lang (Stage 1, single-threaded; Array[u8, 16] like Rust-safe)
+// fannkuch-redux benchmark in KS-Lang (Stage 2, parallel via `par for` + `reduce`).
+// Same algorithm as Rust-safe: 2-level rotation partition across n*(n-1) tasks, Array[u8, 16].
+// Single-threaded mode: run with KS_THREADS=1 (matches RAYON_NUM_THREADS=1).
 
-fn main() {
-    let n_i64 = arg_i64(1, 7)
-    let n = n_i64.wrapping_to_usize()
-
-    var perm1: Array[u8, 16] = Array.filled(0)
-    var perm: Array[u8, 16] = Array.filled(0)
-    var count: Array[u8, 16] = Array.filled(0)
-
-    for i in 0..n {
-        perm1[i] = i.wrapping_to_u8()
+fn rotate_left(inout a: Array[u8, 16], len: usize) {
+    let first = a[0usize]
+    var i: usize = 0usize
+    while i + 1usize < len {
+        a[i] = a[i + 1usize]
+        i += 1usize
     }
+    a[len - 1usize] = first
+}
 
-    var max_flips = 0
-    var checksum = 0
-    var r = n
-    var sign = 1
+fn reverse_prefix(inout a: Array[u8, 16], k: usize) {
+    var lo: usize = 0usize
+    var hi: usize = k
+    while lo < hi {
+        let t = a[lo]
+        a[lo] = a[hi]
+        a[hi] = t
+        lo += 1usize
+        hi -= 1usize
+    }
+}
 
-    loop {
-        while r != 1 {
-            count[r - 1] = r.wrapping_to_u8()
-            r -= 1
-        }
-
-        if perm1[0] != 0 {
-            for i in 0..n {
-                perm[i] = perm1[i]
-            }
-            var flips = 0
-            while perm[0] != 0 {
-                let k = perm[0].to_usize()
-                let half = (k + 1) / 2
-                for i in 0..half {
-                    let t = perm[i]
-                    perm[i] = perm[k - i]
-                    perm[k - i] = t
-                }
-                flips += 1
-            }
-            if flips > max_flips {
-                max_flips = flips
-            }
-            if sign == 1 {
-                checksum += flips
-            } else {
-                checksum -= flips
-            }
-        }
-
-        var done = false
-        loop {
-            if r == n {
-                done = true
-                break
-            }
-            let perm0 = perm1[0]
-            for i in 0..r {
-                perm1[i] = perm1[i + 1]
-            }
-            perm1[r] = perm0
-            count[r] -= 1
-            if count[r] > 0 {
-                break
-            }
-            r += 1
-        }
-        if done {
+fn advance_array(inout perm: Array[u8, 16], inout count: Array[u8, 16]) {
+    for layer in 1..16 {
+        rotate_left(&perm, layer + 1usize)
+        count[layer] += 1u8
+        if count[layer] <= layer.wrapping_to_u8() {
             break
         }
-        sign = -sign
+        count[layer] = 0u8
+    }
+}
+
+fn combine_res(a: (i64, i64), b: (i64, i64)) -> (i64, i64) {
+    let m = if a.1 > b.1 { a.1 } else { b.1 }
+    (a.0 + b.0, m)
+}
+
+fn fannkuchredux(n: usize) -> (i64, i64) {
+    assert(n <= 16usize)
+    if n <= 1usize {
+        return (0, 0)
+    }
+    if n == 2usize {
+        return (-1, 1)
     }
 
-    print_i64(checksum)
-    print_str("Pfannkuchen(")
-    print_i64_inline(n_i64)
-    print_str(") = ")
-    print_i64(max_flips)
+    var base: Array[u8, 16] = Array.filled(0u8)
+    for i in 0..16 {
+        base[i] = i.wrapping_to_u8()
+    }
+
+    var top_perms = List[Array[u8, 16]].with_capacity(n)
+    var current = base
+    top_perms.push(current.copy())
+    for _ in 1..n {
+        rotate_left(&current, n)
+        top_perms.push(current.copy())
+    }
+
+    let inner_n = n - 1usize
+    let total_tasks = n * inner_n
+    var sub_perms = List[Array[u8, 16]].with_capacity(total_tasks)
+    for outer_rot in 0..n {
+        var outer_perm = top_perms[outer_rot]
+        sub_perms.push(outer_perm.copy())
+        for _ in 1..inner_n {
+            rotate_left(&outer_perm, inner_n)
+            sub_perms.push(outer_perm.copy())
+        }
+    }
+
+    par for(grain: 1) task_idx in 0..total_tasks reduce(combine_res: (0, 0)) {
+        let outer_rot = task_idx / inner_n
+        let inner_rot = task_idx % inner_n
+        var perm = sub_perms[task_idx]
+        var count: Array[u8, 16] = Array.filled(0u8)
+        count[n - 1usize] = outer_rot.wrapping_to_u8()
+        count[n - 2usize] = inner_rot.wrapping_to_u8()
+        let target_inner = inner_rot.wrapping_to_u8()
+
+        var checksum: i64 = 0
+        var max_flips: i64 = 0
+        while count[n - 2usize] == target_inner {
+            if perm[0usize] > 0u8 {
+                var tmp = perm
+                var flips: i64 = 0
+                while tmp[0usize] > 0u8 {
+                    let k = tmp[0usize].to_usize()
+                    reverse_prefix(&tmp, k)
+                    flips += 1
+                }
+                if count[1usize].bit_and(1u8) == 0u8 {
+                    checksum += flips
+                } else {
+                    checksum -= flips
+                }
+                if flips > max_flips {
+                    max_flips = flips
+                }
+            }
+            advance_array(&perm, &count)
+        }
+        (checksum, max_flips)
+    }
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    let args = io.args()
+    let n = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(7usize) } else { 7usize }
+    let (checksum, max_flips) = fannkuchredux(n)
+    io.println(f"{checksum}".to_string().as_str())
+    io.println(f"Pfannkuchen({n}) = {max_flips}".to_string().as_str())
 }

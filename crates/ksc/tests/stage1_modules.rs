@@ -89,7 +89,7 @@ fn test_cross_module_calls_types_and_traits() {
 }
 
 fn main() {
-    print_i64(math.add_doubled(10, 11))
+    BlockingIo.new().println(f"{math.add_doubled(10, 11)}".to_string().as_str())
 }
 "#,
     )

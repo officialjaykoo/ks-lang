@@ -28,31 +28,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         vec![(ParamConv::Let, Ty::F64)],
                         Ty::F64,
                     ),
-                    "arg_i64" => (
-                        HirCallee::Builtin(Builtin::ArgI64),
-                        vec![(ParamConv::Let, Ty::I64), (ParamConv::Let, Ty::I64)],
-                        Ty::I64,
-                    ),
-                    "print_f64" => (
-                        HirCallee::Builtin(Builtin::PrintF64),
-                        vec![(ParamConv::Let, Ty::F64), (ParamConv::Let, Ty::I64)],
-                        Ty::Unit,
-                    ),
-                    "print_i64" => (
-                        HirCallee::Builtin(Builtin::PrintI64),
-                        vec![(ParamConv::Let, Ty::I64)],
-                        Ty::Unit,
-                    ),
-                    "print_i64_inline" => (
-                        HirCallee::Builtin(Builtin::PrintI64Inline),
-                        vec![(ParamConv::Let, Ty::I64)],
-                        Ty::Unit,
-                    ),
-                    "print_str" => (
-                        HirCallee::Builtin(Builtin::PrintStr),
-                        vec![(ParamConv::Let, Ty::Str)],
-                        Ty::Unit,
-                    ),
                     "par_set_threads" => {
                         self.mono.uses_par_pool = true;
                         (
@@ -175,6 +150,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             Ty::Unit,
                         )
                     }
+                    "__io_print" => (
+                        HirCallee::Builtin(Builtin::IoPrint),
+                        vec![(ParamConv::Let, Ty::Str)],
+                        Ty::Unit,
+                    ),
                     "__io_println" => (
                         HirCallee::Builtin(Builtin::IoPrintln),
                         vec![(ParamConv::Let, Ty::Str)],

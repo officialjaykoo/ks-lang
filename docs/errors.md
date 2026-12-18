@@ -71,7 +71,7 @@ An identifier was used that is not bound in any enclosing scope.
 
 Example:
     let x = 10
-    print_i64(x)   // ok; `y` would trigger E0003
+    assert(x == 10)   // ok; `y` would trigger E0003
 
 ## E0004
 
@@ -162,7 +162,7 @@ by direct assignment `x = ...` before reading it again.
 Example:
     var b = Boxed(v: 1)
     let _ = consume(b.copy())
-    print_i64(b.v)
+    assert(b.v == 1)
 
 ## E0012
 

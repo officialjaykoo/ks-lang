@@ -78,15 +78,16 @@ fn main() {
     unsafe {
         swap_raw(px, py)
     }
-    print_i64(x)
-    print_i64(y)
+    let io = BlockingIo.new()
+    io.println(f"{x}".to_string().as_str())
+    io.println(f"{y}".to_string().as_str())
 
     var arr: Array[i32, 4] = [10i32, 20i32, 30i32, 40i32]
     let p0: *i32 = ptr_of(&arr).cast[i32]()
     let sum = unsafe {
         p0.offset(0isize).read() + p0.offset(2isize).read() + p0.offset(3isize).read()
     }
-    print_i64(sum.to_i64())
+    io.println(f"{sum}".to_string().as_str())
 }
 "#,
     );
@@ -120,8 +121,9 @@ fn main() {
     let c2 = unsafe { memcmp(s1.as_ptr(), s2.as_ptr(), 6usize) }
     assert(c1 == 0i32)
     assert(c2 < 0i32)
-    print_i64(n.to_i64())
-    print_i64(a.to_i64())
+    let io = BlockingIo.new()
+    io.println(f"{n}".to_string().as_str())
+    io.println(f"{a}".to_string().as_str())
 }
 "#,
     );
@@ -162,8 +164,9 @@ fn main() {
     unsafe {
         qsort(xs.as_ptr().cast[u8](), xs.len(), 4usize, cmp_i32)
     }
+    let io = BlockingIo.new()
     for x in xs.iter() {
-        print_i64(x.to_i64())
+        io.println(f"{x}".to_string().as_str())
     }
 }
 "#,
@@ -242,8 +245,9 @@ fn main() {
     var b = CPoint(x: 5, y: 6)
     let dot = unsafe { c_dot(ptr_of(&a), ptr_of(&b)) }
     let cb = unsafe { c_call_ks(ptr_of(&a), 10) }
-    print_i64(dot)
-    print_i64(cb)
+    let io = BlockingIo.new()
+    io.println(f"{dot}".to_string().as_str())
+    io.println(f"{cb}".to_string().as_str())
 }
 "#;
     let ks_path = dir.join("main.ks");
@@ -337,7 +341,7 @@ fn main() {
     unsafe {
         raw_axpy(ptr_of(&z), ptr_of(&z), 1usize, 2.0)
     }
-    print_f64(y[0] + z, 1)
+    BlockingIo.new().println(f"{y[0] + z:.1}".to_string().as_str())
 }
 "#;
     std::fs::write(&src_path, src).unwrap();

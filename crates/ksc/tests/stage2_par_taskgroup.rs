@@ -85,8 +85,9 @@ fn main() {
     assert(grid_buf[(5 * w + 7).to_usize()] == 507)
     assert(grid_buf[(31 * w + 31).to_usize()] == 3131)
 
-    print_i64(sum1)
-    print_i64(grid_buf[(31 * w + 31).to_usize()])
+    let io = BlockingIo.new()
+    io.println(f"{sum1}".to_string().as_str())
+    io.println(f"{grid_buf[(31 * w + 31).to_usize()]}".to_string().as_str())
 }
 "#,
     );
@@ -149,8 +150,9 @@ fn main() {
     }
     assert(s3 == s1)
 
-    print_i64(s1)
-    print_i64(c2)
+    let io = BlockingIo.new()
+    io.println(f"{s1}".to_string().as_str())
+    io.println(f"{c2}".to_string().as_str())
 }
 "#,
     );
@@ -193,7 +195,7 @@ fn main() {
 
     assert(counter.load(Ordering.SeqCst) == 336)
     assert(mu.into_inner() == 36)
-    print_i64(counter.load(Ordering.SeqCst))
+    BlockingIo.new().println(f"{counter.load(Ordering.SeqCst)}".to_string().as_str())
 }
 "#,
     );
@@ -212,7 +214,9 @@ fn par_for_kernel_ir_vectorization() {
 
     let src = r#"
 fn main() {
-    let n = arg_i64(1, 256)
+    let io = BlockingIo.new()
+    let args = io.args()
+    let n = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(256) } else { 256 }
     var out: Array[f64, 4096] = Array.filled(0.0)
     let inp: Array[f64, 4096] = Array.filled(n.to_f64() * 0.01)
     par for y in 0..64 {
@@ -229,7 +233,7 @@ fn main() {
             out[(y * 64 + x).to_usize()] = zr * zr + zi * zi
         }
     }
-    print_f64(out[0], 4)
+    io.println(f"{out[0]:.4}".to_string().as_str())
 }
 "#;
     std::fs::write(&src_path, src).unwrap();

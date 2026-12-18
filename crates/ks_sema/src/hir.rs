@@ -390,12 +390,8 @@ pub enum CastKind {
 #[derive(Debug, Clone)]
 pub enum Builtin {
     Sqrt,
-    ArgI64,
-    PrintF64,
-    PrintI64,
-    PrintI64Inline,
-    PrintStr,
     Assert,
+    IoPrint,
     IoPrintln,
     IoWriteFile,
     IoReadFile,

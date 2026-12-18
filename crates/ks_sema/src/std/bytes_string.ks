@@ -219,6 +219,82 @@ impl Str {
         String.from_str(self)
     }
 
+    pub fn try_parse_i64(self) -> Option[i64] {
+        let s = self.trim()
+        let len = __str_len(s)
+        if len == 0usize {
+            return None
+        }
+        let ptr = __str_ptr(s)
+        var i: usize = 0usize
+        var neg = false
+        let first = __mem_read[u8](ptr, 0usize)
+        if first == 45u8 {
+            neg = true
+            i = 1usize
+        } else if first == 43u8 {
+            i = 1usize
+        }
+        if i >= len {
+            return None
+        }
+        var acc: u64 = 0u64
+        while i < len {
+            let b = __mem_read[u8](ptr, i)
+            if b < 48u8 || b > 57u8 {
+                return None
+            }
+            let d = (b - 48u8).to_u64()
+            if acc > 922337203685477580u64 {
+                return None
+            }
+            acc = acc * 10u64 + d
+            if !neg && acc > 9223372036854775807u64 {
+                return None
+            }
+            if neg && acc > 9223372036854775808u64 {
+                return None
+            }
+            i += 1usize
+        }
+        if neg {
+            if acc == 9223372036854775808u64 {
+                Some(-9223372036854775807 - 1)
+            } else {
+                Some(-acc.wrapping_to_i64())
+            }
+        } else {
+            Some(acc.wrapping_to_i64())
+        }
+    }
+
+    pub fn try_parse_usize(self) -> Option[usize] {
+        let s = self.trim()
+        let len = __str_len(s)
+        if len == 0usize {
+            return None
+        }
+        let ptr = __str_ptr(s)
+        var i: usize = 0usize
+        if __mem_read[u8](ptr, 0usize) == 43u8 {
+            i = 1usize
+            if i >= len {
+                return None
+            }
+        }
+        var acc: usize = 0usize
+        while i < len {
+            let b = __mem_read[u8](ptr, i)
+            if b < 48u8 || b > 57u8 {
+                return None
+            }
+            let d = (b - 48u8).to_usize()
+            acc = acc * 10usize + d
+            i += 1usize
+        }
+        Some(acc)
+    }
+
     pub fn count_chars(self) -> usize {
         let ptr = __str_ptr(self)
         let len = __str_len(self)
@@ -422,6 +498,14 @@ impl String {
 
     pub fn is_empty(self) -> bool {
         self.buf.is_empty()
+    }
+
+    pub fn try_parse_i64(self) -> Option[i64] {
+        self.as_str().try_parse_i64()
+    }
+
+    pub fn try_parse_usize(self) -> Option[usize] {
+        self.as_str().try_parse_usize()
     }
 
     pub fn as_str(self) -> Str {

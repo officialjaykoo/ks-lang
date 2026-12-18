@@ -67,4 +67,7 @@ Bench gates are targets, not blockers: a missed gate never stops development. Re
 Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spectral-norm`: `5500`, `fannkuch-redux`: `12`, `k-nucleotide`: `25000000` fasta input, `fasta + reverse-complement`: `25000000`, `mandelbrot`: `16000`). For problems without a Benchmarks Game input size, pick sizes where `Rust-safe` takes between 1 and 10 seconds on J's laptop, and write them here:
 
 - **Problem 6 (`json`):** `500,000` records (`102.9 MB` JSON file with UTF-8 strings, escapes, nested objects/arrays, numbers, bools, nulls), `10` UTF-8 validate + parse iterations (~2.1 s for `Rust-safe`).
+- **Problem 8 (`matmul`):** `2048` (`2048 × 2048` dense `f64` matrices, `64 × 64` cache blocking; ~1.14 s for `Rust-safe` 1t).
+- **Problem 9 (`par-sort`):** `60,000,000` pseudo-random `u64` keys (SplitMix64, 256-bucket top-byte radix histogram + scatter + per-bucket sort; ~1.15 s for `Rust-safe` 1t).
 - **Problem 12 (`aliasing-kernel`):** `1000` iterations (`100,000` nodes, `400,000` edges; ~3.76 s for `Rust-safe`, ~2.62 s for `Rust-best`).
+- **Problem 13 (`thread-contention`):** `15,000,000` outer ops (`16` `AtomicI64::fetch_add` + `1` `Mutex<HashMap<i64, i64>>` update per op across `1024` keys; ~1.24 s for `Rust-safe` 1t).

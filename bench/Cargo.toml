@@ -15,6 +15,9 @@ members = [
     "k-nucleotide/rust_std",
     "fasta-revcomp/rust_safe",
     "json/rust_safe",
+    "matmul/rust_safe",
+    "par-sort/rust_safe",
+    "thread-contention/rust_safe",
 ]
 
 [profile.release]

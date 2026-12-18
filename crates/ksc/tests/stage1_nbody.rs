@@ -82,7 +82,7 @@ fn main() {
             bump(&p, i)
         }
     }
-    print_i64(p.a + p.b)
+    BlockingIo.new().println(f\"{p.a + p.b}\".to_string().as_str())
 }
 ",
     )

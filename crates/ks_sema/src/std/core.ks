@@ -170,7 +170,7 @@ impl BlockingIo {
 
 impl Io for BlockingIo {
     fn print(self, s: Str) {
-        print_str(s)
+        __io_print(s)
     }
 
     fn println(self, s: Str) {

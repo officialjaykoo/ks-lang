@@ -1,13 +1,15 @@
-// spectral-norm benchmark in KS-Lang (Stage 1, single-threaded; par for arrives in stage 2)
+// spectral-norm benchmark in KS-Lang (Stage 2, parallel via `par for`).
+// Same algorithm as Rust-safe: dynamically sized buffers, parallel outer loop.
+// Single-threaded mode: run with KS_THREADS=1 (matches RAYON_NUM_THREADS=1).
 
 fn eval_a(i: usize, j: usize) -> f64 {
     let ij = i + j
-    let denom = (ij * (ij + 1) / 2 + i + 1).to_f64()
+    let denom = (ij * (ij + 1usize) / 2usize + i + 1usize).to_f64()
     1.0 / denom
 }
 
-fn eval_a_times_u(u: Array[f64, 5500], inout au: Array[f64, 5500], n: usize) {
-    for i in 0..n {
+fn eval_a_times_u(u: Slice[f64], inout au: SliceMut[f64], n: usize) {
+    par for i in 0..n {
         var sum = 0.0
         for j in 0..n {
             sum += eval_a(i, j) * u[j]
@@ -16,8 +18,8 @@ fn eval_a_times_u(u: Array[f64, 5500], inout au: Array[f64, 5500], n: usize) {
     }
 }
 
-fn eval_at_times_u(u: Array[f64, 5500], inout atu: Array[f64, 5500], n: usize) {
-    for i in 0..n {
+fn eval_at_times_u(u: Slice[f64], inout atu: SliceMut[f64], n: usize) {
+    par for i in 0..n {
         var sum = 0.0
         for j in 0..n {
             sum += eval_a(j, i) * u[j]
@@ -26,21 +28,26 @@ fn eval_at_times_u(u: Array[f64, 5500], inout atu: Array[f64, 5500], n: usize) {
     }
 }
 
-fn eval_ata_times_u(
-    u: Array[f64, 5500],
-    inout v: Array[f64, 5500],
-    inout tmp: Array[f64, 5500],
-    n: usize,
-) {
-    eval_a_times_u(u, &tmp, n)
-    eval_at_times_u(tmp, &v, n)
+fn eval_ata_times_u(u: List[f64], inout v: List[f64], inout tmp: List[f64], n: usize) {
+    var tmp_m = tmp.as_slice_mut()
+    eval_a_times_u(u.as_slice(), &tmp_m, n)
+    var v_m = v.as_slice_mut()
+    eval_at_times_u(tmp.as_slice(), &v_m, n)
 }
 
 fn main() {
-    let n = arg_i64(1, 100).to_usize()
-    var u: Array[f64, 5500] = Array.filled(1.0)
-    var v: Array[f64, 5500] = Array.filled(0.0)
-    var tmp: Array[f64, 5500] = Array.filled(0.0)
+    let io = BlockingIo.new()
+    let args = io.args()
+    let n = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(100usize) } else { 100usize }
+
+    var u = List[f64].with_capacity(n)
+    var v = List[f64].with_capacity(n)
+    var tmp = List[f64].with_capacity(n)
+    for _ in 0..n {
+        u.push(1.0)
+        v.push(0.0)
+        tmp.push(0.0)
+    }
 
     for _ in 0..10 {
         eval_ata_times_u(u, &v, &tmp, n)
@@ -54,5 +61,5 @@ fn main() {
         vv += v[i] * v[i]
     }
 
-    print_f64(sqrt(v_bv / vv), 9)
+    io.println(f"{sqrt(v_bv / vv):.9}".to_string().as_str())
 }

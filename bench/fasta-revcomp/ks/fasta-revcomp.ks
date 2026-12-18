@@ -182,7 +182,7 @@ fn revcomp_slice(var_s: SliceMut[u8], table: Array[u8, 256]) {
 fn main() {
     let io = BlockingIo.new()
     let args = io.args()
-    let n = arg_i64(1, 1000).to_usize()
+    let n = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(1000usize) } else { 1000usize }
     let fasta_only = args.len() >= 3usize && args[2usize].as_str() == "fasta"
 
     let est = n * 10usize + (n * 10usize) / LINE_LEN + 256usize

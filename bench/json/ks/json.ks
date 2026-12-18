@@ -411,7 +411,7 @@ fn main() {
     let args = io.args()
     assert(args.len() >= 2usize)
     let path = args[1usize]
-    let iters = arg_i64(2, 1).to_usize()
+    let iters = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(1usize) } else { 1usize }
     let raw = io.read_file(path.as_str()).unwrap()
     let raw_slice = raw.as_bytes()
 

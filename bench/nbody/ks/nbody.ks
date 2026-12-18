@@ -131,11 +131,13 @@ fn advance(inout bodies: Array[Body, 5], dt: f64) {
 }
 
 fn main() {
-    let n = arg_i64(1, 1000)
+    let io = BlockingIo.new()
+    let args = io.args()
+    let n = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(1000) } else { 1000 }
     var bodies = init_bodies()
-    print_f64(energy(bodies), 9)
+    io.println(f"{energy(bodies):.9}".to_string().as_str())
     for _ in 0..n {
         advance(&bodies, 0.01)
     }
-    print_f64(energy(bodies), 9)
+    io.println(f"{energy(bodies):.9}".to_string().as_str())
 }

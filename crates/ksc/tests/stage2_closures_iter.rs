@@ -361,14 +361,16 @@ fn sum_map_filter(xs: List[i64]) -> i64 {
 }
 
 fn main() {
-    let n = arg_i64(1, 1000)
+    let io = BlockingIo.new()
+    let args = io.args()
+    let n = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(1000) } else { 1000 }
     var xs = List[i64].with_capacity(n.to_usize())
     for i in 0..n {
         xs.push(i)
     }
-    print_i64(sum_index(xs))
-    print_i64(sum_iter(xs))
-    print_i64(sum_map_filter(xs))
+    io.println(f"{sum_index(xs)}".to_string().as_str())
+    io.println(f"{sum_iter(xs)}".to_string().as_str())
+    io.println(f"{sum_map_filter(xs)}".to_string().as_str())
 }
 "#,
     )

@@ -131,9 +131,13 @@ fn mode_op(comptime fast: bool, x: i64) -> i64 {
 }
 
 fn main() {
-    let a = mode_op(true, arg_i64(1, 5))
-    let b = mode_op(false, arg_i64(2, 5))
-    print_i64(a + b)
+    let io = BlockingIo.new()
+    let args = io.args()
+    let x1 = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(5) } else { 5 }
+    let x2 = if args.len() > 2usize { args[2usize].try_parse_i64().unwrap_or(5) } else { 5 }
+    let a = mode_op(true, x1)
+    let b = mode_op(false, x2)
+    io.println(f"{a + b}".to_string().as_str())
 }
 "#,
     )
@@ -220,7 +224,7 @@ fn main() {
             r#"
 fn main() {
     let _x = comptime {
-        print_i64(42)
+        BlockingIo.new().println("42")
         1
     }
 }

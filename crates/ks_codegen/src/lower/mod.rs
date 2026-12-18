@@ -159,11 +159,6 @@ pub fn build_module<'ctx>(
     );
     let free = module.add_function("free", ctx.void_type().fn_type(&[ptr_t.into()], false), None);
     let getchar = module.add_function("getchar", i32_t.fn_type(&[], false), None);
-    let strtoll = module.add_function(
-        "strtoll",
-        i64_t.fn_type(&[ptr_t.into(), ptr_t.into(), i32_t.into()], false),
-        None,
-    );
     let llvm_sqrt_f64 =
         module.add_function("llvm.sqrt.f64", f64_t.fn_type(&[f64_t.into()], false), None);
     let llvm_cttz_i32 = module.add_function(
@@ -348,7 +343,6 @@ pub fn build_module<'ctx>(
         sync_fns,
         pool_fns,
         getchar,
-        strtoll,
         llvm_sqrt_f64,
         llvm_cttz_i32,
         llvm_trap,
@@ -356,9 +350,6 @@ pub fn build_module<'ctx>(
         g_argc,
         g_argv,
         g_hash_seed,
-        fmt_f64: None,
-        fmt_i64: None,
-        fmt_i64_inline: None,
         fmt_str: None,
         fmt_str_ln: None,
         locals: Vec::new(),
@@ -419,7 +410,6 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) sync_fns: SyncFns<'ctx>,
     pub(super) pool_fns: PoolFns<'ctx>,
     pub(super) getchar: FunctionValue<'ctx>,
-    pub(super) strtoll: FunctionValue<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
     pub(super) llvm_cttz_i32: FunctionValue<'ctx>,
     pub(super) llvm_trap: FunctionValue<'ctx>,
@@ -427,9 +417,6 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) g_argc: GlobalValue<'ctx>,
     pub(super) g_argv: GlobalValue<'ctx>,
     pub(super) g_hash_seed: GlobalValue<'ctx>,
-    pub(super) fmt_f64: Option<PointerValue<'ctx>>,
-    pub(super) fmt_i64: Option<PointerValue<'ctx>>,
-    pub(super) fmt_i64_inline: Option<PointerValue<'ctx>>,
     pub(super) fmt_str: Option<PointerValue<'ctx>>,
     pub(super) fmt_str_ln: Option<PointerValue<'ctx>>,
     pub(super) locals: Vec<PointerValue<'ctx>>,

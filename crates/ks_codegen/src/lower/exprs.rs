@@ -783,73 +783,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 Ok(call.try_as_basic_value().basic())
             }
-            Builtin::PrintF64 => {
-                let HirArg::Value(val_e) = &args[0] else { unreachable!() };
-                let HirArg::Value(dig_e) = &args[1] else { unreachable!() };
-                let val = self.lower_expr(val_e)?.unwrap();
-                let dig = self.lower_expr(dig_e)?.unwrap().into_int_value();
-                let dig_i32 = self
-                    .builder
-                    .build_int_truncate(dig, self.ctx.i32_type(), "prec")
-                    .map_err(b_err)?;
-                let fmt = match self.fmt_f64 {
-                    Some(p) => p,
-                    None => {
-                        let g = self
-                            .builder
-                            .build_global_string_ptr("%.*f\n", "fmt_f64")
-                            .map_err(b_err)?;
-                        let p = g.as_pointer_value();
-                        self.fmt_f64 = Some(p);
-                        p
-                    }
-                };
-                self.builder
-                    .build_call(self.printf, &[fmt.into(), dig_i32.into(), val.into()], "")
-                    .map_err(b_err)?;
-                Ok(None)
-            }
-            Builtin::PrintI64 => {
-                let HirArg::Value(val_e) = &args[0] else { unreachable!() };
-                let val = self.lower_expr(val_e)?.unwrap();
-                let fmt = match self.fmt_i64 {
-                    Some(p) => p,
-                    None => {
-                        let g = self
-                            .builder
-                            .build_global_string_ptr("%lld\n", "fmt_i64")
-                            .map_err(b_err)?;
-                        let p = g.as_pointer_value();
-                        self.fmt_i64 = Some(p);
-                        p
-                    }
-                };
-                self.builder
-                    .build_call(self.printf, &[fmt.into(), val.into()], "")
-                    .map_err(b_err)?;
-                Ok(None)
-            }
-            Builtin::PrintI64Inline => {
-                let HirArg::Value(val_e) = &args[0] else { unreachable!() };
-                let val = self.lower_expr(val_e)?.unwrap();
-                let fmt = match self.fmt_i64_inline {
-                    Some(p) => p,
-                    None => {
-                        let g = self
-                            .builder
-                            .build_global_string_ptr("%lld", "fmt_i64_inline")
-                            .map_err(b_err)?;
-                        let p = g.as_pointer_value();
-                        self.fmt_i64_inline = Some(p);
-                        p
-                    }
-                };
-                self.builder
-                    .build_call(self.printf, &[fmt.into(), val.into()], "")
-                    .map_err(b_err)?;
-                Ok(None)
-            }
-            Builtin::PrintStr => {
+            Builtin::IoPrint => {
                 let HirArg::Value(val_e) = &args[0] else { unreachable!() };
                 let val = self.lower_expr(val_e)?.unwrap().into_struct_value();
                 let s_ptr = self
@@ -903,7 +837,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder.position_at_end(ok_bb);
                 Ok(None)
             }
-            Builtin::ArgI64 => self.lower_arg_i64(args),
             Builtin::IoPrintln => self.lower_io_println(args),
             Builtin::IoWriteFile => self.lower_io_write_file(args),
             Builtin::IoReadFile => self.lower_io_read_file(args, ret_ty),

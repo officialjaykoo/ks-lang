@@ -14,25 +14,22 @@ type Tracked {
 
 impl Drop for Tracked {
     fn drop(inout self) {
-        print_str("D")
-        print_i64_inline(self.id)
-        print_str(" ")
+        BlockingIo.new().print(f"D{self.id} ".to_string().as_str())
     }
 }
 
 fn consume(sink t: Tracked) {
-    print_str("C")
-    print_i64_inline(t.id)
-    print_str(" ")
+    BlockingIo.new().print(f"C{t.id} ".to_string().as_str())
 }
 
 fn test_reverse_and_defer() {
+    let io = BlockingIo.new()
     let a = Tracked(id: 1)
-    defer { print_str("F1 ") }
+    defer { io.print("F1 ") }
     let b = Tracked(id: 2)
-    defer print_str("F2 ")
+    defer io.print("F2 ")
     let c = Tracked(id: 3)
-    print_str("BODY ")
+    io.print("BODY ")
 }
 
 fn test_drop_flag(do_move: bool) {
@@ -40,7 +37,7 @@ fn test_drop_flag(do_move: bool) {
     if do_move {
         consume(move t)
     }
-    print_str("END ")
+    BlockingIo.new().print("END ")
 }
 
 fn test_reinit_and_overwrite() {
@@ -48,7 +45,7 @@ fn test_reinit_and_overwrite() {
     consume(move x)
     x = Tracked(id: 21)
     x = Tracked(id: 22)
-    print_str("DONE ")
+    BlockingIo.new().print("DONE ")
 }
 
 fn may_fail(fail: bool) -> Result[i64, i64] {
@@ -56,18 +53,20 @@ fn may_fail(fail: bool) -> Result[i64, i64] {
 }
 
 fn test_errdefer(fail: bool) -> Result[i64, i64] {
+    let io = BlockingIo.new()
     let r = Tracked(id: 30)
-    defer { print_str("DF ") }
-    errdefer { print_str("EF ") }
+    defer { io.print("DF ") }
+    errdefer { io.print("EF ") }
     let v = may_fail(fail)?
-    print_str("OK ")
+    io.print("OK ")
     Ok(v + r.id)
 }
 
 fn test_loop_break_defer() {
+    let io = BlockingIo.new()
     for i in 0..3 {
         let t = Tracked(id: 40 + i)
-        defer { print_str("LD ") }
+        defer { io.print("LD ") }
         if i == 1 {
             break
         }
@@ -75,20 +74,21 @@ fn test_loop_break_defer() {
 }
 
 fn main() {
+    let io = BlockingIo.new()
     test_reverse_and_defer()
-    print_str("| ")
+    io.print("| ")
     test_drop_flag(true)
-    print_str("| ")
+    io.print("| ")
     test_drop_flag(false)
-    print_str("| ")
+    io.print("| ")
     test_reinit_and_overwrite()
-    print_str("| ")
+    io.print("| ")
     let r1 = test_errdefer(false)
     assert(r1.is_ok())
-    print_str("| ")
+    io.print("| ")
     let r2 = test_errdefer(true)
     assert(r2.is_err())
-    print_str("| ")
+    io.print("| ")
     test_loop_break_defer()
 }
 "#,
@@ -472,7 +472,7 @@ fn bad() -> i64 {
 
     let bad_errdefer = r#"
 fn bad() -> i64 {
-    errdefer { print_i64(1) }
+    errdefer { BlockingIo.new().println("1") }
     0
 }
 "#;

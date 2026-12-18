@@ -71,8 +71,9 @@ fn main() {
 
     let sum = h1.join()
     let msg = h2.join()
-    print_i64(sum)
-    print_str(msg.as_str())
+    let io = BlockingIo.new()
+    io.println(f"{sum}".to_string().as_str())
+    io.print(msg.as_str())
 }
 "#,
     );
@@ -121,9 +122,10 @@ fn main() {
     assert(mu_val == 2000)
     let final_list = list_mu.into_inner()
     assert(final_list.len() == 4usize)
-    print_i64(counter.load(Ordering.SeqCst))
-    print_i64(mu_val)
-    print_i64(final_list.len().to_i64())
+    let io = BlockingIo.new()
+    io.println(f"{counter.load(Ordering.SeqCst)}".to_string().as_str())
+    io.println(f"{mu_val}".to_string().as_str())
+    io.println(f"{final_list.len()}".to_string().as_str())
 }
 "#,
     );
@@ -186,7 +188,7 @@ fn main() {
     }
     let out_v = rw.into_inner()
     assert(out_v == 77)
-    print_i64(out_v)
+    BlockingIo.new().println(f"{out_v}".to_string().as_str())
 }
 "#,
     );

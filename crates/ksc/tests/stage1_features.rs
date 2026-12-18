@@ -32,7 +32,7 @@ fn consume(sink b: Boxed) -> i64 { b.v }
 fn main() {
     let b = Boxed(v: 42)
     let x = consume(move b)
-    print_i64(x + b.v)
+    assert(x + b.v == 84)
 }
 ";
     let ast = ks_syntax::parse(src).expect("parse");
@@ -54,7 +54,7 @@ impl Token {
 fn main() {
     let t = Token(id: 7)
     let x = t.into_id()
-    print_i64(x + t.id)
+    assert(x + t.id == 14)
 }
 ";
     let ast = ks_syntax::parse(src).expect("parse");
@@ -187,8 +187,10 @@ fn ksc_run_executes_with_args() {
         &ks_file,
         "\
 fn main() {
-    let x = arg_i64(1, 0)
-    print_i64(x * 2)
+    let io = BlockingIo.new()
+    let args = io.args()
+    let x = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(0) } else { 0 }
+    io.println(f\"{x * 2}\".to_string().as_str())
 }
 ",
     )
