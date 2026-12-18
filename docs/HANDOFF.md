@@ -5,9 +5,8 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
 ## Current state (2026-12-19)
 
 - **Error catalog split into per-code pages (`docs/errors/E0001.md`–`E0037.md`, `docs/errors/README.md`, `crates/ks_syntax/src/diag.rs`, `crates/ksc/tests/error_pages.rs`):**
-  - All 37 codes (`E0001`–`E0037`, including `E0036` `vector for` and `E0037` `@soa`) now have individual pages included via `include_str!` in `diag.rs`; `ksc explain <code>` prints the page and `ksc explain --list` stays intact.
-  - Checked `bad`/`good` examples added for `E0001`–`E0018`; `E0019`–`E0037` have Cause/Fix and await examples in part 2.
-  - Replaced old `docs/errors.md` sync test in `doc_examples.rs` with `crates/ksc/tests/error_pages.rs`; `docs/errors.md` now points to `docs/errors/README.md`.
+  - All 37 codes (`E0001`–`E0037`, including `E0036` `vector for` and `E0037` `@soa`) have individual pages included via `include_str!` in `diag.rs`, with checked ````bad`/````good` examples on every page (no skips; multi-file `// file:` support for `E0020`/`E0021`).
+  - `crates/ksc/tests/error_pages.rs` enforces 1-to-1 catalog/README/page sync and validates every page's ````bad` and ````good` examples.
 - **Stage 3.4a (`vector for` safety fix, `@soa`, Problem 16 `particles` bench, `SCOPE.md` spelling fix) is DONE (2026-12-18).**
   - **Updated Stage-3 edge geomean (5 clean 1t verdicts: #15 `1.5831×`, #2 `1.5961×`, #7 `1.0132×`, #16 `2.0216×`, #17 `4.5741×`):** **`1.8830×`** (**`1.5083×` without `#17`**).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
@@ -43,8 +42,8 @@ None currently. (SPEC syntax proposals, MIT license, and `TaskGroup.start` vs `g
 
 ## Session log
 
-### 2026-12-19: Split error catalog into per-code pages (`E0001`–`E0037`) with checked `E0001`–`E0018` examples
-- **Per-code error pages (`docs/errors/E0001.md`–`E0037.md`, `docs/errors/README.md`, `docs/errors.md`, `docs/guide/README.md`):** Split the error catalog into 37 individual pages (adding `E0036` and `E0037` to the catalog) with Cause/Fix prose, checked ````bad`/````good` examples for `E0001`–`E0018`, a README index table, and a pointer in `docs/errors.md`.
-- **Compiler & tests (`crates/ks_syntax/src/diag.rs`, `crates/ksc/src/main.rs`, `crates/ksc/tests/error_pages.rs`, `crates/ksc/tests/doc_examples.rs`):** Switched `diag.rs` to code + title + `include_str!` from `docs/errors/E*.md`, updated `ksc explain` to print the page directly while keeping `--list` and `--list --markdown`, removed the old `errors.md` sync test from `doc_examples.rs`, and added `crates/ksc/tests/error_pages.rs`.
+### 2026-12-19: Error pages part 2 — checked `bad`/`good` examples for `E0019`–`E0037` (all 37 codes covered)
+- **Error pages (`docs/errors/E0019.md`–`E0037.md`):** Added verified ````bad` and ````good` examples to all 19 remaining error pages (`E0019`–`E0037`), reusing failing patterns from the stage 1–3 test suites. Zero internal-only codes; all 37 codes are triggerable by `.ks` programs.
+- **Test enforcement (`crates/ksc/tests/error_pages.rs`):** Added multi-file `// file:` example loading (`ks_sema::load_program` + `check_modules`) for `E0020`/`E0021` and removed example skipping so every catalog page is required to have both ````bad` and ````good` blocks.
 
 Older session entries are archived in `docs/HISTORY.md`.

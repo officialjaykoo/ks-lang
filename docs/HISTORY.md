@@ -2,6 +2,10 @@
 
 Full archive of past KS-Lang session logs, newest first. For current state, stage plan, open questions, known issues, and the latest session entry, see `docs/HANDOFF.md`.
 
+### 2026-12-19: Error pages part 2 — checked `bad`/`good` examples for `E0019`–`E0037` (all 37 codes covered)
+- **Error pages (`docs/errors/E0019.md`–`E0037.md`):** Added verified ````bad` and ````good` examples to all 19 remaining error pages (`E0019`–`E0037`), reusing failing patterns from the stage 1–3 test suites. Zero internal-only codes; all 37 codes are triggerable by `.ks` programs.
+- **Test enforcement (`crates/ksc/tests/error_pages.rs`):** Added multi-file `// file:` example loading (`ks_sema::load_program` + `check_modules`) for `E0020`/`E0021` and removed example skipping so every catalog page is required to have both ````bad` and ````good` blocks.
+
 ### 2026-12-19: Split error catalog into per-code pages (`E0001`–`E0037`) with checked `E0001`–`E0018` examples
 - **Per-code error pages (`docs/errors/E0001.md`–`E0037.md`, `docs/errors/README.md`, `docs/errors.md`, `docs/guide/README.md`):** Split the error catalog into 37 individual pages (adding `E0036` and `E0037` to the catalog) with Cause/Fix prose, checked ````bad`/````good` examples for `E0001`–`E0018`, a README index table, and a pointer in `docs/errors.md`.
 - **Compiler & tests (`crates/ks_syntax/src/diag.rs`, `crates/ksc/src/main.rs`, `crates/ksc/tests/error_pages.rs`, `crates/ksc/tests/doc_examples.rs`):** Switched `diag.rs` to code + title + `include_str!` from `docs/errors/E*.md`, updated `ksc explain` to print the page directly while keeping `--list` and `--list --markdown`, removed the old `errors.md` sync test from `doc_examples.rs`, and added `crates/ksc/tests/error_pages.rs`.

@@ -36,10 +36,69 @@ fn extract_fenced_blocks(md: &str, tag: &str) -> Vec<String> {
     blocks
 }
 
-fn check_source(src: &str) -> Result<(), (&'static str, String)> {
-    let module = ks_syntax::parse(src).map_err(|e| (e.code, e.message))?;
-    ks_sema::check_module(&module).map_err(|e| (e.code, e.message))?;
-    Ok(())
+/// Splits a code block into `(filename, contents)` entries if it contains `// file: <name>`
+/// markers; otherwise returns a single `main.ks` file.
+fn split_example_files(src: &str) -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut current_name: Option<String> = None;
+    let mut buf = String::new();
+
+    for line in src.lines() {
+        if let Some(rest) = line.trim().strip_prefix("// file:") {
+            if let Some(name) = current_name.take() {
+                files.push((name, std::mem::take(&mut buf)));
+            }
+            current_name = Some(rest.trim().to_string());
+        } else {
+            buf.push_str(line);
+            buf.push('\n');
+        }
+    }
+    if let Some(name) = current_name {
+        files.push((name, buf));
+        files
+    } else {
+        vec![("main.ks".to_string(), src.to_string())]
+    }
+}
+
+fn check_source(case_id: &str, src: &str) -> Result<(), (&'static str, String)> {
+    let files = split_example_files(src);
+    let needs_loader = files.len() > 1 || src.lines().any(|l| l.trim_start().starts_with("use "));
+    if !needs_loader {
+        let module = ks_syntax::parse(src).map_err(|e| (e.code, e.message))?;
+        ks_sema::check_module(&module).map_err(|e| (e.code, e.message))?;
+        return Ok(());
+    }
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "ks_error_pages_{}_{}",
+        std::process::id(),
+        case_id
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).expect("create temp dir for multi-file error example");
+
+    for (fname, content) in &files {
+        let path = tmp_dir.join(fname);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&path, content).unwrap();
+    }
+
+    let root_file = tmp_dir.join("main.ks");
+    let res = match ks_sema::load_program(&root_file) {
+        Err(e) => Err((e.code, e.message)),
+        Ok(loaded) => {
+            let (mods, _) = ks_sema::into_source_modules(loaded);
+            ks_sema::check_modules(&mods)
+                .map(|_| ())
+                .map_err(|e| (e.code, e.message))
+        }
+    };
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    res
 }
 
 #[test]
@@ -118,7 +177,6 @@ fn error_pages_readme_and_files_match_catalog() {
 #[test]
 fn error_page_bad_and_good_examples_match_codes() {
     let errors_dir = repo_root().join("docs").join("errors");
-    let mut checked_pages = 0usize;
 
     for info in ks_syntax::ERROR_CATALOG {
         let page_path = errors_dir.join(format!("{}.md", info.code));
@@ -127,17 +185,15 @@ fn error_page_bad_and_good_examples_match_codes() {
         let bad_blocks = extract_fenced_blocks(&md, "bad");
         let good_blocks = extract_fenced_blocks(&md, "good");
 
-        if bad_blocks.is_empty() && good_blocks.is_empty() {
-            continue;
-        }
         assert!(
             !bad_blocks.is_empty() && !good_blocks.is_empty(),
-            "{} must have both ```bad and ```good blocks when examples are present",
+            "{} must have both ```bad and ```good example blocks",
             page_path.display()
         );
 
         for (idx, bad) in bad_blocks.iter().enumerate() {
-            match check_source(bad) {
+            let case_id = format!("{}_bad_{idx}", info.code);
+            match check_source(&case_id, bad) {
                 Ok(()) => panic!(
                     "{} bad example #{idx} compiled unexpectedly; expected {}",
                     info.code, info.code
@@ -151,19 +207,13 @@ fn error_page_bad_and_good_examples_match_codes() {
         }
 
         for (idx, good) in good_blocks.iter().enumerate() {
-            if let Err((got_code, msg)) = check_source(good) {
+            let case_id = format!("{}_good_{idx}", info.code);
+            if let Err((got_code, msg)) = check_source(&case_id, good) {
                 panic!(
                     "{} good example #{idx} failed to compile with {}: {}",
                     info.code, got_code, msg
                 );
             }
         }
-
-        checked_pages += 1;
     }
-
-    assert!(
-        checked_pages >= 18,
-        "expected at least 18 error pages with bad/good examples, got {checked_pages}"
-    );
 }
