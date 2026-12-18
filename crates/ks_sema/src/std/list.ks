@@ -58,9 +58,22 @@ impl[T] List[T] {
         self.cap = new_cap
     }
 
+    fn grow(inout self) {
+        var new_cap = self.cap * 2usize
+        if new_cap < 4usize {
+            new_cap = 4usize
+        }
+        if self.cap == 0usize {
+            self.ptr = __mem_alloc[T](new_cap)
+        } else {
+            self.ptr = __mem_realloc[T](self.ptr, self.cap, new_cap)
+        }
+        self.cap = new_cap
+    }
+
     pub fn push(inout self, sink val: T) {
         if self.len == self.cap {
-            self.reserve(1usize)
+            self.grow()
         }
         __mem_write[T](self.ptr, self.len, move val)
         self.len += 1usize

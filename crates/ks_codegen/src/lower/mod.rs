@@ -85,7 +85,24 @@ pub fn build_module<'ctx>(
     );
     let llvm_sqrt_f64 =
         module.add_function("llvm.sqrt.f64", f64_t.fn_type(&[f64_t.into()], false), None);
+    let llvm_cttz_i32 = module.add_function(
+        "llvm.cttz.i32",
+        i32_t.fn_type(&[i32_t.into(), ctx.bool_type().into()], false),
+        None,
+    );
     let llvm_trap = module.add_function("llvm.trap", ctx.void_type().fn_type(&[], false), None);
+    #[cfg(windows)]
+    let os_write = module.add_function(
+        "_write",
+        i32_t.fn_type(&[i32_t.into(), ptr_t.into(), i32_t.into()], false),
+        None,
+    );
+    #[cfg(not(windows))]
+    let os_write = module.add_function(
+        "write",
+        i64_t.fn_type(&[i32_t.into(), ptr_t.into(), i64_t.into()], false),
+        None,
+    );
     let alloc_fns =
         alloc::emit_allocator_fns(ctx, &module, &builder, malloc, realloc, free, llvm_trap)?;
 
@@ -105,6 +122,8 @@ pub fn build_module<'ctx>(
     let noalias_id = Attribute::get_named_enum_kind_id("noalias");
     let readonly_id = Attribute::get_named_enum_kind_id("readonly");
     let nounwind_id = Attribute::get_named_enum_kind_id("nounwind");
+    let cold_id = Attribute::get_named_enum_kind_id("cold");
+    let noinline_id = Attribute::get_named_enum_kind_id("noinline");
     let mut fn_values: Vec<FunctionValue<'ctx>> = Vec::with_capacity(hir.functions.len());
     let mut main_fn_val: Option<FunctionValue<'ctx>> = None;
 
@@ -143,6 +162,16 @@ pub fn build_module<'ctx>(
             AttributeLoc::Function,
             ctx.create_enum_attribute(nounwind_id, 0),
         );
+        if llvm_name.contains("__grow") || llvm_name.contains("__rehash") {
+            fn_val.add_attribute(
+                AttributeLoc::Function,
+                ctx.create_enum_attribute(cold_id, 0),
+            );
+            fn_val.add_attribute(
+                AttributeLoc::Function,
+                ctx.create_enum_attribute(noinline_id, 0),
+            );
+        }
 
         let p_off = u32::from(has_sret);
         if has_sret {
@@ -193,7 +222,9 @@ pub fn build_module<'ctx>(
         getchar,
         strtoll,
         llvm_sqrt_f64,
+        llvm_cttz_i32,
         llvm_trap,
+        os_write,
         g_argc,
         g_argv,
         fmt_f64: None,
@@ -257,7 +288,9 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) getchar: FunctionValue<'ctx>,
     pub(super) strtoll: FunctionValue<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
+    pub(super) llvm_cttz_i32: FunctionValue<'ctx>,
     pub(super) llvm_trap: FunctionValue<'ctx>,
+    pub(super) os_write: FunctionValue<'ctx>,
     pub(super) g_argc: GlobalValue<'ctx>,
     pub(super) g_argv: GlobalValue<'ctx>,
     pub(super) fmt_f64: Option<PointerValue<'ctx>>,

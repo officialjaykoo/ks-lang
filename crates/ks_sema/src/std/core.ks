@@ -49,10 +49,10 @@ pub trait Hash {
 }
 
 fn __hash_mix_u64(x: u64) -> u64 {
-    var h = __wrapping_add_u64(x, 0x9e3779b97f4a7c15u64)
-    h = __wrapping_mul_u64(__bit_xor_u64(h, __bit_shr_u64(h, 30u64)), 0xbf58476d1ce4e5b9u64)
-    h = __wrapping_mul_u64(__bit_xor_u64(h, __bit_shr_u64(h, 27u64)), 0x94d049bb133111ebu64)
-    __bit_xor_u64(h, __bit_shr_u64(h, 31u64))
+    // FxHash / Fibonacci-multiply mixer: 2 instructions (mul + shift-xor) with
+    // strong avalanche into both the top 7 bits (SwissTable h2) and low bucket bits.
+    let m = __wrapping_mul_u64(x, 0x517cc1b727220a95u64)
+    __bit_xor_u64(m, __bit_shr_u64(m, 29u64))
 }
 
 fn __hash_bytes(ptr: usize, len: usize) -> u64 {
@@ -133,6 +133,7 @@ pub trait Io {
     fn write_file(self, path: Str, content: Str) -> Result[(), IoError]
     fn read_file(self, path: Str) -> Result[Str, IoError]
     fn read_line(self) -> Result[Str, IoError]
+    fn write_bytes(self, data: Slice[u8])
     fn args(self) -> List[String]
 }
 
@@ -164,6 +165,10 @@ impl Io for BlockingIo {
 
     fn println(self, s: Str) {
         __io_println(s)
+    }
+
+    fn write_bytes(self, data: Slice[u8]) {
+        __io_write_bytes(__slice_ptr[u8](data), data.len())
     }
 
     fn write_file(self, path: Str, content: Str) -> Result[(), IoError] {

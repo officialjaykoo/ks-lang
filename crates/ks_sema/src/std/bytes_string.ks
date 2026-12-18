@@ -42,6 +42,16 @@ impl Bytes {
         self.data.push(b)
     }
 
+    pub fn push_slice(inout self, s: Slice[u8]) {
+        let n = s.len()
+        if n == 0usize {
+            return
+        }
+        self.data.reserve(n)
+        __mem_copy_nonoverlapping[u8](__slice_ptr[u8](s), self.data.ptr + self.data.len, n)
+        self.data.len += n
+    }
+
     pub fn pop(inout self) -> Option[u8] {
         self.data.pop()
     }
@@ -107,6 +117,18 @@ impl Hash for Bytes {
 fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
     var i: usize = 0usize
     while i < len {
+        // SWAR 8-byte ASCII fast path (modeled on Rust core::str::from_utf8)
+        while i + 8usize <= len {
+            let w = __mem_read_u64_unaligned(ptr, i)
+            if __bit_and_u64(w, 0x8080808080808080u64) == 0u64 {
+                i += 8usize
+            } else {
+                break
+            }
+        }
+        if i >= len {
+            break
+        }
         let b0 = __mem_read[u8](ptr, i)
         if b0 < 0x80u8 {
             i += 1usize
@@ -164,6 +186,15 @@ fn __is_ascii_ws(b: u8) -> bool {
 }
 
 impl Str {
+    pub fn from_utf8(s: Slice[u8]) -> Result[Str, Utf8Error] {
+        let p = __slice_ptr[u8](s)
+        let n = s.len()
+        if !__is_utf8_valid(p, n) {
+            return Err(Utf8Error.InvalidUtf8)
+        }
+        Ok(__str_from_parts(p, n))
+    }
+
     pub fn byte_len(self) -> usize {
         __str_len(self)
     }

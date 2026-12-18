@@ -411,6 +411,11 @@ pub enum Builtin {
     IoArgvAt,
     // Comptime assertion/error builtin (Stage 2 M4)
     CompileError,
+    // Performance tuning intrinsics (Stage 2 bench point 1 tuning)
+    SimdMatchU8x16,
+    CtzU32,
+    MemReadU64Unaligned,
+    IoWriteBytes,
 }
 
 #[derive(Debug, Clone)]

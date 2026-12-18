@@ -59,12 +59,10 @@ fn count_kmers(seq: Slice[u8], k: usize) -> Map[u64, u32] {
     for b in seq[..k].iter() {
         key = key.shl(2u64).bit_or(b.to_u64())
     }
-    let c0 = map.get(key).unwrap_or(0u32)
-    map.insert(key, c0 + 1u32)
+    map.update(key, 0u32, fn(c: u32) -> u32 => c + 1u32)
     for b in seq[k..].iter() {
         key = key.shl(2u64).bit_or(b.to_u64()).bit_and(mask)
-        let cur = map.get(key).unwrap_or(0u32)
-        map.insert(key, cur + 1u32)
+        map.update(key, 0u32, fn(c: u32) -> u32 => c + 1u32)
     }
     map
 }

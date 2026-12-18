@@ -43,6 +43,10 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__fmt_f64_buf"
             | "__io_argc"
             | "__io_argv_at"
+            | "__simd_match_u8x16"
+            | "__ctz_u32"
+            | "__mem_read_u64_unaligned"
+            | "__io_write_bytes"
     )
 }
 
@@ -308,6 +312,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 HirCallee::Builtin(Builtin::IoArgvAt),
                 vec![(ParamConv::Let, Ty::Usize)],
                 Ty::Str,
+            ),
+            "__simd_match_u8x16" => (
+                HirCallee::Builtin(Builtin::SimdMatchU8x16),
+                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::U8)],
+                Ty::U32,
+            ),
+            "__ctz_u32" => (
+                HirCallee::Builtin(Builtin::CtzU32),
+                vec![(ParamConv::Let, Ty::U32)],
+                Ty::U32,
+            ),
+            "__mem_read_u64_unaligned" => (
+                HirCallee::Builtin(Builtin::MemReadU64Unaligned),
+                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                Ty::U64,
+            ),
+            "__io_write_bytes" => (
+                HirCallee::Builtin(Builtin::IoWriteBytes),
+                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
             ),
             _ => unreachable!(),
         };

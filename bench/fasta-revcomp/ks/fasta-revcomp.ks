@@ -19,9 +19,7 @@ impl Rng {
 }
 
 fn push_str_bytes(inout out: Bytes, s: Str) {
-    for b in s.bytes() {
-        out.push(b)
-    }
+    out.push_slice(s.as_bytes())
 }
 
 fn push_repeat(inout out: Bytes, header: Str, n: usize) {
@@ -148,13 +146,14 @@ fn build_comp_table() -> Array[u8, 256] {
     t
 }
 
-fn revcomp_range(inout buf: Bytes, start: usize, end: usize, table: Array[u8, 256]) {
-    if start >= end {
+fn revcomp_slice(var_s: SliceMut[u8], table: Array[u8, 256]) {
+    let n = var_s.len()
+    if n == 0usize {
         return
     }
-    var s = buf.as_slice_mut()
-    var lo = start
-    var hi = end - 1usize
+    var s = var_s
+    var lo: usize = 0usize
+    var hi = n - 1usize
     while lo <= hi {
         while lo <= hi && s[lo] == 10u8 {
             lo += 1usize
@@ -210,24 +209,14 @@ fn main() {
                 while pos < len && buf[pos] != 62u8 {
                     pos += 1usize
                 }
-                revcomp_range(&buf, seq_start, pos, table)
+                let sub = buf.as_slice_mut()[seq_start..pos]
+                revcomp_slice(sub, table)
             } else {
                 pos += 1usize
             }
         }
     }
 
-    // Validate UTF-8 and print in 64 KiB chunks (zero-copy transfer from Bytes to String).
-    let text = String.try_from_utf8(move buf).unwrap()
-    let s = text.as_str()
-    let total = s.byte_len()
-    var off: usize = 0usize
-    while off < total {
-        var end = off + 65536usize
-        if end > total {
-            end = total
-        }
-        io.print(s[off..end])
-        off = end
-    }
+    // Raw byte output directly to stdout (no UTF-8 check, no printf format scan).
+    io.write_bytes(buf.as_slice())
 }

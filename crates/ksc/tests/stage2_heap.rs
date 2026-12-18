@@ -513,3 +513,106 @@ fn main() {
         "slicing mid-UTF-8 char must abort (panic=abort)"
     );
 }
+
+#[test]
+fn short_circuit_eval_order_and_skipped_rhs_drop_cleanup() {
+    let tmp = std::env::temp_dir().join("ks_stage2_short_circuit_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ks_file = tmp.join("short_circuit.ks");
+    std::fs::write(
+        &ks_file,
+        r#"
+fn bump_and_true(inout counter: i64) -> bool {
+    counter += 1
+    true
+}
+
+fn bump_and_false(inout counter: i64) -> bool {
+    counter += 1
+    false
+}
+
+@test
+fn test_short_circuit_order_and_bounds_guards() {
+    var calls = 0
+    // `false && rhs` must not evaluate `rhs`
+    assert(!(false && bump_and_true(&calls)))
+    assert(calls == 0)
+
+    // `true || rhs` must not evaluate `rhs`
+    assert(true || bump_and_false(&calls))
+    assert(calls == 0)
+
+    // `true && rhs` and `false || rhs` MUST evaluate `rhs`
+    assert(true && bump_and_true(&calls))
+    assert(calls == 1)
+    assert(false || bump_and_true(&calls))
+    assert(calls == 2)
+
+    // Bounds-guard idiom: `i < xs.len() && xs[i] == ...` must never OOB-trap
+    var xs = List[i64].new()
+    xs.push(10)
+    xs.push(20)
+    let sl = xs.as_slice()
+    var i: usize = 0usize
+    while i < sl.len() && sl[i] < 100 {
+        i += 1usize
+    }
+    assert(i == 2usize)
+    assert(!(i < sl.len() && sl[i] == 99))
+}
+
+@test
+fn test_short_circuit_skipped_rhs_temporary_drop_and_map_update() {
+    // Regression test: temporary `String` returned by `names[2usize]` inside a skipped
+    // `&&`/`||` RHS must NOT leak a `DropTemp` cleanup into the outer scope (which
+    // previously freed uninitialized stack memory on exit).
+    var names = List[String].new()
+    names.push(String.from_str("alpha"))
+    names.push(String.from_str("beta"))
+
+    let skipped_and = names.len() >= 3usize && names[2usize].as_str() == "gamma"
+    assert(!skipped_and)
+
+    let skipped_or = names.len() == 2usize || names[2usize].as_str() == "gamma"
+    assert(skipped_or)
+
+    // When RHS IS evaluated, the temporary `String` must be dropped cleanly without leak/crash.
+    let taken_and = names.len() >= 2usize && names[1usize].as_str() == "beta"
+    assert(taken_and)
+
+    // Also verify new `Map.update` (SwissTable 16-byte SIMD group probing) and `Str.from_utf8`
+    var counts = Map[u64, u32].new()
+    var k: u64 = 0u64
+    while k < 100u64 {
+        counts.update(k % 25u64, 0u32, fn(c: u32) -> u32 => c + 1u32)
+        k += 1u64
+    }
+    assert(counts.len() == 25usize)
+    assert(counts.get(0u64).unwrap() == 4u32)
+    assert(counts.get(24u64).unwrap() == 4u32)
+
+    // Verify SWAR zero-copy `Str.from_utf8` on both pure-ASCII (>16B) and mixed UTF-8
+    let ascii: Str = "0123456789abcdef0123456789abcdef"
+    assert(Str.from_utf8(ascii.as_bytes()).unwrap() == ascii)
+    let mixed: Str = "hello_world_12345678_αβγ_한글_ok"
+    assert(Str.from_utf8(mixed.as_bytes()).unwrap() == mixed)
+    var bad = Bytes.new()
+    bad.push(0xFFu8)
+    assert(Str.from_utf8(bad.as_slice()).is_err())
+}
+"#,
+    )
+    .unwrap();
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let out = Command::new(ksc)
+        .args(["test", ks_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc test");
+    assert!(
+        out.status.success(),
+        "short-circuit regression test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

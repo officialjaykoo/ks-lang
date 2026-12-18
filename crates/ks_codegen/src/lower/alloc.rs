@@ -2,7 +2,7 @@ use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::BasicType;
-use inkwell::values::{BasicValueEnum, FunctionValue, IntValue};
+use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 use ks_sema::{Builtin, HirArg, HirExpr, Ty};
@@ -677,6 +677,200 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .unwrap()
                     .into_int_value();
                 Ok(Some(self.build_fat_ptr(cstr, len)?))
+            }
+            Builtin::SimdMatchU8x16 => {
+                let (HirArg::Value(p_e), HirArg::Value(b_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let byte = self.lower_expr(b_e)?.unwrap().into_int_value();
+                let ptr = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "simd.p")
+                    .map_err(b_err)?;
+                let v16i8 = self.ctx.i8_type().vec_type(16);
+                let load_inst = self
+                    .builder
+                    .build_load(v16i8, ptr, "simd.v")
+                    .map_err(b_err)?;
+                if let Some(inst) = load_inst.as_instruction_value() {
+                    let _ = inst.set_alignment(1);
+                }
+                let loaded = load_inst.into_vector_value();
+                // Splat `byte` into `<16 x i8>`
+                let mut splat = v16i8.get_undef();
+                let i32_t = self.ctx.i32_type();
+                splat = self
+                    .builder
+                    .build_insert_element(splat, byte, i32_t.const_zero(), "splat0")
+                    .map_err(b_err)?;
+                let zero_mask = i32_t.vec_type(16).const_zero();
+                let splatted = self
+                    .builder
+                    .build_shuffle_vector(splat, v16i8.get_undef(), zero_mask, "splat")
+                    .map_err(b_err)?;
+                let cmp = self
+                    .builder
+                    .build_int_compare(IntPredicate::EQ, loaded, splatted, "simd.eq")
+                    .map_err(b_err)?;
+                let mask16 = self
+                    .builder
+                    .build_bit_cast(cmp, self.ctx.i16_type(), "simd.m16")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let mask32 = self
+                    .builder
+                    .build_int_z_extend(mask16, i32_t, "simd.m32")
+                    .map_err(b_err)?;
+                Ok(Some(mask32.into()))
+            }
+            Builtin::CtzU32 => {
+                let HirArg::Value(x_e) = &args[0] else {
+                    unreachable!();
+                };
+                let x = self.lower_expr(x_e)?.unwrap().into_int_value();
+                let res = self
+                    .builder
+                    .build_call(
+                        self.llvm_cttz_i32,
+                        &[x.into(), self.ctx.bool_type().const_all_ones().into()],
+                        "ctz",
+                    )
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                Ok(Some(res))
+            }
+            Builtin::MemReadU64Unaligned => {
+                let (HirArg::Value(p_e), HirArg::Value(off_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let off = self.lower_expr(off_e)?.unwrap().into_int_value();
+                let sum = self
+                    .builder
+                    .build_int_add(addr, off, "u64.addr")
+                    .map_err(b_err)?;
+                let ptr = self
+                    .builder
+                    .build_int_to_ptr(sum, ptr_t, "u64.p")
+                    .map_err(b_err)?;
+                let val = self
+                    .builder
+                    .build_load(i64_t, ptr, "u64.v")
+                    .map_err(b_err)?;
+                if let Some(inst) = val.as_instruction_value() {
+                    let _ = inst.set_alignment(1);
+                }
+                Ok(Some(val))
+            }
+            Builtin::IoWriteBytes => {
+                let (HirArg::Value(p_e), HirArg::Value(l_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let total_len = self.lower_expr(l_e)?.unwrap().into_int_value();
+                let base_ptr = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "wb.p")
+                    .map_err(b_err)?;
+                let i32_t = self.ctx.i32_type();
+                let fd1 = i32_t.const_int(1, false);
+                let fn_val = self.current_fn();
+                let entry_bb = self.builder.get_insert_block().unwrap();
+                let loop_bb = self.ctx.append_basic_block(fn_val, "wb.loop");
+                let done_bb = self.ctx.append_basic_block(fn_val, "wb.done");
+                let has_any = self
+                    .builder
+                    .build_int_compare(IntPredicate::UGT, total_len, i64_t.const_zero(), "wb.any")
+                    .map_err(b_err)?;
+                self.builder
+                    .build_conditional_branch(has_any, loop_bb, done_bb)
+                    .map_err(b_err)?;
+
+                self.builder.position_at_end(loop_bb);
+                let off_phi = self.builder.build_phi(i64_t, "wb.off").map_err(b_err)?;
+                off_phi.add_incoming(&[(&i64_t.const_zero(), entry_bb)]);
+                let off = off_phi.as_basic_value().into_int_value();
+                let rem = self
+                    .builder
+                    .build_int_sub(total_len, off, "wb.rem")
+                    .map_err(b_err)?;
+                let max_chunk = i64_t.const_int(1 << 30, false);
+                let is_big = self
+                    .builder
+                    .build_int_compare(IntPredicate::UGT, rem, max_chunk, "wb.big")
+                    .map_err(b_err)?;
+                let chunk = self
+                    .builder
+                    .build_select(is_big, max_chunk, rem, "wb.chunk")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let cur_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(self.ctx.i8_type(), base_ptr, &[off], "wb.cp")
+                        .map_err(b_err)?
+                };
+                #[cfg(windows)]
+                let written = {
+                    let chunk_i32 = self
+                        .builder
+                        .build_int_truncate(chunk, i32_t, "wb.c32")
+                        .map_err(b_err)?;
+                    let w32 = self
+                        .builder
+                        .build_call(
+                            self.os_write,
+                            &[fd1.into(), cur_ptr.into(), chunk_i32.into()],
+                            "wb.w",
+                        )
+                        .map_err(b_err)?
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_int_value();
+                    self.builder
+                        .build_int_s_extend(w32, i64_t, "wb.w64")
+                        .map_err(b_err)?
+                };
+                #[cfg(not(windows))]
+                let written = self
+                    .builder
+                    .build_call(
+                        self.os_write,
+                        &[fd1.into(), cur_ptr.into(), chunk.into()],
+                        "wb.w",
+                    )
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+
+                let ok = self
+                    .builder
+                    .build_int_compare(IntPredicate::SGT, written, i64_t.const_zero(), "wb.ok")
+                    .map_err(b_err)?;
+                let next_off = self
+                    .builder
+                    .build_int_add(off, written, "wb.next")
+                    .map_err(b_err)?;
+                let more = self
+                    .builder
+                    .build_int_compare(IntPredicate::ULT, next_off, total_len, "wb.more")
+                    .map_err(b_err)?;
+                let cont = self
+                    .builder
+                    .build_and(ok, more, "wb.cont")
+                    .map_err(b_err)?;
+                off_phi.add_incoming(&[(&next_off, loop_bb)]);
+                self.builder
+                    .build_conditional_branch(cont, loop_bb, done_bb)
+                    .map_err(b_err)?;
+
+                self.builder.position_at_end(done_bb);
+                Ok(None)
             }
             _ => unreachable!("unexpected builtin in lower_stage2_builtin: {builtin:?}"),
         }

@@ -539,6 +539,33 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_array_filled(args, expected, span);
         }
 
+        // 1a. Associated functions on primitive types (e.g. `Str.from_utf8(slice)`)
+        if let ExprKind::Ident(name) = &base.kind
+            && let Some(prim_ty) = Ty::from_primitive_name(name)
+            && self.lookup_local(name).is_none()
+        {
+            let tk = TargetKey::Primitive(prim_ty.primitive_name().unwrap());
+            if let Some((fid, false)) = self.mono.instantiate_inherent_method(
+                self.mod_id,
+                &tk,
+                &prim_ty,
+                Vec::new(),
+                method,
+                Vec::new(),
+                span,
+            )? {
+                let sig = self.mono.fn_sigs[fid].clone();
+                return self.check_call_with_sig(
+                    method,
+                    HirCallee::Fn(fid),
+                    &sig.params,
+                    sig.ret_ty,
+                    args,
+                    span,
+                );
+            }
+        }
+
         // 1b. `Box.new(closure)` or `Box[fn(..)].new(closure)` -> `Box[fn(..)]`
         if method == "new" && args.len() == 1 {
             let is_box_fn = match &base.kind {

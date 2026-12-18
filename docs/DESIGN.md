@@ -125,3 +125,4 @@ KS-Lang shares no code with marmot.
 | Zig `std.fmt` | Compile-time format-specifier parsing (`width`, `precision`, `align`, `fill`, `x`/`X`/`b`, `?`) with zero runtime format parser |
 | Swift `CustomStringConvertible` / `CustomDebugStringConvertible` | Clean split between user-facing `Show` and developer-facing `Debug` |
 | Zig `comptime` / `@compileError`, Rust CTFE / const generics, C++ `constexpr` limits | HIR-level `comptime` interpreter, `comptime` parameters/generics feeding monomorphization, `compile_error("...")`, and deterministic step/recursion limits (`E0029`/`E0030`) |
+| Abseil SwissTable / `hashbrown`, `rustc-hash` `FxHash`, Rust `core::str::from_utf8` SWAR fast path, Rust `Vec` cold growth | 16-byte SIMD group probing (`__simd_match_u8x16` + `__ctz_u32`), single-probe `Map.update`, 1-multiply integer hash, 8-byte SWAR ASCII fast path in `Str.from_utf8`, `cold`+`noinline` growth paths, and raw `Io.write_bytes` |
