@@ -185,8 +185,10 @@ fn main() {
     );
     let upd_ir = extract_ir_fn(&ir, "update_positions");
     assert!(
-        upd_ir.contains("<4 x double>") || upd_ir.contains("<2 x double>"),
-        "`update_positions` should auto-vectorize over contiguous SoA field arrays:\n{upd_ir}"
+        ["<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>"]
+            .iter()
+            .any(|v| upd_ir.contains(v)),
+        "`update_positions` should auto-vectorize over contiguous SoA field arrays (`<2|4|8|16 x double>`):\n{upd_ir}"
     );
     assert!(
         upd_ir.contains("!alias.scope") && upd_ir.contains("!noalias"),

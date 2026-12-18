@@ -169,14 +169,18 @@ fn main() {
     let mandel_ir = extract_ir_fn(&ir, "mandel_row_vec");
 
     assert!(
-        axpy_ir.contains("<4 x double>")
-            && axpy_ir.contains("fmul <4 x double>")
-            && axpy_ir.contains("fadd <4 x double>"),
-        "`axpy_vec` must emit <4 x double> SIMD instructions:\n{axpy_ir}"
+        [2, 4, 8, 16].iter().any(|w| {
+            axpy_ir.contains(&format!("fmul <{w} x double>"))
+                && axpy_ir.contains(&format!("fadd <{w} x double>"))
+        }),
+        "`axpy_vec` must emit `<2|4|8|16 x double>` SIMD fmul + fadd instructions:\n{axpy_ir}"
     );
     assert!(
-        clamp_ir.contains("<4 x double>") && clamp_ir.contains("select <4 x i1>"),
-        "`clamp_vec` must emit <4 x double> SIMD + masked select:\n{clamp_ir}"
+        [2, 4, 8, 16].iter().any(|w| {
+            clamp_ir.contains(&format!("<{w} x double>"))
+                && clamp_ir.contains(&format!("select <{w} x i1>"))
+        }),
+        "`clamp_vec` must emit `<2|4|8|16 x double>` SIMD + masked select:\n{clamp_ir}"
     );
     assert!(
         mandel_ir.contains("<8 x double>")

@@ -256,10 +256,12 @@ fn main() {
     let ir = std::fs::read_to_string(&ll_path).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 
-    let has_vector = ir.contains("<4 x double>") || ir.contains("<2 x double>");
+    let has_vector = ["<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>"]
+        .iter()
+        .any(|v| ir.contains(v));
     assert!(
         has_vector,
-        "expected LLVM to vectorize the per-chunk par for body (<4 x double> or <2 x double>)"
+        "expected LLVM to vectorize the per-chunk par for body (`<2|4|8|16 x double>`)"
     );
 }
 

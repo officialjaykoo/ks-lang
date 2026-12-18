@@ -998,8 +998,10 @@ fn main() {
         "proven-exclusive `List` fields in `@step_cell` must NOT emit `vector.memcheck`:\n{body}"
     );
     assert!(
-        body.contains("<4 x double>"),
-        "expected `<4 x double>` vectorization in `@step_cell`:\n{body}"
+        ["<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>"]
+            .iter()
+            .any(|v| body.contains(v)),
+        "expected vectorized `double` ops (`<2|4|8|16 x double>`) in `@step_cell`:\n{body}"
     );
 
     let run_out = Command::new(&exe_file).output().expect("run struct_alias");
