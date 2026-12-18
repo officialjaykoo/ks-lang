@@ -144,7 +144,10 @@ fn ty_can_alias_inner(
         | Ty::BoxedFn { .. } => true,
         Ty::Struct(sid) => {
             let sname = &hir.structs[*sid].name;
-            if sname == "Region" || sname.starts_with("RegionBox__") {
+            if sname == "Region"
+                || sname.starts_with("RegionBox__")
+                || sname.starts_with("RegionId__")
+            {
                 return true;
             }
             // Owned prelude containers uniquely own their backing buffer (`*T`)
@@ -336,7 +339,10 @@ pub fn build_module<'ctx>(
             AttributeLoc::Function,
             ctx.create_enum_attribute(nounwind_id, 0),
         );
-        if llvm_name.contains("__grow") || llvm_name.contains("__rehash") {
+        if llvm_name.contains("__grow")
+            || llvm_name.contains("__rehash")
+            || llvm_name.contains("__bump_alloc_slow")
+        {
             fn_val.add_attribute(
                 AttributeLoc::Function,
                 ctx.create_enum_attribute(cold_id, 0),

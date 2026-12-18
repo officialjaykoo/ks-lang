@@ -26,29 +26,28 @@ pub type RegionBox[T] {
 }
 
 pub type RegionId[T] {
-    chunk: u32,
-    off: u32,
+    ptr: usize,
 }
 
 impl[T] RegionId[T] {
     pub fn invalid() -> RegionId[T] {
-        RegionId[T](chunk: 4294967295u32, off: 0u32)
+        RegionId[T](ptr: 0usize)
     }
 
     pub fn is_valid(self) -> bool {
-        self.chunk != 4294967295u32
+        self.ptr != 0usize
     }
 }
 
 impl[T] Copyable for RegionId[T] {
     fn copy(self) -> RegionId[T] {
-        RegionId[T](chunk: self.chunk, off: self.off)
+        RegionId[T](ptr: self.ptr)
     }
 }
 
 impl[T] Eq for RegionId[T] {
     fn eq(self, other: RegionId[T]) -> bool {
-        self.chunk == other.chunk && self.off == other.off
+        self.ptr == other.ptr
     }
 }
 
@@ -78,15 +77,8 @@ impl Region {
         total
     }
 
-    fn bump_alloc(inout self, size: usize, align: usize) -> usize {
+    fn bump_alloc_slow(inout self, size: usize, align: usize) -> usize {
         let a = if align < 1usize { 1usize } else { align }
-        let rem = self.cur_off % a
-        let pad = if rem == 0usize { 0usize } else { a - rem }
-        let start = self.cur_off + pad
-        if self.cur_cap > 0usize && start + size <= self.cur_cap && a <= self.cur_align {
-            self.cur_off = start + size
-            return self.cur_ptr + start
-        }
         // Save previous chunk if active.
         if self.cur_cap > 0usize {
             self.old_chunks.push(RegionChunk(
@@ -108,25 +100,19 @@ impl Region {
         p
     }
 
-    fn id_ptr(self, chunk: u32, off: u32, sz: usize) -> usize {
-        let ci = chunk.to_usize()
-        let o = off.to_usize()
-        let n_old = self.old_chunks.len()
-        if ci == n_old {
-            if o + sz > self.cur_off {
-                __abort()
-            }
-            return self.cur_ptr + o
+    fn bump_alloc(inout self, size: usize, align: usize) -> usize {
+        let a = if align < 1usize { 1usize } else { align }
+        let mask = (a - 1usize).to_u64()
+        let start = __bit_and_u64(
+            (self.cur_off + a - 1usize).to_u64(),
+            __bit_xor_u64(mask, 0xFFFFFFFFFFFFFFFFu64),
+        ).to_usize()
+        let end = start + size
+        if end <= self.cur_cap && (a <= 16usize || a <= self.cur_align) {
+            self.cur_off = end
+            return self.cur_ptr + start
         }
-        if ci < n_old {
-            let c = self.old_chunks[ci]
-            if o + sz > c.cap {
-                __abort()
-            }
-            return c.ptr + o
-        }
-        __abort()
-        0usize
+        self.bump_alloc_slow(size, a)
     }
 
     pub fn alloc[T](inout self, sink val: T) -> RegionBox[T] {
@@ -142,29 +128,18 @@ impl Region {
         let al = __mem_align_of[T]()
         let p = self.bump_alloc(sz, al)
         __mem_write[T](p, 0usize, move val)
-        let off = p - self.cur_ptr
-        if off > 4294967295usize {
-            __abort()
-        }
-        RegionId[T](
-            chunk: self.old_chunks.len().wrapping_to_u32(),
-            off: off.wrapping_to_u32(),
-        )
+        RegionId[T](ptr: p)
     }
 
     pub fn get[T: Copyable](self, id: RegionId[T]) -> T {
-        let sz = __mem_size_of[T]()
-        let p = self.id_ptr(id.chunk, id.off, sz)
-        let v = __mem_read[T](p, 0usize)
+        let v = __mem_read[T](id.ptr, 0usize)
         let cloned = v.copy()
         __mem_forget[T](move v)
         cloned
     }
 
     pub fn set[T](inout self, id: RegionId[T], sink val: T) {
-        let sz = __mem_size_of[T]()
-        let p = self.id_ptr(id.chunk, id.off, sz)
-        __mem_write[T](p, 0usize, move val)
+        __mem_write[T](id.ptr, 0usize, move val)
     }
 
     pub fn alloc_slice[T: Copyable](inout self, len: usize, fill: T) -> SliceMut[T] {

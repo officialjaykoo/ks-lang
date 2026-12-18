@@ -351,6 +351,7 @@ impl<'a> MonoContext<'a> {
                         | "TaskGroup"
                         | "Region"
                         | "RegionBox"
+                        | "RegionId"
                         | "Rc"
                         | "RcWeak"
                         | "SliceIter"
@@ -467,6 +468,7 @@ impl<'a> MonoContext<'a> {
                         name.as_str(),
                         "Region"
                             | "RegionBox"
+                            | "RegionId"
                             | "SliceIter"
                             | "SliceRevIter"
                             | "SliceMutIter"

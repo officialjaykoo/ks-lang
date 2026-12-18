@@ -631,6 +631,20 @@ fn main() {
 "#,
         "E0035",
     );
+
+    // Returning `RegionId[T]` from a `region` block must be rejected with E0035.
+    expect_err(
+        "escape_region_id_tail",
+        r#"
+fn main() {
+    let escaped = region r {
+        r.alloc_id(42i64)
+    }
+    assert(escaped.is_valid())
+}
+"#,
+        "E0035",
+    );
 }
 
 #[test]

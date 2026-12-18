@@ -9,7 +9,7 @@ Both go through `__ks_alloc` in doubling chunks (512 B initial chunk for `Region
 
 ## Bump Allocation with `region r { ... }`
 
-A `region r { ... }` block binds a local `var r: Region`. Call `r.alloc(val)` to bump-allocate a single value (`RegionBox[T]`) or `r.alloc_slice(len, fill)` to allocate a contiguous `SliceMut[T]`. Plain values (like `i64` or structs with no views) can be returned from the region block; all chunk memory is freed in bulk on exit.
+A `region r { ... }` block binds a local `var r: Region`. Call `r.alloc(val)` to bump-allocate a single value (`RegionBox[T]`), `r.alloc_id(val)` to allocate a `Copyable` direct-address handle (`RegionId[T]`, `0` = invalid, read/written via `r.get(id)` / `r.set(id, val)` with no chunk lookup or bounds check — ideal for recursive trees/graphs), or `r.alloc_slice(len, fill)` to allocate a contiguous `SliceMut[T]`. Plain values (like `i64` or structs with no views) can be returned from the region block; all chunk memory is freed in bulk on exit.
 
 ```ks
 @test
@@ -38,9 +38,9 @@ fn region_bump_example() {
 
 ### Static Safety Rules (`E0035`)
 
-1. **No escape**: Any `RegionBox[T]`, `Slice[T]`, `SliceMut[T]`, or raw pointer derived from `r` cannot be returned from the `region` block, assigned to an outer `var`, returned via `return`, or captured by a `thread_scope`/`task_group` declared outside `r` (`E0035`).
+1. **No escape**: Any `RegionBox[T]`, `RegionId[T]`, `Slice[T]`, `SliceMut[T]`, or raw pointer derived from `r` cannot be returned from the `region` block, assigned to an outer `var`, returned via `return`, or captured by a `thread_scope`/`task_group` declared outside `r` (`E0035`).
 2. **No per-object `Drop`**: Regions bulk-free memory without running per-object destructors. Allocating a type with non-trivial `Drop` (such as `String` or `List[T]`) in a region is rejected at compile time with `E0035`. Use `Pool[T]` when elements need `Drop`.
-3. **Parallel reads**: `Region` and `RegionBox[T]` are second-class and non-`Sendable`/`Sync` (`E0033`), so they cannot be sent to another thread. However, a read-only `Slice[T]` produced via `buf.as_slice()` can be read safely inside a `par for` or `thread_scope` nested inside `region r { ... }`, because fork-join finishes before `r` exits:
+3. **Parallel reads**: `Region`, `RegionBox[T]`, and `RegionId[T]` are non-`Sendable`/`Sync` (`E0033`), so they cannot be sent to another thread. However, a read-only `Slice[T]` produced via `buf.as_slice()` can be read safely inside a `par for` or `thread_scope` nested inside `region r { ... }`, because fork-join finishes before `r` exits:
 
 ```ks
 fn main() {
