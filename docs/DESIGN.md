@@ -8,11 +8,12 @@ KS-Lang is a native, statically typed language. Its only goal is **runtime speed
 
 Success is a number, measured on the same machine in the same run (see §2):
 
-| Target | Threshold |
+| Target (verdict at 1 thread; 6t reference only) | Threshold |
 |---|---|
-| Whole benchmark suite, geometric mean | ≥ 1.00× Rust |
-| Data-parallel kernels, geometric mean | ≥ 1.20× Rust |
-| Any single benchmark | never below 0.90× Rust |
+| General problems, 1t geometric mean | ≥ 0.95× Rust-safe |
+| Edge problems, each | ≥ 1.10× Rust-safe |
+| Edge problems, 1t geometric mean | ≥ 1.20× Rust-safe |
+| Any single benchmark | never below 0.90× Rust-safe |
 
 The first milestone is not a feature count. It is a small language that **ties Rust on numeric kernels** (stage 1 gate).
 
@@ -45,7 +46,7 @@ Rust, C (clang) and KS-Lang all end in LLVM. On equal IR they produce equal code
 
 Rows marked *parity* are listed so that we never lose them, not because they beat the tuned baseline.
 
-**Realistic limits.** Branch-heavy general code, hash maps and string handling top out at a tie with Rust. KS-Lang wins on numeric and data-processing kernels, which is why the data-parallel target is higher.
+**Realistic limits.** Branch-heavy general code, hash maps and string handling top out at a tie with Rust. Idiomatic safe Rust also already gets `noalias` in simple kernels (flat `&[T]` / `&mut [T]` slices), so KS-Lang's aliasing edge is where Rust needs manual splitting — several owned buffers in one struct, nested containers, or disjoint elements. Problem 15 (`struct-buffers`, 9 owned `List[f64]` fields in `&mut self`) shows `1.58×` vs plain `&mut self` (`Rust-safe`), and roughly parity (`1.04×`) with the hand-split 9-slice safe Rust version (`Rust-best`). KS-Lang's clearest wins come from numeric, layout (`@soa`), relaxed-float (`@relaxed` + `vector for`), and multi-buffer aliasing kernels, which is why the edge-problem targets are higher.
 
 ## 4. Core decisions
 

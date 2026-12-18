@@ -23,38 +23,50 @@ Status: draft v0, 2026-12-17. There are six stages, taken in order. Each stage t
 - `Io` keeps only `BlockingIo` (the `io: Io` parameter leaves room for a fast backend later without changing user code).
 - **Gate target (`docs/BENCH.md`):** problems 1–10 geomean **≥ 0.95× Rust-safe**; problem 8 (aliasing kernel) **≥ 1.1×**; none below **0.8×**. Every safety test (use after move, aliasing violation, region escape, overlapping `inout`) is a **compile error**.
 
-### Stage 3: Performance features
-- Scoped alias metadata (where exclusivity is proven), bounds-check elimination by proof, `@soa`, guaranteed `vector for`, `@relaxed`, SIMD types with per-function multiversioning, `par for`, async tasks as fixed-size state machines in `task_group` (SPEC §9), niche layout for `Option`/enums. Automatic pipeline fusion is deferred (not planned for any stage yet).
-- Decided by benchmark: string SSO (SPEC §10), and the cache-layout defaults `@cold`, `@align(64)` and per-task padding (SPEC §6).
-- **Gate target (`docs/BENCH.md`):** problems 1–12 geomean **≥ 1.0× Rust-safe**; data-parallel problems (2, 4, 11, 12) geomean **≥ 1.2×**; none below **0.9×**.
+### Stage 3: Edge proof
+Prove KS-Lang's runtime speed edges over idiomatic safe Rust before widening stdlib scope:
+- **3.1 Aliasing:** pointer provenance, proven-exclusive scoped `!alias.scope`/`!noalias` on owned `List` parameters and struct-field `List` buffers (problem 15 `struct-buffers`).
+- **3.2 Hidden-copy audit:** systematically audit and eliminate avoidable aggregate copies in hot loops, with IR regression tests.
+- **3.3 Relaxed float + `vector for`:** `@relaxed` fast-math (`reassoc contract`) and guaranteed `vector for` with problems 1 (`n-body`), 2 (`spectral-norm`), 7 (`mandelbrot`), and new problem 17 (`float-reduce`).
+- **3.4 `@soa`:** struct-of-arrays layout transform with new problem 16 (`particles`).
+- **3.5 Region multi-thread:** multi-threaded region allocation / scaling.
+- **3.6 Problem 9 (`par-sort`):** bring `par-sort` above `0.90×` Rust-safe.
+- Automatic pipeline fusion remains deferred (not planned for any stage yet).
+- **Gate target (`docs/BENCH.md`):** verdict at **1 thread** (6t is reference only) across problems 1–17: general problems 1t geomean **≥ 0.95× Rust-safe**, edge problems each **≥ 1.1×** and geomean **≥ 1.2×**, none below **0.90×**. If no edge problem reaches 1.1×, the design is reviewed before stage 4.
 
-### Stage 4: A usable language
-- Standard library (strings, files, IO, networking), package manager (`ksc add` fetching GitHub repos with version tags; no central registry), extended comptime, macros only where comptime falls short, formatter, debug info.
-- **Gate (`docs/BENCH.md`, stages 4–5):** problems 1–12 show no regression greater than **3%** against stage 3.
+### Stage 4: Three real programs
+- Only the standard library needed to build three real programs: a **JSON parser**, an **HTTP server**, and **image processing**.
+- Full Rust-level stdlib scope, package manager (`ksc add` fetching GitHub repos with version tags; no central registry), formatter, and tooling are decided after the Stage-3 verdict.
+- **Gate (`docs/BENCH.md`, stages 4–5):** problems 1–17 show no regression greater than **3%** against stage 3.
 
 ### Stage 5: Platforms
-- Windows x64 and Linux x64 only (macOS and ARM later if needed); no WASM, no embedded, no `@no_std`. Self-hosting review.
+- Windows x64 and Linux x64 first (macOS and ARM later if needed); no WASM, no embedded, no `@no_std`. Self-hosting review.
 
 GUI, games, operating systems and drivers belong to the ecosystem, not the language roadmap.
 
 ## Benchmark suite
 
-Canonical problem definitions, baselines, and gates live in `docs/BENCH.md`. `Rust-safe` and `Rust-best` versions for problems 1–4 and 8 are written in stage 0; remaining problems are added when their stage opens.
+Canonical problem definitions, baselines, and gates live in `docs/BENCH.md`. Current problem numbering (1–17):
 
-| # | Benchmark | Measures | Stage | Data-parallel group |
+| # | Benchmark | Measures | Stage | Group |
 |---|---|---|---|---|
-| 1 | n-body | float math, small structs | 1 | |
-| 2 | spectral-norm | float loops | 1 | yes |
-| 3 | fannkuch-redux | integer arrays, permutations | 1 | |
-| 4 | mandelbrot | SIMD, bit output | 1 | yes |
-| 5 | binary-trees | many small allocations | 2 | |
-| 6 | k-nucleotide | hash maps, strings | 2 | |
-| 7 | fasta + reverse-complement | byte streams, I/O | 2 | |
-| 8 | aliasing kernel | in-place updates, global noalias | 2 | |
-| 9 | graph BFS / shortest path | pointer-heavy graph | 2 | |
-| 10 | JSON parse + validate | UTF-8 validation, branches | 2 | |
-| 11 | matrix multiply (dense f64) | cache, data parallel | 3 | yes |
-| 12 | parallel sort / histogram | multicore | 3 | yes |
+| 1 | n-body | float math, small structs | 1 / 3.3 | general / edge (`@relaxed` + `vector for`) |
+| 2 | spectral-norm | float loops | 1 / 2 / 3.3 | general / edge (`@relaxed` + `vector for`) |
+| 3 | fannkuch-redux | integer arrays, permutations | 1 / 2 | general |
+| 4 | k-nucleotide | hash maps, strings | 2 | general |
+| 5 | fasta + reverse-complement | byte streams, I/O | 2 | general |
+| 6 | JSON parse + validate | UTF-8 validation, branches | 2 | general |
+| 7 | mandelbrot | SIMD, bit output | 2 / 3.3 | general / edge (`@relaxed` + `vector for`) |
+| 8 | matrix multiply (dense f64) | cache, data parallel | 2 | general |
+| 9 | parallel sort / histogram | multicore | 2 / 3.6 | general |
+| 10 | binary-trees | many small allocations (`region`) | 2 / 3.5 | general |
+| 11 | graph BFS / shortest path | pointer-heavy graph (`List[AtomicI64]`) | 2 | general |
+| 12 | aliasing kernel | in-place updates through references | 2 / 3.1 | general |
+| 13 | thread contention | shared `Atomic` + `Mutex<Map>` | 2 | general |
+| 14 | `Arc` clone/drop contention | atomic refcount traffic | 2 | general |
+| 15 | `struct-buffers` | 9 owned `List[f64]` fields in `&mut self` | 3.1 | edge (aliasing) |
+| 16 | `particles` | `@soa` layout transform | 3.4 | edge (`@soa`) |
+| 17 | `float-reduce` | `@relaxed` + `vector for` FP reduction | 3.3 | edge (`@relaxed` + `vector for`) |
 
 ## Measurement rules
 

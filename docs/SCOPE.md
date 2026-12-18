@@ -65,16 +65,17 @@ Each stage lists what is built (**In**) and what must not be started yet (**Out*
 - In: `Box`, `List`, `Map`, `Set`, `String`/`Str`/`Bytes`, `Slice`, `Drop`, `defer`/`errdefer`, `Rc`/`Arc`, `region`, `Pool`, `unsafe`, `*T`, `extern "C"`, `@export`, closures, `Iter` + adapters, `comptime`, `@derive`, `f"..."`/`Show`/`Debug`, threads, `Mutex`/`RwLock`/`Atomic`, `par for`, `task_group`. `noalias` only where exclusivity is proven; shared (`Rc`/`Arc`), slice, and FFI pointers get their own rule and tests.
 - Out: SIMD types, layout attributes beyond `@c`, packages, async I/O backends beyond `BlockingIo`.
 
-### Stage 3: performance
-- In: `vector for` guarantee, `Vec[T, N]` (spelling decided in stage 3), `@soa`, `@cold`, `@align`, `@relaxed`, allocator choice, SSO decision, Rust-style niche layout for `Option`/enums.
+### Stage 3: edge proof
+- In: 3.1 aliasing (proven-exclusive scoped `!alias.scope`/`!noalias` on owned `List` params and struct-field `List`s, problem 15), 3.2 hidden-copy audit, 3.3 `@relaxed` + guaranteed `vector for` (problems 1, 2, 7, and new 17), 3.4 `@soa` (new problem 16), 3.5 region multi-thread, 3.6 bring problem 9 (`par-sort`) above `0.90×`.
+- Verdict at 1 thread (6t reference only): general problems 1t geomean `>= 0.95×` Rust-safe, edge problems each `>= 1.1×` and geomean `>= 1.2×`, none below `0.90×`. If no edge problem reaches `1.1×`, the design is reviewed before Stage 4.
 - Out: new syntax not needed for speed, automatic pipeline fusion (deferred).
 
-### Stage 4: standard library and packages
-- In: full std (below), `ks.toml`, GitHub repo dependencies with version tags via `ksc add`, `ksc fmt`, `ksc doc`, language server basics.
+### Stage 4: three real programs
+- In: only the stdlib needed for three real programs — a JSON parser, an HTTP server, and image processing. Full Rust-level stdlib scope, `ks.toml`, GitHub repo dependencies with version tags via `ksc add`, `ksc fmt`, `ksc doc`, and language server basics are decided after the Stage-3 verdict.
 - Out: central package registry.
 
 ### Stage 5: platforms
-- In: Windows x64 and Linux x64 polish, `asm { }`, self-hosting review (macOS and ARM later if needed; no WASM, no embedded, no `@no_std`).
+- In: Windows x64 and Linux x64 first, `asm { }`, self-hosting review (macOS and ARM later if needed; no WASM, no embedded, no `@no_std`).
 
 ## 3. Core type names
 

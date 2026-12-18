@@ -38,6 +38,8 @@ Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14,
 | 13 | thread contention | shared `Atomic` counter + `Mutex<Map>` across threads | `Atomic`, `Mutex`, threads | Rust-safe (`Arc<AtomicI64>` + `Arc<Mutex<HashMap>>`) | Stage 2 (after `par for`) |
 | 14 | `Arc` clone/drop contention | atomic refcount traffic across threads | `Arc`, threads | Rust-safe (`Arc::clone` / `drop` across threads) | End of Stage 2 (after `Arc`) |
 | 15 | `struct-buffers` (edge: aliasing) | 9 owned `List[f64]` fields in `&mut self` cell update | MVS proven-exclusive struct-field `!alias.scope` / `!noalias` | Idiomatic Rust-safe (`&mut self` + `.iter_mut().zip()`), Rust-best (9-slice split) | Stage 3.1 |
+| 16 | `particles` (edge: `@soa`) | AoS vs SoA particle update | `@soa` layout transform | Idiomatic Rust-safe AoS `Vec<Particle>`, Rust-best manual SoA | Stage 3.4 |
+| 17 | `float-reduce` (edge: `@relaxed` + `vector for`) | FP reductions & SIMD math | `@relaxed` + `vector for` | Idiomatic Rust-safe strict IEEE FP reduction | Stage 3.3 |
 
 Benchmarks Game programs and reference outputs: https://benchmarksgame-team.pages.debian.net/benchmarksgame/
 
@@ -49,7 +51,7 @@ Problem 12 (`aliasing kernel`) is the one KS-Lang is designed to win. Its concre
 2. **Stage 2, benchmark point 1 (now):** problems 4–6 (single-threaded `Rust-safe` vs. KS-Lang).
 3. **Stage 2, after `par for` + threads/`Mutex`/`Atomic`:** problems 7–9 and 13.
 4. **End of Stage 2 (after `Rc`/`Arc`, `region`, `Pool`, `aliasing-kernel`):** problems 10–12 and 14.
-5. **End of Stage 3:** full rerun of all problems 1–14.
+5. **End of Stage 3:** full rerun of all problems 1–17 in batches (each batch under 30 minutes).
 
 ## 4. Gates
 
@@ -59,7 +61,7 @@ Problem 12 (`aliasing kernel`) is the one KS-Lang is designed to win. Its concre
 | 1 | 1–3 | Each problem at least 0.9x Rust-safe |
 | 2 | 1–14 | Geomean at least 1.0x Rust-safe; problem 12 at least 1.1x; none below 0.9x |
 | 3 | 1–17 (general + edge) | Verdict at 1t: general problems geomean `>= 0.95x` Rust-safe; edge problems each `>= 1.1x` and geomean `>= 1.2x`; none below `0.90x` |
-| 4–5 | 1–14 | No problem gets slower than its stage 3 result by more than 3% |
+| 4–5 | 1–17 | No problem gets slower than its stage 3 result by more than 3% |
 
 Bench gates are targets, not blockers: a missed gate never stops development. Record the result and likely cause in `docs/HANDOFF.md` and continue. Rules and problems cannot be changed to make numbers look better; changing this file needs J's approval and an entry in `docs/DECISIONS.md`.
 
