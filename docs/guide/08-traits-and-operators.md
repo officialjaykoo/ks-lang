@@ -57,7 +57,7 @@ fn test_traits_and_assoc_types() {
 
 ## Operator traits
 
-User types can overload operators by implementing the prelude operator traits: `Add` (`+`), `Sub` (`-`), `Mul` (`*`), `Div` (`/`), `Rem` (`%`), `Neg` (unary `-`), `Eq` (`==`, derives `!=`), `Ord` (`lt`, derives `<`, `<=`, `>`, `>=`), and `Index` (`x[i]`). Primitives keep direct LLVM lowering.
+User types can overload operators by implementing the prelude operator traits: `Add` (`+`), `Sub` (`-`), `Mul` (`*`), `Div` (`/`), `Rem` (`%`), `Neg` (unary `-`), `BitAnd` (`&`, `bitand`), `BitOr` (`|`, `bitor`), `BitXor` (`^`, `bitxor`), `Shl` (`<<`, `shl`), `Shr` (`>>`, `shr`), `Not` (unary `!`, `not`), `Eq` (`==`, derives `!=`), `Ord` (`lt`, derives `<`, `<=`, `>`, `>=`), and `Index` (`x[i]`). Primitives keep direct LLVM lowering.
 
 ```ks
 type Meter { v: i64 }
@@ -99,6 +99,48 @@ fn test_operator_traits() {
     let v = Vec2(x: 7, y: 8)
     assert(v[0] == 7)
     assert(v[1] == 8)
+}
+```
+
+## Bitwise operators
+
+KS-Lang supports Rust-style bitwise operators (`&`, `|`, `^`, `<<`, `>>`, unary `!`, and compound `&=`, `|=`, `^=`, `<<=`, `>>=`) with Rust precedence: `* / %` above `+ -` above `<< >>` above `&` above `^` above `|` above comparisons (`==`, `!=`, `<`, ...) above `&&` above `||`.
+
+- `&`, `|`, `^`, and unary `!` work on all integer types and `bool`.
+- `<<` and `>>` accept any integer type as the shift amount, mask the amount by `bit_width - 1`, and use arithmetic right shift on signed integers and logical right shift on unsigned integers.
+- `&` as a binary operator is infix-only, so call-site mutation marks (`f(&x, a & b)`) remain unambiguous.
+
+```ks
+type Mask { bits: u32 }
+
+impl BitXor for Mask {
+    fn bitxor(self, rhs: Self) -> Self { Mask(bits: self.bits ^ rhs.bits) }
+}
+
+impl Not for Mask {
+    fn not(self) -> Self { Mask(bits: !self.bits) }
+}
+
+@test
+fn test_bitwise_operators() {
+    let a = 6
+    let b = 3
+    assert(a & b == 2)
+    assert((1 | 6 ^ 3 << 2) == 11)
+    assert(!0u8 == 255u8)
+    assert((-8i32) >> 1u8 == -4i32)
+    assert(1u32 << 32u8 == 1u32)
+
+    var flags: u32 = 0x0Fu32
+    flags |= 0xA0u32
+    flags ^= 0xFFu32
+    flags <<= 1u8
+    assert(flags == 160u32)
+
+    let m = Mask(bits: 0b1100u32) ^ Mask(bits: 0b1010u32)
+    assert(m.bits == 0b0110u32)
+    let inv = !Mask(bits: 0u32)
+    assert(inv.bits == 4294967295u32)
 }
 ```
 

@@ -45,11 +45,27 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Attributes | `@inline`, `@soa`, `@relaxed`, `@c`, `@export("name")` | All optimization and ABI directives start with `@` |
 | Modules | file = module, `use std.io`, `pub` | Paths use `.` |
 
+**Operators & precedence** (highest to lowest, matching Rust):
+
+| Precedence | Operators | Notes |
+|---|---|---|
+| Unary | `-`, `!` | `!` is logical not on `bool` and bitwise not on integers (`Neg`, `Not`) |
+| Multiplicative | `*`, `/`, `%` | Left-associative (`Mul`, `Div`, `Rem`) |
+| Additive | `+`, `-` | Left-associative (`Add`, `Sub`) |
+| Shift | `<<`, `>>` | Right operand may be any integer type; shift amount is masked by `bit_width - 1` (never LLVM poison); `>>` is arithmetic on signed integers and logical on unsigned (`Shl`, `Shr`) |
+| Bitwise AND | `&` | Integers and `bool`; infix only, so call-site `&x` remains LL(1) (`BitAnd`) |
+| Bitwise XOR | `^` | Integers and `bool` (`BitXor`) |
+| Bitwise OR | `|` | Integers and `bool` (`BitOr`) |
+| Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=` | `Eq`, `Ord` |
+| Logical AND | `&&` | Short-circuiting on `bool` |
+| Logical OR | `||` | Short-circuiting on `bool` |
+| Assignment | `=`, `+=`, `-=`, `*=`, `/=`, `&=`, `|=`, `^=`, `<<=`, `>>=` | Statement-level only (not expressions) |
+
 **Rules**
 
-- Integer arithmetic wraps on overflow in release builds and traps in debug builds. Division by zero always traps (abort).
+- Integer arithmetic wraps on overflow in release builds and traps in debug builds. Division by zero always traps (abort). Bitwise shifts mask the shift amount by `bit_width - 1` (matching Rust release semantics; zero extra instructions on 32/64-bit x86-64/ARM64 and never LLVM poison).
 - There are no implicit conversions. Numeric conversions are explicit method calls following the naming rules: `x.to_T()` when lossless (int to float is allowed and rounds to nearest), `x.try_to_T()` returning `Option` when it can fail, `x.wrapping_to_T()` for bit truncation of integers, and `x.truncated_to_T()` for float to int (toward zero, saturating).
-- Operator overloading exists only through the numeric traits (`Add`, `Sub`, `Mul`, `Div`, `Neg`, ...).
+- Operator overloading exists only through the prelude operator traits (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Not`, `Eq`, `Ord`, `Index`).
 - **Construction:** struct values are built with call syntax and named fields, `Point(x: 1.0, y: 2.0)`, the same shape as qualified enum variants such as `Shape.Circle(r: 1.0)`. Enum variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) in both expressions and patterns; only the prelude variants `Some`, `None`, `Ok`, `Err` may be written unqualified. This avoids the `if x == S { ... }` ambiguity of brace literals and keeps the grammar LL(1).
 - **Bracket after an expression:** `name[...]` parses as a postfix bracket. Name resolution decides whether it is a type-argument list (`max[i32](a, b)`) or an index (`xs[i]`). Inside the brackets, types and expressions share one grammar (`TypeOrExpr`).
 - **Method receivers** follow the parameter conventions: `fn len(self) -> usize` reads, `fn push(inout self, sink x: T)` mutates, and `fn into_bytes(sink self)` consumes `self`. A mutating method call is written `list.push(x)` with no `&` marker: the verb name already shows the mutation (§5), and `list` must be a `var` or an `inout` parameter.

@@ -625,7 +625,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         let new_val = if *op == AssignOp::Assign {
                             rhs
                         } else {
-                            self.lower_vec_compound_op(*op, &target.ty, old, rhs, vctx)?
+                            self.lower_vec_compound_op(*op, &target.ty, &value.ty, old, rhs, vctx)?
                         };
                         let final_val = if let Some(mask) = vctx.cur_mask {
                             self.builder
@@ -654,6 +654,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             self.lower_vec_compound_op(
                                 *op,
                                 &target.ty,
+                                &value.ty,
                                 old_v.into_vector_value(),
                                 rhs,
                                 vctx,
@@ -912,10 +913,40 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .into_vector_value())
     }
 
+    fn lower_vec_shift_amount(
+        &self,
+        lhs_ty: &Ty,
+        rhs_ty: &Ty,
+        rv: VectorValue<'ctx>,
+        w: u32,
+    ) -> Result<VectorValue<'ctx>, CodegenError> {
+        let lhs_bits = lhs_ty.int_bits().unwrap();
+        let rhs_bits = rhs_ty.int_bits().unwrap();
+        let l_elem_ty = self.lower_ty(lhs_ty).into_int_type();
+        let l_vty = l_elem_ty.vec_type(w);
+        let resized = if rhs_bits < lhs_bits {
+            self.builder
+                .build_int_z_extend(rv, l_vty, "vshamt.ext")
+                .map_err(b_err)?
+        } else if rhs_bits > lhs_bits {
+            self.builder
+                .build_int_truncate(rv, l_vty, "vshamt.trunc")
+                .map_err(b_err)?
+        } else {
+            rv
+        };
+        let mask_elem = l_elem_ty.const_int((lhs_bits - 1) as u64, false);
+        let mask_vec = self.splat_basic(mask_elem.into(), w)?;
+        self.builder
+            .build_and(resized, mask_vec, "vshamt")
+            .map_err(b_err)
+    }
+
     fn lower_vec_compound_op(
         &self,
         op: AssignOp,
         ty: &Ty,
+        rhs_ty: &Ty,
         l: VectorValue<'ctx>,
         r: VectorValue<'ctx>,
         vctx: &VecCtx<'ctx>,
@@ -926,7 +957,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 AssignOp::SubAssign => self.builder.build_float_sub(l, r, "vfsub"),
                 AssignOp::MulAssign => self.builder.build_float_mul(l, r, "vfmul"),
                 AssignOp::DivAssign => self.builder.build_float_div(l, r, "vfdiv"),
-                AssignOp::Assign => unreachable!(),
+                _ => unreachable!(),
             }
             .map_err(b_err)?;
             self.apply_relaxed_fmf_vec(v);
@@ -943,6 +974,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     } else {
                         self.builder.build_int_signed_div(l, safe_r, "vsdiv")
                     }
+                }
+                AssignOp::BitAndAssign => self.builder.build_and(l, r, "vband"),
+                AssignOp::BitOrAssign => self.builder.build_or(l, r, "vbor"),
+                AssignOp::BitXorAssign => self.builder.build_xor(l, r, "vbxor"),
+                AssignOp::ShlAssign => {
+                    let shamt = self.lower_vec_shift_amount(ty, rhs_ty, r, vctx.width)?;
+                    self.builder.build_left_shift(l, shamt, "vshl")
+                }
+                AssignOp::ShrAssign => {
+                    let shamt = self.lower_vec_shift_amount(ty, rhs_ty, r, vctx.width)?;
+                    self.builder
+                        .build_right_shift(l, shamt, !ty.is_unsigned_int(), "vshr")
                 }
                 AssignOp::Assign => unreachable!(),
             }
@@ -1146,8 +1189,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Ok(Some(out))
                 } else if lhs.ty == Ty::Bool {
                     let out = match op {
-                        BinOp::And => self.builder.build_and(lv, rv, "vand").map_err(b_err)?,
-                        BinOp::Or => self.builder.build_or(lv, rv, "vor").map_err(b_err)?,
+                        BinOp::And | BinOp::BitAnd => {
+                            self.builder.build_and(lv, rv, "vand").map_err(b_err)?
+                        }
+                        BinOp::Or | BinOp::BitOr => {
+                            self.builder.build_or(lv, rv, "vor").map_err(b_err)?
+                        }
+                        BinOp::BitXor => {
+                            self.builder.build_xor(lv, rv, "vbxor").map_err(b_err)?
+                        }
                         BinOp::Eq => self
                             .builder
                             .build_int_compare(IntPredicate::EQ, lv, rv, "vbeq")
@@ -1188,6 +1238,27 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     .build_int_signed_rem(lv, safe_rv, "vsrem")
                                     .map_err(b_err)?
                             }
+                        }
+                        BinOp::BitAnd => {
+                            self.builder.build_and(lv, rv, "vband").map_err(b_err)?
+                        }
+                        BinOp::BitOr => {
+                            self.builder.build_or(lv, rv, "vbor").map_err(b_err)?
+                        }
+                        BinOp::BitXor => {
+                            self.builder.build_xor(lv, rv, "vbxor").map_err(b_err)?
+                        }
+                        BinOp::Shl => {
+                            let shamt = self.lower_vec_shift_amount(&lhs.ty, &rhs.ty, rv, w)?;
+                            self.builder
+                                .build_left_shift(lv, shamt, "vshl")
+                                .map_err(b_err)?
+                        }
+                        BinOp::Shr => {
+                            let shamt = self.lower_vec_shift_amount(&lhs.ty, &rhs.ty, rv, w)?;
+                            self.builder
+                                .build_right_shift(lv, shamt, !unsigned, "vshr")
+                                .map_err(b_err)?
                         }
                         BinOp::Eq => self
                             .builder

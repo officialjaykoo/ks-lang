@@ -164,6 +164,11 @@ impl Parser {
                     | TokenKind::GtEq
                     | TokenKind::AndAnd
                     | TokenKind::OrOr
+                    | TokenKind::Amp
+                    | TokenKind::Pipe
+                    | TokenKind::Caret
+                    | TokenKind::Shl
+                    | TokenKind::Shr
                     | TokenKind::LParen
             );
             match self.peek().kind {

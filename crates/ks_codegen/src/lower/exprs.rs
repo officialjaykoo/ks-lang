@@ -769,6 +769,31 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
+    pub(super) fn lower_shift_amount(
+        &self,
+        lhs: IntValue<'ctx>,
+        rhs: IntValue<'ctx>,
+        lhs_ty: &Ty,
+        rhs_ty: &Ty,
+    ) -> Result<IntValue<'ctx>, CodegenError> {
+        let lhs_bits = lhs_ty.int_bits().unwrap();
+        let rhs_bits = rhs_ty.int_bits().unwrap();
+        let l_int_ty = lhs.get_type();
+        let resized = if rhs_bits < lhs_bits {
+            self.builder
+                .build_int_z_extend(rhs, l_int_ty, "shamt.ext")
+                .map_err(b_err)?
+        } else if rhs_bits > lhs_bits {
+            self.builder
+                .build_int_truncate(rhs, l_int_ty, "shamt.trunc")
+                .map_err(b_err)?
+        } else {
+            rhs
+        };
+        let mask = l_int_ty.const_int((lhs_bits - 1) as u64, false);
+        self.builder.build_and(resized, mask, "shamt").map_err(b_err)
+    }
+
     fn lower_binary(
         &mut self,
         op: BinOp,
@@ -870,6 +895,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 .map_err(b_err)?
                 .into(),
+                BinOp::BitAnd => self.builder.build_and(li, ri, "band").map_err(b_err)?.into(),
+                BinOp::BitOr => self.builder.build_or(li, ri, "bor").map_err(b_err)?.into(),
+                BinOp::BitXor => self.builder.build_xor(li, ri, "bxor").map_err(b_err)?.into(),
+                BinOp::Shl => {
+                    let shamt = self.lower_shift_amount(li, ri, &lhs.ty, &rhs.ty)?;
+                    self.builder.build_left_shift(li, shamt, "shl").map_err(b_err)?.into()
+                }
+                BinOp::Shr => {
+                    let shamt = self.lower_shift_amount(li, ri, &lhs.ty, &rhs.ty)?;
+                    self.builder
+                        .build_right_shift(li, shamt, !unsigned, "shr")
+                        .map_err(b_err)?
+                        .into()
+                }
                 BinOp::Eq => self.builder.build_int_compare(IntPredicate::EQ, li, ri, "eq").map_err(b_err)?.into(),
                 BinOp::Ne => self.builder.build_int_compare(IntPredicate::NE, li, ri, "ne").map_err(b_err)?.into(),
                 BinOp::Lt => self.builder.build_int_compare(if unsigned { IntPredicate::ULT } else { IntPredicate::SLT }, li, ri, "lt").map_err(b_err)?.into(),
@@ -882,8 +921,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let lb = l.into_int_value();
             let rb = r.into_int_value();
             match op {
-                BinOp::And => self.builder.build_and(lb, rb, "and").map_err(b_err)?.into(),
-                BinOp::Or => self.builder.build_or(lb, rb, "or").map_err(b_err)?.into(),
+                BinOp::And | BinOp::BitAnd => self.builder.build_and(lb, rb, "and").map_err(b_err)?.into(),
+                BinOp::Or | BinOp::BitOr => self.builder.build_or(lb, rb, "or").map_err(b_err)?.into(),
+                BinOp::BitXor => self.builder.build_xor(lb, rb, "bxor").map_err(b_err)?.into(),
                 BinOp::Eq => self.builder.build_int_compare(IntPredicate::EQ, lb, rb, "eq").map_err(b_err)?.into(),
                 BinOp::Ne => self.builder.build_int_compare(IntPredicate::NE, lb, rb, "ne").map_err(b_err)?.into(),
                 _ => unreachable!(),

@@ -205,6 +205,11 @@ pub enum AssignOp {
     SubAssign,
     MulAssign,
     DivAssign,
+    BitAndAssign,
+    BitOrAssign,
+    BitXorAssign,
+    ShlAssign,
+    ShrAssign,
 }
 
 #[derive(Debug, Clone)]
@@ -269,6 +274,11 @@ pub enum BinOp {
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
     Eq,
     Ne,
     Lt,

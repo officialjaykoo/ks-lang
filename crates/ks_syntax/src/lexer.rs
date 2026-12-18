@@ -133,6 +133,20 @@ pub enum RawToken {
     StarEq,
     #[token("/=")]
     SlashEq,
+    #[token("&=")]
+    AmpEq,
+    #[token("|=")]
+    PipeEq,
+    #[token("^=")]
+    CaretEq,
+    #[token("<<=")]
+    ShlEq,
+    #[token(">>=")]
+    ShrEq,
+    #[token("<<")]
+    Shl,
+    #[token(">>")]
+    Shr,
     #[token("==")]
     EqEq,
     #[token("!=")]
@@ -167,6 +181,10 @@ pub enum RawToken {
     Bang,
     #[token("&")]
     Amp,
+    #[token("|")]
+    Pipe,
+    #[token("^")]
+    Caret,
     #[token(".")]
     Dot,
     #[token(",")]
@@ -247,6 +265,13 @@ pub enum TokenKind {
     MinusEq,
     StarEq,
     SlashEq,
+    AmpEq,
+    PipeEq,
+    CaretEq,
+    ShlEq,
+    ShrEq,
+    Shl,
+    Shr,
     EqEq,
     BangEq,
     LtEq,
@@ -263,6 +288,8 @@ pub enum TokenKind {
     Gt,
     Bang,
     Amp,
+    Pipe,
+    Caret,
     Dot,
     Comma,
     Colon,
@@ -483,6 +510,13 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             RawToken::MinusEq => TokenKind::MinusEq,
             RawToken::StarEq => TokenKind::StarEq,
             RawToken::SlashEq => TokenKind::SlashEq,
+            RawToken::AmpEq => TokenKind::AmpEq,
+            RawToken::PipeEq => TokenKind::PipeEq,
+            RawToken::CaretEq => TokenKind::CaretEq,
+            RawToken::ShlEq => TokenKind::ShlEq,
+            RawToken::ShrEq => TokenKind::ShrEq,
+            RawToken::Shl => TokenKind::Shl,
+            RawToken::Shr => TokenKind::Shr,
             RawToken::EqEq => TokenKind::EqEq,
             RawToken::BangEq => TokenKind::BangEq,
             RawToken::LtEq => TokenKind::LtEq,
@@ -499,6 +533,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             RawToken::Gt => TokenKind::Gt,
             RawToken::Bang => TokenKind::Bang,
             RawToken::Amp => TokenKind::Amp,
+            RawToken::Pipe => TokenKind::Pipe,
+            RawToken::Caret => TokenKind::Caret,
             RawToken::Dot => TokenKind::Dot,
             RawToken::Comma => TokenKind::Comma,
             RawToken::Colon => TokenKind::Colon,

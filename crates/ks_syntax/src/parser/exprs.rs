@@ -183,6 +183,11 @@ impl Parser {
                     TokenKind::MinusEq => Some(AssignOp::SubAssign),
                     TokenKind::StarEq => Some(AssignOp::MulAssign),
                     TokenKind::SlashEq => Some(AssignOp::DivAssign),
+                    TokenKind::AmpEq => Some(AssignOp::BitAndAssign),
+                    TokenKind::PipeEq => Some(AssignOp::BitOrAssign),
+                    TokenKind::CaretEq => Some(AssignOp::BitXorAssign),
+                    TokenKind::ShlEq => Some(AssignOp::ShlAssign),
+                    TokenKind::ShrEq => Some(AssignOp::ShrAssign),
                     _ => None,
                 };
                 if let Some(op) = assign_op {
@@ -531,11 +536,16 @@ impl Parser {
             TokenKind::LtEq => (3, BinOp::Le),
             TokenKind::Gt => (3, BinOp::Gt),
             TokenKind::GtEq => (3, BinOp::Ge),
-            TokenKind::Plus => (4, BinOp::Add),
-            TokenKind::Minus => (4, BinOp::Sub),
-            TokenKind::Star => (5, BinOp::Mul),
-            TokenKind::Slash => (5, BinOp::Div),
-            TokenKind::Percent => (5, BinOp::Rem),
+            TokenKind::Pipe => (4, BinOp::BitOr),
+            TokenKind::Caret => (5, BinOp::BitXor),
+            TokenKind::Amp => (6, BinOp::BitAnd),
+            TokenKind::Shl => (7, BinOp::Shl),
+            TokenKind::Shr => (7, BinOp::Shr),
+            TokenKind::Plus => (8, BinOp::Add),
+            TokenKind::Minus => (8, BinOp::Sub),
+            TokenKind::Star => (9, BinOp::Mul),
+            TokenKind::Slash => (9, BinOp::Div),
+            TokenKind::Percent => (9, BinOp::Rem),
             _ => return None,
         })
     }

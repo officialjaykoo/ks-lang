@@ -365,17 +365,39 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ))
             }
             UnaryOp::Not => {
-                if he.ty != Ty::Bool {
-                    return Err(err("unary `!` requires `bool`", span));
+                if he.ty == Ty::Bool || he.ty.is_int() {
+                    let ty = he.ty.clone();
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Unary {
+                            op,
+                            expr: Box::new(he),
+                        },
+                        ty,
+                        span,
+                    });
                 }
-                Ok(HirExpr {
-                    kind: HirExprKind::Unary {
-                        op,
-                        expr: Box::new(he),
-                    },
-                    ty: Ty::Bool,
+                let trait_key = (PRELUDE_MOD, "Not".to_string());
+                if let Some((fid, _)) =
+                    self.mono
+                        .instantiate_trait_method(&trait_key, &he.ty, "not", Vec::new(), span)?
+                {
+                    let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Fn(fid),
+                            args: vec![HirArg::Value(he)],
+                        },
+                        ty: ret_ty,
+                        span,
+                    });
+                }
+                Err(err(
+                    format!(
+                        "cannot apply unary `!` to `{}` (implement trait `Not`)",
+                        he.ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
                     span,
-                })
+                ))
             }
         }
     }
@@ -777,14 +799,36 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        let hint = expected
-            .filter(|t| t.is_numeric())
-            .cloned()
-            .or_else(|| self.infer_int_hint(lhs))
-            .or_else(|| self.infer_int_hint(rhs));
+        let is_shift = matches!(op, BinOp::Shl | BinOp::Shr);
+        let hint = if is_shift {
+            expected
+                .filter(|t| t.is_numeric())
+                .cloned()
+                .or_else(|| self.infer_int_hint(lhs))
+        } else {
+            expected
+                .filter(|t| t.is_numeric())
+                .cloned()
+                .or_else(|| self.infer_int_hint(lhs))
+                .or_else(|| self.infer_int_hint(rhs))
+        };
         let l = self.check_expr(lhs, hint.as_ref())?;
-        let r = self.check_expr(rhs, Some(&l.ty))?;
-        if l.ty != r.ty {
+        let r = if is_shift && l.ty.is_int() {
+            self.check_expr(rhs, None)?
+        } else {
+            self.check_expr(rhs, Some(&l.ty))?
+        };
+        if is_shift && l.ty.is_int() {
+            if !r.ty.is_int() {
+                return Err(err(
+                    format!(
+                        "shift amount must be an integer, found `{}`",
+                        r.ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    rhs.span,
+                ));
+            }
+        } else if l.ty != r.ty {
             return Err(err(
                 format!(
                     "binary operator `{op:?}` type mismatch: `{}` vs `{}`",
@@ -847,6 +891,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 if !l.ty.is_numeric() {
                     return Err(err("arithmetic operator requires numeric operands", span));
+                }
+                l.ty.clone()
+            }
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => {
+                if !l.ty.is_int() && l.ty != Ty::Bool {
+                    return Err(err(
+                        "bitwise operator requires integer or `bool` operands",
+                        span,
+                    ));
+                }
+                l.ty.clone()
+            }
+            BinOp::Shl | BinOp::Shr => {
+                if !l.ty.is_int() {
+                    return Err(err("shift operator requires an integer left operand", span));
                 }
                 l.ty.clone()
             }

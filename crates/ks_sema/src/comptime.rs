@@ -304,6 +304,11 @@ impl<'a> ComptimeEval<'a> {
                         AssignOp::SubAssign => BinOp::Sub,
                         AssignOp::MulAssign => BinOp::Mul,
                         AssignOp::DivAssign => BinOp::Div,
+                        AssignOp::BitAndAssign => BinOp::BitAnd,
+                        AssignOp::BitOrAssign => BinOp::BitOr,
+                        AssignOp::BitXorAssign => BinOp::BitXor,
+                        AssignOp::ShlAssign => BinOp::Shl,
+                        AssignOp::ShrAssign => BinOp::Shr,
                         AssignOp::Assign => unreachable!(),
                     };
                     eval_binary(bin, cur, rhs, &target.ty, target.span)?
@@ -1010,6 +1015,14 @@ fn match_pattern(pat: &HirPattern, val: &ComptimeVal, locals: &mut Vec<ComptimeV
 fn eval_unary(op: UnaryOp, val: ComptimeVal, span: Span) -> Result<ComptimeVal, SemaError> {
     match (op, val) {
         (UnaryOp::Not, ComptimeVal::Bool(b)) => Ok(ComptimeVal::Bool(!b)),
+        (UnaryOp::Not, ComptimeVal::Int { val, ty }) => Ok(ComptimeVal::Int {
+            val: truncate_signed(!val, &ty),
+            ty,
+        }),
+        (UnaryOp::Not, ComptimeVal::UInt { val, ty }) => Ok(ComptimeVal::UInt {
+            val: truncate_unsigned(!val, &ty),
+            ty,
+        }),
         (UnaryOp::Neg, ComptimeVal::Int { val, ty }) => Ok(ComptimeVal::Int {
             val: truncate_signed(val.wrapping_neg(), &ty),
             ty,
@@ -1029,6 +1042,42 @@ fn eval_binary(
     res_ty: &Ty,
     span: Span,
 ) -> Result<ComptimeVal, SemaError> {
+    if matches!(op, BinOp::Shl | BinOp::Shr) {
+        let shift_bits = match &r {
+            ComptimeVal::Int { val, .. } => *val as u32,
+            ComptimeVal::UInt { val, .. } => *val as u32,
+            _ => return Err(err("comptime error: shift amount must be an integer", span)),
+        };
+        return match l {
+            ComptimeVal::Int { val: a, ty } => {
+                let bits = ty.int_bits().unwrap();
+                let sh = shift_bits & (bits - 1);
+                let v = if op == BinOp::Shl {
+                    a.wrapping_shl(sh)
+                } else {
+                    a >> sh
+                };
+                Ok(ComptimeVal::Int {
+                    val: truncate_signed(v, &ty),
+                    ty,
+                })
+            }
+            ComptimeVal::UInt { val: a, ty } => {
+                let bits = ty.int_bits().unwrap();
+                let sh = shift_bits & (bits - 1);
+                let v = if op == BinOp::Shl {
+                    a.wrapping_shl(sh)
+                } else {
+                    a >> sh
+                };
+                Ok(ComptimeVal::UInt {
+                    val: truncate_unsigned(v, &ty),
+                    ty,
+                })
+            }
+            _ => Err(err("comptime error: shift requires integer left operand", span)),
+        };
+    }
     match (l, r) {
         (ComptimeVal::Int { val: a, ty }, ComptimeVal::Int { val: b, .. }) => match op {
             BinOp::Add => Ok(ComptimeVal::Int {
@@ -1061,6 +1110,18 @@ fn eval_binary(
                     ty,
                 })
             }
+            BinOp::BitAnd => Ok(ComptimeVal::Int {
+                val: truncate_signed(a & b, &ty),
+                ty,
+            }),
+            BinOp::BitOr => Ok(ComptimeVal::Int {
+                val: truncate_signed(a | b, &ty),
+                ty,
+            }),
+            BinOp::BitXor => Ok(ComptimeVal::Int {
+                val: truncate_signed(a ^ b, &ty),
+                ty,
+            }),
             BinOp::Eq => Ok(ComptimeVal::Bool(a == b)),
             BinOp::Ne => Ok(ComptimeVal::Bool(a != b)),
             BinOp::Lt => Ok(ComptimeVal::Bool(a < b)),
@@ -1100,6 +1161,18 @@ fn eval_binary(
                     ty,
                 })
             }
+            BinOp::BitAnd => Ok(ComptimeVal::UInt {
+                val: truncate_unsigned(a & b, &ty),
+                ty,
+            }),
+            BinOp::BitOr => Ok(ComptimeVal::UInt {
+                val: truncate_unsigned(a | b, &ty),
+                ty,
+            }),
+            BinOp::BitXor => Ok(ComptimeVal::UInt {
+                val: truncate_unsigned(a ^ b, &ty),
+                ty,
+            }),
             BinOp::Eq => Ok(ComptimeVal::Bool(a == b)),
             BinOp::Ne => Ok(ComptimeVal::Bool(a != b)),
             BinOp::Lt => Ok(ComptimeVal::Bool(a < b)),
@@ -1141,6 +1214,9 @@ fn eval_binary(
             }
         }
         (ComptimeVal::Bool(a), ComptimeVal::Bool(b)) => match op {
+            BinOp::BitAnd => Ok(ComptimeVal::Bool(a & b)),
+            BinOp::BitOr => Ok(ComptimeVal::Bool(a | b)),
+            BinOp::BitXor => Ok(ComptimeVal::Bool(a ^ b)),
             BinOp::Eq => Ok(ComptimeVal::Bool(a == b)),
             BinOp::Ne => Ok(ComptimeVal::Bool(a != b)),
             BinOp::And => Ok(ComptimeVal::Bool(a && b)),

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ks_syntax::{AssignOp, Block, Expr, ExprKind, Stmt, StmtKind};
+use ks_syntax::{AssignOp, BinOp, Block, Expr, ExprKind, Stmt, StmtKind};
 
 use crate::hir::*;
 
@@ -213,23 +213,82 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 if !is_soa_mut_write {
                     self.check_not_borrow_locked(root, target.span)?;
                 }
-                let val = self.check_expr(value, Some(&place.ty))?;
+                let is_shift_assign = matches!(op, AssignOp::ShlAssign | AssignOp::ShrAssign);
+                let val = if is_shift_assign {
+                    self.check_expr(value, None)?
+                } else {
+                    self.check_expr(value, Some(&place.ty))?
+                };
                 let val = self.consume_if_non_copy(val)?;
-                if val.ty != place.ty {
-                    return Err(err(
-                        format!(
-                            "assignment type mismatch: expected `{}`, found `{}`",
-                            place.ty.display(&self.mono.structs, &self.mono.enums),
-                            val.ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        value.span,
-                    ));
-                }
-                if *op != AssignOp::Assign && !place.ty.is_numeric() {
-                    return Err(err(
-                        "compound assignment requires a numeric type",
-                        stmt.span,
-                    ));
+                match op {
+                    AssignOp::Assign => {
+                        if val.ty != place.ty {
+                            return Err(err(
+                                format!(
+                                    "assignment type mismatch: expected `{}`, found `{}`",
+                                    place.ty.display(&self.mono.structs, &self.mono.enums),
+                                    val.ty.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                value.span,
+                            ));
+                        }
+                    }
+                    AssignOp::AddAssign
+                    | AssignOp::SubAssign
+                    | AssignOp::MulAssign
+                    | AssignOp::DivAssign => {
+                        if !place.ty.is_numeric() {
+                            return Err(err(
+                                "compound assignment requires a numeric type",
+                                stmt.span,
+                            ));
+                        }
+                        if val.ty != place.ty {
+                            return Err(err(
+                                format!(
+                                    "assignment type mismatch: expected `{}`, found `{}`",
+                                    place.ty.display(&self.mono.structs, &self.mono.enums),
+                                    val.ty.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                value.span,
+                            ));
+                        }
+                    }
+                    AssignOp::BitAndAssign | AssignOp::BitOrAssign | AssignOp::BitXorAssign => {
+                        if !place.ty.is_int() && place.ty != Ty::Bool {
+                            return Err(err(
+                                "bitwise compound assignment requires an integer or `bool` type",
+                                stmt.span,
+                            ));
+                        }
+                        if val.ty != place.ty {
+                            return Err(err(
+                                format!(
+                                    "assignment type mismatch: expected `{}`, found `{}`",
+                                    place.ty.display(&self.mono.structs, &self.mono.enums),
+                                    val.ty.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                value.span,
+                            ));
+                        }
+                    }
+                    AssignOp::ShlAssign | AssignOp::ShrAssign => {
+                        if !place.ty.is_int() {
+                            return Err(err(
+                                "shift compound assignment requires an integer target",
+                                stmt.span,
+                            ));
+                        }
+                        if !val.ty.is_int() {
+                            return Err(err(
+                                format!(
+                                    "shift amount must be an integer, found `{}`",
+                                    val.ty.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                value.span,
+                            ));
+                        }
+                    }
                 }
                 let val_taint = self.expr_region_taint(&val);
                 let target_decl_region = self.place_decl_region(&place);
@@ -356,9 +415,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 .lookup_local(name)
                 .map(|id| self.locals[id].ty.clone())
                 .filter(|t| t.is_int()),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                self.infer_int_hint(lhs).or_else(|| self.infer_int_hint(rhs))
+            ExprKind::Binary { op, lhs, rhs } => {
+                if matches!(op, BinOp::Shl | BinOp::Shr) {
+                    self.infer_int_hint(lhs)
+                } else {
+                    self.infer_int_hint(lhs).or_else(|| self.infer_int_hint(rhs))
+                }
             }
+            ExprKind::Unary { expr, .. } => self.infer_int_hint(expr),
             _ => None,
         }
     }

@@ -49,6 +49,8 @@ pub(super) fn primitive_implements_prelude_trait(trait_name: &str, ty: &crate::h
     use crate::hir::Ty;
     match trait_name {
         "Add" | "Sub" | "Mul" | "Div" | "Rem" => ty.is_numeric(),
+        "BitAnd" | "BitOr" | "BitXor" | "Not" => ty.is_int() || matches!(ty, Ty::Bool),
+        "Shl" | "Shr" => ty.is_int(),
         "Neg" => ty.is_signed_int() || ty.is_float(),
         "Eq" => ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Char),
         "Ord" => ty.is_numeric() || matches!(ty, Ty::Char),

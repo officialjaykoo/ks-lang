@@ -138,7 +138,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 AssignOp::SubAssign => self.builder.build_float_sub(l, r, "fsub"),
                 AssignOp::MulAssign => self.builder.build_float_mul(l, r, "fmul"),
                 AssignOp::DivAssign => self.builder.build_float_div(l, r, "fdiv"),
-                AssignOp::Assign => unreachable!(),
+                _ => unreachable!(),
             }
             .map_err(b_err)?;
             self.apply_relaxed_fmf(fv);
@@ -157,7 +157,30 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         self.builder.build_int_signed_div(l, r, "sdiv")
                     }
                 }
+                AssignOp::BitAndAssign => self.builder.build_and(l, r, "band"),
+                AssignOp::BitOrAssign => self.builder.build_or(l, r, "bor"),
+                AssignOp::BitXorAssign => self.builder.build_xor(l, r, "bxor"),
+                AssignOp::ShlAssign => {
+                    let shamt = self.lower_shift_amount(l, r, &target.ty, &value.ty)?;
+                    self.builder.build_left_shift(l, shamt, "shl")
+                }
+                AssignOp::ShrAssign => {
+                    let shamt = self.lower_shift_amount(l, r, &target.ty, &value.ty)?;
+                    self.builder
+                        .build_right_shift(l, shamt, !target.ty.is_unsigned_int(), "shr")
+                }
                 AssignOp::Assign => unreachable!(),
+            }
+            .map_err(b_err)?
+            .into()
+        } else if target.ty == Ty::Bool {
+            let l = cur.into_int_value();
+            let r = rhs.into_int_value();
+            match op {
+                AssignOp::BitAndAssign => self.builder.build_and(l, r, "band"),
+                AssignOp::BitOrAssign => self.builder.build_or(l, r, "bor"),
+                AssignOp::BitXorAssign => self.builder.build_xor(l, r, "bxor"),
+                _ => unreachable!(),
             }
             .map_err(b_err)?
             .into()

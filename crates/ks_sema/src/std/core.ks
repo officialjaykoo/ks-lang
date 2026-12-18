@@ -22,6 +22,30 @@ pub trait Neg {
     fn neg(self) -> Self
 }
 
+pub trait BitAnd {
+    fn bitand(self, rhs: Self) -> Self
+}
+
+pub trait BitOr {
+    fn bitor(self, rhs: Self) -> Self
+}
+
+pub trait BitXor {
+    fn bitxor(self, rhs: Self) -> Self
+}
+
+pub trait Shl {
+    fn shl(self, rhs: Self) -> Self
+}
+
+pub trait Shr {
+    fn shr(self, rhs: Self) -> Self
+}
+
+pub trait Not {
+    fn not(self) -> Self
+}
+
 pub trait Eq {
     fn eq(self, rhs: Self) -> bool
 }
