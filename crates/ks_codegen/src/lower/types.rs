@@ -64,12 +64,6 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, hir: &HirModule) -> Llv
     }
 }
 
-pub(super) fn estimate_ty_bytes(ty: &Ty, hir: &HirModule) -> u32 {
-    let mut active_s = Vec::new();
-    let mut active_e = Vec::new();
-    estimate_ty_bytes_inner(ty, hir, &mut active_s, &mut active_e)
-}
-
 fn estimate_ty_bytes_inner(
     ty: &Ty,
     hir: &HirModule,
