@@ -35,6 +35,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__mem_zero"
             | "__mem_size_of"
             | "__mem_align_of"
+            | "__ty_is_copy"
             | "__mem_alloc_raw"
             | "__mem_dealloc_raw"
             | "__alloc_count"
@@ -422,6 +423,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             "__mem_align_of" => {
                 let t = one_ty(self)?;
                 (HirCallee::Builtin(Builtin::MemAlignOf(t)), vec![], Ty::Usize)
+            }
+            "__ty_is_copy" => {
+                let t = one_ty(self)?;
+                (HirCallee::Builtin(Builtin::TyIsCopy(t)), vec![], Ty::Bool)
             }
             "__mem_alloc_raw" => (
                 HirCallee::Builtin(Builtin::MemAllocRaw),

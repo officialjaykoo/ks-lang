@@ -448,6 +448,7 @@ pub enum Builtin {
     MemZero(Ty),
     MemSizeOf(Ty),
     MemAlignOf(Ty),
+    TyIsCopy(Ty),
     MemAllocRaw,
     MemDeallocRaw,
     AllocCount,

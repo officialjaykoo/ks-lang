@@ -20,6 +20,7 @@ Run only the tests related to your change: `cargo test -p ksc --test <name>`.
 - `region_and_pool.rs` — `region r` bump arena, `RegionBox`/`RegionId`, `E0035` escape/`Drop` rejections, recursive type-walk cycle guards, `Pool[T]` generational slab, and opt-in alloc counters.
 - `relaxed_float.rs` — `@relaxed` blocks and functions, LLVM `reassoc contract` fast-math flags (including `sqrt`), strict-mode NaN/Inf preservation, and SIMD accumulator reduction IR.
 - `simd_sort.rs` — Prelude-only AVX2 SIMD builtins, compile-time `+avx2` gate IR (`emit_ir_with_avx2_override`), and `__avx2_sort_*` parity with `ipnsort` across `u64`/`i64`/`u32`/`i32`.
+- `slicing_and_extend.rs` — Sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, empty/nested/OOB traps), zero-bounds-check `for x in slice` IR, and `List.extend_from_slice` (`memcpy` for `Copy`, deep copy for `Drop`).
 - `smoke.rs` — Toolchain smoke test (`ksc smoke` builds, links, and runs a native executable via LLVM 23).
 - `soa.rs` — `@soa` `List[T]` struct-of-arrays layout, per-field `!alias.scope`/`!noalias` IR, gather/scatter and virtual iterator projections, and `E0037` rejections.
 - `threads_and_sync.rs` — `thread_spawn`, `thread_scope`, `Sendable`/`Sync` (`E0033`), `Mutex`/`RwLock` (including `with_mut`), and `Atomic*` operations.

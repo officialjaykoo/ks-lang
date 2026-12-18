@@ -887,6 +887,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 self.verify_written_reads_expr(index, loop_var, written_outer, local_bound, inner_bounds)?;
             }
+            ExprKind::Slice { base, start, end } => {
+                if let ExprKind::Ident(n) = &base.kind
+                    && !local_bound.contains(n)
+                    && written_outer.contains_key(n)
+                {
+                    return Err(err(
+                        format!(
+                            "par for error: slicing `{n}` while writing to `{n}` causes a data race"
+                        ),
+                        expr.span,
+                    ));
+                }
+                self.verify_written_reads_expr(base, loop_var, written_outer, local_bound, inner_bounds)?;
+                if let Some(s) = start {
+                    self.verify_written_reads_expr(s, loop_var, written_outer, local_bound, inner_bounds)?;
+                }
+                if let Some(e) = end {
+                    self.verify_written_reads_expr(e, loop_var, written_outer, local_bound, inner_bounds)?;
+                }
+            }
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.verify_written_reads_expr(lhs, loop_var, written_outer, local_bound, inner_bounds)?;
                 self.verify_written_reads_expr(rhs, loop_var, written_outer, local_bound, inner_bounds)?;

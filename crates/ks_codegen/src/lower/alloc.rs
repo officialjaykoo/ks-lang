@@ -406,6 +406,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::MemAlignOf(ty) => {
                 Ok(Some(i64_t.const_int(self.ty_align(ty), false).into()))
             }
+            Builtin::TyIsCopy(ty) => Ok(Some(
+                self.ctx
+                    .bool_type()
+                    .const_int(u64::from(!self.hir.ty_needs_drop(ty)), false)
+                    .into(),
+            )),
             Builtin::MemAllocRaw => {
                 let (HirArg::Value(s_e), HirArg::Value(a_e)) = (&args[0], &args[1]) else {
                     unreachable!();

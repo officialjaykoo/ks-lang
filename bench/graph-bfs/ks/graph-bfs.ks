@@ -64,8 +64,8 @@ fn main() {
             let s = c * 4096usize
             let e_raw = s + 4096usize
             let e = if e_raw > num_nodes { num_nodes } else { e_raw }
-            for i in s..e {
-                dist[i].store(-1, Ordering.Relaxed)
+            for d in dist[s..e] {
+                d.store(-1, Ordering.Relaxed)
             }
         }
 
@@ -81,12 +81,11 @@ fn main() {
             var next_frontier = List[u32].new()
 
             if flen < 256usize {
-                for fi in 0usize..flen {
-                    let u = frontier[fi].to_usize()
+                for u32_id in frontier[..] {
+                    let u = u32_id.to_usize()
                     let s = offsets[u]
                     let e = offsets[u + 1usize]
-                    for ei in s..e {
-                        let v32 = edges[ei]
+                    for v32 in edges[s..e] {
                         let v = v32.to_usize()
                         if dist[v].load(Ordering.Relaxed) == -1 {
                             match dist[v].compare_exchange(-1, next_depth, Ordering.Relaxed, Ordering.Relaxed) {
@@ -110,12 +109,11 @@ fn main() {
                     let ce_raw = cs + chunk_size
                     let ce = if ce_raw > flen { flen } else { ce_raw }
                     var local = List[u32].with_capacity((ce - cs) * 2usize)
-                    for fi in cs..ce {
-                        let u = frontier[fi].to_usize()
+                    for u32_id in frontier[cs..ce] {
+                        let u = u32_id.to_usize()
                         let s = offsets[u]
                         let e = offsets[u + 1usize]
-                        for ei in s..e {
-                            let v32 = edges[ei]
+                        for v32 in edges[s..e] {
                             let v = v32.to_usize()
                             if dist[v].load(Ordering.Relaxed) == -1 {
                                 match dist[v].compare_exchange(-1, next_depth, Ordering.Relaxed, Ordering.Relaxed) {
@@ -134,10 +132,7 @@ fn main() {
                 }
                 next_frontier = List[u32].with_capacity(total_next)
                 for c in 0usize..num_chunks {
-                    let blen = buckets[c].len()
-                    for bi in 0usize..blen {
-                        next_frontier.push(buckets[c][bi])
-                    }
+                    next_frontier.extend_from_slice(buckets[c][..])
                 }
             }
 
@@ -146,13 +141,15 @@ fn main() {
         }
 
         total_levels += depth
-        for i in 0usize..num_nodes {
-            let d = dist[i].load(Ordering.Relaxed)
+        var i: usize = 0usize
+        for d_atom in dist[..] {
+            let d = d_atom.load(Ordering.Relaxed)
             if d >= 0 {
                 total_visited += 1
                 total_dist_sum += d
                 total_weighted = total_weighted + i.to_u64() * d.to_u64()
             }
+            i += 1usize
         }
     }
 

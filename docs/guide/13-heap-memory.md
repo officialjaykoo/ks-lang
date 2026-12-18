@@ -41,14 +41,14 @@ fn test_drop_and_defer() {
 ## `Box[T]`, `List[T]`, and second-class slices (`Slice[T]` / `SliceMut[T]`)
 
 - `Box.new(val)` allocates a single value on the heap (`get()`, `set()`, `into_inner()`, `.copy()`).
-- `List[T]` is a growable heap array (`push`, `pop`, `get`, `first`, `last`, `set`, `insert`, `remove`, `swap_remove`, `swap`, `reverse`, `truncate`, `clear`, `reserve`, `shrink`, `copy`).
-- `Slice[T]` and `SliceMut[T]` are **second-class views** obtained via `list.as_slice()`, `list.as_slice_mut()`, or `list[a..b]`. They can be passed to functions, but cannot be stored in structs/enums or returned.
+- `List[T]` is a growable heap array (`push`, `pop`, `get`, `first`, `last`, `set`, `insert`, `remove`, `swap_remove`, `swap`, `reverse`, `truncate`, `clear`, `reserve`, `shrink`, `extend_from_slice`, `copy`). `extend_from_slice(Slice[T])` (for `T: Copyable`) reserves once and bulk-copies (`memcpy` for plain-data `Copy` `T`).
+- `Slice[T]` and `SliceMut[T]` are **second-class views** obtained via `list.as_slice()`, `list.as_slice_mut()`, or sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, checking `a <= b <= len` once). `for x in slice` iterates with no per-element bounds checks. Slices can be passed to functions, but cannot be stored in structs/enums or returned.
 
 ```ks
 fn sum_slice(s: Slice[i64]) -> i64 {
     var acc: i64 = 0
-    for i in 0usize..s.len() {
-        acc += s[i]
+    for v in s {
+        acc += v
     }
     acc
 }
@@ -72,7 +72,14 @@ fn test_box_list_and_slices() {
     xs.push(2)
     xs.push(3)
     xs.push(4)
-    assert(sum_slice(xs[1usize..3usize]) == 5)
+    let mid = xs[1usize..4usize]
+    assert(sum_slice(mid[0usize..2usize]) == 5)
+
+    var joined = List[i64].new()
+    joined.extend_from_slice(xs[1usize..3usize])
+    joined.extend_from_slice(xs[3usize..])
+    assert(joined.len() == 3usize)
+    assert(sum_slice(joined[..]) == 9)
 
     scale_slice(xs.as_slice_mut(), 10)
     assert(xs[0usize] == 10)

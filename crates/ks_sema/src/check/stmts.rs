@@ -958,6 +958,248 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let iter_hir = self.check_expr(iter_expr, None)?;
         let iter_hir = self.consume_if_non_copy(iter_hir)?;
         let iter_ty = iter_hir.ty.clone();
+
+        // Direct `for x in slice` over `Slice[T]` or `SliceMut[T]` (including `list[a..b]`
+        // and `slice[a..b]`): evaluates the slice once, extracts raw `(ptr, len)`, and iterates
+        // `0..len` via raw pointer load (`Copy` `T`) or raw pointer borrow (non-`Copy` `T`)
+        // with zero per-element bounds checks.
+        if let Ty::Slice(elem_box) | Ty::SliceMut(elem_box) = &iter_ty {
+            let elem_ty = elem_box.as_ref().clone();
+            let is_mut = matches!(&iter_ty, Ty::SliceMut(_));
+            let slice_local = self.add_local("__for_slice".into(), iter_ty.clone(), false, false);
+            out.push(HirStmt::Let {
+                local_id: slice_local,
+                value: iter_hir,
+            });
+            let slice_ref = |sp: ks_syntax::Span| HirExpr {
+                kind: HirExprKind::Place(HirPlace {
+                    kind: HirPlaceKind::Local(slice_local),
+                    ty: iter_ty.clone(),
+                    span: sp,
+                }),
+                ty: iter_ty.clone(),
+                span: sp,
+            };
+            let raw_ptr_builtin = if is_mut {
+                Builtin::SliceMutRawPtr(elem_ty.clone())
+            } else {
+                Builtin::SliceRawPtr(elem_ty.clone())
+            };
+            let len_builtin = if is_mut {
+                Builtin::SliceMutLen(elem_ty.clone())
+            } else {
+                Builtin::SliceLen(elem_ty.clone())
+            };
+            let ptr_ty = Ty::Ptr(Box::new(elem_ty.clone()));
+            let ptr_local = self.add_local("__for_ptr".into(), ptr_ty.clone(), false, false);
+            out.push(HirStmt::Let {
+                local_id: ptr_local,
+                value: HirExpr {
+                    kind: HirExprKind::Call {
+                        callee: HirCallee::Builtin(raw_ptr_builtin),
+                        args: vec![HirArg::Value(slice_ref(iter_expr.span))],
+                    },
+                    ty: ptr_ty.clone(),
+                    span: iter_expr.span,
+                },
+            });
+            let len_local = self.add_local("__for_len".into(), Ty::Usize, false, false);
+            out.push(HirStmt::Let {
+                local_id: len_local,
+                value: HirExpr {
+                    kind: HirExprKind::Call {
+                        callee: HirCallee::Builtin(len_builtin),
+                        args: vec![HirArg::Value(slice_ref(iter_expr.span))],
+                    },
+                    ty: Ty::Usize,
+                    span: iter_expr.span,
+                },
+            });
+
+            // If slicing a local directly (`for x in xs[a..b]`), lock `xs` against mutation
+            // for the duration of the loop body.
+            let lock_root = match &iter_expr.kind {
+                ExprKind::Slice { base, .. } => {
+                    if let ExprKind::Ident(n) = &base.kind {
+                        self.lookup_local(n)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(root) = lock_root {
+                self.borrow_locked[root] += 1;
+            }
+
+            let idx_local = self.add_local("__for_idx".into(), Ty::Usize, false, false);
+            let is_copy = self.mono.ty_is_copy(&elem_ty);
+            self.scopes.push(HashMap::new());
+            let mut loop_stmts = Vec::new();
+            let elem_local = self.add_local_with_drop(
+                if is_tuple {
+                    "__for_item".into()
+                } else {
+                    bindings[0].clone()
+                },
+                elem_ty.clone(),
+                false,
+                !is_copy,
+                false,
+            );
+            if !is_copy {
+                self.borrowed[elem_local] = true;
+            }
+
+            let ptr_place = HirExpr {
+                kind: HirExprKind::Place(HirPlace {
+                    kind: HirPlaceKind::Local(ptr_local),
+                    ty: ptr_ty.clone(),
+                    span: iter_expr.span,
+                }),
+                ty: ptr_ty.clone(),
+                span: iter_expr.span,
+            };
+            let idx_place = HirExpr {
+                kind: HirExprKind::Place(HirPlace {
+                    kind: HirPlaceKind::Local(idx_local),
+                    ty: Ty::Usize,
+                    span: iter_expr.span,
+                }),
+                ty: Ty::Usize,
+                span: iter_expr.span,
+            };
+            if is_copy {
+                loop_stmts.push(HirStmt::Let {
+                    local_id: elem_local,
+                    value: HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Builtin(Builtin::PtrReadAt(elem_ty.clone())),
+                            args: vec![HirArg::Value(ptr_place), HirArg::Value(idx_place)],
+                        },
+                        ty: elem_ty.clone(),
+                        span: iter_expr.span,
+                    },
+                });
+            } else {
+                loop_stmts.push(HirStmt::Let {
+                    local_id: elem_local,
+                    value: HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Builtin(Builtin::PtrOffsetUsize(elem_ty.clone())),
+                            args: vec![HirArg::Value(ptr_place), HirArg::Value(idx_place)],
+                        },
+                        ty: ptr_ty,
+                        span: iter_expr.span,
+                    },
+                });
+            }
+
+            if is_tuple {
+                let Ty::Tuple(elem_tys) = &elem_ty else {
+                    if let Some(root) = lock_root {
+                        self.borrow_locked[root] -= 1;
+                    }
+                    self.scopes.pop();
+                    return Err(err(
+                        format!(
+                            "cannot destructure non-tuple `for` item type `{}`",
+                            elem_ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        span,
+                    ));
+                };
+                if bindings.len() != elem_tys.len() {
+                    if let Some(root) = lock_root {
+                        self.borrow_locked[root] -= 1;
+                    }
+                    self.scopes.pop();
+                    return Err(err(
+                        format!(
+                            "`for` tuple pattern has {} bindings, expected {}",
+                            bindings.len(),
+                            elem_tys.len()
+                        ),
+                        span,
+                    ));
+                }
+                for (idx, (bname, ety)) in bindings.iter().zip(elem_tys.iter()).enumerate() {
+                    if bname == "_" {
+                        continue;
+                    }
+                    let ety_copy = self.mono.ty_is_copy(ety);
+                    let blid = self.add_local_with_drop(
+                        bname.clone(),
+                        ety.clone(),
+                        false,
+                        !ety_copy,
+                        false,
+                    );
+                    if !ety_copy {
+                        self.borrowed[blid] = true;
+                    }
+                    let place = HirPlace {
+                        kind: HirPlaceKind::TupleIndex {
+                            base: Box::new(HirPlace {
+                                kind: HirPlaceKind::Local(elem_local),
+                                ty: elem_ty.clone(),
+                                span,
+                            }),
+                            index: idx,
+                        },
+                        ty: ety.clone(),
+                        span,
+                    };
+                    if ety_copy {
+                        loop_stmts.push(HirStmt::Let {
+                            local_id: blid,
+                            value: HirExpr {
+                                kind: HirExprKind::Place(place),
+                                ty: ety.clone(),
+                                span,
+                            },
+                        });
+                    } else {
+                        loop_stmts.push(HirStmt::BindBorrow {
+                            local_id: blid,
+                            place,
+                        });
+                    }
+                }
+            }
+
+            let hb_res = self.check_block(body, Some(&Ty::Unit));
+            if let Some(root) = lock_root {
+                self.borrow_locked[root] -= 1;
+            }
+            let hb = hb_res?;
+            self.scopes.pop();
+            loop_stmts.extend(hb.stmts);
+            out.push(HirStmt::For {
+                var_local: idx_local,
+                start: HirExpr {
+                    kind: HirExprKind::UsizeLit(0),
+                    ty: Ty::Usize,
+                    span: iter_expr.span,
+                },
+                end: HirExpr {
+                    kind: HirExprKind::Place(HirPlace {
+                        kind: HirPlaceKind::Local(len_local),
+                        ty: Ty::Usize,
+                        span: iter_expr.span,
+                    }),
+                    ty: Ty::Usize,
+                    span: iter_expr.span,
+                },
+                body: HirBlock {
+                    stmts: loop_stmts,
+                    tail: hb.tail,
+                    ty: Ty::Unit,
+                },
+            });
+            return Ok(());
+        }
+
         let iter_trait = (super::modules::PRELUDE_MOD, "Iter".to_string());
         let Some((next_fid, true)) =
             self.mono

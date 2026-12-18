@@ -238,6 +238,29 @@ impl[T: Copyable] List[T] {
         }
         self.get(self.len - 1usize)
     }
+
+    pub fn extend_from_slice(inout self, other: Slice[T]) {
+        let n = __slice_len[T](other)
+        if n == 0usize {
+            return
+        }
+        self.reserve(n)
+        let src = __slice_raw_ptr[T](other)
+        let dst = __ptr_offset[T](self.ptr, self.len)
+        if __ty_is_copy[T]() {
+            __ptr_copy_nonoverlapping[T](src, dst, n)
+        } else {
+            var i: usize = 0usize
+            while i < n {
+                let v = __ptr_read[T](src, i)
+                let cloned = v.copy()
+                __mem_forget[T](move v)
+                __ptr_write[T](dst, i, move cloned)
+                i += 1usize
+            }
+        }
+        self.len += n
+    }
 }
 
 impl[T: Copyable] Index for List[T] {
