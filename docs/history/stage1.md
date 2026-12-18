@@ -1,0 +1,146 @@
+# Session History — Stage 1 (and Stage 0)
+
+### 2026-12-17: stage 1, milestone 10 — user guide, error index, runnable doc tests (Stage 1 closed)
+- **User guide (`docs/guide/`):** Added 12 chapters (`01-getting-started.md` through `12-testing.md`) plus `docs/guide/README.md`, with 17 runnable examples (including a multi-file module example) highlighting differences from Rust (mutable value semantics, no lifetimes, qualified enum variants).
+- **Error index (`docs/errors.md`):** Added `ksc explain --list --markdown` and generated `docs/errors.md` directly from `crates/ks_syntax/src/diag.rs`. Linked both the User Guide and Error Code Index from `README.md`.
+- **Doc-example test runner (`crates/ksc/tests/doc_examples.rs`):** Extracts and runs every `ks` block in `docs/guide/` via `ksc test`/`ksc run` and verifies `docs/errors.md` stays in sync with `ksc explain --list --markdown`.
+- **Bug fixed:** `04-control-flow-and-match.md` exposed that `ks_sema/src/check/patterns.rs` rejected exhaustive tuple matches (`match (true, 5) { (true, n) => ..., (false, n) => ... }`); upgraded `check_exhaustiveness` to recursive Maranget-style matrix specialization for tuples. Both `doc_examples` and `stage1_features` pass.
+
+### 2026-12-17: stage 1, milestone 9 — full primitives, Index, Io/BlockingIo, diagnostics/explain, CI, docs sync (Stage 1 complete)
+- **Primitives & numeric conversions:** Added `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, and `char` (literals `'a'`, escapes, `match` patterns, LLVM `i32`). Implemented `to_T()`, checked `try_to_T()` returning `Option[T]` (with runtime range & Unicode surrogate validation in `ks_codegen/src/lower/builtins.rs`), `wrapping_to_T()`, and saturating `truncated_to_T()`.
+- **`Index` operator trait & `Io`/`BlockingIo`:** Added `Index`, `IoError`, `Io`, and `BlockingIo` to the prelude (`ks_sema/src/check/prelude.rs`). `BlockingIo` implements `print`, `println`, `write_file`, `read_file`, and `read_line` using portable C stdio (`fopen`/`fwrite`/`fread`/`fseek`/`ftell`/`fclose`, `puts`, and a `getchar()` loop for stdin so it works identically on Windows MinGW and Linux glibc).
+- **Diagnostics & `ksc explain`:** Added single-source error catalog `crates/ks_syntax/src/diag.rs` (`E0001`–`E0022`), attached stable error codes and fix hints to `ParseError`/`SemaError`/`ModuleError`/`LoadError` rendered via `ariadne`, and added `ksc explain <code>` / `ksc explain --list`.
+- **CI:** Added `.github/workflows/ci.yml` targeting `ubuntu-latest` (Linux x64) with LLVM 23 via `apt.llvm.org` and `cargo test --workspace` (pushed without waiting for CI results).
+- **Docs sync:** Recorded 6 decisions in `docs/DECISIONS.md` and applied them to `docs/SCOPE.md` and `docs/ROADMAP.md`.
+- **Tests:** Added `crates/ksc/tests/stage1_m9.rs` (3 tests covering all primitives/casts, `Index`, `BlockingIo` file roundtrip & stdin piping, error codes/hints, and `ksc explain`). All 3 pass.
+
+### 2026-12-17: stage 1, milestone 8 — traits, operator traits, coherence, and multi-file modules
+- **Traits (`ks_sema/src/check/traits.rs`, `prelude.rs`, `ks_syntax/src/parser/items.rs`):**
+  - Added `trait` declarations (required methods, default methods, associated types), `impl Trait for Type` (with `type Item = ...` bindings, `Self` substitution, default method inheritance/override, and `T.Item` projections), and generic trait bounds (`fn f[T: Ord]`) checked during monomorphization with zero-cost static dispatch.
+  - Added prelude operator traits (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`) so `+ - * / % == != < <= > >=` and unary `-` on user types dispatch statically through trait impls (`Eq` derives `!=`, `Ord` requires `lt` and derives `<=`/`>`/`>=`), while primitives retain direct LLVM lowering and satisfy operator trait bounds.
+  - Enforced global coherence (at most one `impl Trait for Type` per `(Trait, Type)`) and Rust RFC 2451 package-level orphan rule (recorded in `docs/DECISIONS.md` and `docs/DESIGN.md` §8).
+- **Multi-file modules (`ks_sema/src/loader.rs`, `ks_sema/src/check/modules.rs`, `crates/ksc/src/main.rs`):**
+  - Added recursive root-file module loader (`use foo` -> `foo.ks` or `foo/mod.ks`, `use sub.bar` -> `sub/bar.ks`, `use foo.Item` -> item import from `foo.ks`) wired into `ksc build/run/test` with per-file `ariadne` error reporting.
+  - Enforced private-by-default visibility (`pub` required to export functions, types, enums, traits, and inherent methods across modules) with clear diagnostics for missing or private items, and module-prefixed name mangling so sibling modules can have private helpers with identical names.
+- **Tests:** Added `crates/ksc/tests/stage1_traits.rs` (4 tests: end-to-end traits/defaults/assoc types/bounds/operators + rejection tests for bounds, missing methods/assoc types, coherence, orphan rule) and `crates/ksc/tests/stage1_modules.rs` (2 tests: multi-file `ksc test`/`ksc run` + rejection tests for missing/private modules, functions, types, and methods). All related tests pass (`stage1_features`, `stage1_generics`, `stage1_traits`, `stage1_modules`). No benchmarks run this milestone.
+
+### 2026-12-17: stage 1, milestone 7 — module split, M6 decisions, generics, Option/Result/?, tuples
+- **Step 1 (refactor, commit `1e3bc40`):** Split `ks_syntax/src/parser.rs`, `ks_sema/src/check.rs`, and `ks_codegen/src/lower.rs` into feature modules (`parser/{mod,items,types,patterns,exprs}`, `check/{mod,items,stmts,exprs,ctors,methods,moves,patterns,mono,prelude}`, `lower/{mod,types,control,exprs,enums,harness}`). Every file is now <= 703 lines. All existing tests passed and benchmarks stayed within noise (`nbody` `0.8405×`, `spectral-norm` `0.3677×` / `0.9919×` 1t, `fannkuch-redux` `0.2207×` / `1.1358×` 1t).
+- **Step 2 (M6 decisions):** Recorded all 3 milestone 6 decisions in `docs/DECISIONS.md` and `docs/SPEC.md`. Removed unqualified user enum variants in expressions and patterns (error suggests `Enum.Variant`), while allowing prelude `Some`, `None`, `Ok`, `Err` unqualified.
+- **Step 3 (features & design choices):**
+  - *Monomorphized generics (`ks_sema/src/check/mono.rs`):* Modeled on `rustc_monomorphize::collector` (recorded in `docs/DESIGN.md` §8): concrete roots seed a worklist; generic `fn`, `type`, `enum`, and `impl` blocks are instantiated on demand into memoized concrete `HirStruct`/`HirEnum`/`HirFn` entries with mangled names and type-argument unification/inference. Codegen receives a 100% monomorphized HIR.
+  - *`Option[T]` / `Result[T, E]` prelude + postfix `?` (`ks_sema/src/check/prelude.rs`):* Parsed as ordinary KS-Lang generic enums + `impl` blocks (`is_some`/`is_none`/`unwrap`/`unwrap_or`/`is_ok`/`is_err`/`ok`/`err`), exercising generics end-to-end. Uses standard tagged-union layout in stage 1; Rust-style niche layout optimization is recorded in `docs/DESIGN.md` §8 as a stage 3 layout item.
+  - *Tuples `(A, B)`:* Full syntax, sema, and LLVM anonymous-struct lowering for tuple types, literals, `.0`/`.1` indexing (place and rvalue), mutation, `let (a, b) = ...` destructuring, and `match` patterns.
+  - Added `crates/ksc/tests/stage1_generics.rs` (2 tests) and unqualified-variant rejection test in `stage1_features.rs`.
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, no regressions; all gate ratios below 1.0× named explicitly):**
+  - `nbody` (`50000000`): KS `1.749912 s` vs `Rust-safe` `1.488647 s` (`Rust-best` `1.407344 s`) -> **`0.8507× Rust-safe`** (**`0.8507× Rust-safe-1t`**)
+  - `spectral-norm` (`5500`): KS `0.974499 s` vs `Rust-safe` `0.334887 s` (`Rust-best` `0.267214 s`) -> **`0.3437× Rust-safe`** (**`1.0001× Rust-safe-1t`** vs `0.974568 s`)
+  - `fannkuch-redux` (`12`): KS `22.525356 s` vs `Rust-safe` `4.958863 s` (`Rust-best` `2.121602 s`) -> **`0.2201× Rust-safe`** (**`1.1365× Rust-safe-1t`** vs `25.599125 s`)
+
+### 2026-12-17: stage 1, milestone 6 — enum/match, impl/methods, move checking, ksc run/test
+- **Chosen slice:** `enum` + `match` (Maranget-style exhaustiveness), `impl` blocks + methods (`self`, `inout self`, `sink self`, associated constructors), Hylo-style move/consume checking (`sink`/`move`/use-after-move error/`.copy()`/`var` re-init), and `@test` + `assert` + `ksc run` / `ksc test`. Picked because these form the core value-semantics and data-modeling foundation needed before generics, `Option`/`Result`/`?`, and traits.
+- Extended `ks_syntax` (attributes `@test`, `enum`, `impl`, `self` receivers, `match` + patterns, `move` expr, named call args), `ks_sema` (enum/variant resolution, Maranget-style exhaustiveness check, method dispatch with `inout self` mutability/exclusivity and `sink self` consumption, control-flow move tracking), `ks_codegen` (tagged union `{ i32, [N x i64] }` layout, `match` lowering, `assert` trap, `emit_test_module`), and `ksc` (`ksc run`, `ksc test`).
+- Recorded 3 spec additions (proposals) under `docs/DECISIONS.md` "Spec additions" (enum variant qualification/positional fields, `var` re-init after move, `@test`/`assert`).
+- Added `crates/ksc/tests/stage1_features.rs` (6 tests); all 16 stage 1 tests pass.
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, no regressions; all gate ratios below 1.0× named explicitly):**
+  - `nbody` (`50000000`): KS `1.749680 s` vs `Rust-safe` `1.505665 s` -> **`0.8605× Rust-safe`** (**`0.8605× Rust-safe-1t`**)
+  - `spectral-norm` (`5500`): KS `0.967315 s` vs `Rust-safe` `0.344636 s` -> **`0.3563× Rust-safe`** (**`1.0058× Rust-safe-1t`** vs `0.972941 s`)
+  - `fannkuch-redux` (`12`): KS `22.508284 s` vs `Rust-safe` `5.177304 s` -> **`0.2300× Rust-safe`** (**`1.1387× Rust-safe-1t`** vs `25.629260 s`)
+
+### 2026-12-17: stage 1, milestone 5 — nbody IR diagnosis vs rustc & leaf-only unroll fix
+- **IR diagnosis (`nbody_rust.ll` via `rustc 1.99.1` / LLVM 23.1.1 vs `nbody_ks.ll` via LLVM 23.1.8, same LLVM 23.1 major):**
+  - *Inlining:* `advance` is inlined into `main` on both sides.
+  - *Memory vs SSA:* Both promote the 30 body fields into SSA PHIs across the `0..50_000_000` step loop.
+  - *SLP vector widths:* `rustc` uses only 128-bit `<2 x double>` + scalar `double` PHIs and 5 × `<2 x double> @llvm.sqrt.v2f64`. In milestone 4, forcing `llvm.loop.unroll.full` on nested loops caused LLVM 23's SLP vectorizer to form a 20-lane `phi <20 x double>` + 4 × `<2 x double>` + 8 scalars (36 FP lanes > 16 XMM/YMM registers), spilling on every step (`0.7801×`). Testing a single `default<O3>` pass still formed `phi <20 x double>` when the outer loop was force-unrolled, so `default<O3>,lto<O3>` was kept.
+- **Compiler fix (`crates/ks_codegen/src/lower.rs`):** Added `nounwind` to all KS-Lang functions (matching `panic=abort` / `rustc`) and restricted `llvm.loop.unroll.full` to **leaf (innermost)** comptime-bounded loops (`<= 16`, via `!block_contains_loop(body)`), keeping bounds checks and proof-based elimination intact. All 10 stage 1 compiler tests pass.
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, all gate ratios below 1.0× named explicitly):**
+  - `nbody` (`50000000`): KS `1.793787 s` vs `Rust-safe` `1.491973 s` (`Rust-best` `1.422750 s`) -> **`0.8317× Rust-safe`** (**`0.8317× Rust-safe-1t`**). Recovered from `0.7801×` (best recorded: `0.8465×` in milestone 3). Still below `0.9×` target; stopping `nbody` tuning here and moving to stage 1 language features next.
+  - `spectral-norm` (`5500`): KS `0.979226 s` vs `Rust-safe` `0.348146 s` (`Rust-best` `0.267145 s`) -> **`0.3555× Rust-safe`** (**`0.9933× Rust-safe-1t`** vs `0.972675 s`). No regression.
+  - `fannkuch-redux` (`12`): KS `22.452435 s` vs `Rust-safe` `4.981200 s` (`Rust-best` `2.134927 s`) -> **`0.2219× Rust-safe`** (**`1.1408× Rust-safe-1t`** vs `25.612971 s`). No regression.
+
+### 2026-12-17: stage 1, milestone 4 — full-unroll metadata, bounds checks + proof elimination
+- Added general `llvm.loop.unroll.full` metadata in `crates/ks_codegen/src/lower.rs` (via `llvm-sys 231` self-referential `!llvm.loop` MDNode) for `for` loops whose comptime upper bound is `<= 16`.
+- Added SPEC §7 array bounds checks (`icmp ult` -> `@llvm.trap()`, `panic=abort`) on every `Array[T, N]` index, eliminating the check when statically proven in range (constant `k < N` or `for`-loop induction variable with comptime `end <= N`).
+- Cleaned up `bench/nbody/ks/nbody.ks` to plain `0..5` (removing `let count: usize = 5`) and documented `sqrt(x)` in `docs/SPEC.md` as a stage 1 temporary builtin (replaced by `math.sqrt` when `std.math` lands).
+- Added 2 tests in `crates/ksc/tests/stage1_bench.rs` (`out_of_bounds_array_index_aborts` and `nbody_proven_bounds_and_full_unroll`); all 10 tests pass.
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, all gate ratios below 1.0× and regressions named explicitly):**
+  - `nbody` (`50000000`): KS `1.916122 s` vs `Rust-safe` `1.494681 s` (`Rust-best` `1.413418 s`) -> **`0.7801× Rust-safe`** (**regression** from `0.8465×`!). Root cause in LLVM 23.1.8 IR: `llvm.loop.unroll.full` unrolled all 10 pairs into `3 × <2 x double>` + `1 × <4 x double> @llvm.sqrt` with zero `llvm.trap` checks, but with `advance` inlined into `main`, LLVM's SLP vectorizer merged the 30 live body fields into a `phi <20 x double>` + 4 × `<2 x double>` + 8 scalars (36 FP lanes > 16 XMM/YMM registers), causing register spills and shuffle overhead on every step.
+  - `spectral-norm` (`5500`): KS `0.970772 s` vs `Rust-safe` `0.337323 s` (`Rust-best` `0.271776 s`) -> **`0.3475× Rust-safe`** (**`1.0037× Rust-safe-1t`** vs `0.974397 s`). No slowdown from bounds checks.
+  - `fannkuch-redux` (`12`): KS `22.497581 s` vs `Rust-safe` `4.931740 s` (`Rust-best` `2.126081 s`) -> **`0.2192× Rust-safe`** (**`1.1390× Rust-safe-1t`** vs `25.624518 s`). Faster than before (`24.69 s` -> `22.50 s`) even with bounds checks enabled.
+
+### 2026-12-17: stage 1, milestone 3 — nbody IR analysis, O3+LTO pipeline, u8, and Rust-safe-1t diagnostic
+- Recorded numeric conversion rules (`to_T`, `try_to_T`, `wrapping_to_T`, `truncated_to_T`) and stage 1 temporary builtins (`print_str`, `print_i64_inline`) in `docs/SPEC.md` and `docs/DECISIONS.md`.
+- **nbody LLVM IR finding (`nbody.ks` vs `nbody-rust-safe`):** Both have strict IEEE FP (no fast-math), zero bounds checks in `advance`, and `noalias`. However, `rustc -C lto=fat` ran the full LTO pipeline, fully unrolling `for i in 0..5` + `for j in (i+1)..5` into 10 flat pairs and SLP-vectorizing them into 5 × `<2 x double> @llvm.sqrt.v2f64` + `fdiv <2 x double>`. `ksc` only ran `default<O3>` once with default `PassBuilderOptions`, leaving `advance` as a scalar `llvm.sqrt.f64` loop. Switching `ks_codegen` to `default<O3>,lto<O3>` with explicit `PassBuilderOptions` (`loop_vectorization`, `loop_slp_vectorization`, `loop_unrolling`, `loop_interleaving`) enabled `<2 x double> @llvm.sqrt.v2f64` SLP vectorization in `advance` (though the outer `for i in 0..5` still keeps a loop + scalar prolog instead of full 10-pair unrolling), lifting `nbody` from `0.7730×` to `0.8465×` and `spectral-norm` from `0.2959×` to `0.3452×` (`0.9999×` 1t).
+- Added `u8` primitive (`Ty::U8`, LLVM `i8`, unsigned ops, `to_*`/`wrapping_to_*`/`truncated_to_*` casts) and switched `bench/fannkuch-redux/ks/fannkuch-redux.ks` to `Array[u8, 16]`. All 8 tests in `stage1_nbody` and `stage1_bench` pass.
+- Added diagnostic-only `rust_safe_1t_s` / `x_times_rust_1t` columns (`RAYON_NUM_THREADS=1`) to `bench/run.ps1` and `bench/results/results.csv` (gates still use normal multi-threaded `Rust-safe`).
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, all gate ratios below 1.0× named explicitly):**
+  - `nbody` (`50000000`): KS `1.761291 s` vs `Rust-safe` `1.490889 s` (`Rust-best` `1.417763 s`) -> **`0.8465× Rust-safe`** (**`0.8465× Rust-safe-1t`**). Remaining gap: outer `for i in 0..5` not fully unrolled into 10 flat pairs.
+  - `spectral-norm` (`5500`): KS `0.973551 s` vs `Rust-safe` `0.336090 s` (`Rust-best` `0.268866 s`) -> **`0.3452× Rust-safe`** (**`0.9999× Rust-safe-1t`** vs `0.973470 s`). Gap vs gate is multi-threading (`rayon` vs single-threaded stage 1).
+  - `fannkuch-redux` (`12`): KS `24.692100 s` vs `Rust-safe` `4.977653 s` (`Rust-best` `2.548103 s`) -> **`0.2016× Rust-safe`** (**`1.0382× Rust-safe-1t`** vs `25.634974 s`). Gap vs gate is multi-threading (`rayon` vs single-threaded stage 1).
+
+### 2026-12-17: stage 1, milestone 2 — nbody rewrite, spectral-norm, and fannkuch-redux
+- Recorded three spec decisions in `docs/SPEC.md` and `docs/DECISIONS.md`: array literals `[a, b, c]` and `Array.filled(x)` (no `[x; n]`); `arg_i64`/`print_f64` as stage 1 temporary builtins; Rust-style contextual integer literal inference (`0..5` used as array index is `usize`).
+- Added `"target-cpu"` and `"target-features"` function attributes in `ks_codegen` before `default<O3>`, and rewrote `bench/nbody/ks/nbody.ks` in value-semantics style (`var bi = bodies[i]`, write back once).
+- Extended `ks_syntax`, `ks_sema`, and `ks_codegen` with `MethodCall` (`Array.filled(x)`, `.to_f64()`, `.to_usize()`, `.to_i64()`), `Str` literals (`print_str`, `print_i64_inline`), and contextual `for`-loop index inference (`0..5` -> `usize`).
+- Wrote `bench/spectral-norm/ks/spectral-norm.ks` and `bench/fannkuch-redux/ks/fannkuch-redux.ks` (both single-threaded; `mandelbrot` skipped until `par for` in stage 2). Added `crates/ksc/tests/stage1_bench.rs` (3 tests); all 8 stage 1 tests pass.
+- **Benchmarks (`hyperfine --warmup 3 --runs 10`, same run, all below 1.0× named explicitly):**
+  - `nbody` (`50000000`): KS `1.941180 s` vs `Rust-safe` `1.500613 s` (`Rust-best` `1.423318 s`) -> **`0.7730× Rust-safe`**. Cause: `advance` outer `for i in 0..5` loop is not fully unrolled by LLVM (unlike Rust's `split_at_mut` iterator).
+  - `spectral-norm` (`5500`): KS `1.153424 s` vs `Rust-safe` `0.341271 s` (`Rust-best` `0.267537 s`) -> **`0.2959× Rust-safe`**. Cause: `Rust-safe` uses `rayon` multi-threading; Stage 1 KS-Lang is single-threaded until `par for` in stage 2.
+  - `fannkuch-redux` (`12`): KS `26.793973 s` vs `Rust-safe` `5.259420 s` (`Rust-best` `2.130202 s`) -> **`0.1963× Rust-safe`**. Cause: `Rust-safe` uses `rayon` multi-threading and `[u8; 16]`; Stage 1 KS-Lang is single-threaded using `Array[usize, 16]` until `par for` and `u8` land.
+
+### 2026-12-17: stage 1, milestone 1 — n-body end-to-end
+- Added `crates/ks_syntax` (lexer with Go-style newline rule, extensible AST, LL(1) recursive-descent parser) and `crates/ks_sema` (type checker for `f64`/`i64`/`usize`/`bool`/`()`, `type` structs, `Array[T, N]`, `let`/`var` mutability, `inout` call-site `&x`, exclusivity checking, typed HIR).
+- Extended `crates/ks_codegen` (`lower.rs`) to lower `HirModule` to LLVM IR via `inkwell` with `noalias` on `inout` / aggregate `let` pointers, `llvm.sqrt.f64`, CLI `arg_i64`, `print_f64`/`print_i64`, and Windows `_setmode(1, _O_BINARY)` for byte-exact `\n` output.
+- Added `ksc build <file.ks> [-o <exe>] [--emit-llvm]` in `crates/ksc` with `ariadne` source diagnostics, and wired `bench/run.ps1` to auto-build `bench/<name>/ks/<name>.ks`.
+- **Library choices:**
+  - `logos 0.15` (lexer): fast DFA-based tokenizing with clean span tracking and minimal boilerplate.
+  - Hand-written recursive descent parser (instead of `chumsky`): keeps the Go-style newline rule, LL(1) grammar, and upcoming stage 1 constructs (`enum`, `match`, `impl`, traits, generics) simple to extend and debug.
+  - `ariadne 0.5` (diagnostics): readable Rust-style source-span error messages with zero custom rendering code.
+- **Tests:** added `crates/ksc/tests/stage1_nbody.rs` (5 tests: immutable `let` error, missing `&` error, exclusivity error, basic end-to-end program, and `nbody.ks` byte-exact match against `bench/nbody/expected.txt`) — all 5 pass.
+- **Benchmark (`nbody`, `N = 50000000`, `hyperfine --warmup 3 --runs 10`, same run):**
+  - `KS-Lang`: `1.951804 s` | `Rust-safe`: `1.503249 s` | `Rust-best` (ref): `1.419677 s`
+  - **Ratio:** **`0.7702× Rust-safe`** (below 1.0× / misses the 0.9× stage 1 target). Likely cause: in `advance`, `bodies[i]` and `bodies[j]` index the same `Array[Body, 5]` without disjointness proof (`i != j`), so LLVM reloads `bodies[i]` fields after stores to `bodies[j]`, whereas `Rust-safe` uses `split_at_mut` so `bi` and `bj` are distinct `&mut Body` (`noalias`) references kept in registers.
+
+### 2026-12-17: safe-vs-safe gates, targets not blockers, mandelbrot Rust-safe update
+- Removed remaining C baseline mentions from `docs/ROADMAP.md`, `docs/BENCH.md`, `docs/SCOPE.md`, and `AGENTS.md`.
+- Updated `docs/BENCH.md`, `docs/ROADMAP.md`, `docs/SCOPE.md`, and `AGENTS.md`: bench gates are targets, not blockers (missed gates are recorded in `docs/HANDOFF.md` and never stop development); gates compare safe KS-Lang against `Rust-safe` (`rust_safe_time / ks_time`), with `Rust-best` as reference only; input sizes target 1–10 s of `Rust-safe`.
+- Replaced non-English quotes in `docs/DECISIONS.md` with English and appended the two new decisions.
+- Updated `bench/mandelbrot/rust_safe/src/main.rs` to use the already-safe Benchmarks Game Rust #4 implementation (`F64x8` + `rayon`, no `unsafe`, no intrinsics), updated `bench/run.ps1` to compute `x_times_rust` against `Rust-safe`, and re-ran `mandelbrot`: `Rust-best` `0.402596 s`, `Rust-safe` `0.401058 s`.
+
+### 2026-12-17: stage 0 benchmark harness (gate passed)
+- Removed C baseline references from `docs/BENCH.md` and `docs/SCOPE.md`; recorded `"Benchmarks compare against Rust only; no C baseline"` in `docs/DECISIONS.md`.
+- Built `bench/` as a standalone Cargo workspace (`opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`, `-C target-cpu=native`) with `rust_best` and `rust_safe` for problems 1–4 (`nbody`, `spectral-norm`, `fannkuch-redux`, `mandelbrot` from Benchmarks Game with BSD-3 headers and reference outputs) and problem 8 (`aliasing-kernel`, documented in `docs/BENCH.md` §2), plus `bench/<name>/ks/` slots for stage 1.
+- **Choices:**
+  - *Problem 8 shape:* 100,000-node / 400,000-edge graph relaxation updating two endpoints `(u, v)` per edge — `Rust-safe` uses `Vec<RefCell<Node>>` (loses `noalias` via `UnsafeCell` and pays borrow-flag checks) while `Rust-best` uses `unsafe` disjoint `&mut Node` pointers.
+  - *Harness language:* PowerShell (`bench/run.ps1`) — zero extra Rust compile dependencies and integrates directly with `scripts/devenv.ps1` and `hyperfine 2.0.0` on Windows.
+  - *Input sizes:* Benchmarks Game standard sizes for 1–4 (`50000000`, `5500`, `12`, `16000`), and `1000` iterations for problem 8 (2.62 s `Rust-best`, inside the 1–10 s target; recorded in `docs/BENCH.md` §4).
+- **Stage 0 gate result (`BENCH.md` §3):** PASSED. All 5 problems built, passed byte-exact output checks, ran interleaved in `hyperfine --warmup 3 --runs 10`, and wrote medians to `bench/results/results.csv`:
+  - `nbody` (`50000000`): `Rust-best` 1.427511 s, `Rust-safe` 1.502793 s
+  - `spectral-norm` (`5500`): `Rust-best` 0.274010 s, `Rust-safe` 0.348996 s
+  - `fannkuch-redux` (`12`): `Rust-best` 2.177395 s, `Rust-safe` 5.861646 s
+  - `mandelbrot` (`16000`): `Rust-best` 0.733179 s, `Rust-safe` 2.313308 s
+  - `aliasing-kernel` (`1000`): `Rust-best` 2.620542 s, `Rust-safe` 3.764464 s
+
+### 2026-12-17: reconcile DECISIONS, SCOPE, BENCH, ROADMAP, SPEC, AGENTS
+- Applied item 8 (`Copyable` trait for `.copy()`, no `Clone`) from `docs/DECISIONS.md` to `docs/SPEC.md` and deleted the "Spec additions not yet in SPEC.md" section from `docs/DECISIONS.md`.
+- Reconciled `docs/SCOPE.md` against `docs/SPEC.md` and `docs/BENCH.md`: `Vec[T, N]` (spelling decided in stage 3, instead of `Simd[T, N]`), `Slice[T]` / `SliceMut[T]` for `list[a..b]`, and stage gates pointing to `docs/BENCH.md`.
+- Reconciled `docs/ROADMAP.md` against `docs/BENCH.md` (stage 0–5 gates, problem list 1–12, data-parallel group `2, 4, 11, 12`, `Rust-best` gate baseline, 10 runs with `hyperfine --warmup 3`).
+- Updated `AGENTS.md` to list all docs, reference `docs/DECISIONS.md` reopening rules, and state that stage gates follow `docs/BENCH.md`.
+- Updated `docs/HANDOFF.md` to align next steps and open questions with `docs/BENCH.md`.
+
+### 2026-12-17: spec decisions (types, slices, receivers, Drop, defer/errdefer, FFI)
+- Updated `docs/SPEC.md` with confirmed decisions: `i32` in closure examples (no `Int`); lowercase `Copy` primitive types (`i8`–`i128`, `u8`–`u128`, `isize`/`usize`, `f32`/`f64` with `@relaxed`, `bool`, `char`, `()`), `Array[T, N]`, tuples `(A, B)`, and literal defaults (`i64`, `f64`); second-class `Slice[T]`, `SliceMut[T]`, and `Str` (struct fields use `String`); method receiver conventions (`self`, `inout self`, `sink self`) and `list.push(x)` without `&`; `Drop` destructors (reverse declaration order, not `Copy`); `defer` and `errdefer` semantics; stage 2 FFI (`extern "C" fn` inside `unsafe`, `@export("name")`).
+- Removed the `defer` open question from `docs/HANDOFF.md` and updated remaining proposals.
+- Added `GEMINI.md` at the repo root directing Gemini to follow `AGENTS.md`.
+
+### 2026-12-17: spec sync to rev 22
+- Synced `docs/SPEC.md` to the owner's spec doc rev 22, read directly: memory items 12 (structured concurrency), 13 (regions and parallelism) and 15 (cache layout, stage 3); new sections §9 Async (with Io names and backends), §10 Strings, §11 Closures and §12 Research references; §13 lists the remaining benchmark-decided details. The region example now follows the source (`Tree.new() in r`). Closure examples use `i32` where the source writes `Int`.
+- Fixed contradictions: DESIGN async row; ROADMAP stages 1, 2, 3 and 5 (Io backends, SSO and cache-layout benchmarks, WasiIo); AGENTS.md (open items are closed).
+- Extended `.gitignore`.
+
+### 2026-12-17: stage 0 setup
+- Created the repo (`git init`, public GitHub `officialjaykoo/ks-lang`), a Cargo workspace with `crates/ksc` (CLI) and `crates/ks_codegen` (LLVM via inkwell), plus `scripts/devenv.{ps1,sh}`.
+- Wrote DESIGN, SPEC, ROADMAP, SETUP, HANDOFF and AGENTS from the owner's two Korean docs and decision list.
+- Chose LLVM 23.1 because it is current and matches rustc 1.99's LLVM 23.1.1. Chose inkwell 0.11 for typed builders and LLVM 23 support, with llvm-sys as the escape hatch. Chose MSYS2 MINGW64 because it needs no admin and uses the same msvcrt CRT as Rust's GNU target.
+- Installed MSYS2 (2026-12-16 base, checksum verified) with llvm, clang, lld and gcc; installed hyperfine via winget (user scope).
+- The smoke test passes.

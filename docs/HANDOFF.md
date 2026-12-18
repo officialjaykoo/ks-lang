@@ -1,13 +1,13 @@
 # Handoff
 
-Each session overwrites "Current state", "Stage plan", "Open questions for J", and "Known issues", replaces the single latest session entry below, and adds the full entry to the top of `docs/HISTORY.md`. `HANDOFF.md` must not grow over time.
+Each session overwrites "Current state", "Stage plan", "Open questions for J", and "Known issues", replaces the single latest session entry below, and adds the full entry to the top of the current stage's history file (see `docs/HISTORY.md`, currently `docs/history/stage3.md`). `HANDOFF.md` must not grow over time.
 
 ## Current state (2026-12-19)
 
 - **Rust-style bitwise operators — DONE (2026-12-19, awaiting owner test/push):** Added `& | ^ << >>`, compound `&= |= ^= <<= >>=`, unary `!` on integers (bitwise not) + `bool`, Rust precedence, masked shift amounts (`amt & (bit_width - 1)`), mixed-type shift RHS, arithmetic/logical `>>`, and prelude traits `BitAnd`/`BitOr`/`BitXor`/`Shl`/`Shr`/`Not` (`crates/ksc/tests/bitwise_ops.rs`, `docs/SPEC.md`, `docs/guide/08-traits-and-operators.md`).
 - **Stage 3.6 (`par-sort` + `ipnsort` + AVX2 SIMD sort) — IN PROGRESS (2026-12-19):**
   - **`par-sort` fixed via `ipnsort`:** Ported Rust's `ipnsort` (`core::slice::sort::unstable`, MIT/Apache-2.0) into `std/sort.ks` and replaced `flat.push(0u64)` with `List[T].filled`, bringing 60M `u64` `par-sort` 1t from `0.5681×` up to `~0.99×` (`sort_unstable` `718–719 ms`).
-  - **AVX2 SIMD sort kept off by default (`std/sort_simd.ks`):** Added prelude-only compile-time-gated AVX2 builtins (`5f97ea1`), fixed Linux ELF PIE linking with `RelocMode::PIC` (`ccadc45`), and ported Intel `x86-simd-sort` (BSD-3-Clause) 64-/32-bit AVX2 quicksort (4×-unrolled partition, `vmovmskpd`/`vmovmskps`, zero `memcpy`, in-register bitonic networks up to 64/128). On `i3-1315U` (AVX2 only, no AVX-512), AVX2 sort tied `ipnsort` (`704–719 ms` vs `718–719 ms`). Moved the AVX2 sort to `std/sort_simd.ks` reachable only through internal `__avx2_sort_*` entrypoints verified by `stage3_simd_builtins`, kept default `sort_unstable` on `ipnsort`, and deferred default-enabling AVX2/AVX-512 sort in `docs/ROADMAP.md` until it beats `ipnsort` by `>= 5%` on a measured CPU (ARM NEON also deferred to macOS/ARM).
+  - **AVX2 SIMD sort kept off by default (`std/sort_simd.ks`):** Added prelude-only compile-time-gated AVX2 builtins (`5f97ea1`), fixed Linux ELF PIE linking with `RelocMode::PIC` (`ccadc45`), and ported Intel `x86-simd-sort` (BSD-3-Clause) 64-/32-bit AVX2 quicksort (4×-unrolled partition, `vmovmskpd`/`vmovmskps`, zero `memcpy`, in-register bitonic networks up to 64/128). On `i3-1315U` (AVX2 only, no AVX-512), AVX2 sort tied `ipnsort` (`704–719 ms` vs `718–719 ms`). Moved the AVX2 sort to `std/sort_simd.ks` reachable only through internal `__avx2_sort_*` entrypoints verified by `simd_sort`, kept default `sort_unstable` on `ipnsort`, and deferred default-enabling AVX2/AVX-512 sort in `docs/ROADMAP.md` until it beats `ipnsort` by `>= 5%` on a measured CPU (ARM NEON also deferred to macOS/ARM).
   - **Next in Stage 3.6:** `graph-bfs` above `0.90×` + guaranteed bounds-check elimination where a loop range proves the index in range; `nbody` also remains open below the `0.90×` floor.
 - **Stage 3.5 (Region multi-thread) — DONE (2026-12-19):** fair per-node `binary-trees` `1.1338×` 1t clean (`2.023 s` vs `Rust-safe` `2.294 s`, σ `4.1%`), `1.1586×` 6t noisy.
 - **Error catalog split into per-code pages (`docs/errors/E0001.md`–`E0037.md`) — DONE.**
@@ -18,7 +18,7 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
 
 - **Stage 3 — Edge proof** (verdict at 1 thread; targets: general problems 1t geomean `>= 0.95×`, edge problems each `>= 1.1×` and geomean `>= 1.2×`, no problem below `0.90×`; problem 8 `matmul` has no special target beyond general targets):
   - **3.1 Aliasing** — DONE (`struct-buffers` 15: `1.5831×` 1t clean, `1.1097×` 6t clean).
-  - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `stage3_hidden_copy_audit` + M4 borrow-lock hardening).
+  - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `hidden_copy_audit` + M4 borrow-lock hardening).
   - **3.3 Relaxed float + `vector for`** — DONE (`spectral-norm` 2: `1.5961×` 1t clean; `float-reduce` 17: `4.5741×` 1t clean / `0.97×` vs FMA `Rust-best`; `mandelbrot` 7: `1.0132×` 1t clean vs restored BG #4 `F64x8`).
   - **3.4 `@soa`** — DONE (`particles` 16: `2.0216×` 1t clean, `1.13×` faster than manual-SoA `Rust-best`).
   - **3.5 Region multi-thread** — DONE (per-worker regions, `E0033`/`E0035`, direct-address `RegionId[T]`, mask-aligned `bump_alloc` + cold `bump_alloc_slow`, fair per-node `binary-trees` `1.1338×` 1t clean / `1.1586×` 6t noisy).
@@ -51,4 +51,4 @@ None currently. (SPEC syntax proposals, MIT license, and `TaskGroup.start` vs `g
 - **Sema, traits, comptime & codegen (`crates/ks_sema/src/{std/core.ks,comptime.rs,check/{prelude.rs,traits.rs,exprs.rs,stmts.rs}}`, `crates/ks_codegen/src/lower/{exprs.rs,control.rs,vec_for.rs}`):** Added prelude traits `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Not`; unary `!` on integers and `bool`; `& | ^` on integers and `bool`; mixed-type integer shift amounts masked by `bit_width - 1` (never LLVM poison); arithmetic/logical `>>` for signed/unsigned. Existing `bit_*`/`shl`/`shr` methods kept untouched.
 - **Tests & docs (`crates/ksc/tests/bitwise_ops.rs`, `docs/SPEC.md`, `docs/guide/08-traits-and-operators.md`):** Added `bitwise_ops.rs` (all tests print results so LLVM cannot DCE them) and updated `SPEC.md` and guide chapter 8.
 
-Older session entries are archived in `docs/HISTORY.md`.
+Older session entries are archived by stage in `docs/history/` (indexed in `docs/HISTORY.md`).
