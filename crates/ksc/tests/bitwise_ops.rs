@@ -377,3 +377,44 @@ fn main() {
     );
     assert_eq!(out, "6 8 14 48 6 4294967283 6 165");
 }
+
+#[test]
+fn rem_assign_and_user_type_compound_assign() {
+    let out = run_ks(
+        "rem_and_user_compound",
+        r#"
+type Acc { v: u32 }
+
+impl Add for Acc {
+    fn add(self, rhs: Self) -> Self { Acc(v: self.v + rhs.v) }
+}
+
+impl BitXor for Acc {
+    fn bitxor(self, rhs: Self) -> Self { Acc(v: self.v ^ rhs.v) }
+}
+
+fn main() {
+    let io = BlockingIo.new()
+
+    var u32v: u32 = 29u32
+    u32v %= 6u32
+    var u64v: u64 = 100u64
+    u64v %= 7u64
+    var i32v: i32 = -29i32
+    i32v %= 6i32
+    var i64v: i64 = 47i64
+    i64v %= 10i64
+
+    var a = Acc(v: 0b1100u32)
+    a ^= Acc(v: 0b1010u32)
+    let after_xor = a.v
+    a += Acc(v: 10u32)
+    let after_add = a.v
+
+    let line = f"{u32v} {u64v} {i32v} {i64v} {after_xor} {after_add}".to_string()
+    io.println(line.as_str())
+}
+"#,
+    );
+    assert_eq!(out, "5 2 -5 7 6 16");
+}

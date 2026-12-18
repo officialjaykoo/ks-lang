@@ -304,6 +304,7 @@ impl<'a> ComptimeEval<'a> {
                         AssignOp::SubAssign => BinOp::Sub,
                         AssignOp::MulAssign => BinOp::Mul,
                         AssignOp::DivAssign => BinOp::Div,
+                        AssignOp::RemAssign => BinOp::Rem,
                         AssignOp::BitAndAssign => BinOp::BitAnd,
                         AssignOp::BitOrAssign => BinOp::BitOr,
                         AssignOp::BitXorAssign => BinOp::BitXor,

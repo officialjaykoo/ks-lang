@@ -360,7 +360,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if !matches!(target.kind, HirPlaceKind::Local(_)) {
                     return false;
                 }
-                if *op == AssignOp::DivAssign && !target.ty.is_float() {
+                if matches!(op, AssignOp::DivAssign | AssignOp::RemAssign) && !target.ty.is_float() {
                     return false;
                 }
                 Self::expr_is_trap_free_for_hoist(value)
@@ -957,6 +957,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 AssignOp::SubAssign => self.builder.build_float_sub(l, r, "vfsub"),
                 AssignOp::MulAssign => self.builder.build_float_mul(l, r, "vfmul"),
                 AssignOp::DivAssign => self.builder.build_float_div(l, r, "vfdiv"),
+                AssignOp::RemAssign => self.builder.build_float_rem(l, r, "vfrem"),
                 _ => unreachable!(),
             }
             .map_err(b_err)?;
@@ -973,6 +974,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         self.builder.build_int_unsigned_div(l, safe_r, "vudiv")
                     } else {
                         self.builder.build_int_signed_div(l, safe_r, "vsdiv")
+                    }
+                }
+                AssignOp::RemAssign => {
+                    let safe_r = self.mask_int_divisor(ty, r, vctx)?;
+                    if ty.is_unsigned_int() {
+                        self.builder.build_int_unsigned_rem(l, safe_r, "vurem")
+                    } else {
+                        self.builder.build_int_signed_rem(l, safe_r, "vsrem")
                     }
                 }
                 AssignOp::BitAndAssign => self.builder.build_and(l, r, "vband"),

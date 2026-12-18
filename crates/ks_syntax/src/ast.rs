@@ -205,6 +205,7 @@ pub enum AssignOp {
     SubAssign,
     MulAssign,
     DivAssign,
+    RemAssign,
     BitAndAssign,
     BitOrAssign,
     BitXorAssign,

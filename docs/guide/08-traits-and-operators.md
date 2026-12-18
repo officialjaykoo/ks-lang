@@ -104,11 +104,12 @@ fn test_operator_traits() {
 
 ## Bitwise operators
 
-KS-Lang supports Rust-style bitwise operators (`&`, `|`, `^`, `<<`, `>>`, unary `!`, and compound `&=`, `|=`, `^=`, `<<=`, `>>=`) with Rust precedence: `* / %` above `+ -` above `<< >>` above `&` above `^` above `|` above comparisons (`==`, `!=`, `<`, ...) above `&&` above `||`.
+KS-Lang supports Rust-style bitwise operators (`&`, `|`, `^`, `<<`, `>>`, unary `!`, and compound `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) with Rust precedence: `* / %` above `+ -` above `<< >>` above `&` above `^` above `|` above comparisons (`==`, `!=`, `<`, ...) above `&&` above `||`.
 
 - `&`, `|`, `^`, and unary `!` work on all integer types and `bool`.
 - `<<` and `>>` accept any integer type as the shift amount, mask the amount by `bit_width - 1`, and use arithmetic right shift on signed integers and logical right shift on unsigned integers.
 - `&` as a binary operator is infix-only, so call-site mutation marks (`f(&x, a & b)`) remain unambiguous.
+- Compound assignments (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) also work on user types implementing the corresponding operator trait (`a op= b` desugars to `a = a op b`).
 
 ```ks
 type Mask { bits: u32 }
@@ -135,9 +136,11 @@ fn test_bitwise_operators() {
     flags |= 0xA0u32
     flags ^= 0xFFu32
     flags <<= 1u8
-    assert(flags == 160u32)
+    flags %= 100u32
+    assert(flags == 60u32)
 
-    let m = Mask(bits: 0b1100u32) ^ Mask(bits: 0b1010u32)
+    var m = Mask(bits: 0b1100u32)
+    m ^= Mask(bits: 0b1010u32)
     assert(m.bits == 0b0110u32)
     let inv = !Mask(bits: 0u32)
     assert(inv.bits == 4294967295u32)

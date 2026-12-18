@@ -138,6 +138,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 AssignOp::SubAssign => self.builder.build_float_sub(l, r, "fsub"),
                 AssignOp::MulAssign => self.builder.build_float_mul(l, r, "fmul"),
                 AssignOp::DivAssign => self.builder.build_float_div(l, r, "fdiv"),
+                AssignOp::RemAssign => self.builder.build_float_rem(l, r, "frem"),
                 _ => unreachable!(),
             }
             .map_err(b_err)?;
@@ -155,6 +156,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         self.builder.build_int_unsigned_div(l, r, "udiv")
                     } else {
                         self.builder.build_int_signed_div(l, r, "sdiv")
+                    }
+                }
+                AssignOp::RemAssign => {
+                    if target.ty.is_unsigned_int() {
+                        self.builder.build_int_unsigned_rem(l, r, "urem")
+                    } else {
+                        self.builder.build_int_signed_rem(l, r, "srem")
                     }
                 }
                 AssignOp::BitAndAssign => self.builder.build_and(l, r, "band"),

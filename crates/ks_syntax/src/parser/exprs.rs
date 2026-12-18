@@ -183,6 +183,7 @@ impl Parser {
                     TokenKind::MinusEq => Some(AssignOp::SubAssign),
                     TokenKind::StarEq => Some(AssignOp::MulAssign),
                     TokenKind::SlashEq => Some(AssignOp::DivAssign),
+                    TokenKind::PercentEq => Some(AssignOp::RemAssign),
                     TokenKind::AmpEq => Some(AssignOp::BitAndAssign),
                     TokenKind::PipeEq => Some(AssignOp::BitOrAssign),
                     TokenKind::CaretEq => Some(AssignOp::BitXorAssign),

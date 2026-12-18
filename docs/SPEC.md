@@ -59,7 +59,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=` | `Eq`, `Ord` |
 | Logical AND | `&&` | Short-circuiting on `bool` |
 | Logical OR | `||` | Short-circuiting on `bool` |
-| Assignment | `=`, `+=`, `-=`, `*=`, `/=`, `&=`, `|=`, `^=`, `<<=`, `>>=` | Statement-level only (not expressions) |
+| Assignment | `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` | Statement-level only (not expressions); on user types, `a op= b` desugars to `a = a op b` via the matching operator trait |
 
 **Rules**
 

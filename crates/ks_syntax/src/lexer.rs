@@ -133,6 +133,8 @@ pub enum RawToken {
     StarEq,
     #[token("/=")]
     SlashEq,
+    #[token("%=")]
+    PercentEq,
     #[token("&=")]
     AmpEq,
     #[token("|=")]
@@ -265,6 +267,7 @@ pub enum TokenKind {
     MinusEq,
     StarEq,
     SlashEq,
+    PercentEq,
     AmpEq,
     PipeEq,
     CaretEq,
@@ -510,6 +513,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             RawToken::MinusEq => TokenKind::MinusEq,
             RawToken::StarEq => TokenKind::StarEq,
             RawToken::SlashEq => TokenKind::SlashEq,
+            RawToken::PercentEq => TokenKind::PercentEq,
             RawToken::AmpEq => TokenKind::AmpEq,
             RawToken::PipeEq => TokenKind::PipeEq,
             RawToken::CaretEq => TokenKind::CaretEq,

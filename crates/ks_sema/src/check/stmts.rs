@@ -4,7 +4,9 @@ use ks_syntax::{AssignOp, BinOp, Block, Expr, ExprKind, Stmt, StmtKind};
 
 use crate::hir::*;
 
+use super::modules::PRELUDE_MOD;
 use super::moves::place_root_local;
+use super::traits::binop_operator_trait;
 use super::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
@@ -214,105 +216,191 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.check_not_borrow_locked(root, target.span)?;
                 }
                 let is_shift_assign = matches!(op, AssignOp::ShlAssign | AssignOp::ShrAssign);
-                let val = if is_shift_assign {
+                let is_user_compound = *op != AssignOp::Assign
+                    && matches!(place.ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Str);
+                let val = if is_shift_assign && place.ty.is_int() {
                     self.check_expr(value, None)?
                 } else {
                     self.check_expr(value, Some(&place.ty))?
                 };
                 let val = self.consume_if_non_copy(val)?;
-                match op {
-                    AssignOp::Assign => {
-                        if val.ty != place.ty {
-                            return Err(err(
-                                format!(
-                                    "assignment type mismatch: expected `{}`, found `{}`",
-                                    place.ty.display(&self.mono.structs, &self.mono.enums),
-                                    val.ty.display(&self.mono.structs, &self.mono.enums)
-                                ),
-                                value.span,
-                            ));
+                if is_user_compound {
+                    if val.ty != place.ty {
+                        return Err(err(
+                            format!(
+                                "assignment type mismatch: expected `{}`, found `{}`",
+                                place.ty.display(&self.mono.structs, &self.mono.enums),
+                                val.ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            value.span,
+                        ));
+                    }
+                    let bin_op = match op {
+                        AssignOp::AddAssign => BinOp::Add,
+                        AssignOp::SubAssign => BinOp::Sub,
+                        AssignOp::MulAssign => BinOp::Mul,
+                        AssignOp::DivAssign => BinOp::Div,
+                        AssignOp::RemAssign => BinOp::Rem,
+                        AssignOp::BitAndAssign => BinOp::BitAnd,
+                        AssignOp::BitOrAssign => BinOp::BitOr,
+                        AssignOp::BitXorAssign => BinOp::BitXor,
+                        AssignOp::ShlAssign => BinOp::Shl,
+                        AssignOp::ShrAssign => BinOp::Shr,
+                        AssignOp::Assign => unreachable!(),
+                    };
+                    let (trait_name, method_name, _, _) =
+                        binop_operator_trait(bin_op).expect("compound op maps to operator trait");
+                    let trait_key = (PRELUDE_MOD, trait_name.to_string());
+                    let Some((fid, _)) = self.mono.instantiate_trait_method(
+                        &trait_key,
+                        &place.ty,
+                        method_name,
+                        Vec::new(),
+                        stmt.span,
+                    )?
+                    else {
+                        return Err(err(
+                            format!(
+                                "compound assignment `{op:?}` is not implemented for `{}` (implement trait `{trait_name}`)",
+                                place.ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            stmt.span,
+                        ));
+                    };
+                    let val_taint = self.expr_region_taint(&val);
+                    let target_decl_region = self.place_decl_region(&place);
+                    if val_taint > target_decl_region {
+                        return Err(err(
+                            format!(
+                                "region escape: cannot assign value of type `{}` allocated in an inner region to `{}` declared outside that region",
+                                val.ty.display(&self.mono.structs, &self.mono.enums),
+                                self.locals[root].name
+                            ),
+                            value.span,
+                        ));
+                    }
+                    if val_taint > 0 && !matches!(place.kind, HirPlaceKind::DerefCapture(_)) {
+                        self.local_region_taint[root] =
+                            self.local_region_taint[root].max(val_taint);
+                    }
+                    let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
+                    let call_expr = HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Fn(fid),
+                            args: vec![
+                                HirArg::Value(HirExpr {
+                                    kind: HirExprKind::Place(place.clone()),
+                                    ty: place.ty.clone(),
+                                    span: target.span,
+                                }),
+                                HirArg::Value(val),
+                            ],
+                        },
+                        ty: ret_ty,
+                        span: stmt.span,
+                    };
+                    out.push(HirStmt::Assign {
+                        target: place,
+                        op: AssignOp::Assign,
+                        value: call_expr,
+                    });
+                } else {
+                    match op {
+                        AssignOp::Assign => {
+                            if val.ty != place.ty {
+                                return Err(err(
+                                    format!(
+                                        "assignment type mismatch: expected `{}`, found `{}`",
+                                        place.ty.display(&self.mono.structs, &self.mono.enums),
+                                        val.ty.display(&self.mono.structs, &self.mono.enums)
+                                    ),
+                                    value.span,
+                                ));
+                            }
+                        }
+                        AssignOp::AddAssign
+                        | AssignOp::SubAssign
+                        | AssignOp::MulAssign
+                        | AssignOp::DivAssign
+                        | AssignOp::RemAssign => {
+                            if !place.ty.is_numeric() {
+                                return Err(err(
+                                    "compound assignment requires a numeric type",
+                                    stmt.span,
+                                ));
+                            }
+                            if val.ty != place.ty {
+                                return Err(err(
+                                    format!(
+                                        "assignment type mismatch: expected `{}`, found `{}`",
+                                        place.ty.display(&self.mono.structs, &self.mono.enums),
+                                        val.ty.display(&self.mono.structs, &self.mono.enums)
+                                    ),
+                                    value.span,
+                                ));
+                            }
+                        }
+                        AssignOp::BitAndAssign | AssignOp::BitOrAssign | AssignOp::BitXorAssign => {
+                            if !place.ty.is_int() && place.ty != Ty::Bool {
+                                return Err(err(
+                                    "bitwise compound assignment requires an integer or `bool` type",
+                                    stmt.span,
+                                ));
+                            }
+                            if val.ty != place.ty {
+                                return Err(err(
+                                    format!(
+                                        "assignment type mismatch: expected `{}`, found `{}`",
+                                        place.ty.display(&self.mono.structs, &self.mono.enums),
+                                        val.ty.display(&self.mono.structs, &self.mono.enums)
+                                    ),
+                                    value.span,
+                                ));
+                            }
+                        }
+                        AssignOp::ShlAssign | AssignOp::ShrAssign => {
+                            if !place.ty.is_int() {
+                                return Err(err(
+                                    "shift compound assignment requires an integer target",
+                                    stmt.span,
+                                ));
+                            }
+                            if !val.ty.is_int() {
+                                return Err(err(
+                                    format!(
+                                        "shift amount must be an integer, found `{}`",
+                                        val.ty.display(&self.mono.structs, &self.mono.enums)
+                                    ),
+                                    value.span,
+                                ));
+                            }
                         }
                     }
-                    AssignOp::AddAssign
-                    | AssignOp::SubAssign
-                    | AssignOp::MulAssign
-                    | AssignOp::DivAssign => {
-                        if !place.ty.is_numeric() {
-                            return Err(err(
-                                "compound assignment requires a numeric type",
-                                stmt.span,
-                            ));
-                        }
-                        if val.ty != place.ty {
-                            return Err(err(
-                                format!(
-                                    "assignment type mismatch: expected `{}`, found `{}`",
-                                    place.ty.display(&self.mono.structs, &self.mono.enums),
-                                    val.ty.display(&self.mono.structs, &self.mono.enums)
-                                ),
-                                value.span,
-                            ));
-                        }
+                    let val_taint = self.expr_region_taint(&val);
+                    let target_decl_region = self.place_decl_region(&place);
+                    if val_taint > target_decl_region {
+                        return Err(err(
+                            format!(
+                                "region escape: cannot assign value of type `{}` allocated in an inner region to `{}` declared outside that region",
+                                val.ty.display(&self.mono.structs, &self.mono.enums),
+                                self.locals[root].name
+                            ),
+                            value.span,
+                        ));
                     }
-                    AssignOp::BitAndAssign | AssignOp::BitOrAssign | AssignOp::BitXorAssign => {
-                        if !place.ty.is_int() && place.ty != Ty::Bool {
-                            return Err(err(
-                                "bitwise compound assignment requires an integer or `bool` type",
-                                stmt.span,
-                            ));
-                        }
-                        if val.ty != place.ty {
-                            return Err(err(
-                                format!(
-                                    "assignment type mismatch: expected `{}`, found `{}`",
-                                    place.ty.display(&self.mono.structs, &self.mono.enums),
-                                    val.ty.display(&self.mono.structs, &self.mono.enums)
-                                ),
-                                value.span,
-                            ));
-                        }
+                    if val_taint > 0 && !matches!(place.kind, HirPlaceKind::DerefCapture(_)) {
+                        self.local_region_taint[root] =
+                            self.local_region_taint[root].max(val_taint);
                     }
-                    AssignOp::ShlAssign | AssignOp::ShrAssign => {
-                        if !place.ty.is_int() {
-                            return Err(err(
-                                "shift compound assignment requires an integer target",
-                                stmt.span,
-                            ));
-                        }
-                        if !val.ty.is_int() {
-                            return Err(err(
-                                format!(
-                                    "shift amount must be an integer, found `{}`",
-                                    val.ty.display(&self.mono.structs, &self.mono.enums)
-                                ),
-                                value.span,
-                            ));
-                        }
+                    if is_direct_reinit {
+                        self.moved[root] = false;
                     }
+                    out.push(HirStmt::Assign {
+                        target: place,
+                        op: *op,
+                        value: val,
+                    });
                 }
-                let val_taint = self.expr_region_taint(&val);
-                let target_decl_region = self.place_decl_region(&place);
-                if val_taint > target_decl_region {
-                    return Err(err(
-                        format!(
-                            "region escape: cannot assign value of type `{}` allocated in an inner region to `{}` declared outside that region",
-                            val.ty.display(&self.mono.structs, &self.mono.enums),
-                            self.locals[root].name
-                        ),
-                        value.span,
-                    ));
-                }
-                if val_taint > 0 && !matches!(place.kind, HirPlaceKind::DerefCapture(_)) {
-                    self.local_region_taint[root] = self.local_region_taint[root].max(val_taint);
-                }
-                if is_direct_reinit {
-                    self.moved[root] = false;
-                }
-                out.push(HirStmt::Assign {
-                    target: place,
-                    op: *op,
-                    value: val,
-                });
             }
             StmtKind::For {
                 var,
