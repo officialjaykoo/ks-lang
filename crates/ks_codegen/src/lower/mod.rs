@@ -397,6 +397,7 @@ pub fn build_module<'ctx>(
         loop_stack: Vec::new(),
         loop_upper_bounds: HashMap::new(),
         list_param_alias_md: HashMap::new(),
+        all_list_elem_scopes_md: None,
         alias_scope_md_kind: ctx.get_kind_id("alias.scope"),
         noalias_md_kind: ctx.get_kind_id("noalias"),
     };
@@ -466,9 +467,15 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) cur_sret_ptr: Option<PointerValue<'ctx>>,
     pub(super) loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     pub(super) loop_upper_bounds: HashMap<usize, u64>,
-    /// Proven-exclusive `List[T]` parameter alias metadata: `local_id -> (alias.scope list, noalias list)`.
-    pub(super) list_param_alias_md:
-        HashMap<usize, (inkwell::values::MetadataValue<'ctx>, inkwell::values::MetadataValue<'ctx>)>,
+    /// Proven-exclusive `List[T]` parameter / struct-field alias metadata:
+    /// `AliasRoot -> (alias.scope list, noalias list)`.
+    pub(super) list_param_alias_md: HashMap<
+        AliasRoot,
+        (inkwell::values::MetadataValue<'ctx>, inkwell::values::MetadataValue<'ctx>),
+    >,
+    /// Combined scope list of all proven-exclusive `List[T]` element buffers in the current fn
+    /// (used as `!noalias` on `List` header `{ ptr, len }` loads so element stores never clobber headers).
+    pub(super) all_list_elem_scopes_md: Option<inkwell::values::MetadataValue<'ctx>>,
     pub(super) alias_scope_md_kind: u32,
     pub(super) noalias_md_kind: u32,
 }
@@ -567,41 +574,62 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         if f.is_c_abi || f.export_name.is_some() || f.has_shared_ref_param {
             return;
         }
-        // Collect `List[T]` parameters that are proven non-aliasing and not whole-list reassigned.
+        // Collect `List[T]` parameters and `List[T]` fields of struct parameters that are
+        // proven non-aliasing and never whole-list reassigned.
         let mut reassigned = std::collections::HashSet::new();
-        collect_reassigned_locals(&f.body, &mut reassigned);
+        collect_reassigned_roots(&f.body, &mut reassigned);
 
-        let mut list_params: Vec<usize> = Vec::new();
+        let mut list_roots: Vec<AliasRoot> = Vec::new();
         for p in &f.params {
-            if reassigned.contains(&p.local_id) {
+            if reassigned.contains(&AliasRoot::Param(p.local_id)) {
                 continue;
             }
-            if let Ty::Struct(sid) = &p.ty
-                && self.hir.structs[*sid].name.starts_with("List__")
-                && !ty_can_alias(&p.ty, self.hir)
-            {
-                list_params.push(p.local_id);
+            if ty_can_alias(&p.ty, self.hir) {
+                continue;
+            }
+            if let Ty::Struct(sid) = &p.ty {
+                let sdef = &self.hir.structs[*sid];
+                if sdef.name.starts_with("List__") {
+                    list_roots.push(AliasRoot::Param(p.local_id));
+                } else {
+                    for (fi, (_, fty)) in sdef.fields.iter().enumerate() {
+                        let root = AliasRoot::ParamField(p.local_id, fi);
+                        if reassigned.contains(&root) {
+                            continue;
+                        }
+                        if let Ty::Struct(fsid) = fty
+                            && self.hir.structs[*fsid].name.starts_with("List__")
+                            && !ty_can_alias(fty, self.hir)
+                        {
+                            list_roots.push(root);
+                        }
+                    }
+                }
             }
         }
-        if list_params.len() < 2 {
+        if list_roots.len() < 2 {
             return;
         }
 
-        // Build one LLVM alias.scope domain + one distinct scope MDNode per proven-exclusive List param.
-        // Self-referencing distinct domain node: `!D = !{!D, !"ks.list.params.<fn>"}` via unique string.
+        // Build one LLVM alias.scope domain + one distinct scope MDNode per proven-exclusive List root.
         let dom_name = self.ctx.metadata_string(&format!("ks.list.domain.{}", f.name));
         let domain = self.ctx.metadata_node(&[dom_name.into()]);
-        let scopes: Vec<inkwell::values::MetadataValue<'ctx>> = list_params
+        let scopes: Vec<inkwell::values::MetadataValue<'ctx>> = list_roots
             .iter()
-            .map(|&lid| {
+            .enumerate()
+            .map(|(i, _)| {
                 let sname = self
                     .ctx
-                    .metadata_string(&format!("ks.list.param.{}.{}", f.name, lid));
+                    .metadata_string(&format!("ks.list.root.{}.{}", f.name, i));
                 self.ctx.metadata_node(&[sname.into(), domain.into()])
             })
             .collect();
 
-        for (i, &lid) in list_params.iter().enumerate() {
+        let all_scopes: Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> =
+            scopes.iter().map(|s| (*s).into()).collect();
+        self.all_list_elem_scopes_md = Some(self.ctx.metadata_node(&all_scopes));
+
+        for (i, &root) in list_roots.iter().enumerate() {
             let my_scope_list = self.ctx.metadata_node(&[scopes[i].into()]);
             let other_scopes: Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> = scopes
                 .iter()
@@ -611,7 +639,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .collect();
             let noalias_list = self.ctx.metadata_node(&other_scopes);
             self.list_param_alias_md
-                .insert(lid, (my_scope_list, noalias_list));
+                .insert(root, (my_scope_list, noalias_list));
         }
     }
 
@@ -623,8 +651,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         if self.list_param_alias_md.is_empty() {
             return;
         }
-        if let Some(lid) = list_index_root_local(place, self.hir)
-            && let Some(&(scope_md, noalias_md)) = self.list_param_alias_md.get(&lid)
+        if let Some(root) = list_index_alias_root(place, self.hir)
+            && let Some(&(scope_md, noalias_md)) = self.list_param_alias_md.get(&root)
         {
             let _ = inst.set_metadata(scope_md, self.alias_scope_md_kind);
             let _ = inst.set_metadata(noalias_md, self.noalias_md_kind);
@@ -641,6 +669,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.loop_stack.clear();
         self.loop_upper_bounds.clear();
         self.list_param_alias_md.clear();
+        self.all_list_elem_scopes_md = None;
         self.populate_list_param_alias_md(f);
         self.cur_ret_ty = f.ret_ty.clone();
         self.cur_ret_is_result = matches!(&f.ret_ty, Ty::Enum(eid) if self.hir.enums[*eid].name.starts_with("Result__"));
@@ -816,12 +845,35 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 }
 
-fn collect_reassigned_locals(block: &ks_sema::HirBlock, out: &mut std::collections::HashSet<usize>) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum AliasRoot {
+    Param(usize),
+    ParamField(usize, usize),
+}
+
+fn place_to_alias_root(place: &ks_sema::HirPlace) -> Option<AliasRoot> {
+    match &place.kind {
+        ks_sema::HirPlaceKind::Local(id) => Some(AliasRoot::Param(*id)),
+        ks_sema::HirPlaceKind::Field { base, field_idx } => {
+            if let ks_sema::HirPlaceKind::Local(id) = base.kind {
+                Some(AliasRoot::ParamField(id, *field_idx))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn collect_reassigned_roots(
+    block: &ks_sema::HirBlock,
+    out: &mut std::collections::HashSet<AliasRoot>,
+) {
     for stmt in &block.stmts {
         match stmt {
             ks_sema::HirStmt::Assign { target, value, .. } => {
-                if let ks_sema::HirPlaceKind::Local(id) = target.kind {
-                    out.insert(id);
+                if let Some(r) = place_to_alias_root(target) {
+                    out.insert(r);
                 }
                 collect_reassigned_in_expr(value, out);
             }
@@ -833,15 +885,15 @@ fn collect_reassigned_locals(block: &ks_sema::HirBlock, out: &mut std::collectio
             } => {
                 collect_reassigned_in_expr(start, out);
                 collect_reassigned_in_expr(end, out);
-                collect_reassigned_locals(body, out);
+                collect_reassigned_roots(body, out);
             }
             ks_sema::HirStmt::While { cond, body } => {
                 collect_reassigned_in_expr(cond, out);
-                collect_reassigned_locals(body, out);
+                collect_reassigned_roots(body, out);
             }
             ks_sema::HirStmt::Loop { body }
             | ks_sema::HirStmt::Defer(body)
-            | ks_sema::HirStmt::ErrDefer(body) => collect_reassigned_locals(body, out),
+            | ks_sema::HirStmt::ErrDefer(body) => collect_reassigned_roots(body, out),
         }
     }
     if let Some(tail) = &block.tail {
@@ -849,10 +901,13 @@ fn collect_reassigned_locals(block: &ks_sema::HirBlock, out: &mut std::collectio
     }
 }
 
-fn collect_reassigned_in_expr(expr: &ks_sema::HirExpr, out: &mut std::collections::HashSet<usize>) {
+fn collect_reassigned_in_expr(
+    expr: &ks_sema::HirExpr,
+    out: &mut std::collections::HashSet<AliasRoot>,
+) {
     match &expr.kind {
         ks_sema::HirExprKind::Block(b) => {
-            collect_reassigned_locals(b, out);
+            collect_reassigned_roots(b, out);
         }
         ks_sema::HirExprKind::Return(Some(inner)) => collect_reassigned_in_expr(inner, out),
         ks_sema::HirExprKind::If {
@@ -861,7 +916,7 @@ fn collect_reassigned_in_expr(expr: &ks_sema::HirExpr, out: &mut std::collection
             else_branch,
         } => {
             collect_reassigned_in_expr(cond, out);
-            collect_reassigned_locals(then_block, out);
+            collect_reassigned_roots(then_block, out);
             if let Some(eb) = else_branch {
                 collect_reassigned_in_expr(eb, out);
             }
@@ -873,22 +928,21 @@ fn collect_reassigned_in_expr(expr: &ks_sema::HirExpr, out: &mut std::collection
             }
         }
         ks_sema::HirExprKind::Call { args, .. } => {
-            // Conservatively mark `inout` locals passed alongside other args in multi-arg calls
-            // if more than one local is passed as `inout` (could swap buffers).
-            let mut inout_locals = Vec::new();
+            // Conservatively mark `inout` roots passed alongside other `inout` args (could swap buffers).
+            let mut inout_roots = Vec::new();
             for a in args {
                 match a {
                     ks_sema::HirArg::Inout(p) => {
-                        if let ks_sema::HirPlaceKind::Local(id) = p.kind {
-                            inout_locals.push(id);
+                        if let Some(r) = place_to_alias_root(p) {
+                            inout_roots.push(r);
                         }
                     }
                     ks_sema::HirArg::Value(e) => collect_reassigned_in_expr(e, out),
                 }
             }
-            if inout_locals.len() >= 2 {
-                for id in inout_locals {
-                    out.insert(id);
+            if inout_roots.len() >= 2 {
+                for r in inout_roots {
+                    out.insert(r);
                 }
             }
         }
@@ -903,20 +957,21 @@ fn collect_reassigned_in_expr(expr: &ks_sema::HirExpr, out: &mut std::collection
     }
 }
 
-/// Returns `Some(local_id)` if `place` accesses an element inside a `List[T]` local (`list[i]`, `list[i].f`, etc.).
-fn list_index_root_local(place: &ks_sema::HirPlace, hir: &HirModule) -> Option<usize> {
+/// Returns `Some(AliasRoot)` if `place` accesses an element inside a `List[T]` parameter
+/// (`list[i]`, `list[i].f`) or a `List[T]` field of a struct parameter (`self.x[i]`, `s.x[i].f`).
+fn list_index_alias_root(place: &ks_sema::HirPlace, hir: &HirModule) -> Option<AliasRoot> {
     match &place.kind {
         ks_sema::HirPlaceKind::Index { base, .. } => {
             if let Ty::Struct(sid) = &base.ty
                 && hir.structs[*sid].name.starts_with("List__")
-                && let ks_sema::HirPlaceKind::Local(id) = base.kind
+                && let Some(r) = place_to_alias_root(base)
             {
-                return Some(id);
+                return Some(r);
             }
-            list_index_root_local(base, hir)
+            list_index_alias_root(base, hir)
         }
         ks_sema::HirPlaceKind::Field { base, .. }
-        | ks_sema::HirPlaceKind::TupleIndex { base, .. } => list_index_root_local(base, hir),
+        | ks_sema::HirPlaceKind::TupleIndex { base, .. } => list_index_alias_root(base, hir),
         _ => None,
     }
 }

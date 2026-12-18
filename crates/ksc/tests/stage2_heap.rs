@@ -883,3 +883,130 @@ fn main() {
         String::from_utf8_lossy(&run_out.stderr)
     );
 }
+
+#[test]
+fn stage3_struct_list_fields_alias_metadata_ir() {
+    let dir = std::env::temp_dir().join(format!("ks_s3_struct_alias_ir_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("struct_alias.ks");
+    let exe_file = dir.join(if cfg!(windows) {
+        "struct_alias.exe"
+    } else {
+        "struct_alias"
+    });
+    std::fs::write(
+        &ks_file,
+        r#"
+type Cell {
+    x: List[f64],
+    y: List[f64],
+    vx: List[f64],
+    vy: List[f64],
+    ax: List[f64],
+    ay: List[f64],
+}
+
+fn step_cell(inout c: Cell, dt: f64, depth: i64) -> f64 {
+    let half_dt2 = 0.5 * dt * dt
+    let n = c.x.len()
+    if n == 0usize {
+        return 0.0
+    }
+    assert(c.y.len() == n && c.vx.len() == n && c.vy.len() == n && c.ax.len() == n && c.ay.len() == n)
+    for i in 0usize..n {
+        c.x[i] = c.x[i] + dt * c.vx[i] + half_dt2 * c.ax[i]
+        c.y[i] = c.y[i] + dt * c.vy[i] + half_dt2 * c.ay[i]
+        c.vx[i] = c.vx[i] + dt * c.ax[i]
+        c.vy[i] = c.vy[i] + dt * c.ay[i]
+    }
+    if depth > 1 {
+        return c.x[0usize] + step_cell(&c, dt, depth - 1) + step_cell(&c, dt, depth - 2)
+    }
+    c.x[0usize]
+}
+
+fn main() {
+    let n = 32usize + env.args().len()
+    var x = List[f64].with_capacity(n)
+    var y = List[f64].with_capacity(n)
+    var vx = List[f64].with_capacity(n)
+    var vy = List[f64].with_capacity(n)
+    var ax = List[f64].with_capacity(n)
+    var ay = List[f64].with_capacity(n)
+    for i in 0usize..n {
+        x.push(0.0)
+        y.push(0.0)
+        vx.push(1.0)
+        vy.push(2.0)
+        ax.push(0.5)
+        ay.push(-0.5)
+    }
+    var cell = Cell(x: move x, y: move y, vx: move vx, vy: move vy, ax: move ax, ay: move ay)
+    let depth = env.args().len().to_i64()
+    let out = step_cell(&cell, 0.1, depth)
+    assert(out > 0.0)
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let build_out = Command::new(ksc)
+        .args([
+            "build",
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --emit-llvm");
+    assert!(
+        build_out.status.success(),
+        "struct_alias build failed:\nstderr: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+    let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");
+
+    let mut in_fn = false;
+    let mut body = String::new();
+    for line in ir.lines() {
+        if line.starts_with("define ") && line.contains("@step_cell(") {
+            in_fn = true;
+        }
+        if in_fn {
+            body.push_str(line);
+            body.push('\n');
+            if line == "}" {
+                break;
+            }
+        }
+    }
+    assert!(!body.is_empty(), "expected `@step_cell` in IR");
+    let sig = body.lines().next().unwrap();
+    assert!(
+        sig.contains("noalias"),
+        "expected `noalias` on `inout Cell` param: {sig}"
+    );
+    assert!(
+        body.contains("!alias.scope") && body.contains("!noalias"),
+        "expected `!alias.scope` and `!noalias` on `List` fields of `inout Cell`:\n{body}"
+    );
+    assert!(
+        !body.contains("vector.memcheck"),
+        "proven-exclusive `List` fields in `@step_cell` must NOT emit `vector.memcheck`:\n{body}"
+    );
+    assert!(
+        body.contains("<4 x double>"),
+        "expected `<4 x double>` vectorization in `@step_cell`:\n{body}"
+    );
+
+    let run_out = Command::new(&exe_file).output().expect("run struct_alias");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run_out.status.success(),
+        "struct_alias runtime check failed:\nstderr: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+}

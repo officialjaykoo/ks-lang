@@ -46,6 +46,7 @@ try {
         "aliasing-kernel"       = @{ BenchArg = "125"; CheckArg = "5"; Expected = $null; ParallelMode = "env"; HasBest = $true; KsDir = "aliasing-kernel"; RustPkg = "aliasing-kernel-rust-safe"; RustMain = "aliasing-kernel\rust_safe\src\main.rs" }
         "thread-contention"     = @{ BenchArg = "15000000"; CheckArg = "200000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "thread-contention"; RustPkg = "thread-contention-rust-safe"; RustMain = "thread-contention\rust_safe\src\main.rs" }
         "arc-contention"        = @{ BenchArg = "150000000"; CheckArg = "500000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "arc-contention"; RustPkg = "arc-contention-rust-safe"; RustMain = "arc-contention\rust_safe\src\main.rs" }
+        "struct-buffers"        = @{ BenchArg = "16384 300"; CheckArg = "512 100"; Expected = $null; ParallelMode = "env"; HasBest = $true; KsDir = "struct-buffers"; RustPkg = "struct-buffers-rust-safe"; RustMain = "struct-buffers\rust_safe\src\main.rs" }
     }
 
     $resultsDir = Join-Path $PSScriptRoot "results"

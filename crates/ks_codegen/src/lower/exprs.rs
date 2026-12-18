@@ -137,16 +137,24 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_struct_gep(list_ty, base_ptr, 1, "list.l.ptr")
                             .map_err(b_err)?;
-                        let data_ptr = self
+                        let data_ptr_val = self
                             .builder
                             .build_load(ptr_t, ptr_field, "list.p")
-                            .map_err(b_err)?
-                            .into_pointer_value();
-                        let list_len = self
+                            .map_err(b_err)?;
+                        let list_len_val = self
                             .builder
                             .build_load(i64_t, len_field, "list.len")
-                            .map_err(b_err)?
-                            .into_int_value();
+                            .map_err(b_err)?;
+                        if let Some(all_md) = self.all_list_elem_scopes_md {
+                            if let Some(iv) = data_ptr_val.as_instruction_value() {
+                                let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+                            }
+                            if let Some(iv) = list_len_val.as_instruction_value() {
+                                let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+                            }
+                        }
+                        let data_ptr = data_ptr_val.into_pointer_value();
+                        let list_len = list_len_val.into_int_value();
                         let in_bounds = self
                             .builder
                             .build_int_compare(IntPredicate::ULT, idx_val, list_len, "list.ib")

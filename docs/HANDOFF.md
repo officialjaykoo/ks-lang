@@ -4,23 +4,31 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 3, milestone 1 (alias information & pointer provenance in codegen) is DONE (2026-12-18).**
-  - **Provenance-preserving `*T` containers & views (`ks_sema/src/{hir.rs,check/intrinsics.rs}`, `ks_sema/src/std/{list,box,core,iter,iter_containers,bytes_string,fmt,sort}.ks`, `ks_codegen/src/lower/{alloc,exprs}.rs`):**
-    - Added provenance-preserving prelude intrinsics (`__ptr_alloc/realloc/dealloc/read/write/drop_in_place/copy/copy_nonoverlapping/offset`, `__slice_*_raw`, `__str_*_raw`), switched `List[T]`, `Box[T]`, `MutElem[T]`, `SliceIter[T]`, `SliceRevIter[T]`, `SliceMutIter[T]`, `ListIntoIter[T]`, `Bytes`, and `String` to real LLVM `ptr` (`*T`) instead of `usize`, eliminated `inttoptr` in `List[T]` `lower_place_ptr` and `__ks_dealloc`'s `aligned_free`, and added `noalias` return attribute on `__ks_alloc`.
-  - **Proven-exclusive alias facts (`ks_codegen/src/lower/{mod,exprs,control}.rs`, `tests/stage2_heap.rs`):**
-    - Updated `ty_can_alias` so owned prelude containers (`List`, `Box`, `Bytes`, `String`, `Map`, `Set`, `Pool`) retain `noalias` on `inout`/`let` params while raw `*T`, `Slice`/`SliceMut`, `Str`, `Region`/`RegionBox`, `Rc`/`Arc`, and interior-mutable types never get `noalias`.
-    - Emitted LLVM scoped `!alias.scope` / `!noalias` metadata on element loads/stores through non-reassigned `List[T]` parameters in non-C-ABI, non-exported, non-shared-ref functions. Verified in `stage3_alias_provenance_and_scoped_noalias_ir` (`@axpy_lists` has `noalias` params, `!alias.scope`/`!noalias`, zero `inttoptr`, zero `vector.memcheck`; `@slice_axpy` and `@ks_raw_axpy` have no static `noalias`, and `@ks_raw_axpy` emits `vector.memcheck`). All 27 related tests pass.
-  - **Problem 12 (`aliasing-kernel`) iterator parity & rerun (`bench/aliasing-kernel/ks/aliasing-kernel.ks`, `bench/run.ps1`, `docs/BENCH.md`):**
-    - Switched KS to `for e in edges.iter()` and `for n in nodes.iter()` (matching Rust-safe).
-    - **1t:** KS `2.118 s` (min `2.082`, σ `1.1%`) vs Rust-safe `2.206 s` (min `2.146`, σ `1.4%`; `Rust-best` `2.203 s`) -> **`1.0415×`** (faster than `Rust-best` too!).
-    - **6t [NOISY]:** KS `1.409 s` (min `1.282`, σ `8.8%`) vs Rust-safe `1.375 s` (min `1.268`, σ `5.6%`; `Rust-best` `1.380 s`) -> **`0.9761×`**.
-    - **1-thread geomean (all 14):** **`0.9768×`** (target `>= 1.0×`; corrected `BENCH.md` to remove the `0.95×` wording).
-  - **Problem 10 compile-time check:** Confirmed NOT a compiler regression — warm `binary-trees` builds take `0.247–0.259 s`; the ~1.5 s first build right after `cargo build --release -p ksc` is cold-cache / Windows Defender scanning the newly written `ksc.exe`.
+- **Stage 3, milestone 2 (3.1 aliasing part 2: struct-field `List` alias metadata + Problem 15 `struct-buffers`) is DONE (2026-12-18).**
+  - **Rust-safe IR probe findings (100% idiomatic Rust, zero `RefCell`/handicaps):**
+    - `FieldSim` (`&mut self` with 4 owned `Vec<f64>` fields, `.iter_mut().zip()`): LLVM emits **5 `vector.memcheck` blocks** because `&mut self` only marks `self` `noalias`, not its heap fields.
+    - `BodyState` (`&mut self` with 9 owned `Vec<f64>` fields, 3D Verlet `.iter_mut().zip()`): LLVM emits **66 `icmp ult ptr` instructions (145 lines of IR) in `vector.memcheck`** on every call.
+    - `Vec<Vec<f64>>` (`rows[r][j] += scale * rows[r+1][j]`): LLVM skips vectorization completely (`<4 x double> = 0`) when indexed, and emits 5 `vector.memcheck` blocks per row even with `split_at_mut` + `.iter_mut().zip()`.
+  - **Soundness check & KS extension (`crates/ks_codegen/src/lower/{mod,exprs}.rs`, `tests/stage2_heap.rs`):**
+    - Confirmed in `std/list.ks` and `ks_sema/src/check/moves.rs` that two distinct owned `List[T]` values can never share a buffer (no CoW sharing, move-by-default, `List.copy()` allocates a fresh buffer).
+    - Extended `list_param_alias_md` from `List[T]` params to `AliasRoot::{Param, ParamField}` (distinct `List[T]` fields of non-aliasing `let`/`inout` struct parameters, excluding any whole-field reassigned or multi-`inout` swapped fields), plus `!noalias` against all element scopes on `List` header `{ ptr, len }` loads in `lower_place_ptr` so LLVM hoists headers out of loops.
+    - Added `stage3_struct_list_fields_alias_metadata_ir` verifying `noalias`, `!alias.scope`/`!noalias`, `<4 x double>` vectorization, and **zero `vector.memcheck`** in `@step_cell`. All 11 `stage2_heap` tests pass.
+  - **Problem 15 (`struct-buffers`, `16384 300`, `cell_size = 16`, 1t verdict & 6t reference, 78 runs, byte-exact):**
+    - **1t [NOISY] (verdict):** KS `1.737 s` (min `0.765`, σ `22.3%`) vs Rust-safe `2.359 s` (min `2.095`, σ `5.7%`; `Rust-best` `0.609 s`) -> **`1.3580× Rust-safe`** (**PASS `>= 1.1×` edge target**).
+    - **6t (reference):** KS `0.838 s` (min `0.763`, σ `4.1%`) vs Rust-safe `1.236 s` (min `1.148`, σ `3.5%`; `Rust-best` `1.193 s`) -> **`1.4736× Rust-safe`**.
+    - Compile / stripped size: KS `0.674 s` / `25,600 B` (`0.08×`) vs Rust-safe `7.858 s` / `333,312 B`.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
-## Next steps (Stage 3)
+## Stage plan
 
-1. **Stage 3 features:** `vector for`, `@soa`, `@cold`, bounds-check elimination + `--explain-opt`, `sort_unstable` 1t & 6t tuning, allocator benchmark (mimalloc vs. system allocator), and full 1–14 Stage-3 rerun at 1t and 6t.
+- **Stage 3 — Edge proof** (verdict at 1 thread; targets: general problems 1t geomean `>= 0.95×`, edge problems each `>= 1.1×` and geomean `>= 1.2×`, no problem below `0.90×`):
+  - **3.1 Aliasing** — DONE (`struct-buffers` 15: `1.3580×` 1t, `1.4736×` 6t).
+  - **3.2 Hidden-copy audit.**
+  - **3.3 Relaxed float + `vector for`** (problems 1, 2, 7 and new 17 float reduction).
+  - **3.4 `@soa`** (new 16 particles).
+  - **3.5 Region multi-thread.**
+  - **3.6 Bring problem 9 (`par-sort`) above `0.90×`.**
+- **Stage 4 — Three real programs:** only the stdlib needed for a JSON parser, an HTTP server, and image processing; the full Rust-level stdlib scope is decided after the Stage-3 verdict.
 
 ## Open questions for J
 
@@ -36,6 +44,15 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 3, milestone 2 (3.1 aliasing part 2) — struct-field `List` alias metadata & Problem 15 (`struct-buffers`)
+- **Idiomatic Rust-safe IR probe:** Tested `&mut self` with 4 and 9 owned `Vec<f64>` fields (`.iter_mut().zip()`), `Vec<Vec<f64>>` nested rows, and `&mut [TileBlock]`. Found that `&mut self` with 9 owned `Vec<f64>` fields forces LLVM to emit **66 `icmp ult ptr` instructions (145 lines of IR) in `vector.memcheck`** on every call, while indexed `Vec<Vec<f64>>` skips vectorization completely (`<4 x double> = 0`).
+- **Soundness & codegen (`ks_codegen/src/lower/{mod,exprs}.rs`, `tests/stage2_heap.rs`):** Confirmed distinct owned `List[T]` values never share a buffer (no CoW, move-by-default, `List.copy()` allocates fresh). Extended scoped `!alias.scope`/`!noalias` to `AliasRoot::{Param, ParamField}` for `List[T]` fields of non-aliasing `let`/`inout` struct params, plus `!noalias` on `List` header `{ ptr, len }` loads in `lower_place_ptr`. Added `stage3_struct_list_fields_alias_metadata_ir` (all 11 `stage2_heap` tests pass).
+- **Problem 15 (`struct-buffers`, `16384 300`, `cell_size = 16`, `i3-1315U`, 1t & 6t, 78 runs, byte-exact):**
+  - **1t [NOISY] (verdict):** KS `1.737 s` (min `0.765`, σ `22.3%`) vs Rust-safe `2.359 s` (min `2.095`, σ `5.7%`; `Rust-best` `0.609 s`) -> **`1.3580× Rust-safe`** (**PASS `>= 1.1×` edge target**).
+  - **6t (reference):** KS `0.838 s` (min `0.763`, σ `4.1%`) vs Rust-safe `1.236 s` (min `1.148`, σ `3.5%`; `Rust-best` `1.193 s`) -> **`1.4736× Rust-safe`**.
+  - Compile / stripped size: KS `0.674 s` / `25,600 B` (`0.08×`) vs Rust-safe `7.858 s` / `333,312 B`.
+- **Roadmap & docs (`docs/HANDOFF.md`, `docs/BENCH.md`):** Updated Stage 3 (edge proof 3.1–3.6) and Stage 4 (three real programs) plans and benchmark targets.
 
 ### 2026-12-18: Stage 3, milestone 1 — pointer provenance, scoped alias metadata, and Problem 12 rerun
 - **Eliminated `ptrtoint`/`inttoptr` round trips (`ks_sema/src/{hir.rs,check/intrinsics.rs}`, `std/{list,box,core,iter,iter_containers,bytes_string,fmt,sort}.ks`, `ks_codegen/src/lower/{alloc,exprs}.rs`):**

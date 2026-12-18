@@ -258,6 +258,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "struct-buffers-rust-best"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
+name = "struct-buffers-rust-safe"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
 name = "syn"
 version = "3.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"

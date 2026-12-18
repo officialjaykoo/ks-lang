@@ -21,6 +21,8 @@ members = [
     "graph-bfs/rust_safe",
     "thread-contention/rust_safe",
     "arc-contention/rust_safe",
+    "struct-buffers/rust_safe",
+    "struct-buffers/rust_best",
 ]
 
 [profile.release]
