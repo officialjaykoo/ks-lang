@@ -6,6 +6,7 @@ mod drop;
 mod enums;
 mod exprs;
 mod harness;
+mod sync;
 mod types;
 
 use std::collections::HashMap;
@@ -26,6 +27,7 @@ use crate::CodegenError;
 
 use self::alloc::AllocFns;
 use self::drop::{CleanupItem, ScopeFrame};
+use self::sync::SyncFns;
 
 pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
     CodegenError(format!("LLVM IR builder error: {e}"))
@@ -45,7 +47,46 @@ pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
 ///   - `extern "C" fn` declarations
 ///   - `@export` functions or KS functions passed as C callbacks (`f.is_c_abi`)
 ///   - `Slice[T]`, `SliceMut[T]`, `Str`, or any aggregate transitively containing `*T` or views.
+/// Returns `true` if `ty` has synchronized interior mutability (`Atomic*`, `Mutex`, `RwLock`,
+/// lock guards, or `ThreadScope`) so LLVM must never mark `let` pointers to it `readonly` or `noalias`.
+pub(super) fn ty_has_interior_mutability(ty: &Ty, hir: &HirModule) -> bool {
+    match ty {
+        Ty::Struct(sid) => {
+            let name = hir.structs[*sid].name.as_str();
+            if matches!(
+                name,
+                "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "ThreadScope"
+            ) || name.starts_with("AtomicPtr__")
+                || name.starts_with("Mutex__")
+                || name.starts_with("RwLock__")
+                || name.starts_with("MutexGuard__")
+                || name.starts_with("RwLockReadGuard__")
+                || name.starts_with("RwLockWriteGuard__")
+            {
+                return true;
+            }
+            hir.structs[*sid]
+                .fields
+                .iter()
+                .any(|(_, fty)| ty_has_interior_mutability(fty, hir))
+        }
+        Ty::Enum(eid) => hir.enums[*eid]
+            .variants
+            .iter()
+            .any(|v| v.fields.iter().any(|(_, fty)| ty_has_interior_mutability(fty, hir))),
+        Ty::Tuple(elems) => elems.iter().any(|t| ty_has_interior_mutability(t, hir)),
+        Ty::Array { elem, .. } => ty_has_interior_mutability(elem, hir),
+        Ty::Closure(cid) => {
+            ty_has_interior_mutability(&Ty::Struct(hir.closures[*cid].env_struct_id), hir)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn ty_can_alias(ty: &Ty, hir: &HirModule) -> bool {
+    if ty_has_interior_mutability(ty, hir) {
+        return true;
+    }
     match ty {
         Ty::Ptr(_)
         | Ty::Slice(_)
@@ -143,6 +184,7 @@ pub fn build_module<'ctx>(
     );
     let alloc_fns =
         alloc::emit_allocator_fns(ctx, &module, &builder, malloc, realloc, free, llvm_trap)?;
+    let sync_fns = sync::emit_sync_fns(ctx, &module, &builder, malloc, free, llvm_trap)?;
 
     // Private globals for CLI arguments
     let g_argc = module.add_global(i32_t, None, "__ks_argc");
@@ -237,7 +279,7 @@ pub fn build_module<'ctx>(
                         let noalias = ctx.create_enum_attribute(noalias_id, 0);
                         fn_val.add_attribute(AttributeLoc::Param(pidx), noalias);
                     }
-                    if matches!(p.conv, ParamConv::Let) {
+                    if matches!(p.conv, ParamConv::Let) && !ty_has_interior_mutability(&p.ty, hir) {
                         let readonly = ctx.create_enum_attribute(readonly_id, 0);
                         fn_val.add_attribute(AttributeLoc::Param(pidx), readonly);
                     }
@@ -300,6 +342,7 @@ pub fn build_module<'ctx>(
         malloc,
         free,
         alloc_fns,
+        sync_fns,
         getchar,
         strtoll,
         llvm_sqrt_f64,
@@ -369,6 +412,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) malloc: FunctionValue<'ctx>,
     pub(super) free: FunctionValue<'ctx>,
     pub(super) alloc_fns: AllocFns<'ctx>,
+    pub(super) sync_fns: SyncFns<'ctx>,
     pub(super) getchar: FunctionValue<'ctx>,
     pub(super) strtoll: FunctionValue<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,

@@ -240,15 +240,6 @@ impl Parser {
                     span,
                 })
             }
-            TokenKind::Unsafe => {
-                self.bump();
-                let b = self.parse_block()?;
-                let span = start.merge(b.span);
-                Ok(Expr {
-                    kind: ExprKind::Unsafe(b),
-                    span,
-                })
-            }
             TokenKind::Return => {
                 self.bump();
                 if matches!(

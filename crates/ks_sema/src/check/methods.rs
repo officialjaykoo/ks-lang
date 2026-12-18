@@ -53,6 +53,80 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         vec![(ParamConv::Let, Ty::Str)],
                         Ty::Unit,
                     ),
+                    "thread_spawn" => {
+                        if args.len() != 1 {
+                            return Err(err(
+                                format!("`thread_spawn` expects 1 closure argument, got {}", args.len()),
+                                span,
+                            ));
+                        }
+                        if !matches!(args[0].expr.kind, ExprKind::Closure { .. }) {
+                            return Err(err(
+                                "data-race error: `thread_spawn` expects a zero-parameter closure `fn[move ...]() { ... }`",
+                                args[0].span,
+                            ));
+                        }
+                        let c_expr = self.check_expr(&args[0].expr, None)?;
+                        let Ty::Closure(cid) = c_expr.ty else {
+                            return Err(err(
+                                "data-race error: `thread_spawn` expects a closure",
+                                args[0].span,
+                            ));
+                        };
+                        let cls = self.mono.closures[cid].clone();
+                        if !cls.params.is_empty() {
+                            return Err(err(
+                                format!(
+                                    "data-race error: `thread_spawn` closure must take 0 parameters, got {}",
+                                    cls.params.len()
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                        if cls.is_non_escaping {
+                            return Err(err(
+                                "data-race error: `thread_spawn` closure cannot borrow outer variables; capture with `move` or use `thread_scope`",
+                                args[0].span,
+                            ));
+                        }
+                        let env_fields = self.mono.structs[cls.env_struct_id].fields.clone();
+                        for (fname, fty) in &env_fields {
+                            if !self.mono.ty_is_sendable(fty) {
+                                return Err(err(
+                                    format!(
+                                        "data-race error: captured variable `{fname}` of type `{}` is not `Sendable` and cannot be moved to another thread",
+                                        fty.display(&self.mono.structs, &self.mono.enums)
+                                    ),
+                                    args[0].span,
+                                ));
+                            }
+                        }
+                        if !self.mono.ty_is_sendable(&cls.ret_ty) {
+                            return Err(err(
+                                format!(
+                                    "data-race error: `thread_spawn` return type `{}` is not `Sendable`",
+                                    cls.ret_ty.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                        let handle_sid = self.mono.instantiate_struct(
+                            PRELUDE_MOD,
+                            "JoinHandle",
+                            vec![cls.ret_ty.clone()],
+                            span,
+                        )?;
+                        return Ok(HirExpr {
+                            kind: HirExprKind::ThreadSpawn {
+                                closure_id: cid,
+                                closure_expr: Box::new(c_expr),
+                                handle_struct_id: handle_sid,
+                                ret_ty: cls.ret_ty,
+                            },
+                            ty: Ty::Struct(handle_sid),
+                            span,
+                        });
+                    }
                     "ptr_of" => {
                         if args.len() != 1 || args[0].mark != ArgMark::Inout {
                             return Err(err(
@@ -945,6 +1019,121 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
             }
+        }
+        if method == "spawn"
+            && let Ty::Struct(sid) = recv_ty
+            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
+            && self.mono.struct_origin[sid].1 == "ThreadScope"
+        {
+            if args.len() != 1 {
+                return Err(err(
+                    format!("`ThreadScope.spawn` expects 1 closure argument, got {}", args.len()),
+                    span,
+                ));
+            }
+            if let ExprKind::Closure { captures, .. } = &args[0].expr.kind {
+                for cap in captures {
+                    if cap.mode == ks_syntax::CaptureMode::Inout {
+                        return Err(err(
+                            format!(
+                                "data-race error: scoped thread cannot mutably capture `&{}`; wrap shared mutable state in `Mutex[T]`, `RwLock[T]`, or an `Atomic*` type",
+                                cap.name
+                            ),
+                            cap.span,
+                        ));
+                    }
+                }
+            } else {
+                return Err(err(
+                    "data-race error: `ThreadScope.spawn` expects a zero-parameter closure `fn() { ... }`",
+                    args[0].span,
+                ));
+            }
+            let scope_expr = self.check_expr(base, None)?;
+            let tk = TargetKey::Named(PRELUDE_MOD, "ThreadScope".into());
+            let (push_fn_id, _) = self
+                .mono
+                .instantiate_inherent_method(
+                    PRELUDE_MOD,
+                    &tk,
+                    &recv_ty,
+                    Vec::new(),
+                    "__push_handle",
+                    Vec::new(),
+                    span,
+                )?
+                .ok_or_else(|| err("internal error: missing ThreadScope.__push_handle", span))?;
+            let c_expr = self.check_expr(&args[0].expr, None)?;
+            let Ty::Closure(cid) = c_expr.ty else {
+                return Err(err(
+                    "data-race error: `ThreadScope.spawn` expects a closure",
+                    args[0].span,
+                ));
+            };
+            let cls = self.mono.closures[cid].clone();
+            if !cls.params.is_empty() {
+                return Err(err(
+                    format!(
+                        "data-race error: `ThreadScope.spawn` closure must take 0 parameters, got {}",
+                        cls.params.len()
+                    ),
+                    args[0].span,
+                ));
+            }
+            if cls.ret_ty != Ty::Unit {
+                return Err(err(
+                    format!(
+                        "data-race error: `ThreadScope.spawn` closure must return `()`, found `{}`",
+                        cls.ret_ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    args[0].span,
+                ));
+            }
+            let env_fields = self.mono.structs[cls.env_struct_id].fields.clone();
+            for (fname, fty) in &env_fields {
+                match fty {
+                    Ty::CapturePtr { mutable: true, .. } => {
+                        return Err(err(
+                            format!(
+                                "data-race error: scoped thread cannot mutably capture `&{fname}`; wrap shared mutable state in `Mutex[T]`, `RwLock[T]`, or an `Atomic*` type"
+                            ),
+                            args[0].span,
+                        ));
+                    }
+                    Ty::CapturePtr { mutable: false, ty } => {
+                        if !self.mono.ty_is_sync(ty) {
+                            return Err(err(
+                                format!(
+                                    "data-race error: captured variable `{fname}` of type `{}` is not `Sync` and cannot be shared across threads",
+                                    ty.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                    }
+                    other => {
+                        if !self.mono.ty_is_sendable(other) {
+                            return Err(err(
+                                format!(
+                                    "data-race error: captured variable `{fname}` of type `{}` is not `Sendable` and cannot be moved to another thread",
+                                    other.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                    }
+                }
+            }
+            return Ok(HirExpr {
+                kind: HirExprKind::ScopeSpawn {
+                    scope_expr: Box::new(scope_expr),
+                    push_fn_id,
+                    closure_id: cid,
+                    closure_expr: Box::new(c_expr),
+                },
+                ty: Ty::Unit,
+                span,
+            });
         }
         if method == "write_format" {
             let str_sid = self

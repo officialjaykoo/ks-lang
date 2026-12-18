@@ -49,6 +49,25 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__io_write_bytes"
             | "__hash_seed"
             | "__folded_mul_u64"
+            | "__thread_join"
+            | "__mutex_new"
+            | "__mutex_lock"
+            | "__mutex_trylock"
+            | "__mutex_unlock"
+            | "__mutex_free"
+            | "__rwlock_new"
+            | "__rwlock_read"
+            | "__rwlock_write"
+            | "__rwlock_unlock_read"
+            | "__rwlock_unlock_write"
+            | "__rwlock_free"
+            | "__sync_addr_of"
+            | "__atomic_load"
+            | "__atomic_store"
+            | "__atomic_swap"
+            | "__atomic_fetch_add"
+            | "__atomic_fetch_sub"
+            | "__atomic_cmpxchg"
     )
 }
 
@@ -341,6 +360,136 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 vec![(ParamConv::Let, Ty::U64), (ParamConv::Let, Ty::U64)],
                 Ty::U64,
             ),
+            "__thread_join" => (
+                HirCallee::Builtin(Builtin::ThreadJoin),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__mutex_new" => (HirCallee::Builtin(Builtin::MutexNew), vec![], Ty::Usize),
+            "__mutex_lock" => (
+                HirCallee::Builtin(Builtin::MutexLock),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__mutex_trylock" => (
+                HirCallee::Builtin(Builtin::MutexTryLock),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Bool,
+            ),
+            "__mutex_unlock" => (
+                HirCallee::Builtin(Builtin::MutexUnlock),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__mutex_free" => (
+                HirCallee::Builtin(Builtin::MutexFree),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__rwlock_new" => (HirCallee::Builtin(Builtin::RwLockNew), vec![], Ty::Usize),
+            "__rwlock_read" => (
+                HirCallee::Builtin(Builtin::RwLockRead),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__rwlock_write" => (
+                HirCallee::Builtin(Builtin::RwLockWrite),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__rwlock_unlock_read" => (
+                HirCallee::Builtin(Builtin::RwLockUnlockRead),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__rwlock_unlock_write" => (
+                HirCallee::Builtin(Builtin::RwLockUnlockWrite),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__rwlock_free" => (
+                HirCallee::Builtin(Builtin::RwLockFree),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__sync_addr_of" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SyncAddrOf(t.clone())),
+                    vec![(ParamConv::Let, t)],
+                    Ty::Usize,
+                )
+            }
+            "__atomic_load" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::AtomicLoad(t.clone())),
+                    vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::I32)],
+                    t,
+                )
+            }
+            "__atomic_store" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::AtomicStore(t.clone())),
+                    vec![
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, t),
+                        (ParamConv::Let, Ty::I32),
+                    ],
+                    Ty::Unit,
+                )
+            }
+            "__atomic_swap" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::AtomicSwap(t.clone())),
+                    vec![
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, t.clone()),
+                        (ParamConv::Let, Ty::I32),
+                    ],
+                    t,
+                )
+            }
+            "__atomic_fetch_add" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::AtomicFetchAdd(t.clone())),
+                    vec![
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, t.clone()),
+                        (ParamConv::Let, Ty::I32),
+                    ],
+                    t,
+                )
+            }
+            "__atomic_fetch_sub" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::AtomicFetchSub(t.clone())),
+                    vec![
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, t.clone()),
+                        (ParamConv::Let, Ty::I32),
+                    ],
+                    t,
+                )
+            }
+            "__atomic_cmpxchg" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::AtomicCmpXchg(t.clone())),
+                    vec![
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, t.clone()),
+                        (ParamConv::Let, t.clone()),
+                        (ParamConv::Let, Ty::I32),
+                        (ParamConv::Let, Ty::I32),
+                    ],
+                    Ty::Tuple(vec![Ty::Bool, t]),
+                )
+            }
             _ => unreachable!(),
         };
         Ok(res)

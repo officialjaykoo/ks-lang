@@ -220,11 +220,11 @@ impl<'a> MonoContext<'a> {
                 let mut ps = Vec::with_capacity(params.len());
                 for p in params {
                     let pt = self.resolve_type(from_mod, p, subst)?;
-                    self.check_c_abi_type(&pt, false, "extern \"C\" fn parameter", p.span)?;
+                    self.check_c_abi_type(&pt, false, false, "extern \"C\" fn parameter", p.span)?;
                     ps.push(pt);
                 }
                 let r = self.resolve_type(from_mod, ret, subst)?;
-                self.check_c_abi_type(&r, true, "extern \"C\" fn return type", ret.span)?;
+                self.check_c_abi_type(&r, true, false, "extern \"C\" fn return type", ret.span)?;
                 Ok(Ty::CFn {
                     params: ps,
                     ret: Box::new(r),
@@ -518,6 +518,17 @@ impl<'a> MonoContext<'a> {
             ));
         }
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
+        if mod_id == PRELUDE_MOD && matches!(name, "Mutex" | "RwLock") && !type_args.is_empty() {
+            if !self.ty_is_sendable(&type_args[0]) {
+                return Err(err(
+                    format!(
+                        "data-race error: `{}` is not `Sendable` and cannot be wrapped in `{name}[T]`",
+                        type_args[0].display(&self.structs, &self.enums)
+                    ),
+                    span,
+                ));
+            }
+        }
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
@@ -557,7 +568,7 @@ impl<'a> MonoContext<'a> {
                 ));
             }
             if is_repr_c {
-                self.check_c_abi_type(&ty, false, &format!("`@c` struct `{name}` field `{}`", f.name), f.span)?;
+                self.check_c_abi_type(&ty, false, true, &format!("`@c` struct `{name}` field `{}`", f.name), f.span)?;
             }
             fields.push((f.name.clone(), ty));
         }
@@ -591,6 +602,17 @@ impl<'a> MonoContext<'a> {
             ));
         }
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
+        if mod_id == PRELUDE_MOD && matches!(name, "Mutex" | "RwLock") && !type_args.is_empty() {
+            if !self.ty_is_sendable(&type_args[0]) {
+                return Err(err(
+                    format!(
+                        "data-race error: `{}` is not `Sendable` and cannot be wrapped in `{name}[T]`",
+                        type_args[0].display(&self.structs, &self.enums)
+                    ),
+                    span,
+                ));
+            }
+        }
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
@@ -657,6 +679,17 @@ impl<'a> MonoContext<'a> {
             ));
         }
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
+        if mod_id == PRELUDE_MOD && matches!(name, "Mutex" | "RwLock") && !type_args.is_empty() {
+            if !self.ty_is_sendable(&type_args[0]) {
+                return Err(err(
+                    format!(
+                        "data-race error: `{}` is not `Sendable` and cannot be wrapped in `{name}[T]`",
+                        type_args[0].display(&self.structs, &self.enums)
+                    ),
+                    span,
+                ));
+            }
+        }
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
@@ -700,9 +733,9 @@ impl<'a> MonoContext<'a> {
                         def.span,
                     ));
                 }
-                self.check_c_abi_type(pty, false, &format!("`@export(\"{exp}\")` parameter"), def.span)?;
+                self.check_c_abi_type(pty, false, false, &format!("`@export(\"{exp}\")` parameter"), def.span)?;
             }
-            self.check_c_abi_type(&ret_ty, true, &format!("`@export(\"{exp}\")` return type"), def.span)?;
+            self.check_c_abi_type(&ret_ty, true, false, &format!("`@export(\"{exp}\")` return type"), def.span)?;
         }
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled_name = self.mangle_name(&base, &type_args);
@@ -726,6 +759,7 @@ impl<'a> MonoContext<'a> {
         &self,
         ty: &Ty,
         allow_unit: bool,
+        allow_by_val_struct: bool,
         context: &str,
         span: Span,
     ) -> Result<(), SemaError> {
@@ -747,8 +781,22 @@ impl<'a> MonoContext<'a> {
             | Ty::F64
             | Ty::Ptr(_)
             | Ty::CFn { .. } => Ok(()),
-            Ty::Struct(sid) if self.structs[*sid].is_repr_c => Ok(()),
-            Ty::Array { elem, .. } => self.check_c_abi_type(elem, false, context, span),
+            Ty::Struct(sid) if self.structs[*sid].is_repr_c => {
+                if allow_by_val_struct {
+                    Ok(())
+                } else {
+                    let sname = &self.structs[*sid].name;
+                    Err(err(
+                        format!(
+                            "FFI error: passing or returning `@c` struct `{sname}` by value in {context} is not yet portable across x86-64 SysV/Win64; pass `*{sname}` instead"
+                        ),
+                        span,
+                    ))
+                }
+            }
+            Ty::Array { elem, .. } if allow_by_val_struct => {
+                self.check_c_abi_type(elem, false, true, context, span)
+            }
             Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => Err(err(
                 format!(
                     "FFI error: `{}` is not C-ABI-compatible in {context}; pass `.as_ptr()` and `.len()` across the C boundary instead",
@@ -758,7 +806,7 @@ impl<'a> MonoContext<'a> {
             )),
             _ => Err(err(
                 format!(
-                    "FFI error: `{}` is not C-ABI-compatible in {context} (annotate structs with `@c`)",
+                    "FFI error: `{}` is not C-ABI-compatible in {context} (annotate structs with `@c` and pass by `*T`)",
                     ty.display(&self.structs, &self.enums)
                 ),
                 span,
@@ -784,13 +832,13 @@ impl<'a> MonoContext<'a> {
         let mut params = Vec::with_capacity(def.params.len());
         for p in &def.params {
             let ty = self.resolve_type(mod_id, &p.ty, &empty)?;
-            self.check_c_abi_type(&ty, false, &format!("extern \"C\" fn `{name}` parameter `{}`", p.name), p.span)?;
+            self.check_c_abi_type(&ty, false, false, &format!("extern \"C\" fn `{name}` parameter `{}`", p.name), p.span)?;
             params.push(ty);
         }
         let ret_ty = match &def.ret_ty {
             Some(t) => {
                 let rt = self.resolve_type(mod_id, t, &empty)?;
-                self.check_c_abi_type(&rt, true, &format!("extern \"C\" fn `{name}` return type"), t.span)?;
+                self.check_c_abi_type(&rt, true, false, &format!("extern \"C\" fn `{name}` return type"), t.span)?;
                 rt
             }
             None => Ty::Unit,
@@ -836,6 +884,17 @@ impl<'a> MonoContext<'a> {
             ));
         }
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
+        if mod_id == PRELUDE_MOD && matches!(name, "Mutex" | "RwLock") && !type_args.is_empty() {
+            if !self.ty_is_sendable(&type_args[0]) {
+                return Err(err(
+                    format!(
+                        "data-race error: `{}` is not `Sendable` and cannot be wrapped in `{name}[T]`",
+                        type_args[0].display(&self.structs, &self.enums)
+                    ),
+                    span,
+                ));
+            }
+        }
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());

@@ -36,6 +36,7 @@ Generated from `crates/ks_syntax/src/diag.rs` via `ksc explain --list --markdown
 | [E0030](#e0030) | Compile-time evaluation limit exceeded |
 | [E0031](#e0031) | Unsafe operation outside `unsafe` |
 | [E0032](#e0032) | Invalid FFI, `@c`, `@export`, or `@link` usage |
+| [E0033](#e0033) | Data-race safety violation (not Sendable or Sync) |
 
 ## E0001
 
@@ -369,7 +370,18 @@ and is only permitted inside an `unsafe { ... }` block or an `unsafe fn`.
 
 C FFI declarations (`extern "C" fn`), `@export("name")` functions, `@c` structs,
 and C callbacks (`extern "C" fn(...) -> ...`) may only use C-ABI-compatible types
-(primitives, `*T`, `@c` structs, C function pointers, or `()`). Pass `Str`, `Bytes`,
-`Slice[T]`, or `SliceMut[T]` across the C boundary as an explicit pointer + length
-pair (`.as_ptr()` and `.len()`), and pass only non-capturing top-level functions
-as C callbacks.
+(primitives, `*T`, `@c` structs by pointer `*S`, C function pointers, or `()`).
+Pass `Str`, `Bytes`, `Slice[T]`, or `SliceMut[T]` across the C boundary as an
+explicit pointer + length pair (`.as_ptr()` and `.len()`), and pass only
+non-capturing top-level functions as C callbacks.
+
+## E0033
+
+**Data-race safety violation (not Sendable or Sync)**
+
+A value that is not thread-safe (`Sendable` / `Sync`) was moved to or shared with
+another thread, or a scoped thread attempted a mutable `&` capture of an outer
+variable. Raw pointers (`*T`), lock guards (`MutexGuard`, `RwLock*Guard`), and
+borrowed views cannot cross threads in safe code. Wrap shared mutable state in
+`Mutex[T]`, `RwLock[T]`, or an `Atomic*` type, and use `move` captures for
+unscoped `thread_spawn`.

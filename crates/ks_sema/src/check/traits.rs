@@ -234,6 +234,10 @@ impl<'a> MonoContext<'a> {
                             | "UnionIter"
                             | "IntersectionIter"
                             | "DifferenceIter"
+                            | "MutexGuard"
+                            | "RwLockReadGuard"
+                            | "RwLockWriteGuard"
+                            | "ThreadScope"
                     )
                 {
                     return true;
@@ -252,6 +256,91 @@ impl<'a> MonoContext<'a> {
             Ty::Array { elem, .. } => self.ty_is_second_class(elem),
             _ => false,
         }
+    }
+
+    /// Returns true if a value of type `ty` may safely be moved across thread boundaries (`Sendable`).
+    pub(super) fn ty_is_sendable(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Unit
+            | Ty::Bool
+            | Ty::Char
+            | Ty::I8
+            | Ty::I16
+            | Ty::I32
+            | Ty::I64
+            | Ty::I128
+            | Ty::Isize
+            | Ty::U8
+            | Ty::U16
+            | Ty::U32
+            | Ty::U64
+            | Ty::U128
+            | Ty::Usize
+            | Ty::F32
+            | Ty::F64
+            | Ty::FnItem(_)
+            | Ty::CFn { .. } => true,
+            Ty::Ptr(_)
+            | Ty::Str
+            | Ty::Slice(_)
+            | Ty::SliceMut(_)
+            | Ty::CapturePtr { .. }
+            | Ty::FnSig { .. }
+            | Ty::Closure(_)
+            | Ty::BoxedFn { .. }
+            | Ty::Comptime(_) => false,
+            Ty::Struct(id) => {
+                let (m, name, targs) = &self.struct_origin[*id];
+                if *m == PRELUDE_MOD {
+                    match name.as_str() {
+                        "MutexGuard"
+                        | "RwLockReadGuard"
+                        | "RwLockWriteGuard"
+                        | "ThreadScope"
+                        | "SliceIter"
+                        | "SliceRevIter"
+                        | "SliceMutIter"
+                        | "MutElem"
+                        | "Chars"
+                        | "Lines"
+                        | "Split"
+                        | "MapIter"
+                        | "MapIterMut"
+                        | "MapKeys"
+                        | "MapValues"
+                        | "SetIter"
+                        | "UnionIter"
+                        | "IntersectionIter"
+                        | "DifferenceIter" => return false,
+                        "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "AtomicPtr" => {
+                            return true;
+                        }
+                        "Mutex" | "RwLock" | "JoinHandle" | "Box" | "List" | "Map" | "Set" => {
+                            return targs.iter().all(|t| self.ty_is_sendable(t));
+                        }
+                        "String" | "Bytes" | "CString" => return true,
+                        _ => {}
+                    }
+                }
+                self.structs[*id]
+                    .fields
+                    .iter()
+                    .all(|(_, ft)| self.ty_is_sendable(ft))
+            }
+            Ty::Enum(id) => self.enums[*id]
+                .variants
+                .iter()
+                .all(|v| v.fields.iter().all(|(_, ft)| self.ty_is_sendable(ft))),
+            Ty::Tuple(es) => es.iter().all(|t| self.ty_is_sendable(t)),
+            Ty::Array { elem, .. } => self.ty_is_sendable(elem),
+        }
+    }
+
+    /// Returns true if a value of type `ty` may safely be shared read-only (`let`) across scoped threads (`Sync`).
+    /// Under KS-Lang's mutable value semantics, immutable sharing of any `Sendable` value is data-race-free,
+    /// and `Mutex[T]`, `RwLock[T]`, and `Atomic*` provide synchronized interior mutability.
+    pub(super) fn ty_is_sync(&self, ty: &Ty) -> bool {
+        self.ty_is_sendable(ty)
     }
 
     pub(super) fn check_trait_bounds(

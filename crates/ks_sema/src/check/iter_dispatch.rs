@@ -131,6 +131,32 @@ impl<'a> MonoContext<'a> {
         for (gp, ty) in imp.generics.iter().zip(target_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
+        // Infer method-level generic parameters (e.g. `R` in `fn read_with[R](self, f: fn(T) -> R) -> R`)
+        // from concrete closure/fn-item return types in `param_overrides`.
+        if !m.def.generics.is_empty() {
+            for (idx, ov_ty) in &param_overrides {
+                if let Some(p) = m.def.params.get(*idx)
+                    && let ks_syntax::TypeExprKind::Fn { ret, .. } = &p.ty.kind
+                    && let ks_syntax::TypeExprKind::Named {
+                        qualifier: None,
+                        name: gname,
+                        args,
+                    } = &ret.kind
+                    && args.is_empty()
+                    && m.def.generics.iter().any(|gp| gp.name == *gname)
+                {
+                    let concrete_ret = match ov_ty {
+                        Ty::Closure(cid) => Some(self.closures[*cid].ret_ty.clone()),
+                        Ty::FnItem(fid) => Some(self.fn_sigs[*fid].ret_ty.clone()),
+                        Ty::BoxedFn { ret, .. } => Some((**ret).clone()),
+                        _ => None,
+                    };
+                    if let Some(rt) = concrete_ret {
+                        subst.insert(gname.clone(), rt);
+                    }
+                }
+            }
+        }
         let mut params = Vec::with_capacity(m.def.params.len());
         for (i, p) in m.def.params.iter().enumerate() {
             let ty = if let Some((_, ov)) = param_overrides.iter().find(|(idx, _)| *idx == i) {
@@ -177,11 +203,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut prechecked = HashMap::new();
         for (arg_i, p) in def.params[param_offset..].iter().enumerate() {
             if matches!(p.ty.kind, TypeExprKind::Fn { .. }) {
-                let expected_sig = self.mono.resolve_type(def_mod, &p.ty, def_subst)?;
+                let expected_sig = if def.generics.is_empty() {
+                    Some(self.mono.resolve_type(def_mod, &p.ty, def_subst)?)
+                } else {
+                    self.mono.resolve_type(def_mod, &p.ty, def_subst).ok()
+                };
                 if let Some(arg) = args.get(arg_i) {
-                    let checked = self.check_expr(&arg.expr, Some(&expected_sig))?;
+                    let checked = self.check_expr(&arg.expr, expected_sig.as_ref())?;
                     let checked = self.consume_if_non_copy(checked)?;
-                    self.verify_callable_matches(&checked.ty, &expected_sig, arg.span)?;
+                    if let Some(ref exp) = expected_sig {
+                        self.verify_callable_matches(&checked.ty, exp, arg.span)?;
+                    }
                     overrides.push((param_offset + arg_i, checked.ty.clone()));
                     prechecked.insert(arg_i, checked);
                 }

@@ -992,6 +992,25 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let p = self.lower_place_ptr(place)?;
                 Ok(Some(p.into()))
             }
+            Builtin::ThreadJoin
+            | Builtin::MutexNew
+            | Builtin::MutexLock
+            | Builtin::MutexTryLock
+            | Builtin::MutexUnlock
+            | Builtin::MutexFree
+            | Builtin::RwLockNew
+            | Builtin::RwLockRead
+            | Builtin::RwLockWrite
+            | Builtin::RwLockUnlockRead
+            | Builtin::RwLockUnlockWrite
+            | Builtin::RwLockFree
+            | Builtin::SyncAddrOf(_)
+            | Builtin::AtomicLoad(_)
+            | Builtin::AtomicStore(_)
+            | Builtin::AtomicSwap(_)
+            | Builtin::AtomicFetchAdd(_)
+            | Builtin::AtomicFetchSub(_)
+            | Builtin::AtomicCmpXchg(_) => self.lower_sync_builtin(builtin, args),
             _ => unreachable!("unexpected builtin in lower_stage2_builtin: {builtin:?}"),
         }
     }

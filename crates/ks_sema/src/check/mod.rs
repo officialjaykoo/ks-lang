@@ -106,7 +106,9 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
     } else if msg.contains("unsafe operation:") {
         ("E0031", Some("wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`".into()))
     } else if msg.contains("FFI error:") || msg.contains("`@c`") || msg.contains("`@export`") || msg.contains("`@link`") {
-        ("E0032", Some("use C-ABI-compatible types (`*T`, primitives, `@c` structs, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`".into()))
+        ("E0032", Some("use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`".into()))
+    } else if msg.contains("data-race error:") || msg.contains("not `Sendable`") || msg.contains("not `Sync`") {
+        ("E0033", Some("use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`".into()))
     } else if msg.contains("closure") || msg.contains("Box[fn") {
         ("E0026", Some("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations".into()))
     } else if msg.contains("format string") || msg.contains("format placeholder") || msg.contains("format specifier") || msg.contains("format precision") || msg.contains("format argument") {

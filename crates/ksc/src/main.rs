@@ -98,7 +98,10 @@ fn emit_diagnostic(
     hint: Option<&str>,
     span: ks_syntax::Span,
 ) {
-    let range = span.start..span.end.max(span.start + 1).min(src.len().max(1));
+    let max_len = src.len().max(1);
+    let start = span.start.min(max_len - 1);
+    let end = span.end.max(start + 1).min(max_len);
+    let range = start..end;
     let mut builder = Report::build(ReportKind::Error, (path, range.clone()))
         .with_code(code)
         .with_message(message)
@@ -340,6 +343,10 @@ fn link(obj: &Path, exe: &Path, link_opts: &LinkOpts) -> Result<(), String> {
     }
     for lib in &link_opts.libs {
         cmd.arg(format!("-l{lib}"));
+    }
+    #[cfg(not(windows))]
+    {
+        cmd.arg("-lpthread");
     }
     cmd.arg("-o").arg(exe);
     let status = cmd

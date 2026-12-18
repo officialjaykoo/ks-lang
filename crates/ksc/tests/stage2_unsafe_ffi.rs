@@ -486,4 +486,25 @@ fn main() {
 "#,
         "E0032",
     );
+    expect_err(
+        "extern_by_val_c_struct_param",
+        r#"
+@c
+type Pt { x: i64, y: i64 }
+extern "C" fn bad(p: Pt)
+fn main() {}
+"#,
+        "E0032",
+    );
+    expect_err(
+        "export_by_val_c_struct_ret",
+        r#"
+@c
+type Pt { x: i64, y: i64 }
+@export("bad_ret")
+fn bad() -> Pt { Pt(x: 1, y: 2) }
+fn main() {}
+"#,
+        "E0032",
+    );
 }

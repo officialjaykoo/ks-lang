@@ -328,6 +328,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             HirExprKind::CallBoxedFn { callee, args } => {
                 self.lower_call_boxed_fn(callee, args, &expr.ty)
             }
+            HirExprKind::ThreadSpawn {
+                closure_id,
+                closure_expr,
+                handle_struct_id,
+                ret_ty,
+            } => self.lower_thread_spawn(*closure_id, closure_expr, *handle_struct_id, ret_ty),
+            HirExprKind::ScopeSpawn {
+                scope_expr,
+                push_fn_id,
+                closure_id,
+                closure_expr,
+            } => self.lower_scope_spawn(scope_expr, *push_fn_id, *closure_id, closure_expr),
             HirExprKind::Slice { base, start, end } => {
                 self.lower_slice(base, start.as_deref(), end.as_deref())
             }

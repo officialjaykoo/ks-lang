@@ -457,6 +457,26 @@ pub enum Builtin {
     PtrWrite(Ty),
     PtrOffset(Ty),
     PtrOf(Ty),
+    // Concurrency & synchronization prelude intrinsics (Stage 2 M6)
+    ThreadJoin,
+    MutexNew,
+    MutexLock,
+    MutexTryLock,
+    MutexUnlock,
+    MutexFree,
+    RwLockNew,
+    RwLockRead,
+    RwLockWrite,
+    RwLockUnlockRead,
+    RwLockUnlockWrite,
+    RwLockFree,
+    SyncAddrOf(Ty),
+    AtomicLoad(Ty),
+    AtomicStore(Ty),
+    AtomicSwap(Ty),
+    AtomicFetchAdd(Ty),
+    AtomicFetchSub(Ty),
+    AtomicCmpXchg(Ty),
 }
 
 #[derive(Debug, Clone)]
@@ -534,6 +554,20 @@ pub enum HirExprKind {
     CallBoxedFn {
         callee: Box<HirExpr>,
         args: Vec<HirExpr>,
+    },
+    /// Spawns an OS thread running a `move`-only `Sendable` closure, returning `JoinHandle[R]`.
+    ThreadSpawn {
+        closure_id: usize,
+        closure_expr: Box<HirExpr>,
+        handle_struct_id: usize,
+        ret_ty: Ty,
+    },
+    /// Spawns a scoped OS thread borrowing `Sync` locals, appending its handle to `scope`.
+    ScopeSpawn {
+        scope_expr: Box<HirExpr>,
+        push_fn_id: usize,
+        closure_id: usize,
+        closure_expr: Box<HirExpr>,
     },
     /// Sub-slicing a slice, array, `List`, `String`, `Bytes`, or `Str`.
     Slice {

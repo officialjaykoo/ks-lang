@@ -105,39 +105,72 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             explicit_map.insert(cap.name.clone(), (cap.mode, cap.span));
         }
 
-        let mut cap_specs: Vec<(String, usize, Ty, CaptureKind, Span)> = Vec::new();
+        enum CapSource {
+            Local(usize),
+            Parent(CaptureBinding),
+        }
+
+        let mut cap_specs: Vec<(String, CapSource, Ty, CaptureKind, Span)> = Vec::new();
         let mut seen_caps: HashSet<String> = HashSet::new();
 
         // Explicit captures first (preserves declaration order).
         for cap in captures {
-            let Some(outer_id) = self.lookup_local(&cap.name) else {
+            if let Some(outer_id) = self.lookup_local(&cap.name) {
+                self.check_not_moved(outer_id, cap.span)?;
+                let var_ty = self.locals[outer_id].ty.clone();
+                let kind = match cap.mode {
+                    CaptureMode::Inout => {
+                        if !self.locals[outer_id].mutable {
+                            return Err(err(
+                                format!(
+                                    "cannot capture immutable `{}` by `&` (declare it with `var`)",
+                                    cap.name
+                                ),
+                                cap.span,
+                            ));
+                        }
+                        CaptureKind::Inout
+                    }
+                    CaptureMode::Move => CaptureKind::Move,
+                };
+                seen_caps.insert(cap.name.clone());
+                cap_specs.push((cap.name.clone(), CapSource::Local(outer_id), var_ty, kind, cap.span));
+            } else if let Some(parent_cb) = self.capture_map.get(&cap.name).cloned() {
+                let var_ty = parent_cb.ty.clone();
+                let kind = match cap.mode {
+                    CaptureMode::Inout => {
+                        if !parent_cb.mutable {
+                            return Err(err(
+                                format!(
+                                    "cannot capture immutable `{}` by `&` (declare it with `var`)",
+                                    cap.name
+                                ),
+                                cap.span,
+                            ));
+                        }
+                        CaptureKind::Inout
+                    }
+                    CaptureMode::Move => {
+                        if parent_cb.is_ptr {
+                            return Err(err(
+                                format!("cannot move out of borrowed capture `{}`", cap.name),
+                                cap.span,
+                            ));
+                        }
+                        CaptureKind::LetCopy
+                    }
+                };
+                seen_caps.insert(cap.name.clone());
+                cap_specs.push((cap.name.clone(), CapSource::Parent(parent_cb), var_ty, kind, cap.span));
+            } else {
                 return Err(err(
                     format!("undefined variable `{}` in closure capture list", cap.name),
                     cap.span,
                 ));
-            };
-            self.check_not_moved(outer_id, cap.span)?;
-            let var_ty = self.locals[outer_id].ty.clone();
-            let kind = match cap.mode {
-                CaptureMode::Inout => {
-                    if !self.locals[outer_id].mutable {
-                        return Err(err(
-                            format!(
-                                "cannot capture immutable `{}` by `&` (declare it with `var`)",
-                                cap.name
-                            ),
-                            cap.span,
-                        ));
-                    }
-                    CaptureKind::Inout
-                }
-                CaptureMode::Move => CaptureKind::Move,
-            };
-            seen_caps.insert(cap.name.clone());
-            cap_specs.push((cap.name.clone(), outer_id, var_ty, kind, cap.span));
+            }
         }
 
-        // Implicit read-only (`let`) captures for any remaining outer locals used in the body.
+        // Implicit read-only (`let`) captures for any remaining outer locals or parent captures used in the body.
         for name in free_vars {
             if seen_caps.contains(&name) {
                 continue;
@@ -151,7 +184,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     CaptureKind::LetRef
                 };
                 seen_caps.insert(name.clone());
-                cap_specs.push((name, outer_id, var_ty, kind, span));
+                cap_specs.push((name, CapSource::Local(outer_id), var_ty, kind, span));
+            } else if let Some(parent_cb) = self.capture_map.get(&name).cloned() {
+                let var_ty = parent_cb.ty.clone();
+                let kind = if parent_cb.is_ptr {
+                    CaptureKind::LetRef
+                } else {
+                    CaptureKind::LetCopy
+                };
+                seen_caps.insert(name.clone());
+                cap_specs.push((name, CapSource::Parent(parent_cb), var_ty, kind, span));
             }
         }
 
@@ -161,13 +203,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut capture_map: HashMap<String, CaptureBinding> = HashMap::new();
         let mut is_non_escaping = false;
 
-        for (field_idx, (name, outer_id, var_ty, kind, cspan)) in cap_specs.into_iter().enumerate()
-        {
+        for (field_idx, (name, src, var_ty, kind, cspan)) in cap_specs.into_iter().enumerate() {
             if self.mono.ty_is_second_class(&var_ty) {
                 is_non_escaping = true;
             }
-            match kind {
-                CaptureKind::Inout => {
+            match (src, kind) {
+                (CapSource::Local(outer_id), CaptureKind::Inout) => {
                     is_non_escaping = true;
                     let ptr_ty = Ty::CapturePtr {
                         ty: Box::new(var_ty.clone()),
@@ -189,7 +230,41 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         },
                     );
                 }
-                CaptureKind::LetRef => {
+                (CapSource::Parent(pcb), CaptureKind::Inout) => {
+                    is_non_escaping = true;
+                    let ptr_ty = Ty::CapturePtr {
+                        ty: Box::new(var_ty.clone()),
+                        mutable: true,
+                    };
+                    let env_local_ty = self.locals[0].ty.clone();
+                    env_fields.push((name.clone(), ptr_ty.clone()));
+                    init_exprs.push(HirExpr {
+                        kind: HirExprKind::Place(HirPlace {
+                            kind: HirPlaceKind::Field {
+                                base: Box::new(HirPlace {
+                                    kind: HirPlaceKind::Local(0),
+                                    ty: env_local_ty,
+                                    span: cspan,
+                                }),
+                                field_idx: pcb.field_idx,
+                            },
+                            ty: ptr_ty.clone(),
+                            span: cspan,
+                        }),
+                        ty: ptr_ty,
+                        span: cspan,
+                    });
+                    capture_map.insert(
+                        name,
+                        CaptureBinding {
+                            field_idx,
+                            ty: var_ty,
+                            is_ptr: true,
+                            mutable: true,
+                        },
+                    );
+                }
+                (CapSource::Local(outer_id), CaptureKind::LetRef) => {
                     is_non_escaping = true;
                     let ptr_ty = Ty::CapturePtr {
                         ty: Box::new(var_ty.clone()),
@@ -211,7 +286,41 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         },
                     );
                 }
-                CaptureKind::LetCopy => {
+                (CapSource::Parent(pcb), CaptureKind::LetRef) => {
+                    is_non_escaping = true;
+                    let ptr_ty = Ty::CapturePtr {
+                        ty: Box::new(var_ty.clone()),
+                        mutable: false,
+                    };
+                    let env_local_ty = self.locals[0].ty.clone();
+                    env_fields.push((name.clone(), ptr_ty.clone()));
+                    init_exprs.push(HirExpr {
+                        kind: HirExprKind::Place(HirPlace {
+                            kind: HirPlaceKind::Field {
+                                base: Box::new(HirPlace {
+                                    kind: HirPlaceKind::Local(0),
+                                    ty: env_local_ty,
+                                    span: cspan,
+                                }),
+                                field_idx: pcb.field_idx,
+                            },
+                            ty: ptr_ty.clone(),
+                            span: cspan,
+                        }),
+                        ty: ptr_ty,
+                        span: cspan,
+                    });
+                    capture_map.insert(
+                        name,
+                        CaptureBinding {
+                            field_idx,
+                            ty: var_ty,
+                            is_ptr: true,
+                            mutable: false,
+                        },
+                    );
+                }
+                (CapSource::Local(outer_id), CaptureKind::LetCopy) => {
                     // Per SPEC §11.3 & §11.5, implicit outer captures are borrows (non-escaping).
                     is_non_escaping = true;
                     env_fields.push((name.clone(), var_ty.clone()));
@@ -234,7 +343,37 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         },
                     );
                 }
-                CaptureKind::Move => {
+                (CapSource::Parent(pcb), CaptureKind::LetCopy) => {
+                    is_non_escaping = true;
+                    let env_local_ty = self.locals[0].ty.clone();
+                    env_fields.push((name.clone(), var_ty.clone()));
+                    init_exprs.push(HirExpr {
+                        kind: HirExprKind::Place(HirPlace {
+                            kind: HirPlaceKind::Field {
+                                base: Box::new(HirPlace {
+                                    kind: HirPlaceKind::Local(0),
+                                    ty: env_local_ty,
+                                    span: cspan,
+                                }),
+                                field_idx: pcb.field_idx,
+                            },
+                            ty: var_ty.clone(),
+                            span: cspan,
+                        }),
+                        ty: var_ty.clone(),
+                        span: cspan,
+                    });
+                    capture_map.insert(
+                        name,
+                        CaptureBinding {
+                            field_idx,
+                            ty: var_ty,
+                            is_ptr: false,
+                            mutable: false,
+                        },
+                    );
+                }
+                (CapSource::Local(outer_id), CaptureKind::Move) => {
                     self.mark_moved(outer_id);
                     env_fields.push((name.clone(), var_ty.clone()));
                     init_exprs.push(HirExpr {
@@ -252,6 +391,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         },
                     );
                 }
+                (CapSource::Parent(_), CaptureKind::Move) => unreachable!(),
             }
         }
 

@@ -21,5 +21,6 @@ Short, example-driven guide to KS-Lang (Stage 1). Every `ks` code example in thi
 15. [Formatting, `@derive`, and Program Arguments](15-formatting-and-derive.md) — `Show`/`Debug`, compile-time `f"..."` strings, `@derive(Eq, Ord, Hash, Show, Debug, Copyable)`, `env.args()` / `io.args()`
 16. [Compile-Time Evaluation (`comptime`)](16-comptime.md) — `comptime let`, `comptime { ... }`, `comptime` generics and parameters, `compile_error`, evaluation limits
 17. [`unsafe` and C FFI](17-unsafe-and-ffi.md) — `unsafe` blocks and functions, raw pointers `*T`, `extern "C" fn`, `@c` structs, `@export`, C callbacks, `CString`, `-L`/`-l`/`@link`
+18. [Threads and Synchronization](18-threads-and-sync.md) — `thread_spawn`/`JoinHandle`, `thread_scope`/`ThreadScope`, `Sendable`/`Sync` data-race safety, `Mutex`, `RwLock`, `Atomic*` with `Ordering`
 
 See also: [Error Code Index](../errors.md) (`ksc explain <code>`).

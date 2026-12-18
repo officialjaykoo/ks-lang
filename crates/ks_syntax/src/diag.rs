@@ -339,10 +339,21 @@ and is only permitted inside an `unsafe { ... }` block or an `unsafe fn`.",
         explanation: "\
 C FFI declarations (`extern \"C\" fn`), `@export(\"name\")` functions, `@c` structs,
 and C callbacks (`extern \"C\" fn(...) -> ...`) may only use C-ABI-compatible types
-(primitives, `*T`, `@c` structs, C function pointers, or `()`). Pass `Str`, `Bytes`,
-`Slice[T]`, or `SliceMut[T]` across the C boundary as an explicit pointer + length
-pair (`.as_ptr()` and `.len()`), and pass only non-capturing top-level functions
-as C callbacks.",
+(primitives, `*T`, `@c` structs by pointer `*S`, C function pointers, or `()`).
+Pass `Str`, `Bytes`, `Slice[T]`, or `SliceMut[T]` across the C boundary as an
+explicit pointer + length pair (`.as_ptr()` and `.len()`), and pass only
+non-capturing top-level functions as C callbacks.",
+    },
+    ErrorInfo {
+        code: "E0033",
+        title: "Data-race safety violation (not Sendable or Sync)",
+        explanation: "\
+A value that is not thread-safe (`Sendable` / `Sync`) was moved to or shared with
+another thread, or a scoped thread attempted a mutable `&` capture of an outer
+variable. Raw pointers (`*T`), lock guards (`MutexGuard`, `RwLock*Guard`), and
+borrowed views cannot cross threads in safe code. Wrap shared mutable state in
+`Mutex[T]`, `RwLock[T]`, or an `Atomic*` type, and use `move` captures for
+unscoped `thread_spawn`.",
     },
 ];
 

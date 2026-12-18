@@ -1,0 +1,107 @@
+# Chapter 18: Threads and Synchronization
+
+KS-Lang provides OS threads, scoped threads, `Mutex[T]`, `RwLock[T]`, and `Atomic*` types with compile-time data-race safety.
+
+## Unscoped Threads (`thread_spawn` and `JoinHandle[T]`)
+
+`thread_spawn` launches a new OS thread running a zero-parameter `move`-only closure and returns a `JoinHandle[T]`. Every captured variable and the return type `T` must be `Sendable` (owned value types such as primitives, `String`, `List[T]`, `Map[K, V]`, `Mutex[T]`, and `Atomic*` are `Sendable`; raw pointers `*T`, views, and lock guards are not — violations fail at compile time with `E0033`).
+
+Call `.join()` to wait for the thread and retrieve its return value. If a `JoinHandle[T]` is dropped without calling `.join()`, its `Drop` implementation joins the thread automatically.
+
+```ks
+fn main() {
+    var nums = List[i64].new()
+    nums.push(10)
+    nums.push(20)
+    nums.push(30)
+
+    let handle = thread_spawn(fn[move nums]() -> i64 {
+        var total: i64 = 0
+        for x in nums.iter() {
+            total += x
+        }
+        total
+    })
+
+    let sum = handle.join()
+    assert(sum == 60)
+}
+```
+
+## Scoped Threads (`thread_scope`)
+
+`thread_scope(fn(s: ThreadScope) { ... })` guarantees that every thread spawned via `s.spawn(...)` is joined before `thread_scope` returns. Because the spawned threads cannot outlive the enclosing stack frame, their closures may borrow outer `Sync` variables read-only (`let` capture).
+
+Mutable `&` captures are forbidden in `s.spawn(...)` (`E0033`) to prevent data races. Share mutable state through `Mutex[T]`, `RwLock[T]`, or `Atomic*` types instead.
+
+```ks
+fn main() {
+    let counter = AtomicI64.new(0)
+    let shared_label = String.from_str("worker")
+
+    thread_scope(fn(s: ThreadScope) {
+        var i: i64 = 0
+        while i < 4 {
+            s.spawn(fn() {
+                assert(shared_label.byte_len() == 6usize)
+                var k: i64 = 0
+                while k < 1000 {
+                    let _ = counter.fetch_add(1, Ordering.Relaxed)
+                    k += 1
+                }
+            })
+            i += 1
+        }
+    })
+
+    assert(counter.load(Ordering.SeqCst) == 4000)
+}
+```
+
+## `Mutex[T]` and `RwLock[T]`
+
+`Mutex[T]` provides mutually exclusive access to a `Sendable` value `T`. Calling `mu.lock()` returns a second-class `MutexGuard[T]` that automatically unlocks when it leaves scope (`Drop`). Use `.get()` (for `Copyable` types), `.set(move v)`, `.swap(move v)`, or `.read_with(fn(v: T) -> R)`.
+
+`RwLock[T]` allows multiple concurrent readers (`rw.read()`) or a single exclusive writer (`rw.write()`), also unlocked automatically via `Drop`.
+
+```ks
+fn main() {
+    let mu = Mutex.new(0i64)
+    let rw = RwLock.new(100i64)
+
+    thread_scope(fn(s: ThreadScope) {
+        var i: i64 = 0
+        while i < 4 {
+            s.spawn(fn() {
+                let rg = rw.read()
+                let base = rg.get()
+                var g = mu.lock()
+                g.set(g.get() + base)
+            })
+            i += 1
+        }
+    })
+
+    assert(mu.into_inner() == 400)
+    assert(rw.into_inner() == 100)
+}
+```
+
+## Atomics (`Ordering` and `Atomic*`)
+
+KS-Lang provides `AtomicI64`, `AtomicU64`, `AtomicUsize`, `AtomicBool`, and `AtomicPtr[T]` with explicit C++/LLVM memory orderings (`Ordering.Relaxed`, `Ordering.Acquire`, `Ordering.Release`, `Ordering.AcqRel`, `Ordering.SeqCst`). Atomics are stored inline (zero heap allocation) and are non-`Copy`.
+
+```ks
+fn main() {
+    let a = AtomicU64.new(10u64)
+    assert(a.fetch_add(5u64, Ordering.SeqCst) == 10u64)
+    assert(a.fetch_sub(3u64, Ordering.SeqCst) == 15u64)
+    assert(a.load(Ordering.Acquire) == 12u64)
+
+    match a.compare_exchange(12u64, 42u64, Ordering.SeqCst, Ordering.Relaxed) {
+        Ok(prev) => assert(prev == 12u64),
+        Err(_) => assert(false),
+    }
+    assert(a.load(Ordering.SeqCst) == 42u64)
+}
+```
