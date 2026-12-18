@@ -34,8 +34,14 @@ Prove KS-Lang's runtime speed edges over idiomatic safe Rust before widening std
 - Automatic pipeline fusion remains deferred (not planned for any stage yet).
 - **Gate target (`docs/BENCH.md`):** verdict at **1 thread** (6t is reference only) across problems 1–17: general problems 1t geomean **≥ 0.95× Rust-safe**, edge problems each **≥ 1.1×** and geomean **≥ 1.2×**, none below **0.90×**. If no edge problem reaches 1.1×, the design is reviewed before stage 4.
 
-### Stage 4: Three real programs
-- Only the standard library needed to build three real programs: a **JSON parser**, an **HTTP server**, and **image processing**.
+### Stage 4: Three real programs + async
+Only the standard library needed to build three real programs, in order, followed by the first evented async backend:
+- **Stage 4 prerequisite:** fix partial field moves out of owned structs (which currently deep-copy via `Copyable.copy`).
+- **4.1 JSON parser:** real-world UTF-8 / parsing workload.
+- **4.2 Image processing:** CLI filters on image files (not a viewer) — comes second as the most direct real-program test of the Stage 3 edges (`vector for`, `@soa`, `@relaxed`).
+- **4.3 HTTP server (`BlockingIo` + threads):** judged against an idiomatic Rust `std` synchronous server. Every I/O call goes through an `io: Io` parameter so 4.4 can swap the backend without rewriting the server.
+- **4.4 Async (first evented `Io` backend):** `IocpIo` (Windows IOCP first; later backends unscheduled), measured on the same 4.3 HTTP server (`BlockingIo` vs `IocpIo`, plus a `tokio` Rust async reference). Last because it is a compiler feature and the riskiest item.
+  - **4.4 prerequisites:** prove fixed-size stackless task frames work through function pointers and generics, and that async recursion is a compile error; resolve the contradiction that SPEC §9.1 says waiting on `Mutex` suspends the task while the current `Mutex` blocks the OS thread.
 - Full Rust-level stdlib scope, package manager (`ksc add` fetching GitHub repos with version tags; no central registry), formatter, and tooling are decided after the Stage-3 verdict.
 - **Gate (`docs/BENCH.md`, stages 4–5):** problems 1–17 show no regression greater than **3%** against stage 3.
 

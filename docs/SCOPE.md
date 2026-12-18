@@ -34,7 +34,7 @@ Goal: feature parity with Rust for writing real programs, with KS-Lang's own rul
 | Iterators and adapters | `Iter` trait, adapters below (automatic pipeline fusion deferred) | 2 |
 | Threads, `Send`/`Sync` | `sink` to other threads; `Send`/`Share` marker traits inferred | 2 |
 | `rayon` | `par for`, `par_` methods built in | 2 |
-| async/await, tokio | `io: Io`, `task_group`, backends (see SPEC) | 2 |
+| async/await, tokio | `io: Io` (suspend marker, no `async` keyword), `task_group`, evented `Io` backend (see SPEC §9) | 4.4 |
 | `const fn`, const generics | `comptime` | 2 |
 | Macros (`macro_rules!`, proc macros) | **Not included.** `comptime` and `@` attributes cover the use cases | - |
 | `#[derive]` | `@derive(Eq, Hash, Copy, Show)` run at comptime | 2 |
@@ -70,8 +70,9 @@ Each stage lists what is built (**In**) and what must not be started yet (**Out*
 - Verdict at 1 thread (6t reference only): general problems 1t geomean `>= 0.95×` Rust-safe, edge problems each `>= 1.1×` and geomean `>= 1.2×`, none below `0.90×`. If no edge problem reaches `1.1×`, the design is reviewed before Stage 4.
 - Out: new syntax not needed for speed, automatic pipeline fusion (deferred).
 
-### Stage 4: three real programs
-- In: only the stdlib needed for three real programs — a JSON parser, an HTTP server, and image processing. Full Rust-level stdlib scope, `ks.toml`, GitHub repo dependencies with version tags via `ksc add`, `ksc fmt`, `ksc doc`, and language server basics are decided after the Stage-3 verdict.
+### Stage 4: three real programs + async
+- Prerequisite: fix partial field moves out of owned structs (currently copy).
+- In (ordered): only the stdlib needed for **4.1** JSON parser, **4.2** image processing (CLI filters on image files, not a viewer), **4.3** HTTP server on `BlockingIo` + threads (all I/O through `io: Io`, judged against idiomatic Rust `std` sync server), and **4.4** async (first evented `Io` backend `IocpIo` on the same 4.3 server + `tokio` Rust async reference; prerequisites: stackless frames through fn pointers/generics, async recursion compile error, resolve `Mutex` suspend-vs-OS-block contradiction). Full Rust-level stdlib scope, `ks.toml`, GitHub repo dependencies with version tags via `ksc add`, `ksc fmt`, `ksc doc`, and language server basics are decided after the Stage-3 verdict.
 - Out: central package registry.
 
 ### Stage 5: platforms

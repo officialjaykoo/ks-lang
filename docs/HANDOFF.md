@@ -28,12 +28,18 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
   - **3.4 `@soa`** (new 16 particles) — NEXT.
   - **3.5 Region multi-thread.**
   - **3.6 Bring problem 9 (`par-sort`) above `0.90×`.**
-- **Stage 4 — Three real programs:** only the stdlib needed for a JSON parser, an HTTP server, and image processing; the full Rust-level stdlib scope is decided after the Stage-3 verdict.
+- **Stage 4 — Three real programs + async** (only the stdlib needed for 4.1–4.4; full Rust-level stdlib scope decided after the Stage-3 verdict):
+  - **Stage 4 prerequisite:** fix partial field moves out of owned structs (currently copy).
+  - **4.1 JSON parser.**
+  - **4.2 Image processing:** CLI filters on image files (not a viewer; direct real-program test of Stage 3 edges `vector for`, `@soa`, `@relaxed`).
+  - **4.3 HTTP server (`BlockingIo` + threads):** judged against idiomatic Rust `std` sync server; all I/O through `io: Io`.
+  - **4.4 Async (`IocpIo` first evented backend):** measured on the same 4.3 server (`BlockingIo` vs `IocpIo` + `tokio` Rust async reference). Prerequisites: prove fixed-size stackless task frames through fn pointers & generics, make async recursion a compile error, and resolve the `Mutex` suspend-vs-OS-block contradiction.
 
 ## Open questions for J
 
 1. **SPEC proposals:** `//` comments only; the Go-style newline rule; construction with `Point(x: 1.0, y: 2.0)`; the postfix `[...]` disambiguated by name resolution; the keyword list.
 2. **License** for the public repo (none chosen; MIT OR Apache-2.0 would match Rust).
+3. **`TaskGroup.spawn` vs `TaskGroup.start`:** SPEC §9.1 specifies `g.start(f, args)` and `g.start_concurrent(f, args)` returning `Task[T]`, whereas the current compiler (`crates/ks_sema/src/check/methods.rs`) and `crates/ksc/tests/stage2_par_taskgroup.rs` accept both `g.spawn(fn() { ... })` and `g.start(fn() { ... })` as identical aliases that enqueue a zero-arg closure onto the work-stealing pool and return `()`. Should `g.spawn` be removed in favor of `g.start` (and later `g.start_concurrent` returning `Task[T]`)?
 
 The string API, async syntax and closure syntax were decided in spec rev 22. Gate baseline (`Rust-best`), data-parallel group (`2, 7, 8, 9`), and regression threshold (`3%`) are decided in `docs/BENCH.md`.
 

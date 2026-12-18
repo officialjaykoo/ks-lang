@@ -222,7 +222,7 @@ The default is value semantics. There is no GC and no default reference counting
 
 I/O is passed in as a parameter, and tasks compile to fixed-size state machines. This avoids function coloring without heap allocation.
 
-1. **No function coloring.** There is no `async fn` or similar marker. A function that does I/O takes `io: Io` as a parameter. The same code runs synchronously (`BlockingIo`) or on an event loop (io_uring, IOCP, kqueue). This is the approach Zig adopted in 2025.
+1. **No function coloring (suspend-marker rule).** There is no `async fn` or `async` keyword. Only functions that take `io: Io` (directly or through a generic `Io` parameter) may suspend; the compiler uses that parameter as the suspend marker. The same code runs synchronously (`BlockingIo`) or on an event loop (`IocpIo`, and later `UringIo`/`EpollIo`/`KqueueIo`). This is the approach Zig adopted in 2025.
 2. **Starting tasks.** Inside a `task_group`, `g.start(f, args)` means "may run concurrently" and `g.start_concurrent(f, args)` means "must run concurrently". All tasks are awaited at block end. Stage 1 checks whether choosing the wrong one can be caught at compile time.
 3. **State machines.** Each task becomes a frame whose size is fixed at compile time. The frame is placed inside the `task_group`'s scope and never moves, so there is no heap allocation per task and no need for Rust's `Pin`.
 4. **Borrowing.** Tasks cannot leave their scope, so they borrow outer variables directly. Unlike Rust, there is no `'static` requirement and so no forced `Arc`. Exclusivity still holds: two tasks cannot mutate the same value at the same time.
@@ -256,13 +256,14 @@ Each platform has its own `Io` implementation, and `default_io()` picks the fast
 | Type | Platform | Mechanism | Stage |
 |---|---|---|---|
 | `BlockingIo` | all | Plain blocking calls. `start` runs inline, `start_concurrent` uses a thread pool. Benchmark baseline. | 1 |
-| `IocpIo` | Windows | Completion notification, for files and sockets. Metadata operations such as rename and delete have no async form and go to a thread pool. | 2 |
-| `UringIo` | Linux | io_uring. Batches system calls to reduce their number. | 2 |
-| `EpollIo` | Linux | Fallback where io_uring is disabled (some containers) | 3 |
-| `KqueueIo` | macOS, BSD | kqueue | 3 |
-| `WasiIo` | WebAssembly | Native async of WASI 0.3 (finalized June 2026), stream and future | 5 |
+| `IocpIo` | Windows | Completion notification, for files and sockets (first evented backend, chosen first for the Windows dev laptop). Metadata operations such as rename and delete have no async form and go to a thread pool. | 4.4 |
+| `UringIo` | Linux | io_uring. Batches system calls to reduce their number. | TBD (no stage yet) |
+| `EpollIo` | Linux | Fallback where io_uring is disabled (some containers) | TBD (no stage yet) |
+| `KqueueIo` | macOS, BSD | kqueue | TBD (no stage yet) |
 
-Candidates: Windows IoRing is mostly for file reads and writes, so it is added only if a stage 3 benchmark shows it beats IOCP. The network-only RIO has the same condition. On embedded systems with no OS, the user implements `Io` (stage 5).
+*(Note: `WasiIo` and embedded custom `Io` were dropped when WASM/embedded were removed from scope in `docs/DECISIONS.md`.)*
+
+Candidates: Windows IoRing is mostly for file reads and writes, so it is added only if a benchmark shows it beats IOCP. The network-only RIO has the same condition.
 
 ## 10. Strings
 

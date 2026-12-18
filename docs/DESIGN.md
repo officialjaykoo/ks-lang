@@ -63,7 +63,7 @@ Rows marked *parity* are listed so that we never lose them, not because they bea
 | Errors | `Result[T, E]` with postfix `?`. Panic aborts. | No unwind cost |
 | Compile time | `comptime` parameters and blocks (Zig-style). Macros only where comptime is not enough. | Specialization and table generation |
 | Parallelism | Structured: `par for`, scoped tasks | Value semantics rules out data races at the type level. |
-| Async | No function coloring: I/O functions take `io: Io`. Tasks are fixed-size state-machine frames inside `task_group` (structured, never detached). Backends: `BlockingIo` (stage 1), IOCP / io_uring (stage 2), epoll / kqueue (stage 3), WASI (stage 5). See SPEC §9. | No per-task heap allocation, no `Pin`, tasks may borrow |
+| Async | No function coloring: only functions taking `io: Io` (directly or through a generic `Io` parameter) may suspend; the compiler uses that parameter as the suspend marker (no `async` keyword). Tasks are fixed-size state-machine frames inside `task_group` (structured, never detached). Backends: `BlockingIo` (stage 1), `IocpIo` (stage 4.4, Windows first); later backends (`UringIo`, `EpollIo`, `KqueueIo`) have no stage yet (`WasiIo` dropped). See SPEC §9. | No function coloring, no per-task heap, no `Pin`, tasks may borrow |
 | SIMD | Portable vector types plus per-function multiversioning | One binary runs at its best on each CPU. |
 | FFI | C ABI in both directions (stage 2) | |
 | Optimization policy | A provable problem is a compile error. No silent slowdowns. `--explain-opt` reports which optimizations did not happen and why. | |
