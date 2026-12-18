@@ -65,14 +65,11 @@ fn explain_cmd(args: &[String]) -> Result<(), String> {
         let markdown = args.iter().any(|a| a == "--markdown");
         if markdown {
             println!("# KS-Lang Error Code Index\n");
-            println!("Generated from `crates/ks_syntax/src/diag.rs` via `ksc explain --list --markdown`. Run `ksc explain <code>` from the CLI for any entry.\n");
+            println!("Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` to list all codes.\n");
             println!("| Code | Title |");
             println!("| --- | --- |");
             for info in ks_syntax::ERROR_CATALOG {
-                println!("| [{}](#{}) | {} |", info.code, info.code.to_ascii_lowercase(), info.title);
-            }
-            for info in ks_syntax::ERROR_CATALOG {
-                println!("\n## {}\n\n**{}**\n\n{}", info.code, info.title, info.explanation);
+                println!("| [{}]({}.md) | {} |", info.code, info.code, info.title);
             }
         } else {
             for info in ks_syntax::ERROR_CATALOG {
@@ -86,7 +83,7 @@ fn explain_cmd(args: &[String]) -> Result<(), String> {
             "unknown error code `{code}` (run `ksc explain --list` to see all codes)"
         ));
     };
-    println!("{} — {}\n\n{}", info.code, info.title, info.explanation);
+    println!("{}", info.explanation.trim_end());
     Ok(())
 }
 

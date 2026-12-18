@@ -26,4 +26,4 @@ Short, example-driven guide to KS-Lang (Stage 1). Every `ks` code example in thi
 20. [Reference Counting (`Rc`, `Arc`, and Weak Pointers)](20-reference-counting.md) — `Rc`/`RcWeak` (non-`Sendable`), `Arc`/`ArcWeak` (atomic), copy-on-write `make_mut`/`get_mut`/`with_ref`
 21. [Regions (`region r { ... }`) and Generational Pools (`Pool[T]`)](21-regions-and-pools.md) — lexical bump arena, static escape & `Drop` checking (`E0035`), `Pool[T]`/`Handle[T]` generational slab, `alloc_count`/`dealloc_count`
 
-See also: [Error Code Index](../errors.md) (`ksc explain <code>`).
+See also: [Error Code Index](../errors/README.md) (`ksc explain <code>`).

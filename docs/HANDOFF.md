@@ -2,11 +2,12 @@
 
 Each session overwrites "Current state", "Stage plan", "Open questions for J", and "Known issues", replaces the single latest session entry below, and adds the full entry to the top of `docs/HISTORY.md`. `HANDOFF.md` must not grow over time.
 
-## Current state (2026-12-18)
+## Current state (2026-12-19)
 
-- **Owner 2026-12-18 decisions recorded & applied:**
-  - Recorded 6 decisions in `docs/DECISIONS.md` and synced `docs/ROADMAP.md`, `docs/SPEC.md` (all `*proposal*` marks removed), `docs/SCOPE.md`, and `docs/HANDOFF.md` (all open questions closed).
-  - Removed `TaskGroup.spawn` (`g.spawn`) from `crates/ks_sema/src/check/methods.rs`, updated `crates/ksc/tests/stage2_par_taskgroup.rs` and `docs/guide/19-parallelism-and-task-groups.md` to `g.start`, and added MIT `LICENSE` (`Copyright (c) 2026 officialjaykoo`).
+- **Error catalog split into per-code pages (`docs/errors/E0001.md`–`E0037.md`, `docs/errors/README.md`, `crates/ks_syntax/src/diag.rs`, `crates/ksc/tests/error_pages.rs`):**
+  - All 37 codes (`E0001`–`E0037`, including `E0036` `vector for` and `E0037` `@soa`) now have individual pages included via `include_str!` in `diag.rs`; `ksc explain <code>` prints the page and `ksc explain --list` stays intact.
+  - Checked `bad`/`good` examples added for `E0001`–`E0018`; `E0019`–`E0037` have Cause/Fix and await examples in part 2.
+  - Replaced old `docs/errors.md` sync test in `doc_examples.rs` with `crates/ksc/tests/error_pages.rs`; `docs/errors.md` now points to `docs/errors/README.md`.
 - **Stage 3.4a (`vector for` safety fix, `@soa`, Problem 16 `particles` bench, `SCOPE.md` spelling fix) is DONE (2026-12-18).**
   - **Updated Stage-3 edge geomean (5 clean 1t verdicts: #15 `1.5831×`, #2 `1.5961×`, #7 `1.0132×`, #16 `2.0216×`, #17 `4.5741×`):** **`1.8830×`** (**`1.5083×` without `#17`**).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
@@ -42,9 +43,8 @@ None currently. (SPEC syntax proposals, MIT license, and `TaskGroup.start` vs `g
 
 ## Session log
 
-### 2026-12-18: Owner decisions recorded, `TaskGroup.spawn` removed, MIT `LICENSE` added
-- **Decisions & docs (`docs/DECISIONS.md`, `docs/ROADMAP.md`, `docs/SPEC.md`, `docs/SCOPE.md`, `docs/HANDOFF.md`):** Recorded all 6 owner decisions from 2026-12-18 (`TaskGroup.start` only; problem 8 `matmul` general target only; Stage 6 parser-only self-hosting with Rust compiler kept as bootstrap/reference; MIT-only license; all SPEC syntax `*proposal*` items finalized and marks removed; roadmap placements for 3.6, 4.0, 4.1 SIMD UTF-8, and `Condvar`/channels before 4.3). Closed all open questions in `docs/HANDOFF.md`; left `README.md` untouched.
-- **Compiler, tests & guide (`crates/ks_sema/src/check/methods.rs`, `crates/ksc/tests/stage2_par_taskgroup.rs`, `docs/guide/19-parallelism-and-task-groups.md`):** Removed `g.spawn` alias on `TaskGroup` (keeping `g.start` only) and updated tests and guide chapter 19 to `g.start`.
-- **License (`LICENSE`):** Added MIT License at repo root (`Copyright (c) 2026 officialjaykoo`).
+### 2026-12-19: Split error catalog into per-code pages (`E0001`–`E0037`) with checked `E0001`–`E0018` examples
+- **Per-code error pages (`docs/errors/E0001.md`–`E0037.md`, `docs/errors/README.md`, `docs/errors.md`, `docs/guide/README.md`):** Split the error catalog into 37 individual pages (adding `E0036` and `E0037` to the catalog) with Cause/Fix prose, checked ````bad`/````good` examples for `E0001`–`E0018`, a README index table, and a pointer in `docs/errors.md`.
+- **Compiler & tests (`crates/ks_syntax/src/diag.rs`, `crates/ksc/src/main.rs`, `crates/ksc/tests/error_pages.rs`, `crates/ksc/tests/doc_examples.rs`):** Switched `diag.rs` to code + title + `include_str!` from `docs/errors/E*.md`, updated `ksc explain` to print the page directly while keeping `--list` and `--list --markdown`, removed the old `errors.md` sync test from `doc_examples.rs`, and added `crates/ksc/tests/error_pages.rs`.
 
 Older session entries are archived in `docs/HISTORY.md`.

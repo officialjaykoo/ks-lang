@@ -130,21 +130,3 @@ fn all_guide_examples_compile_and_pass() {
     assert!(total_examples >= 15, "expected at least 15 runnable examples, got {total_examples}");
     let _ = std::fs::remove_dir_all(&base_tmp);
 }
-
-#[test]
-fn docs_errors_md_matches_ksc_explain_catalog() {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
-        .args(["explain", "--list", "--markdown"])
-        .output()
-        .expect("run ksc explain --list --markdown");
-    assert!(out.status.success());
-    let generated = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
-    let checked_in = std::fs::read_to_string(repo_root().join("docs").join("errors.md"))
-        .expect("read docs/errors.md")
-        .replace("\r\n", "\n");
-    assert_eq!(
-        checked_in, generated,
-        "docs/errors.md is out of sync with `ksc explain --list --markdown`"
-    );
-}

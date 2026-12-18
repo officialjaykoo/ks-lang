@@ -2,6 +2,10 @@
 
 Full archive of past KS-Lang session logs, newest first. For current state, stage plan, open questions, known issues, and the latest session entry, see `docs/HANDOFF.md`.
 
+### 2026-12-19: Split error catalog into per-code pages (`E0001`–`E0037`) with checked `E0001`–`E0018` examples
+- **Per-code error pages (`docs/errors/E0001.md`–`E0037.md`, `docs/errors/README.md`, `docs/errors.md`, `docs/guide/README.md`):** Split the error catalog into 37 individual pages (adding `E0036` and `E0037` to the catalog) with Cause/Fix prose, checked ````bad`/````good` examples for `E0001`–`E0018`, a README index table, and a pointer in `docs/errors.md`.
+- **Compiler & tests (`crates/ks_syntax/src/diag.rs`, `crates/ksc/src/main.rs`, `crates/ksc/tests/error_pages.rs`, `crates/ksc/tests/doc_examples.rs`):** Switched `diag.rs` to code + title + `include_str!` from `docs/errors/E*.md`, updated `ksc explain` to print the page directly while keeping `--list` and `--list --markdown`, removed the old `errors.md` sync test from `doc_examples.rs`, and added `crates/ksc/tests/error_pages.rs`.
+
 ### 2026-12-18: Owner decisions recorded, `TaskGroup.spawn` removed, MIT `LICENSE` added
 - **Decisions & docs (`docs/DECISIONS.md`, `docs/ROADMAP.md`, `docs/SPEC.md`, `docs/SCOPE.md`, `docs/HANDOFF.md`):** Recorded all 6 owner decisions from 2026-12-18 (`TaskGroup.start` only; problem 8 `matmul` general target only; Stage 6 parser-only self-hosting with Rust compiler kept as bootstrap/reference; MIT-only license; all SPEC syntax `*proposal*` items finalized and marks removed; roadmap placements for 3.6, 4.0, 4.1 SIMD UTF-8, and `Condvar`/channels before 4.3). Closed all open questions in `docs/HANDOFF.md`; left `README.md` untouched.
 - **Compiler, tests & guide (`crates/ks_sema/src/check/methods.rs`, `crates/ksc/tests/stage2_par_taskgroup.rs`, `docs/guide/19-parallelism-and-task-groups.md`):** Removed `g.spawn` alias on `TaskGroup` (keeping `g.start` only) and updated tests and guide chapter 19 to `g.start`.
