@@ -342,11 +342,18 @@ pub fn build_module<'ctx>(
         if llvm_name.contains("__grow")
             || llvm_name.contains("__rehash")
             || llvm_name.contains("__bump_alloc_slow")
+            || llvm_name.contains("__ipn_heapsort")
+            || llvm_name.contains("__ipn_partition_hoare_slow")
         {
             fn_val.add_attribute(
                 AttributeLoc::Function,
                 ctx.create_enum_attribute(cold_id, 0),
             );
+            fn_val.add_attribute(
+                AttributeLoc::Function,
+                ctx.create_enum_attribute(noinline_id, 0),
+            );
+        } else if llvm_name.contains("__ipn_sort_main") || llvm_name.contains("__ipn_median3_rec") {
             fn_val.add_attribute(
                 AttributeLoc::Function,
                 ctx.create_enum_attribute(noinline_id, 0),

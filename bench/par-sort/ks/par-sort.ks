@@ -37,10 +37,7 @@ fn main() {
     }
     offsets[256] = acc
 
-    var flat = List[u64].with_capacity(n)
-    for _ in 0..n {
-        flat.push(0u64)
-    }
+    var flat = List[u64].filled(n, 0u64)
     var flat_m = flat.as_slice_mut()
     let keys_s = keys.as_slice()
     for i in 0..n {

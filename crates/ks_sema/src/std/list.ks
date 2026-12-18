@@ -205,6 +205,19 @@ impl[T] List[T] {
 }
 
 impl[T: Copyable] List[T] {
+    pub fn filled(len: usize, val: T) -> List[T] {
+        if len == 0usize {
+            return List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)
+        }
+        let p = __ptr_alloc[T](len)
+        var i: usize = 0usize
+        while i < len {
+            __ptr_write[T](p, i, val.copy())
+            i += 1usize
+        }
+        List[T](ptr: p, len: len, cap: len)
+    }
+
     pub fn get(self, idx: usize) -> Option[T] {
         if idx >= self.len {
             return None
