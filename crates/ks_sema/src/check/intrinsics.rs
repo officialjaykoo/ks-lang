@@ -66,6 +66,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__rwlock_free"
             | "__sync_addr_of"
             | "__atomic_load"
+            | "__atomic_fence"
             | "__atomic_store"
             | "__atomic_swap"
             | "__atomic_fetch_add"
@@ -440,6 +441,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     Ty::Usize,
                 )
             }
+            "__atomic_fence" => (
+                HirCallee::Builtin(Builtin::AtomicFence),
+                vec![(ParamConv::Let, Ty::I32)],
+                Ty::Unit,
+            ),
             "__atomic_load" => {
                 let t = one_ty(self)?;
                 (

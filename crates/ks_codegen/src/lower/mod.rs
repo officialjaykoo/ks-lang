@@ -64,6 +64,10 @@ pub(super) fn ty_has_interior_mutability(ty: &Ty, hir: &HirModule) -> bool {
                 || name.starts_with("MutexGuard__")
                 || name.starts_with("RwLockReadGuard__")
                 || name.starts_with("RwLockWriteGuard__")
+                || name.starts_with("Rc__")
+                || name.starts_with("RcWeak__")
+                || name.starts_with("Arc__")
+                || name.starts_with("ArcWeak__")
             {
                 return true;
             }
@@ -267,6 +271,10 @@ pub fn build_module<'ctx>(
             }
             for (i, p) in f.params.iter().enumerate() {
                 let pidx = i as u32 + p_off;
+                if f.has_shared_ref_param && i == 1 {
+                    // Shared reference behind `Rc`/`Arc` (`with_ref`): never mark `noalias` or `readonly`.
+                    continue;
+                }
                 if matches!(p.conv, ParamConv::Inout) {
                     if !ty_can_alias(&p.ty, hir) {
                         let noalias = ctx.create_enum_attribute(noalias_id, 0);

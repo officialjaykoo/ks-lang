@@ -851,6 +851,19 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 Ok(Some(addr.into()))
             }
+            Builtin::AtomicFence => {
+                let HirArg::Value(o_e) = &args[0] else { unreachable!() };
+                let ord = self.lower_expr(o_e)?.unwrap().into_int_value();
+                self.emit_atomic_switch_void(ord, |this, ao| {
+                    let fence_ord = match ao {
+                        AtomicOrdering::Monotonic => AtomicOrdering::Acquire,
+                        other => other,
+                    };
+                    this.builder.build_fence(fence_ord, false, "").map_err(b_err)?;
+                    Ok(())
+                })?;
+                Ok(None)
+            }
             Builtin::AtomicLoad(elem_ty) => {
                 let (HirArg::Value(a_e), HirArg::Value(o_e)) = (&args[0], &args[1]) else {
                     unreachable!()
@@ -868,15 +881,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         _ => AtomicOrdering::SequentiallyConsistent,
                     };
                     let inst = this.builder.build_load(llvm_t, ptr, "aload").map_err(b_err)?;
-                    inst.as_instruction_value()
-                        .unwrap()
-                        .set_atomic_ordering(load_ord)
-                        .map_err(b_err)?;
+                    let iv = inst.as_instruction_value().unwrap();
+                    let align = if matches!(elem_ty, Ty::U8 | Ty::Bool) { 1 } else { 8 };
+                    let _ = iv.set_alignment(align);
+                    iv.set_atomic_ordering(load_ord).map_err(b_err)?;
                     Ok(inst)
                 })?;
                 Ok(Some(res))
             }
-            Builtin::AtomicStore(_) => {
+            Builtin::AtomicStore(elem_ty) => {
                 let (HirArg::Value(a_e), HirArg::Value(v_e), HirArg::Value(o_e)) =
                     (&args[0], &args[1], &args[2])
                 else {
@@ -886,6 +899,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let val = self.lower_expr(v_e)?.unwrap();
                 let ord = self.lower_expr(o_e)?.unwrap().into_int_value();
                 let ptr = self.builder.build_int_to_ptr(addr, ptr_t, "ap").map_err(b_err)?;
+                let align = if matches!(elem_ty, Ty::U8 | Ty::Bool) { 1 } else { 8 };
                 self.emit_atomic_switch_void(ord, |this, ao| {
                     let store_ord = match ao {
                         AtomicOrdering::Monotonic => AtomicOrdering::Monotonic,
@@ -895,6 +909,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         _ => AtomicOrdering::SequentiallyConsistent,
                     };
                     let inst = this.builder.build_store(ptr, val).map_err(b_err)?;
+                    let _ = inst.set_alignment(align);
                     inst.set_atomic_ordering(store_ord).map_err(b_err)?;
                     Ok(())
                 })?;
@@ -1138,6 +1153,239 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .build_call(call_fn, &[env_alloca.into(), data_ptr.into()], "")
                 .map_err(b_err)?;
             Ok(call.try_as_basic_value().basic())
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_rc_access(
+        &mut self,
+        rc_expr: &'a HirExpr,
+        kind: &ks_sema::RcAccessKind,
+        closure_id: usize,
+        closure_expr: &'a HirExpr,
+        inner_ty: &Ty,
+        out_ty: &Ty,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let i64_t = self.ctx.i64_type();
+        let cls = &self.hir.closures[closure_id];
+        let call_fn = self.fn_values[cls.call_fn_id];
+        let env_ty = self.struct_types[cls.env_struct_id];
+        let c_ret_ty = &cls.ret_ty;
+
+        match kind {
+            ks_sema::RcAccessKind::WithRef => {
+                let rc_val = self.lower_expr(rc_expr)?.unwrap().into_struct_value();
+                let base_addr = self
+                    .builder
+                    .build_extract_value(rc_val, 0, "rc.addr")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let data_addr = self
+                    .builder
+                    .build_int_add(base_addr, i64_t.const_int(16, false), "rc.daddr")
+                    .map_err(b_err)?;
+                let data_ptr = self
+                    .builder
+                    .build_int_to_ptr(data_addr, ptr_t, "rc.dp")
+                    .map_err(b_err)?;
+
+                let env_alloca = self.build_entry_alloca(env_ty.into(), "rc.env")?;
+                self.lower_expr_into(closure_expr, env_alloca)?;
+
+                let arg1: inkwell::values::BasicMetadataValueEnum<'ctx> = if inner_ty.is_aggregate() {
+                    data_ptr.into()
+                } else {
+                    let loaded = self
+                        .builder
+                        .build_load(self.lower_ty(inner_ty), data_ptr, "rc.v")
+                        .map_err(b_err)?;
+                    loaded.into()
+                };
+
+                if c_ret_ty.is_aggregate() {
+                    let sret_ty = self.lower_ty(c_ret_ty);
+                    let sret_slot = self.build_entry_alloca(sret_ty, "rc.sret")?;
+                    self.builder
+                        .build_call(call_fn, &[sret_slot.into(), env_alloca.into(), arg1], "")
+                        .map_err(b_err)?;
+                    let loaded = self
+                        .builder
+                        .build_load(sret_ty, sret_slot, "rc.res")
+                        .map_err(b_err)?;
+                    Ok(Some(loaded))
+                } else {
+                    let call = self
+                        .builder
+                        .build_call(call_fn, &[env_alloca.into(), arg1], "")
+                        .map_err(b_err)?;
+                    Ok(call.try_as_basic_value().basic())
+                }
+            }
+            ks_sema::RcAccessKind::GetMut {
+                is_unique_fn,
+                option_enum_id,
+            } => {
+                let ks_sema::HirExprKind::Place(rc_place) = &rc_expr.kind else {
+                    unreachable!("get_mut receiver must be a place");
+                };
+                let rc_ptr = self.lower_place_ptr(rc_place)?;
+                let uniq_fn = self.fn_values[*is_unique_fn];
+                let is_uniq = self
+                    .builder
+                    .build_call(uniq_fn, &[rc_ptr.into()], "rc.uniq")
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+
+                let ety = self.enum_types[*option_enum_id];
+                let opt_slot = self.build_entry_alloca(ety.into(), "rc.opt")?;
+                let fn_val = self.current_fn();
+                let uniq_bb = self.ctx.append_basic_block(fn_val, "rc.uniq.then");
+                let shared_bb = self.ctx.append_basic_block(fn_val, "rc.uniq.else");
+                let merge_bb = self.ctx.append_basic_block(fn_val, "rc.uniq.merge");
+
+                self.builder
+                    .build_conditional_branch(is_uniq, uniq_bb, shared_bb)
+                    .map_err(b_err)?;
+
+                self.builder.position_at_end(uniq_bb);
+                let rc_struct_ty = self.lower_ty(&rc_expr.ty).into_struct_type();
+                let ptr_field = self
+                    .builder
+                    .build_struct_gep(rc_struct_ty, rc_ptr, 0, "rc.pf")
+                    .map_err(b_err)?;
+                let base_addr = self
+                    .builder
+                    .build_load(i64_t, ptr_field, "rc.addr")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let data_addr = self
+                    .builder
+                    .build_int_add(base_addr, i64_t.const_int(16, false), "rc.daddr")
+                    .map_err(b_err)?;
+                let data_ptr = self
+                    .builder
+                    .build_int_to_ptr(data_addr, ptr_t, "rc.dp")
+                    .map_err(b_err)?;
+
+                let env_alloca = self.build_entry_alloca(env_ty.into(), "rc.env")?;
+                self.lower_expr_into(closure_expr, env_alloca)?;
+
+                let tag_ptr = self
+                    .builder
+                    .build_struct_gep(ety, opt_slot, 0, "opt.tag")
+                    .map_err(b_err)?;
+                self.builder
+                    .build_store(tag_ptr, self.ctx.i32_type().const_int(0, false))
+                    .map_err(b_err)?;
+                let payload_ptr = self
+                    .builder
+                    .build_struct_gep(ety, opt_slot, 1, "opt.pay")
+                    .map_err(b_err)?;
+                let vty = self.variant_types[*option_enum_id][0];
+                let fptr = self
+                    .builder
+                    .build_struct_gep(vty, payload_ptr, 0, "opt.f0")
+                    .map_err(b_err)?;
+
+                if c_ret_ty.is_aggregate() {
+                    self.builder
+                        .build_call(call_fn, &[fptr.into(), env_alloca.into(), data_ptr.into()], "")
+                        .map_err(b_err)?;
+                } else {
+                    let call = self
+                        .builder
+                        .build_call(call_fn, &[env_alloca.into(), data_ptr.into()], "")
+                        .map_err(b_err)?;
+                    if let Some(rv) = call.try_as_basic_value().basic() {
+                        self.builder.build_store(fptr, rv).map_err(b_err)?;
+                    } else {
+                        self.builder
+                            .build_store(fptr, self.ctx.i8_type().const_zero())
+                            .map_err(b_err)?;
+                    }
+                }
+                self.builder
+                    .build_unconditional_branch(merge_bb)
+                    .map_err(b_err)?;
+
+                self.builder.position_at_end(shared_bb);
+                let tag_ptr2 = self
+                    .builder
+                    .build_struct_gep(ety, opt_slot, 0, "opt.ntag")
+                    .map_err(b_err)?;
+                self.builder
+                    .build_store(tag_ptr2, self.ctx.i32_type().const_int(1, false))
+                    .map_err(b_err)?;
+                self.builder
+                    .build_unconditional_branch(merge_bb)
+                    .map_err(b_err)?;
+
+                self.builder.position_at_end(merge_bb);
+                let loaded = self
+                    .builder
+                    .build_load(self.lower_ty(out_ty), opt_slot, "opt.v")
+                    .map_err(b_err)?;
+                Ok(Some(loaded))
+            }
+            ks_sema::RcAccessKind::MakeMut { make_unique_fn } => {
+                let ks_sema::HirExprKind::Place(rc_place) = &rc_expr.kind else {
+                    unreachable!("make_mut receiver must be a place");
+                };
+                let rc_ptr = self.lower_place_ptr(rc_place)?;
+                let mu_fn = self.fn_values[*make_unique_fn];
+                self.builder
+                    .build_call(mu_fn, &[rc_ptr.into()], "")
+                    .map_err(b_err)?;
+
+                let rc_struct_ty = self.lower_ty(&rc_expr.ty).into_struct_type();
+                let ptr_field = self
+                    .builder
+                    .build_struct_gep(rc_struct_ty, rc_ptr, 0, "rc.pf")
+                    .map_err(b_err)?;
+                let base_addr = self
+                    .builder
+                    .build_load(i64_t, ptr_field, "rc.addr")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let data_addr = self
+                    .builder
+                    .build_int_add(base_addr, i64_t.const_int(16, false), "rc.daddr")
+                    .map_err(b_err)?;
+                let data_ptr = self
+                    .builder
+                    .build_int_to_ptr(data_addr, ptr_t, "rc.dp")
+                    .map_err(b_err)?;
+
+                let env_alloca = self.build_entry_alloca(env_ty.into(), "rc.env")?;
+                self.lower_expr_into(closure_expr, env_alloca)?;
+
+                if c_ret_ty.is_aggregate() {
+                    let sret_ty = self.lower_ty(c_ret_ty);
+                    let sret_slot = self.build_entry_alloca(sret_ty, "rc.sret")?;
+                    self.builder
+                        .build_call(
+                            call_fn,
+                            &[sret_slot.into(), env_alloca.into(), data_ptr.into()],
+                            "",
+                        )
+                        .map_err(b_err)?;
+                    let loaded = self
+                        .builder
+                        .build_load(sret_ty, sret_slot, "rc.res")
+                        .map_err(b_err)?;
+                    Ok(Some(loaded))
+                } else {
+                    let call = self
+                        .builder
+                        .build_call(call_fn, &[env_alloca.into(), data_ptr.into()], "")
+                        .map_err(b_err)?;
+                    Ok(call.try_as_basic_value().basic())
+                }
+            }
         }
     }
 }

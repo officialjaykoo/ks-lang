@@ -21,6 +21,8 @@ pub(super) fn prelude_source() -> String {
     out.push_str(include_str!("../std/fmt.ks"));
     out.push('\n');
     out.push_str(include_str!("../std/sync.ks"));
+    out.push('\n');
+    out.push_str(include_str!("../std/rc.ks"));
     out
 }
 

@@ -4,19 +4,18 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 2, tuning part B (adaptive pool splitting, lock `with_mut`, mandelbrot mask ops, sort hardening, and rerun of problems 2, 3, 7, 8, 9, 13) is DONE (2026-12-18).**
-  - **Adaptive pool splitting & fast wake (`ks_codegen/src/runtime/ks_pool.c`):** Replaced fixed chunking in `__ks_par_for` and `__ks_par_reduce` with Rayon / Tzannes-style lazy binary splitting (stack-allocated split nodes, adaptive split refresh when `idle_workers > 0`, explicit `grain` respected) and 3-phase worker wait (`128 × PAUSE` -> `32 × yield` -> Dekker-ordered CV sleep, skipping `wake_lock` whenever `sleeping_workers == 0`).
-  - **In-place lock guard access (`ks_syntax`, `ks_sema`, `ks_codegen`, `bench/thread-contention`):** Added `inout` closure parameters (`fn(inout x) { ... }`) and compiler-lowered `MutexGuard[T].with_mut` / `RwLockWriteGuard[T].with_mut` (`HirExprKind::GuardWithMut`), eliminating `Map` moves and `free` drop checks inside the critical section (verified in `thread-contention` IR: zero `free`/`malloc`/`memset`/moves between `AcquireSRWLockExclusive` and `ReleaseSRWLockExclusive`).
-  - **Non-short-circuiting mask ops (`core.ks`, `intrinsics.rs`, `alloc.rs`, `bench/mandelbrot`):** Added `bool.bit_and`, `bool.bit_or`, and `bool.to_u8()` (single LLVM `and i1`/`or i1`/`zext i1 to i8`) and rewrote `mandelbrot.ks` with `rows.chunks_mut(bpr)`. Verified IR: `128 × <8 x double>` + `fcmp ule <8 x double>` + `bitcast <8 x i1> to i8`.
-  - **Sort hardening & `par-sort` parity (`stage2_par_taskgroup.rs`):** Added randomized cross-check test across all sizes `0..=130` plus block boundaries (`131..1024`) and 6 patterns + stability verification. Confirmed `par-sort` Rust-safe and KS both run identical post-sort `assert(prev <= v)` + weighted checksum verification.
-  - **Benchmark rerun (`13th Gen Intel(R) Core(TM) i3-1315U`, 6c/8t, `--warmup 3 --runs 10`, interleaved, 15 s cool-down, byte-exact; all `<1.0×`, regressions, and `NOISY` runs named):**
-    - **1t:** `spectral-norm` **`0.9917×`**, `fannkuch-redux` **`1.1676×`**, `mandelbrot` **`0.9323×`** (up from `0.9064×`), `matmul` **`1.1322×`** (up from `1.0943×`), `par-sort` **`0.5681×`** (up from `0.2981×`, **1.94× faster**), `thread-contention` **`0.9985×`** (up from `0.9702×`).
-    - **8t:** `spectral-norm` **`0.9911×`** (up from `0.9689×`), `fannkuch-redux` **`0.9584×`** **[NOISY]** (KS `5.842 s -> 5.112 s`, min `4.553 s`), `mandelbrot` **`0.8528×`** **[NOISY]** (regression vs `0.9020×` median, min improved `0.452 -> 0.431 s`), `matmul` **`0.8878×`** **[NOISY]** (regression vs `0.9419×`), `par-sort` **`0.8843×`** **[NOISY]** (up from `0.4332×`, **1.70× faster**), `thread-contention` **`0.8683×`** **[NOISY]** (regression vs `0.9524×`).
+- **Stage 2, milestone 8a (`Rc[T]`/`RcWeak[T]` and `Arc[T]`/`ArcWeak[T]` reference counting) is DONE (2026-12-18; no benchmark run in this milestone).**
+  - **Reference-counted smart pointers (`ks_sema/src/std/rc.ks`, `ks_sema/src/check/methods.rs`, `ks_codegen/src/lower/sync.rs`):**
+    - `Rc[T]` & `RcWeak[T]`: single-threaded non-atomic refcounts, 16-byte header `{ strong, weak }` + inline `T` at offset 16; non-`Sendable` and non-`Sync` (`E0033`/`E0034` rejected across `thread_spawn`, `thread_scope`, `task_group`, and `par for`).
+    - `Arc[T]` & `ArcWeak[T]`: thread-safe atomic refcounts following Rust `std::sync::Arc` ordering (`Relaxed` increment, `Release` decrement, `Acquire` fence via `__atomic_fence` before drop/dealloc, abort via `__abort()` on count overflow > `isize::MAX`, race-free `cmpxchg` uniqueness check); `Sendable + Sync` iff `T` is `Sendable + Sync`.
+    - Full API on both: `new`, `clone` / `Copyable.copy`, `strong_count`, `weak_count`, `ptr_eq`, `downgrade`, `upgrade`, `get` (`T: Copyable`), `with_ref(fn(x) -> R)`, `get_mut(fn(inout x) -> R) -> Option[R]` (in-place when unique), and `make_mut(fn(inout x) -> R) -> R` (copy-on-write: in-place when unique, clones only when shared).
+  - **Aliasing / `noalias` rules (`ks_codegen/src/lower/mod.rs`, `ks_sema/src/hir.rs`):** Added `Rc__`/`RcWeak__`/`Arc__`/`ArcWeak__` to `ty_has_interior_mutability` (suppressing `noalias`/`readonly` on all `Rc`/`Arc` parameters) and `has_shared_ref_param` on `with_ref` closures (suppressing `noalias`/`readonly` on shared access, while preserving `noalias` on `get_mut`/`make_mut` once uniqueness is proven). Also fixed 8-byte alignment on 64-bit `AtomicLoad`/`AtomicStore` in `sync.rs`.
+  - **Docs & tests:** Added Guide Chapter 20 (`docs/guide/20-reference-counting.md`), updated `docs/guide/README.md`, `docs/SPEC.md`, and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_rc_arc.rs` (4 tests covering exact drop counts, weak upgrade after last strong drop, copy-on-write `make_mut`/`get_mut`, multi-threaded `Arc[Mutex[i64]]`/`Arc[AtomicI64]`/`ArcWeak`, 5 `E0033`/`E0034` rejections, and LLVM IR checks for `fence acquire`, `llvm.trap` overflow path, and no `noalias`/`readonly` on `Rc`/`Arc` params).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps (Stage 2 remaining milestones)
 
-1. **Stage 2, milestone 8:** `Rc[T]`/`Arc[T]` (copy-on-write), `region r { }` with escape checking, `Pool[T]`, `aliasing-kernel`, then benchmark point 3 (problems 10–12 and 14).
+1. **Stage 2, milestone 8b:** `region r { }` with escape checking, `Pool[T]`, `aliasing-kernel`, then benchmark point 3 (problems 10–12 and 14).
 2. **Allocator benchmark (Stage 3):** mimalloc vs. system allocator using `binary-trees` and hashmap workload (single-file swap in `crates/ks_codegen/src/lower/alloc.rs`).
 
 ## Open questions for J
@@ -33,6 +32,14 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 2, milestone 8a — `Rc[T]`/`RcWeak[T]` and `Arc[T]`/`ArcWeak[T]` with copy-on-write, `E0033`, and `noalias` rules
+- **Stdlib `Rc`/`RcWeak` & `Arc`/`ArcWeak` (`crates/ks_sema/src/std/rc.ks`, `prelude.rs`):** Implemented 16-byte header (`{ strong, weak }`) + inline `T` at offset 16. `Rc`/`RcWeak` use non-atomic counts; `Arc`/`ArcWeak` use Rust `std::sync::Arc` atomic ordering (`Relaxed` inc, `Release` dec, `Acquire` fence via new `__atomic_fence` builtin before drop/dealloc, abort on overflow `> isize::MAX`, race-free `cmpxchg` uniqueness check). Provided `new`, `clone`/`copy`, `strong_count`, `weak_count`, `ptr_eq`, `downgrade`, `upgrade`, `get`, `with_ref`, `get_mut`, and copy-on-write `make_mut`.
+- **Compiler rules (`ks_sema/src/check/{traits,methods}.rs`, `ks_codegen/src/lower/{mod,exprs,sync}.rs`):**
+  - `E0033`/`E0034`: `Rc`/`RcWeak` are non-`Sendable` and non-`Sync`; `Arc`/`ArcWeak` are `Sendable + Sync` iff `T` is `Sendable + Sync`.
+  - Aliasing: added `Rc__`/`RcWeak__`/`Arc__`/`ArcWeak__` to `ty_has_interior_mutability` and `has_shared_ref_param` on `with_ref` closures so LLVM never emits `noalias`/`readonly` on shared access, while keeping `noalias` on `get_mut`/`make_mut` once uniqueness is proven.
+  - Fixed 8-byte alignment on 64-bit `AtomicLoad`/`AtomicStore` in `sync.rs`.
+- **Guide & tests:** Added Chapter 20 (`docs/guide/20-reference-counting.md`), updated `docs/guide/README.md`, `docs/SPEC.md`, and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_rc_arc.rs` (4 tests; all 10 related tests including `stage2_threads_sync` and `doc_examples` pass).
 
 ### 2026-12-18: Stage 2, tuning part B — adaptive pool splitting, lock `with_mut`, mandelbrot mask ops, sort hardening, and benchmark rerun (2, 3, 7, 8, 9, 13)
 - **Adaptive pool splitting (`ks_codegen/src/runtime/ks_pool.c`):** Replaced fixed chunking in `__ks_par_for` and `__ks_par_reduce` with Rayon / Tzannes-style lazy binary splitting (stack-allocated split frames, on-demand split refresh when `idle_workers > 0`, explicit `grain` respected) and 3-phase worker wait (`128 × PAUSE` -> `32 × yield` -> Dekker-ordered CV sleep, skipping `wake_lock` when `sleeping_workers == 0`).

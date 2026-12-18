@@ -312,6 +312,7 @@ pub struct HirFn {
     pub is_test: bool,
     pub export_name: Option<String>,
     pub is_c_abi: bool,
+    pub has_shared_ref_param: bool,
     pub params: Vec<HirParam>,
     pub ret_ty: Ty,
     pub locals: Vec<HirLocal>,
@@ -473,6 +474,7 @@ pub enum Builtin {
     RwLockFree,
     SyncAddrOf(Ty),
     AtomicLoad(Ty),
+    AtomicFence,
     AtomicStore(Ty),
     AtomicSwap(Ty),
     AtomicFetchAdd(Ty),
@@ -524,6 +526,18 @@ pub struct HirExpr {
     pub kind: HirExprKind,
     pub ty: Ty,
     pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum RcAccessKind {
+    WithRef,
+    GetMut {
+        is_unique_fn: usize,
+        option_enum_id: usize,
+    },
+    MakeMut {
+        make_unique_fn: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -586,6 +600,14 @@ pub enum HirExprKind {
         guard_expr: Box<HirExpr>,
         closure_id: usize,
         closure_expr: Box<HirExpr>,
+    },
+    /// Shared or unique-mutable access to `Rc[T]` / `Arc[T]` contents (`with_ref`, `get_mut`, `make_mut`).
+    RcAccess {
+        rc_expr: Box<HirExpr>,
+        kind: RcAccessKind,
+        closure_id: usize,
+        closure_expr: Box<HirExpr>,
+        inner_ty: Ty,
     },
     /// Parallel `par for` loop (optionally with reduction) running on the shared work-stealing pool.
     ParFor {

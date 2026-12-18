@@ -92,6 +92,7 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
             is_test: task.is_test,
             export_name: task.export_name,
             is_c_abi,
+        has_shared_ref_param: false,
             params: hir_params,
             ret_ty,
             locals: checker.locals,

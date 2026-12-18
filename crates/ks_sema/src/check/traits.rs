@@ -299,6 +299,8 @@ impl<'a> MonoContext<'a> {
                         | "RwLockWriteGuard"
                         | "ThreadScope"
                         | "TaskGroup"
+                        | "Rc"
+                        | "RcWeak"
                         | "SliceIter"
                         | "SliceRevIter"
                         | "SliceMutIter"
@@ -316,6 +318,11 @@ impl<'a> MonoContext<'a> {
                         | "DifferenceIter" => return false,
                         "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "AtomicPtr" => {
                             return true;
+                        }
+                        "Arc" | "ArcWeak" => {
+                            return targs
+                                .iter()
+                                .all(|t| self.ty_is_sendable(t) && self.ty_is_sync(t));
                         }
                         "Mutex" | "RwLock" | "JoinHandle" | "Box" | "List" | "Map" | "Set" => {
                             return targs.iter().all(|t| self.ty_is_sendable(t));

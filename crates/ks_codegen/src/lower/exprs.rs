@@ -350,6 +350,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 closure_id,
                 closure_expr,
             } => self.lower_guard_with_mut(guard_expr, *closure_id, closure_expr, &expr.ty),
+            HirExprKind::RcAccess {
+                rc_expr,
+                kind,
+                closure_id,
+                closure_expr,
+                inner_ty,
+            } => self.lower_rc_access(rc_expr, kind, *closure_id, closure_expr, inner_ty, &expr.ty),
             HirExprKind::ParFor {
                 start,
                 end,

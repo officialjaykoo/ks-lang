@@ -1016,6 +1016,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Builtin::RwLockFree
             | Builtin::SyncAddrOf(_)
             | Builtin::AtomicLoad(_)
+            | Builtin::AtomicFence
             | Builtin::AtomicStore(_)
             | Builtin::AtomicSwap(_)
             | Builtin::AtomicFetchAdd(_)

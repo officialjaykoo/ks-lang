@@ -1184,6 +1184,167 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             });
         }
+
+        // `Rc[T]` and `Arc[T]` closure-based access: `with_ref(fn(x) -> R)`,
+        // `get_mut(fn(inout x) -> R) -> Option[R]`, and `make_mut(fn(inout x) -> R) -> R`.
+        if matches!(method, "with_ref" | "get_mut" | "make_mut")
+            && let Ty::Struct(sid) = recv_ty
+            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
+            && matches!(self.mono.struct_origin[sid].1.as_str(), "Rc" | "Arc")
+        {
+            if args.len() != 1 {
+                return Err(err(
+                    format!("`{method}` expects 1 closure argument, got {}", args.len()),
+                    span,
+                ));
+            }
+            let type_name = self.mono.struct_origin[sid].1.clone();
+            let inner_ty = self.mono.struct_origin[sid].2[0].clone();
+            let is_mut_op = matches!(method, "get_mut" | "make_mut");
+            if is_mut_op {
+                if let Some(root_lid) = try_expr_root_local(base, self) {
+                    if !self.locals[root_lid].mutable {
+                        return Err(err(
+                            format!(
+                                "cannot call `.{method}()` on immutable `{}`; declare it with `var`",
+                                self.locals[root_lid].name
+                            ),
+                            base.span,
+                        ));
+                    }
+                } else {
+                    return Err(err(
+                        format!("`.{method}()` requires a mutable variable (`var` or `inout`)"),
+                        base.span,
+                    ));
+                }
+            }
+            let rc_expr = self.check_expr(base, None)?;
+            let ExprKind::Closure {
+                captures,
+                params,
+                ret_ty,
+                body,
+            } = &args[0].expr.kind
+            else {
+                return Err(err(
+                    format!(
+                        "`{method}` expects a closure (`fn({}x) {{ ... }}`)",
+                        if is_mut_op { "inout " } else { "" }
+                    ),
+                    args[0].span,
+                ));
+            };
+            if params.len() != 1 {
+                return Err(err(
+                    format!("`{method}` closure must take 1 parameter, got {}", params.len()),
+                    args[0].span,
+                ));
+            }
+            if is_mut_op && !params[0].is_inout {
+                return Err(err(
+                    format!("`{method}` expects an `inout` closure parameter, e.g. `fn(inout x) {{ ... }}`"),
+                    args[0].span,
+                ));
+            }
+            if !is_mut_op && params[0].is_inout {
+                return Err(err(
+                    "`with_ref` provides read-only shared access; remove `inout` (use `get_mut` or `make_mut` to mutate)",
+                    args[0].span,
+                ));
+            }
+            let c_expected = if method == "get_mut" { None } else { expected };
+            let c_expr = self.check_closure_with_param_hints(
+                captures,
+                params,
+                ret_ty.as_ref(),
+                body,
+                &[inner_ty.clone()],
+                c_expected,
+                args[0].span,
+            )?;
+            let Ty::Closure(cid) = c_expr.ty else {
+                unreachable!()
+            };
+            let call_fid = self.mono.closures[cid].call_fn_id;
+            let ret_t = self.mono.closures[cid].ret_ty.clone();
+            let tk = TargetKey::Named(PRELUDE_MOD, type_name);
+
+            let (kind, out_ty) = match method {
+                "with_ref" => {
+                    // Mark closure param 1 as shared behind Rc/Arc -> suppress `noalias` and `readonly`.
+                    if let Some(ref mut f) = self.mono.functions[call_fid] {
+                        f.has_shared_ref_param = true;
+                    }
+                    (RcAccessKind::WithRef, ret_t)
+                }
+                "get_mut" => {
+                    let (is_unique_fn, _) = self
+                        .mono
+                        .instantiate_inherent_method(
+                            PRELUDE_MOD,
+                            &tk,
+                            &rc_expr.ty,
+                            vec![inner_ty.clone()],
+                            "__is_unique",
+                            Vec::new(),
+                            span,
+                        )?
+                        .ok_or_else(|| err("missing __is_unique on Rc/Arc", span))?;
+                    let opt_eid = self.mono.instantiate_enum(
+                        PRELUDE_MOD,
+                        "Option",
+                        vec![ret_t.clone()],
+                        span,
+                    )?;
+                    (
+                        RcAccessKind::GetMut {
+                            is_unique_fn,
+                            option_enum_id: opt_eid,
+                        },
+                        Ty::Enum(opt_eid),
+                    )
+                }
+                "make_mut" => {
+                    let copy_trait = (PRELUDE_MOD, "Copyable".to_string());
+                    if !self.mono.implements_trait(&copy_trait, &inner_ty) {
+                        return Err(err(
+                            format!(
+                                "`make_mut` requires `{}` to implement `Copyable` for copy-on-write",
+                                inner_ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            span,
+                        ));
+                    }
+                    let (make_unique_fn, _) = self
+                        .mono
+                        .instantiate_inherent_method(
+                            PRELUDE_MOD,
+                            &tk,
+                            &rc_expr.ty,
+                            vec![inner_ty.clone()],
+                            "__make_unique",
+                            Vec::new(),
+                            span,
+                        )?
+                        .ok_or_else(|| err("missing __make_unique on Rc/Arc", span))?;
+                    (RcAccessKind::MakeMut { make_unique_fn }, ret_t)
+                }
+                _ => unreachable!(),
+            };
+
+            return Ok(HirExpr {
+                kind: HirExprKind::RcAccess {
+                    rc_expr: Box::new(rc_expr),
+                    kind,
+                    closure_id: cid,
+                    closure_expr: Box::new(c_expr),
+                    inner_ty,
+                },
+                ty: out_ty,
+                span,
+            });
+        }
         if method == "spawn"
             && let Ty::Struct(sid) = recv_ty
             && self.mono.struct_origin[sid].0 == PRELUDE_MOD
