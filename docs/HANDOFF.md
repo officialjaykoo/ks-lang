@@ -4,25 +4,21 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 3, milestone 2 (3.1 aliasing part 2: struct-field `List` alias metadata + Problem 15 `struct-buffers`) is DONE (2026-12-18).**
-  - **Rust-safe IR probe findings (100% idiomatic Rust, zero `RefCell`/handicaps):**
-    - `FieldSim` (`&mut self` with 4 owned `Vec<f64>` fields, `.iter_mut().zip()`): LLVM emits **5 `vector.memcheck` blocks** because `&mut self` only marks `self` `noalias`, not its heap fields.
-    - `BodyState` (`&mut self` with 9 owned `Vec<f64>` fields, 3D Verlet `.iter_mut().zip()`): LLVM emits **66 `icmp ult ptr` instructions (145 lines of IR) in `vector.memcheck`** on every call.
-    - `Vec<Vec<f64>>` (`rows[r][j] += scale * rows[r+1][j]`): LLVM skips vectorization completely (`<4 x double> = 0`) when indexed, and emits 5 `vector.memcheck` blocks per row even with `split_at_mut` + `.iter_mut().zip()`.
-  - **Soundness check & KS extension (`crates/ks_codegen/src/lower/{mod,exprs}.rs`, `tests/stage2_heap.rs`):**
-    - Confirmed in `std/list.ks` and `ks_sema/src/check/moves.rs` that two distinct owned `List[T]` values can never share a buffer (no CoW sharing, move-by-default, `List.copy()` allocates a fresh buffer).
-    - Extended `list_param_alias_md` from `List[T]` params to `AliasRoot::{Param, ParamField}` (distinct `List[T]` fields of non-aliasing `let`/`inout` struct parameters, excluding any whole-field reassigned or multi-`inout` swapped fields), plus `!noalias` against all element scopes on `List` header `{ ptr, len }` loads in `lower_place_ptr` so LLVM hoists headers out of loops.
-    - Added `stage3_struct_list_fields_alias_metadata_ir` verifying `noalias`, `!alias.scope`/`!noalias`, `<4 x double>` vectorization, and **zero `vector.memcheck`** in `@step_cell`. All 11 `stage2_heap` tests pass.
-  - **Problem 15 (`struct-buffers`, `16384 300`, `cell_size = 16`, 1t verdict & 6t reference, 78 runs, byte-exact):**
-    - **1t [NOISY] (verdict):** KS `1.737 s` (min `0.765`, σ `22.3%`) vs Rust-safe `2.359 s` (min `2.095`, σ `5.7%`; `Rust-best` `0.609 s`) -> **`1.3580× Rust-safe`** (**PASS `>= 1.1×` edge target**).
-    - **6t (reference):** KS `0.838 s` (min `0.763`, σ `4.1%`) vs Rust-safe `1.236 s` (min `1.148`, σ `3.5%`; `Rust-best` `1.193 s`) -> **`1.4736× Rust-safe`**.
-    - Compile / stripped size: KS `0.674 s` / `25,600 B` (`0.08×`) vs Rust-safe `7.858 s` / `333,312 B`.
+- **Stage 3, milestone 2 review (Problem 15 explicit thread control, stderr worker assertion, and clean rerun) is DONE (2026-12-18).**
+  - **Thread control & harness assertion (`crates/ks_sema/src/{hir.rs,check/intrinsics.rs,std/core.ks}`, `crates/ks_codegen/src/lower/alloc.rs`, `bench/struct-buffers/`, `bench/run.ps1`):**
+    - Added `BlockingIo.eprintln(self, s: Str)` (`__io_write_stderr_bytes`, fd 2).
+    - Switched all three Problem 15 binaries (`KS`, `Rust-safe`, `Rust-best`) to explicit CLI `<num_cells> <iters> <threads>` (`par_set_threads(threads)` in KS; `rayon::ThreadPoolBuilder::new().num_threads(threads)` in Rust), printing `workers=<actual>` once to stderr and asserted in `bench/run.ps1` (`workers=1` for 1t, `workers=6` for 6t).
+  - **Clean Problem 15 (`struct-buffers`, `16384 900`, `cell_size = 16`, 78 runs, byte-exact, σ < 5% on both modes):**
+    - **1t (verdict, CLEAN):** KS `1.140 s` (min `1.100`, σ `1.9%`) vs Rust-safe `1.804 s` (min `1.696`, σ `2.9%`; `Rust-best` `1.184 s`) -> **`1.5831× Rust-safe`** (**PASS `>= 1.1×` edge target**, and `1.039×` faster than `Rust-best`).
+    - **6t (reference, CLEAN):** KS `0.666 s` (min `0.628`, σ `4.8%`) vs Rust-safe `0.739 s` (min `0.696`, σ `2.9%`; `Rust-best` `0.683 s`) -> **`1.1097× Rust-safe`**.
+    - Compile / stripped size: KS `1.590 s` (cold `ksc.exe`) / `26,624 B` (`0.08×`) vs Rust-safe `3.841 s` / `340,480 B`.
+  - **`Rust-best` caveat (recorded plainly):** `Rust-best` is **100% safe Rust** — it avoids `vector.memcheck` by manually splitting the 9 `Vec<f64>` fields of `CellState` into 9 separate `&mut [f64]` / `&[f64]` parameters passed to a free function `step_slices(...)`. So a manual safe Rust refactoring can match KS (`1.184 s` vs `1.140 s`), whereas the idiomatic `&mut self` method (`Rust-safe`) pays a `1.58×` penalty because Rust cannot prove disjointness across owned `Vec` fields of `&mut self`.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Stage plan
 
 - **Stage 3 — Edge proof** (verdict at 1 thread; targets: general problems 1t geomean `>= 0.95×`, edge problems each `>= 1.1×` and geomean `>= 1.2×`, no problem below `0.90×`):
-  - **3.1 Aliasing** — DONE (`struct-buffers` 15: `1.3580×` 1t, `1.4736×` 6t).
+  - **3.1 Aliasing** — DONE (`struct-buffers` 15: `1.5831×` 1t clean, `1.1097×` 6t clean).
   - **3.2 Hidden-copy audit.**
   - **3.3 Relaxed float + `vector for`** (problems 1, 2, 7 and new 17 float reduction).
   - **3.4 `@soa`** (new 16 particles).
@@ -44,6 +40,13 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 3, milestone 2 review — Problem 15 explicit thread control, worker-count assertion, and clean rerun
+- **Thread control & verification (`std/core.ks`, `ks_codegen/src/lower/alloc.rs`, `bench/struct-buffers/`, `bench/run.ps1`):** Added `BlockingIo.eprintln` (fd 2), switched all 3 Problem 15 binaries to explicit `<num_cells> <iters> <threads>` (`par_set_threads` / `rayon::ThreadPoolBuilder`), printed `workers=<N>` once to stderr, and asserted it in `bench/run.ps1`. All 19 related tests (`stage2_heap` 11, `stage2_par_taskgroup` 8) pass.
+- **Clean rerun (`16384 900`, `i3-1315U`, 1t & 6t, 78 runs, byte-exact, σ < 5% on both modes):**
+  - **1t (verdict, CLEAN):** KS `1.140 s` (min `1.100`, σ `1.9%`) vs Rust-safe `1.804 s` (min `1.696`, σ `2.9%`; `Rust-best` `1.184 s`) -> **`1.5831× Rust-safe`** (**PASS `>= 1.1×` edge target**, and faster than `Rust-best` `1.039×`).
+  - **6t (reference, CLEAN):** KS `0.666 s` (min `0.628`, σ `4.8%`) vs Rust-safe `0.739 s` (min `0.696`, σ `2.9%`; `Rust-best` `0.683 s`) -> **`1.1097× Rust-safe`**.
+  - **Honest `Rust-best` note:** `Rust-best` is 100% safe Rust (manual 9-slice field split into `step_slices`), showing safe Rust can match KS (`1.184 s` vs `1.140 s`) with manual API refactoring, whereas the idiomatic `&mut self` method (`Rust-safe`) pays `1.58×` due to 66 `icmp ult ptr` checks in `vector.memcheck`.
 
 ### 2026-12-18: Stage 3, milestone 2 (3.1 aliasing part 2) — struct-field `List` alias metadata & Problem 15 (`struct-buffers`)
 - **Idiomatic Rust-safe IR probe:** Tested `&mut self` with 4 and 9 owned `Vec<f64>` fields (`.iter_mut().zip()`), `Vec<Vec<f64>>` nested rows, and `&mut [TileBlock]`. Found that `&mut self` with 9 owned `Vec<f64>` fields forces LLVM to emit **66 `icmp ult ptr` instructions (145 lines of IR) in `vector.memcheck`** on every call, while indexed `Vec<Vec<f64>>` skips vectorization completely (`<4 x double> = 0`).

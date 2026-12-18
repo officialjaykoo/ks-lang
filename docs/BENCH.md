@@ -75,7 +75,7 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 12 (`aliasing-kernel`):** `125` iterations × `8` independent graphs (`1,000` total graph-iterations, `100,000` nodes, `400,000` edges per graph = `400M` edge relaxations; ~2.21 s for idiomatic `Rust-safe` 1t, ~2.12 s for KS 1t, ~1.38 s for `Rust-best` 6t).
 - **Problem 13 (`thread-contention`):** `15,000,000` outer ops (`16` `AtomicI64::fetch_add` + `1` `Mutex<HashMap<i64, i64>>` update per op across `1024` keys; ~1.24 s for `Rust-safe` 1t).
 - **Problem 14 (`arc-contention`):** `150,000,000` `Arc` clone + payload read + drop ops across `1` and `8` threads (~1.28 s for `Rust-safe` 1t, ~6.61 s for `Rust-safe` 8t).
-- **Problem 15 (`struct-buffers`):** `16384 300` (`16,384` cells × `16` bodies × `9` `f64` buffers stepped `300` timesteps; ~2.36 s for idiomatic `Rust-safe` 1t, ~1.74 s for KS 1t, ~0.61 s for `Rust-best` 1t).
+- **Problem 15 (`struct-buffers`):** `16384 900` (`16,384` cells × `16` bodies × `9` `f64` buffers stepped `900` timesteps, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr; ~1.80 s for idiomatic `Rust-safe` 1t, ~1.18 s for `Rust-best` 1t [100% safe manual 9-slice split], ~1.14 s for KS 1t).
 
 ## 6. Stage-2 Gate Summary (latest recorded numbers)
 
@@ -97,7 +97,7 @@ Multi-thread policy: from `791f037` onward, multi-thread runs use **6 threads** 
 | 12 | aliasing-kernel | **1.0415×** | `e9d188b` | 0.9761× (6t) | `e9d188b` | `<1.1×` target (faster than `Rust-best` 1t) |
 | 13 | thread-contention | 0.9985× | `41c5dcf` | **0.8683×** (8t) | `41c5dcf` | `<0.9×` (8t) |
 | 14 | arc-contention | 1.0057× | `f2f3620` | 1.0302× (8t) | `f2f3620` | OK |
-| 15 | struct-buffers *(edge: aliasing)* | **1.3580×** | `6ecabec` | **1.4736×** (6t) | `6ecabec` | **PASS `>= 1.1×` edge target** (1t NOISY, 6t clean) |
+| 15 | struct-buffers *(edge: aliasing)* | **1.5831×** | `717aea1` | **1.1097×** (6t) | `717aea1` | **PASS `>= 1.1×` edge target** (clean σ 1.9%/2.9%; faster than `Rust-best`) |
 
 - **1-thread geomean (1–14):** **`0.9768×`** (passes `>= 0.95×` general target; Stage-2 target `>= 1.0×`).
-- **Stage-3 edge problem 15 (`struct-buffers`):** **`1.3580×`** (1t verdict; passes `>= 1.1×` edge target).
+- **Stage-3 edge problem 15 (`struct-buffers`):** **`1.5831×`** (1t clean verdict; passes `>= 1.1×` edge target; note `Rust-best` achieves `1.184 s` in 100% safe Rust via manual 9-slice field splitting).

@@ -1193,7 +1193,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(Some(val))
             }
-            Builtin::IoWriteBytes => {
+            Builtin::IoWriteBytes | Builtin::IoWriteStderrBytes => {
                 let (HirArg::Value(p_e), HirArg::Value(l_e)) = (&args[0], &args[1]) else {
                     unreachable!();
                 };
@@ -1204,7 +1204,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_int_to_ptr(addr, ptr_t, "wb.p")
                     .map_err(b_err)?;
                 let i32_t = self.ctx.i32_type();
-                let fd1 = i32_t.const_int(1, false);
+                let fd_num = if matches!(builtin, Builtin::IoWriteStderrBytes) {
+                    2
+                } else {
+                    1
+                };
+                let fd1 = i32_t.const_int(fd_num, false);
                 let fn_val = self.current_fn();
                 let entry_bb = self.builder.get_insert_block().unwrap();
                 let loop_bb = self.ctx.append_basic_block(fn_val, "wb.loop");

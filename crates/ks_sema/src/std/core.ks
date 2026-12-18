@@ -180,6 +180,12 @@ impl BlockingIo {
     pub fn new() -> BlockingIo {
         BlockingIo(_tag: 0u8)
     }
+
+    pub fn eprintln(self, s: Str) {
+        __io_write_stderr_bytes(__str_ptr(s), __str_len(s))
+        let nl = "\n"
+        __io_write_stderr_bytes(__str_ptr(nl), 1usize)
+    }
 }
 
 impl Io for BlockingIo {

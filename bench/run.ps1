@@ -46,7 +46,7 @@ try {
         "aliasing-kernel"       = @{ BenchArg = "125"; CheckArg = "5"; Expected = $null; ParallelMode = "env"; HasBest = $true; KsDir = "aliasing-kernel"; RustPkg = "aliasing-kernel-rust-safe"; RustMain = "aliasing-kernel\rust_safe\src\main.rs" }
         "thread-contention"     = @{ BenchArg = "15000000"; CheckArg = "200000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "thread-contention"; RustPkg = "thread-contention-rust-safe"; RustMain = "thread-contention\rust_safe\src\main.rs" }
         "arc-contention"        = @{ BenchArg = "150000000"; CheckArg = "500000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "arc-contention"; RustPkg = "arc-contention-rust-safe"; RustMain = "arc-contention\rust_safe\src\main.rs" }
-        "struct-buffers"        = @{ BenchArg = "16384 300"; CheckArg = "512 100"; Expected = $null; ParallelMode = "env"; HasBest = $true; KsDir = "struct-buffers"; RustPkg = "struct-buffers-rust-safe"; RustMain = "struct-buffers\rust_safe\src\main.rs" }
+        "struct-buffers"        = @{ BenchArg = "16384 900"; CheckArg = "512 100"; Expected = $null; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "struct-buffers"; RustPkg = "struct-buffers-rust-safe"; RustMain = "struct-buffers\rust_safe\src\main.rs" }
     }
 
     $resultsDir = Join-Path $PSScriptRoot "results"
@@ -65,15 +65,24 @@ try {
         return $true
     }
 
-    function Get-ExeOutput([string]$exe, [string]$argStr) {
+    function Get-ExeOutput([string]$exe, [string]$argStr, [int]$expectedWorkers = 0) {
         $tmp = [System.IO.Path]::GetTempFileName()
+        $errTmp = [System.IO.Path]::GetTempFileName()
         try {
             $argList = $argStr -split ' '
-            $p = Start-Process -FilePath $exe -ArgumentList $argList -NoNewWindow -Wait -PassThru -RedirectStandardOutput $tmp
+            $p = Start-Process -FilePath $exe -ArgumentList $argList -NoNewWindow -Wait -PassThru -RedirectStandardOutput $tmp -RedirectStandardError $errTmp
             if ($p.ExitCode -ne 0) { throw "$exe $argStr exited with $($p.ExitCode)" }
+            if ($expectedWorkers -gt 0) {
+                $errText = [System.IO.File]::ReadAllText($errTmp)
+                $needle = "workers=$expectedWorkers"
+                if ($errText -notmatch "(?m)^$needle\r?$") {
+                    throw "$exe $argStr worker count check failed: expected '$needle' on stderr, got: '$errText'"
+                }
+            }
             return [System.IO.File]::ReadAllBytes($tmp)
         } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue $tmp
+            Remove-Item -Force -ErrorAction SilentlyContinue $errTmp
         }
     }
 
@@ -215,13 +224,14 @@ try {
                         if (-not (Test-ByteEqual $expBytes $gotKs)) { throw "$name (ks, ${tc}t) failed byte-exact check" }
                     }
                 } else {
-                    $safeCheck = Get-ExeOutput $rustSafe $cArg
+                    $expW = if ($s.AssertWorkers) { $tc } else { 0 }
+                    $safeCheck = Get-ExeOutput $rustSafe $cArg $expW
                     if ($s.HasBest) {
-                        $bestCheck = Get-ExeOutput $rustBest $cArg
+                        $bestCheck = Get-ExeOutput $rustBest $cArg $expW
                         if (-not (Test-ByteEqual $bestCheck $safeCheck)) { throw "$name rust-safe (${tc}t) does not match rust-best" }
                     }
                     if ($hasKs) {
-                        $ksCheck = Get-ExeOutput $ksBin $cArg
+                        $ksCheck = Get-ExeOutput $ksBin $cArg $expW
                         if (-not (Test-ByteEqual $safeCheck $ksCheck)) { throw "$name ks (${tc}t) does not match rust-safe" }
                     }
                 }

@@ -78,6 +78,7 @@ fn main() {
     let args = env.args()
     var num_cells: usize = 512usize
     var iters: usize = 100usize
+    var threads: usize = 1usize
     if args.len() >= 2usize {
         match args[1usize].try_parse_usize() {
             Some(v) => { num_cells = v },
@@ -90,6 +91,17 @@ fn main() {
             None => {},
         }
     }
+    if args.len() >= 4usize {
+        match args[3usize].try_parse_usize() {
+            Some(v) => { threads = v },
+            None => {},
+        }
+    }
+    assert(threads >= 1usize)
+    par_set_threads(threads)
+    let io = BlockingIo.new()
+    let actual_workers = par_num_threads()
+    io.eprintln(f"workers={actual_workers}".to_string().as_str())
 
     let cell_size: usize = 16usize
     let dt = 0.01
@@ -109,6 +121,5 @@ fn main() {
     for c in 0usize..num_cells {
         total += cell_checksum(cells[c])
     }
-    let io = BlockingIo.new()
     io.println(f"{total:.9}".to_string().as_str())
 }

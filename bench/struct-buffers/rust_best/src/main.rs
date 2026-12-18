@@ -105,6 +105,15 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let num_cells: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(512);
     let iters: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(100);
+    let threads: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
+    assert!(threads >= 1);
+
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .expect("build rayon thread pool");
+    eprintln!("workers={}", pool.current_num_threads());
+
     let cell_size: usize = 16;
     let dt = 0.01;
 
@@ -112,11 +121,13 @@ fn main() {
         .map(|c| CellState::new(c + 1, cell_size))
         .collect();
 
-    for _ in 0..iters {
-        cells.par_iter_mut().for_each(|cell| {
-            cell.step(dt);
-        });
-    }
+    pool.install(|| {
+        for _ in 0..iters {
+            cells.par_iter_mut().for_each(|cell| {
+                cell.step(dt);
+            });
+        }
+    });
 
     let mut total = 0.0;
     for cell in &cells {
