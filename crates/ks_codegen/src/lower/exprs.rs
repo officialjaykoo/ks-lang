@@ -125,6 +125,55 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .map_err(b_err)
                         }
                     }
+                    Ty::Struct(sid) if self.hir.structs[*sid].name.starts_with("List__") => {
+                        let list_ty = self.struct_types[*sid];
+                        let i64_t = self.ctx.i64_type();
+                        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+                        let ptr_field = self
+                            .builder
+                            .build_struct_gep(list_ty, base_ptr, 0, "list.p.ptr")
+                            .map_err(b_err)?;
+                        let len_field = self
+                            .builder
+                            .build_struct_gep(list_ty, base_ptr, 1, "list.l.ptr")
+                            .map_err(b_err)?;
+                        let data_addr = self
+                            .builder
+                            .build_load(i64_t, ptr_field, "list.addr")
+                            .map_err(b_err)?
+                            .into_int_value();
+                        let list_len = self
+                            .builder
+                            .build_load(i64_t, len_field, "list.len")
+                            .map_err(b_err)?
+                            .into_int_value();
+                        let in_bounds = self
+                            .builder
+                            .build_int_compare(IntPredicate::ULT, idx_val, list_len, "list.ib")
+                            .map_err(b_err)?;
+                        let fn_val = self.current_fn();
+                        let ok_bb = self.ctx.append_basic_block(fn_val, "list.ok");
+                        let oob_bb = self.ctx.append_basic_block(fn_val, "list.oob");
+                        self.builder
+                            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+                            .map_err(b_err)?;
+                        self.builder.position_at_end(oob_bb);
+                        self.builder
+                            .build_call(self.llvm_trap, &[], "")
+                            .map_err(b_err)?;
+                        self.builder.build_unreachable().map_err(b_err)?;
+                        self.builder.position_at_end(ok_bb);
+                        let data_ptr = self
+                            .builder
+                            .build_int_to_ptr(data_addr, ptr_t, "list.p")
+                            .map_err(b_err)?;
+                        let elem_ty = self.lower_ty(&place.ty);
+                        unsafe {
+                            self.builder
+                                .build_in_bounds_gep(elem_ty, data_ptr, &[idx_val], "list.elem")
+                                .map_err(b_err)
+                        }
+                    }
                     _ => unreachable!(),
                 }
             }

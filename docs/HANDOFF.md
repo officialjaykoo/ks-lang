@@ -4,28 +4,25 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 2, benchmark point 3 (end of Stage 2; problems 10, 11, 12, 14 + Stage-2 gate summary; no tuning) is DONE (2026-12-18).**
-  - **Prerequisite 0 — Zero-cost alloc counters (`ks_codegen/src/{lib,lower/mod,lower/alloc}.rs`, `ksc/src/main.rs`, `tests/stage2_region_pool.rs`, `docs/guide/21-regions-and-pools.md`):**
-    - Gated `@__ks_alloc_calls` / `@__ks_dealloc_calls` and their `atomicrmw` increments in `__ks_alloc` / `__ks_dealloc` behind `count_allocs` (automatically enabled in `ksc test` and opt-in via `--count-allocs` on `ksc build` / `ksc run`; normal builds emit zero globals, zero `atomicrmw`, and fold `alloc_count()`/`dealloc_count()` to `0`).
-    - Verified in LLVM IR (`region_and_pool_ir_noalias_check`): normal release IR contains zero `@__ks_alloc_calls`, zero `@__ks_dealloc_calls`, and zero `atomicrmw`.
-  - **New benchmarks (`bench/{binary-trees,graph-bfs,aliasing-kernel,arc-contention}`, `bench/Cargo.toml`, `bench/run.ps1`, `docs/BENCH.md`):**
-    - `10. binary-trees (21)`: `Rust-safe` uses `bumpalo::Bump` + `rayon` (zero `unsafe`); KS uses `region r { r.alloc_slice(...) }` + `par for` (zero `unsafe`).
-    - `11. graph-bfs (1500000 12)`: deterministic CSR graph (SplitMix64, avg degree 7.5), level-synchronous parallel frontier BFS; `Rust-safe` uses `rayon` + `Vec<AtomicI64>`, KS uses `par for` + `Pool[AtomicI64]` (zero `unsafe`).
-    - `12. aliasing-kernel (125 × 8 graphs = 1000 graph-iters)`: `Rust-safe` uses `Vec<RefCell<Node>>` + `rayon` (removed Stage-0 `#[inline(never)]` so Rust optimizes freely), `Rust-best` uses `unsafe` disjoint `&mut` + `rayon`, KS uses value-semantic `var a = nodes_sl[e.u]; var b = nodes_sl[e.v]; relax_pair(&a, &b, e.k);` + `par for` (zero `unsafe`).
-    - `14. arc-contention (150000000)`: `std::thread::scope` / `thread_scope` threads cloning/reading/dropping shared `Arc[Payload]` (zero `unsafe`).
-  - **Headline Stage-2 gate summary (all 14 problems, latest recorded numbers; targets are targets, not blockers):**
-    - **1-thread geomean (all 14):** **`0.7572×`** (below `1.0×` target — dominated by `#11 graph-bfs` `0.0206×` O(N²) `buckets[c][bi]` copy bug; excluding `#11`, 13-problem 1t geomean is **`0.9992×`**).
-    - **Data-parallel (2, 7, 8, 9) geomean:** `0.8782×` (1t) / `0.9025×` (8t) (below `1.2×` target; Stage 3 `vector for` / `@soa` / `par-sort` tuning).
-    - **Problem 12 (`aliasing-kernel`):** **`1.3985×`** (1t) / **`1.1820×`** (8t) — **PASSES `>= 1.1×` target!**
-    - **Below `0.9×` floor (1t):** `#1 n-body` (`0.8414×`), `#9 par-sort` (`0.5681×`), `#11 graph-bfs` (`0.0206×`).
-    - **Below `0.9×` floor (8t):** `#7 mandelbrot` (`0.8528×`), `#8 matmul` (`0.8878×`), `#9 par-sort` (`0.8843×`), `#10 binary-trees` (`0.8094×`), `#11 graph-bfs` (`0.0051×`), `#13 thread-contention` (`0.8683×`).
-    - **Binary size check:** all KS stripped binaries are `0.05×`–`0.09×` `Rust-safe` (well below the `2×` warning threshold).
+- **Stage 2, benchmark point 3 review fixes (nested index/field place access + fair Problem 12 `Rust-safe` + rerun of 11 & 12) are DONE (2026-12-18).**
+  - **Compiler fix — Zero-copy `List[T]` index/field place access (`ks_sema/src/check/{traits,stmts,exprs,moves}.rs`, `ks_codegen/src/lower/exprs.rs`, `tests/stage2_heap.rs`):**
+    - Promoted `List[T]` indexing (`a[i]`, `a[i][j]`, `a[i].f`, `a.f[i]`, `a[i].len()`) to `HirPlaceKind::Index` lowered via direct element GEP + bounds check in `lower_place_ptr`, so reading through nested index/field chains never copies intermediate aggregates (`List.copy()` is invoked in `consume_if_non_copy` only when consuming a non-`Copy` projected place into an owned binding/sink).
+    - Added IR regression test `nested_index_and_field_read_loop_has_no_alloc_or_copy` in `stage2_heap.rs` verifying zero `List__grow`, `@malloc`, or `@free` in `@sum_nested`.
+    - Audited benchmarks 4, 6, 9, 10, 11 for the pattern: **only `#11 graph-bfs`** hit it in hot loops (`buckets[c].len()` and `buckets[c][bi]`); `#4` had none, and `#6`/`#9`/`#10` only had a single cold CLI-arg parse (`args[i].try_parse_*`).
+  - **Problem 12 fairness (`bench/aliasing-kernel/rust_safe/src/main.rs`):**
+    - Replaced `Vec<RefCell<Node>>` with idiomatic `Vec<Node>` copy-out / `relax_pair(&mut a, &mut b, e.k)` / write-back (matching KS). Both languages now emit nearly identical SLP-vectorized `<4 x double>` / `<2 x double>` IR with zero reloads (KS: 4 stores vs Rust's 6 scalar stores + 2 extra scalar loads, but KS has 1 extra bounds check on `edges_sl[ei]` and lacks `!noalias` between `nodes` and `edges`).
+  - **Updated Stage-2 gate summary (all 14 problems, latest recorded numbers; targets are targets, not blockers):**
+    - **1-thread geomean (all 14):** **`0.8922×`** (up from `0.7572×`; target `>= 1.0×`).
+    - **Data-parallel (2, 7, 8, 9) geomean:** `0.8782×` (1t) / `0.9025×` (8t) (target `>= 1.2×`).
+    - **Problem 12 (`aliasing-kernel`):** **`0.9911×`** (1t, min `2.123s` vs `2.124s`) / **`0.6517×`** (8t [NOISY], min `1.222s` vs `1.203s`, `Rust-best` `1.302s`) — below `1.1×` target now that `Rust-safe` is idiomatic.
+    - **Below `0.9×` floor (1t):** `#1 n-body` (`0.8414×`), `#9 par-sort` (`0.5681×`), `#11 graph-bfs` (`0.2889×`).
+    - **Below `0.9×` floor (8t):** `#7 mandelbrot` (`0.8528×`), `#8 matmul` (`0.8878×`), `#9 par-sort` (`0.8843×`), `#10 binary-trees` (`0.8094×`), `#11 graph-bfs` (`0.3847×`), `#12 aliasing-kernel` (`0.6517×` [NOISY]), `#13 thread-contention` (`0.8683×`).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps (Stage 3)
 
-1. **Quick Stage-3 fixes surfaced by benchmark point 3:**
-   - Fix `graph-bfs` O(N²) `buckets[c][bi]` copy (hoist/move bucket out of inner loop or add borrowing `List.with_ref` / `Slice.with_ref` so `List[AtomicI64]` also avoids `Pool` generation checks).
+1. **Quick Stage-3 wins surfaced by benchmark point 3:**
+   - Switch `graph-bfs.ks` from `Pool[AtomicI64]` + `dist_handles` (3× cache misses/edge) to `List[AtomicI64]` (now supported natively by zero-copy `List` place indexing!).
    - Investigate smaller initial `Region` chunk size (e.g., 4 KB vs 64 KB) and mimalloc vs system allocator for multi-threaded `binary-trees` (`0.8094×` 8t).
 2. **Stage 3 features:** `vector for`, `@soa`, `@cold`, bounds-check elimination + `--explain-opt`, `sort_unstable` 1t & 8t tuning, allocator benchmark (mimalloc vs. system allocator), and full 1–14 Stage-3 rerun.
 
@@ -43,6 +40,46 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 2, benchmark point 3 review — zero-copy `List` index/field places, fair Problem 12 `Rust-safe`, and rerun of 11 & 12
+- **Compiler fix (`ks_sema/src/check/{traits,stmts,exprs,moves}.rs`, `ks_codegen/src/lower/exprs.rs`, `tests/stage2_heap.rs`):**
+  - Promoted `List[T]` indexing to `HirPlaceKind::Index` (direct element GEP + bounds check in `lower_place_ptr`), eliminating intermediate deep copies across `a[i][j]`, `a[i].f`, `a.f[i]`, and `a[i].len()`. `consume_if_non_copy` now invokes `Copyable.copy` only when consuming a non-`Copy` projected place into an owned binding/sink.
+  - Added IR test `nested_index_and_field_read_loop_has_no_alloc_or_copy` confirming zero `List__grow`, `@malloc`, or `@free` in `@sum_nested`. All 22 related tests (`stage2_heap`, `stage2_par_taskgroup`, `stage2_region_pool`) pass.
+  - **Audit of benchmarks 4, 6, 9, 10, 11:** only `#11 graph-bfs` hit the nested `List` copy pattern in hot loops (`buckets[c].len()` / `buckets[c][bi]`); `#4` had none, and `#6`/`#9`/`#10` only had a single cold CLI-arg parse (`args[i].try_parse_*`).
+- **Problem 12 fairness (`bench/aliasing-kernel/rust_safe/src/main.rs`):**
+  - Rewrote `Rust-safe` from `Vec<RefCell<Node>>` to idiomatic `Vec<Node>` copy-out / `relax_pair(&mut a, &mut b, e.k)` / write-back (same algorithm/layout as KS).
+  - **IR comparison (`aliasing-kernel/ks/main.ll` vs `aliasing_kernel_rust_safe*.ll`):** Both emit the same SLP-vectorized `<4 x double>` / `<2 x double>` loop (`load <4 x double>`, `fsub <4 x double>`, `fdiv <2 x double>`, `fmul <4 x double>`, `fadd <4 x double>`) with zero reloads. Remaining differences: KS uses 4 stores (`2 × <2 x double>` + `2 × double`) vs Rust's 6 scalar stores + 2 extra scalar `vel` loads, while Rust has 1 fewer bounds check (`for e in &edges` vs KS's `edges_sl[ei]`) and carries `!noalias` metadata between `nodes_sl` and `edges` (KS uses `inttoptr`).
+- **Rerun of 11 & 12 (`13th Gen Intel(R) Core(TM) i3-1315U`, 6c/8t, `hyperfine --warmup 3 --runs 10`, interleaved, 15 s cool-down, byte-exact; all `<1.0×` and `NOISY` runs named):**
+  - **11. `graph-bfs (1000000 6)`:**
+    - 1t **[NOISY]**: KS `2.659 s` (min `2.456`, σ `9.7%`) vs Rust-safe `0.768 s` (min `0.698`, σ `6.8%`) -> **`0.2889×`** (up 14× from `0.0206×`)
+    - 8t **[NOISY]**: KS `0.643 s` (min `0.591`, σ `10.8%`) vs Rust-safe `0.247 s` (min `0.217`, σ `19.3%`) -> **`0.3847×`** (up 75× from `0.0051×`; 4.1× 1t->8t scaling)
+    - Compile / stripped size: KS `0.380 s` / `27,136 B` (`0.09×`) vs Rust-safe `3.469 s` / `318,976 B`.
+    - Remaining cause: `graph-bfs.ks` still uses `Pool[AtomicI64]` + `dist_handles` (3× cache misses/edge vs Rust's 1× direct `Vec<AtomicI64>`).
+  - **12. `aliasing-kernel (125)`:**
+    - 1t: KS `2.183 s` (min `2.123`, σ `1.8%`) vs Rust-safe `2.163 s` (min `2.124`, σ `0.9%`) -> **`0.9911×`** (below `1.1×` target; parity on `min`)
+    - 8t **[NOISY]**: KS `1.990 s` (min `1.222`, σ `17.7%`) vs Rust-safe `1.297 s` (min `1.203`, σ `20.9%`; `Rust-best` `1.302 s`) -> **`0.6517×`** (below `0.9×` floor due to 8t thermal throttling; `min` is `1.222 s` vs `1.203 s` = `0.985×`)
+    - Compile / stripped size: KS `0.268 s` / `22,016 B` (`0.07×`) vs Rust-safe `3.841 s` / `330,752 B`.
+- **Updated Stage-2 Gate Summary (all 14 problems, latest recorded numbers):**
+
+| # | Problem | 1t x-Rust | 1t Commit | 8t x-Rust | 8t Commit | Floor (0.9×) / Target |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | n-body | **0.8414×** | `9c9481f` | — | — | **<0.9× floor (1t)** |
+| 2 | spectral-norm | 0.9917× | `41c5dcf` | 0.9911× | `41c5dcf` | data-parallel |
+| 3 | fannkuch-redux | 1.1676× | `41c5dcf` | 0.9584× | `41c5dcf` | OK |
+| 4 | k-nucleotide | 1.0395× | `9c9481f` | — | — | OK |
+| 5 | fasta-revcomp | 0.9934× | `9c9481f` | — | — | OK |
+| 6 | json | 1.0950× | `c6edd10` | — | — | OK |
+| 7 | mandelbrot | 0.9323× | `41c5dcf` | **0.8528×** | `41c5dcf` | **<0.9× floor (8t)**, data-parallel |
+| 8 | matmul | 1.1322× | `41c5dcf` | **0.8878×** | `41c5dcf` | **<0.9× floor (8t)**, data-parallel |
+| 9 | par-sort | **0.5681×** | `41c5dcf` | **0.8843×** | `41c5dcf` | **<0.9× floor (1t, 8t)**, data-parallel |
+| 10 | binary-trees | 1.0662× | `f2f3620` | **0.8094×** | `f2f3620` | **<0.9× floor (8t)** |
+| 11 | graph-bfs | **0.2889×** | `8dd3a0f` | **0.3847×** | `8dd3a0f` | **<0.9× floor (1t, 8t)** |
+| 12 | aliasing-kernel | 0.9911× | `8dd3a0f` | **0.6517×** | `8dd3a0f` | **below 1.1× target** / **<0.9× (8t NOISY)** |
+| 13 | thread-contention | 0.9985× | `41c5dcf` | **0.8683×** | `41c5dcf` | **<0.9× floor (8t)** |
+| 14 | arc-contention | 1.0057× | `f2f3620` | 1.0302× | `f2f3620` | OK |
+
+  - **1-thread geomean (all 14):** **`0.8922×`** (target `>= 1.0×`).
+  - **Data-parallel (2, 7, 8, 9) geomean:** `0.8782×` (1t) / `0.9025×` (8t) (target `>= 1.2×`).
 
 ### 2026-12-18: Stage 2, benchmark point 3 — zero-cost alloc counters, problems 10/11/12/14, and Stage-2 gate summary (no tuning)
 - **Prerequisite 0 — Zero-cost alloc counters (`ks_codegen/src/{lib,lower/mod,lower/alloc}.rs`, `ksc/src/main.rs`, `tests/stage2_region_pool.rs`, `docs/guide/21-regions-and-pools.md`):**

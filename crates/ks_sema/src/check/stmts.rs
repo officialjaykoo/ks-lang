@@ -422,14 +422,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::SliceMut(elem) => {
                         (**elem).clone()
                     }
-                    _ => {
-                        return Err(err(
-                            format!(
-                                "cannot index type `{}`",
-                                b.ty.display(&self.mono.structs, &self.mono.enums)
-                            ),
-                            expr.span,
-                        ));
+                    other => {
+                        if let Some(et) = self.mono.list_elem_ty(other) {
+                            et
+                        } else {
+                            return Err(err(
+                                format!(
+                                    "cannot index type `{}`",
+                                    b.ty.display(&self.mono.structs, &self.mono.enums)
+                                ),
+                                expr.span,
+                            ));
+                        }
                     }
                 };
                 let idx = self.check_expr(index, Some(&Ty::Usize))?;

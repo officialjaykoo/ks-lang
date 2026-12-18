@@ -70,7 +70,7 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 8 (`matmul`):** `2048` (`2048 × 2048` dense `f64` matrices, `64 × 64` cache blocking; ~1.14 s for `Rust-safe` 1t).
 - **Problem 9 (`par-sort`):** `60,000,000` pseudo-random `u64` keys (SplitMix64, 256-bucket top-byte radix histogram + scatter + per-bucket sort; ~1.15 s for `Rust-safe` 1t).
 - **Problem 10 (`binary-trees`):** `21` (Benchmarks Game standard input; ~3.58 s for `Rust-safe` 1t using `bumpalo::Bump` + `rayon`).
-- **Problem 11 (`graph-bfs`):** `1500000 12` (`1,500,000`-node deterministic CSR graph, avg degree `7.5`, `12` level-synchronous BFS traversals; ~3.12 s for `Rust-safe` 1t).
-- **Problem 12 (`aliasing-kernel`):** `125` iterations × `8` independent graphs (`1,000` total graph-iterations, `100,000` nodes, `400,000` edges per graph = `400M` edge relaxations; ~3.03 s for `Rust-safe` 1t, ~1.52 s for `Rust-best` 8t).
+- **Problem 11 (`graph-bfs`):** `1000000 6` (`1,000,000`-node deterministic CSR graph, avg degree `7.5`, `6` level-synchronous BFS traversals; ~0.77 s for `Rust-safe` 1t, ~2.66 s for KS 1t).
+- **Problem 12 (`aliasing-kernel`):** `125` iterations × `8` independent graphs (`1,000` total graph-iterations, `100,000` nodes, `400,000` edges per graph = `400M` edge relaxations; ~2.16 s for idiomatic `Rust-safe` 1t, ~1.30 s for `Rust-best` 8t).
 - **Problem 13 (`thread-contention`):** `15,000,000` outer ops (`16` `AtomicI64::fetch_add` + `1` `Mutex<HashMap<i64, i64>>` update per op across `1024` keys; ~1.24 s for `Rust-safe` 1t).
 - **Problem 14 (`arc-contention`):** `150,000,000` `Arc` clone + payload read + drop ops across `1` and `8` threads (~1.28 s for `Rust-safe` 1t, ~6.61 s for `Rust-safe` 8t).

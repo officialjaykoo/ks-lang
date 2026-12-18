@@ -209,6 +209,17 @@ impl<'a> MonoContext<'a> {
         !self.ty_needs_drop(ty)
     }
 
+    /// If `ty` is prelude `List[T]`, returns `Some(T)`.
+    pub(super) fn list_elem_ty(&self, ty: &Ty) -> Option<Ty> {
+        if let Ty::Struct(id) = ty {
+            let (m, name, targs) = &self.struct_origin[*id];
+            if *m == PRELUDE_MOD && name == "List" && targs.len() == 1 {
+                return Some(targs[0].clone());
+            }
+        }
+        None
+    }
+
     /// Returns true if `ty` is a second-class view, non-escaping closure, or borrowing iterator.
     pub(super) fn ty_is_second_class(&self, ty: &Ty) -> bool {
         match ty {

@@ -61,22 +61,48 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(())
     }
 
-    /// Moves a local variable out if its type is non-`Copy` (move-by-default semantics).
+    /// Moves a local variable out if its type is non-`Copy` (move-by-default semantics),
+    /// or clones a projected place (`a[i]`, `a.f`) via `Copyable.copy` when consuming a non-`Copy`
+    /// element so borrowed place chains (`a[i][j]`, `a[i].f`, `a[i].len()`) never copy intermediates.
     pub(super) fn consume_if_non_copy(&mut self, expr: HirExpr) -> Result<HirExpr, SemaError> {
-        if let HirExprKind::Place(HirPlace {
-            kind: HirPlaceKind::Local(id),
-            ..
-        }) = &expr.kind
+        if let HirExprKind::Place(ref place) = expr.kind
             && !self.mono.ty_is_copy(&expr.ty)
         {
-            let id = *id;
-            self.check_can_move(id, expr.span)?;
-            self.mark_moved(id);
-            return Ok(HirExpr {
-                kind: HirExprKind::MoveLocal(id),
-                ty: expr.ty,
-                span: expr.span,
-            });
+            if let HirPlaceKind::Local(id) = place.kind {
+                self.check_can_move(id, expr.span)?;
+                self.mark_moved(id);
+                return Ok(HirExpr {
+                    kind: HirExprKind::MoveLocal(id),
+                    ty: expr.ty,
+                    span: expr.span,
+                });
+            }
+            let copy_trait = (super::modules::PRELUDE_MOD, "Copyable".to_string());
+            if let Some((copy_fid, _)) = self.mono.instantiate_trait_method(
+                &copy_trait,
+                &expr.ty,
+                "copy",
+                Vec::new(),
+                expr.span,
+            )? {
+                let ty = expr.ty.clone();
+                let span = expr.span;
+                return Ok(HirExpr {
+                    kind: HirExprKind::Call {
+                        callee: HirCallee::Fn(copy_fid),
+                        args: vec![HirArg::Value(expr)],
+                    },
+                    ty,
+                    span,
+                });
+            }
+            return Err(err(
+                format!(
+                    "cannot move non-Copyable value of type `{}` out of indexed/field place",
+                    expr.ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                expr.span,
+            ));
         }
         Ok(expr)
     }

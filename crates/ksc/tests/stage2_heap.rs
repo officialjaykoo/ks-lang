@@ -616,3 +616,114 @@ fn test_short_circuit_skipped_rhs_temporary_drop_and_map_update() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn nested_index_and_field_read_loop_has_no_alloc_or_copy() {
+    let dir = std::env::temp_dir().join(format!("ks_nested_idx_ir_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("nested.ks");
+    let exe_file = dir.join(if cfg!(windows) { "nested.exe" } else { "nested" });
+    std::fs::write(
+        &ks_file,
+        r#"
+type Row {
+    weight: u64,
+    vals: List[u32],
+}
+
+fn sum_nested(buckets: List[List[u32]], rows: List[Row], depth: i64) -> u64 {
+    var acc: u64 = 0u64
+    for i in 0usize..buckets.len() {
+        for j in 0usize..buckets[i].len() {
+            acc += buckets[i][j].to_u64()
+        }
+    }
+    for i in 0usize..rows.len() {
+        acc += rows[i].weight
+        for j in 0usize..rows[i].vals.len() {
+            acc += rows[i].vals[j].to_u64()
+        }
+    }
+    if depth > 1 {
+        return acc + sum_nested(buckets, rows, depth - 1) + sum_nested(buckets, rows, depth - 2)
+    }
+    acc
+}
+
+fn main() {
+    var buckets = List[List[u32]].new()
+    var b0 = List[u32].new()
+    b0.push(10u32)
+    b0.push(20u32)
+    var b1 = List[u32].new()
+    b1.push(30u32)
+    buckets.push(move b0)
+    buckets.push(move b1)
+
+    var rows = List[Row].new()
+    var v0 = List[u32].new()
+    v0.push(5u32)
+    v0.push(7u32)
+    rows.push(Row(weight: 100u64, vals: move v0))
+
+    let depth = env.args().len().to_i64()
+    let total = sum_nested(buckets, rows, depth)
+    assert(total == 172u64)
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let build_out = Command::new(ksc)
+        .args([
+            "build",
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --emit-llvm");
+    assert!(
+        build_out.status.success(),
+        "nested index build failed:\nstderr: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+    let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");
+
+    // Extract body of `@sum_nested` from the IR.
+    let mut in_fn = false;
+    let mut fn_body = String::new();
+    for line in ir.lines() {
+        if line.starts_with("define ") && line.contains("@sum_nested(") {
+            in_fn = true;
+        }
+        if in_fn {
+            fn_body.push_str(line);
+            fn_body.push('\n');
+            if line == "}" {
+                break;
+            }
+        }
+    }
+    assert!(
+        !fn_body.is_empty(),
+        "expected `@sum_nested` definition in IR"
+    );
+    assert!(
+        !fn_body.contains("List__grow")
+            && !fn_body.contains("@malloc")
+            && !fn_body.contains("@free"),
+        "`@sum_nested` must not grow, malloc, or free on nested index/field reads:\n{fn_body}"
+    );
+
+    let run_out = Command::new(&exe_file).output().expect("run nested exe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run_out.status.success(),
+        "nested index runtime check failed:\nstderr: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+}

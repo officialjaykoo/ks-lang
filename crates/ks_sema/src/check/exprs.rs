@@ -492,7 +492,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if matches!(
             base_ty,
             Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_)
-        ) {
+        ) || (self.mono.list_elem_ty(&base_ty).is_some()
+            && try_expr_root_local(base, self).is_some())
+        {
             let place = self.check_place(expr)?;
             let ty = place.ty.clone();
             return Ok(HirExpr {

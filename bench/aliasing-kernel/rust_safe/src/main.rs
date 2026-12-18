@@ -1,7 +1,6 @@
-// Problem 12: Aliasing kernel (Rust-safe: RefCell per BENCH.md + rayon parallel graphs, zero unsafe).
+// Problem 12: Aliasing kernel (Rust-safe: idiomatic Vec<Node> copy-out / relax_pair / write-back + rayon, zero unsafe).
 
 use rayon::prelude::*;
-use std::cell::RefCell;
 
 #[derive(Clone, Copy)]
 struct Node {
@@ -32,12 +31,12 @@ fn relax_pair(a: &mut Node, b: &mut Node, k: f64) {
 fn run_graph(seed: u64, num_nodes: usize, num_edges: usize, iters: usize) -> f64 {
     let mut nodes = Vec::with_capacity(num_nodes);
     for i in 0..num_nodes {
-        nodes.push(RefCell::new(Node {
+        nodes.push(Node {
             val: ((i % 97) as f64) * 0.01 - 0.5,
             vel: 0.0,
             acc: 0.0,
             mass: 1.0 + ((i % 13) as f64) * 0.1,
-        }));
+        });
     }
 
     let mut edges = Vec::with_capacity(num_edges);
@@ -58,18 +57,20 @@ fn run_graph(seed: u64, num_nodes: usize, num_edges: usize, iters: usize) -> f64
         edges.push(Edge { u, v, k });
     }
 
+    let nodes_sl = nodes.as_mut_slice();
     for _ in 0..iters {
         for e in &edges {
-            let mut a = nodes[e.u].borrow_mut();
-            let mut b = nodes[e.v].borrow_mut();
+            let mut a = nodes_sl[e.u];
+            let mut b = nodes_sl[e.v];
             relax_pair(&mut a, &mut b, e.k);
+            nodes_sl[e.u] = a;
+            nodes_sl[e.v] = b;
         }
     }
 
     let mut checksum = 0.0;
     for node in &nodes {
-        let n = node.borrow();
-        checksum += n.val * n.mass + n.vel;
+        checksum += node.val * node.mass + node.vel;
     }
     checksum
 }
