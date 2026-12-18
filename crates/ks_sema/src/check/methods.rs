@@ -1168,6 +1168,72 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             });
         }
 
+        // Virtual SoA `m.with_mut(fn(inout p) { ... })` and `m.with_ref(fn(p) { ... })`
+        // inside `for m in ps.iter_mut()` on an `@soa` `List[T]`: inline-check the closure
+        // body with `p` bound directly to the SoA element projection `(ps, idx)` so only
+        // touched field arrays are loaded/stored.
+        if matches!(method, "with_mut" | "with_ref")
+            && let ExprKind::Ident(mname) = &base.kind
+            && let Some(mid) = self.lookup_local(mname)
+            && let Some((list_place, idx_local)) = self.soa_mut_iter_bindings.get(&mid).cloned()
+        {
+            if args.len() != 1 {
+                return Err(err(
+                    format!("`{method}` expects 1 closure argument, got {}", args.len()),
+                    span,
+                ));
+            }
+            let ExprKind::Closure {
+                params,
+                body,
+                ..
+            } = &args[0].expr.kind
+            else {
+                return Err(err(
+                    if method == "with_mut" {
+                        "`with_mut` expects a closure `fn(inout x) { ... }`"
+                    } else {
+                        "`with_ref` expects a closure `fn(x) { ... }`"
+                    },
+                    args[0].span,
+                ));
+            };
+            if method == "with_mut" && (params.len() != 1 || !params[0].is_inout) {
+                return Err(err(
+                    "`with_mut` expects a 1-parameter `inout` closure, e.g. `fn(inout x) { ... }`",
+                    args[0].span,
+                ));
+            }
+            if method == "with_ref" && (params.len() != 1 || params[0].is_inout) {
+                return Err(err(
+                    "`with_ref` expects a 1-parameter `let` closure, e.g. `fn(x) { ... }`",
+                    args[0].span,
+                ));
+            }
+            let Ty::Struct(list_sid) = list_place.ty else {
+                unreachable!()
+            };
+            let elem_sid = self.mono.structs[list_sid].soa_elem.unwrap();
+            let elem_ty = Ty::Struct(elem_sid);
+            self.scopes.push(HashMap::new());
+            let param_local = self.add_local_with_drop(
+                params[0].name.clone(),
+                elem_ty,
+                method == "with_mut",
+                false,
+                false,
+            );
+            self.borrowed[param_local] = true;
+            self.soa_elem_bindings.insert(
+                param_local,
+                (list_place, idx_local, method == "with_mut"),
+            );
+            let res = self.check_expr(body, expected);
+            self.soa_elem_bindings.remove(&param_local);
+            self.scopes.pop();
+            return res;
+        }
+
         // Direct in-place mutable access on `MutexGuard[T]` / `RwLockWriteGuard[T]`:
         // `g.with_mut(fn(inout x) { ... })` on `MutexGuard` / `RwLockWriteGuard` / `MutElem`,
         // and `m.with_ref(fn(x) { ... })` on `MutElem` — zero moves, zero copies, zero drops.

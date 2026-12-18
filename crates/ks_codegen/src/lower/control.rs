@@ -82,6 +82,39 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.set_drop_flag(id, true)?;
                 return Ok(());
             }
+            // Whole-element scatter for `@soa` `List[T]` assignment (`ps[i] = val`).
+            if let HirPlaceKind::Index {
+                base: list_place,
+                index,
+            } = &target.kind
+                && let Ty::Struct(list_sid) = list_place.ty
+                && let Some(elem_sid) = self.hir.structs[list_sid].soa_elem
+            {
+                let (list_ptr, idx_val) =
+                    self.lower_soa_list_checked_idx(list_place, index, list_sid, elem_sid)?;
+                let sv = rhs.into_struct_value();
+                let elem_fields = &self.hir.structs[elem_sid].fields;
+                for (fi, (_, fty)) in elem_fields.iter().enumerate() {
+                    let fptr =
+                        self.lower_soa_field_ptr(list_ptr, idx_val, list_sid, elem_sid, fi)?;
+                    if self.hir.ty_needs_drop(fty) {
+                        self.emit_drop_in_place(fptr, fty)?;
+                    }
+                    let fv = self
+                        .builder
+                        .build_extract_value(sv, fi as u32, "soa.ext")
+                        .map_err(b_err)?;
+                    let st = self.builder.build_store(fptr, fv).map_err(b_err)?;
+                    if let HirPlaceKind::Local(lid) = list_place.kind
+                        && let Some(&(scope_md, noalias_md)) =
+                            self.list_param_alias_md.get(&super::AliasRoot::ParamSoaField(lid, fi))
+                    {
+                        let _ = st.set_metadata(scope_md, self.alias_scope_md_kind);
+                        let _ = st.set_metadata(noalias_md, self.noalias_md_kind);
+                    }
+                }
+                return Ok(());
+            }
             let ptr = self.lower_place_ptr(target)?;
             if self.hir.ty_needs_drop(&target.ty) {
                 self.emit_drop_in_place(ptr, &target.ty)?;

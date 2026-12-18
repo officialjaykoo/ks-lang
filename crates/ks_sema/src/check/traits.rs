@@ -507,6 +507,21 @@ impl<'a> MonoContext<'a> {
         method_args: Vec<Ty>,
         span: Span,
     ) -> Result<Option<(usize, bool)>, SemaError> {
+        if let Ty::Struct(list_sid) = target_ty
+            && let Some(elem_sid) = self.structs[*list_sid].soa_elem
+            && trait_key.0 == PRELUDE_MOD
+            && matches!(trait_key.1.as_str(), "Drop" | "Copyable")
+        {
+            if let Some(res) = self.instantiate_soa_list_trait_method(
+                *list_sid,
+                elem_sid,
+                &trait_key.1,
+                method_name,
+                span,
+            )? {
+                return Ok(Some(res));
+            }
+        }
         let Some(tk) = TargetKey::from_ty(target_ty, self) else {
             return Ok(None);
         };

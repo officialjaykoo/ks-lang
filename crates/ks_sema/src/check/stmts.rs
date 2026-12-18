@@ -153,8 +153,38 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
             StmtKind::Assign { target, op, value } => {
-                let is_direct_reinit =
-                    *op == AssignOp::Assign && matches!(target.kind, ExprKind::Ident(_));
+                // Check if target is rooted at a virtual SoA element binding (`for p in ps` / `m.with_mut`).
+                let soa_root_mut = {
+                    let mut cur = target;
+                    loop {
+                        match &cur.kind {
+                            ExprKind::Field { base, .. }
+                            | ExprKind::TupleIndex { base, .. }
+                            | ExprKind::Index { base, .. } => cur = base,
+                            ExprKind::Ident(name) => {
+                                break self.lookup_local(name).and_then(|id| {
+                                    self.soa_elem_bindings
+                                        .get(&id)
+                                        .map(|(_, _, is_mut)| (id, *is_mut))
+                                });
+                            }
+                            _ => break None,
+                        }
+                    }
+                };
+                if let Some((soa_lid, false)) = soa_root_mut {
+                    return Err(err(
+                        format!(
+                            "cannot mutate through read-only iterator binding `{}`",
+                            self.locals[soa_lid].name
+                        ),
+                        target.span,
+                    ));
+                }
+                let is_soa_mut_write = matches!(soa_root_mut, Some((_, true)));
+                let is_direct_reinit = !is_soa_mut_write
+                    && *op == AssignOp::Assign
+                    && matches!(target.kind, ExprKind::Ident(_));
                 let place = self.check_place_inner(target, !is_direct_reinit)?;
                 let root = place_root_local(&place);
                 let is_slice_mut_write = matches!(
@@ -171,7 +201,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         target.span,
                     ));
                 }
-                if !is_slice_mut_write && !self.place_is_mutable(&place) {
+                if !is_slice_mut_write && !is_soa_mut_write && !self.place_is_mutable(&place) {
                     return Err(err(
                         format!(
                             "cannot mutate immutable binding `{}` (declare it with `var`)",
@@ -180,7 +210,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         target.span,
                     ));
                 }
-                self.check_not_borrow_locked(root, target.span)?;
+                if !is_soa_mut_write {
+                    self.check_not_borrow_locked(root, target.span)?;
+                }
                 let val = self.check_expr(value, Some(&place.ty))?;
                 let val = self.consume_if_non_copy(val)?;
                 if val.ty != place.ty {
@@ -343,6 +375,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         match &expr.kind {
             ExprKind::Ident(name) => {
                 if let Some(id) = self.lookup_local(name) {
+                    if let Some((list_place, idx_local, _)) = self.soa_elem_bindings.get(&id).cloned()
+                    {
+                        return Ok(HirPlace {
+                            kind: HirPlaceKind::Index {
+                                base: Box::new(list_place),
+                                index: Box::new(HirExpr {
+                                    kind: HirExprKind::Place(HirPlace {
+                                        kind: HirPlaceKind::Local(idx_local),
+                                        ty: Ty::Usize,
+                                        span: expr.span,
+                                    }),
+                                    ty: Ty::Usize,
+                                    span: expr.span,
+                                }),
+                            },
+                            ty: self.locals[id].ty.clone(),
+                            span: expr.span,
+                        });
+                    }
                     if require_live {
                         self.check_not_moved(id, expr.span)?;
                     }
@@ -473,6 +524,192 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: ks_syntax::Span,
         out: &mut Vec<HirStmt>,
     ) -> Result<(), SemaError> {
+        // Direct `for p in ps` over a `List[T]` place (both `@soa` and normal AoS):
+        // borrows each element read-only without copying, and for `@soa` projects `p.f`
+        // directly to field `f`'s array without touching untouched fields.
+        if !is_tuple
+            && matches!(
+                iter_expr.kind,
+                ExprKind::Ident(_)
+                    | ExprKind::Field { .. }
+                    | ExprKind::Index { .. }
+                    | ExprKind::TupleIndex { .. }
+            )
+            && let Ok(base_place) = self.check_place_inner(iter_expr, true)
+            && let Ty::Struct(list_sid) = base_place.ty
+            && self.mono.struct_origin[list_sid].0 == super::modules::PRELUDE_MOD
+            && self.mono.struct_origin[list_sid].1 == "List"
+        {
+            let elem_ty = self.mono.struct_origin[list_sid].2[0].clone();
+            let is_soa_list = self.mono.structs[list_sid].soa_elem.is_some();
+            let len_expr = self.check_method_call(
+                iter_expr,
+                "len",
+                &[],
+                &[],
+                Some(&Ty::Usize),
+                iter_expr.span,
+            )?;
+            let idx_local = self.add_local("__for_idx".into(), Ty::Usize, false, false);
+            self.scopes.push(HashMap::new());
+            let elem_local = self.add_local_with_drop(
+                bindings[0].clone(),
+                elem_ty.clone(),
+                false,
+                !is_soa_list,
+                false,
+            );
+            self.borrowed[elem_local] = true;
+            let lock_root = place_root_local(&base_place);
+            self.borrow_locked[lock_root] += 1;
+            if is_soa_list {
+                self.soa_elem_bindings
+                    .insert(elem_local, (base_place.clone(), idx_local, false));
+            }
+            let hb_res = self.check_block(body, Some(&Ty::Unit));
+            if is_soa_list {
+                self.soa_elem_bindings.remove(&elem_local);
+            }
+            self.borrow_locked[lock_root] -= 1;
+            let hb = hb_res?;
+            self.scopes.pop();
+            let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 1);
+            if !is_soa_list {
+                let elem_place = HirPlace {
+                    kind: HirPlaceKind::Index {
+                        base: Box::new(base_place),
+                        index: Box::new(HirExpr {
+                            kind: HirExprKind::Place(HirPlace {
+                                kind: HirPlaceKind::Local(idx_local),
+                                ty: Ty::Usize,
+                                span: iter_expr.span,
+                            }),
+                            ty: Ty::Usize,
+                            span: iter_expr.span,
+                        }),
+                    },
+                    ty: elem_ty,
+                    span: iter_expr.span,
+                };
+                loop_stmts.push(HirStmt::BindBorrow {
+                    local_id: elem_local,
+                    place: elem_place,
+                });
+            }
+            loop_stmts.extend(hb.stmts);
+            out.push(HirStmt::For {
+                var_local: idx_local,
+                start: HirExpr {
+                    kind: HirExprKind::UsizeLit(0),
+                    ty: Ty::Usize,
+                    span: iter_expr.span,
+                },
+                end: len_expr,
+                body: HirBlock {
+                    stmts: loop_stmts,
+                    tail: hb.tail,
+                    ty: Ty::Unit,
+                },
+            });
+            return Ok(());
+        }
+
+        // Virtual SoA iteration for `for p in ps.iter()` and `for m in ps.iter_mut()`
+        // on `@soa` `List[T]`: projects field accesses directly to per-field arrays.
+        if !is_tuple
+            && let ExprKind::MethodCall {
+                base,
+                method,
+                type_args,
+                args,
+            } = &iter_expr.kind
+            && matches!(method.as_str(), "iter" | "iter_mut")
+            && type_args.is_empty()
+            && args.is_empty()
+            && matches!(
+                base.kind,
+                ExprKind::Ident(_)
+                    | ExprKind::Field { .. }
+                    | ExprKind::Index { .. }
+                    | ExprKind::TupleIndex { .. }
+            )
+            && let Ok(base_place) = self.check_place_inner(base, true)
+            && let Ty::Struct(list_sid) = base_place.ty
+            && let Some(elem_sid) = self.mono.structs[list_sid].soa_elem
+        {
+            let elem_ty = Ty::Struct(elem_sid);
+                let lock_root = place_root_local(&base_place);
+                if method == "iter_mut" {
+                    if !self.place_is_mutable(&base_place) {
+                        return Err(err(
+                            format!(
+                                "cannot call `iter_mut` on immutable `{}` (declare it with `var`)",
+                                self.locals[lock_root].name
+                            ),
+                            base.span,
+                        ));
+                    }
+                    self.check_not_borrow_locked(lock_root, base.span)?;
+                }
+                let len_expr = self.check_method_call(
+                    base,
+                    "len",
+                    &[],
+                    &[],
+                    Some(&Ty::Usize),
+                    iter_expr.span,
+                )?;
+                let idx_local = self.add_local("__soa_idx".into(), Ty::Usize, false, false);
+                self.scopes.push(HashMap::new());
+                let bind_ty = if method == "iter_mut" {
+                    let me_sid = self.mono.instantiate_struct(
+                        super::modules::PRELUDE_MOD,
+                        "MutElem",
+                        vec![elem_ty.clone()],
+                        iter_expr.span,
+                    )?;
+                    Ty::Struct(me_sid)
+                } else {
+                    elem_ty.clone()
+                };
+                let elem_local = self.add_local_with_drop(
+                    bindings[0].clone(),
+                    bind_ty,
+                    false,
+                    false,
+                    false,
+                );
+                self.borrowed[elem_local] = true;
+                self.borrow_locked[lock_root] += 1;
+                if method == "iter_mut" {
+                    self.soa_mut_iter_bindings
+                        .insert(elem_local, (base_place, idx_local));
+                } else {
+                    self.soa_elem_bindings
+                        .insert(elem_local, (base_place, idx_local, false));
+                }
+                let hb_res = self.check_block(body, Some(&Ty::Unit));
+                if method == "iter_mut" {
+                    self.soa_mut_iter_bindings.remove(&elem_local);
+                } else {
+                    self.soa_elem_bindings.remove(&elem_local);
+                }
+                self.borrow_locked[lock_root] -= 1;
+                let hb = hb_res?;
+                self.scopes.pop();
+                out.push(HirStmt::For {
+                    var_local: idx_local,
+                    start: HirExpr {
+                        kind: HirExprKind::UsizeLit(0),
+                        ty: Ty::Usize,
+                        span: iter_expr.span,
+                    },
+                    end: len_expr,
+                    body: hb,
+                });
+                return Ok(());
+        }
+
         // Zero-copy borrowed projection loop for `for x in xs.iter()` over non-`Copy`
         // `List[T]`, `Slice[T]`, or `SliceMut[T]` places: avoids `SliceIter.next()` deep-copying
         // and dropping every element on each iteration.

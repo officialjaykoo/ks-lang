@@ -14,6 +14,7 @@ mod par;
 mod par_chunks;
 mod patterns;
 mod prelude;
+mod soa;
 mod stmts;
 mod traits;
 mod vec_for;
@@ -114,6 +115,8 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0025", Some("let scope exit call `Drop.drop` automatically; do not call internal intrinsics from user code".into()))
     } else if msg.contains("unsafe operation:") {
         ("E0031", Some("wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`".into()))
+    } else if msg.contains("`@soa`") {
+        ("E0037", Some("`@soa` is supported on non-`@c`, non-empty `type` structs; `@soa` `List[T]` stores one array per field and does not support contiguous slice/pointer views".into()))
     } else if msg.contains("FFI error:") || msg.contains("`@c`") || msg.contains("`@export`") || msg.contains("`@link`") {
         ("E0032", Some("use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`".into()))
     } else if msg.contains("closure") || msg.contains("Box[fn") {
@@ -155,6 +158,12 @@ struct FnChecker<'a, 'm> {
     local_region_taint: Vec<usize>,
     scopes: Vec<HashMap<String, usize>>,
     capture_map: HashMap<String, closures::CaptureBinding>,
+    /// Virtual SoA element bindings from `for p in ps` / `ps.iter()` / `m.with_mut`:
+    /// maps `local_id -> (list_place, idx_local, is_mut)`.
+    soa_elem_bindings: HashMap<usize, (HirPlace, usize, bool)>,
+    /// Virtual SoA mutable-element iterator bindings from `for m in ps.iter_mut()`:
+    /// maps `local_id -> (list_place, idx_local)`.
+    soa_mut_iter_bindings: HashMap<usize, (HirPlace, usize)>,
 }
 
 /// Single-module entry point (backwards compatible with existing tests).

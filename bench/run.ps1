@@ -48,6 +48,7 @@ try {
         "arc-contention"        = @{ BenchArg = "150000000"; CheckArg = "500000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "arc-contention"; RustPkg = "arc-contention-rust-safe"; RustMain = "arc-contention\rust_safe\src\main.rs" }
         "struct-buffers"        = @{ BenchArg = "16384 900"; CheckArg = "512 100"; Expected = $null; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "struct-buffers"; RustPkg = "struct-buffers-rust-safe"; RustMain = "struct-buffers\rust_safe\src\main.rs" }
         "float-reduce"          = @{ BenchArg = "131072 16000"; CheckArg = "4096 20"; Expected = $null; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "float-reduce"; RustPkg = "float-reduce-rust-safe"; RustMain = "float-reduce\rust_safe\src\main.rs" }
+        "particles"             = @{ BenchArg = "2000000 250"; CheckArg = "4096 10"; Expected = $null; ParallelMode = "none"; HasBest = $true; KsDir = "particles"; RustPkg = "particles-rust-safe"; RustMain = "particles\rust_safe\src\main.rs" }
     }
 
     $resultsDir = Join-Path $PSScriptRoot "results"

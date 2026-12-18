@@ -275,6 +275,10 @@ pub struct HirStruct {
     pub name: String,
     pub fields: Vec<(String, Ty)>,
     pub is_repr_c: bool,
+    pub is_soa: bool,
+    /// When this struct is `List[T]` for an `@soa` struct `T`, holds `Some(elem_struct_id)`.
+    /// Its fields are `(__soa_0: *F0, ..., __soa_{K-1}: *F_{K-1}, len: usize, cap: usize)`.
+    pub soa_elem: Option<usize>,
     pub align: Option<u32>,
 }
 

@@ -68,6 +68,7 @@ pub(super) struct MonoContext<'a> {
 
     pub(super) type_defs: HashMap<(usize, String), (bool, &'a TypeDef)>,
     pub(super) type_is_repr_c: HashSet<(usize, String)>,
+    pub(super) type_is_soa: HashSet<(usize, String)>,
     pub(super) type_align: HashMap<(usize, String), u32>,
     pub(super) enum_defs: HashMap<(usize, String), (bool, &'a EnumDef)>,
     pub(super) trait_defs: HashMap<(usize, String), (bool, &'a TraitDef)>,
@@ -110,6 +111,7 @@ impl<'a> MonoContext<'a> {
             mod_scopes: Vec::new(),
             type_defs: HashMap::new(),
             type_is_repr_c: HashSet::new(),
+            type_is_soa: HashSet::new(),
             type_align: HashMap::new(),
             enum_defs: HashMap::new(),
             trait_defs: HashMap::new(),
@@ -545,6 +547,24 @@ impl<'a> MonoContext<'a> {
             subst.insert(gp.name.clone(), ty.clone());
         }
         let is_repr_c = self.type_is_repr_c.contains(&(mod_id, name.to_string()));
+        let is_soa = self.type_is_soa.contains(&(mod_id, name.to_string()));
+        if is_soa && def.fields.is_empty() {
+            return Err(err(
+                format!("`@soa` struct `{name}` must have at least one field"),
+                def.span,
+            ));
+        }
+        let soa_elem = if mod_id == PRELUDE_MOD && name == "List" && type_args.len() == 1 {
+            if let Ty::Struct(esid) = type_args[0]
+                && self.structs[esid].is_soa
+            {
+                Some(esid)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let align = self.type_align.get(&(mod_id, name.to_string())).copied();
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled = self.mangle_name(&base, &type_args);
@@ -553,10 +573,24 @@ impl<'a> MonoContext<'a> {
             name: mangled,
             fields: Vec::new(),
             is_repr_c,
+            is_soa,
+            soa_elem,
             align,
         });
         self.struct_origin.push((mod_id, name.to_string(), type_args));
         self.struct_insts.insert(key, id);
+
+        if let Some(esid) = soa_elem {
+            let elem_fields = self.structs[esid].fields.clone();
+            let mut fields = Vec::with_capacity(elem_fields.len() + 2);
+            for (fi, (_, fty)) in elem_fields.into_iter().enumerate() {
+                fields.push((format!("__soa_{fi}"), Ty::Ptr(Box::new(fty))));
+            }
+            fields.push(("len".to_string(), Ty::Usize));
+            fields.push(("cap".to_string(), Ty::Usize));
+            self.structs[id].fields = fields;
+            return Ok(id);
+        }
 
         let mut fields = Vec::with_capacity(def.fields.len());
         for f in &def.fields {
@@ -970,6 +1004,15 @@ impl<'a> MonoContext<'a> {
         method_args: Vec<Ty>,
         span: Span,
     ) -> Result<Option<(usize, bool)>, SemaError> {
+        if let Ty::Struct(list_sid) = target_ty
+            && let Some(elem_sid) = self.structs[*list_sid].soa_elem
+        {
+            if let Some(res) =
+                self.instantiate_soa_list_method(*list_sid, elem_sid, method_name, span)?
+            {
+                return Ok(Some(res));
+            }
+        }
         let Some(impls) = self.impl_defs.get(target_key).cloned() else {
             return Ok(None);
         };

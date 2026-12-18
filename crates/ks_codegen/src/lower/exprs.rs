@@ -1,4 +1,6 @@
-use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, PointerValue};
+use inkwell::values::{
+    BasicMetadataValueEnum, BasicValue, BasicValueEnum, IntValue, PointerValue,
+};
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 use ks_sema::{
@@ -40,6 +42,19 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_pointer_value())
             }
             HirPlaceKind::Field { base, field_idx } => {
+                // Direct SoA field projection: `ps[i].f` projects straight into field `f`'s array
+                // without materializing or touching any other field of the struct.
+                if let HirPlaceKind::Index {
+                    base: list_place,
+                    index,
+                } = &base.kind
+                    && let Ty::Struct(list_sid) = list_place.ty
+                    && let Some(elem_sid) = self.hir.structs[list_sid].soa_elem
+                {
+                    let (list_ptr, idx_val) =
+                        self.lower_soa_list_checked_idx(list_place, index, list_sid, elem_sid)?;
+                    return self.lower_soa_field_ptr(list_ptr, idx_val, list_sid, elem_sid, *field_idx);
+                }
                 let base_ptr = self.lower_place_ptr(base)?;
                 let sid = match base.ty {
                     Ty::Struct(sid) => sid,
@@ -192,6 +207,85 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     _ => unreachable!(),
                 }
             }
+        }
+    }
+
+    /// Evaluates `(list_ptr, idx_val)` for an `@soa` `List[T]` and emits a single bounds check `idx < len`.
+    pub(super) fn lower_soa_list_checked_idx(
+        &mut self,
+        list_place: &'a HirPlace,
+        index: &'a HirExpr,
+        list_sid: usize,
+        elem_sid: usize,
+    ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), CodegenError> {
+        let list_ptr = self.lower_place_ptr(list_place)?;
+        let idx_val = self.lower_expr(index)?.unwrap().into_int_value();
+        let list_ty = self.struct_types[list_sid];
+        let i64_t = self.ctx.i64_type();
+        let len_fi = self.hir.structs[elem_sid].fields.len() as u32;
+        let len_field = self
+            .builder
+            .build_struct_gep(list_ty, list_ptr, len_fi, "soa.len.ptr")
+            .map_err(b_err)?;
+        let list_len_val = self
+            .builder
+            .build_load(i64_t, len_field, "soa.len")
+            .map_err(b_err)?;
+        if let Some(all_md) = self.all_list_elem_scopes_md
+            && let Some(iv) = list_len_val.as_instruction_value()
+        {
+            let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+        }
+        let list_len = list_len_val.into_int_value();
+        let in_bounds = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, idx_val, list_len, "soa.ib")
+            .map_err(b_err)?;
+        let fn_val = self.current_fn();
+        let ok_bb = self.ctx.append_basic_block(fn_val, "soa.ok");
+        let oob_bb = self.ctx.append_basic_block(fn_val, "soa.oob");
+        self.builder
+            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+            .map_err(b_err)?;
+        self.builder.position_at_end(oob_bb);
+        self.builder
+            .build_call(self.llvm_trap, &[], "")
+            .map_err(b_err)?;
+        self.builder.build_unreachable().map_err(b_err)?;
+        self.builder.position_at_end(ok_bb);
+        Ok((list_ptr, idx_val))
+    }
+
+    /// Loads field `field_idx`'s data pointer from an `@soa` `List[T]` and GEPs to element `idx_val`.
+    pub(super) fn lower_soa_field_ptr(
+        &mut self,
+        list_ptr: PointerValue<'ctx>,
+        idx_val: IntValue<'ctx>,
+        list_sid: usize,
+        elem_sid: usize,
+        field_idx: usize,
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
+        let list_ty = self.struct_types[list_sid];
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let ptr_field = self
+            .builder
+            .build_struct_gep(list_ty, list_ptr, field_idx as u32, "soa.p.ptr")
+            .map_err(b_err)?;
+        let data_ptr_val = self
+            .builder
+            .build_load(ptr_t, ptr_field, "soa.p")
+            .map_err(b_err)?;
+        if let Some(all_md) = self.all_list_elem_scopes_md
+            && let Some(iv) = data_ptr_val.as_instruction_value()
+        {
+            let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+        }
+        let data_ptr = data_ptr_val.into_pointer_value();
+        let elem_field_ty = self.lower_ty(&self.hir.structs[elem_sid].fields[field_idx].1);
+        unsafe {
+            self.builder
+                .build_in_bounds_gep(elem_field_ty, data_ptr, &[idx_val], "soa.elem")
+                .map_err(b_err)
         }
     }
 
@@ -368,6 +462,40 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             HirExprKind::UnitLit => Ok(None),
             HirExprKind::Place(p) => {
+                // Whole-element gather for `@soa` `List[T]` indexing (`let v = ps[i]`).
+                if let HirPlaceKind::Index {
+                    base: list_place,
+                    index,
+                } = &p.kind
+                    && let Ty::Struct(list_sid) = list_place.ty
+                    && let Some(elem_sid) = self.hir.structs[list_sid].soa_elem
+                {
+                    let (list_ptr, idx_val) =
+                        self.lower_soa_list_checked_idx(list_place, index, list_sid, elem_sid)?;
+                    let elem_sty = self.struct_types[elem_sid];
+                    let elem_fields = &self.hir.structs[elem_sid].fields;
+                    let mut agg = elem_sty.get_undef();
+                    for (fi, (_, fty)) in elem_fields.iter().enumerate() {
+                        let fptr =
+                            self.lower_soa_field_ptr(list_ptr, idx_val, list_sid, elem_sid, fi)?;
+                        let llvm_fty = self.lower_ty(fty);
+                        let fv = self.builder.build_load(llvm_fty, fptr, "soa.ld").map_err(b_err)?;
+                        if let Some(iv) = fv.as_instruction_value()
+                            && let HirPlaceKind::Local(lid) = list_place.kind
+                            && let Some(&(scope_md, noalias_md)) =
+                                self.list_param_alias_md.get(&super::AliasRoot::ParamSoaField(lid, fi))
+                        {
+                            let _ = iv.set_metadata(scope_md, self.alias_scope_md_kind);
+                            let _ = iv.set_metadata(noalias_md, self.noalias_md_kind);
+                        }
+                        agg = self
+                            .builder
+                            .build_insert_value(agg, fv, fi as u32, "soa.ins")
+                            .map_err(b_err)?
+                            .into_struct_value();
+                    }
+                    return Ok(Some(agg.into()));
+                }
                 let ptr = self.lower_place_ptr(p)?;
                 let ty = self.lower_ty(&p.ty);
                 let val = self.builder.build_load(ty, ptr, "ld").map_err(b_err)?;

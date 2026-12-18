@@ -25,6 +25,8 @@ members = [
     "struct-buffers/rust_best",
     "float-reduce/rust_safe",
     "float-reduce/rust_best",
+    "particles/rust_safe",
+    "particles/rust_best",
 ]
 
 [profile.release]

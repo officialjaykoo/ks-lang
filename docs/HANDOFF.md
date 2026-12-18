@@ -4,19 +4,18 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 3.3 part 2 review fix (`33bc460` review: restored `#7` BG #4 judge, `vector for` codegen optimization, alignment test, compile-time check, and `#7` rerun) is DONE (2026-12-18).**
-  - **Standing rule (benchmark judges):** **Never change a judge program's algorithm without asking first.** Restored `bench/mandelbrot/rust_safe/src/main.rs` to Benchmarks Game Rust #4 (`F64x8`, identical to `rust_best`, keeping explicit `<threads>` + `workers=N` on stderr) and restored `#7` input to `16000`.
-  - **`vector for` codegen optimizations (`crates/ks_codegen/src/lower/vec_for.rs`, `bench/mandelbrot/ks/mandelbrot.ks`):**
-    - Diagnosed why `33bc460`'s `vector for` `#7` was ~2× slower than BG #4: (1) 16 per-write `select <8 x i1>` (= 32 `vblendvpd`) on the inner dependency chain, (2) 20 YMM stack spills on AVX2 from keeping `old_*` + `<8 x i64>` `iter` live across `width: 8`, and (3) missing `last_char == 0` interior shortcut.
-    - Implemented three general compiler optimizations in `vec_for.rs`: (a) **latch-hoisted `select`** (run `while` body unmasked, merge once at latch), (b) **live-out `select` elimination** (skip `old_*` snapshots/blends for locals dead after `while`), and (c) **scalar `while`-counter promotion + scalar bound splitting** (keep uniform `iter += 1` in a GPR instead of `<W x i64>`).
-    - Rewrote `mandelbrot.ks` with plain `vector for(width: 8)` + `@relaxed` + `var inside` + `last_char == 0` (no manual `F64x8`, no manual unrolling): `vblendvpd: 32 -> 0`, `vfmadd: 12`, SHA-256 byte-exact PBM match.
-  - **Alignment regression test (`crates/ksc/tests/stage3_vector_for.rs`):** Added `stage3_vector_for_unaligned_list_and_odd_slice_release_runs` testing `vector for(width: 8)` over a `List[f64]` (16 B aligned) and odd-offset `Slice[f64]`/`SliceMut[f64]` (8 B aligned) compiled with `ksc build` (native AVX2). All 3 `stage3_vector_for` tests pass.
-  - **Compile-time check on `#7`:** Warm release `ksc.exe build` takes **`0.223–0.234 s`** (faster than Stage 2's `0.288 s`); the `1.4–1.5 s` figure in `run.ps1` is Windows Defender / OS cold-start on the first invocation after rebuilding `ksc.exe`.
-  - **Benchmark `#7 mandelbrot` (`16000`, restored BG #4 `F64x8` judge, `i3-1315U`, 1t & 6t, 78 runs, 15 s cool-down, byte-exact, `workers=N` asserted):**
-    - **1t (verdict, CLEAN):** KS `1.765 s` (min `1.751`, σ `0.7%`) vs `Rust-safe` `1.788 s` (min `1.766`, σ `1.0%`; `Rust-best` `1.784 s`) -> **`1.0132× Rust-safe`** (beats BG #4 `F64x8` and old KS `0.9323×`; below `1.1×` edge target because BG #4 is already manually vectorized safe Rust).
-    - **6t (reference, `[NOISY]`):** KS `0.545 s` (min `0.515`, σ `5.1%`) vs `Rust-safe` `0.489 s` (min `0.477`, σ `1.6%`; `Rust-best` `0.485 s`) -> **`0.8979× Rust-safe`** *(below `1.0×` / `<0.90×`, noisy 6t ref)*.
-    - Compile / stripped size: KS `1.414 s` (cold; `0.228 s` warm) / `23,040 B` (`0.07×`) vs `Rust-safe` `3.591 s` / `317,440 B`.
-  - **Honest Stage-3 edge geomean (4 clean 1t verdicts: #15 `1.5831×`, #2 `1.5961×`, #7 `1.0132×`, #17 `4.5741×`):** **`1.8501×`**.
+- **Stage 3.4a (`vector for` safety fix, `@soa`, Problem 16 `particles` bench, `SCOPE.md` spelling fix) is DONE (2026-12-18).**
+  - **`vector for` `while` safety (`crates/ks_codegen/src/lower/vec_for.rs`, `crates/ksc/tests/stage3_vector_for.rs`):**
+    - Finding: `730bb7d`'s latch-hoisted `select` ran `while` bodies unmasked on inactive lanes even when they contained indexed loads (unmasked `idx0 + W <= len` trap / OOB read) or integer division/remainder (div-by-zero `#DE` trap on finished lanes). In addition, `lower_vec_unit_stride_base` read uniform `for` loop vars via scalar `lower_expr` instead of the `vector for` context.
+    - Fix: gated latch-hoisted `select` behind `block_is_trap_free_for_hoist` (no indexed loads/stores, no integer div/rem, no calls). Otherwise falls back to masked lowering (`cur_mask = Some(next_active)`) with per-lane masked unit-stride loads (`lower_vec_masked_unit_stride_load`), any-active-guarded uniform loads, masked integer divisors (`select(mask, rv, splat(1))` for `Div`/`Rem`/`DivAssign`), and short-circuit mask narrowing for non-trap-free `&&`/`||` RHS. Added `stage3_vector_for_while_masked_safety_oob_and_div_zero` (4/4 `stage3_vector_for` tests pass). `#7 mandelbrot`'s `while` body is trap-free, so its generated loop is unchanged (no re-bench needed).
+  - **`@soa` (`ks_sema/src/{hir.rs,check/{items,mod,mono,traits,stmts,methods,soa}.rs}`, `ks_codegen/src/lower/{mod,exprs,control}.rs`, `tests/stage3_soa.rs`):**
+    - `@soa` on a non-`@c`, non-empty `type` struct transforms `List[T]` into `{ __soa_0: *F0, ..., __soa_{K-1}: *F_{K-1}, len: usize, cap: usize }` with synthesized `List` methods (`new`, `with_capacity`, `len`, `capacity`, `is_empty`, `reserve`, `push`, `pop`, `set`, `swap`, `truncate`, `clear`, `Drop`, `Copyable`) and zero source changes at use sites. Rejects `@c` + `@soa`, empty `@soa` structs, and contiguous views (`.as_slice()`, `.as_slice_mut()`, `.as_ptr()`, `.chunks_mut()`, `.split_at_offsets_mut()`) with `E0037`.
+    - Chosen semantics: `ps[i].f` projects directly into field `f`'s array (never touching untouched fields); whole-element `let p = ps[i]` gathers into an independent `T` value and `ps[i] = val` scatters (preserving mutable value semantics); `for p in ps` / `for p in ps.iter()` / `for m in ps.iter_mut() { m.with_mut(fn(inout p) { ... }) }` lower to virtual SoA element projections over `0..ps.len()` so only touched fields are loaded/stored; each field pointer gets its own LLVM `!alias.scope` / `!noalias` (`AliasRoot::ParamSoaField`). Both `stage3_soa` tests (runtime + IR + 5 negative cases) pass.
+  - **Problem 16 `particles` (`bench/particles/`, `bench/run.ps1`, `docs/BENCH.md`):**
+    - `2,000,000` 64-byte particles (`128 MB`, well beyond L2/L3) with 9 fields (`x, y, z, vx, vy, vz, mass: f64`, `charge: f32`, `flags: u32`) and `250` 3D position-drift steps touching only `x, y, z, vx, vy, vz`. `Rust-safe`: idiomatic `Vec<Particle>` AoS with `.iter_mut()`; `Rust-best`: manual SoA in safe Rust; KS: identical struct & iterator loop with `@soa` on `Particle`.
+    - **1t (verdict, CLEAN, 39 interleaved runs, 15 s cool-down, byte-exact):** KS `0.977 s` (min `0.956`, σ `2.1%`) vs `Rust-safe` `1.976 s` (min `1.944`, σ `1.8%`; `Rust-best` `1.101 s`) -> **`2.0216× Rust-safe`** (**PASS `>= 1.1×` edge target**, and `1.13×` faster than manual-SoA `Rust-best`). Compile / stripped size: KS `0.233 s` / `14,336 B` (`0.05×`) vs `Rust-safe` `2.928 s` / `278,016 B`.
+  - **Docs:** Fixed `Send`/`Share` -> `Sendable`/`Sync` in `docs/SCOPE.md` lines 35 & 168; updated `docs/BENCH.md` and `docs/DESIGN.md` §8.
+  - **Updated Stage-3 edge geomean (5 clean 1t verdicts: #15 `1.5831×`, #2 `1.5961×`, #7 `1.0132×`, #16 `2.0216×`, #17 `4.5741×`):** **`1.8830×`** (**`1.5083×` without `#17`**).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Stage plan
@@ -25,8 +24,8 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
   - **3.1 Aliasing** — DONE (`struct-buffers` 15: `1.5831×` 1t clean, `1.1097×` 6t clean).
   - **3.2 Hidden-copy audit** — DONE (26-pattern IR audit, 8 fixes, `stage3_hidden_copy_audit` + M4 borrow-lock hardening).
   - **3.3 Relaxed float + `vector for`** — DONE (`spectral-norm` 2: `1.5961×` 1t clean; `float-reduce` 17: `4.5741×` 1t clean / `0.97×` vs FMA `Rust-best`; `mandelbrot` 7: `1.0132×` 1t clean vs restored BG #4 `F64x8`).
-  - **3.4 `@soa`** (new 16 particles) — NEXT.
-  - **3.5 Region multi-thread.**
+  - **3.4 `@soa`** — DONE (`particles` 16: `2.0216×` 1t clean, `1.13×` faster than manual-SoA `Rust-best`).
+  - **3.5 Region multi-thread** — NEXT.
   - **3.6 Bring problem 9 (`par-sort`) above `0.90×`.**
 - **Stage 4 — Three real programs + async** (only the stdlib needed for 4.1–4.4; full Rust-level stdlib scope decided after the Stage-3 verdict):
   - **Stage 4 prerequisite:** fix partial field moves out of owned structs (currently copy).
@@ -50,6 +49,12 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 3.4a — `vector for` `while` safety fix, `@soa`, Problem 16 (`particles`), and `SCOPE.md` fix
+- **`vector for` `while` safety (`crates/ks_codegen/src/lower/vec_for.rs`, `tests/stage3_vector_for.rs`):** Gated latch-hoisted unmasked `while` `select` behind `block_is_trap_free_for_hoist` (no indexed loads/stores, no integer div/rem, no calls). Non-trap-free `while` bodies fall back to masked lowering (`cur_mask = Some(next_active)`) with per-lane masked unit-stride loads, any-active-guarded uniform loads, masked integer divisors (`select(mask, rv, 1)`), and short-circuit mask narrowing for `&&`/`||`. Added `stage3_vector_for_while_masked_safety_oob_and_div_zero` (4/4 `stage3_vector_for` tests pass). `#7 mandelbrot`'s `while` body is trap-free, so its generated loop is unchanged.
+- **`@soa` (`ks_sema/src/{hir.rs,check/{items,mod,mono,traits,stmts,methods,soa}.rs}`, `ks_codegen/src/lower/{mod,exprs,control}.rs`, `tests/stage3_soa.rs`):** Implemented `@soa` on non-`@c`, non-empty `type` structs (`E0037` on `@c` or contiguous views `.as_slice()`/`.as_ptr()`): `List[T]` stores one heap array per field (`{ __soa_0..K-1, len, cap }`), `ps[i].f` projects directly to field `f`'s array, `ps[i]` gathers/scatters full `T` values (mutable value semantics), `for p in ps` / `ps.iter()` / `ps.iter_mut().with_mut` lower to virtual SoA element projections, and codegen attaches per-field `!alias.scope`/`!noalias` (`AliasRoot::ParamSoaField`). All `stage3_soa` tests pass (runtime + IR + 5 negative cases).
+- **Problem 16 `particles` (`2000000 250`, 64-byte 9-field struct, 128 MB, 1t, 39 interleaved runs, 15 s cool-down, byte-exact):** KS `@soa` `0.977 s` (min `0.956`, σ `2.1%`) vs `Rust-safe` AoS `1.976 s` (min `1.944`, σ `1.8%`; manual-SoA `Rust-best` `1.101 s`) -> **`2.0216× Rust-safe`** (**PASS `>= 1.1×`**, `1.13×` faster than `Rust-best`). Compile / stripped size: KS `0.233 s` / `14,336 B` (`0.05×`) vs `Rust-safe` `2.928 s` / `278,016 B`. Updated Stage-3 edge geomean to **`1.8830×`** (**`1.5083×`** without `#17`).
+- **Docs:** Fixed `Send`/`Share` -> `Sendable`/`Sync` in `docs/SCOPE.md`; updated `docs/BENCH.md` and `docs/DESIGN.md` §8.
 
 ### 2026-12-18: Stage 3.3 part 2 review fix — restored `#7` BG #4 judge, `vector for` codegen opts, alignment test, and `#7` rerun
 - **Judge restoration & standing rule:** Restored `bench/mandelbrot/rust_safe/src/main.rs` to Benchmarks Game Rust #4 (`F64x8`, with `<threads>` + `workers=N`) and input `16000`. Recorded standing rule: never change a judge program's algorithm without asking first.

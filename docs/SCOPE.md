@@ -32,7 +32,7 @@ Goal: feature parity with Rust for writing real programs, with KS-Lang's own rul
 | FFI `extern "C"` | `extern "C" fn`, `@export("name")`, `@c` layout | 2 |
 | Closures, `Fn` traits | `fn(x) => e`, non-escaping by default, `Box[fn(..)]` to escape | 2 |
 | Iterators and adapters | `Iter` trait, adapters below (automatic pipeline fusion deferred) | 2 |
-| Threads, `Send`/`Sync` | `sink` to other threads; `Send`/`Share` marker traits inferred | 2 |
+| Threads, `Send`/`Sync` | `sink` to other threads; `Sendable`/`Sync` marker traits inferred | 2 |
 | `rayon` | `par for`, `par_` methods built in | 2 |
 | async/await, tokio | `io: Io` (suspend marker, no `async` keyword), `task_group`, evented `Io` backend (see SPEC §9) | 4.4 |
 | `const fn`, const generics | `comptime` | 2 |
@@ -165,7 +165,7 @@ Parallel: `par_iter()` on `List`/`Slice` gives the same adapters, split across c
 | `Pool.new()`, `pool.insert(x) -> Handle[T]`, `pool.get(h)`, `pool.remove(h)`, `pool.is_alive(h)` | generational handles |
 
 ### Traits in std
-`Copy`, `Drop`, `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Default`, `Iter`, `IntoIter`, `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Index`, `Send`, `Share`, `Io`.
+`Copy`, `Drop`, `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Default`, `Iter`, `IntoIter`, `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Index`, `Sendable`, `Sync`, `Io`.
 `Clone` does not exist: deep copy is `.copy()` from the `Copyable` trait. (`Copy` = implicit bit copy for small types, `Copyable` = explicit `.copy()`.)
 
 ### Io

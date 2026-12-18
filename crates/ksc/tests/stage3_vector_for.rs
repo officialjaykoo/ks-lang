@@ -400,3 +400,155 @@ fn main() {
         String::from_utf8_lossy(&run_out.stderr)
     );
 }
+
+/// Regression tests for `vector for` `while` safety on inactive/finished lanes:
+/// 1) a `while` body that indexes a `List` with an index out of range only on finished lanes;
+/// 2) a `while` body that divides (and takes remainder) by a value that is zero only on finished lanes.
+#[test]
+fn stage3_vector_for_while_masked_safety_oob_and_div_zero() {
+    let dir = std::env::temp_dir().join(format!("ks_s3_vec_safety_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("vec_safety.ks");
+    let exe_file = dir.join(if cfg!(windows) {
+        "vec_safety.exe"
+    } else {
+        "vec_safety"
+    });
+
+    std::fs::write(
+        &ks_file,
+        r#"
+fn while_oob_list_index(a: List[f64], inout out: List[f64]) {
+    let n = out.len()
+    let alen = a.len()
+    vector for(width: 4) i in 0usize..n {
+        var step = 0
+        var acc = 0.0
+        // For i >= alen, lanes are finished on entry; a[i] is out of range on those lanes.
+        while step < 3 && i < alen {
+            acc += a[i]
+            step += 1
+        }
+        out[i] = acc
+    }
+}
+
+fn while_oob_shifted_index(a: List[f64], inout out: List[f64]) {
+    let n = out.len()
+    let alen = a.len()
+    vector for(width: 4) i in 0usize..n {
+        var acc = 0.0
+        for k in 0usize..4usize {
+            var active = i + k < alen
+            while active {
+                acc += a[k + i]
+                active = false
+            }
+        }
+        out[i] = acc
+    }
+}
+
+fn while_div_zero_finished_lanes(vals: List[i64], inout out: List[i64]) {
+    let n = vals.len()
+    vector for(width: 4) i in 0usize..n {
+        var x = vals[i]
+        var acc = 0
+        // Lanes reach x == 0 on different iterations; finished lanes have x == 0.
+        while x > 0 {
+            var q = 100
+            q /= x
+            acc += q + (100 / x) + (100 % x)
+            x -= 1
+        }
+        out[i] = acc
+    }
+}
+
+fn main() {
+    // 1. OOB index on finished lanes (alen = 5, n = 12 -> chunk 4..8 has 1 active + 3 OOB lanes,
+    //    chunk 8..12 has 0 active + 4 OOB lanes)
+    var a = List[f64].with_capacity(5usize)
+    for i in 0usize..5usize {
+        a.push((i + 1usize).to_f64() * 10.0)
+    }
+    var out1 = List[f64].with_capacity(12usize)
+    var out2 = List[f64].with_capacity(12usize)
+    for _ in 0usize..12usize {
+        out1.push(-1.0)
+        out2.push(-1.0)
+    }
+    while_oob_list_index(a, &out1)
+    for i in 0usize..12usize {
+        let expected = if i < 5usize { a[i] * 3.0 } else { 0.0 }
+        assert(out1[i] == expected)
+    }
+
+    while_oob_shifted_index(a, &out2)
+    for i in 0usize..12usize {
+        var expected = 0.0
+        for k in 0usize..4usize {
+            if i + k < 5usize {
+                expected += a[k + i]
+            }
+        }
+        assert(out2[i] == expected)
+    }
+
+    // 2. Integer division & remainder by zero on finished lanes
+    var vals = List[i64].with_capacity(10usize)
+    vals.push(4)
+    vals.push(1)
+    vals.push(2)
+    vals.push(0)
+    vals.push(0)
+    vals.push(5)
+    vals.push(3)
+    vals.push(1)
+    vals.push(2)
+    vals.push(0)
+    var out3 = List[i64].with_capacity(10usize)
+    for _ in 0usize..10usize {
+        out3.push(-1)
+    }
+    while_div_zero_finished_lanes(vals, &out3)
+    for i in 0usize..10usize {
+        var x = vals[i]
+        var expected = 0
+        while x > 0 {
+            var q = 100
+            q /= x
+            expected += q + (100 / x) + (100 % x)
+            x -= 1
+        }
+        assert(out3[i] == expected)
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let build_out = Command::new(ksc)
+        .args([
+            "build",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build");
+    assert!(
+        build_out.status.success(),
+        "vec_safety build failed:\nstderr: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+    let run_out = Command::new(&exe_file).output().expect("run vec_safety exe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run_out.status.success(),
+        "vec_safety runtime failed:\nstderr: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+}

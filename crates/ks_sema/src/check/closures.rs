@@ -429,6 +429,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             name: env_name.clone(),
             fields: env_fields,
             is_repr_c: false,
+            is_soa: false,
+            soa_elem: None,
             align: None,
         });
         self.mono
@@ -476,6 +478,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map,
+            soa_elem_bindings: HashMap::new(),
+            soa_mut_iter_bindings: HashMap::new(),
         };
         let mut hir_params = Vec::with_capacity(params.len() + 1);
         let env_local = child.add_local_with_drop(

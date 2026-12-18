@@ -45,6 +45,8 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
+            soa_elem_bindings: HashMap::new(),
+            soa_mut_iter_bindings: HashMap::new(),
         };
         // Only non-comptime parameters exist in the runtime HIR signature;
         // `ParamConv::Comptime` parameters are already bound in `task.subst`.
@@ -142,6 +144,8 @@ pub(super) fn eval_comptime_expr(
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
+            soa_elem_bindings: HashMap::new(),
+            soa_mut_iter_bindings: HashMap::new(),
         };
         checker.check_expr(expr, expected)?
     };
@@ -184,6 +188,8 @@ pub(super) fn eval_comptime_block(
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
+            soa_elem_bindings: HashMap::new(),
+            soa_mut_iter_bindings: HashMap::new(),
         };
         checker.check_block(block, expected)?
     };

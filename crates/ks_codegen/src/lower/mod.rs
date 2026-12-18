@@ -594,7 +594,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             if let Ty::Struct(sid) = &p.ty {
                 let sdef = &self.hir.structs[*sid];
-                if sdef.name.starts_with("List__") {
+                if let Some(elem_sid) = sdef.soa_elem {
+                    let nfields = self.hir.structs[elem_sid].fields.len();
+                    for fi in 0..nfields {
+                        list_roots.push(AliasRoot::ParamSoaField(p.local_id, fi));
+                    }
+                } else if sdef.name.starts_with("List__") {
                     list_roots.push(AliasRoot::Param(p.local_id));
                 } else {
                     for (fi, (_, fty)) in sdef.fields.iter().enumerate() {
@@ -884,6 +889,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 pub(super) enum AliasRoot {
     Param(usize),
     ParamField(usize, usize),
+    ParamSoaField(usize, usize),
 }
 
 fn place_to_alias_root(place: &ks_sema::HirPlace) -> Option<AliasRoot> {
@@ -1001,20 +1007,32 @@ fn collect_reassigned_in_expr(
 }
 
 /// Returns `Some(AliasRoot)` if `place` accesses an element inside a `List[T]` parameter
-/// (`list[i]`, `list[i].f`) or a `List[T]` field of a struct parameter (`self.x[i]`, `s.x[i].f`).
+/// (`list[i]`, `list[i].f`), an `@soa` field array (`ps[i].f`), or a `List[T]` field of a struct parameter.
 fn list_index_alias_root(place: &ks_sema::HirPlace, hir: &HirModule) -> Option<AliasRoot> {
     match &place.kind {
+        ks_sema::HirPlaceKind::Field { base, field_idx } => {
+            if let ks_sema::HirPlaceKind::Index {
+                base: list_base, ..
+            } = &base.kind
+                && let Ty::Struct(list_sid) = &list_base.ty
+                && hir.structs[*list_sid].soa_elem.is_some()
+                && let ks_sema::HirPlaceKind::Local(id) = list_base.kind
+            {
+                return Some(AliasRoot::ParamSoaField(id, *field_idx));
+            }
+            list_index_alias_root(base, hir)
+        }
         ks_sema::HirPlaceKind::Index { base, .. } => {
             if let Ty::Struct(sid) = &base.ty
                 && hir.structs[*sid].name.starts_with("List__")
+                && hir.structs[*sid].soa_elem.is_none()
                 && let Some(r) = place_to_alias_root(base)
             {
                 return Some(r);
             }
             list_index_alias_root(base, hir)
         }
-        ks_sema::HirPlaceKind::Field { base, .. }
-        | ks_sema::HirPlaceKind::TupleIndex { base, .. } => list_index_alias_root(base, hir),
+        ks_sema::HirPlaceKind::TupleIndex { base, .. } => list_index_alias_root(base, hir),
         _ => None,
     }
 }

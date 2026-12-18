@@ -23,6 +23,7 @@ pub(super) fn register_module_items<'a>(
     for item in &module.items {
         let is_pub = item.is_pub || mod_id == PRELUDE_MOD;
         let mut is_repr_c = false;
+        let mut is_soa = false;
         let mut explicit_align: Option<u32> = None;
         let mut export_name: Option<String> = None;
         for a in &item.attrs {
@@ -35,6 +36,15 @@ pub(super) fn register_module_items<'a>(
                         return Err(err("`@c` takes no arguments", a.span));
                     }
                     is_repr_c = true;
+                }
+                "soa" => {
+                    if !matches!(item.kind, ItemKind::Type(_)) {
+                        return Err(err("`@soa` is only supported on `type` struct definitions", a.span));
+                    }
+                    if !a.args.is_empty() {
+                        return Err(err("`@soa` takes no arguments", a.span));
+                    }
+                    is_soa = true;
                 }
                 "align" => {
                     if !matches!(item.kind, ItemKind::Type(_)) {
@@ -77,8 +87,20 @@ pub(super) fn register_module_items<'a>(
                 if mono.type_defs.contains_key(&key) || mono.enum_defs.contains_key(&key) {
                     return Err(err(format!("duplicate type `{}`", t.name), t.span));
                 }
+                if is_repr_c && is_soa {
+                    return Err(err(
+                        format!(
+                            "`@soa` cannot be used on `@c` struct `{}`: `@c` requires C AoS layout",
+                            t.name
+                        ),
+                        t.span,
+                    ));
+                }
                 if is_repr_c {
                     mono.type_is_repr_c.insert(key.clone());
+                }
+                if is_soa {
+                    mono.type_is_soa.insert(key.clone());
                 }
                 if let Some(al) = explicit_align {
                     mono.type_align.insert(key.clone(), al);

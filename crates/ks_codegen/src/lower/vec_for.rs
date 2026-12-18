@@ -177,25 +177,41 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             if read_after.contains(local_id) {
                 continue;
             }
-            // Verify `local_id` is only modified at top level of `body` by a uniform `+= const`.
+            // Verify `local_id` is only modified at top level of `body` by a uniform `+= const`
+            // and not modified inside any nested control flow.
             let mut ok = true;
             for bs in &body.stmts {
-                if let HirStmt::Assign {
-                    target:
-                        HirPlace {
-                            kind: HirPlaceKind::Local(id),
-                            ..
-                        },
-                    op,
-                    value: rhs,
-                } = bs
-                    && *id == *local_id
-                {
-                    if *op != AssignOp::AddAssign
-                        || !matches!(rhs.kind, HirExprKind::IntLit(_) | HirExprKind::UsizeLit(_))
-                    {
-                        ok = false;
+                match bs {
+                    HirStmt::Assign {
+                        target:
+                            HirPlace {
+                                kind: HirPlaceKind::Local(id),
+                                ..
+                            },
+                        op,
+                        value: rhs,
+                    } if *id == *local_id => {
+                        if *op != AssignOp::AddAssign
+                            || !matches!(rhs.kind, HirExprKind::IntLit(_) | HirExprKind::UsizeLit(_))
+                        {
+                            ok = false;
+                        }
                     }
+                    HirStmt::For { body: b, .. } | HirStmt::While { body: b, .. } => {
+                        let mut nested_mod = Vec::new();
+                        Self::collect_modified_vec_locals_block(b, vctx, &mut nested_mod);
+                        if nested_mod.contains(local_id) {
+                            ok = false;
+                        }
+                    }
+                    HirStmt::Expr(e) => {
+                        let mut nested_mod = Vec::new();
+                        Self::collect_modified_vec_locals_expr(e, vctx, &mut nested_mod);
+                        if nested_mod.contains(local_id) {
+                            ok = false;
+                        }
+                    }
+                    _ => {}
                 }
             }
             if ok {
@@ -318,6 +334,85 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     );
                 }
             }
+        }
+    }
+
+    /// Returns true iff `block` cannot trap or perform memory loads/stores on inactive lanes,
+    /// making latch-hoisted unmasked `while` execution sound.
+    fn block_is_trap_free_for_hoist(block: &HirBlock) -> bool {
+        for stmt in &block.stmts {
+            if !Self::stmt_is_trap_free_for_hoist(stmt) {
+                return false;
+            }
+        }
+        block
+            .tail
+            .as_deref()
+            .is_none_or(Self::expr_is_trap_free_for_hoist)
+    }
+
+    fn stmt_is_trap_free_for_hoist(stmt: &HirStmt) -> bool {
+        match stmt {
+            HirStmt::Let { value, .. } | HirStmt::Expr(value) => {
+                Self::expr_is_trap_free_for_hoist(value)
+            }
+            HirStmt::Assign { target, op, value } => {
+                if !matches!(target.kind, HirPlaceKind::Local(_)) {
+                    return false;
+                }
+                if *op == AssignOp::DivAssign && !target.ty.is_float() {
+                    return false;
+                }
+                Self::expr_is_trap_free_for_hoist(value)
+            }
+            HirStmt::For {
+                start, end, body, ..
+            } => {
+                Self::expr_is_trap_free_for_hoist(start)
+                    && Self::expr_is_trap_free_for_hoist(end)
+                    && Self::block_is_trap_free_for_hoist(body)
+            }
+            HirStmt::While { cond, body } => {
+                Self::expr_is_trap_free_for_hoist(cond) && Self::block_is_trap_free_for_hoist(body)
+            }
+            _ => false,
+        }
+    }
+
+    fn expr_is_trap_free_for_hoist(expr: &HirExpr) -> bool {
+        match &expr.kind {
+            HirExprKind::IntLit(_)
+            | HirExprKind::U8Lit(_)
+            | HirExprKind::UsizeLit(_)
+            | HirExprKind::IntVal(_)
+            | HirExprKind::FloatLit(_)
+            | HirExprKind::BoolLit(_)
+            | HirExprKind::UnitLit => true,
+            HirExprKind::Place(place) => matches!(place.kind, HirPlaceKind::Local(_)),
+            HirExprKind::Unary { expr: inner, .. } => Self::expr_is_trap_free_for_hoist(inner),
+            HirExprKind::Cast { expr: inner, .. } => Self::expr_is_trap_free_for_hoist(inner),
+            HirExprKind::Binary { op, lhs, rhs } => {
+                if matches!(op, BinOp::Div | BinOp::Rem) && !lhs.ty.is_float() {
+                    return false;
+                }
+                Self::expr_is_trap_free_for_hoist(lhs) && Self::expr_is_trap_free_for_hoist(rhs)
+            }
+            HirExprKind::If {
+                cond,
+                then_block,
+                else_branch,
+            } => {
+                Self::expr_is_trap_free_for_hoist(cond)
+                    && Self::block_is_trap_free_for_hoist(then_block)
+                    && else_branch
+                        .as_deref()
+                        .is_none_or(Self::expr_is_trap_free_for_hoist)
+            }
+            HirExprKind::Block(b) | HirExprKind::Relaxed(b) => {
+                Self::block_is_trap_free_for_hoist(b)
+            }
+            // Calls (even intrinsics), indexed loads, etc. are conservatively not trap-free.
+            _ => false,
         }
     }
 
@@ -530,7 +625,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         let new_val = if *op == AssignOp::Assign {
                             rhs
                         } else {
-                            self.lower_vec_compound_op(*op, &target.ty, old, rhs)?
+                            self.lower_vec_compound_op(*op, &target.ty, old, rhs, vctx)?
                         };
                         let final_val = if let Some(mask) = vctx.cur_mask {
                             self.builder
@@ -561,6 +656,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 &target.ty,
                                 old_v.into_vector_value(),
                                 rhs,
+                                vctx,
                             )?
                         };
                         let st = self.builder.build_store(elem_ptr, new_val).map_err(b_err)?;
@@ -695,7 +791,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 } else {
                     cond
                 };
+                let saved_cond_mask = vctx.cur_mask;
+                if !Self::expr_is_trap_free_for_hoist(vec_cond_expr) {
+                    vctx.cur_mask = Some(active);
+                }
                 let c_vec = self.lower_vec_expr(vec_cond_expr, vctx)?.unwrap();
+                vctx.cur_mask = saved_cond_mask;
                 let next_active = self
                     .builder
                     .build_and(active, c_vec, "vw.next")
@@ -726,45 +827,58 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
 
                 self.builder.position_at_end(body_bb);
-                // Hoist lane-mask `select` to the end of the `while` body, and only snapshot/merge
-                // locals that are live after this `while` loop (dead-after-while locals cannot
-                // affect active lanes or post-loop state since `next_active` is monotonic).
-                let mut modified_locals = Vec::new();
-                Self::collect_modified_vec_locals_block(body, vctx, &mut modified_locals);
-                let mut live_after = Vec::new();
-                Self::collect_read_locals_stmts(remaining_stmts, remaining_tail, &mut live_after);
-                // If nested inside an outer mask/loop, conservatively keep all modified locals.
-                let filter_live = vctx.cur_mask.is_none();
-                let mut saved_vals: Vec<(usize, PointerValue<'ctx>, VectorType<'ctx>, VectorValue<'ctx>)> =
-                    Vec::with_capacity(modified_locals.len());
-                for lid in modified_locals {
-                    if filter_live && !live_after.contains(&lid) {
-                        continue;
-                    }
-                    let (ptr, vty, _) = vctx.vec_locals[&lid];
-                    let old_v = self
-                        .builder
-                        .build_load(vty, ptr, "vw.old")
-                        .map_err(b_err)?
-                        .into_vector_value();
-                    saved_vals.push((lid, ptr, vty, old_v));
-                }
                 let saved_mask = vctx.cur_mask;
-                vctx.cur_mask = None;
-                self.lower_vec_block(body, vctx)?;
-                vctx.cur_mask = saved_mask;
-                for (_, ptr, vty, old_v) in saved_vals {
-                    let new_v = self
-                        .builder
-                        .build_load(vty, ptr, "vw.new")
-                        .map_err(b_err)?
-                        .into_vector_value();
-                    let merged = self
-                        .builder
-                        .build_select(next_active, new_v, old_v, "vw.merge")
-                        .map_err(b_err)?
-                        .into_vector_value();
-                    self.builder.build_store(ptr, merged).map_err(b_err)?;
+                if Self::block_is_trap_free_for_hoist(body) {
+                    // Fast path: body is proven trap-free (no memory loads/stores, no integer
+                    // div/rem, no calls). Hoist lane-mask `select` to the end of the `while` body,
+                    // and only snapshot/merge locals live after this `while` loop.
+                    let mut modified_locals = Vec::new();
+                    Self::collect_modified_vec_locals_block(body, vctx, &mut modified_locals);
+                    let mut live_after = Vec::new();
+                    Self::collect_read_locals_stmts(remaining_stmts, remaining_tail, &mut live_after);
+                    // If nested inside an outer mask/loop, conservatively keep all modified locals.
+                    let filter_live = saved_mask.is_none();
+                    let mut saved_vals: Vec<(
+                        usize,
+                        PointerValue<'ctx>,
+                        VectorType<'ctx>,
+                        VectorValue<'ctx>,
+                    )> = Vec::with_capacity(modified_locals.len());
+                    for lid in modified_locals {
+                        if filter_live && !live_after.contains(&lid) {
+                            continue;
+                        }
+                        let (ptr, vty, _) = vctx.vec_locals[&lid];
+                        let old_v = self
+                            .builder
+                            .build_load(vty, ptr, "vw.old")
+                            .map_err(b_err)?
+                            .into_vector_value();
+                        saved_vals.push((lid, ptr, vty, old_v));
+                    }
+                    vctx.cur_mask = None;
+                    self.lower_vec_block(body, vctx)?;
+                    vctx.cur_mask = saved_mask;
+                    for (_, ptr, vty, old_v) in saved_vals {
+                        let new_v = self
+                            .builder
+                            .build_load(vty, ptr, "vw.new")
+                            .map_err(b_err)?
+                            .into_vector_value();
+                        let merged = self
+                            .builder
+                            .build_select(next_active, new_v, old_v, "vw.merge")
+                            .map_err(b_err)?
+                            .into_vector_value();
+                        self.builder.build_store(ptr, merged).map_err(b_err)?;
+                    }
+                } else {
+                    // Safe fallback: body may trap or read memory on inactive lanes.
+                    // Keep `cur_mask = Some(next_active)` so loads, integer div/rem, and writes
+                    // are masked per lane.
+                    vctx.cur_mask = Some(next_active);
+                    self.lower_vec_block(body, vctx)?;
+                    vctx.cur_mask = saved_mask;
                 }
                 self.builder
                     .build_unconditional_branch(hdr)
@@ -780,12 +894,31 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
+    fn mask_int_divisor(
+        &self,
+        ty: &Ty,
+        rv: VectorValue<'ctx>,
+        vctx: &VecCtx<'ctx>,
+    ) -> Result<VectorValue<'ctx>, CodegenError> {
+        let Some(mask) = vctx.cur_mask else {
+            return Ok(rv);
+        };
+        let int_t = self.lower_ty(ty).into_int_type();
+        let one = self.splat_basic(int_t.const_int(1, false).into(), vctx.width)?;
+        Ok(self
+            .builder
+            .build_select(mask, rv, one, "vdiv.safe")
+            .map_err(b_err)?
+            .into_vector_value())
+    }
+
     fn lower_vec_compound_op(
         &self,
         op: AssignOp,
         ty: &Ty,
         l: VectorValue<'ctx>,
         r: VectorValue<'ctx>,
+        vctx: &VecCtx<'ctx>,
     ) -> Result<VectorValue<'ctx>, CodegenError> {
         if ty.is_float() {
             let v = match op {
@@ -804,10 +937,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 AssignOp::SubAssign => self.builder.build_int_sub(l, r, "vsub"),
                 AssignOp::MulAssign => self.builder.build_int_mul(l, r, "vmul"),
                 AssignOp::DivAssign => {
+                    let safe_r = self.mask_int_divisor(ty, r, vctx)?;
                     if ty.is_unsigned_int() {
-                        self.builder.build_int_unsigned_div(l, r, "vudiv")
+                        self.builder.build_int_unsigned_div(l, safe_r, "vudiv")
                     } else {
-                        self.builder.build_int_signed_div(l, r, "vsdiv")
+                        self.builder.build_int_signed_div(l, safe_r, "vsdiv")
                     }
                 }
                 AssignOp::Assign => unreachable!(),
@@ -875,10 +1009,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 HirPlaceKind::Index { base, index } => {
                     if self.expr_is_uniform_for_vec(index, vctx) {
-                        let ptr = self.lower_place_ptr(place)?;
-                        let lty = self.lower_ty(&place.ty);
-                        let sc = self.builder.build_load(lty, ptr, "uld.i").map_err(b_err)?;
-                        Ok(Some(self.splat_basic(sc, w)?))
+                        if let Some(mask) = vctx.cur_mask {
+                            Ok(Some(self.lower_vec_masked_uniform_load(place, mask, vctx)?))
+                        } else {
+                            let ptr = self.lower_place_ptr(place)?;
+                            let lty = self.lower_ty(&place.ty);
+                            let sc = self.builder.build_load(lty, ptr, "uld.i").map_err(b_err)?;
+                            Ok(Some(self.splat_basic(sc, w)?))
+                        }
+                    } else if let Some(mask) = vctx.cur_mask {
+                        Ok(Some(self.lower_vec_masked_unit_stride_load(
+                            place, base, index, mask, vctx,
+                        )?))
                     } else {
                         let (elem_ptr, vty) =
                             self.lower_vec_unit_stride_ptr(base, index, &place.ty, vctx)?;
@@ -939,7 +1081,27 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     return Ok(Some(self.splat_basic(cmp.into(), w)?));
                 }
                 let lv = self.lower_vec_expr(lhs, vctx)?.unwrap();
-                let rv = self.lower_vec_expr(rhs, vctx)?.unwrap();
+                let rv = if lhs.ty == Ty::Bool
+                    && matches!(op, BinOp::And | BinOp::Or)
+                    && !Self::expr_is_trap_free_for_hoist(rhs)
+                {
+                    let saved_m = vctx.cur_mask;
+                    let cond_m = if *op == BinOp::And {
+                        lv
+                    } else {
+                        self.builder.build_not(lv, "vor.nc").map_err(b_err)?
+                    };
+                    let narrowed = match saved_m {
+                        Some(m) => self.builder.build_and(m, cond_m, "vsc.m").map_err(b_err)?,
+                        None => cond_m,
+                    };
+                    vctx.cur_mask = Some(narrowed);
+                    let r = self.lower_vec_expr(rhs, vctx)?.unwrap();
+                    vctx.cur_mask = saved_m;
+                    r
+                } else {
+                    self.lower_vec_expr(rhs, vctx)?.unwrap()
+                };
                 if lhs.ty.is_float() {
                     let out = match op {
                         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
@@ -1004,24 +1166,26 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         BinOp::Sub => self.builder.build_int_sub(lv, rv, "vsub").map_err(b_err)?,
                         BinOp::Mul => self.builder.build_int_mul(lv, rv, "vmul").map_err(b_err)?,
                         BinOp::Div => {
+                            let safe_rv = self.mask_int_divisor(&lhs.ty, rv, vctx)?;
                             if unsigned {
                                 self.builder
-                                    .build_int_unsigned_div(lv, rv, "vudiv")
+                                    .build_int_unsigned_div(lv, safe_rv, "vudiv")
                                     .map_err(b_err)?
                             } else {
                                 self.builder
-                                    .build_int_signed_div(lv, rv, "vsdiv")
+                                    .build_int_signed_div(lv, safe_rv, "vsdiv")
                                     .map_err(b_err)?
                             }
                         }
                         BinOp::Rem => {
+                            let safe_rv = self.mask_int_divisor(&lhs.ty, rv, vctx)?;
                             if unsigned {
                                 self.builder
-                                    .build_int_unsigned_rem(lv, rv, "vurem")
+                                    .build_int_unsigned_rem(lv, safe_rv, "vurem")
                                     .map_err(b_err)?
                             } else {
                                 self.builder
-                                    .build_int_signed_rem(lv, rv, "vsrem")
+                                    .build_int_signed_rem(lv, safe_rv, "vsrem")
                                     .map_err(b_err)?
                             }
                         }
@@ -1282,15 +1446,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    /// Evaluates a unit-stride index (`iv`, `base + iv`, or `iv + base`) at lane 0,
-    /// performs a single vector bounds check `idx0 + W <= len`, and returns the element pointer + vector type.
-    fn lower_vec_unit_stride_ptr(
+    /// Extracts `(idx0, data_ptr, len_val)` for a unit-stride index without emitting a bounds check.
+    fn lower_vec_unit_stride_base(
         &mut self,
         base: &'a HirPlace,
         index: &'a HirExpr,
-        elem_ty: &Ty,
-        vctx: &VecCtx<'ctx>,
-    ) -> Result<(PointerValue<'ctx>, VectorType<'ctx>), CodegenError> {
+        vctx: &mut VecCtx<'ctx>,
+    ) -> Result<(IntValue<'ctx>, PointerValue<'ctx>, IntValue<'ctx>), CodegenError> {
         let i64_t = self.ctx.i64_type();
         let iv0 = self
             .builder
@@ -1314,10 +1476,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         ..
                     }) if *id == vctx.iv_local
                 );
-                let off = if l_is_iv {
-                    self.lower_expr(rhs)?.unwrap().into_int_value()
+                let off_expr = if l_is_iv { rhs.as_ref() } else { lhs.as_ref() };
+                let off = if self.expr_uses_only_scalar_locals(off_expr, vctx) {
+                    self.lower_vec_scalar_int(off_expr, vctx)?
                 } else {
-                    self.lower_expr(lhs)?.unwrap().into_int_value()
+                    let off_v = self.lower_vec_expr(off_expr, vctx)?.unwrap();
+                    self.builder
+                        .build_extract_element(off_v, self.ctx.i32_type().const_zero(), "voff0")
+                        .map_err(b_err)?
+                        .into_int_value()
                 };
                 self.builder.build_int_add(off, iv0, "vidx0").map_err(b_err)?
             }
@@ -1371,6 +1538,159 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             _ => unreachable!(),
         };
+        Ok((idx0, data_ptr, len_val))
+    }
+
+    /// Masked uniform indexed load: only bounds-checks and loads if at least one lane is active.
+    fn lower_vec_masked_uniform_load(
+        &mut self,
+        place: &'a HirPlace,
+        mask: VectorValue<'ctx>,
+        vctx: &VecCtx<'ctx>,
+    ) -> Result<VectorValue<'ctx>, CodegenError> {
+        let w = vctx.width;
+        let vty = self.vec_type_for(&place.ty, w);
+        let mask_int_t = self
+            .ctx
+            .custom_width_int_type(std::num::NonZeroU32::new(w).unwrap())
+            .unwrap();
+        let mask_bits = self
+            .builder
+            .build_bit_cast(mask, mask_int_t, "vmu.bits")
+            .map_err(b_err)?
+            .into_int_value();
+        let any = self
+            .builder
+            .build_int_compare(
+                IntPredicate::NE,
+                mask_bits,
+                mask_int_t.const_zero(),
+                "vmu.any",
+            )
+            .map_err(b_err)?;
+        let fn_val = self.current_fn();
+        let pre_bb = self.builder.get_insert_block().unwrap();
+        let load_bb = self.ctx.append_basic_block(fn_val, "vmu.ld");
+        let done_bb = self.ctx.append_basic_block(fn_val, "vmu.done");
+        self.builder
+            .build_conditional_branch(any, load_bb, done_bb)
+            .map_err(b_err)?;
+
+        self.builder.position_at_end(load_bb);
+        let ptr = self.lower_place_ptr(place)?;
+        let lty = self.lower_ty(&place.ty);
+        let sc = self.builder.build_load(lty, ptr, "uld.mi").map_err(b_err)?;
+        let splatted = self.splat_basic(sc, w)?;
+        let load_end_bb = self.builder.get_insert_block().unwrap();
+        self.builder
+            .build_unconditional_branch(done_bb)
+            .map_err(b_err)?;
+
+        self.builder.position_at_end(done_bb);
+        let phi = self.builder.build_phi(vty, "vmu.res").map_err(b_err)?;
+        let zero = vty.const_zero();
+        phi.add_incoming(&[(&zero, pre_bb), (&splatted, load_end_bb)]);
+        Ok(phi.as_basic_value().into_vector_value())
+    }
+
+    /// Masked unit-stride load: per-lane mask check, per-lane bounds check, and scalar load
+    /// so inactive lanes never read out-of-bounds memory or trigger a bounds trap.
+    fn lower_vec_masked_unit_stride_load(
+        &mut self,
+        place: &'a HirPlace,
+        base: &'a HirPlace,
+        index: &'a HirExpr,
+        mask: VectorValue<'ctx>,
+        vctx: &mut VecCtx<'ctx>,
+    ) -> Result<VectorValue<'ctx>, CodegenError> {
+        let w = vctx.width;
+        let i32_t = self.ctx.i32_type();
+        let i64_t = self.ctx.i64_type();
+        let (idx0, data_ptr, len_val) = self.lower_vec_unit_stride_base(base, index, vctx)?;
+        let elem_llvm_ty = self.lower_ty(&place.ty);
+        let vty = self.vec_type_for(&place.ty, w);
+        let fn_val = self.current_fn();
+
+        let mut acc = vty.const_zero();
+        for lane in 0..w {
+            let lane_i32 = i32_t.const_int(lane as u64, false);
+            let active = self
+                .builder
+                .build_extract_element(mask, lane_i32, "vml.a")
+                .map_err(b_err)?
+                .into_int_value();
+            let pre_bb = self.builder.get_insert_block().unwrap();
+            let load_bb = self.ctx.append_basic_block(fn_val, "vml.ld");
+            let oob_bb = self.ctx.append_basic_block(fn_val, "vml.oob");
+            let ok_bb = self.ctx.append_basic_block(fn_val, "vml.ok");
+            let done_bb = self.ctx.append_basic_block(fn_val, "vml.done");
+
+            self.builder
+                .build_conditional_branch(active, load_bb, done_bb)
+                .map_err(b_err)?;
+
+            self.builder.position_at_end(load_bb);
+            let lane_idx = if lane == 0 {
+                idx0
+            } else {
+                self.builder
+                    .build_int_add(idx0, i64_t.const_int(lane as u64, false), "vml.idx")
+                    .map_err(b_err)?
+            };
+            let ib = self
+                .builder
+                .build_int_compare(IntPredicate::ULT, lane_idx, len_val, "vml.ib")
+                .map_err(b_err)?;
+            self.builder
+                .build_conditional_branch(ib, ok_bb, oob_bb)
+                .map_err(b_err)?;
+
+            self.builder.position_at_end(oob_bb);
+            self.builder
+                .build_call(self.llvm_trap, &[], "")
+                .map_err(b_err)?;
+            self.builder.build_unreachable().map_err(b_err)?;
+
+            self.builder.position_at_end(ok_bb);
+            let ep = unsafe {
+                self.builder
+                    .build_in_bounds_gep(elem_llvm_ty, data_ptr, &[lane_idx], "vml.ep")
+                    .map_err(b_err)?
+            };
+            let val = self
+                .builder
+                .build_load(elem_llvm_ty, ep, "vml.v")
+                .map_err(b_err)?;
+            if let Some(iv) = val.as_instruction_value() {
+                self.attach_place_alias_md(iv, place);
+            }
+            let updated = self
+                .builder
+                .build_insert_element(acc, val, lane_i32, "vml.ins")
+                .map_err(b_err)?;
+            self.builder
+                .build_unconditional_branch(done_bb)
+                .map_err(b_err)?;
+
+            self.builder.position_at_end(done_bb);
+            let phi = self.builder.build_phi(vty, "vml.phi").map_err(b_err)?;
+            phi.add_incoming(&[(&acc, pre_bb), (&updated, ok_bb)]);
+            acc = phi.as_basic_value().into_vector_value();
+        }
+        Ok(acc)
+    }
+
+    /// Evaluates a unit-stride index (`iv`, `base + iv`, or `iv + base`) at lane 0,
+    /// performs a single vector bounds check `idx0 + W <= len`, and returns the element pointer + vector type.
+    fn lower_vec_unit_stride_ptr(
+        &mut self,
+        base: &'a HirPlace,
+        index: &'a HirExpr,
+        elem_ty: &Ty,
+        vctx: &mut VecCtx<'ctx>,
+    ) -> Result<(PointerValue<'ctx>, VectorType<'ctx>), CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        let (idx0, data_ptr, len_val) = self.lower_vec_unit_stride_base(base, index, vctx)?;
 
         let end_idx = self
             .builder

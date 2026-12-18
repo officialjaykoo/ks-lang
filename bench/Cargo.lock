@@ -172,6 +172,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "particles-rust-best"
+version = "0.1.0"
+
+[[package]]
+name = "particles-rust-safe"
+version = "0.1.0"
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
