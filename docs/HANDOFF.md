@@ -4,9 +4,10 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
 
 ## Current state (2026-12-19)
 
-- **Stage 3.4b part 1 (`for`-loop `nuw`/`nsw` & `@relaxed` `sqrt` FMF):**
-  - Added `nuw`/`nsw` to `for`-loop induction increments (`crates/ks_codegen/src/lower/control.rs`) and propagated `@relaxed` fast-math flags (`reassoc contract`) to `Builtin::Sqrt` (`crates/ks_codegen/src/lower/exprs.rs`), with IR/runtime tests in `stage1_bench.rs` and `stage3_relaxed_float.rs`.
-  - Tried and rejected `@relaxed` on `bench/nbody/ks/nbody.ks` `advance`: it triggered VF=4 LoopVectorizer on the short `for j in (i+1)..5` inner loop, doubling FP stack memory ops (`31 -> 60`) and running ~12% slower (`2.38–2.57 s` vs `2.13–2.15 s` without `@relaxed`). `nbody.ks` is unchanged. Next: Stage 3.4b part 2 (full unroll of small nested constant-trip loops without `phi <20 x double>` spills).
+- **1t P-core pinning (`bench/run.ps1`), `rust_best` lint cleanup, and `nbody` fix 2 rejected:**
+  - **`bench/run.ps1`:** Added `-PinMask` (default `3`, P-core logical CPUs 0–1 on `i3-1315U`) around 1-thread measurements (inherited equally by KS, Rust-safe, and Rust-best; multi-thread runs unpinned). Cut 1t variance dramatically (σ `26% -> 0.5%`).
+  - **`nbody` fix 2 rejected:** Nested constant-trip full unroll + `noinline` regressed `nbody` to **`0.70×`** (KS `2.651 s` vs Rust-safe `1.863 s`, σ `0.5%`) and raised KS compile time `4.5×` (`0.33 s -> 1.5 s`). Reverted `control.rs` and `stage1_bench.rs`; **`nbody` stays open below the `0.90×` floor**.
+  - **`bench/{nbody,fannkuch-redux}/rust_best/src/main.rs`:** Silenced edition-2024 warnings with crate-level `#![allow(...)]` (no code/algorithm changes).
 - **Error catalog split into per-code pages (`docs/errors/E0001.md`–`E0037.md`, `docs/errors/README.md`, `crates/ks_syntax/src/diag.rs`, `crates/ksc/tests/error_pages.rs`) — DONE.**
 - **Stage 3.4a (`vector for` safety fix, `@soa`, Problem 16 `particles` bench, `SCOPE.md` spelling fix) is DONE (2026-12-18).**
   - **Updated Stage-3 edge geomean (5 clean 1t verdicts: #15 `1.5831×`, #2 `1.5961×`, #7 `1.0132×`, #16 `2.0216×`, #17 `4.5741×`):** **`1.8830×`** (**`1.5083×` without `#17`**).
@@ -43,9 +44,9 @@ None currently. (SPEC syntax proposals, MIT license, and `TaskGroup.start` vs `g
 
 ## Session log
 
-### 2026-12-19: Stage 3.4b part 1 — `for`-loop `nuw`/`nsw` and `@relaxed` `sqrt` FMF (`@relaxed` on `nbody` rejected)
-- **Codegen (`crates/ks_codegen/src/lower/{control,exprs}.rs`):** Emitted `build_int_nuw_add` / `build_int_nsw_add` on `for`-loop induction increments (proven non-wrapping by `cur < end`) for better LLVM SCEV trip-count analysis, and propagated `@relaxed` (`reassoc contract`) fast-math flags to `Builtin::Sqrt` (`llvm.sqrt.f64`).
-- **`nbody` diagnosis:** Adding `@relaxed` to `advance` in `bench/nbody/ks/nbody.ks` was tried and rejected: LLVM's LoopVectorizer vectorized the short `for j in (i+1)..5` inner loop at VF=4 (falling back to scalar epilogue on 60% of pairs), doubling FP stack memory ops (`31 -> 60`) and running ~12% slower (`2.38–2.57 s` vs `2.13–2.15 s` without `@relaxed`). Reverted `nbody.ks`; next is Stage 3.4b part 2 (full unroll of small nested constant-trip loops).
-- **Tests (`crates/ksc/tests/{stage1_bench,stage3_relaxed_float}.rs`):** Kept `nuw`/`nsw` and byte-exact `nbody 1000` checks in `stage1_bench.rs`; moved the `@relaxed` `llvm.sqrt` `reassoc contract` IR check to `stage3_relaxed_float.rs`.
+### 2026-12-19: 1t P-core pinning (`bench/run.ps1`), `rust_best` lint cleanup, and `nbody` nested-unroll rejected
+- **Harness (`bench/run.ps1`):** Added `-PinMask` (default `3`, P-core logical CPUs 0–1 on `i3-1315U`), printed in the header and applied around 1-thread `hyperfine` runs (inherited by KS, Rust-safe, and Rust-best; restored in `finally`; multi-thread runs unpinned). Stabilized 1t runs from σ `26%` down to `0.5%`.
+- **`nbody` fix 2 rejected (`control.rs`, `stage1_bench.rs`):** Nested constant-trip full unroll + `noinline` was tried and rejected on pinned 1t `nbody`: KS `2.651 s` vs Rust-safe `1.863 s` -> **`0.70×`** (σ `0.5%`, slower than fix 1 alone at `~2.2–2.3 s`), and KS compile time jumped `4.5×` (`0.33 s -> 1.5 s`). Reverted both files; **`nbody` remains open below the `0.90×` floor**.
+- **Bench lints (`bench/nbody/rust_best/src/main.rs`, `bench/fannkuch-redux/rust_best/src/main.rs`):** Added crate-level `#![allow(...)]` lines to silence edition-2024 warnings with no code or algorithm changes.
 
 Older session entries are archived in `docs/HISTORY.md`.

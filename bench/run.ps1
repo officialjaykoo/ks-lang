@@ -2,7 +2,8 @@ param(
     [string[]]$Problems = @("spectral-norm", "fannkuch-redux", "mandelbrot", "matmul", "par-sort", "thread-contention"),
     [int]$Runs = 10,
     [int]$CooldownSeconds = 15,
-    [int]$Threads = 6
+    [int]$Threads = 6,
+    [int]$PinMask = 3
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,7 +20,7 @@ try {
     }
 
     $cpuInfo = Get-CimInstance Win32_Processor | Select-Object -First 1
-    Write-Host "CPU: $($cpuInfo.Name) | Cores=$($cpuInfo.NumberOfCores) Logical=$($cpuInfo.NumberOfLogicalProcessors) | Multi-thread count=$Threads"
+    Write-Host "CPU: $($cpuInfo.Name) | Cores=$($cpuInfo.NumberOfCores) Logical=$($cpuInfo.NumberOfLogicalProcessors) | Multi-thread count=$Threads | PinMask (1t)=$PinMask"
 
     $env:RUSTFLAGS = "-C target-cpu=native"
     Write-Host "Ensuring release ksc and bench workspace dependencies are built..."
@@ -103,11 +104,18 @@ try {
     function Invoke-InterleavedBench([string]$label, [string]$rustSafeCmd, [string]$ksCmd, [string]$rustBestCmd, [int]$numThreads, [string]$parMode) {
         $prevRayon = $env:RAYON_NUM_THREADS
         $prevKs = $env:KS_THREADS
+        $proc = [System.Diagnostics.Process]::GetCurrentProcess()
+        $prevAffinity = $proc.ProcessorAffinity
+        $pinned = $false
         $jsonPath = [System.IO.Path]::GetTempFileName()
         try {
             if ($parMode -eq "env") {
                 $env:RAYON_NUM_THREADS = "$numThreads"
                 $env:KS_THREADS = "$numThreads"
+            }
+            if ($numThreads -eq 1 -and $PinMask -gt 0) {
+                $proc.ProcessorAffinity = [IntPtr]$PinMask
+                $pinned = $true
             }
             $cmds = @()
             $bestIdx = -1
@@ -149,6 +157,9 @@ try {
             }
             return @{ BestMed = $bestMed; SafeMed = $safeMed; SafeMin = $safeMin; SafeStd = $safeStd; KsMed = $ksMed; KsMin = $ksMin; KsStd = $ksStd; Ratio = $ratio; Noisy = $noisy }
         } finally {
+            if ($pinned) {
+                $proc.ProcessorAffinity = $prevAffinity
+            }
             $env:RAYON_NUM_THREADS = $prevRayon
             $env:KS_THREADS = $prevKs
             Remove-Item -Force -ErrorAction SilentlyContinue $jsonPath

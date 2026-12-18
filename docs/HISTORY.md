@@ -2,6 +2,11 @@
 
 Full archive of past KS-Lang session logs, newest first. For current state, stage plan, open questions, known issues, and the latest session entry, see `docs/HANDOFF.md`.
 
+### 2026-12-19: 1t P-core pinning (`bench/run.ps1`), `rust_best` lint cleanup, and `nbody` nested-unroll rejected
+- **Harness (`bench/run.ps1`):** Added `-PinMask` (default `3`, P-core logical CPUs 0–1 on `i3-1315U`), printed in the header and applied around 1-thread `hyperfine` runs (inherited by KS, Rust-safe, and Rust-best; restored in `finally`; multi-thread runs unpinned). Stabilized 1t runs from σ `26%` down to `0.5%`.
+- **`nbody` fix 2 rejected (`control.rs`, `stage1_bench.rs`):** Nested constant-trip full unroll + `noinline` was tried and rejected on pinned 1t `nbody`: KS `2.651 s` vs Rust-safe `1.863 s` -> **`0.70×`** (σ `0.5%`, slower than fix 1 alone at `~2.2–2.3 s`), and KS compile time jumped `4.5×` (`0.33 s -> 1.5 s`). Reverted both files; **`nbody` remains open below the `0.90×` floor**.
+- **Bench lints (`bench/nbody/rust_best/src/main.rs`, `bench/fannkuch-redux/rust_best/src/main.rs`):** Added crate-level `#![allow(...)]` lines to silence edition-2024 warnings with no code or algorithm changes.
+
 ### 2026-12-19: Stage 3.4b part 1 — `for`-loop `nuw`/`nsw` and `@relaxed` `sqrt` FMF (`@relaxed` on `nbody` rejected)
 - **Codegen (`crates/ks_codegen/src/lower/{control,exprs}.rs`):** Emitted `build_int_nuw_add` / `build_int_nsw_add` on `for`-loop induction increments (proven non-wrapping by `cur < end`) for better LLVM SCEV trip-count analysis, and propagated `@relaxed` (`reassoc contract`) fast-math flags to `Builtin::Sqrt` (`llvm.sqrt.f64`).
 - **`nbody` diagnosis:** Adding `@relaxed` to `advance` in `bench/nbody/ks/nbody.ks` was tried and rejected: LLVM's LoopVectorizer vectorized the short `for j in (i+1)..5` inner loop at VF=4 (falling back to scalar epilogue on 60% of pairs), doubling FP stack memory ops (`31 -> 60`) and running ~12% slower (`2.38–2.57 s` vs `2.13–2.15 s` without `@relaxed`). Reverted `nbody.ks`; next is Stage 3.4b part 2 (full unroll of small nested constant-trip loops).

@@ -9,6 +9,8 @@
 // As the code of `gcc #9` this code requires hardware supporting
 // the CPU feature SSE, AVX, implementing SIMD operations.
 
+#![allow(unsafe_op_in_unsafe_fn, invalid_value, unnecessary_transmutes)]
+
 const N: usize = 5;
 const PI: f64 = 3.141592653589793;
 const SOLAR_MASS: f64 = 4.0 * PI * PI;

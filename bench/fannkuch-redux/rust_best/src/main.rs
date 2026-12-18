@@ -7,6 +7,8 @@
 // Inspired by C++ #6 SIMD implementation by Andrei Simion
 // Requires SSE3 and SSE4 instruction set
 
+#![allow(unnecessary_transmutes)]
+
 extern crate rayon;
 
 use std::arch::x86_64::{__m128i, _mm_extract_epi8, _mm_shuffle_epi8};
