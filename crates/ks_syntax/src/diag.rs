@@ -367,6 +367,17 @@ through `Atomic*`/`Mutex[T]`/`RwLock[T]`. Use `reduce(+: init)` / `reduce(min: i
 `reduce(max: init)` / `reduce(fn(a, b) => ...: init)` for parallel reductions, and
 avoid `break`, `return`, or `?` inside `par for`.",
     },
+    ErrorInfo {
+        code: "E0035",
+        title: "Region escape or invalid region allocation",
+        explanation: "\
+A `region r { ... }` bump arena frees all of its chunks in bulk when the block
+ends, without running per-object destructors. Values or views (`RegionBox[T]`,
+`SliceMut[T]`, `Slice[T]`) allocated in `r` cannot escape the region block via
+block return, function `return`, assignment to an outer variable, or escaping
+closures/threads. Types with non-trivial `Drop` cannot be allocated in a region;
+use heap containers (`Box`, `List`, `Pool`) for values needing per-object drops.",
+    },
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

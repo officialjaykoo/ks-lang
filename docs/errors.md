@@ -38,6 +38,7 @@ Generated from `crates/ks_syntax/src/diag.rs` via `ksc explain --list --markdown
 | [E0032](#e0032) | Invalid FFI, `@c`, `@export`, or `@link` usage |
 | [E0033](#e0033) | Data-race safety violation (not Sendable or Sync) |
 | [E0034](#e0034) | Parallel loop (`par for`) disjointness or safety violation |
+| [E0035](#e0035) | Region escape or invalid region allocation |
 
 ## E0001
 
@@ -398,3 +399,14 @@ for a bounded inner loop `j in 0..stride`), read `Sync` outer values, or mutate
 through `Atomic*`/`Mutex[T]`/`RwLock[T]`. Use `reduce(+: init)` / `reduce(min: init)` /
 `reduce(max: init)` / `reduce(fn(a, b) => ...: init)` for parallel reductions, and
 avoid `break`, `return`, or `?` inside `par for`.
+
+## E0035
+
+**Region escape or invalid region allocation**
+
+A `region r { ... }` bump arena frees all of its chunks in bulk when the block
+ends, without running per-object destructors. Values or views (`RegionBox[T]`,
+`SliceMut[T]`, `Slice[T]`) allocated in `r` cannot escape the region block via
+block return, function `return`, assignment to an outer variable, or escaping
+closures/threads. Types with non-trivial `Drop` cannot be allocated in a region;
+use heap containers (`Box`, `List`, `Pool`) for values needing per-object drops.

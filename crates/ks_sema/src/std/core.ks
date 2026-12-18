@@ -116,6 +116,14 @@ impl bool {
     pub fn bit_or(self, rhs: bool) -> bool { __bit_or_bool(self, rhs) }
     pub fn to_u8(self) -> u8 { __bool_to_u8(self) }
 }
+
+pub fn alloc_count() -> usize {
+    __alloc_count()
+}
+
+pub fn dealloc_count() -> usize {
+    __dealloc_count()
+}
 impl Hash for u16 {
     fn hash(self) -> u64 { __hash_mix_u64(self.to_u64()) }
 }
@@ -323,6 +331,10 @@ impl[T] SliceMut[T] {
 
     pub fn as_ptr(self) -> *T {
         Ptr[T].from_addr(__slice_mut_ptr[T](self))
+    }
+
+    pub fn as_slice(self) -> Slice[T] {
+        __slice_from_parts[T](__slice_mut_ptr[T](self), __slice_mut_len[T](self))
     }
 
     pub fn swap(inout self, i: usize, j: usize) {

@@ -16,6 +16,9 @@ impl Parser {
                     if let TokenKind::StrLit(s) = self.peek().kind.clone() {
                         self.bump();
                         args.push(s);
+                    } else if let TokenKind::IntLit(n, _) = self.peek().kind.clone() {
+                        self.bump();
+                        args.push(n.to_string());
                     } else {
                         let (arg, _) = self.expect_ident()?;
                         args.push(arg);

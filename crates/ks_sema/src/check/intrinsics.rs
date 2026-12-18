@@ -19,6 +19,11 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__mem_copy"
             | "__mem_zero"
             | "__mem_size_of"
+            | "__mem_align_of"
+            | "__mem_alloc_raw"
+            | "__mem_dealloc_raw"
+            | "__alloc_count"
+            | "__dealloc_count"
             | "__str_ptr"
             | "__str_len"
             | "__str_from_parts"
@@ -205,6 +210,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let t = one_ty(self)?;
                 (HirCallee::Builtin(Builtin::MemSizeOf(t)), vec![], Ty::Usize)
             }
+            "__mem_align_of" => {
+                let t = one_ty(self)?;
+                (HirCallee::Builtin(Builtin::MemAlignOf(t)), vec![], Ty::Usize)
+            }
+            "__mem_alloc_raw" => (
+                HirCallee::Builtin(Builtin::MemAllocRaw),
+                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                Ty::Usize,
+            ),
+            "__mem_dealloc_raw" => (
+                HirCallee::Builtin(Builtin::MemDeallocRaw),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Usize),
+                ],
+                Ty::Unit,
+            ),
+            "__alloc_count" => (HirCallee::Builtin(Builtin::AllocCount), vec![], Ty::Usize),
+            "__dealloc_count" => (HirCallee::Builtin(Builtin::DeallocCount), vec![], Ty::Usize),
             "__str_ptr" => (
                 HirCallee::Builtin(Builtin::StrPtr),
                 vec![(ParamConv::Let, Ty::Str)],

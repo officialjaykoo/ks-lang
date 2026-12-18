@@ -1068,8 +1068,32 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     args[0].span,
                 ));
             }
+            let group_decl_region = match &group_expr.kind {
+                HirExprKind::Place(p) => self.place_decl_region(p),
+                _ => self.region_depth,
+            };
             let env_fields = self.mono.structs[cls.env_struct_id].fields.clone();
-            for (fname, fty) in &env_fields {
+            let env_inits = match &c_expr.kind {
+                HirExprKind::ClosureLit { fields, .. } => fields.as_slice(),
+                _ => &[],
+            };
+            for (idx, (fname, fty)) in env_fields.iter().enumerate() {
+                if let Some(init_e) = env_inits.get(idx) {
+                    let cap_taint = match &init_e.kind {
+                        HirExprKind::AddrOfLocal(lid) => {
+                            self.local_region_taint.get(*lid).copied().unwrap_or(0)
+                        }
+                        _ => self.expr_region_taint(init_e),
+                    };
+                    if cap_taint > group_decl_region {
+                        return Err(err(
+                            format!(
+                                "region escape: `task_group` declared outside a region cannot capture `{fname}` tied to that inner region"
+                            ),
+                            args[0].span,
+                        ));
+                    }
+                }
                 match fty {
                     Ty::CapturePtr { mutable: true, .. } => {
                         return Err(err(
@@ -1080,7 +1104,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ));
                     }
                     Ty::CapturePtr { mutable: false, ty } => {
-                        if !self.mono.ty_is_sync(ty) {
+                        let is_sync = match ty.as_ref() {
+                            Ty::Slice(et) => self.mono.ty_is_sync(et),
+                            other => self.mono.ty_is_sync(other),
+                        };
+                        if !is_sync {
                             return Err(err(
                                 format!(
                                     "data-race error: captured variable `{fname}` of type `{}` is not `Sync` and cannot be shared across tasks",
@@ -1091,7 +1119,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         }
                     }
                     other => {
-                        if !self.mono.ty_is_sendable(other) {
+                        let ok = match other {
+                            Ty::Slice(et) => self.mono.ty_is_sync(et),
+                            _ => self.mono.ty_is_sendable(other),
+                        };
+                        if !ok {
                             return Err(err(
                                 format!(
                                     "data-race error: captured variable `{fname}` of type `{}` is not `Sendable` and cannot be moved to another task",
@@ -1345,6 +1377,301 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             });
         }
+        // `Region.alloc[T](val)` and `Region.alloc_slice[T](count, fill)`:
+        // infer `T` from argument (or explicit type_args) and reject types with non-trivial `Drop` (E0035).
+        if matches!(method, "alloc" | "alloc_slice")
+            && let Ty::Struct(sid) = recv_ty
+            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
+            && self.mono.struct_origin[sid].1 == "Region"
+        {
+            let expected_arity = if method == "alloc" { 1 } else { 2 };
+            if args.len() != expected_arity {
+                return Err(err(
+                    format!("`Region.{method}` expects {expected_arity} argument(s), got {}", args.len()),
+                    span,
+                ));
+            }
+            let val_arg_idx = if method == "alloc" { 0 } else { 1 };
+            let elem_ty = if !type_args.is_empty() {
+                if type_args.len() != 1 {
+                    return Err(err(
+                        format!("`Region.{method}` expects 1 type argument, got {}", type_args.len()),
+                        span,
+                    ));
+                }
+                match &type_args[0] {
+                    ks_syntax::TypeArg::Type(te) => {
+                        self.mono.resolve_type(self.mod_id, te, self.subst)?
+                    }
+                    _ => {
+                        return Err(err(
+                            format!("`Region.{method}` expects a type argument, not a comptime expression"),
+                            span,
+                        ));
+                    }
+                }
+            } else {
+                let probed = self.check_expr(&args[val_arg_idx].expr, None)?;
+                probed.ty
+            };
+            if self.mono.ty_needs_drop(&elem_ty) {
+                return Err(err(
+                    format!(
+                        "cannot allocate type with `Drop` in a region (`{}`); regions bulk-free memory without running per-object destructors (use `Pool[T]` for types with `Drop`)",
+                        elem_ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    args[val_arg_idx].span,
+                ));
+            }
+            let tk = TargetKey::Named(PRELUDE_MOD, "Region".into());
+            let (fid, _) = self
+                .mono
+                .instantiate_inherent_method(
+                    PRELUDE_MOD,
+                    &tk,
+                    &recv_ty,
+                    Vec::new(),
+                    method,
+                    vec![elem_ty],
+                    span,
+                )?
+                .ok_or_else(|| err(format!("missing `Region.{method}`"), span))?;
+            return self.check_instance_method(base, &recv_ty, method, fid, args, span);
+        }
+        // `Pool[T].with_ref(h, fn(x) -> R)` and `Pool[T].with_mut(h, fn(inout x) -> R)`:
+        // Returns `Option[R]` (`None` on stale/invalid handle). Exclusive `inout` keeps LLVM `noalias`.
+        if matches!(method, "with_ref" | "with_mut")
+            && let Ty::Struct(sid) = recv_ty
+            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
+            && self.mono.struct_origin[sid].1 == "Pool"
+        {
+            let is_mut_op = method == "with_mut";
+            if args.len() != 2 {
+                return Err(err(
+                    format!("`Pool.{method}` expects 2 arguments (handle and closure), got {}", args.len()),
+                    span,
+                ));
+            }
+            if is_mut_op {
+                let place = self.check_place(base)?;
+                if !self.place_is_mutable(&place) {
+                    let root = place_root_local(&place);
+                    return Err(err(
+                        format!(
+                            "cannot call mutating method `{method}` on immutable `{}` (declare with `var`)",
+                            self.locals[root].name
+                        ),
+                        base.span,
+                    ));
+                }
+            }
+            let inner_ty = self.mono.struct_origin[sid].2[0].clone();
+            let handle_sid = self.mono.instantiate_struct(
+                PRELUDE_MOD,
+                "Handle",
+                vec![inner_ty.clone()],
+                args[0].span,
+            )?;
+            let handle_ty = Ty::Struct(handle_sid);
+            let h_expr = self.check_expr(&args[0].expr, Some(&handle_ty))?;
+            if h_expr.ty != handle_ty {
+                return Err(err(
+                    format!(
+                        "`Pool.{method}` expects `{}`, found `{}`",
+                        handle_ty.display(&self.mono.structs, &self.mono.enums),
+                        h_expr.ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    args[0].span,
+                ));
+            }
+            let pool_expr = self.check_expr(base, None)?;
+            let tk = TargetKey::Named(PRELUDE_MOD, "Pool".into());
+            let (slot_addr_fid, _) = self
+                .mono
+                .instantiate_inherent_method(
+                    PRELUDE_MOD,
+                    &tk,
+                    &recv_ty,
+                    vec![inner_ty.clone()],
+                    "__slot_addr",
+                    Vec::new(),
+                    span,
+                )?
+                .ok_or_else(|| err("missing `Pool.__slot_addr`", span))?;
+            let addr_expr = HirExpr {
+                kind: HirExprKind::Call {
+                    callee: HirCallee::Fn(slot_addr_fid),
+                    args: vec![HirArg::Value(pool_expr), HirArg::Value(h_expr)],
+                },
+                ty: Ty::Usize,
+                span,
+            };
+            let ExprKind::Closure {
+                captures,
+                params,
+                ret_ty,
+                body,
+            } = &args[1].expr.kind
+            else {
+                return Err(err(
+                    format!(
+                        "`Pool.{method}` expects a closure (`fn({}x) {{ ... }}`)",
+                        if is_mut_op { "inout " } else { "" }
+                    ),
+                    args[1].span,
+                ));
+            };
+            if params.len() != 1 {
+                return Err(err(
+                    format!("`Pool.{method}` closure must take 1 parameter, got {}", params.len()),
+                    args[1].span,
+                ));
+            }
+            if is_mut_op && !params[0].is_inout {
+                return Err(err(
+                    "`Pool.with_mut` expects an `inout` closure parameter, e.g. `fn(inout x) { ... }`",
+                    args[1].span,
+                ));
+            }
+            if !is_mut_op && params[0].is_inout {
+                return Err(err(
+                    "`Pool.with_ref` provides read-only access; remove `inout` or use `with_mut`",
+                    args[1].span,
+                ));
+            }
+            let c_expr = self.check_closure_with_param_hints(
+                captures,
+                params,
+                ret_ty.as_ref(),
+                body,
+                &[inner_ty.clone()],
+                None,
+                args[1].span,
+            )?;
+            let Ty::Closure(cid) = c_expr.ty else {
+                unreachable!()
+            };
+            let ret_t = self.mono.closures[cid].ret_ty.clone();
+            let opt_eid = self.mono.instantiate_enum(
+                PRELUDE_MOD,
+                "Option",
+                vec![ret_t],
+                span,
+            )?;
+            return Ok(HirExpr {
+                kind: HirExprKind::AddrAccess {
+                    addr_expr: Box::new(addr_expr),
+                    closure_id: cid,
+                    closure_expr: Box::new(c_expr),
+                    inner_ty,
+                    option_enum_id: Some(opt_eid),
+                },
+                ty: Ty::Enum(opt_eid),
+                span,
+            });
+        }
+        // `RegionBox[T].with_ref(fn(x) -> R)` and `RegionBox[T].with_mut(fn(inout x) -> R)`:
+        // `with_mut` requires `var` (exclusive, keeps `noalias`); `with_ref` marks `has_shared_ref_param = true`.
+        if matches!(method, "with_ref" | "with_mut")
+            && let Ty::Struct(sid) = recv_ty
+            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
+            && self.mono.struct_origin[sid].1 == "RegionBox"
+        {
+            let is_mut_op = method == "with_mut";
+            if args.len() != 1 {
+                return Err(err(
+                    format!("`RegionBox.{method}` expects 1 closure argument, got {}", args.len()),
+                    span,
+                ));
+            }
+            let rb_place = self.check_place(base)?;
+            if is_mut_op && !self.place_is_mutable(&rb_place) {
+                let root = place_root_local(&rb_place);
+                return Err(err(
+                    format!(
+                        "cannot call mutating method `{method}` on immutable `{}` (declare with `var`)",
+                        self.locals[root].name
+                    ),
+                    base.span,
+                ));
+            }
+            let inner_ty = self.mono.struct_origin[sid].2[0].clone();
+            let addr_expr = HirExpr {
+                kind: HirExprKind::Place(HirPlace {
+                    kind: HirPlaceKind::Field {
+                        base: Box::new(rb_place),
+                        field_idx: 0,
+                    },
+                    ty: Ty::Usize,
+                    span: base.span,
+                }),
+                ty: Ty::Usize,
+                span: base.span,
+            };
+            let ExprKind::Closure {
+                captures,
+                params,
+                ret_ty,
+                body,
+            } = &args[0].expr.kind
+            else {
+                return Err(err(
+                    format!(
+                        "`RegionBox.{method}` expects a closure (`fn({}x) {{ ... }}`)",
+                        if is_mut_op { "inout " } else { "" }
+                    ),
+                    args[0].span,
+                ));
+            };
+            if params.len() != 1 {
+                return Err(err(
+                    format!("`RegionBox.{method}` closure must take 1 parameter, got {}", params.len()),
+                    args[0].span,
+                ));
+            }
+            if is_mut_op && !params[0].is_inout {
+                return Err(err(
+                    "`RegionBox.with_mut` expects an `inout` closure parameter, e.g. `fn(inout x) { ... }`",
+                    args[0].span,
+                ));
+            }
+            if !is_mut_op && params[0].is_inout {
+                return Err(err(
+                    "`RegionBox.with_ref` provides read-only access; remove `inout` or use `with_mut`",
+                    args[0].span,
+                ));
+            }
+            let c_expr = self.check_closure_with_param_hints(
+                captures,
+                params,
+                ret_ty.as_ref(),
+                body,
+                &[inner_ty.clone()],
+                expected,
+                args[0].span,
+            )?;
+            let Ty::Closure(cid) = c_expr.ty else {
+                unreachable!()
+            };
+            let call_fid = self.mono.closures[cid].call_fn_id;
+            let ret_t = self.mono.closures[cid].ret_ty.clone();
+            if !is_mut_op {
+                if let Some(ref mut f) = self.mono.functions[call_fid] {
+                    f.has_shared_ref_param = true;
+                }
+            }
+            return Ok(HirExpr {
+                kind: HirExprKind::AddrAccess {
+                    addr_expr: Box::new(addr_expr),
+                    closure_id: cid,
+                    closure_expr: Box::new(c_expr),
+                    inner_ty,
+                    option_enum_id: None,
+                },
+                ty: ret_t,
+                span,
+            });
+        }
         if method == "spawn"
             && let Ty::Struct(sid) = recv_ty
             && self.mono.struct_origin[sid].0 == PRELUDE_MOD
@@ -1414,8 +1741,32 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     args[0].span,
                 ));
             }
+            let scope_decl_region = match &scope_expr.kind {
+                HirExprKind::Place(p) => self.place_decl_region(p),
+                _ => self.region_depth,
+            };
             let env_fields = self.mono.structs[cls.env_struct_id].fields.clone();
-            for (fname, fty) in &env_fields {
+            let env_inits = match &c_expr.kind {
+                HirExprKind::ClosureLit { fields, .. } => fields.as_slice(),
+                _ => &[],
+            };
+            for (idx, (fname, fty)) in env_fields.iter().enumerate() {
+                if let Some(init_e) = env_inits.get(idx) {
+                    let cap_taint = match &init_e.kind {
+                        HirExprKind::AddrOfLocal(lid) => {
+                            self.local_region_taint.get(*lid).copied().unwrap_or(0)
+                        }
+                        _ => self.expr_region_taint(init_e),
+                    };
+                    if cap_taint > scope_decl_region {
+                        return Err(err(
+                            format!(
+                                "region escape: `thread_scope` declared outside a region cannot capture `{fname}` tied to that inner region"
+                            ),
+                            args[0].span,
+                        ));
+                    }
+                }
                 match fty {
                     Ty::CapturePtr { mutable: true, .. } => {
                         return Err(err(
@@ -1426,7 +1777,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ));
                     }
                     Ty::CapturePtr { mutable: false, ty } => {
-                        if !self.mono.ty_is_sync(ty) {
+                        let is_sync = match ty.as_ref() {
+                            Ty::Slice(et) => self.mono.ty_is_sync(et),
+                            other => self.mono.ty_is_sync(other),
+                        };
+                        if !is_sync {
                             return Err(err(
                                 format!(
                                     "data-race error: captured variable `{fname}` of type `{}` is not `Sync` and cannot be shared across threads",
@@ -1437,7 +1792,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         }
                     }
                     other => {
-                        if !self.mono.ty_is_sendable(other) {
+                        let ok = match other {
+                            Ty::Slice(et) => self.mono.ty_is_sync(et),
+                            _ => self.mono.ty_is_sendable(other),
+                        };
+                        if !ok {
                             return Err(err(
                                 format!(
                                     "data-race error: captured variable `{fname}` of type `{}` is not `Sendable` and cannot be moved to another thread",

@@ -239,6 +239,8 @@ impl<'a> MonoContext<'a> {
                             | "RwLockWriteGuard"
                             | "ThreadScope"
                             | "TaskGroup"
+                            | "Region"
+                            | "RegionBox"
                     )
                 {
                     return true;
@@ -299,6 +301,8 @@ impl<'a> MonoContext<'a> {
                         | "RwLockWriteGuard"
                         | "ThreadScope"
                         | "TaskGroup"
+                        | "Region"
+                        | "RegionBox"
                         | "Rc"
                         | "RcWeak"
                         | "SliceIter"
@@ -316,7 +320,8 @@ impl<'a> MonoContext<'a> {
                         | "UnionIter"
                         | "IntersectionIter"
                         | "DifferenceIter" => return false,
-                        "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "AtomicPtr" => {
+                        "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "AtomicPtr"
+                        | "Handle" => {
                             return true;
                         }
                         "Arc" | "ArcWeak" => {
@@ -324,7 +329,8 @@ impl<'a> MonoContext<'a> {
                                 .iter()
                                 .all(|t| self.ty_is_sendable(t) && self.ty_is_sync(t));
                         }
-                        "Mutex" | "RwLock" | "JoinHandle" | "Box" | "List" | "Map" | "Set" => {
+                        "Mutex" | "RwLock" | "JoinHandle" | "Box" | "List" | "Map" | "Set"
+                        | "Pool" => {
                             return targs.iter().all(|t| self.ty_is_sendable(t));
                         }
                         "String" | "Bytes" | "CString" => return true,
@@ -350,6 +356,46 @@ impl<'a> MonoContext<'a> {
     /// and `Mutex[T]`, `RwLock[T]`, and `Atomic*` provide synchronized interior mutability.
     pub(super) fn ty_is_sync(&self, ty: &Ty) -> bool {
         self.ty_is_sendable(ty)
+    }
+
+    /// Returns true if a value of type `ty` can hold a pointer/view into a `Region`.
+    /// Plain owned/primitive values (e.g. `i64`, `String`, `List[i64]`, user structs without
+    /// views/pointers) return `false` and may freely leave a `region` block.
+    pub(super) fn ty_can_carry_region_ref(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Ptr(_)
+            | Ty::Slice(_)
+            | Ty::SliceMut(_)
+            | Ty::CapturePtr { .. }
+            | Ty::Closure(_) => true,
+            Ty::Struct(id) => {
+                let (m, name, _) = &self.struct_origin[*id];
+                if *m == PRELUDE_MOD
+                    && matches!(
+                        name.as_str(),
+                        "Region"
+                            | "RegionBox"
+                            | "SliceIter"
+                            | "SliceRevIter"
+                            | "SliceMutIter"
+                            | "MutElem"
+                    )
+                {
+                    return true;
+                }
+                self.structs[*id]
+                    .fields
+                    .iter()
+                    .any(|(_, ft)| self.ty_can_carry_region_ref(ft))
+            }
+            Ty::Enum(id) => self.enums[*id]
+                .variants
+                .iter()
+                .any(|v| v.fields.iter().any(|(_, ft)| self.ty_can_carry_region_ref(ft))),
+            Ty::Tuple(es) => es.iter().any(|t| self.ty_can_carry_region_ref(t)),
+            Ty::Array { elem, .. } => self.ty_can_carry_region_ref(elem),
+            _ => false,
+        }
     }
 
     pub(super) fn check_trait_bounds(

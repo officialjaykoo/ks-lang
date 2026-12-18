@@ -17,6 +17,8 @@ pub(super) struct CaptureBinding {
     pub(super) ty: Ty,
     pub(super) is_ptr: bool,
     pub(super) mutable: bool,
+    pub(super) decl_region: usize,
+    pub(super) region_taint: usize,
 }
 
 enum CaptureKind {
@@ -227,6 +229,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: true,
                             mutable: true,
+                            decl_region: self.local_decl_region[outer_id],
+                            region_taint: self.local_region_taint[outer_id],
                         },
                     );
                 }
@@ -261,6 +265,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: true,
                             mutable: true,
+                            decl_region: pcb.decl_region,
+                            region_taint: pcb.region_taint,
                         },
                     );
                 }
@@ -283,6 +289,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: true,
                             mutable: false,
+                            decl_region: self.local_decl_region[outer_id],
+                            region_taint: self.local_region_taint[outer_id],
                         },
                     );
                 }
@@ -317,6 +325,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: true,
                             mutable: false,
+                            decl_region: pcb.decl_region,
+                            region_taint: pcb.region_taint,
                         },
                     );
                 }
@@ -340,6 +350,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: false,
                             mutable: false,
+                            decl_region: self.local_decl_region[outer_id],
+                            region_taint: self.local_region_taint[outer_id],
                         },
                     );
                 }
@@ -370,6 +382,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: false,
                             mutable: false,
+                            decl_region: pcb.decl_region,
+                            region_taint: pcb.region_taint,
                         },
                     );
                 }
@@ -388,6 +402,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: false,
                             mutable: true,
+                            decl_region: self.local_decl_region[outer_id],
+                            region_taint: self.local_region_taint[outer_id],
                         },
                     );
                 }
@@ -412,6 +428,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             name: env_name.clone(),
             fields: env_fields,
             is_repr_c: false,
+            align: None,
         });
         self.mono
             .struct_origin
@@ -451,6 +468,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             locals: Vec::new(),
             moved: Vec::new(),
             borrowed: Vec::new(),
+            region_depth: self.region_depth,
+            local_decl_region: Vec::new(),
+            local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map,
         };
@@ -903,7 +923,7 @@ fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Ve
             }
         }
         ExprKind::Block(b) | ExprKind::Comptime(b) | ExprKind::Unsafe(b) => collect_free_vars_block(b, bound, out),
-        ExprKind::TaskGroup { name, body } => {
+        ExprKind::TaskGroup { name, body } | ExprKind::Region { name, body } => {
             let mut inner = bound.clone();
             inner.insert(name.clone());
             collect_free_vars_block(body, &mut inner, out);

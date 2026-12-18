@@ -275,6 +275,7 @@ pub struct HirStruct {
     pub name: String,
     pub fields: Vec<(String, Ty)>,
     pub is_repr_c: bool,
+    pub align: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -409,6 +410,11 @@ pub enum Builtin {
     MemCopy(Ty),
     MemZero(Ty),
     MemSizeOf(Ty),
+    MemAlignOf(Ty),
+    MemAllocRaw,
+    MemDeallocRaw,
+    AllocCount,
+    DeallocCount,
     // Prelude-only fat-pointer view intrinsics
     StrPtr,
     StrLen,
@@ -608,6 +614,16 @@ pub enum HirExprKind {
         closure_id: usize,
         closure_expr: Box<HirExpr>,
         inner_ty: Ty,
+    },
+    /// Address-based closure access used by `Pool[T].{with_ref,with_mut}` (returns `Option[R]` when
+    /// `option_enum_id` is `Some`, returning `None` if `addr_expr == 0`) and
+    /// `RegionBox[T].{with_ref,with_mut}` (`option_enum_id: None`, non-null pointer).
+    AddrAccess {
+        addr_expr: Box<HirExpr>,
+        closure_id: usize,
+        closure_expr: Box<HirExpr>,
+        inner_ty: Ty,
+        option_enum_id: Option<usize>,
     },
     /// Parallel `par for` loop (optionally with reduction) running on the shared work-stealing pool.
     ParFor {

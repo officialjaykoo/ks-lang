@@ -34,6 +34,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         });
         self.moved.push(false);
         self.borrowed.push(false);
+        self.local_decl_region.push(self.region_depth);
+        self.local_region_taint.push(0);
         if name != "_" {
             self.scopes.last_mut().unwrap().insert(name, id);
         }

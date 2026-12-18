@@ -4,19 +4,29 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 2, milestone 8a (`Rc[T]`/`RcWeak[T]` and `Arc[T]`/`ArcWeak[T]` reference counting) is DONE (2026-12-18; no benchmark run in this milestone).**
-  - **Reference-counted smart pointers (`ks_sema/src/std/rc.ks`, `ks_sema/src/check/methods.rs`, `ks_codegen/src/lower/sync.rs`):**
-    - `Rc[T]` & `RcWeak[T]`: single-threaded non-atomic refcounts, 16-byte header `{ strong, weak }` + inline `T` at offset 16; non-`Sendable` and non-`Sync` (`E0033`/`E0034` rejected across `thread_spawn`, `thread_scope`, `task_group`, and `par for`).
-    - `Arc[T]` & `ArcWeak[T]`: thread-safe atomic refcounts following Rust `std::sync::Arc` ordering (`Relaxed` increment, `Release` decrement, `Acquire` fence via `__atomic_fence` before drop/dealloc, abort via `__abort()` on count overflow > `isize::MAX`, race-free `cmpxchg` uniqueness check); `Sendable + Sync` iff `T` is `Sendable + Sync`.
-    - Full API on both: `new`, `clone` / `Copyable.copy`, `strong_count`, `weak_count`, `ptr_eq`, `downgrade`, `upgrade`, `get` (`T: Copyable`), `with_ref(fn(x) -> R)`, `get_mut(fn(inout x) -> R) -> Option[R]` (in-place when unique), and `make_mut(fn(inout x) -> R) -> R` (copy-on-write: in-place when unique, clones only when shared).
-  - **Aliasing / `noalias` rules (`ks_codegen/src/lower/mod.rs`, `ks_sema/src/hir.rs`):** Added `Rc__`/`RcWeak__`/`Arc__`/`ArcWeak__` to `ty_has_interior_mutability` (suppressing `noalias`/`readonly` on all `Rc`/`Arc` parameters) and `has_shared_ref_param` on `with_ref` closures (suppressing `noalias`/`readonly` on shared access, while preserving `noalias` on `get_mut`/`make_mut` once uniqueness is proven). Also fixed 8-byte alignment on 64-bit `AtomicLoad`/`AtomicStore` in `sync.rs`.
-  - **Docs & tests:** Added Guide Chapter 20 (`docs/guide/20-reference-counting.md`), updated `docs/guide/README.md`, `docs/SPEC.md`, and `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_rc_arc.rs` (4 tests covering exact drop counts, weak upgrade after last strong drop, copy-on-write `make_mut`/`get_mut`, multi-threaded `Arc[Mutex[i64]]`/`Arc[AtomicI64]`/`ArcWeak`, 5 `E0033`/`E0034` rejections, and LLVM IR checks for `fence acquire`, `llvm.trap` overflow path, and no `noalias`/`readonly` on `Rc`/`Arc` params).
+- **Stage 2, milestone 9 (`Rc`/`Arc` alignment fix, `region r { ... }` bump arena, and `Pool[T]` generational slab) is DONE (2026-12-18; no benchmark run in this milestone; Stage 2 implementation is complete!).**
+  - **Fix (a) — `@align(N)` & over-aligned `Rc`/`Arc` layout (`ks_syntax`, `ks_sema`, `ks_codegen`, `std/rc.ks`):**
+    - Added `@align(N)` struct attribute (power of 2 in `1..=4096`) and `__mem_align_of[T]()` / `__mem_alloc_raw` / `__mem_dealloc_raw` intrinsics with portable over-aligned allocation in `__ks_alloc` / `__ks_dealloc` (`align > 16` over-allocates `size + align + 8` and stores raw base pointer at `aligned - 8`).
+    - Replaced hardcoded offset `16` in `Rc`/`Arc` with `max(16, align_of(T))` in both `std/rc.ks` and `lower_rc_access`. Verified with `@align(32)` SIMD struct test in `stage2_rc_arc.rs`.
+    - Confirmed root `README.md` was never modified since Stage 1 (`e2cd1ea`).
+  - **Lexical bump arena `region r { ... }` (`std/region.ks`, `ks_syntax`, `ks_sema/src/check/{exprs,stmts,methods,traits}.rs`):**
+    - `region r { ... }` binds `var r: Region` backed by 64 KB doubling 64-byte-aligned chunks allocated through `__ks_alloc`; bulk-freed on block exit with zero per-object `free`.
+    - **Drop decision:** Statically reject allocating types with non-trivial `Drop` (`ty_needs_drop`) in a region with `E0035` (matching `SPEC.md` & `DESIGN.md`: "bulk free, no per-object drop"; use `Pool[T]` for types needing `Drop`).
+    - **Static escape checker (`E0035`):** Depth-based region taint tracks `Region`, `RegionBox[T]`, `Slice[T]`/`SliceMut[T]` (added `SliceMut.as_slice`), and raw pointers derived from `r`, rejecting escape via block tail, `return`, assignment to outer `var`, or capture in an outer `thread_scope`/`task_group`.
+    - **Parallelism:** `Region` and `RegionBox[T]` are second-class and non-`Sendable`/`Sync` (`E0033`), while read-only `Slice[T]` views from `r` can be safely read inside nested `par for`, `thread_scope`, and `task_group`.
+  - **Typed generational slab `Pool[T]` & `Handle[T]` (`std/pool.ks`, `methods.rs`, `lower/sync.rs`):**
+    - **Handle safety decision:** 32-bit generation counters on `Copyable` `Handle[T] { idx: u32, gen: u32 }` (skipping `0`), backed by SoA `PoolMeta` + `T` slabs (64-slot initial slab, doubling via `__ks_alloc`/`__ks_realloc`), $O(1)$ intrusive free-list slot reuse, stale-handle detection (`is_alive`, `Option` returns), and exact-once `Drop` on `remove` and `Pool` drop.
+    - Compiler-lowered `HirExprKind::AddrAccess` for zero-copy `Pool[T].{with_ref, with_mut}` and `RegionBox[T].{with_ref, with_mut}`.
+  - **Allocation hooks & aliasing (`lower/alloc.rs`, `lower/mod.rs`):**
+    - Added atomic `@__ks_alloc_calls` / `@__ks_dealloc_calls` counters in `__ks_alloc` / `__ks_dealloc`, exposed as `alloc_count()` / `dealloc_count()` in `std/core.ks`.
+    - Added `Region` / `RegionBox__` to `ty_can_alias` and `has_shared_ref_param = true` on `RegionBox.with_ref`, while keeping `noalias` on exclusive `Pool` `inout` / `Pool.with_mut` and `RegionBox.with_mut`. Verified in LLVM IR.
+  - **Docs & tests:** Regenerated `docs/errors.md` (`E0035`), added Guide Chapter 21 (`docs/guide/21-regions-and-pools.md`), updated `docs/guide/README.md`, `docs/SPEC.md`, `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_region_pool.rs` (5 tests). All 20 related tests (`stage2_region_pool`, `stage2_rc_arc`, `stage2_par_taskgroup`, `doc_examples`) pass.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
-## Next steps (Stage 2 remaining milestones)
+## Next steps (Stage 2 wrap-up / Stage 3)
 
-1. **Stage 2, milestone 8b:** `region r { }` with escape checking, `Pool[T]`, `aliasing-kernel`, then benchmark point 3 (problems 10–12 and 14).
-2. **Allocator benchmark (Stage 3):** mimalloc vs. system allocator using `binary-trees` and hashmap workload (single-file swap in `crates/ks_codegen/src/lower/alloc.rs`).
+1. **Benchmark point 3:** `binary-trees` (10), `tree-traversal` (11), `graph-bfs` (12), and `aliasing-kernel` (14) using `Region` / `Pool[T]` / `noalias`.
+2. **Stage 3:** `vector for`, `@soa`, `@cold`, bounds-check elimination + `--explain-opt`, `sort_unstable` 1t & 8t tuning, and allocator benchmark (mimalloc vs. system allocator).
 
 ## Open questions for J
 
@@ -32,6 +42,13 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 2, milestone 9 — `@align(N)` / `Rc`/`Arc` alignment fix, `region r { ... }` bump arena, and `Pool[T]` generational slab
+- **Over-aligned `Rc`/`Arc` fix (`ks_syntax`, `ks_sema`, `ks_codegen`, `std/rc.ks`, `tests/stage2_rc_arc.rs`):** Added `@align(N)` (power-of-two `1..=4096`) on structs, portable over-aligned `__ks_alloc` / `__ks_dealloc`, `__mem_align_of[T]()`, and computed `Rc`/`Arc` payload offset `max(16, align_of(T))`. Added `@align(32)` `Rc`/`Arc` alignment test. Confirmed root `README.md` untouched.
+- **Lexical bump arena `region r { ... }` (`std/region.ks`, `ks_syntax`, `ks_sema`, `ks_codegen`):** 64 KB doubling 64-byte-aligned chunks via `__ks_alloc`, bulk free on block exit, `RegionBox[T]` and `SliceMut[T]` (`alloc`, `alloc_slice`, `chunk_count`, `bytes_used`), `SliceMut.as_slice()`. Statically rejects `Drop` types in regions and all region escapes (block tail, `return`, outer `var` assignment, outer `thread_scope`/`task_group` capture) with `E0035`. `Region`/`RegionBox` are non-`Sendable`/`Sync` (`E0033`); read-only `Slice[T]` works inside nested `par for` / `thread_scope`.
+- **Generational slab `Pool[T]` (`std/pool.ks`, `methods.rs`, `lower/sync.rs`):** SoA `PoolMeta` + `T` slabs (64-slot initial slab, doubling via `__ks_alloc`/`__ks_realloc`), $O(1)$ intrusive free-list reuse, `Copyable` `Handle[T] { idx: u32, gen: u32 }` with 32-bit generation counters for stale-handle detection, exact-once `Drop`, and compiler-lowered `HirExprKind::AddrAccess` for `with_ref`/`with_mut`.
+- **Allocation hooks & aliasing (`lower/alloc.rs`, `lower/mod.rs`):** Added `alloc_count()`/`dealloc_count()` via atomic counters in `__ks_alloc`/`__ks_dealloc`; verified in IR that exclusive `inout Pool` / `Pool.grow` carry `noalias` while shared `RegionBox` does not.
+- **Docs & tests:** Regenerated `docs/errors.md`, added Guide Chapter 21 (`docs/guide/21-regions-and-pools.md`), updated `docs/guide/README.md`, `docs/SPEC.md`, `docs/DESIGN.md` §8, and added `crates/ksc/tests/stage2_region_pool.rs` (5 tests). All 20 related tests pass.
 
 ### 2026-12-18: Stage 2, milestone 8a — `Rc[T]`/`RcWeak[T]` and `Arc[T]`/`ArcWeak[T]` with copy-on-write, `E0033`, and `noalias` rules
 - **Stdlib `Rc`/`RcWeak` & `Arc`/`ArcWeak` (`crates/ks_sema/src/std/rc.ks`, `prelude.rs`):** Implemented 16-byte header (`{ strong, weak }`) + inline `T` at offset 16. `Rc`/`RcWeak` use non-atomic counts; `Arc`/`ArcWeak` use Rust `std::sync::Arc` atomic ordering (`Relaxed` inc, `Release` dec, `Acquire` fence via new `__atomic_fence` builtin before drop/dealloc, abort on overflow `> isize::MAX`, race-free `cmpxchg` uniqueness check). Provided `new`, `clone`/`copy`, `strong_count`, `weak_count`, `ptr_eq`, `downgrade`, `upgrade`, `get`, `with_ref`, `get_mut`, and copy-on-write `make_mut`.

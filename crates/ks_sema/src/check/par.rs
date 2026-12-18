@@ -545,6 +545,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             name: env_name.clone(),
             fields: env_fields_ty,
             is_repr_c: false,
+            align: None,
         });
         self.mono
             .struct_origin
@@ -676,6 +677,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             locals: Vec::new(),
             moved: Vec::new(),
             borrowed: Vec::new(),
+            region_depth: self.region_depth,
+            local_decl_region: Vec::new(),
+            local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
         };
@@ -1801,7 +1805,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                 }
             }
-            ExprKind::TaskGroup { name, body } => {
+            ExprKind::TaskGroup { name, body } | ExprKind::Region { name, body } => {
                 let mut inner_l = local_bound.clone();
                 inner_l.insert(name.clone());
                 self.analyze_par_block(

@@ -61,6 +61,7 @@ pub(super) struct MonoContext<'a> {
 
     pub(super) type_defs: HashMap<(usize, String), (bool, &'a TypeDef)>,
     pub(super) type_is_repr_c: HashSet<(usize, String)>,
+    pub(super) type_align: HashMap<(usize, String), u32>,
     pub(super) enum_defs: HashMap<(usize, String), (bool, &'a EnumDef)>,
     pub(super) trait_defs: HashMap<(usize, String), (bool, &'a TraitDef)>,
     pub(super) fn_defs: HashMap<(usize, String), (bool, bool, &'a FnDef)>,
@@ -102,6 +103,7 @@ impl<'a> MonoContext<'a> {
             mod_scopes: Vec::new(),
             type_defs: HashMap::new(),
             type_is_repr_c: HashSet::new(),
+            type_align: HashMap::new(),
             enum_defs: HashMap::new(),
             trait_defs: HashMap::new(),
             fn_defs: HashMap::new(),
@@ -536,6 +538,7 @@ impl<'a> MonoContext<'a> {
             subst.insert(gp.name.clone(), ty.clone());
         }
         let is_repr_c = self.type_is_repr_c.contains(&(mod_id, name.to_string()));
+        let align = self.type_align.get(&(mod_id, name.to_string())).copied();
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled = self.mangle_name(&base, &type_args);
         let id = self.structs.len();
@@ -543,6 +546,7 @@ impl<'a> MonoContext<'a> {
             name: mangled,
             fields: Vec::new(),
             is_repr_c,
+            align,
         });
         self.struct_origin.push((mod_id, name.to_string(), type_args));
         self.struct_insts.insert(key, id);

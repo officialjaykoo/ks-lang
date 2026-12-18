@@ -101,10 +101,16 @@ pub(super) fn ty_can_alias(ty: &Ty, hir: &HirModule) -> bool {
         | Ty::CFn { .. }
         | Ty::CapturePtr { .. }
         | Ty::BoxedFn { .. } => true,
-        Ty::Struct(sid) => hir.structs[*sid]
-            .fields
-            .iter()
-            .any(|(_, fty)| ty_can_alias(fty, hir)),
+        Ty::Struct(sid) => {
+            let sname = &hir.structs[*sid].name;
+            if sname == "Region" || sname.starts_with("RegionBox__") {
+                return true;
+            }
+            hir.structs[*sid]
+                .fields
+                .iter()
+                .any(|(_, fty)| ty_can_alias(fty, hir))
+        }
         Ty::Enum(eid) => hir.enums[*eid]
             .variants
             .iter()

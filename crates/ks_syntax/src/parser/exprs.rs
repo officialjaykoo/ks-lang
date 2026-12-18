@@ -251,6 +251,16 @@ impl Parser {
                     span,
                 })
             }
+            TokenKind::Region => {
+                self.bump();
+                let (name, _) = self.expect_ident()?;
+                let body = self.parse_block()?;
+                let span = start.merge(body.span);
+                Ok(Expr {
+                    kind: ExprKind::Region { name, body },
+                    span,
+                })
+            }
             TokenKind::Return => {
                 self.bump();
                 if matches!(

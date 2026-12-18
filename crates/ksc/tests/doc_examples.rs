@@ -58,7 +58,7 @@ fn all_guide_examples_compile_and_pass() {
         })
         .collect();
     md_files.sort();
-    assert_eq!(md_files.len(), 20, "expected 20 guide chapters");
+    assert_eq!(md_files.len(), 21, "expected 21 guide chapters");
 
     let ksc = env!("CARGO_BIN_EXE_ksc");
     let base_tmp = std::env::temp_dir().join("ks_doc_examples");

@@ -57,7 +57,9 @@ pub(super) fn err(message: impl Into<String>, span: Span) -> SemaError {
 }
 
 fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
-    if msg.contains("par for error:") {
+    if msg.contains("region escape:") || msg.contains("cannot allocate type with `Drop` in a region") {
+        ("E0035", Some("keep region-allocated values and views inside their `region` block, copy out plain values, and use `Pool[T]` for types with `Drop`".into()))
+    } else if msg.contains("par for error:") {
         ("E0034", Some("write only to disjoint indices (`out[i]` or `out[i * stride + j]`), use `reduce(+: init)` for reductions, or use `Atomic*`/`Mutex[T]`".into()))
     } else if msg.contains("data-race error:") || msg.contains("not `Sendable`") || msg.contains("not `Sync`") {
         ("E0033", Some("use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`".into()))
@@ -145,6 +147,9 @@ struct FnChecker<'a, 'm> {
     locals: Vec<HirLocal>,
     moved: Vec<bool>,
     borrowed: Vec<bool>,
+    region_depth: usize,
+    local_decl_region: Vec<usize>,
+    local_region_taint: Vec<usize>,
     scopes: Vec<HashMap<String, usize>>,
     capture_map: HashMap<String, closures::CaptureBinding>,
 }

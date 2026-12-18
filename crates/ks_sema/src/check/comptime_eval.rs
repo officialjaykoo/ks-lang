@@ -38,6 +38,9 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
             locals: Vec::new(),
             moved: Vec::new(),
             borrowed: Vec::new(),
+            region_depth: 0,
+            local_decl_region: Vec::new(),
+            local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
         };
@@ -128,6 +131,9 @@ pub(super) fn eval_comptime_expr(
             locals: Vec::new(),
             moved: Vec::new(),
             borrowed: Vec::new(),
+            region_depth: 0,
+            local_decl_region: Vec::new(),
+            local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
         };
@@ -165,6 +171,9 @@ pub(super) fn eval_comptime_block(
             locals: Vec::new(),
             moved: Vec::new(),
             borrowed: Vec::new(),
+            region_depth: 0,
+            local_decl_region: Vec::new(),
+            local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
         };

@@ -357,6 +357,19 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 closure_expr,
                 inner_ty,
             } => self.lower_rc_access(rc_expr, kind, *closure_id, closure_expr, inner_ty, &expr.ty),
+            HirExprKind::AddrAccess {
+                addr_expr,
+                closure_id,
+                closure_expr,
+                inner_ty,
+                option_enum_id,
+            } => self.lower_addr_access(
+                addr_expr,
+                *closure_id,
+                closure_expr,
+                inner_ty,
+                *option_enum_id,
+            ),
             HirExprKind::ParFor {
                 start,
                 end,

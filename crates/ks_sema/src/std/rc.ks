@@ -1,18 +1,22 @@
 // Reference Counting (Stage 2, Milestone 8):
 // - `Rc[T]` & `RcWeak[T]`: single-threaded shared ownership (non-atomic, non-Sendable, non-Sync).
 // - `Arc[T]` & `ArcWeak[T]`: thread-safe atomic shared ownership (Sendable + Sync iff T is Sendable + Sync).
-// Both use a 16-byte header `{ strong: usize, weak: usize }` followed by inline `val: T` at offset 16.
+// Layout: `{ strong: usize, weak: usize }` at offsets 0 and 8, followed by `val: T` at
+// `val_offset = max(16, align_of(T))` inside a block aligned to `max(16, align_of(T))`.
 // Strong reference cycles leak (use `RcWeak[T]` / `ArcWeak[T]` to break cycles).
+
+fn __rc_val_offset[T]() -> usize {
+    let a = __mem_align_of[T]()
+    if a <= 16usize { 16usize } else { a }
+}
+
+fn __rc_alloc_size[T]() -> usize {
+    __rc_val_offset[T]() + __mem_size_of[T]()
+}
 
 // ---------------------------------------------------------------------------
 // Single-threaded Rc[T] and RcWeak[T]
 // ---------------------------------------------------------------------------
-
-type RcInner[T] {
-    strong: usize,
-    weak: usize,
-    val: T,
-}
 
 pub type Rc[T] {
     ptr: usize,
@@ -24,9 +28,11 @@ pub type RcWeak[T] {
 
 impl[T] Rc[T] {
     pub fn new(sink val: T) -> Rc[T] {
-        let p = __mem_alloc[RcInner[T]](1usize)
-        let inner = RcInner[T](strong: 1usize, weak: 1usize, val: move val)
-        __mem_write[RcInner[T]](p, 0usize, move inner)
+        let off = __rc_val_offset[T]()
+        let p = __mem_alloc_raw(off + __mem_size_of[T](), off)
+        __mem_write[usize](p, 0usize, 1usize)
+        __mem_write[usize](p, 1usize, 1usize)
+        __mem_write[T](p + off, 0usize, move val)
         Rc[T](ptr: p)
     }
 
@@ -77,7 +83,8 @@ impl[T] Rc[T] {
 
 impl[T: Copyable] Rc[T] {
     pub fn get(self) -> T {
-        let v = __mem_read[T](self.ptr + 16usize, 0usize)
+        let off = __rc_val_offset[T]()
+        let v = __mem_read[T](self.ptr + off, 0usize)
         let cloned = v.copy()
         __mem_forget[T](move v)
         cloned
@@ -87,14 +94,14 @@ impl[T: Copyable] Rc[T] {
         if __mem_read[usize](self.ptr, 0usize) == 1usize && __mem_read[usize](self.ptr, 1usize) == 1usize {
             return
         }
-        let v = __mem_read[T](self.ptr + 16usize, 0usize)
+        let off = __rc_val_offset[T]()
+        let v = __mem_read[T](self.ptr + off, 0usize)
         let cloned = v.copy()
         __mem_forget[T](move v)
         let fresh = Rc[T].new(move cloned)
         let old = self.ptr
         self.ptr = fresh.ptr
         __mem_forget[Rc[T]](move fresh)
-        // Decrement old strong count (and drop/dealloc old if it was unique with weak refs).
         let old_rc = Rc[T](ptr: old)
         let _ = old_rc
     }
@@ -114,11 +121,12 @@ impl[T] Drop for Rc[T] {
             let s = __mem_read[usize](p, 0usize) - 1usize
             __mem_write[usize](p, 0usize, s)
             if s == 0usize {
-                __mem_drop_in_place[T](p + 16usize, 0usize)
+                let off = __rc_val_offset[T]()
+                __mem_drop_in_place[T](p + off, 0usize)
                 let w = __mem_read[usize](p, 1usize) - 1usize
                 __mem_write[usize](p, 1usize, w)
                 if w == 0usize {
-                    __mem_dealloc[RcInner[T]](p, 1usize)
+                    __mem_dealloc_raw(p, off + __mem_size_of[T](), off)
                 }
             }
         }
@@ -189,7 +197,8 @@ impl[T] Drop for RcWeak[T] {
             let w = __mem_read[usize](p, 1usize) - 1usize
             __mem_write[usize](p, 1usize, w)
             if w == 0usize {
-                __mem_dealloc[RcInner[T]](p, 1usize)
+                let off = __rc_val_offset[T]()
+                __mem_dealloc_raw(p, off + __mem_size_of[T](), off)
             }
         }
     }
@@ -203,12 +212,6 @@ impl[T] Drop for RcWeak[T] {
 // - Before drop/dealloc: Acquire fence
 // ---------------------------------------------------------------------------
 
-type ArcInner[T] {
-    strong: usize,
-    weak: usize,
-    val: T,
-}
-
 pub type Arc[T] {
     ptr: usize,
 }
@@ -219,9 +222,11 @@ pub type ArcWeak[T] {
 
 impl[T] Arc[T] {
     pub fn new(sink val: T) -> Arc[T] {
-        let p = __mem_alloc[ArcInner[T]](1usize)
-        let inner = ArcInner[T](strong: 1usize, weak: 1usize, val: move val)
-        __mem_write[ArcInner[T]](p, 0usize, move inner)
+        let off = __rc_val_offset[T]()
+        let p = __mem_alloc_raw(off + __mem_size_of[T](), off)
+        __mem_write[usize](p, 0usize, 1usize)
+        __mem_write[usize](p, 1usize, 1usize)
+        __mem_write[T](p + off, 0usize, move val)
         Arc[T](ptr: p)
     }
 
@@ -278,9 +283,6 @@ impl[T] Arc[T] {
         ArcWeak[T](ptr: self.ptr)
     }
 
-    // Race-free uniqueness check matching Rust's `Arc::is_unique`:
-    // lock weak count (1 -> usize::MAX) with Acquire, check strong == 1 (Acquire),
-    // then restore weak = 1 (Release).
     pub fn __is_unique(self) -> bool {
         if self.ptr == 0usize {
             return false
@@ -303,7 +305,8 @@ impl[T] Arc[T] {
 
 impl[T: Copyable] Arc[T] {
     pub fn get(self) -> T {
-        let v = __mem_read[T](self.ptr + 16usize, 0usize)
+        let off = __rc_val_offset[T]()
+        let v = __mem_read[T](self.ptr + off, 0usize)
         let cloned = v.copy()
         __mem_forget[T](move v)
         cloned
@@ -313,7 +316,8 @@ impl[T: Copyable] Arc[T] {
         if self.__is_unique() {
             return
         }
-        let v = __mem_read[T](self.ptr + 16usize, 0usize)
+        let off = __rc_val_offset[T]()
+        let v = __mem_read[T](self.ptr + off, 0usize)
         let cloned = v.copy()
         __mem_forget[T](move v)
         let fresh = Arc[T].new(move cloned)
@@ -338,10 +342,11 @@ impl[T] Drop for Arc[T] {
             self.ptr = 0usize
             if __atomic_fetch_sub[usize](p, 1usize, 2i32) == 1usize {
                 __atomic_fence(1i32)
-                __mem_drop_in_place[T](p + 16usize, 0usize)
+                let off = __rc_val_offset[T]()
+                __mem_drop_in_place[T](p + off, 0usize)
                 if __atomic_fetch_sub[usize](p + 8usize, 1usize, 2i32) == 1usize {
                     __atomic_fence(1i32)
-                    __mem_dealloc[ArcInner[T]](p, 1usize)
+                    __mem_dealloc_raw(p, off + __mem_size_of[T](), off)
                 }
             }
         }
@@ -420,7 +425,8 @@ impl[T] Drop for ArcWeak[T] {
             self.ptr = 0usize
             if __atomic_fetch_sub[usize](p + 8usize, 1usize, 2i32) == 1usize {
                 __atomic_fence(1i32)
-                __mem_dealloc[ArcInner[T]](p, 1usize)
+                let off = __rc_val_offset[T]()
+                __mem_dealloc_raw(p, off + __mem_size_of[T](), off)
             }
         }
     }

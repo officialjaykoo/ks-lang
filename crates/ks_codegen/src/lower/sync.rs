@@ -1173,6 +1173,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let env_ty = self.struct_types[cls.env_struct_id];
         let c_ret_ty = &cls.ret_ty;
 
+        let val_offset = self.ty_align(inner_ty).max(16);
+
         match kind {
             ks_sema::RcAccessKind::WithRef => {
                 let rc_val = self.lower_expr(rc_expr)?.unwrap().into_struct_value();
@@ -1183,7 +1185,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_int_value();
                 let data_addr = self
                     .builder
-                    .build_int_add(base_addr, i64_t.const_int(16, false), "rc.daddr")
+                    .build_int_add(base_addr, i64_t.const_int(val_offset, false), "rc.daddr")
                     .map_err(b_err)?;
                 let data_ptr = self
                     .builder
@@ -1264,7 +1266,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_int_value();
                 let data_addr = self
                     .builder
-                    .build_int_add(base_addr, i64_t.const_int(16, false), "rc.daddr")
+                    .build_int_add(base_addr, i64_t.const_int(val_offset, false), "rc.daddr")
                     .map_err(b_err)?;
                 let data_ptr = self
                     .builder
@@ -1353,7 +1355,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_int_value();
                 let data_addr = self
                     .builder
-                    .build_int_add(base_addr, i64_t.const_int(16, false), "rc.daddr")
+                    .build_int_add(base_addr, i64_t.const_int(val_offset, false), "rc.daddr")
                     .map_err(b_err)?;
                 let data_ptr = self
                     .builder
@@ -1385,6 +1387,156 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .map_err(b_err)?;
                     Ok(call.try_as_basic_value().basic())
                 }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_addr_access(
+        &mut self,
+        addr_expr: &'a HirExpr,
+        closure_id: usize,
+        closure_expr: &'a HirExpr,
+        inner_ty: &Ty,
+        option_enum_id: Option<usize>,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let i64_t = self.ctx.i64_type();
+        let cls = &self.hir.closures[closure_id];
+        let call_fn = self.fn_values[cls.call_fn_id];
+        let env_ty = self.struct_types[cls.env_struct_id];
+        let c_ret_ty = &cls.ret_ty;
+        let is_inout = self.hir.functions[cls.call_fn_id].params[1].conv == ks_syntax::ParamConv::Inout;
+
+        let addr_val = self.lower_expr(addr_expr)?.unwrap().into_int_value();
+
+        if let Some(opt_eid) = option_enum_id {
+            let ety = self.enum_types[opt_eid];
+            let opt_slot = self.build_entry_alloca(ety.into(), "addr.opt")?;
+            let is_nonnull = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::NE,
+                    addr_val,
+                    i64_t.const_zero(),
+                    "addr.nn",
+                )
+                .map_err(b_err)?;
+
+            let fn_val = self.current_fn();
+            let some_bb = self.ctx.append_basic_block(fn_val, "addr.some");
+            let none_bb = self.ctx.append_basic_block(fn_val, "addr.none");
+            let merge_bb = self.ctx.append_basic_block(fn_val, "addr.merge");
+
+            self.builder
+                .build_conditional_branch(is_nonnull, some_bb, none_bb)
+                .map_err(b_err)?;
+
+            self.builder.position_at_end(some_bb);
+            let data_ptr = self
+                .builder
+                .build_int_to_ptr(addr_val, ptr_t, "addr.dp")
+                .map_err(b_err)?;
+            let env_alloca = self.build_entry_alloca(env_ty.into(), "addr.env")?;
+            self.lower_expr_into(closure_expr, env_alloca)?;
+
+            let arg1: inkwell::values::BasicMetadataValueEnum<'ctx> =
+                if is_inout || inner_ty.is_aggregate() {
+                    data_ptr.into()
+                } else {
+                    self.builder
+                        .build_load(self.lower_ty(inner_ty), data_ptr, "addr.v")
+                        .map_err(b_err)?
+                        .into()
+                };
+
+            let tag_ptr = self
+                .builder
+                .build_struct_gep(ety, opt_slot, 0, "opt.tag")
+                .map_err(b_err)?;
+            self.builder
+                .build_store(tag_ptr, self.ctx.i32_type().const_int(0, false))
+                .map_err(b_err)?;
+            let payload_ptr = self
+                .builder
+                .build_struct_gep(ety, opt_slot, 1, "opt.pay")
+                .map_err(b_err)?;
+            let vty = self.variant_types[opt_eid][0];
+            let fptr = self
+                .builder
+                .build_struct_gep(vty, payload_ptr, 0, "opt.f0")
+                .map_err(b_err)?;
+
+            if c_ret_ty.is_aggregate() {
+                self.builder
+                    .build_call(call_fn, &[fptr.into(), env_alloca.into(), arg1], "")
+                    .map_err(b_err)?;
+            } else {
+                let call = self
+                    .builder
+                    .build_call(call_fn, &[env_alloca.into(), arg1], "")
+                    .map_err(b_err)?;
+                if let Some(rv) = call.try_as_basic_value().basic() {
+                    self.builder.build_store(fptr, rv).map_err(b_err)?;
+                }
+            }
+            self.builder
+                .build_unconditional_branch(merge_bb)
+                .map_err(b_err)?;
+
+            self.builder.position_at_end(none_bb);
+            let none_tag_ptr = self
+                .builder
+                .build_struct_gep(ety, opt_slot, 0, "opt.ntag")
+                .map_err(b_err)?;
+            self.builder
+                .build_store(none_tag_ptr, self.ctx.i32_type().const_int(1, false))
+                .map_err(b_err)?;
+            self.builder
+                .build_unconditional_branch(merge_bb)
+                .map_err(b_err)?;
+
+            self.builder.position_at_end(merge_bb);
+            let res = self
+                .builder
+                .build_load(ety, opt_slot, "addr.opt.res")
+                .map_err(b_err)?;
+            Ok(Some(res))
+        } else {
+            let data_ptr = self
+                .builder
+                .build_int_to_ptr(addr_val, ptr_t, "addr.dp")
+                .map_err(b_err)?;
+            let env_alloca = self.build_entry_alloca(env_ty.into(), "addr.env")?;
+            self.lower_expr_into(closure_expr, env_alloca)?;
+
+            let arg1: inkwell::values::BasicMetadataValueEnum<'ctx> =
+                if is_inout || inner_ty.is_aggregate() {
+                    data_ptr.into()
+                } else {
+                    self.builder
+                        .build_load(self.lower_ty(inner_ty), data_ptr, "addr.v")
+                        .map_err(b_err)?
+                        .into()
+                };
+
+            if c_ret_ty.is_aggregate() {
+                let sret_ty = self.lower_ty(c_ret_ty);
+                let sret_slot = self.build_entry_alloca(sret_ty, "addr.sret")?;
+                self.builder
+                    .build_call(call_fn, &[sret_slot.into(), env_alloca.into(), arg1], "")
+                    .map_err(b_err)?;
+                let loaded = self
+                    .builder
+                    .build_load(sret_ty, sret_slot, "addr.res")
+                    .map_err(b_err)?;
+                Ok(Some(loaded))
+            } else {
+                let call = self
+                    .builder
+                    .build_call(call_fn, &[env_alloca.into(), arg1], "")
+                    .map_err(b_err)?;
+                Ok(call.try_as_basic_value().basic())
             }
         }
     }

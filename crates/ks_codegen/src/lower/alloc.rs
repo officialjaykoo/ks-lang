@@ -17,6 +17,8 @@ pub(super) struct AllocFns<'ctx> {
     pub(super) alloc: FunctionValue<'ctx>,
     pub(super) realloc: FunctionValue<'ctx>,
     pub(super) dealloc: FunctionValue<'ctx>,
+    pub(super) alloc_calls: inkwell::values::GlobalValue<'ctx>,
+    pub(super) dealloc_calls: inkwell::values::GlobalValue<'ctx>,
 }
 
 pub(super) fn emit_allocator_fns<'ctx>(
@@ -32,7 +34,16 @@ pub(super) fn emit_allocator_fns<'ctx>(
     let i64_t = ctx.i64_type();
     let void_t = ctx.void_type();
 
+    let alloc_calls = module.add_global(i64_t, None, "__ks_alloc_calls");
+    alloc_calls.set_linkage(Linkage::Internal);
+    alloc_calls.set_initializer(&i64_t.const_zero());
+    let dealloc_calls = module.add_global(i64_t, None, "__ks_dealloc_calls");
+    dealloc_calls.set_linkage(Linkage::Internal);
+    dealloc_calls.set_initializer(&i64_t.const_zero());
+
     // __ks_alloc(size: i64, align: i64) -> ptr
+    // Fast path for align <= 16: direct malloc(size).
+    // Over-aligned path for align > 16: portable over-alloc storing raw ptr right before aligned ptr.
     let alloc_fn = module.add_function(
         "__ks_alloc",
         ptr_t.fn_type(&[i64_t.into(), i64_t.into()], false),
@@ -42,6 +53,9 @@ pub(super) fn emit_allocator_fns<'ctx>(
         let entry = ctx.append_basic_block(alloc_fn, "entry");
         let zero_bb = ctx.append_basic_block(alloc_fn, "zero");
         let nonzero_bb = ctx.append_basic_block(alloc_fn, "nonzero");
+        let std_bb = ctx.append_basic_block(alloc_fn, "std_alloc");
+        let aligned_bb = ctx.append_basic_block(alloc_fn, "aligned_alloc");
+        let aligned_ok_bb = ctx.append_basic_block(alloc_fn, "aligned_ok");
         let oom_bb = ctx.append_basic_block(alloc_fn, "oom");
         let ok_bb = ctx.append_basic_block(alloc_fn, "ok");
 
@@ -62,6 +76,22 @@ pub(super) fn emit_allocator_fns<'ctx>(
         builder.build_return(Some(&dangling)).map_err(b_err)?;
 
         builder.position_at_end(nonzero_bb);
+        let _ = builder
+            .build_atomicrmw(
+                inkwell::AtomicRMWBinOp::Add,
+                alloc_calls.as_pointer_value(),
+                i64_t.const_int(1, false),
+                inkwell::AtomicOrdering::Monotonic,
+            )
+            .map_err(b_err)?;
+        let is_over = builder
+            .build_int_compare(IntPredicate::UGT, align, i64_t.const_int(16, false), "is_over")
+            .map_err(b_err)?;
+        builder
+            .build_conditional_branch(is_over, aligned_bb, std_bb)
+            .map_err(b_err)?;
+
+        builder.position_at_end(std_bb);
         let p = builder
             .build_call(malloc, &[size.into()], "raw")
             .map_err(b_err)?
@@ -74,12 +104,50 @@ pub(super) fn emit_allocator_fns<'ctx>(
             .build_conditional_branch(is_null, oom_bb, ok_bb)
             .map_err(b_err)?;
 
+        builder.position_at_end(ok_bb);
+        builder.build_return(Some(&p)).map_err(b_err)?;
+
+        builder.position_at_end(aligned_bb);
+        let extra = builder
+            .build_int_add(align, i64_t.const_int(8, false), "extra")
+            .map_err(b_err)?;
+        let total = builder.build_int_add(size, extra, "total").map_err(b_err)?;
+        let raw_p = builder
+            .build_call(malloc, &[total.into()], "araw")
+            .map_err(b_err)?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let raw_null = builder.build_is_null(raw_p, "rnull").map_err(b_err)?;
+        builder
+            .build_conditional_branch(raw_null, oom_bb, aligned_ok_bb)
+            .map_err(b_err)?;
+
+        builder.position_at_end(aligned_ok_bb);
+        let raw_i = builder.build_ptr_to_int(raw_p, i64_t, "raw_i").map_err(b_err)?;
+        let plus8 = builder
+            .build_int_add(raw_i, i64_t.const_int(8, false), "p8")
+            .map_err(b_err)?;
+        let mask = builder
+            .build_int_sub(align, i64_t.const_int(1, false), "mask")
+            .map_err(b_err)?;
+        let bumped = builder.build_int_add(plus8, mask, "bumped").map_err(b_err)?;
+        let not_mask = builder.build_not(mask, "nmask").map_err(b_err)?;
+        let aligned_i = builder.build_and(bumped, not_mask, "aligned_i").map_err(b_err)?;
+        let back_i = builder
+            .build_int_sub(aligned_i, i64_t.const_int(8, false), "back_i")
+            .map_err(b_err)?;
+        let back_p = builder.build_int_to_ptr(back_i, ptr_t, "back_p").map_err(b_err)?;
+        builder.build_store(back_p, raw_p).map_err(b_err)?;
+        let aligned_p = builder
+            .build_int_to_ptr(aligned_i, ptr_t, "aligned_p")
+            .map_err(b_err)?;
+        builder.build_return(Some(&aligned_p)).map_err(b_err)?;
+
         builder.position_at_end(oom_bb);
         builder.build_call(llvm_trap, &[], "").map_err(b_err)?;
         builder.build_unreachable().map_err(b_err)?;
-
-        builder.position_at_end(ok_bb);
-        builder.build_return(Some(&p)).map_err(b_err)?;
     }
 
     // __ks_dealloc(ptr: ptr, size: i64, align: i64) -> void
@@ -91,11 +159,14 @@ pub(super) fn emit_allocator_fns<'ctx>(
     {
         let entry = ctx.append_basic_block(dealloc_fn, "entry");
         let do_free = ctx.append_basic_block(dealloc_fn, "do_free");
+        let std_free = ctx.append_basic_block(dealloc_fn, "std_free");
+        let aligned_free = ctx.append_basic_block(dealloc_fn, "aligned_free");
         let done = ctx.append_basic_block(dealloc_fn, "done");
 
         builder.position_at_end(entry);
         let p = dealloc_fn.get_nth_param(0).unwrap().into_pointer_value();
         let size = dealloc_fn.get_nth_param(1).unwrap().into_int_value();
+        let align = dealloc_fn.get_nth_param(2).unwrap().into_int_value();
         let non_zero = builder
             .build_int_compare(IntPredicate::NE, size, i64_t.const_zero(), "nz")
             .map_err(b_err)?;
@@ -108,7 +179,33 @@ pub(super) fn emit_allocator_fns<'ctx>(
             .map_err(b_err)?;
 
         builder.position_at_end(do_free);
+        let _ = builder
+            .build_atomicrmw(
+                inkwell::AtomicRMWBinOp::Add,
+                dealloc_calls.as_pointer_value(),
+                i64_t.const_int(1, false),
+                inkwell::AtomicOrdering::Monotonic,
+            )
+            .map_err(b_err)?;
+        let is_over = builder
+            .build_int_compare(IntPredicate::UGT, align, i64_t.const_int(16, false), "is_over")
+            .map_err(b_err)?;
+        builder
+            .build_conditional_branch(is_over, aligned_free, std_free)
+            .map_err(b_err)?;
+
+        builder.position_at_end(std_free);
         builder.build_call(free, &[p.into()], "").map_err(b_err)?;
+        builder.build_unconditional_branch(done).map_err(b_err)?;
+
+        builder.position_at_end(aligned_free);
+        let pi = builder.build_ptr_to_int(p, i64_t, "pi").map_err(b_err)?;
+        let back_i = builder
+            .build_int_sub(pi, i64_t.const_int(8, false), "back_i")
+            .map_err(b_err)?;
+        let back_p = builder.build_int_to_ptr(back_i, ptr_t, "back_p").map_err(b_err)?;
+        let raw_p = builder.build_load(ptr_t, back_p, "raw_p").map_err(b_err)?;
+        builder.build_call(free, &[raw_p.into()], "").map_err(b_err)?;
         builder.build_unconditional_branch(done).map_err(b_err)?;
 
         builder.position_at_end(done);
@@ -194,10 +291,52 @@ pub(super) fn emit_allocator_fns<'ctx>(
         alloc: alloc_fn,
         realloc: realloc_fn,
         dealloc: dealloc_fn,
+        alloc_calls,
+        dealloc_calls,
     })
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
+    pub(super) fn ty_align(&self, ty: &Ty) -> u64 {
+        match ty {
+            Ty::Unit | Ty::Bool | Ty::I8 | Ty::U8 => 1,
+            Ty::I16 | Ty::U16 => 2,
+            Ty::I32 | Ty::U32 | Ty::F32 | Ty::Char => 4,
+            Ty::I64
+            | Ty::U64
+            | Ty::Isize
+            | Ty::Usize
+            | Ty::F64
+            | Ty::Ptr(_)
+            | Ty::Str
+            | Ty::Slice(_)
+            | Ty::SliceMut(_)
+            | Ty::CFn { .. }
+            | Ty::CapturePtr { .. }
+            | Ty::BoxedFn { .. } => 8,
+            Ty::I128 | Ty::U128 => 16,
+            Ty::Array { elem, .. } => self.ty_align(elem),
+            Ty::Tuple(es) => es.iter().map(|t| self.ty_align(t)).max().unwrap_or(1),
+            Ty::Struct(sid) => {
+                let s = &self.hir.structs[*sid];
+                let field_max = s.fields.iter().map(|(_, ft)| self.ty_align(ft)).max().unwrap_or(1);
+                let explicit = s.align.map(u64::from).unwrap_or(1);
+                field_max.max(explicit)
+            }
+            Ty::Enum(eid) => {
+                let e = &self.hir.enums[*eid];
+                let v_max = e
+                    .variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter().map(|(_, ft)| self.ty_align(ft)))
+                    .max()
+                    .unwrap_or(4);
+                v_max.max(4)
+            }
+            _ => 8,
+        }
+    }
+
     pub(super) fn ty_size_i64(&self, ty: &Ty) -> IntValue<'ctx> {
         let lty = self.lower_ty(ty);
         lty.size_of()
@@ -215,6 +354,69 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         match builtin {
             Builtin::MemSizeOf(ty) => Ok(Some(self.ty_size_i64(ty).into())),
+            Builtin::MemAlignOf(ty) => {
+                Ok(Some(i64_t.const_int(self.ty_align(ty), false).into()))
+            }
+            Builtin::MemAllocRaw => {
+                let (HirArg::Value(s_e), HirArg::Value(a_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let sz = self.lower_expr(s_e)?.unwrap().into_int_value();
+                let al = self.lower_expr(a_e)?.unwrap().into_int_value();
+                let ptr = self
+                    .builder
+                    .build_call(self.alloc_fns.alloc, &[sz.into(), al.into()], "ralloc")
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value();
+                let addr = self
+                    .builder
+                    .build_ptr_to_int(ptr, i64_t, "raddr")
+                    .map_err(b_err)?;
+                Ok(Some(addr.into()))
+            }
+            Builtin::MemDeallocRaw => {
+                let (HirArg::Value(p_e), HirArg::Value(s_e), HirArg::Value(a_e)) =
+                    (&args[0], &args[1], &args[2])
+                else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let sz = self.lower_expr(s_e)?.unwrap().into_int_value();
+                let al = self.lower_expr(a_e)?.unwrap().into_int_value();
+                let ptr = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "rfree.p")
+                    .map_err(b_err)?;
+                self.builder
+                    .build_call(self.alloc_fns.dealloc, &[ptr.into(), sz.into(), al.into()], "")
+                    .map_err(b_err)?;
+                Ok(None)
+            }
+            Builtin::AllocCount => {
+                let inst = self
+                    .builder
+                    .build_load(i64_t, self.alloc_fns.alloc_calls.as_pointer_value(), "acnt")
+                    .map_err(b_err)?;
+                let iv = inst.as_instruction_value().unwrap();
+                let _ = iv.set_alignment(8);
+                iv.set_atomic_ordering(inkwell::AtomicOrdering::Acquire)
+                    .map_err(b_err)?;
+                Ok(Some(inst))
+            }
+            Builtin::DeallocCount => {
+                let inst = self
+                    .builder
+                    .build_load(i64_t, self.alloc_fns.dealloc_calls.as_pointer_value(), "dcnt")
+                    .map_err(b_err)?;
+                let iv = inst.as_instruction_value().unwrap();
+                let _ = iv.set_alignment(8);
+                iv.set_atomic_ordering(inkwell::AtomicOrdering::Acquire)
+                    .map_err(b_err)?;
+                Ok(Some(inst))
+            }
             Builtin::MemAlloc(ty) => {
                 let HirArg::Value(cnt_e) = &args[0] else {
                     unreachable!();

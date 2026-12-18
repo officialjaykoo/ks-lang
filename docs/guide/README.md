@@ -24,5 +24,6 @@ Short, example-driven guide to KS-Lang (Stage 1). Every `ks` code example in thi
 18. [Threads and Synchronization](18-threads-and-sync.md) — `thread_spawn`/`JoinHandle`, `thread_scope`/`ThreadScope`, `Sendable`/`Sync` data-race safety, `Mutex`, `RwLock`, `Atomic*` with `Ordering`
 19. [Data Parallelism (`par for`) and `task_group`](19-parallelism-and-task-groups.md) — shared work-stealing pool, `par_set_threads`/`par_num_threads`, `par for` disjointness & reductions, `task_group` fork-join
 20. [Reference Counting (`Rc`, `Arc`, and Weak Pointers)](20-reference-counting.md) — `Rc`/`RcWeak` (non-`Sendable`), `Arc`/`ArcWeak` (atomic), copy-on-write `make_mut`/`get_mut`/`with_ref`
+21. [Regions (`region r { ... }`) and Generational Pools (`Pool[T]`)](21-regions-and-pools.md) — lexical bump arena, static escape & `Drop` checking (`E0035`), `Pool[T]`/`Handle[T]` generational slab, `alloc_count`/`dealloc_count`
 
 See also: [Error Code Index](../errors.md) (`ksc explain <code>`).

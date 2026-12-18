@@ -60,7 +60,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         value.span,
                     ));
                 }
+                let val_taint = self.expr_region_taint(&val);
                 let local_id = self.add_local(name.clone(), val.ty.clone(), *mutable, false);
+                self.local_region_taint[local_id] = val_taint;
                 out.push(HirStmt::Let {
                     local_id,
                     value: val,
@@ -109,7 +111,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         stmt.span,
                     ));
                 }
+                let val_taint = self.expr_region_taint(&val);
                 let tmp_id = self.add_local("_".into(), val.ty.clone(), false, false);
+                self.local_region_taint[tmp_id] = val_taint;
                 out.push(HirStmt::Let {
                     local_id: tmp_id,
                     value: val,
@@ -119,6 +123,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         continue;
                     }
                     let elem_local = self.add_local(bname.clone(), ety.clone(), *mutable, false);
+                    if self.mono.ty_can_carry_region_ref(&ety) {
+                        self.local_region_taint[elem_local] = val_taint;
+                    }
                     let place = HirPlace {
                         kind: HirPlaceKind::TupleIndex {
                             base: Box::new(HirPlace {
@@ -186,6 +193,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         "compound assignment requires a numeric type",
                         stmt.span,
                     ));
+                }
+                let val_taint = self.expr_region_taint(&val);
+                let target_decl_region = self.place_decl_region(&place);
+                if val_taint > target_decl_region {
+                    return Err(err(
+                        format!(
+                            "region escape: cannot assign value of type `{}` allocated in an inner region to `{}` declared outside that region",
+                            val.ty.display(&self.mono.structs, &self.mono.enums),
+                            self.locals[root].name
+                        ),
+                        value.span,
+                    ));
+                }
+                if val_taint > 0 && !matches!(place.kind, HirPlaceKind::DerefCapture(_)) {
+                    self.local_region_taint[root] = self.local_region_taint[root].max(val_taint);
                 }
                 if is_direct_reinit {
                     self.moved[root] = false;
@@ -689,7 +711,9 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
                 || arms.iter().any(|a| expr_uses_var_as_index(&a.body, var))
         }
         ExprKind::Block(b) | ExprKind::Comptime(b) | ExprKind::Unsafe(b) => block_uses_var_as_index(b, var),
-        ExprKind::TaskGroup { body, .. } | ExprKind::ParFor { body, .. } => block_uses_var_as_index(body, var),
+        ExprKind::TaskGroup { body, .. }
+        | ExprKind::Region { body, .. }
+        | ExprKind::ParFor { body, .. } => block_uses_var_as_index(body, var),
         ExprKind::Return(Some(e)) => expr_uses_var_as_index(e, var),
         ExprKind::FStr(parts) => parts.iter().any(|p| match p {
             ks_syntax::FStrPart::Placeholder { expr, .. } => expr_uses_var_as_index(expr, var),

@@ -91,6 +91,8 @@ pub enum RawToken {
     Par,
     #[token("task_group")]
     TaskGroup,
+    #[token("region")]
+    Region,
     #[token("true")]
     True,
     #[token("false")]
@@ -225,6 +227,7 @@ pub enum TokenKind {
     Extern,
     Par,
     TaskGroup,
+    Region,
     True,
     False,
 
@@ -457,6 +460,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             RawToken::Extern => TokenKind::Extern,
             RawToken::Par => TokenKind::Par,
             RawToken::TaskGroup => TokenKind::TaskGroup,
+            RawToken::Region => TokenKind::Region,
             RawToken::True => TokenKind::True,
             RawToken::False => TokenKind::False,
             RawToken::FloatLit(s) => {

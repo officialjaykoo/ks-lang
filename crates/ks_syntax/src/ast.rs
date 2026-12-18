@@ -510,6 +510,10 @@ pub enum ExprKind {
         name: String,
         body: Block,
     },
+    Region {
+        name: String,
+        body: Block,
+    },
     Return(Option<Box<Expr>>),
     Break,
     Continue,

@@ -403,3 +403,51 @@ fn main() {
         }
     }
 }
+
+#[test]
+fn rc_and_arc_over_aligned_type_has_aligned_value_offset() {
+    let out = run_ks(
+        "rc_arc_align32",
+        r#"
+@align(32)
+type Simd8 {
+    lanes: Array[f64, 4],
+}
+
+impl Copyable for Simd8 {
+    fn copy(self) -> Simd8 {
+        Simd8(lanes: self.lanes)
+    }
+}
+
+fn main() {
+    var r = Rc.new(Simd8(lanes: [1.0, 2.0, 3.0, 4.0]))
+    r.with_ref(fn(s) {
+        assert(s.lanes[0] == 1.0 && s.lanes[3] == 4.0)
+    })
+    r.make_mut(fn(inout s) {
+        let addr = ptr_of(&s).addr()
+        assert(addr % 32usize == 0usize)
+        s.lanes[0] = 99.0
+    })
+    let rg = r.get()
+    assert(rg.lanes[0] == 99.0)
+
+    var a = Arc.new(Simd8(lanes: [5.0, 6.0, 7.0, 8.0]))
+    a.with_ref(fn(s) {
+        assert(s.lanes[1] == 6.0)
+    })
+    let ok = a.get_mut(fn(inout s) -> f64 {
+        let addr = ptr_of(&s).addr()
+        assert(addr % 32usize == 0usize)
+        s.lanes[2] = 42.0
+        s.lanes[2]
+    })
+    assert(ok.unwrap() == 42.0)
+
+    BlockingIo.new().println("align32-ok")
+}
+"#,
+    );
+    assert_eq!(out.trim(), "align32-ok");
+}
