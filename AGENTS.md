@@ -15,6 +15,7 @@ These rules apply to every coding session (human or agent) in this repository.
    - `docs/DECISIONS.md` — confirmed decision record and reopening rules
    - `docs/ROADMAP.md` — stage plan and harness design
    - `docs/SETUP.md` — Windows/MSYS2/Rust/LLVM toolchain setup
+   - `docs/HISTORY.md` — archive of older session logs (read only when historical context is needed)
 2. Set up the shell with `. .\scripts\devenv.ps1` (PowerShell) or `. scripts/devenv.sh` (Git Bash). See `docs/SETUP.md`.
 3. Research references yourself before designing a feature: rustc, LLVM, Hylo, Zig, Mojo, ISPC, Futhark, Benchmarks Game. Record what you took in DESIGN §8.
 
@@ -36,9 +37,10 @@ These rules apply to every coding session (human or agent) in this repository.
 - Docs are in English.
 
 ## Tests and CI
-- Run only the tests related to your change. Today the only test is the smoke test: `cargo test -p ksc --test smoke`.
+- Run only the tests related to your change (`crates/ksc/tests` holds them).
 - Do not check or wait for CI; J watches CI.
 
 ## End of session
-- Update `docs/HANDOFF.md`: date, what changed, decisions with reasons, benchmark numbers (if any), known issues, next steps, and open questions.
+- Overwrite `docs/HANDOFF.md`'s Current state, Stage plan, Open questions for J, and Known issues sections, replace its single latest session entry, and add the full entry to the top of `docs/HISTORY.md`. `docs/HANDOFF.md` must not grow over time.
 - Commit with a clear message and push to `origin main` (https://github.com/officialjaykoo/ks-lang).
+- If you cannot run shell commands (`cargo`, `git`), finish the file edits and end your report with the exact PowerShell commands the owner should run in `C:\KS-LANG` (related tests, `git add` with explicit paths, `git commit`, `git push`).

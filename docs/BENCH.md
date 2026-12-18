@@ -43,7 +43,16 @@ Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14,
 
 Benchmarks Game programs and reference outputs: https://benchmarksgame-team.pages.debian.net/benchmarksgame/
 
-Problem 12 (`aliasing kernel`) is the one KS-Lang is designed to win. Its concrete shape was chosen in stage 0 (see Tree Borrows, PLDI 2025, listed in SPEC references).
+### Problem 8 (`matmul`) and Problem 12 (`aliasing-kernel`, formerly Problem 8)
+
+- **Problem 8 (`matmul`):** Dense `f64` matrix multiply (`2048 × 2048`, `64 × 64` cache blocking). Per `docs/DECISIONS.md` (2026-12-18), Problem 8 has **no special target** beyond the general Stage-3 targets.
+- **Problem 12 (`aliasing-kernel`, originally numbered Problem 8 in Stage 0):** Merged from the former `docs/bench/problem8.md`. Its concrete shape was chosen in Stage 0 (see Tree Borrows, PLDI 2025, listed in SPEC references):
+  - **Shape:** A graph/mesh relaxation loop over `100,000` nodes and `400,000` edges `(u, v, k)` with `u != v`. On every iteration, each edge updates both endpoint `Node`s in place via `relax_pair(a, b, k)`: reads `a.val`, `b.val`, `a.vel`, `b.vel`, `a.mass`, `b.mass` and updates `a.acc`, `b.acc`, `a.val`, `b.val`, `a.vel`, `b.vel`.
+  - **Why safe Rust cannot get `noalias` here:** In Rust's aliasing model (Tree Borrows, PLDI 2025), obtaining two simultaneous `&mut Node` references into the same `Vec<Node>` is disallowed in safe code without `split_at_mut` or interior mutability:
+    1. **`RefCell<Node>` (`Rust-safe` in Stage 0):** Storing `Vec<RefCell<Node>>` and calling `nodes[u].borrow_mut()` and `nodes[v].borrow_mut()` wraps each `Node` in `UnsafeCell`. Because `UnsafeCell` permits interior mutability, the compiler cannot emit `noalias` on `&RefCell<Node>`, and every edge pays runtime borrow-flag checks and writes plus bounds checks.
+    2. **Index-based `&mut [Node]`:** Passing `(nodes: &mut [Node], u, v)` gives LLVM only a single slice pointer; without proving `u != v` at compile time, LLVM must treat `nodes[u]` and `nodes[v]` as potentially aliasing and reload fields after stores.
+    3. **`split_at_mut`:** Adds a branch (`u < v` vs `u > v`), an equality panic check (`u == v`), and two bounds checks per edge.
+  - **`Rust-best` vs KS-Lang:** `Rust-best` uses `unsafe` (`nodes.as_mut_ptr().add(u/v)`) to materialize two disjoint `&mut Node` references (`noalias`) with zero bounds or borrow checks. KS-Lang (Stage 2+) provides the same `noalias` guarantee in safe code via second-class `inout` exclusivity checks.
 
 ## 3. Measurement schedule
 
