@@ -1,4 +1,4 @@
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, PointerValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, PointerValue};
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 use ks_sema::{
@@ -137,11 +137,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_struct_gep(list_ty, base_ptr, 1, "list.l.ptr")
                             .map_err(b_err)?;
-                        let data_addr = self
+                        let data_ptr = self
                             .builder
-                            .build_load(i64_t, ptr_field, "list.addr")
+                            .build_load(ptr_t, ptr_field, "list.p")
                             .map_err(b_err)?
-                            .into_int_value();
+                            .into_pointer_value();
                         let list_len = self
                             .builder
                             .build_load(i64_t, len_field, "list.len")
@@ -163,10 +163,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .map_err(b_err)?;
                         self.builder.build_unreachable().map_err(b_err)?;
                         self.builder.position_at_end(ok_bb);
-                        let data_ptr = self
-                            .builder
-                            .build_int_to_ptr(data_addr, ptr_t, "list.p")
-                            .map_err(b_err)?;
                         let elem_ty = self.lower_ty(&place.ty);
                         unsafe {
                             self.builder
@@ -356,6 +352,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let ptr = self.lower_place_ptr(p)?;
                 let ty = self.lower_ty(&p.ty);
                 let val = self.builder.build_load(ty, ptr, "ld").map_err(b_err)?;
+                if let Some(iv) = val.as_instruction_value() {
+                    self.attach_place_alias_md(iv, p);
+                }
                 Ok(Some(val))
             }
             HirExprKind::MoveLocal(id) => {

@@ -6,17 +6,17 @@
 
 impl[T] Slice[T] {
     pub fn iter(self) -> SliceIter[T] {
-        SliceIter[T](ptr: __slice_ptr[T](self), idx: 0usize, len: __slice_len[T](self))
+        SliceIter[T](ptr: __slice_raw_ptr[T](self), idx: 0usize, len: __slice_len[T](self))
     }
 }
 
 impl[T] SliceMut[T] {
     pub fn iter(self) -> SliceIter[T] {
-        SliceIter[T](ptr: __slice_mut_ptr[T](self), idx: 0usize, len: __slice_mut_len[T](self))
+        SliceIter[T](ptr: __slice_mut_raw_ptr[T](self), idx: 0usize, len: __slice_mut_len[T](self))
     }
 
     pub fn iter_mut(inout self) -> SliceMutIter[T] {
-        SliceMutIter[T](ptr: __slice_mut_ptr[T](self), idx: 0usize, len: __slice_mut_len[T](self))
+        SliceMutIter[T](ptr: __slice_mut_raw_ptr[T](self), idx: 0usize, len: __slice_mut_len[T](self))
     }
 }
 
@@ -45,11 +45,11 @@ impl[T] List[T] {
         var write: usize = 0usize
         var read: usize = 0usize
         while read < self.len {
-            let v = __mem_read[T](self.ptr, read)
+            let v = __ptr_read[T](self.ptr, read)
             let keep = pred(v)
             if keep {
                 if write != read {
-                    __mem_write[T](self.ptr, write, move v)
+                    __ptr_write[T](self.ptr, write, move v)
                 } else {
                     __mem_forget[T](move v)
                 }
@@ -70,7 +70,7 @@ impl[T: Ord] List[T] {
         var hi = self.len
         while lo < hi {
             let mid = lo + (hi - lo) / 2usize
-            let elem = __mem_read[T](self.ptr, mid)
+            let elem = __ptr_read[T](self.ptr, mid)
             let is_lt = elem < target
             let is_gt = target < elem
             __mem_forget[T](move elem)
@@ -230,7 +230,7 @@ impl Str {
     }
 
     pub fn bytes(self) -> SliceIter[u8] {
-        SliceIter[u8](ptr: __str_ptr(self), idx: 0usize, len: __str_len(self))
+        SliceIter[u8](ptr: __str_raw_ptr(self), idx: 0usize, len: __str_len(self))
     }
 
     pub fn lines(self) -> Lines {
@@ -327,7 +327,7 @@ impl[K: Copyable, V] Iter for MapIterMut[K, V] {
                 __mem_forget[K](move k)
                 let vsz = __mem_size_of[V]()
                 let vp = self.vals + i * vsz
-                return Some((kc, MutElem[V](ptr: vp)))
+                return Some((kc, MutElem[V](ptr: Ptr[V].from_addr(vp))))
             }
         }
         None

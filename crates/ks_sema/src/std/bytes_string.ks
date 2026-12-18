@@ -48,7 +48,7 @@ impl Bytes {
             return
         }
         self.data.reserve(n)
-        __mem_copy_nonoverlapping[u8](__slice_ptr[u8](s), self.data.ptr + self.data.len, n)
+        __ptr_copy_nonoverlapping[u8](__slice_raw_ptr[u8](s), __ptr_offset[u8](self.data.ptr, self.data.len), n)
         self.data.len += n
     }
 
@@ -467,7 +467,7 @@ impl String {
         let n = __str_len(s)
         var out = List[u8].with_capacity(n)
         if n > 0usize {
-            __mem_copy_nonoverlapping[u8](__str_ptr(s), out.ptr, n)
+            __ptr_copy_nonoverlapping[u8](__str_raw_ptr(s), out.ptr, n)
             out.len = n
         }
         String(buf: out)
@@ -509,7 +509,7 @@ impl String {
     }
 
     pub fn as_str(self) -> Str {
-        __str_from_parts(self.buf.ptr, self.buf.len)
+        __str_from_raw(self.buf.ptr, self.buf.len)
     }
 
     pub fn as_bytes(self) -> Slice[u8] {
@@ -566,7 +566,7 @@ impl String {
             return
         }
         self.buf.reserve(n)
-        __mem_copy_nonoverlapping[u8](__str_ptr(s), self.buf.ptr + self.buf.len, n)
+        __ptr_copy_nonoverlapping[u8](__str_raw_ptr(s), __ptr_offset[u8](self.buf.ptr, self.buf.len), n)
         self.buf.len += n
     }
 
@@ -578,7 +578,7 @@ impl String {
         if new_len >= self.buf.len {
             return
         }
-        let b = __mem_read[u8](self.buf.ptr, new_len)
+        let b = __ptr_read[u8](self.buf.ptr, new_len)
         if __bit_and_u8(b, 0xC0u8) == 0x80u8 {
             __abort()
         }
@@ -616,9 +616,9 @@ impl String {
     pub fn uppercase(inout self) {
         var i: usize = 0usize
         while i < self.buf.len {
-            let b = __mem_read[u8](self.buf.ptr, i)
+            let b = __ptr_read[u8](self.buf.ptr, i)
             if b >= 97u8 && b <= 122u8 {
-                __mem_write[u8](self.buf.ptr, i, b - 32u8)
+                __ptr_write[u8](self.buf.ptr, i, b - 32u8)
             }
             i += 1usize
         }
@@ -627,9 +627,9 @@ impl String {
     pub fn lowercase(inout self) {
         var i: usize = 0usize
         while i < self.buf.len {
-            let b = __mem_read[u8](self.buf.ptr, i)
+            let b = __ptr_read[u8](self.buf.ptr, i)
             if b >= 65u8 && b <= 90u8 {
-                __mem_write[u8](self.buf.ptr, i, b + 32u8)
+                __ptr_write[u8](self.buf.ptr, i, b + 32u8)
             }
             i += 1usize
         }

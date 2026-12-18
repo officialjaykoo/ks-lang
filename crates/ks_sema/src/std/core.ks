@@ -316,7 +316,7 @@ impl[T] Slice[T] {
     }
 
     pub fn as_ptr(self) -> *T {
-        Ptr[T].from_addr(__slice_ptr[T](self))
+        __slice_raw_ptr[T](self)
     }
 }
 
@@ -330,11 +330,11 @@ impl[T] SliceMut[T] {
     }
 
     pub fn as_ptr(self) -> *T {
-        Ptr[T].from_addr(__slice_mut_ptr[T](self))
+        __slice_mut_raw_ptr[T](self)
     }
 
     pub fn as_slice(self) -> Slice[T] {
-        __slice_from_parts[T](__slice_mut_ptr[T](self), __slice_mut_len[T](self))
+        __slice_from_raw[T](__slice_mut_raw_ptr[T](self), __slice_mut_len[T](self))
     }
 
     pub fn swap(inout self, i: usize, j: usize) {
@@ -345,10 +345,10 @@ impl[T] SliceMut[T] {
         if i == j {
             return
         }
-        let p = __slice_mut_ptr[T](self)
-        let a = __mem_read[T](p, i)
-        let b = __mem_read[T](p, j)
-        __mem_write[T](p, i, move b)
-        __mem_write[T](p, j, move a)
+        let p = __slice_mut_raw_ptr[T](self)
+        let a = __ptr_read[T](p, i)
+        let b = __ptr_read[T](p, j)
+        __ptr_write[T](p, i, move b)
+        __ptr_write[T](p, j, move a)
     }
 }

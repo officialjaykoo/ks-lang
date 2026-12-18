@@ -727,3 +727,159 @@ fn main() {
         String::from_utf8_lossy(&run_out.stderr)
     );
 }
+
+#[test]
+fn stage3_alias_provenance_and_scoped_noalias_ir() {
+    let dir = std::env::temp_dir().join(format!("ks_s3_alias_ir_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("alias_ir.ks");
+    let exe_file = dir.join(if cfg!(windows) { "alias_ir.exe" } else { "alias_ir" });
+    std::fs::write(
+        &ks_file,
+        r#"
+fn axpy_lists(inout y: List[f64], x: List[f64], a: f64, depth: i64) -> f64 {
+    let n = y.len()
+    for i in 0usize..n {
+        y[i] = y[i] + a * x[i]
+    }
+    if depth > 1 {
+        return y[0usize] + axpy_lists(&y, x, a, depth - 1) + axpy_lists(&y, x, a, depth - 2)
+    }
+    y[0usize]
+}
+
+fn slice_axpy(inout y: SliceMut[f64], x: Slice[f64], a: f64, depth: i64) -> f64 {
+    let n = y.len()
+    for i in 0usize..n {
+        y[i] = y[i] + a * x[i]
+    }
+    if depth > 1 {
+        return y[0usize] + slice_axpy(&y, x, a, depth - 1) + slice_axpy(&y, x, a, depth - 2)
+    }
+    y[0usize]
+}
+
+@export("ks_raw_axpy")
+fn raw_axpy(y: *f64, x: *f64, n: usize, a: f64) {
+    unsafe {
+        for i in 0usize..n {
+            let yi = y.offset(i.to_isize()).read()
+            let xi = x.offset(i.to_isize()).read()
+            y.offset(i.to_isize()).write(yi + a * xi)
+        }
+    }
+}
+
+fn main() {
+    let n = 64usize + env.args().len()
+    var y = List[f64].with_capacity(n)
+    var x = List[f64].with_capacity(n)
+    for i in 0usize..n {
+        y.push(i.to_f64())
+        x.push(2.0)
+    }
+    let depth = env.args().len().to_i64()
+    let r1 = axpy_lists(&y, x, 3.0, depth)
+    var ys = y.as_slice_mut()
+    let xs = x.as_slice()
+    let r2 = slice_axpy(&ys, xs, 1.0, depth)
+    assert(r1 == 6.0 && r2 == 8.0)
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let build_out = Command::new(ksc)
+        .args([
+            "build",
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --emit-llvm");
+    assert!(
+        build_out.status.success(),
+        "alias_ir build failed:\nstderr: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+    let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");
+
+    let extract_fn = |needle: &str| -> String {
+        let mut in_fn = false;
+        let mut body = String::new();
+        for line in ir.lines() {
+            if line.starts_with("define ") && line.contains(needle) {
+                in_fn = true;
+            }
+            if in_fn {
+                body.push_str(line);
+                body.push('\n');
+                if line == "}" {
+                    break;
+                }
+            }
+        }
+        body
+    };
+
+    // 1. Proven-exclusive `axpy_lists`: has `noalias` params, `!alias.scope` / `!noalias`,
+    //    ZERO `inttoptr`, and ZERO runtime `vector.memcheck`!
+    let axpy = extract_fn("@axpy_lists(");
+    assert!(!axpy.is_empty(), "expected `@axpy_lists` in IR");
+    let axpy_sig = axpy.lines().next().unwrap();
+    assert!(
+        axpy_sig.matches("noalias").count() >= 2,
+        "expected `noalias` on both List params of `@axpy_lists`, got:\n{axpy_sig}"
+    );
+    assert!(
+        !axpy.contains("inttoptr"),
+        "`@axpy_lists` must preserve pointer provenance (no `inttoptr`):\n{axpy}"
+    );
+    assert!(
+        axpy.contains("!alias.scope") && axpy.contains("!noalias"),
+        "expected `!alias.scope` and `!noalias` metadata in `@axpy_lists`:\n{axpy}"
+    );
+    assert!(
+        !axpy.contains("vector.memcheck"),
+        "proven-exclusive `@axpy_lists` should not need runtime `vector.memcheck`:\n{axpy}"
+    );
+
+    // 2. Non-exclusive `slice_axpy`: must NOT carry `noalias` on slice params or `!alias.scope`.
+    let sl = extract_fn("@slice_axpy(");
+    assert!(!sl.is_empty(), "expected `@slice_axpy` in IR");
+    let sl_sig = sl.lines().next().unwrap();
+    assert!(
+        !sl_sig.contains("noalias"),
+        "borrowed `SliceMut`/`Slice` params must NOT carry `noalias`: {sl_sig}"
+    );
+    assert!(
+        !sl.contains("!alias.scope"),
+        "`@slice_axpy` must NOT carry `!alias.scope` metadata:\n{sl}"
+    );
+
+    // 3. Exported raw-pointer `ks_raw_axpy`: must NOT carry `noalias` on params and MUST
+    //    emit a runtime `vector.memcheck` (proving no static exclusivity was assumed).
+    let raw = extract_fn("@ks_raw_axpy(");
+    assert!(!raw.is_empty(), "expected `@ks_raw_axpy` in IR");
+    let raw_sig = raw.lines().next().unwrap();
+    assert!(
+        !raw_sig.contains("noalias"),
+        "raw-pointer `@export` fn must NOT carry `noalias`: {raw_sig}"
+    );
+    assert!(
+        raw.contains("vector.memcheck"),
+        "raw-pointer `@export` fn must require runtime `vector.memcheck`:\n{raw}"
+    );
+
+    let run_out = Command::new(&exe_file).output().expect("run alias_ir");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run_out.status.success(),
+        "alias_ir runtime check failed:\nstderr: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+}

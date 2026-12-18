@@ -664,11 +664,11 @@ impl[T: Ord] SliceMut[T] {
 
 impl[T] List[T] {
     pub fn sort_by(inout self, cmp: fn(T, T) -> bool) {
-        __driftsort_by[T](self.ptr, self.len, cmp)
+        __driftsort_by[T](self.ptr.addr(), self.len, cmp)
     }
 
     pub fn sort_unstable_by(inout self, cmp: fn(T, T) -> bool) {
-        __pdqsort_by[T](self.ptr, self.len, cmp)
+        __pdqsort_by[T](self.ptr.addr(), self.len, cmp)
     }
 }
 

@@ -113,7 +113,7 @@ fn __fmt_i128(val: i128, inout buf: String) {
 
 fn __fmt_f64(val: f64, prec: i32, inout buf: String) {
     buf.buf.reserve(64usize)
-    let dst = buf.buf.ptr + buf.buf.len
+    let dst = __ptr_offset[u8](buf.buf.ptr, buf.buf.len).addr()
     let written = __fmt_f64_buf(val, prec, dst, 64usize)
     let actual = if written < 63usize { written } else { 63usize }
     buf.buf.len += actual
@@ -154,7 +154,7 @@ fn __fmt_escaped_str(s: Str, inout buf: String) {
 // Pads the slice `buf[start..buf.byte_len()]` in place to at least `width` chars.
 // align: 0 = left, 1 = right, 2 = center.
 fn __fmt_pad_in_place(inout buf: String, start: usize, width: usize, align: u8, fill: char) {
-    let cur_str = __str_from_parts(buf.buf.ptr + start, buf.buf.len - start)
+    let cur_str = __str_from_raw(__ptr_offset[u8](buf.buf.ptr, start), buf.buf.len - start)
     let cur_chars = cur_str.chars().count()
     if cur_chars >= width {
         return
@@ -177,11 +177,11 @@ fn __fmt_pad_in_place(inout buf: String, start: usize, width: usize, align: u8, 
     let content_bytes = buf.buf.len - start
     buf.buf.reserve(shift + right_pad * fill_bytes)
     if content_bytes > 0usize && shift > 0usize {
-        __mem_copy[u8](buf.buf.ptr + start, buf.buf.ptr + start + shift, content_bytes)
+        __ptr_copy[u8](__ptr_offset[u8](buf.buf.ptr, start), __ptr_offset[u8](buf.buf.ptr, start + shift), content_bytes)
     }
     var i: usize = 0usize
     while i < left_pad {
-        __mem_copy_nonoverlapping[u8](fill_buf.buf.ptr, buf.buf.ptr + start + i * fill_bytes, fill_bytes)
+        __ptr_copy_nonoverlapping[u8](fill_buf.buf.ptr, __ptr_offset[u8](buf.buf.ptr, start + i * fill_bytes), fill_bytes)
         i += 1usize
     }
     buf.buf.len += shift
@@ -379,7 +379,7 @@ impl[T: Debug, E: Debug] Debug for Result[T, E] {
 
 impl[T: Show] Show for Box[T] {
     fn show(self, inout buf: String) {
-        let v = __mem_read[T](self.ptr, 0usize)
+        let v = __ptr_read[T](self.ptr, 0usize)
         v.show(&buf)
         __mem_forget[T](move v)
     }
@@ -387,7 +387,7 @@ impl[T: Show] Show for Box[T] {
 impl[T: Debug] Debug for Box[T] {
     fn debug(self, inout buf: String) {
         buf.push_str("Box(")
-        let v = __mem_read[T](self.ptr, 0usize)
+        let v = __ptr_read[T](self.ptr, 0usize)
         v.debug(&buf)
         __mem_forget[T](move v)
         buf.push(')')
@@ -402,7 +402,7 @@ impl[T: Show] Show for List[T] {
             if i > 0usize {
                 buf.push_str(", ")
             }
-            let v = __mem_read[T](self.ptr, i)
+            let v = __ptr_read[T](self.ptr, i)
             v.show(&buf)
             __mem_forget[T](move v)
             i += 1usize
@@ -418,7 +418,7 @@ impl[T: Debug] Debug for List[T] {
             if i > 0usize {
                 buf.push_str(", ")
             }
-            let v = __mem_read[T](self.ptr, i)
+            let v = __ptr_read[T](self.ptr, i)
             v.debug(&buf)
             __mem_forget[T](move v)
             i += 1usize

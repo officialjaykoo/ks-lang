@@ -53,10 +53,8 @@ fn run_graph(seed: u64, num_nodes: usize, num_edges: usize, iters: usize) -> f64
     }
 
     var nodes_sl = nodes.as_slice_mut()
-    let edges_sl = edges.as_slice()
     for _ in 0usize..iters {
-        for ei in 0usize..num_edges {
-            let e = edges_sl[ei]
+        for e in edges.iter() {
             var a = nodes_sl[e.u]
             var b = nodes_sl[e.v]
             relax_pair(&a, &b, e.k)
@@ -66,8 +64,7 @@ fn run_graph(seed: u64, num_nodes: usize, num_edges: usize, iters: usize) -> f64
     }
 
     var checksum = 0.0
-    for i in 0usize..num_nodes {
-        let n = nodes[i]
+    for n in nodes.iter() {
         checksum += n.val * n.mass + n.vel
     }
     checksum

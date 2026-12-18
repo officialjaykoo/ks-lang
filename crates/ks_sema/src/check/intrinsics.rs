@@ -11,6 +11,21 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
         "__mem_alloc"
             | "__mem_realloc"
             | "__mem_dealloc"
+            | "__ptr_alloc"
+            | "__ptr_realloc"
+            | "__ptr_dealloc"
+            | "__ptr_read"
+            | "__ptr_write"
+            | "__ptr_drop_in_place"
+            | "__ptr_copy_nonoverlapping"
+            | "__ptr_copy"
+            | "__ptr_offset"
+            | "__str_raw_ptr"
+            | "__str_from_raw"
+            | "__slice_from_raw"
+            | "__slice_mut_from_raw"
+            | "__slice_raw_ptr"
+            | "__slice_mut_raw_ptr"
             | "__mem_read"
             | "__mem_write"
             | "__mem_drop_in_place"
@@ -116,6 +131,153 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     HirCallee::Builtin(Builtin::MemAlloc(t)),
                     vec![(ParamConv::Let, Ty::Usize)],
                     Ty::Usize,
+                )
+            }
+            "__ptr_alloc" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::PtrAlloc(t.clone())),
+                    vec![(ParamConv::Let, Ty::Usize)],
+                    Ty::Ptr(Box::new(t)),
+                )
+            }
+            "__ptr_realloc" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                (
+                    HirCallee::Builtin(Builtin::PtrRealloc(t)),
+                    vec![
+                        (ParamConv::Let, pt.clone()),
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Let, Ty::Usize),
+                    ],
+                    pt,
+                )
+            }
+            "__ptr_dealloc" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                (
+                    HirCallee::Builtin(Builtin::PtrDealloc(t)),
+                    vec![(ParamConv::Let, pt), (ParamConv::Let, Ty::Usize)],
+                    Ty::Unit,
+                )
+            }
+            "__ptr_read" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                (
+                    HirCallee::Builtin(Builtin::PtrReadAt(t.clone())),
+                    vec![(ParamConv::Let, pt), (ParamConv::Let, Ty::Usize)],
+                    t,
+                )
+            }
+            "__ptr_write" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                (
+                    HirCallee::Builtin(Builtin::PtrWriteAt(t.clone())),
+                    vec![
+                        (ParamConv::Let, pt),
+                        (ParamConv::Let, Ty::Usize),
+                        (ParamConv::Sink, t),
+                    ],
+                    Ty::Unit,
+                )
+            }
+            "__ptr_drop_in_place" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                (
+                    HirCallee::Builtin(Builtin::PtrDropInPlace(t)),
+                    vec![(ParamConv::Let, pt), (ParamConv::Let, Ty::Usize)],
+                    Ty::Unit,
+                )
+            }
+            "__ptr_copy_nonoverlapping" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                (
+                    HirCallee::Builtin(Builtin::PtrCopyNonoverlapping(t)),
+                    vec![
+                        (ParamConv::Let, pt.clone()),
+                        (ParamConv::Let, pt),
+                        (ParamConv::Let, Ty::Usize),
+                    ],
+                    Ty::Unit,
+                )
+            }
+            "__ptr_copy" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                (
+                    HirCallee::Builtin(Builtin::PtrCopy(t)),
+                    vec![
+                        (ParamConv::Let, pt.clone()),
+                        (ParamConv::Let, pt),
+                        (ParamConv::Let, Ty::Usize),
+                    ],
+                    Ty::Unit,
+                )
+            }
+            "__ptr_offset" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                (
+                    HirCallee::Builtin(Builtin::PtrOffsetUsize(t)),
+                    vec![(ParamConv::Let, pt.clone()), (ParamConv::Let, Ty::Usize)],
+                    pt,
+                )
+            }
+            "__str_raw_ptr" => (
+                HirCallee::Builtin(Builtin::StrRawPtr),
+                vec![(ParamConv::Let, Ty::Str)],
+                Ty::Ptr(Box::new(Ty::U8)),
+            ),
+            "__str_from_raw" => (
+                HirCallee::Builtin(Builtin::StrFromRaw),
+                vec![
+                    (ParamConv::Let, Ty::Ptr(Box::new(Ty::U8))),
+                    (ParamConv::Let, Ty::Usize),
+                ],
+                Ty::Str,
+            ),
+            "__slice_from_raw" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SliceFromRaw(t.clone())),
+                    vec![
+                        (ParamConv::Let, Ty::Ptr(Box::new(t.clone()))),
+                        (ParamConv::Let, Ty::Usize),
+                    ],
+                    Ty::Slice(Box::new(t)),
+                )
+            }
+            "__slice_mut_from_raw" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SliceMutFromRaw(t.clone())),
+                    vec![
+                        (ParamConv::Let, Ty::Ptr(Box::new(t.clone()))),
+                        (ParamConv::Let, Ty::Usize),
+                    ],
+                    Ty::SliceMut(Box::new(t)),
+                )
+            }
+            "__slice_raw_ptr" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SliceRawPtr(t.clone())),
+                    vec![(ParamConv::Let, Ty::Slice(Box::new(t.clone())))],
+                    Ty::Ptr(Box::new(t)),
+                )
+            }
+            "__slice_mut_raw_ptr" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SliceMutRawPtr(t.clone())),
+                    vec![(ParamConv::Let, Ty::SliceMut(Box::new(t.clone())))],
+                    Ty::Ptr(Box::new(t)),
                 )
             }
             "__mem_realloc" => {

@@ -5,19 +5,19 @@ pub trait Iter {
 
 // Second-class mutable element handle yielded by `iter_mut()`.
 pub type MutElem[T] {
-    ptr: usize,
+    ptr: *T,
 }
 
 impl[T] MutElem[T] {
     pub fn set(self, sink val: T) {
-        __mem_drop_in_place[T](self.ptr, 0usize)
-        __mem_write[T](self.ptr, 0usize, move val)
+        __ptr_drop_in_place[T](self.ptr, 0usize)
+        __ptr_write[T](self.ptr, 0usize, move val)
     }
 }
 
 impl[T: Copyable] MutElem[T] {
     pub fn get(self) -> T {
-        let v = __mem_read[T](self.ptr, 0usize)
+        let v = __ptr_read[T](self.ptr, 0usize)
         let c = v.copy()
         __mem_forget[T](move v)
         c
@@ -26,7 +26,7 @@ impl[T: Copyable] MutElem[T] {
 
 // Second-class borrowed slice iterator.
 pub type SliceIter[T] {
-    ptr: usize,
+    ptr: *T,
     idx: usize,
     len: usize,
 }
@@ -43,7 +43,7 @@ impl[T: Copyable] Iter for SliceIter[T] {
         if self.idx >= self.len {
             return None
         }
-        let v = __mem_read[T](self.ptr, self.idx)
+        let v = __ptr_read[T](self.ptr, self.idx)
         let c = v.copy()
         __mem_forget[T](move v)
         self.idx += 1usize
@@ -53,7 +53,7 @@ impl[T: Copyable] Iter for SliceIter[T] {
 
 // Second-class reverse slice iterator.
 pub type SliceRevIter[T] {
-    ptr: usize,
+    ptr: *T,
     start: usize,
     end: usize,
 }
@@ -65,7 +65,7 @@ impl[T: Copyable] Iter for SliceRevIter[T] {
             return None
         }
         self.end -= 1usize
-        let v = __mem_read[T](self.ptr, self.end)
+        let v = __ptr_read[T](self.ptr, self.end)
         let c = v.copy()
         __mem_forget[T](move v)
         Some(c)
@@ -74,7 +74,7 @@ impl[T: Copyable] Iter for SliceRevIter[T] {
 
 // Second-class mutable slice iterator yielding `MutElem[T]`.
 pub type SliceMutIter[T] {
-    ptr: usize,
+    ptr: *T,
     idx: usize,
     len: usize,
 }
@@ -85,8 +85,7 @@ impl[T] Iter for SliceMutIter[T] {
         if self.idx >= self.len {
             return None
         }
-        let elem_sz = __mem_size_of[T]()
-        let ep = self.ptr + self.idx * elem_sz
+        let ep = __ptr_offset[T](self.ptr, self.idx)
         self.idx += 1usize
         Some(MutElem[T](ptr: ep))
     }
@@ -94,7 +93,7 @@ impl[T] Iter for SliceMutIter[T] {
 
 // First-class owning list iterator; drops any unconsumed elements on `Drop`.
 pub type ListIntoIter[T] {
-    ptr: usize,
+    ptr: *T,
     start: usize,
     end: usize,
     cap: usize,
@@ -123,9 +122,9 @@ impl[T] Iter for ListIntoIter[T] {
         }
         if self.reversed {
             self.end -= 1usize
-            Some(__mem_read[T](self.ptr, self.end))
+            Some(__ptr_read[T](self.ptr, self.end))
         } else {
-            let v = __mem_read[T](self.ptr, self.start)
+            let v = __ptr_read[T](self.ptr, self.start)
             self.start += 1usize
             Some(v)
         }
@@ -137,11 +136,11 @@ impl[T] Drop for ListIntoIter[T] {
         if self.cap > 0usize {
             var i = self.start
             while i < self.end {
-                __mem_drop_in_place[T](self.ptr, i)
+                __ptr_drop_in_place[T](self.ptr, i)
                 i += 1usize
             }
-            __mem_dealloc[T](self.ptr, self.cap)
-            self.ptr = 0usize
+            __ptr_dealloc[T](self.ptr, self.cap)
+            self.ptr = Ptr[T].null()
             self.start = 0usize
             self.end = 0usize
             self.cap = 0usize

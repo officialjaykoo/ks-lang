@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use inkwell::context::Context;
-use inkwell::values::BasicValueEnum;
+use inkwell::values::{BasicValue, BasicValueEnum};
 use inkwell::IntPredicate;
 
 use ks_sema::{HirBlock, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirStmt, Ty};
@@ -80,13 +80,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             if self.hir.ty_needs_drop(&target.ty) {
                 self.emit_drop_in_place(ptr, &target.ty)?;
             }
-            self.builder.build_store(ptr, rhs).map_err(b_err)?;
+            let st = self.builder.build_store(ptr, rhs).map_err(b_err)?;
+            self.attach_place_alias_md(st, target);
             return Ok(());
         }
         let ptr = self.lower_place_ptr(target)?;
         let rhs = self.lower_expr(value)?.unwrap();
         let lty = self.lower_ty(&target.ty);
         let cur = self.builder.build_load(lty, ptr, "cur").map_err(b_err)?;
+        if let Some(iv) = cur.as_instruction_value() {
+            self.attach_place_alias_md(iv, target);
+        }
         let next: BasicValueEnum<'ctx> = if target.ty.is_float() {
             let l = cur.into_float_value();
             let r = rhs.into_float_value();
@@ -120,7 +124,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         } else {
             unreachable!()
         };
-        self.builder.build_store(ptr, next).map_err(b_err)?;
+        let st = self.builder.build_store(ptr, next).map_err(b_err)?;
+        self.attach_place_alias_md(st, target);
         Ok(())
     }
 

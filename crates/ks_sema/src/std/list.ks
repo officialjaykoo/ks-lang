@@ -1,19 +1,19 @@
 pub type List[T] {
-    ptr: usize,
+    ptr: *T,
     len: usize,
     cap: usize,
 }
 
 impl[T] List[T] {
     pub fn new() -> List[T] {
-        List[T](ptr: 0usize, len: 0usize, cap: 0usize)
+        List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)
     }
 
     pub fn with_capacity(cap: usize) -> List[T] {
         if cap == 0usize {
-            return List[T](ptr: 0usize, len: 0usize, cap: 0usize)
+            return List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)
         }
-        let p = __mem_alloc[T](cap)
+        let p = __ptr_alloc[T](cap)
         List[T](ptr: p, len: 0usize, cap: cap)
     }
 
@@ -30,15 +30,15 @@ impl[T] List[T] {
     }
 
     pub fn as_slice(self) -> Slice[T] {
-        __slice_from_parts[T](self.ptr, self.len)
+        __slice_from_raw[T](self.ptr, self.len)
     }
 
     pub fn as_slice_mut(inout self) -> SliceMut[T] {
-        __slice_mut_from_parts[T](self.ptr, self.len)
+        __slice_mut_from_raw[T](self.ptr, self.len)
     }
 
     pub fn as_ptr(self) -> *T {
-        Ptr[T].from_addr(self.ptr)
+        self.ptr
     }
 
     pub fn reserve(inout self, additional: usize) {
@@ -55,9 +55,9 @@ impl[T] List[T] {
             new_cap = needed
         }
         if self.cap == 0usize {
-            self.ptr = __mem_alloc[T](new_cap)
+            self.ptr = __ptr_alloc[T](new_cap)
         } else {
-            self.ptr = __mem_realloc[T](self.ptr, self.cap, new_cap)
+            self.ptr = __ptr_realloc[T](self.ptr, self.cap, new_cap)
         }
         self.cap = new_cap
     }
@@ -68,9 +68,9 @@ impl[T] List[T] {
             new_cap = 4usize
         }
         if self.cap == 0usize {
-            self.ptr = __mem_alloc[T](new_cap)
+            self.ptr = __ptr_alloc[T](new_cap)
         } else {
-            self.ptr = __mem_realloc[T](self.ptr, self.cap, new_cap)
+            self.ptr = __ptr_realloc[T](self.ptr, self.cap, new_cap)
         }
         self.cap = new_cap
     }
@@ -79,7 +79,7 @@ impl[T] List[T] {
         if self.len == self.cap {
             self.grow()
         }
-        __mem_write[T](self.ptr, self.len, move val)
+        __ptr_write[T](self.ptr, self.len, move val)
         self.len += 1usize
     }
 
@@ -88,15 +88,15 @@ impl[T] List[T] {
             return None
         }
         self.len -= 1usize
-        Some(__mem_read[T](self.ptr, self.len))
+        Some(__ptr_read[T](self.ptr, self.len))
     }
 
     pub fn set(inout self, idx: usize, sink val: T) {
         if idx >= self.len {
             __abort()
         }
-        __mem_drop_in_place[T](self.ptr, idx)
-        __mem_write[T](self.ptr, idx, move val)
+        __ptr_drop_in_place[T](self.ptr, idx)
+        __ptr_write[T](self.ptr, idx, move val)
     }
 
     pub fn insert(inout self, idx: usize, sink val: T) {
@@ -108,12 +108,11 @@ impl[T] List[T] {
         }
         let tail_len = self.len - idx
         if tail_len > 0usize {
-            let elem_sz = __mem_size_of[T]()
-            let src = self.ptr + idx * elem_sz
-            let dst = self.ptr + (idx + 1usize) * elem_sz
-            __mem_copy[T](src, dst, tail_len)
+            let src = __ptr_offset[T](self.ptr, idx)
+            let dst = __ptr_offset[T](self.ptr, idx + 1usize)
+            __ptr_copy[T](src, dst, tail_len)
         }
-        __mem_write[T](self.ptr, idx, move val)
+        __ptr_write[T](self.ptr, idx, move val)
         self.len += 1usize
     }
 
@@ -121,13 +120,12 @@ impl[T] List[T] {
         if idx >= self.len {
             __abort()
         }
-        let val = __mem_read[T](self.ptr, idx)
+        let val = __ptr_read[T](self.ptr, idx)
         let tail_len = self.len - idx - 1usize
         if tail_len > 0usize {
-            let elem_sz = __mem_size_of[T]()
-            let src = self.ptr + (idx + 1usize) * elem_sz
-            let dst = self.ptr + idx * elem_sz
-            __mem_copy[T](src, dst, tail_len)
+            let src = __ptr_offset[T](self.ptr, idx + 1usize)
+            let dst = __ptr_offset[T](self.ptr, idx)
+            __ptr_copy[T](src, dst, tail_len)
         }
         self.len -= 1usize
         val
@@ -138,10 +136,10 @@ impl[T] List[T] {
             __abort()
         }
         let last_idx = self.len - 1usize
-        let val = __mem_read[T](self.ptr, idx)
+        let val = __ptr_read[T](self.ptr, idx)
         if idx != last_idx {
-            let last_val = __mem_read[T](self.ptr, last_idx)
-            __mem_write[T](self.ptr, idx, move last_val)
+            let last_val = __ptr_read[T](self.ptr, last_idx)
+            __ptr_write[T](self.ptr, idx, move last_val)
         }
         self.len -= 1usize
         val
@@ -154,10 +152,10 @@ impl[T] List[T] {
         if i == j {
             return
         }
-        let a = __mem_read[T](self.ptr, i)
-        let b = __mem_read[T](self.ptr, j)
-        __mem_write[T](self.ptr, i, move b)
-        __mem_write[T](self.ptr, j, move a)
+        let a = __ptr_read[T](self.ptr, i)
+        let b = __ptr_read[T](self.ptr, j)
+        __ptr_write[T](self.ptr, i, move b)
+        __ptr_write[T](self.ptr, j, move a)
     }
 
     pub fn truncate(inout self, new_len: usize) {
@@ -166,7 +164,7 @@ impl[T] List[T] {
         }
         var i = new_len
         while i < self.len {
-            __mem_drop_in_place[T](self.ptr, i)
+            __ptr_drop_in_place[T](self.ptr, i)
             i += 1usize
         }
         self.len = new_len
@@ -182,13 +180,13 @@ impl[T] List[T] {
         }
         if self.len == 0usize {
             if self.cap > 0usize {
-                __mem_dealloc[T](self.ptr, self.cap)
-                self.ptr = 0usize
+                __ptr_dealloc[T](self.ptr, self.cap)
+                self.ptr = Ptr[T].null()
                 self.cap = 0usize
             }
             return
         }
-        self.ptr = __mem_realloc[T](self.ptr, self.cap, self.len)
+        self.ptr = __ptr_realloc[T](self.ptr, self.cap, self.len)
         self.cap = self.len
     }
 
@@ -211,7 +209,7 @@ impl[T: Copyable] List[T] {
         if idx >= self.len {
             return None
         }
-        let v = __mem_read[T](self.ptr, idx)
+        let v = __ptr_read[T](self.ptr, idx)
         let cloned = v.copy()
         __mem_forget[T](move v)
         Some(cloned)
@@ -236,7 +234,7 @@ impl[T: Copyable] Index for List[T] {
         if idx >= self.len {
             __abort()
         }
-        let v = __mem_read[T](self.ptr, idx)
+        let v = __ptr_read[T](self.ptr, idx)
         let cloned = v.copy()
         __mem_forget[T](move v)
         cloned
@@ -248,11 +246,11 @@ impl[T] Drop for List[T] {
         if self.cap > 0usize {
             var i: usize = 0usize
             while i < self.len {
-                __mem_drop_in_place[T](self.ptr, i)
+                __ptr_drop_in_place[T](self.ptr, i)
                 i += 1usize
             }
-            __mem_dealloc[T](self.ptr, self.cap)
-            self.ptr = 0usize
+            __ptr_dealloc[T](self.ptr, self.cap)
+            self.ptr = Ptr[T].null()
             self.len = 0usize
             self.cap = 0usize
         }
@@ -264,7 +262,7 @@ impl[T: Copyable] Copyable for List[T] {
         var out = List[T].with_capacity(self.len)
         var i: usize = 0usize
         while i < self.len {
-            let v = __mem_read[T](self.ptr, i)
+            let v = __ptr_read[T](self.ptr, i)
             let cloned = v.copy()
             __mem_forget[T](move v)
             out.push(move cloned)

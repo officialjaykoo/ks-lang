@@ -56,7 +56,7 @@ Problem 12 (`aliasing kernel`) is the one KS-Lang is designed to win. Its concre
 | --- | --- | --- |
 | 0 | 1–3, 7, 12 (Rust-best and Rust-safe) | Harness runs, outputs match, CSV written. No KS-Lang yet. |
 | 1 | 1–3 | Each problem at least 0.9x Rust-safe |
-| 2 | 1–14 | Geomean at least 0.95x Rust-safe; problem 12 at least 1.1x; none below 0.8x |
+| 2 | 1–14 | Geomean at least 1.0x Rust-safe; problem 12 at least 1.1x; none below 0.9x |
 | 3 | 1–14 | Geomean at least 1.0x Rust-safe; data-parallel problems (2, 7, 8, 9) geomean at least 1.2x; none below 0.9x |
 | 4–5 | 1–14 | No problem gets slower than its stage 3 result by more than 3% |
 
@@ -71,7 +71,7 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 9 (`par-sort`):** `60,000,000` pseudo-random `u64` keys (SplitMix64, 256-bucket top-byte radix histogram + scatter + per-bucket sort; ~1.15 s for `Rust-safe` 1t).
 - **Problem 10 (`binary-trees`):** `20` (calibrated to 1–3 s/run; ~1.85 s for `Rust-safe` 1t using `bumpalo::Bump` + `rayon`, ~1.57 s for KS 1t).
 - **Problem 11 (`graph-bfs`):** `1500000 10` (`1,500,000`-node deterministic CSR graph, avg degree `7.5`, `10` level-synchronous BFS traversals; ~2.52 s for `Rust-safe` 1t, ~2.84 s for KS 1t).
-- **Problem 12 (`aliasing-kernel`):** `125` iterations × `8` independent graphs (`1,000` total graph-iterations, `100,000` nodes, `400,000` edges per graph = `400M` edge relaxations; ~2.16 s for idiomatic `Rust-safe` 1t, ~1.30 s for `Rust-best` 8t).
+- **Problem 12 (`aliasing-kernel`):** `125` iterations × `8` independent graphs (`1,000` total graph-iterations, `100,000` nodes, `400,000` edges per graph = `400M` edge relaxations; ~2.21 s for idiomatic `Rust-safe` 1t, ~2.12 s for KS 1t, ~1.38 s for `Rust-best` 6t).
 - **Problem 13 (`thread-contention`):** `15,000,000` outer ops (`16` `AtomicI64::fetch_add` + `1` `Mutex<HashMap<i64, i64>>` update per op across `1024` keys; ~1.24 s for `Rust-safe` 1t).
 - **Problem 14 (`arc-contention`):** `150,000,000` `Arc` clone + payload read + drop ops across `1` and `8` threads (~1.28 s for `Rust-safe` 1t, ~6.61 s for `Rust-safe` 8t).
 
@@ -92,9 +92,9 @@ Multi-thread policy: from `791f037` onward, multi-thread runs use **6 threads** 
 | 9 | par-sort | **0.5681×** | `41c5dcf` | **0.8843×** (8t) | `41c5dcf` | `<0.9×` (1t, 8t), data-parallel |
 | 10 | binary-trees | **1.1754×** | `791f037` | **1.5062×** (6t) | `791f037` | PASS |
 | 11 | graph-bfs | **0.8863×** | `791f037` | 0.9362× (6t) | `791f037` | `<0.9×` (1t NOISY) |
-| 12 | aliasing-kernel | 0.9911× | `8dd3a0f` | **0.6517×** (8t) | `8dd3a0f` | `<1.1×` target; `<0.9×` (8t NOISY) |
+| 12 | aliasing-kernel | **1.0415×** | `e9d188b` | 0.9761× (6t) | `e9d188b` | `<1.1×` target (faster than `Rust-best` 1t) |
 | 13 | thread-contention | 0.9985× | `41c5dcf` | **0.8683×** (8t) | `41c5dcf` | `<0.9×` (8t) |
 | 14 | arc-contention | 1.0057× | `f2f3620` | 1.0302× (8t) | `f2f3620` | OK |
 
-- **1-thread geomean (all 14):** **`0.9733×`** (passes Stage-2 `0.95×` gate; Stage-3 target `>= 1.0×`).
+- **1-thread geomean (all 14):** **`0.9768×`** (target `>= 1.0×`).
 - **Data-parallel (2, 7, 8, 9) geomean:** `0.8782×` (1t) / `0.9025×` (8t) (Stage-3 target `>= 1.2×`).

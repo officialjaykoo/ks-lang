@@ -253,11 +253,12 @@ try {
         } else {
             # Single-threaded interleaved run (1t)
             $bArg1 = if ($s.ParallelMode -eq "arg") { "$($s.BenchArg) 1" } else { $s.BenchArg }
-            $res1 = Invoke-InterleavedBench "$name-1t" "$safeExe $bArg1" $(if ($ksExe) { "$ksExe $bArg1" } else { $null }) $null 1 $s.ParallelMode
+            $res1 = Invoke-InterleavedBench "$name-1t" "$safeExe $bArg1" $(if ($ksExe) { "$ksExe $bArg1" } else { $null }) $(if ($bestExe) { "$bestExe $bArg1" } else { $null }) 1 $s.ParallelMode
             $ks1Str = if ($null -ne $res1.KsMed) { $res1.KsMed.ToString("F6", $inv) } else { "" }
+            $best1Str = if ($null -ne $res1.BestMed) { $res1.BestMed.ToString("F6", $inv) } else { "" }
             $safe1Str = $res1.SafeMed.ToString("F6", $inv)
             $ratio1Str = if ($null -ne $res1.Ratio) { $res1.Ratio.ToString("F4", $inv) } else { "" }
-            $row1 = "$date,$commit,$name-1t,$bArg1,$ks1Str,,$safe1Str,$ratio1Str,$safe1Str,$ratio1Str,$ksCompStr,$rsCompStr,$ksSizeStr,$rsSizeStr"
+            $row1 = "$date,$commit,$name-1t,$bArg1,$ks1Str,$best1Str,$safe1Str,$ratio1Str,$safe1Str,$ratio1Str,$ksCompStr,$rsCompStr,$ksSizeStr,$rsSizeStr"
             Add-Content -Path $csvPath -Value $row1 -Encoding UTF8
             Write-Host "CSV(1t): $row1"
 

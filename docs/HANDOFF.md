@@ -4,20 +4,18 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 2, fix plan part 2 (`Region` 512 B geometric chunking, `graph-bfs` `List[AtomicI64]` parity, and 1t/6t rerun of 10 & 11) is DONE (2026-12-18; Stage 2 is closed!).**
-  - **`Region` chunk sizing (`crates/ks_sema/src/std/region.ks`, `tests/stage2_region_pool.rs`, `docs/guide/21-regions-and-pools.md`):**
-    - Changed `Region.bump_alloc` initial chunk from `64 KB` (forced `64 B` over-aligned) to **`512 B` with geometric doubling** (`512 -> 1024 -> 2048 -> ...`, matching `bumpalo`) and `chunk_align = max(16, align)` so `align <= 16` hits the direct `malloc` fast path (Windows UCRT LFH / glibc tcache) instead of contending on the process heap lock across threads. Zero C-runtime/TLS state, zero retained memory after exit.
-    - Added `region_small_initial_chunk_and_geometric_growth` in `stage2_region_pool.rs`; all 8 related tests (`stage2_region_pool` 6, `doc_examples` 2) pass.
-  - **Problem 11 `graph-bfs` parity (`bench/graph-bfs/ks/graph-bfs.ks`, zero compiler changes):**
-    - Replaced `Pool[AtomicI64]` + `dist_handles` with direct `List[AtomicI64]` (enabled by Part 1's zero-copy `List` place indexing), matching Rust-safe's `Vec<AtomicI64>` layout identically.
-  - **Multi-thread benchmark policy (`bench/run.ps1`, `docs/BENCH.md`):**
-    - Switched default multi-thread count from `8` (logical) to **`6`** (1 per physical core on `i3-1315U`).
-  - **Headline Stage-2 gate summary (all 14 problems, latest recorded numbers):**
-    - **1-thread geomean (all 14):** **`0.9733×`** (up from `0.8922×`; **passes Stage-2 `0.95×` gate**; Stage-3 target `>= 1.0×`).
-    - **Data-parallel (2, 7, 8, 9) geomean:** `0.8782×` (1t) / `0.9025×` (8t) (Stage-3 target `>= 1.2×`).
-    - **Problem 10 (`binary-trees`, `20`):** **`1.1754×`** (1t) / **`1.5062×`** (6t [NOISY], min `0.477s` vs `0.586s`).
-    - **Problem 11 (`graph-bfs`, `1500000 10`):** **`0.8863×`** (1t [NOISY]) / **`0.9362×`** (6t [NOISY]).
-    - **Below `0.9×` floor (1t):** `#1 n-body` (`0.8414×`), `#9 par-sort` (`0.5681×`), `#11 graph-bfs` (`0.8863×` [NOISY]).
+- **Stage 3, milestone 1 (alias information & pointer provenance in codegen) is DONE (2026-12-18).**
+  - **Provenance-preserving `*T` containers & views (`ks_sema/src/{hir.rs,check/intrinsics.rs}`, `ks_sema/src/std/{list,box,core,iter,iter_containers,bytes_string,fmt,sort}.ks`, `ks_codegen/src/lower/{alloc,exprs}.rs`):**
+    - Added provenance-preserving prelude intrinsics (`__ptr_alloc/realloc/dealloc/read/write/drop_in_place/copy/copy_nonoverlapping/offset`, `__slice_*_raw`, `__str_*_raw`), switched `List[T]`, `Box[T]`, `MutElem[T]`, `SliceIter[T]`, `SliceRevIter[T]`, `SliceMutIter[T]`, `ListIntoIter[T]`, `Bytes`, and `String` to real LLVM `ptr` (`*T`) instead of `usize`, eliminated `inttoptr` in `List[T]` `lower_place_ptr` and `__ks_dealloc`'s `aligned_free`, and added `noalias` return attribute on `__ks_alloc`.
+  - **Proven-exclusive alias facts (`ks_codegen/src/lower/{mod,exprs,control}.rs`, `tests/stage2_heap.rs`):**
+    - Updated `ty_can_alias` so owned prelude containers (`List`, `Box`, `Bytes`, `String`, `Map`, `Set`, `Pool`) retain `noalias` on `inout`/`let` params while raw `*T`, `Slice`/`SliceMut`, `Str`, `Region`/`RegionBox`, `Rc`/`Arc`, and interior-mutable types never get `noalias`.
+    - Emitted LLVM scoped `!alias.scope` / `!noalias` metadata on element loads/stores through non-reassigned `List[T]` parameters in non-C-ABI, non-exported, non-shared-ref functions. Verified in `stage3_alias_provenance_and_scoped_noalias_ir` (`@axpy_lists` has `noalias` params, `!alias.scope`/`!noalias`, zero `inttoptr`, zero `vector.memcheck`; `@slice_axpy` and `@ks_raw_axpy` have no static `noalias`, and `@ks_raw_axpy` emits `vector.memcheck`). All 27 related tests pass.
+  - **Problem 12 (`aliasing-kernel`) iterator parity & rerun (`bench/aliasing-kernel/ks/aliasing-kernel.ks`, `bench/run.ps1`, `docs/BENCH.md`):**
+    - Switched KS to `for e in edges.iter()` and `for n in nodes.iter()` (matching Rust-safe).
+    - **1t:** KS `2.118 s` (min `2.082`, σ `1.1%`) vs Rust-safe `2.206 s` (min `2.146`, σ `1.4%`; `Rust-best` `2.203 s`) -> **`1.0415×`** (faster than `Rust-best` too!).
+    - **6t [NOISY]:** KS `1.409 s` (min `1.282`, σ `8.8%`) vs Rust-safe `1.375 s` (min `1.268`, σ `5.6%`; `Rust-best` `1.380 s`) -> **`0.9761×`**.
+    - **1-thread geomean (all 14):** **`0.9768×`** (target `>= 1.0×`; corrected `BENCH.md` to remove the `0.95×` wording).
+  - **Problem 10 compile-time check:** Confirmed NOT a compiler regression — warm `binary-trees` builds take `0.247–0.259 s`; the ~1.5 s first build right after `cargo build --release -p ksc` is cold-cache / Windows Defender scanning the newly written `ksc.exe`.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps (Stage 3)
@@ -38,6 +36,22 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Stage 3, milestone 1 — pointer provenance, scoped alias metadata, and Problem 12 rerun
+- **Eliminated `ptrtoint`/`inttoptr` round trips (`ks_sema/src/{hir.rs,check/intrinsics.rs}`, `std/{list,box,core,iter,iter_containers,bytes_string,fmt,sort}.ks`, `ks_codegen/src/lower/{alloc,exprs}.rs`):**
+  - Replaced `usize` backing pointers in `List[T]`, `Box[T]`, `MutElem[T]`, `SliceIter[T]`, `SliceRevIter[T]`, `SliceMutIter[T]`, `ListIntoIter[T]`, `Bytes`, and `String` with `*T` (LLVM `ptr`) using new provenance-preserving `__ptr_*`, `__slice_*_raw`, and `__str_*_raw` intrinsics.
+  - Added `noalias` return attribute on `__ks_alloc`, replaced `ptrtoint`/`inttoptr` in `__ks_dealloc` `aligned_free` with `inbounds gep i8, p, -8`, and loaded `ptr` directly in `List[T]` `lower_place_ptr`.
+  - Remaining `inttoptr` sites (all intentional): zero-size dangling aligned pointer (`inttoptr align to ptr`), over-aligned bitmask rounding in `__ks_alloc` (`align > 16`), explicit user `Ptr.from_addr`, opaque `usize` handles in `Rc`/`Arc`/`Region`/`Pool`/`Map`/`sort`/OS sync/atomic/thread handles (`std/rc.ks`, `region.ks`, `pool.ks`, `map_set.ks`, `sort.ks`, `sync.ks`).
+- **Proven-exclusive alias facts (`ks_codegen/src/lower/{mod,exprs,control}.rs`, `tests/stage2_heap.rs`):**
+  - Updated `ty_can_alias` so owned prelude containers (`List`, `Box`, `Bytes`, `String`, `Map`, `Set`, `Pool`) retain `noalias` on `inout`/`let` params while raw `*T`, `Slice`/`SliceMut`, `Str`, `Region`/`RegionBox`, `Rc`/`Arc`, and interior-mutable types do not.
+  - Added scoped `!alias.scope` / `!noalias` metadata on element loads/stores through non-reassigned `List[T]` parameters in non-C-ABI, non-exported, non-shared-ref functions. Added `stage3_alias_provenance_and_scoped_noalias_ir`; all 27 related tests (`stage2_heap`, `stage2_closures_iter`, `stage2_unsafe_ffi`, `stage2_region_pool`) pass.
+- **Problem 10 compile-time check:** Warm `binary-trees` compiles take `0.247–0.259 s` (not a compiler regression; ~1.5 s first build after rebuilding `ksc.exe` is OS/AV cold-start).
+- **Problem 12 (`aliasing-kernel`) iterator parity & rerun (`13th Gen Intel(R) Core(TM) i3-1315U`, 1t & 6t, `hyperfine --warmup 3 --runs 10`, interleaved, 15 s cool-down, byte-exact, 78 runs):**
+  - Switched `aliasing-kernel.ks` to `for e in edges.iter()` and `for n in nodes.iter()` (matching Rust-safe).
+  - **1t:** KS `2.118 s` (min `2.082`, σ `1.1%`) vs Rust-safe `2.206 s` (min `2.146`, σ `1.4%`; `Rust-best` `2.203 s`) -> **`1.0415×`** (faster than `Rust-best` `1.0402×`).
+  - **6t [NOISY]:** KS `1.409 s` (min `1.282`, σ `8.8%`) vs Rust-safe `1.375 s` (min `1.268`, σ `5.6%`; `Rust-best` `1.380 s`) -> **`0.9761×`**.
+  - Compile / stripped size: KS `1.535 s` (cold `ksc.exe`) / `22,016 B` (`0.07×`) vs Rust-safe `3.595 s` / `330,752 B`.
+  - Updated `docs/BENCH.md` (corrected Stage-2 target to `geomean >= 1.0x`, removed `0.95x`, updated Problem 12 row -> 1t geomean `0.9768×`).
 
 ### 2026-12-18: Stage 2, fix plan part 2 — `Region` 512 B geometric chunking, `graph-bfs` `List[AtomicI64]` parity, and 1t/6t rerun of 10 & 11
 - **`Region` allocation design (`crates/ks_sema/src/std/region.ks`, `tests/stage2_region_pool.rs`, `docs/guide/21-regions-and-pools.md`):**
