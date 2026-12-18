@@ -115,6 +115,10 @@ pub fn build_module<'ctx>(
     g_argv.set_linkage(Linkage::Private);
     g_argv.set_initializer(&ptr_t.const_null());
 
+    let g_hash_seed = module.add_global(i64_t, None, "__ks_hash_seed");
+    g_hash_seed.set_linkage(Linkage::Private);
+    g_hash_seed.set_initializer(&i64_t.const_int(0x2d358dccaa6c78a5u64, false));
+
     // Build LLVM struct and enum types
     let llvm_types = types::build_llvm_types(ctx, hir);
 
@@ -227,6 +231,7 @@ pub fn build_module<'ctx>(
         os_write,
         g_argc,
         g_argv,
+        g_hash_seed,
         fmt_f64: None,
         fmt_i64: None,
         fmt_i64_inline: None,
@@ -257,6 +262,7 @@ pub fn build_module<'ctx>(
         printf,
         g_argc,
         g_argv,
+        g_hash_seed,
         test_mode,
     )?;
 
@@ -293,6 +299,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) os_write: FunctionValue<'ctx>,
     pub(super) g_argc: GlobalValue<'ctx>,
     pub(super) g_argv: GlobalValue<'ctx>,
+    pub(super) g_hash_seed: GlobalValue<'ctx>,
     pub(super) fmt_f64: Option<PointerValue<'ctx>>,
     pub(super) fmt_i64: Option<PointerValue<'ctx>>,
     pub(super) fmt_i64_inline: Option<PointerValue<'ctx>>,

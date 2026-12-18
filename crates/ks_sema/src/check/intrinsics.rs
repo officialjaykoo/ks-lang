@@ -47,6 +47,8 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__ctz_u32"
             | "__mem_read_u64_unaligned"
             | "__io_write_bytes"
+            | "__hash_seed"
+            | "__folded_mul_u64"
     )
 }
 
@@ -332,6 +334,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 HirCallee::Builtin(Builtin::IoWriteBytes),
                 vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
                 Ty::Unit,
+            ),
+            "__hash_seed" => (HirCallee::Builtin(Builtin::HashSeed), vec![], Ty::U64),
+            "__folded_mul_u64" => (
+                HirCallee::Builtin(Builtin::FoldedMulU64),
+                vec![(ParamConv::Let, Ty::U64), (ParamConv::Let, Ty::U64)],
+                Ty::U64,
             ),
             _ => unreachable!(),
         };

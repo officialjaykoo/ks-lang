@@ -1,6 +1,7 @@
 param(
-    [string[]]$Problems = @("nbody", "spectral-norm", "fannkuch-redux", "k-nucleotide", "fasta-revcomp", "json", "mandelbrot", "aliasing-kernel"),
-    [int]$Runs = 10
+    [string[]]$Problems = @("nbody", "spectral-norm", "fannkuch-redux", "k-nucleotide", "k-nucleotide-defaults", "fasta-revcomp", "json"),
+    [int]$Runs = 10,
+    [int]$CooldownSeconds = 15
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,19 +27,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "cargo build bench workspace failed" }
 
     $specs = @{
-        "nbody"           = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt"; UsesRayon = $false; HasBest = $true }
-        "spectral-norm"   = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt"; UsesRayon = $true; HasBest = $true }
-        "fannkuch-redux"  = @{ BenchArg = "12"; CheckArg = "7"; Expected = "bench\fannkuch-redux\expected.txt"; UsesRayon = $true; HasBest = $true }
-        "k-nucleotide"    = @{ BenchArg = "bench/k-nucleotide/input_25m.fasta"; CheckArg = "bench/k-nucleotide/input_25k.fasta"; Expected = $null; UsesRayon = $false; HasBest = $false }
-        "fasta-revcomp"   = @{ BenchArg = "25000000"; CheckArg = "1000"; Expected = $null; UsesRayon = $false; HasBest = $false }
-        "json"            = @{ BenchArg = "bench/json/input_500k.json 10"; CheckArg = "bench/json/input_1k.json 1"; Expected = $null; UsesRayon = $false; HasBest = $false }
-        "mandelbrot"      = @{ BenchArg = "16000"; CheckArg = "200"; Expected = "bench\mandelbrot\expected.pbm"; UsesRayon = $true; HasBest = $true }
-        "aliasing-kernel" = @{ BenchArg = "1000"; CheckArg = "1000"; Expected = $null; UsesRayon = $false; HasBest = $true }
+        "nbody"                 = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt"; UsesRayon = $false; HasBest = $true; KsDir = "nbody"; RustPkg = "nbody-rust-safe"; RustMain = "nbody\rust_safe\src\main.rs" }
+        "spectral-norm"         = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt"; UsesRayon = $true; HasBest = $true; KsDir = "spectral-norm"; RustPkg = "spectral-norm-rust-safe"; RustMain = "spectral-norm\rust_safe\src\main.rs" }
+        "fannkuch-redux"        = @{ BenchArg = "12"; CheckArg = "7"; Expected = "bench\fannkuch-redux\expected.txt"; UsesRayon = $true; HasBest = $true; KsDir = "fannkuch-redux"; RustPkg = "fannkuch-redux-rust-safe"; RustMain = "fannkuch-redux\rust_safe\src\main.rs" }
+        "k-nucleotide"          = @{ BenchArg = "bench/k-nucleotide/input_25m.fasta"; CheckArg = "bench/k-nucleotide/input_25k.fasta"; Expected = $null; UsesRayon = $false; HasBest = $false; KsDir = "k-nucleotide"; RustPkg = "k-nucleotide-rust-safe"; RustMain = "k-nucleotide\rust_safe\src\main.rs" }
+        "k-nucleotide-defaults" = @{ BenchArg = "bench/k-nucleotide/input_25m.fasta"; CheckArg = "bench/k-nucleotide/input_25k.fasta"; Expected = $null; UsesRayon = $false; HasBest = $false; KsDir = "k-nucleotide"; RustPkg = "k-nucleotide-rust-std"; RustMain = "k-nucleotide\rust_std\src\main.rs" }
+        "fasta-revcomp"         = @{ BenchArg = "25000000"; CheckArg = "1000"; Expected = $null; UsesRayon = $false; HasBest = $false; KsDir = "fasta-revcomp"; RustPkg = "fasta-revcomp-rust-safe"; RustMain = "fasta-revcomp\rust_safe\src\main.rs" }
+        "json"                  = @{ BenchArg = "bench/json/input_500k.json 10"; CheckArg = "bench/json/input_1k.json 1"; Expected = $null; UsesRayon = $false; HasBest = $false; KsDir = "json"; RustPkg = "json-rust-safe"; RustMain = "json\rust_safe\src\main.rs" }
+        "mandelbrot"            = @{ BenchArg = "16000"; CheckArg = "200"; Expected = "bench\mandelbrot\expected.pbm"; UsesRayon = $true; HasBest = $true; KsDir = "mandelbrot"; RustPkg = "mandelbrot-rust-safe"; RustMain = "mandelbrot\rust_safe\src\main.rs" }
+        "aliasing-kernel"       = @{ BenchArg = "1000"; CheckArg = "1000"; Expected = $null; UsesRayon = $false; HasBest = $true; KsDir = "aliasing-kernel"; RustPkg = "aliasing-kernel-rust-safe"; RustMain = "aliasing-kernel\rust_safe\src\main.rs" }
     }
 
-    # Auto-generate large deterministic benchmark inputs if missing
     $fastaExe = Join-Path $PSScriptRoot "target\release\fasta-revcomp-rust-safe.exe"
-    if ($Problems -contains "k-nucleotide") {
+    if (($Problems -contains "k-nucleotide") -or ($Problems -contains "k-nucleotide-defaults")) {
         if (-not (Test-Path "bench\k-nucleotide\input_25k.fasta")) {
             Write-Host "Generating bench/k-nucleotide/input_25k.fasta..."
             Start-Process -FilePath $fastaExe -ArgumentList "25000","fasta" -NoNewWindow -Wait -RedirectStandardOutput "bench\k-nucleotide\input_25k.fasta"
@@ -63,9 +64,6 @@ try {
     $resultsDir = Join-Path $PSScriptRoot "results"
     New-Item -ItemType Directory -Force -Path $resultsDir | Out-Null
     $csvPath = Join-Path $resultsDir "results.csv"
-    if (-not (Test-Path $csvPath)) {
-        Set-Content -Path $csvPath -Value "date,commit,problem,input_size,ks_s,rust_best_s,rust_safe_s,x_times_rust,rust_safe_1t_s,x_times_rust_1t,ks_compile_s,rust_compile_s,ks_size_bytes,rust_size_bytes" -Encoding UTF8
-    }
 
     $date = (Get-Date).ToString("yyyy-MM-dd")
     $commit = (git rev-parse --short HEAD).Trim()
@@ -102,34 +100,43 @@ try {
         }
     }
 
+    $probIndex = 0
     foreach ($name in $Problems) {
         if (-not $specs.ContainsKey($name)) { throw "Unknown problem: $name" }
-        $s = $specs[$name]
-        $rustBest = Join-Path $PSScriptRoot "target\release\$name-rust-best.exe"
-        $rustSafe = Join-Path $PSScriptRoot "target\release\$name-rust-safe.exe"
-        $rustSafeMain = Join-Path $PSScriptRoot "$name\rust_safe\src\main.rs"
+        if ($probIndex -gt 0 -and $CooldownSeconds -gt 0) {
+            Write-Host "`nCooling down for $CooldownSeconds s before $name..."
+            Start-Sleep -Seconds $CooldownSeconds
+        }
+        $probIndex++
 
-        # Measure Rust-safe release compile time (touch main.rs -> incremental LTO rebuild of target crate)
+        $s = $specs[$name]
+        $ksDir = $s.KsDir
+        $rustPkg = $s.RustPkg
+        $rustBest = Join-Path $PSScriptRoot "target\release\$ksDir-rust-best.exe"
+        $rustSafe = Join-Path $PSScriptRoot "target\release\$rustPkg.exe"
+        $rustSafeMain = Join-Path $PSScriptRoot $s.RustMain
+
+        # Measure Rust-safe release compile time
         (Get-Item $rustSafeMain).LastWriteTime = Get-Date
         $swRust = [System.Diagnostics.Stopwatch]::StartNew()
-        cargo build --release --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") -p "$name-rust-safe" --quiet
+        cargo build --release --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") -p $rustPkg --quiet
         $swRust.Stop()
-        if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $name-rust-safe" }
+        if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $rustPkg" }
         $rustCompileS = $swRust.Elapsed.TotalSeconds
         $rustSize = Get-StrippedSize $rustSafe
 
         # Measure KS-Lang release compile time and stripped size
-        $ksSrc = Join-Path $PSScriptRoot "$name\ks\$name.ks"
-        $ksBin = Join-Path $PSScriptRoot "$name\ks\main.exe"
+        $ksSrc = Join-Path $PSScriptRoot "$ksDir\ks\$ksDir.ks"
+        $ksBin = Join-Path $PSScriptRoot "$ksDir\ks\main.exe"
         $hasKs = $false
         $ksCompileS = $null
         $ksSize = $null
         if (Test-Path $ksSrc) {
-            Write-Host "Building KS-Lang $name via release ksc..."
+            Write-Host "Building KS-Lang $ksDir via release ksc..."
             $swKs = [System.Diagnostics.Stopwatch]::StartNew()
             & $kscExe build $ksSrc -o $ksBin
             $swKs.Stop()
-            if ($LASTEXITCODE -ne 0) { throw "ksc build failed for $name" }
+            if ($LASTEXITCODE -ne 0) { throw "ksc build failed for $ksDir" }
             $ksCompileS = $swKs.Elapsed.TotalSeconds
             $ksSize = Get-StrippedSize $ksBin
             $hasKs = $true
@@ -195,11 +202,33 @@ try {
             $data = Get-Content -Raw $jsonPath | ConvertFrom-Json
             $inv = [System.Globalization.CultureInfo]::InvariantCulture
             $bestStr = if ($bestIdx -ge 0) { ([double]$data.results[$bestIdx].summary.time_wall_clock.median).ToString("F6", $inv) } else { "" }
-            $safeMed = [double]$data.results[$safeIdx].summary.time_wall_clock.median
+
+            $safeSum = $data.results[$safeIdx].summary.time_wall_clock
+            $safeMed = [double]$safeSum.median
+            $safeMin = [double]$safeSum.min
+            $safeStd = [double]$safeSum.stddev
             $safeStr = $safeMed.ToString("F6", $inv)
-            $ksMed = if ($ksIdx -ge 0) { [double]$data.results[$ksIdx].summary.time_wall_clock.median } else { $null }
-            $ksMedStr = if ($null -ne $ksMed) { $ksMed.ToString("F6", $inv) } else { "" }
-            $ratioStr = if ($null -ne $ksMed) { ($safeMed / $ksMed).ToString("F4", $inv) } else { "" }
+
+            $ksMed = $null
+            $ksMin = $null
+            $ksStd = $null
+            $ksMedStr = ""
+            $ratioStr = ""
+            $noisy = $false
+            if ($ksIdx -ge 0) {
+                $ksSum = $data.results[$ksIdx].summary.time_wall_clock
+                $ksMed = [double]$ksSum.median
+                $ksMin = [double]$ksSum.min
+                $ksStd = [double]$ksSum.stddev
+                $ksMedStr = $ksMed.ToString("F6", $inv)
+                $ratioStr = ($safeMed / $ksMed).ToString("F4", $inv)
+                if (($ksStd / $ksMed) -gt 0.05 -or ($safeStd / $safeMed) -gt 0.05) {
+                    $noisy = $true
+                }
+                $noiseTag = if ($noisy) { " [NOISY: sigma > 5%]" } else { "" }
+                Write-Host ("STATS {0}: KS min={1:F3}s med={2:F3}s sigma={3:F3}s ({4:F1}%) | Rust-safe min={5:F3}s med={6:F3}s sigma={7:F3}s ({8:F1}%) | ratio={9}x{10}" -f `
+                    $name, $ksMin, $ksMed, $ksStd, (100.0 * $ksStd / $ksMed), $safeMin, $safeMed, $safeStd, (100.0 * $safeStd / $safeMed), $ratioStr, $noiseTag)
+            }
 
             $safe1tMed = $safeMed
             if ($s.UsesRayon) {

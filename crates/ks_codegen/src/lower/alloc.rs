@@ -872,6 +872,43 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder.position_at_end(done_bb);
                 Ok(None)
             }
+            Builtin::HashSeed => {
+                let seed = self
+                    .builder
+                    .build_load(i64_t, self.g_hash_seed.as_pointer_value(), "hseed")
+                    .map_err(b_err)?;
+                Ok(Some(seed))
+            }
+            Builtin::FoldedMulU64 => {
+                let (l, r) = self.lower_two_ints(args)?;
+                let i128_t = self.ctx.i128_type();
+                let l128 = self
+                    .builder
+                    .build_int_z_extend(l, i128_t, "fm.l")
+                    .map_err(b_err)?;
+                let r128 = self
+                    .builder
+                    .build_int_z_extend(r, i128_t, "fm.r")
+                    .map_err(b_err)?;
+                let prod = self
+                    .builder
+                    .build_int_mul(l128, r128, "fm.p")
+                    .map_err(b_err)?;
+                let lo = self
+                    .builder
+                    .build_int_truncate(prod, i64_t, "fm.lo")
+                    .map_err(b_err)?;
+                let hi128 = self
+                    .builder
+                    .build_right_shift(prod, i128_t.const_int(64, false), false, "fm.hi128")
+                    .map_err(b_err)?;
+                let hi = self
+                    .builder
+                    .build_int_truncate(hi128, i64_t, "fm.hi")
+                    .map_err(b_err)?;
+                let folded = self.builder.build_xor(lo, hi, "fm.x").map_err(b_err)?;
+                Ok(Some(folded.into()))
+            }
             _ => unreachable!("unexpected builtin in lower_stage2_builtin: {builtin:?}"),
         }
     }

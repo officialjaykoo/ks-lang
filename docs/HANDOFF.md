@@ -4,18 +4,19 @@ Each session rewrites "Current state" and "Next steps" and appends one entry to 
 
 ## Current state (2026-12-18)
 
-- **Stage 2, tuning milestone for problems 4–6 is DONE (2026-12-18). All three problems now exceed `1.0× Rust-safe`!**
-  - **Stdlib & codegen upgrades:**
-    1. **SwissTable `Map[K, V]` + `Map.update` (`std/map_set.ks`, `ks_codegen/src/lower/alloc.rs`):** Upgraded `Map` to 16-byte SIMD group probing (`cap + 16` mirrored control bytes, portable LLVM `<16 x i8>` `__simd_match_u8x16` + `llvm.cttz.i32` `__ctz_u32`), added single-probe `Map.update(sink key: K, sink default: V, f: fn(V) -> V)`, and switched integer `Hash` (`std/core.ks`) from 3-stage SplitMix64 to a 1-multiply FxHash-style mixer (`mul + shift-xor`).
-    2. **Cold growth paths (`ks_codegen/src/lower/mod.rs`, `std/list.ks`, `std/map_set.ks`):** Marked `*__grow*` and `*__rehash*` functions with LLVM `cold` + `noinline` and split `List.grow` out of `List.push`, keeping push/update fast paths tiny and inlinable.
-    3. **Raw byte output & bulk append (`std/core.ks`, `std/bytes_string.ks`, `ks_codegen/src/lower/alloc.rs`):** Added `Io.write_bytes(self, data: Slice[u8])` lowered directly to `_write` (Windows) / `write` (Unix) with chunking (no UTF-8 check, no `printf` scanning), and `Bytes.push_slice(s: Slice[u8])`.
-    4. **Zero-copy SWAR UTF-8 validation (`std/bytes_string.ks`, `ks_sema/src/check/methods.rs`):** Added `Str.from_utf8(s: Slice[u8]) -> Result[Str, Utf8Error]` (borrowing, zero copy) backed by an 8-byte SWAR ASCII fast path (`__mem_read_u64_unaligned` + `0x8080808080808080u64` mask), plus `comptime` 256-byte string-class table and direct `s.len()` bounds comparisons in `bench/json/ks/json.ks`.
-  - **Regression tests (`crates/ksc/tests/stage2_heap.rs`):** Added `short_circuit_eval_order_and_skipped_rhs_drop_cleanup` covering `&&`/`||` evaluation order, bounds-guard idioms, skipped-RHS `DropTemp` cleanup, `Map.update`, and SWAR `Str.from_utf8`. All 19 related tests (`stage2_heap` 8, `stage2_closures_iter` 4, `stage2_fmt_derive` 4, `stage1_m9` 3) pass.
-  - **Tuned benchmark results (`hyperfine --warmup 3 --runs 10`, interleaved same run, byte-exact verified; `Rust-safe` programs untouched):**
-    - **4. `k-nucleotide` (`25M` fasta):** `0.3631×` -> **`1.0308× Rust-safe`** (KS `3.628351 s` vs `Rust-safe` `3.740245 s`; compile `1.692 s` vs `4.424 s`; stripped `18,944 B` [`0.06×`] vs `300,032 B`). Note: 3 of 10 KS runs hit a background CPU/thermal spike (min `3.449 s`, σ `2.92 s`; median unaffected).
-    - **5. `fasta-revcomp` (`25,000,000`):** `0.8723×` -> **`1.0292× Rust-safe`** (KS `8.051899 s` vs `Rust-safe` `8.287340 s`; compile `0.906 s` vs `9.505 s`; stripped `14,336 B` [`0.06×`] vs `260,096 B`). Note: laptop thermal throttling slowed both builds ~2.1× during this run; interleaved ratio is `1.0292×`.
-    - **6. `json` (`500k` records / `102.9 MB` × 10):** `0.6738×` -> **`2.6205× Rust-safe`** (KS `1.560914 s ± 0.028 s` vs `Rust-safe` `4.090412 s`, min `1.859 s`; compile `0.744 s` vs `11.161 s`; stripped `15,872 B` [`0.05×`] vs `339,456 B`). Note: `Rust-safe` hit thermal throttling on several runs (median `4.090 s`, min `1.859 s`); even against unthrottled `Rust-safe` (`1.773 s` from point 1), KS at `1.561 s` is `~1.14×` faster.
-- **Binary size:** All three KS-Lang stripped binaries are `0.05×–0.06×` `Rust-safe` (no `>2×` warnings).
+- **Seeded default `foldhash` + clean interleaved benchmark pass (problems 1–6) is DONE (2026-12-18).**
+  - **Per-process seeded `foldhash` (`ks_codegen/src/lower/{mod,harness,alloc}.rs`, `ks_sema/src/std/core.ks`):** Replaced unseeded FxHash with a per-process seeded 128-bit folded-multiply hash (`__folded_mul_u64(x ^ __hash_seed(), 0x2d358dccaa6c78a5u64)` — 1 hoisted load + `xor` + `mulq` + `xorq`, full 64-bit avalanche) initialized once at startup from `time(NULL)`, `clock()`, and ASLR stack/global addresses via 2 folded-multiply rounds (forced odd). Upgraded `__hash_bytes` to seeded 8-byte chunked folded-multiply hashing. Exposed explicit `pub fn hash_unseeded_u64(x: u64) -> u64` for deterministic unseeded use cases. Recorded in `docs/DECISIONS.md` and `docs/DESIGN.md` §8.
+  - **Problem 4 two-row baseline (`docs/BENCH.md`, `bench/k-nucleotide/rust_std`, `bench/run.ps1`):** Added `k-nucleotide-rust-std` (`std::collections::HashMap` SipHash) as reference row `k-nucleotide-defaults` (gate row remains `k-nucleotide` vs `Rust-safe` `FxHashMap`). Added 15 s cool-down pauses between problems and `min`/`median`/`sigma` + `NOISY` (`sigma > 5%` of median) reporting to `bench/run.ps1`.
+  - **Clean interleaved benchmark pass (`hyperfine --warmup 3 --runs 10`, 15 s cool-down, byte-exact verified; all problems below `1.0×` and noisy runs named explicitly):**
+    - **1. `nbody` (`50000000`):** KS `2.323 s` (min `2.295 s`, σ `3.3%`) vs `Rust-safe` `1.955 s` (min `1.933 s`, σ `0.8%`) -> **`0.8414× Rust-safe`** (below `1.0×`; consistent with `0.8507×` pre-`sret`). Compile `1.358 s` vs `3.988 s`; stripped `12,800 B` (`0.05×`) vs `279,552 B`.
+    - **2. `spectral-norm` (`5500`):** KS `1.294 s` (min `1.264 s`, σ `1.4%`) vs `Rust-safe` `0.436 s` (min `0.404 s`, σ `2.7%`) -> **`0.3373× Rust-safe`** (**`0.9805×` 1t** vs `1.269 s`; below `1.0×` due to `rayon` multithreading until `par for`). Compile `0.626 s` vs `4.923 s`; stripped `28,160 B` (`0.08×`) vs `333,312 B`.
+    - **3. `fannkuch-redux` (`12`) [NOISY]:** KS `29.623 s` (min `28.015 s`, σ `31.9%`) vs `Rust-safe` `6.988 s` (min `6.940 s`, σ `0.5%`) -> **`0.2359× Rust-safe`** (**`1.1280×` 1t** vs `33.416 s`; below `1.0×` due to `rayon` multithreading until `par for`). Compile `0.224 s` vs `4.443 s`; stripped `11,776 B` (`0.04×`) vs `313,344 B`.
+    - **4. `k-nucleotide` (gate, `25M` fasta, vs `FxHashMap`) [NOISY]:** KS `3.446 s` (min `3.342 s`, σ `2.3%`) vs `Rust-safe` `3.582 s` (min `3.322 s`, σ `5.5%`) -> **`1.0395× Rust-safe`** (zero slowdown from per-process seeding vs. `1.0308×` unseeded). Compile `0.483 s` vs `4.552 s`; stripped `18,944 B` (`0.06×`) vs `300,032 B`.
+    - **4b. `k-nucleotide-defaults` (ref only, vs `std::HashMap` SipHash) [NOISY]:** KS `2.840 s` (min `2.796 s`, σ `1.4%`) vs `Rust-std` `9.199 s` (min `9.081 s`, σ `12.1%`) -> **`3.2386× Rust-std`**. Compile `0.451 s` vs `4.466 s`; stripped `18,944 B` (`0.06×`) vs `303,104 B`.
+    - **5. `fasta-revcomp` (`25,000,000`):** KS `2.718 s` (min `2.697 s`, σ `0.4%`) vs `Rust-safe` `2.701 s` (min `2.689 s`, σ `0.3%`) -> **`0.9934× Rust-safe`** (below `1.0×` by `0.7%`, clean). Compile `0.239 s` vs `2.866 s`; stripped `14,336 B` (`0.06×`) vs `260,096 B`.
+    - **6. `json` (`500k` records × 10):** KS `1.176 s` (min `1.152 s`, σ `1.1%`) vs `Rust-safe` `1.365 s` (min `1.338 s`, σ `2.1%`) -> **`1.1605× Rust-safe`** (clean, `16%` faster than `serde_json`). Compile `0.269 s` vs `3.577 s`; stripped `15,872 B` (`0.05×`) vs `339,456 B`.
+- **Tests:** `stage2_heap` (8), `stage2_fmt_derive` (4) — all 12 pass.
+- **Binary size:** All KS-Lang stripped binaries are `0.04×–0.08×` `Rust-safe` (no `>2×` warnings).
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. See `docs/SETUP.md`.
 
 ## Next steps (Stage 2 remaining milestones)
@@ -39,6 +40,18 @@ The string API, async syntax and closure syntax were decided in spec rev 22. Gat
 - The user PATH contains the Android NDK clang and a WinLibs UCRT gcc. Always use `scripts/devenv.*` so MSYS2 tools win.
 
 ## Session log
+
+### 2026-12-18: Per-process seeded `foldhash` default + `k-nucleotide-defaults` + clean 1–6 benchmark pass
+- **Seeded `foldhash` (`ks_codegen/src/lower/{mod,harness,alloc}.rs`, `ks_sema/src/std/core.ks`):** Added `@__ks_hash_seed` initialized once at startup from `time(NULL)`, `clock()`, and ASLR stack/global addresses via 2 folded-multiply rounds (forced odd), `__hash_seed()` + `__folded_mul_u64` intrinsics, seeded `__hash_mix_u64` and 8-byte chunked `__hash_bytes`, and explicit `pub fn hash_unseeded_u64(x: u64) -> u64`. Recorded in `docs/DECISIONS.md` and `docs/DESIGN.md` §8.
+- **Harness & Problem 4 two rows (`docs/BENCH.md`, `bench/k-nucleotide/rust_std`, `bench/run.ps1`):** Added `k-nucleotide-rust-std` (`std::collections::HashMap` SipHash) as reference row `k-nucleotide-defaults`, 15 s cool-down pauses between problems, and `min`/`median`/`sigma` + `NOISY` (`sigma > 5%`) reporting.
+- **Clean 1–6 pass (`hyperfine --warmup 3 --runs 10`, interleaved, 15 s cool-down; all `<1.0×` and noisy runs named):**
+  - `1. nbody`: **`0.8414×`** (`2.323 s` σ `3.3%` vs `1.955 s` σ `0.8%`)
+  - `2. spectral-norm`: **`0.3373×`** (`1.294 s` σ `1.4%` vs `0.436 s` σ `2.7%`; **`0.9805×` 1t**)
+  - `3. fannkuch-redux` **[NOISY]**: **`0.2359×`** (`29.623 s` σ `31.9%` vs `6.988 s` σ `0.5%`; **`1.1280×` 1t**)
+  - `4. k-nucleotide` (gate, vs `FxHashMap`) **[NOISY]**: **`1.0395×`** (`3.446 s` σ `2.3%` vs `3.582 s` σ `5.5%`) — zero slowdown from seeding!
+  - `4b. k-nucleotide-defaults` (ref, vs `std::HashMap`) **[NOISY]**: **`3.2386×`** (`2.840 s` σ `1.4%` vs `9.199 s` σ `12.1%`)
+  - `5. fasta-revcomp`: **`0.9934×`** (`2.718 s` σ `0.4%` vs `2.701 s` σ `0.3%`)
+  - `6. json`: **`1.1605×`** (`1.176 s` σ `1.1%` vs `1.365 s` σ `2.1%`)
 
 ### 2026-12-18: Stage 2 tuning milestone for problems 4–6 (all three > 1.0× Rust-safe) + short-circuit regression tests
 - **SwissTable `Map` + `Map.update` + `FxHash` (`std/map_set.ks`, `std/core.ks`, `ks_codegen/src/lower/alloc.rs`):** Upgraded `Map[K, V]` to 16-byte SIMD group probing (`cap + 16` mirrored control bytes, `__simd_match_u8x16` + `__ctz_u32`), added single-probe `Map.update(key, default, fn(V) -> V)`, and switched integer `Hash` to a 1-multiply FxHash-style mixer.

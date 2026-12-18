@@ -25,7 +25,8 @@ Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14,
 | 1 | n-body | float math, small structs | value semantics, `@soa` | Benchmarks Game | Stage 1 |
 | 2 | spectral-norm | float loops | `vector for`, `par for` | Benchmarks Game | Stage 1 / Stage 2 |
 | 3 | fannkuch-redux | integer arrays, permutations | `Array`, noalias | Benchmarks Game | Stage 1 |
-| 4 | k-nucleotide | hash maps, strings | `Map`, `String`, iterators | Benchmarks Game | Stage 2 (point 1) |
+| 4 | k-nucleotide | hash maps, strings | `Map` (seeded foldhash), `String`, iterators | Benchmarks Game (`Rust-safe`: `FxHashMap`, gate row) | Stage 2 (point 1) |
+| 4b | k-nucleotide (defaults, ref only) | hash maps, strings (default hashers) | `Map` (seeded foldhash) vs. Rust `std::collections::HashMap` (SipHash) | Reference row only; does not count for gates | Stage 2 (point 1) |
 | 5 | fasta + reverse-complement | byte streams, I/O | `Bytes`, `Io`, iterators | Benchmarks Game | Stage 2 (point 1) |
 | 6 | JSON parse + validate | UTF-8 validation, branches | `String.try_from_utf8`, SIMD | `serde_json` / `simd-json` in Rust | Stage 2 (point 1) |
 | 7 | mandelbrot | SIMD, bit output | `vector for`, `par for` | Benchmarks Game | Stage 2 (after `par for`) |

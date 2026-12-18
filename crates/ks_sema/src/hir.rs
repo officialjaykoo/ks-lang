@@ -416,6 +416,9 @@ pub enum Builtin {
     CtzU32,
     MemReadU64Unaligned,
     IoWriteBytes,
+    // Seeded foldhash intrinsics (Stage 2)
+    HashSeed,
+    FoldedMulU64,
 }
 
 #[derive(Debug, Clone)]

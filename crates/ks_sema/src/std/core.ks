@@ -49,22 +49,32 @@ pub trait Hash {
 }
 
 fn __hash_mix_u64(x: u64) -> u64 {
-    // FxHash / Fibonacci-multiply mixer: 2 instructions (mul + shift-xor) with
-    // strong avalanche into both the top 7 bits (SwissTable h2) and low bucket bits.
-    let m = __wrapping_mul_u64(x, 0x517cc1b727220a95u64)
-    __bit_xor_u64(m, __bit_shr_u64(m, 29u64))
+    // Per-process seeded foldhash-style mixer (128-bit folded multiply):
+    // 1 hoisted seed load + xor + mulq + xorq with full 64-bit avalanche.
+    __folded_mul_u64(__bit_xor_u64(x, __hash_seed()), 0x2d358dccaa6c78a5u64)
+}
+
+pub fn hash_unseeded_u64(x: u64) -> u64 {
+    __folded_mul_u64(x, 0x2d358dccaa6c78a5u64)
 }
 
 fn __hash_bytes(ptr: usize, len: usize) -> u64 {
-    var h: u64 = 0xcbf29ce484222325u64
+    var h = __folded_mul_u64(__bit_xor_u64(__hash_seed(), len.to_u64()), 0x2d358dccaa6c78a5u64)
     var i: usize = 0usize
+    while i + 8usize <= len {
+        let w = __mem_read_u64_unaligned(ptr, i)
+        h = __folded_mul_u64(__bit_xor_u64(h, w), 0x8bb84b93962eacc9u64)
+        i += 8usize
+    }
+    var tail: u64 = 0u64
+    var shift: u64 = 0u64
     while i < len {
         let b = __mem_read[u8](ptr, i)
-        h = __bit_xor_u64(h, b.to_u64())
-        h = __wrapping_mul_u64(h, 0x100000001b3u64)
+        tail = __bit_or_u64(tail, __bit_shl_u64(b.to_u64(), shift))
+        shift += 8u64
         i += 1usize
     }
-    __hash_mix_u64(h)
+    __folded_mul_u64(__bit_xor_u64(h, tail), 0x2d358dccaa6c78a5u64)
 }
 
 impl Hash for i8 {
