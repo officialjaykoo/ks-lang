@@ -18,6 +18,8 @@ pub(super) fn prelude_source() -> String {
     out.push('\n');
     out.push_str(include_str!("../std/sort.ks"));
     out.push('\n');
+    out.push_str(include_str!("../std/sort_simd.ks"));
+    out.push('\n');
     out.push_str(include_str!("../std/fmt.ks"));
     out.push('\n');
     out.push_str(include_str!("../std/sync.ks"));

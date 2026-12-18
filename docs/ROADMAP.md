@@ -48,6 +48,8 @@ Only the standard library needed to build three real programs, in order, followe
 
 ### Stage 5: Platforms
 - Windows x64 and Linux x64 first (macOS and ARM later if needed); no WASM, no embedded, no `@no_std`.
+- **Deferred for ARM:** ARM NEON SIMD sort is required later, with the macOS/ARM work (`vqsort` is a reference for ARM).
+- **Deferred for x86 SIMD sort:** Enable the AVX2/AVX-512 SIMD sort by default only after it beats `ipnsort` by >=5% on a measured CPU (tie on i3-1315U AVX2, 2026-12-19).
 
 ### Stage 6: Self-hosting
 - Starts with the parser only: a KS-written parser validated against the Rust parser; the Rust compiler stays as the bootstrap and reference. Whether to self-host the full compiler is decided after that.

@@ -110,6 +110,10 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__simd_compress_store_i64x4"
             | "__simd_compress_store_u32x8"
             | "__simd_compress_store_i32x8"
+            | "__simd_compress_store_right_u64x4"
+            | "__simd_compress_store_right_i64x4"
+            | "__simd_compress_store_right_u32x8"
+            | "__simd_compress_store_right_i32x8"
             | "__mem_read_u64_unaligned"
             | "__io_write_bytes"
             | "__io_write_stderr_bytes"
@@ -805,6 +809,42 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ),
             "__simd_compress_store_i32x8" => (
                 HirCallee::Builtin(Builtin::SimdCompressStoreI32x8),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::I32), len: 8 }),
+                    (ParamConv::Let, Ty::U32),
+                ],
+                Ty::Usize,
+            ),
+            "__simd_compress_store_right_u64x4" => (
+                HirCallee::Builtin(Builtin::SimdCompressStoreRightU64x4),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::U64), len: 4 }),
+                    (ParamConv::Let, Ty::U32),
+                ],
+                Ty::Usize,
+            ),
+            "__simd_compress_store_right_i64x4" => (
+                HirCallee::Builtin(Builtin::SimdCompressStoreRightI64x4),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::I64), len: 4 }),
+                    (ParamConv::Let, Ty::U32),
+                ],
+                Ty::Usize,
+            ),
+            "__simd_compress_store_right_u32x8" => (
+                HirCallee::Builtin(Builtin::SimdCompressStoreRightU32x8),
+                vec![
+                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Array { elem: Box::new(Ty::U32), len: 8 }),
+                    (ParamConv::Let, Ty::U32),
+                ],
+                Ty::Usize,
+            ),
+            "__simd_compress_store_right_i32x8" => (
+                HirCallee::Builtin(Builtin::SimdCompressStoreRightI32x8),
                 vec![
                     (ParamConv::Let, Ty::Usize),
                     (ParamConv::Let, Ty::Array { elem: Box::new(Ty::I32), len: 8 }),

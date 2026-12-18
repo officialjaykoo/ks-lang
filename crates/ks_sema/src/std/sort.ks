@@ -1,9 +1,9 @@
 // Modern standard-library sorting for `SliceMut[T]` and `List[T]`:
 // - Unstable (`sort_unstable`, `sort_unstable_by`): ipnsort ported from Rust's
 //   `core::slice::sort::unstable` (dual-licensed MIT / Apache-2.0, Lukas Bergdoll &
-//   Orson Peters) — existing-run fast path, branchless cyclic Lomuto partitioning,
-//   recursive median-of-3 pivot selection, branchless sorting networks + bidirectional
-//   merge for small types, and cold heapsort fallback.
+//   Orson Peters). An optional AVX2 SIMD quicksort for `u64`/`i64`/`u32`/`i32`
+//   (ported from Intel `x86-simd-sort`, BSD-3-Clause) lives in `std/sort_simd.ks`
+//   and is off by default.
 // - Stable: Driftsort-style adaptive natural-run merge sort (`sort`, `sort_by`) —
 //   O(n) on sorted/reversed inputs, guaranteed O(n log n) worst-case, preserves
 //   relative order of equal elements, single scratch buffer.

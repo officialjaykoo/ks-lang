@@ -40,6 +40,32 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         )
     }
 
+    fn get_or_declare_avx_movmsk_pd_256(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("llvm.x86.avx.movmsk.pd.256") {
+            return f;
+        }
+        let i32_t = self.ctx.i32_type();
+        let v4f64 = self.ctx.f64_type().vec_type(4);
+        self.module.add_function(
+            "llvm.x86.avx.movmsk.pd.256",
+            i32_t.fn_type(&[v4f64.into()], false),
+            None,
+        )
+    }
+
+    fn get_or_declare_avx_movmsk_ps_256(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("llvm.x86.avx.movmsk.ps.256") {
+            return f;
+        }
+        let i32_t = self.ctx.i32_type();
+        let v8f32 = self.ctx.f32_type().vec_type(8);
+        self.module.add_function(
+            "llvm.x86.avx.movmsk.ps.256",
+            i32_t.fn_type(&[v8f32.into()], false),
+            None,
+        )
+    }
+
     fn get_or_emit_compress_table_64(&self) -> GlobalValue<'ctx> {
         if let Some(g) = self.module.get_global("__ks_avx2_compress_64") {
             return g;
@@ -95,6 +121,75 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
         let init = v8i8.const_array(&entries);
         let g = self.module.add_global(tbl_ty, None, "__ks_avx2_compress_32");
+        g.set_linkage(Linkage::Private);
+        g.set_constant(true);
+        g.set_unnamed_addr(true);
+        g.set_alignment(8);
+        g.set_initializer(&init);
+        g
+    }
+
+    fn get_or_emit_compress_table_64_right(&self) -> GlobalValue<'ctx> {
+        if let Some(g) = self.module.get_global("__ks_avx2_compress_64_right") {
+            return g;
+        }
+        let i32_t = self.ctx.i32_type();
+        let v8i32 = i32_t.vec_type(8);
+        let tbl_ty = v8i32.array_type(16);
+        let mut entries: Vec<VectorValue<'ctx>> = Vec::with_capacity(16);
+        for m in 0u32..16u32 {
+            let mut lanes = [0u64; 8];
+            let cnt = m.count_ones() as usize;
+            let mut out = (4 - cnt) * 2;
+            for k in 0u32..4u32 {
+                if ((m >> k) & 1) != 0 {
+                    lanes[out] = (2 * k) as u64;
+                    lanes[out + 1] = (2 * k + 1) as u64;
+                    out += 2;
+                }
+            }
+            let vals: Vec<IntValue<'ctx>> =
+                lanes.iter().map(|&v| i32_t.const_int(v, false)).collect();
+            entries.push(VectorType::const_vector(&vals));
+        }
+        let init = v8i32.const_array(&entries);
+        let g = self
+            .module
+            .add_global(tbl_ty, None, "__ks_avx2_compress_64_right");
+        g.set_linkage(Linkage::Private);
+        g.set_constant(true);
+        g.set_unnamed_addr(true);
+        g.set_alignment(32);
+        g.set_initializer(&init);
+        g
+    }
+
+    fn get_or_emit_compress_table_32_right(&self) -> GlobalValue<'ctx> {
+        if let Some(g) = self.module.get_global("__ks_avx2_compress_32_right") {
+            return g;
+        }
+        let i8_t = self.ctx.i8_type();
+        let v8i8 = i8_t.vec_type(8);
+        let tbl_ty = v8i8.array_type(256);
+        let mut entries: Vec<VectorValue<'ctx>> = Vec::with_capacity(256);
+        for m in 0u32..256u32 {
+            let mut lanes = [0u64; 8];
+            let cnt = m.count_ones() as usize;
+            let mut out = 8 - cnt;
+            for k in 0u32..8u32 {
+                if ((m >> k) & 1) != 0 {
+                    lanes[out] = k as u64;
+                    out += 1;
+                }
+            }
+            let vals: Vec<IntValue<'ctx>> =
+                lanes.iter().map(|&v| i8_t.const_int(v, false)).collect();
+            entries.push(VectorType::const_vector(&vals));
+        }
+        let init = v8i8.const_array(&entries);
+        let g = self
+            .module
+            .add_global(tbl_ty, None, "__ks_avx2_compress_32_right");
         g.set_linkage(Linkage::Private);
         g.set_constant(true);
         g.set_unnamed_addr(true);
@@ -219,7 +314,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Builtin::SimdCompressStoreU64x4
                 | Builtin::SimdCompressStoreI64x4
                 | Builtin::SimdCompressStoreU32x8
-                | Builtin::SimdCompressStoreI32x8 => Some(i64_t.const_zero().into()),
+                | Builtin::SimdCompressStoreI32x8
+                | Builtin::SimdCompressStoreRightU64x4
+                | Builtin::SimdCompressStoreRightI64x4
+                | Builtin::SimdCompressStoreRightU32x8
+                | Builtin::SimdCompressStoreRightI32x8 => Some(i64_t.const_zero().into()),
                 Builtin::SimdLoadU64x4
                 | Builtin::SimdLoadI64x4
                 | Builtin::SimdSplatU64x4
@@ -468,54 +567,40 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(arr.into()))
             }
 
-            // Movemask (MSB of each lane -> bitmask in u32)
+            // Movemask (MSB of each lane -> bitmask in u32) via vmovmskpd / vmovmskps
             Builtin::SimdMovemaskU64x4 | Builtin::SimdMovemaskI64x4 => {
                 let mask = self.lower_arg_vec(&args[0], i64_t, 4)?;
-                let cond = self
+                let v4f64 = self.ctx.f64_type().vec_type(4);
+                let as_f64 = self
                     .builder
-                    .build_int_compare(IntPredicate::SLT, mask, i64_t.vec_type(4).const_zero(), "simd.msb")
+                    .build_bit_cast(mask, v4f64, "simd.m4f")
                     .map_err(b_err)?;
-                let pad_mask = VectorType::const_vector(&[
-                    i32_t.const_int(0, false),
-                    i32_t.const_int(1, false),
-                    i32_t.const_int(2, false),
-                    i32_t.const_int(3, false),
-                    i32_t.const_int(4, false),
-                    i32_t.const_int(5, false),
-                    i32_t.const_int(6, false),
-                    i32_t.const_int(7, false),
-                ]);
-                let cond8 = self
-                    .builder
-                    .build_shuffle_vector(cond, self.ctx.bool_type().vec_type(4).const_zero(), pad_mask, "simd.c8")
-                    .map_err(b_err)?;
-                let bits = self
-                    .builder
-                    .build_bit_cast(cond8, self.ctx.i8_type(), "simd.m4")
-                    .map_err(b_err)?
-                    .into_int_value();
+                let movmsk = self.get_or_declare_avx_movmsk_pd_256();
                 let m32 = self
                     .builder
-                    .build_int_z_extend(bits, i32_t, "simd.m32")
-                    .map_err(b_err)?;
-                Ok(Some(m32.into()))
+                    .build_call(movmsk, &[as_f64.into()], "simd.m32")
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                Ok(Some(m32))
             }
             Builtin::SimdMovemaskU32x8 | Builtin::SimdMovemaskI32x8 => {
                 let mask = self.lower_arg_vec(&args[0], i32_t, 8)?;
-                let cond = self
+                let v8f32 = self.ctx.f32_type().vec_type(8);
+                let as_f32 = self
                     .builder
-                    .build_int_compare(IntPredicate::SLT, mask, i32_t.vec_type(8).const_zero(), "simd.msb")
+                    .build_bit_cast(mask, v8f32, "simd.m8f")
                     .map_err(b_err)?;
-                let bits = self
-                    .builder
-                    .build_bit_cast(cond, self.ctx.i8_type(), "simd.m8")
-                    .map_err(b_err)?
-                    .into_int_value();
+                let movmsk = self.get_or_declare_avx_movmsk_ps_256();
                 let m32 = self
                     .builder
-                    .build_int_z_extend(bits, i32_t, "simd.m32")
-                    .map_err(b_err)?;
-                Ok(Some(m32.into()))
+                    .build_call(movmsk, &[as_f32.into()], "simd.m32")
+                    .map_err(b_err)?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                Ok(Some(m32))
             }
 
             // Variable permute by index vector via AVX2 `vpermd` (`llvm.x86.avx2.permd`)
@@ -589,11 +674,25 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
 
             // Compress-store (emulated on AVX2 via static permute table + `vpermd` + unaligned store)
-            Builtin::SimdCompressStoreU64x4 | Builtin::SimdCompressStoreI64x4 => {
+            Builtin::SimdCompressStoreU64x4
+            | Builtin::SimdCompressStoreI64x4
+            | Builtin::SimdCompressStoreRightU64x4
+            | Builtin::SimdCompressStoreRightI64x4 => {
+                let is_right = matches!(
+                    builtin,
+                    Builtin::SimdCompressStoreRightU64x4 | Builtin::SimdCompressStoreRightI64x4
+                );
                 let (HirArg::Value(p_e), HirArg::Value(m_e)) = (&args[0], &args[2]) else {
                     unreachable!();
                 };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let raw_addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let addr = if is_right {
+                    self.builder
+                        .build_int_sub(raw_addr, i64_t.const_int(32, false), "cs64.raddr")
+                        .map_err(b_err)?
+                } else {
+                    raw_addr
+                };
                 let v = self.lower_arg_vec(&args[1], i64_t, 4)?;
                 let mask = self.lower_expr(m_e)?.unwrap().into_int_value();
                 let m4 = self
@@ -604,7 +703,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_int_z_extend(m4, i64_t, "cs64.idx")
                     .map_err(b_err)?;
-                let tbl = self.get_or_emit_compress_table_64();
+                let tbl = if is_right {
+                    self.get_or_emit_compress_table_64_right()
+                } else {
+                    self.get_or_emit_compress_table_64()
+                };
                 let v8i32 = i32_t.vec_type(8);
                 let entry_ptr = unsafe {
                     self.builder
@@ -656,11 +759,25 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 Ok(Some(cnt.into()))
             }
-            Builtin::SimdCompressStoreU32x8 | Builtin::SimdCompressStoreI32x8 => {
+            Builtin::SimdCompressStoreU32x8
+            | Builtin::SimdCompressStoreI32x8
+            | Builtin::SimdCompressStoreRightU32x8
+            | Builtin::SimdCompressStoreRightI32x8 => {
+                let is_right = matches!(
+                    builtin,
+                    Builtin::SimdCompressStoreRightU32x8 | Builtin::SimdCompressStoreRightI32x8
+                );
                 let (HirArg::Value(p_e), HirArg::Value(m_e)) = (&args[0], &args[2]) else {
                     unreachable!();
                 };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let raw_addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let addr = if is_right {
+                    self.builder
+                        .build_int_sub(raw_addr, i64_t.const_int(32, false), "cs32.raddr")
+                        .map_err(b_err)?
+                } else {
+                    raw_addr
+                };
                 let v = self.lower_arg_vec(&args[1], i32_t, 8)?;
                 let mask = self.lower_expr(m_e)?.unwrap().into_int_value();
                 let m8 = self
@@ -671,7 +788,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_int_z_extend(m8, i64_t, "cs32.idx")
                     .map_err(b_err)?;
-                let tbl = self.get_or_emit_compress_table_32();
+                let tbl = if is_right {
+                    self.get_or_emit_compress_table_32_right()
+                } else {
+                    self.get_or_emit_compress_table_32()
+                };
                 let v8i8 = self.ctx.i8_type().vec_type(8);
                 let entry_ptr = unsafe {
                     self.builder

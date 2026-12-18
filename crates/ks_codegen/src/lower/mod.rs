@@ -346,6 +346,7 @@ pub fn build_module<'ctx>(
             || llvm_name.contains("__bump_alloc_slow")
             || llvm_name.contains("__ipn_heapsort")
             || llvm_name.contains("__ipn_partition_hoare_slow")
+            || llvm_name.contains("__avx2_partition_le_")
         {
             fn_val.add_attribute(
                 AttributeLoc::Function,

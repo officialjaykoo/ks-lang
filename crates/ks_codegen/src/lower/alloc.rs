@@ -1523,7 +1523,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Builtin::SimdCompressStoreU64x4
             | Builtin::SimdCompressStoreI64x4
             | Builtin::SimdCompressStoreU32x8
-            | Builtin::SimdCompressStoreI32x8 => self.lower_simd_builtin(builtin, args),
+            | Builtin::SimdCompressStoreI32x8
+            | Builtin::SimdCompressStoreRightU64x4
+            | Builtin::SimdCompressStoreRightI64x4
+            | Builtin::SimdCompressStoreRightU32x8
+            | Builtin::SimdCompressStoreRightI32x8 => self.lower_simd_builtin(builtin, args),
             _ => unreachable!("unexpected builtin in lower_stage2_builtin: {builtin:?}"),
         }
     }
