@@ -8,13 +8,13 @@ use ariadne::{Color, Label, Report, ReportKind, Source};
 
 const USAGE: &str = "\
 usage:
-  ksc build <file.ks> [-o <exe>] [--emit-llvm]  compile a .ks file to a native executable
-  ksc run <file.ks> [-- args...]                compile and run a .ks file
-  ksc test <file.ks>                            compile and run all @test functions
-  ksc explain <code>                            explain a compiler error code (e.g. E0011)
-  ksc version                                   print ksc and LLVM versions
-  ksc smoke -o <exe> [--emit-llvm]              build the toolchain smoke program
-  ksc help                                      show this text
+  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [--emit-llvm]  compile a .ks file to a native executable
+  ksc run <file.ks> [-L <dir>] [-l <lib>] [-- args...]                compile and run a .ks file
+  ksc test <file.ks> [-L <dir>] [-l <lib>]                            compile and run all @test functions
+  ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
+  ksc version                                                         print ksc and LLVM versions
+  ksc smoke -o <exe> [--emit-llvm]                                    build the toolchain smoke program
+  ksc help                                                            show this text
 
 environment:
   KS_CC   C compiler driver used to link (default: clang)";
@@ -113,7 +113,19 @@ fn emit_diagnostic(
     let _ = builder.finish().eprint((path, Source::from(src)));
 }
 
-fn compile_file(input: &Path, exe: &Path, emit_llvm: bool, test_mode: bool) -> Result<(), String> {
+#[derive(Default)]
+struct LinkOpts {
+    lib_dirs: Vec<String>,
+    libs: Vec<String>,
+}
+
+fn compile_file(
+    input: &Path,
+    exe: &Path,
+    emit_llvm: bool,
+    test_mode: bool,
+    link_opts: &LinkOpts,
+) -> Result<(), String> {
     let obj = exe.with_extension("o");
     let loaded = match ks_sema::load_program(input) {
         Ok(files) => files,
@@ -160,18 +172,33 @@ fn compile_file(input: &Path, exe: &Path, emit_llvm: bool, test_mode: bool) -> R
         let ll = exe.with_extension("ll");
         std::fs::write(&ll, output.ir).map_err(|e| format!("writing {}: {e}", ll.display()))?;
     }
-    link(&obj, exe)
+    let mut all_libs = hir.link_libs.clone();
+    for l in &link_opts.libs {
+        if !all_libs.contains(l) {
+            all_libs.push(l.clone());
+        }
+    }
+    let merged = LinkOpts {
+        lib_dirs: link_opts.lib_dirs.clone(),
+        libs: all_libs,
+    };
+    link(&obj, exe, &merged)
 }
 
 fn build(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut emit_llvm = false;
+    let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-o" => out = Some(it.next().ok_or("`-o` needs a path")?.into()),
+            "-L" => link_opts.lib_dirs.push(it.next().ok_or("`-L` needs a directory")?.clone()),
+            "-l" => link_opts.libs.push(it.next().ok_or("`-l` needs a library name")?.clone()),
             "--emit-llvm" => emit_llvm = true,
+            s if s.starts_with("-L") => link_opts.lib_dirs.push(s[2..].to_string()),
+            s if s.starts_with("-l") => link_opts.libs.push(s[2..].to_string()),
             s if s.starts_with('-') => return Err(format!("unknown flag `{s}`")),
             path => {
                 if input.is_some() {
@@ -190,22 +217,51 @@ fn build(args: &[String]) -> Result<(), String> {
             input.with_extension("")
         }
     });
-    compile_file(&input, &exe, emit_llvm, false)
+    compile_file(&input, &exe, emit_llvm, false, &link_opts)
 }
 
 fn run_cmd(args: &[String]) -> Result<(), String> {
-    let input = args.first().ok_or("missing input `.ks` file")?;
-    let rest = if args.get(1).map(String::as_str) == Some("--") {
-        &args[2..]
-    } else {
-        &args[1..]
-    };
+    let mut input: Option<PathBuf> = None;
+    let mut link_opts = LinkOpts::default();
+    let mut prog_args: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            prog_args.extend_from_slice(&args[i + 1..]);
+            break;
+        } else if input.is_some() && !arg.starts_with("-L") && !arg.starts_with("-l") {
+            prog_args.extend_from_slice(&args[i..]);
+            break;
+        }
+        match arg {
+            "-L" => {
+                i += 1;
+                link_opts
+                    .lib_dirs
+                    .push(args.get(i).ok_or("`-L` needs a directory")?.clone());
+            }
+            "-l" => {
+                i += 1;
+                link_opts
+                    .libs
+                    .push(args.get(i).ok_or("`-l` needs a library name")?.clone());
+            }
+            s if s.starts_with("-L") => link_opts.lib_dirs.push(s[2..].to_string()),
+            s if s.starts_with("-l") => link_opts.libs.push(s[2..].to_string()),
+            path => {
+                input = Some(PathBuf::from(path));
+            }
+        }
+        i += 1;
+    }
+    let input = input.ok_or("missing input `.ks` file")?;
     let tmp_dir = env::temp_dir().join(format!("ksc_run_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "prog.exe" } else { "prog" });
-    compile_file(Path::new(input), &exe, false, false)?;
+    compile_file(&input, &exe, false, false, &link_opts)?;
     let status = Command::new(&exe)
-        .args(rest)
+        .args(&prog_args)
         .status()
         .map_err(|e| format!("running {}: {e}", exe.display()))?;
     let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -217,11 +273,29 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
 }
 
 fn test_cmd(args: &[String]) -> Result<(), String> {
-    let input = args.first().ok_or("missing input `.ks` file")?;
+    let mut input: Option<PathBuf> = None;
+    let mut link_opts = LinkOpts::default();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-L" => link_opts.lib_dirs.push(it.next().ok_or("`-L` needs a directory")?.clone()),
+            "-l" => link_opts.libs.push(it.next().ok_or("`-l` needs a library name")?.clone()),
+            s if s.starts_with("-L") => link_opts.lib_dirs.push(s[2..].to_string()),
+            s if s.starts_with("-l") => link_opts.libs.push(s[2..].to_string()),
+            s if s.starts_with('-') => return Err(format!("unknown flag `{s}`")),
+            path => {
+                if input.is_some() {
+                    return Err(format!("unexpected extra input `{path}`"));
+                }
+                input = Some(PathBuf::from(path));
+            }
+        }
+    }
+    let input = input.ok_or("missing input `.ks` file")?;
     let tmp_dir = env::temp_dir().join(format!("ksc_test_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "tests.exe" } else { "tests" });
-    compile_file(Path::new(input), &exe, false, true)?;
+    compile_file(&input, &exe, false, true, &link_opts)?;
     let status = Command::new(&exe)
         .status()
         .map_err(|e| format!("running tests {}: {e}", exe.display()))?;
@@ -252,17 +326,23 @@ fn smoke(args: &[String]) -> Result<(), String> {
         let ll = exe.with_extension("ll");
         std::fs::write(&ll, output.ir).map_err(|e| format!("writing {}: {e}", ll.display()))?;
     }
-    link(&obj, &exe)
+    link(&obj, &exe, &LinkOpts::default())
 }
 
 /// Links one object into an executable with the C compiler driver, which
 /// supplies the platform C runtime (MinGW-w64 on Windows).
-fn link(obj: &Path, exe: &Path) -> Result<(), String> {
+fn link(obj: &Path, exe: &Path, link_opts: &LinkOpts) -> Result<(), String> {
     let cc = env::var("KS_CC").unwrap_or_else(|_| "clang".to_string());
-    let status = Command::new(&cc)
-        .arg(obj)
-        .arg("-o")
-        .arg(exe)
+    let mut cmd = Command::new(&cc);
+    cmd.arg(obj);
+    for dir in &link_opts.lib_dirs {
+        cmd.arg(format!("-L{dir}"));
+    }
+    for lib in &link_opts.libs {
+        cmd.arg(format!("-l{lib}"));
+    }
+    cmd.arg("-o").arg(exe);
+    let status = cmd
         .status()
         .map_err(|e| format!("running linker driver `{cc}`: {e}"))?;
     if status.success() {

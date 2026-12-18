@@ -31,6 +31,44 @@ pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
     CodegenError(format!("LLVM IR builder error: {e}"))
 }
 
+/// Returns `true` if values of `ty` can alias memory through raw pointers,
+/// views, or C function pointers (directly or transitively through fields).
+///
+/// Exact `noalias` rule (DECISIONS.md):
+/// LLVM `noalias` is emitted ONLY on parameters of internal (non-FFI, non-`@export`,
+/// non-C-callback) KS-Lang functions where the checker has proven exclusive access:
+///   1. Hidden `sret` output pointers (`!f.is_c_abi`).
+///   2. `inout` parameters, and `let`/`sink` aggregate parameters passed by pointer,
+///      ONLY when `!ty_can_alias(&p.ty, hir)`.
+/// `noalias` is NEVER emitted on:
+///   - `*T` raw pointers
+///   - `extern "C" fn` declarations
+///   - `@export` functions or KS functions passed as C callbacks (`f.is_c_abi`)
+///   - `Slice[T]`, `SliceMut[T]`, `Str`, or any aggregate transitively containing `*T` or views.
+pub(super) fn ty_can_alias(ty: &Ty, hir: &HirModule) -> bool {
+    match ty {
+        Ty::Ptr(_)
+        | Ty::Slice(_)
+        | Ty::SliceMut(_)
+        | Ty::Str
+        | Ty::CFn { .. }
+        | Ty::CapturePtr { .. }
+        | Ty::BoxedFn { .. } => true,
+        Ty::Struct(sid) => hir.structs[*sid]
+            .fields
+            .iter()
+            .any(|(_, fty)| ty_can_alias(fty, hir)),
+        Ty::Enum(eid) => hir.enums[*eid]
+            .variants
+            .iter()
+            .any(|v| v.fields.iter().any(|(_, fty)| ty_can_alias(fty, hir))),
+        Ty::Tuple(elems) => elems.iter().any(|t| ty_can_alias(t, hir)),
+        Ty::Array { elem, .. } => ty_can_alias(elem, hir),
+        Ty::Closure(cid) => ty_can_alias(&Ty::Struct(hir.closures[*cid].env_struct_id), hir),
+        _ => false,
+    }
+}
+
 pub fn build_module<'ctx>(
     ctx: &'ctx Context,
     hir: &HirModule,
@@ -132,14 +170,14 @@ pub fn build_module<'ctx>(
     let mut main_fn_val: Option<FunctionValue<'ctx>> = None;
 
     for f in &hir.functions {
-        let has_sret = f.ret_ty.is_aggregate();
+        let has_sret = !f.is_c_abi && f.ret_ty.is_aggregate();
         let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
             Vec::with_capacity(f.params.len() + usize::from(has_sret));
         if has_sret {
             param_tys.push(ptr_t.into());
         }
         for p in &f.params {
-            if matches!(p.conv, ParamConv::Inout) || p.ty.is_aggregate() {
+            if !f.is_c_abi && (matches!(p.conv, ParamConv::Inout) || p.ty.is_aggregate()) {
                 param_tys.push(ptr_t.into());
             } else {
                 param_tys.push(
@@ -156,12 +194,14 @@ pub fn build_module<'ctx>(
                 .fn_type(&param_tys, false)
         };
 
-        let llvm_name = if f.name == "main" {
-            "__ks_main"
+        let (llvm_name, linkage) = if let Some(ref exp) = f.export_name {
+            (exp.as_str(), Linkage::External)
+        } else if f.name == "main" {
+            ("__ks_main", Linkage::Private)
         } else {
-            f.name.as_str()
+            (f.name.as_str(), Linkage::Private)
         };
-        let fn_val = module.add_function(llvm_name, fn_type, Some(Linkage::Private));
+        let fn_val = module.add_function(llvm_name, fn_type, Some(linkage));
         fn_val.add_attribute(
             AttributeLoc::Function,
             ctx.create_enum_attribute(nounwind_id, 0),
@@ -177,20 +217,31 @@ pub fn build_module<'ctx>(
             );
         }
 
-        let p_off = u32::from(has_sret);
-        if has_sret {
-            fn_val.add_attribute(AttributeLoc::Param(0), ctx.create_enum_attribute(noalias_id, 0));
-        }
-        for (i, p) in f.params.iter().enumerate() {
-            let pidx = i as u32 + p_off;
-            if matches!(p.conv, ParamConv::Inout) {
-                let noalias = ctx.create_enum_attribute(noalias_id, 0);
-                fn_val.add_attribute(AttributeLoc::Param(pidx), noalias);
-            } else if p.ty.is_aggregate() {
-                let noalias = ctx.create_enum_attribute(noalias_id, 0);
-                let readonly = ctx.create_enum_attribute(readonly_id, 0);
-                fn_val.add_attribute(AttributeLoc::Param(pidx), noalias);
-                fn_val.add_attribute(AttributeLoc::Param(pidx), readonly);
+        if !f.is_c_abi && f.export_name.is_none() {
+            let p_off = u32::from(has_sret);
+            if has_sret {
+                fn_val.add_attribute(
+                    AttributeLoc::Param(0),
+                    ctx.create_enum_attribute(noalias_id, 0),
+                );
+            }
+            for (i, p) in f.params.iter().enumerate() {
+                let pidx = i as u32 + p_off;
+                if matches!(p.conv, ParamConv::Inout) {
+                    if !ty_can_alias(&p.ty, hir) {
+                        let noalias = ctx.create_enum_attribute(noalias_id, 0);
+                        fn_val.add_attribute(AttributeLoc::Param(pidx), noalias);
+                    }
+                } else if p.ty.is_aggregate() {
+                    if !ty_can_alias(&p.ty, hir) {
+                        let noalias = ctx.create_enum_attribute(noalias_id, 0);
+                        fn_val.add_attribute(AttributeLoc::Param(pidx), noalias);
+                    }
+                    if matches!(p.conv, ParamConv::Let) {
+                        let readonly = ctx.create_enum_attribute(readonly_id, 0);
+                        fn_val.add_attribute(AttributeLoc::Param(pidx), readonly);
+                    }
+                }
             }
         }
 
@@ -198,6 +249,31 @@ pub fn build_module<'ctx>(
             main_fn_val = Some(fn_val);
         }
         fn_values.push(fn_val);
+    }
+
+    // Declare user `extern "C" fn` imports (reusing existing libc declarations when present).
+    let mut extern_fn_values: Vec<FunctionValue<'ctx>> = Vec::with_capacity(hir.extern_fns.len());
+    for ef in &hir.extern_fns {
+        let fn_val = if let Some(existing) = module.get_function(&ef.name) {
+            existing
+        } else {
+            let param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = ef
+                .params
+                .iter()
+                .map(|t| {
+                    types::lower_basic_ty(ctx, t, hir, &llvm_types.structs, &llvm_types.enums)
+                        .into()
+                })
+                .collect();
+            let fn_type = if ef.ret_ty == Ty::Unit {
+                ctx.void_type().fn_type(&param_tys, false)
+            } else {
+                types::lower_basic_ty(ctx, &ef.ret_ty, hir, &llvm_types.structs, &llvm_types.enums)
+                    .fn_type(&param_tys, false)
+            };
+            module.add_function(&ef.name, fn_type, None)
+        };
+        extern_fn_values.push(fn_val);
     }
 
     // Lower function bodies
@@ -210,6 +286,7 @@ pub fn build_module<'ctx>(
         enum_types: &llvm_types.enums,
         variant_types: &llvm_types.variants,
         fn_values: &fn_values,
+        extern_fn_values: &extern_fn_values,
         env_drop_fns: HashMap::new(),
         printf,
         snprintf,
@@ -278,6 +355,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) enum_types: &'a [StructType<'ctx>],
     pub(super) variant_types: &'a [Vec<StructType<'ctx>>],
     pub(super) fn_values: &'a [FunctionValue<'ctx>],
+    pub(super) extern_fn_values: &'a [FunctionValue<'ctx>],
     pub(super) env_drop_fns: HashMap<usize, FunctionValue<'ctx>>,
     pub(super) printf: FunctionValue<'ctx>,
     pub(super) snprintf: FunctionValue<'ctx>,
@@ -417,7 +495,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.loop_upper_bounds.clear();
         self.cur_ret_ty = f.ret_ty.clone();
         self.cur_ret_is_result = matches!(&f.ret_ty, Ty::Enum(eid) if self.hir.enums[*eid].name.starts_with("Result__"));
-        let has_sret = f.ret_ty.is_aggregate();
+        let has_sret = !f.is_c_abi && f.ret_ty.is_aggregate();
         self.cur_sret_ptr = if has_sret {
             Some(fn_val.get_nth_param(0).unwrap().into_pointer_value())
         } else {
@@ -435,7 +513,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             self.local_tys.push(local.ty.clone());
             if let Some(&(p_idx, conv)) = param_map.get(&local_id) {
                 let param_val = fn_val.get_nth_param(p_idx as u32).unwrap();
-                if local.is_param_ptr {
+                if !f.is_c_abi && local.is_param_ptr {
                     self.locals.push(param_val.into_pointer_value());
                 } else {
                     let ty = self.lower_ty(&local.ty);

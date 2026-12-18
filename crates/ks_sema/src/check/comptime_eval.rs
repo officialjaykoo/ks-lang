@@ -33,6 +33,7 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
             subst: &task.subst,
             ret_ty: ret_ty.clone(),
             in_defer: false,
+            in_unsafe: task.body.is_unsafe(),
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
@@ -85,9 +86,12 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
                 ),
             ));
         }
+        let is_c_abi = task.export_name.is_some();
         let hir_fn = HirFn {
             name: task.mangled_name,
             is_test: task.is_test,
+            export_name: task.export_name,
+            is_c_abi,
             params: hir_params,
             ret_ty,
             locals: checker.locals,
@@ -118,6 +122,7 @@ pub(super) fn eval_comptime_expr(
             subst,
             ret_ty: expected.cloned().unwrap_or(Ty::Unit),
             in_defer: false,
+            in_unsafe: false,
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
@@ -154,6 +159,7 @@ pub(super) fn eval_comptime_block(
             subst,
             ret_ty: expected.cloned().unwrap_or(Ty::Unit),
             in_defer: false,
+            in_unsafe: false,
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),

@@ -83,6 +83,10 @@ pub enum RawToken {
     Defer,
     #[token("errdefer")]
     ErrDefer,
+    #[token("unsafe")]
+    Unsafe,
+    #[token("extern")]
+    Extern,
     #[token("true")]
     True,
     #[token("false")]
@@ -213,6 +217,8 @@ pub enum TokenKind {
     Comptime,
     Defer,
     ErrDefer,
+    Unsafe,
+    Extern,
     True,
     False,
 
@@ -441,6 +447,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             RawToken::Comptime => TokenKind::Comptime,
             RawToken::Defer => TokenKind::Defer,
             RawToken::ErrDefer => TokenKind::ErrDefer,
+            RawToken::Unsafe => TokenKind::Unsafe,
+            RawToken::Extern => TokenKind::Extern,
             RawToken::True => TokenKind::True,
             RawToken::False => TokenKind::False,
             RawToken::FloatLit(s) => {

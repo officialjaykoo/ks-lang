@@ -300,6 +300,10 @@ impl[T] Slice[T] {
     pub fn is_empty(self) -> bool {
         __slice_len[T](self) == 0usize
     }
+
+    pub fn as_ptr(self) -> *T {
+        Ptr[T].from_addr(__slice_ptr[T](self))
+    }
 }
 
 impl[T] SliceMut[T] {
@@ -309,6 +313,10 @@ impl[T] SliceMut[T] {
 
     pub fn is_empty(self) -> bool {
         __slice_mut_len[T](self) == 0usize
+    }
+
+    pub fn as_ptr(self) -> *T {
+        Ptr[T].from_addr(__slice_mut_ptr[T](self))
     }
 
     pub fn swap(inout self, i: usize, j: usize) {

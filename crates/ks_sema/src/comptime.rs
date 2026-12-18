@@ -737,6 +737,10 @@ impl<'a> ComptimeEval<'a> {
                     )),
                 }
             }
+            HirCallee::ExternFn(_) => Err(err(
+                "comptime error: calling `extern \"C\" fn` is not allowed at compile time",
+                span,
+            )),
         }
     }
 

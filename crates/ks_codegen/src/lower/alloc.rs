@@ -909,6 +909,89 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let folded = self.builder.build_xor(lo, hi, "fm.x").map_err(b_err)?;
                 Ok(Some(folded.into()))
             }
+            Builtin::PtrNull(_) => Ok(Some(ptr_t.const_null().into())),
+            Builtin::PtrFromAddr(_) => {
+                let HirArg::Value(a_e) = &args[0] else {
+                    unreachable!();
+                };
+                let addr = self.lower_expr(a_e)?.unwrap().into_int_value();
+                let p = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "ptr.fa")
+                    .map_err(b_err)?;
+                Ok(Some(p.into()))
+            }
+            Builtin::PtrAddr(_) => {
+                let HirArg::Value(p_e) = &args[0] else {
+                    unreachable!();
+                };
+                let p = self.lower_expr(p_e)?.unwrap().into_pointer_value();
+                let addr = self
+                    .builder
+                    .build_ptr_to_int(p, i64_t, "ptr.addr")
+                    .map_err(b_err)?;
+                Ok(Some(addr.into()))
+            }
+            Builtin::PtrIsNull(_) => {
+                let HirArg::Value(p_e) = &args[0] else {
+                    unreachable!();
+                };
+                let p = self.lower_expr(p_e)?.unwrap().into_pointer_value();
+                let is_null = self
+                    .builder
+                    .build_is_null(p, "ptr.null")
+                    .map_err(b_err)?;
+                Ok(Some(is_null.into()))
+            }
+            Builtin::PtrCast(_, _) => {
+                let HirArg::Value(p_e) = &args[0] else {
+                    unreachable!();
+                };
+                // LLVM opaque pointers: cast is a no-op at IR level.
+                let p = self.lower_expr(p_e)?.unwrap();
+                Ok(Some(p))
+            }
+            Builtin::PtrRead(elem_ty) => {
+                let HirArg::Value(p_e) = &args[0] else {
+                    unreachable!();
+                };
+                let p = self.lower_expr(p_e)?.unwrap().into_pointer_value();
+                let llvm_t = self.lower_ty(elem_ty);
+                let val = self.builder.build_load(llvm_t, p, "ptr.rd").map_err(b_err)?;
+                Ok(Some(val))
+            }
+            Builtin::PtrWrite(_) => {
+                let (HirArg::Value(p_e), HirArg::Value(v_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let p = self.lower_expr(p_e)?.unwrap().into_pointer_value();
+                let v = self
+                    .lower_expr(v_e)?
+                    .unwrap_or_else(|| self.ctx.i8_type().const_zero().into());
+                self.builder.build_store(p, v).map_err(b_err)?;
+                Ok(None)
+            }
+            Builtin::PtrOffset(elem_ty) => {
+                let (HirArg::Value(p_e), HirArg::Value(n_e)) = (&args[0], &args[1]) else {
+                    unreachable!();
+                };
+                let p = self.lower_expr(p_e)?.unwrap().into_pointer_value();
+                let n = self.lower_expr(n_e)?.unwrap().into_int_value();
+                let llvm_t = self.lower_ty(elem_ty);
+                let out = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(llvm_t, p, &[n], "ptr.off")
+                        .map_err(b_err)?
+                };
+                Ok(Some(out.into()))
+            }
+            Builtin::PtrOf(_) => {
+                let HirArg::Inout(place) = &args[0] else {
+                    unreachable!();
+                };
+                let p = self.lower_place_ptr(place)?;
+                Ok(Some(p.into()))
+            }
             _ => unreachable!("unexpected builtin in lower_stage2_builtin: {builtin:?}"),
         }
     }

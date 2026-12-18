@@ -325,6 +325,25 @@ Compile-time evaluation exceeded the maximum step budget (1,000,000 steps) or
 recursion depth (64 calls). Check for infinite loops or unbounded recursion
 inside `comptime` code.",
     },
+    ErrorInfo {
+        code: "E0031",
+        title: "Unsafe operation outside `unsafe`",
+        explanation: "\
+Calling an `unsafe fn`, calling an `extern \"C\" fn`, or dereferencing/offsetting
+a raw pointer `*T` (`.read()`, `.write()`, `.offset()`) can violate memory safety
+and is only permitted inside an `unsafe { ... }` block or an `unsafe fn`.",
+    },
+    ErrorInfo {
+        code: "E0032",
+        title: "Invalid FFI, `@c`, `@export`, or `@link` usage",
+        explanation: "\
+C FFI declarations (`extern \"C\" fn`), `@export(\"name\")` functions, `@c` structs,
+and C callbacks (`extern \"C\" fn(...) -> ...`) may only use C-ABI-compatible types
+(primitives, `*T`, `@c` structs, C function pointers, or `()`). Pass `Str`, `Bytes`,
+`Slice[T]`, or `SliceMut[T]` across the C boundary as an explicit pointer + length
+pair (`.as_ptr()` and `.len()`), and pass only non-capturing top-level functions
+as C callbacks.",
+    },
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

@@ -303,6 +303,7 @@ fn derive_struct_eq(tdef: &TypeDef, span: Span) -> FnDef {
         iter.fold(first, |acc, cmp| e_bin(BinOp::And, acc, cmp, span))
     };
     FnDef {
+        is_unsafe: false,
         name: "eq".into(),
         generics: Vec::new(),
         params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
@@ -340,6 +341,7 @@ fn derive_struct_ord(tdef: &TypeDef, span: Span) -> FnDef {
         }));
     }
     FnDef {
+        is_unsafe: false,
         name: "lt".into(),
         generics: Vec::new(),
         params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
@@ -380,6 +382,7 @@ fn derive_struct_hash(tdef: &TypeDef, span: Span) -> FnDef {
         });
     }
     FnDef {
+        is_unsafe: false,
         name: "hash".into(),
         generics: Vec::new(),
         params: vec![self_param(span)],
@@ -427,6 +430,7 @@ fn derive_struct_fmt(tdef: &TypeDef, debug: bool, span: Span) -> FnDef {
         stmts.push(stmt_push_str(")", span));
     }
     FnDef {
+        is_unsafe: false,
         name: if debug { "debug" } else { "show" }.into(),
         generics: Vec::new(),
         params: vec![
@@ -467,6 +471,7 @@ fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
         span,
     };
     FnDef {
+        is_unsafe: false,
         name: "copy".into(),
         generics: Vec::new(),
         params: vec![self_param(span)],
@@ -561,6 +566,7 @@ fn derive_enum_eq(edef: &EnumDef, span: Span) -> FnDef {
         });
     }
     FnDef {
+        is_unsafe: false,
         name: "eq".into(),
         generics: Vec::new(),
         params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
@@ -722,6 +728,7 @@ fn derive_enum_ord(edef: &EnumDef, span: Span) -> FnDef {
     };
 
     FnDef {
+        is_unsafe: false,
         name: "lt".into(),
         generics: Vec::new(),
         params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
@@ -785,6 +792,7 @@ fn derive_enum_hash(edef: &EnumDef, span: Span) -> FnDef {
         });
     }
     FnDef {
+        is_unsafe: false,
         name: "hash".into(),
         generics: Vec::new(),
         params: vec![self_param(span)],
@@ -840,6 +848,7 @@ fn derive_enum_fmt(edef: &EnumDef, debug: bool, span: Span) -> FnDef {
         });
     }
     FnDef {
+        is_unsafe: false,
         name: if debug { "debug" } else { "show" }.into(),
         generics: Vec::new(),
         params: vec![
@@ -882,6 +891,7 @@ fn derive_enum_copyable(edef: &EnumDef, span: Span) -> FnDef {
         });
     }
     FnDef {
+        is_unsafe: false,
         name: "copy".into(),
         generics: Vec::new(),
         params: vec![self_param(span)],

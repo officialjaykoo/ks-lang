@@ -75,6 +75,10 @@ impl Bytes {
     pub fn as_slice_mut(inout self) -> SliceMut[u8] {
         self.data.as_slice_mut()
     }
+
+    pub fn as_ptr(self) -> *u8 {
+        self.data.as_ptr()
+    }
 }
 
 impl Index for Bytes {
@@ -205,6 +209,10 @@ impl Str {
 
     pub fn as_bytes(self) -> Slice[u8] {
         __slice_from_parts[u8](__str_ptr(self), __str_len(self))
+    }
+
+    pub fn as_ptr(self) -> *u8 {
+        Ptr[u8].from_addr(__str_ptr(self))
     }
 
     pub fn to_string(self) -> String {
@@ -404,6 +412,10 @@ impl String {
         self.buf.len()
     }
 
+    pub fn as_ptr(self) -> *u8 {
+        self.buf.as_ptr()
+    }
+
     pub fn capacity(self) -> usize {
         self.buf.capacity()
     }
@@ -584,5 +596,53 @@ impl Ord for String {
 impl Hash for String {
     fn hash(self) -> u64 {
         self.as_str().hash()
+    }
+}
+
+pub type CString {
+    buf: Bytes,
+}
+
+impl CString {
+    pub fn from_str(s: Str) -> CString {
+        let n = s.byte_len()
+        var b = Bytes.with_capacity(n + 1usize)
+        b.push_slice(s.as_bytes())
+        b.push(0u8)
+        CString(buf: move b)
+    }
+
+    pub fn as_ptr(self) -> *u8 {
+        self.buf.as_ptr()
+    }
+
+    pub fn byte_len(self) -> usize {
+        self.buf.len() - 1usize
+    }
+}
+
+impl Copyable for CString {
+    fn copy(self) -> CString {
+        CString(buf: self.buf.copy())
+    }
+}
+
+pub unsafe fn cstr_to_string(p: *u8) -> String {
+    var b = Bytes.new()
+    if p.is_null() {
+        return String.new()
+    }
+    var i: isize = 0isize
+    loop {
+        let ch = p.offset(i).read()
+        if ch == 0u8 {
+            break
+        }
+        b.push(ch)
+        i += 1isize
+    }
+    match String.try_from_utf8(move b) {
+        Ok(s) => s,
+        Err(_) => String.new(),
     }
 }

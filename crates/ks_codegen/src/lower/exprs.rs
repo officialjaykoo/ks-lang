@@ -318,6 +318,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             HirExprKind::AddrOfLocal(id) => Ok(Some(self.locals[*id].into())),
             HirExprKind::FnItemLit(_) => Ok(Some(self.ctx.i8_type().const_zero().into())),
+            HirExprKind::CFnPtr(fid) => {
+                Ok(Some(self.fn_values[*fid].as_global_value().as_pointer_value().into()))
+            }
             HirExprKind::BoxClosure {
                 closure_id,
                 closure_expr,
@@ -617,6 +620,35 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         match callee {
             HirCallee::Builtin(b) => self.lower_builtin_call(b, args, ret_ty),
             HirCallee::Fn(fid) => self.lower_fn_call_into(*fid, args, None),
+            HirCallee::ExternFn(ef_id) => self.lower_extern_fn_call(*ef_id, args),
+        }
+    }
+
+    fn lower_extern_fn_call(
+        &mut self,
+        ef_id: usize,
+        args: &'a [HirArg],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        let fn_val = self.extern_fn_values[ef_id];
+        let ef = &self.hir.extern_fns[ef_id];
+        let mut llvm_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::with_capacity(args.len());
+        for arg in args {
+            let HirArg::Value(expr) = arg else {
+                unreachable!("extern \"C\" fn parameters are always by-value")
+            };
+            let v = self
+                .lower_expr(expr)?
+                .unwrap_or_else(|| self.ctx.i8_type().const_zero().into());
+            llvm_args.push(v.into());
+        }
+        let call = self
+            .builder
+            .build_call(fn_val, &llvm_args, "")
+            .map_err(b_err)?;
+        if ef.ret_ty == Ty::Unit {
+            Ok(None)
+        } else {
+            Ok(call.try_as_basic_value().basic())
         }
     }
 
@@ -628,7 +660,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let fn_val = self.fn_values[fid];
         let hir_fn = &self.hir.functions[fid];
-        let has_sret = hir_fn.ret_ty.is_aggregate();
+        let has_sret = !hir_fn.is_c_abi && hir_fn.ret_ty.is_aggregate();
         let sret_slot = if has_sret {
             match sret_dst {
                 Some(d) => Some(d),
@@ -650,7 +682,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     llvm_args.push(ptr.into());
                 }
                 HirArg::Value(expr) => {
-                    if param.ty.is_aggregate() {
+                    if !hir_fn.is_c_abi && param.ty.is_aggregate() {
                         if let HirExprKind::Place(p) = &expr.kind {
                             let ptr = self.lower_place_ptr(p)?;
                             llvm_args.push(ptr.into());

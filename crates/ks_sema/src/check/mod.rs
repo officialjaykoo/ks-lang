@@ -103,6 +103,10 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0024", Some("use an owned type such as `List[T]` or `String` when storing in fields or returning".into()))
     } else if msg.contains("`Drop.drop`") || msg.contains("compiler intrinsic") {
         ("E0025", Some("let scope exit call `Drop.drop` automatically; do not call internal intrinsics from user code".into()))
+    } else if msg.contains("unsafe operation:") {
+        ("E0031", Some("wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`".into()))
+    } else if msg.contains("FFI error:") || msg.contains("`@c`") || msg.contains("`@export`") || msg.contains("`@link`") {
+        ("E0032", Some("use C-ABI-compatible types (`*T`, primitives, `@c` structs, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`".into()))
     } else if msg.contains("closure") || msg.contains("Box[fn") {
         ("E0026", Some("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations".into()))
     } else if msg.contains("format string") || msg.contains("format placeholder") || msg.contains("format specifier") || msg.contains("format precision") || msg.contains("format argument") {
@@ -130,6 +134,7 @@ struct FnChecker<'a, 'm> {
     subst: &'m HashMap<String, Ty>,
     ret_ty: Ty,
     in_defer: bool,
+    in_unsafe: bool,
     in_runtime_branch: bool,
     locals: Vec<HirLocal>,
     moved: Vec<bool>,
@@ -265,16 +270,23 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
         }
     }
 
-    let functions = mono
+    let mut functions: Vec<HirFn> = mono
         .functions
         .into_iter()
         .map(|f| f.expect("monomorphized function body missing"))
         .collect();
+    for fid in &mono.c_abi_fns {
+        if let Some(f) = functions.get_mut(*fid) {
+            f.is_c_abi = true;
+        }
+    }
 
     Ok(HirModule {
         structs: mono.structs,
         enums: mono.enums,
         functions,
+        extern_fns: mono.extern_fns,
+        link_libs: mono.link_libs,
         closures: mono.closures,
         struct_drops,
         enum_drops,

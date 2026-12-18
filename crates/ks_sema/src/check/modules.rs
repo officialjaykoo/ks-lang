@@ -199,6 +199,37 @@ impl<'a> MonoContext<'a> {
         Ok(None)
     }
 
+    pub(super) fn resolve_extern_fn_target(
+        &self,
+        from_mod: usize,
+        qualifier: Option<&str>,
+        name: &str,
+        span: Span,
+    ) -> Result<Option<(usize, String)>, SemaError> {
+        if let Some(q) = qualifier {
+            let Some(target_mod) = self.lookup_imported_mod(from_mod, q) else {
+                return Ok(None);
+            };
+            if let Some(&(is_pub, _)) = self.extern_fn_defs.get(&(target_mod, name.to_string())) {
+                self.check_visibility(from_mod, target_mod, is_pub, "extern function", name, span)?;
+                return Ok(Some((target_mod, name.to_string())));
+            }
+            return Ok(None);
+        }
+        if self.extern_fn_defs.contains_key(&(from_mod, name.to_string())) {
+            return Ok(Some((from_mod, name.to_string())));
+        }
+        if let Some((owner_mod, orig_name)) = self.mod_scopes[from_mod].imported_items.get(name)
+            && self.extern_fn_defs.contains_key(&(*owner_mod, orig_name.clone()))
+        {
+            return Ok(Some((*owner_mod, orig_name.clone())));
+        }
+        if self.extern_fn_defs.contains_key(&(PRELUDE_MOD, name.to_string())) {
+            return Ok(Some((PRELUDE_MOD, name.to_string())));
+        }
+        Ok(None)
+    }
+
     pub(super) fn resolve_trait_target(
         &self,
         from_mod: usize,

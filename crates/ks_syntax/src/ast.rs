@@ -23,6 +23,7 @@ pub struct Item {
 #[derive(Debug, Clone)]
 pub enum ItemKind {
     Fn(FnDef),
+    ExternFn(ExternFnDef),
     Type(TypeDef),
     Enum(EnumDef),
     Trait(TraitDef),
@@ -34,6 +35,15 @@ pub enum ItemKind {
         value: Expr,
     },
     ComptimeBlock(Block),
+}
+
+#[derive(Debug, Clone)]
+pub struct ExternFnDef {
+    pub abi: String,
+    pub name: String,
+    pub params: Vec<Param>,
+    pub ret_ty: Option<TypeExpr>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -117,6 +127,7 @@ pub struct Param {
 
 #[derive(Debug, Clone)]
 pub struct FnDef {
+    pub is_unsafe: bool,
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
@@ -155,7 +166,12 @@ pub enum TypeExprKind {
         args: Vec<TypeArg>,
     },
     Tuple(Vec<TypeExpr>),
+    Ptr(Box<TypeExpr>),
     Fn {
+        params: Vec<TypeExpr>,
+        ret: Box<TypeExpr>,
+    },
+    CFn {
         params: Vec<TypeExpr>,
         ret: Box<TypeExpr>,
     },
@@ -454,6 +470,7 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     Block(Block),
+    Unsafe(Block),
     Comptime(Block),
     Return(Option<Box<Expr>>),
     Break,

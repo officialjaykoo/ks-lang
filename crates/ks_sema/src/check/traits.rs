@@ -447,6 +447,7 @@ impl<'a> MonoContext<'a> {
             mod_id: body_mod,
             mangled_name,
             is_test: false,
+            export_name: None,
             body,
             subst,
         });

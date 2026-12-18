@@ -29,6 +29,58 @@ impl Parser {
                     span: tok.span.merge(end),
                 })
             }
+            TokenKind::Star => {
+                self.bump();
+                let inner = self.parse_type_expr()?;
+                let end = inner.span;
+                Ok(TypeExpr {
+                    kind: TypeExprKind::Ptr(Box::new(inner)),
+                    span: tok.span.merge(end),
+                })
+            }
+            TokenKind::Extern => {
+                self.bump();
+                match self.peek().kind.clone() {
+                    TokenKind::StrLit(abi) if abi == "C" => {
+                        self.bump();
+                    }
+                    other => {
+                        return Err(ParseError {
+                            code: "E0002",
+                            message: format!("expected `\"C\"` after `extern` in function pointer type, found `{other:?}`"),
+                            hint: Some("write `extern \"C\" fn(A, B) -> R`".into()),
+                            span: self.peek().span,
+                        });
+                    }
+                }
+                self.expect(TokenKind::Fn, "`fn`")?;
+                self.expect(TokenKind::LParen, "`(`")?;
+                let mut params = Vec::new();
+                while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                    params.push(self.parse_type_expr()?);
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                let mut end = self.expect(TokenKind::RParen, "`)`")?;
+                let ret = if self.eat(&TokenKind::Arrow) {
+                    let r = self.parse_type_expr()?;
+                    end = r.span;
+                    r
+                } else {
+                    TypeExpr {
+                        kind: TypeExprKind::Unit,
+                        span: end,
+                    }
+                };
+                Ok(TypeExpr {
+                    kind: TypeExprKind::CFn {
+                        params,
+                        ret: Box::new(ret),
+                    },
+                    span: tok.span.merge(end),
+                })
+            }
             TokenKind::Fn => {
                 self.bump();
                 self.expect(TokenKind::LParen, "`(`")?;

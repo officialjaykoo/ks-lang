@@ -22,11 +22,47 @@ pub(super) fn register_module_items<'a>(
 
     for item in &module.items {
         let is_pub = item.is_pub || mod_id == PRELUDE_MOD;
+        let mut is_repr_c = false;
+        let mut export_name: Option<String> = None;
+        for a in &item.attrs {
+            match a.name.as_str() {
+                "c" => {
+                    if !matches!(item.kind, ItemKind::Type(_)) {
+                        return Err(err("`@c` is only supported on `type` struct definitions", a.span));
+                    }
+                    if !a.args.is_empty() {
+                        return Err(err("`@c` takes no arguments", a.span));
+                    }
+                    is_repr_c = true;
+                }
+                "export" => {
+                    if !matches!(item.kind, ItemKind::Fn(_)) {
+                        return Err(err("`@export` is only supported on top-level `fn` definitions", a.span));
+                    }
+                    if a.args.len() != 1 || a.args[0].is_empty() {
+                        return Err(err("`@export(\"symbol\")` requires a single non-empty symbol name string", a.span));
+                    }
+                    export_name = Some(a.args[0].clone());
+                }
+                "link" => {
+                    if a.args.len() != 1 || a.args[0].is_empty() {
+                        return Err(err("`@link(\"lib\")` requires a single non-empty library name string", a.span));
+                    }
+                    if !mono.link_libs.contains(&a.args[0]) {
+                        mono.link_libs.push(a.args[0].clone());
+                    }
+                }
+                _ => {}
+            }
+        }
         match &item.kind {
             ItemKind::Type(t) => {
                 let key = (mod_id, t.name.clone());
                 if mono.type_defs.contains_key(&key) || mono.enum_defs.contains_key(&key) {
                     return Err(err(format!("duplicate type `{}`", t.name), t.span));
+                }
+                if is_repr_c {
+                    mono.type_is_repr_c.insert(key.clone());
                 }
                 mono.type_defs.insert(key, (is_pub, t));
             }
@@ -53,11 +89,27 @@ pub(super) fn register_module_items<'a>(
             }
             ItemKind::Fn(f) => {
                 let key = (mod_id, f.name.clone());
-                if mono.fn_defs.contains_key(&key) {
+                if mono.fn_defs.contains_key(&key) || mono.extern_fn_defs.contains_key(&key) {
                     return Err(err(format!("duplicate function `{}`", f.name), f.span));
                 }
                 let is_test = item.attrs.iter().any(|a| a.name == "test");
+                if let Some(exp) = export_name {
+                    mono.fn_export_names.insert(key.clone(), exp);
+                }
                 mono.fn_defs.insert(key, (is_pub, is_test, f));
+            }
+            ItemKind::ExternFn(ef) => {
+                if ef.abi != "C" {
+                    return Err(err(
+                        format!("FFI error: unsupported extern ABI `\"{}\"`; only `\"C\"` is supported", ef.abi),
+                        ef.span,
+                    ));
+                }
+                let key = (mod_id, ef.name.clone());
+                if mono.fn_defs.contains_key(&key) || mono.extern_fn_defs.contains_key(&key) {
+                    return Err(err(format!("duplicate function `{}`", ef.name), ef.span));
+                }
+                mono.extern_fn_defs.insert(key, (is_pub, ef));
             }
             ItemKind::ComptimeConst { name, .. } => {
                 let key = (mod_id, name.clone());
@@ -105,6 +157,8 @@ pub(super) fn resolve_module_imports(
                     Some(("trait", is_pub))
                 } else if let Some(&(is_pub, _, _)) = mono.fn_defs.get(&key) {
                     Some(("function", is_pub))
+                } else if let Some(&(is_pub, _)) = mono.extern_fn_defs.get(&key) {
+                    Some(("extern function", is_pub))
                 } else if let Some(&is_pub) = mono.comptime_const_vis.get(&key) {
                     Some(("comptime constant", is_pub))
                 } else {
@@ -188,6 +242,9 @@ pub(super) fn seed_concrete_roots<'a>(
                 if f.generics.is_empty() && !fn_has_fn_param(f) && !fn_has_comptime_param(f) =>
             {
                 mono.instantiate_fn(mod_id, &f.name, Vec::new(), f.span)?;
+            }
+            ItemKind::ExternFn(ef) => {
+                mono.instantiate_extern_fn(mod_id, &ef.name, ef.span)?;
             }
             ItemKind::Impl(imp) if imp.generics.is_empty() => {
                 let target_key = mono.resolve_target_key(

@@ -69,6 +69,7 @@ impl<'a> MonoContext<'a> {
             mod_id,
             mangled_name,
             is_test: is_test && mod_id == 1,
+            export_name: None,
             body: MonoBody::Fn(def),
             subst,
         });
@@ -153,6 +154,7 @@ impl<'a> MonoContext<'a> {
             mod_id: impl_mod,
             mangled_name,
             is_test: false,
+            export_name: None,
             body: MonoBody::Fn(&m.def),
             subst,
         });

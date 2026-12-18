@@ -13,8 +13,13 @@ impl Parser {
             let mut args = Vec::new();
             if self.eat(&TokenKind::LParen) {
                 while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
-                    let (arg, _) = self.expect_ident()?;
-                    args.push(arg);
+                    if let TokenKind::StrLit(s) = self.peek().kind.clone() {
+                        self.bump();
+                        args.push(s);
+                    } else {
+                        let (arg, _) = self.expect_ident()?;
+                        args.push(arg);
+                    }
                     if !self.eat(&TokenKind::Comma) {
                         break;
                     }
@@ -31,9 +36,21 @@ impl Parser {
         let is_pub = self.eat(&TokenKind::Pub);
         let (kind, end) = match &self.peek().kind {
             TokenKind::Fn => {
-                let f = self.parse_fn(false)?;
+                let f = self.parse_fn(false, false)?;
                 let end = f.span;
                 (ItemKind::Fn(f), end)
+            }
+            TokenKind::Unsafe => {
+                let u_start = self.bump().span;
+                let mut f = self.parse_fn(false, true)?;
+                f.span = u_start.merge(f.span);
+                let end = f.span;
+                (ItemKind::Fn(f), end)
+            }
+            TokenKind::Extern => {
+                let ef = self.parse_extern_fn()?;
+                let end = ef.span;
+                (ItemKind::ExternFn(ef), end)
             }
             TokenKind::Type => {
                 let t = self.parse_type_def()?;
@@ -147,7 +164,61 @@ impl Parser {
         Ok(params)
     }
 
-    pub(super) fn parse_fn(&mut self, in_impl: bool) -> Result<FnDef, ParseError> {
+    pub(super) fn parse_extern_fn(&mut self) -> Result<ExternFnDef, ParseError> {
+        let start = self.expect(TokenKind::Extern, "`extern`")?;
+        let abi = match self.peek().kind.clone() {
+            TokenKind::StrLit(s) => {
+                self.bump();
+                s
+            }
+            other => {
+                return Err(ParseError {
+                    code: "E0002",
+                    message: format!("expected ABI string literal (e.g. `\"C\"`), found `{other:?}`"),
+                    hint: Some("write `extern \"C\" fn name(...)`".into()),
+                    span: self.peek().span,
+                });
+            }
+        };
+        self.expect(TokenKind::Fn, "`fn`")?;
+        let (name, _) = self.expect_ident()?;
+        self.expect(TokenKind::LParen, "`(`")?;
+        let mut params = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+            let p_start = self.peek().span;
+            let (p_name, _) = self.expect_ident()?;
+            self.expect(TokenKind::Colon, "`:`")?;
+            let ty = self.parse_type_expr()?;
+            let p_span = p_start.merge(ty.span);
+            params.push(Param {
+                conv: ParamConv::Let,
+                name: p_name,
+                is_self: false,
+                ty,
+                span: p_span,
+            });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        let mut end = self.expect(TokenKind::RParen, "`)`")?;
+        let ret_ty = if self.eat(&TokenKind::Arrow) {
+            let r = self.parse_type_expr()?;
+            end = r.span;
+            Some(r)
+        } else {
+            None
+        };
+        Ok(ExternFnDef {
+            abi,
+            name,
+            params,
+            ret_ty,
+            span: start.merge(end),
+        })
+    }
+
+    pub(super) fn parse_fn(&mut self, in_impl: bool, is_unsafe: bool) -> Result<FnDef, ParseError> {
         let start = self.expect(TokenKind::Fn, "`fn`")?;
         let (name, _) = self.expect_ident()?;
         let generics = self.parse_generics()?;
@@ -210,6 +281,7 @@ impl Parser {
         let body = self.parse_block()?;
         let span = start.merge(body.span);
         Ok(FnDef {
+            is_unsafe,
             name,
             generics,
             params,
@@ -415,7 +487,8 @@ impl Parser {
                 continue;
             }
             let is_pub = self.eat(&TokenKind::Pub);
-            let def = self.parse_fn(true)?;
+            let is_unsafe = self.eat(&TokenKind::Unsafe);
+            let def = self.parse_fn(true, is_unsafe)?;
             methods.push(ImplMethod { is_pub, def });
             self.skip_newlines();
         }

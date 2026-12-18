@@ -271,6 +271,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.mono.structs.push(HirStruct {
             name: env_name.clone(),
             fields: env_fields,
+            is_repr_c: false,
         });
         self.mono
             .struct_origin
@@ -304,6 +305,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             subst: self.subst,
             ret_ty: explicit_ret.clone().unwrap_or(Ty::Unit),
             in_defer: false,
+            in_unsafe: self.in_unsafe,
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
@@ -364,6 +366,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.mono.functions[call_fn_id] = Some(HirFn {
             name: fn_name,
             is_test: false,
+            export_name: None,
+            is_c_abi: false,
             params: hir_params,
             ret_ty: self.mono.closures[closure_id].ret_ty.clone(),
             locals: child_locals,
@@ -755,7 +759,7 @@ fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Ve
                 collect_free_vars_expr(&arm.body, &mut inner, out);
             }
         }
-        ExprKind::Block(b) | ExprKind::Comptime(b) => collect_free_vars_block(b, bound, out),
+        ExprKind::Block(b) | ExprKind::Comptime(b) | ExprKind::Unsafe(b) => collect_free_vars_block(b, bound, out),
         ExprKind::Closure {
             captures,
             params,

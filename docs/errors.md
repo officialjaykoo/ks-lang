@@ -34,6 +34,8 @@ Generated from `crates/ks_syntax/src/diag.rs` via `ksc explain --list --markdown
 | [E0028](#e0028) | Invalid @derive attribute |
 | [E0029](#e0029) | Compile-time evaluation error |
 | [E0030](#e0030) | Compile-time evaluation limit exceeded |
+| [E0031](#e0031) | Unsafe operation outside `unsafe` |
+| [E0032](#e0032) | Invalid FFI, `@c`, `@export`, or `@link` usage |
 
 ## E0001
 
@@ -352,3 +354,22 @@ allocation during compile-time evaluation.
 Compile-time evaluation exceeded the maximum step budget (1,000,000 steps) or
 recursion depth (64 calls). Check for infinite loops or unbounded recursion
 inside `comptime` code.
+
+## E0031
+
+**Unsafe operation outside `unsafe`**
+
+Calling an `unsafe fn`, calling an `extern "C" fn`, or dereferencing/offsetting
+a raw pointer `*T` (`.read()`, `.write()`, `.offset()`) can violate memory safety
+and is only permitted inside an `unsafe { ... }` block or an `unsafe fn`.
+
+## E0032
+
+**Invalid FFI, `@c`, `@export`, or `@link` usage**
+
+C FFI declarations (`extern "C" fn`), `@export("name")` functions, `@c` structs,
+and C callbacks (`extern "C" fn(...) -> ...`) may only use C-ABI-compatible types
+(primitives, `*T`, `@c` structs, C function pointers, or `()`). Pass `Str`, `Bytes`,
+`Slice[T]`, or `SliceMut[T]` across the C boundary as an explicit pointer + length
+pair (`.as_ptr()` and `.len()`), and pass only non-capturing top-level functions
+as C callbacks.

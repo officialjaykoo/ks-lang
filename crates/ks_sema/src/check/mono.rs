@@ -1,8 +1,8 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use ks_syntax::{
-    Block, EnumDef, FnDef, ImplDef, Param, Span, TraitDef, TraitMethod, TypeArg, TypeDef, TypeExpr,
-    TypeExprKind,
+    Block, EnumDef, ExternFnDef, FnDef, ImplDef, Param, Span, TraitDef, TraitMethod, TypeArg,
+    TypeDef, TypeExpr, TypeExprKind,
 };
 
 use crate::hir::*;
@@ -36,6 +36,13 @@ impl<'a> MonoBody<'a> {
             MonoBody::TraitDefault(m) => m.default_body.as_ref().unwrap(),
         }
     }
+
+    pub(super) fn is_unsafe(&self) -> bool {
+        match self {
+            MonoBody::Fn(f) => f.is_unsafe,
+            MonoBody::TraitDefault(_) => false,
+        }
+    }
 }
 
 pub(super) struct MonoTask<'a> {
@@ -43,6 +50,7 @@ pub(super) struct MonoTask<'a> {
     pub(super) mod_id: usize,
     pub(super) mangled_name: String,
     pub(super) is_test: bool,
+    pub(super) export_name: Option<String>,
     pub(super) body: MonoBody<'a>,
     pub(super) subst: HashMap<String, Ty>,
 }
@@ -52,9 +60,16 @@ pub(super) struct MonoContext<'a> {
     pub(super) mod_scopes: Vec<ModScope>,
 
     pub(super) type_defs: HashMap<(usize, String), (bool, &'a TypeDef)>,
+    pub(super) type_is_repr_c: HashSet<(usize, String)>,
     pub(super) enum_defs: HashMap<(usize, String), (bool, &'a EnumDef)>,
     pub(super) trait_defs: HashMap<(usize, String), (bool, &'a TraitDef)>,
     pub(super) fn_defs: HashMap<(usize, String), (bool, bool, &'a FnDef)>,
+    pub(super) fn_export_names: HashMap<(usize, String), String>,
+    pub(super) extern_fn_defs: HashMap<(usize, String), (bool, &'a ExternFnDef)>,
+    pub(super) extern_fns: Vec<HirExternFn>,
+    pub(super) extern_fn_insts: HashMap<(usize, String), usize>,
+    pub(super) link_libs: Vec<String>,
+    pub(super) c_abi_fns: HashSet<usize>,
     /// Module-level `comptime let` constants: `(mod_id, name) -> (is_pub, ty, val)`.
     pub(super) comptime_consts: HashMap<(usize, String), (bool, Ty, crate::comptime::ComptimeVal)>,
     /// Names of module-level `comptime let` declarations registered in Pass 1 (for visibility checks).
@@ -85,9 +100,16 @@ impl<'a> MonoContext<'a> {
         Self {
             mod_scopes: Vec::new(),
             type_defs: HashMap::new(),
+            type_is_repr_c: HashSet::new(),
             enum_defs: HashMap::new(),
             trait_defs: HashMap::new(),
             fn_defs: HashMap::new(),
+            fn_export_names: HashMap::new(),
+            extern_fn_defs: HashMap::new(),
+            extern_fns: Vec::new(),
+            extern_fn_insts: HashMap::new(),
+            link_libs: Vec::new(),
+            c_abi_fns: HashSet::new(),
             comptime_consts: HashMap::new(),
             comptime_const_vis: HashMap::new(),
             impl_defs: HashMap::new(),
@@ -123,6 +145,11 @@ impl<'a> MonoContext<'a> {
             Ty::Array { elem, len } => format!("arr_{}_{}", self.mangle_ty(elem), len),
             Ty::Slice(elem) => format!("slice_{}", self.mangle_ty(elem)),
             Ty::SliceMut(elem) => format!("slicemut_{}", self.mangle_ty(elem)),
+            Ty::Ptr(inner) => format!("ptr_{}", self.mangle_ty(inner)),
+            Ty::CFn { params, ret } => {
+                let ps: Vec<String> = params.iter().map(|p| self.mangle_ty(p)).collect();
+                format!("cfn_{}_r_{}", ps.join("_"), self.mangle_ty(ret))
+            }
             Ty::CapturePtr { ty, .. } => format!("cptr_{}", self.mangle_ty(ty)),
             Ty::Closure(id) => format!("cls_{id}"),
             Ty::FnItem(id) => format!("fni_{id}"),
@@ -184,6 +211,24 @@ impl<'a> MonoContext<'a> {
                     resolved.push(et);
                 }
                 Ok(Ty::Tuple(resolved))
+            }
+            TypeExprKind::Ptr(inner) => {
+                let it = self.resolve_type(from_mod, inner, subst)?;
+                Ok(Ty::Ptr(Box::new(it)))
+            }
+            TypeExprKind::CFn { params, ret } => {
+                let mut ps = Vec::with_capacity(params.len());
+                for p in params {
+                    let pt = self.resolve_type(from_mod, p, subst)?;
+                    self.check_c_abi_type(&pt, false, "extern \"C\" fn parameter", p.span)?;
+                    ps.push(pt);
+                }
+                let r = self.resolve_type(from_mod, ret, subst)?;
+                self.check_c_abi_type(&r, true, "extern \"C\" fn return type", ret.span)?;
+                Ok(Ty::CFn {
+                    params: ps,
+                    ret: Box::new(r),
+                })
             }
             TypeExprKind::Fn { params, ret } => {
                 let mut ps = Vec::with_capacity(params.len());
@@ -477,12 +522,14 @@ impl<'a> MonoContext<'a> {
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
+        let is_repr_c = self.type_is_repr_c.contains(&(mod_id, name.to_string()));
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled = self.mangle_name(&base, &type_args);
         let id = self.structs.len();
         self.structs.push(HirStruct {
             name: mangled,
             fields: Vec::new(),
+            is_repr_c,
         });
         self.struct_origin.push((mod_id, name.to_string(), type_args));
         self.struct_insts.insert(key, id);
@@ -508,6 +555,9 @@ impl<'a> MonoContext<'a> {
                     ),
                     f.span,
                 ));
+            }
+            if is_repr_c {
+                self.check_c_abi_type(&ty, false, &format!("`@c` struct `{name}` field `{}`", f.name), f.span)?;
             }
             fields.push((f.name.clone(), ty));
         }
@@ -635,6 +685,25 @@ impl<'a> MonoContext<'a> {
                 def.span,
             ));
         }
+        let export_name = self.fn_export_names.get(&(mod_id, name.to_string())).cloned();
+        if let Some(ref exp) = export_name {
+            if !def.generics.is_empty() {
+                return Err(err(
+                    format!("`@export(\"{exp}\")` cannot be applied to generic function `{name}`"),
+                    def.span,
+                ));
+            }
+            for (conv, pty) in &params {
+                if *conv != ks_syntax::ParamConv::Let {
+                    return Err(err(
+                        format!("`@export(\"{exp}\")` function `{name}` cannot have `inout`, `sink`, or `comptime` parameters; use `*T` for pointers"),
+                        def.span,
+                    ));
+                }
+                self.check_c_abi_type(pty, false, &format!("`@export(\"{exp}\")` parameter"), def.span)?;
+            }
+            self.check_c_abi_type(&ret_ty, true, &format!("`@export(\"{exp}\")` return type"), def.span)?;
+        }
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled_name = self.mangle_name(&base, &type_args);
         let fn_id = self.fn_sigs.len();
@@ -646,10 +715,94 @@ impl<'a> MonoContext<'a> {
             mod_id,
             mangled_name,
             is_test: is_test && mod_id == 1,
+            export_name,
             body: MonoBody::Fn(def),
             subst,
         });
         Ok(fn_id)
+    }
+
+    pub(super) fn check_c_abi_type(
+        &self,
+        ty: &Ty,
+        allow_unit: bool,
+        context: &str,
+        span: Span,
+    ) -> Result<(), SemaError> {
+        match ty {
+            Ty::Unit if allow_unit => Ok(()),
+            Ty::Bool
+            | Ty::Char
+            | Ty::I8
+            | Ty::I16
+            | Ty::I32
+            | Ty::I64
+            | Ty::Isize
+            | Ty::U8
+            | Ty::U16
+            | Ty::U32
+            | Ty::U64
+            | Ty::Usize
+            | Ty::F32
+            | Ty::F64
+            | Ty::Ptr(_)
+            | Ty::CFn { .. } => Ok(()),
+            Ty::Struct(sid) if self.structs[*sid].is_repr_c => Ok(()),
+            Ty::Array { elem, .. } => self.check_c_abi_type(elem, false, context, span),
+            Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => Err(err(
+                format!(
+                    "FFI error: `{}` is not C-ABI-compatible in {context}; pass `.as_ptr()` and `.len()` across the C boundary instead",
+                    ty.display(&self.structs, &self.enums)
+                ),
+                span,
+            )),
+            _ => Err(err(
+                format!(
+                    "FFI error: `{}` is not C-ABI-compatible in {context} (annotate structs with `@c`)",
+                    ty.display(&self.structs, &self.enums)
+                ),
+                span,
+            )),
+        }
+    }
+
+    pub(super) fn instantiate_extern_fn(
+        &mut self,
+        mod_id: usize,
+        name: &str,
+        span: Span,
+    ) -> Result<usize, SemaError> {
+        let key = (mod_id, name.to_string());
+        if let Some(&id) = self.extern_fn_insts.get(&key) {
+            return Ok(id);
+        }
+        let (_, def) = *self
+            .extern_fn_defs
+            .get(&key)
+            .ok_or_else(|| err(format!("undefined extern function `{name}`"), span))?;
+        let empty = HashMap::new();
+        let mut params = Vec::with_capacity(def.params.len());
+        for p in &def.params {
+            let ty = self.resolve_type(mod_id, &p.ty, &empty)?;
+            self.check_c_abi_type(&ty, false, &format!("extern \"C\" fn `{name}` parameter `{}`", p.name), p.span)?;
+            params.push(ty);
+        }
+        let ret_ty = match &def.ret_ty {
+            Some(t) => {
+                let rt = self.resolve_type(mod_id, t, &empty)?;
+                self.check_c_abi_type(&rt, true, &format!("extern \"C\" fn `{name}` return type"), t.span)?;
+                rt
+            }
+            None => Ty::Unit,
+        };
+        let id = self.extern_fns.len();
+        self.extern_fns.push(HirExternFn {
+            name: def.name.clone(),
+            params,
+            ret_ty,
+        });
+        self.extern_fn_insts.insert(key, id);
+        Ok(id)
     }
 
     pub(super) fn instantiate_fn_with_comptime(
@@ -728,6 +881,7 @@ impl<'a> MonoContext<'a> {
             mod_id,
             mangled_name,
             is_test: is_test && mod_id == 1,
+            export_name: None,
             body: MonoBody::Fn(def),
             subst,
         });
@@ -843,6 +997,7 @@ impl<'a> MonoContext<'a> {
             mod_id: impl_mod,
             mangled_name,
             is_test: false,
+            export_name: None,
             body: MonoBody::Fn(&m.def),
             subst,
         });

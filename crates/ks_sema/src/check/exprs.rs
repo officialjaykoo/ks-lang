@@ -205,9 +205,30 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 params,
                 ret_ty,
                 body,
-            } => self.check_closure(captures, params, ret_ty.as_ref(), body, expected, span),
+            } => {
+                if matches!(expected, Some(Ty::CFn { .. })) {
+                    return Err(err(
+                        "FFI error: closures cannot be passed as `extern \"C\" fn` callbacks; use a top-level `fn`",
+                        span,
+                    ));
+                }
+                self.check_closure(captures, params, ret_ty.as_ref(), body, expected, span)
+            }
             ExprKind::Block(b) => {
                 let hb = self.check_block(b, expected)?;
+                let ty = hb.ty.clone();
+                Ok(HirExpr {
+                    kind: HirExprKind::Block(hb),
+                    ty,
+                    span,
+                })
+            }
+            ExprKind::Unsafe(b) => {
+                let prev = self.in_unsafe;
+                self.in_unsafe = true;
+                let res = self.check_block(b, expected);
+                self.in_unsafe = prev;
+                let hb = res?;
                 let ty = hb.ty.clone();
                 Ok(HirExpr {
                     kind: HirExprKind::Block(hb),
@@ -546,6 +567,34 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let (_, _, def) = self.mono.fn_defs[&(fn_mod, fn_name.clone())];
             if def.generics.is_empty() {
                 let fid = self.mono.instantiate_fn(fn_mod, &fn_name, Vec::new(), span)?;
+                if let Some(Ty::CFn {
+                    params: exp_params,
+                    ret: exp_ret,
+                }) = expected
+                {
+                    let sig = &self.mono.fn_sigs[fid];
+                    let params_ok = sig.params.len() == exp_params.len()
+                        && sig
+                            .params
+                            .iter()
+                            .zip(exp_params.iter())
+                            .all(|((conv, ty), ep)| *conv == ks_syntax::ParamConv::Let && ty == ep);
+                    if !params_ok || &sig.ret_ty != exp_ret.as_ref() {
+                        return Err(err(
+                            format!(
+                                "FFI error: function `{name}` signature does not match callback type `{}`",
+                                expected.unwrap().display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            span,
+                        ));
+                    }
+                    self.mono.c_abi_fns.insert(fid);
+                    return Ok(HirExpr {
+                        kind: HirExprKind::CFnPtr(fid),
+                        ty: expected.unwrap().clone(),
+                        span,
+                    });
+                }
                 return Ok(HirExpr {
                     kind: HirExprKind::FnItemLit(fid),
                     ty: Ty::FnItem(fid),

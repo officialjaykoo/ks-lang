@@ -53,6 +53,24 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         vec![(ParamConv::Let, Ty::Str)],
                         Ty::Unit,
                     ),
+                    "ptr_of" => {
+                        if args.len() != 1 || args[0].mark != ArgMark::Inout {
+                            return Err(err(
+                                "`ptr_of` expects a single `&place` argument (e.g. `ptr_of(&x)`)",
+                                span,
+                            ));
+                        }
+                        let place = self.check_place(&args[0].expr)?;
+                        let inner_ty = place.ty.clone();
+                        return Ok(HirExpr {
+                            kind: HirExprKind::Call {
+                                callee: HirCallee::Builtin(Builtin::PtrOf(inner_ty.clone())),
+                                args: vec![HirArg::Inout(place)],
+                            },
+                            ty: Ty::Ptr(Box::new(inner_ty)),
+                            span,
+                        });
+                    }
                     "assert" => (
                         HirCallee::Builtin(Builtin::Assert),
                         vec![(ParamConv::Let, Ty::Bool)],
@@ -167,11 +185,45 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<(HirCallee, Vec<(ParamConv, Ty)>, Ty, HashMap<usize, HirExpr>, Vec<CallArg>), SemaError> {
+        if let Some((ef_mod, ef_name)) =
+            self.mono
+                .resolve_extern_fn_target(self.mod_id, qualifier, callee, span)?
+        {
+            if !type_args.is_empty() {
+                return Err(err(
+                    format!("FFI error: `extern \"C\" fn {ef_name}` does not take generic type arguments"),
+                    span,
+                ));
+            }
+            if !self.in_unsafe {
+                return Err(err(
+                    format!("unsafe operation: calling `extern \"C\" fn {ef_name}` requires an `unsafe` block or `unsafe fn`"),
+                    span,
+                ));
+            }
+            let ef_id = self.mono.instantiate_extern_fn(ef_mod, &ef_name, span)?;
+            let ef = &self.mono.extern_fns[ef_id];
+            let ps: Vec<(ParamConv, Ty)> = ef.params.iter().map(|t| (ParamConv::Let, t.clone())).collect();
+            let rt = ef.ret_ty.clone();
+            return Ok((
+                HirCallee::ExternFn(ef_id),
+                ps,
+                rt,
+                HashMap::new(),
+                args.to_vec(),
+            ));
+        }
         let (fn_mod, fn_name) = self
             .mono
             .resolve_fn_target(self.mod_id, qualifier, callee, span)?
             .ok_or_else(|| err(format!("undefined function `{callee}`"), span))?;
         let (_, _, def) = self.mono.fn_defs[&(fn_mod, fn_name.clone())];
+        if def.is_unsafe && !self.in_unsafe {
+            return Err(err(
+                format!("unsafe operation: calling `unsafe fn {fn_name}` requires an `unsafe` block or `unsafe fn`"),
+                span,
+            ));
+        }
         let concrete_args = if !type_args.is_empty() {
             self.mono
                 .resolve_type_args(self.mod_id, type_args, self.subst)?
@@ -406,8 +458,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 (ParamConv::Sink, mark) => {
                     let is_place = try_expr_root_local(&arg.expr, self);
-                    let is_prim_copy =
-                        pty.is_numeric() || matches!(pty, Ty::Bool | Ty::Char | Ty::Unit);
+                    let is_prim_copy = pty.is_numeric()
+                        || matches!(pty, Ty::Bool | Ty::Char | Ty::Unit | Ty::Ptr(_) | Ty::CFn { .. });
                     if is_place.is_some() && !is_prim_copy && mark != ArgMark::Move {
                         return Err(err(
                             "parameter is `sink`; call site must mark moved variable with `move`",
@@ -537,6 +589,54 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && method == "filled"
         {
             return self.check_array_filled(args, expected, span);
+        }
+
+        // 1p. `Ptr[T].null()` / `Ptr[T].from_addr(addr)`
+        if let ExprKind::TypeApp {
+            name,
+            type_args: ptr_targs,
+        } = &base.kind
+            && name == "Ptr"
+            && ptr_targs.len() == 1
+        {
+            let inner_ty = self
+                .mono
+                .resolve_type_args(self.mod_id, ptr_targs, self.subst)?
+                .into_iter()
+                .next()
+                .unwrap();
+            let ptr_ty = Ty::Ptr(Box::new(inner_ty.clone()));
+            match method {
+                "null" => {
+                    if !args.is_empty() {
+                        return Err(err("`Ptr[T].null()` takes no arguments", span));
+                    }
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Builtin(Builtin::PtrNull(inner_ty)),
+                            args: Vec::new(),
+                        },
+                        ty: ptr_ty,
+                        span,
+                    });
+                }
+                "from_addr" => {
+                    return self.check_call_with_sig(
+                        "from_addr",
+                        HirCallee::Builtin(Builtin::PtrFromAddr(inner_ty)),
+                        &[(ParamConv::Let, Ty::Usize)],
+                        ptr_ty,
+                        args,
+                        span,
+                    );
+                }
+                _ => {
+                    return Err(err(
+                        format!("unknown method `{method}` on `Ptr` (expected `null` or `from_addr`)"),
+                        span,
+                    ));
+                }
+            }
         }
 
         // 1a. Associated functions on primitive types (e.g. `Str.from_utf8(slice)`)
@@ -696,8 +796,156 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_numeric_cast(base, method, mode, to, args, span);
         }
 
-        // 6. Instance method: `buf.write_format(f"...")`, tuple `.show`/`.debug`, callable struct field, inherent impl, Iter adapters/consumers, then trait impl.
+        // 6. Instance method: `*T` raw pointer methods, `buf.write_format(f"...")`, tuple `.show`/`.debug`, callable struct field, inherent impl, Iter adapters/consumers, then trait impl.
         let recv_ty = self.peek_expr_type(base)?;
+        if let Ty::Ptr(inner_ty) = &recv_ty {
+            let inner = (**inner_ty).clone();
+            let base_expr = self.check_expr(base, None)?;
+            match method {
+                "is_null" => {
+                    if !args.is_empty() {
+                        return Err(err("`is_null()` takes no arguments", span));
+                    }
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Builtin(Builtin::PtrIsNull(inner)),
+                            args: vec![HirArg::Value(base_expr)],
+                        },
+                        ty: Ty::Bool,
+                        span,
+                    });
+                }
+                "addr" => {
+                    if !args.is_empty() {
+                        return Err(err("`addr()` takes no arguments", span));
+                    }
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Builtin(Builtin::PtrAddr(inner)),
+                            args: vec![HirArg::Value(base_expr)],
+                        },
+                        ty: Ty::Usize,
+                        span,
+                    });
+                }
+                "cast" => {
+                    if !args.is_empty() {
+                        return Err(err("`cast[U]()` takes no value arguments", span));
+                    }
+                    if type_args.len() != 1 {
+                        return Err(err("`cast[U]()` expects 1 type argument", span));
+                    }
+                    let target = self
+                        .mono
+                        .resolve_type_args(self.mod_id, type_args, self.subst)?
+                        .into_iter()
+                        .next()
+                        .unwrap();
+                    let out_ty = Ty::Ptr(Box::new(target.clone()));
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Builtin(Builtin::PtrCast(inner, target)),
+                            args: vec![HirArg::Value(base_expr)],
+                        },
+                        ty: out_ty,
+                        span,
+                    });
+                }
+                "read" => {
+                    if !self.in_unsafe {
+                        return Err(err(
+                            "unsafe operation: raw pointer `.read()` requires an `unsafe` block or `unsafe fn`",
+                            span,
+                        ));
+                    }
+                    if !args.is_empty() {
+                        return Err(err("`read()` takes no arguments", span));
+                    }
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Builtin(Builtin::PtrRead(inner.clone())),
+                            args: vec![HirArg::Value(base_expr)],
+                        },
+                        ty: inner,
+                        span,
+                    });
+                }
+                "write" => {
+                    if !self.in_unsafe {
+                        return Err(err(
+                            "unsafe operation: raw pointer `.write()` requires an `unsafe` block or `unsafe fn`",
+                            span,
+                        ));
+                    }
+                    if args.len() != 1 {
+                        return Err(err(
+                            format!("`write` expects 1 argument, got {}", args.len()),
+                            span,
+                        ));
+                    }
+                    let val = self.check_expr(&args[0].expr, Some(&inner))?;
+                    if val.ty != inner {
+                        return Err(err(
+                            format!(
+                                "argument type mismatch: expected `{}`, found `{}`",
+                                inner.display(&self.mono.structs, &self.mono.enums),
+                                val.ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            args[0].span,
+                        ));
+                    }
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Builtin(Builtin::PtrWrite(inner)),
+                            args: vec![HirArg::Value(base_expr), HirArg::Value(val)],
+                        },
+                        ty: Ty::Unit,
+                        span,
+                    });
+                }
+                "offset" => {
+                    if !self.in_unsafe {
+                        return Err(err(
+                            "unsafe operation: raw pointer `.offset()` requires an `unsafe` block or `unsafe fn`",
+                            span,
+                        ));
+                    }
+                    if args.len() != 1 {
+                        return Err(err(
+                            format!("`offset` expects 1 `isize` argument, got {}", args.len()),
+                            span,
+                        ));
+                    }
+                    let count = self.check_expr(&args[0].expr, Some(&Ty::Isize))?;
+                    if count.ty != Ty::Isize {
+                        return Err(err(
+                            format!(
+                                "argument type mismatch: expected `isize`, found `{}`",
+                                count.ty.display(&self.mono.structs, &self.mono.enums)
+                            ),
+                            args[0].span,
+                        ));
+                    }
+                    return Ok(HirExpr {
+                        kind: HirExprKind::Call {
+                            callee: HirCallee::Builtin(Builtin::PtrOffset(inner.clone())),
+                            args: vec![HirArg::Value(base_expr), HirArg::Value(count)],
+                        },
+                        ty: Ty::Ptr(Box::new(inner)),
+                        span,
+                    });
+                }
+                _ => {
+                    return Err(err(
+                        format!(
+                            "unknown method `{method}` on `{}`",
+                            recv_ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        span,
+                    ));
+                }
+            }
+        }
         if method == "write_format" {
             let str_sid = self
                 .mono

@@ -22,6 +22,13 @@ pub enum Ty {
     Str,
     Slice(Box<Ty>),
     SliceMut(Box<Ty>),
+    /// Raw pointer `*T` (unsafe to dereference or offset).
+    Ptr(Box<Ty>),
+    /// C-ABI function pointer `extern "C" fn(A, B) -> R`.
+    CFn {
+        params: Vec<Ty>,
+        ret: Box<Ty>,
+    },
     /// Compiler-internal pointer to a captured outer local (never user-nameable).
     CapturePtr {
         ty: Box<Ty>,
@@ -172,6 +179,15 @@ impl Ty {
             }
             Ty::Slice(elem) => format!("Slice[{}]", elem.display(structs, enums)),
             Ty::SliceMut(elem) => format!("SliceMut[{}]", elem.display(structs, enums)),
+            Ty::Ptr(inner) => format!("*{}", inner.display(structs, enums)),
+            Ty::CFn { params, ret } => {
+                let ps: Vec<String> = params.iter().map(|p| p.display(structs, enums)).collect();
+                format!(
+                    "extern \"C\" fn({}) -> {}",
+                    ps.join(", "),
+                    ret.display(structs, enums)
+                )
+            }
             Ty::CapturePtr { ty, .. } => format!("&{}", ty.display(structs, enums)),
             Ty::Closure(id) => format!("closure#{id}"),
             Ty::FnItem(id) => format!("fn#{id}"),
@@ -203,10 +219,19 @@ pub struct HirClosure {
 }
 
 #[derive(Debug, Clone)]
+pub struct HirExternFn {
+    pub name: String,
+    pub params: Vec<Ty>,
+    pub ret_ty: Ty,
+}
+
+#[derive(Debug, Clone)]
 pub struct HirModule {
     pub structs: Vec<HirStruct>,
     pub enums: Vec<HirEnum>,
     pub functions: Vec<HirFn>,
+    pub extern_fns: Vec<HirExternFn>,
+    pub link_libs: Vec<String>,
     pub closures: Vec<HirClosure>,
     /// Optional `Drop.drop` function id for each concrete `HirStruct`.
     pub struct_drops: Vec<Option<usize>>,
@@ -247,6 +272,7 @@ impl HirModule {
 pub struct HirStruct {
     pub name: String,
     pub fields: Vec<(String, Ty)>,
+    pub is_repr_c: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -282,6 +308,8 @@ pub struct HirLocal {
 pub struct HirFn {
     pub name: String,
     pub is_test: bool,
+    pub export_name: Option<String>,
+    pub is_c_abi: bool,
     pub params: Vec<HirParam>,
     pub ret_ty: Ty,
     pub locals: Vec<HirLocal>,
@@ -419,11 +447,22 @@ pub enum Builtin {
     // Seeded foldhash intrinsics (Stage 2)
     HashSeed,
     FoldedMulU64,
+    // Raw pointer & FFI builtins (Stage 2 M5)
+    PtrNull(Ty),
+    PtrFromAddr(Ty),
+    PtrAddr(Ty),
+    PtrIsNull(Ty),
+    PtrCast(Ty, Ty),
+    PtrRead(Ty),
+    PtrWrite(Ty),
+    PtrOffset(Ty),
+    PtrOf(Ty),
 }
 
 #[derive(Debug, Clone)]
 pub enum HirCallee {
     Fn(usize),
+    ExternFn(usize),
     Builtin(Builtin),
 }
 
@@ -484,6 +523,8 @@ pub enum HirExprKind {
     },
     /// Zero-sized function item value of type `Ty::FnItem(fn_id)`.
     FnItemLit(usize),
+    /// C-ABI function pointer to a concrete top-level function (`fn_id`).
+    CFnPtr(usize),
     /// Boxes a move-only closure into a heap-allocated `Box[fn(..)]`.
     BoxClosure {
         closure_id: usize,

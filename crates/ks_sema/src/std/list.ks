@@ -37,6 +37,10 @@ impl[T] List[T] {
         __slice_mut_from_parts[T](self.ptr, self.len)
     }
 
+    pub fn as_ptr(self) -> *T {
+        Ptr[T].from_addr(self.ptr)
+    }
+
     pub fn reserve(inout self, additional: usize) {
         let needed = self.len + additional
         if needed <= self.cap {

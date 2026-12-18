@@ -69,7 +69,14 @@ pub(super) fn estimate_ty_bytes(ty: &Ty, hir: &HirModule) -> u32 {
         Ty::Unit | Ty::Bool | Ty::I8 | Ty::U8 => 1,
         Ty::I16 | Ty::U16 => 2,
         Ty::I32 | Ty::U32 | Ty::F32 | Ty::Char => 4,
-        Ty::I64 | Ty::U64 | Ty::Isize | Ty::Usize | Ty::F64 | Ty::CapturePtr { .. } => 8,
+        Ty::I64
+        | Ty::U64
+        | Ty::Isize
+        | Ty::Usize
+        | Ty::F64
+        | Ty::Ptr(_)
+        | Ty::CFn { .. }
+        | Ty::CapturePtr { .. } => 8,
         Ty::I128 | Ty::U128 | Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => 16,
         Ty::BoxedFn { .. } => 24,
         Ty::FnItem(_) | Ty::FnSig { .. } => 1,
@@ -125,7 +132,9 @@ pub(super) fn lower_basic_ty<'ctx>(
         Ty::I128 | Ty::U128 => ctx.i128_type().into(),
         Ty::F32 => ctx.f32_type().into(),
         Ty::F64 => ctx.f64_type().into(),
-        Ty::CapturePtr { .. } => ctx.ptr_type(AddressSpace::default()).into(),
+        Ty::Ptr(_) | Ty::CFn { .. } | Ty::CapturePtr { .. } => {
+            ctx.ptr_type(AddressSpace::default()).into()
+        }
         Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => {
             let ptr_t = ctx.ptr_type(AddressSpace::default());
             let i64_t = ctx.i64_type();

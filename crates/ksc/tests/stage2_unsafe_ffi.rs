@@ -1,0 +1,489 @@
+use std::path::PathBuf;
+use std::process::Command;
+
+fn run_ks_with_args(name: &str, src: &str, extra_args: &[&str]) -> String {
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let dir = std::env::temp_dir().join(format!("ks_s2_ffi_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_path = dir.join("main.ks");
+    std::fs::write(&src_path, src).unwrap();
+
+    let mut args = vec!["run", src_path.to_str().unwrap()];
+    args.extend_from_slice(extra_args);
+    let out = Command::new(ksc).args(&args).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{name} failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn run_ks(name: &str, src: &str) -> String {
+    run_ks_with_args(name, src, &[])
+}
+
+fn expect_err(name: &str, src: &str, code: &str) {
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let dir = std::env::temp_dir().join(format!("ks_s2_ffi_err_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_path = dir.join("main.ks");
+    let exe_path = dir.join(if cfg!(windows) { "out.exe" } else { "out" });
+    std::fs::write(&src_path, src).unwrap();
+
+    let out = Command::new(ksc)
+        .args(["build", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        !out.status.success(),
+        "{name} unexpectedly succeeded"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(code),
+        "{name}: expected error code `{code}`, got:\n{stderr}"
+    );
+}
+
+#[test]
+fn raw_pointers_and_unsafe_fn() {
+    let out = run_ks(
+        "raw_ptrs",
+        r#"
+unsafe fn swap_raw(a: *i64, b: *i64) {
+    let tmp = a.read()
+    a.write(b.read())
+    b.write(tmp)
+}
+
+fn main() {
+    let null_p: *i64 = Ptr[i64].null()
+    assert(null_p.is_null())
+    assert(null_p.addr() == 0usize)
+
+    var x: i64 = 10
+    var y: i64 = 25
+    let px = ptr_of(&x)
+    let py = ptr_of(&y)
+    assert(!px.is_null())
+    let roundtrip = Ptr[i64].from_addr(px.addr())
+    assert(roundtrip.addr() == px.addr())
+
+    unsafe {
+        swap_raw(px, py)
+    }
+    print_i64(x)
+    print_i64(y)
+
+    var arr: Array[i32, 4] = [10i32, 20i32, 30i32, 40i32]
+    let p0: *i32 = ptr_of(&arr).cast[i32]()
+    let sum = unsafe {
+        p0.offset(0isize).read() + p0.offset(2isize).read() + p0.offset(3isize).read()
+    }
+    print_i64(sum.to_i64())
+}
+"#,
+    );
+    assert_eq!(out.trim(), "25\n10\n80");
+}
+
+#[test]
+fn libc_extern_c_and_cstring() {
+    let out = run_ks(
+        "libc_cstring",
+        r#"
+extern "C" fn strlen(s: *u8) -> usize
+extern "C" fn abs(x: i32) -> i32
+extern "C" fn memcmp(a: *u8, b: *u8, n: usize) -> i32
+
+fn main() {
+    let cs = CString.from_str("hello world")
+    let n = unsafe { strlen(cs.as_ptr()) }
+    assert(n == 11usize)
+    assert(cs.byte_len() == 11usize)
+
+    let round = unsafe { cstr_to_string(cs.as_ptr()) }
+    assert(round.as_str() == "hello world")
+
+    let a = unsafe { abs(-42i32) }
+    assert(a == 42i32)
+
+    let s1 = "abcdef"
+    let s2 = "abcxyz"
+    let c1 = unsafe { memcmp(s1.as_ptr(), s2.as_ptr(), 3usize) }
+    let c2 = unsafe { memcmp(s1.as_ptr(), s2.as_ptr(), 6usize) }
+    assert(c1 == 0i32)
+    assert(c2 < 0i32)
+    print_i64(n.to_i64())
+    print_i64(a.to_i64())
+}
+"#,
+    );
+    assert_eq!(out.trim(), "11\n42");
+}
+
+#[test]
+fn c_callback_qsort() {
+    let out = run_ks(
+        "qsort_cb",
+        r#"
+extern "C" fn qsort(
+    base: *u8,
+    nmemb: usize,
+    size: usize,
+    compar: extern "C" fn(*u8, *u8) -> i32,
+)
+
+fn cmp_i32(a: *u8, b: *u8) -> i32 {
+    let av = unsafe { a.cast[i32]().read() }
+    let bv = unsafe { b.cast[i32]().read() }
+    if av < bv {
+        -1i32
+    } else if av > bv {
+        1i32
+    } else {
+        0i32
+    }
+}
+
+fn main() {
+    var xs = List[i32].new()
+    xs.push(42i32)
+    xs.push(7i32)
+    xs.push(19i32)
+    xs.push(-3i32)
+    xs.push(100i32)
+    unsafe {
+        qsort(xs.as_ptr().cast[u8](), xs.len(), 4usize, cmp_i32)
+    }
+    for x in xs.iter() {
+        print_i64(x.to_i64())
+    }
+}
+"#,
+    );
+    assert_eq!(out.trim(), "-3\n7\n19\n42\n100");
+}
+
+#[test]
+fn c_struct_and_static_lib_export_roundtrip() {
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let cc = std::env::var("KS_CC").unwrap_or_else(|_| "clang".to_string());
+    let dir = std::env::temp_dir().join(format!("ks_s2_ffi_clib_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. Write a small C library that takes a `@c` struct pointer AND calls a KS `@export` fn.
+    let c_src = r#"
+#include <stdint.h>
+
+typedef struct {
+    int64_t x;
+    int64_t y;
+} CPoint;
+
+extern int64_t ks_scale_sum(const CPoint* p, int64_t factor);
+
+int64_t c_dot(const CPoint* a, const CPoint* b) {
+    return a->x * b->x + a->y * b->y;
+}
+
+int64_t c_call_ks(const CPoint* p, int64_t factor) {
+    return ks_scale_sum(p, factor) + 1;
+}
+"#;
+    let c_path = dir.join("helper.c");
+    let obj_path = dir.join("helper.o");
+    let lib_path = dir.join("libhelper.a");
+    std::fs::write(&c_path, c_src).unwrap();
+
+    let st_cc = Command::new(&cc)
+        .args(["-c", "-O2", c_path.to_str().unwrap(), "-o", obj_path.to_str().unwrap()])
+        .status()
+        .expect("run clang -c");
+    assert!(st_cc.success(), "clang -c helper.c failed");
+
+    let ar = if cfg!(windows) { "llvm-ar" } else { "ar" };
+    let st_ar = Command::new(ar)
+        .args(["rcs", lib_path.to_str().unwrap(), obj_path.to_str().unwrap()])
+        .status()
+        .or_else(|_| {
+            Command::new("ar")
+                .args(["rcs", lib_path.to_str().unwrap(), obj_path.to_str().unwrap()])
+                .status()
+        })
+        .expect("run ar rcs");
+    assert!(st_ar.success(), "ar rcs libhelper.a failed");
+
+    let ks_src = r#"
+@c
+type CPoint {
+    x: i64,
+    y: i64,
+}
+
+@export("ks_scale_sum")
+fn scale_sum(p: *CPoint, factor: i64) -> i64 {
+    let pt = unsafe { p.read() }
+    (pt.x + pt.y) * factor
+}
+
+extern "C" fn c_dot(a: *CPoint, b: *CPoint) -> i64
+extern "C" fn c_call_ks(p: *CPoint, factor: i64) -> i64
+
+fn main() {
+    var a = CPoint(x: 3, y: 4)
+    var b = CPoint(x: 5, y: 6)
+    let dot = unsafe { c_dot(ptr_of(&a), ptr_of(&b)) }
+    let cb = unsafe { c_call_ks(ptr_of(&a), 10) }
+    print_i64(dot)
+    print_i64(cb)
+}
+"#;
+    let ks_path = dir.join("main.ks");
+    std::fs::write(&ks_path, ks_src).unwrap();
+
+    let out = Command::new(ksc)
+        .args([
+            "run",
+            ks_path.to_str().unwrap(),
+            "-L",
+            dir.to_str().unwrap(),
+            "-l",
+            "helper",
+        ])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "static lib FFI test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "39\n71");
+}
+
+#[test]
+fn noalias_ir_verification() {
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let dir = std::env::temp_dir().join(format!("ks_s2_noalias_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_path = dir.join("kernel.ks");
+    let exe_path = dir.join(if cfg!(windows) { "kernel.exe" } else { "kernel" });
+    let ll_path: PathBuf = exe_path.with_extension("ll");
+
+    let src = r#"
+@c
+type Pair {
+    a: f64,
+    b: f64,
+}
+
+type RawWrap {
+    p: *f64,
+    n: usize,
+}
+
+// Safe exclusive inout + let aggregate -> MUST get noalias.
+fn safe_axpy(inout y: Array[f64, 64], x: Array[f64, 64], a: f64) {
+    for i in 0..64 {
+        y[i] = y[i] + a * x[i]
+    }
+}
+
+// Raw pointer params -> MUST NOT get noalias.
+unsafe fn raw_axpy(y: *f64, x: *f64, n: usize, a: f64) {
+    var i: usize = 0usize
+    while i < n {
+        let yi = y.offset(i.to_isize()).read()
+        let xi = x.offset(i.to_isize()).read()
+        y.offset(i.to_isize()).write(yi + a * xi)
+        i += 1usize
+    }
+}
+
+// Aggregate containing `*T` -> MUST NOT get noalias.
+fn touch_wrap(inout w: RawWrap) {
+    unsafe {
+        if !w.p.is_null() {
+            w.p.write(1.0)
+        }
+    }
+}
+
+// @export C-ABI function -> MUST NOT get noalias.
+@export("ks_exported_add")
+fn exported_add(a: *Pair, b: *Pair) -> f64 {
+    let pa = unsafe { a.read() }
+    let pb = unsafe { b.read() }
+    pa.a + pb.b
+}
+
+fn main() {
+    var y: Array[f64, 64] = Array.filled(1.0)
+    let x: Array[f64, 64] = Array.filled(2.0)
+    safe_axpy(&y, x, 3.0)
+    var z: f64 = 0.0
+    var w = RawWrap(p: ptr_of(&z), n: 1usize)
+    touch_wrap(&w)
+    unsafe {
+        raw_axpy(ptr_of(&z), ptr_of(&z), 1usize, 2.0)
+    }
+    print_f64(y[0] + z, 1)
+}
+"#;
+    std::fs::write(&src_path, src).unwrap();
+
+    let out = Command::new(ksc)
+        .args([
+            "build",
+            src_path.to_str().unwrap(),
+            "-o",
+            exe_path.to_str().unwrap(),
+            "--emit-llvm",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "noalias build failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ir = std::fs::read_to_string(&ll_path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Check `@export` function has external linkage and NO `noalias`.
+    let exported_line = ir
+        .lines()
+        .find(|l| l.contains("@ks_exported_add("))
+        .expect("ks_exported_add missing in IR");
+    assert!(
+        !exported_line.contains("noalias"),
+        "@export function must never have noalias: {exported_line}"
+    );
+    assert!(
+        !exported_line.contains("define private"),
+        "@export function must have external linkage: {exported_line}"
+    );
+
+    // Check safe_axpy (if not inlined, or check noalias is absent on any remaining raw/wrap/export defs).
+    for line in ir.lines() {
+        if line.contains("@raw_axpy(") || line.contains("@touch_wrap(") {
+            assert!(
+                !line.contains("noalias"),
+                "unsafe/raw-pointer function must not have noalias: {line}"
+            );
+        }
+    }
+    // Confirm safe_axpy was fully optimized/inlined into main or carries noalias on its params.
+    if let Some(safe_line) = ir.lines().find(|l| l.contains("@safe_axpy(")) {
+        assert!(
+            safe_line.contains("noalias"),
+            "safe_axpy must carry noalias: {safe_line}"
+        );
+    }
+}
+
+#[test]
+fn rejection_unsafe_outside_block() {
+    expect_err(
+        "unsafe_fn_outside",
+        r#"
+unsafe fn danger() -> i64 { 1 }
+fn main() { let _ = danger() }
+"#,
+        "E0031",
+    );
+    expect_err(
+        "extern_outside",
+        r#"
+extern "C" fn abs(x: i32) -> i32
+fn main() { let _ = abs(-1i32) }
+"#,
+        "E0031",
+    );
+    expect_err(
+        "ptr_read_outside",
+        r#"
+fn main() {
+    var x: i64 = 5
+    let p = ptr_of(&x)
+    let _ = p.read()
+}
+"#,
+        "E0031",
+    );
+    expect_err(
+        "ptr_write_outside",
+        r#"
+fn main() {
+    var x: i64 = 5
+    let p = ptr_of(&x)
+    p.write(6)
+}
+"#,
+        "E0031",
+    );
+    expect_err(
+        "ptr_offset_outside",
+        r#"
+fn main() {
+    var x: i64 = 5
+    let p = ptr_of(&x)
+    let _ = p.offset(1isize)
+}
+"#,
+        "E0031",
+    );
+}
+
+#[test]
+fn rejection_ffi_invalid_types_and_callbacks() {
+    expect_err(
+        "extern_str",
+        r#"
+extern "C" fn bad(s: Str)
+fn main() {}
+"#,
+        "E0032",
+    );
+    expect_err(
+        "extern_slice",
+        r#"
+extern "C" fn bad(s: Slice[u8])
+fn main() {}
+"#,
+        "E0032",
+    );
+    expect_err(
+        "extern_non_c_struct",
+        r#"
+type Plain { x: i64 }
+extern "C" fn bad(p: Plain)
+fn main() {}
+"#,
+        "E0032",
+    );
+    expect_err(
+        "closure_as_c_callback",
+        r#"
+extern "C" fn qsort(base: *u8, nmemb: usize, size: usize, compar: extern "C" fn(*u8, *u8) -> i32)
+fn main() {
+    let k: i32 = 1i32
+    var x: i32 = 0i32
+    unsafe {
+        qsort(ptr_of(&x).cast[u8](), 1usize, 4usize, fn(a: *u8, b: *u8) -> i32 { k })
+    }
+}
+"#,
+        "E0032",
+    );
+}

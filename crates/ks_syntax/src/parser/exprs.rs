@@ -240,6 +240,15 @@ impl Parser {
                     span,
                 })
             }
+            TokenKind::Unsafe => {
+                self.bump();
+                let b = self.parse_block()?;
+                let span = start.merge(b.span);
+                Ok(Expr {
+                    kind: ExprKind::Unsafe(b),
+                    span,
+                })
+            }
             TokenKind::Return => {
                 self.bump();
                 if matches!(
@@ -611,6 +620,15 @@ impl Parser {
                 Ok(Expr {
                     kind: ExprKind::CharLit(c),
                     span: tok.span,
+                })
+            }
+            TokenKind::Unsafe => {
+                self.bump();
+                let b = self.parse_block()?;
+                let span = tok.span.merge(b.span);
+                Ok(Expr {
+                    kind: ExprKind::Unsafe(b),
+                    span,
                 })
             }
             TokenKind::LParen => {
