@@ -97,53 +97,53 @@ type AlignedVec {
 }
 
 fn main() {
-    let a0 = alloc_count();
-    let d0 = dealloc_count();
+    let a0 = alloc_count()
+    let d0 = dealloc_count()
 
     let total = region r {
-        let mut sum = 0i64;
+        var sum = 0i64
         for i in 0..1000 {
-            let mut b = r.alloc(i * 2);
-            b.with_mut(fn(inout x) { x = x + 1; });
-            sum = sum + b.with_ref(fn(x) { x });
+            var b = r.alloc(i * 2)
+            b.with_mut(fn(inout x) { x = x + 1 })
+            sum = sum + b.with_ref(fn(x) { x })
         }
-        let mut sl = r.alloc_slice(512usize, 3i64);
-        sl[0] = 10;
-        sl[511] = 20;
-        let mut ssum = 0i64;
+        var sl = r.alloc_slice(512usize, 3i64)
+        sl[0] = 10
+        sl[511] = 20
+        var ssum = 0i64
         for i in 0usize..sl.len() {
-            ssum = ssum + sl[i];
+            ssum = ssum + sl[i]
         }
 
         // Over-aligned allocation in region.
-        let mut av = r.alloc(AlignedVec(lanes: [1.0, 2.0, 3.0, 4.0]));
-        let addr = av.as_ptr().addr();
-        assert(addr % 32usize == 0usize);
-        let lane_sum = av.with_ref(fn(v) { v.lanes[0] + v.lanes[3] });
-        assert(lane_sum == 5.0);
+        var av = r.alloc(AlignedVec(lanes: [1.0, 2.0, 3.0, 4.0]))
+        let addr = av.as_ptr().addr()
+        assert(addr % 32usize == 0usize)
+        let lane_sum = av.with_ref(fn(v) { v.lanes[0] + v.lanes[3] })
+        assert(lane_sum == 5.0)
 
         // 1000 boxes + 512-elem slice + AlignedVec fit in O(log N) geometric chunks
         // (far fewer allocations than the 1513 individual objects; +1..2 for old_chunks List).
-        assert(r.chunk_count() >= 1usize && r.chunk_count() <= 8usize);
-        assert(alloc_count() - a0 <= r.chunk_count() + 2usize);
+        assert(r.chunk_count() >= 1usize && r.chunk_count() <= 8usize)
+        assert(alloc_count() - a0 <= r.chunk_count() + 2usize)
 
         sum + ssum
-    };
+    }
 
     // Exiting the region bulk-freed every chunk allocated inside the region.
-    assert(dealloc_count() - d0 == alloc_count() - a0);
+    assert(dealloc_count() - d0 == alloc_count() - a0)
 
     // Test multi-chunk growth (> 64 KB).
-    let a1 = alloc_count();
-    let d1 = dealloc_count();
+    let a1 = alloc_count()
+    let d1 = dealloc_count()
     let big_sum = region r2 {
-        let s1 = r2.alloc_slice(10000usize, 1i64); // 80 KB -> grows
-        let s2 = r2.alloc_slice(10000usize, 2i64); // 80 KB -> grows again
-        assert(r2.chunk_count() >= 2usize);
+        let s1 = r2.alloc_slice(10000usize, 1i64) // 80 KB -> grows
+        let s2 = r2.alloc_slice(10000usize, 2i64) // 80 KB -> grows again
+        assert(r2.chunk_count() >= 2usize)
         s1[0] + s2[9999]
-    };
-    assert(big_sum == 3);
-    assert(dealloc_count() - d1 == alloc_count() - a1);
+    }
+    assert(big_sum == 3)
+    assert(dealloc_count() - d1 == alloc_count() - a1)
 
     BlockingIo.new().println(f"{total}".to_string().as_str())
 }
@@ -163,7 +163,7 @@ fn region_escape_and_drop_rejections_e0035() {
 fn main() {
     let escaped = region r {
         r.alloc(42)
-    };
+    }
     BlockingIo.new().println(f"{escaped.get()}".to_string().as_str())
 }
 "#,
@@ -176,9 +176,9 @@ fn main() {
         r#"
 fn main() {
     let escaped = region r {
-        let s = r.alloc_slice(8usize, 1i64);
+        let s = r.alloc_slice(8usize, 1i64)
         s[1..4]
-    };
+    }
     BlockingIo.new().println(f"{escaped.len()}".to_string().as_str())
 }
 "#,
@@ -190,11 +190,11 @@ fn main() {
         "escape_outer_assign",
         r#"
 fn main() {
-    let base = [1i64, 2, 3];
-    let mut outer = base[0..2];
+    let base = [1i64, 2, 3]
+    var outer = base[0..2]
     region r {
-        let s = r.alloc_slice(4usize, 9i64);
-        outer = s.as_slice();
+        let s = r.alloc_slice(4usize, 9i64)
+        outer = s.as_slice()
     }
     BlockingIo.new().println(f"{outer[0]}".to_string().as_str())
 }
@@ -207,11 +207,11 @@ fn main() {
         "escape_raw_ptr",
         r#"
 fn main() {
-    let mut x = 0i64;
-    let mut p = ptr_of(&x);
+    var x = 0i64
+    var p = ptr_of(&x)
     region r {
-        let b = r.alloc(42i64);
-        p = b.as_ptr();
+        let b = r.alloc(42i64)
+        p = b.as_ptr()
     }
     BlockingIo.new().println(f"{p.addr()}".to_string().as_str())
 }
@@ -226,8 +226,8 @@ fn main() {
 fn main() {
     thread_scope(fn(scope) {
         region r {
-            let s = r.alloc_slice(16usize, 7i64);
-            let ro = s.as_slice();
+            let s = r.alloc_slice(16usize, 7i64)
+            let ro = s.as_slice()
             scope.spawn(fn() {
                 assert(ro[0] == 7)
             })
@@ -244,7 +244,7 @@ fn main() {
         r#"
 fn main() {
     region r {
-        let _ = r.alloc(String.from_str("hello"));
+        let _ = r.alloc(String.from_str("hello"))
     }
 }
 "#,
@@ -260,37 +260,37 @@ fn region_parallel_interaction_and_sendable_rules() {
         r#"
 fn main() {
     let res = region r {
-        let mut sl = r.alloc_slice(200usize, 0i64);
+        var sl = r.alloc_slice(200usize, 0i64)
         for i in 0usize..200usize {
-            sl[i] = i.to_i64() + 1;
+            sl[i] = i.to_i64() + 1
         }
-        let ro = sl.as_slice();
+        let ro = sl.as_slice()
 
         let par_sum = par for i in 0usize..ro.len() reduce(+: 0i64) {
             ro[i]
-        };
+        }
 
-        let scope_acc = AtomicI64.new(0);
+        let scope_acc = AtomicI64.new(0)
         thread_scope(fn(scope) {
             scope.spawn(fn() {
-                let mut s = 0i64;
+                var s = 0i64
                 for i in 0usize..100usize {
-                    s = s + ro[i];
+                    s = s + ro[i]
                 }
-                let _ = scope_acc.fetch_add(s, Ordering.Relaxed);
-            });
-            scope.spawn(fn() {
-                let mut s = 0i64;
-                for i in 100usize..200usize {
-                    s = s + ro[i];
-                }
-                let _ = scope_acc.fetch_add(s, Ordering.Relaxed);
+                let _ = scope_acc.fetch_add(s, Ordering.Relaxed)
             })
-        });
+            scope.spawn(fn() {
+                var s = 0i64
+                for i in 100usize..200usize {
+                    s = s + ro[i]
+                }
+                let _ = scope_acc.fetch_add(s, Ordering.Relaxed)
+            })
+        })
 
-        assert(par_sum == scope_acc.load(Ordering.SeqCst));
+        assert(par_sum == scope_acc.load(Ordering.SeqCst))
         par_sum
-    };
+    }
     BlockingIo.new().println(f"{res}".to_string().as_str())
 }
 "#,
@@ -303,10 +303,10 @@ fn main() {
         r#"
 fn main() {
     region r {
-        let b = r.alloc(10i64);
+        let b = r.alloc(10i64)
         thread_scope(fn(scope) {
             scope.spawn(fn() {
-                let _ = b.get();
+                let _ = b.get()
             })
         })
     }
@@ -321,11 +321,11 @@ fn main() {
         r#"
 fn main() {
     region r {
-        let b = r.alloc(10i64);
+        let b = r.alloc(10i64)
         let h = thread_spawn(fn[move b]() -> i64 {
             b.get()
-        });
-        let _ = h.join();
+        })
+        let _ = h.join()
     }
 }
 "#,
@@ -346,7 +346,7 @@ type DropCounter {
 impl Drop for DropCounter {
     fn drop(inout self) {
         unsafe {
-            let old = self.counter.read();
+            let old = self.counter.read()
             self.counter.write(old + 1)
         }
     }
@@ -354,78 +354,78 @@ impl Drop for DropCounter {
 
 fn main() {
     // 1. Slot reuse, stale-handle detection, with_ref/with_mut, and alloc counts.
-    let mut p = Pool[i64].with_capacity(64usize);
-    let mut handles = List[Handle[i64]].with_capacity(64usize);
-    let mut new_handles = List[Handle[i64]].with_capacity(32usize);
-    let allocs_after_init = alloc_count();
+    var p = Pool[i64].with_capacity(64usize)
+    var handles = List[Handle[i64]].with_capacity(64usize)
+    var new_handles = List[Handle[i64]].with_capacity(32usize)
+    let allocs_after_init = alloc_count()
 
     for i in 0..64 {
         handles.push(p.insert(i * 10))
     }
-    assert(p.len() == 64usize);
-    assert(p.capacity() == 64usize);
+    assert(p.len() == 64usize)
+    assert(p.capacity() == 64usize)
     // Zero extra allocations while filling pre-allocated 64 slots.
-    assert(alloc_count() == allocs_after_init);
+    assert(alloc_count() == allocs_after_init)
 
     // Mutate in place via `with_mut` and read via `with_ref`.
-    let h5 = handles[5];
+    let h5 = handles[5]
     let updated = p.with_mut(h5, fn(inout x) -> i64 {
-        x = x + 7;
+        x = x + 7
         x
-    });
-    assert(updated.unwrap() == 57);
-    assert(p.with_ref(h5, fn(x) -> i64 { x * 2 }).unwrap() == 114);
+    })
+    assert(updated.unwrap() == 57)
+    assert(p.with_ref(h5, fn(x) -> i64 { x * 2 }).unwrap() == 114)
 
     // Remove 32 handles.
     for i in 0usize..32usize {
-        let rm = p.remove(handles[i]);
-        assert(rm.is_some());
-        assert(!p.is_alive(handles[i]));
-        assert(p.get(handles[i]).is_none());
-        assert(p.remove(handles[i]).is_none());
-        assert(p.with_ref(handles[i], fn(x) { x }).is_none());
+        let rm = p.remove(handles[i])
+        assert(rm.is_some())
+        assert(!p.is_alive(handles[i]))
+        assert(p.get(handles[i]).is_none())
+        assert(p.remove(handles[i]).is_none())
+        assert(p.with_ref(handles[i], fn(x) { x }).is_none())
         assert(p.with_mut(handles[i], fn(inout x) {
-            x = 0;
+            x = 0
             x
         }).is_none())
     }
-    assert(p.len() == 32usize);
+    assert(p.len() == 32usize)
 
     // Re-insert 32 items: must reuse freed slots with ZERO new allocations!
     for i in 0..32 {
         new_handles.push(p.insert(1000 + i))
     }
-    assert(p.len() == 64usize);
-    assert(p.capacity() == 64usize);
-    assert(alloc_count() == allocs_after_init);
+    assert(p.len() == 64usize)
+    assert(p.capacity() == 64usize)
+    assert(alloc_count() == allocs_after_init)
 
     // Old handles pointing to reused slots must STILL be detected as stale!
     for i in 0usize..32usize {
-        assert(!p.is_alive(handles[i]));
-        assert(p.get(handles[i]).is_none());
-        assert(p.is_alive(new_handles[i]));
+        assert(!p.is_alive(handles[i]))
+        assert(p.get(handles[i]).is_none())
+        assert(p.is_alive(new_handles[i]))
         assert(p.get(new_handles[i]).unwrap() == 1000 + i.to_i64())
     }
 
     // 2. Drop tracking: removed items drop once immediately, remaining items drop once on Pool drop.
-    let mut drops = 0i64;
-    let dp = ptr_of(&drops);
+    var drops = 0i64
+    let dp = ptr_of(&drops)
     {
-        let mut dp_pool = Pool[DropCounter].new();
-        let a = dp_pool.insert(DropCounter(id: 1, counter: dp));
-        let b = dp_pool.insert(DropCounter(id: 2, counter: dp));
-        let c = dp_pool.insert(DropCounter(id: 3, counter: dp));
+        var dp_pool = Pool[DropCounter].new()
+        let a = dp_pool.insert(DropCounter(id: 1, counter: dp))
+        let b = dp_pool.insert(DropCounter(id: 2, counter: dp))
+        let c = dp_pool.insert(DropCounter(id: 3, counter: dp))
         // Remove `b` in an inner scope so the returned Option[DropCounter] drops immediately.
         {
-            let _ = dp_pool.remove(b);
+            let _ = dp_pool.remove(b)
         }
-        assert(drops == 1);
-        assert(dp_pool.is_alive(a));
-        assert(!dp_pool.is_alive(b));
+        assert(drops == 1)
+        assert(dp_pool.is_alive(a))
+        assert(!dp_pool.is_alive(b))
         assert(dp_pool.is_alive(c))
     }
     // `a` and `c` dropped on pool exit; total = 3 (no double drops).
-    assert(drops == 3);
+    assert(drops == 3)
 
     BlockingIo.new().println("ok")
 }
@@ -446,11 +446,11 @@ type Pair {
 
 fn update_pool_slot(inout p: Pool[Pair], h: Handle[Pair], delta: i64, depth: i64) -> i64 {
     let r = p.with_mut(h, fn(inout x) -> i64 {
-        x.a = x.a + delta;
-        x.b = x.b + 1;
+        x.a = x.a + delta
+        x.b = x.b + 1
         x.a + x.b
-    });
-    let cur = r.unwrap();
+    })
+    let cur = r.unwrap()
     if depth > 1 {
         return cur + update_pool_slot(&p, h, delta + 1, depth - 1) + update_pool_slot(&p, h, delta + 2, depth - 2)
     }
@@ -460,7 +460,7 @@ fn update_pool_slot(inout p: Pool[Pair], h: Handle[Pair], delta: i64, depth: i64
 fn read_rbox_param(b: RegionBox[Pair], depth: i64) -> i64 {
     let v = b.with_ref(fn(x) -> i64 {
         x.a + x.b
-    });
+    })
     if depth > 1 {
         return v + read_rbox_param(b, depth - 1) + read_rbox_param(b, depth - 2)
     }
@@ -468,19 +468,19 @@ fn read_rbox_param(b: RegionBox[Pair], depth: i64) -> i64 {
 }
 
 fn main() {
-    let mut p = Pool[Pair].new();
-    let h1 = p.insert(Pair(a: 1, b: 2));
-    let depth = env.args().len().to_i64() + 2;
-    let s1 = update_pool_slot(&p, h1, 5, depth);
+    var p = Pool[Pair].new()
+    let h1 = p.insert(Pair(a: 1, b: 2))
+    let depth = env.args().len().to_i64() + 2
+    let s1 = update_pool_slot(&p, h1, 5, depth)
 
     let s2 = region r {
-        let mut b = r.alloc(Pair(a: 3, b: 4));
+        var b = r.alloc(Pair(a: 3, b: 4))
         let _ = b.with_mut(fn(inout x) -> i64 {
-            x.a = x.a + 10;
+            x.a = x.a + 10
             x.a
-        });
+        })
         read_rbox_param(b, depth)
-    };
+    }
     BlockingIo.new().println(f"{s1 + s2}".to_string().as_str())
 }
 "#,
@@ -534,35 +534,35 @@ fn region_small_initial_chunk_and_geometric_growth() {
         "region_geom_growth",
         r#"
 fn main() {
-    let a0 = alloc_count();
-    let d0 = dealloc_count();
+    let a0 = alloc_count()
+    let d0 = dealloc_count()
 
     let check = region r {
         // 64 x i64 = 512 B -> fits exactly in the initial 512 B chunk (1 alloc).
-        let s1 = r.alloc_slice(64usize, 1i64);
-        assert(r.chunk_count() == 1usize);
-        assert(r.bytes_used() == 512usize);
-        assert(alloc_count() - a0 == 1usize);
+        let s1 = r.alloc_slice(64usize, 1i64)
+        assert(r.chunk_count() == 1usize)
+        assert(r.bytes_used() == 512usize)
+        assert(alloc_count() - a0 == 1usize)
 
         // Next 8 B triggers 2nd chunk (doubled to 1024 B) + initial old_chunks List (cap 4).
-        let b1 = r.alloc(42i64);
-        assert(r.chunk_count() == 2usize);
-        assert(alloc_count() - a0 == 3usize);
+        let b1 = r.alloc(42i64)
+        assert(r.chunk_count() == 2usize)
+        assert(alloc_count() - a0 == 3usize)
 
         // Fill remaining 1016 B of chunk 2 (127 x i64) -> still 2 chunks.
-        let s2 = r.alloc_slice(127usize, 2i64);
-        assert(r.chunk_count() == 2usize);
+        let s2 = r.alloc_slice(127usize, 2i64)
+        assert(r.chunk_count() == 2usize)
 
         // Next 8 B triggers 3rd chunk (doubled to 2048 B); old_chunks already has cap 4.
-        let b2 = r.alloc(99i64);
-        assert(r.chunk_count() == 3usize);
-        assert(alloc_count() - a0 == 4usize);
+        let b2 = r.alloc(99i64)
+        assert(r.chunk_count() == 3usize)
+        assert(alloc_count() - a0 == 4usize)
 
         s1[0usize] + b1.get() + s2[126usize] + b2.get()
-    };
+    }
 
     // All 3 chunks + old_chunks List bulk-freed on exit.
-    assert(dealloc_count() - d0 == alloc_count() - a0);
+    assert(dealloc_count() - d0 == alloc_count() - a0)
     BlockingIo.new().println(f"{check}".to_string().as_str())
 }
 "#,
@@ -590,13 +590,13 @@ fn make_tree(inout r: Region, depth: i64) -> RegionId[Node] {
             val: 1,
         ))
     }
-    let l = make_tree(&r, depth - 1);
-    let r_node = make_tree(&r, depth - 1);
+    let l = make_tree(&r, depth - 1)
+    let r_node = make_tree(&r, depth - 1)
     r.alloc_id(Node(left: l, right: r_node, val: 1))
 }
 
 fn check_tree(r: Region, id: RegionId[Node]) -> i64 {
-    let n = r.get(id);
+    let n = r.get(id)
     if !n.left.is_valid() {
         return n.val
     }
@@ -606,13 +606,13 @@ fn check_tree(r: Region, id: RegionId[Node]) -> i64 {
 fn main() {
     // Depth 8 -> 511 nodes x 16 B = 8176 B (spans multiple doubling chunks starting at 512 B).
     let total = region r {
-        let root = make_tree(&r, 8);
-        assert(r.chunk_count() >= 4usize);
-        let mut n = r.get(root);
-        n.val = 10;
-        r.set(root, move n);
+        let root = make_tree(&r, 8)
+        assert(r.chunk_count() >= 4usize)
+        var n = r.get(root)
+        n.val = 10
+        r.set(root, move n)
         check_tree(r, root)
-    };
+    }
     BlockingIo.new().println(f"{total}".to_string().as_str())
 }
 "#,
@@ -625,7 +625,7 @@ fn main() {
         r#"
 fn main() {
     region r {
-        let _ = r.alloc_id(String.from_str("nope"));
+        let _ = r.alloc_id(String.from_str("nope"))
     }
 }
 "#,
@@ -639,7 +639,7 @@ fn main() {
 fn main() {
     let escaped = region r {
         r.alloc_id(42i64)
-    };
+    }
     assert(escaped.is_valid())
 }
 "#,
@@ -659,24 +659,24 @@ type ChainNode {
 }
 
 fn sum_chain(r: Region, head: RegionId[ChainNode]) -> i64 {
-    let mut acc = 0i64;
-    let mut cur = head;
+    var acc = 0i64
+    var cur = head
     while cur.is_valid() {
-        let node = r.get(cur);
-        acc = acc + node.val;
-        cur = node.next;
+        let node = r.get(cur)
+        acc = acc + node.val
+        cur = node.next
     }
     acc
 }
 
 fn main() {
     let total = region r {
-        let mut head = RegionId[ChainNode].invalid();
+        var head = RegionId[ChainNode].invalid()
         for i in 1..6 {
-            head = r.alloc_id(ChainNode(next: head, val: i));
+            head = r.alloc_id(ChainNode(next: head, val: i))
         }
         sum_chain(r, head)
-    };
+    }
     BlockingIo.new().println(f"{total}".to_string().as_str())
 }
 "#,

@@ -10,89 +10,89 @@ fn ksc_test_show_debug_and_fstrings() {
         r#"
 @test
 fn test_primitives_and_strings() {
-    assert(f"{true} {false}".to_string().as_str() == "true false");
-    assert(f"{'A'} {'A':?}".to_string().as_str() == "A 'A'");
-    assert(f"{42} {-7} {0}".to_string().as_str() == "42 -7 0");
-    let u: u8 = 255u8;
-    let big: i128 = -123456789012345678901234i128;
-    assert(f"{u} {big}".to_string().as_str() == "255 -123456789012345678901234");
-    let s = String.from_str("hi\nthere");
-    assert(f"{s}".to_string().as_str() == "hi\nthere");
-    assert(f"{s:?}".to_string().as_str() == "\"hi\\nthere\"");
-    let raw: Str = "a\"b";
+    assert(f"{true} {false}".to_string().as_str() == "true false")
+    assert(f"{'A'} {'A':?}".to_string().as_str() == "A 'A'")
+    assert(f"{42} {-7} {0}".to_string().as_str() == "42 -7 0")
+    let u: u8 = 255u8
+    let big: i128 = -123456789012345678901234i128
+    assert(f"{u} {big}".to_string().as_str() == "255 -123456789012345678901234")
+    let s = String.from_str("hi\nthere")
+    assert(f"{s}".to_string().as_str() == "hi\nthere")
+    assert(f"{s:?}".to_string().as_str() == "\"hi\\nthere\"")
+    let raw: Str = "a\"b"
     assert(f"{raw:?}".to_string().as_str() == "\"a\\\"b\"")
 }
 
 @test
 fn test_format_specs() {
-    assert(f"{255:x} {255:X} {10:b}".to_string().as_str() == "ff FF 1010");
+    assert(f"{255:x} {255:X} {10:b}".to_string().as_str() == "ff FF 1010")
     // Full-width 128-bit hex and binary formatting
-    let big_u128: u128 = 340282366920938463463374607431768211455u128;
-    assert(f"{big_u128:x}".to_string().as_str() == "ffffffffffffffffffffffffffffffff");
-    assert(f"{big_u128:X}".to_string().as_str() == "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
-    let big_bit: u128 = 18446744073709551616u128;
-    assert(f"{big_bit:x}".to_string().as_str() == "10000000000000000");
-    assert(f"{big_bit:b}".to_string().as_str() == "10000000000000000000000000000000000000000000000000000000000000000");
-    let neg_i128: i128 = -1i128;
-    assert(f"{neg_i128:x}".to_string().as_str() == "ffffffffffffffffffffffffffffffff");
-    assert(f"{42:06}".to_string().as_str() == "000042");
-    assert(f"{255:04X}".to_string().as_str() == "00FF");
-    assert(f"{3.14159:.2}".to_string().as_str() == "3.14");
-    assert(f"{3.14159:8.2}".to_string().as_str() == "    3.14");
-    let w: Str = "hi";
-    assert(f"[{w:<5}] [{w:>5}] [{w:*^6}]".to_string().as_str() == "[hi   ] [   hi] [**hi**]");
+    let big_u128: u128 = 340282366920938463463374607431768211455u128
+    assert(f"{big_u128:x}".to_string().as_str() == "ffffffffffffffffffffffffffffffff")
+    assert(f"{big_u128:X}".to_string().as_str() == "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF")
+    let big_bit: u128 = 18446744073709551616u128
+    assert(f"{big_bit:x}".to_string().as_str() == "10000000000000000")
+    assert(f"{big_bit:b}".to_string().as_str() == "10000000000000000000000000000000000000000000000000000000000000000")
+    let neg_i128: i128 = -1i128
+    assert(f"{neg_i128:x}".to_string().as_str() == "ffffffffffffffffffffffffffffffff")
+    assert(f"{42:06}".to_string().as_str() == "000042")
+    assert(f"{255:04X}".to_string().as_str() == "00FF")
+    assert(f"{3.14159:.2}".to_string().as_str() == "3.14")
+    assert(f"{3.14159:8.2}".to_string().as_str() == "    3.14")
+    let w: Str = "hi"
+    assert(f"[{w:<5}] [{w:>5}] [{w:*^6}]".to_string().as_str() == "[hi   ] [   hi] [**hi**]")
     assert(f"{{escaped}} = {1 + 2}".to_string().as_str() == "{escaped} = 3")
 }
 
 @test
 fn test_write_format_single_buffer() {
-    let mut buf = String.with_capacity(64usize);
-    buf.push_str("start:");
-    buf.write_format(f" x={10}, hex={31:x}, pi={3.5:.1}");
-    buf.write_format(f" [done]");
+    var buf = String.with_capacity(64usize)
+    buf.push_str("start:")
+    buf.write_format(f" x={10}, hex={31:x}, pi={3.5:.1}")
+    buf.write_format(f" [done]")
     assert(buf.as_str() == "start: x=10, hex=1f, pi=3.5 [done]")
 }
 
 @test
 fn test_containers_and_tuples_show_debug() {
-    let opt1: Option[i64] = Some(9);
-    let opt2: Option[i64] = None;
-    assert(f"{opt1} {opt2}".to_string().as_str() == "Some(9) None");
-    assert(f"{opt1:?} {opt2:?}".to_string().as_str() == "Some(9) None");
+    let opt1: Option[i64] = Some(9)
+    let opt2: Option[i64] = None
+    assert(f"{opt1} {opt2}".to_string().as_str() == "Some(9) None")
+    assert(f"{opt1:?} {opt2:?}".to_string().as_str() == "Some(9) None")
 
-    let r1: Result[i64, Str] = Ok(5);
-    let r2: Result[i64, Str] = Err("bad");
-    assert(f"{r1} {r2}".to_string().as_str() == "Ok(5) Err(bad)");
-    assert(f"{r2:?}".to_string().as_str() == "Err(\"bad\")");
+    let r1: Result[i64, Str] = Ok(5)
+    let r2: Result[i64, Str] = Err("bad")
+    assert(f"{r1} {r2}".to_string().as_str() == "Ok(5) Err(bad)")
+    assert(f"{r2:?}".to_string().as_str() == "Err(\"bad\")")
 
-    let b = Box.new(77);
-    assert(f"{b} {b:?}".to_string().as_str() == "77 Box(77)");
+    let b = Box.new(77)
+    assert(f"{b} {b:?}".to_string().as_str() == "77 Box(77)")
 
-    let mut xs = List[i64].new();
-    xs.push(1);
-    xs.push(2);
-    xs.push(3);
-    assert(f"{xs}".to_string().as_str() == "[1, 2, 3]");
-    assert(f"{xs:?}".to_string().as_str() == "[1, 2, 3]");
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.push(2)
+    xs.push(3)
+    assert(f"{xs}".to_string().as_str() == "[1, 2, 3]")
+    assert(f"{xs:?}".to_string().as_str() == "[1, 2, 3]")
 
-    let mut bs = Bytes.new();
-    bs.push(10u8);
-    bs.push(20u8);
-    assert(f"{bs}".to_string().as_str() == "[10, 20]");
-    assert(f"{bs:?}".to_string().as_str() == "Bytes([10, 20])");
+    var bs = Bytes.new()
+    bs.push(10u8)
+    bs.push(20u8)
+    assert(f"{bs}".to_string().as_str() == "[10, 20]")
+    assert(f"{bs:?}".to_string().as_str() == "Bytes([10, 20])")
 
-    let mut m = Map[i64, Str].new();
-    m.insert(1, "one");
-    assert(f"{m}".to_string().as_str() == "{1: one}");
-    assert(f"{m:?}".to_string().as_str() == "{1: \"one\"}");
+    var m = Map[i64, Str].new()
+    m.insert(1, "one")
+    assert(f"{m}".to_string().as_str() == "{1: one}")
+    assert(f"{m:?}".to_string().as_str() == "{1: \"one\"}")
 
-    let mut st = Set[i64].new();
-    st.insert(42);
-    assert(f"{st}".to_string().as_str() == "{42}");
-    assert(f"{st:?}".to_string().as_str() == "{42}");
+    var st = Set[i64].new()
+    st.insert(42)
+    assert(f"{st}".to_string().as_str() == "{42}")
+    assert(f"{st:?}".to_string().as_str() == "{42}")
 
-    let tup = (1, "ok", true);
-    assert(f"{tup}".to_string().as_str() == "(1, ok, true)");
+    let tup = (1, "ok", true)
+    assert(f"{tup}".to_string().as_str() == "(1, ok, true)")
     assert(f"{tup:?}".to_string().as_str() == "(1, \"ok\", true)")
 }
 "#,
@@ -146,65 +146,65 @@ enum Maybe[T] {
 
 @test
 fn test_derive_struct_with_heap_fields() {
-    let u1 = User(id: 1, name: String.from_str("Alice"));
-    let u2 = u1.copy();
-    let u3 = User(id: 2, name: String.from_str("Bob"));
+    let u1 = User(id: 1, name: String.from_str("Alice"))
+    let u2 = u1.copy()
+    let u3 = User(id: 2, name: String.from_str("Bob"))
 
-    assert(u1 == u2);
-    assert(u1 != u3);
-    assert(u1 < u3);
-    assert(u1.hash() == u2.hash());
-    assert(f"{u1}".to_string().as_str() == "User(id: 1, name: Alice)");
-    assert(f"{u1:?}".to_string().as_str() == "User { id: 1, name: \"Alice\" }");
+    assert(u1 == u2)
+    assert(u1 != u3)
+    assert(u1 < u3)
+    assert(u1.hash() == u2.hash())
+    assert(f"{u1}".to_string().as_str() == "User(id: 1, name: Alice)")
+    assert(f"{u1:?}".to_string().as_str() == "User { id: 1, name: \"Alice\" }")
 
     // Derived Hash + Eq allows use as Map keys!
-    let mut scores = Map[User, i64].new();
-    scores.insert(u1.copy(), 100);
-    scores.insert(u3.copy(), 200);
-    assert(scores.get(u2).unwrap() == 100);
+    var scores = Map[User, i64].new()
+    scores.insert(u1.copy(), 100)
+    scores.insert(u3.copy(), 200)
+    assert(scores.get(u2).unwrap() == 100)
 
     // Derived Ord allows List.sort()!
-    let mut users = List[User].new();
-    users.push(u3.copy());
-    users.push(u1.copy());
-    users.sort();
-    let first_u = users[0usize];
-    let second_u = users[1usize];
-    assert(first_u.id == 1);
+    var users = List[User].new()
+    users.push(u3.copy())
+    users.push(u1.copy())
+    users.sort()
+    let first_u = users[0usize]
+    let second_u = users[1usize]
+    assert(first_u.id == 1)
     assert(second_u.id == 2)
 }
 
 @test
 fn test_derive_generic_struct_and_enum() {
-    let p1 = Pair(first: 1, second: String.from_str("a"));
-    let p2 = p1.copy();
-    assert(p1 == p2);
-    assert(f"{p1}".to_string().as_str() == "Pair(first: 1, second: a)");
-    assert(f"{p1:?}".to_string().as_str() == "Pair { first: 1, second: \"a\" }");
+    let p1 = Pair(first: 1, second: String.from_str("a"))
+    let p2 = p1.copy()
+    assert(p1 == p2)
+    assert(f"{p1}".to_string().as_str() == "Pair(first: 1, second: a)")
+    assert(f"{p1:?}".to_string().as_str() == "Pair { first: 1, second: \"a\" }")
 
-    let e1 = Event.Quit;
-    let e2 = Event.Click(10, 20);
-    let e3 = Event.Message(String.from_str("hello"));
-    let e3_copy = e3.copy();
+    let e1 = Event.Quit
+    let e2 = Event.Click(10, 20)
+    let e3 = Event.Message(String.from_str("hello"))
+    let e3_copy = e3.copy()
 
-    assert(e1 == Event.Quit);
-    assert(e1 != e2);
-    assert(e3 == e3_copy);
-    assert(e3.hash() == e3_copy.hash());
-    assert(e1 < e2);
-    assert(e2 < e3);
-    assert(Event.Click(10, 19) < e2);
+    assert(e1 == Event.Quit)
+    assert(e1 != e2)
+    assert(e3 == e3_copy)
+    assert(e3.hash() == e3_copy.hash())
+    assert(e1 < e2)
+    assert(e2 < e3)
+    assert(Event.Click(10, 19) < e2)
 
-    assert(f"{e1}".to_string().as_str() == "Quit");
-    assert(f"{e1:?}".to_string().as_str() == "Event.Quit");
-    assert(f"{e2}".to_string().as_str() == "Click(10, 20)");
-    assert(f"{e2:?}".to_string().as_str() == "Event.Click(10, 20)");
-    assert(f"{e3}".to_string().as_str() == "Message(hello)");
-    assert(f"{e3:?}".to_string().as_str() == "Event.Message(\"hello\")");
+    assert(f"{e1}".to_string().as_str() == "Quit")
+    assert(f"{e1:?}".to_string().as_str() == "Event.Quit")
+    assert(f"{e2}".to_string().as_str() == "Click(10, 20)")
+    assert(f"{e2:?}".to_string().as_str() == "Event.Click(10, 20)")
+    assert(f"{e3}".to_string().as_str() == "Message(hello)")
+    assert(f"{e3:?}".to_string().as_str() == "Event.Message(\"hello\")")
 
-    let m1: Maybe[String] = Maybe.Full(String.from_str("ok"));
-    let m2 = m1.copy();
-    assert(m1 == m2);
+    let m1: Maybe[String] = Maybe.Full(String.from_str("ok"))
+    let m2 = m1.copy()
+    assert(m1 == m2)
     assert(f"{m1:?}".to_string().as_str() == "Maybe.Full(\"ok\")")
 }
 "#,
@@ -232,15 +232,15 @@ fn ksc_run_env_args_and_io_args() {
         &ks_file,
         r#"
 fn main() {
-    let io = BlockingIo.new();
-    let a1 = env.args();
-    let a2 = io.args();
-    assert(a1.len() == a2.len());
-    assert(a1.len() == 4usize);
-    assert(a1[1usize].as_str() == "hello");
-    assert(a1[2usize].as_str() == "world");
-    assert(a1[3usize].as_str() == "42");
-    assert(a2[1usize].as_str() == "hello");
+    let io = BlockingIo.new()
+    let a1 = env.args()
+    let a2 = io.args()
+    assert(a1.len() == a2.len())
+    assert(a1.len() == 4usize)
+    assert(a1[1usize].as_str() == "hello")
+    assert(a1[2usize].as_str() == "world")
+    assert(a1[3usize].as_str() == "42")
+    assert(a2[1usize].as_str() == "hello")
     io.println(f"count={a1.len()} first={a1[1usize]}".to_string().as_str())
 }
 "#,
@@ -275,8 +275,8 @@ fn ksc_rejects_invalid_fmt_and_derive() {
             r#"
 type Opaque { x: i64 }
 fn main() {
-    let o = Opaque(x: 1);
-    let _s = f"{o}".to_string();
+    let o = Opaque(x: 1)
+    let _s = f"{o}".to_string()
 }
 "#,
             "E0027",
@@ -286,8 +286,8 @@ fn main() {
             r#"
 type Opaque { x: i64 }
 fn main() {
-    let o = Opaque(x: 1);
-    let _s = f"{o:?}".to_string();
+    let o = Opaque(x: 1)
+    let _s = f"{o:?}".to_string()
 }
 "#,
             "E0027",
@@ -296,7 +296,7 @@ fn main() {
             "hex_non_int.ks",
             r#"
 fn main() {
-    let _s = f"{3.14:x}".to_string();
+    let _s = f"{3.14:x}".to_string()
 }
 "#,
             "E0027",
@@ -305,7 +305,7 @@ fn main() {
             "prec_non_float.ks",
             r#"
 fn main() {
-    let _s = f"{42:.2}".to_string();
+    let _s = f"{42:.2}".to_string()
 }
 "#,
             "E0027",
@@ -314,7 +314,7 @@ fn main() {
             "standalone_fstr.ks",
             r#"
 fn main() {
-    let _s = f"hello {1}";
+    let _s = f"hello {1}"
 }
 "#,
             "E0027",

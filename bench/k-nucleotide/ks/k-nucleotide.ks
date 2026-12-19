@@ -34,12 +34,12 @@ fn decode_base(code: u8) -> char {
 }
 
 fn decode_key(key: u64, k: usize) -> String {
-    let mut out = String.with_capacity(k);
-    let mut i: usize = k;
+    var out = String.with_capacity(k)
+    var i: usize = k
     while i > 0usize {
-        i -= 1usize;
-        let shift = (i * 2usize).to_u64();
-        let code = key.shr(shift).bit_and(3u64).wrapping_to_u8();
+        i -= 1usize
+        let shift = (i * 2usize).to_u64()
+        let code = key.shr(shift).bit_and(3u64).wrapping_to_u8()
         out.push(decode_base(code))
     }
     out
@@ -50,27 +50,27 @@ fn encode_pattern(pat: Str) -> u64 {
 }
 
 fn count_kmers(seq: Slice[u8], k: usize) -> Map[u64, u32] {
-    let mut map = Map[u64, u32].new();
+    var map = Map[u64, u32].new()
     if seq.len() < k {
         return map
     }
-    let mask = (1u64).shl((2usize * k).to_u64()) - 1u64;
-    let mut key: u64 = 0u64;
+    let mask = (1u64).shl((2usize * k).to_u64()) - 1u64
+    var key: u64 = 0u64
     for b in seq[..k].iter() {
-        key = key.shl(2u64).bit_or(b.to_u64());
+        key = key.shl(2u64).bit_or(b.to_u64())
     }
-    map.update(key, 0u32, fn(c: u32) -> u32 => c + 1u32);
+    map.update(key, 0u32, fn(c: u32) -> u32 => c + 1u32)
     for b in seq[k..].iter() {
-        key = key.shl(2u64).bit_or(b.to_u64()).bit_and(mask);
+        key = key.shl(2u64).bit_or(b.to_u64()).bit_and(mask)
         map.update(key, 0u32, fn(c: u32) -> u32 => c + 1u32)
     }
     map
 }
 
 fn write_frequencies(inout out: String, seq: Slice[u8], k: usize) {
-    let counts = count_kmers(seq, k);
-    let total = (seq.len() + 1usize - k).to_f64();
-    let mut items = List[FreqEntry].with_capacity(counts.len());
+    let counts = count_kmers(seq, k)
+    let total = (seq.len() + 1usize - k).to_f64()
+    var items = List[FreqEntry].with_capacity(counts.len())
     for (key, c) in counts.iter() {
         items.push(FreqEntry(name: decode_key(key, k), count: c))
     }
@@ -80,41 +80,41 @@ fn write_frequencies(inout out: String, seq: Slice[u8], k: usize) {
         } else {
             a.name < b.name
         }
-    });
+    })
     for entry in items.iter() {
-        let pct = 100.0 * entry.count.to_f64() / total;
+        let pct = 100.0 * entry.count.to_f64() / total
         out.write_format(f"{entry.name} {pct:.3}\n")
     }
     out.push('\n')
 }
 
 fn write_count(inout out: String, seq: Slice[u8], pat: Str) {
-    let counts = count_kmers(seq, pat.byte_len());
-    let key = encode_pattern(pat);
-    let c = counts.get(key).unwrap_or(0u32);
+    let counts = count_kmers(seq, pat.byte_len())
+    let key = encode_pattern(pat)
+    let c = counts.get(key).unwrap_or(0u32)
     out.write_format(f"{c}\t{pat}\n")
 }
 
 fn main() {
-    let io = BlockingIo.new();
-    let args = io.args();
-    assert(args.len() >= 2usize);
-    let path = args[1usize];
-    let data = io.read_file(path.as_str()).unwrap();
-    let raw = data.as_bytes();
+    let io = BlockingIo.new()
+    let args = io.args()
+    assert(args.len() >= 2usize)
+    let path = args[1usize]
+    let data = io.read_file(path.as_str()).unwrap()
+    let raw = data.as_bytes()
 
     // Locate `>THREE` header
-    let start_pos = data.find(">THREE").unwrap();
-    let mut pos = start_pos;
+    let start_pos = data.find(">THREE").unwrap()
+    var pos = start_pos
     while pos < raw.len() && raw[pos] != 10u8 {
-        pos += 1usize;
+        pos += 1usize
     }
     if pos < raw.len() {
-        pos += 1usize;
+        pos += 1usize
     }
 
     // Extract and 2-bit encode sequence bytes until next '>' or EOF
-    let mut seq = Bytes.with_capacity(raw.len() - pos);
+    var seq = Bytes.with_capacity(raw.len() - pos)
     for b in raw[pos..].iter() {
         if b == 62u8 {
             break
@@ -124,15 +124,15 @@ fn main() {
         }
     }
 
-    let mut out = String.with_capacity(512usize);
-    let seq_view = seq.as_slice();
-    write_frequencies(&out, seq_view, 1usize);
-    write_frequencies(&out, seq_view, 2usize);
+    var out = String.with_capacity(512usize)
+    let seq_view = seq.as_slice()
+    write_frequencies(&out, seq_view, 1usize)
+    write_frequencies(&out, seq_view, 2usize)
 
-    write_count(&out, seq_view, "GGT");
-    write_count(&out, seq_view, "GGTA");
-    write_count(&out, seq_view, "GGTATT");
-    write_count(&out, seq_view, "GGTATTTTAATT");
-    write_count(&out, seq_view, "GGTATTTTAATTTATAGT");
+    write_count(&out, seq_view, "GGT")
+    write_count(&out, seq_view, "GGTA")
+    write_count(&out, seq_view, "GGTATT")
+    write_count(&out, seq_view, "GGTATTTTAATT")
+    write_count(&out, seq_view, "GGTATTTTAATTTATAGT")
     io.print(out.as_str())
 }

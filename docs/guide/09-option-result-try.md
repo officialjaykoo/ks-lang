@@ -16,7 +16,7 @@ fn safe_div(a: i64, b: i64) -> Option[i64] {
 }
 
 fn div_then_add(a: i64, b: i64, c: i64) -> Option[i64] {
-    let q = safe_div(a, b)?;
+    let q = safe_div(a, b)?
     Some(q + c)
 }
 
@@ -29,20 +29,20 @@ fn checked_sub(a: i64, b: i64) -> Result[i64, i64] {
 }
 
 fn sub_twice(a: i64, b: i64, c: i64) -> Result[i64, i64] {
-    let x = checked_sub(a, b)?;
-    let y = checked_sub(x, c)?;
+    let x = checked_sub(a, b)?
+    let y = checked_sub(x, c)?
     Ok(y)
 }
 
 @test
 fn test_option_result_and_try() {
-    assert(div_then_add(20, 4, 3).unwrap() == 8);
-    assert(div_then_add(20, 0, 3).is_none());
-    assert(div_then_add(20, 0, 3).unwrap_or(99) == 99);
+    assert(div_then_add(20, 4, 3).unwrap() == 8)
+    assert(div_then_add(20, 0, 3).is_none())
+    assert(div_then_add(20, 0, 3).unwrap_or(99) == 99)
 
-    assert(sub_twice(10, 3, 2).unwrap() == 5);
-    let bad = sub_twice(10, 15, 1);
-    assert(bad.is_err());
+    assert(sub_twice(10, 3, 2).unwrap() == 5)
+    let bad = sub_twice(10, 15, 1)
+    assert(bad.is_err())
     assert(bad.err().unwrap() == 5)
 }
 ```

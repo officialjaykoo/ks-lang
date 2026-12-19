@@ -11,11 +11,11 @@ type Body {
 }
 
 fn init_bodies() -> Array[Body, 5] {
-    let pi = 3.141592653589793;
-    let solar_mass = 4.0 * pi * pi;
-    let days_per_year = 365.24;
+    let pi = 3.141592653589793
+    let solar_mass = 4.0 * pi * pi
+    let days_per_year = 365.24
 
-    let mut bodies = [
+    var bodies = [
         // sun
         Body(
             x: 0.0,
@@ -66,35 +66,35 @@ fn init_bodies() -> Array[Body, 5] {
             vz: -9.51592254519715870e-05 * days_per_year,
             mass: 5.15138902046611451e-05 * solar_mass,
         ),
-    ];
+    ]
 
-    let mut px = 0.0;
-    let mut py = 0.0;
-    let mut pz = 0.0;
+    var px = 0.0
+    var py = 0.0
+    var pz = 0.0
     for i in 0..5 {
-        px += bodies[i].vx * bodies[i].mass;
-        py += bodies[i].vy * bodies[i].mass;
-        pz += bodies[i].vz * bodies[i].mass;
+        px += bodies[i].vx * bodies[i].mass
+        py += bodies[i].vy * bodies[i].mass
+        pz += bodies[i].vz * bodies[i].mass
     }
-    bodies[0].vx = -px / solar_mass;
-    bodies[0].vy = -py / solar_mass;
-    bodies[0].vz = -pz / solar_mass;
+    bodies[0].vx = -px / solar_mass
+    bodies[0].vy = -py / solar_mass
+    bodies[0].vz = -pz / solar_mass
     bodies
 }
 
 fn energy(bodies: Array[Body, 5]) -> f64 {
-    let mut e = 0.0;
+    var e = 0.0
     for i in 0..5 {
-        let vx = bodies[i].vx;
-        let vy = bodies[i].vy;
-        let vz = bodies[i].vz;
-        e += 0.5 * bodies[i].mass * (vx * vx + vy * vy + vz * vz);
+        let vx = bodies[i].vx
+        let vy = bodies[i].vy
+        let vz = bodies[i].vz
+        e += 0.5 * bodies[i].mass * (vx * vx + vy * vy + vz * vz)
         for j in (i + 1)..5 {
-            let dx = bodies[i].x - bodies[j].x;
-            let dy = bodies[i].y - bodies[j].y;
-            let dz = bodies[i].z - bodies[j].z;
-            let dist = sqrt(dx * dx + dy * dy + dz * dz);
-            e -= (bodies[i].mass * bodies[j].mass) / dist;
+            let dx = bodies[i].x - bodies[j].x
+            let dy = bodies[i].y - bodies[j].y
+            let dz = bodies[i].z - bodies[j].z
+            let dist = sqrt(dx * dx + dy * dy + dz * dz)
+            e -= (bodies[i].mass * bodies[j].mass) / dist
         }
     }
     e
@@ -102,40 +102,40 @@ fn energy(bodies: Array[Body, 5]) -> f64 {
 
 fn advance(inout bodies: Array[Body, 5], dt: f64) {
     for i in 0..5 {
-        let mut bi = bodies[i];
+        var bi = bodies[i]
         for j in (i + 1)..5 {
-            let dx = bi.x - bodies[j].x;
-            let dy = bi.y - bodies[j].y;
-            let dz = bi.z - bodies[j].z;
-            let d2 = dx * dx + dy * dy + dz * dz;
-            let mag = dt / (d2 * sqrt(d2));
+            let dx = bi.x - bodies[j].x
+            let dy = bi.y - bodies[j].y
+            let dz = bi.z - bodies[j].z
+            let d2 = dx * dx + dy * dy + dz * dz
+            let mag = dt / (d2 * sqrt(d2))
 
-            let mi = bi.mass * mag;
-            let mj = bodies[j].mass * mag;
+            let mi = bi.mass * mag
+            let mj = bodies[j].mass * mag
 
-            bi.vx -= dx * mj;
-            bi.vy -= dy * mj;
-            bi.vz -= dz * mj;
+            bi.vx -= dx * mj
+            bi.vy -= dy * mj
+            bi.vz -= dz * mj
 
-            bodies[j].vx += dx * mi;
-            bodies[j].vy += dy * mi;
-            bodies[j].vz += dz * mi;
+            bodies[j].vx += dx * mi
+            bodies[j].vy += dy * mi
+            bodies[j].vz += dz * mi
         }
-        bodies[i] = bi;
+        bodies[i] = bi
     }
     for i in 0..5 {
-        bodies[i].x += dt * bodies[i].vx;
-        bodies[i].y += dt * bodies[i].vy;
-        bodies[i].z += dt * bodies[i].vz;
+        bodies[i].x += dt * bodies[i].vx
+        bodies[i].y += dt * bodies[i].vy
+        bodies[i].z += dt * bodies[i].vz
     }
 }
 
 fn main() {
-    let io = BlockingIo.new();
-    let args = io.args();
-    let n = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(1000) } else { 1000 };
-    let mut bodies = init_bodies();
-    io.println(f"{energy(bodies):.9}".to_string().as_str());
+    let io = BlockingIo.new()
+    let args = io.args()
+    let n = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(1000) } else { 1000 }
+    var bodies = init_bodies()
+    io.println(f"{energy(bodies):.9}".to_string().as_str())
     for _ in 0..n {
         advance(&bodies, 0.01)
     }

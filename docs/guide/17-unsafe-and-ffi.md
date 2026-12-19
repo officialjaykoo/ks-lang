@@ -13,17 +13,17 @@ Only operations that can cause undefined behavior require an `unsafe { ... }` bl
 
 ```ks
 unsafe fn swap_raw(a: *i64, b: *i64) {
-    let tmp = a.read();
-    a.write(b.read());
+    let tmp = a.read()
+    a.write(b.read())
     b.write(tmp)
 }
 
 fn main() {
-    let mut x: i64 = 10;
-    let mut y: i64 = 25;
-    let px = ptr_of(&x);
-    let py = ptr_of(&y);
-    assert(!px.is_null());
+    var x: i64 = 10
+    var y: i64 = 25
+    let px = ptr_of(&x)
+    let py = ptr_of(&y)
+    assert(!px.is_null())
     unsafe {
         swap_raw(px, py)
     }
@@ -38,18 +38,18 @@ Declare foreign C functions with `extern "C" fn`. Only C-ABI-compatible types ma
 KS-Lang views (`Str`, `Slice[T]`, `SliceMut[T]`) and owned buffers (`String`, `Bytes`, `List[T]`) do **not** cross the C boundary directly — pass `.as_ptr()` and `.len()` (or `.byte_len()`), or wrap a string in `CString` when C expects a NUL-terminated `const char*`:
 
 ```ks
-extern "C" fn strlen(s: *u8) -> usize;
-extern "C" fn abs(x: i32) -> i32;
+extern "C" fn strlen(s: *u8) -> usize
+extern "C" fn abs(x: i32) -> i32
 
 fn main() {
-    let cs = CString.from_str("hello from ks");
-    let len = unsafe { strlen(cs.as_ptr()) };
-    assert(len == 13usize);
+    let cs = CString.from_str("hello from ks")
+    let len = unsafe { strlen(cs.as_ptr()) }
+    assert(len == 13usize)
 
-    let back = unsafe { cstr_to_string(cs.as_ptr()) };
-    assert(back.as_str() == "hello from ks");
+    let back = unsafe { cstr_to_string(cs.as_ptr()) }
+    assert(back.as_str() == "hello from ks")
 
-    let a = unsafe { abs(-99i32) };
+    let a = unsafe { abs(-99i32) }
     assert(a == 99i32)
 }
 ```
@@ -64,11 +64,11 @@ extern "C" fn qsort(
     nmemb: usize,
     size: usize,
     compar: extern "C" fn(*u8, *u8) -> i32,
-);
+)
 
 fn cmp_i32(a: *u8, b: *u8) -> i32 {
-    let av = unsafe { a.cast[i32]().read() };
-    let bv = unsafe { b.cast[i32]().read() };
+    let av = unsafe { a.cast[i32]().read() }
+    let bv = unsafe { b.cast[i32]().read() }
     if av < bv {
         -1i32
     } else if av > bv {
@@ -79,10 +79,10 @@ fn cmp_i32(a: *u8, b: *u8) -> i32 {
 }
 
 fn main() {
-    let mut xs = List[i32].new();
-    xs.push(30i32);
-    xs.push(10i32);
-    xs.push(20i32);
+    var xs = List[i32].new()
+    xs.push(30i32)
+    xs.push(10i32)
+    xs.push(20i32)
     unsafe {
         qsort(xs.as_ptr().cast[u8](), xs.len(), 4usize, cmp_i32)
     }
@@ -103,15 +103,15 @@ type Vec2 {
 
 @export("ks_vec2_dot")
 fn vec2_dot(a: *Vec2, b: *Vec2) -> f64 {
-    let va = unsafe { a.read() };
-    let vb = unsafe { b.read() };
+    let va = unsafe { a.read() }
+    let vb = unsafe { b.read() }
     va.x * vb.x + va.y * vb.y
 }
 
 fn main() {
-    let mut a = Vec2(x: 3.0, y: 4.0);
-    let mut b = Vec2(x: 2.0, y: 5.0);
-    let d = vec2_dot(ptr_of(&a), ptr_of(&b));
+    var a = Vec2(x: 3.0, y: 4.0)
+    var b = Vec2(x: 2.0, y: 5.0)
+    let d = vec2_dot(ptr_of(&a), ptr_of(&b))
     assert(d == 26.0)
 }
 ```

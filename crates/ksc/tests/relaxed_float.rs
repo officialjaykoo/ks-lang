@@ -39,9 +39,9 @@ fn stage3_relaxed_float_sum_and_dot_vectorize_while_strict_stays_scalar() {
         &ks_file,
         r#"
 fn sum_strict(xs: List[f64], depth: i64) -> f64 {
-    let mut acc = 0.0;
+    var acc = 0.0
     for i in 0usize..xs.len() {
-        acc += xs[i];
+        acc += xs[i]
     }
     if depth > 1 {
         return acc + sum_strict(xs, depth - 1) + sum_strict(xs, depth - 2)
@@ -50,10 +50,10 @@ fn sum_strict(xs: List[f64], depth: i64) -> f64 {
 }
 
 fn sum_relaxed(xs: List[f64], depth: i64) -> f64 {
-    let mut acc = 0.0;
+    var acc = 0.0
     @relaxed {
         for i in 0usize..xs.len() {
-            acc += xs[i];
+            acc += xs[i]
         }
     }
     if depth > 1 {
@@ -63,10 +63,10 @@ fn sum_relaxed(xs: List[f64], depth: i64) -> f64 {
 }
 
 fn dot_strict(a: List[f64], b: List[f64], depth: i64) -> f64 {
-    let n = a.len();
-    let mut acc = 0.0;
+    let n = a.len()
+    var acc = 0.0
     for i in 0usize..n {
-        acc += a[i] * b[i];
+        acc += a[i] * b[i]
     }
     if depth > 1 {
         return acc + dot_strict(a, b, depth - 1) + dot_strict(a, b, depth - 2)
@@ -76,10 +76,10 @@ fn dot_strict(a: List[f64], b: List[f64], depth: i64) -> f64 {
 
 @relaxed
 fn dot_relaxed(a: List[f64], b: List[f64], depth: i64) -> f64 {
-    let n = a.len();
-    let mut acc = 0.0;
+    let n = a.len()
+    var acc = 0.0
     for i in 0usize..n {
-        acc += a[i] * b[i];
+        acc += a[i] * b[i]
     }
     if depth > 1 {
         return acc + dot_relaxed(a, b, depth - 1) + dot_relaxed(a, b, depth - 2)
@@ -88,37 +88,37 @@ fn dot_relaxed(a: List[f64], b: List[f64], depth: i64) -> f64 {
 }
 
 fn check_nan_inf_preserved(zero: f64, one: f64) {
-    let inf_val = @relaxed { one / zero };
-    let nan_val = @relaxed { zero / zero };
-    let inf_plus = @relaxed { inf_val + one };
-    let nan_plus = @relaxed { nan_val + one };
+    let inf_val = @relaxed { one / zero }
+    let nan_val = @relaxed { zero / zero }
+    let inf_plus = @relaxed { inf_val + one }
+    let nan_plus = @relaxed { nan_val + one }
     // NaN != NaN must hold (no `nnan`), Inf == Inf must hold (no `ninf`)
-    assert(nan_val != nan_val);
-    assert(nan_plus != nan_plus);
-    assert(inf_val == inf_plus);
+    assert(nan_val != nan_val)
+    assert(nan_plus != nan_plus)
+    assert(inf_val == inf_plus)
     assert(inf_val > 1.0e300)
 }
 
 fn main() {
-    let n = 1024usize + env.args().len();
-    let mut a = List[f64].with_capacity(n);
-    let mut b = List[f64].with_capacity(n);
+    let n = 1024usize + env.args().len()
+    var a = List[f64].with_capacity(n)
+    var b = List[f64].with_capacity(n)
     for i in 0usize..n {
-        let x = (i + 1usize).to_f64() * 0.001;
-        a.push(x);
+        let x = (i + 1usize).to_f64() * 0.001
+        a.push(x)
         b.push(x * 0.5 + 1.0)
     }
-    let depth = env.args().len().to_i64();
-    let s1 = sum_strict(a, depth);
-    let s2 = sum_relaxed(a, depth);
-    let d1 = dot_strict(a, b, depth);
-    let d2 = dot_relaxed(a, b, depth);
-    let sdiff = if s1 > s2 { s1 - s2 } else { s2 - s1 };
-    let ddiff = if d1 > d2 { d1 - d2 } else { d2 - d1 };
-    assert(sdiff <= 1.0e-11 * s1);
-    assert(ddiff <= 1.0e-11 * d1);
+    let depth = env.args().len().to_i64()
+    let s1 = sum_strict(a, depth)
+    let s2 = sum_relaxed(a, depth)
+    let d1 = dot_strict(a, b, depth)
+    let d2 = dot_relaxed(a, b, depth)
+    let sdiff = if s1 > s2 { s1 - s2 } else { s2 - s1 }
+    let ddiff = if d1 > d2 { d1 - d2 } else { d2 - d1 }
+    assert(sdiff <= 1.0e-11 * s1)
+    assert(ddiff <= 1.0e-11 * d1)
 
-    let z = (env.args().len() - 1usize).to_f64();
+    let z = (env.args().len() - 1usize).to_f64()
     check_nan_inf_preserved(z, 1.0)
 }
 "#,
@@ -220,9 +220,9 @@ fn stage3_relaxed_sqrt_emits_reassoc_contract() {
         r#"
 @relaxed
 fn sqrt_sum_relaxed(xs: List[f64], depth: i64) -> f64 {
-    let mut acc = 0.0;
+    var acc = 0.0
     for i in 0usize..xs.len() {
-        acc += sqrt(xs[i]);
+        acc += sqrt(xs[i])
     }
     if depth > 1 {
         return acc + sqrt_sum_relaxed(xs, depth - 1) + sqrt_sum_relaxed(xs, depth - 2)
@@ -231,12 +231,12 @@ fn sqrt_sum_relaxed(xs: List[f64], depth: i64) -> f64 {
 }
 
 fn main() {
-    let n = 64usize + env.args().len();
-    let mut xs = List[f64].with_capacity(n);
+    let n = 64usize + env.args().len()
+    var xs = List[f64].with_capacity(n)
     for i in 0usize..n {
         xs.push((i + 1usize).to_f64())
     }
-    let s = sqrt_sum_relaxed(xs, env.args().len().to_i64());
+    let s = sqrt_sum_relaxed(xs, env.args().len().to_i64())
     assert(s > 0.0)
 }
 "#,

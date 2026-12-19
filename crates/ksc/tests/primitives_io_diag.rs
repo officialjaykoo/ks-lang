@@ -155,8 +155,8 @@ fn ksc_run_blocking_io_stdin_and_println() {
         &ks_file,
         r#"
 fn main() {
-    let io = BlockingIo.new();
-    let line = io.read_line().unwrap();
+    let io = BlockingIo.new()
+    let line = io.read_line().unwrap()
     io.println(line)
 }
 "#,
@@ -188,7 +188,7 @@ fn main() {
 #[test]
 fn diagnostics_show_error_codes_hints_and_ksc_explain() {
     // 1. Sema error carries stable code E0022 for non-indexable struct
-    let src = "type Foo { x: i64 }\nfn main() { let f = Foo(x: 1);\n let _ = f[0]; }\n";
+    let src = "type Foo { x: i64 }\nfn main() { let f = Foo(x: 1)\n let _ = f[0] }\n";
     let err = ks_sema::check_module(&ks_syntax::parse(src).unwrap())
         .expect_err("should reject indexing Foo");
     assert_eq!(err.code, "E0022");
@@ -198,7 +198,7 @@ fn diagnostics_show_error_codes_hints_and_ksc_explain() {
     let tmp = std::env::temp_dir().join("ks_stage1_m9_diag");
     std::fs::create_dir_all(&tmp).unwrap();
     let bad_file = tmp.join("bad.ks");
-    std::fs::write(&bad_file, "fn main() {\n    let x = 1;\n    x = 2;\n}\n").unwrap();
+    std::fs::write(&bad_file, "fn main() {\n    let x = 1\n    x = 2\n}\n").unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
         .args(["build", bad_file.to_str().unwrap()])
         .output()

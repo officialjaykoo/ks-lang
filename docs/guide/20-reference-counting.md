@@ -13,36 +13,36 @@ Cloning an `Rc[T]` (`r.clone()` or `r.copy()`) bumps the strong count in $O(1)$.
 
 ```ks
 fn main() {
-    let mut a = Rc.new(List[i64].new());
-    assert(a.strong_count() == 1usize);
+    var a = Rc.new(List[i64].new())
+    assert(a.strong_count() == 1usize)
 
     // Unique: `get_mut` succeeds and mutates in place.
     let ok = a.get_mut(fn(inout xs) {
-        xs.push(10);
+        xs.push(10)
         xs.push(20)
-    });
-    assert(ok.is_some());
+    })
+    assert(ok.is_some())
 
     // Shared: `get_mut` returns None; `make_mut` clones on write and detaches.
-    let mut b = a.clone();
-    assert(a.ptr_eq(b));
-    assert(b.get_mut(fn(inout xs) { xs.push(99) }).is_none());
+    var b = a.clone()
+    assert(a.ptr_eq(b))
+    assert(b.get_mut(fn(inout xs) { xs.push(99) }).is_none())
 
     b.make_mut(fn(inout xs) {
         xs.push(30)
-    });
-    assert(!a.ptr_eq(b));
-    assert(a.with_ref(fn(xs) => xs.len()) == 2usize);
-    assert(b.with_ref(fn(xs) => xs.len()) == 3usize);
+    })
+    assert(!a.ptr_eq(b))
+    assert(a.with_ref(fn(xs) => xs.len()) == 2usize)
+    assert(b.with_ref(fn(xs) => xs.len()) == 3usize)
 
     // Weak pointers do not keep the value alive.
-    let mut w = RcWeak[i64].new();
+    var w = RcWeak[i64].new()
     {
-        let tmp = Rc.new(42);
-        w = tmp.downgrade();
+        let tmp = Rc.new(42)
+        w = tmp.downgrade()
         assert(w.upgrade().unwrap().get() == 42)
     }
-    assert(w.strong_count() == 0usize);
+    assert(w.strong_count() == 0usize)
     assert(w.upgrade().is_none())
 }
 ```
@@ -53,31 +53,31 @@ fn main() {
 
 ```ks
 fn main() {
-    let counter = Arc.new(Mutex.new(0i64));
-    let w = counter.downgrade();
+    let counter = Arc.new(Mutex.new(0i64))
+    let w = counter.downgrade()
 
-    let a1 = counter.clone();
-    let a2 = counter.clone();
+    let a1 = counter.clone()
+    let a2 = counter.clone()
     let h1 = thread_spawn(fn[move a1]() {
         for _ in 0..500 {
             a1.with_ref(fn(mu) {
-                let mut g = mu.lock();
-                g.with_mut(fn(inout v) { v += 1; })
+                var g = mu.lock()
+                g.with_mut(fn(inout v) { v += 1 })
             })
         }
-    });
+    })
     let h2 = thread_spawn(fn[move a2]() {
         for _ in 0..500 {
             a2.with_ref(fn(mu) {
-                let mut g = mu.lock();
-                g.with_mut(fn(inout v) { v += 1; })
+                var g = mu.lock()
+                g.with_mut(fn(inout v) { v += 1 })
             })
         }
-    });
+    })
 
-    h1.join();
-    h2.join();
-    assert(w.upgrade().is_some());
+    h1.join()
+    h2.join()
+    assert(w.upgrade().is_some())
     assert(counter.with_ref(fn(mu) => mu.lock().get()) == 1000)
 }
 ```

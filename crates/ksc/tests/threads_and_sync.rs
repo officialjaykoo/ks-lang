@@ -50,29 +50,29 @@ fn thread_spawn_and_join_values() {
         "spawn_join",
         r#"
 fn main() {
-    let base: i64 = 100;
-    let mut xs = List[i64].new();
-    xs.push(1);
-    xs.push(2);
-    xs.push(3);
-    xs.push(4);
+    let base: i64 = 100
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.push(2)
+    xs.push(3)
+    xs.push(4)
 
     let h1 = thread_spawn(fn[move base, move xs]() -> i64 {
-        let mut s = base;
+        var s = base
         for x in xs.iter() {
-            s += x;
+            s += x
         }
         s
-    });
+    })
 
     let h2 = thread_spawn(fn() -> String {
         String.from_str("hello from worker")
-    });
+    })
 
-    let sum = h1.join();
-    let msg = h2.join();
-    let io = BlockingIo.new();
-    io.println(f"{sum}".to_string().as_str());
+    let sum = h1.join()
+    let msg = h2.join()
+    let io = BlockingIo.new()
+    io.println(f"{sum}".to_string().as_str())
     io.print(msg.as_str())
 }
 "#,
@@ -86,45 +86,45 @@ fn scoped_threads_atomics_and_mutex_contention() {
         "scoped_mutex_atomic",
         r#"
 fn main() {
-    let counter = AtomicI64.new(0);
-    let mu = Mutex.new(0i64);
-    let list_mu = Mutex.new(List[i64].new());
-    let shared_data = String.from_str("shared-readonly");
+    let counter = AtomicI64.new(0)
+    let mu = Mutex.new(0i64)
+    let list_mu = Mutex.new(List[i64].new())
+    let shared_data = String.from_str("shared-readonly")
 
     thread_scope(fn(s: ThreadScope) {
-        let mut t: i64 = 0;
+        var t: i64 = 0
         while t < 4 {
-            let tid = t;
+            let tid = t
             s.spawn(fn[move tid]() {
-                assert(shared_data.byte_len() == 15usize);
-                let mut i: i64 = 0;
+                assert(shared_data.byte_len() == 15usize)
+                var i: i64 = 0
                 while i < 5000 {
-                    let _ = counter.fetch_add(1, Ordering.Relaxed);
-                    i += 1;
+                    let _ = counter.fetch_add(1, Ordering.Relaxed)
+                    i += 1
                 }
-                let mut j: i64 = 0;
+                var j: i64 = 0
                 while j < 500 {
-                    let mut g = mu.lock();
-                    g.set(g.get() + 1);
-                    j += 1;
+                    var g = mu.lock()
+                    g.set(g.get() + 1)
+                    j += 1
                 }
-                let mut lg = list_mu.lock();
+                var lg = list_mu.lock()
                 lg.with_mut(fn(inout cur) {
                     cur.push(tid)
                 })
-            });
-            t += 1;
+            })
+            t += 1
         }
-    });
+    })
 
-    assert(counter.load(Ordering.SeqCst) == 20000);
-    let mu_val = mu.into_inner();
-    assert(mu_val == 2000);
-    let final_list = list_mu.into_inner();
-    assert(final_list.len() == 4usize);
-    let io = BlockingIo.new();
-    io.println(f"{counter.load(Ordering.SeqCst)}".to_string().as_str());
-    io.println(f"{mu_val}".to_string().as_str());
+    assert(counter.load(Ordering.SeqCst) == 20000)
+    let mu_val = mu.into_inner()
+    assert(mu_val == 2000)
+    let final_list = list_mu.into_inner()
+    assert(final_list.len() == 4usize)
+    let io = BlockingIo.new()
+    io.println(f"{counter.load(Ordering.SeqCst)}".to_string().as_str())
+    io.println(f"{mu_val}".to_string().as_str())
     io.println(f"{final_list.len()}".to_string().as_str())
 }
 "#,
@@ -138,56 +138,56 @@ fn rwlock_and_all_atomic_types() {
         "rwlock_atomics",
         r#"
 fn main() {
-    let rw = RwLock.new(10i64);
-    let readers_done = AtomicUsize.new(0usize);
-    let flag = AtomicBool.new(false);
-    let u64_a = AtomicU64.new(5u64);
+    let rw = RwLock.new(10i64)
+    let readers_done = AtomicUsize.new(0usize)
+    let flag = AtomicBool.new(false)
+    let u64_a = AtomicU64.new(5u64)
 
-    let mut target_a: i64 = 42;
-    let mut target_b: i64 = 99;
-    let ap = AtomicPtr[i64].new(ptr_of(&target_a));
-    let prev_p = ap.swap(ptr_of(&target_b), Ordering.AcqRel);
-    assert(prev_p.addr() == ptr_of(&target_a).addr());
-    let cur_p = ap.load(Ordering.Acquire);
-    assert(unsafe { cur_p.read() } == 99);
+    var target_a: i64 = 42
+    var target_b: i64 = 99
+    let ap = AtomicPtr[i64].new(ptr_of(&target_a))
+    let prev_p = ap.swap(ptr_of(&target_b), Ordering.AcqRel)
+    assert(prev_p.addr() == ptr_of(&target_a).addr())
+    let cur_p = ap.load(Ordering.Acquire)
+    assert(unsafe { cur_p.read() } == 99)
 
     match ap.compare_exchange(ptr_of(&target_b), ptr_of(&target_a), Ordering.SeqCst, Ordering.Relaxed) {
         Ok(old) => assert(old.addr() == ptr_of(&target_b).addr()),
         Err(_) => assert(false),
     }
-    assert(unsafe { ap.load(Ordering.SeqCst).read() } == 42);
+    assert(unsafe { ap.load(Ordering.SeqCst).read() } == 42)
 
-    assert(u64_a.fetch_add(7u64, Ordering.SeqCst) == 5u64);
-    assert(u64_a.fetch_sub(2u64, Ordering.SeqCst) == 12u64);
-    assert(u64_a.load(Ordering.SeqCst) == 10u64);
+    assert(u64_a.fetch_add(7u64, Ordering.SeqCst) == 5u64)
+    assert(u64_a.fetch_sub(2u64, Ordering.SeqCst) == 12u64)
+    assert(u64_a.load(Ordering.SeqCst) == 10u64)
 
     match flag.compare_exchange(false, true, Ordering.SeqCst, Ordering.Relaxed) {
         Ok(prev) => assert(!prev),
         Err(_) => assert(false),
     }
-    assert(flag.load(Ordering.Acquire));
+    assert(flag.load(Ordering.Acquire))
 
     thread_scope(fn(s: ThreadScope) {
         s.spawn(fn() {
-            let rg = rw.read();
-            assert(rg.get() == 10);
-            let _ = readers_done.fetch_add(1usize, Ordering.Release);
-        });
-        s.spawn(fn() {
-            let rg = rw.read();
-            let v = rg.read_with(fn(x: i64) -> i64 { x * 2 });
-            assert(v == 20);
-            let _ = readers_done.fetch_add(1usize, Ordering.Release);
+            let rg = rw.read()
+            assert(rg.get() == 10)
+            let _ = readers_done.fetch_add(1usize, Ordering.Release)
         })
-    });
-    assert(readers_done.load(Ordering.Acquire) == 2usize);
+        s.spawn(fn() {
+            let rg = rw.read()
+            let v = rg.read_with(fn(x: i64) -> i64 { x * 2 })
+            assert(v == 20)
+            let _ = readers_done.fetch_add(1usize, Ordering.Release)
+        })
+    })
+    assert(readers_done.load(Ordering.Acquire) == 2usize)
 
     {
-        let mut wg = rw.write();
+        var wg = rw.write()
         wg.set(77)
     }
-    let out_v = rw.into_inner();
-    assert(out_v == 77);
+    let out_v = rw.into_inner()
+    assert(out_v == 77)
     BlockingIo.new().println(f"{out_v}".to_string().as_str())
 }
 "#,
@@ -202,10 +202,10 @@ fn rejection_data_race_safety_e0033() {
         "send_raw_ptr",
         r#"
 fn main() {
-    let mut x: i64 = 1;
-    let p = ptr_of(&x);
-    let h = thread_spawn(fn[move p]() -> i64 { 0 });
-    let _ = h.join();
+    var x: i64 = 1
+    let p = ptr_of(&x)
+    let h = thread_spawn(fn[move p]() -> i64 { 0 })
+    let _ = h.join()
 }
 "#,
         "E0033",
@@ -216,9 +216,9 @@ fn main() {
         "spawn_borrow_outer",
         r#"
 fn main() {
-    let x: i64 = 42;
-    let h = thread_spawn(fn() -> i64 { x });
-    let _ = h.join();
+    let x: i64 = 42
+    let h = thread_spawn(fn() -> i64 { x })
+    let _ = h.join()
 }
 "#,
         "E0033",
@@ -229,9 +229,9 @@ fn main() {
         "scope_mut_capture",
         r#"
 fn main() {
-    let mut x: i64 = 0;
+    var x: i64 = 0
     thread_scope(fn(s: ThreadScope) {
-        s.spawn(fn[&x]() { x += 1; })
+        s.spawn(fn[&x]() { x += 1 })
     })
 }
 "#,
@@ -243,10 +243,10 @@ fn main() {
         "scope_share_raw_ptr",
         r#"
 fn main() {
-    let mut x: i64 = 1;
-    let p = ptr_of(&x);
+    var x: i64 = 1
+    let p = ptr_of(&x)
     thread_scope(fn(s: ThreadScope) {
-        s.spawn(fn() { let _ = p.is_null(); })
+        s.spawn(fn() { let _ = p.is_null() })
     })
 }
 "#,
@@ -258,8 +258,8 @@ fn main() {
         "mutex_of_raw_ptr",
         r#"
 fn main() {
-    let m = Mutex.new(Ptr[u8].null());
-    let _ = m;
+    let m = Mutex.new(Ptr[u8].null())
+    let _ = m
 }
 "#,
         "E0033",

@@ -21,7 +21,7 @@ impl[T] Boxed[T] {
     }
 
     fn set(inout self, v: T) {
-        self.val = v;
+        self.val = v
     }
 }
 
@@ -35,28 +35,28 @@ fn id[T](x: T) -> T {
 }
 
 fn swap[A, B](p: (A, B)) -> (B, A) {
-    let (a, b) = p;
+    let (a, b) = p
     (b, a)
 }
 
 @test
 fn test_generics() {
-    assert(id(42) == 42);
-    assert(id[i64](99) == 99);
+    assert(id(42) == 42)
+    assert(id[i64](99) == 99)
 
-    let mut b = Boxed[i64].new(10);
-    b.set(25);
-    assert(b.get() == 25);
+    var b = Boxed[i64].new(10)
+    b.set(25)
+    assert(b.get() == 25)
 
-    let (x, y) = swap((1, true));
-    assert(x);
-    assert(y == 1);
+    let (x, y) = swap((1, true))
+    assert(x)
+    assert(y == 1)
 
-    let e = Either[i64, bool].Left(7);
+    let e = Either[i64, bool].Left(7)
     let v = match e {
         Either.Left(n) => n,
         Either.Right(_) => 0,
-    };
+    }
     assert(v == 7)
 }
 ```

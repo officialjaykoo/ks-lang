@@ -57,36 +57,36 @@ fn raw_pointers_and_unsafe_fn() {
         "raw_ptrs",
         r#"
 unsafe fn swap_raw(a: *i64, b: *i64) {
-    let tmp = a.read();
-    a.write(b.read());
+    let tmp = a.read()
+    a.write(b.read())
     b.write(tmp)
 }
 
 fn main() {
-    let null_p: *i64 = Ptr[i64].null();
-    assert(null_p.is_null());
-    assert(null_p.addr() == 0usize);
+    let null_p: *i64 = Ptr[i64].null()
+    assert(null_p.is_null())
+    assert(null_p.addr() == 0usize)
 
-    let mut x: i64 = 10;
-    let mut y: i64 = 25;
-    let px = ptr_of(&x);
-    let py = ptr_of(&y);
-    assert(!px.is_null());
-    let roundtrip = Ptr[i64].from_addr(px.addr());
-    assert(roundtrip.addr() == px.addr());
+    var x: i64 = 10
+    var y: i64 = 25
+    let px = ptr_of(&x)
+    let py = ptr_of(&y)
+    assert(!px.is_null())
+    let roundtrip = Ptr[i64].from_addr(px.addr())
+    assert(roundtrip.addr() == px.addr())
 
     unsafe {
         swap_raw(px, py)
     }
-    let io = BlockingIo.new();
-    io.println(f"{x}".to_string().as_str());
-    io.println(f"{y}".to_string().as_str());
+    let io = BlockingIo.new()
+    io.println(f"{x}".to_string().as_str())
+    io.println(f"{y}".to_string().as_str())
 
-    let mut arr: Array[i32, 4] = [10i32, 20i32, 30i32, 40i32];
-    let p0: *i32 = ptr_of(&arr).cast[i32]();
+    var arr: Array[i32, 4] = [10i32, 20i32, 30i32, 40i32]
+    let p0: *i32 = ptr_of(&arr).cast[i32]()
     let sum = unsafe {
         p0.offset(0isize).read() + p0.offset(2isize).read() + p0.offset(3isize).read()
-    };
+    }
     io.println(f"{sum}".to_string().as_str())
 }
 "#,
@@ -99,30 +99,30 @@ fn libc_extern_c_and_cstring() {
     let out = run_ks(
         "libc_cstring",
         r#"
-extern "C" fn strlen(s: *u8) -> usize;
-extern "C" fn abs(x: i32) -> i32;
-extern "C" fn memcmp(a: *u8, b: *u8, n: usize) -> i32;
+extern "C" fn strlen(s: *u8) -> usize
+extern "C" fn abs(x: i32) -> i32
+extern "C" fn memcmp(a: *u8, b: *u8, n: usize) -> i32
 
 fn main() {
-    let cs = CString.from_str("hello world");
-    let n = unsafe { strlen(cs.as_ptr()) };
-    assert(n == 11usize);
-    assert(cs.byte_len() == 11usize);
+    let cs = CString.from_str("hello world")
+    let n = unsafe { strlen(cs.as_ptr()) }
+    assert(n == 11usize)
+    assert(cs.byte_len() == 11usize)
 
-    let round = unsafe { cstr_to_string(cs.as_ptr()) };
-    assert(round.as_str() == "hello world");
+    let round = unsafe { cstr_to_string(cs.as_ptr()) }
+    assert(round.as_str() == "hello world")
 
-    let a = unsafe { abs(-42i32) };
-    assert(a == 42i32);
+    let a = unsafe { abs(-42i32) }
+    assert(a == 42i32)
 
-    let s1 = "abcdef";
-    let s2 = "abcxyz";
-    let c1 = unsafe { memcmp(s1.as_ptr(), s2.as_ptr(), 3usize) };
-    let c2 = unsafe { memcmp(s1.as_ptr(), s2.as_ptr(), 6usize) };
-    assert(c1 == 0i32);
-    assert(c2 < 0i32);
-    let io = BlockingIo.new();
-    io.println(f"{n}".to_string().as_str());
+    let s1 = "abcdef"
+    let s2 = "abcxyz"
+    let c1 = unsafe { memcmp(s1.as_ptr(), s2.as_ptr(), 3usize) }
+    let c2 = unsafe { memcmp(s1.as_ptr(), s2.as_ptr(), 6usize) }
+    assert(c1 == 0i32)
+    assert(c2 < 0i32)
+    let io = BlockingIo.new()
+    io.println(f"{n}".to_string().as_str())
     io.println(f"{a}".to_string().as_str())
 }
 "#,
@@ -140,11 +140,11 @@ extern "C" fn qsort(
     nmemb: usize,
     size: usize,
     compar: extern "C" fn(*u8, *u8) -> i32,
-);
+)
 
 fn cmp_i32(a: *u8, b: *u8) -> i32 {
-    let av = unsafe { a.cast[i32]().read() };
-    let bv = unsafe { b.cast[i32]().read() };
+    let av = unsafe { a.cast[i32]().read() }
+    let bv = unsafe { b.cast[i32]().read() }
     if av < bv {
         -1i32
     } else if av > bv {
@@ -155,16 +155,16 @@ fn cmp_i32(a: *u8, b: *u8) -> i32 {
 }
 
 fn main() {
-    let mut xs = List[i32].new();
-    xs.push(42i32);
-    xs.push(7i32);
-    xs.push(19i32);
-    xs.push(-3i32);
-    xs.push(100i32);
+    var xs = List[i32].new()
+    xs.push(42i32)
+    xs.push(7i32)
+    xs.push(19i32)
+    xs.push(-3i32)
+    xs.push(100i32)
     unsafe {
         qsort(xs.as_ptr().cast[u8](), xs.len(), 4usize, cmp_i32)
     }
-    let io = BlockingIo.new();
+    let io = BlockingIo.new()
     for x in xs.iter() {
         io.println(f"{x}".to_string().as_str())
     }
@@ -233,20 +233,20 @@ type CPoint {
 
 @export("ks_scale_sum")
 fn scale_sum(p: *CPoint, factor: i64) -> i64 {
-    let pt = unsafe { p.read() };
+    let pt = unsafe { p.read() }
     (pt.x + pt.y) * factor
 }
 
-extern "C" fn c_dot(a: *CPoint, b: *CPoint) -> i64;
-extern "C" fn c_call_ks(p: *CPoint, factor: i64) -> i64;
+extern "C" fn c_dot(a: *CPoint, b: *CPoint) -> i64
+extern "C" fn c_call_ks(p: *CPoint, factor: i64) -> i64
 
 fn main() {
-    let mut a = CPoint(x: 3, y: 4);
-    let mut b = CPoint(x: 5, y: 6);
-    let dot = unsafe { c_dot(ptr_of(&a), ptr_of(&b)) };
-    let cb = unsafe { c_call_ks(ptr_of(&a), 10) };
-    let io = BlockingIo.new();
-    io.println(f"{dot}".to_string().as_str());
+    var a = CPoint(x: 3, y: 4)
+    var b = CPoint(x: 5, y: 6)
+    let dot = unsafe { c_dot(ptr_of(&a), ptr_of(&b)) }
+    let cb = unsafe { c_call_ks(ptr_of(&a), 10) }
+    let io = BlockingIo.new()
+    io.println(f"{dot}".to_string().as_str())
     io.println(f"{cb}".to_string().as_str())
 }
 "#;
@@ -299,18 +299,18 @@ type RawWrap {
 // Safe exclusive inout + let aggregate -> MUST get noalias.
 fn safe_axpy(inout y: Array[f64, 64], x: Array[f64, 64], a: f64) {
     for i in 0..64 {
-        y[i] = y[i] + a * x[i];
+        y[i] = y[i] + a * x[i]
     }
 }
 
 // Raw pointer params -> MUST NOT get noalias.
 unsafe fn raw_axpy(y: *f64, x: *f64, n: usize, a: f64) {
-    let mut i: usize = 0usize;
+    var i: usize = 0usize
     while i < n {
-        let yi = y.offset(i.to_isize()).read();
-        let xi = x.offset(i.to_isize()).read();
-        y.offset(i.to_isize()).write(yi + a * xi);
-        i += 1usize;
+        let yi = y.offset(i.to_isize()).read()
+        let xi = x.offset(i.to_isize()).read()
+        y.offset(i.to_isize()).write(yi + a * xi)
+        i += 1usize
     }
 }
 
@@ -326,18 +326,18 @@ fn touch_wrap(inout w: RawWrap) {
 // @export C-ABI function -> MUST NOT get noalias.
 @export("ks_exported_add")
 fn exported_add(a: *Pair, b: *Pair) -> f64 {
-    let pa = unsafe { a.read() };
-    let pb = unsafe { b.read() };
+    let pa = unsafe { a.read() }
+    let pb = unsafe { b.read() }
     pa.a + pb.b
 }
 
 fn main() {
-    let mut y: Array[f64, 64] = Array.filled(1.0);
-    let x: Array[f64, 64] = Array.filled(2.0);
-    safe_axpy(&y, x, 3.0);
-    let mut z: f64 = 0.0;
-    let mut w = RawWrap(p: ptr_of(&z), n: 1usize);
-    touch_wrap(&w);
+    var y: Array[f64, 64] = Array.filled(1.0)
+    let x: Array[f64, 64] = Array.filled(2.0)
+    safe_axpy(&y, x, 3.0)
+    var z: f64 = 0.0
+    var w = RawWrap(p: ptr_of(&z), n: 1usize)
+    touch_wrap(&w)
     unsafe {
         raw_axpy(ptr_of(&z), ptr_of(&z), 1usize, 2.0)
     }
@@ -402,15 +402,15 @@ fn rejection_unsafe_outside_block() {
         "unsafe_fn_outside",
         r#"
 unsafe fn danger() -> i64 { 1 }
-fn main() { let _ = danger(); }
+fn main() { let _ = danger() }
 "#,
         "E0031",
     );
     expect_err(
         "extern_outside",
         r#"
-extern "C" fn abs(x: i32) -> i32;
-fn main() { let _ = abs(-1i32); }
+extern "C" fn abs(x: i32) -> i32
+fn main() { let _ = abs(-1i32) }
 "#,
         "E0031",
     );
@@ -418,9 +418,9 @@ fn main() { let _ = abs(-1i32); }
         "ptr_read_outside",
         r#"
 fn main() {
-    let mut x: i64 = 5;
-    let p = ptr_of(&x);
-    let _ = p.read();
+    var x: i64 = 5
+    let p = ptr_of(&x)
+    let _ = p.read()
 }
 "#,
         "E0031",
@@ -429,8 +429,8 @@ fn main() {
         "ptr_write_outside",
         r#"
 fn main() {
-    let mut x: i64 = 5;
-    let p = ptr_of(&x);
+    var x: i64 = 5
+    let p = ptr_of(&x)
     p.write(6)
 }
 "#,
@@ -440,9 +440,9 @@ fn main() {
         "ptr_offset_outside",
         r#"
 fn main() {
-    let mut x: i64 = 5;
-    let p = ptr_of(&x);
-    let _ = p.offset(1isize);
+    var x: i64 = 5
+    let p = ptr_of(&x)
+    let _ = p.offset(1isize)
 }
 "#,
         "E0031",
@@ -454,7 +454,7 @@ fn rejection_ffi_invalid_types_and_callbacks() {
     expect_err(
         "extern_str",
         r#"
-extern "C" fn bad(s: Str);
+extern "C" fn bad(s: Str)
 fn main() {}
 "#,
         "E0032",
@@ -462,7 +462,7 @@ fn main() {}
     expect_err(
         "extern_slice",
         r#"
-extern "C" fn bad(s: Slice[u8]);
+extern "C" fn bad(s: Slice[u8])
 fn main() {}
 "#,
         "E0032",
@@ -471,7 +471,7 @@ fn main() {}
         "extern_non_c_struct",
         r#"
 type Plain { x: i64 }
-extern "C" fn bad(p: Plain);
+extern "C" fn bad(p: Plain)
 fn main() {}
 "#,
         "E0032",
@@ -479,10 +479,10 @@ fn main() {}
     expect_err(
         "closure_as_c_callback",
         r#"
-extern "C" fn qsort(base: *u8, nmemb: usize, size: usize, compar: extern "C" fn(*u8, *u8) -> i32);
+extern "C" fn qsort(base: *u8, nmemb: usize, size: usize, compar: extern "C" fn(*u8, *u8) -> i32)
 fn main() {
-    let k: i32 = 1i32;
-    let mut x: i32 = 0i32;
+    let k: i32 = 1i32
+    var x: i32 = 0i32
     unsafe {
         qsort(ptr_of(&x).cast[u8](), 1usize, 4usize, fn(a: *u8, b: *u8) -> i32 { k })
     }
@@ -495,7 +495,7 @@ fn main() {
         r#"
 @c
 type Pt { x: i64, y: i64 }
-extern "C" fn bad(p: Pt);
+extern "C" fn bad(p: Pt)
 fn main() {}
 "#,
         "E0032",

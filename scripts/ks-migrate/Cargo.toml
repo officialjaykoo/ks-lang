@@ -1,7 +1,0 @@
-[package]
-name = "ks-migrate"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-ks_syntax = { workspace = true }

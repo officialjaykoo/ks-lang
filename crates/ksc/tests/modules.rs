@@ -59,9 +59,9 @@ pub fn area_approx(s: Shape) -> i64 {
     std::fs::write(
         &main_ks,
         r#"
-use math;
-use math.Vec2;
-use geo.shapes;
+use math
+use math.Vec2
+use geo.shapes
 
 fn helper(x: i64) -> i64 {
     x + 100
@@ -69,22 +69,22 @@ fn helper(x: i64) -> i64 {
 
 @test
 fn test_cross_module_calls_types_and_traits() {
-    assert(helper(5) == 105);
-    assert(math.add_doubled(3, 4) == 14);
+    assert(helper(5) == 105)
+    assert(math.add_doubled(3, 4) == 14)
 
-    let a = math.Vec2(x: 1, y: 2);
-    let b = Vec2(x: 3, y: 4);
-    let c = a + b;
-    assert(c.dot(Vec2(x: 1, y: 1)) == 10);
+    let a = math.Vec2(x: 1, y: 2)
+    let b = Vec2(x: 3, y: 4)
+    let c = a + b
+    assert(c.dot(Vec2(x: 1, y: 1)) == 10)
 
-    let s = shapes.Shape.Circle(r: 4);
-    let e = shapes.Shape.Empty;
-    assert(shapes.area_approx(s) == 48);
+    let s = shapes.Shape.Circle(r: 4)
+    let e = shapes.Shape.Empty
+    assert(shapes.area_approx(s) == 48)
     let tag = match s {
         shapes.Shape.Circle(r) => r,
         shapes.Shape.Empty => 0,
-    };
-    assert(tag == 4);
+    }
+    assert(tag == 4)
     assert(shapes.area_approx(e) == 0)
 }
 
@@ -142,7 +142,7 @@ impl Public {
 
     // 1. Missing module
     let missing_mod = tmp.join("missing_mod.ks");
-    std::fs::write(&missing_mod, "use nope;\nfn main() {}\n").unwrap();
+    std::fs::write(&missing_mod, "use nope\nfn main() {}\n").unwrap();
     let err = ks_sema::load_program(&missing_mod).err().expect("should fail missing module");
     assert!(
         err.message.contains("cannot find module `nope`"),
@@ -152,7 +152,7 @@ impl Public {
 
     // 2. Private function call via module qualifier
     let priv_fn = tmp.join("priv_fn.ks");
-    std::fs::write(&priv_fn, "use libmod;\nfn main() { let _ = libmod.secret(); }\n").unwrap();
+    std::fs::write(&priv_fn, "use libmod\nfn main() { let _ = libmod.secret() }\n").unwrap();
     let (mods, _) = ks_sema::into_source_modules(ks_sema::load_program(&priv_fn).unwrap());
     let err = ks_sema::check_modules(&mods).expect_err("should reject private fn");
     assert!(
@@ -163,7 +163,7 @@ impl Public {
 
     // 3. Private type import via `use libmod.Hidden`
     let priv_type = tmp.join("priv_type.ks");
-    std::fs::write(&priv_type, "use libmod.Hidden;\nfn main() {}\n").unwrap();
+    std::fs::write(&priv_type, "use libmod.Hidden\nfn main() {}\n").unwrap();
     let (mods, _) = ks_sema::into_source_modules(ks_sema::load_program(&priv_type).unwrap());
     let err = ks_sema::check_modules(&mods).expect_err("should reject private type import");
     assert!(
@@ -176,7 +176,7 @@ impl Public {
     let priv_method = tmp.join("priv_method.ks");
     std::fs::write(
         &priv_method,
-        "use libmod.Public;\nfn main() { let p = Public(x: 1);\n let _ = p.priv_method(); }\n",
+        "use libmod.Public\nfn main() { let p = Public(x: 1)\n let _ = p.priv_method() }\n",
     )
     .unwrap();
     let (mods, _) = ks_sema::into_source_modules(ks_sema::load_program(&priv_method).unwrap());
@@ -189,7 +189,7 @@ impl Public {
 
     // 5. Missing item in module
     let missing_item = tmp.join("missing_item.ks");
-    std::fs::write(&missing_item, "use libmod.does_not_exist;\nfn main() {}\n").unwrap();
+    std::fs::write(&missing_item, "use libmod.does_not_exist\nfn main() {}\n").unwrap();
     let (mods, _) = ks_sema::into_source_modules(ks_sema::load_program(&missing_item).unwrap());
     let err = ks_sema::check_modules(&mods).expect_err("should reject missing item");
     assert!(

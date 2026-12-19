@@ -23,17 +23,17 @@ fn consume(sink t: Tracked) {
 }
 
 fn test_reverse_and_defer() {
-    let io = BlockingIo.new();
-    let a = Tracked(id: 1);
+    let io = BlockingIo.new()
+    let a = Tracked(id: 1)
     defer { io.print("F1 ") }
-    let b = Tracked(id: 2);
-    defer io.print("F2 ");
-    let c = Tracked(id: 3);
+    let b = Tracked(id: 2)
+    defer io.print("F2 ")
+    let c = Tracked(id: 3)
     io.print("BODY ")
 }
 
 fn test_drop_flag(do_move: bool) {
-    let t = Tracked(id: 10);
+    let t = Tracked(id: 10)
     if do_move {
         consume(move t)
     }
@@ -41,10 +41,10 @@ fn test_drop_flag(do_move: bool) {
 }
 
 fn test_reinit_and_overwrite() {
-    let mut x = Tracked(id: 20);
-    consume(move x);
-    x = Tracked(id: 21);
-    x = Tracked(id: 22);
+    var x = Tracked(id: 20)
+    consume(move x)
+    x = Tracked(id: 21)
+    x = Tracked(id: 22)
     BlockingIo.new().print("DONE ")
 }
 
@@ -53,19 +53,19 @@ fn may_fail(fail: bool) -> Result[i64, i64] {
 }
 
 fn test_errdefer(fail: bool) -> Result[i64, i64] {
-    let io = BlockingIo.new();
-    let r = Tracked(id: 30);
+    let io = BlockingIo.new()
+    let r = Tracked(id: 30)
     defer { io.print("DF ") }
     errdefer { io.print("EF ") }
-    let v = may_fail(fail)?;
-    io.print("OK ");
+    let v = may_fail(fail)?
+    io.print("OK ")
     Ok(v + r.id)
 }
 
 fn test_loop_break_defer() {
-    let io = BlockingIo.new();
+    let io = BlockingIo.new()
     for i in 0..3 {
-        let t = Tracked(id: 40 + i);
+        let t = Tracked(id: 40 + i)
         defer { io.print("LD ") }
         if i == 1 {
             break
@@ -74,21 +74,21 @@ fn test_loop_break_defer() {
 }
 
 fn main() {
-    let io = BlockingIo.new();
-    test_reverse_and_defer();
-    io.print("| ");
-    test_drop_flag(true);
-    io.print("| ");
-    test_drop_flag(false);
-    io.print("| ");
-    test_reinit_and_overwrite();
-    io.print("| ");
-    let r1 = test_errdefer(false);
-    assert(r1.is_ok());
-    io.print("| ");
-    let r2 = test_errdefer(true);
-    assert(r2.is_err());
-    io.print("| ");
+    let io = BlockingIo.new()
+    test_reverse_and_defer()
+    io.print("| ")
+    test_drop_flag(true)
+    io.print("| ")
+    test_drop_flag(false)
+    io.print("| ")
+    test_reinit_and_overwrite()
+    io.print("| ")
+    let r1 = test_errdefer(false)
+    assert(r1.is_ok())
+    io.print("| ")
+    let r2 = test_errdefer(true)
+    assert(r2.is_err())
+    io.print("| ")
     test_loop_break_defer()
 }
 "#,
@@ -147,183 +147,183 @@ fn sum_int_list(sink xs: IntList) -> i64 {
 }
 
 fn sum_slice(s: Slice[i64]) -> i64 {
-    let mut total: i64 = 0;
+    var total: i64 = 0
     for i in 0usize..s.len() {
-        total += s[i];
+        total += s[i]
     }
     total
 }
 
 fn double_slice(s: SliceMut[i64]) {
     for i in 0usize..s.len() {
-        s[i] = s[i] * 2;
+        s[i] = s[i] * 2
     }
 }
 
 @test
 fn test_box_and_recursive_enum() {
-    let mut b = Box.new(42);
-    assert(b.get() == 42);
-    b.set(100);
-    assert(b.get() == 100);
+    var b = Box.new(42)
+    assert(b.get() == 42)
+    b.set(100)
+    assert(b.get() == 100)
 
-    let b2 = b.copy();
-    b.set(200);
-    assert(b.get() == 200);
-    assert(b2.get() == 100);
-    assert(b2.into_inner() == 100);
+    let b2 = b.copy()
+    b.set(200)
+    assert(b.get() == 200)
+    assert(b2.get() == 100)
+    assert(b2.into_inner() == 100)
 
-    let xs = IntList.Cons(10, Box.new(IntList.Cons(20, Box.new(IntList.Cons(30, Box.new(IntList.Nil))))));
+    let xs = IntList.Cons(10, Box.new(IntList.Cons(20, Box.new(IntList.Cons(30, Box.new(IntList.Nil))))))
     assert(sum_int_list(move xs) == 60)
 }
 
 @test
 fn test_list_and_slices() {
-    let mut xs = List[i64].new();
-    assert(xs.is_empty());
+    var xs = List[i64].new()
+    assert(xs.is_empty())
     for i in 0..20 {
         xs.push(i * 3)
     }
-    assert(xs.len() == 20usize);
-    assert(xs.capacity() >= 20usize);
-    assert(xs[0usize] == 0);
-    assert(xs[19usize] == 57);
-    assert(xs.first().unwrap() == 0);
-    assert(xs.last().unwrap() == 57);
-    assert(xs.get(99usize).is_none());
+    assert(xs.len() == 20usize)
+    assert(xs.capacity() >= 20usize)
+    assert(xs[0usize] == 0)
+    assert(xs[19usize] == 57)
+    assert(xs.first().unwrap() == 0)
+    assert(xs.last().unwrap() == 57)
+    assert(xs.get(99usize).is_none())
 
     // Deep copy independence
-    let mut ys = xs.copy();
-    ys.set(0usize, 999);
-    assert(xs[0usize] == 0);
-    assert(ys[0usize] == 999);
+    var ys = xs.copy()
+    ys.set(0usize, 999)
+    assert(xs[0usize] == 0)
+    assert(ys[0usize] == 999)
 
     // insert / remove / swap_remove / swap / reverse / pop
-    ys.insert(1usize, 555);
-    assert(ys[1usize] == 555);
-    assert(ys.remove(1usize) == 555);
-    assert(ys.swap_remove(0usize) == 999);
-    assert(ys.pop().is_some());
-    ys.reverse();
-    ys.truncate(5usize);
-    assert(ys.len() == 5usize);
-    ys.shrink();
-    assert(ys.capacity() == 5usize);
+    ys.insert(1usize, 555)
+    assert(ys[1usize] == 555)
+    assert(ys.remove(1usize) == 555)
+    assert(ys.swap_remove(0usize) == 999)
+    assert(ys.pop().is_some())
+    ys.reverse()
+    ys.truncate(5usize)
+    assert(ys.len() == 5usize)
+    ys.shrink()
+    assert(ys.capacity() == 5usize)
 
     // Second-class Slice[T] and SliceMut[T]
-    let mut small = List[i64].new();
-    small.push(1);
-    small.push(2);
-    small.push(3);
-    small.push(4);
-    assert(sum_slice(small.as_slice()) == 10);
-    assert(sum_slice(small[1usize..3usize]) == 5);
-    assert(sum_slice(small[..2usize]) == 3);
-    assert(sum_slice(small[2usize..]) == 7);
+    var small = List[i64].new()
+    small.push(1)
+    small.push(2)
+    small.push(3)
+    small.push(4)
+    assert(sum_slice(small.as_slice()) == 10)
+    assert(sum_slice(small[1usize..3usize]) == 5)
+    assert(sum_slice(small[..2usize]) == 3)
+    assert(sum_slice(small[2usize..]) == 7)
 
-    double_slice(small.as_slice_mut());
-    assert(small[0usize] == 2);
-    assert(small[3usize] == 8);
+    double_slice(small.as_slice_mut())
+    assert(small[0usize] == 2)
+    assert(small[3usize] == 8)
 
     // Array slicing
-    let arr: Array[i64, 4] = [10, 20, 30, 40];
+    let arr: Array[i64, 4] = [10, 20, 30, 40]
     assert(sum_slice(arr[1usize..3usize]) == 50)
 }
 
 @test
 fn test_string_str_and_bytes() {
-    let lit: Str = "  hello world  ";
-    assert(lit.byte_len() == 15usize);
-    assert(lit.trim() == "hello world");
-    assert(lit.trim_start() == "hello world  ");
-    assert(lit.trim_end() == "  hello world");
-    assert(lit.contains("world"));
-    assert(lit.find("hello").unwrap() == 2usize);
-    assert(!lit.contains("xyz"));
+    let lit: Str = "  hello world  "
+    assert(lit.byte_len() == 15usize)
+    assert(lit.trim() == "hello world")
+    assert(lit.trim_start() == "hello world  ")
+    assert(lit.trim_end() == "  hello world")
+    assert(lit.contains("world"))
+    assert(lit.find("hello").unwrap() == 2usize)
+    assert(!lit.contains("xyz"))
 
-    let mut s = String.from_str("hello");
-    s.push(' ');
-    s.push_str("KS");
-    assert(s.as_str() == "hello KS");
-    assert(s.byte_len() == 8usize);
-    assert(s.count_chars() == 8usize);
-    assert(s.starts_with("hel"));
-    assert(s.ends_with("KS"));
-    assert(s[0usize..5usize] == "hello");
+    var s = String.from_str("hello")
+    s.push(' ')
+    s.push_str("KS")
+    assert(s.as_str() == "hello KS")
+    assert(s.byte_len() == 8usize)
+    assert(s.count_chars() == 8usize)
+    assert(s.starts_with("hel"))
+    assert(s.ends_with("KS"))
+    assert(s[0usize..5usize] == "hello")
 
     // Multi-byte UTF-8 push & char count
-    let mut u = String.new();
-    u.push('A');
-    u.push('é');
-    u.push('한');
-    u.push('🦀');
-    assert(u.byte_len() == 10usize);
-    assert(u.count_chars() == 4usize);
-    assert(u[0usize..1usize] == "A");
-    assert(u[1usize..3usize] == "é");
+    var u = String.new()
+    u.push('A')
+    u.push('é')
+    u.push('한')
+    u.push('🦀')
+    assert(u.byte_len() == 10usize)
+    assert(u.count_chars() == 4usize)
+    assert(u[0usize..1usize] == "A")
+    assert(u[1usize..3usize] == "é")
 
     // Case & repeat & copy
-    let up = s.uppercased();
-    assert(up.as_str() == "HELLO KS");
-    assert(up.lowercased().as_str() == "hello ks");
-    assert(String.from_str("ab").repeated(3usize).as_str() == "ababab");
+    let up = s.uppercased()
+    assert(up.as_str() == "HELLO KS")
+    assert(up.lowercased().as_str() == "hello ks")
+    assert(String.from_str("ab").repeated(3usize).as_str() == "ababab")
 
     // Bytes & UTF-8 validation
-    let valid_bytes = s.copy().into_bytes();
-    assert(valid_bytes.len() == 8usize);
-    let ok_s = String.try_from_utf8(move valid_bytes);
-    assert(ok_s.is_ok());
-    assert(ok_s.unwrap().as_str() == "hello KS");
+    let valid_bytes = s.copy().into_bytes()
+    assert(valid_bytes.len() == 8usize)
+    let ok_s = String.try_from_utf8(move valid_bytes)
+    assert(ok_s.is_ok())
+    assert(ok_s.unwrap().as_str() == "hello KS")
 
-    let mut bad = Bytes.new();
-    bad.push(0xFFu8);
-    bad.push(0xFEu8);
-    let err_s = String.try_from_utf8(move bad);
+    var bad = Bytes.new()
+    bad.push(0xFFu8)
+    bad.push(0xFEu8)
+    let err_s = String.try_from_utf8(move bad)
     assert(err_s.is_err())
 }
 
 @test
 fn test_map_and_set() {
-    let mut m = Map[i64, i64].new();
-    assert(m.is_empty());
+    var m = Map[i64, i64].new()
+    assert(m.is_empty())
     for i in 0..100 {
-        let prev = m.insert(i, i * 10);
+        let prev = m.insert(i, i * 10)
         assert(prev.is_none())
     }
-    assert(m.len() == 100usize);
-    assert(m.has_key(50));
-    assert(m.get(50).unwrap() == 500);
-    assert(!m.has_key(999));
+    assert(m.len() == 100usize)
+    assert(m.has_key(50))
+    assert(m.get(50).unwrap() == 500)
+    assert(!m.has_key(999))
 
     // Overwrite returns old value
-    assert(m.insert(50, 5050).unwrap() == 500);
-    assert(m.get(50).unwrap() == 5050);
+    assert(m.insert(50, 5050).unwrap() == 500)
+    assert(m.get(50).unwrap() == 5050)
 
     // Remove & tombstone reuse
-    assert(m.remove(50).unwrap() == 5050);
-    assert(!m.has_key(50));
-    assert(m.len() == 99usize);
-    assert(m.insert(50, 777).is_none());
-    assert(m.get(50).unwrap() == 777);
+    assert(m.remove(50).unwrap() == 5050)
+    assert(!m.has_key(50))
+    assert(m.len() == 99usize)
+    assert(m.insert(50, 777).is_none())
+    assert(m.get(50).unwrap() == 777)
 
     // Deep copy of Map[String, List[i64]]
-    let mut sm = Map[String, List[i64]].new();
-    let mut v1 = List[i64].new();
-    v1.push(1);
-    v1.push(2);
-    let _ = sm.insert(String.from_str("alpha"), move v1);
-    let sm2 = sm.copy();
-    assert(sm2.get(String.from_str("alpha")).unwrap().len() == 2usize);
+    var sm = Map[String, List[i64]].new()
+    var v1 = List[i64].new()
+    v1.push(1)
+    v1.push(2)
+    let _ = sm.insert(String.from_str("alpha"), move v1)
+    let sm2 = sm.copy()
+    assert(sm2.get(String.from_str("alpha")).unwrap().len() == 2usize)
 
     // Set[String]
-    let mut set = Set[String].new();
-    assert(set.insert(String.from_str("one")));
-    assert(!set.insert(String.from_str("one")));
-    assert(set.insert(String.from_str("two")));
-    assert(set.len() == 2usize);
-    assert(set.contains(String.from_str("one")));
-    assert(set.remove(String.from_str("one")));
-    assert(!set.contains(String.from_str("one")));
+    var set = Set[String].new()
+    assert(set.insert(String.from_str("one")))
+    assert(!set.insert(String.from_str("one")))
+    assert(set.insert(String.from_str("two")))
+    assert(set.len() == 2usize)
+    assert(set.contains(String.from_str("one")))
+    assert(set.remove(String.from_str("one")))
+    assert(!set.contains(String.from_str("one")))
     assert(set.len() == 1usize)
 }
 "#,
@@ -347,9 +347,9 @@ fn test_map_and_set() {
 fn sema_rejects_use_after_move_and_conditional_move() {
     let src1 = r#"
 fn main() {
-    let a = Box.new(1);
-    let b = a;
-    let _ = a.get();
+    let a = Box.new(1)
+    let b = a
+    let _ = a.get()
 }
 "#;
     let err1 = ks_sema::check_module(&ks_syntax::parse(src1).unwrap()).unwrap_err();
@@ -357,11 +357,11 @@ fn main() {
 
     let src2 = r#"
 fn f(cond: bool) {
-    let a = List[i64].new();
+    let a = List[i64].new()
     if cond {
-        let _ = a;
+        let _ = a
     }
-    let _ = a.len();
+    let _ = a.len()
 }
 "#;
     let err2 = ks_sema::check_module(&ks_syntax::parse(src2).unwrap()).unwrap_err();
@@ -376,7 +376,7 @@ impl Drop for Res {
     fn drop(inout self) {}
 }
 fn main() {
-    let mut r = Res(id: 1);
+    var r = Res(id: 1)
     r.drop()
 }
 "#;
@@ -402,8 +402,8 @@ impl Drop for NoCopy {
     fn drop(inout self) {}
 }
 fn main() {
-    let a = NoCopy(id: 1);
-    let _ = a.copy();
+    let a = NoCopy(id: 1)
+    let _ = a.copy()
 }
 "#;
     let err3 = ks_sema::check_module(&ks_syntax::parse(src3).unwrap()).unwrap_err();
@@ -424,18 +424,18 @@ fn bad(s: SliceMut[i64]) -> SliceMut[i64] { s }
         // Storing Slice[T] in struct field
         r#"
 type Holder { s: Slice[i64] }
-fn main() { let _ = Holder(s: [1, 2][..]); }
+fn main() { let _ = Holder(s: [1, 2][..]) }
 "#,
         // Storing Slice[T] in Option
         r#"
 fn bad(s: Slice[i64]) {
-    let _: Option[Slice[i64]] = Some(s);
+    let _: Option[Slice[i64]] = Some(s)
 }
 "#,
         // Storing Str in struct field
         r#"
 type Person { name: Str }
-fn main() { let _ = Person(name: "Ada"); }
+fn main() { let _ = Person(name: "Ada") }
 "#,
     ];
     for (idx, src) in cases.iter().enumerate() {
@@ -448,7 +448,7 @@ fn main() { let _ = Person(name: "Ada"); }
     // Mutating through read-only Slice[T]
     let ro_src = r#"
 fn bad(s: Slice[i64]) {
-    s[0usize] = 42;
+    s[0usize] = 42
 }
 "#;
     let err = ks_sema::check_module(&ks_syntax::parse(ro_src).unwrap()).unwrap_err();
@@ -481,7 +481,7 @@ fn bad() -> i64 {
 
     let bad_intrinsic = r#"
 fn main() {
-    let _ = __mem_alloc[i64](1usize);
+    let _ = __mem_alloc[i64](1usize)
 }
 "#;
     let e3 = ks_sema::check_module(&ks_syntax::parse(bad_intrinsic).unwrap()).unwrap_err();
@@ -497,8 +497,8 @@ fn utf8_mid_char_slice_aborts() {
         &ks_file,
         r#"
 fn main() {
-    let s: Str = "한";
-    let _ = s[0usize..1usize];
+    let s: Str = "한"
+    let _ = s[0usize..1usize]
 }
 "#,
     )
@@ -523,42 +523,42 @@ fn short_circuit_eval_order_and_skipped_rhs_drop_cleanup() {
         &ks_file,
         r#"
 fn bump_and_true(inout counter: i64) -> bool {
-    counter += 1;
+    counter += 1
     true
 }
 
 fn bump_and_false(inout counter: i64) -> bool {
-    counter += 1;
+    counter += 1
     false
 }
 
 @test
 fn test_short_circuit_order_and_bounds_guards() {
-    let mut calls = 0;
+    var calls = 0
     // `false && rhs` must not evaluate `rhs`
-    assert(!(false && bump_and_true(&calls)));
-    assert(calls == 0);
+    assert(!(false && bump_and_true(&calls)))
+    assert(calls == 0)
 
     // `true || rhs` must not evaluate `rhs`
-    assert(true || bump_and_false(&calls));
-    assert(calls == 0);
+    assert(true || bump_and_false(&calls))
+    assert(calls == 0)
 
     // `true && rhs` and `false || rhs` MUST evaluate `rhs`
-    assert(true && bump_and_true(&calls));
-    assert(calls == 1);
-    assert(false || bump_and_true(&calls));
-    assert(calls == 2);
+    assert(true && bump_and_true(&calls))
+    assert(calls == 1)
+    assert(false || bump_and_true(&calls))
+    assert(calls == 2)
 
     // Bounds-guard idiom: `i < xs.len() && xs[i] == ...` must never OOB-trap
-    let mut xs = List[i64].new();
-    xs.push(10);
-    xs.push(20);
-    let sl = xs.as_slice();
-    let mut i: usize = 0usize;
+    var xs = List[i64].new()
+    xs.push(10)
+    xs.push(20)
+    let sl = xs.as_slice()
+    var i: usize = 0usize
     while i < sl.len() && sl[i] < 100 {
-        i += 1usize;
+        i += 1usize
     }
-    assert(i == 2usize);
+    assert(i == 2usize)
     assert(!(i < sl.len() && sl[i] == 99))
 }
 
@@ -567,38 +567,38 @@ fn test_short_circuit_skipped_rhs_temporary_drop_and_map_update() {
     // Regression test: temporary `String` returned by `names[2usize]` inside a skipped
     // `&&`/`||` RHS must NOT leak a `DropTemp` cleanup into the outer scope (which
     // previously freed uninitialized stack memory on exit).
-    let mut names = List[String].new();
-    names.push(String.from_str("alpha"));
-    names.push(String.from_str("beta"));
+    var names = List[String].new()
+    names.push(String.from_str("alpha"))
+    names.push(String.from_str("beta"))
 
-    let skipped_and = names.len() >= 3usize && names[2usize].as_str() == "gamma";
-    assert(!skipped_and);
+    let skipped_and = names.len() >= 3usize && names[2usize].as_str() == "gamma"
+    assert(!skipped_and)
 
-    let skipped_or = names.len() == 2usize || names[2usize].as_str() == "gamma";
-    assert(skipped_or);
+    let skipped_or = names.len() == 2usize || names[2usize].as_str() == "gamma"
+    assert(skipped_or)
 
     // When RHS IS evaluated, the temporary `String` must be dropped cleanly without leak/crash.
-    let taken_and = names.len() >= 2usize && names[1usize].as_str() == "beta";
-    assert(taken_and);
+    let taken_and = names.len() >= 2usize && names[1usize].as_str() == "beta"
+    assert(taken_and)
 
     // Also verify new `Map.update` (SwissTable 16-byte SIMD group probing) and `Str.from_utf8`
-    let mut counts = Map[u64, u32].new();
-    let mut k: u64 = 0u64;
+    var counts = Map[u64, u32].new()
+    var k: u64 = 0u64
     while k < 100u64 {
-        counts.update(k % 25u64, 0u32, fn(c: u32) -> u32 => c + 1u32);
-        k += 1u64;
+        counts.update(k % 25u64, 0u32, fn(c: u32) -> u32 => c + 1u32)
+        k += 1u64
     }
-    assert(counts.len() == 25usize);
-    assert(counts.get(0u64).unwrap() == 4u32);
-    assert(counts.get(24u64).unwrap() == 4u32);
+    assert(counts.len() == 25usize)
+    assert(counts.get(0u64).unwrap() == 4u32)
+    assert(counts.get(24u64).unwrap() == 4u32)
 
     // Verify SWAR zero-copy `Str.from_utf8` on both pure-ASCII (>16B) and mixed UTF-8
-    let ascii: Str = "0123456789abcdef0123456789abcdef";
-    assert(Str.from_utf8(ascii.as_bytes()).unwrap() == ascii);
-    let mixed: Str = "hello_world_12345678_αβγ_한글_ok";
-    assert(Str.from_utf8(mixed.as_bytes()).unwrap() == mixed);
-    let mut bad = Bytes.new();
-    bad.push(0xFFu8);
+    let ascii: Str = "0123456789abcdef0123456789abcdef"
+    assert(Str.from_utf8(ascii.as_bytes()).unwrap() == ascii)
+    let mixed: Str = "hello_world_12345678_αβγ_한글_ok"
+    assert(Str.from_utf8(mixed.as_bytes()).unwrap() == mixed)
+    var bad = Bytes.new()
+    bad.push(0xFFu8)
     assert(Str.from_utf8(bad.as_slice()).is_err())
 }
 "#,
@@ -633,16 +633,16 @@ type Row {
 }
 
 fn sum_nested(buckets: List[List[u32]], rows: List[Row], depth: i64) -> u64 {
-    let mut acc: u64 = 0u64;
+    var acc: u64 = 0u64
     for i in 0usize..buckets.len() {
         for j in 0usize..buckets[i].len() {
-            acc += buckets[i][j].to_u64();
+            acc += buckets[i][j].to_u64()
         }
     }
     for i in 0usize..rows.len() {
-        acc += rows[i].weight;
+        acc += rows[i].weight
         for j in 0usize..rows[i].vals.len() {
-            acc += rows[i].vals[j].to_u64();
+            acc += rows[i].vals[j].to_u64()
         }
     }
     if depth > 1 {
@@ -652,23 +652,23 @@ fn sum_nested(buckets: List[List[u32]], rows: List[Row], depth: i64) -> u64 {
 }
 
 fn main() {
-    let mut buckets = List[List[u32]].new();
-    let mut b0 = List[u32].new();
-    b0.push(10u32);
-    b0.push(20u32);
-    let mut b1 = List[u32].new();
-    b1.push(30u32);
-    buckets.push(move b0);
-    buckets.push(move b1);
+    var buckets = List[List[u32]].new()
+    var b0 = List[u32].new()
+    b0.push(10u32)
+    b0.push(20u32)
+    var b1 = List[u32].new()
+    b1.push(30u32)
+    buckets.push(move b0)
+    buckets.push(move b1)
 
-    let mut rows = List[Row].new();
-    let mut v0 = List[u32].new();
-    v0.push(5u32);
-    v0.push(7u32);
-    rows.push(Row(weight: 100u64, vals: move v0));
+    var rows = List[Row].new()
+    var v0 = List[u32].new()
+    v0.push(5u32)
+    v0.push(7u32)
+    rows.push(Row(weight: 100u64, vals: move v0))
 
-    let depth = env.args().len().to_i64();
-    let total = sum_nested(buckets, rows, depth);
+    let depth = env.args().len().to_i64()
+    let total = sum_nested(buckets, rows, depth)
     assert(total == 172u64)
 }
 "#,
@@ -739,9 +739,9 @@ fn stage3_alias_provenance_and_scoped_noalias_ir() {
         &ks_file,
         r#"
 fn axpy_lists(inout y: List[f64], x: List[f64], a: f64, depth: i64) -> f64 {
-    let n = y.len();
+    let n = y.len()
     for i in 0usize..n {
-        y[i] = y[i] + a * x[i];
+        y[i] = y[i] + a * x[i]
     }
     if depth > 1 {
         return y[0usize] + axpy_lists(&y, x, a, depth - 1) + axpy_lists(&y, x, a, depth - 2)
@@ -750,9 +750,9 @@ fn axpy_lists(inout y: List[f64], x: List[f64], a: f64, depth: i64) -> f64 {
 }
 
 fn slice_axpy(inout y: SliceMut[f64], x: Slice[f64], a: f64, depth: i64) -> f64 {
-    let n = y.len();
+    let n = y.len()
     for i in 0usize..n {
-        y[i] = y[i] + a * x[i];
+        y[i] = y[i] + a * x[i]
     }
     if depth > 1 {
         return y[0usize] + slice_axpy(&y, x, a, depth - 1) + slice_axpy(&y, x, a, depth - 2)
@@ -764,26 +764,26 @@ fn slice_axpy(inout y: SliceMut[f64], x: Slice[f64], a: f64, depth: i64) -> f64 
 fn raw_axpy(y: *f64, x: *f64, n: usize, a: f64) {
     unsafe {
         for i in 0usize..n {
-            let yi = y.offset(i.to_isize()).read();
-            let xi = x.offset(i.to_isize()).read();
+            let yi = y.offset(i.to_isize()).read()
+            let xi = x.offset(i.to_isize()).read()
             y.offset(i.to_isize()).write(yi + a * xi)
         }
     }
 }
 
 fn main() {
-    let n = 64usize + env.args().len();
-    let mut y = List[f64].with_capacity(n);
-    let mut x = List[f64].with_capacity(n);
+    let n = 64usize + env.args().len()
+    var y = List[f64].with_capacity(n)
+    var x = List[f64].with_capacity(n)
     for i in 0usize..n {
-        y.push(i.to_f64());
+        y.push(i.to_f64())
         x.push(2.0)
     }
-    let depth = env.args().len().to_i64();
-    let r1 = axpy_lists(&y, x, 3.0, depth);
-    let mut ys = y.as_slice_mut();
-    let xs = x.as_slice();
-    let r2 = slice_axpy(&ys, xs, 1.0, depth);
+    let depth = env.args().len().to_i64()
+    let r1 = axpy_lists(&y, x, 3.0, depth)
+    var ys = y.as_slice_mut()
+    let xs = x.as_slice()
+    let r2 = slice_axpy(&ys, xs, 1.0, depth)
     assert(r1 == 6.0 && r2 == 8.0)
 }
 "#,
@@ -908,17 +908,17 @@ type Cell {
 }
 
 fn step_cell(inout c: Cell, dt: f64, depth: i64) -> f64 {
-    let half_dt2 = 0.5 * dt * dt;
-    let n = c.x.len();
+    let half_dt2 = 0.5 * dt * dt
+    let n = c.x.len()
     if n == 0usize {
         return 0.0
     }
-    assert(c.y.len() == n && c.vx.len() == n && c.vy.len() == n && c.ax.len() == n && c.ay.len() == n);
+    assert(c.y.len() == n && c.vx.len() == n && c.vy.len() == n && c.ax.len() == n && c.ay.len() == n)
     for i in 0usize..n {
-        c.x[i] = c.x[i] + dt * c.vx[i] + half_dt2 * c.ax[i];
-        c.y[i] = c.y[i] + dt * c.vy[i] + half_dt2 * c.ay[i];
-        c.vx[i] = c.vx[i] + dt * c.ax[i];
-        c.vy[i] = c.vy[i] + dt * c.ay[i];
+        c.x[i] = c.x[i] + dt * c.vx[i] + half_dt2 * c.ax[i]
+        c.y[i] = c.y[i] + dt * c.vy[i] + half_dt2 * c.ay[i]
+        c.vx[i] = c.vx[i] + dt * c.ax[i]
+        c.vy[i] = c.vy[i] + dt * c.ay[i]
     }
     if depth > 1 {
         return c.x[0usize] + step_cell(&c, dt, depth - 1) + step_cell(&c, dt, depth - 2)
@@ -927,24 +927,24 @@ fn step_cell(inout c: Cell, dt: f64, depth: i64) -> f64 {
 }
 
 fn main() {
-    let n = 32usize + env.args().len();
-    let mut x = List[f64].with_capacity(n);
-    let mut y = List[f64].with_capacity(n);
-    let mut vx = List[f64].with_capacity(n);
-    let mut vy = List[f64].with_capacity(n);
-    let mut ax = List[f64].with_capacity(n);
-    let mut ay = List[f64].with_capacity(n);
+    let n = 32usize + env.args().len()
+    var x = List[f64].with_capacity(n)
+    var y = List[f64].with_capacity(n)
+    var vx = List[f64].with_capacity(n)
+    var vy = List[f64].with_capacity(n)
+    var ax = List[f64].with_capacity(n)
+    var ay = List[f64].with_capacity(n)
     for i in 0usize..n {
-        x.push(0.0);
-        y.push(0.0);
-        vx.push(1.0);
-        vy.push(2.0);
-        ax.push(0.5);
+        x.push(0.0)
+        y.push(0.0)
+        vx.push(1.0)
+        vy.push(2.0)
+        ax.push(0.5)
         ay.push(-0.5)
     }
-    let mut cell = Cell(x: move x, y: move y, vx: move vx, vy: move vy, ax: move ax, ay: move ay);
-    let depth = env.args().len().to_i64();
-    let out = step_cell(&cell, 0.1, depth);
+    var cell = Cell(x: move x, y: move y, vx: move vx, vy: move vy, ax: move ax, ay: move ay)
+    let depth = env.args().len().to_i64()
+    let out = step_cell(&cell, 0.1, depth)
     assert(out > 0.0)
 }
 "#,

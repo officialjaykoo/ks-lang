@@ -109,7 +109,7 @@ impl Row {
     }
 
     fn bump(inout self, d: i64) {
-        self.tag += d;
+        self.tag += d
     }
 }
 
@@ -138,9 +138,9 @@ fn read_list_elem(xs: List[i64], idx: usize) -> i64 {
 }
 
 fn pat_let_arg_list(xs: List[i64], depth: i64) -> i64 {
-    let mut acc = 0;
+    var acc = 0
     for i in 0usize..xs.len() {
-        acc += read_list_elem(xs, i);
+        acc += read_list_elem(xs, i)
     }
     if depth > 1 {
         return acc + pat_let_arg_list(xs, depth - 1) + pat_let_arg_list(xs, depth - 2)
@@ -154,9 +154,9 @@ fn read_row_elem(r: Row, idx: usize) -> i64 {
 }
 
 fn pat_let_arg_struct(r: Row, depth: i64) -> i64 {
-    let mut acc = 0;
+    var acc = 0
     for i in 0usize..r.data.len() {
-        acc += read_row_elem(r, i);
+        acc += read_row_elem(r, i)
     }
     if depth > 1 {
         return acc + pat_let_arg_struct(r, depth - 1) + pat_let_arg_struct(r, depth - 2)
@@ -174,13 +174,13 @@ fn pass_row(sink r: Row) -> Row {
 }
 
 fn pat_return_list_and_struct(sink xs_in: List[i64], sink r_in: Row, n: usize, depth: i64) -> i64 {
-    let mut xs = move xs_in;
-    let mut r = move r_in;
-    let mut acc = 0;
+    var xs = move xs_in
+    var r = move r_in
+    var acc = 0
     for i in 0usize..n {
-        xs = pass_list(move xs);
-        r = pass_row(move r);
-        acc += xs[0usize] + r.data[0usize];
+        xs = pass_list(move xs)
+        r = pass_row(move r)
+        acc += xs[0usize] + r.data[0usize]
     }
     if depth > 1 {
         return acc + pat_return_list_and_struct(move xs, move r, n, depth - 1)
@@ -190,9 +190,9 @@ fn pat_return_list_and_struct(sink xs_in: List[i64], sink r_in: Row, n: usize, d
 
 // 4. Reading nested List and struct fields in hot loop
 fn pat_field_read_list_struct(o: Outer, depth: i64) -> i64 {
-    let mut acc = 0;
+    var acc = 0
     for i in 0usize..o.inner.data.len() {
-        acc += o.inner.data[i] + o.extra[i];
+        acc += o.inner.data[i] + o.extra[i]
     }
     if depth > 1 {
         return acc + pat_field_read_list_struct(o, depth - 1) + pat_field_read_list_struct(o, depth - 2)
@@ -202,9 +202,9 @@ fn pat_field_read_list_struct(o: Outer, depth: i64) -> i64 {
 
 // 5. for-in over List of Copy structs
 fn pat_for_in_copy_struct(xs: List[Point], depth: i64) -> i64 {
-    let mut acc = 0;
+    var acc = 0
     for p in xs.iter() {
-        acc += p.x + p.y + p.z;
+        acc += p.x + p.y + p.z
     }
     if depth > 1 {
         return acc + pat_for_in_copy_struct(xs, depth - 1) + pat_for_in_copy_struct(xs, depth - 2)
@@ -214,9 +214,9 @@ fn pat_for_in_copy_struct(xs: List[Point], depth: i64) -> i64 {
 
 // 6. for-in over List of non-Copy structs (borrowed projection, works even without Copyable!)
 fn pat_for_in_noncopy_struct(xs: List[Row], depth: i64) -> i64 {
-    let mut acc = 0;
+    var acc = 0
     for r in xs.iter() {
-        acc += r.tag + r.data.len().to_i64();
+        acc += r.tag + r.data.len().to_i64()
     }
     if depth > 1 {
         return acc + pat_for_in_noncopy_struct(xs, depth - 1) + pat_for_in_noncopy_struct(xs, depth - 2)
@@ -226,12 +226,12 @@ fn pat_for_in_noncopy_struct(xs: List[Row], depth: i64) -> i64 {
 
 // 7. for-in iter_mut with in-place MutElem.with_mut and MutElem.with_ref on non-Copy structs
 fn pat_for_in_iter_mut_with_mut(inout xs: List[Row], depth: i64) -> i64 {
-    let mut acc = 0;
+    var acc = 0
     for m in xs.iter_mut() {
         m.with_mut(fn(inout r) {
-            r.tag += 1;
-        });
-        acc += m.with_ref(fn(r) -> i64 => r.tag + r.data.len().to_i64());
+            r.tag += 1
+        })
+        acc += m.with_ref(fn(r) -> i64 => r.tag + r.data.len().to_i64())
     }
     if depth > 1 {
         return acc + pat_for_in_iter_mut_with_mut(&xs, depth - 1) + pat_for_in_iter_mut_with_mut(&xs, depth - 2)
@@ -241,9 +241,9 @@ fn pat_for_in_iter_mut_with_mut(inout xs: List[Row], depth: i64) -> i64 {
 
 // 8. for-in into_iter (consuming iteration)
 fn pat_for_in_into_iter(sink xs: List[Row], depth: i64) -> i64 {
-    let mut acc = 0;
+    var acc = 0
     for r in xs.into_iter() {
-        acc += r.tag + r.data.len().to_i64();
+        acc += r.tag + r.data.len().to_i64()
     }
     if depth > 1 {
         return acc + pat_for_in_into_iter(List[Row].new(), depth - 1)
@@ -253,9 +253,9 @@ fn pat_for_in_into_iter(sink xs: List[Row], depth: i64) -> i64 {
 
 // 9. Method calls on list elements (let self & inout self)
 fn pat_method_elem_let(xs: List[Row], depth: i64) -> i64 {
-    let mut acc = 0;
+    var acc = 0
     for i in 0usize..xs.len() {
-        acc += xs[i].score();
+        acc += xs[i].score()
     }
     if depth > 1 {
         return acc + pat_method_elem_let(xs, depth - 1) + pat_method_elem_let(xs, depth - 2)
@@ -275,12 +275,12 @@ fn pat_method_elem_inout(inout xs: List[Row], depth: i64) -> i64 {
 
 // 10. match on Option/Result aggregates (param, owned local, struct field, list element)
 fn pat_match_opt_param(opt: Option[List[i64]], n: usize, depth: i64) -> usize {
-    let mut acc: usize = 0usize;
+    var acc: usize = 0usize
     for i in 0usize..n {
         acc += match opt {
             Some(v) => v.len(),
             None => 0usize,
-        };
+        }
     }
     if depth > 1 {
         return acc + pat_match_opt_param(opt, n, depth - 1) + pat_match_opt_param(opt, n, depth - 2)
@@ -289,13 +289,13 @@ fn pat_match_opt_param(opt: Option[List[i64]], n: usize, depth: i64) -> usize {
 }
 
 fn pat_match_opt_local(sink xs: List[i64], n: usize, depth: i64) -> usize {
-    let opt = Some(move xs);
-    let mut acc: usize = 0usize;
+    let opt = Some(move xs)
+    var acc: usize = 0usize
     for i in 0usize..n {
         acc += match opt {
             Some(v) => v.len(),
             None => 0usize,
-        };
+        }
     }
     if depth > 1 {
         return acc + pat_match_opt_local(List[i64].new(), n, depth - 1)
@@ -304,16 +304,16 @@ fn pat_match_opt_local(sink xs: List[i64], n: usize, depth: i64) -> usize {
 }
 
 fn pat_match_opt_and_res_fields(h: OptHolder, n: usize, depth: i64) -> usize {
-    let mut acc: usize = 0usize;
+    var acc: usize = 0usize
     for i in 0usize..n {
         acc += match h.opt {
             Some(v) => v.len(),
             None => 0usize,
-        };
+        }
         acc += match h.res {
             Ok(v) => v.len(),
             Err(e) => e,
-        };
+        }
     }
     if depth > 1 {
         return acc + pat_match_opt_and_res_fields(h, n, depth - 1) + pat_match_opt_and_res_fields(h, n, depth - 2)
@@ -322,12 +322,12 @@ fn pat_match_opt_and_res_fields(h: OptHolder, n: usize, depth: i64) -> usize {
 }
 
 fn pat_match_opt_list_elem(opts: List[Option[List[i64]]], depth: i64) -> usize {
-    let mut acc: usize = 0usize;
+    var acc: usize = 0usize
     for i in 0usize..opts.len() {
         acc += match opts[i] {
             Some(v) => v.len(),
             None => 0usize,
-        };
+        }
     }
     if depth > 1 {
         return acc + pat_match_opt_list_elem(opts, depth - 1) + pat_match_opt_list_elem(opts, depth - 2)
@@ -337,9 +337,9 @@ fn pat_match_opt_list_elem(opts: List[Option[List[i64]]], depth: i64) -> usize {
 
 // 11. Closure captures of List (let and inout)
 fn apply_read(n: usize, f: fn(usize) -> i64) -> i64 {
-    let mut acc = 0;
+    var acc = 0
     for i in 0usize..n {
-        acc += f(i);
+        acc += f(i)
     }
     acc
 }
@@ -351,7 +351,7 @@ fn apply_mut(n: usize, f: fn(usize)) {
 }
 
 fn pat_closure_capture_let(xs: List[i64], depth: i64) -> i64 {
-    let acc = apply_read(xs.len(), fn(i: usize) -> i64 => xs[i]);
+    let acc = apply_read(xs.len(), fn(i: usize) -> i64 => xs[i])
     if depth > 1 {
         return acc + pat_closure_capture_let(xs, depth - 1) + pat_closure_capture_let(xs, depth - 2)
     }
@@ -360,8 +360,8 @@ fn pat_closure_capture_let(xs: List[i64], depth: i64) -> i64 {
 
 fn pat_closure_capture_inout(inout xs: List[i64], depth: i64) -> i64 {
     apply_mut(xs.len(), fn[&xs](i: usize) {
-        xs[i] += 1;
-    });
+        xs[i] += 1
+    })
     if depth > 1 {
         return pat_closure_capture_inout(&xs, depth - 1) + pat_closure_capture_inout(&xs, depth - 2)
     }
@@ -370,8 +370,8 @@ fn pat_closure_capture_inout(inout xs: List[i64], depth: i64) -> i64 {
 
 // 12. Struct literal built from moved Lists
 fn pat_struct_lit_from_lists(sink a: List[i64], sink b: List[i64], depth: i64) -> i64 {
-    let p = Pair(a: move a, b: move b);
-    let acc = p.a[0usize] + p.b[0usize];
+    let p = Pair(a: move a, b: move b)
+    let acc = p.a[0usize] + p.b[0usize]
     if depth > 1 {
         return acc + pat_struct_lit_from_lists(List[i64].new(), List[i64].new(), depth - 1)
     }
@@ -390,12 +390,12 @@ fn pat_swap_list_elems(inout xs: List[List[i64]], n: usize, depth: i64) -> i64 {
 }
 
 fn pat_swap_list_locals(sink a_in: List[i64], sink b_in: List[i64], n: usize, depth: i64) -> i64 {
-    let mut a = move a_in;
-    let mut b = move b_in;
+    var a = move a_in
+    var b = move b_in
     for i in 0usize..n {
-        let t = move a;
-        a = move b;
-        b = move t;
+        let t = move a
+        a = move b
+        b = move t
     }
     if depth > 1 {
         return pat_swap_list_locals(move a, move b, n, depth - 1)
@@ -419,12 +419,12 @@ fn wrap_some(sink xs: List[i64]) -> Option[List[i64]] {
 }
 
 fn pat_option_wrap_unwrap(sink xs_in: List[i64], n: usize, depth: i64) -> i64 {
-    let mut xs = move xs_in;
-    let mut acc = 0;
+    var xs = move xs_in
+    var acc = 0
     for i in 0usize..n {
-        let opt = wrap_some(move xs);
-        xs = opt.unwrap();
-        acc += xs[0usize];
+        let opt = wrap_some(move xs)
+        xs = opt.unwrap()
+        acc += xs[0usize]
     }
     if depth > 1 {
         return acc + pat_option_wrap_unwrap(move xs, n, depth - 1)
@@ -437,16 +437,16 @@ fn wrap_ok(sink xs: List[i64]) -> Result[List[i64], i64] {
 }
 
 fn step_try(sink xs: List[i64]) -> Result[List[i64], i64] {
-    let v = wrap_ok(move xs)?;
+    let v = wrap_ok(move xs)?
     Ok(move v)
 }
 
 fn pat_result_wrap_try(sink xs_in: List[i64], n: usize, depth: i64) -> i64 {
-    let mut xs = move xs_in;
-    let mut acc = 0;
+    var xs = move xs_in
+    var acc = 0
     for i in 0usize..n {
-        xs = step_try(move xs).unwrap();
-        acc += xs[0usize];
+        xs = step_try(move xs).unwrap()
+        acc += xs[0usize]
     }
     if depth > 1 {
         return acc + pat_result_wrap_try(move xs, n, depth - 1)
@@ -460,14 +460,14 @@ fn make_pair(sink a: List[i64], sink b: List[i64]) -> (List[i64], List[i64]) {
 }
 
 fn pat_tuple_destructure_lists(sink a_in: List[i64], sink b_in: List[i64], n: usize, depth: i64) -> i64 {
-    let mut a = move a_in;
-    let mut b = move b_in;
-    let mut acc = 0;
+    var a = move a_in
+    var b = move b_in
+    var acc = 0
     for i in 0usize..n {
-        let (na, nb) = make_pair(move a, move b);
-        a = move na;
-        b = move nb;
-        acc += a[0usize] + b[0usize];
+        let (na, nb) = make_pair(move a, move b)
+        a = move na
+        b = move nb
+        acc += a[0usize] + b[0usize]
     }
     if depth > 1 {
         return acc + pat_tuple_destructure_lists(move a, move b, n, depth - 1)
@@ -477,12 +477,12 @@ fn pat_tuple_destructure_lists(sink a_in: List[i64], sink b_in: List[i64], n: us
 
 // 16. String.into_bytes / String.try_from_utf8 round-trip (zero copy, zero leak)
 fn pat_string_bytes_roundtrip(sink s_in: String, n: usize, depth: i64) -> usize {
-    let mut s = move s_in;
-    let mut acc: usize = 0usize;
+    var s = move s_in
+    var acc: usize = 0usize
     for i in 0usize..n {
-        let b = s.into_bytes();
-        s = String.try_from_utf8(move b).unwrap();
-        acc += s.byte_len();
+        let b = s.into_bytes()
+        s = String.try_from_utf8(move b).unwrap()
+        acc += s.byte_len()
     }
     if depth > 1 {
         return acc + pat_string_bytes_roundtrip(move s, n, depth - 1)
@@ -492,8 +492,8 @@ fn pat_string_bytes_roundtrip(sink s_in: String, n: usize, depth: i64) -> usize 
 
 // 17. Required copies: must happen exactly once (1 malloc, 0 List__grow)
 fn pat_required_explicit_copy(xs: List[i64], depth: i64) -> i64 {
-    let c = xs.copy();
-    let acc = c[0usize];
+    let c = xs.copy()
+    let acc = c[0usize]
     if depth > 1 {
         return acc + pat_required_explicit_copy(xs, depth - 1) + pat_required_explicit_copy(xs, depth - 2)
     }
@@ -501,8 +501,8 @@ fn pat_required_explicit_copy(xs: List[i64], depth: i64) -> i64 {
 }
 
 fn pat_required_field_owned_copy(p: Pair, depth: i64) -> i64 {
-    let owned = p.a;
-    let acc = owned[0usize];
+    let owned = p.a
+    let acc = owned[0usize]
     if depth > 1 {
         return acc + pat_required_field_owned_copy(p, depth - 1) + pat_required_field_owned_copy(p, depth - 2)
     }
@@ -510,124 +510,124 @@ fn pat_required_field_owned_copy(p: Pair, depth: i64) -> i64 {
 }
 
 fn main() {
-    let depth = env.args().len().to_i64();
+    let depth = env.args().len().to_i64()
 
-    let mut xs = List[i64].new();
-    xs.push(1);
-    xs.push(2);
-    xs.push(3);
-    assert(pat_let_arg_list(xs, depth) == 6);
-    assert(pat_closure_capture_let(xs, depth) == 6);
-    assert(pat_closure_capture_inout(&xs, depth) == 2);
-    assert(pat_required_explicit_copy(xs, depth) == 2);
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.push(2)
+    xs.push(3)
+    assert(pat_let_arg_list(xs, depth) == 6)
+    assert(pat_closure_capture_let(xs, depth) == 6)
+    assert(pat_closure_capture_inout(&xs, depth) == 2)
+    assert(pat_required_explicit_copy(xs, depth) == 2)
 
-    let mut d0 = List[i64].new();
-    d0.push(10);
-    d0.push(20);
-    let r0 = Row(tag: 1, data: move d0);
-    assert(pat_let_arg_struct(r0, depth) == 32);
+    var d0 = List[i64].new()
+    d0.push(10)
+    d0.push(20)
+    let r0 = Row(tag: 1, data: move d0)
+    assert(pat_let_arg_struct(r0, depth) == 32)
 
-    let mut d1 = List[i64].new();
-    d1.push(3);
-    let mut d2 = List[i64].new();
-    d2.push(4);
-    assert(pat_return_list_and_struct(move d1, Row(tag: 1, data: move d2), 4usize, depth) == 28);
+    var d1 = List[i64].new()
+    d1.push(3)
+    var d2 = List[i64].new()
+    d2.push(4)
+    assert(pat_return_list_and_struct(move d1, Row(tag: 1, data: move d2), 4usize, depth) == 28)
 
-    let mut f1 = List[i64].new();
-    f1.push(1);
-    f1.push(2);
-    let mut f2 = List[i64].new();
-    f2.push(3);
-    f2.push(4);
-    let outer = Outer(inner: Inner(data: move f1), extra: move f2);
-    assert(pat_field_read_list_struct(outer, depth) == 10);
+    var f1 = List[i64].new()
+    f1.push(1)
+    f1.push(2)
+    var f2 = List[i64].new()
+    f2.push(3)
+    f2.push(4)
+    let outer = Outer(inner: Inner(data: move f1), extra: move f2)
+    assert(pat_field_read_list_struct(outer, depth) == 10)
 
-    let mut pts = List[Point].new();
-    pts.push(Point(x: 1, y: 2, z: 3));
-    assert(pat_for_in_copy_struct(pts, depth) == 6);
+    var pts = List[Point].new()
+    pts.push(Point(x: 1, y: 2, z: 3))
+    assert(pat_for_in_copy_struct(pts, depth) == 6)
 
-    let mut rows = List[Row].new();
-    let mut rd = List[i64].new();
-    rd.push(1);
-    rd.push(2);
-    rows.push(Row(tag: 5, data: move rd));
-    assert(pat_for_in_noncopy_struct(rows, depth) == 7);
-    assert(pat_method_elem_let(rows, depth) == 7);
-    assert(pat_method_elem_inout(&rows, depth) == 6);
-    assert(pat_for_in_iter_mut_with_mut(&rows, depth) == 9);
-    assert(pat_for_in_into_iter(move rows, depth) == 9);
+    var rows = List[Row].new()
+    var rd = List[i64].new()
+    rd.push(1)
+    rd.push(2)
+    rows.push(Row(tag: 5, data: move rd))
+    assert(pat_for_in_noncopy_struct(rows, depth) == 7)
+    assert(pat_method_elem_let(rows, depth) == 7)
+    assert(pat_method_elem_inout(&rows, depth) == 6)
+    assert(pat_for_in_iter_mut_with_mut(&rows, depth) == 9)
+    assert(pat_for_in_into_iter(move rows, depth) == 9)
 
-    let mut mo = List[i64].new();
-    mo.push(1);
-    mo.push(2);
-    let opt_p = Some(move mo);
-    assert(pat_match_opt_param(opt_p, 5usize, depth) == 10usize);
+    var mo = List[i64].new()
+    mo.push(1)
+    mo.push(2)
+    let opt_p = Some(move mo)
+    assert(pat_match_opt_param(opt_p, 5usize, depth) == 10usize)
 
-    let mut ml = List[i64].new();
-    ml.push(1);
-    ml.push(2);
-    assert(pat_match_opt_local(move ml, 5usize, depth) == 10usize);
+    var ml = List[i64].new()
+    ml.push(1)
+    ml.push(2)
+    assert(pat_match_opt_local(move ml, 5usize, depth) == 10usize)
 
-    let mut h1 = List[i64].new();
-    h1.push(1);
-    h1.push(2);
-    let mut h2 = List[i64].new();
-    h2.push(3);
-    let holder = OptHolder(opt: Some(move h1), res: Ok(move h2));
-    assert(pat_match_opt_and_res_fields(holder, 4usize, depth) == 12usize);
+    var h1 = List[i64].new()
+    h1.push(1)
+    h1.push(2)
+    var h2 = List[i64].new()
+    h2.push(3)
+    let holder = OptHolder(opt: Some(move h1), res: Ok(move h2))
+    assert(pat_match_opt_and_res_fields(holder, 4usize, depth) == 12usize)
 
-    let mut opts = List[Option[List[i64]]].new();
-    let mut o1 = List[i64].new();
-    o1.push(1);
-    o1.push(2);
-    opts.push(Some(move o1));
-    opts.push(None);
-    assert(pat_match_opt_list_elem(opts, depth) == 2usize);
+    var opts = List[Option[List[i64]]].new()
+    var o1 = List[i64].new()
+    o1.push(1)
+    o1.push(2)
+    opts.push(Some(move o1))
+    opts.push(None)
+    assert(pat_match_opt_list_elem(opts, depth) == 2usize)
 
-    let mut s1 = List[i64].new();
-    s1.push(11);
-    let mut s2 = List[i64].new();
-    s2.push(22);
-    assert(pat_struct_lit_from_lists(move s1, move s2, depth) == 33);
+    var s1 = List[i64].new()
+    s1.push(11)
+    var s2 = List[i64].new()
+    s2.push(22)
+    assert(pat_struct_lit_from_lists(move s1, move s2, depth) == 33)
 
-    let mut ll = List[List[i64]].new();
-    let mut l0 = List[i64].new();
-    l0.push(1);
-    let mut l1 = List[i64].new();
-    l1.push(2);
-    ll.push(move l0);
-    ll.push(move l1);
-    assert(pat_swap_list_elems(&ll, 4usize, depth) == 1);
+    var ll = List[List[i64]].new()
+    var l0 = List[i64].new()
+    l0.push(1)
+    var l1 = List[i64].new()
+    l1.push(2)
+    ll.push(move l0)
+    ll.push(move l1)
+    assert(pat_swap_list_elems(&ll, 4usize, depth) == 1)
 
-    let mut la = List[i64].new();
-    la.push(1);
-    let mut lb = List[i64].new();
-    lb.push(2);
-    assert(pat_swap_list_locals(move la, move lb, 4usize, depth) == 1);
+    var la = List[i64].new()
+    la.push(1)
+    var lb = List[i64].new()
+    lb.push(2)
+    assert(pat_swap_list_locals(move la, move lb, 4usize, depth) == 1)
 
-    let mut pa = List[i64].new();
-    pa.push(1);
-    let mut pb = List[i64].new();
-    pb.push(2);
-    let mut pair = Pair(a: move pa, b: move pb);
-    assert(pat_swap_struct_fields(&pair, 4usize, depth) == 1);
-    assert(pat_required_field_owned_copy(pair, depth) == 1);
+    var pa = List[i64].new()
+    pa.push(1)
+    var pb = List[i64].new()
+    pb.push(2)
+    var pair = Pair(a: move pa, b: move pb)
+    assert(pat_swap_struct_fields(&pair, 4usize, depth) == 1)
+    assert(pat_required_field_owned_copy(pair, depth) == 1)
 
-    let mut ow = List[i64].new();
-    ow.push(7);
-    assert(pat_option_wrap_unwrap(move ow, 5usize, depth) == 35);
+    var ow = List[i64].new()
+    ow.push(7)
+    assert(pat_option_wrap_unwrap(move ow, 5usize, depth) == 35)
 
-    let mut rw = List[i64].new();
-    rw.push(7);
-    assert(pat_result_wrap_try(move rw, 5usize, depth) == 35);
+    var rw = List[i64].new()
+    rw.push(7)
+    assert(pat_result_wrap_try(move rw, 5usize, depth) == 35)
 
-    let mut ta = List[i64].new();
-    ta.push(1);
-    let mut tb = List[i64].new();
-    tb.push(2);
-    assert(pat_tuple_destructure_lists(move ta, move tb, 5usize, depth) == 15);
+    var ta = List[i64].new()
+    ta.push(1)
+    var tb = List[i64].new()
+    tb.push(2)
+    assert(pat_tuple_destructure_lists(move ta, move tb, 5usize, depth) == 15)
 
-    let st = String.from_str("hello");
+    let st = String.from_str("hello")
     assert(pat_string_bytes_roundtrip(move st, 5usize, depth) == 25usize)
 }
 "#,
@@ -720,7 +720,7 @@ fn stage3_borrowed_iteration_match_and_field_exclusivity_safety() {
 type Row { data: List[i64] }
 fn sink_row(sink r: Row) {}
 fn main() {
-    let mut xs = List[Row].new();
+    var xs = List[Row].new()
     for r in xs.iter() {
         sink_row(move r)
     }
@@ -761,11 +761,11 @@ fn main() {}
             "mutate_matched_local_while_borrowed",
             r#"
 fn main() {
-    let mut opt: Option[List[i64]] = Some(List[i64].new());
+    var opt: Option[List[i64]] = Some(List[i64].new())
     match opt {
         Some(v) => {
-            opt = None;
-            let _ = v.len();
+            opt = None
+            let _ = v.len()
         }
         None => {}
     }
@@ -778,11 +778,11 @@ fn main() {
             r#"
 type Holder { opt: Option[List[i64]] }
 fn main() {
-    let mut h = Holder(opt: Some(List[i64].new()));
+    var h = Holder(opt: Some(List[i64].new()))
     match h.opt {
         Some(v) => {
-            h.opt = None;
-            let _ = v.len();
+            h.opt = None
+            let _ = v.len()
         }
         None => {}
     }
@@ -794,12 +794,12 @@ fn main() {
             "mutate_list_while_match_borrow_live",
             r#"
 fn main() {
-    let mut opts = List[Option[List[i64]]].new();
-    opts.push(Some(List[i64].new()));
+    var opts = List[Option[List[i64]]].new()
+    opts.push(Some(List[i64].new()))
     match opts[0usize] {
         Some(v) => {
-            opts.clear();
-            let _ = v.len();
+            opts.clear()
+            let _ = v.len()
         }
         None => {}
     }
@@ -812,10 +812,10 @@ fn main() {
             r#"
 type Row { data: List[i64] }
 fn main() {
-    let mut xs = List[Row].new();
+    var xs = List[Row].new()
     for r in xs.iter() {
-        xs.push(Row(data: List[i64].new()));
-        let _ = r.data.len();
+        xs.push(Row(data: List[i64].new()))
+        let _ = r.data.len()
     }
 }
 "#,
@@ -825,8 +825,8 @@ fn main() {
             "mutate_list_while_for_iter_copy_live",
             r#"
 fn main() {
-    let mut xs = List[i64].new();
-    xs.push(1);
+    var xs = List[i64].new()
+    xs.push(1)
     for x in xs.iter() {
         xs.push(x)
     }
@@ -838,11 +838,11 @@ fn main() {
             "mutate_list_while_iter_mut_live",
             r#"
 fn main() {
-    let mut xs = List[i64].new();
-    xs.push(1);
+    var xs = List[i64].new()
+    xs.push(1)
     for m in xs.iter_mut() {
-        xs.clear();
-        let _ = m.get();
+        xs.clear()
+        let _ = m.get()
     }
 }
 "#,
@@ -855,7 +855,7 @@ type Inner { x: List[i64] }
 type Outer { a: Inner }
 fn f(inout a: Inner, inout x: List[i64]) {}
 fn main() {
-    let mut p = Outer(a: Inner(x: List[i64].new()));
+    var p = Outer(a: Inner(x: List[i64].new()))
     f(&p.a, &p.a.x)
 }
 "#,
@@ -866,7 +866,7 @@ fn main() {
             r#"
 type Pair { a: List[i64], b: List[i64] }
 fn main() {
-    let mut p = Pair(a: List[i64].new(), b: List[i64].new());
+    var p = Pair(a: List[i64].new(), b: List[i64].new())
     swap(&p.a, &p.a)
 }
 "#,
@@ -878,7 +878,7 @@ fn main() {
 type Pair { a: List[i64], b: List[i64] }
 fn f(inout p: Pair, inout a: List[i64]) {}
 fn main() {
-    let mut p = Pair(a: List[i64].new(), b: List[i64].new());
+    var p = Pair(a: List[i64].new(), b: List[i64].new())
     f(&p, &p.a)
 }
 "#,
@@ -888,9 +888,9 @@ fn main() {
             "dynamic_index_inout_conflict",
             r#"
 fn main() {
-    let mut xs = List[i64].new();
-    xs.push(1);
-    xs.push(2);
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.push(2)
     swap(&xs[0usize], &xs[1usize])
 }
 "#,

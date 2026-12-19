@@ -77,13 +77,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ks-migrate"
-version = "0.0.1"
-dependencies = [
- "ks_syntax",
-]
-
-[[package]]
 name = "ks_codegen"
 version = "0.0.1"
 dependencies = [

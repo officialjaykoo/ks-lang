@@ -32,16 +32,11 @@ pub enum RawToken {
     #[regex(r"\r?\n")]
     Newline,
 
-    #[token("/*")]
-    BlockCommentStart,
-
     // Keywords
     #[token("fn")]
     Fn,
     #[token("let")]
     Let,
-    #[token("mut")]
-    Mut,
     #[token("var")]
     Var,
     #[token("type")]
@@ -198,8 +193,6 @@ pub enum RawToken {
     Comma,
     #[token(":")]
     Colon,
-    #[token(";")]
-    Semi,
     #[token("?")]
     Question,
     #[token("@")]
@@ -227,7 +220,6 @@ pub enum TokenKind {
     // Keywords
     Fn,
     Let,
-    Mut,
     Var,
     Type,
     Enum,
@@ -304,7 +296,6 @@ pub enum TokenKind {
     Dot,
     Comma,
     Colon,
-    Semi,
     Question,
     At,
     LParen,
@@ -443,57 +434,20 @@ fn parse_int_lit(raw: &str, span: Span) -> Result<TokenKind, LexError> {
     Ok(TokenKind::IntLit(val, suffix))
 }
 
-/// Lexes KS-Lang source into tokens (Step 1a+: semicolons, `let mut`, nested `/* ... */` comments).
+/// Lexes KS-Lang source into tokens, applying the Go-style newline rule (SPEC §2).
 pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
-    lex_with_mode(src, false)
-}
-
-/// Lexes pre-Step-1a KS-Lang source using the legacy Go-style newline rule (used by `ks-migrate`).
-pub fn lex_legacy_1a(src: &str) -> Result<Vec<Token>, LexError> {
-    lex_with_mode(src, true)
-}
-
-fn lex_with_mode(src: &str, emit_nl: bool) -> Result<Vec<Token>, LexError> {
     let mut out: Vec<Token> = Vec::new();
     let mut depth: usize = 0; // tracks () and []
-    let mut lexer = RawToken::lexer(src);
 
-    while let Some(res) = lexer.next() {
-        let range = lexer.span();
+    for (res, range) in RawToken::lexer(src).spanned() {
         let span = Span::new(range.start, range.end);
         let raw = res.map_err(|_| LexError {
             message: format!("unexpected token `{}`", &src[range.start..range.end]),
             span,
         })?;
 
-        if raw == RawToken::BlockCommentStart {
-            let rem = lexer.remainder().as_bytes();
-            let mut cdepth = 1usize;
-            let mut i = 0usize;
-            while i < rem.len() && cdepth > 0 {
-                if i + 1 < rem.len() && rem[i] == b'/' && rem[i + 1] == b'*' {
-                    cdepth += 1;
-                    i += 2;
-                } else if i + 1 < rem.len() && rem[i] == b'*' && rem[i + 1] == b'/' {
-                    cdepth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            if cdepth > 0 {
-                return Err(LexError {
-                    message: "unterminated block comment `/*`".into(),
-                    span,
-                });
-            }
-            lexer.bump(i);
-            continue;
-        }
-
         if raw == RawToken::Newline {
-            if emit_nl
-                && depth == 0
+            if depth == 0
                 && let Some(prev) = out.last()
                 && prev.kind.can_end_stmt()
             {
@@ -506,10 +460,9 @@ fn lex_with_mode(src: &str, emit_nl: bool) -> Result<Vec<Token>, LexError> {
         }
 
         let kind = match raw {
-            RawToken::Newline | RawToken::BlockCommentStart => unreachable!(),
+            RawToken::Newline => unreachable!(),
             RawToken::Fn => TokenKind::Fn,
             RawToken::Let => TokenKind::Let,
-            RawToken::Mut => TokenKind::Mut,
             RawToken::Var => TokenKind::Var,
             RawToken::Type => TokenKind::Type,
             RawToken::Enum => TokenKind::Enum,
@@ -589,7 +542,6 @@ fn lex_with_mode(src: &str, emit_nl: bool) -> Result<Vec<Token>, LexError> {
             RawToken::Dot => TokenKind::Dot,
             RawToken::Comma => TokenKind::Comma,
             RawToken::Colon => TokenKind::Colon,
-            RawToken::Semi => TokenKind::Semi,
             RawToken::Question => TokenKind::Question,
             RawToken::At => TokenKind::At,
             RawToken::LParen => {

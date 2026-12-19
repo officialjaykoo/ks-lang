@@ -9,25 +9,25 @@
 ```ks
 @test
 fn test_if_and_loops() {
-    let x = 7;
-    let label = if x > 5 { 1 } else { 0 };
-    assert(label == 1);
+    let x = 7
+    let label = if x > 5 { 1 } else { 0 }
+    assert(label == 1)
 
-    let mut sum = 0;
+    var sum = 0
     for i in 0..5 {
-        sum += i;
+        sum += i
     }
-    assert(sum == 10);
+    assert(sum == 10)
 
-    let mut n = 3;
+    var n = 3
     while n > 0 {
-        n -= 1;
+        n -= 1
     }
-    assert(n == 0);
+    assert(n == 0)
 
-    let mut k = 0;
+    var k = 0
     loop {
-        k += 1;
+        k += 1
         if k == 4 {
             break
         }
@@ -51,13 +51,13 @@ fn classify(n: i64) -> i64 {
 
 @test
 fn test_match_primitives_and_tuples() {
-    assert(classify(0) == 100);
-    assert(classify(3) == 30);
+    assert(classify(0) == 100)
+    assert(classify(3) == 30)
 
     let score = match (true, 5) {
         (true, n) => n * 2,
         (false, n) => n,
-    };
+    }
     assert(score == 10)
 }
 ```
