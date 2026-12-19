@@ -13,9 +13,9 @@ Goal: feature parity with Rust for writing real programs, with KS-Lang's own rul
 | Functions, expressions, blocks | Same; last expression is the value | 1 |
 | `if`, `match`, `loop`, `while`, `for` | Same; `match` must be exhaustive | 1 |
 | Structs, enums with data | `type`, `enum` | 1 |
-| `impl` blocks, methods | `impl`; receivers `self`, `inout self`, `sink self` | 1 |
+| `impl` blocks, methods | `impl`; receivers `self`, `inout self`, `move self` | 1 |
 | Ownership and moves | Move by default, `.copy()` for deep copy | 1 |
-| References and lifetimes | Parameter conventions `let`/`inout`/`sink`, second-class refs, **no lifetimes** | 1 |
+| References and lifetimes | Parameter conventions `let`/`inout`/`move`, second-class refs, **no lifetimes** | 1 |
 | Borrow checker | Exclusivity check on call arguments (simpler: refs can't be stored) | 1 |
 | `Option`, `Result`, `?` | Same | 1 |
 | Generics with trait bounds | `fn f[T: Ord](x: T)`, monomorphized | 1 |
@@ -32,7 +32,7 @@ Goal: feature parity with Rust for writing real programs, with KS-Lang's own rul
 | FFI `extern "C"` | `extern "C" fn`, `@export("name")`, `@c` layout | 2 |
 | Closures, `Fn` traits | `fn(x) => e`, non-escaping by default, `Box[fn(..)]` to escape | 2 |
 | Iterators and adapters | `Iter` trait, adapters below (automatic pipeline fusion deferred) | 2 |
-| Threads, `Send`/`Sync` | `sink` to other threads; `Sendable`/`Sync` marker traits inferred | 2 |
+| Threads, `Send`/`Sync` | `move` to other threads; `Sendable`/`Sync` marker traits inferred | 2 |
 | `rayon` | `par for`, `par_` methods built in | 2 |
 | async/await, tokio | `io: Io` (suspend marker, no `async` keyword), `task_group`, evented `Io` backend (see SPEC §9) | 4.4 |
 | `const fn`, const generics | `comptime` | 2 |
@@ -66,7 +66,7 @@ Each stage lists what is built (**In**) and what must not be started yet (**Out*
 - Out: SIMD types, layout attributes beyond `@c`, packages, async I/O backends beyond `BlockingIo`.
 
 ### Stage 3: edge proof
-- In: 3.1 aliasing (proven-exclusive scoped `!alias.scope`/`!noalias` on owned `List` params and struct-field `List`s, problem 15), 3.2 hidden-copy audit, 3.3 `@relaxed` + guaranteed `vector for` (problems 1, 2, 7, and new 17), 3.4 `@soa` (new problem 16), 3.5 region multi-thread, 3.6 bring problems 9 (`par-sort`) and 11 (`graph-bfs`) above `0.90×` plus guaranteed bounds-check elimination where a loop range proves the index in range.
+- In: 3.1 aliasing (proven-exclusive scoped `!alias.scope`/`!noalias` on owned `List` params and struct-field `List`s, problem 15), 3.2 hidden-copy audit, 3.3 `@fast_math` + guaranteed `vector for` (problems 1, 2, 7, and new 17), 3.4 `@soa` (new problem 16), 3.5 region multi-thread, 3.6 bring problems 9 (`par-sort`) and 11 (`graph-bfs`) above `0.90×` plus guaranteed bounds-check elimination where a loop range proves the index in range.
 - Verdict at 1 thread (6t reference only): general problems 1t geomean `>= 0.95×` Rust-safe, edge problems each `>= 1.1×` and geomean `>= 1.2×`, none below `0.90×`. If no edge problem reaches `1.1×`, the design is reviewed before Stage 4.
 - Out: new syntax not needed for speed, automatic pipeline fusion (deferred).
 
@@ -83,7 +83,7 @@ Each stage lists what is built (**In**) and what must not be started yet (**Out*
 
 ## 3. Core type names
 
-All names follow SPEC naming rules: noun = O(1) and no allocation, verb = changes `self` in place, past participle = returns a new value, `as_` view, `to_` copy, `into_` takes ownership, `try_` returns `Result`, `is_`/`has_` returns `bool`, `_unchecked` only in `unsafe`, `par_` multicore.
+All names follow SPEC naming rules: noun = O(1) and no allocation, verb = changes `self` in place, past participle = returns a new value, `as_` view, `to_` copy, `into_` takes ownership, `try_` may fail (`Option` or `Result`), `is_`/`has_` returns `bool`, `_unchecked` only in `unsafe`, `par_` multicore.
 
 ### Option[T] and Result[T, E]
 | Name | Meaning |

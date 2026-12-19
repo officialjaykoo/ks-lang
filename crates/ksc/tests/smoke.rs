@@ -136,3 +136,20 @@ fn main() {
         );
     }
 }
+
+#[test]
+fn builtin_prelude_parses_cleanly() {
+    let mut failures = Vec::new();
+    for (name, src) in ks_sema::prelude_files() {
+        if let Err(err) = ks_syntax::parse(src) {
+            failures.push(format!("{name}: {err:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "builtin prelude file(s) failed to parse:\n{}",
+        failures.join("\n")
+    );
+    let combined = ks_sema::prelude_source();
+    ks_syntax::parse(&combined).expect("combined builtin prelude failed to parse");
+}

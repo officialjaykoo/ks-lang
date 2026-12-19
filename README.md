@@ -2,7 +2,7 @@
 
 A native language whose only goal is runtime speed: beat Rust, measured as x-times Rust in the same run.
 
-It uses the same LLVM backend as Rust. Its wins come from language rules that let the compiler prove what Rust can't: no aliasing anywhere (mutable value semantics), bounds checks removed by proof, `@soa` layout, guaranteed `vector for` / `par for`, opt-in `@relaxed` floats, guaranteed pipeline fusion, regions, and `panic=abort`.
+It uses the same LLVM backend as Rust. Its wins come from language rules that let the compiler prove what Rust can't: no aliasing anywhere (mutable value semantics), bounds checks removed by proof, `@soa` layout, guaranteed `vector for` / `par for`, opt-in `@fast_math` floats, guaranteed pipeline fusion, regions, and `panic=abort`.
 
 **Status:** Stage 1 complete (native LLVM compiler, full primitives, structs/enums/tuples/arrays, mutable value semantics, monomorphized generics, traits with associated types & operator traits, `Option`/`Result`/`?`, multi-file modules, `Io`/`BlockingIo`, `@test`, diagnostics with `ksc explain`, and user guide). Ready to begin Stage 2.
 

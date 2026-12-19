@@ -39,7 +39,7 @@ Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14,
 | 14 | `Arc` clone/drop contention | atomic refcount traffic across threads | `Arc`, threads | Rust-safe (`Arc::clone` / `drop` across threads) | End of Stage 2 (after `Arc`) |
 | 15 | `struct-buffers` (edge: aliasing) | 9 owned `List[f64]` fields in `&mut self` cell update | MVS proven-exclusive struct-field `!alias.scope` / `!noalias` | Idiomatic Rust-safe (`&mut self` + `.iter_mut().zip()`), Rust-best (9-slice split) | Stage 3.1 |
 | 16 | `particles` (edge: `@soa`) | AoS vs SoA particle update | `@soa` layout transform | Idiomatic Rust-safe AoS `Vec<Particle>`, Rust-best manual SoA | Stage 3.4 |
-| 17 | `float-reduce` (edge: `@relaxed` + `vector for`) | FP reductions & SIMD math | `@relaxed` + `vector for` | Idiomatic Rust-safe strict IEEE FP reduction | Stage 3.3 |
+| 17 | `float-reduce` (edge: `@fast_math` + `vector for`) | FP reductions & SIMD math | `@fast_math` + `vector for` | Idiomatic Rust-safe strict IEEE FP reduction | Stage 3.3 |
 
 Benchmarks Game programs and reference outputs: https://benchmarksgame-team.pages.debian.net/benchmarksgame/
 
@@ -86,10 +86,10 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 12 (`aliasing-kernel`):** `125` iterations × `8` independent graphs (`1,000` total graph-iterations, `100,000` nodes, `400,000` edges per graph = `400M` edge relaxations; ~2.21 s for idiomatic `Rust-safe` 1t, ~2.12 s for KS 1t, ~1.38 s for `Rust-best` 6t).
 - **Problem 13 (`thread-contention`):** `15,000,000` outer ops (`16` `AtomicI64::fetch_add` + `1` `Mutex<HashMap<i64, i64>>` update per op across `1024` keys; ~1.24 s for `Rust-safe` 1t).
 - **Problem 14 (`arc-contention`):** `150,000,000` `Arc` clone + payload read + drop ops across `1` and `8` threads (~1.28 s for `Rust-safe` 1t, ~6.61 s for `Rust-safe` 8t).
-- **Problem 7 (`mandelbrot`):** `16000` (Benchmarks Game input size; `Rust-safe` and `Rust-best` are Benchmarks Game Rust #4 `F64x8` ~1.79 s 1t; KS uses `par for` + plain `vector for(width: 8)` + `@relaxed` ~1.77 s 1t; explicit `<threads>` CLI arg verified via `workers=<N>` on stderr).
+- **Problem 7 (`mandelbrot`):** `16000` (Benchmarks Game input size; `Rust-safe` and `Rust-best` are Benchmarks Game Rust #4 `F64x8` ~1.79 s 1t; KS uses `par for` + plain `vector for(width: 8)` + `@fast_math` ~1.77 s 1t; explicit `<threads>` CLI arg verified via `workers=<N>` on stderr).
 - **Problem 15 (`struct-buffers`):** `16384 900` (`16,384` cells × `16` bodies × `9` `f64` buffers stepped `900` timesteps, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr; ~1.80 s for idiomatic `Rust-safe` 1t, ~1.18 s for `Rust-best` 1t [100% safe manual 9-slice split], ~1.14 s for KS 1t).
 - **Problem 16 (`particles`):** `2000000 250` (`2,000,000` 64-byte particles — `128 MB`, well beyond L2/L3 — with 9 fields: `x, y, z, vx, vy, vz, mass: f64`, `charge: f32`, `flags: u32`; 250 single-threaded 3D position-drift steps touching only `x, y, z, vx, vy, vz`; ~1.98 s for idiomatic `Rust-safe` `Vec<Particle>` AoS, ~1.10 s for `Rust-best` manual SoA in safe Rust, ~0.98 s for KS `@soa` with the identical loop).
-- **Problem 17 (`float-reduce`):** `131072 16000` (`131,072`-element `f64` dot product + sum of squares over `16,000` iterations, `16,384`-element chunks, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr, normalized output rounded to 9 decimal places / `< 1e-9` relative tolerance; ~1.98–2.00 s for idiomatic `Rust-safe` 1t, ~0.43 s for `Rust-best` 1t [100% safe manual 8-way accumulators + `f64::mul_add`], ~0.44 s for KS `@relaxed` 1t).
+- **Problem 17 (`float-reduce`):** `131072 16000` (`131,072`-element `f64` dot product + sum of squares over `16,000` iterations, `16,384`-element chunks, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr, normalized output rounded to 9 decimal places / `< 1e-9` relative tolerance; ~1.98–2.00 s for idiomatic `Rust-safe` 1t, ~0.43 s for `Rust-best` 1t [100% safe manual 8-way accumulators + `f64::mul_add`], ~0.44 s for KS `@fast_math` 1t).
 
 ## 6. Stage-2 Gate Summary (latest recorded numbers)
 
@@ -98,7 +98,7 @@ Multi-thread policy: from `791f037` onward, multi-thread runs use **6 threads** 
 | # | Problem | 1t x-Rust | 1t Commit | 6t x-Rust (or prior 8t) | MT Commit | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | n-body | **0.8414×** | `9c9481f` | — | — | `<0.9×` floor (1t) |
-| 2 | spectral-norm *(edge: `@relaxed`)* | **1.5961×** | `010d29f` | 1.3278× (6t NOISY) | `010d29f` | **PASS `>= 1.1×` edge target** (clean σ 1.0%/1.0%; 1.23× faster than `Rust-best`) |
+| 2 | spectral-norm *(edge: `@fast_math`)* | **1.5961×** | `010d29f` | 1.3278× (6t NOISY) | `010d29f` | **PASS `>= 1.1×` edge target** (clean σ 1.0%/1.0%; 1.23× faster than `Rust-best`) |
 | 3 | fannkuch-redux | 1.1676× | `41c5dcf` | 0.9584× (8t) | `41c5dcf` | OK |
 | 4 | k-nucleotide | 1.0395× | `9c9481f` | — | — | OK |
 | 5 | fasta-revcomp | 0.9934× | `9c9481f` | — | — | OK |
@@ -113,6 +113,6 @@ Multi-thread policy: from `791f037` onward, multi-thread runs use **6 threads** 
 | 14 | arc-contention | 1.0057× | `f2f3620` | 1.0302× (8t) | `f2f3620` | OK |
 | 15 | struct-buffers *(edge: aliasing)* | **1.5831×** | `717aea1` | **1.1097×** (6t) | `717aea1` | **PASS `>= 1.1×` edge target** (clean σ 1.9%/2.9%; faster than `Rust-best`) |
 | 16 | particles *(edge: `@soa`)* | **2.0216×** | `2e8bf36`* | — | — | **PASS `>= 1.1×` edge target** (1t clean σ 2.1%/1.8%; faster than manual-SoA `Rust-best` `1.101 s` vs KS `0.977 s` = `1.13×`) |
-| 17 | float-reduce *(edge: `@relaxed`)* | **4.5741×** | `010d29f` | **4.2694×** (6t) | `010d29f`* | **PASS `>= 1.1×` edge target** (1t clean σ 2.8%/1.2%; with `mul_add` `Rust-best` 0.425 s vs KS 0.438 s = `0.97×`) |
+| 17 | float-reduce *(edge: `@fast_math`)* | **4.5741×** | `010d29f` | **4.2694×** (6t) | `010d29f`* | **PASS `>= 1.1×` edge target** (1t clean σ 2.8%/1.2%; with `mul_add` `Rust-best` 0.425 s vs KS 0.438 s = `0.97×`) |
 
 - **Stage-3 edge problems measured so far (5 clean 1t verdicts):** Problem 15 (`1.5831×`), Problem 2 (`1.5961×`), Problem 7 (`1.0132×`, `<1.1×` edge target vs BG #4 `F64x8`), Problem 16 (`2.0216×`), Problem 17 (`4.5741×`) -> **edge geomean `1.8830×`** (`1.5083×` without `#17`; target `>= 1.20×`). *(`2e8bf36`* = Stage 3.4a working tree on top of `2e8bf36`, committed immediately after bench.)*

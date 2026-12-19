@@ -31,6 +31,7 @@ use ks_syntax::{Module, ParamConv, Span};
 use crate::hir::*;
 
 pub use self::modules::SourceModule;
+pub use self::prelude::{prelude_files, prelude_source};
 use self::modules::PRELUDE_MOD;
 use self::mono::MonoContext;
 

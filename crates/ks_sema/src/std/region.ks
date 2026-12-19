@@ -138,7 +138,7 @@ impl Region {
         cloned
     }
 
-    pub fn set[T](inout self, id: RegionId[T], sink val: T) {
+    pub fn set[T](inout self, id: RegionId[T], move val: T) {
         __mem_write[T](id.ptr, 0usize, move val)
     }
 
@@ -180,7 +180,7 @@ impl[T] RegionBox[T] {
         Ptr[T].from_addr(self.ptr)
     }
 
-    pub fn set(inout self, sink val: T) {
+    pub fn set(inout self, move val: T) {
         __mem_write[T](self.ptr, 0usize, move val)
     }
 }

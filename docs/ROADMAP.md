@@ -12,7 +12,7 @@ Status: draft v0, 2026-12-17 (updated 2026-12-18). There are seven stages (0–6
 - **Gate (`docs/BENCH.md`):** problems 1–4 and 8 build and run in `Rust-safe` and `Rust-best`, outputs match, and CSV results are written. No KS-Lang yet.
 
 ### Stage 1: Minimal language plus native LLVM
-- Integers, floats and `bool`; functions; `type` structs; `enum` and `match`; arrays and slices; control flow; monomorphized generics; value semantics with `let`/`inout`/`sink` and the call-site marks; `panic=abort`; native executables.
+- Integers, floats and `bool`; functions; `type` structs; `enum` and `match`; arrays and slices; control flow; monomorphized generics; value semantics with `let`/`inout`/`move` and the call-site marks; `panic=abort`; native executables.
 - Memory-model *rules* apply from stage 1. Code written now must not use rules that change later; only the full checker waits for stage 2.
 - The `Io` trait with `BlockingIo` (`start` runs inline, `start_concurrent` uses a thread pool), as the async benchmark baseline. Check whether misuse of `start` vs `start_concurrent` can be caught at compile time (SPEC §9).
 - **Gate target (`docs/BENCH.md`):** problems 1–4 (n-body, spectral-norm, fannkuch-redux, mandelbrot) are **each ≥ 0.9× Rust-safe**.
@@ -27,7 +27,7 @@ Status: draft v0, 2026-12-17 (updated 2026-12-18). There are seven stages (0–6
 Prove KS-Lang's runtime speed edges over idiomatic safe Rust before widening stdlib scope:
 - **3.1 Aliasing:** pointer provenance, proven-exclusive scoped `!alias.scope`/`!noalias` on owned `List` parameters and struct-field `List` buffers (problem 15 `struct-buffers`).
 - **3.2 Hidden-copy audit:** systematically audit and eliminate avoidable aggregate copies in hot loops, with IR regression tests.
-- **3.3 Relaxed float + `vector for`:** `@relaxed` fast-math (`reassoc contract`) and guaranteed `vector for` with problems 1 (`n-body`), 2 (`spectral-norm`), 7 (`mandelbrot`), and new problem 17 (`float-reduce`).
+- **3.3 Relaxed float + `vector for`:** `@fast_math` (`reassoc contract`) and guaranteed `vector for` with problems 1 (`n-body`), 2 (`spectral-norm`), 7 (`mandelbrot`), and new problem 17 (`float-reduce`).
 - **3.4 `@soa`:** struct-of-arrays layout transform with new problem 16 (`particles`).
 - **3.5 Region multi-thread — DONE (2026-12-19):** per-worker lexical regions (`par for` / `task_group` / `thread_scope`), read-only outer region views, `E0033`/`E0035` static safety, direct-address `RegionId[T]` (`Region.alloc_id`/`get`/`set`), mask-aligned `bump_alloc` with cold non-inlined `bump_alloc_slow`, and recursive-type cycle guards. Fair per-node Problem 10 (`binary-trees`) measures **`1.1338×`** 1t (KS `2.023 s` vs `Rust-safe` `2.294 s`, pinned, σ `4.1%`, byte-exact) / **`1.1586×`** 6t (noisy, σ `6.3%`/`7.9%`). Open item for later: small-struct (`<= 16 B`) returns still use hidden `sret` pointers instead of registers. `Region.reset()` and a `mimalloc`-style global allocator remain deferred until a Stage 4 workload shows large-chunk contention.
 - **3.6 Floor fixes + bounds checks:** bring problems 9 (`par-sort`) and 11 (`graph-bfs`, currently `0.89×`) above `0.90×` Rust-safe, plus guaranteed bounds-check elimination where a loop range proves the index in range.
@@ -38,7 +38,7 @@ Prove KS-Lang's runtime speed edges over idiomatic safe Rust before widening std
 Only the standard library needed to build three real programs, in order, followed by the first evented async backend:
 - **4.0 Explainability + partial moves + `ksc fix` (after the Stage 3 verdict, before 4.1):** a performance explanation report (for example `ksc build --why-slow`: where vectorization failed, where hidden copies remain, which bounds checks were kept and why), machine-readable JSON diagnostics with fix suggestions, Coming from Rust errors with exact rewrites + `ksc fix` (auto-rewrite of Rust-habit forms such as `let mut`, `;`, `::`, `<T>`, `&mut`), and the fix for partial field moves out of owned structs (which currently deep-copy via `Copyable.copy`).
 - **4.1 JSON parser:** real-world UTF-8 / parsing workload, including SIMD UTF-8 validation (Stage 2 leftover).
-- **4.2 Image processing:** CLI filters on image files (not a viewer) — comes second as the most direct real-program test of the Stage 3 edges (`vector for`, `@soa`, `@relaxed`).
+- **4.2 Image processing:** CLI filters on image files (not a viewer) — comes second as the most direct real-program test of the Stage 3 edges (`vector for`, `@soa`, `@fast_math`).
 - **Before 4.3:** `Condvar` and channels (deferred from Stage 2 M6).
 - **4.3 HTTP server (`BlockingIo` + threads):** judged against an idiomatic Rust `std` synchronous server. Every I/O call goes through an `io: Io` parameter so 4.4 can swap the backend without rewriting the server.
 - **4.4 Async (first evented `Io` backend):** `IocpIo` (Windows IOCP first; later backends unscheduled), measured on the same 4.3 HTTP server (`BlockingIo` vs `IocpIo`, plus a `tokio` Rust async reference). Last because it is a compiler feature and the riskiest item.
@@ -62,13 +62,13 @@ Canonical problem definitions, baselines, and gates live in `docs/BENCH.md`. Cur
 
 | # | Benchmark | Measures | Stage | Group |
 |---|---|---|---|---|
-| 1 | n-body | float math, small structs | 1 / 3.3 | general / edge (`@relaxed` + `vector for`) |
-| 2 | spectral-norm | float loops | 1 / 2 / 3.3 | general / edge (`@relaxed` + `vector for`) |
+| 1 | n-body | float math, small structs | 1 / 3.3 | general / edge (`@fast_math` + `vector for`) |
+| 2 | spectral-norm | float loops | 1 / 2 / 3.3 | general / edge (`@fast_math` + `vector for`) |
 | 3 | fannkuch-redux | integer arrays, permutations | 1 / 2 | general |
 | 4 | k-nucleotide | hash maps, strings | 2 | general |
 | 5 | fasta + reverse-complement | byte streams, I/O | 2 | general |
 | 6 | JSON parse + validate | UTF-8 validation, branches | 2 | general |
-| 7 | mandelbrot | SIMD, bit output | 2 / 3.3 | general / edge (`@relaxed` + `vector for`) |
+| 7 | mandelbrot | SIMD, bit output | 2 / 3.3 | general / edge (`@fast_math` + `vector for`) |
 | 8 | matrix multiply (dense f64) | cache, data parallel | 2 | general (no special target) |
 | 9 | parallel sort / histogram | multicore | 2 / 3.6 | general |
 | 10 | binary-trees | many small allocations (`region`) | 2 / 3.5 | general |
@@ -78,7 +78,7 @@ Canonical problem definitions, baselines, and gates live in `docs/BENCH.md`. Cur
 | 14 | `Arc` clone/drop contention | atomic refcount traffic | 2 | general |
 | 15 | `struct-buffers` | 9 owned `List[f64]` fields in `&mut self` | 3.1 | edge (aliasing) |
 | 16 | `particles` | `@soa` layout transform | 3.4 | edge (`@soa`) |
-| 17 | `float-reduce` | `@relaxed` + `vector for` FP reduction | 3.3 | edge (`@relaxed` + `vector for`) |
+| 17 | `float-reduce` | `@fast_math` + `vector for` FP reduction | 3.3 | edge (`@fast_math` + `vector for`) |
 
 ## Measurement rules
 

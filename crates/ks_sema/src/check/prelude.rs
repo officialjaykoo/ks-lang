@@ -1,34 +1,35 @@
+pub const PRELUDE_FILES: &[(&str, &str)] = &[
+    ("std/core.ks", include_str!("../std/core.ks")),
+    ("std/box.ks", include_str!("../std/box.ks")),
+    ("std/list.ks", include_str!("../std/list.ks")),
+    ("std/bytes_string.ks", include_str!("../std/bytes_string.ks")),
+    ("std/map_set.ks", include_str!("../std/map_set.ks")),
+    ("std/iter.ks", include_str!("../std/iter.ks")),
+    ("std/iter_containers.ks", include_str!("../std/iter_containers.ks")),
+    ("std/sort.ks", include_str!("../std/sort.ks")),
+    ("std/sort_simd.ks", include_str!("../std/sort_simd.ks")),
+    ("std/fmt.ks", include_str!("../std/fmt.ks")),
+    ("std/sync.ks", include_str!("../std/sync.ks")),
+    ("std/rc.ks", include_str!("../std/rc.ks")),
+    ("std/region.ks", include_str!("../std/region.ks")),
+    ("std/pool.ks", include_str!("../std/pool.ks")),
+];
+
+/// Returns the individual `(name, source)` entries that make up the builtin prelude.
+pub fn prelude_files() -> &'static [(&'static str, &'static str)] {
+    PRELUDE_FILES
+}
+
 /// Built-in prelude parsed as ordinary KS-Lang generic types, enums, traits, and impl blocks.
 /// Only `Some`, `None`, `Ok`, `Err` may be written unqualified in expressions and patterns.
-pub(super) fn prelude_source() -> String {
+pub fn prelude_source() -> String {
     let mut out = String::new();
-    out.push_str(include_str!("../std/core.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/box.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/list.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/bytes_string.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/map_set.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/iter.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/iter_containers.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/sort.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/sort_simd.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/fmt.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/sync.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/rc.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/region.ks"));
-    out.push('\n');
-    out.push_str(include_str!("../std/pool.ks"));
+    for (idx, (_, src)) in PRELUDE_FILES.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        out.push_str(src);
+    }
     out
 }
 
