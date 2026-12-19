@@ -446,10 +446,8 @@ fn main() {
     let ast = ks_syntax::parse(src).expect("parse matmul kernel");
     let hir = ks_sema::check_module(&ast).expect("sema matmul kernel");
 
-    // 1. Unoptimized IR: locate the real `__par_kernel_<par_id>` function (`par_id` is
-    //    `mono.structs.len()`) and verify it has a loop-versioning guard, an unchecked
-    //    fast inner loop (`for.fast` .. `for.slow` has zero `llvm.trap`), and a checked
-    //    `for.slow` fallback.
+    // 1. Unoptimized IR: nested `for j in 0..bs` inside `for k` must NOT be versioned
+    //    (duplicating the inner loop inside `for k` bloats IR and regresses matmul by ~11-12%).
     let unopt_ir =
         ks_codegen::emit_unoptimized_ir(&hir, "bce_matmul_unopt").expect("emit unopt IR");
     let (unopt_name, unopt_kernel) = find_fn_by_prefix(&unopt_ir, "__par_kernel_")
@@ -460,25 +458,8 @@ fn main() {
             )
         });
     assert!(
-        unopt_kernel.contains("lv.guard")
-            && unopt_kernel.contains("for.fast:")
-            && unopt_kernel.contains("for.slow:"),
-        "expected loop-versioning guard (`lv.guard`, `for.fast`, `for.slow`) inside `{unopt_name}`:\n{unopt_kernel}"
-    );
-    let fast_start = unopt_kernel.find("for.fast:").unwrap();
-    let slow_start = unopt_kernel[fast_start..]
-        .find("for.slow:")
-        .map(|i| fast_start + i)
-        .unwrap();
-    let fast_ir = &unopt_kernel[fast_start..slow_start];
-    let slow_ir = &unopt_kernel[slow_start..];
-    assert!(
-        !fast_ir.contains("llvm.trap"),
-        "versioned fast loop inside `{unopt_name}` still emitted `llvm.trap`:\n{fast_ir}"
-    );
-    assert!(
-        slow_ir.contains("llvm.trap"),
-        "versioned slow fallback inside `{unopt_name}` must retain `llvm.trap`:\n{slow_ir}"
+        !unopt_kernel.contains("for.fast:") && !unopt_kernel.contains("for.slow:"),
+        "nested inner loop inside `{unopt_name}` should not be versioned:\n{unopt_kernel}"
     );
 
     // 2. Optimized O3 IR: assert vectorization inside the matmul kernel function itself
@@ -503,6 +484,80 @@ fn main() {
     assert!(
         has_vec_fp,
         "expected vectorized `<N x double>` fmul/fadd/fma inside `{opt_name}`:\n{opt_kernel}"
+    );
+}
+
+#[test]
+fn loop_versioning_standalone_row_axpy_guards_and_vectorizes() {
+    let src = r#"
+fn matmul_row_axpy(
+    inout c_band: SliceMut[f64],
+    b_s: Slice[f64],
+    a_ik: f64,
+    c_off: usize,
+    b_off: usize,
+    bs: usize,
+) {
+    for j in 0usize..bs {
+        c_band[c_off + j] += a_ik * b_s[b_off + j]
+    }
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    let args = io.args()
+    let bs = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(64usize) } else { 64usize }
+    let c_off = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(0usize) } else { 0usize }
+    let b_off = if args.len() > 3usize { args[3usize].try_parse_usize().unwrap_or(0usize) } else { 0usize }
+    var c = List[f64].filled(256usize, 1.0)
+    let b = List[f64].filled(256usize, 2.0)
+    var cm = c.as_slice_mut()
+    matmul_row_axpy(&cm, b.as_slice(), 3.0, c_off, b_off, bs)
+    io.println(f"{c[c_off]:.1}".to_string().as_str())
+}
+"#;
+    let ast = ks_syntax::parse(src).expect("parse matmul_row_axpy");
+    let hir = ks_sema::check_module(&ast).expect("sema matmul_row_axpy");
+
+    // 1. Unoptimized IR: top-level innermost loop gets `lv.guard`, unchecked `for.fast`,
+    //    and checked `for.slow`.
+    let unopt_ir =
+        ks_codegen::emit_unoptimized_ir(&hir, "bce_axpy_unopt").expect("emit unopt IR");
+    let fn_ir = extract_fn_ir(&unopt_ir, "matmul_row_axpy");
+    assert!(
+        fn_ir.contains("lv.guard") && fn_ir.contains("for.fast:") && fn_ir.contains("for.slow:"),
+        "expected loop-versioning guard (`lv.guard`, `for.fast`, `for.slow`) inside `matmul_row_axpy`:\n{fn_ir}"
+    );
+    let fast_start = fn_ir.find("for.fast:").unwrap();
+    let slow_start = fn_ir[fast_start..]
+        .find("for.slow:")
+        .map(|i| fast_start + i)
+        .unwrap();
+    assert!(
+        !fn_ir[fast_start..slow_start].contains("llvm.trap"),
+        "versioned fast loop inside `matmul_row_axpy` still emitted `llvm.trap`"
+    );
+    assert!(
+        fn_ir[slow_start..].contains("llvm.trap"),
+        "versioned slow fallback inside `matmul_row_axpy` must retain `llvm.trap`"
+    );
+
+    // 2. Optimized O3 IR: vectorizes inside `matmul_row_axpy` (or `__ks_main` / `main` if inlined).
+    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&hir, "bce_axpy_vec", true)
+        .expect("emit O3 IR");
+    let (opt_name, opt_fn) = extract_fn_ir_opt(&opt_ir, "matmul_row_axpy")
+        .map(|s| ("matmul_row_axpy", s))
+        .or_else(|| extract_fn_ir_opt(&opt_ir, "__ks_main").map(|s| ("__ks_main", s)))
+        .unwrap_or_else(|| ("main", extract_fn_ir(&opt_ir, "main")));
+    let has_vec_fp = opt_fn.lines().any(|line| {
+        (line.contains("fmul ") || line.contains("fadd ") || line.contains("llvm.fmuladd.v"))
+            && (line.contains("<4 x double>")
+                || line.contains("<2 x double>")
+                || line.contains("<8 x double>"))
+    });
+    assert!(
+        has_vec_fp,
+        "expected vectorized `<N x double>` fmul/fadd/fma inside `{opt_name}`:\n{opt_fn}"
     );
 }
 

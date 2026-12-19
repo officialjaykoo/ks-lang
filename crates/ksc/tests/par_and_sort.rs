@@ -476,6 +476,44 @@ fn main() {
 }
 
 #[test]
+fn par_for_chunks_mut_32_bands_splits_and_computes_correctly() {
+    let out = run_ks(
+        "par_chunks_mut_32_bands",
+        r#"
+fn main() {
+    par_set_threads(4usize)
+    assert(par_num_threads() == 4usize)
+
+    // 32 bands of 64 elements (matching matmul n=2048, bs=64): verify every band is
+    // visited once with exact chunk length 64 and disjoint writes produce exact values,
+    // without depending on OS thread scheduling, core count, or CPU affinity.
+    var buf = List[i64].filled(32usize * 64usize, -1)
+    var band_lens: Array[usize, 32] = Array.filled(0usize)
+    let bands_done = AtomicI64.new(0)
+
+    par for(grain: 1) (bi, band) in buf.chunks_mut(64usize) {
+        let _ = bands_done.fetch_add(1, Ordering.SeqCst)
+        band_lens[bi] = band.len()
+        for j in 0usize..band.len() {
+            band[j] = (bi * 1000usize + j).to_i64()
+        }
+    }
+
+    assert(bands_done.load(Ordering.SeqCst) == 32)
+    for bi in 0usize..32usize {
+        assert(band_lens[bi] == 64usize)
+        for j in 0usize..64usize {
+            assert(buf[bi * 64usize + j] == (bi * 1000usize + j).to_i64())
+        }
+    }
+    BlockingIo.new().println("chunks-32-ok")
+}
+"#,
+    );
+    assert_eq!(out.trim(), "chunks-32-ok");
+}
+
+#[test]
 fn std_sort_unstable_and_stable_correctness_and_stability() {
     let out = run_ks(
         "std_sort_suite",

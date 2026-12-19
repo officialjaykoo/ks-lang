@@ -359,7 +359,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.bounds_env
             .record_for_bound(var_local, start, end, &body_inv, self.hir);
 
+        // Restrict loop versioning to top-level innermost counted loops (`loop_stack.is_empty()`):
+        // versioning a loop nested inside an outer loop (such as matmul's `for j in 0..bs` inside
+        // `for k`) inserts a per-outer-iteration guard + `for.fast`/`for.slow` CFG diamond and
+        // duplicates the inner loop inside the outer loop, bloating IR and blocking outer-loop
+        // unrolling/LICM (~11-12% slowdown on matmul n=2048).
         let version_guards = if start.ty == Ty::Usize
+            && self.loop_stack.is_empty()
             && !block_has_nested_loop(body)
             && count_block_nodes(body) <= MAX_VERSION_BODY_NODES
         {
