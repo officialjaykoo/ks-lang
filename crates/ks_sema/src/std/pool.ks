@@ -37,7 +37,7 @@ impl[T] Eq for Handle[T] {
 
 impl[T] Hash for Handle[T] {
     fn hash(self) -> u64 {
-        let combined = self.idx.to_u64().shl(32u64).bit_or(self.gen.to_u64())
+        let combined = self.idx.to_u64().shl(32u64).bit_or(self.gen.to_u64());
         __hash_mix_u64(combined)
     }
 }
@@ -73,8 +73,8 @@ impl[T] Pool[T] {
         if cap == 0usize {
             return Pool[T].new()
         }
-        let mp = __mem_alloc[PoolMeta](cap)
-        let dp = __mem_alloc[T](cap)
+        let mp = __mem_alloc[PoolMeta](cap);
+        let dp = __mem_alloc[T](cap);
         Pool[T](
             meta_ptr: mp,
             data_ptr: dp,
@@ -98,37 +98,37 @@ impl[T] Pool[T] {
     }
 
     fn grow(inout self) {
-        let new_cap = if self.cap == 0usize { 64usize } else { self.cap * 2usize }
+        let new_cap = if self.cap == 0usize { 64usize } else { self.cap * 2usize };
         if self.cap == 0usize {
-            self.meta_ptr = __mem_alloc[PoolMeta](new_cap)
-            self.data_ptr = __mem_alloc[T](new_cap)
+            self.meta_ptr = __mem_alloc[PoolMeta](new_cap);
+            self.data_ptr = __mem_alloc[T](new_cap);
         } else {
-            self.meta_ptr = __mem_realloc[PoolMeta](self.meta_ptr, self.cap, new_cap)
-            self.data_ptr = __mem_realloc[T](self.data_ptr, self.cap, new_cap)
+            self.meta_ptr = __mem_realloc[PoolMeta](self.meta_ptr, self.cap, new_cap);
+            self.data_ptr = __mem_realloc[T](self.data_ptr, self.cap, new_cap);
         }
-        self.cap = new_cap
+        self.cap = new_cap;
     }
 
     pub fn insert(inout self, sink val: T) -> Handle[T] {
         if self.free_head != 4294967295u32 {
-            let slot_idx = self.free_head.to_usize()
-            let meta = __mem_read[PoolMeta](self.meta_ptr, slot_idx)
-            self.free_head = meta.next_free
-            let new_meta = PoolMeta(gen: meta.gen, occupied: 1u8, next_free: 4294967295u32)
-            __mem_write[PoolMeta](self.meta_ptr, slot_idx, move new_meta)
-            __mem_write[T](self.data_ptr, slot_idx, move val)
-            self.live += 1usize
+            let slot_idx = self.free_head.to_usize();
+            let meta = __mem_read[PoolMeta](self.meta_ptr, slot_idx);
+            self.free_head = meta.next_free;
+            let new_meta = PoolMeta(gen: meta.gen, occupied: 1u8, next_free: 4294967295u32);
+            __mem_write[PoolMeta](self.meta_ptr, slot_idx, move new_meta);
+            __mem_write[T](self.data_ptr, slot_idx, move val);
+            self.live += 1usize;
             return Handle[T](idx: slot_idx.wrapping_to_u32(), gen: meta.gen)
         }
         if self.len == self.cap {
             self.grow()
         }
-        let slot_idx = self.len
-        self.len += 1usize
-        let m = PoolMeta(gen: 1u32, occupied: 1u8, next_free: 4294967295u32)
-        __mem_write[PoolMeta](self.meta_ptr, slot_idx, move m)
-        __mem_write[T](self.data_ptr, slot_idx, move val)
-        self.live += 1usize
+        let slot_idx = self.len;
+        self.len += 1usize;
+        let m = PoolMeta(gen: 1u32, occupied: 1u8, next_free: 4294967295u32);
+        __mem_write[PoolMeta](self.meta_ptr, slot_idx, move m);
+        __mem_write[T](self.data_ptr, slot_idx, move val);
+        self.live += 1usize;
         Handle[T](idx: slot_idx.wrapping_to_u32(), gen: 1u32)
     }
 
@@ -136,11 +136,11 @@ impl[T] Pool[T] {
         if h.gen == 0u32 {
             return false
         }
-        let i = h.idx.to_usize()
+        let i = h.idx.to_usize();
         if i >= self.len {
             return false
         }
-        let m = __mem_read[PoolMeta](self.meta_ptr, i)
+        let m = __mem_read[PoolMeta](self.meta_ptr, i);
         m.occupied != 0u8 && m.gen == h.gen
     }
 
@@ -148,17 +148,17 @@ impl[T] Pool[T] {
         if !self.is_alive(h) {
             return None
         }
-        let i = h.idx.to_usize()
-        let m = __mem_read[PoolMeta](self.meta_ptr, i)
-        let val = __mem_read[T](self.data_ptr, i)
-        var next_gen = m.gen + 1u32
+        let i = h.idx.to_usize();
+        let m = __mem_read[PoolMeta](self.meta_ptr, i);
+        let val = __mem_read[T](self.data_ptr, i);
+        let mut next_gen = m.gen + 1u32;
         if next_gen == 0u32 {
-            next_gen = 1u32
+            next_gen = 1u32;
         }
-        let updated = PoolMeta(gen: next_gen, occupied: 0u8, next_free: self.free_head)
-        __mem_write[PoolMeta](self.meta_ptr, i, move updated)
-        self.free_head = h.idx
-        self.live -= 1usize
+        let updated = PoolMeta(gen: next_gen, occupied: 0u8, next_free: self.free_head);
+        __mem_write[PoolMeta](self.meta_ptr, i, move updated);
+        self.free_head = h.idx;
+        self.live -= 1usize;
         Some(val)
     }
 
@@ -166,9 +166,9 @@ impl[T] Pool[T] {
         if !self.is_alive(h) {
             return false
         }
-        let i = h.idx.to_usize()
-        __mem_drop_in_place[T](self.data_ptr, i)
-        __mem_write[T](self.data_ptr, i, move val)
+        let i = h.idx.to_usize();
+        __mem_drop_in_place[T](self.data_ptr, i);
+        __mem_write[T](self.data_ptr, i, move val);
         true
     }
 
@@ -186,10 +186,10 @@ impl[T: Copyable] Pool[T] {
         if !self.is_alive(h) {
             return None
         }
-        let i = h.idx.to_usize()
-        let v = __mem_read[T](self.data_ptr, i)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
+        let i = h.idx.to_usize();
+        let v = __mem_read[T](self.data_ptr, i);
+        let cloned = v.copy();
+        __mem_forget[T](move v);
         Some(cloned)
     }
 }
@@ -197,22 +197,22 @@ impl[T: Copyable] Pool[T] {
 impl[T] Drop for Pool[T] {
     fn drop(inout self) {
         if self.cap > 0usize {
-            var i: usize = 0usize
+            let mut i: usize = 0usize;
             while i < self.len {
-                let m = __mem_read[PoolMeta](self.meta_ptr, i)
+                let m = __mem_read[PoolMeta](self.meta_ptr, i);
                 if m.occupied != 0u8 {
                     __mem_drop_in_place[T](self.data_ptr, i)
                 }
-                i += 1usize
+                i += 1usize;
             }
-            __mem_dealloc[PoolMeta](self.meta_ptr, self.cap)
-            __mem_dealloc[T](self.data_ptr, self.cap)
-            self.meta_ptr = 0usize
-            self.data_ptr = 0usize
-            self.len = 0usize
-            self.cap = 0usize
-            self.live = 0usize
-            self.free_head = 4294967295u32
+            __mem_dealloc[PoolMeta](self.meta_ptr, self.cap);
+            __mem_dealloc[T](self.data_ptr, self.cap);
+            self.meta_ptr = 0usize;
+            self.data_ptr = 0usize;
+            self.len = 0usize;
+            self.cap = 0usize;
+            self.live = 0usize;
+            self.free_head = 4294967295u32;
         }
     }
 }

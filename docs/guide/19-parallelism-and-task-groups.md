@@ -13,16 +13,16 @@ KS-Lang includes a lazily started, Chase-Lev work-stealing thread pool shared by
 
 ```ks
 fn main() {
-    par_set_threads(4usize)
+    par_set_threads(4usize);
 
-    var squares: Array[i64, 256] = Array.filled(0)
+    let mut squares: Array[i64, 256] = Array.filled(0);
     par for(grain: 32) i in 0..256 {
-        let v = i.to_i64()
-        squares[i] = v * v
+        let v = i.to_i64();
+        squares[i] = v * v;
     }
 
-    assert(squares[0] == 0)
-    assert(squares[10] == 100)
+    assert(squares[0] == 0);
+    assert(squares[10] == 100);
     assert(squares[255] == 65025)
 }
 ```
@@ -37,22 +37,22 @@ When each parallel iteration owns a contiguous mutable slice of a `var` / `inout
 
 ```ks
 fn main() {
-    par_set_threads(4usize)
+    par_set_threads(4usize);
 
-    var xs = List[i64].with_capacity(8usize)
+    let mut xs = List[i64].with_capacity(8usize);
     for i in 0..8 {
         xs.push(8 - i)
     }
 
-    let offs: Array[usize, 3] = [0usize, 4usize, 8usize]
+    let offs: Array[usize, 3] = [0usize, 4usize, 8usize];
     par for(grain: 1) (b, bucket) in xs.split_at_offsets_mut(offs) {
-        bucket.sort_unstable()
+        bucket.sort_unstable();
         if b == 0usize {
             assert(bucket[0usize] == 5)
         }
     }
 
-    assert(xs[0usize] == 5 && xs[3usize] == 8)
+    assert(xs[0usize] == 5 && xs[3usize] == 8);
     assert(xs[4usize] == 1 && xs[7usize] == 4)
 }
 ```
@@ -65,23 +65,23 @@ Built-in associative ops are `+`, `*`, `min`, and `max`, or you can supply any a
 
 ```ks
 fn main() {
-    var xs = List[i64].with_capacity(1000usize)
+    let mut xs = List[i64].with_capacity(1000usize);
     for i in 1..1001 {
         xs.push(i)
     }
 
     let total = par for x in xs.as_slice() reduce(+: 0) {
         x
-    }
+    };
     let hi = par for x in xs reduce(max: 0) {
         x
-    }
+    };
     let fact = par for i in 1..11 reduce(fn(a: i64, b: i64) -> i64 { a * b }: 1) {
         i
-    }
+    };
 
-    assert(total == 500500)
-    assert(hi == 1000)
+    assert(total == 500500);
+    assert(hi == 1000);
     assert(fact == 3628800)
 }
 ```
@@ -94,13 +94,13 @@ fn main() {
 
 ```ks
 fn main() {
-    let total = AtomicI64.new(0)
+    let total = AtomicI64.new(0);
 
     task_group g {
         for i in 1..9 {
-            let v = i
+            let v = i;
             g.start(fn[move v]() {
-                let _ = total.fetch_add(v * v, Ordering.Relaxed)
+                let _ = total.fetch_add(v * v, Ordering.Relaxed);
             })
         }
     }

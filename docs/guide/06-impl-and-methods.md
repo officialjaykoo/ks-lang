@@ -23,8 +23,8 @@ impl Point {
     }
 
     fn translate(inout self, dx: i64, dy: i64) {
-        self.x += dx
-        self.y += dy
+        self.x += dx;
+        self.y += dy;
     }
 
     fn into_sum(sink self) -> i64 {
@@ -34,11 +34,11 @@ impl Point {
 
 @test
 fn test_methods() {
-    var p = Point.new(2, 3)
-    p.translate(4, 5)
-    assert(p.sum() == 14)
+    let mut p = Point.new(2, 3);
+    p.translate(4, 5);
+    assert(p.sum() == 14);
 
-    let total = p.into_sum()
+    let total = p.into_sum();
     assert(total == 14)
 }
 ```

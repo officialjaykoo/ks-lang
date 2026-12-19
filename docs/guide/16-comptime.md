@@ -12,37 +12,37 @@ Any pure function (arithmetic, control flow, arrays, structs, enums, tuples, `in
 
 ```ks
 fn factorial(n: i64) -> i64 {
-    var acc = 1
-    var i = 2
+    let mut acc = 1;
+    let mut i = 2;
     while i <= n {
-        acc *= i
-        i += 1
+        acc *= i;
+        i += 1;
     }
     acc
 }
 
-comptime let TABLE_LEN: usize = 5usize
-comptime let FACT6: i64 = factorial(6)
+comptime let TABLE_LEN: usize = 5usize;
+comptime let FACT6: i64 = factorial(6);
 
 comptime {
-    assert(FACT6 == 720)
+    assert(FACT6 == 720);
     assert(TABLE_LEN > 0usize)
 }
 
 @test
 fn test_comptime_constants_and_blocks() {
-    assert(FACT6 == 720)
+    assert(FACT6 == 720);
     let sum = comptime {
-        var s = 0
+        let mut s = 0;
         for i in 1..11 {
-            s += i
+            s += i;
         }
         s
-    }
-    assert(sum == 55)
+    };
+    assert(sum == 55);
 
     // Array sizes can use comptime constants and expressions
-    var buf: Array[i64, TABLE_LEN + 3usize] = Array.filled(1)
+    let mut buf: Array[i64, TABLE_LEN + 3usize] = Array.filled(1);
     assert(buf[7usize] == 1)
 }
 ```
@@ -66,9 +66,9 @@ impl[T, comptime N: usize] Ring[T, N] {
 }
 
 fn dot[comptime N: usize](a: Array[i64, N], b: Array[i64, N]) -> i64 {
-    var s = 0
+    let mut s = 0;
     for i in 0..N {
-        s += a[i] * b[i]
+        s += a[i] * b[i];
     }
     s
 }
@@ -86,14 +86,14 @@ fn apply_mode(comptime mul: bool, comptime k: i64, x: i64) -> i64 {
 
 @test
 fn test_comptime_specialization() {
-    let r = Ring[i64, 4](data: [1, 2, 3, 4])
-    assert(r.capacity() == 4usize)
+    let r = Ring[i64, 4](data: [1, 2, 3, 4]);
+    assert(r.capacity() == 4usize);
 
-    let a: Array[i64, 3] = [2, 3, 4]
-    let b: Array[i64, 3] = [10, 20, 30]
-    assert(dot(a, b) == 200)
+    let a: Array[i64, 3] = [2, 3, 4];
+    let b: Array[i64, 3] = [10, 20, 30];
+    assert(dot(a, b) == 200);
 
-    assert(apply_mode(true, 4, 7) == 28)
+    assert(apply_mode(true, 4, 7) == 28);
     assert(apply_mode(false, 4, 7) == 11)
 }
 ```

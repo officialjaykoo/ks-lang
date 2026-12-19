@@ -59,9 +59,9 @@ type NamedItem {
 fn update_positions(inout ps: List[Particle], dt: f64, depth: i64) -> f64 {
     for m in ps.iter_mut() {
         m.with_mut(fn(inout p) {
-            p.x += p.vx * dt
-            p.y += p.vy * dt
-            p.z += p.vz * dt
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.z += p.vz * dt;
         })
     }
     if depth > 1 {
@@ -72,9 +72,9 @@ fn update_positions(inout ps: List[Particle], dt: f64, depth: i64) -> f64 {
 
 fn main() {
     // 1. Basic push, len, field read/write, value semantics
-    var ps = List[Particle].with_capacity(64usize)
+    let mut ps = List[Particle].with_capacity(64usize);
     for i in 0usize..64usize {
-        let f = i.to_f64()
+        let f = i.to_f64();
         ps.push(Particle(
             x: f,
             y: f * 2.0,
@@ -86,13 +86,13 @@ fn main() {
             flags: i.to_u32(),
         ))
     }
-    assert(ps.len() == 64usize)
-    assert(ps.capacity() >= 64usize)
+    assert(ps.len() == 64usize);
+    assert(ps.capacity() >= 64usize);
 
     // Value semantics: `var copy = ps[3]` gathers into an independent value.
-    var p3 = ps[3usize]
-    p3.x = 999.0
-    assert(ps[3usize].x == 3.0)
+    let mut p3 = ps[3usize];
+    p3.x = 999.0;
+    assert(ps[3usize].x == 3.0);
 
     // Whole-element write scatters all fields.
     ps[3usize] = Particle(
@@ -104,56 +104,56 @@ fn main() {
         vz: 1.0,
         mass: 13.0,
         flags: 3u32,
-    )
+    );
 
     // 2. Mutable iteration via `iter_mut().with_mut`
-    let depth = env.args().len().to_i64()
-    let _ = update_positions(&ps, 2.0, depth)
+    let depth = env.args().len().to_i64();
+    let _ = update_positions(&ps, 2.0, depth);
     for i in 0usize..64usize {
-        let f = i.to_f64()
-        assert(ps[i].x == f + 1.0)
-        assert(ps[i].y == f * 2.0 - 0.5)
-        assert(ps[i].z == f * 3.0 + 2.0)
-        assert(ps[i].mass == 10.0 + f)
+        let f = i.to_f64();
+        assert(ps[i].x == f + 1.0);
+        assert(ps[i].y == f * 2.0 - 0.5);
+        assert(ps[i].z == f * 3.0 + 2.0);
+        assert(ps[i].mass == 10.0 + f);
         assert(ps[i].flags == i.to_u32())
     }
 
     // 3. Direct `for p in ps` and `for p in ps.iter()`
-    var sum_x = 0.0
+    let mut sum_x = 0.0;
     for p in ps {
-        sum_x += p.x
+        sum_x += p.x;
     }
-    var sum_x2 = 0.0
+    let mut sum_x2 = 0.0;
     for p in ps.iter() {
-        sum_x2 += p.x
+        sum_x2 += p.x;
     }
-    assert(sum_x == sum_x2)
+    assert(sum_x == sum_x2);
 
     // 4. `copy()`, `swap()`, `set()`, `pop()`, `clear()`
-    var ps2 = ps.copy()
-    assert(ps2.len() == 64usize)
-    ps2.swap(0usize, 1usize)
-    assert(ps2[0usize].flags == 1u32)
-    assert(ps2[1usize].flags == 0u32)
-    let popped = ps2.pop()
+    let mut ps2 = ps.copy();
+    assert(ps2.len() == 64usize);
+    ps2.swap(0usize, 1usize);
+    assert(ps2[0usize].flags == 1u32);
+    assert(ps2[1usize].flags == 0u32);
+    let popped = ps2.pop();
     match popped {
         Some(last) => assert(last.flags == 63u32),
         None => assert(false),
     }
-    assert(ps2.len() == 63usize)
-    ps2.clear()
-    assert(ps2.is_empty())
+    assert(ps2.len() == 63usize);
+    ps2.clear();
+    assert(ps2.is_empty());
 
     // 5. Non-Copy / Drop field inside `@soa` struct
-    var items = List[NamedItem].new()
-    items.push(NamedItem(id: 10, label: String.from_str("alpha")))
-    items.push(NamedItem(id: 20, label: String.from_str("beta")))
-    assert(items.len() == 2usize)
-    assert(items[0usize].id == 10)
-    assert(items[1usize].label.as_str() == "beta")
-    var items_copy = items.copy()
-    assert(items_copy[0usize].label.as_str() == "alpha")
-    let _ = items_copy.pop()
+    let mut items = List[NamedItem].new();
+    items.push(NamedItem(id: 10, label: String.from_str("alpha")));
+    items.push(NamedItem(id: 20, label: String.from_str("beta")));
+    assert(items.len() == 2usize);
+    assert(items[0usize].id == 10);
+    assert(items[1usize].label.as_str() == "beta");
+    let mut items_copy = items.copy();
+    assert(items_copy[0usize].label.as_str() == "alpha");
+    let _ = items_copy.pop();
     assert(items_copy.len() == 1usize)
 }
 "#,
@@ -238,8 +238,8 @@ fn main() {}
 @soa
 type P { x: f64, y: f64 }
 fn main() {
-    var ps = List[P].new()
-    let _s = ps.as_slice()
+    let mut ps = List[P].new();
+    let _s = ps.as_slice();
 }
 "#,
             "E0037",
@@ -250,8 +250,8 @@ fn main() {
 @soa
 type P { x: f64, y: f64 }
 fn main() {
-    var ps = List[P].new()
-    let _p = ps.as_ptr()
+    let mut ps = List[P].new();
+    let _p = ps.as_ptr();
 }
 "#,
             "E0037",
@@ -262,9 +262,9 @@ fn main() {
 @soa
 type P { x: f64, y: f64 }
 fn main() {
-    var ps = List[P].new()
+    let mut ps = List[P].new();
     for p in ps {
-        p.x = 1.0
+        p.x = 1.0;
     }
 }
 "#,

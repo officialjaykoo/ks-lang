@@ -67,16 +67,16 @@ type Tracked {
 impl Copyable for Tracked {
     fn copy(self) -> Tracked {
         unsafe {
-            let _ = self.copies.read()
+            let _ = self.copies.read();
         }
         // Increment copy counter through raw pointer to AtomicI64 via fetch_add
         let _ = unsafe {
-            let p = self.copies
+            let p = self.copies;
             // Note: AtomicI64 is inline i64 at p; read+write in single-thread test
-            let old = p.cast[i64]().read()
-            p.cast[i64]().write(old + 1)
+            let old = p.cast[i64]().read();
+            p.cast[i64]().write(old + 1);
             old
-        }
+        };
         Tracked(val: self.val, drops: self.drops, copies: self.copies)
     }
 }
@@ -84,91 +84,91 @@ impl Copyable for Tracked {
 impl Drop for Tracked {
     fn drop(inout self) {
         unsafe {
-            let p = self.drops.cast[i64]()
+            let p = self.drops.cast[i64]();
             p.write(p.read() + 1)
         }
     }
 }
 
 fn main() {
-    var drop_cnt = AtomicI64.new(0)
-    var copy_cnt = AtomicI64.new(0)
-    let dp = ptr_of(&drop_cnt)
-    let cp = ptr_of(&copy_cnt)
+    let mut drop_cnt = AtomicI64.new(0);
+    let mut copy_cnt = AtomicI64.new(0);
+    let dp = ptr_of(&drop_cnt);
+    let cp = ptr_of(&copy_cnt);
 
     // 1. Exact drop count (once) + Weak upgrade before & after last strong drop
-    var w_after = RcWeak[Tracked].new()
-    assert(w_after.upgrade().is_none())
+    let mut w_after = RcWeak[Tracked].new();
+    assert(w_after.upgrade().is_none());
     {
-        let r1 = Rc.new(Tracked(val: 10, drops: dp, copies: cp))
-        assert(r1.strong_count() == 1usize)
-        assert(r1.weak_count() == 0usize)
+        let r1 = Rc.new(Tracked(val: 10, drops: dp, copies: cp));
+        assert(r1.strong_count() == 1usize);
+        assert(r1.weak_count() == 0usize);
 
-        let r2 = r1.clone()
-        assert(r1.ptr_eq(r2))
-        assert(r1.strong_count() == 2usize)
+        let r2 = r1.clone();
+        assert(r1.ptr_eq(r2));
+        assert(r1.strong_count() == 2usize);
 
-        let w1 = r1.downgrade()
-        assert(r1.weak_count() == 1usize)
-        assert(w1.strong_count() == 2usize)
-        assert(w1.weak_count() == 1usize)
+        let w1 = r1.downgrade();
+        assert(r1.weak_count() == 1usize);
+        assert(w1.strong_count() == 2usize);
+        assert(w1.weak_count() == 1usize);
 
         match w1.upgrade() {
             Some(r3) => {
-                assert(r3.strong_count() == 3usize)
-                let v = r3.with_ref(fn(t) => t.val)
+                assert(r3.strong_count() == 3usize);
+                let v = r3.with_ref(fn(t) => t.val);
                 assert(v == 10)
             }
             None => assert(false),
         }
-        assert(r1.strong_count() == 2usize)
-        w_after = w1.clone()
+        assert(r1.strong_count() == 2usize);
+        w_after = w1.clone();
         assert(drop_cnt.load(Ordering.SeqCst) == 0)
     }
     // All strong handles dropped -> T dropped EXACTLY once even though w_after is still alive!
-    assert(drop_cnt.load(Ordering.SeqCst) == 1)
-    assert(w_after.strong_count() == 0usize)
-    assert(w_after.upgrade().is_none())
+    assert(drop_cnt.load(Ordering.SeqCst) == 1);
+    assert(w_after.strong_count() == 0usize);
+    assert(w_after.upgrade().is_none());
 
     // 2. Copy-on-write: get_mut and make_mut
-    var a = Rc.new(Tracked(val: 100, drops: dp, copies: cp))
-    assert(copy_cnt.load(Ordering.SeqCst) == 0)
+    let mut a = Rc.new(Tracked(val: 100, drops: dp, copies: cp));
+    assert(copy_cnt.load(Ordering.SeqCst) == 0);
 
     // Unique: get_mut succeeds, make_mut mutates in place with ZERO copies!
     let gm1 = a.get_mut(fn(inout t) -> i64 {
-        t.val += 5
+        t.val += 5;
         t.val
-    })
-    assert(gm1.unwrap() == 105)
+    });
+    assert(gm1.unwrap() == 105);
     let mm1 = a.make_mut(fn(inout t) -> i64 {
-        t.val += 10
+        t.val += 10;
         t.val
-    })
-    assert(mm1 == 115)
-    assert(copy_cnt.load(Ordering.SeqCst) == 0)
+    });
+    assert(mm1 == 115);
+    assert(copy_cnt.load(Ordering.SeqCst) == 0);
 
     // Shared: get_mut returns None, make_mut copies ONCE and detaches!
-    var b = a.clone()
-    assert(a.ptr_eq(b))
+    let mut b = a.clone();
+    assert(a.ptr_eq(b));
     let gm2 = b.get_mut(fn(inout t) -> i64 {
-        t.val += 1
+        t.val += 1;
         t.val
-    })
-    assert(gm2.is_none())
+    });
+    assert(gm2.is_none());
     let mm2 = b.make_mut(fn(inout t) -> i64 {
-        t.val += 1000
+        t.val += 1000;
         t.val
-    })
-    assert(mm2 == 1115)
-    assert(copy_cnt.load(Ordering.SeqCst) == 1)
-    assert(!a.ptr_eq(b))
-    assert(a.with_ref(fn(t) => t.val) == 115)
-    assert(b.with_ref(fn(t) => t.val) == 1115)
+    });
+    assert(mm2 == 1115);
+    assert(copy_cnt.load(Ordering.SeqCst) == 1);
+    assert(!a.ptr_eq(b));
+    assert(a.with_ref(fn(t) => t.val) == 115);
+    assert(b.with_ref(fn(t) => t.val) == 1115);
 
     // Now b is unique again: make_mut mutates in place with ZERO extra copies!
-    let _ = b.make_mut(fn(inout t) { t.val += 1 })
-    assert(copy_cnt.load(Ordering.SeqCst) == 1)
-    assert(b.with_ref(fn(t) => t.val) == 1116)
+    let _ = b.make_mut(fn(inout t) { t.val += 1; });
+    assert(copy_cnt.load(Ordering.SeqCst) == 1);
+    assert(b.with_ref(fn(t) => t.val) == 1116);
 
     BlockingIo.new().println("rc-ok")
 }
@@ -184,27 +184,27 @@ fn arc_multithread_mutex_weak_and_cow() {
         r#"
 fn main() {
     // 1. Arc[Mutex[i64]] shared across unscoped `thread_spawn` workers
-    let shared_mu = Arc.new(Mutex.new(0i64))
-    let shared_atomic = Arc.new(AtomicI64.new(0))
-    let w_mu = shared_mu.downgrade()
-    assert(shared_mu.strong_count() == 1usize)
-    assert(shared_mu.weak_count() == 1usize)
+    let shared_mu = Arc.new(Mutex.new(0i64));
+    let shared_atomic = Arc.new(AtomicI64.new(0));
+    let w_mu = shared_mu.downgrade();
+    assert(shared_mu.strong_count() == 1usize);
+    assert(shared_mu.weak_count() == 1usize);
 
-    var handles = List[JoinHandle[i64]].new()
+    let mut handles = List[JoinHandle[i64]].new();
     for t in 0..4 {
-        let a_mu = shared_mu.clone()
-        let a_at = shared_atomic.clone()
-        let w_local = w_mu.clone()
-        let tid = t
+        let a_mu = shared_mu.clone();
+        let a_at = shared_atomic.clone();
+        let w_local = w_mu.clone();
+        let tid = t;
         let h = thread_spawn(fn[move a_mu, move a_at, move w_local, move tid]() -> i64 {
             for _ in 0..1000 {
                 a_mu.with_ref(fn(mu) {
-                    var g = mu.lock()
+                    let mut g = mu.lock();
                     g.with_mut(fn(inout v) {
-                        v += 1
+                        v += 1;
                     })
-                })
-                let _ = a_at.with_ref(fn(at) => at.fetch_add(1, Ordering.Relaxed))
+                });
+                let _ = a_at.with_ref(fn(at) => at.fetch_add(1, Ordering.Relaxed));
             }
             // Weak upgrade works across threads too
             match w_local.upgrade() {
@@ -212,42 +212,42 @@ fn main() {
                 None => assert(false),
             }
             tid
-        })
+        });
         handles.push(move h)
     }
 
-    var tid_sum: i64 = 0
+    let mut tid_sum: i64 = 0;
     while !handles.is_empty() {
-        let h = handles.pop().unwrap()
-        tid_sum += h.join()
+        let h = handles.pop().unwrap();
+        tid_sum += h.join();
     }
-    assert(tid_sum == 6)
-    assert(shared_mu.strong_count() == 1usize)
-    let mu_total = shared_mu.with_ref(fn(mu) => mu.lock().get())
-    assert(mu_total == 4000)
-    assert(shared_atomic.with_ref(fn(at) => at.load(Ordering.SeqCst)) == 4000)
+    assert(tid_sum == 6);
+    assert(shared_mu.strong_count() == 1usize);
+    let mu_total = shared_mu.with_ref(fn(mu) => mu.lock().get());
+    assert(mu_total == 4000);
+    assert(shared_atomic.with_ref(fn(at) => at.load(Ordering.SeqCst)) == 4000);
 
     // 2. Arc copy-on-write (`get_mut` / `make_mut`) on List[i64]
-    var a1 = Arc.new(List[i64].new())
-    let ok = a1.get_mut(fn(inout xs) { xs.push(10) })
-    assert(ok.is_some())
-    var a2 = a1.clone()
-    assert(a1.ptr_eq(a2))
-    assert(a2.get_mut(fn(inout xs) { xs.push(99) }).is_none())
-    a2.make_mut(fn(inout xs) { xs.push(20) })
-    assert(!a1.ptr_eq(a2))
-    assert(a1.with_ref(fn(xs) => xs.len()) == 1usize)
-    assert(a2.with_ref(fn(xs) => xs.len()) == 2usize)
+    let mut a1 = Arc.new(List[i64].new());
+    let ok = a1.get_mut(fn(inout xs) { xs.push(10) });
+    assert(ok.is_some());
+    let mut a2 = a1.clone();
+    assert(a1.ptr_eq(a2));
+    assert(a2.get_mut(fn(inout xs) { xs.push(99) }).is_none());
+    a2.make_mut(fn(inout xs) { xs.push(20) });
+    assert(!a1.ptr_eq(a2));
+    assert(a1.with_ref(fn(xs) => xs.len()) == 1usize);
+    assert(a2.with_ref(fn(xs) => xs.len()) == 2usize);
 
     // 3. ArcWeak upgrade returns None after last strong Arc drops
-    var dangling = ArcWeak[i64].new()
+    let mut dangling = ArcWeak[i64].new();
     {
-        let tmp = Arc.new(77)
-        dangling = tmp.downgrade()
+        let tmp = Arc.new(77);
+        dangling = tmp.downgrade();
         assert(dangling.upgrade().unwrap().get() == 77)
     }
-    assert(dangling.strong_count() == 0usize)
-    assert(dangling.upgrade().is_none())
+    assert(dangling.strong_count() == 0usize);
+    assert(dangling.upgrade().is_none());
 
     BlockingIo.new().println("arc-ok")
 }
@@ -263,9 +263,9 @@ fn e0033_and_e0034_reject_rc_across_threads_and_par_for() {
         "rc_thread_spawn",
         r#"
 fn main() {
-    let r = Rc.new(42)
-    let h = thread_spawn(fn[move r]() -> i64 { r.get() })
-    let _ = h.join()
+    let r = Rc.new(42);
+    let h = thread_spawn(fn[move r]() -> i64 { r.get() });
+    let _ = h.join();
 }
 "#,
         "E0033",
@@ -276,9 +276,9 @@ fn main() {
         "rc_thread_scope",
         r#"
 fn main() {
-    let r = Rc.new(42)
+    let r = Rc.new(42);
     thread_scope(fn(s: ThreadScope) {
-        s.spawn(fn() { let _ = r.get() })
+        s.spawn(fn() { let _ = r.get(); })
     })
 }
 "#,
@@ -290,10 +290,10 @@ fn main() {
         "rc_par_for",
         r#"
 fn main() {
-    let r = Rc.new(42)
+    let r = Rc.new(42);
     let _ = par for i in 0..10 reduce(+: 0) {
         i + r.get()
-    }
+    };
 }
 "#,
         "E0034",
@@ -304,10 +304,10 @@ fn main() {
         "rcweak_thread_spawn",
         r#"
 fn main() {
-    let r = Rc.new(42)
-    let w = r.downgrade()
-    let h = thread_spawn(fn[move w]() -> bool { w.upgrade().is_some() })
-    let _ = h.join()
+    let r = Rc.new(42);
+    let w = r.downgrade();
+    let h = thread_spawn(fn[move w]() -> bool { w.upgrade().is_some() });
+    let _ = h.join();
 }
 "#,
         "E0033",
@@ -318,9 +318,9 @@ fn main() {
         "arc_of_rc_thread_spawn",
         r#"
 fn main() {
-    let a = Arc.new(Rc.new(42))
-    let h = thread_spawn(fn[move a]() -> usize { a.strong_count() })
-    let _ = h.join()
+    let a = Arc.new(Rc.new(42));
+    let h = thread_spawn(fn[move a]() -> usize { a.strong_count() });
+    let _ = h.join();
 }
 "#,
         "E0033",
@@ -347,15 +347,15 @@ fn read_arc_param(a: Arc[List[i64]]) -> i64 {
 }
 
 fn main() {
-    var r = Rc.new(List[i64].new())
-    r.make_mut(fn(inout xs) { xs.push(1) })
-    let r2 = r.clone()
-    let n1 = read_rc_param(r2)
+    let mut r = Rc.new(List[i64].new());
+    r.make_mut(fn(inout xs) { xs.push(1) });
+    let r2 = r.clone();
+    let n1 = read_rc_param(r2);
 
-    var a = Arc.new(List[i64].new())
-    a.make_mut(fn(inout xs) { xs.push(2) })
-    let a2 = a.clone()
-    let n2 = read_arc_param(a2)
+    let mut a = Arc.new(List[i64].new());
+    a.make_mut(fn(inout xs) { xs.push(2) });
+    let a2 = a.clone();
+    let n2 = read_arc_param(a2);
 
     BlockingIo.new().println(f"{n1 + n2}".to_string().as_str())
 }
@@ -421,29 +421,29 @@ impl Copyable for Simd8 {
 }
 
 fn main() {
-    var r = Rc.new(Simd8(lanes: [1.0, 2.0, 3.0, 4.0]))
+    let mut r = Rc.new(Simd8(lanes: [1.0, 2.0, 3.0, 4.0]));
     r.with_ref(fn(s) {
         assert(s.lanes[0] == 1.0 && s.lanes[3] == 4.0)
-    })
+    });
     r.make_mut(fn(inout s) {
-        let addr = ptr_of(&s).addr()
-        assert(addr % 32usize == 0usize)
-        s.lanes[0] = 99.0
-    })
-    let rg = r.get()
-    assert(rg.lanes[0] == 99.0)
+        let addr = ptr_of(&s).addr();
+        assert(addr % 32usize == 0usize);
+        s.lanes[0] = 99.0;
+    });
+    let rg = r.get();
+    assert(rg.lanes[0] == 99.0);
 
-    var a = Arc.new(Simd8(lanes: [5.0, 6.0, 7.0, 8.0]))
+    let mut a = Arc.new(Simd8(lanes: [5.0, 6.0, 7.0, 8.0]));
     a.with_ref(fn(s) {
         assert(s.lanes[1] == 6.0)
-    })
+    });
     let ok = a.get_mut(fn(inout s) -> f64 {
-        let addr = ptr_of(&s).addr()
-        assert(addr % 32usize == 0usize)
-        s.lanes[2] = 42.0
+        let addr = ptr_of(&s).addr();
+        assert(addr % 32usize == 0usize);
+        s.lanes[2] = 42.0;
         s.lanes[2]
-    })
-    assert(ok.unwrap() == 42.0)
+    });
+    assert(ok.unwrap() == 42.0);
 
     BlockingIo.new().println("align32-ok")
 }

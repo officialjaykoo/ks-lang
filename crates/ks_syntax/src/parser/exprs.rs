@@ -1,7 +1,23 @@
 use crate::ast::*;
 use crate::lexer::{Span, TokenKind};
 
-use super::{ParseError, Parser};
+use super::{MigrateEdit, ParseError, Parser};
+
+fn expr_ends_with_block(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Block(_)
+            | ExprKind::Unsafe(_)
+            | ExprKind::Relaxed(_)
+            | ExprKind::Comptime(_)
+            | ExprKind::ParFor { .. }
+            | ExprKind::VectorFor { .. }
+            | ExprKind::TaskGroup { .. }
+            | ExprKind::Region { .. }
+    )
+}
 
 impl Parser {
     pub(super) fn parse_block(&mut self) -> Result<Block, ParseError> {
@@ -11,19 +27,68 @@ impl Parser {
         let mut tail = None;
 
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
-            let stmt = self.parse_stmt()?;
-            let had_nl = self.eat(&TokenKind::Nl);
-            self.skip_newlines();
-
-            if matches!(self.peek().kind, TokenKind::RBrace) {
-                match stmt.kind {
-                    StmtKind::Expr(e) => tail = Some(Box::new(e)),
-                    _ => stmts.push(stmt),
-                }
-                break;
+            if self.eat(&TokenKind::Semi) {
+                self.skip_newlines();
+                continue;
             }
-            let _ = had_nl;
-            stmts.push(stmt);
+            let stmt = self.parse_stmt()?;
+            match &stmt.kind {
+                StmtKind::Binding { .. }
+                | StmtKind::TupleBinding { .. }
+                | StmtKind::Assign { .. } => {
+                    self.expect_semi("after statement", stmt.span.end)?;
+                    self.skip_newlines();
+                    stmts.push(stmt);
+                }
+                StmtKind::For { .. }
+                | StmtKind::ForIter { .. }
+                | StmtKind::While { .. }
+                | StmtKind::Loop { .. }
+                | StmtKind::Defer(_)
+                | StmtKind::ErrDefer(_) => {
+                    self.eat(&TokenKind::Semi);
+                    self.skip_newlines();
+                    stmts.push(stmt);
+                }
+                StmtKind::Expr(_) => {
+                    if self.eat(&TokenKind::Semi) {
+                        self.skip_newlines();
+                        stmts.push(stmt);
+                    } else {
+                        let is_block_expr =
+                            matches!(&stmt.kind, StmtKind::Expr(e) if expr_ends_with_block(e));
+                        let _had_nl = self.eat(&TokenKind::Nl);
+                        self.skip_newlines();
+                        if matches!(self.peek().kind, TokenKind::RBrace) {
+                            if let StmtKind::Expr(e) = stmt.kind {
+                                tail = Some(Box::new(e));
+                            }
+                            break;
+                        } else if is_block_expr {
+                            stmts.push(stmt);
+                        } else if self.legacy_1a {
+                            self.migrate_edits.push(MigrateEdit {
+                                start: stmt.span.end,
+                                end: stmt.span.end,
+                                replacement: ";",
+                            });
+                            stmts.push(stmt);
+                        } else {
+                            return Err(ParseError {
+                                code: "E0002",
+                                message: format!(
+                                    "expected `;` after expression, found `{:?}`",
+                                    self.peek().kind
+                                ),
+                                hint: Some(
+                                    "statements in KS-Lang end with `;` (omit `;` only on a block's final tail expression or block-bodied statements)".into(),
+                                ),
+                                span: self.peek().span,
+                            });
+                        }
+                    }
+                }
+            }
         }
 
         let end = self.expect(TokenKind::RBrace, "`}`")?;
@@ -38,7 +103,27 @@ impl Parser {
         let start = self.peek().span;
         match self.peek().kind {
             TokenKind::Let | TokenKind::Var => {
-                let mutable = matches!(self.bump().kind, TokenKind::Var);
+                let mutable = if matches!(self.peek().kind, TokenKind::Var) {
+                    let vspan = self.bump().span;
+                    if self.legacy_1a {
+                        self.migrate_edits.push(MigrateEdit {
+                            start: vspan.start,
+                            end: vspan.end,
+                            replacement: "let mut",
+                        });
+                        true
+                    } else {
+                        return Err(ParseError {
+                            code: "E0002",
+                            message: "`var` was removed; use `let mut` for mutable bindings".into(),
+                            hint: Some("replace `var x = ...` with `let mut x = ...;`".into()),
+                            span: vspan,
+                        });
+                    }
+                } else {
+                    self.bump();
+                    self.eat(&TokenKind::Mut)
+                };
                 if self.eat(&TokenKind::LParen) {
                     let mut names = Vec::new();
                     while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
@@ -158,6 +243,15 @@ impl Parser {
                     self.parse_block()?
                 } else {
                     let inner = self.parse_stmt()?;
+                    let needs_semi = matches!(
+                        inner.kind,
+                        StmtKind::Binding { .. }
+                            | StmtKind::TupleBinding { .. }
+                            | StmtKind::Assign { .. }
+                    ) || matches!(&inner.kind, StmtKind::Expr(e) if !expr_ends_with_block(e));
+                    if needs_semi {
+                        self.expect_semi("after `defer` statement", inner.span.end)?;
+                    }
                     let sp = inner.span;
                     Block {
                         stmts: vec![inner],
@@ -280,7 +374,11 @@ impl Parser {
                 self.bump();
                 if matches!(
                     self.peek().kind,
-                    TokenKind::Nl | TokenKind::RBrace | TokenKind::Eof
+                    TokenKind::Nl
+                        | TokenKind::Semi
+                        | TokenKind::RBrace
+                        | TokenKind::Comma
+                        | TokenKind::Eof
                 ) {
                     Ok(Expr {
                         kind: ExprKind::Return(None),
@@ -857,7 +955,9 @@ impl Parser {
                         span: tok.span.merge(end),
                     });
                 }
-                self.expect(TokenKind::RParen, "`)`")?;
+                let end = self.expect(TokenKind::RParen, "`)`")?;
+                let mut first = first;
+                first.span = tok.span.merge(end);
                 Ok(first)
             }
             TokenKind::LBracket => {

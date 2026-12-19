@@ -26,18 +26,18 @@ Supported format specifiers after `:`:
 ```ks
 @test
 fn test_formatting() {
-    let name = String.from_str("KS")
-    let n = 255
-    let pi = 3.14159
+    let name = String.from_str("KS");
+    let n = 255;
+    let pi = 3.14159;
 
-    let msg = f"{name}: dec={n}, hex={n:04X}, bin={10:b}, pi={pi:.2}".to_string()
-    assert(msg.as_str() == "KS: dec=255, hex=00FF, bin=1010, pi=3.14")
+    let msg = f"{name}: dec={n}, hex={n:04X}, bin={10:b}, pi={pi:.2}".to_string();
+    assert(msg.as_str() == "KS: dec=255, hex=00FF, bin=1010, pi=3.14");
 
     // Reuse an existing buffer with zero intermediate allocations
-    var buf = String.with_capacity(64usize)
-    buf.write_format(f"[{name:*^6}] ")
-    let tup = (1, "ok")
-    buf.write_format(f"tup={tup:?}")
+    let mut buf = String.with_capacity(64usize);
+    buf.write_format(f"[{name:*^6}] ");
+    let tup = (1, "ok");
+    buf.write_format(f"tup={tup:?}");
     assert(buf.as_str() == "[**KS**] tup=(1, \"ok\")")
 }
 ```
@@ -62,19 +62,19 @@ enum Shape {
 
 @test
 fn test_derive() {
-    let a = Point(x: 1, y: 2)
-    let b = a.copy()
-    assert(a == b)
-    assert(a.hash() == b.hash())
-    assert(a < Point(x: 1, y: 5))
-    assert(f"{a}".to_string().as_str() == "Point(x: 1, y: 2)")
-    assert(f"{a:?}".to_string().as_str() == "Point { x: 1, y: 2 }")
+    let a = Point(x: 1, y: 2);
+    let b = a.copy();
+    assert(a == b);
+    assert(a.hash() == b.hash());
+    assert(a < Point(x: 1, y: 5));
+    assert(f"{a}".to_string().as_str() == "Point(x: 1, y: 2)");
+    assert(f"{a:?}".to_string().as_str() == "Point { x: 1, y: 2 }");
 
-    let s1 = Shape.Labeled(String.from_str("ring"))
-    let s2 = s1.copy()
-    assert(s1 == s2)
-    assert(Shape.Dot < Shape.Circle(3))
-    assert(f"{s1}".to_string().as_str() == "Labeled(ring)")
+    let s1 = Shape.Labeled(String.from_str("ring"));
+    let s2 = s1.copy();
+    assert(s1 == s2);
+    assert(Shape.Dot < Shape.Circle(3));
+    assert(f"{s1}".to_string().as_str() == "Labeled(ring)");
     assert(f"{s1:?}".to_string().as_str() == "Shape.Labeled(\"ring\")")
 }
 ```
@@ -86,7 +86,7 @@ Program arguments are returned as `List[String]` (with `args[0]` being the execu
 ```ks
 @test
 fn test_args_api() {
-    let a = env.args()
+    let a = env.args();
     assert(a.len() >= 1usize)
 }
 ```

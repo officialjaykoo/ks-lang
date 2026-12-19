@@ -134,7 +134,12 @@ fn parse_embedded_expr(src: &str, outer_span: Span) -> Result<Expr, ParseError> 
         hint: None,
         span: outer_span,
     })?;
-    let mut parser = Parser { tokens, pos: 0 };
+    let mut parser = Parser {
+        tokens,
+        pos: 0,
+        legacy_1a: false,
+        migrate_edits: Vec::new(),
+    };
     let expr = parser.parse_expr().map_err(|e| ParseError {
         code: "E0027",
         message: format!("invalid expression in f-string placeholder: {}", e.message),

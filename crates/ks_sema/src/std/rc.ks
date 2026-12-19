@@ -6,7 +6,7 @@
 // Strong reference cycles leak (use `RcWeak[T]` / `ArcWeak[T]` to break cycles).
 
 fn __rc_val_offset[T]() -> usize {
-    let a = __mem_align_of[T]()
+    let a = __mem_align_of[T]();
     if a <= 16usize { 16usize } else { a }
 }
 
@@ -28,11 +28,11 @@ pub type RcWeak[T] {
 
 impl[T] Rc[T] {
     pub fn new(sink val: T) -> Rc[T] {
-        let off = __rc_val_offset[T]()
-        let p = __mem_alloc_raw(off + __mem_size_of[T](), off)
-        __mem_write[usize](p, 0usize, 1usize)
-        __mem_write[usize](p, 1usize, 1usize)
-        __mem_write[T](p + off, 0usize, move val)
+        let off = __rc_val_offset[T]();
+        let p = __mem_alloc_raw(off + __mem_size_of[T](), off);
+        __mem_write[usize](p, 0usize, 1usize);
+        __mem_write[usize](p, 1usize, 1usize);
+        __mem_write[T](p + off, 0usize, move val);
         Rc[T](ptr: p)
     }
 
@@ -47,7 +47,7 @@ impl[T] Rc[T] {
         if self.ptr == 0usize {
             return 0usize
         }
-        let s = __mem_read[usize](self.ptr, 0usize)
+        let s = __mem_read[usize](self.ptr, 0usize);
         if s == 0usize {
             return 0usize
         }
@@ -59,20 +59,20 @@ impl[T] Rc[T] {
     }
 
     pub fn clone(self) -> Rc[T] {
-        let s = __mem_read[usize](self.ptr, 0usize)
+        let s = __mem_read[usize](self.ptr, 0usize);
         if s >= 9223372036854775807usize {
             __abort()
         }
-        __mem_write[usize](self.ptr, 0usize, s + 1usize)
+        __mem_write[usize](self.ptr, 0usize, s + 1usize);
         Rc[T](ptr: self.ptr)
     }
 
     pub fn downgrade(self) -> RcWeak[T] {
-        let w = __mem_read[usize](self.ptr, 1usize)
+        let w = __mem_read[usize](self.ptr, 1usize);
         if w >= 9223372036854775807usize {
             __abort()
         }
-        __mem_write[usize](self.ptr, 1usize, w + 1usize)
+        __mem_write[usize](self.ptr, 1usize, w + 1usize);
         RcWeak[T](ptr: self.ptr)
     }
 
@@ -83,10 +83,10 @@ impl[T] Rc[T] {
 
 impl[T: Copyable] Rc[T] {
     pub fn get(self) -> T {
-        let off = __rc_val_offset[T]()
-        let v = __mem_read[T](self.ptr + off, 0usize)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
+        let off = __rc_val_offset[T]();
+        let v = __mem_read[T](self.ptr + off, 0usize);
+        let cloned = v.copy();
+        __mem_forget[T](move v);
         cloned
     }
 
@@ -94,16 +94,16 @@ impl[T: Copyable] Rc[T] {
         if __mem_read[usize](self.ptr, 0usize) == 1usize && __mem_read[usize](self.ptr, 1usize) == 1usize {
             return
         }
-        let off = __rc_val_offset[T]()
-        let v = __mem_read[T](self.ptr + off, 0usize)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
-        let fresh = Rc[T].new(move cloned)
-        let old = self.ptr
-        self.ptr = fresh.ptr
-        __mem_forget[Rc[T]](move fresh)
-        let old_rc = Rc[T](ptr: old)
-        let _ = old_rc
+        let off = __rc_val_offset[T]();
+        let v = __mem_read[T](self.ptr + off, 0usize);
+        let cloned = v.copy();
+        __mem_forget[T](move v);
+        let fresh = Rc[T].new(move cloned);
+        let old = self.ptr;
+        self.ptr = fresh.ptr;
+        __mem_forget[Rc[T]](move fresh);
+        let old_rc = Rc[T](ptr: old);
+        let _ = old_rc;
     }
 }
 
@@ -116,15 +116,15 @@ impl[T] Copyable for Rc[T] {
 impl[T] Drop for Rc[T] {
     fn drop(inout self) {
         if self.ptr != 0usize {
-            let p = self.ptr
-            self.ptr = 0usize
-            let s = __mem_read[usize](p, 0usize) - 1usize
-            __mem_write[usize](p, 0usize, s)
+            let p = self.ptr;
+            self.ptr = 0usize;
+            let s = __mem_read[usize](p, 0usize) - 1usize;
+            __mem_write[usize](p, 0usize, s);
             if s == 0usize {
-                let off = __rc_val_offset[T]()
-                __mem_drop_in_place[T](p + off, 0usize)
-                let w = __mem_read[usize](p, 1usize) - 1usize
-                __mem_write[usize](p, 1usize, w)
+                let off = __rc_val_offset[T]();
+                __mem_drop_in_place[T](p + off, 0usize);
+                let w = __mem_read[usize](p, 1usize) - 1usize;
+                __mem_write[usize](p, 1usize, w);
                 if w == 0usize {
                     __mem_dealloc_raw(p, off + __mem_size_of[T](), off)
                 }
@@ -149,7 +149,7 @@ impl[T] RcWeak[T] {
         if self.ptr == 0usize {
             return 0usize
         }
-        let s = __mem_read[usize](self.ptr, 0usize)
+        let s = __mem_read[usize](self.ptr, 0usize);
         if s == 0usize {
             return 0usize
         }
@@ -158,7 +158,7 @@ impl[T] RcWeak[T] {
 
     pub fn clone(self) -> RcWeak[T] {
         if self.ptr != 0usize {
-            let w = __mem_read[usize](self.ptr, 1usize)
+            let w = __mem_read[usize](self.ptr, 1usize);
             if w >= 9223372036854775807usize {
                 __abort()
             }
@@ -171,14 +171,14 @@ impl[T] RcWeak[T] {
         if self.ptr == 0usize {
             return None
         }
-        let s = __mem_read[usize](self.ptr, 0usize)
+        let s = __mem_read[usize](self.ptr, 0usize);
         if s == 0usize {
             return None
         }
         if s >= 9223372036854775807usize {
             __abort()
         }
-        __mem_write[usize](self.ptr, 0usize, s + 1usize)
+        __mem_write[usize](self.ptr, 0usize, s + 1usize);
         Some(Rc[T](ptr: self.ptr))
     }
 }
@@ -192,12 +192,12 @@ impl[T] Copyable for RcWeak[T] {
 impl[T] Drop for RcWeak[T] {
     fn drop(inout self) {
         if self.ptr != 0usize {
-            let p = self.ptr
-            self.ptr = 0usize
-            let w = __mem_read[usize](p, 1usize) - 1usize
-            __mem_write[usize](p, 1usize, w)
+            let p = self.ptr;
+            self.ptr = 0usize;
+            let w = __mem_read[usize](p, 1usize) - 1usize;
+            __mem_write[usize](p, 1usize, w);
             if w == 0usize {
-                let off = __rc_val_offset[T]()
+                let off = __rc_val_offset[T]();
                 __mem_dealloc_raw(p, off + __mem_size_of[T](), off)
             }
         }
@@ -222,11 +222,11 @@ pub type ArcWeak[T] {
 
 impl[T] Arc[T] {
     pub fn new(sink val: T) -> Arc[T] {
-        let off = __rc_val_offset[T]()
-        let p = __mem_alloc_raw(off + __mem_size_of[T](), off)
-        __mem_write[usize](p, 0usize, 1usize)
-        __mem_write[usize](p, 1usize, 1usize)
-        __mem_write[T](p + off, 0usize, move val)
+        let off = __rc_val_offset[T]();
+        let p = __mem_alloc_raw(off + __mem_size_of[T](), off);
+        __mem_write[usize](p, 0usize, 1usize);
+        __mem_write[usize](p, 1usize, 1usize);
+        __mem_write[T](p + off, 0usize, move val);
         Arc[T](ptr: p)
     }
 
@@ -241,11 +241,11 @@ impl[T] Arc[T] {
         if self.ptr == 0usize {
             return 0usize
         }
-        let s = __atomic_load[usize](self.ptr, 1i32)
+        let s = __atomic_load[usize](self.ptr, 1i32);
         if s == 0usize {
             return 0usize
         }
-        let w = __atomic_load[usize](self.ptr + 8usize, 1i32)
+        let w = __atomic_load[usize](self.ptr + 8usize, 1i32);
         if w == 0usize || w == 18446744073709551615usize {
             return 0usize
         }
@@ -257,7 +257,7 @@ impl[T] Arc[T] {
     }
 
     pub fn clone(self) -> Arc[T] {
-        let old = __atomic_fetch_add[usize](self.ptr, 1usize, 0i32)
+        let old = __atomic_fetch_add[usize](self.ptr, 1usize, 0i32);
         if old > 9223372036854775807usize {
             __abort()
         }
@@ -265,20 +265,20 @@ impl[T] Arc[T] {
     }
 
     pub fn downgrade(self) -> ArcWeak[T] {
-        var cur = __atomic_load[usize](self.ptr + 8usize, 0i32)
+        let mut cur = __atomic_load[usize](self.ptr + 8usize, 0i32);
         while true {
             if cur == 18446744073709551615usize {
-                cur = __atomic_load[usize](self.ptr + 8usize, 0i32)
+                cur = __atomic_load[usize](self.ptr + 8usize, 0i32);
                 continue
             }
             if cur > 9223372036854775807usize {
                 __abort()
             }
-            let (ok, prev) = __atomic_cmpxchg[usize](self.ptr + 8usize, cur, cur + 1usize, 1i32, 0i32)
+            let (ok, prev) = __atomic_cmpxchg[usize](self.ptr + 8usize, cur, cur + 1usize, 1i32, 0i32);
             if ok {
                 return ArcWeak[T](ptr: self.ptr)
             }
-            cur = prev
+            cur = prev;
         }
         ArcWeak[T](ptr: self.ptr)
     }
@@ -293,22 +293,22 @@ impl[T] Arc[T] {
             18446744073709551615usize,
             1i32,
             0i32,
-        )
+        );
         if !locked {
             return false
         }
-        let is_one = __atomic_load[usize](self.ptr, 1i32) == 1usize
-        __atomic_store[usize](self.ptr + 8usize, 1usize, 2i32)
+        let is_one = __atomic_load[usize](self.ptr, 1i32) == 1usize;
+        __atomic_store[usize](self.ptr + 8usize, 1usize, 2i32);
         is_one
     }
 }
 
 impl[T: Copyable] Arc[T] {
     pub fn get(self) -> T {
-        let off = __rc_val_offset[T]()
-        let v = __mem_read[T](self.ptr + off, 0usize)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
+        let off = __rc_val_offset[T]();
+        let v = __mem_read[T](self.ptr + off, 0usize);
+        let cloned = v.copy();
+        __mem_forget[T](move v);
         cloned
     }
 
@@ -316,16 +316,16 @@ impl[T: Copyable] Arc[T] {
         if self.__is_unique() {
             return
         }
-        let off = __rc_val_offset[T]()
-        let v = __mem_read[T](self.ptr + off, 0usize)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
-        let fresh = Arc[T].new(move cloned)
-        let old = self.ptr
-        self.ptr = fresh.ptr
-        __mem_forget[Arc[T]](move fresh)
-        let old_arc = Arc[T](ptr: old)
-        let _ = old_arc
+        let off = __rc_val_offset[T]();
+        let v = __mem_read[T](self.ptr + off, 0usize);
+        let cloned = v.copy();
+        __mem_forget[T](move v);
+        let fresh = Arc[T].new(move cloned);
+        let old = self.ptr;
+        self.ptr = fresh.ptr;
+        __mem_forget[Arc[T]](move fresh);
+        let old_arc = Arc[T](ptr: old);
+        let _ = old_arc;
     }
 }
 
@@ -338,14 +338,14 @@ impl[T] Copyable for Arc[T] {
 impl[T] Drop for Arc[T] {
     fn drop(inout self) {
         if self.ptr != 0usize {
-            let p = self.ptr
-            self.ptr = 0usize
+            let p = self.ptr;
+            self.ptr = 0usize;
             if __atomic_fetch_sub[usize](p, 1usize, 2i32) == 1usize {
-                __atomic_fence(1i32)
-                let off = __rc_val_offset[T]()
-                __mem_drop_in_place[T](p + off, 0usize)
+                __atomic_fence(1i32);
+                let off = __rc_val_offset[T]();
+                __mem_drop_in_place[T](p + off, 0usize);
                 if __atomic_fetch_sub[usize](p + 8usize, 1usize, 2i32) == 1usize {
-                    __atomic_fence(1i32)
+                    __atomic_fence(1i32);
                     __mem_dealloc_raw(p, off + __mem_size_of[T](), off)
                 }
             }
@@ -369,11 +369,11 @@ impl[T] ArcWeak[T] {
         if self.ptr == 0usize {
             return 0usize
         }
-        let s = __atomic_load[usize](self.ptr, 1i32)
+        let s = __atomic_load[usize](self.ptr, 1i32);
         if s == 0usize {
             return 0usize
         }
-        let w = __atomic_load[usize](self.ptr + 8usize, 1i32)
+        let w = __atomic_load[usize](self.ptr + 8usize, 1i32);
         if w == 0usize || w == 18446744073709551615usize {
             return 0usize
         }
@@ -382,7 +382,7 @@ impl[T] ArcWeak[T] {
 
     pub fn clone(self) -> ArcWeak[T] {
         if self.ptr != 0usize {
-            let old = __atomic_fetch_add[usize](self.ptr + 8usize, 1usize, 0i32)
+            let old = __atomic_fetch_add[usize](self.ptr + 8usize, 1usize, 0i32);
             if old > 9223372036854775807usize {
                 __abort()
             }
@@ -394,7 +394,7 @@ impl[T] ArcWeak[T] {
         if self.ptr == 0usize {
             return None
         }
-        var n = __atomic_load[usize](self.ptr, 0i32)
+        let mut n = __atomic_load[usize](self.ptr, 0i32);
         while true {
             if n == 0usize {
                 return None
@@ -402,11 +402,11 @@ impl[T] ArcWeak[T] {
             if n > 9223372036854775807usize {
                 __abort()
             }
-            let (ok, prev) = __atomic_cmpxchg[usize](self.ptr, n, n + 1usize, 1i32, 0i32)
+            let (ok, prev) = __atomic_cmpxchg[usize](self.ptr, n, n + 1usize, 1i32, 0i32);
             if ok {
                 return Some(Arc[T](ptr: self.ptr))
             }
-            n = prev
+            n = prev;
         }
         None
     }
@@ -421,11 +421,11 @@ impl[T] Copyable for ArcWeak[T] {
 impl[T] Drop for ArcWeak[T] {
     fn drop(inout self) {
         if self.ptr != 0usize {
-            let p = self.ptr
-            self.ptr = 0usize
+            let p = self.ptr;
+            self.ptr = 0usize;
             if __atomic_fetch_sub[usize](p + 8usize, 1usize, 2i32) == 1usize {
-                __atomic_fence(1i32)
-                let off = __rc_val_offset[T]()
+                __atomic_fence(1i32);
+                let off = __rc_val_offset[T]();
                 __mem_dealloc_raw(p, off + __mem_size_of[T](), off)
             }
         }

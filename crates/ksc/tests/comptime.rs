@@ -16,21 +16,21 @@ fn fib(n: i64) -> i64 {
 }
 
 fn make_squares() -> Array[i64, 6] {
-    var out: Array[i64, 6] = Array.filled(0)
+    let mut out: Array[i64, 6] = Array.filled(0);
     for i in 0..6 {
-        let k = i.to_i64()
-        out[i] = k * k
+        let k = i.to_i64();
+        out[i] = k * k;
     }
     out
 }
 
-comptime let N: usize = 6usize
-comptime let FIB10: i64 = fib(10)
-comptime let SQUARES: Array[i64, N] = make_squares()
+comptime let N: usize = 6usize;
+comptime let FIB10: i64 = fib(10);
+comptime let SQUARES: Array[i64, N] = make_squares();
 
 comptime {
-    assert(N == 6usize)
-    assert(FIB10 == 55)
+    assert(N == 6usize);
+    assert(FIB10 == 55);
     assert(SQUARES[5usize] == 25)
 }
 
@@ -46,9 +46,9 @@ impl[T, comptime M: usize] FixedVec[T, M] {
 }
 
 fn sum_array[comptime K: usize](a: Array[i64, K]) -> i64 {
-    var total = 0
+    let mut total = 0;
     for i in 0..K {
-        total += a[i]
+        total += a[i];
     }
     total
 }
@@ -67,38 +67,38 @@ fn scale_or_offset(comptime use_mul: bool, comptime k: i64, x: i64) -> i64 {
 
 @test
 fn test_comptime_blocks_and_constants() {
-    assert(FIB10 == 55)
-    assert(SQUARES[0usize] == 0)
-    assert(SQUARES[3usize] == 9)
-    assert(SQUARES[5usize] == 25)
+    assert(FIB10 == 55);
+    assert(SQUARES[0usize] == 0);
+    assert(SQUARES[3usize] == 9);
+    assert(SQUARES[5usize] == 25);
 
     let v = comptime {
-        var acc = 0
+        let mut acc = 0;
         for i in 1..11 {
-            acc += i
+            acc += i;
         }
         acc
-    }
-    assert(v == 55)
+    };
+    assert(v == 55);
 
     // Expression-based array length using comptime constant
-    var doubled: Array[i64, N + 2usize] = Array.filled(7)
+    let mut doubled: Array[i64, N + 2usize] = Array.filled(7);
     assert(doubled[7usize] == 7)
 }
 
 @test
 fn test_comptime_generics_and_params() {
-    let fv = FixedVec[i64, 4](data: [10, 20, 30, 40])
-    assert(fv.len() == 4usize)
-    assert(fv.data[2usize] == 30)
+    let fv = FixedVec[i64, 4](data: [10, 20, 30, 40]);
+    assert(fv.len() == 4usize);
+    assert(fv.data[2usize] == 30);
 
     // Comptime generic `K` inferred automatically from `Array[i64, 4]` and `Array[i64, 6]`
-    let a4: Array[i64, 4] = [1, 2, 3, 4]
-    assert(sum_array(a4) == 10)
-    assert(sum_array(SQUARES) == 55)
+    let a4: Array[i64, 4] = [1, 2, 3, 4];
+    assert(sum_array(a4) == 10);
+    assert(sum_array(SQUARES) == 55);
 
     // Comptime parameter specialization
-    assert(scale_or_offset(true, 3 + 2, 10) == 50)
+    assert(scale_or_offset(true, 3 + 2, 10) == 50);
     assert(scale_or_offset(false, 7, 10) == 17)
 }
 "#,
@@ -131,12 +131,12 @@ fn mode_op(comptime fast: bool, x: i64) -> i64 {
 }
 
 fn main() {
-    let io = BlockingIo.new()
-    let args = io.args()
-    let x1 = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(5) } else { 5 }
-    let x2 = if args.len() > 2usize { args[2usize].try_parse_i64().unwrap_or(5) } else { 5 }
-    let a = mode_op(true, x1)
-    let b = mode_op(false, x2)
+    let io = BlockingIo.new();
+    let args = io.args();
+    let x1 = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(5) } else { 5 };
+    let x2 = if args.len() > 2usize { args[2usize].try_parse_i64().unwrap_or(5) } else { 5 };
+    let a = mode_op(true, x1);
+    let b = mode_op(false, x2);
     io.println(f"{a + b}".to_string().as_str())
 }
 "#,
@@ -193,7 +193,7 @@ fn checked(comptime n: i64, x: i64) -> i64 {
     x * n
 }
 fn main() {
-    let _y = checked(0, 10)
+    let _y = checked(0, 10);
 }
 "#,
             "E0029",
@@ -202,8 +202,8 @@ fn main() {
             "runtime_var_in_comptime.ks",
             r#"
 fn main() {
-    let x = 10
-    let _y = comptime { x + 1 }
+    let x = 10;
+    let _y = comptime { x + 1 };
 }
 "#,
             "E0029",
@@ -213,8 +213,8 @@ fn main() {
             r#"
 fn scale(comptime k: i64, x: i64) -> i64 { x * k }
 fn main() {
-    let r = 5
-    let _y = scale(r, 10)
+    let r = 5;
+    let _y = scale(r, 10);
 }
 "#,
             "E0029",
@@ -224,9 +224,9 @@ fn main() {
             r#"
 fn main() {
     let _x = comptime {
-        BlockingIo.new().println("42")
+        BlockingIo.new().println("42");
         1
-    }
+    };
 }
 "#,
             "E0029",
@@ -236,9 +236,9 @@ fn main() {
             r#"
 fn main() {
     let _x = comptime {
-        let _s = String.from_str("heap")
+        let _s = String.from_str("heap");
         1
-    }
+    };
 }
 "#,
             "E0029",
@@ -246,7 +246,7 @@ fn main() {
         (
             "div_by_zero_in_comptime.ks",
             r#"
-comptime let BAD: i64 = 10 / 0
+comptime let BAD: i64 = 10 / 0;
 fn main() {}
 "#,
             "E0029",
@@ -255,13 +255,13 @@ fn main() {}
             "step_limit_exceeded.ks",
             r#"
 fn spin() -> i64 {
-    var i = 0
+    let mut i = 0;
     while true {
-        i += 1
+        i += 1;
     }
     i
 }
-comptime let X: i64 = spin()
+comptime let X: i64 = spin();
 fn main() {}
 "#,
             "E0030",
@@ -272,7 +272,7 @@ fn main() {}
 fn inf(n: i64) -> i64 {
     inf(n + 1)
 }
-comptime let X: i64 = inf(0)
+comptime let X: i64 = inf(0);
 fn main() {}
 "#,
             "E0030",

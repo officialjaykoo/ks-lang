@@ -10,20 +10,20 @@ Call `.join()` to wait for the thread and retrieve its return value. If a `JoinH
 
 ```ks
 fn main() {
-    var nums = List[i64].new()
-    nums.push(10)
-    nums.push(20)
-    nums.push(30)
+    let mut nums = List[i64].new();
+    nums.push(10);
+    nums.push(20);
+    nums.push(30);
 
     let handle = thread_spawn(fn[move nums]() -> i64 {
-        var total: i64 = 0
+        let mut total: i64 = 0;
         for x in nums.iter() {
-            total += x
+            total += x;
         }
         total
-    })
+    });
 
-    let sum = handle.join()
+    let sum = handle.join();
     assert(sum == 60)
 }
 ```
@@ -36,23 +36,23 @@ Mutable `&` captures are forbidden in `s.spawn(...)` (`E0033`) to prevent data r
 
 ```ks
 fn main() {
-    let counter = AtomicI64.new(0)
-    let shared_label = String.from_str("worker")
+    let counter = AtomicI64.new(0);
+    let shared_label = String.from_str("worker");
 
     thread_scope(fn(s: ThreadScope) {
-        var i: i64 = 0
+        let mut i: i64 = 0;
         while i < 4 {
             s.spawn(fn() {
-                assert(shared_label.byte_len() == 6usize)
-                var k: i64 = 0
+                assert(shared_label.byte_len() == 6usize);
+                let mut k: i64 = 0;
                 while k < 1000 {
-                    let _ = counter.fetch_add(1, Ordering.Relaxed)
-                    k += 1
+                    let _ = counter.fetch_add(1, Ordering.Relaxed);
+                    k += 1;
                 }
-            })
-            i += 1
+            });
+            i += 1;
         }
-    })
+    });
 
     assert(counter.load(Ordering.SeqCst) == 4000)
 }
@@ -66,23 +66,23 @@ fn main() {
 
 ```ks
 fn main() {
-    let mu = Mutex.new(0i64)
-    let rw = RwLock.new(100i64)
+    let mu = Mutex.new(0i64);
+    let rw = RwLock.new(100i64);
 
     thread_scope(fn(s: ThreadScope) {
-        var i: i64 = 0
+        let mut i: i64 = 0;
         while i < 4 {
             s.spawn(fn() {
-                let rg = rw.read()
-                let base = rg.get()
-                var g = mu.lock()
+                let rg = rw.read();
+                let base = rg.get();
+                let mut g = mu.lock();
                 g.set(g.get() + base)
-            })
-            i += 1
+            });
+            i += 1;
         }
-    })
+    });
 
-    assert(mu.into_inner() == 400)
+    assert(mu.into_inner() == 400);
     assert(rw.into_inner() == 100)
 }
 ```
@@ -93,10 +93,10 @@ KS-Lang provides `AtomicI64`, `AtomicU64`, `AtomicUsize`, `AtomicBool`, and `Ato
 
 ```ks
 fn main() {
-    let a = AtomicU64.new(10u64)
-    assert(a.fetch_add(5u64, Ordering.SeqCst) == 10u64)
-    assert(a.fetch_sub(3u64, Ordering.SeqCst) == 15u64)
-    assert(a.load(Ordering.Acquire) == 12u64)
+    let a = AtomicU64.new(10u64);
+    assert(a.fetch_add(5u64, Ordering.SeqCst) == 10u64);
+    assert(a.fetch_sub(3u64, Ordering.SeqCst) == 15u64);
+    assert(a.load(Ordering.Acquire) == 12u64);
 
     match a.compare_exchange(12u64, 42u64, Ordering.SeqCst, Ordering.Relaxed) {
         Ok(prev) => assert(prev == 12u64),

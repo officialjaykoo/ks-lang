@@ -39,9 +39,9 @@ fn stage3_vector_for_emits_simd_and_matches_scalar() {
         &ks_file,
         r#"
 fn axpy_vec(a: List[f64], b: List[f64], inout out: List[f64], scale: f64, depth: i64) -> f64 {
-    let n = a.len()
+    let n = a.len();
     vector for i in 0usize..n {
-        out[i] = a[i] * scale + b[i]
+        out[i] = a[i] * scale + b[i];
     }
     if depth > 1 {
         return out[0usize] + axpy_vec(a, b, &out, scale, depth - 1) + axpy_vec(a, b, &out, scale, depth - 2)
@@ -50,10 +50,10 @@ fn axpy_vec(a: List[f64], b: List[f64], inout out: List[f64], scale: f64, depth:
 }
 
 fn clamp_vec(x: List[f64], inout out: List[f64], depth: i64) -> f64 {
-    let n = x.len()
+    let n = x.len();
     vector for i in 0usize..n {
-        let v = x[i]
-        out[i] = if v > 0.0 { v * 2.0 } else { -v }
+        let v = x[i];
+        out[i] = if v > 0.0 { v * 2.0 } else { -v };
     }
     if depth > 1 {
         return out[0usize] + clamp_vec(x, &out, depth - 1) + clamp_vec(x, &out, depth - 2)
@@ -62,22 +62,22 @@ fn clamp_vec(x: List[f64], inout out: List[f64], depth: i64) -> f64 {
 }
 
 fn mandel_row_vec(cr_arr: List[f64], ci: f64, inout bits: List[u8], depth: i64) -> u8 {
-    let n = cr_arr.len()
+    let n = cr_arr.len();
     vector for(width: 8) i in 0usize..n {
-        let cr = cr_arr[i]
-        var zr = cr
-        var zi = ci
-        var tr = zr * zr
-        var ti = zi * zi
-        var iter = 0
+        let cr = cr_arr[i];
+        let mut zr = cr;
+        let mut zi = ci;
+        let mut tr = zr * zr;
+        let mut ti = zi * zi;
+        let mut iter = 0;
         while iter < 49 && (tr + ti <= 4.0) {
-            zi = (zr + zr) * zi + ci
-            zr = tr - ti + cr
-            tr = zr * zr
-            ti = zi * zi
-            iter += 1
+            zi = (zr + zr) * zi + ci;
+            zr = tr - ti + cr;
+            tr = zr * zr;
+            ti = zi * zi;
+            iter += 1;
         }
-        bits[i] = if tr + ti <= 4.0 { 1u8 } else { 0u8 }
+        bits[i] = if tr + ti <= 4.0 { 1u8 } else { 0u8 };
     }
     if depth > 1 {
         return mandel_row_vec(cr_arr, ci, &bits, depth - 1).bit_or(mandel_row_vec(cr_arr, ci, &bits, depth - 2))
@@ -86,59 +86,59 @@ fn mandel_row_vec(cr_arr: List[f64], ci: f64, inout bits: List[u8], depth: i64) 
 }
 
 fn main() {
-    let n = 103usize // intentionally not a multiple of 4 or 8 to test scalar tail!
-    var a = List[f64].with_capacity(n)
-    var b = List[f64].with_capacity(n)
-    var out_v = List[f64].with_capacity(n)
-    var out_c = List[f64].with_capacity(n)
+    let n = 103usize; // intentionally not a multiple of 4 or 8 to test scalar tail!
+    let mut a = List[f64].with_capacity(n);
+    let mut b = List[f64].with_capacity(n);
+    let mut out_v = List[f64].with_capacity(n);
+    let mut out_c = List[f64].with_capacity(n);
     for i in 0usize..n {
-        let v = i.to_f64() - 50.0
-        a.push(v)
-        b.push(i.to_f64() * 0.25)
-        out_v.push(0.0)
+        let v = i.to_f64() - 50.0;
+        a.push(v);
+        b.push(i.to_f64() * 0.25);
+        out_v.push(0.0);
         out_c.push(0.0)
     }
 
-    let depth = env.args().len().to_i64()
-    let _ = axpy_vec(a, b, &out_v, 3.5, depth)
+    let depth = env.args().len().to_i64();
+    let _ = axpy_vec(a, b, &out_v, 3.5, depth);
     for i in 0usize..n {
-        let expected = a[i] * 3.5 + b[i]
+        let expected = a[i] * 3.5 + b[i];
         assert(out_v[i] == expected)
     }
 
-    let _ = clamp_vec(a, &out_c, depth)
+    let _ = clamp_vec(a, &out_c, depth);
     for i in 0usize..n {
-        let v = a[i]
-        let expected = if v > 0.0 { v * 2.0 } else { -v }
+        let v = a[i];
+        let expected = if v > 0.0 { v * 2.0 } else { -v };
         assert(out_c[i] == expected)
     }
 
     // Mandelbrot row parity (64 + 3 = 67 pixels)
-    let m = 67usize
-    var cr_arr = List[f64].with_capacity(m)
-    var bits = List[u8].with_capacity(m)
-    let inv = 2.0 / m.to_f64()
+    let m = 67usize;
+    let mut cr_arr = List[f64].with_capacity(m);
+    let mut bits = List[u8].with_capacity(m);
+    let inv = 2.0 / m.to_f64();
     for i in 0usize..m {
-        cr_arr.push(i.to_f64() * inv - 1.5)
+        cr_arr.push(i.to_f64() * inv - 1.5);
         bits.push(0u8)
     }
-    let ci = 0.15
-    let _ = mandel_row_vec(cr_arr, ci, &bits, depth)
+    let ci = 0.15;
+    let _ = mandel_row_vec(cr_arr, ci, &bits, depth);
     for i in 0usize..m {
-        let cr = cr_arr[i]
-        var zr = cr
-        var zi = ci
-        var tr = zr * zr
-        var ti = zi * zi
-        var iter = 0
+        let cr = cr_arr[i];
+        let mut zr = cr;
+        let mut zi = ci;
+        let mut tr = zr * zr;
+        let mut ti = zi * zi;
+        let mut iter = 0;
         while iter < 49 && (tr + ti <= 4.0) {
-            zi = (zr + zr) * zi + ci
-            zr = tr - ti + cr
-            tr = zr * zr
-            ti = zi * zi
-            iter += 1
+            zi = (zr + zr) * zi + ci;
+            zr = tr - ti + cr;
+            tr = zr * zr;
+            ti = zi * zi;
+            iter += 1;
         }
-        let expected: u8 = if tr + ti <= 4.0 { 1u8 } else { 0u8 }
+        let expected: u8 = if tr + ti <= 4.0 { 1u8 } else { 0u8 };
         assert(bits[i] == expected)
     }
 }
@@ -210,10 +210,10 @@ fn stage3_vector_for_rejects_unvectorizable_loops_e0036() {
             "loop_carried_outer_scalar",
             r#"
 fn main() {
-    var a = List[f64].new()
-    var sum = 0.0
+    let mut a = List[f64].new();
+    let mut sum = 0.0;
     vector for i in 0usize..a.len() {
-        sum += a[i]
+        sum += a[i];
     }
 }
 "#,
@@ -223,9 +223,9 @@ fn main() {
             "loop_carried_array_dep",
             r#"
 fn main() {
-    var a = List[f64].new()
+    let mut a = List[f64].new();
     vector for i in 1usize..a.len() {
-        a[i] = a[i - 1usize] + 1.0
+        a[i] = a[i - 1usize] + 1.0;
     }
 }
 "#,
@@ -235,11 +235,11 @@ fn main() {
             "indirect_gather",
             r#"
 fn main() {
-    var a = List[f64].new()
-    var idx = List[usize].new()
-    var out = List[f64].new()
+    let mut a = List[f64].new();
+    let mut idx = List[usize].new();
+    let mut out = List[f64].new();
     vector for i in 0usize..idx.len() {
-        out[i] = a[idx[i]]
+        out[i] = a[idx[i]];
     }
 }
 "#,
@@ -250,10 +250,10 @@ fn main() {
             r#"
 fn opaque(x: f64) -> f64 { x + 1.0 }
 fn main() {
-    var a = List[f64].new()
-    var out = List[f64].new()
+    let mut a = List[f64].new();
+    let mut out = List[f64].new();
     vector for i in 0usize..a.len() {
-        out[i] = opaque(a[i])
+        out[i] = opaque(a[i]);
     }
 }
 "#,
@@ -263,10 +263,10 @@ fn main() {
             "non_primitive_local",
             r#"
 fn main() {
-    var out = List[f64].new()
+    let mut out = List[f64].new();
     vector for i in 0usize..out.len() {
-        let s = String.from_str("bad")
-        out[i] = 1.0
+        let s = String.from_str("bad");
+        out[i] = 1.0;
     }
 }
 "#,
@@ -290,9 +290,9 @@ fn main() {}
             "invalid_width",
             r#"
 fn main() {
-    var out = List[f64].new()
+    let mut out = List[f64].new();
     vector for(width: 3) i in 0usize..out.len() {
-        out[i] = 1.0
+        out[i] = 1.0;
     }
 }
 "#,
@@ -346,33 +346,33 @@ fn stage3_vector_for_unaligned_list_and_odd_slice_release_runs() {
         &ks_file,
         r#"
 fn run_slice(a: Slice[f64], inout out: SliceMut[f64]) {
-    let n = a.len()
+    let n = a.len();
     vector for(width: 8) i in 0usize..n {
-        out[i] = a[i] * 2.0 + 1.0
+        out[i] = a[i] * 2.0 + 1.0;
     }
 }
 
 fn main() {
-    let n = 73usize
-    var a = List[f64].with_capacity(n)
-    var out = List[f64].with_capacity(n)
+    let n = 73usize;
+    let mut a = List[f64].with_capacity(n);
+    let mut out = List[f64].with_capacity(n);
     for i in 0usize..n {
-        a.push(i.to_f64())
+        a.push(i.to_f64());
         out.push(0.0)
     }
 
     // 1. Direct List[f64] (malloc 16B aligned, NOT 64B aligned for <8 x double>)
     vector for(width: 8) i in 0usize..n {
-        out[i] = a[i] * 3.0
+        out[i] = a[i] * 3.0;
     }
     for i in 0usize..n {
         assert(out[i] == a[i] * 3.0)
     }
 
     // 2. Odd-offset Slice[f64] / SliceMut[f64] (guaranteed 8B aligned, NOT 16/32/64B aligned)
-    let a_odd = a[1usize..n]
-    var out_odd = out.as_slice_mut()[1usize..n]
-    run_slice(a_odd, &out_odd)
+    let a_odd = a[1usize..n];
+    let mut out_odd = out.as_slice_mut()[1usize..n];
+    run_slice(a_odd, &out_odd);
     for i in 1usize..n {
         assert(out[i] == a[i] * 2.0 + 1.0)
     }
@@ -424,107 +424,107 @@ fn stage3_vector_for_while_masked_safety_oob_and_div_zero() {
         &ks_file,
         r#"
 fn while_oob_list_index(a: List[f64], inout out: List[f64]) {
-    let n = out.len()
-    let alen = a.len()
+    let n = out.len();
+    let alen = a.len();
     vector for(width: 4) i in 0usize..n {
-        var step = 0
-        var acc = 0.0
+        let mut step = 0;
+        let mut acc = 0.0;
         // For i >= alen, lanes are finished on entry; a[i] is out of range on those lanes.
         while step < 3 && i < alen {
-            acc += a[i]
-            step += 1
+            acc += a[i];
+            step += 1;
         }
-        out[i] = acc
+        out[i] = acc;
     }
 }
 
 fn while_oob_shifted_index(a: List[f64], inout out: List[f64]) {
-    let n = out.len()
-    let alen = a.len()
+    let n = out.len();
+    let alen = a.len();
     vector for(width: 4) i in 0usize..n {
-        var acc = 0.0
+        let mut acc = 0.0;
         for k in 0usize..4usize {
-            var active = i + k < alen
+            let mut active = i + k < alen;
             while active {
-                acc += a[k + i]
-                active = false
+                acc += a[k + i];
+                active = false;
             }
         }
-        out[i] = acc
+        out[i] = acc;
     }
 }
 
 fn while_div_zero_finished_lanes(vals: List[i64], inout out: List[i64]) {
-    let n = vals.len()
+    let n = vals.len();
     vector for(width: 4) i in 0usize..n {
-        var x = vals[i]
-        var acc = 0
+        let mut x = vals[i];
+        let mut acc = 0;
         // Lanes reach x == 0 on different iterations; finished lanes have x == 0.
         while x > 0 {
-            var q = 100
-            q /= x
-            acc += q + (100 / x) + (100 % x)
-            x -= 1
+            let mut q = 100;
+            q /= x;
+            acc += q + (100 / x) + (100 % x);
+            x -= 1;
         }
-        out[i] = acc
+        out[i] = acc;
     }
 }
 
 fn main() {
     // 1. OOB index on finished lanes (alen = 5, n = 12 -> chunk 4..8 has 1 active + 3 OOB lanes,
     //    chunk 8..12 has 0 active + 4 OOB lanes)
-    var a = List[f64].with_capacity(5usize)
+    let mut a = List[f64].with_capacity(5usize);
     for i in 0usize..5usize {
         a.push((i + 1usize).to_f64() * 10.0)
     }
-    var out1 = List[f64].with_capacity(12usize)
-    var out2 = List[f64].with_capacity(12usize)
+    let mut out1 = List[f64].with_capacity(12usize);
+    let mut out2 = List[f64].with_capacity(12usize);
     for _ in 0usize..12usize {
-        out1.push(-1.0)
+        out1.push(-1.0);
         out2.push(-1.0)
     }
-    while_oob_list_index(a, &out1)
+    while_oob_list_index(a, &out1);
     for i in 0usize..12usize {
-        let expected = if i < 5usize { a[i] * 3.0 } else { 0.0 }
+        let expected = if i < 5usize { a[i] * 3.0 } else { 0.0 };
         assert(out1[i] == expected)
     }
 
-    while_oob_shifted_index(a, &out2)
+    while_oob_shifted_index(a, &out2);
     for i in 0usize..12usize {
-        var expected = 0.0
+        let mut expected = 0.0;
         for k in 0usize..4usize {
             if i + k < 5usize {
-                expected += a[k + i]
+                expected += a[k + i];
             }
         }
         assert(out2[i] == expected)
     }
 
     // 2. Integer division & remainder by zero on finished lanes
-    var vals = List[i64].with_capacity(10usize)
-    vals.push(4)
-    vals.push(1)
-    vals.push(2)
-    vals.push(0)
-    vals.push(0)
-    vals.push(5)
-    vals.push(3)
-    vals.push(1)
-    vals.push(2)
-    vals.push(0)
-    var out3 = List[i64].with_capacity(10usize)
+    let mut vals = List[i64].with_capacity(10usize);
+    vals.push(4);
+    vals.push(1);
+    vals.push(2);
+    vals.push(0);
+    vals.push(0);
+    vals.push(5);
+    vals.push(3);
+    vals.push(1);
+    vals.push(2);
+    vals.push(0);
+    let mut out3 = List[i64].with_capacity(10usize);
     for _ in 0usize..10usize {
         out3.push(-1)
     }
-    while_div_zero_finished_lanes(vals, &out3)
+    while_div_zero_finished_lanes(vals, &out3);
     for i in 0usize..10usize {
-        var x = vals[i]
-        var expected = 0
+        let mut x = vals[i];
+        let mut expected = 0;
         while x > 0 {
-            var q = 100
-            q /= x
-            expected += q + (100 / x) + (100 % x)
-            x -= 1
+            let mut q = 100;
+            q /= x;
+            expected += q + (100 / x) + (100 % x);
+            x -= 1;
         }
         assert(out3[i] == expected)
     }

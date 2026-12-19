@@ -32,14 +32,14 @@ impl Vec2 {
 And import it from `main.ks`:
 
 ```ks file=main.ks
-use math
-use math.Vec2
+use math;
+use math.Vec2;
 
 @test
 fn test_modules() {
-    assert(math.add_scaled(3, 4) == 14)
-    let a = math.Vec2(x: 2, y: 3)
-    let b = Vec2(x: 4, y: 5)
+    assert(math.add_scaled(3, 4) == 14);
+    let a = math.Vec2(x: 2, y: 3);
+    let b = Vec2(x: 4, y: 5);
     assert(a.dot(b) == 23)
 }
 ```

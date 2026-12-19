@@ -14,24 +14,24 @@ A `region r { ... }` block binds a local `var r: Region`. Call `r.alloc(val)` to
 ```ks
 @test
 fn region_bump_example() {
-    let a0 = alloc_count()
-    let d0 = dealloc_count()
+    let a0 = alloc_count();
+    let d0 = dealloc_count();
 
     let total = region r {
-        var sum = 0i64
+        let mut sum = 0i64;
         for i in 0..500 {
-            var b = r.alloc(i)
-            b.with_mut(fn(inout x) { x = x * 2 })
-            sum = sum + b.with_ref(fn(x) { x })
+            let mut b = r.alloc(i);
+            b.with_mut(fn(inout x) { x = x * 2; });
+            sum = sum + b.with_ref(fn(x) { x });
         }
-        var buf = r.alloc_slice(64usize, 1i64)
-        buf[0] = 10
-        assert(r.chunk_count() >= 1usize && r.chunk_count() <= 6usize)
-        assert(alloc_count() - a0 <= r.chunk_count() + 2usize)
+        let mut buf = r.alloc_slice(64usize, 1i64);
+        buf[0] = 10;
+        assert(r.chunk_count() >= 1usize && r.chunk_count() <= 6usize);
+        assert(alloc_count() - a0 <= r.chunk_count() + 2usize);
         sum + buf[0]
-    }
+    };
 
-    assert(dealloc_count() - d0 == alloc_count() - a0)
+    assert(dealloc_count() - d0 == alloc_count() - a0);
     assert(total == 249510)
 }
 ```
@@ -45,15 +45,15 @@ fn region_bump_example() {
 ```ks
 fn main() {
     let sum = region r {
-        var buf = r.alloc_slice(100usize, 0i64)
+        let mut buf = r.alloc_slice(100usize, 0i64);
         for i in 0usize..100usize {
-            buf[i] = i.to_i64() + 1
+            buf[i] = i.to_i64() + 1;
         }
-        let ro = buf.as_slice()
+        let ro = buf.as_slice();
         par for i in 0usize..ro.len() reduce(+: 0i64) {
             ro[i]
         }
-    }
+    };
     assert(sum == 5050)
 }
 ```
@@ -73,23 +73,23 @@ type Node {
 }
 
 fn main() {
-    var pool = Pool[Node].with_capacity(64usize)
-    let a = pool.insert(Node(value: 10, next: None))
-    let b = pool.insert(Node(value: 20, next: Some(a)))
+    let mut pool = Pool[Node].with_capacity(64usize);
+    let a = pool.insert(Node(value: 10, next: None));
+    let b = pool.insert(Node(value: 20, next: Some(a)));
 
     let _ = pool.with_mut(b, fn(inout n) {
-        n.value = 25
-    })
-    let v = pool.with_ref(b, fn(n) -> i64 { n.value }).unwrap()
-    assert(v == 25)
+        n.value = 25;
+    });
+    let v = pool.with_ref(b, fn(n) -> i64 { n.value }).unwrap();
+    assert(v == 25);
 
     // Remove `a` and reuse its slot; stale `a` is detected safely.
-    let _ = pool.remove(a)
-    assert(!pool.is_alive(a))
-    assert(pool.with_ref(a, fn(n) -> i64 { n.value }).is_none())
+    let _ = pool.remove(a);
+    assert(!pool.is_alive(a));
+    assert(pool.with_ref(a, fn(n) -> i64 { n.value }).is_none());
 
-    let c = pool.insert(Node(value: 99, next: None))
-    assert(pool.is_alive(c))
+    let c = pool.insert(Node(value: 99, next: None));
+    assert(pool.is_alive(c));
     assert(!pool.is_alive(a))
 }
 ```

@@ -8,18 +8,18 @@ KS-Lang has built-in test support via `@test`, `assert(cond: bool)`, and `ksc te
 
 ```ks
 fn factorial(n: i64) -> i64 {
-    var acc = 1
-    var i = 2
+    let mut acc = 1;
+    let mut i = 2;
     while i <= n {
-        acc *= i
-        i += 1
+        acc *= i;
+        i += 1;
     }
     acc
 }
 
 @test
 fn test_factorial_base() {
-    assert(factorial(0) == 1)
+    assert(factorial(0) == 1);
     assert(factorial(1) == 1)
 }
 

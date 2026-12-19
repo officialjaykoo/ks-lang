@@ -54,88 +54,88 @@ fn subslicing_iteration_nested_empty_and_mut() {
         "subslicing_core",
         r#"
 fn sum_slice(s: Slice[u32]) -> u64 {
-    var total: u64 = 0u64
+    let mut total: u64 = 0u64;
     for v in s {
-        total += v.to_u64()
+        total += v.to_u64();
     }
     total
 }
 
 fn sum_slice_iter(s: Slice[u32]) -> u64 {
-    var total: u64 = 0u64
+    let mut total: u64 = 0u64;
     for v in s.iter() {
-        total += v.to_u64()
+        total += v.to_u64();
     }
     total
 }
 
 fn add_one_mut(s: SliceMut[u32]) {
     for i in 0usize..s.len() {
-        s[i] = s[i] + 1u32
+        s[i] = s[i] + 1u32;
     }
 }
 
 fn main() {
-    let io = BlockingIo.new()
-    var xs = List[u32].new()
+    let io = BlockingIo.new();
+    let mut xs = List[u32].new();
     for i in 0usize..6usize {
         xs.push((i * 10usize).wrapping_to_u32())
     }
     // xs = [0, 10, 20, 30, 40, 50]
 
     // Direct `for v in xs[a..b]` and `xs[..b]`, `xs[a..]`, `xs[..]`
-    var mid_sum: u64 = 0u64
+    let mut mid_sum: u64 = 0u64;
     for v in xs[1usize..4usize] {
-        mid_sum += v.to_u64()
+        mid_sum += v.to_u64();
     }
-    let head_sum = sum_slice(xs[..3usize])
-    let tail_sum = sum_slice_iter(xs[3usize..])
-    let full_sum = sum_slice(xs[..])
+    let head_sum = sum_slice(xs[..3usize]);
+    let tail_sum = sum_slice_iter(xs[3usize..]);
+    let full_sum = sum_slice(xs[..]);
 
     // Empty slices: a..a at start, middle, and end
-    let empty_0 = sum_slice(xs[0usize..0usize])
-    let empty_m = sum_slice(xs[3usize..3usize])
-    let empty_e = sum_slice(xs[6usize..6usize])
-    let empty_len = xs[2usize..2usize].len()
+    let empty_0 = sum_slice(xs[0usize..0usize]);
+    let empty_m = sum_slice(xs[3usize..3usize]);
+    let empty_e = sum_slice(xs[6usize..6usize]);
+    let empty_len = xs[2usize..2usize].len();
 
     // Nested slice of a slice: xs[1..5] = [10, 20, 30, 40], [1..3] = [20, 30]
-    let outer = xs[1usize..5usize]
-    let inner = outer[1usize..3usize]
-    let nested_sum = sum_slice(inner)
+    let outer = xs[1usize..5usize];
+    let inner = outer[1usize..3usize];
+    let nested_sum = sum_slice(inner);
 
     // Mutable sub-slice via SliceMut[T]
-    let sm = xs.as_slice_mut()
-    add_one_mut(sm[2usize..5usize])
-    var after_mut: u64 = 0u64
+    let sm = xs.as_slice_mut();
+    add_one_mut(sm[2usize..5usize]);
+    let mut after_mut: u64 = 0u64;
     for v in xs[..] {
-        after_mut += v.to_u64()
+        after_mut += v.to_u64();
     }
 
     // Non-Copy slice iteration (borrowing String elements without copy)
-    var words = List[String].new()
-    words.push(String.from_str("aa"))
-    words.push(String.from_str("bbb"))
-    words.push(String.from_str("cccc"))
-    var chars_mid: usize = 0usize
+    let mut words = List[String].new();
+    words.push(String.from_str("aa"));
+    words.push(String.from_str("bbb"));
+    words.push(String.from_str("cccc"));
+    let mut chars_mid: usize = 0usize;
     for w in words[1usize..3usize] {
-        chars_mid += w.byte_len()
+        chars_mid += w.byte_len();
     }
 
     // Interior-mutable non-Copy slice iteration (AtomicI64)
-    var atoms = List[AtomicI64].with_capacity(4usize)
+    let mut atoms = List[AtomicI64].with_capacity(4usize);
     for _ in 0usize..4usize {
         atoms.push(AtomicI64.new(0))
     }
     for a in atoms[1usize..3usize] {
         a.store(7, Ordering.Relaxed)
     }
-    var atom_sum: i64 = 0
+    let mut atom_sum: i64 = 0;
     for a in atoms[..] {
-        atom_sum += a.load(Ordering.Relaxed)
+        atom_sum += a.load(Ordering.Relaxed);
     }
 
-    io.println(f"mid={mid_sum} head={head_sum} tail={tail_sum} full={full_sum}".to_string().as_str())
-    io.println(f"empty={empty_0},{empty_m},{empty_e},{empty_len} nested={nested_sum}".to_string().as_str())
+    io.println(f"mid={mid_sum} head={head_sum} tail={tail_sum} full={full_sum}".to_string().as_str());
+    io.println(f"empty={empty_0},{empty_m},{empty_e},{empty_len} nested={nested_sum}".to_string().as_str());
     io.println(f"after_mut={after_mut} words={chars_mid} atoms={atom_sum}".to_string().as_str())
 }
 "#,
@@ -153,12 +153,12 @@ fn slice_out_of_range_panics() {
         "oob_start_gt_end",
         r#"
 fn main() {
-    let io = BlockingIo.new()
-    var xs = List[u32].new()
-    xs.push(1u32)
-    xs.push(2u32)
-    xs.push(3u32)
-    let s = xs[2usize..1usize]
+    let io = BlockingIo.new();
+    let mut xs = List[u32].new();
+    xs.push(1u32);
+    xs.push(2u32);
+    xs.push(3u32);
+    let s = xs[2usize..1usize];
     io.println(f"{s.len()}".to_string().as_str())
 }
 "#,
@@ -169,11 +169,11 @@ fn main() {
         "oob_end_gt_len",
         r#"
 fn main() {
-    let io = BlockingIo.new()
-    var xs = List[u32].new()
-    xs.push(1u32)
-    xs.push(2u32)
-    let s = xs[0usize..3usize]
+    let io = BlockingIo.new();
+    let mut xs = List[u32].new();
+    xs.push(1u32);
+    xs.push(2u32);
+    let s = xs[0usize..3usize];
     io.println(f"{s.len()}".to_string().as_str())
 }
 "#,
@@ -184,13 +184,13 @@ fn main() {
         "oob_nested_slice",
         r#"
 fn main() {
-    let io = BlockingIo.new()
-    var xs = List[u32].new()
+    let io = BlockingIo.new();
+    let mut xs = List[u32].new();
     for i in 0usize..5usize {
         xs.push(i.wrapping_to_u32())
     }
-    let outer = xs[1usize..3usize]
-    let bad = outer[0usize..3usize]
+    let outer = xs[1usize..3usize];
+    let bad = outer[0usize..3usize];
     io.println(f"{bad.len()}".to_string().as_str())
 }
 "#,
@@ -203,38 +203,38 @@ fn list_extend_from_slice_copy_and_drop_types() {
         "extend_from_slice",
         r#"
 fn main() {
-    let io = BlockingIo.new()
+    let io = BlockingIo.new();
 
     // Plain-data Copy type (u32): empty extend, multiple extends across growth
-    var src = List[u32].new()
+    let mut src = List[u32].new();
     for i in 0usize..10usize {
         src.push((i + 1usize).wrapping_to_u32())
     }
-    var dst = List[u32].new()
-    dst.extend_from_slice(src[0usize..0usize])
-    dst.extend_from_slice(src[2usize..5usize])
-    dst.extend_from_slice(src[..])
-    dst.extend_from_slice(src[8usize..])
+    let mut dst = List[u32].new();
+    dst.extend_from_slice(src[0usize..0usize]);
+    dst.extend_from_slice(src[2usize..5usize]);
+    dst.extend_from_slice(src[..]);
+    dst.extend_from_slice(src[8usize..]);
 
-    var sum: u64 = 0u64
+    let mut sum: u64 = 0u64;
     for v in dst[..] {
-        sum += v.to_u64()
+        sum += v.to_u64();
     }
 
     // Non-trivial Copyable type with Drop (String): deep copy, no double-free
-    var s_src = List[String].new()
-    s_src.push(String.from_str("alpha"))
-    s_src.push(String.from_str("beta"))
-    s_src.push(String.from_str("gamma"))
+    let mut s_src = List[String].new();
+    s_src.push(String.from_str("alpha"));
+    s_src.push(String.from_str("beta"));
+    s_src.push(String.from_str("gamma"));
 
-    var s_dst = List[String].new()
-    s_dst.push(String.from_str("zero"))
-    s_dst.extend_from_slice(s_src[1usize..3usize])
-    s_dst.extend_from_slice(s_src[0usize..0usize])
+    let mut s_dst = List[String].new();
+    s_dst.push(String.from_str("zero"));
+    s_dst.extend_from_slice(s_src[1usize..3usize]);
+    s_dst.extend_from_slice(s_src[0usize..0usize]);
 
-    var total_bytes: usize = 0usize
+    let mut total_bytes: usize = 0usize;
     for s in s_dst[..] {
-        total_bytes += s.byte_len()
+        total_bytes += s.byte_len();
     }
 
     io.println(f"u32_len={dst.len()} u32_sum={sum} str_len={s_dst.len()} str_bytes={total_bytes}".to_string().as_str())
@@ -256,9 +256,9 @@ fn subslice_loop_ir_has_single_range_check_and_extend_uses_memcpy() {
         &ks_file,
         r#"
 fn sum_edges(edges: List[u32], s: usize, e: usize, depth: i64) -> u64 {
-    var acc: u64 = 0u64
+    let mut acc: u64 = 0u64;
     for v32 in edges[s..e] {
-        acc += v32.to_u64()
+        acc += v32.to_u64();
     }
     if depth > 1 {
         return acc + sum_edges(edges, s, e, depth - 1) + sum_edges(edges, s, e, depth - 2)
@@ -271,18 +271,18 @@ fn join_u32(inout dst: List[u32], src: Slice[u32]) {
 }
 
 fn main() {
-    let io = BlockingIo.new()
-    let argc = io.args().len()
-    let n = 32usize + argc
-    var edges = List[u32].with_capacity(n)
+    let io = BlockingIo.new();
+    let argc = io.args().len();
+    let n = 32usize + argc;
+    let mut edges = List[u32].with_capacity(n);
     for i in 0usize..n {
         edges.push(i.wrapping_to_u32())
     }
-    let s = argc
-    let e = n - 1usize
-    let total = sum_edges(edges, s, e, argc.to_i64())
-    var out = List[u32].new()
-    join_u32(&out, edges[s..e])
+    let s = argc;
+    let e = n - 1usize;
+    let total = sum_edges(edges, s, e, argc.to_i64());
+    let mut out = List[u32].new();
+    join_u32(&out, edges[s..e]);
     io.println(f"{total} {out.len()}".to_string().as_str())
 }
 "#,

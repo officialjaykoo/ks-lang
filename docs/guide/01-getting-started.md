@@ -8,7 +8,7 @@ Save this as `hello.ks`:
 
 ```ks
 fn main() {
-    let io = BlockingIo.new()
+    let io = BlockingIo.new();
     io.println("Hello, KS-Lang!")
 }
 ```
@@ -31,7 +31,7 @@ Most examples in this guide use `@test` and `assert` so `ksc test` can verify th
 ```ks
 @test
 fn test_arithmetic() {
-    let x = 20 + 22
+    let x = 20 + 22;
     assert(x == 42)
 }
 ```

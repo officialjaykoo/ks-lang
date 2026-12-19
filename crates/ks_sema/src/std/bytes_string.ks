@@ -16,12 +16,12 @@ impl Bytes {
     }
 
     pub fn from_slice(s: Slice[u8]) -> Bytes {
-        let n = s.len()
-        var out = List[u8].with_capacity(n)
-        var i: usize = 0usize
+        let n = s.len();
+        let mut out = List[u8].with_capacity(n);
+        let mut i: usize = 0usize;
         while i < n {
-            out.push(s[i])
-            i += 1usize
+            out.push(s[i]);
+            i += 1usize;
         }
         Bytes(data: out)
     }
@@ -43,13 +43,13 @@ impl Bytes {
     }
 
     pub fn push_slice(inout self, s: Slice[u8]) {
-        let n = s.len()
+        let n = s.len();
         if n == 0usize {
             return
         }
-        self.data.reserve(n)
-        __ptr_copy_nonoverlapping[u8](__slice_raw_ptr[u8](s), __ptr_offset[u8](self.data.ptr, self.data.len), n)
-        self.data.len += n
+        self.data.reserve(n);
+        __ptr_copy_nonoverlapping[u8](__slice_raw_ptr[u8](s), __ptr_offset[u8](self.data.ptr, self.data.len), n);
+        self.data.len += n;
     }
 
     pub fn pop(inout self) -> Option[u8] {
@@ -82,8 +82,8 @@ impl Bytes {
 }
 
 impl Index for Bytes {
-    type Idx = usize
-    type Output = u8
+    type Idx = usize;
+    type Output = u8;
     fn index(self, idx: usize) -> u8 {
         self.data[idx]
     }
@@ -100,12 +100,12 @@ impl Eq for Bytes {
         if self.len() != rhs.len() {
             return false
         }
-        var i: usize = 0usize
+        let mut i: usize = 0usize;
         while i < self.len() {
             if self.data[i] != rhs.data[i] {
                 return false
             }
-            i += 1usize
+            i += 1usize;
         }
         true
     }
@@ -113,19 +113,19 @@ impl Eq for Bytes {
 
 impl Hash for Bytes {
     fn hash(self) -> u64 {
-        let s = self.data.as_slice()
+        let s = self.data.as_slice();
         __hash_bytes(__slice_ptr[u8](s), s.len())
     }
 }
 
 fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
-    var i: usize = 0usize
+    let mut i: usize = 0usize;
     while i < len {
         // SWAR 8-byte ASCII fast path (modeled on Rust core::str::from_utf8)
         while i + 8usize <= len {
-            let w = __mem_read_u64_unaligned(ptr, i)
+            let w = __mem_read_u64_unaligned(ptr, i);
             if __bit_and_u64(w, 0x8080808080808080u64) == 0u64 {
-                i += 8usize
+                i += 8usize;
             } else {
                 break
             }
@@ -133,24 +133,24 @@ fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
         if i >= len {
             break
         }
-        let b0 = __mem_read[u8](ptr, i)
+        let b0 = __mem_read[u8](ptr, i);
         if b0 < 0x80u8 {
-            i += 1usize
+            i += 1usize;
         } else if b0 >= 0xC2u8 && b0 <= 0xDFu8 {
             if i + 1usize >= len {
                 return false
             }
-            let b1 = __mem_read[u8](ptr, i + 1usize)
+            let b1 = __mem_read[u8](ptr, i + 1usize);
             if __bit_and_u8(b1, 0xC0u8) != 0x80u8 {
                 return false
             }
-            i += 2usize
+            i += 2usize;
         } else if b0 >= 0xE0u8 && b0 <= 0xEFu8 {
             if i + 2usize >= len {
                 return false
             }
-            let b1 = __mem_read[u8](ptr, i + 1usize)
-            let b2 = __mem_read[u8](ptr, i + 2usize)
+            let b1 = __mem_read[u8](ptr, i + 1usize);
+            let b2 = __mem_read[u8](ptr, i + 2usize);
             if __bit_and_u8(b1, 0xC0u8) != 0x80u8 || __bit_and_u8(b2, 0xC0u8) != 0x80u8 {
                 return false
             }
@@ -160,14 +160,14 @@ fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
             if b0 == 0xEDu8 && b1 >= 0xA0u8 {
                 return false
             }
-            i += 3usize
+            i += 3usize;
         } else if b0 >= 0xF0u8 && b0 <= 0xF4u8 {
             if i + 3usize >= len {
                 return false
             }
-            let b1 = __mem_read[u8](ptr, i + 1usize)
-            let b2 = __mem_read[u8](ptr, i + 2usize)
-            let b3 = __mem_read[u8](ptr, i + 3usize)
+            let b1 = __mem_read[u8](ptr, i + 1usize);
+            let b2 = __mem_read[u8](ptr, i + 2usize);
+            let b3 = __mem_read[u8](ptr, i + 3usize);
             if __bit_and_u8(b1, 0xC0u8) != 0x80u8 || __bit_and_u8(b2, 0xC0u8) != 0x80u8 || __bit_and_u8(b3, 0xC0u8) != 0x80u8 {
                 return false
             }
@@ -177,7 +177,7 @@ fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
             if b0 == 0xF4u8 && b1 >= 0x90u8 {
                 return false
             }
-            i += 4usize
+            i += 4usize;
         } else {
             return false
         }
@@ -191,8 +191,8 @@ fn __is_ascii_ws(b: u8) -> bool {
 
 impl Str {
     pub fn from_utf8(s: Slice[u8]) -> Result[Str, Utf8Error] {
-        let p = __slice_ptr[u8](s)
-        let n = s.len()
+        let p = __slice_ptr[u8](s);
+        let n = s.len();
         if !__is_utf8_valid(p, n) {
             return Err(Utf8Error.InvalidUtf8)
         }
@@ -220,42 +220,42 @@ impl Str {
     }
 
     pub fn try_parse_i64(self) -> Option[i64] {
-        let s = self.trim()
-        let len = __str_len(s)
+        let s = self.trim();
+        let len = __str_len(s);
         if len == 0usize {
             return None
         }
-        let ptr = __str_ptr(s)
-        var i: usize = 0usize
-        var neg = false
-        let first = __mem_read[u8](ptr, 0usize)
+        let ptr = __str_ptr(s);
+        let mut i: usize = 0usize;
+        let mut neg = false;
+        let first = __mem_read[u8](ptr, 0usize);
         if first == 45u8 {
-            neg = true
-            i = 1usize
+            neg = true;
+            i = 1usize;
         } else if first == 43u8 {
-            i = 1usize
+            i = 1usize;
         }
         if i >= len {
             return None
         }
-        var acc: u64 = 0u64
+        let mut acc: u64 = 0u64;
         while i < len {
-            let b = __mem_read[u8](ptr, i)
+            let b = __mem_read[u8](ptr, i);
             if b < 48u8 || b > 57u8 {
                 return None
             }
-            let d = (b - 48u8).to_u64()
+            let d = (b - 48u8).to_u64();
             if acc > 922337203685477580u64 {
                 return None
             }
-            acc = acc * 10u64 + d
+            acc = acc * 10u64 + d;
             if !neg && acc > 9223372036854775807u64 {
                 return None
             }
             if neg && acc > 9223372036854775808u64 {
                 return None
             }
-            i += 1usize
+            i += 1usize;
         }
         if neg {
             if acc == 9223372036854775808u64 {
@@ -269,62 +269,62 @@ impl Str {
     }
 
     pub fn try_parse_usize(self) -> Option[usize] {
-        let s = self.trim()
-        let len = __str_len(s)
+        let s = self.trim();
+        let len = __str_len(s);
         if len == 0usize {
             return None
         }
-        let ptr = __str_ptr(s)
-        var i: usize = 0usize
+        let ptr = __str_ptr(s);
+        let mut i: usize = 0usize;
         if __mem_read[u8](ptr, 0usize) == 43u8 {
-            i = 1usize
+            i = 1usize;
             if i >= len {
                 return None
             }
         }
-        var acc: usize = 0usize
+        let mut acc: usize = 0usize;
         while i < len {
-            let b = __mem_read[u8](ptr, i)
+            let b = __mem_read[u8](ptr, i);
             if b < 48u8 || b > 57u8 {
                 return None
             }
-            let d = (b - 48u8).to_usize()
-            acc = acc * 10usize + d
-            i += 1usize
+            let d = (b - 48u8).to_usize();
+            acc = acc * 10usize + d;
+            i += 1usize;
         }
         Some(acc)
     }
 
     pub fn count_chars(self) -> usize {
-        let ptr = __str_ptr(self)
-        let len = __str_len(self)
-        var count: usize = 0usize
-        var i: usize = 0usize
+        let ptr = __str_ptr(self);
+        let len = __str_len(self);
+        let mut count: usize = 0usize;
+        let mut i: usize = 0usize;
         while i < len {
-            let b = __mem_read[u8](ptr, i)
+            let b = __mem_read[u8](ptr, i);
             if __bit_and_u8(b, 0xC0u8) != 0x80u8 {
-                count += 1usize
+                count += 1usize;
             }
-            i += 1usize
+            i += 1usize;
         }
         count
     }
 
     pub fn trim_start(self) -> Str {
-        let ptr = __str_ptr(self)
-        let len = __str_len(self)
-        var start: usize = 0usize
+        let ptr = __str_ptr(self);
+        let len = __str_len(self);
+        let mut start: usize = 0usize;
         while start < len && __is_ascii_ws(__mem_read[u8](ptr, start)) {
-            start += 1usize
+            start += 1usize;
         }
         __str_from_parts(ptr + start, len - start)
     }
 
     pub fn trim_end(self) -> Str {
-        let ptr = __str_ptr(self)
-        var end = __str_len(self)
+        let ptr = __str_ptr(self);
+        let mut end = __str_len(self);
         while end > 0usize && __is_ascii_ws(__mem_read[u8](ptr, end - 1usize)) {
-            end -= 1usize
+            end -= 1usize;
         }
         __str_from_parts(ptr, end)
     }
@@ -334,68 +334,68 @@ impl Str {
     }
 
     pub fn starts_with(self, prefix: Str) -> bool {
-        let plen = __str_len(prefix)
+        let plen = __str_len(prefix);
         if plen > __str_len(self) {
             return false
         }
-        let sp = __str_ptr(self)
-        let pp = __str_ptr(prefix)
-        var i: usize = 0usize
+        let sp = __str_ptr(self);
+        let pp = __str_ptr(prefix);
+        let mut i: usize = 0usize;
         while i < plen {
             if __mem_read[u8](sp, i) != __mem_read[u8](pp, i) {
                 return false
             }
-            i += 1usize
+            i += 1usize;
         }
         true
     }
 
     pub fn ends_with(self, suffix: Str) -> bool {
-        let slen = __str_len(self)
-        let xlen = __str_len(suffix)
+        let slen = __str_len(self);
+        let xlen = __str_len(suffix);
         if xlen > slen {
             return false
         }
-        let off = slen - xlen
-        let sp = __str_ptr(self)
-        let xp = __str_ptr(suffix)
-        var i: usize = 0usize
+        let off = slen - xlen;
+        let sp = __str_ptr(self);
+        let xp = __str_ptr(suffix);
+        let mut i: usize = 0usize;
         while i < xlen {
             if __mem_read[u8](sp, off + i) != __mem_read[u8](xp, i) {
                 return false
             }
-            i += 1usize
+            i += 1usize;
         }
         true
     }
 
     pub fn find(self, needle: Str) -> Option[usize] {
-        let slen = __str_len(self)
-        let nlen = __str_len(needle)
+        let slen = __str_len(self);
+        let nlen = __str_len(needle);
         if nlen == 0usize {
             return Some(0usize)
         }
         if nlen > slen {
             return None
         }
-        let sp = __str_ptr(self)
-        let np = __str_ptr(needle)
-        let limit = slen - nlen
-        var i: usize = 0usize
+        let sp = __str_ptr(self);
+        let np = __str_ptr(needle);
+        let limit = slen - nlen;
+        let mut i: usize = 0usize;
         while i <= limit {
-            var j: usize = 0usize
-            var matched = true
+            let mut j: usize = 0usize;
+            let mut matched = true;
             while j < nlen {
                 if __mem_read[u8](sp, i + j) != __mem_read[u8](np, j) {
-                    matched = false
+                    matched = false;
                     break
                 }
-                j += 1usize
+                j += 1usize;
             }
             if matched {
                 return Some(i)
             }
-            i += 1usize
+            i += 1usize;
         }
         None
     }
@@ -407,18 +407,18 @@ impl Str {
 
 impl Eq for Str {
     fn eq(self, rhs: Str) -> bool {
-        let len = __str_len(self)
+        let len = __str_len(self);
         if len != __str_len(rhs) {
             return false
         }
-        let p1 = __str_ptr(self)
-        let p2 = __str_ptr(rhs)
-        var i: usize = 0usize
+        let p1 = __str_ptr(self);
+        let p2 = __str_ptr(rhs);
+        let mut i: usize = 0usize;
         while i < len {
             if __mem_read[u8](p1, i) != __mem_read[u8](p2, i) {
                 return false
             }
-            i += 1usize
+            i += 1usize;
         }
         true
     }
@@ -426,19 +426,19 @@ impl Eq for Str {
 
 impl Ord for Str {
     fn lt(self, rhs: Str) -> bool {
-        let l1 = __str_len(self)
-        let l2 = __str_len(rhs)
-        let n = if l1 < l2 { l1 } else { l2 }
-        let p1 = __str_ptr(self)
-        let p2 = __str_ptr(rhs)
-        var i: usize = 0usize
+        let l1 = __str_len(self);
+        let l2 = __str_len(rhs);
+        let n = if l1 < l2 { l1 } else { l2 };
+        let p1 = __str_ptr(self);
+        let p2 = __str_ptr(rhs);
+        let mut i: usize = 0usize;
         while i < n {
-            let b1 = __mem_read[u8](p1, i)
-            let b2 = __mem_read[u8](p2, i)
+            let b1 = __mem_read[u8](p1, i);
+            let b2 = __mem_read[u8](p2, i);
             if b1 != b2 {
                 return b1 < b2
             }
-            i += 1usize
+            i += 1usize;
         }
         l1 < l2
     }
@@ -464,23 +464,23 @@ impl String {
     }
 
     pub fn from_str(s: Str) -> String {
-        let n = __str_len(s)
-        var out = List[u8].with_capacity(n)
+        let n = __str_len(s);
+        let mut out = List[u8].with_capacity(n);
         if n > 0usize {
-            __ptr_copy_nonoverlapping[u8](__str_raw_ptr(s), out.ptr, n)
-            out.len = n
+            __ptr_copy_nonoverlapping[u8](__str_raw_ptr(s), out.ptr, n);
+            out.len = n;
         }
         String(buf: out)
     }
 
     pub fn try_from_utf8(sink bytes: Bytes) -> Result[String, Utf8Error] {
-        let sl = bytes.as_slice()
-        let ok = __is_utf8_valid(__slice_ptr[u8](sl), sl.len())
+        let sl = bytes.as_slice();
+        let ok = __is_utf8_valid(__slice_ptr[u8](sl), sl.len());
         if !ok {
             return Err(Utf8Error.InvalidUtf8)
         }
-        let data = List[u8](ptr: bytes.data.ptr, len: bytes.data.len, cap: bytes.data.cap)
-        __mem_forget[Bytes](move bytes)
+        let data = List[u8](ptr: bytes.data.ptr, len: bytes.data.len, cap: bytes.data.cap);
+        __mem_forget[Bytes](move bytes);
         Ok(String(buf: move data))
     }
 
@@ -517,8 +517,8 @@ impl String {
     }
 
     pub fn into_bytes(sink self) -> Bytes {
-        let data = List[u8](ptr: self.buf.ptr, len: self.buf.len, cap: self.buf.cap)
-        __mem_forget[String](move self)
+        let data = List[u8](ptr: self.buf.ptr, len: self.buf.len, cap: self.buf.cap);
+        __mem_forget[String](move self);
         Bytes(data: move data)
     }
 
@@ -531,43 +531,43 @@ impl String {
     }
 
     pub fn push(inout self, c: char) {
-        let cp = c.to_u32()
+        let cp = c.to_u32();
         if cp < 0x80u32 {
             self.buf.push(cp.wrapping_to_u8())
         } else if cp < 0x800u32 {
-            let b0 = __bit_or_u8(0xC0u8, __bit_shr_u64(cp.to_u64(), 6u64).wrapping_to_u8())
-            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(cp.wrapping_to_u8(), 0x3Fu8))
-            self.buf.push(b0)
+            let b0 = __bit_or_u8(0xC0u8, __bit_shr_u64(cp.to_u64(), 6u64).wrapping_to_u8());
+            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(cp.wrapping_to_u8(), 0x3Fu8));
+            self.buf.push(b0);
             self.buf.push(b1)
         } else if cp < 0x10000u32 {
-            let u = cp.to_u64()
-            let b0 = __bit_or_u8(0xE0u8, __bit_shr_u64(u, 12u64).wrapping_to_u8())
-            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 6u64).wrapping_to_u8(), 0x3Fu8))
-            let b2 = __bit_or_u8(0x80u8, __bit_and_u8(u.wrapping_to_u8(), 0x3Fu8))
-            self.buf.push(b0)
-            self.buf.push(b1)
+            let u = cp.to_u64();
+            let b0 = __bit_or_u8(0xE0u8, __bit_shr_u64(u, 12u64).wrapping_to_u8());
+            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 6u64).wrapping_to_u8(), 0x3Fu8));
+            let b2 = __bit_or_u8(0x80u8, __bit_and_u8(u.wrapping_to_u8(), 0x3Fu8));
+            self.buf.push(b0);
+            self.buf.push(b1);
             self.buf.push(b2)
         } else {
-            let u = cp.to_u64()
-            let b0 = __bit_or_u8(0xF0u8, __bit_shr_u64(u, 18u64).wrapping_to_u8())
-            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 12u64).wrapping_to_u8(), 0x3Fu8))
-            let b2 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 6u64).wrapping_to_u8(), 0x3Fu8))
-            let b3 = __bit_or_u8(0x80u8, __bit_and_u8(u.wrapping_to_u8(), 0x3Fu8))
-            self.buf.push(b0)
-            self.buf.push(b1)
-            self.buf.push(b2)
+            let u = cp.to_u64();
+            let b0 = __bit_or_u8(0xF0u8, __bit_shr_u64(u, 18u64).wrapping_to_u8());
+            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 12u64).wrapping_to_u8(), 0x3Fu8));
+            let b2 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 6u64).wrapping_to_u8(), 0x3Fu8));
+            let b3 = __bit_or_u8(0x80u8, __bit_and_u8(u.wrapping_to_u8(), 0x3Fu8));
+            self.buf.push(b0);
+            self.buf.push(b1);
+            self.buf.push(b2);
             self.buf.push(b3)
         }
     }
 
     pub fn push_str(inout self, s: Str) {
-        let n = __str_len(s)
+        let n = __str_len(s);
         if n == 0usize {
             return
         }
-        self.buf.reserve(n)
-        __ptr_copy_nonoverlapping[u8](__str_raw_ptr(s), __ptr_offset[u8](self.buf.ptr, self.buf.len), n)
-        self.buf.len += n
+        self.buf.reserve(n);
+        __ptr_copy_nonoverlapping[u8](__str_raw_ptr(s), __ptr_offset[u8](self.buf.ptr, self.buf.len), n);
+        self.buf.len += n;
     }
 
     pub fn clear(inout self) {
@@ -578,7 +578,7 @@ impl String {
         if new_len >= self.buf.len {
             return
         }
-        let b = __ptr_read[u8](self.buf.ptr, new_len)
+        let b = __ptr_read[u8](self.buf.ptr, new_len);
         if __bit_and_u8(b, 0xC0u8) == 0x80u8 {
             __abort()
         }
@@ -614,46 +614,46 @@ impl String {
     }
 
     pub fn uppercase(inout self) {
-        var i: usize = 0usize
+        let mut i: usize = 0usize;
         while i < self.buf.len {
-            let b = __ptr_read[u8](self.buf.ptr, i)
+            let b = __ptr_read[u8](self.buf.ptr, i);
             if b >= 97u8 && b <= 122u8 {
                 __ptr_write[u8](self.buf.ptr, i, b - 32u8)
             }
-            i += 1usize
+            i += 1usize;
         }
     }
 
     pub fn lowercase(inout self) {
-        var i: usize = 0usize
+        let mut i: usize = 0usize;
         while i < self.buf.len {
-            let b = __ptr_read[u8](self.buf.ptr, i)
+            let b = __ptr_read[u8](self.buf.ptr, i);
             if b >= 65u8 && b <= 90u8 {
                 __ptr_write[u8](self.buf.ptr, i, b + 32u8)
             }
-            i += 1usize
+            i += 1usize;
         }
     }
 
     pub fn uppercased(self) -> String {
-        var out = self.copy()
-        out.uppercase()
+        let mut out = self.copy();
+        out.uppercase();
         out
     }
 
     pub fn lowercased(self) -> String {
-        var out = self.copy()
-        out.lowercase()
+        let mut out = self.copy();
+        out.lowercase();
         out
     }
 
     pub fn repeated(self, n: usize) -> String {
-        var out = String.with_capacity(self.buf.len * n)
-        let s = self.as_str()
-        var i: usize = 0usize
+        let mut out = String.with_capacity(self.buf.len * n);
+        let s = self.as_str();
+        let mut i: usize = 0usize;
         while i < n {
-            out.push_str(s)
-            i += 1usize
+            out.push_str(s);
+            i += 1usize;
         }
         out
     }
@@ -689,10 +689,10 @@ pub type CString {
 
 impl CString {
     pub fn from_str(s: Str) -> CString {
-        let n = s.byte_len()
-        var b = Bytes.with_capacity(n + 1usize)
-        b.push_slice(s.as_bytes())
-        b.push(0u8)
+        let n = s.byte_len();
+        let mut b = Bytes.with_capacity(n + 1usize);
+        b.push_slice(s.as_bytes());
+        b.push(0u8);
         CString(buf: move b)
     }
 
@@ -712,18 +712,18 @@ impl Copyable for CString {
 }
 
 pub unsafe fn cstr_to_string(p: *u8) -> String {
-    var b = Bytes.new()
+    let mut b = Bytes.new();
     if p.is_null() {
         return String.new()
     }
-    var i: isize = 0isize
+    let mut i: isize = 0isize;
     loop {
-        let ch = p.offset(i).read()
+        let ch = p.offset(i).read();
         if ch == 0u8 {
             break
         }
-        b.push(ch)
-        i += 1isize
+        b.push(ch);
+        i += 1isize;
     }
     match String.try_from_utf8(move b) {
         Ok(s) => s,

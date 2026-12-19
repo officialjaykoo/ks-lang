@@ -1,75 +1,75 @@
 pub trait Add {
-    fn add(self, rhs: Self) -> Self
+    fn add(self, rhs: Self) -> Self;
 }
 
 pub trait Sub {
-    fn sub(self, rhs: Self) -> Self
+    fn sub(self, rhs: Self) -> Self;
 }
 
 pub trait Mul {
-    fn mul(self, rhs: Self) -> Self
+    fn mul(self, rhs: Self) -> Self;
 }
 
 pub trait Div {
-    fn div(self, rhs: Self) -> Self
+    fn div(self, rhs: Self) -> Self;
 }
 
 pub trait Rem {
-    fn rem(self, rhs: Self) -> Self
+    fn rem(self, rhs: Self) -> Self;
 }
 
 pub trait Neg {
-    fn neg(self) -> Self
+    fn neg(self) -> Self;
 }
 
 pub trait BitAnd {
-    fn bitand(self, rhs: Self) -> Self
+    fn bitand(self, rhs: Self) -> Self;
 }
 
 pub trait BitOr {
-    fn bitor(self, rhs: Self) -> Self
+    fn bitor(self, rhs: Self) -> Self;
 }
 
 pub trait BitXor {
-    fn bitxor(self, rhs: Self) -> Self
+    fn bitxor(self, rhs: Self) -> Self;
 }
 
 pub trait Shl {
-    fn shl(self, rhs: Self) -> Self
+    fn shl(self, rhs: Self) -> Self;
 }
 
 pub trait Shr {
-    fn shr(self, rhs: Self) -> Self
+    fn shr(self, rhs: Self) -> Self;
 }
 
 pub trait Not {
-    fn not(self) -> Self
+    fn not(self) -> Self;
 }
 
 pub trait Eq {
-    fn eq(self, rhs: Self) -> bool
+    fn eq(self, rhs: Self) -> bool;
 }
 
 pub trait Ord {
-    fn lt(self, rhs: Self) -> bool
+    fn lt(self, rhs: Self) -> bool;
 }
 
 pub trait Index {
-    type Idx
-    type Output
-    fn index(self, idx: Idx) -> Output
+    type Idx;
+    type Output;
+    fn index(self, idx: Idx) -> Output;
 }
 
 pub trait Drop {
-    fn drop(inout self)
+    fn drop(inout self);
 }
 
 pub trait Copyable {
-    fn copy(self) -> Self
+    fn copy(self) -> Self;
 }
 
 pub trait Hash {
-    fn hash(self) -> u64
+    fn hash(self) -> u64;
 }
 
 fn __hash_mix_u64(x: u64) -> u64 {
@@ -83,29 +83,29 @@ pub fn hash_unseeded_u64(x: u64) -> u64 {
 }
 
 pub fn swap[T](inout a: T, inout b: T) {
-    let pa = ptr_of(&a)
-    let pb = ptr_of(&b)
-    let va = __ptr_read[T](pa, 0usize)
-    let vb = __ptr_read[T](pb, 0usize)
-    __ptr_write[T](pa, 0usize, move vb)
+    let pa = ptr_of(&a);
+    let pb = ptr_of(&b);
+    let va = __ptr_read[T](pa, 0usize);
+    let vb = __ptr_read[T](pb, 0usize);
+    __ptr_write[T](pa, 0usize, move vb);
     __ptr_write[T](pb, 0usize, move va)
 }
 
 fn __hash_bytes(ptr: usize, len: usize) -> u64 {
-    var h = __folded_mul_u64(__bit_xor_u64(__hash_seed(), len.to_u64()), 0x2d358dccaa6c78a5u64)
-    var i: usize = 0usize
+    let mut h = __folded_mul_u64(__bit_xor_u64(__hash_seed(), len.to_u64()), 0x2d358dccaa6c78a5u64);
+    let mut i: usize = 0usize;
     while i + 8usize <= len {
-        let w = __mem_read_u64_unaligned(ptr, i)
-        h = __folded_mul_u64(__bit_xor_u64(h, w), 0x8bb84b93962eacc9u64)
-        i += 8usize
+        let w = __mem_read_u64_unaligned(ptr, i);
+        h = __folded_mul_u64(__bit_xor_u64(h, w), 0x8bb84b93962eacc9u64);
+        i += 8usize;
     }
-    var tail: u64 = 0u64
-    var shift: u64 = 0u64
+    let mut tail: u64 = 0u64;
+    let mut shift: u64 = 0u64;
     while i < len {
-        let b = __mem_read[u8](ptr, i)
-        tail = __bit_or_u64(tail, __bit_shl_u64(b.to_u64(), shift))
-        shift += 8u64
-        i += 1usize
+        let b = __mem_read[u8](ptr, i);
+        tail = __bit_or_u64(tail, __bit_shl_u64(b.to_u64(), shift));
+        shift += 8u64;
+        i += 1usize;
     }
     __folded_mul_u64(__bit_xor_u64(h, tail), 0x2d358dccaa6c78a5u64)
 }
@@ -185,22 +185,22 @@ pub enum IoError {
 }
 
 pub trait Io {
-    fn print(self, s: Str)
-    fn println(self, s: Str)
-    fn write_file(self, path: Str, content: Str) -> Result[(), IoError]
-    fn read_file(self, path: Str) -> Result[Str, IoError]
-    fn read_line(self) -> Result[Str, IoError]
-    fn write_bytes(self, data: Slice[u8])
-    fn args(self) -> List[String]
+    fn print(self, s: Str);
+    fn println(self, s: Str);
+    fn write_file(self, path: Str, content: Str) -> Result[(), IoError];
+    fn read_file(self, path: Str) -> Result[Str, IoError];
+    fn read_line(self) -> Result[Str, IoError];
+    fn write_bytes(self, data: Slice[u8]);
+    fn args(self) -> List[String];
 }
 
 fn __collect_args() -> List[String] {
-    let n = __io_argc()
-    var out = List[String].with_capacity(n)
-    var i: usize = 0usize
+    let n = __io_argc();
+    let mut out = List[String].with_capacity(n);
+    let mut i: usize = 0usize;
     while i < n {
-        out.push(String.from_str(__io_argv_at(i)))
-        i += 1usize
+        out.push(String.from_str(__io_argv_at(i)));
+        i += 1usize;
     }
     out
 }
@@ -215,8 +215,8 @@ impl BlockingIo {
     }
 
     pub fn eprintln(self, s: Str) {
-        __io_write_stderr_bytes(__str_ptr(s), __str_len(s))
-        let nl = "\n"
+        __io_write_stderr_bytes(__str_ptr(s), __str_len(s));
+        let nl = "\n";
         __io_write_stderr_bytes(__str_ptr(nl), 1usize)
     }
 }
@@ -284,7 +284,7 @@ impl[T] Option[T] {
         match self {
             Some(v) => v,
             None => {
-                __abort()
+                __abort();
                 __mem_read[T](0usize, 0usize)
             }
         }
@@ -317,7 +317,7 @@ impl[T, E] Result[T, E] {
         match self {
             Ok(v) => v,
             Err(_) => {
-                __abort()
+                __abort();
                 __mem_read[T](0usize, 0usize)
             }
         }
@@ -377,17 +377,17 @@ impl[T] SliceMut[T] {
     }
 
     pub fn swap(inout self, i: usize, j: usize) {
-        let n = __slice_mut_len[T](self)
+        let n = __slice_mut_len[T](self);
         if i >= n || j >= n {
             __abort()
         }
         if i == j {
             return
         }
-        let p = __slice_mut_raw_ptr[T](self)
-        let a = __ptr_read[T](p, i)
-        let b = __ptr_read[T](p, j)
-        __ptr_write[T](p, i, move b)
+        let p = __slice_mut_raw_ptr[T](self);
+        let a = __ptr_read[T](p, i);
+        let b = __ptr_read[T](p, j);
+        __ptr_write[T](p, i, move b);
         __ptr_write[T](p, j, move a)
     }
 }

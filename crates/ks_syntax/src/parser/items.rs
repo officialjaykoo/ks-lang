@@ -56,6 +56,7 @@ impl Parser {
             TokenKind::Extern => {
                 let ef = self.parse_extern_fn()?;
                 let end = ef.span;
+                self.expect_semi("after `extern` function declaration", end.end)?;
                 (ItemKind::ExternFn(ef), end)
             }
             TokenKind::Type => {
@@ -88,6 +89,7 @@ impl Parser {
                     path.push(seg);
                     end = s;
                 }
+                self.expect_semi("after `use` declaration", end.end)?;
                 (ItemKind::Use(path), end)
             }
             TokenKind::Comptime => {
@@ -102,6 +104,7 @@ impl Parser {
                     self.expect(TokenKind::Eq, "`=`")?;
                     let value = self.parse_expr()?;
                     let end = value.span;
+                    self.expect_semi("after `comptime let` declaration", end.end)?;
                     (ItemKind::ComptimeConst { name, ty, value }, end)
                 } else {
                     let b = self.parse_block()?;
@@ -371,7 +374,8 @@ impl Parser {
         let mut methods = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
             if self.eat(&TokenKind::Type) {
-                let (assoc_name, _) = self.expect_ident()?;
+                let (assoc_name, assoc_span) = self.expect_ident()?;
+                self.expect_semi("after associated type declaration", assoc_span.end)?;
                 assoc_types.push(assoc_name);
                 self.skip_newlines();
                 continue;
@@ -431,6 +435,7 @@ impl Parser {
                 m_end = b.span;
                 Some(b)
             } else {
+                self.expect_semi("after trait method signature", m_end.end)?;
                 None
             };
             methods.push(TraitMethod {
@@ -489,6 +494,7 @@ impl Parser {
                 self.expect(TokenKind::Eq, "`=`")?;
                 let aty = self.parse_type_expr()?;
                 let aspan = a_start.merge(aty.span);
+                self.expect_semi("after associated type binding", aty.span.end)?;
                 assoc_types.push((aname, aty, aspan));
                 self.skip_newlines();
                 continue;

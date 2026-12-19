@@ -21,7 +21,7 @@ fn triple(x: i64) -> i64 {
 }
 
 fn make_adder(k: i64) -> Box[fn(i64) -> i64] {
-    let boxed_k = Box.new(k)
+    let boxed_k = Box.new(k);
     Box.new(fn[move boxed_k](x: i64) -> i64 => x + boxed_k.get())
 }
 
@@ -32,49 +32,49 @@ type CallbackHolder {
 @test
 fn test_non_escaping_closures_and_captures() {
     // Simple non-capturing closure + top-level function item
-    assert(apply(fn(x) => x + 10, 5) == 15)
-    assert(apply_twice(fn(x) => x * 2, 3) == 12)
-    assert(apply(triple, 7) == 21)
+    assert(apply(fn(x) => x + 10, 5) == 15);
+    assert(apply_twice(fn(x) => x * 2, 3) == 12);
+    assert(apply(triple, 7) == 21);
 
     // Default read-only `let` capture (primitive + heap container)
-    let factor = 4
-    assert(apply(fn(x) => x * factor, 6) == 24)
+    let factor = 4;
+    assert(apply(fn(x) => x * factor, 6) == 24);
 
-    var xs = List[i64].new()
-    xs.push(10)
-    xs.push(20)
-    xs.push(30)
-    assert(apply(fn(i) => xs[i.to_usize()], 1) == 20)
-    assert(xs.len() == 3usize)
+    let mut xs = List[i64].new();
+    xs.push(10);
+    xs.push(20);
+    xs.push(30);
+    assert(apply(fn(i) => xs[i.to_usize()], 1) == 20);
+    assert(xs.len() == 3usize);
 
     // Mutable `&` (`inout`) capture
-    var total = 0
+    let mut total = 0;
     let acc = fn[&total](x: i64) {
-        total += x
-    }
-    acc(10)
-    acc(25)
-    assert(total == 35)
+        total += x;
+    };
+    acc(10);
+    acc(25);
+    assert(total == 35);
 
     // Owned `move` capture (heap value dropped when closure drops)
-    let b = Box.new(100)
-    let add_b = fn[move b](x: i64) => x + b.get()
+    let b = Box.new(100);
+    let add_b = fn[move b](x: i64) => x + b.get();
     assert(add_b(7) == 107)
 }
 
 @test
 fn test_escaping_boxed_fn() {
-    let add5 = make_adder(5)
-    assert(add5(10) == 15)
-    assert(add5(20) == 25)
+    let add5 = make_adder(5);
+    assert(add5(10) == 15);
+    assert(add5(20) == 25);
 
     // Store in struct and List
-    let holder = CallbackHolder(cb: make_adder(100))
-    assert(holder.cb(23) == 123)
+    let holder = CallbackHolder(cb: make_adder(100));
+    assert(holder.cb(23) == 123);
 
-    var fns = List[Box[fn(i64) -> i64]].new()
-    fns.push(make_adder(1))
-    fns.push(make_adder(10))
+    let mut fns = List[Box[fn(i64) -> i64]].new();
+    fns.push(make_adder(1));
+    fns.push(make_adder(10));
     assert(fns.len() == 2usize)
 }
 "#,
@@ -104,151 +104,151 @@ fn ksc_test_iterators_adapters_consumers_and_containers() {
         r#"
 @test
 fn test_for_in_adapters_and_consumers() {
-    var xs = List[i64].new()
+    let mut xs = List[i64].new();
     for i in 1..6 {
         xs.push(i)
     }
 
     // for x in xs.iter()
-    var s = 0
+    let mut s = 0;
     for x in xs.iter() {
-        s += x
+        s += x;
     }
-    assert(s == 15)
+    assert(s == 15);
 
     // map + filter + sum
-    let mf = xs.iter().map(fn(x) => x * 2).filter(fn(x) => x > 4).sum()
-    assert(mf == 24) // 6 + 8 + 10
+    let mf = xs.iter().map(fn(x) => x * 2).filter(fn(x) => x > 4).sum();
+    assert(mf == 24); // 6 + 8 + 10
 
     // fold, count, any, all, find
-    assert(xs.iter().fold(1, fn(acc, x) => acc * x) == 120)
-    assert(xs.iter().filter(fn(x) => x % 2 == 1).count() == 3usize)
-    assert(xs.iter().any(fn(x) => x == 4))
-    assert(!xs.iter().any(fn(x) => x == 99))
-    assert(xs.iter().all(fn(x) => x > 0))
-    assert(xs.iter().find(fn(x) => x > 3).unwrap() == 4)
-    assert(xs.iter().find(fn(x) => x > 99).is_none())
+    assert(xs.iter().fold(1, fn(acc, x) => acc * x) == 120);
+    assert(xs.iter().filter(fn(x) => x % 2 == 1).count() == 3usize);
+    assert(xs.iter().any(fn(x) => x == 4));
+    assert(!xs.iter().any(fn(x) => x == 99));
+    assert(xs.iter().all(fn(x) => x > 0));
+    assert(xs.iter().find(fn(x) => x > 3).unwrap() == 4);
+    assert(xs.iter().find(fn(x) => x > 99).is_none());
 
     // enumerate, take, skip, rev
-    var weighted = 0
+    let mut weighted = 0;
     for (idx, val) in xs.iter().enumerate() {
-        weighted += idx.to_i64() * val
+        weighted += idx.to_i64() * val;
     }
-    assert(weighted == 40) // 0*1 + 1*2 + 2*3 + 3*4 + 4*5
+    assert(weighted == 40); // 0*1 + 1*2 + 2*3 + 3*4 + 4*5
 
-    let sub: List[i64] = xs.iter().skip(1usize).take(3usize).collect()
-    assert(sub.len() == 3usize)
-    assert(sub[0usize] == 2 && sub[2usize] == 4)
+    let sub: List[i64] = xs.iter().skip(1usize).take(3usize).collect();
+    assert(sub.len() == 3usize);
+    assert(sub[0usize] == 2 && sub[2usize] == 4);
 
-    let rev_xs = xs.iter().rev().collect[List[i64]]()
-    assert(rev_xs[0usize] == 5 && rev_xs[4usize] == 1)
+    let rev_xs = xs.iter().rev().collect[List[i64]]();
+    assert(rev_xs[0usize] == 5 && rev_xs[4usize] == 1);
 
     // zip + chain
-    var ys = List[i64].new()
-    ys.push(10)
-    ys.push(20)
-    let dot = xs.iter().zip(ys.iter()).map(fn(p) => p.0 * p.1).sum()
-    assert(dot == 50) // 1*10 + 2*20
+    let mut ys = List[i64].new();
+    ys.push(10);
+    ys.push(20);
+    let dot = xs.iter().zip(ys.iter()).map(fn(p) => p.0 * p.1).sum();
+    assert(dot == 50); // 1*10 + 2*20
 
-    let chained = xs.iter().chain(ys.iter()).sum()
+    let chained = xs.iter().chain(ys.iter()).sum();
     assert(chained == 45)
 }
 
 @test
 fn test_list_iter_mut_into_iter_sort_retain_binary_search() {
-    var xs = List[i64].new()
-    xs.push(30)
-    xs.push(10)
-    xs.push(50)
-    xs.push(20)
-    xs.push(40)
+    let mut xs = List[i64].new();
+    xs.push(30);
+    xs.push(10);
+    xs.push(50);
+    xs.push(20);
+    xs.push(40);
 
     // iter_mut in-place mutation
     for e in xs.iter_mut() {
         e.set(e.get() + 1)
     }
-    assert(xs[0usize] == 31 && xs[1usize] == 11)
+    assert(xs[0usize] == 31 && xs[1usize] == 11);
 
     // sort & binary_search
-    xs.sort()
-    assert(xs[0usize] == 11 && xs[4usize] == 51)
-    assert(xs.binary_search(31).unwrap() == 2usize)
-    assert(xs.binary_search(25).err().unwrap() == 2usize)
+    xs.sort();
+    assert(xs[0usize] == 11 && xs[4usize] == 51);
+    assert(xs.binary_search(31).unwrap() == 2usize);
+    assert(xs.binary_search(25).err().unwrap() == 2usize);
 
     // sort_by (descending)
-    xs.sort_by(fn(a, b) => a > b)
-    assert(xs[0usize] == 51 && xs[4usize] == 11)
+    xs.sort_by(fn(a, b) => a > b);
+    assert(xs[0usize] == 51 && xs[4usize] == 11);
 
     // retain (with heap Strings to verify Drop on removed items)
-    var names = List[String].new()
-    names.push(String.from_str("aa"))
-    names.push(String.from_str("bbb"))
-    names.push(String.from_str("c"))
-    names.push(String.from_str("dddd"))
-    names.retain(fn(s) => s.byte_len() >= 2usize)
-    assert(names.len() == 3usize)
+    let mut names = List[String].new();
+    names.push(String.from_str("aa"));
+    names.push(String.from_str("bbb"));
+    names.push(String.from_str("c"));
+    names.push(String.from_str("dddd"));
+    names.retain(fn(s) => s.byte_len() >= 2usize);
+    assert(names.len() == 3usize);
 
     // into_iter (partial consumption drops remaining elements cleanly)
-    var it = names.into_iter()
+    let mut it = names.into_iter();
     assert(it.next().unwrap().as_str() == "aa")
 }
 
 @test
 fn test_string_bytes_map_set_iterators_and_collect() {
     // Str / String: chars, lines, split, collect into String
-    let u: Str = "Aé한🦀"
-    let collected: String = u.chars().collect()
-    assert(collected.as_str() == "Aé한🦀")
-    assert(u.chars().count() == 4usize)
+    let u: Str = "Aé한🦀";
+    let collected: String = u.chars().collect();
+    assert(collected.as_str() == "Aé한🦀");
+    assert(u.chars().count() == 4usize);
 
-    let text: Str = "one\ntwo\r\nthree"
-    var line_count: usize = 0usize
+    let text: Str = "one\ntwo\r\nthree";
+    let mut line_count: usize = 0usize;
     for line in text.lines() {
         if line_count == 0usize { assert(line == "one") }
         if line_count == 1usize { assert(line == "two") }
         if line_count == 2usize { assert(line == "three") }
-        line_count += 1usize
+        line_count += 1usize;
     }
-    assert(line_count == 3usize)
+    assert(line_count == 3usize);
 
-    let csv: Str = "a,bb,ccc"
-    let parts_len = csv.split(",").map(fn(p) => p.byte_len()).sum()
-    assert(parts_len == 6usize)
+    let csv: Str = "a,bb,ccc";
+    let parts_len = csv.split(",").map(fn(p) => p.byte_len()).sum();
+    assert(parts_len == 6usize);
 
     // Map: iter, iter_mut, keys, values, into_iter, collect[Map]
-    var m = Map[i64, i64].new()
-    let _ = m.insert(1, 10)
-    let _ = m.insert(2, 20)
-    let _ = m.insert(3, 30)
-    assert(m.keys().sum() == 6)
-    assert(m.values().sum() == 60)
+    let mut m = Map[i64, i64].new();
+    let _ = m.insert(1, 10);
+    let _ = m.insert(2, 20);
+    let _ = m.insert(3, 30);
+    assert(m.keys().sum() == 6);
+    assert(m.values().sum() == 60);
     for (k, v) in m.iter_mut() {
         v.set(v.get() + k)
     }
-    assert(m.values().sum() == 66)
+    assert(m.values().sum() == 66);
 
-    let m2: Map[i64, i64] = m.into_iter().collect()
-    assert(m2.len() == 3usize)
-    assert(m2.get(2).unwrap() == 22)
+    let m2: Map[i64, i64] = m.into_iter().collect();
+    assert(m2.len() == 3usize);
+    assert(m2.get(2).unwrap() == 22);
 
     // Set: iter, into_iter, union, intersection, difference, collect[Set]
-    var a = Set[i64].new()
-    let _ = a.insert(1)
-    let _ = a.insert(2)
-    let _ = a.insert(3)
+    let mut a = Set[i64].new();
+    let _ = a.insert(1);
+    let _ = a.insert(2);
+    let _ = a.insert(3);
 
-    var b = Set[i64].new()
-    let _ = b.insert(2)
-    let _ = b.insert(3)
-    let _ = b.insert(4)
+    let mut b = Set[i64].new();
+    let _ = b.insert(2);
+    let _ = b.insert(3);
+    let _ = b.insert(4);
 
-    let u_set: Set[i64] = a.union(b).collect()
-    assert(u_set.len() == 4usize && u_set.contains(1) && u_set.contains(4))
+    let u_set: Set[i64] = a.union(b).collect();
+    assert(u_set.len() == 4usize && u_set.contains(1) && u_set.contains(4));
 
-    let i_set: Set[i64] = a.intersection(b).collect()
-    assert(i_set.len() == 2usize && i_set.contains(2) && i_set.contains(3))
+    let i_set: Set[i64] = a.intersection(b).collect();
+    assert(i_set.len() == 2usize && i_set.contains(2) && i_set.contains(3));
 
-    let d_set: Set[i64] = a.difference(b).collect()
+    let d_set: Set[i64] = a.difference(b).collect();
     assert(d_set.len() == 1usize && d_set.contains(1))
 }
 "#,
@@ -273,7 +273,7 @@ fn sema_rejects_escaping_closures_and_borrowing_iterators() {
     // 1. Box[fn] capturing outer variable by borrow (without `move`)
     let box_borrow = r#"
 fn bad() -> Box[fn(i64) -> i64] {
-    let k = 10
+    let k = 10;
     Box.new(fn(x: i64) -> i64 => x + k)
 }
 "#;
@@ -283,7 +283,7 @@ fn bad() -> Box[fn(i64) -> i64] {
     // 2. Box[fn] capturing outer variable by `&`
     let box_inout = r#"
 fn bad() -> Box[fn(i64) -> i64] {
-    var k = 10
+    let mut k = 10;
     Box.new(fn[&k](x: i64) -> i64 => x + k)
 }
 "#;
@@ -302,7 +302,7 @@ fn bad(xs: List[i64]) -> SliceIter[i64] {
     // 4. Storing a borrowing iterator or MutElem in a user struct
     let store_iter = r#"
 type BadHolder { it: SliceIter[i64] }
-fn main() { let _ = BadHolder(it: List[i64].new().iter()) }
+fn main() { let _ = BadHolder(it: List[i64].new().iter()); }
 "#;
     let e4 = ks_sema::check_module(&ks_syntax::parse(store_iter).unwrap()).unwrap_err();
     assert_eq!(e4.code, "E0024", "unexpected: {:?}", e4);
@@ -310,8 +310,8 @@ fn main() { let _ = BadHolder(it: List[i64].new().iter()) }
     // 5. Capturing immutable `let` by `&`
     let immut_cap = r#"
 fn main() {
-    let x = 1
-    let f = fn[&x]() { x += 1 }
+    let x = 1;
+    let f = fn[&x]() { x += 1; };
     f()
 }
 "#;
@@ -321,10 +321,10 @@ fn main() {
     // 6. Use after `move` capture into closure
     let use_after_move_cap = r#"
 fn main() {
-    let b = Box.new(5)
-    let f = fn[move b]() => b.get()
-    let _ = f()
-    let _ = b.get()
+    let b = Box.new(5);
+    let f = fn[move b]() => b.get();
+    let _ = f();
+    let _ = b.get();
 }
 "#;
     let e6 = ks_sema::check_module(&ks_syntax::parse(use_after_move_cap).unwrap()).unwrap_err();
@@ -341,17 +341,17 @@ fn llvm_ir_iter_and_map_filter_sum_inline_to_plain_loops() {
         &ks_file,
         r#"
 fn sum_index(xs: List[i64]) -> i64 {
-    var s: i64 = 0
+    let mut s: i64 = 0;
     for i in 0usize..xs.len() {
-        s += xs[i]
+        s += xs[i];
     }
     s
 }
 
 fn sum_iter(xs: List[i64]) -> i64 {
-    var s: i64 = 0
+    let mut s: i64 = 0;
     for x in xs.iter() {
-        s += x
+        s += x;
     }
     s
 }
@@ -361,15 +361,15 @@ fn sum_map_filter(xs: List[i64]) -> i64 {
 }
 
 fn main() {
-    let io = BlockingIo.new()
-    let args = io.args()
-    let n = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(1000) } else { 1000 }
-    var xs = List[i64].with_capacity(n.to_usize())
+    let io = BlockingIo.new();
+    let args = io.args();
+    let n = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(1000) } else { 1000 };
+    let mut xs = List[i64].with_capacity(n.to_usize());
     for i in 0..n {
         xs.push(i)
     }
-    io.println(f"{sum_index(xs)}".to_string().as_str())
-    io.println(f"{sum_iter(xs)}".to_string().as_str())
+    io.println(f"{sum_index(xs)}".to_string().as_str());
+    io.println(f"{sum_iter(xs)}".to_string().as_str());
     io.println(f"{sum_map_filter(xs)}".to_string().as_str())
 }
 "#,

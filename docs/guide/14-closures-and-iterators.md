@@ -15,24 +15,24 @@ fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
 }
 
 fn make_offset(delta: i64) -> Box[fn(i64) -> i64] {
-    let d = Box.new(delta)
+    let d = Box.new(delta);
     Box.new(fn[move d](x: i64) -> i64 => x + d.get())
 }
 
 @test
 fn test_closures() {
-    let scale = 3
-    assert(apply(fn(x) => x * scale, 7) == 21)
+    let scale = 3;
+    assert(apply(fn(x) => x * scale, 7) == 21);
 
-    var total = 0
+    let mut total = 0;
     let add_to_total = fn[&total](x: i64) {
-        total += x
-    }
-    add_to_total(4)
-    add_to_total(6)
-    assert(total == 10)
+        total += x;
+    };
+    add_to_total(4);
+    add_to_total(6);
+    assert(total == 10);
 
-    let plus5 = make_offset(5)
+    let plus5 = make_offset(5);
     assert(plus5(12) == 17)
 }
 ```
@@ -48,33 +48,33 @@ fn test_closures() {
 ```ks
 @test
 fn test_iterators_and_adapters() {
-    var xs = List[i64].new()
+    let mut xs = List[i64].new();
     for i in 1..6 {
         xs.push(i)
     }
 
-    let total = xs.iter().map(fn(x) => x * 2).filter(fn(x) => x > 4).sum()
-    assert(total == 24)
+    let total = xs.iter().map(fn(x) => x * 2).filter(fn(x) => x > 4).sum();
+    assert(total == 24);
 
-    let doubled: List[i64] = xs.iter().map(fn(x) => x * 10).take(3usize).collect()
-    assert(doubled.len() == 3usize)
-    assert(doubled[2usize] == 30)
+    let doubled: List[i64] = xs.iter().map(fn(x) => x * 10).take(3usize).collect();
+    assert(doubled.len() == 3usize);
+    assert(doubled[2usize] == 30);
 
-    var weighted = 0
+    let mut weighted = 0;
     for (i, v) in xs.iter().enumerate() {
-        weighted += i.to_i64() * v
+        weighted += i.to_i64() * v;
     }
-    assert(weighted == 40)
+    assert(weighted == 40);
 
     // In-place mutation via iter_mut(), sort, retain, and binary_search
     for e in xs.iter_mut() {
         e.set(e.get() * 2)
     }
-    xs.sort_by(fn(a, b) => a > b)
-    assert(xs[0usize] == 10)
-    xs.sort()
-    assert(xs.binary_search(6).unwrap() == 2usize)
-    xs.retain(fn(x) => x >= 6)
+    xs.sort_by(fn(a, b) => a > b);
+    assert(xs[0usize] == 10);
+    xs.sort();
+    assert(xs.binary_search(6).unwrap() == 2usize);
+    xs.retain(fn(x) => x >= 6);
     assert(xs.len() == 3usize)
 }
 ```
@@ -84,21 +84,21 @@ fn test_iterators_and_adapters() {
 ```ks
 @test
 fn test_string_and_set_iterators() {
-    let s: Str = "a,bb,ccc"
-    assert(s.split(",").count() == 3usize)
-    assert("one\ntwo\nthree".lines().count() == 3usize)
+    let s: Str = "a,bb,ccc";
+    assert(s.split(",").count() == 3usize);
+    assert("one\ntwo\nthree".lines().count() == 3usize);
 
-    let copy: String = "KS🦀".chars().collect()
-    assert(copy.as_str() == "KS🦀")
+    let copy: String = "KS🦀".chars().collect();
+    assert(copy.as_str() == "KS🦀");
 
-    var a = Set[i64].new()
-    let _ = a.insert(1)
-    let _ = a.insert(2)
-    var b = Set[i64].new()
-    let _ = b.insert(2)
-    let _ = b.insert(3)
+    let mut a = Set[i64].new();
+    let _ = a.insert(1);
+    let _ = a.insert(2);
+    let mut b = Set[i64].new();
+    let _ = b.insert(2);
+    let _ = b.insert(3);
 
-    let inter: Set[i64] = a.intersection(b).collect()
+    let inter: Set[i64] = a.intersection(b).collect();
     assert(inter.len() == 1usize && inter.contains(2))
 }
 ```

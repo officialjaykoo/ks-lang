@@ -42,10 +42,10 @@ Statements use `;`, blocks use `{ ... }` with Rust's tail-expression rule, gener
 | Performance loops | `vector for i in 0..n { }`, `par for i in 0..n { }` | Compile error if not vectorized / parallelized |
 | Errors | `Result<T, E>`, postfix `?` | No exceptions; panic aborts |
 | Absence | `Option<T>` | No null |
-| Compile time | `comptime k: usize`, `<comptime N: usize>`, `comptime { ... }` | Replaces most macros |
+| Compile time | `<const N: usize>`, `comptime let`, `comptime { ... }`, `comptime k: usize` | Rust const generics + KS `comptime` blocks/bindings |
 | Regions | `region r { let p = r.alloc(val); }` | Freed in bulk at block end |
-| Low level | `unsafe { ... }`, `*const T`, `*mut T`, `extern "C" fn` | Raw deref/offset and FFI calls only inside `unsafe` |
-| Attributes | `#[inline]`, `#[soa]`, `#[relaxed]`, `#[repr(C)]`, `#[cold]`, `#[align(N)]`, `#[test]`, `#[derive(...)]`, `#[export("name")]`, `#[link("lib")]` | Rust-style `#[...]` attributes |
+| Low level | `unsafe { ... }`, `*const T`, `*mut T`, `extern "C" { fn ...; }` | Raw deref/offset and FFI calls only inside `unsafe` |
+| Attributes | `#[inline]`, `#[soa]`, `#[relaxed]`, `#[repr(C)]`, `#[repr(align(N))]`, `#[cold]`, `#[test]`, `#[derive(...)]`, `#[no_mangle]`, `#[export_name = "s"]`, `#[link(name = "l")]` | Rust-style `#[...]` attributes |
 | Modules | file = module, `use std::io;`, `pub` | Paths use `::` |
 | Compiler builtins | `println!(...)`, `print!(...)`, `format!(...)`, `write!(&mut buf, ...)`, `assert!(...)`, `panic!(...)`, `compile_error!(...)` | Rust `!` call syntax; compiler builtins only (no macro system) |
 
@@ -85,7 +85,7 @@ use_decl    = "use" path ";" ;
 path        = ident { "::" ident } ;
 fn_def      = [ "unsafe" ] "fn" ident [ generics ] "(" [ params ] ")" [ "->" type ] block ;
 generics    = "<" generic { "," generic } [ "," ] ">" ;
-generic     = [ "comptime" ] ident [ ":" bounds ] ;
+generic     = "const" ident ":" type | ident [ ":" bounds ] ;
 params      = param { "," param } [ "," ] ;
 param       = [ "comptime" ] ident ":" type | [ "&" [ "mut" ] ] "self" ;
 struct_def  = "struct" ident [ generics ] "{" [ field { "," field } [ "," ] ] "}" ;
@@ -157,14 +157,14 @@ fn main() -> Result<(), Error> {
   - Integers: `i8 i16 i32 i64 i128`, `u8 u16 u32 u64 u128`, `isize usize` (indexes and lengths are `usize`). Integer literals take their type from context (as in Rust: `0..5` used as an array index is `usize`), defaulting to `i64` when unconstrained.
   - Floats: `f32 f64` (default `f64` for float literals; fast math is enabled only via `#[relaxed]`).
   - Other primitives: `bool`, `char` (one Unicode scalar, 4 bytes), and the unit type `()`.
-- **Compound value types:** `[T; N]` fixed-size arrays (`comptime N: usize`; `Copy` if `T` is `Copy`; literal syntax `[a, b, c]`, fill syntax `[x; n]`) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
+- **Compound value types:** `[T; N]` fixed-size arrays (`const N: usize`; `Copy` if `T` is `Copy`; literal syntax `[a, b, c]`, fill syntax `[x; n]`) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
 - **`Copy`, `Clone`, and `Drop`:** `Copy` is the implicit bit-copy marker for small types (primitives, `[T; N]` of `Copy` elements, tuples of `Copy` elements, and small structs with no heap ownership). Everything else moves. Explicit deep copy uses `.clone()` from the `Clone` trait. A `Drop` type cannot be `Copy`.
 - **Standard containers:** `Vec<T>` (including `extend_from_slice(&[T])` for `T: Clone`, which reserves once and bulk-copies via `memcpy` for plain-data `Copy` `T`), `HashMap<K, V>`, `HashSet<T>`, `Box<T>`, `Rc<T>`, `Arc<T>`, `Pool<T>`, `Option<T>`, `Result<T, E>`.
 - **Second-class references and views:** `&T`, `&mut T`, `&[T]` (read-only slice), `&mut [T]` (mutable slice), and `&str` (UTF-8 string slice). Slices are obtained via `v.as_slice()`, `v.as_mut_slice()`, or Rust-style sub-slicing (`&v[a..b]`, `&mut v[a..b]`, `&s[a..b]`, `&v[..b]`, `&v[a..]`, `&v[..]`, with a single `a <= b <= len` check that traps on out-of-range). `for x in &v[a..b]` / `for x in slice` iterates directly over `&[T]` / `&mut [T]` as a plain pointer loop with zero per-element bounds checks (`Copy` elements by value, non-`Copy` elements by read-only borrow). Second-class references and views can be passed as parameters, but cannot be stored in structs/enums/containers or returned from user functions; struct fields use owned types such as `String` or `Vec<T>`.
 - **Raw pointers:** `*const T` and `*mut T` (safe to construct/inspect/cast; dereference and pointer arithmetic require `unsafe`).
 - **SIMD vector types:** portable vector type `Simd<T, N>` (e.g. `Simd<f32, 8>`), parameterized by element type and lane count.
 - **Strings:** `String` (owned), `&str` (second-class view), `Bytes` (unvalidated byte buffer); see §10.
-- **Function types:** `fn(i32) -> i32`; escaping closures are `Box<fn(i32) -> i32>`; see §11.
+- **Function & closure types:** `fn(i32) -> i32`, `F: Fn(i32) -> i32`, `impl Fn(i32) -> i32` (`FnMut`/`FnOnce` accepted too; all monomorphize statically); escaping closures are `Box<dyn Fn(i32) -> i32>` (also `FnMut`/`FnOnce`); see §11.
 - **Async:** `Io` (trait), `Task<T>`, `Duration`, `Instant`, `Channel<T>`, `IoError`; see §9.
 
 ## 5. Naming rules
@@ -222,14 +222,14 @@ The default is value semantics. There is no GC and no default reference counting
 7. **Sharing is explicit.** Use `Rc<T>` (one thread) or `Arc<T>` (many threads) only when several places must hold the same value. Mutating through one writes in place if it is the only holder and copies otherwise (copy-on-write via `make_mut`).
 8. **Regions.** A `region r { ... }` block binds a lexical bump-allocation arena (`let mut r: Region`, backed by 64 KB doubling chunks via `__ks_alloc`). `r.alloc(val)` returns a second-class `RegionBox<T>`, `r.alloc_id(val)` returns a `Copy` `RegionId<T>` (`r.get(id)` / `r.set(id, val)`), and `r.alloc_slice(len, fill)` returns `&mut [T]` (convertible to `&[T]` via `.as_slice()`). All chunks are freed in bulk when the block exits, with no per-object `free` and no per-object `Drop`. Allocating a type with non-trivial `Drop` in a region, or letting any `RegionBox<T>`, `RegionId<T>`, `&[T]`/`&mut [T]`, or raw pointer from `r` escape `r` (via block return, `return`, outer `let mut` assignment, or an outer `thread_scope`/`task_group`), is a compile error (`E0035`). `Region`, `RegionBox<T>`, and `RegionId<T>` are non-`Sendable` and non-`Sync` (`E0033`); read-only `&[T]` views from `r` may be read inside nested `par for` / `thread_scope` / `task_group` blocks.
 9. **Graphs and cycles.** Use indices instead of pointers. The standard library provides `Pool<T>`, a typed generational slab allocator (SoA metadata + data slabs via `__ks_alloc`, starting at 64 slots and doubling) with $O(1)$ `insert`/`remove`/`get`/`set`/`with_ref`/`with_mut`, $O(1)$ intrusive free-list slot reuse, exact-once `Drop` on removal and pool drop, and 32-bit generation counters on `Copy` `Handle<T>` (`idx: u32, gen: u32`) so stale handles are safely detected (`is_alive` returns `false`, lookups return `None`). Global `__ks_alloc` / `__ks_dealloc` call counts are exposed via `alloc_count()` and `dealloc_count()`.
-10. **No hidden allocation.** Language features never allocate on their own. Closures live on the stack by default and are inlined; an escaping closure is written explicitly as `Box<fn(...)>`.
+10. **No hidden allocation.** Language features never allocate on their own. Closures live on the stack by default and are inlined; an escaping closure is written explicitly as `Box<dyn Fn(...)>` (also `FnMut`/`FnOnce`).
 11. **Threads and shared ownership.** Values cross to another thread only by value (move). A `par for` reads shared `Sync` values, and the compiler splits any buffer it writes into disjoint pieces. Shared mutation uses only `Atomic*` and `Mutex<T>` / `RwLock<T>`. `Rc<T>`/`RcWeak<T>` provide single-threaded reference counting (non-`Sendable`, non-`Sync`); `Arc<T>`/`ArcWeak<T>` provide atomic thread-safe reference counting (`Sendable + Sync` iff `T: Sendable + Sync`). Both support `with_ref` (shared, no `noalias`/`readonly`), `get_mut` (unique only), and copy-on-write `make_mut`. Strong cycles leak.
 12. **Structured concurrency.** A task lives only inside the scope that created it. A `task_group g { ... }` block waits for all of its tasks when it ends, and no task outlives its scope: there are no detached background tasks. Because of this, a task may safely borrow outer variables, and tasks need no heap allocation or reference counting. Async code follows the same rule.
 13. **Regions and parallelism.** `par for` and `task_group` only read the outer region, and each task has its own region. The scope rule above guarantees the outer region is not freed before the tasks finish. These rules follow Elsman and Henriksen's work on regions with fork-join parallelism (PLDI 2023), without region inference.
 14. **Layout.** The compiler reorders struct fields. With `#[soa]`, a `Vec<T>` of that type is stored as one array per field, and user code does not change.
-15. **Cache layout (stage 3).** `#[cold]` splits rarely used fields/paths from hot ones, `#[align(64)]` aligns to a cache line, and per-task padding prevents false sharing.
+15. **Cache layout (stage 3).** `#[cold]` splits rarely used fields/paths from hot ones, `#[repr(align(64))]` aligns to a cache line, and per-task padding prevents false sharing.
 16. **Allocator.** The global allocator is swappable via `__ks_alloc`/`__ks_realloc`/`__ks_dealloc`; out of memory aborts.
-17. **unsafe and FFI.** Raw pointer dereference/offset, manual allocation and freeing, and calling `extern "C" fn` are allowed only inside `unsafe` (`E0031`). External C functions are declared with `extern "C" fn puts(s: *const u8) -> i32;` and `#[export("name")]` exposes a KS-Lang function to C; `#[link("lib")]` links a C library. Safe code has no memory errors under the rules above, without any `unsafe`.
+17. **unsafe and FFI.** Raw pointer dereference/offset, manual allocation and freeing, and calling `extern "C"` functions are allowed only inside `unsafe` (`E0031`). External C functions are declared in `extern "C" { fn puts(s: *const u8) -> i32; }` blocks; `#[no_mangle]` / `#[export_name = "name"]` expose a KS-Lang function to C; `#[link(name = "lib")]` links a C library. Safe code has no memory errors under the rules above, without any `unsafe`.
 
 ## 7. Performance constructs
 
@@ -241,7 +241,7 @@ The default is value semantics. There is no GC and no default reference counting
 | `#[relaxed]` | Allows FP reassociation and contraction on a function or block (`#[relaxed] { ... }`) | None; it only widens what is allowed |
 | `#[inline]` | The function is always inlined | Compile error if recursive |
 | `#[repr(C)]` | C field order and C ABI layout | None |
-| `#[cold]`, `#[align(N)]` | Cold path/field hint; power-of-two struct alignment (`1..=4096`, respected by `Rc`/`Arc`/`Region`/`__ks_alloc`) | Compile error if `N` is not a power of two in `1..=4096` |
+| `#[cold]`, `#[repr(align(N))]` | Cold path/field hint; power-of-two struct alignment (`1..=4096`, respected by `Rc`/`Arc`/`Region`/`__ks_alloc`) | Compile error if `N` is not a power of two in `1..=4096` |
 | `region` | Bulk free, no per-object drop | Compile error on escape or `Drop` type (`E0035`) |
 | bounds checks | Removed where proven | Remaining checks listed by `--explain-opt` |
 
@@ -312,10 +312,10 @@ Strings are always UTF-8 bytes. Length and slicing are in bytes, and character-l
 Closures are non-escaping by default. They live on the stack, are inlined, and do no hidden allocation. Only a closure that must escape uses `Box`.
 
 1. **Syntax.** Rust closure syntax: `|x| x * 2` for a single expression, `|x: i32| -> i32 { ... }` for annotated or multi-statement closures, and `move |x| { ... }` to move captured variables by value. Parameter types are inferred when omitted.
-2. **Types.** A function/closure parameter type is written `fn(i32) -> i32`. Each closure has its own unique anonymous environment type, and functions taking `fn(...)` are monomorphized (zero indirect call overhead).
+2. **Types.** Non-escaping closure parameters accept Rust spellings `F: Fn(i32) -> i32`, `impl Fn(i32) -> i32`, and `fn(i32) -> i32` (`FnMut` and `FnOnce` are accepted too). Each closure has its own unique anonymous environment type, and all non-escaping closure parameters monomorphize statically (zero indirect call overhead).
 3. **Default capture.** Outer variables are captured by shared borrow (`&`) or exclusive mutable borrow (`&mut`) as inferred from the closure body, obeying KS exclusivity rules. Because references are second-class, a borrowing closure cannot be stored in a struct or returned.
 4. **By-value capture.** `move |...| ...` moves all captured non-`Copy` variables into the closure environment (and copies `Copy` variables).
-5. **Escaping.** A closure that is stored, returned, or passed to `thread_spawn` is boxed explicitly as `Box<fn(i32) -> i32>`. All of its captures must be `move`; borrowing captures in an escaping closure are a compile error (`E0024` / `E0026`).
+5. **Escaping.** A closure that is stored, returned, or passed to `thread_spawn` is boxed explicitly as `Box<dyn Fn(i32) -> i32>` (also `Box<dyn FnMut(...)>` / `Box<dyn FnOnce(...)>`). All of its captures must be `move`; borrowing captures in an escaping closure are a compile error (`E0024` / `E0026`).
 6. **Parallelism and async.** Closures passed to `par for` or `g.start(|| ...)` are non-escaping. They finish within their scope, so they may borrow outer variables directly.
 
 ## 12. KS-Lang vs. Rust Syntax Differences
@@ -324,9 +324,8 @@ Everything not listed below matches Rust syntax directly:
 
 - **No lifetimes (`'a`):** `&T`, `&mut T`, `&[T]`, `&mut [T]`, and `&str` are second-class (cannot be stored in structs/enums/containers or returned from user functions). Exclusivity is proven at compile time, preserving LLVM `noalias`.
 - **No macro system:** `println!`, `print!`, `format!`, `write!`, `assert!`, `panic!`, and `compile_error!` use Rust's `!` call syntax as compiler builtins; user-defined macros (`macro_rules!`, proc macros) do not exist.
-- **Closure boxing:** Escaping closures use `Box<fn(A) -> R>` (no `dyn` keyword or `Fn`/`FnMut`/`FnOnce` trait split); non-escaping `fn(A) -> R` parameters monomorphize statically.
 - **Enum qualification:** User enum variants are always qualified (`Shape::Circle(r)`); only prelude `Some`, `None`, `Ok`, `Err` may be written unqualified.
-- **Compile-time execution:** Uses `comptime` (`<comptime N: usize>`, `comptime k: i64`, `comptime let`, `comptime { ... }`) rather than `const fn` / `const N`.
+- **Compile-time execution:** Const generics use Rust `<const N: usize>`; compile-time blocks, bindings, and parameters keep KS's `comptime { ... }`, `comptime let`, and `comptime k: i64`.
 - **KS-only constructs:** `vector for`, `par for` (with `reduce(op: init)`), `region r { ... }`, `task_group g { ... }`, `select { ... }`, `cancel_shield { ... }`, `timeout(d) { ... }`, `defer` / `errdefer`, `#[soa]`, `#[relaxed]` (on functions and blocks), and the `io: &Io` suspend-marker rule (no `async fn`).
 
 ## 13. Research references

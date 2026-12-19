@@ -18,7 +18,7 @@ fn read_count(c: Counter) -> i64 {
 }
 
 fn add_to(inout c: Counter, delta: i64) {
-    c.n += delta
+    c.n += delta;
 }
 
 fn consume(sink c: Counter) -> i64 {
@@ -27,19 +27,19 @@ fn consume(sink c: Counter) -> i64 {
 
 @test
 fn test_conventions() {
-    var c = Counter(n: 10)
-    add_to(&c, 5)
-    assert(read_count(c) == 15)
+    let mut c = Counter(n: 10);
+    add_to(&c, 5);
+    assert(read_count(c) == 15);
 
     // Explicit copy keeps `c` alive
-    let copied = consume(c.copy())
-    assert(copied == 15)
-    assert(c.n == 15)
+    let copied = consume(c.copy());
+    assert(copied == 15);
+    assert(c.n == 15);
 
     // Moving consumes `c`; direct assignment re-initializes a `var`
-    let taken = consume(move c)
-    assert(taken == 15)
-    c = Counter(n: 100)
+    let taken = consume(move c);
+    assert(taken == 15);
+    c = Counter(n: 100);
     assert(c.n == 100)
 }
 ```

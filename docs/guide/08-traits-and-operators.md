@@ -6,15 +6,15 @@ Traits define shared behavior without inheritance or default vtables. Generic bo
 
 ```ks
 trait Metric {
-    fn value(self) -> i64
+    fn value(self) -> i64;
     fn doubled(self) -> i64 {
         self.value() * 2
     }
 }
 
 trait Iter {
-    type Item
-    fn next(inout self) -> Option[Item]
+    type Item;
+    fn next(inout self) -> Option[Item];
 }
 
 type Counter {
@@ -29,11 +29,11 @@ impl Metric for Counter {
 }
 
 impl Iter for Counter {
-    type Item = i64
+    type Item = i64;
     fn next(inout self) -> Option[i64] {
         if self.cur < self.limit {
-            let v = self.cur
-            self.cur += 1
+            let v = self.cur;
+            self.cur += 1;
             Some(v)
         } else {
             None
@@ -47,10 +47,10 @@ fn first_item[I: Iter](inout it: I) -> Option[I.Item] {
 
 @test
 fn test_traits_and_assoc_types() {
-    var c = Counter(cur: 5, limit: 7)
-    assert(c.doubled() == 10)
-    assert(first_item(&c).unwrap() == 5)
-    assert(first_item(&c).unwrap() == 6)
+    let mut c = Counter(cur: 5, limit: 7);
+    assert(c.doubled() == 10);
+    assert(first_item(&c).unwrap() == 5);
+    assert(first_item(&c).unwrap() == 6);
     assert(first_item(&c).is_none())
 }
 ```
@@ -81,8 +81,8 @@ fn max_val[T: Ord](a: T, b: T) -> T {
 type Vec2 { x: i64, y: i64 }
 
 impl Index for Vec2 {
-    type Idx = i64
-    type Output = i64
+    type Idx = i64;
+    type Output = i64;
     fn index(self, idx: i64) -> i64 {
         if idx == 0 { self.x } else { self.y }
     }
@@ -90,14 +90,14 @@ impl Index for Vec2 {
 
 @test
 fn test_operator_traits() {
-    let a = Meter(v: 10)
-    let b = Meter(v: 4)
-    assert((a + b) == Meter(v: 14))
-    assert(max_val(a, b) == a)
-    assert(max_val(3, 9) == 9)
+    let a = Meter(v: 10);
+    let b = Meter(v: 4);
+    assert((a + b) == Meter(v: 14));
+    assert(max_val(a, b) == a);
+    assert(max_val(3, 9) == 9);
 
-    let v = Vec2(x: 7, y: 8)
-    assert(v[0] == 7)
+    let v = Vec2(x: 7, y: 8);
+    assert(v[0] == 7);
     assert(v[1] == 8)
 }
 ```
@@ -124,25 +124,25 @@ impl Not for Mask {
 
 @test
 fn test_bitwise_operators() {
-    let a = 6
-    let b = 3
-    assert(a & b == 2)
-    assert((1 | 6 ^ 3 << 2) == 11)
-    assert(!0u8 == 255u8)
-    assert((-8i32) >> 1u8 == -4i32)
-    assert(1u32 << 32u8 == 1u32)
+    let a = 6;
+    let b = 3;
+    assert(a & b == 2);
+    assert((1 | 6 ^ 3 << 2) == 11);
+    assert(!0u8 == 255u8);
+    assert((-8i32) >> 1u8 == -4i32);
+    assert(1u32 << 32u8 == 1u32);
 
-    var flags: u32 = 0x0Fu32
-    flags |= 0xA0u32
-    flags ^= 0xFFu32
-    flags <<= 1u8
-    flags %= 100u32
-    assert(flags == 60u32)
+    let mut flags: u32 = 0x0Fu32;
+    flags |= 0xA0u32;
+    flags ^= 0xFFu32;
+    flags <<= 1u8;
+    flags %= 100u32;
+    assert(flags == 60u32);
 
-    var m = Mask(bits: 0b1100u32)
-    m ^= Mask(bits: 0b1010u32)
-    assert(m.bits == 0b0110u32)
-    let inv = !Mask(bits: 0u32)
+    let mut m = Mask(bits: 0b1100u32);
+    m ^= Mask(bits: 0b1010u32);
+    assert(m.bits == 0b0110u32);
+    let inv = !Mask(bits: 0u32);
     assert(inv.bits == 4294967295u32)
 }
 ```

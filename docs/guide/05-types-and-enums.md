@@ -12,9 +12,9 @@ type Point {
 
 @test
 fn test_struct() {
-    var p = Point(x: 3.0, y: 4.0)
-    p.x += 1.0
-    assert(p.x == 4.0)
+    let mut p = Point(x: 3.0, y: 4.0);
+    p.x += 1.0;
+    assert(p.x == 4.0);
     assert(p.y == 4.0)
 }
 ```
@@ -42,11 +42,11 @@ fn area_score(s: Shape) -> i64 {
 
 @test
 fn test_enum() {
-    let c = Shape.Circle(r: 5)
-    let r = Shape.Rect(w: 3, h: 4)
-    let e = Shape.Empty
-    assert(area_score(c) == 75)
-    assert(area_score(r) == 12)
+    let c = Shape.Circle(r: 5);
+    let r = Shape.Rect(w: 3, h: 4);
+    let e = Shape.Empty;
+    assert(area_score(c) == 75);
+    assert(area_score(r) == 12);
     assert(area_score(e) == 0)
 }
 ```

@@ -16,15 +16,15 @@ type Guard {
 
 impl Drop for Guard {
     fn drop(inout self) {
-        let _ = self.id
+        let _ = self.id;
     }
 }
 
 fn step(fail: bool) -> Result[i64, i64] {
-    let g = Guard(id: 1)
-    var cleaned = 0
-    defer { cleaned += 1 }
-    errdefer { cleaned += 10 }
+    let g = Guard(id: 1);
+    let mut cleaned = 0;
+    defer { cleaned += 1; }
+    errdefer { cleaned += 10; }
     if fail {
         return Err(1)
     }
@@ -33,7 +33,7 @@ fn step(fail: bool) -> Result[i64, i64] {
 
 @test
 fn test_drop_and_defer() {
-    assert(step(false).unwrap() == 1)
+    assert(step(false).unwrap() == 1);
     assert(step(true).is_err())
 }
 ```
@@ -46,43 +46,43 @@ fn test_drop_and_defer() {
 
 ```ks
 fn sum_slice(s: Slice[i64]) -> i64 {
-    var acc: i64 = 0
+    let mut acc: i64 = 0;
     for v in s {
-        acc += v
+        acc += v;
     }
     acc
 }
 
 fn scale_slice(s: SliceMut[i64], factor: i64) {
     for i in 0usize..s.len() {
-        s[i] = s[i] * factor
+        s[i] = s[i] * factor;
     }
 }
 
 @test
 fn test_box_list_and_slices() {
-    var b = Box.new(10)
-    let b2 = b.copy()
-    b.set(25)
-    assert(b.get() == 25)
-    assert(b2.get() == 10)
+    let mut b = Box.new(10);
+    let b2 = b.copy();
+    b.set(25);
+    assert(b.get() == 25);
+    assert(b2.get() == 10);
 
-    var xs = List[i64].new()
-    xs.push(1)
-    xs.push(2)
-    xs.push(3)
-    xs.push(4)
-    let mid = xs[1usize..4usize]
-    assert(sum_slice(mid[0usize..2usize]) == 5)
+    let mut xs = List[i64].new();
+    xs.push(1);
+    xs.push(2);
+    xs.push(3);
+    xs.push(4);
+    let mid = xs[1usize..4usize];
+    assert(sum_slice(mid[0usize..2usize]) == 5);
 
-    var joined = List[i64].new()
-    joined.extend_from_slice(xs[1usize..3usize])
-    joined.extend_from_slice(xs[3usize..])
-    assert(joined.len() == 3usize)
-    assert(sum_slice(joined[..]) == 9)
+    let mut joined = List[i64].new();
+    joined.extend_from_slice(xs[1usize..3usize]);
+    joined.extend_from_slice(xs[3usize..]);
+    assert(joined.len() == 3usize);
+    assert(sum_slice(joined[..]) == 9);
 
-    scale_slice(xs.as_slice_mut(), 10)
-    assert(xs[0usize] == 10)
+    scale_slice(xs.as_slice_mut(), 10);
+    assert(xs[0usize] == 10);
     assert(xs[3usize] == 40)
 }
 ```
@@ -95,22 +95,22 @@ fn test_box_list_and_slices() {
 ```ks
 @test
 fn test_strings_maps_and_sets() {
-    var s = String.from_str("hello")
-    s.push(' ')
-    s.push_str("world")
-    assert(s.byte_len() == 11usize)
-    assert(s[0usize..5usize] == "hello")
-    assert(s.uppercased().as_str() == "HELLO WORLD")
+    let mut s = String.from_str("hello");
+    s.push(' ');
+    s.push_str("world");
+    assert(s.byte_len() == 11usize);
+    assert(s[0usize..5usize] == "hello");
+    assert(s.uppercased().as_str() == "HELLO WORLD");
 
-    var m = Map[String, i64].new()
-    let _ = m.insert(String.from_str("a"), 1)
-    let _ = m.insert(String.from_str("b"), 2)
-    let m2 = m.copy()
-    assert(m2.get(String.from_str("b")).unwrap() == 2)
+    let mut m = Map[String, i64].new();
+    let _ = m.insert(String.from_str("a"), 1);
+    let _ = m.insert(String.from_str("b"), 2);
+    let m2 = m.copy();
+    assert(m2.get(String.from_str("b")).unwrap() == 2);
 
-    var set = Set[i64].new()
-    assert(set.insert(10))
-    assert(!set.insert(10))
+    let mut set = Set[i64].new();
+    assert(set.insert(10));
+    assert(!set.insert(10));
     assert(set.contains(10))
 }
 ```

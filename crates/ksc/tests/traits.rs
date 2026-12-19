@@ -9,15 +9,15 @@ fn ksc_test_traits_default_methods_assoc_types_bounds_and_operators() {
         &ks_file,
         r#"
 trait Metric {
-    fn value(self) -> i64
+    fn value(self) -> i64;
     fn doubled(self) -> i64 {
         self.value() * 2
     }
 }
 
 trait Iter {
-    type Item
-    fn next(inout self) -> Option[Item]
+    type Item;
+    fn next(inout self) -> Option[Item];
 }
 
 type Counter {
@@ -26,11 +26,11 @@ type Counter {
 }
 
 impl Iter for Counter {
-    type Item = i64
+    type Item = i64;
     fn next(inout self) -> Option[i64] {
         if self.cur < self.limit {
-            let v = self.cur
-            self.cur += 1
+            let v = self.cur;
+            self.cur += 1;
             Some(v)
         } else {
             None
@@ -117,44 +117,44 @@ fn total_doubled[T: Metric](a: T, b: T) -> i64 {
 
 @test
 fn test_trait_default_and_override() {
-    let m = Meter(v: 7)
-    assert(m.value() == 7)
+    let m = Meter(v: 7);
+    assert(m.value() == 7);
     // Inherited default method
-    assert(m.doubled() == 14)
+    assert(m.doubled() == 14);
     // Overridden default method on primitive i64
-    let x: i64 = 5
-    assert(x.doubled() == 11)
+    let x: i64 = 5;
+    assert(x.doubled() == 11);
     assert(total_doubled(Meter(v: 3), Meter(v: 4)) == 14)
 }
 
 @test
 fn test_associated_types_and_iter() {
-    var c = Counter(cur: 10, limit: 12)
-    let a = first_item(&c)
-    let b = first_item(&c)
-    let d = first_item(&c)
-    assert(a.unwrap() == 10)
-    assert(b.unwrap() == 11)
+    let mut c = Counter(cur: 10, limit: 12);
+    let a = first_item(&c);
+    let b = first_item(&c);
+    let d = first_item(&c);
+    assert(a.unwrap() == 10);
+    assert(b.unwrap() == 11);
     assert(d.is_none())
 }
 
 @test
 fn test_operator_traits_and_generic_ord() {
-    let a = Meter(v: 10)
-    let b = Meter(v: 3)
-    assert((a + b) == Meter(v: 13))
-    assert((a - b) == Meter(v: 7))
-    assert((a * b) == Meter(v: 30))
-    assert((a / b) == Meter(v: 3))
-    assert((a % b) == Meter(v: 1))
-    assert((-b) == Meter(v: -3))
-    assert(a != b)
-    assert(b < a)
-    assert(b <= a)
-    assert(a > b)
-    assert(a >= b)
-    assert(a >= Meter(v: 10))
-    assert(max_val(a, b) == Meter(v: 10))
+    let a = Meter(v: 10);
+    let b = Meter(v: 3);
+    assert((a + b) == Meter(v: 13));
+    assert((a - b) == Meter(v: 7));
+    assert((a * b) == Meter(v: 30));
+    assert((a / b) == Meter(v: 3));
+    assert((a % b) == Meter(v: 1));
+    assert((-b) == Meter(v: -3));
+    assert(a != b);
+    assert(b < a);
+    assert(b <= a);
+    assert(a > b);
+    assert(a >= b);
+    assert(a >= Meter(v: 10));
+    assert(max_val(a, b) == Meter(v: 10));
     // Primitives keep direct lowering and satisfy Ord bound
     assert(max_val(42, 99) == 99)
 }
@@ -187,7 +187,7 @@ fn max_val[T: Ord](a: T, b: T) -> T {
     if a < b { b } else { a }
 }
 fn main() {
-    let _m = max_val(Plain(x: 1), Plain(x: 2))
+    let _m = max_val(Plain(x: 1), Plain(x: 2));
 }
 "#;
     let err = ks_sema::check_module(&ks_syntax::parse(src).unwrap())
@@ -202,7 +202,7 @@ fn main() {
 #[test]
 fn sema_rejects_missing_required_method_and_assoc_type() {
     let missing_method = r#"
-trait Show { fn show(self) -> Str }
+trait Show { fn show(self) -> Str; }
 type Foo { x: i64 }
 impl Show for Foo {}
 "#;
@@ -216,8 +216,8 @@ impl Show for Foo {}
 
     let missing_assoc = r#"
 trait Iter {
-    type Item
-    fn next(inout self) -> Option[Item]
+    type Item;
+    fn next(inout self) -> Option[Item];
 }
 type EmptyIter { n: i64 }
 impl Iter for EmptyIter {
@@ -236,7 +236,7 @@ impl Iter for EmptyIter {
 #[test]
 fn sema_rejects_coherence_and_orphan_rule_violations() {
     let dup_impl = r#"
-trait Tag { fn tag(self) -> i64 }
+trait Tag { fn tag(self) -> i64; }
 type Item { x: i64 }
 impl Tag for Item { fn tag(self) -> i64 { 1 } }
 impl Tag for Item { fn tag(self) -> i64 { 2 } }
