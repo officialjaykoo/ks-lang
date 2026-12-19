@@ -1903,6 +1903,207 @@ fn __radix_sort_64(ptr: usize, len: usize, mode: i32) {
     __mem_dealloc[usize](hist, 12288usize)
 }
 
+// Cheap presortedness check before LSD radix dispatch.
+// Grounded in Rust driftsort's `find_existing_run` + `min_good_run_len = __sqrt_approx(len)`:
+// probes 8 evenly spaced offsets starting at 0 (bounded to `min_good_run_len` elements each).
+// On random input each probe exits in ~2.7 elements (~22 reads total, <1 us); on sorted,
+// reversed, or long-run inputs (e.g. blocks16) probe 0 hits `min_good_run_len` and keeps driftsort.
+fn __probe_run_32(ptr: usize, start: usize, len: usize, min_run: usize, mode: i32) -> bool {
+    if min_run < 2usize || len - start < min_run {
+        return false
+    }
+    let limit = start + min_run
+    let k0 = __enc32(__mem_read[u32](ptr, start), mode)
+    let k1 = __enc32(__mem_read[u32](ptr, start + 1usize), mode)
+    var idx = start + 2usize
+    if k1 < k0 {
+        var prev = k1
+        while idx < limit {
+            let cur = __enc32(__mem_read[u32](ptr, idx), mode)
+            if !(cur < prev) {
+                return false
+            }
+            prev = cur
+            idx += 1usize
+        }
+        true
+    } else {
+        var prev = k1
+        while idx < limit {
+            let cur = __enc32(__mem_read[u32](ptr, idx), mode)
+            if cur < prev {
+                return false
+            }
+            prev = cur
+            idx += 1usize
+        }
+        true
+    }
+}
+
+fn __has_long_runs_32(ptr: usize, len: usize, mode: i32) -> bool {
+    let min_run = __sqrt_approx(len)
+    let step = len / 8usize
+    var p: usize = 0usize
+    while p < 8usize {
+        if __probe_run_32(ptr, p * step, len, min_run, mode) {
+            return true
+        }
+        p += 1usize
+    }
+    false
+}
+
+fn __probe_run_64(ptr: usize, start: usize, len: usize, min_run: usize, mode: i32) -> bool {
+    if min_run < 2usize || len - start < min_run {
+        return false
+    }
+    let limit = start + min_run
+    let k0 = __enc64(__mem_read[u64](ptr, start), mode)
+    let k1 = __enc64(__mem_read[u64](ptr, start + 1usize), mode)
+    var idx = start + 2usize
+    if k1 < k0 {
+        var prev = k1
+        while idx < limit {
+            let cur = __enc64(__mem_read[u64](ptr, idx), mode)
+            if !(cur < prev) {
+                return false
+            }
+            prev = cur
+            idx += 1usize
+        }
+        true
+    } else {
+        var prev = k1
+        while idx < limit {
+            let cur = __enc64(__mem_read[u64](ptr, idx), mode)
+            if cur < prev {
+                return false
+            }
+            prev = cur
+            idx += 1usize
+        }
+        true
+    }
+}
+
+fn __has_long_runs_64(ptr: usize, len: usize, mode: i32) -> bool {
+    let min_run = __sqrt_approx(len)
+    let step = len / 8usize
+    var p: usize = 0usize
+    while p < 8usize {
+        if __probe_run_64(ptr, p * step, len, min_run, mode) {
+            return true
+        }
+        p += 1usize
+    }
+    false
+}
+
+fn __probe_run_key[T, K: Ord](ptr: usize, start: usize, len: usize, min_run: usize, key: fn(T) -> K) -> bool {
+    if min_run < 2usize || len - start < min_run {
+        return false
+    }
+    let limit = start + min_run
+    let e0 = __mem_read[T](ptr, start)
+    let k0_raw = key(e0)
+    __mem_forget[T](move e0)
+    let k0 = __sort_key_encode[K](k0_raw)
+    let e1 = __mem_read[T](ptr, start + 1usize)
+    let k1_raw = key(e1)
+    __mem_forget[T](move e1)
+    let k1 = __sort_key_encode[K](k1_raw)
+    var idx = start + 2usize
+    if k1 < k0 {
+        var prev = k1
+        while idx < limit {
+            let ev = __mem_read[T](ptr, idx)
+            let kv = key(ev)
+            __mem_forget[T](move ev)
+            let cur = __sort_key_encode[K](kv)
+            if !(cur < prev) {
+                return false
+            }
+            prev = cur
+            idx += 1usize
+        }
+        true
+    } else {
+        var prev = k1
+        while idx < limit {
+            let ev = __mem_read[T](ptr, idx)
+            let kv = key(ev)
+            __mem_forget[T](move ev)
+            let cur = __sort_key_encode[K](kv)
+            if cur < prev {
+                return false
+            }
+            prev = cur
+            idx += 1usize
+        }
+        true
+    }
+}
+
+fn __has_long_runs_key[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) -> bool {
+    let min_run = __sqrt_approx(len)
+    let step = len / 8usize
+    var p: usize = 0usize
+    while p < 8usize {
+        if __probe_run_key[T, K](ptr, p * step, len, min_run, key) {
+            return true
+        }
+        p += 1usize
+    }
+    false
+}
+
+fn __probe_run_encoded_keys[K: Ord](keys_ptr: usize, start: usize, len: usize, min_run: usize) -> bool {
+    if min_run < 2usize || len - start < min_run {
+        return false
+    }
+    let limit = start + min_run
+    let k0 = __sort_key_encode[K](__mem_read[K](keys_ptr, start))
+    let k1 = __sort_key_encode[K](__mem_read[K](keys_ptr, start + 1usize))
+    var idx = start + 2usize
+    if k1 < k0 {
+        var prev = k1
+        while idx < limit {
+            let cur = __sort_key_encode[K](__mem_read[K](keys_ptr, idx))
+            if !(cur < prev) {
+                return false
+            }
+            prev = cur
+            idx += 1usize
+        }
+        true
+    } else {
+        var prev = k1
+        while idx < limit {
+            let cur = __sort_key_encode[K](__mem_read[K](keys_ptr, idx))
+            if cur < prev {
+                return false
+            }
+            prev = cur
+            idx += 1usize
+        }
+        true
+    }
+}
+
+fn __has_long_runs_encoded_keys[K: Ord](keys_ptr: usize, len: usize) -> bool {
+    let min_run = __sqrt_approx(len)
+    let step = len / 8usize
+    var p: usize = 0usize
+    while p < 8usize {
+        if __probe_run_encoded_keys[K](keys_ptr, p * step, len, min_run) {
+            return true
+        }
+        p += 1usize
+    }
+    false
+}
+
 // Type-dispatched `sort` / `sort_unstable` entrypoint.
 // Float types (`f32`/`f64`) always use `total_cmp` order in both radix and comparison paths.
 fn __sort_dispatch[T: Ord](ptr: usize, len: usize, stable: bool) {
@@ -1932,28 +2133,40 @@ fn __sort_dispatch[T: Ord](ptr: usize, len: usize, stable: bool) {
             return
         }
         if kind == 6i32 && len >= 1000000usize {
-            __radix_sort_32(ptr, len, 0i32)
-            return
+            if !(stable && __has_long_runs_32(ptr, len, 0i32)) {
+                __radix_sort_32(ptr, len, 0i32)
+                return
+            }
         }
         if kind == 7i32 && len >= 1000000usize {
-            __radix_sort_32(ptr, len, 1i32)
-            return
+            if !(stable && __has_long_runs_32(ptr, len, 1i32)) {
+                __radix_sort_32(ptr, len, 1i32)
+                return
+            }
         }
         if kind == 8i32 && len >= 1000000usize {
-            __radix_sort_64(ptr, len, 0i32)
-            return
+            if !(stable && __has_long_runs_64(ptr, len, 0i32)) {
+                __radix_sort_64(ptr, len, 0i32)
+                return
+            }
         }
         if kind == 9i32 && len >= 1000000usize {
-            __radix_sort_64(ptr, len, 1i32)
-            return
+            if !(stable && __has_long_runs_64(ptr, len, 1i32)) {
+                __radix_sort_64(ptr, len, 1i32)
+                return
+            }
         }
         if kind == 10i32 && len >= 1000000usize {
-            __radix_sort_32(ptr, len, 2i32)
-            return
+            if !(stable && __has_long_runs_32(ptr, len, 2i32)) {
+                __radix_sort_32(ptr, len, 2i32)
+                return
+            }
         }
         if kind == 11i32 && len >= 1000000usize {
-            __radix_sort_64(ptr, len, 2i32)
-            return
+            if !(stable && __has_long_runs_64(ptr, len, 2i32)) {
+                __radix_sort_64(ptr, len, 2i32)
+                return
+            }
         }
     }
 
@@ -1985,7 +2198,7 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
     let direct_small_copy = __ty_is_copy[T]() && __mem_size_of[T]() <= 16usize
 
     if direct_small_copy {
-        if __sort_dispatch_enabled() && kkind != 0i32 && len >= 1000000usize {
+        if __sort_dispatch_enabled() && kkind != 0i32 && len >= 1000000usize && !__has_long_runs_key[T, K](ptr, len, key) {
             // Direct 6-pass 11-bit LSD radix sort on `T` (zero pair buffer, zero gather pass).
             let hist = __mem_alloc[usize](12288usize)
             __mem_zero[usize](hist, 12288usize)
@@ -2079,7 +2292,7 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
     }
 
     // Larger (> 16 B) or non-`Copy` `T`: cache `key(elem)` once per element and permute once.
-    if __sort_dispatch_enabled() && kkind != 0i32 && len >= 1000000usize {
+    if __sort_dispatch_enabled() && kkind != 0i32 && len >= 1000000usize && !__has_long_runs_key[T, K](ptr, len, key) {
         let pairs = __mem_alloc[(u64, usize)](len)
         let hist = __mem_alloc[usize](12288usize)
         __mem_zero[usize](hist, 12288usize)
@@ -2265,7 +2478,7 @@ pub fn __soa_sort_key_perm[K: Ord](keys_ptr: usize, perm_ptr: usize, len: usize)
         return 0i32
     }
     let kkind = __ty_sort_kind[K]()
-    if __sort_dispatch_enabled() && kkind != 0i32 && len >= 1000000usize {
+    if __sort_dispatch_enabled() && kkind != 0i32 && len >= 1000000usize && !__has_long_runs_encoded_keys[K](keys_ptr, len) {
         let pairs = __mem_alloc[(u64, usize)](len)
         let hist = __mem_alloc[usize](12288usize)
         __mem_zero[usize](hist, 12288usize)

@@ -16,8 +16,8 @@ $ksDriftExe = Join-Path $outDir "stable-sort-ks-drift.exe"
 & $kscExe build (Join-Path $scriptDir "ks\stable-sort.ks") -o $ksDispExe
 Assert-Ok "ksc build stable-sort.ks (dispatch) failed"
 
-& $kscExe build --no-sort-dispatch (Join-Path $scriptDir "ks\stable-sort.ks") -o $ksDriftExe
-Assert-Ok "ksc build stable-sort.ks (--no-sort-dispatch) failed"
+& $kscExe build --no-sort-dispatch --emit-llvm (Join-Path $scriptDir "ks\stable-sort.ks") -o $ksDriftExe
+Assert-Ok "ksc build stable-sort.ks (--no-sort-dispatch --emit-llvm) failed"
 
 $prevRustFlags = $env:RUSTFLAGS
 $env:RUSTFLAGS = "-C target-cpu=native"
@@ -160,3 +160,69 @@ foreach ($ty in $sweepTypes) {
 
 Write-Host "`nRadix Crossover Size Sweep (u64/random and f64/random; $runs runs, 1t, P-core pinned):"
 $sweepRows | Format-Table -AutoSize
+
+# 5. IR check: find real mangled names of stable partition / merge (and driftsort) functions in emitted .ll
+$ksDriftLl = [System.IO.Path]::ChangeExtension($ksDriftExe, ".ll")
+if (-not (Test-Path $ksDriftLl)) {
+    throw "Expected emitted LLVM IR at $ksDriftLl"
+}
+$irLines = Get-Content -Path $ksDriftLl
+$irRows = @()
+$inFn = $false
+$curName = $null
+$curKind = $null
+$closureCalls = 0
+$indirectCalls = 0
+
+foreach ($line in $irLines) {
+    if (-not $inFn) {
+        if ($line -match '^define\b.*@("?[^"(\s]+"?)\s*\(') {
+            $rawName = $Matches[1].Trim('"')
+            $kind = $null
+            if ($rawName -match '__drift_stable_partition') {
+                $kind = "partition"
+            } elseif ($rawName -match '__drift_merge') {
+                $kind = "merge"
+            } elseif ($rawName -match '__drift_quicksort') {
+                $kind = "quicksort"
+            } elseif ($rawName -match '__drift_sort_main') {
+                $kind = "sort_main"
+            }
+            if ($null -ne $kind) {
+                $inFn = $true
+                $curName = $rawName
+                $curKind = $kind
+                $closureCalls = 0
+                $indirectCalls = 0
+            }
+        }
+    } else {
+        if ($line -match '^\}') {
+            $irRows += [PSCustomObject]@{
+                Kind          = $curKind
+                MangledName   = $curName
+                ClosureCalls  = $closureCalls
+                IndirectCalls = $indirectCalls
+            }
+            $inFn = $false
+        } else {
+            if ($line -match '\bcall\b[^\r\n]*@"?__closure_') {
+                $closureCalls++
+            } elseif ($line -match '(?<![A-Za-z0-9_.])call\b[^\r\n@]*%[A-Za-z0-9_.]+\s*\(' -and $line -notmatch '@[^(\r\n]*\(') {
+                $indirectCalls++
+            }
+        }
+    }
+}
+
+if ($irRows.Count -eq 0) {
+    throw "IR check found no driftsort partition/merge/quicksort/sort_main definitions in $ksDriftLl"
+}
+
+Write-Host "`nIR Comparator-Call Check ($ksDriftLl):"
+$irRows | Format-Table -AutoSize
+
+$badIr = $irRows | Where-Object { $_.ClosureCalls -gt 0 -or $_.IndirectCalls -gt 0 }
+if ($badIr) {
+    throw "IR check failed: non-inlined comparator calls found in driftsort functions"
+}
