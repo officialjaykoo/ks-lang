@@ -1662,35 +1662,35 @@ fn __sort_dispatch[T: Ord](ptr: usize, len: usize, stable: bool) {
             __counting_sort_u8(ptr, len, true)
             return
         }
-        if kind == 4i32 && len >= 4096usize {
+        if kind == 4i32 && len >= 1000000usize {
             __counting_sort_u16(ptr, len, false)
             return
         }
-        if kind == 5i32 && len >= 4096usize {
+        if kind == 5i32 && len >= 1000000usize {
             __counting_sort_u16(ptr, len, true)
             return
         }
-        if kind == 6i32 && len >= 256usize {
+        if kind == 6i32 && len >= 1000000usize {
             __radix_sort_32(ptr, len, 0i32)
             return
         }
-        if kind == 7i32 && len >= 256usize {
+        if kind == 7i32 && len >= 1000000usize {
             __radix_sort_32(ptr, len, 1i32)
             return
         }
-        if kind == 8i32 && len >= 256usize {
+        if kind == 8i32 && len >= 1000000usize {
             __radix_sort_64(ptr, len, 0i32)
             return
         }
-        if kind == 9i32 && len >= 256usize {
+        if kind == 9i32 && len >= 1000000usize {
             __radix_sort_64(ptr, len, 1i32)
             return
         }
-        if kind == 10i32 && len >= 256usize {
+        if kind == 10i32 && len >= 1000000usize {
             __radix_sort_32(ptr, len, 2i32)
             return
         }
-        if kind == 11i32 && len >= 256usize {
+        if kind == 11i32 && len >= 1000000usize {
             __radix_sort_64(ptr, len, 2i32)
             return
         }
@@ -1717,7 +1717,7 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
         return
     }
     let kkind = __ty_sort_kind[K]()
-    if __sort_dispatch_enabled() && kkind != 0i32 && len >= 256usize {
+    if __sort_dispatch_enabled() && kkind != 0i32 && len >= 1000000usize {
         let pairs = __mem_alloc[(u64, usize)](len)
         let hist = __mem_alloc[usize](12288usize)
         __mem_zero[usize](hist, 12288usize)
@@ -1905,7 +1905,7 @@ pub fn __soa_sort_key_perm[K: Ord](keys_ptr: usize, perm_ptr: usize, len: usize)
         return 0i32
     }
     let kkind = __ty_sort_kind[K]()
-    if __sort_dispatch_enabled() && kkind != 0i32 && len >= 256usize {
+    if __sort_dispatch_enabled() && kkind != 0i32 && len >= 1000000usize {
         let pairs = __mem_alloc[(u64, usize)](len)
         let hist = __mem_alloc[usize](12288usize)
         __mem_zero[usize](hist, 12288usize)

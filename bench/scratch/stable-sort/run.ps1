@@ -105,3 +105,56 @@ foreach ($n in $sizes) {
 
 Write-Host "`nStable Sort Sort-Only Median ($runs runs, 1t, P-core pinned; < 1.0 means KS faster than Rust):"
 $rows | Format-Table -AutoSize
+
+# 4. Crossover size sweep for u64/random and f64/random at 100k, 300k, 1M, 3M, 10M
+$sweepSizes = @(
+    @{ N = 100000;   Label = "100k" },
+    @{ N = 300000;   Label = "300k" },
+    @{ N = 1000000;  Label = "1M"   },
+    @{ N = 3000000;  Label = "3M"   },
+    @{ N = 10000000; Label = "10M"  }
+)
+$sweepTypes = @("u64", "f64")
+$sweepRows = @()
+foreach ($ty in $sweepTypes) {
+    foreach ($sz in $sweepSizes) {
+        $n = $sz.N
+        $nLabel = $sz.Label
+        $dispTimes  = @()
+        $driftTimes = @()
+        $rsTimes    = @()
+        for ($r = 1; $r -le $runs; $r++) {
+            $dOut = (& $ksDispExe  $ty "random" $n).Trim()
+            Assert-Ok "KS dispatch sweep run $r failed for $ty/random ($nLabel)"
+            $fOut = (& $ksDriftExe $ty "random" $n).Trim()
+            Assert-Ok "KS drift sweep run $r failed for $ty/random ($nLabel)"
+            $rOut = (& $rsExe      $ty "random" $n).Trim()
+            Assert-Ok "Rust sweep run $r failed for $ty/random ($nLabel)"
+
+            $dParts = $dOut -split '\s+'
+            $fParts = $fOut -split '\s+'
+            $rParts = $rOut -split '\s+'
+            if ($dParts[0] -ne $rParts[0] -or $fParts[0] -ne $rParts[0]) {
+                throw "Sweep checksum mismatch on $ty/random ($nLabel) run $r"
+            }
+            $dispTimes  += [double]$dParts[1]
+            $driftTimes += [double]$fParts[1]
+            $rsTimes    += [double]$rParts[1]
+        }
+        $dispMed  = ($dispTimes  | Sort-Object)[2]
+        $driftMed = ($driftTimes | Sort-Object)[2]
+        $rsMed    = ($rsTimes    | Sort-Object)[2]
+        $sweepRows += [PSCustomObject]@{
+            Case         = "$ty/random"
+            N            = $nLabel
+            KS_disp_ms   = [math]::Round($dispMed, 2)
+            KS_drift_ms  = [math]::Round($driftMed, 2)
+            Rust_ms      = [math]::Round($rsMed, 2)
+            "Disp/Rust"  = [math]::Round($dispMed  / $rsMed, 3)
+            "Drift/Rust" = [math]::Round($driftMed / $rsMed, 3)
+        }
+    }
+}
+
+Write-Host "`nRadix Crossover Size Sweep (u64/random and f64/random; $runs runs, 1t, P-core pinned):"
+$sweepRows | Format-Table -AutoSize
