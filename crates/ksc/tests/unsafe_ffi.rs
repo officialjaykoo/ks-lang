@@ -553,9 +553,20 @@ fn main() {}
         "E0038",
     );
 
-    // Identical duplicate extern declarations and runtime-matching `clock() -> i64` are accepted.
+    // Runtime symbol mismatch (`fflush` is declared internally as `(*u8) -> i32`).
+    expect_err(
+        "extern_fflush_mismatch",
+        r#"
+extern "C" fn fflush() -> i32
+fn main() {}
+"#,
+        "E0038",
+    );
+
+    // Identical duplicate extern declarations and runtime-matching `clock() -> i64` / `fflush(*u8) -> i32` are accepted.
     let ok_src = r#"
 extern "C" fn clock() -> i64
+extern "C" fn fflush(stream: *u8) -> i32
 extern "C" fn my_c_sym(x: i32) -> i32
 extern "C" fn my_c_sym(x: i32) -> i32
 fn main() {}

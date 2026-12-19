@@ -240,6 +240,7 @@ pub fn build_module<'ctx>(
     );
     let ftell = module.add_function("ftell", i64_t.fn_type(&[ptr_t.into()], false), None);
     let fclose = module.add_function("fclose", i32_t.fn_type(&[ptr_t.into()], false), None);
+    let fflush = module.add_function("fflush", i32_t.fn_type(&[ptr_t.into()], false), None);
     let malloc = module.add_function("malloc", ptr_t.fn_type(&[i64_t.into()], false), None);
     let realloc = module.add_function(
         "realloc",
@@ -275,10 +276,11 @@ pub fn build_module<'ctx>(
         malloc,
         realloc,
         free,
+        fflush,
         llvm_trap,
         count_allocs,
     )?;
-    let sync_fns = sync::emit_sync_fns(ctx, &module, &builder, malloc, free, llvm_trap)?;
+    let sync_fns = sync::emit_sync_fns(ctx, &module, &builder, malloc, free, fflush, llvm_trap)?;
     let pool_fns = par::declare_pool_fns(ctx, &module);
 
     // Private globals for CLI arguments
@@ -453,6 +455,7 @@ pub fn build_module<'ctx>(
         fseek,
         ftell,
         fclose,
+        fflush,
         malloc,
         free,
         alloc_fns,
@@ -528,6 +531,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) fseek: FunctionValue<'ctx>,
     pub(super) ftell: FunctionValue<'ctx>,
     pub(super) fclose: FunctionValue<'ctx>,
+    pub(super) fflush: FunctionValue<'ctx>,
     pub(super) malloc: FunctionValue<'ctx>,
     pub(super) free: FunctionValue<'ctx>,
     pub(super) alloc_fns: AllocFns<'ctx>,
@@ -569,7 +573,43 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) sort_dispatch: bool,
 }
 
+/// Flushes all open C stdio streams (`fflush(NULL)`) before aborting via `llvm.trap` + `unreachable`.
+/// Must only be called in cold trap/failure blocks so hot loops remain untouched.
+pub(super) fn emit_flush_and_trap_with<'ctx>(
+    ctx: &'ctx Context,
+    builder: &Builder<'ctx>,
+    fflush: FunctionValue<'ctx>,
+    llvm_trap: FunctionValue<'ctx>,
+) -> Result<(), CodegenError> {
+    let null_ptr = ctx.ptr_type(AddressSpace::default()).const_null();
+    builder
+        .build_call(fflush, &[null_ptr.into()], "")
+        .map_err(b_err)?;
+    builder.build_call(llvm_trap, &[], "").map_err(b_err)?;
+    builder.build_unreachable().map_err(b_err)?;
+    Ok(())
+}
+
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
+    /// Flushes all open C stdio streams (`fflush(NULL)`) before `llvm.trap` + `unreachable`
+    /// in cold failure blocks (bounds checks, asserts, OOM, aborts).
+    pub(super) fn emit_flush_and_trap(&self) -> Result<(), CodegenError> {
+        emit_flush_and_trap_with(self.ctx, self.builder, self.fflush, self.llvm_trap)
+    }
+
+    /// Flushes all open C stdio streams (`fflush(NULL)`) before `llvm.trap` without terminating
+    /// the current block (for inline trap sites that return a dummy value).
+    pub(super) fn emit_flush_and_trap_no_unreachable(&self) -> Result<(), CodegenError> {
+        let null_ptr = self.ctx.ptr_type(AddressSpace::default()).const_null();
+        self.builder
+            .build_call(self.fflush, &[null_ptr.into()], "")
+            .map_err(b_err)?;
+        self.builder
+            .build_call(self.llvm_trap, &[], "")
+            .map_err(b_err)?;
+        Ok(())
+    }
+
     pub(super) fn current_fn(&self) -> FunctionValue<'ctx> {
         self.builder
             .get_insert_block()

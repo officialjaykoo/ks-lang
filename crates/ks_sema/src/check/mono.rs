@@ -1361,6 +1361,7 @@ fn runtime_extern_sig(name: &str) -> Option<RuntimeExternSig> {
         },
         "ftell" => Fixed { params: &[Ptr], ret: I64, desc: "ftell(*u8) -> i64" },
         "fclose" => Fixed { params: &[Ptr], ret: I32, desc: "fclose(*u8) -> i32" },
+        "fflush" => Fixed { params: &[Ptr], ret: I32, desc: "fflush(*u8) -> i32" },
         "malloc" => Fixed { params: &[I64], ret: Ptr, desc: "malloc(usize) -> *u8" },
         "realloc" => Fixed { params: &[Ptr, I64], ret: Ptr, desc: "realloc(*u8, usize) -> *u8" },
         "free" => Fixed { params: &[Ptr], ret: Void, desc: "free(*u8) -> ()" },

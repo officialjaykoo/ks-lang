@@ -97,10 +97,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .map_err(b_err)?;
 
                             self.builder.position_at_end(oob_bb);
-                            self.builder
-                                .build_call(self.llvm_trap, &[], "")
-                                .map_err(b_err)?;
-                            self.builder.build_unreachable().map_err(b_err)?;
+                            self.emit_flush_and_trap()?;
 
                             self.builder.position_at_end(ok_bb);
                         }
@@ -140,10 +137,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .build_conditional_branch(in_bounds, ok_bb, oob_bb)
                                 .map_err(b_err)?;
                             self.builder.position_at_end(oob_bb);
-                            self.builder
-                                .build_call(self.llvm_trap, &[], "")
-                                .map_err(b_err)?;
-                            self.builder.build_unreachable().map_err(b_err)?;
+                            self.emit_flush_and_trap()?;
                             self.builder.position_at_end(ok_bb);
                         }
                         let elem_ty = self.lower_ty(elem);
@@ -210,10 +204,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .build_conditional_branch(in_bounds, ok_bb, oob_bb)
                                 .map_err(b_err)?;
                             self.builder.position_at_end(oob_bb);
-                            self.builder
-                                .build_call(self.llvm_trap, &[], "")
-                                .map_err(b_err)?;
-                            self.builder.build_unreachable().map_err(b_err)?;
+                            self.emit_flush_and_trap()?;
                             self.builder.position_at_end(ok_bb);
                             data_ptr
                         };
@@ -270,10 +261,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .build_conditional_branch(in_bounds, ok_bb, oob_bb)
                 .map_err(b_err)?;
             self.builder.position_at_end(oob_bb);
-            self.builder
-                .build_call(self.llvm_trap, &[], "")
-                .map_err(b_err)?;
-            self.builder.build_unreachable().map_err(b_err)?;
+            self.emit_flush_and_trap()?;
             self.builder.position_at_end(ok_bb);
         }
         Ok((list_ptr, idx_val))
@@ -1139,7 +1127,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::CompileError => {
-                self.builder.build_call(self.llvm_trap, &[], "").map_err(b_err)?;
+                self.emit_flush_and_trap_no_unreachable()?;
                 Ok(None)
             }
             Builtin::Assert => {
@@ -1152,10 +1140,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_conditional_branch(c, ok_bb, fail_bb)
                     .map_err(b_err)?;
                 self.builder.position_at_end(fail_bb);
-                self.builder
-                    .build_call(self.llvm_trap, &[], "")
-                    .map_err(b_err)?;
-                self.builder.build_unreachable().map_err(b_err)?;
+                self.emit_flush_and_trap()?;
                 self.builder.position_at_end(ok_bb);
                 self.bounds_env.apply_cond_facts(cond_e, true, self.hir);
                 Ok(None)

@@ -639,3 +639,59 @@ fn main() {
         "already-proven loop must emit zero traps:\n{proven_ir}"
     );
 }
+
+#[test]
+fn println_output_flushed_on_bounds_trap_without_flushing_normal_println() {
+    let src = r#"
+fn normal_println_only(s: Str) {
+    let io = BlockingIo.new()
+    io.println(s)
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[i64].new()
+    xs.push(10)
+    xs.push(20)
+    xs.push(30)
+    xs.push(40)
+    xs.push(50)
+
+    let args = io.args()
+    let k = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(2usize) } else { 2usize }
+    let n = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(5usize) } else { 5usize }
+    let s = xs.as_slice()
+    var acc: i64 = 0
+    for j in 0usize..n {
+        io.println(f"{j}".to_string().as_str())
+        acc += s[k + j]
+    }
+    normal_println_only(f"done {acc}".to_string().as_str())
+}
+"#;
+    // 1. Normal `println` path must NOT call `fflush`.
+    let unopt_ir = emit_unopt_ir("bce_trap_flush_ir", src);
+    let normal_ir = extract_fn_ir(&unopt_ir, "normal_println_only");
+    assert!(
+        !normal_ir.contains("@fflush("),
+        "normal `println` path must not call `fflush`:\n{normal_ir}"
+    );
+
+    // 2. Piped `stdout` lines printed before an out-of-range index survive the trap.
+    let exe = compile_binary("bce_trap_flush", src);
+    let out = Command::new(&exe)
+        .args(["2", "5"])
+        .output()
+        .expect("run bce_trap_flush");
+    assert!(
+        !out.status.success(),
+        "expected out-of-range trap, but exited with {:?}",
+        out.status
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert_eq!(
+        stdout.trim(),
+        "0\n1\n2\n3",
+        "expected buffered `println` lines before trap to be flushed to piped stdout, got:\n{stdout}"
+    );
+}

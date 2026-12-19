@@ -28,6 +28,7 @@ pub(super) fn emit_allocator_fns<'ctx>(
     malloc: FunctionValue<'ctx>,
     realloc: FunctionValue<'ctx>,
     free: FunctionValue<'ctx>,
+    fflush: FunctionValue<'ctx>,
     llvm_trap: FunctionValue<'ctx>,
     count_allocs: bool,
 ) -> Result<AllocFns<'ctx>, CodegenError> {
@@ -159,8 +160,7 @@ pub(super) fn emit_allocator_fns<'ctx>(
         builder.build_return(Some(&aligned_p)).map_err(b_err)?;
 
         builder.position_at_end(oom_bb);
-        builder.build_call(llvm_trap, &[], "").map_err(b_err)?;
-        builder.build_unreachable().map_err(b_err)?;
+        super::emit_flush_and_trap_with(ctx, builder, fflush, llvm_trap)?;
     }
 
     // __ks_dealloc(ptr: ptr, size: i64, align: i64) -> void
@@ -296,8 +296,7 @@ pub(super) fn emit_allocator_fns<'ctx>(
             .map_err(b_err)?;
 
         builder.position_at_end(oom_bb);
-        builder.build_call(llvm_trap, &[], "").map_err(b_err)?;
-        builder.build_unreachable().map_err(b_err)?;
+        super::emit_flush_and_trap_with(ctx, builder, fflush, llvm_trap)?;
 
         builder.position_at_end(ok_bb);
         builder.build_return(Some(&np)).map_err(b_err)?;
@@ -1114,8 +1113,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 ))
             }
             Builtin::Abort => {
-                self.builder.build_call(self.llvm_trap, &[], "").map_err(b_err)?;
-                self.builder.build_unreachable().map_err(b_err)?;
+                self.emit_flush_and_trap()?;
                 Ok(None)
             }
             Builtin::FmtF64Buf => {
@@ -1765,8 +1763,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .build_conditional_branch(in_bounds, ok_bb, oob_bb)
             .map_err(b_err)?;
         self.builder.position_at_end(oob_bb);
-        self.builder.build_call(self.llvm_trap, &[], "").map_err(b_err)?;
-        self.builder.build_unreachable().map_err(b_err)?;
+        self.emit_flush_and_trap()?;
 
         self.builder.position_at_end(ok_bb);
         if is_str {
@@ -1812,8 +1809,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
 
                 self.builder.position_at_end(bad_bb);
-                self.builder.build_call(self.llvm_trap, &[], "").map_err(b_err)?;
-                self.builder.build_unreachable().map_err(b_err)?;
+                self.emit_flush_and_trap()?;
 
                 self.builder.position_at_end(cont_bb);
             }

@@ -258,9 +258,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         &self,
         ret: Option<BasicValueEnum<'ctx>>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        self.builder
-            .build_call(self.llvm_trap, &[], "")
-            .map_err(b_err)?;
+        self.emit_flush_and_trap_no_unreachable()?;
         Ok(ret)
     }
 
