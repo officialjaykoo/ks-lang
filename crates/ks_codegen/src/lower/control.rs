@@ -1,13 +1,17 @@
 use inkwell::context::Context;
-use inkwell::values::{BasicValue, BasicValueEnum};
-use inkwell::IntPredicate;
+use inkwell::values::{BasicValue, BasicValueEnum, IntValue};
+use inkwell::{AddressSpace, IntPredicate};
 
 use ks_sema::{HirBlock, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirStmt, Ty};
 use ks_syntax::AssignOp;
 
 use crate::CodegenError;
 
-use super::bounds::{collect_block_invalidations, collect_expr_invalidations, Invalidations};
+use super::bounds::{
+    block_has_nested_loop, collect_block_invalidations, collect_expr_invalidations,
+    collect_versioned_guards, count_block_nodes, Invalidations, LoopOffset, VersionedGuard,
+    MAX_VERSION_BODY_NODES,
+};
 use super::drop::CleanupItem;
 use super::{b_err, Lowerer};
 
@@ -204,6 +208,135 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
+    fn load_container_len(
+        &mut self,
+        base_place: &'a HirPlace,
+    ) -> Result<IntValue<'ctx>, CodegenError> {
+        let base_ptr = self.lower_place_ptr(base_place)?;
+        match &base_place.ty {
+            Ty::Slice(_) | Ty::SliceMut(_) => {
+                let fat_ty = self.fat_ptr_type();
+                let fat = self
+                    .builder
+                    .build_load(fat_ty, base_ptr, "lv.fat")
+                    .map_err(b_err)?
+                    .into_struct_value();
+                Ok(self
+                    .builder
+                    .build_extract_value(fat, 1, "lv.len")
+                    .map_err(b_err)?
+                    .into_int_value())
+            }
+            Ty::Struct(sid) if self.hir.structs[*sid].name.starts_with("List__") => {
+                let list_ty = self.struct_types[*sid];
+                let i64_t = self.ctx.i64_type();
+                let len_field = self
+                    .builder
+                    .build_struct_gep(list_ty, base_ptr, 1, "lv.l.ptr")
+                    .map_err(b_err)?;
+                let len_val = self
+                    .builder
+                    .build_load(i64_t, len_field, "lv.len")
+                    .map_err(b_err)?;
+                if let Some(all_md) = self.all_list_elem_scopes_md
+                    && let Some(iv) = len_val.as_instruction_value()
+                {
+                    let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+                }
+                Ok(len_val.into_int_value())
+            }
+            Ty::Struct(sid) if self.hir.structs[*sid].soa_elem.is_some() => {
+                let elem_sid = self.hir.structs[*sid].soa_elem.unwrap();
+                let list_ty = self.struct_types[*sid];
+                let i64_t = self.ctx.i64_type();
+                let len_fi = self.hir.structs[elem_sid].fields.len() as u32;
+                let len_field = self
+                    .builder
+                    .build_struct_gep(list_ty, base_ptr, len_fi, "lv.soa.l.ptr")
+                    .map_err(b_err)?;
+                let len_val = self
+                    .builder
+                    .build_load(i64_t, len_field, "lv.soa.len")
+                    .map_err(b_err)?;
+                if let Some(all_md) = self.all_list_elem_scopes_md
+                    && let Some(iv) = len_val.as_instruction_value()
+                {
+                    let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+                }
+                Ok(len_val.into_int_value())
+            }
+            _ => unreachable!("non-container type in versioned loop guard"),
+        }
+    }
+
+    fn build_versioned_guard(
+        &mut self,
+        guards: &[VersionedGuard<'a>],
+        e_val: IntValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        let mut combined: Option<IntValue<'ctx>> = None;
+        for vg in guards {
+            let base_len = self.load_container_len(vg.base_place)?;
+            let b_le_len = self
+                .builder
+                .build_int_compare(IntPredicate::ULE, e_val, base_len, "lv.ble")
+                .map_err(b_err)?;
+            let access_ok = match vg.access.offset {
+                LoopOffset::Zero => b_le_len,
+                LoopOffset::Const(c) => {
+                    let rem = self
+                        .builder
+                        .build_int_sub(base_len, e_val, "lv.rem")
+                        .map_err(b_err)?;
+                    let k_val = i64_t.const_int(c, false);
+                    let k_le_rem = self
+                        .builder
+                        .build_int_compare(IntPredicate::ULE, k_val, rem, "lv.kle")
+                        .map_err(b_err)?;
+                    self.builder
+                        .build_and(b_le_len, k_le_rem, "lv.aok")
+                        .map_err(b_err)?
+                }
+                LoopOffset::Local(k_id) => {
+                    let k_ptr = if self.borrow_ptr_locals[k_id] {
+                        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+                        self.builder
+                            .build_load(ptr_t, self.locals[k_id], "lv.k.bp")
+                            .map_err(b_err)?
+                            .into_pointer_value()
+                    } else {
+                        self.locals[k_id]
+                    };
+                    let k_val = self
+                        .builder
+                        .build_load(i64_t, k_ptr, "lv.k")
+                        .map_err(b_err)?
+                        .into_int_value();
+                    let rem = self
+                        .builder
+                        .build_int_sub(base_len, e_val, "lv.rem")
+                        .map_err(b_err)?;
+                    let k_le_rem = self
+                        .builder
+                        .build_int_compare(IntPredicate::ULE, k_val, rem, "lv.kle")
+                        .map_err(b_err)?;
+                    self.builder
+                        .build_and(b_le_len, k_le_rem, "lv.aok")
+                        .map_err(b_err)?
+                }
+            };
+            combined = Some(match combined {
+                None => access_ok,
+                Some(prev) => self
+                    .builder
+                    .build_and(prev, access_ok, "lv.guard")
+                    .map_err(b_err)?,
+            });
+        }
+        Ok(combined.unwrap_or_else(|| self.ctx.bool_type().const_int(1, false)))
+    }
+
     fn lower_for(
         &mut self,
         var_local: usize,
@@ -225,7 +358,57 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.bounds_env.apply_invalidations(&body_inv);
         self.bounds_env
             .record_for_bound(var_local, start, end, &body_inv, self.hir);
-        let res = self.lower_for_values(var_local, s_val, e_val, &start.ty, const_end, start_nonneg, body);
+
+        let version_guards = if start.ty == Ty::Usize
+            && !block_has_nested_loop(body)
+            && count_block_nodes(body) <= MAX_VERSION_BODY_NODES
+        {
+            collect_versioned_guards(body, var_local, &self.bounds_env, &body_inv, self.hir)
+        } else {
+            Vec::new()
+        };
+
+        let res = if version_guards.is_empty() {
+            self.lower_for_values(var_local, s_val, e_val, &start.ty, const_end, start_nonneg, body)
+        } else {
+            let guard_ok = self.build_versioned_guard(&version_guards, e_val)?;
+            let fn_val = self.current_fn();
+            let fast_bb = self.ctx.append_basic_block(fn_val, "for.fast");
+            let slow_bb = self.ctx.append_basic_block(fn_val, "for.slow");
+            let merge_bb = self.ctx.append_basic_block(fn_val, "for.ver.exit");
+            self.builder
+                .build_conditional_branch(guard_ok, fast_bb, slow_bb)
+                .map_err(b_err)?;
+
+            let loop_base_env = self.bounds_env.clone();
+
+            // Fast path: all guarded accesses have their bounds checks eliminated.
+            self.builder.position_at_end(fast_bb);
+            self.bounds_env = loop_base_env.clone();
+            for vg in version_guards {
+                self.bounds_env.add_versioned_in_bounds(vg.access);
+            }
+            self.lower_for_values(var_local, s_val, e_val, &start.ty, const_end, start_nonneg, body)?;
+            if !self.current_block_terminated() {
+                self.builder
+                    .build_unconditional_branch(merge_bb)
+                    .map_err(b_err)?;
+            }
+
+            // Slow path: original checked loop preserves exact trap point on guard failure.
+            self.builder.position_at_end(slow_bb);
+            self.bounds_env = loop_base_env;
+            self.lower_for_values(var_local, s_val, e_val, &start.ty, const_end, start_nonneg, body)?;
+            if !self.current_block_terminated() {
+                self.builder
+                    .build_unconditional_branch(merge_bb)
+                    .map_err(b_err)?;
+            }
+
+            self.builder.position_at_end(merge_bb);
+            Ok(())
+        };
+
         self.bounds_env = pre_env;
         self.bounds_env.apply_invalidations(&body_inv);
         self.bounds_env.invalidate_local(var_local);

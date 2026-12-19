@@ -7,15 +7,55 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+fn defined_fn_names(ir: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    for line in ir.lines() {
+        if !line.starts_with("define ") {
+            continue;
+        }
+        if let Some(at) = line.find('@') {
+            let after_at = &line[at + 1..];
+            if let Some(lparen) = after_at.find('(') {
+                names.push(after_at[..lparen].trim_matches('"'));
+            }
+        }
+    }
+    names
+}
+
+fn extract_fn_ir_opt<'a>(ir: &'a str, fn_name: &str) -> Option<&'a str> {
+    let mut offset = 0usize;
+    for line in ir.split_inclusive('\n') {
+        if line.starts_with("define ")
+            && let Some(at) = line.find('@')
+            && let Some(lparen) = line[at + 1..].find('(')
+        {
+            let name = line[at + 1..at + 1 + lparen].trim_matches('"');
+            if name == fn_name {
+                let rest = &ir[offset..];
+                let end = rest.find("\n}\n").map(|i| i + 3).unwrap_or(rest.len());
+                return Some(&rest[..end]);
+            }
+        }
+        offset += line.len();
+    }
+    None
+}
+
 fn extract_fn_ir<'a>(ir: &'a str, fn_name: &str) -> &'a str {
-    let needle = format!("@{fn_name}(");
-    let start = ir
-        .find(&needle)
-        .unwrap_or_else(|| panic!("could not find {needle} in emitted IR"));
-    let def_start = ir[..start].rfind("define ").unwrap_or(start);
-    let rest = &ir[def_start..];
-    let end = rest.find("\n}\n").map(|i| i + 3).unwrap_or(rest.len());
-    &rest[..end]
+    extract_fn_ir_opt(ir, fn_name).unwrap_or_else(|| {
+        panic!(
+            "could not find `define ... @{fn_name}(` in emitted IR; defined functions: {:?}",
+            defined_fn_names(ir)
+        )
+    })
+}
+
+fn find_fn_by_prefix<'a>(ir: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
+    let name = defined_fn_names(ir)
+        .into_iter()
+        .find(|n| n.starts_with(prefix))?;
+    Some((name, extract_fn_ir_opt(ir, name)?))
 }
 
 fn emit_unopt_ir(tag: &str, src: &str) -> String {
@@ -405,10 +445,56 @@ fn main() {
 "#;
     let ast = ks_syntax::parse(src).expect("parse matmul kernel");
     let hir = ks_sema::check_module(&ast).expect("sema matmul kernel");
+
+    // 1. Unoptimized IR: locate the real `__par_kernel_<par_id>` function (`par_id` is
+    //    `mono.structs.len()`) and verify it has a loop-versioning guard, an unchecked
+    //    fast inner loop (`for.fast` .. `for.slow` has zero `llvm.trap`), and a checked
+    //    `for.slow` fallback.
+    let unopt_ir =
+        ks_codegen::emit_unoptimized_ir(&hir, "bce_matmul_unopt").expect("emit unopt IR");
+    let (unopt_name, unopt_kernel) = find_fn_by_prefix(&unopt_ir, "__par_kernel_")
+        .unwrap_or_else(|| {
+            panic!(
+                "could not find `__par_kernel_*` in unoptimized IR; defined functions: {:?}",
+                defined_fn_names(&unopt_ir)
+            )
+        });
+    assert!(
+        unopt_kernel.contains("lv.guard")
+            && unopt_kernel.contains("for.fast:")
+            && unopt_kernel.contains("for.slow:"),
+        "expected loop-versioning guard (`lv.guard`, `for.fast`, `for.slow`) inside `{unopt_name}`:\n{unopt_kernel}"
+    );
+    let fast_start = unopt_kernel.find("for.fast:").unwrap();
+    let slow_start = unopt_kernel[fast_start..]
+        .find("for.slow:")
+        .map(|i| fast_start + i)
+        .unwrap();
+    let fast_ir = &unopt_kernel[fast_start..slow_start];
+    let slow_ir = &unopt_kernel[slow_start..];
+    assert!(
+        !fast_ir.contains("llvm.trap"),
+        "versioned fast loop inside `{unopt_name}` still emitted `llvm.trap`:\n{fast_ir}"
+    );
+    assert!(
+        slow_ir.contains("llvm.trap"),
+        "versioned slow fallback inside `{unopt_name}` must retain `llvm.trap`:\n{slow_ir}"
+    );
+
+    // 2. Optimized O3 IR: assert vectorization inside the matmul kernel function itself
+    //    (`__par_kernel_*`, or `__ks_par_chunk_*` if LLVM inlined the kernel into its
+    //    non-reducing chunk trampoline — never anywhere in the module).
     let ir = ks_codegen::emit_ir_with_avx2_override(&hir, "bce_matmul_vec", true)
         .expect("emit O3 IR for matmul kernel");
-
-    let has_vec_fp = ir.lines().any(|line| {
+    let (opt_name, opt_kernel) = find_fn_by_prefix(&ir, "__par_kernel_")
+        .or_else(|| find_fn_by_prefix(&ir, "__ks_par_chunk_"))
+        .unwrap_or_else(|| {
+            panic!(
+                "could not find `__par_kernel_*` or `__ks_par_chunk_*` in O3 IR; defined functions: {:?}",
+                defined_fn_names(&ir)
+            )
+        });
+    let has_vec_fp = opt_kernel.lines().any(|line| {
         (line.contains("fmul ") || line.contains("fadd ") || line.contains("llvm.fmuladd.v"))
             && (line.contains("<4 x double>")
                 || line.contains("<2 x double>")
@@ -416,6 +502,140 @@ fn main() {
     });
     assert!(
         has_vec_fp,
-        "expected vectorized `<N x double>` fmul/fadd/fma in emitted O3 IR for matmul-style kernel"
+        "expected vectorized `<N x double>` fmul/fadd/fma inside `{opt_name}`:\n{opt_kernel}"
+    );
+}
+
+#[test]
+fn loop_versioning_guard_failure_traps_at_exact_element() {
+    // `xs` has length 5, `k = 2`, `n = 5` -> guard `n <= len && k <= len - n` (`5 <= 5 && 2 <= 0`)
+    // fails, so the checked fallback loop must run iterations j = 0, 1, 2 (indices 2, 3, 4),
+    // write j = 3 to unbuffered stderr (`eprintln` -> raw OS `write(fd=2)` which survives
+    // `llvm.trap`, unlike block-buffered C `printf` stdout on a pipe), and trap on `xs[5]`.
+    let src = r#"
+fn run_guarded(s: Slice[i64], k: usize, n: usize) -> i64 {
+    let io = BlockingIo.new()
+    var acc: i64 = 0
+    for j in 0usize..n {
+        io.eprintln(f"{j}".to_string().as_str())
+        acc += s[k + j]
+    }
+    acc
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[i64].new()
+    xs.push(10)
+    xs.push(20)
+    xs.push(30)
+    xs.push(40)
+    xs.push(50)
+
+    let args = io.args()
+    let k = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(2usize) } else { 2usize }
+    let n = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(5usize) } else { 5usize }
+    let acc = run_guarded(xs.as_slice(), k, n)
+    io.println(f"done {acc}".to_string().as_str())
+}
+"#;
+    // Confirm `run_guarded`'s loop actually IS versioned (so the runtime test exercises
+    // the guard-failed slow fallback, not an unversioned loop).
+    let unopt_ir = emit_unopt_ir("bce_lv_exact_trap_ir", src);
+    let fn_ir = extract_fn_ir(&unopt_ir, "run_guarded");
+    assert!(
+        fn_ir.contains("for.fast:") && fn_ir.contains("for.slow:"),
+        "expected `run_guarded` to be loop-versioned:\n{fn_ir}"
+    );
+    let fast_start = fn_ir.find("for.fast:").unwrap();
+    let slow_start = fn_ir[fast_start..]
+        .find("for.slow:")
+        .map(|i| fast_start + i)
+        .unwrap();
+    assert!(
+        !fn_ir[fast_start..slow_start].contains("llvm.trap"),
+        "expected `run_guarded` fast loop to have zero `llvm.trap`"
+    );
+
+    let exe = compile_binary("bce_lv_exact_trap", src);
+
+    // Guard passes (`k=1, n=4`, indices 1..5 in len 5): fast path runs and computes 20+30+40+50=140.
+    let ok_out = Command::new(&exe)
+        .args(["1", "4"])
+        .output()
+        .expect("run bce_lv_exact_trap (in-bounds)");
+    assert!(
+        ok_out.status.success(),
+        "expected in-bounds call (k=1, n=4) to succeed, stderr:\n{}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ok_out.stdout).trim(), "done 140");
+
+    // Guard fails (`k=2, n=5`, index 5 OOB): slow path runs j=0..2, prints j=3, traps on s[5].
+    let trap_out = Command::new(&exe)
+        .args(["2", "5"])
+        .output()
+        .expect("run bce_lv_exact_trap (oob)");
+    assert!(
+        !trap_out.status.success(),
+        "expected guard-failed versioned loop to trap at j=3, but it exited with {:?}",
+        trap_out.status
+    );
+    let stderr = String::from_utf8_lossy(&trap_out.stderr).replace("\r\n", "\n");
+    assert_eq!(
+        stderr.trim(),
+        "0\n1\n2\n3",
+        "expected exact trap on j=3 (index 5) after running j=0..2, got stderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn loop_versioning_skips_push_and_already_proven_loops() {
+    let src = r#"
+fn no_version_push(inout xs: List[i64], k: usize, n: usize) -> i64 {
+    var acc: i64 = 0
+    for j in 0usize..n {
+        xs.push(j.to_i64())
+        acc += xs[k + j]
+    }
+    acc
+}
+
+fn no_version_already_proven(xs: Slice[i64]) -> i64 {
+    var acc: i64 = 0
+    for j in 0usize..xs.len() {
+        acc += xs[j]
+    }
+    acc
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.push(2)
+    let _ = no_version_push(&xs, 0usize, 2usize)
+    let _ = no_version_already_proven(xs.as_slice())
+}
+"#;
+    let ir = emit_unopt_ir("bce_lv_skip", src);
+
+    let push_ir = extract_fn_ir(&ir, "no_version_push");
+    assert!(
+        !push_ir.contains("for.fast:") && !push_ir.contains("for.slow:"),
+        "loop that pushes to base must not be versioned:\n{push_ir}"
+    );
+    assert!(
+        push_ir.contains("llvm.trap"),
+        "loop that pushes to base must keep its bounds check:\n{push_ir}"
+    );
+
+    let proven_ir = extract_fn_ir(&ir, "no_version_already_proven");
+    assert!(
+        !proven_ir.contains("for.fast:") && !proven_ir.contains("for.slow:"),
+        "already-proven loop must not be versioned:\n{proven_ir}"
+    );
+    assert!(
+        !proven_ir.contains("llvm.trap"),
+        "already-proven loop must emit zero traps:\n{proven_ir}"
     );
 }
