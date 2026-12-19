@@ -1,4 +1,5 @@
 mod alloc;
+mod bounds;
 mod builtins;
 mod closures;
 mod control;
@@ -472,7 +473,7 @@ pub fn build_module<'ctx>(
         in_relaxed: false,
         cur_sret_ptr: None,
         loop_stack: Vec::new(),
-        loop_upper_bounds: HashMap::new(),
+        bounds_env: bounds::BoundsEnv::default(),
         list_param_alias_md: HashMap::new(),
         all_list_elem_scopes_md: None,
         alias_scope_md_kind: ctx.get_kind_id("alias.scope"),
@@ -546,7 +547,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) in_relaxed: bool,
     pub(super) cur_sret_ptr: Option<PointerValue<'ctx>>,
     pub(super) loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
-    pub(super) loop_upper_bounds: HashMap<usize, u64>,
+    pub(super) bounds_env: bounds::BoundsEnv,
     /// Proven-exclusive `List[T]` parameter / struct-field alias metadata:
     /// `AliasRoot -> (alias.scope list, noalias list)`.
     pub(super) list_param_alias_md: HashMap<
@@ -774,7 +775,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.drop_flags.clear();
         self.scope_stack.clear();
         self.loop_stack.clear();
-        self.loop_upper_bounds.clear();
+        self.bounds_env.clear();
         self.list_param_alias_md.clear();
         self.all_list_elem_scopes_md = None;
         self.populate_list_param_alias_md(f);

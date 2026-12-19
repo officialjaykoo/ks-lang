@@ -253,6 +253,16 @@ pub fn emit_ir_with_avx2_override(
     Ok(module.print_to_string().to_string())
 }
 
+/// Lowers `hir` to verified, unoptimized LLVM IR (before LLVM passes run), for compiler IR tests.
+pub fn emit_unoptimized_ir(hir: &HirModule, module_name: &str) -> Result<String, CodegenError> {
+    let ctx = Context::create();
+    let module = lower::build_module(&ctx, hir, module_name, false, false, false)?;
+    module
+        .verify()
+        .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    Ok(module.print_to_string().to_string())
+}
+
 fn emit_module_inner(
     hir: &HirModule,
     module_name: &str,

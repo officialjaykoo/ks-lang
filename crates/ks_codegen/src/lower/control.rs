@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use inkwell::context::Context;
 use inkwell::values::{BasicValue, BasicValueEnum};
 use inkwell::IntPredicate;
@@ -9,6 +7,7 @@ use ks_syntax::AssignOp;
 
 use crate::CodegenError;
 
+use super::bounds::{collect_block_invalidations, collect_expr_invalidations, Invalidations};
 use super::drop::CleanupItem;
 use super::{b_err, Lowerer};
 
@@ -18,6 +17,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             HirStmt::Let { local_id, value } => {
                 let ptr = self.locals[*local_id];
                 self.lower_expr_into(value, ptr)?;
+                self.bounds_env.record_let_binding(*local_id, value, self.hir);
                 if self.drop_flags[*local_id].is_some() {
                     self.set_drop_flag(*local_id, true)?;
                     if let Some(frame) = self.scope_stack.last_mut() {
@@ -30,6 +30,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder
                     .build_store(self.locals[*local_id], ptr)
                     .map_err(b_err)?;
+                self.bounds_env.invalidate_local(*local_id);
             }
             HirStmt::Assign { target, op, value } => self.lower_assign(target, *op, value)?,
             HirStmt::For {
@@ -80,6 +81,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let ptr = self.locals[id];
                 self.builder.build_store(ptr, rhs).map_err(b_err)?;
                 self.set_drop_flag(id, true)?;
+                self.bounds_env.invalidate_local(id);
                 return Ok(());
             }
             // Whole-element scatter for `@soa` `List[T]` assignment (`ps[i] = val`).
@@ -121,6 +123,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             let st = self.builder.build_store(ptr, rhs).map_err(b_err)?;
             self.attach_place_alias_md(st, target);
+            self.bounds_env.invalidate_place_mutation(target);
             return Ok(());
         }
         let ptr = self.lower_place_ptr(target)?;
@@ -197,6 +200,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         };
         let st = self.builder.build_store(ptr, next).map_err(b_err)?;
         self.attach_place_alias_md(st, target);
+        self.bounds_env.invalidate_place_mutation(target);
         Ok(())
     }
 
@@ -216,7 +220,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         };
         let start_nonneg =
             start.ty == Ty::Usize || matches!(start.kind, HirExprKind::IntLit(n) if n >= 0);
-        self.lower_for_values(var_local, s_val, e_val, &start.ty, const_end, start_nonneg, body)
+        let body_inv = collect_block_invalidations(body);
+        let pre_env = self.bounds_env.clone();
+        self.bounds_env.apply_invalidations(&body_inv);
+        self.bounds_env
+            .record_for_bound(var_local, start, end, &body_inv, self.hir);
+        let res = self.lower_for_values(var_local, s_val, e_val, &start.ty, const_end, start_nonneg, body);
+        self.bounds_env = pre_env;
+        self.bounds_env.apply_invalidations(&body_inv);
+        self.bounds_env.invalidate_local(var_local);
+        res
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -264,21 +277,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
 
         self.builder.position_at_end(body_bb);
-        let prev_bound = if let Some(b) = const_end {
-            self.loop_upper_bounds.insert(var_local, b)
-        } else {
-            None
-        };
         self.loop_stack.push((latch, exit));
         self.lower_loop_block(body)?;
         self.loop_stack.pop();
-        if const_end.is_some() {
-            if let Some(prev) = prev_bound {
-                self.loop_upper_bounds.insert(var_local, prev);
-            } else {
-                self.loop_upper_bounds.remove(&var_local);
-            }
-        }
         if !self.current_block_terminated() {
             self.builder
                 .build_unconditional_branch(latch)
@@ -318,6 +319,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     fn lower_while(&mut self, cond: &'a HirExpr, body: &'a HirBlock) -> Result<(), CodegenError> {
+        let mut loop_inv = collect_block_invalidations(body);
+        collect_expr_invalidations(cond, &mut loop_inv);
+        let pre_env = self.bounds_env.clone();
+        self.bounds_env.apply_invalidations(&loop_inv);
+
         let fn_val = self.current_fn();
         let header = self.ctx.append_basic_block(fn_val, "while.hdr");
         let body_bb = self.ctx.append_basic_block(fn_val, "while.body");
@@ -333,6 +339,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
 
         self.builder.position_at_end(body_bb);
+        // Condition holds at loop-body entry; sequential statements invalidate mutated locals/containers.
+        self.bounds_env.apply_cond_facts(cond, true, self.hir);
         self.loop_stack.push((header, exit));
         self.lower_loop_block(body)?;
         self.loop_stack.pop();
@@ -342,11 +350,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .map_err(b_err)?;
         }
 
+        self.bounds_env = pre_env;
+        self.bounds_env.apply_invalidations(&loop_inv);
         self.builder.position_at_end(exit);
         Ok(())
     }
 
     fn lower_loop(&mut self, body: &'a HirBlock) -> Result<(), CodegenError> {
+        let body_inv = collect_block_invalidations(body);
+        let pre_env = self.bounds_env.clone();
+        self.bounds_env.apply_invalidations(&body_inv);
+
         let fn_val = self.current_fn();
         let body_bb = self.ctx.append_basic_block(fn_val, "loop.body");
         let exit = self.ctx.append_basic_block(fn_val, "loop.exit");
@@ -364,6 +378,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .map_err(b_err)?;
         }
 
+        self.bounds_env = pre_env;
+        self.bounds_env.apply_invalidations(&body_inv);
         self.builder.position_at_end(exit);
         Ok(())
     }
@@ -376,6 +392,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         else_branch: Option<&'a HirExpr>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let c = self.lower_expr(cond)?.unwrap().into_int_value();
+        let pre_env = self.bounds_env.clone();
+        let mut cond_inv = Invalidations::default();
+        collect_expr_invalidations(cond, &mut cond_inv);
+        let then_inv = collect_block_invalidations(then_block);
+        let mut else_inv = Invalidations::default();
+        if let Some(eb) = else_branch {
+            collect_expr_invalidations(eb, &mut else_inv);
+        }
+
         let fn_val = self.current_fn();
         let then_bb = self.ctx.append_basic_block(fn_val, "if.then");
         let else_bb = self.ctx.append_basic_block(fn_val, "if.else");
@@ -392,8 +417,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
 
         self.builder.position_at_end(then_bb);
+        self.bounds_env = pre_env.clone();
+        self.bounds_env.apply_cond_facts(cond, true, self.hir);
         let tv = self.lower_block(then_block)?;
-        if !self.current_block_terminated() {
+        let then_terminated = self.current_block_terminated();
+        if !then_terminated {
             if let (Some(slot), Some(v)) = (result_slot, tv) {
                 self.builder.build_store(slot, v).map_err(b_err)?;
             }
@@ -403,9 +431,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
 
         self.builder.position_at_end(else_bb);
-        if let Some(eb) = else_branch {
+        self.bounds_env = pre_env.clone();
+        self.bounds_env.apply_cond_facts(cond, false, self.hir);
+        let else_terminated = if let Some(eb) = else_branch {
             let ev = self.lower_expr(eb)?;
-            if !self.current_block_terminated() {
+            let term = self.current_block_terminated();
+            if !term {
                 if let (Some(slot), Some(v)) = (result_slot, ev) {
                     self.builder.build_store(slot, v).map_err(b_err)?;
                 }
@@ -413,11 +444,36 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_unconditional_branch(merge_bb)
                     .map_err(b_err)?;
             }
+            term
         } else {
             self.builder
                 .build_unconditional_branch(merge_bb)
                 .map_err(b_err)?;
+            false
+        };
+
+        // At merge point: keep pre-if facts untouched by non-terminated branches;
+        // if one branch always terminates (e.g. early `return`/`break`), propagate the
+        // surviving branch's condition facts.
+        self.bounds_env = pre_env;
+        if !then_terminated {
+            self.bounds_env.apply_invalidations(&then_inv);
         }
+        if !else_terminated {
+            self.bounds_env.apply_invalidations(&else_inv);
+        }
+        if then_terminated && !else_terminated {
+            let mut post_cond_env = self.bounds_env.clone();
+            post_cond_env.apply_cond_facts(cond, false, self.hir);
+            post_cond_env.apply_invalidations(&else_inv);
+            self.bounds_env = post_cond_env;
+        } else if else_terminated && !then_terminated {
+            let mut post_cond_env = self.bounds_env.clone();
+            post_cond_env.apply_cond_facts(cond, true, self.hir);
+            post_cond_env.apply_invalidations(&then_inv);
+            self.bounds_env = post_cond_env;
+        }
+        let _ = cond_inv;
 
         self.builder.position_at_end(merge_bb);
         if let Some(slot) = result_slot {
@@ -428,23 +484,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         } else {
             Ok(None)
         }
-    }
-}
-
-pub(super) fn is_index_proven_in_bounds(
-    index: &HirExpr,
-    len: usize,
-    loop_upper_bounds: &HashMap<usize, u64>,
-) -> bool {
-    match &index.kind {
-        HirExprKind::UsizeLit(k) => *k < len as u64,
-        HirExprKind::Place(HirPlace {
-            kind: HirPlaceKind::Local(id),
-            ..
-        }) => loop_upper_bounds
-            .get(id)
-            .is_some_and(|&bound| bound <= len as u64),
-        _ => false,
     }
 }
 

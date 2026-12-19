@@ -36,7 +36,7 @@ Prove KS-Lang's runtime speed edges over idiomatic safe Rust before widening std
 
 ### Stage 4: Three real programs + async
 Only the standard library needed to build three real programs, in order, followed by the first evented async backend:
-- **4.0 Explainability + partial moves (after the Stage 3 verdict, before 4.1):** a performance explanation report (for example `ksc build --why-slow`: where vectorization failed, where hidden copies remain, which bounds checks were kept and why), machine-readable JSON diagnostics with fix suggestions, and the fix for partial field moves out of owned structs (which currently deep-copy via `Copyable.copy`).
+- **4.0 Explainability + partial moves + `ksc fix` (after the Stage 3 verdict, before 4.1):** a performance explanation report (for example `ksc build --why-slow`: where vectorization failed, where hidden copies remain, which bounds checks were kept and why), machine-readable JSON diagnostics with fix suggestions, Coming from Rust errors with exact rewrites + `ksc fix` (auto-rewrite of Rust-habit forms such as `let mut`, `;`, `::`, `<T>`, `&mut`), and the fix for partial field moves out of owned structs (which currently deep-copy via `Copyable.copy`).
 - **4.1 JSON parser:** real-world UTF-8 / parsing workload, including SIMD UTF-8 validation (Stage 2 leftover).
 - **4.2 Image processing:** CLI filters on image files (not a viewer) — comes second as the most direct real-program test of the Stage 3 edges (`vector for`, `@soa`, `@relaxed`).
 - **Before 4.3:** `Condvar` and channels (deferred from Stage 2 M6).

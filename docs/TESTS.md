@@ -4,6 +4,7 @@ Run only the tests related to your change: `cargo test -p ksc --test <name>`.
 
 - `bench_and_bounds.rs` — `Array.filled`, contextual `for` index inference, `spectral-norm` / `fannkuch-redux` parity, OOB array abort, and `nbody` proven bounds / `nuw`/`nsw` / unroll IR.
 - `bitwise_ops.rs` — Rust-style `& | ^ << >>`, unary `!` on integers and `bool`, compound `%= &= |= ^= <<= >>=`, Rust precedence, masked shift-by-width, `&` call-mark vs binary `&`, and user-type operator traits (`BitXor`, `Add`, ...).
+- `bounds_check_elim.rs` — Guaranteed bounds-check elimination IR assertions (zero `llvm.trap` for `0..xs.len()`, `a..xs.len()`, guarded `b <= xs.len()`, early-exit `b > xs.len()`, dominating `if i < xs.len()`, `while i < xs.len()`, `let n = xs.len()`, `Array[T, N]` comptime `N`, `@soa List`), negative IR assertions where checks must stay (resized in loop, `inout` call, unknown bound, mutated `while` index), and runtime OOB panics.
 - `closures_and_iter.rs` — Closures (`let`/`&`/`move` captures), `Box[fn(..)]`, `Iter` adapters/consumers, container iterators, escape rejections (`E0024`/`E0026`), and LLVM IR inlining.
 - `comptime.rs` — `comptime` HIR interpreter, `comptime let`/`comptime { ... }`, `[comptime N: usize]` generics, parameter specialization IR, and purity/limit rejections (`E0029`/`E0030`).
 - `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all 21 chapters in `docs/guide/`.

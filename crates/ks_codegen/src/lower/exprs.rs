@@ -10,7 +10,7 @@ use ks_syntax::{BinOp, UnaryOp};
 
 use crate::CodegenError;
 
-use super::control::is_index_proven_in_bounds;
+
 use super::drop::CleanupItem;
 use super::{b_err, Lowerer};
 
@@ -78,7 +78,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 match &base.ty {
                     Ty::Array { len, .. } => {
                         let arr_ty = self.lower_ty(&base.ty);
-                        if !is_index_proven_in_bounds(index, *len, &self.loop_upper_bounds) {
+                        if !self.bounds_env.is_array_index_proven(base, index, *len) {
                             let i64_t = self.ctx.i64_type();
                             let in_bounds = self
                                 .builder
@@ -123,27 +123,29 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .build_extract_value(fat, 0, "sl.p")
                             .map_err(b_err)?
                             .into_pointer_value();
-                        let sl_len = self
-                            .builder
-                            .build_extract_value(fat, 1, "sl.l")
-                            .map_err(b_err)?
-                            .into_int_value();
-                        let in_bounds = self
-                            .builder
-                            .build_int_compare(IntPredicate::ULT, idx_val, sl_len, "sl.ib")
-                            .map_err(b_err)?;
-                        let fn_val = self.current_fn();
-                        let ok_bb = self.ctx.append_basic_block(fn_val, "sl.ok");
-                        let oob_bb = self.ctx.append_basic_block(fn_val, "sl.oob");
-                        self.builder
-                            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
-                            .map_err(b_err)?;
-                        self.builder.position_at_end(oob_bb);
-                        self.builder
-                            .build_call(self.llvm_trap, &[], "")
-                            .map_err(b_err)?;
-                        self.builder.build_unreachable().map_err(b_err)?;
-                        self.builder.position_at_end(ok_bb);
+                        if !self.bounds_env.is_container_index_proven(base, index) {
+                            let sl_len = self
+                                .builder
+                                .build_extract_value(fat, 1, "sl.l")
+                                .map_err(b_err)?
+                                .into_int_value();
+                            let in_bounds = self
+                                .builder
+                                .build_int_compare(IntPredicate::ULT, idx_val, sl_len, "sl.ib")
+                                .map_err(b_err)?;
+                            let fn_val = self.current_fn();
+                            let ok_bb = self.ctx.append_basic_block(fn_val, "sl.ok");
+                            let oob_bb = self.ctx.append_basic_block(fn_val, "sl.oob");
+                            self.builder
+                                .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+                                .map_err(b_err)?;
+                            self.builder.position_at_end(oob_bb);
+                            self.builder
+                                .build_call(self.llvm_trap, &[], "")
+                                .map_err(b_err)?;
+                            self.builder.build_unreachable().map_err(b_err)?;
+                            self.builder.position_at_end(ok_bb);
+                        }
                         let elem_ty = self.lower_ty(elem);
                         unsafe {
                             self.builder
@@ -153,50 +155,54 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                     Ty::Struct(sid) if self.hir.structs[*sid].name.starts_with("List__") => {
                         let list_ty = self.struct_types[*sid];
-                        let i64_t = self.ctx.i64_type();
                         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
                         let ptr_field = self
                             .builder
                             .build_struct_gep(list_ty, base_ptr, 0, "list.p.ptr")
                             .map_err(b_err)?;
-                        let len_field = self
-                            .builder
-                            .build_struct_gep(list_ty, base_ptr, 1, "list.l.ptr")
-                            .map_err(b_err)?;
                         let data_ptr_val = self
                             .builder
                             .build_load(ptr_t, ptr_field, "list.p")
                             .map_err(b_err)?;
-                        let list_len_val = self
-                            .builder
-                            .build_load(i64_t, len_field, "list.len")
-                            .map_err(b_err)?;
-                        if let Some(all_md) = self.all_list_elem_scopes_md {
-                            if let Some(iv) = data_ptr_val.as_instruction_value() {
-                                let _ = iv.set_metadata(all_md, self.noalias_md_kind);
-                            }
-                            if let Some(iv) = list_len_val.as_instruction_value() {
-                                let _ = iv.set_metadata(all_md, self.noalias_md_kind);
-                            }
+                        if let Some(all_md) = self.all_list_elem_scopes_md
+                            && let Some(iv) = data_ptr_val.as_instruction_value()
+                        {
+                            let _ = iv.set_metadata(all_md, self.noalias_md_kind);
                         }
                         let data_ptr = data_ptr_val.into_pointer_value();
-                        let list_len = list_len_val.into_int_value();
-                        let in_bounds = self
-                            .builder
-                            .build_int_compare(IntPredicate::ULT, idx_val, list_len, "list.ib")
-                            .map_err(b_err)?;
-                        let fn_val = self.current_fn();
-                        let ok_bb = self.ctx.append_basic_block(fn_val, "list.ok");
-                        let oob_bb = self.ctx.append_basic_block(fn_val, "list.oob");
-                        self.builder
-                            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
-                            .map_err(b_err)?;
-                        self.builder.position_at_end(oob_bb);
-                        self.builder
-                            .build_call(self.llvm_trap, &[], "")
-                            .map_err(b_err)?;
-                        self.builder.build_unreachable().map_err(b_err)?;
-                        self.builder.position_at_end(ok_bb);
+                        if !self.bounds_env.is_container_index_proven(base, index) {
+                            let i64_t = self.ctx.i64_type();
+                            let len_field = self
+                                .builder
+                                .build_struct_gep(list_ty, base_ptr, 1, "list.l.ptr")
+                                .map_err(b_err)?;
+                            let list_len_val = self
+                                .builder
+                                .build_load(i64_t, len_field, "list.len")
+                                .map_err(b_err)?;
+                            if let Some(all_md) = self.all_list_elem_scopes_md
+                                && let Some(iv) = list_len_val.as_instruction_value()
+                            {
+                                let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+                            }
+                            let list_len = list_len_val.into_int_value();
+                            let in_bounds = self
+                                .builder
+                                .build_int_compare(IntPredicate::ULT, idx_val, list_len, "list.ib")
+                                .map_err(b_err)?;
+                            let fn_val = self.current_fn();
+                            let ok_bb = self.ctx.append_basic_block(fn_val, "list.ok");
+                            let oob_bb = self.ctx.append_basic_block(fn_val, "list.oob");
+                            self.builder
+                                .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+                                .map_err(b_err)?;
+                            self.builder.position_at_end(oob_bb);
+                            self.builder
+                                .build_call(self.llvm_trap, &[], "")
+                                .map_err(b_err)?;
+                            self.builder.build_unreachable().map_err(b_err)?;
+                            self.builder.position_at_end(ok_bb);
+                        }
                         let elem_ty = self.lower_ty(&place.ty);
                         unsafe {
                             self.builder
@@ -210,7 +216,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    /// Evaluates `(list_ptr, idx_val)` for an `@soa` `List[T]` and emits a single bounds check `idx < len`.
+    /// Evaluates `(list_ptr, idx_val)` for an `@soa` `List[T]` and emits a single bounds check `idx < len`
+    /// unless proven in bounds by `bounds_env`.
     pub(super) fn lower_soa_list_checked_idx(
         &mut self,
         list_place: &'a HirPlace,
@@ -220,39 +227,41 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), CodegenError> {
         let list_ptr = self.lower_place_ptr(list_place)?;
         let idx_val = self.lower_expr(index)?.unwrap().into_int_value();
-        let list_ty = self.struct_types[list_sid];
-        let i64_t = self.ctx.i64_type();
-        let len_fi = self.hir.structs[elem_sid].fields.len() as u32;
-        let len_field = self
-            .builder
-            .build_struct_gep(list_ty, list_ptr, len_fi, "soa.len.ptr")
-            .map_err(b_err)?;
-        let list_len_val = self
-            .builder
-            .build_load(i64_t, len_field, "soa.len")
-            .map_err(b_err)?;
-        if let Some(all_md) = self.all_list_elem_scopes_md
-            && let Some(iv) = list_len_val.as_instruction_value()
-        {
-            let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+        if !self.bounds_env.is_container_index_proven(list_place, index) {
+            let list_ty = self.struct_types[list_sid];
+            let i64_t = self.ctx.i64_type();
+            let len_fi = self.hir.structs[elem_sid].fields.len() as u32;
+            let len_field = self
+                .builder
+                .build_struct_gep(list_ty, list_ptr, len_fi, "soa.len.ptr")
+                .map_err(b_err)?;
+            let list_len_val = self
+                .builder
+                .build_load(i64_t, len_field, "soa.len")
+                .map_err(b_err)?;
+            if let Some(all_md) = self.all_list_elem_scopes_md
+                && let Some(iv) = list_len_val.as_instruction_value()
+            {
+                let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+            }
+            let list_len = list_len_val.into_int_value();
+            let in_bounds = self
+                .builder
+                .build_int_compare(IntPredicate::ULT, idx_val, list_len, "soa.ib")
+                .map_err(b_err)?;
+            let fn_val = self.current_fn();
+            let ok_bb = self.ctx.append_basic_block(fn_val, "soa.ok");
+            let oob_bb = self.ctx.append_basic_block(fn_val, "soa.oob");
+            self.builder
+                .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+                .map_err(b_err)?;
+            self.builder.position_at_end(oob_bb);
+            self.builder
+                .build_call(self.llvm_trap, &[], "")
+                .map_err(b_err)?;
+            self.builder.build_unreachable().map_err(b_err)?;
+            self.builder.position_at_end(ok_bb);
         }
-        let list_len = list_len_val.into_int_value();
-        let in_bounds = self
-            .builder
-            .build_int_compare(IntPredicate::ULT, idx_val, list_len, "soa.ib")
-            .map_err(b_err)?;
-        let fn_val = self.current_fn();
-        let ok_bb = self.ctx.append_basic_block(fn_val, "soa.ok");
-        let oob_bb = self.ctx.append_basic_block(fn_val, "soa.oob");
-        self.builder
-            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
-            .map_err(b_err)?;
-        self.builder.position_at_end(oob_bb);
-        self.builder
-            .build_call(self.llvm_trap, &[], "")
-            .map_err(b_err)?;
-        self.builder.build_unreachable().map_err(b_err)?;
-        self.builder.position_at_end(ok_bb);
         Ok((list_ptr, idx_val))
     }
 
@@ -1037,6 +1046,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .builder
             .build_call(fn_val, &llvm_args, "")
             .map_err(b_err)?;
+        for arg in args {
+            if let HirArg::Inout(place) = arg {
+                self.bounds_env.invalidate_place_mutation(place);
+            }
+        }
         if let Some(slot) = sret_slot {
             if sret_dst.is_some() {
                 Ok(None)
@@ -1124,6 +1138,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 self.builder.build_unreachable().map_err(b_err)?;
                 self.builder.position_at_end(ok_bb);
+                self.bounds_env.apply_cond_facts(cond_e, true, self.hir);
                 Ok(None)
             }
             Builtin::IoPrintln => self.lower_io_println(args),

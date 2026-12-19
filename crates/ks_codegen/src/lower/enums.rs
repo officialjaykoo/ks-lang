@@ -66,8 +66,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         } else {
             None
         };
+        let pre_match_env = self.bounds_env.clone();
+        let mut all_arm_inv = super::bounds::Invalidations::default();
+        for arm in arms {
+            super::bounds::collect_expr_invalidations(&arm.body, &mut all_arm_inv);
+        }
 
         for (arm_i, arm) in arms.iter().enumerate() {
+            self.bounds_env = pre_match_env.clone();
             let arm_bb = self
                 .ctx
                 .append_basic_block(fn_val, &format!("match.arm.{arm_i}"));
@@ -240,6 +246,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
 
         self.builder.build_unreachable().map_err(b_err)?;
+        self.bounds_env = pre_match_env;
+        self.bounds_env.apply_invalidations(&all_arm_inv);
         self.builder.position_at_end(merge_bb);
         if let Some(slot) = result_slot {
             let ty = self.lower_ty(expr_ty);
