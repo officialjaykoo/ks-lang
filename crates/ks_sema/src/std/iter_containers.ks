@@ -29,7 +29,7 @@ impl[T] List[T] {
         SliceMutIter[T](ptr: self.ptr, idx: 0usize, len: self.len)
     }
 
-    pub fn into_iter(sink self) -> ListIntoIter[T] {
+    pub fn into_iter(move self) -> ListIntoIter[T] {
         let out = ListIntoIter[T](
             ptr: self.ptr,
             start: 0usize,
@@ -95,7 +95,7 @@ impl Bytes {
         self.data.iter_mut()
     }
 
-    pub fn into_iter(sink self) -> ListIntoIter[u8] {
+    pub fn into_iter(move self) -> ListIntoIter[u8] {
         let data = List[u8](ptr: self.data.ptr, len: self.data.len, cap: self.data.cap)
         __mem_forget[Bytes](move self)
         data.into_iter()
@@ -270,7 +270,7 @@ impl String {
         self.as_str().chars()
     }
 
-    pub fn into_iter(sink self) -> ListIntoIter[u8] {
+    pub fn into_iter(move self) -> ListIntoIter[u8] {
         let data = self.buf
         __mem_forget[String](move self)
         data.into_iter()
@@ -443,7 +443,7 @@ impl[K, V] Map[K, V] {
         MapValues[K, V](ctrl: self.ctrl, vals: self.vals, idx: 0usize, cap: self.cap)
     }
 
-    pub fn into_iter(sink self) -> MapIntoIter[K, V] {
+    pub fn into_iter(move self) -> MapIntoIter[K, V] {
         let out = MapIntoIter[K, V](
             ctrl: self.ctrl,
             keys: self.keys,
@@ -625,7 +625,7 @@ impl[T] Set[T] {
         SetIter[T](ctrl: self.inner.ctrl, keys: self.inner.keys, idx: 0usize, cap: self.inner.cap)
     }
 
-    pub fn into_iter(sink self) -> SetIntoIter[T] {
+    pub fn into_iter(move self) -> SetIntoIter[T] {
         let inner = self.inner
         __mem_forget[Set[T]](move self)
         SetIntoIter[T](inner: inner.into_iter())

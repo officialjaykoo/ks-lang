@@ -9,7 +9,7 @@ pub type MutElem[T] {
 }
 
 impl[T] MutElem[T] {
-    pub fn set(self, sink val: T) {
+    pub fn set(self, move val: T) {
         __ptr_drop_in_place[T](self.ptr, 0usize)
         __ptr_write[T](self.ptr, 0usize, move val)
     }
@@ -32,7 +32,7 @@ pub type SliceIter[T] {
 }
 
 impl[T] SliceIter[T] {
-    pub fn rev(sink self) -> SliceRevIter[T] {
+    pub fn rev(move self) -> SliceRevIter[T] {
         SliceRevIter[T](ptr: self.ptr, start: self.idx, end: self.len)
     }
 }
@@ -101,7 +101,7 @@ pub type ListIntoIter[T] {
 }
 
 impl[T] ListIntoIter[T] {
-    pub fn rev(sink self) -> ListIntoIter[T] {
+    pub fn rev(move self) -> ListIntoIter[T] {
         let out = ListIntoIter[T](
             ptr: self.ptr,
             start: self.start,
@@ -282,7 +282,7 @@ impl[A: Iter, B: Iter] Iter for ChainAdapter[A, B] {
 
 // --- Zero-cost monomorphized iterator consumers ---
 
-fn __iter_fold[I: Iter, B, F](sink it: I, sink init: B, sink f: F) -> B {
+fn __iter_fold[I: Iter, B, F](move it: I, move init: B, move f: F) -> B {
     var acc = init
     for x in it {
         acc = f(acc, x)
@@ -290,7 +290,7 @@ fn __iter_fold[I: Iter, B, F](sink it: I, sink init: B, sink f: F) -> B {
     acc
 }
 
-fn __iter_count[I: Iter](sink it: I) -> usize {
+fn __iter_count[I: Iter](move it: I) -> usize {
     var n: usize = 0usize
     for _ in it {
         n += 1usize
@@ -298,7 +298,7 @@ fn __iter_count[I: Iter](sink it: I) -> usize {
     n
 }
 
-fn __iter_any[I: Iter, F](sink it: I, sink pred: F) -> bool {
+fn __iter_any[I: Iter, F](move it: I, move pred: F) -> bool {
     for x in it {
         if pred(x) {
             return true
@@ -307,7 +307,7 @@ fn __iter_any[I: Iter, F](sink it: I, sink pred: F) -> bool {
     false
 }
 
-fn __iter_all[I: Iter, F](sink it: I, sink pred: F) -> bool {
+fn __iter_all[I: Iter, F](move it: I, move pred: F) -> bool {
     for x in it {
         if !pred(x) {
             return false
@@ -316,7 +316,7 @@ fn __iter_all[I: Iter, F](sink it: I, sink pred: F) -> bool {
     true
 }
 
-fn __iter_find[I: Iter, F](sink it: I, sink pred: F) -> Option[I.Item] {
+fn __iter_find[I: Iter, F](move it: I, move pred: F) -> Option[I.Item] {
     for x in it {
         if pred(x) {
             return Some(x)
@@ -325,7 +325,7 @@ fn __iter_find[I: Iter, F](sink it: I, sink pred: F) -> Option[I.Item] {
     None
 }
 
-fn __iter_sum_i64[I: Iter](sink it: I) -> i64 {
+fn __iter_sum_i64[I: Iter](move it: I) -> i64 {
     var s: i64 = 0
     for x in it {
         s += x
@@ -333,7 +333,7 @@ fn __iter_sum_i64[I: Iter](sink it: I) -> i64 {
     s
 }
 
-fn __iter_sum_i32[I: Iter](sink it: I) -> i32 {
+fn __iter_sum_i32[I: Iter](move it: I) -> i32 {
     var s: i32 = 0i32
     for x in it {
         s += x
@@ -341,7 +341,7 @@ fn __iter_sum_i32[I: Iter](sink it: I) -> i32 {
     s
 }
 
-fn __iter_sum_u64[I: Iter](sink it: I) -> u64 {
+fn __iter_sum_u64[I: Iter](move it: I) -> u64 {
     var s: u64 = 0u64
     for x in it {
         s += x
@@ -349,7 +349,7 @@ fn __iter_sum_u64[I: Iter](sink it: I) -> u64 {
     s
 }
 
-fn __iter_sum_usize[I: Iter](sink it: I) -> usize {
+fn __iter_sum_usize[I: Iter](move it: I) -> usize {
     var s: usize = 0usize
     for x in it {
         s += x
@@ -357,7 +357,7 @@ fn __iter_sum_usize[I: Iter](sink it: I) -> usize {
     s
 }
 
-fn __iter_sum_f64[I: Iter](sink it: I) -> f64 {
+fn __iter_sum_f64[I: Iter](move it: I) -> f64 {
     var s: f64 = 0.0
     for x in it {
         s += x
@@ -365,7 +365,7 @@ fn __iter_sum_f64[I: Iter](sink it: I) -> f64 {
     s
 }
 
-fn __iter_sum_f32[I: Iter](sink it: I) -> f32 {
+fn __iter_sum_f32[I: Iter](move it: I) -> f32 {
     var s: f32 = 0.0
     for x in it {
         s += x
@@ -373,7 +373,7 @@ fn __iter_sum_f32[I: Iter](sink it: I) -> f32 {
     s
 }
 
-fn __iter_collect_list[I: Iter, T](sink it: I) -> List[T] {
+fn __iter_collect_list[I: Iter, T](move it: I) -> List[T] {
     var out = List[T].new()
     for x in it {
         out.push(move x)
@@ -381,7 +381,7 @@ fn __iter_collect_list[I: Iter, T](sink it: I) -> List[T] {
     out
 }
 
-fn __iter_collect_set[I: Iter, T: Hash + Eq](sink it: I) -> Set[T] {
+fn __iter_collect_set[I: Iter, T: Hash + Eq](move it: I) -> Set[T] {
     var out = Set[T].new()
     for x in it {
         let _ = out.insert(move x)
@@ -389,7 +389,7 @@ fn __iter_collect_set[I: Iter, T: Hash + Eq](sink it: I) -> Set[T] {
     out
 }
 
-fn __iter_collect_map[I: Iter, K: Hash + Eq, V](sink it: I) -> Map[K, V] {
+fn __iter_collect_map[I: Iter, K: Hash + Eq, V](move it: I) -> Map[K, V] {
     var out = Map[K, V].new()
     for (k, v) in it {
         let _ = out.insert(move k, move v)
@@ -397,7 +397,7 @@ fn __iter_collect_map[I: Iter, K: Hash + Eq, V](sink it: I) -> Map[K, V] {
     out
 }
 
-fn __iter_collect_string[I: Iter](sink it: I) -> String {
+fn __iter_collect_string[I: Iter](move it: I) -> String {
     var out = String.new()
     for c in it {
         out.push(c)

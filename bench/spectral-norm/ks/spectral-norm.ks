@@ -11,7 +11,7 @@ fn eval_a(i: usize, j: usize) -> f64 {
 fn eval_a_times_u(u: Slice[f64], inout au: SliceMut[f64], n: usize) {
     par for i in 0..n {
         var sum = 0.0
-        @relaxed {
+        @fast_math {
             for j in 0..n {
                 sum += eval_a(i, j) * u[j]
             }
@@ -23,7 +23,7 @@ fn eval_a_times_u(u: Slice[f64], inout au: SliceMut[f64], n: usize) {
 fn eval_at_times_u(u: Slice[f64], inout atu: SliceMut[f64], n: usize) {
     par for i in 0..n {
         var sum = 0.0
-        @relaxed {
+        @fast_math {
             for j in 0..n {
                 sum += eval_a(j, i) * u[j]
             }

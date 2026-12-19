@@ -21,6 +21,7 @@ use std::arch::x86_64::*;
 use std::mem::{MaybeUninit, transmute};
 
 #[repr(align(32))]
+#[allow(dead_code)]
 struct AlignedW([f64; PAIRS + 6]);
 
 #[inline(always)]

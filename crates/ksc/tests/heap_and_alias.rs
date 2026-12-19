@@ -18,7 +18,7 @@ impl Drop for Tracked {
     }
 }
 
-fn consume(sink t: Tracked) {
+fn consume(move t: Tracked) {
     BlockingIo.new().print(f"C{t.id} ".to_string().as_str())
 }
 
@@ -139,7 +139,7 @@ enum IntList {
     Nil,
 }
 
-fn sum_int_list(sink xs: IntList) -> i64 {
+fn sum_int_list(move xs: IntList) -> i64 {
     match xs {
         IntList.Nil => 0,
         IntList.Cons(head, tail) => head + sum_int_list(tail.into_inner()),
@@ -581,7 +581,7 @@ fn test_short_circuit_skipped_rhs_temporary_drop_and_map_update() {
     let taken_and = names.len() >= 2usize && names[1usize].as_str() == "beta"
     assert(taken_and)
 
-    // Also verify new `Map.update` (SwissTable 16-byte SIMD group probing) and `Str.from_utf8`
+    // Also verify new `Map.update` (SwissTable 16-byte SIMD group probing) and `Str.try_from_utf8`
     var counts = Map[u64, u32].new()
     var k: u64 = 0u64
     while k < 100u64 {
@@ -592,14 +592,14 @@ fn test_short_circuit_skipped_rhs_temporary_drop_and_map_update() {
     assert(counts.get(0u64).unwrap() == 4u32)
     assert(counts.get(24u64).unwrap() == 4u32)
 
-    // Verify SWAR zero-copy `Str.from_utf8` on both pure-ASCII (>16B) and mixed UTF-8
+    // Verify SWAR zero-copy `Str.try_from_utf8` on both pure-ASCII (>16B) and mixed UTF-8
     let ascii: Str = "0123456789abcdef0123456789abcdef"
-    assert(Str.from_utf8(ascii.as_bytes()).unwrap() == ascii)
+    assert(Str.try_from_utf8(ascii.as_bytes()).unwrap() == ascii)
     let mixed: Str = "hello_world_12345678_αβγ_한글_ok"
-    assert(Str.from_utf8(mixed.as_bytes()).unwrap() == mixed)
+    assert(Str.try_from_utf8(mixed.as_bytes()).unwrap() == mixed)
     var bad = Bytes.new()
     bad.push(0xFFu8)
-    assert(Str.from_utf8(bad.as_slice()).is_err())
+    assert(Str.try_from_utf8(bad.as_slice()).is_err())
 }
 "#,
     )

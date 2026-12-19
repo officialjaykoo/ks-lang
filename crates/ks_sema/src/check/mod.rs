@@ -82,7 +82,7 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0008", Some("declare the binding with `var` instead of `let`".into()))
     } else if msg.contains("parameter is `inout`") {
         ("E0009", Some("prefix the argument with `&` at the call site".into()))
-    } else if msg.contains("parameter is `sink`") {
+    } else if msg.contains("parameter is `move`") {
         ("E0009", Some("prefix the argument with `move` (or pass `x.copy()`)".into()))
     } else if msg.contains("unexpected `&`") {
         ("E0009", Some("remove `&` from this argument".into()))

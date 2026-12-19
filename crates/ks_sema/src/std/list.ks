@@ -75,7 +75,7 @@ impl[T] List[T] {
         self.cap = new_cap
     }
 
-    pub fn push(inout self, sink val: T) {
+    pub fn push(inout self, move val: T) {
         if self.len == self.cap {
             self.grow()
         }
@@ -91,7 +91,7 @@ impl[T] List[T] {
         Some(__ptr_read[T](self.ptr, self.len))
     }
 
-    pub fn set(inout self, idx: usize, sink val: T) {
+    pub fn set(inout self, idx: usize, move val: T) {
         if idx >= self.len {
             __abort()
         }
@@ -99,7 +99,7 @@ impl[T] List[T] {
         __ptr_write[T](self.ptr, idx, move val)
     }
 
-    pub fn insert(inout self, idx: usize, sink val: T) {
+    pub fn insert(inout self, idx: usize, move val: T) {
         if idx > self.len {
             __abort()
         }

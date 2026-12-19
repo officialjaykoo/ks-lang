@@ -28,7 +28,7 @@ fn area(s: Shape) -> f64 {
 fn sema_rejects_use_after_move_sink_param() {
     let src = "\
 type Boxed { v: i64 }
-fn consume(sink b: Boxed) -> i64 { b.v }
+fn consume(move b: Boxed) -> i64 { b.v }
 fn main() {
     let b = Boxed(v: 42)
     let x = consume(move b)
@@ -49,7 +49,7 @@ fn sema_rejects_use_after_sink_self() {
     let src = "\
 type Token { id: i64 }
 impl Token {
-    fn into_id(sink self) -> i64 { self.id }
+    fn into_id(move self) -> i64 { self.id }
 }
 fn main() {
     let t = Token(id: 7)
@@ -108,7 +108,7 @@ impl Point {
         self.x += dx
         self.y += dy
     }
-    fn into_sum(sink self) -> i64 {
+    fn into_sum(move self) -> i64 {
         self.x + self.y
     }
 }
@@ -127,7 +127,7 @@ fn measure(s: Shape) -> i64 {
     }
 }
 
-fn take_point(sink p: Point) -> i64 {
+fn take_point(move p: Point) -> i64 {
     p.sum()
 }
 

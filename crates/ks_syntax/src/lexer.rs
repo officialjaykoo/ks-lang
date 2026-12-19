@@ -564,6 +564,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             RawToken::RBrace => TokenKind::RBrace,
         };
 
+        // A line starting with `.` continues the previous line (multiline method chains).
+        if kind == TokenKind::Dot && matches!(out.last().map(|t| &t.kind), Some(TokenKind::Nl)) {
+            out.pop();
+        }
+
         out.push(Token { kind, span });
     }
 

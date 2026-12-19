@@ -280,7 +280,7 @@ impl[T] Option[T] {
         }
     }
 
-    pub fn unwrap(sink self) -> T {
+    pub fn unwrap(move self) -> T {
         match self {
             Some(v) => v,
             None => {
@@ -290,7 +290,7 @@ impl[T] Option[T] {
         }
     }
 
-    pub fn unwrap_or(sink self, sink default: T) -> T {
+    pub fn unwrap_or(move self, move default: T) -> T {
         match self {
             Some(v) => v,
             None => default,
@@ -313,7 +313,7 @@ impl[T, E] Result[T, E] {
         }
     }
 
-    pub fn unwrap(sink self) -> T {
+    pub fn unwrap(move self) -> T {
         match self {
             Ok(v) => v,
             Err(_) => {
@@ -323,21 +323,21 @@ impl[T, E] Result[T, E] {
         }
     }
 
-    pub fn unwrap_or(sink self, sink default: T) -> T {
+    pub fn unwrap_or(move self, move default: T) -> T {
         match self {
             Ok(v) => v,
             Err(_) => default,
         }
     }
 
-    pub fn ok(sink self) -> Option[T] {
+    pub fn ok(move self) -> Option[T] {
         match self {
             Ok(v) => Some(v),
             Err(_) => None,
         }
     }
 
-    pub fn err(sink self) -> Option[E] {
+    pub fn err(move self) -> Option[E] {
         match self {
             Ok(_) => None,
             Err(e) => Some(e),

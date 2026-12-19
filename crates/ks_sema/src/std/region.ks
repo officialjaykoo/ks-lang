@@ -115,7 +115,7 @@ impl Region {
         self.bump_alloc_slow(size, a)
     }
 
-    pub fn alloc[T](inout self, sink val: T) -> RegionBox[T] {
+    pub fn alloc[T](inout self, move val: T) -> RegionBox[T] {
         let sz = __mem_size_of[T]()
         let al = __mem_align_of[T]()
         let p = self.bump_alloc(sz, al)
@@ -123,7 +123,7 @@ impl Region {
         RegionBox[T](ptr: p)
     }
 
-    pub fn alloc_id[T](inout self, sink val: T) -> RegionId[T] {
+    pub fn alloc_id[T](inout self, move val: T) -> RegionId[T] {
         let sz = __mem_size_of[T]()
         let al = __mem_align_of[T]()
         let p = self.bump_alloc(sz, al)

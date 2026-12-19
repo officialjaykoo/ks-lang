@@ -165,15 +165,15 @@ fn pat_let_arg_struct(r: Row, depth: i64) -> i64 {
 }
 
 // 3. Returning List and struct-with-List via move/sink in hot loop
-fn pass_list(sink xs: List[i64]) -> List[i64] {
+fn pass_list(move xs: List[i64]) -> List[i64] {
     xs
 }
 
-fn pass_row(sink r: Row) -> Row {
+fn pass_row(move r: Row) -> Row {
     r
 }
 
-fn pat_return_list_and_struct(sink xs_in: List[i64], sink r_in: Row, n: usize, depth: i64) -> i64 {
+fn pat_return_list_and_struct(move xs_in: List[i64], move r_in: Row, n: usize, depth: i64) -> i64 {
     var xs = move xs_in
     var r = move r_in
     var acc = 0
@@ -240,7 +240,7 @@ fn pat_for_in_iter_mut_with_mut(inout xs: List[Row], depth: i64) -> i64 {
 }
 
 // 8. for-in into_iter (consuming iteration)
-fn pat_for_in_into_iter(sink xs: List[Row], depth: i64) -> i64 {
+fn pat_for_in_into_iter(move xs: List[Row], depth: i64) -> i64 {
     var acc = 0
     for r in xs.into_iter() {
         acc += r.tag + r.data.len().to_i64()
@@ -288,7 +288,7 @@ fn pat_match_opt_param(opt: Option[List[i64]], n: usize, depth: i64) -> usize {
     acc
 }
 
-fn pat_match_opt_local(sink xs: List[i64], n: usize, depth: i64) -> usize {
+fn pat_match_opt_local(move xs: List[i64], n: usize, depth: i64) -> usize {
     let opt = Some(move xs)
     var acc: usize = 0usize
     for i in 0usize..n {
@@ -369,7 +369,7 @@ fn pat_closure_capture_inout(inout xs: List[i64], depth: i64) -> i64 {
 }
 
 // 12. Struct literal built from moved Lists
-fn pat_struct_lit_from_lists(sink a: List[i64], sink b: List[i64], depth: i64) -> i64 {
+fn pat_struct_lit_from_lists(move a: List[i64], move b: List[i64], depth: i64) -> i64 {
     let p = Pair(a: move a, b: move b)
     let acc = p.a[0usize] + p.b[0usize]
     if depth > 1 {
@@ -389,7 +389,7 @@ fn pat_swap_list_elems(inout xs: List[List[i64]], n: usize, depth: i64) -> i64 {
     xs[0usize][0usize]
 }
 
-fn pat_swap_list_locals(sink a_in: List[i64], sink b_in: List[i64], n: usize, depth: i64) -> i64 {
+fn pat_swap_list_locals(move a_in: List[i64], move b_in: List[i64], n: usize, depth: i64) -> i64 {
     var a = move a_in
     var b = move b_in
     for i in 0usize..n {
@@ -414,11 +414,11 @@ fn pat_swap_struct_fields(inout p: Pair, n: usize, depth: i64) -> i64 {
 }
 
 // 14. Option/Result wrapping, unwrap, and `?`
-fn wrap_some(sink xs: List[i64]) -> Option[List[i64]] {
+fn wrap_some(move xs: List[i64]) -> Option[List[i64]] {
     Some(move xs)
 }
 
-fn pat_option_wrap_unwrap(sink xs_in: List[i64], n: usize, depth: i64) -> i64 {
+fn pat_option_wrap_unwrap(move xs_in: List[i64], n: usize, depth: i64) -> i64 {
     var xs = move xs_in
     var acc = 0
     for i in 0usize..n {
@@ -432,16 +432,16 @@ fn pat_option_wrap_unwrap(sink xs_in: List[i64], n: usize, depth: i64) -> i64 {
     acc
 }
 
-fn wrap_ok(sink xs: List[i64]) -> Result[List[i64], i64] {
+fn wrap_ok(move xs: List[i64]) -> Result[List[i64], i64] {
     Ok(move xs)
 }
 
-fn step_try(sink xs: List[i64]) -> Result[List[i64], i64] {
+fn step_try(move xs: List[i64]) -> Result[List[i64], i64] {
     let v = wrap_ok(move xs)?
     Ok(move v)
 }
 
-fn pat_result_wrap_try(sink xs_in: List[i64], n: usize, depth: i64) -> i64 {
+fn pat_result_wrap_try(move xs_in: List[i64], n: usize, depth: i64) -> i64 {
     var xs = move xs_in
     var acc = 0
     for i in 0usize..n {
@@ -455,11 +455,11 @@ fn pat_result_wrap_try(sink xs_in: List[i64], n: usize, depth: i64) -> i64 {
 }
 
 // 15. Tuple destructuring of non-Copy Lists (no copy, no double-free)
-fn make_pair(sink a: List[i64], sink b: List[i64]) -> (List[i64], List[i64]) {
+fn make_pair(move a: List[i64], move b: List[i64]) -> (List[i64], List[i64]) {
     (move a, move b)
 }
 
-fn pat_tuple_destructure_lists(sink a_in: List[i64], sink b_in: List[i64], n: usize, depth: i64) -> i64 {
+fn pat_tuple_destructure_lists(move a_in: List[i64], move b_in: List[i64], n: usize, depth: i64) -> i64 {
     var a = move a_in
     var b = move b_in
     var acc = 0
@@ -476,7 +476,7 @@ fn pat_tuple_destructure_lists(sink a_in: List[i64], sink b_in: List[i64], n: us
 }
 
 // 16. String.into_bytes / String.try_from_utf8 round-trip (zero copy, zero leak)
-fn pat_string_bytes_roundtrip(sink s_in: String, n: usize, depth: i64) -> usize {
+fn pat_string_bytes_roundtrip(move s_in: String, n: usize, depth: i64) -> usize {
     var s = move s_in
     var acc: usize = 0usize
     for i in 0usize..n {
@@ -718,7 +718,7 @@ fn stage3_borrowed_iteration_match_and_field_exclusivity_safety() {
             "move_from_borrowed_for_iter",
             r#"
 type Row { data: List[i64] }
-fn sink_row(sink r: Row) {}
+fn sink_row(move r: Row) {}
 fn main() {
     var xs = List[Row].new()
     for r in xs.iter() {
@@ -732,7 +732,7 @@ fn main() {
             "move_from_borrowed_match_field",
             r#"
 type Holder { opt: Option[List[i64]] }
-fn sink_list(sink xs: List[i64]) {}
+fn sink_list(move xs: List[i64]) {}
 fn check(h: Holder) {
     match h.opt {
         Some(v) => sink_list(move v),
@@ -746,7 +746,7 @@ fn main() {}
         (
             "move_from_borrowed_match_elem",
             r#"
-fn sink_list(sink xs: List[i64]) {}
+fn sink_list(move xs: List[i64]) {}
 fn check(opts: List[Option[List[i64]]]) {
     match opts[0usize] {
         Some(v) => sink_list(move v),

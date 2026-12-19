@@ -66,7 +66,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if self.borrowed[local_id] {
             return Err(err(
                 format!(
-                    "cannot move out of borrowed value `{}`; call `.copy()` or declare parameter as `sink`",
+                    "cannot move out of borrowed value `{}`; call `.copy()` or declare parameter as `move`",
                     self.locals[local_id].name
                 ),
                 span,

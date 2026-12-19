@@ -51,7 +51,7 @@ fn sum_strict(xs: List[f64], depth: i64) -> f64 {
 
 fn sum_relaxed(xs: List[f64], depth: i64) -> f64 {
     var acc = 0.0
-    @relaxed {
+    @fast_math {
         for i in 0usize..xs.len() {
             acc += xs[i]
         }
@@ -74,7 +74,7 @@ fn dot_strict(a: List[f64], b: List[f64], depth: i64) -> f64 {
     acc
 }
 
-@relaxed
+@fast_math
 fn dot_relaxed(a: List[f64], b: List[f64], depth: i64) -> f64 {
     let n = a.len()
     var acc = 0.0
@@ -88,10 +88,10 @@ fn dot_relaxed(a: List[f64], b: List[f64], depth: i64) -> f64 {
 }
 
 fn check_nan_inf_preserved(zero: f64, one: f64) {
-    let inf_val = @relaxed { one / zero }
-    let nan_val = @relaxed { zero / zero }
-    let inf_plus = @relaxed { inf_val + one }
-    let nan_plus = @relaxed { nan_val + one }
+    let inf_val = @fast_math { one / zero }
+    let nan_val = @fast_math { zero / zero }
+    let inf_plus = @fast_math { inf_val + one }
+    let nan_plus = @fast_math { nan_val + one }
     // NaN != NaN must hold (no `nnan`), Inf == Inf must hold (no `ninf`)
     assert(nan_val != nan_val)
     assert(nan_plus != nan_plus)
@@ -218,7 +218,7 @@ fn stage3_relaxed_sqrt_emits_reassoc_contract() {
     std::fs::write(
         &ks_file,
         r#"
-@relaxed
+@fast_math
 fn sqrt_sum_relaxed(xs: List[f64], depth: i64) -> f64 {
     var acc = 0.0
     for i in 0usize..xs.len() {

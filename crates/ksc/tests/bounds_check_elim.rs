@@ -361,3 +361,61 @@ fn main() {
         );
     }
 }
+
+#[test]
+fn matmul_style_par_kernel_vectorizes_inner_loop() {
+    let src = r#"
+fn main() {
+    let n: usize = 128usize
+    let bs: usize = 64usize
+    var a = List[f64].filled(n * n, 1.5)
+    var b = List[f64].filled(n * n, 2.0)
+    var c = List[f64].filled(n * n, 0.0)
+    let a_s = a.as_slice()
+    let b_s = b.as_slice()
+    let band_stride = bs * n
+
+    par for(grain: 1) (bi, c_band) in c.chunks_mut(band_stride) {
+        let ii = bi * bs
+        var kk: usize = 0usize
+        while kk < n {
+            var jj: usize = 0usize
+            while jj < n {
+                for li in 0..bs {
+                    let a_row = (ii + li) * n
+                    let c_row = li * n
+                    for k in kk..(kk + bs) {
+                        let a_ik = a_s[a_row + k]
+                        let b_row = k * n
+                        let c_off = c_row + jj
+                        let b_off = b_row + jj
+                        for j in 0..bs {
+                            c_band[c_off + j] += a_ik * b_s[b_off + j]
+                        }
+                    }
+                }
+                jj += bs
+            }
+            kk += bs
+        }
+    }
+
+    BlockingIo.new().println(f"{c[0usize]:.1}".to_string().as_str())
+}
+"#;
+    let ast = ks_syntax::parse(src).expect("parse matmul kernel");
+    let hir = ks_sema::check_module(&ast).expect("sema matmul kernel");
+    let ir = ks_codegen::emit_ir_with_avx2_override(&hir, "bce_matmul_vec", true)
+        .expect("emit O3 IR for matmul kernel");
+
+    let has_vec_fp = ir.lines().any(|line| {
+        (line.contains("fmul ") || line.contains("fadd ") || line.contains("llvm.fmuladd.v"))
+            && (line.contains("<4 x double>")
+                || line.contains("<2 x double>")
+                || line.contains("<8 x double>"))
+    });
+    assert!(
+        has_vec_fp,
+        "expected vectorized `<N x double>` fmul/fadd/fma in emitted O3 IR for matmul-style kernel"
+    );
+}

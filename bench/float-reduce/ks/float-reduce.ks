@@ -1,4 +1,4 @@
-// Problem 17: float-reduce (edge: @relaxed FP reduction).
+// Problem 17: float-reduce (edge: @fast_math FP reduction).
 // Dot product and sum of squares over f64 arrays, parallelized across chunks.
 // CLI: float-reduce <n> <iters> <threads>
 
@@ -40,7 +40,7 @@ fn main() {
             let end = if end_raw < n { end_raw } else { n }
             var d = 0.0
             var s = 0.0
-            @relaxed {
+            @fast_math {
                 for i in start..end {
                     let x = a_sl[i]
                     d += x * b_sl[i]

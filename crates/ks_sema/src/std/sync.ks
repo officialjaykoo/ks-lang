@@ -30,7 +30,7 @@ pub type JoinHandle[T] {
 }
 
 impl[T] JoinHandle[T] {
-    pub fn join(sink self) -> T {
+    pub fn join(move self) -> T {
         let h = self.handle
         let rp = self.result_ptr
         self.handle = 0usize
@@ -121,7 +121,7 @@ pub type MutexGuard[T] {
 }
 
 impl[T] Mutex[T] {
-    pub fn new(sink val: T) -> Mutex[T] {
+    pub fn new(move val: T) -> Mutex[T] {
         let lk = __mutex_new()
         let dp = __mem_alloc[T](1usize)
         __mem_write[T](dp, 0usize, move val)
@@ -141,7 +141,7 @@ impl[T] Mutex[T] {
         }
     }
 
-    pub fn into_inner(sink self) -> T {
+    pub fn into_inner(move self) -> T {
         let lk = self.lock
         let dp = self.data
         self.lock = 0usize
@@ -169,12 +169,12 @@ impl[T] Drop for Mutex[T] {
 }
 
 impl[T] MutexGuard[T] {
-    pub fn set(inout self, sink val: T) {
+    pub fn set(inout self, move val: T) {
         __mem_drop_in_place[T](self.data, 0usize)
         __mem_write[T](self.data, 0usize, move val)
     }
 
-    pub fn swap(inout self, sink val: T) -> T {
+    pub fn swap(inout self, move val: T) -> T {
         let old = __mem_read[T](self.data, 0usize)
         __mem_write[T](self.data, 0usize, move val)
         old
@@ -226,7 +226,7 @@ pub type RwLockWriteGuard[T] {
 }
 
 impl[T] RwLock[T] {
-    pub fn new(sink val: T) -> RwLock[T] {
+    pub fn new(move val: T) -> RwLock[T] {
         let lk = __rwlock_new()
         let dp = __mem_alloc[T](1usize)
         __mem_write[T](dp, 0usize, move val)
@@ -243,7 +243,7 @@ impl[T] RwLock[T] {
         RwLockWriteGuard[T](lock: self.lock, data: self.data)
     }
 
-    pub fn into_inner(sink self) -> T {
+    pub fn into_inner(move self) -> T {
         let lk = self.lock
         let dp = self.data
         self.lock = 0usize
@@ -298,12 +298,12 @@ impl[T] Drop for RwLockReadGuard[T] {
 }
 
 impl[T] RwLockWriteGuard[T] {
-    pub fn set(inout self, sink val: T) {
+    pub fn set(inout self, move val: T) {
         __mem_drop_in_place[T](self.data, 0usize)
         __mem_write[T](self.data, 0usize, move val)
     }
 
-    pub fn swap(inout self, sink val: T) -> T {
+    pub fn swap(inout self, move val: T) -> T {
         let old = __mem_read[T](self.data, 0usize)
         __mem_write[T](self.data, 0usize, move val)
         old

@@ -539,7 +539,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         || matches!(pty, Ty::Bool | Ty::Char | Ty::Unit | Ty::Ptr(_) | Ty::CFn { .. });
                     if is_place.is_some() && !is_prim_copy && mark != ArgMark::Move {
                         return Err(err(
-                            "parameter is `sink`; call site must mark moved variable with `move`",
+                            "parameter is `move`; call site must mark moved variable with `move`",
                             arg.span,
                         ));
                     }
@@ -669,6 +669,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ty: ret_ty,
                 span,
             });
+        }
+
+        // 0c. Clear error for renamed `Str.from_utf8` -> `Str.try_from_utf8`
+        if let ExprKind::Ident(name) = &base.kind
+            && name == "Str"
+            && method == "from_utf8"
+            && self.lookup_local("Str").is_none()
+        {
+            return Err(err(
+                "`Str.from_utf8` was renamed to `Str.try_from_utf8` (`try_` prefix for functions that may fail)",
+                span,
+            ));
         }
 
         // 1. `Array.filled(x)`

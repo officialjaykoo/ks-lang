@@ -20,7 +20,7 @@ impl[T] Boxed[T] {
     fn set(inout self, v: T) {
         self.val = v
     }
-    fn into_inner(sink self) -> T {
+    fn into_inner(move self) -> T {
         self.val
     }
 }

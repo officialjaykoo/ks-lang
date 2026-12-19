@@ -817,11 +817,19 @@ impl Parser {
             TokenKind::At => {
                 self.bump();
                 let (attr_name, attr_span) = self.expect_ident()?;
-                if attr_name != "relaxed" {
+                if attr_name == "relaxed" {
+                    return Err(ParseError {
+                        code: "E0002",
+                        message: "`@relaxed` was renamed to `@fast_math`".into(),
+                        hint: Some("replace `@relaxed { ... }` with `@fast_math { ... }`".into()),
+                        span: tok.span.merge(attr_span),
+                    });
+                }
+                if attr_name != "fast_math" {
                     return Err(ParseError {
                         code: "E0001",
                         message: format!(
-                            "unsupported block attribute `@{attr_name}`; only `@relaxed {{ ... }}` is supported"
+                            "unsupported block attribute `@{attr_name}`; only `@fast_math {{ ... }}` is supported"
                         ),
                         hint: None,
                         span: tok.span.merge(attr_span),

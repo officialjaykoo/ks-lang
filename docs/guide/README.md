@@ -6,10 +6,10 @@ Short, example-driven guide to KS-Lang (Stage 1). Every `ks` code example in thi
 
 1. [Getting Started](01-getting-started.md) — `ksc build`, `ksc run`, `ksc test`, `ksc explain`
 2. [Values and Types](02-values-and-types.md) — `let`/`var`, primitives, numeric conversions, tuples, arrays
-3. [Functions and Parameter Conventions](03-functions-and-conventions.md) — `let`/`inout`/`sink`, `&x`, `move`, exclusivity, value semantics vs. Rust
+3. [Functions and Parameter Conventions](03-functions-and-conventions.md) — `let`/`inout`/`move`, `&x`, `move`, exclusivity, value semantics vs. Rust
 4. [Control Flow and Match](04-control-flow-and-match.md) — `if`/`else`, loops, exhaustive `match`
 5. [Types and Enums](05-types-and-enums.md) — `type` structs, `enum` tagged unions, qualified variants
-6. [Impl and Methods](06-impl-and-methods.md) — `impl` blocks, `self`/`inout self`/`sink self`, constructors
+6. [Impl and Methods](06-impl-and-methods.md) — `impl` blocks, `self`/`inout self`/`move self`, constructors
 7. [Generics](07-generics.md) — generic functions, structs, enums, and `impl` blocks
 8. [Traits and Operator Traits](08-traits-and-operators.md) — `trait`, default methods, associated types, bounds, `+ - * / % == < []`, coherence
 9. [Option, Result, and `?`](09-option-result-try.md) — prelude `Option[T]` / `Result[T, E]` and postfix `?`

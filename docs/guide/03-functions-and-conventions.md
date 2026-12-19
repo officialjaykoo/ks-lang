@@ -6,7 +6,7 @@ KS-Lang uses **mutable value semantics** (Hylo-style) instead of Rust's referenc
 - **Three parameter conventions:**
   - `x: T` (default `let`) — read-only
   - `inout x: T` — exclusive in-place mutation; call sites must write `&x`
-  - `sink x: T` — takes ownership; call sites must write `move x` when passing a local variable
+  - `move x: T` — takes ownership; call sites must write `move x` when passing a local variable
 - **Exclusivity:** an `inout` argument may not alias any other argument in the same call. This lets the compiler emit `noalias` without a lifetime system.
 - **Explicit copies:** there is no `Clone`. Use `.copy()` when you want to keep a value after moving it. A moved `var` can be re-initialized by direct assignment.
 
@@ -21,7 +21,7 @@ fn add_to(inout c: Counter, delta: i64) {
     c.n += delta
 }
 
-fn consume(sink c: Counter) -> i64 {
+fn consume(move c: Counter) -> i64 {
     c.n
 }
 
@@ -50,6 +50,6 @@ fn test_conventions() {
 |---|---|---|
 | Mutating parameter | `fn f(x: &mut T)` | `fn f(inout x: T)` |
 | Call site for mutation | `f(&mut x)` | `f(&x)` |
-| Call site for move | `f(x)` (implicit) | `f(move x)` (explicit for `sink`) |
+| Call site for move | `f(x)` (implicit) | `f(move x)` (explicit for `move`) |
 | Deep copy | `x.clone()` | `x.copy()` |
 | Lifetimes `'a` | Required for stored/returned refs | None (refs cannot be stored or returned) |

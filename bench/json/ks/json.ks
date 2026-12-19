@@ -427,7 +427,7 @@ fn main() {
     var it: usize = 0usize
     while it < iters {
         // Zero-copy UTF-8 validation via SWAR fast path (no 103 MB copy per iteration).
-        let text = Str.from_utf8(raw_slice).unwrap()
+        let text = Str.try_from_utf8(raw_slice).unwrap()
         let bytes = text.as_bytes()
 
         var p = Parser.new()

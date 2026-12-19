@@ -109,7 +109,7 @@ impl[T] Pool[T] {
         self.cap = new_cap
     }
 
-    pub fn insert(inout self, sink val: T) -> Handle[T] {
+    pub fn insert(inout self, move val: T) -> Handle[T] {
         if self.free_head != 4294967295u32 {
             let slot_idx = self.free_head.to_usize()
             let meta = __mem_read[PoolMeta](self.meta_ptr, slot_idx)
@@ -162,7 +162,7 @@ impl[T] Pool[T] {
         Some(val)
     }
 
-    pub fn set(inout self, h: Handle[T], sink val: T) -> bool {
+    pub fn set(inout self, h: Handle[T], move val: T) -> bool {
         if !self.is_alive(h) {
             return false
         }

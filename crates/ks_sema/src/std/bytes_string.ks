@@ -190,7 +190,7 @@ fn __is_ascii_ws(b: u8) -> bool {
 }
 
 impl Str {
-    pub fn from_utf8(s: Slice[u8]) -> Result[Str, Utf8Error] {
+    pub fn try_from_utf8(s: Slice[u8]) -> Result[Str, Utf8Error] {
         let p = __slice_ptr[u8](s)
         let n = s.len()
         if !__is_utf8_valid(p, n) {
@@ -473,7 +473,7 @@ impl String {
         String(buf: out)
     }
 
-    pub fn try_from_utf8(sink bytes: Bytes) -> Result[String, Utf8Error] {
+    pub fn try_from_utf8(move bytes: Bytes) -> Result[String, Utf8Error] {
         let sl = bytes.as_slice()
         let ok = __is_utf8_valid(__slice_ptr[u8](sl), sl.len())
         if !ok {
@@ -516,7 +516,7 @@ impl String {
         self.buf.as_slice()
     }
 
-    pub fn into_bytes(sink self) -> Bytes {
+    pub fn into_bytes(move self) -> Bytes {
         let data = List[u8](ptr: self.buf.ptr, len: self.buf.len, cap: self.buf.cap)
         __mem_forget[String](move self)
         Bytes(data: move data)

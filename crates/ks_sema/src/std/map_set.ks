@@ -152,7 +152,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
         self.reserve(1usize)
     }
 
-    pub fn update(inout self, sink key: K, sink default: V, f: fn(V) -> V) {
+    pub fn update(inout self, move key: K, move default: V, f: fn(V) -> V) {
         if self.cap == 0usize || (self.used + 1usize) * 8usize > self.cap * 7usize {
             self.grow_one()
         }
@@ -203,7 +203,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
         }
     }
 
-    pub fn insert(inout self, sink key: K, sink val: V) -> Option[V] {
+    pub fn insert(inout self, move key: K, move val: V) -> Option[V] {
         if self.cap == 0usize || (self.used + 1usize) * 8usize > self.cap * 7usize {
             self.grow_one()
         }
@@ -407,7 +407,7 @@ impl[T: Hash + Eq] Set[T] {
         self.inner.capacity()
     }
 
-    pub fn insert(inout self, sink val: T) -> bool {
+    pub fn insert(inout self, move val: T) -> bool {
         self.inner.insert(move val, 0u8).is_none()
     }
 

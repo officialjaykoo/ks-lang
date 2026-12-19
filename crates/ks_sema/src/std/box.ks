@@ -3,13 +3,13 @@ pub type Box[T] {
 }
 
 impl[T] Box[T] {
-    pub fn new(sink val: T) -> Box[T] {
+    pub fn new(move val: T) -> Box[T] {
         let p = __ptr_alloc[T](1usize)
         __ptr_write[T](p, 0usize, move val)
         Box[T](ptr: p)
     }
 
-    pub fn into_inner(sink self) -> T {
+    pub fn into_inner(move self) -> T {
         let p = self.ptr
         let val = __ptr_read[T](p, 0usize)
         __ptr_dealloc[T](p, 1usize)
@@ -17,7 +17,7 @@ impl[T] Box[T] {
         val
     }
 
-    pub fn set(inout self, sink val: T) {
+    pub fn set(inout self, move val: T) {
         __ptr_drop_in_place[T](self.ptr, 0usize)
         __ptr_write[T](self.ptr, 0usize, move val)
     }

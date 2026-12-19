@@ -5,7 +5,7 @@ Attach associated constructors and methods to a `type` or `enum` with `impl`.
 Method receivers mirror parameter conventions:
 - `self` — read-only
 - `inout self` — mutates in place; called as `p.translate(1, 2)` with **no `&`** (the receiver must still be a `var` or `inout` parameter)
-- `sink self` — consumes the receiver
+- `move self` — consumes the receiver
 
 ```ks
 type Point {
@@ -27,7 +27,7 @@ impl Point {
         self.y += dy
     }
 
-    fn into_sum(sink self) -> i64 {
+    fn into_sum(move self) -> i64 {
         self.x + self.y
     }
 }

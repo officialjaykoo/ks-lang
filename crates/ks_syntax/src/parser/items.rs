@@ -36,7 +36,15 @@ impl Parser {
             });
             self.skip_newlines();
         }
-        let is_relaxed = attrs.iter().any(|a| a.name == "relaxed");
+        if let Some(old) = attrs.iter().find(|a| a.name == "relaxed") {
+            return Err(ParseError {
+                code: "E0002",
+                message: "`@relaxed` was renamed to `@fast_math`".into(),
+                hint: Some("replace `@relaxed` with `@fast_math`".into()),
+                span: old.span,
+            });
+        }
+        let is_relaxed = attrs.iter().any(|a| a.name == "fast_math");
         let is_pub = self.eat(&TokenKind::Pub);
         let (kind, end) = match &self.peek().kind {
             TokenKind::Fn => {
@@ -234,8 +242,16 @@ impl Parser {
             let p_start = self.peek().span;
             let conv = if self.eat(&TokenKind::Inout) {
                 ParamConv::Inout
-            } else if self.eat(&TokenKind::Sink) {
+            } else if self.eat(&TokenKind::Move) {
                 ParamConv::Sink
+            } else if matches!(self.peek().kind, TokenKind::Sink) {
+                let sp = self.bump().span;
+                return Err(ParseError {
+                    code: "E0002",
+                    message: "`sink` parameter mode was renamed to `move`".into(),
+                    hint: Some("replace `sink x: T` / `sink self` with `move x: T` / `move self`".into()),
+                    span: sp,
+                });
             } else if self.eat(&TokenKind::Comptime) {
                 ParamConv::Comptime
             } else {
@@ -385,8 +401,16 @@ impl Parser {
                 let p_start = self.peek().span;
                 let conv = if self.eat(&TokenKind::Inout) {
                     ParamConv::Inout
-                } else if self.eat(&TokenKind::Sink) {
+                } else if self.eat(&TokenKind::Move) {
                     ParamConv::Sink
+                } else if matches!(self.peek().kind, TokenKind::Sink) {
+                    let sp = self.bump().span;
+                    return Err(ParseError {
+                        code: "E0002",
+                        message: "`sink` parameter mode was renamed to `move`".into(),
+                        hint: Some("replace `sink x: T` / `sink self` with `move x: T` / `move self`".into()),
+                        span: sp,
+                    });
                 } else {
                     ParamConv::Let
                 };
@@ -495,8 +519,17 @@ impl Parser {
             }
             let mut m_relaxed = false;
             while self.eat(&TokenKind::At) {
-                let (aname, _) = self.expect_ident()?;
+                let a_start = self.tokens[self.pos - 1].span;
+                let (aname, a_end) = self.expect_ident()?;
                 if aname == "relaxed" {
+                    return Err(ParseError {
+                        code: "E0002",
+                        message: "`@relaxed` was renamed to `@fast_math`".into(),
+                        hint: Some("replace `@relaxed` with `@fast_math`".into()),
+                        span: a_start.merge(a_end),
+                    });
+                }
+                if aname == "fast_math" {
                     m_relaxed = true;
                 }
                 self.skip_newlines();

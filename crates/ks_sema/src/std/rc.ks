@@ -27,7 +27,7 @@ pub type RcWeak[T] {
 }
 
 impl[T] Rc[T] {
-    pub fn new(sink val: T) -> Rc[T] {
+    pub fn new(move val: T) -> Rc[T] {
         let off = __rc_val_offset[T]()
         let p = __mem_alloc_raw(off + __mem_size_of[T](), off)
         __mem_write[usize](p, 0usize, 1usize)
@@ -221,7 +221,7 @@ pub type ArcWeak[T] {
 }
 
 impl[T] Arc[T] {
-    pub fn new(sink val: T) -> Arc[T] {
+    pub fn new(move val: T) -> Arc[T] {
         let off = __rc_val_offset[T]()
         let p = __mem_alloc_raw(off + __mem_size_of[T](), off)
         __mem_write[usize](p, 0usize, 1usize)

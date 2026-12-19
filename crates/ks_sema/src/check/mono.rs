@@ -776,7 +776,7 @@ impl<'a> MonoContext<'a> {
             for (conv, pty) in &params {
                 if *conv != ks_syntax::ParamConv::Let {
                     return Err(err(
-                        format!("`@export(\"{exp}\")` function `{name}` cannot have `inout`, `sink`, or `comptime` parameters; use `*T` for pointers"),
+                        format!("`@export(\"{exp}\")` function `{name}` cannot have `inout`, `move`, or `comptime` parameters; use `*T` for pointers"),
                         def.span,
                     ));
                 }

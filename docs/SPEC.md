@@ -15,9 +15,9 @@ The syntax follows no existing language. It is held to four tests:
 
 - Source files are UTF-8 with the extension `.ks`. One file is one module.
 - **Comments:** `//` to end of line; `///` is a doc comment. There are no block comments, which keeps the lexer trivially LL(1).
-- **No semicolons.** A newline ends a statement when the last token on the line can end an expression: an identifier, a literal, `)`, `]`, `}`, `?`, or one of `return`, `break`, `continue`. Newlines are ignored inside `( )` and `[ ]`. A line cannot continue the previous expression by starting with a binary operator. Put the operator at the end of the line instead (Go-style).
+- **No semicolons.** A newline ends a statement when the last token on the line can end an expression: an identifier, a literal, `)`, `]`, `}`, `?`, or one of `return`, `break`, `continue`. Newlines are ignored inside `( )` and `[ ]`. A line starting with `.` continues the previous line (so method chains can be split across lines). A line cannot continue the previous expression by starting with a binary operator; put the operator at the end of the line instead (Go-style).
 - An opening `{` must be on the same line as the construct it belongs to (`fn`, `if`, `for`, `match`, `type`, ...).
-- **Keywords** (minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout sink region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer self Self true false`. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
+- **Keywords** (minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer self Self true false`. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
 - **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`) — integer literals take their type from context (as in Rust, e.g. `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal; floats `1.0`, `2.5e-3` (default `f64`); `char` literals `'a'` (one Unicode scalar, 4 bytes); `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
 
 ## 3. Syntax
@@ -28,7 +28,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 |---|---|---|
 | Variables | `let x = 1` / `var y = 2` | `let` is immutable, `var` is mutable |
 | Functions | `fn add(a: i32, b: i32) -> i32 { a + b }` | The last expression is the return value |
-| Parameter conventions | `fn f(a: T, inout b: T, sink c: T)` | read (default) / exclusive mutate / take ownership |
+| Parameter conventions | `fn f(a: T, inout b: T, move c: T)` | read (default) / exclusive mutate / take ownership |
 | Call-site marks | `f(x, &y, move z)` | A mutated argument shows `&`; a moved argument shows `move` |
 | Struct | `type Point { x: f32, y: f32 }` | The compiler reorders fields; `@c` fixes C order |
 | Enum | `enum Shape { Circle(r: f32), Rect(w: f32, h: f32) }` | Tagged union carrying data; variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) except prelude `Some`, `None`, `Ok`, `Err` |
@@ -40,9 +40,9 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Errors | `Result[T, E]`, postfix `?` | No exceptions; panic aborts |
 | Absence | `Option[T]` | No null |
 | Compile time | `comptime n: usize`, `comptime { ... }` | Replaces most macros |
-| Regions | `region r { let t = Tree.new() in r }` | Freed in bulk at block end |
+| Regions | `region r { let t = r.alloc(Tree.new()) }` | Freed in bulk at block end |
 | Low level | `unsafe { ... }`, `*T`, `extern "C" fn` | Raw pointers and FFI only inside `unsafe` (FFI in stage 2) |
-| Attributes | `@inline`, `@soa`, `@relaxed`, `@c`, `@export("name")` | All optimization and ABI directives start with `@` |
+| Attributes | `@inline`, `@soa`, `@fast_math`, `@c`, `@export("name")` | All optimization and ABI directives start with `@` |
 | Modules | file = module, `use std.io`, `pub` | Paths use `.` |
 
 **Operators & precedence** (highest to lowest, matching Rust):
@@ -68,7 +68,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 - Operator overloading exists only through the prelude operator traits (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Not`, `Eq`, `Ord`, `Index`).
 - **Construction:** struct values are built with call syntax and named fields, `Point(x: 1.0, y: 2.0)`, the same shape as qualified enum variants such as `Shape.Circle(r: 1.0)`. Enum variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) in both expressions and patterns; only the prelude variants `Some`, `None`, `Ok`, `Err` may be written unqualified. This avoids the `if x == S { ... }` ambiguity of brace literals and keeps the grammar LL(1).
 - **Bracket after an expression:** `name[...]` parses as a postfix bracket. Name resolution decides whether it is a type-argument list (`max[i32](a, b)`) or an index (`xs[i]`). Inside the brackets, types and expressions share one grammar (`TypeOrExpr`).
-- **Method receivers** follow the parameter conventions: `fn len(self) -> usize` reads, `fn push(inout self, sink x: T)` mutates, and `fn into_bytes(sink self)` consumes `self`. A mutating method call is written `list.push(x)` with no `&` marker: the verb name already shows the mutation (§5), and `list` must be a `var` or an `inout` parameter.
+- **Method receivers** follow the parameter conventions: `fn len(self) -> usize` reads, `fn push(inout self, move x: T)` mutates, and `fn into_bytes(move self)` consumes `self`. A mutating method call is written `list.push(x)` with no `&` marker: the verb name already shows the mutation (§5), and `list` must be a `var` or an `inout` parameter.
 
 **Grammar sketch** (EBNF; `NL` is a statement-ending newline):
 
@@ -81,14 +81,14 @@ fn_def      = "fn" ident [ generics ] "(" [ params ] ")" [ "->" type ] block ;
 generics    = "[" generic { "," generic } "]" ;
 generic     = [ "comptime" ] ident [ ":" bounds ] ;
 params      = param { "," param } ;
-param       = [ "inout" | "sink" | "comptime" ] ident ":" type ;
+param       = [ "inout" | "move" | "comptime" ] ident ":" type ;
 type_def    = "type" ident [ generics ] "{" [ field { "," field } ] "}" ;
 enum_def    = "enum" ident [ generics ] "{" variant { "," variant } "}" ;
 variant     = ident [ "(" field { "," field } ")" ] ;
 trait_def   = "trait" ident [ generics ] "{" { fn_sig NL } "}" ;
 impl_def    = "impl" [ generics ] path [ "for" type ] "{" { fn_def NL } "}" ;
 block       = "{" { stmt NL } [ expr ] "}" ;
-stmt        = ( "let" | "var" ) pattern [ ":" type ] "=" expr [ "in" ident ]   (* in r: allocate in region r *)
+stmt        = ( "let" | "var" ) pattern [ ":" type ] "=" expr
             | ( [ "vector" | "par" ] "for" ) pattern "in" expr block
             | "while" expr block | "region" ident block | "task_group" ident block
             | "defer" ( block | stmt ) | "errdefer" block | expr ;
@@ -137,7 +137,7 @@ fn main() -> Result[(), Error] {
 
 - **Primitive types** (lowercase — the only exception to PascalCase, and all `Copy`):
   - Integers: `i8 i16 i32 i64 i128`, `u8 u16 u32 u64 u128`, `isize usize` (indexes and lengths are `usize`). Integer literals take their type from context (as in Rust: `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal.
-  - Floats: `f32 f64` (default `f64` for float literals; fast math is enabled only via `@relaxed`).
+  - Floats: `f32 f64` (default `f64` for float literals; fast math is enabled only via `@fast_math`).
   - Other primitives: `bool`, `char` (one Unicode scalar, 4 bytes), and the unit type `()`.
 - **Compound value types:** `Array[T, N]` (fixed array with `comptime N`, using generic notation to avoid semicolons; `Copy` if `T` is `Copy`; literal syntax `[a, b, c]`, fill syntax `Array.filled(x)` with `N` taken from the type, no `[x; n]` syntax) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
 - **`Copy`, `Copyable`, and `Drop`:** `Copy` is the implicit bit-copy marker for small types (primitives, `Array[T, N]` of `Copy` elements, tuples of `Copy` elements, and small structs with no heap ownership). Everything else moves. Explicit deep copy uses `.copy()` from the `Copyable` trait; there is no `Clone`. A `Drop` type cannot be `Copy`.
@@ -168,11 +168,11 @@ The words at the front or back of a function name fix its cost and behaviour:
 | past participle | returns a new value (may allocate) | `sorted()`, `reversed()` |
 | `as_` | zero-copy view, cannot be stored | `as_bytes()` |
 | `to_` | converts by copying | `to_string()` |
-| `into_` | consumes `self` (`sink`) and converts | `into_bytes()` |
+| `into_` | consumes `self` (`move`) and converts | `into_bytes()` |
 | `from_` | constructs from another value | `from_bytes(b)` |
 | `new`, `with_` | constructors | `new()`, `with_capacity(n)` |
 | `is_`, `has_` | returns `bool` | `is_empty()`, `has_key(k)` |
-| `try_` | returns `Result` | `try_parse(s)` |
+| `try_` | may fail; returns `Option` or `Result` | `try_parse(s)`, `try_from_utf8(b)` |
 | `_unchecked` | skips checks; only inside `unsafe` | `get_unchecked(i)` |
 | `par_` | runs on multiple cores | `par_sort()` |
 | `_in` | allocates in the given region | `new_in(r)` |
@@ -190,7 +190,7 @@ The default is value semantics. There is no GC and no default reference counting
 
 1. **Values.** Every variable holds a value. Assignment moves, and using a variable after it has been moved is a compile error. A moved `var` binding may be re-initialized by direct assignment (`x = ...`), after which it is live again. Only small types with the `Copy` trait copy implicitly: numbers and small structs with no pointers.
 2. **Deep copies are explicit.** A value that owns heap memory is copied only with `x.copy()` (from the `Copyable` trait). There is no implicit deep copy and no `Clone`.
-3. **Three parameter conventions.** `let` (the default, read-only), `inout` (exclusive mutation) and `sink` (takes ownership). The compiler chooses whether a value is passed in registers or by pointer.
+3. **Three parameter conventions.** `let` (the default, read-only), `inout` (exclusive mutation) and `move` (takes ownership). The compiler chooses whether a value is passed in registers or by pointer.
 4. **References are second-class.** A reference cannot be stored in a struct or returned, so no lifetime annotations are needed. `Slice[T]` (read) and `SliceMut[T]` (mutate) — obtained via `list.as_slice()` or `list[a..b]` — as well as `Str` (§10) and subscript `list[i]` / `as_` views, can be passed as parameters or used in place without copying, but cannot be stored or returned. Struct fields use owned types such as `String` or `List[T]`.
 5. **Exclusivity.** In one call, an `inout` argument may not overlap any other argument. The compiler proves this at compile time; if it cannot, that is a compile error. Two elements of the same array are handled by methods such as `swap(i, j)`.
 6. **Heap containers and destructors.** `Box[T]`, `List[T]` and `Map[K, V]` each have a single owner and are freed at the end of their scope, in reverse order of declaration. Custom destructors implement the `Drop` trait:
@@ -204,7 +204,7 @@ The default is value semantics. There is no GC and no default reference counting
 8. **Regions.** A `region r { ... }` block binds a lexical bump-allocation arena (`var r: Region`, backed by 64 KB doubling chunks via `__ks_alloc`). `r.alloc(val)` returns a second-class `RegionBox[T]` and `r.alloc_slice(len, fill)` returns a `SliceMut[T]` (convertible to read-only `Slice[T]` via `.as_slice()`). All chunks are freed in bulk when the block exits, with no per-object `free` and no per-object `Drop`. Allocating a type with non-trivial `Drop` in a region, or letting any `RegionBox[T]`, `Slice[T]`/`SliceMut[T]`, or raw pointer from `r` escape `r` (via block return, `return`, outer `var` assignment, or an outer `thread_scope`/`task_group`), is a compile error (`E0035`). `Region` and `RegionBox[T]` are non-`Sendable` and non-`Sync` (`E0033`); read-only `Slice[T]` views from `r` may be read inside nested `par for` / `thread_scope` / `task_group` blocks.
 9. **Graphs and cycles.** Use indices instead of pointers. The standard library provides `Pool[T]`, a typed generational slab allocator (SoA metadata + data slabs via `__ks_alloc`, starting at 64 slots and doubling) with $O(1)$ `insert`/`remove`/`get`/`set`/`with_ref`/`with_mut`, $O(1)$ intrusive free-list slot reuse, exact-once `Drop` on removal and pool drop, and 32-bit generation counters on `Copyable` `Handle[T]` (`idx: u32, gen: u32`) so stale handles are safely detected (`is_alive` returns `false`, lookups return `None`). Global `__ks_alloc` / `__ks_dealloc` call counts are exposed via `alloc_count()` and `dealloc_count()`.
 10. **No hidden allocation.** Language features never allocate on their own. Closures live on the stack by default and are inlined; an escaping closure is written explicitly as `Box[fn]`.
-11. **Threads and shared ownership.** Values cross to another thread only by `sink`. A `par for` reads shared values, and the compiler splits any array it writes into disjoint pieces. Shared mutation uses only `Atomic` and `Mutex[T]`. `Rc[T]`/`RcWeak[T]` provide single-threaded reference counting (non-`Sendable`, non-`Sync`); `Arc[T]`/`ArcWeak[T]` provide atomic thread-safe reference counting (`Sendable + Sync` iff `T` is `Sendable + Sync`). Both support `with_ref` (shared, no `noalias`/`readonly`), `get_mut` (unique only), and copy-on-write `make_mut`. Strong cycles leak.
+11. **Threads and shared ownership.** Values cross to another thread only by `move`. A `par for` reads shared values, and the compiler splits any array it writes into disjoint pieces. Shared mutation uses only `Atomic` and `Mutex[T]`. `Rc[T]`/`RcWeak[T]` provide single-threaded reference counting (non-`Sendable`, non-`Sync`); `Arc[T]`/`ArcWeak[T]` provide atomic thread-safe reference counting (`Sendable + Sync` iff `T` is `Sendable + Sync`). Both support `with_ref` (shared, no `noalias`/`readonly`), `get_mut` (unique only), and copy-on-write `make_mut`. Strong cycles leak.
 12. **Structured concurrency.** A task lives only inside the scope that created it. A `task_group { ... }` block waits for all of its tasks when it ends, and no task outlives its scope: there are no detached background tasks. Because of this, a task may safely borrow outer variables, and tasks need no heap allocation or reference counting. Async code follows the same rule.
 13. **Regions and parallelism.** `par for` and `task_group` only read the outer region, and each task has its own region. The scope rule above guarantees the outer region is not freed before the tasks finish. These rules follow Elsman and Henriksen's work on regions with fork-join parallelism (PLDI 2023), but region inference is not adopted.
 14. **Layout.** The compiler reorders struct fields. With `@soa`, a `List` of that type is stored as one array per field, and the code does not change.
@@ -219,7 +219,7 @@ The default is value semantics. There is no GC and no default reference counting
 | `vector for` | The loop body is vectorized for the target's vector width. | Compile error naming the blocking statement |
 | `par for` | Iterations run on the thread pool; writes are proven disjoint (or disjoint by construction via `xs.chunks_mut(n)` / `xs.split_at_offsets_mut(offsets)`). | Compile error (unprovable disjointness, shared mutation, aliasing chunked source) |
 | `@soa` | Struct-of-arrays storage for `List[T]` | Compile error if `T` cannot be split (e.g. `@c`) |
-| `@relaxed` | Allows FP reassociation and contraction in its scope | none; it only widens what is allowed |
+| `@fast_math` | Allows FP reassociation and contraction in its scope | none; it only widens what is allowed |
 | `@inline` | The function is always inlined | Compile error if recursive |
 | `@c` | C field order and C ABI layout | none |
 | `@cold`, `@align(N)` | Hot/cold field split (stage 3); power-of-two struct alignment (`1..=4096`, respected by `Rc`/`Arc`/`Region`/`__ks_alloc`) | Compile error if `N` is not a power of two in `1..=4096` |

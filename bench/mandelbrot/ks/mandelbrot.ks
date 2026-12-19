@@ -33,7 +33,7 @@ fn main() {
             let base = bx * 8usize
             var bits: Array[u8, 8] = Array.filled(0u8)
             if last_char == 0u8 {
-                @relaxed {
+                @fast_math {
                     vector for(width: 8) k in 0usize..8usize {
                         let cr = cr_s[base + k]
                         var zr = cr
@@ -54,7 +54,7 @@ fn main() {
                     }
                 }
             } else {
-                @relaxed {
+                @fast_math {
                     vector for(width: 8) k in 0usize..8usize {
                         let cr = cr_s[base + k]
                         var zr = cr
