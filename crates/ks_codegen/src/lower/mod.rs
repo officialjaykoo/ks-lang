@@ -205,6 +205,7 @@ pub fn build_module<'ctx>(
     test_mode: bool,
     count_allocs: bool,
     has_avx2: bool,
+    sort_dispatch: bool,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     let builder = ctx.create_builder();
@@ -347,6 +348,7 @@ pub fn build_module<'ctx>(
             || llvm_name.contains("__bump_alloc_slow")
             || llvm_name.contains("__ipn_heapsort")
             || llvm_name.contains("__ipn_partition_hoare_slow")
+            || llvm_name.contains("__drift_mergesort_fallback")
             || llvm_name.contains("__avx2_partition_le_")
         {
             fn_val.add_attribute(
@@ -357,7 +359,10 @@ pub fn build_module<'ctx>(
                 AttributeLoc::Function,
                 ctx.create_enum_attribute(noinline_id, 0),
             );
-        } else if llvm_name.contains("__ipn_sort_main") || llvm_name.contains("__ipn_median3_rec") {
+        } else if llvm_name.contains("__ipn_sort_main")
+            || llvm_name.contains("__ipn_median3_rec")
+            || llvm_name.contains("__drift_sort_main")
+        {
             fn_val.add_attribute(
                 AttributeLoc::Function,
                 ctx.create_enum_attribute(noinline_id, 0),
@@ -479,6 +484,7 @@ pub fn build_module<'ctx>(
         alias_scope_md_kind: ctx.get_kind_id("alias.scope"),
         noalias_md_kind: ctx.get_kind_id("noalias"),
         has_avx2,
+        sort_dispatch,
     };
 
     for (idx, f) in hir.functions.iter().enumerate() {
@@ -560,6 +566,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) alias_scope_md_kind: u32,
     pub(super) noalias_md_kind: u32,
     pub(super) has_avx2: bool,
+    pub(super) sort_dispatch: bool,
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {

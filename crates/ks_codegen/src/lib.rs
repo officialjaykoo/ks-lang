@@ -174,7 +174,7 @@ pub fn emit_module(
     module_name: &str,
     obj_path: &Path,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, false, false)
+    emit_module_inner(hir, module_name, obj_path, false, false, true)
 }
 
 /// Same as [`emit_module`], with explicit control over allocation counters.
@@ -185,7 +185,19 @@ pub fn emit_module_with_opts(
     test_mode: bool,
     count_allocs: bool,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, test_mode, count_allocs)
+    emit_module_inner(hir, module_name, obj_path, test_mode, count_allocs, true)
+}
+
+/// Same as [`emit_module_with_opts`], with explicit control over type-dispatched sort paths.
+pub fn emit_module_with_sort_opts(
+    hir: &HirModule,
+    module_name: &str,
+    obj_path: &Path,
+    test_mode: bool,
+    count_allocs: bool,
+    sort_dispatch: bool,
+) -> Result<SmokeOutput, CodegenError> {
+    emit_module_inner(hir, module_name, obj_path, test_mode, count_allocs, sort_dispatch)
 }
 
 /// Same as [`emit_module`], but emits a test runner `main` executing all `@test` functions
@@ -195,7 +207,7 @@ pub fn emit_test_module(
     module_name: &str,
     obj_path: &Path,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, true, true)
+    emit_module_inner(hir, module_name, obj_path, true, true, true)
 }
 
 /// Returns `true` if LLVM's target feature string enables AVX2.
@@ -210,7 +222,7 @@ pub fn emit_ir_with_avx2_override(
     has_avx2: bool,
 ) -> Result<String, CodegenError> {
     let ctx = Context::create();
-    let module = lower::build_module(&ctx, hir, module_name, false, false, has_avx2)?;
+    let module = lower::build_module(&ctx, hir, module_name, false, false, has_avx2, true)?;
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
     let raw_features = TargetMachine::get_host_cpu_features()
@@ -256,7 +268,7 @@ pub fn emit_ir_with_avx2_override(
 /// Lowers `hir` to verified, unoptimized LLVM IR (before LLVM passes run), for compiler IR tests.
 pub fn emit_unoptimized_ir(hir: &HirModule, module_name: &str) -> Result<String, CodegenError> {
     let ctx = Context::create();
-    let module = lower::build_module(&ctx, hir, module_name, false, false, false)?;
+    let module = lower::build_module(&ctx, hir, module_name, false, false, false, true)?;
     module
         .verify()
         .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
@@ -269,6 +281,7 @@ fn emit_module_inner(
     obj_path: &Path,
     test_mode: bool,
     count_allocs: bool,
+    sort_dispatch: bool,
 ) -> Result<SmokeOutput, CodegenError> {
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
@@ -277,7 +290,15 @@ fn emit_module_inner(
         .into_owned();
     let has_avx2 = target_has_avx2(&features);
     let ctx = Context::create();
-    let module = lower::build_module(&ctx, hir, module_name, test_mode, count_allocs, has_avx2)?;
+    let module = lower::build_module(
+        &ctx,
+        hir,
+        module_name,
+        test_mode,
+        count_allocs,
+        has_avx2,
+        sort_dispatch,
+    )?;
     let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
     let feat_attr = ctx.create_string_attribute("target-features", &features);
     for func in module.get_functions() {

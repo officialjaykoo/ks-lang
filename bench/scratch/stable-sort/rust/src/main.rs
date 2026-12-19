@@ -43,7 +43,33 @@ fn run_u64(pattern: i32, n: usize) -> (u64, f64) {
     (h, ms)
 }
 
-fn run_pair(pattern: i32, n: usize) -> (u64, f64) {
+fn run_f64(pattern: i32, n: usize) -> (u64, f64) {
+    let mut xs: Vec<f64> = Vec::with_capacity(n);
+    let mut rng: u64 = 0x123456789ABCDEF0u64;
+    for i in 0..n {
+        let raw = gen_key(pattern, i, n, &mut rng);
+        let mag = ((raw & 0x000F_FFFF_FFFF_FFFFu64) as f64) / 4503599627370496.0;
+        let v = if (raw >> 63) == 1 { -mag } else { mag };
+        xs.push(v);
+    }
+
+    let t0 = Instant::now();
+    xs.sort_by(|a, b| a.total_cmp(b));
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let mut h: u64 = 0;
+    let mut prev: f64 = 0.0;
+    for (i, &v) in xs.iter().enumerate() {
+        if i > 0 {
+            assert!(prev.total_cmp(&v).is_le());
+        }
+        prev = v;
+        h = h.wrapping_add(v.to_bits().wrapping_mul(i as u64 + 1));
+    }
+    (h, ms)
+}
+
+fn run_pair(pattern: i32, n: usize, use_by_key: bool) -> (u64, f64) {
     let mut xs: Vec<(u64, u32)> = Vec::with_capacity(n);
     let mut rng: u64 = 0x123456789ABCDEF0u64;
     for i in 0..n {
@@ -52,7 +78,11 @@ fn run_pair(pattern: i32, n: usize) -> (u64, f64) {
     }
 
     let t0 = Instant::now();
-    xs.sort_by(|a, b| a.0.cmp(&b.0));
+    if use_by_key {
+        xs.sort_by_key(|x| x.0);
+    } else {
+        xs.sort_by(|a, b| a.0.cmp(&b.0));
+    }
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     let mut h: u64 = 0;
@@ -89,7 +119,9 @@ fn main() {
 
     let (checksum, ms) = match kind {
         "u64" => run_u64(pattern, n),
-        "pair" => run_pair(pattern, n),
+        "f64" => run_f64(pattern, n),
+        "pair" => run_pair(pattern, n, false),
+        "pair_key" => run_pair(pattern, n, true),
         _ => panic!("unknown kind: {kind}"),
     };
 

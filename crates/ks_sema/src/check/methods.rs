@@ -984,6 +984,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 return Ok(called);
             }
         }
+        if let Ty::Struct(list_sid) = recv_ty
+            && let Some(elem_sid) = self.mono.structs[list_sid].soa_elem
+        {
+            if method == "sort_by_key" {
+                return self.check_soa_sort_by_key(base, list_sid, elem_sid, args, span);
+            }
+            if matches!(
+                method,
+                "sort" | "sort_unstable" | "sort_by" | "sort_unstable_by"
+            ) {
+                let elem_name = &self.mono.structs[elem_sid].name;
+                return Err(err(
+                    format!(
+                        "`@soa` `List[{elem_name}]` does not support `.{method}()` directly (comparing whole structs would gather all columns on every comparison); use `.sort_by_key(fn(x) => x.field)` to sort by column key and permute each column once"
+                    ),
+                    span,
+                ));
+            }
+        }
         if let Some(tk) = TargetKey::from_ty(&recv_ty, self.mono) {
             let target_args = self.mono.target_type_args(&recv_ty);
             // Check if inherent method has `fn(...)` parameters requiring callable monomorphization.

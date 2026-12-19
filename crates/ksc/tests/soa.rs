@@ -297,3 +297,154 @@ fn main() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stage3_soa_sort_by_key_correctness_stability_and_rejection() {
+    let dir = std::env::temp_dir().join(format!("ks_s3_soa_sort_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("soa_sort.ks");
+    let exe_file = dir.join(if cfg!(windows) {
+        "soa_sort.exe"
+    } else {
+        "soa_sort"
+    });
+
+    std::fs::write(
+        &ks_file,
+        r#"
+@soa
+type Wide {
+    key: u64,
+    orig: usize,
+    f0: f64,
+    f1: f64,
+    f2: f64,
+    f3: f64,
+    f4: f64,
+    f5: f64,
+    f6: f64,
+    f7: f64,
+}
+
+@soa
+type NamedRow {
+    tag: String,
+    score: f64,
+    orig: usize,
+}
+
+fn splitmix(inout s: u64) -> u64 {
+    s = s + 0x9E3779B97F4A7C15u64
+    var z = s
+    z = (z ^ (z >> 30u64)) * 0xBF58476D1CE4E5B9u64
+    z = (z ^ (z >> 27u64)) * 0x94D049BB133111EBu64
+    z ^ (z >> 31u64)
+}
+
+fn main() {
+    var rng: u64 = 0xCAFE123456789ABCu64
+
+    // 1. Wide @soa List (n=400, radix path): few distinct keys (16) -> verifies stability & column alignment
+    var ws = List[Wide].with_capacity(400usize)
+    for i in 0usize..400usize {
+        let k = splitmix(&rng) & 15u64
+        let v = i.to_f64()
+        ws.push(Wide(
+            key: k,
+            orig: i,
+            f0: v,
+            f1: v + 1.0,
+            f2: v + 2.0,
+            f3: v + 3.0,
+            f4: v + 4.0,
+            f5: v + 5.0,
+            f6: v + 6.0,
+            f7: v + 7.0,
+        ))
+    }
+    ws.sort_by_key(fn(w) => w.key)
+    for i in 0usize..400usize {
+        let o = ws[i].orig.to_f64()
+        assert(ws[i].f0 == o && ws[i].f7 == o + 7.0)
+        if i > 0usize {
+            assert(ws[i - 1usize].key < ws[i].key || (ws[i - 1usize].key == ws[i].key && ws[i - 1usize].orig < ws[i].orig))
+        }
+    }
+
+    // 2. Reversed @soa List -> in-place column reverse path
+    var rev = List[Wide].with_capacity(300usize)
+    for i in 0usize..300usize {
+        let k = (299usize - i).to_u64()
+        let v = i.to_f64()
+        rev.push(Wide(key: k, orig: i, f0: v, f1: v, f2: v, f3: v, f4: v, f5: v, f6: v, f7: v))
+    }
+    rev.sort_by_key(fn(w) => w.key)
+    for i in 0usize..300usize {
+        assert(rev[i].key == i.to_u64())
+        assert(rev[i].orig == 299usize - i)
+        assert(rev[i].f7 == (299usize - i).to_f64())
+    }
+
+    // 3. @soa List with Drop String column sorted by non-primitive String key (driftsort path, stable)
+    var rows = List[NamedRow].new()
+    rows.push(NamedRow(tag: String.from_str("b"), score: 2.0, orig: 0usize))
+    rows.push(NamedRow(tag: String.from_str("a"), score: 1.0, orig: 1usize))
+    rows.push(NamedRow(tag: String.from_str("b"), score: 3.0, orig: 2usize))
+    rows.push(NamedRow(tag: String.from_str("a"), score: 4.0, orig: 3usize))
+    rows.sort_by_key(fn(r) => r.tag.copy())
+    assert(rows[0usize].orig == 1usize && rows[1usize].orig == 3usize)
+    assert(rows[2usize].orig == 0usize && rows[3usize].orig == 2usize)
+    assert(rows[0usize].tag.as_str() == "a" && rows[3usize].tag.as_str() == "b")
+
+    BlockingIo.new().println("soa-sort-ok")
+}
+"#,
+    )
+    .unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let build = Command::new(ksc)
+        .args(["build", ks_file.to_str().unwrap(), "-o", exe_file.to_str().unwrap()])
+        .output()
+        .expect("build soa_sort");
+    assert!(
+        build.status.success(),
+        "soa_sort build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&exe_file).output().expect("run soa_sort");
+    assert!(
+        run.status.success(),
+        "soa_sort run failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "soa-sort-ok");
+
+    // Verify `.sort()` / `.sort_by()` on @soa List are rejected with E0037 guiding to `sort_by_key`.
+    let bad_file = dir.join("soa_sort_bad.ks");
+    let bad_exe = dir.join("soa_sort_bad.exe");
+    std::fs::write(
+        &bad_file,
+        r#"
+@soa
+type P { x: f64, y: f64 }
+fn main() {
+    var ps = List[P].new()
+    ps.sort_by(fn(a: P, b: P) => a.x < b.x)
+}
+"#,
+    )
+    .unwrap();
+    let bad_out = Command::new(ksc)
+        .args(["build", bad_file.to_str().unwrap(), "-o", bad_exe.to_str().unwrap()])
+        .output()
+        .expect("build soa_sort_bad");
+    assert!(!bad_out.status.success(), "expected @soa sort_by to fail");
+    let stderr = String::from_utf8_lossy(&bad_out.stderr);
+    assert!(
+        stderr.contains("E0037") && stderr.contains("sort_by_key"),
+        "expected E0037 guiding to sort_by_key, got:\n{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

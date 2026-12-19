@@ -36,6 +36,9 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__mem_size_of"
             | "__mem_align_of"
             | "__ty_is_copy"
+            | "__ty_sort_kind"
+            | "__sort_key_encode"
+            | "__sort_dispatch_enabled"
             | "__mem_alloc_raw"
             | "__mem_dealloc_raw"
             | "__alloc_count"
@@ -428,6 +431,23 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let t = one_ty(self)?;
                 (HirCallee::Builtin(Builtin::TyIsCopy(t)), vec![], Ty::Bool)
             }
+            "__ty_sort_kind" => {
+                let t = one_ty(self)?;
+                (HirCallee::Builtin(Builtin::TySortKind(t)), vec![], Ty::I32)
+            }
+            "__sort_key_encode" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::SortKeyEncode(t.clone())),
+                    vec![(ParamConv::Let, t)],
+                    Ty::U64,
+                )
+            }
+            "__sort_dispatch_enabled" => (
+                HirCallee::Builtin(Builtin::SortDispatchEnabled),
+                vec![],
+                Ty::Bool,
+            ),
             "__mem_alloc_raw" => (
                 HirCallee::Builtin(Builtin::MemAllocRaw),
                 vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],

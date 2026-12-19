@@ -450,7 +450,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         match &expr.kind {
             HirExprKind::IntLit(v) => {
-                Ok(Some(self.ctx.i64_type().const_int(*v as u64, true).into()))
+                let it = self.lower_ty(&expr.ty).into_int_type();
+                Ok(Some(it.const_int(*v as u64, expr.ty.is_signed_int()).into()))
             }
             HirExprKind::U8Lit(v) => {
                 Ok(Some(self.ctx.i8_type().const_int(*v as u64, false).into()))
@@ -949,6 +950,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 BinOp::BitXor => self.builder.build_xor(lb, rb, "bxor").map_err(b_err)?.into(),
                 BinOp::Eq => self.builder.build_int_compare(IntPredicate::EQ, lb, rb, "eq").map_err(b_err)?.into(),
                 BinOp::Ne => self.builder.build_int_compare(IntPredicate::NE, lb, rb, "ne").map_err(b_err)?.into(),
+                BinOp::Lt => self.builder.build_int_compare(IntPredicate::ULT, lb, rb, "blt").map_err(b_err)?.into(),
+                BinOp::Le => self.builder.build_int_compare(IntPredicate::ULE, lb, rb, "ble").map_err(b_err)?.into(),
+                BinOp::Gt => self.builder.build_int_compare(IntPredicate::UGT, lb, rb, "bgt").map_err(b_err)?.into(),
+                BinOp::Ge => self.builder.build_int_compare(IntPredicate::UGE, lb, rb, "bge").map_err(b_err)?.into(),
                 _ => unreachable!(),
             }
         } else {

@@ -87,6 +87,32 @@ fn test_box_list_and_slices() {
 }
 ```
 
+## Sorting (`sort`, `sort_unstable`, `sort_by`, `sort_by_key`)
+
+- `List[T]` and `SliceMut[T]` provide stable `sort()` / `sort_by(cmp)` / `sort_by_key(key)` and unstable `sort_unstable()` / `sort_unstable_by(cmp)`.
+- `sort()` / `sort_unstable()` dispatch by element type at compile time (counting sort for `bool`/`u8`/`i8`/`u16`/`i16`, stable 11-bit LSD radix sort for 32/64-bit integers and floats, driftsort/ipnsort for small, already-sorted/reversed, and general inputs). `sort_by` always uses comparison sort.
+- Floating-point `sort()` / `sort_unstable()` on `f32`/`f64` use total order matching Rust's `f64::total_cmp` (`-NaN` < `-Inf` < finite negatives < `-0.0` < `+0.0` < finite positives < `+Inf` < `+NaN`, with `NaN` ordered by sign and payload).
+- `sort_by_key(key: fn(T) -> K)` is stable and computes `key(elem)` **exactly once per element** (unlike Rust's `slice::sort_by_key`, which recomputes it on every comparison), using radix sort for primitive keys and cached-key driftsort otherwise.
+
+```ks
+@test
+fn test_sorting() {
+    var nums = List[i64].new()
+    nums.push(30)
+    nums.push(-5)
+    nums.push(10)
+    nums.sort()
+    assert(nums[0usize] == -5 && nums[1usize] == 10 && nums[2usize] == 30)
+
+    var pairs = List[(u64, i64)].new()
+    pairs.push((2u64, 1))
+    pairs.push((1u64, 2))
+    pairs.push((2u64, 3))
+    pairs.sort_by_key(fn(p: (u64, i64)) => p.0)
+    assert(pairs[0usize].1 == 2 && pairs[1usize].1 == 1 && pairs[2usize].1 == 3)
+}
+```
+
 ## `String`, `Str`, `Bytes`, `Map[K, V]`, and `Set[T]`
 
 - `String` is an owned UTF-8 buffer; `Str` is a second-class UTF-8 view (`s.byte_len()`, `s.count_chars()`, `s.trim()`, `s[a..b]`). `Bytes` holds unvalidated bytes (`String.try_from_utf8(move b)`).

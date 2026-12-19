@@ -156,6 +156,15 @@ impl<'a> MonoContext<'a> {
                     }
                 }
             }
+            let mut m_args = Vec::with_capacity(m.def.generics.len());
+            for gp in &m.def.generics {
+                if let Some(ty) = subst.get(&gp.name) {
+                    m_args.push(ty.clone());
+                }
+            }
+            if m_args.len() == m.def.generics.len() {
+                self.check_trait_bounds(impl_mod, &m.def.generics, &m_args, span)?;
+            }
         }
         let mut params = Vec::with_capacity(m.def.params.len());
         for (i, p) in m.def.params.iter().enumerate() {

@@ -412,6 +412,133 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .const_int(u64::from(!self.hir.ty_needs_drop(ty)), false)
                     .into(),
             )),
+            Builtin::TySortKind(ty) => {
+                let kind: u64 = match ty {
+                    Ty::Bool => 1,
+                    Ty::U8 => 2,
+                    Ty::I8 => 3,
+                    Ty::U16 => 4,
+                    Ty::I16 => 5,
+                    Ty::U32 => 6,
+                    Ty::I32 => 7,
+                    Ty::U64 | Ty::Usize => 8,
+                    Ty::I64 | Ty::Isize => 9,
+                    Ty::F32 => 10,
+                    Ty::F64 => 11,
+                    _ => 0,
+                };
+                Ok(Some(self.ctx.i32_type().const_int(kind, false).into()))
+            }
+            Builtin::SortDispatchEnabled => Ok(Some(
+                self.ctx
+                    .bool_type()
+                    .const_int(u64::from(self.sort_dispatch), false)
+                    .into(),
+            )),
+            Builtin::SortKeyEncode(ty) => {
+                let HirArg::Value(v_e) = &args[0] else {
+                    unreachable!();
+                };
+                let val = self.lower_expr(v_e)?;
+                let encoded = match ty {
+                    Ty::Bool | Ty::U8 | Ty::U16 | Ty::U32 => self
+                        .builder
+                        .build_int_z_extend(val.unwrap().into_int_value(), i64_t, "ske.z")
+                        .map_err(b_err)?,
+                    Ty::U64 | Ty::Usize => val.unwrap().into_int_value(),
+                    Ty::I8 => {
+                        let iv = val.unwrap().into_int_value();
+                        let flipped = self
+                            .builder
+                            .build_xor(iv, self.ctx.i8_type().const_int(0x80, false), "ske.i8")
+                            .map_err(b_err)?;
+                        self.builder
+                            .build_int_z_extend(flipped, i64_t, "ske.i8z")
+                            .map_err(b_err)?
+                    }
+                    Ty::I16 => {
+                        let iv = val.unwrap().into_int_value();
+                        let flipped = self
+                            .builder
+                            .build_xor(iv, self.ctx.i16_type().const_int(0x8000, false), "ske.i16")
+                            .map_err(b_err)?;
+                        self.builder
+                            .build_int_z_extend(flipped, i64_t, "ske.i16z")
+                            .map_err(b_err)?
+                    }
+                    Ty::I32 => {
+                        let iv = val.unwrap().into_int_value();
+                        let flipped = self
+                            .builder
+                            .build_xor(
+                                iv,
+                                self.ctx.i32_type().const_int(0x8000_0000, false),
+                                "ske.i32",
+                            )
+                            .map_err(b_err)?;
+                        self.builder
+                            .build_int_z_extend(flipped, i64_t, "ske.i32z")
+                            .map_err(b_err)?
+                    }
+                    Ty::I64 | Ty::Isize => {
+                        let iv = val.unwrap().into_int_value();
+                        self.builder
+                            .build_xor(iv, i64_t.const_int(0x8000_0000_0000_0000, false), "ske.i64")
+                            .map_err(b_err)?
+                    }
+                    Ty::F32 => {
+                        let i32_t = self.ctx.i32_type();
+                        let bits = self
+                            .builder
+                            .build_bit_cast(val.unwrap().into_float_value(), i32_t, "ske.f32b")
+                            .map_err(b_err)?
+                            .into_int_value();
+                        let sign_mask = self
+                            .builder
+                            .build_right_shift(bits, i32_t.const_int(31, false), true, "ske.f32s")
+                            .map_err(b_err)?;
+                        let flip = self
+                            .builder
+                            .build_or(
+                                sign_mask,
+                                i32_t.const_int(0x8000_0000, false),
+                                "ske.f32f",
+                            )
+                            .map_err(b_err)?;
+                        let ord = self
+                            .builder
+                            .build_xor(bits, flip, "ske.f32o")
+                            .map_err(b_err)?;
+                        self.builder
+                            .build_int_z_extend(ord, i64_t, "ske.f32z")
+                            .map_err(b_err)?
+                    }
+                    Ty::F64 => {
+                        let bits = self
+                            .builder
+                            .build_bit_cast(val.unwrap().into_float_value(), i64_t, "ske.f64b")
+                            .map_err(b_err)?
+                            .into_int_value();
+                        let sign_mask = self
+                            .builder
+                            .build_right_shift(bits, i64_t.const_int(63, false), true, "ske.f64s")
+                            .map_err(b_err)?;
+                        let flip = self
+                            .builder
+                            .build_or(
+                                sign_mask,
+                                i64_t.const_int(0x8000_0000_0000_0000, false),
+                                "ske.f64f",
+                            )
+                            .map_err(b_err)?;
+                        self.builder
+                            .build_xor(bits, flip, "ske.f64o")
+                            .map_err(b_err)?
+                    }
+                    _ => i64_t.const_zero(),
+                };
+                Ok(Some(encoded.into()))
+            }
             Builtin::MemAllocRaw => {
                 let (HirArg::Value(s_e), HirArg::Value(a_e)) = (&args[0], &args[1]) else {
                     unreachable!();

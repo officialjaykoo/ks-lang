@@ -126,6 +126,7 @@ fn compile_file(
     emit_llvm: bool,
     test_mode: bool,
     count_allocs: bool,
+    sort_dispatch: bool,
     link_opts: &LinkOpts,
 ) -> Result<(), String> {
     let obj = exe.with_extension("o");
@@ -165,12 +166,13 @@ fn compile_file(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("ks_module");
-    let output = ks_codegen::emit_module_with_opts(
+    let output = ks_codegen::emit_module_with_sort_opts(
         &hir,
         mod_name,
         &obj,
         test_mode,
         test_mode || count_allocs,
+        sort_dispatch,
     )
     .map_err(|e| e.to_string())?;
     if emit_llvm {
@@ -196,6 +198,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut out: Option<PathBuf> = None;
     let mut emit_llvm = false;
     let mut count_allocs = false;
+    let mut sort_dispatch = true;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -205,6 +208,7 @@ fn build(args: &[String]) -> Result<(), String> {
             "-l" => link_opts.libs.push(it.next().ok_or("`-l` needs a library name")?.clone()),
             "--emit-llvm" => emit_llvm = true,
             "--count-allocs" => count_allocs = true,
+            "--no-sort-dispatch" => sort_dispatch = false,
             s if s.starts_with("-L") => link_opts.lib_dirs.push(s[2..].to_string()),
             s if s.starts_with("-l") => link_opts.libs.push(s[2..].to_string()),
             s if s.starts_with('-') => return Err(format!("unknown flag `{s}`")),
@@ -225,12 +229,13 @@ fn build(args: &[String]) -> Result<(), String> {
             input.with_extension("")
         }
     });
-    compile_file(&input, &exe, emit_llvm, false, count_allocs, &link_opts)
+    compile_file(&input, &exe, emit_llvm, false, count_allocs, sort_dispatch, &link_opts)
 }
 
 fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut count_allocs = false;
+    let mut sort_dispatch = true;
     let mut link_opts = LinkOpts::default();
     let mut prog_args: Vec<String> = Vec::new();
     let mut i = 0;
@@ -243,6 +248,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             && !arg.starts_with("-L")
             && !arg.starts_with("-l")
             && arg != "--count-allocs"
+            && arg != "--no-sort-dispatch"
         {
             prog_args.extend_from_slice(&args[i..]);
             break;
@@ -250,6 +256,9 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
         match arg {
             "--count-allocs" => {
                 count_allocs = true;
+            }
+            "--no-sort-dispatch" => {
+                sort_dispatch = false;
             }
             "-L" => {
                 i += 1;
@@ -275,7 +284,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let tmp_dir = env::temp_dir().join(format!("ksc_run_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "prog.exe" } else { "prog" });
-    compile_file(&input, &exe, false, false, count_allocs, &link_opts)?;
+    compile_file(&input, &exe, false, false, count_allocs, sort_dispatch, &link_opts)?;
     let status = Command::new(&exe)
         .args(&prog_args)
         .status()
@@ -311,7 +320,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let tmp_dir = env::temp_dir().join(format!("ksc_test_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "tests.exe" } else { "tests" });
-    compile_file(&input, &exe, false, true, true, &link_opts)?;
+    compile_file(&input, &exe, false, true, true, true, &link_opts)?;
     let status = Command::new(&exe)
         .status()
         .map_err(|e| format!("running tests {}: {e}", exe.display()))?;

@@ -620,9 +620,7 @@ fn main() {
 
 #[test]
 fn std_sort_randomized_hardening_all_sizes_and_patterns() {
-    let out = run_ks(
-        "std_sort_hardening",
-        r#"
+    let src = r#"
 type Item {
     key: i64,
     orig: i64,
@@ -674,38 +672,45 @@ fn verify_case(base: List[i64], do_ref: bool) {
     }
 }
 
-fn test_size(n: usize, inout rng: u64, do_ref: bool) {
+fn test_size(io: BlockingIo, n: usize, inout rng: u64, do_ref: bool) {
     // Pattern 0: random
+    io.println(f"case i64 n={n} pattern=random".to_string().as_str())
     var p0 = List[i64].with_capacity(n)
     for _ in 0..n { p0.push((splitmix(&rng) % 10000u64).wrapping_to_i64() - 5000) }
     verify_case(p0, do_ref)
 
     // Pattern 1: sorted
+    io.println(f"case i64 n={n} pattern=sorted".to_string().as_str())
     var p1 = List[i64].with_capacity(n)
     for i in 0..n { p1.push(i.to_i64()) }
     verify_case(p1, do_ref)
 
     // Pattern 2: reversed
+    io.println(f"case i64 n={n} pattern=reversed".to_string().as_str())
     var p2 = List[i64].with_capacity(n)
     for i in 0..n { p2.push((n - i).to_i64()) }
     verify_case(p2, do_ref)
 
     // Pattern 3: all-equal
+    io.println(f"case i64 n={n} pattern=all-equal".to_string().as_str())
     var p3 = List[i64].with_capacity(n)
     for _ in 0..n { p3.push(42) }
     verify_case(p3, do_ref)
 
     // Pattern 4: few distinct (% 5)
+    io.println(f"case i64 n={n} pattern=few-5".to_string().as_str())
     var p4 = List[i64].with_capacity(n)
     for _ in 0..n { p4.push((splitmix(&rng) % 5u64).wrapping_to_i64()) }
     verify_case(p4, do_ref)
 
     // Pattern 5: sawtooth (i % 17)
+    io.println(f"case i64 n={n} pattern=sawtooth-17".to_string().as_str())
     var p5 = List[i64].with_capacity(n)
     for i in 0..n { p5.push((i % 17usize).to_i64()) }
     verify_case(p5, do_ref)
 
     // Stability check for `sort_by`
+    io.println(f"case Item n={n} pattern=sort_by-stability".to_string().as_str())
     var items = List[Item].with_capacity(n)
     for i in 0..n {
         items.push(Item(key: (splitmix(&rng) % 7u64).wrapping_to_i64(), orig: i.to_i64()))
@@ -724,10 +729,11 @@ fn test_size(n: usize, inout rng: u64, do_ref: bool) {
 }
 
 fn main() {
+    let io = BlockingIo.new()
     var rng: u64 = 0xCAFEBABE12345678u64
     // Exhaustive sizes 0..=130 (covers 0, 1, 24, 64, 128 and every boundary around them)
     for sz in 0usize..131usize {
-        test_size(sz, &rng, true)
+        test_size(io, sz, &rng, true)
     }
     // Larger sizes around block boundaries (128, 192, 256, 384, 512, 1024)
     let big: Array[usize, 12] = [
@@ -735,11 +741,297 @@ fn main() {
         256usize, 257usize, 384usize, 511usize, 512usize, 1024usize,
     ]
     for k in 0..12 {
-        test_size(big[k], &rng, big[k] <= 257usize)
+        test_size(io, big[k], &rng, big[k] <= 257usize)
     }
-    BlockingIo.new().println("hardening-ok")
+    io.println("hardening-ok")
 }
-"#,
+"#;
+    let out = run_ks("std_sort_hardening", src);
+    assert!(
+        out.trim().ends_with("hardening-ok"),
+        "expected hardening-ok, got:\n{out}"
     );
-    assert_eq!(out.trim(), "hardening-ok");
+
+    // Also run the exact same hardening suite with `--no-sort-dispatch` (driftsort/ipnsort only)
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let dir = std::env::temp_dir().join(format!("ks_sort_hard_nodisp_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_path = dir.join("main.ks");
+    std::fs::write(&src_path, src).unwrap();
+    let out_nodisp = Command::new(ksc)
+        .args(["run", "--no-sort-dispatch", src_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out_nodisp.status.success(),
+        "hardening --no-sort-dispatch failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out_nodisp.stdout),
+        String::from_utf8_lossy(&out_nodisp.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_nodisp.stdout)
+            .trim()
+            .ends_with("hardening-ok")
+    );
+}
+
+#[test]
+fn std_sort_type_dispatch_floats_and_sort_by_key() {
+    let src = r#"
+type Rec {
+    k: u64,
+    orig: usize,
+}
+
+type StrRec {
+    tag: String,
+    orig: usize,
+}
+
+fn f32_bits(x: f32) -> u32 {
+    var v = x
+    unsafe { ptr_of(&v).cast[u32]().read() }
+}
+
+fn f32_from_bits(b: u32) -> f32 {
+    var v = b
+    unsafe { ptr_of(&v).cast[f32]().read() }
+}
+
+fn f64_bits(x: f64) -> u64 {
+    var v = x
+    unsafe { ptr_of(&v).cast[u64]().read() }
+}
+
+fn f64_from_bits(b: u64) -> f64 {
+    var v = b
+    unsafe { ptr_of(&v).cast[f64]().read() }
+}
+
+fn splitmix(inout s: u64) -> u64 {
+    s = s + 0x9E3779B97F4A7C15u64
+    var z = s
+    z = (z ^ (z >> 30u64)) * 0xBF58476D1CE4E5B9u64
+    z = (z ^ (z >> 27u64)) * 0x94D049BB133111EBu64
+    z ^ (z >> 31u64)
+}
+
+fn main() {
+    var rng: u64 = 0x1122334455667788u64
+
+    // 1. Counting sort: bool (n = 128)
+    var bs = List[bool].with_capacity(128usize)
+    var false_cnt: usize = 0usize
+    for _ in 0..128 {
+        let b = (splitmix(&rng) & 1u64) == 1u64
+        if !b { false_cnt += 1usize }
+        bs.push(b)
+    }
+    bs.sort()
+    for i in 0usize..128usize {
+        assert(bs[i] == (i >= false_cnt))
+    }
+
+    // 2. Counting sort: u8 & i8 (n = 300, negative values)
+    var u8s = List[u8].with_capacity(300usize)
+    var i8s = List[i8].with_capacity(300usize)
+    for _ in 0..300 {
+        let r = splitmix(&rng)
+        u8s.push(r.wrapping_to_u8())
+        i8s.push(r.wrapping_to_i8())
+    }
+    u8s.sort()
+    i8s.sort()
+    for i in 1usize..300usize {
+        assert(u8s[i - 1usize] <= u8s[i])
+        assert(i8s[i - 1usize] <= i8s[i])
+    }
+
+    // 3. Counting sort: u16 & i16 (n = 4200, above 4096 threshold, negative values)
+    var u16s = List[u16].with_capacity(4200usize)
+    var i16s = List[i16].with_capacity(4200usize)
+    for _ in 0..4200 {
+        let r = splitmix(&rng)
+        u16s.push(r.wrapping_to_u16())
+        i16s.push(r.wrapping_to_i16())
+    }
+    u16s.sort()
+    i16s.sort()
+    for i in 1usize..4200usize {
+        assert(u16s[i - 1usize] <= u16s[i])
+        assert(i16s[i - 1usize] <= i16s[i])
+    }
+
+    // 4. Radix sort: u32, i32, u64, i64, usize, isize (n = 400, above 256 threshold)
+    var u32s = List[u32].with_capacity(400usize)
+    var i32s = List[i32].with_capacity(400usize)
+    var u64s = List[u64].with_capacity(400usize)
+    var i64s = List[i64].with_capacity(400usize)
+    var uszs = List[usize].with_capacity(400usize)
+    var iszs = List[isize].with_capacity(400usize)
+    for _ in 0..400 {
+        let r = splitmix(&rng)
+        u32s.push(r.wrapping_to_u32())
+        i32s.push(r.wrapping_to_i32())
+        u64s.push(r)
+        i64s.push(r.wrapping_to_i64())
+        uszs.push(r.to_usize())
+        iszs.push(r.wrapping_to_isize())
+    }
+    u32s.sort()
+    i32s.sort()
+    u64s.sort()
+    i64s.sort()
+    uszs.sort()
+    iszs.sort()
+    for i in 1usize..400usize {
+        assert(u32s[i - 1usize] <= u32s[i])
+        assert(i32s[i - 1usize] <= i32s[i])
+        assert(u64s[i - 1usize] <= u64s[i])
+        assert(i64s[i - 1usize] <= i64s[i])
+        assert(uszs[i - 1usize] <= uszs[i])
+        assert(iszs[i - 1usize] <= iszs[i])
+    }
+
+    // 5. Float total_cmp order: f32 and f64 (including -NaN payloads, -Inf, -1.0, -0.0, +0.0, +1.0, +Inf, +NaN payloads)
+    // Test both small (comparison path) and n = 300 (radix path).
+    var fs = List[f64].with_capacity(300usize)
+    let neg_nan_big = f64_from_bits(0xFFF8000000000002u64)
+    let neg_nan_sml = f64_from_bits(0xFFF8000000000001u64)
+    let neg_inf     = f64_from_bits(0xFFF0000000000000u64)
+    let neg_zero    = f64_from_bits(0x8000000000000000u64)
+    let pos_zero    = f64_from_bits(0x0000000000000000u64)
+    let pos_inf     = f64_from_bits(0x7FF0000000000000u64)
+    let pos_nan_sml = f64_from_bits(0x7FF8000000000001u64)
+    let pos_nan_big = f64_from_bits(0x7FF8000000000002u64)
+
+    fs.push(pos_nan_big)
+    fs.push(pos_zero)
+    fs.push(neg_zero)
+    fs.push(neg_nan_sml)
+    fs.push(pos_inf)
+    fs.push(neg_inf)
+    fs.push(pos_nan_sml)
+    fs.push(neg_nan_big)
+    fs.push(1.5)
+    fs.push(-1.5)
+    for i in 0..290 {
+        let v = (i.to_f64() - 145.0) * 0.25
+        if v != 0.0 {
+            fs.push(v)
+        } else {
+            fs.push(2.25)
+        }
+    }
+    fs.sort()
+    assert(f64_bits(fs[0usize]) == f64_bits(neg_nan_big))
+    assert(f64_bits(fs[1usize]) == f64_bits(neg_nan_sml))
+    assert(f64_bits(fs[2usize]) == f64_bits(neg_inf))
+    assert(f64_bits(fs[297usize]) == f64_bits(pos_inf))
+    assert(f64_bits(fs[298usize]) == f64_bits(pos_nan_sml))
+    assert(f64_bits(fs[299usize]) == f64_bits(pos_nan_big))
+    // Verify -0.0 comes strictly before +0.0
+    var idx_nz: usize = 0usize
+    var idx_pz: usize = 0usize
+    for i in 0usize..300usize {
+        let b = f64_bits(fs[i])
+        if b == 0x8000000000000000u64 { idx_nz = i }
+        if b == 0x0000000000000000u64 { idx_pz = i }
+    }
+    assert(idx_nz + 1usize == idx_pz)
+
+    // Small f32 list (comparison path) must also use total_cmp order
+    var f32s = List[f32].new()
+    let f32_nz = f32_from_bits(0x80000000u32)
+    let f32_pz = f32_from_bits(0x00000000u32)
+    let f32_nn = f32_from_bits(0xFFC00001u32)
+    let f32_pn = f32_from_bits(0x7FC00001u32)
+    f32s.push(f32_pn)
+    f32s.push(f32_pz)
+    f32s.push(f32_nz)
+    f32s.push(f32_nn)
+    f32s.sort()
+    assert(f32_bits(f32s[0usize]) == 0xFFC00001u32)
+    assert(f32_bits(f32s[1usize]) == 0x80000000u32)
+    assert(f32_bits(f32s[2usize]) == 0x00000000u32)
+    assert(f32_bits(f32s[3usize]) == 0x7FC00001u32)
+
+    // 6. `sort_by_key` (primitive key -> radix path for n=400): stable + key called ONCE per element
+    var recs = List[Rec].with_capacity(400usize)
+    for i in 0usize..400usize {
+        recs.push(Rec(k: splitmix(&rng) & 15u64, orig: i))
+    }
+    var key_calls: usize = 0usize
+    recs.sort_by_key(fn[&key_calls](r: Rec) -> u64 {
+        key_calls += 1usize
+        r.k
+    })
+    assert(key_calls == 400usize)
+    for i in 1usize..400usize {
+        let prev = recs[i - 1usize]
+        let cur = recs[i]
+        assert(prev.k < cur.k || (prev.k == cur.k && prev.orig < cur.orig))
+    }
+
+    // 7. `sort_by_key` (non-primitive String key -> cached driftsort): stable + key called ONCE per element
+    var srecs = List[StrRec].new()
+    srecs.push(StrRec(tag: String.from_str("b"), orig: 0usize))
+    srecs.push(StrRec(tag: String.from_str("a"), orig: 1usize))
+    srecs.push(StrRec(tag: String.from_str("b"), orig: 2usize))
+    srecs.push(StrRec(tag: String.from_str("a"), orig: 3usize))
+    var skey_calls: usize = 0usize
+    {
+        var sm = srecs.as_slice_mut()
+        sm.sort_by_key(fn[&skey_calls](r: StrRec) -> String {
+            skey_calls += 1usize
+            r.tag.copy()
+        })
+    }
+    assert(skey_calls == 4usize)
+    assert(srecs[0usize].orig == 1usize && srecs[1usize].orig == 3usize)
+    assert(srecs[2usize].orig == 0usize && srecs[3usize].orig == 2usize)
+
+    // 8. `sort_by` with user comparator NEVER takes the radix path (custom descending order + call count)
+    var desc = List[u64].with_capacity(400usize)
+    for _ in 0..400 {
+        desc.push(splitmix(&rng))
+    }
+    var cmp_calls: usize = 0usize
+    desc.sort_by(fn[&cmp_calls](a: u64, b: u64) -> bool {
+        cmp_calls += 1usize
+        a > b
+    })
+    assert(cmp_calls > 400usize)
+    for i in 1usize..400usize {
+        assert(desc[i - 1usize] >= desc[i])
+    }
+
+    BlockingIo.new().println("dispatch-ok")
+}
+"#;
+    // Run with default type-dispatch ON
+    let out_disp = run_ks("sort_dispatch_on", src);
+    assert_eq!(out_disp.trim(), "dispatch-ok");
+
+    // Also verify `--no-sort-dispatch` builds and produces identical results
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let dir = std::env::temp_dir().join(format!("ks_sort_nodisp_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_path = dir.join("main.ks");
+    std::fs::write(&src_path, src).unwrap();
+    let out_nodisp = Command::new(ksc)
+        .args(["run", "--no-sort-dispatch", src_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out_nodisp.status.success(),
+        "--no-sort-dispatch failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out_nodisp.stdout),
+        String::from_utf8_lossy(&out_nodisp.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out_nodisp.stdout).trim(), "dispatch-ok");
 }
