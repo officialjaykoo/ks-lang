@@ -147,10 +147,12 @@ pub(super) fn register_module_items<'a>(
                     ));
                 }
                 let key = (mod_id, ef.name.clone());
-                if mono.fn_defs.contains_key(&key) || mono.extern_fn_defs.contains_key(&key) {
+                if mono.fn_defs.contains_key(&key) {
                     return Err(err(format!("duplicate function `{}`", ef.name), ef.span));
                 }
-                mono.extern_fn_defs.insert(key, (is_pub, ef));
+                // Identical duplicate `extern "C" fn` declarations are allowed; conflicting
+                // signatures are checked in `check_and_instantiate_extern_fn_def` (E0038).
+                mono.extern_fn_defs.entry(key).or_insert((is_pub, ef));
             }
             ItemKind::ComptimeConst { name, .. } => {
                 let key = (mod_id, name.clone());
@@ -285,7 +287,7 @@ pub(super) fn seed_concrete_roots<'a>(
                 mono.instantiate_fn(mod_id, &f.name, Vec::new(), f.span)?;
             }
             ItemKind::ExternFn(ef) => {
-                mono.instantiate_extern_fn(mod_id, &ef.name, ef.span)?;
+                mono.check_and_instantiate_extern_fn_def(mod_id, ef)?;
             }
             ItemKind::Impl(imp) if imp.generics.is_empty() => {
                 let target_key = mono.resolve_target_key(

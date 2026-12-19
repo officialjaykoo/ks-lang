@@ -41,3 +41,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0035](E0035.md) | Region escape or invalid region allocation |
 | [E0036](E0036.md) | Vector loop (`vector for`) cannot be vectorized |
 | [E0037](E0037.md) | Invalid `@soa` attribute or contiguous view |
+| [E0038](E0038.md) | Conflicting extern declaration |

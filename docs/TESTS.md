@@ -9,7 +9,7 @@ Run only the tests related to your change: `cargo test -p ksc --test <name>`.
 - `comptime.rs` — `comptime` HIR interpreter, `comptime let`/`comptime { ... }`, `[comptime N: usize]` generics, parameter specialization IR, and purity/limit rejections (`E0029`/`E0030`).
 - `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all 21 chapters in `docs/guide/`.
 - `enums_methods_moves.rs` — `enum`/`match` exhaustiveness (including qualified variants and tuples), `impl`/methods (`self`/`inout self`/`move self`), move checking, and `ksc test`.
-- `error_pages.rs` — Verifies `docs/errors/E0001.md`–`E0037.md` and `docs/errors/README.md` match `diag.rs` and that every page's `bad`/`good` examples fail/pass with the exact code.
+- `error_pages.rs` — Verifies `docs/errors/E0001.md`–`E0038.md` and `docs/errors/README.md` match `diag.rs` and that every page's `bad`/`good` examples fail/pass with the exact code.
 - `fmt_and_derive.rs` — `Show`/`Debug` traits, compile-time `f"..."` format strings (`E0027`), `@derive(...)` (`E0028`), and `env.args()` / `io.args()`.
 - `generics_option_result.rs` — Monomorphized generics (`type`, `enum`, `fn`, `impl`), `Option[T]`/`Result[T, E]`, postfix `?`, and tuples.
 - `heap_and_alias.rs` — `Drop`/drop flags/`defer`/`errdefer`, `Box`/`List`/`Bytes`/`String`/`Map`/`Set`/`Slice`, short-circuit `&&`/`||`, zero-copy nested `List` indexing, pointer provenance, and scoped `!alias.scope`/`!noalias` IR.
@@ -26,6 +26,6 @@ Run only the tests related to your change: `cargo test -p ksc --test <name>`.
 - `soa.rs` — `@soa` `List[T]` struct-of-arrays layout, per-field `!alias.scope`/`!noalias` IR, gather/scatter and virtual iterator projections, and `E0037` rejections.
 - `threads_and_sync.rs` — `thread_spawn`, `thread_scope`, `Sendable`/`Sync` (`E0033`), `Mutex`/`RwLock` (including `with_mut`), and `Atomic*` operations.
 - `traits.rs` — `trait` declarations, default methods, associated types, generic bounds, operator traits (`Add`..`Ord`), coherence (`E0017`), and orphan rule (`E0018`).
-- `unsafe_ffi.rs` — `unsafe` blocks/fns (`E0031`), raw `*T`, `extern "C" fn`, `@c`, `@export`, C callbacks (`E0032`), `CString`, and `noalias` suppression at FFI boundaries.
+- `unsafe_ffi.rs` — `unsafe` blocks/fns (`E0031`), raw `*T`, `extern "C" fn`, `@c`, `@export`, C callbacks (`E0032`), conflicting `extern` declarations (`E0038`), `CString`, and `noalias` suppression at FFI boundaries.
 - `value_semantics_nbody.rs` — Immutable `let`, call-site `&` `inout` mark, exclusivity checks, basic struct/loop execution, and `nbody` reference parity.
 - `vector_for.rs` — `vector for` SPMD `<W x T>` IR (default and explicit widths), lane-masked `if`/`while` trap safety, unaligned/odd slices, and `E0036` rejections.

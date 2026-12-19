@@ -512,3 +512,54 @@ fn main() {}
         "E0032",
     );
 }
+
+#[test]
+fn extern_declaration_mismatch_and_identical_duplicate() {
+    // Runtime symbol mismatch (`clock` is declared internally as `() -> i64`).
+    expect_err(
+        "extern_clock_i32_mismatch",
+        r#"
+extern "C" fn clock() -> i32
+fn main() {}
+"#,
+        "E0038",
+    );
+    // Runtime symbol mismatch (`strlen` is declared internally as `(ptr) -> i64`).
+    expect_err(
+        "extern_strlen_i32_mismatch",
+        r#"
+extern "C" fn strlen(s: *u8) -> i32
+fn main() {}
+"#,
+        "E0038",
+    );
+    // Runtime variadic symbol mismatch (`printf`).
+    expect_err(
+        "extern_printf_variadic_mismatch",
+        r#"
+extern "C" fn printf(fmt: *u8) -> i32
+fn main() {}
+"#,
+        "E0038",
+    );
+    // Conflicting duplicate user extern declarations.
+    expect_err(
+        "extern_user_conflict",
+        r#"
+extern "C" fn my_c_sym(x: i32) -> i32
+extern "C" fn my_c_sym(x: i64) -> i32
+fn main() {}
+"#,
+        "E0038",
+    );
+
+    // Identical duplicate extern declarations and runtime-matching `clock() -> i64` are accepted.
+    let ok_src = r#"
+extern "C" fn clock() -> i64
+extern "C" fn my_c_sym(x: i32) -> i32
+extern "C" fn my_c_sym(x: i32) -> i32
+fn main() {}
+"#;
+    let ast = ks_syntax::parse(ok_src).expect("parse ok extern decls");
+    ks_sema::check_module(&ast).expect("identical duplicate and runtime-matching extern should pass");
+}

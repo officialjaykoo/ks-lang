@@ -123,6 +123,8 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0031", Some("wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`".into()))
     } else if msg.contains("`@soa`") {
         ("E0037", Some("`@soa` is supported on non-`@c`, non-empty `type` structs; `@soa` `List[T]` stores one array per field and does not support contiguous slice/pointer views".into()))
+    } else if msg.contains("conflicting extern declaration") {
+        ("E0038", Some("match the existing or compiler runtime C ABI signature for this symbol".into()))
     } else if msg.contains("FFI error:") || msg.contains("`@c`") || msg.contains("`@export`") || msg.contains("`@link`") {
         ("E0032", Some("use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`".into()))
     } else if msg.contains("closure") || msg.contains("Box[fn") {

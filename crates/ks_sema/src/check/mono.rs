@@ -77,6 +77,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) extern_fn_defs: HashMap<(usize, String), (bool, &'a ExternFnDef)>,
     pub(super) extern_fns: Vec<HirExternFn>,
     pub(super) extern_fn_insts: HashMap<(usize, String), usize>,
+    pub(super) extern_symbol_sigs: HashMap<String, (Vec<Ty>, Ty)>,
     pub(super) link_libs: Vec<String>,
     pub(super) c_abi_fns: HashSet<usize>,
     pub(super) uses_par_pool: bool,
@@ -120,6 +121,7 @@ impl<'a> MonoContext<'a> {
             extern_fn_defs: HashMap::new(),
             extern_fns: Vec::new(),
             extern_fn_insts: HashMap::new(),
+            extern_symbol_sigs: HashMap::new(),
             link_libs: Vec::new(),
             c_abi_fns: HashSet::new(),
             uses_par_pool: false,
@@ -861,6 +863,112 @@ impl<'a> MonoContext<'a> {
         }
     }
 
+    fn format_extern_sig(&self, params: &[Ty], ret_ty: &Ty) -> String {
+        let ps: Vec<String> = params
+            .iter()
+            .map(|t| t.display(&self.structs, &self.enums))
+            .collect();
+        format!("({}) -> {}", ps.join(", "), ret_ty.display(&self.structs, &self.enums))
+    }
+
+    pub(super) fn check_and_instantiate_extern_fn_def(
+        &mut self,
+        mod_id: usize,
+        def: &'a ExternFnDef,
+    ) -> Result<usize, SemaError> {
+        let name = def.name.as_str();
+        let empty = HashMap::new();
+        let mut params = Vec::with_capacity(def.params.len());
+        for p in &def.params {
+            let ty = self.resolve_type(mod_id, &p.ty, &empty)?;
+            self.check_c_abi_type(
+                &ty,
+                false,
+                false,
+                &format!("extern \"C\" fn `{name}` parameter `{}`", p.name),
+                p.span,
+            )?;
+            params.push(ty);
+        }
+        let ret_ty = match &def.ret_ty {
+            Some(t) => {
+                let rt = self.resolve_type(mod_id, t, &empty)?;
+                self.check_c_abi_type(
+                    &rt,
+                    true,
+                    false,
+                    &format!("extern \"C\" fn `{name}` return type"),
+                    t.span,
+                )?;
+                rt
+            }
+            None => Ty::Unit,
+        };
+
+        // Check against compiler/runtime-declared C symbols (LLVM ABI level).
+        if let Some(rt_sig) = runtime_extern_sig(name) {
+            let decl_str = self.format_extern_sig(&params, &ret_ty);
+            match rt_sig {
+                RuntimeExternSig::Variadic(rt_desc) => {
+                    return Err(err(
+                        format!(
+                            "conflicting extern declaration for `{name}`: declared `{decl_str}`, but compiler runtime declares variadic `{rt_desc}`"
+                        ),
+                        def.span,
+                    ));
+                }
+                RuntimeExternSig::Fixed { params: rt_params, ret: rt_ret, desc: rt_desc } => {
+                    let abi_params: Vec<CAbiTy> = params
+                        .iter()
+                        .filter_map(ty_to_c_abi)
+                        .collect();
+                    let abi_ret = ty_to_c_abi(&ret_ty);
+                    if abi_params.len() != params.len()
+                        || abi_params.as_slice() != rt_params
+                        || abi_ret != Some(rt_ret)
+                    {
+                        return Err(err(
+                            format!(
+                                "conflicting extern declaration for `{name}`: declared `{decl_str}`, but compiler runtime declares `{rt_desc}`"
+                            ),
+                            def.span,
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Check against any earlier user `extern "C" fn` declaration of the same symbol.
+        if let Some((prev_params, prev_ret)) = self.extern_symbol_sigs.get(name) {
+            if prev_params != &params || prev_ret != &ret_ty {
+                let decl_str = self.format_extern_sig(&params, &ret_ty);
+                let prev_str = self.format_extern_sig(prev_params, prev_ret);
+                return Err(err(
+                    format!(
+                        "conflicting extern declaration for `{name}`: declared `{decl_str}`, previously declared as `{prev_str}`"
+                    ),
+                    def.span,
+                ));
+            }
+        } else {
+            self.extern_symbol_sigs
+                .insert(def.name.clone(), (params.clone(), ret_ty.clone()));
+        }
+
+        let key = (mod_id, def.name.clone());
+        if let Some(&id) = self.extern_fn_insts.get(&key) {
+            return Ok(id);
+        }
+        let id = self.extern_fns.len();
+        self.extern_fns.push(HirExternFn {
+            name: def.name.clone(),
+            params,
+            ret_ty,
+        });
+        self.extern_fn_insts.insert(key, id);
+        Ok(id)
+    }
+
     pub(super) fn instantiate_extern_fn(
         &mut self,
         mod_id: usize,
@@ -875,29 +983,7 @@ impl<'a> MonoContext<'a> {
             .extern_fn_defs
             .get(&key)
             .ok_or_else(|| err(format!("undefined extern function `{name}`"), span))?;
-        let empty = HashMap::new();
-        let mut params = Vec::with_capacity(def.params.len());
-        for p in &def.params {
-            let ty = self.resolve_type(mod_id, &p.ty, &empty)?;
-            self.check_c_abi_type(&ty, false, false, &format!("extern \"C\" fn `{name}` parameter `{}`", p.name), p.span)?;
-            params.push(ty);
-        }
-        let ret_ty = match &def.ret_ty {
-            Some(t) => {
-                let rt = self.resolve_type(mod_id, t, &empty)?;
-                self.check_c_abi_type(&rt, true, false, &format!("extern \"C\" fn `{name}` return type"), t.span)?;
-                rt
-            }
-            None => Ty::Unit,
-        };
-        let id = self.extern_fns.len();
-        self.extern_fns.push(HirExternFn {
-            name: def.name.clone(),
-            params,
-            ret_ty,
-        });
-        self.extern_fn_insts.insert(key, id);
-        Ok(id)
+        self.check_and_instantiate_extern_fn_def(mod_id, def)
     }
 
     pub(super) fn instantiate_fn_with_comptime(
@@ -1206,4 +1292,107 @@ impl<'a> MonoContext<'a> {
             _ => {}
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CAbiTy {
+    Void,
+    I1,
+    I8,
+    I16,
+    I32,
+    I64,
+    I128,
+    F32,
+    F64,
+    Ptr,
+}
+
+fn ty_to_c_abi(ty: &Ty) -> Option<CAbiTy> {
+    Some(match ty {
+        Ty::Unit => CAbiTy::Void,
+        Ty::Bool => CAbiTy::I1,
+        Ty::I8 | Ty::U8 => CAbiTy::I8,
+        Ty::I16 | Ty::U16 => CAbiTy::I16,
+        Ty::I32 | Ty::U32 | Ty::Char => CAbiTy::I32,
+        Ty::I64 | Ty::U64 | Ty::Isize | Ty::Usize => CAbiTy::I64,
+        Ty::I128 | Ty::U128 => CAbiTy::I128,
+        Ty::F32 => CAbiTy::F32,
+        Ty::F64 => CAbiTy::F64,
+        Ty::Ptr(_) | Ty::CFn { .. } => CAbiTy::Ptr,
+        _ => return None,
+    })
+}
+
+enum RuntimeExternSig {
+    Variadic(&'static str),
+    Fixed {
+        params: &'static [CAbiTy],
+        ret: CAbiTy,
+        desc: &'static str,
+    },
+}
+
+/// Returns the LLVM C ABI signature of symbols declared internally by `ks_codegen`.
+fn runtime_extern_sig(name: &str) -> Option<RuntimeExternSig> {
+    use CAbiTy::*;
+    use RuntimeExternSig::*;
+    Some(match name {
+        "printf" => Variadic("printf(ptr, ...) -> i32"),
+        "snprintf" => Variadic("snprintf(ptr, i64, ptr, ...) -> i32"),
+        "clock" => Fixed { params: &[], ret: I64, desc: "clock() -> i64" },
+        "time" => Fixed { params: &[Ptr], ret: I64, desc: "time(*u8) -> i64" },
+        "strlen" => Fixed { params: &[Ptr], ret: I64, desc: "strlen(*u8) -> usize" },
+        "fopen" => Fixed { params: &[Ptr, Ptr], ret: Ptr, desc: "fopen(*u8, *u8) -> *u8" },
+        "fwrite" => Fixed {
+            params: &[Ptr, I64, I64, Ptr],
+            ret: I64,
+            desc: "fwrite(*u8, usize, usize, *u8) -> usize",
+        },
+        "fread" => Fixed {
+            params: &[Ptr, I64, I64, Ptr],
+            ret: I64,
+            desc: "fread(*u8, usize, usize, *u8) -> usize",
+        },
+        "fseek" => Fixed {
+            params: &[Ptr, I64, I32],
+            ret: I32,
+            desc: "fseek(*u8, i64, i32) -> i32",
+        },
+        "ftell" => Fixed { params: &[Ptr], ret: I64, desc: "ftell(*u8) -> i64" },
+        "fclose" => Fixed { params: &[Ptr], ret: I32, desc: "fclose(*u8) -> i32" },
+        "malloc" => Fixed { params: &[I64], ret: Ptr, desc: "malloc(usize) -> *u8" },
+        "realloc" => Fixed { params: &[Ptr, I64], ret: Ptr, desc: "realloc(*u8, usize) -> *u8" },
+        "free" => Fixed { params: &[Ptr], ret: Void, desc: "free(*u8) -> ()" },
+        "getchar" => Fixed { params: &[], ret: I32, desc: "getchar() -> i32" },
+        #[cfg(windows)]
+        "_write" => Fixed { params: &[I32, Ptr, I32], ret: I32, desc: "_write(i32, *u8, i32) -> i32" },
+        #[cfg(not(windows))]
+        "write" => Fixed { params: &[I32, Ptr, I64], ret: I64, desc: "write(i32, *u8, usize) -> isize" },
+        #[cfg(windows)]
+        "_setmode" => Fixed { params: &[I32, I32], ret: I32, desc: "_setmode(i32, i32) -> i32" },
+        "__ks_alloc" => Fixed { params: &[I64, I64], ret: Ptr, desc: "__ks_alloc(usize, usize) -> *u8" },
+        "__ks_dealloc" => Fixed { params: &[Ptr, I64, I64], ret: Void, desc: "__ks_dealloc(*u8, usize, usize) -> ()" },
+        "__ks_realloc" => Fixed {
+            params: &[Ptr, I64, I64, I64],
+            ret: Ptr,
+            desc: "__ks_realloc(*u8, usize, usize, usize) -> *u8",
+        },
+        "__ks_pool_set_threads" => Fixed { params: &[I64], ret: Void, desc: "__ks_pool_set_threads(i64) -> ()" },
+        "__ks_pool_num_threads" => Fixed { params: &[], ret: I64, desc: "__ks_pool_num_threads() -> i64" },
+        "__ks_par_for" => Fixed {
+            params: &[I64, I64, I64, Ptr, Ptr],
+            ret: Void,
+            desc: "__ks_par_for(i64, i64, i64, *u8, *u8) -> ()",
+        },
+        "__ks_par_reduce" => Fixed {
+            params: &[I64, I64, I64, I64, Ptr, Ptr, Ptr, Ptr],
+            ret: Void,
+            desc: "__ks_par_reduce(i64, i64, i64, i64, *u8, *u8, *u8, *u8) -> ()",
+        },
+        "__ks_tg_create" => Fixed { params: &[], ret: I64, desc: "__ks_tg_create() -> i64" },
+        "__ks_tg_spawn" => Fixed { params: &[I64, Ptr, Ptr], ret: Void, desc: "__ks_tg_spawn(i64, *u8, *u8) -> ()" },
+        "__ks_tg_wait" => Fixed { params: &[I64], ret: Void, desc: "__ks_tg_wait(i64) -> ()" },
+        _ => return None,
+    })
 }

@@ -54,6 +54,7 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0035", "Region escape or invalid region allocation"),
     error_entry!("E0036", "Vector loop (`vector for`) cannot be vectorized"),
     error_entry!("E0037", "Invalid `@soa` attribute or contiguous view"),
+    error_entry!("E0038", "Conflicting extern declaration"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {
