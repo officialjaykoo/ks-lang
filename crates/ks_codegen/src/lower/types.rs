@@ -149,6 +149,225 @@ fn estimate_ty_words_inner(
     (bytes + 7) / 8
 }
 
+/// Maximum byte size of an aggregate returned directly in registers for internal KS functions
+/// (non-`@export`, non-`extern "C"`, non-C-callback). Matches rustc's `Scalar`/`ScalarPair`
+/// two-pointer-size (`16 B`) limit on x86-64: 8 B `RegionId[T]`, 16 B `Option[T]` / `(T, U)` /
+/// 2-word structs return directly in registers, while 24 B+ aggregates (`List`, `String`,
+/// large structs, arrays) keep `sret` for zero-copy `lower_expr_into` placement.
+pub(super) const MAX_REG_RET_BYTES: u32 = 16;
+
+/// Maximum leaf scalar fields allowed for direct register return so LLVM SelectionDAG does
+/// not explode byte-array aggregates like `Array[u8, 16]` into 16 scalar registers.
+const MAX_REG_RET_SCALARS: u32 = 4;
+
+#[inline]
+fn align_up(offset: u32, align: u32) -> u32 {
+    if align <= 1 {
+        offset
+    } else {
+        let rem = offset % align;
+        if rem == 0 {
+            offset
+        } else {
+            offset.saturating_add(align - rem)
+        }
+    }
+}
+
+fn ty_abi_size_align_inner(
+    ty: &Ty,
+    hir: &HirModule,
+    active_s: &mut Vec<usize>,
+    active_e: &mut Vec<usize>,
+) -> (u32, u32) {
+    match ty {
+        Ty::Unit
+        | Ty::Bool
+        | Ty::I8
+        | Ty::U8
+        | Ty::FnItem(_)
+        | Ty::FnSig { .. }
+        | Ty::Comptime(_) => (1, 1),
+        Ty::I16 | Ty::U16 => (2, 2),
+        Ty::I32 | Ty::U32 | Ty::F32 | Ty::Char => (4, 4),
+        Ty::I64
+        | Ty::U64
+        | Ty::Isize
+        | Ty::Usize
+        | Ty::F64
+        | Ty::Ptr(_)
+        | Ty::CFn { .. }
+        | Ty::CapturePtr { .. } => (8, 8),
+        Ty::I128 | Ty::U128 => (16, 16),
+        Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => (16, 8),
+        Ty::BoxedFn { .. } => (24, 8),
+        Ty::Closure(cid) => ty_abi_size_align_inner(
+            &Ty::Struct(hir.closures[*cid].env_struct_id),
+            hir,
+            active_s,
+            active_e,
+        ),
+        Ty::Struct(id) => {
+            if active_s.contains(id) {
+                return (0, 1);
+            }
+            active_s.push(*id);
+            let mut offset = 0u32;
+            let mut max_align = 1u32;
+            for (_, fty) in &hir.structs[*id].fields {
+                let (fs, fa) = ty_abi_size_align_inner(fty, hir, active_s, active_e);
+                max_align = max_align.max(fa);
+                offset = align_up(offset, fa).saturating_add(fs);
+            }
+            active_s.pop();
+            (align_up(offset, max_align), max_align)
+        }
+        Ty::Tuple(elems) => {
+            let mut offset = 0u32;
+            let mut max_align = 1u32;
+            for ety in elems {
+                let (fs, fa) = ty_abi_size_align_inner(ety, hir, active_s, active_e);
+                max_align = max_align.max(fa);
+                offset = align_up(offset, fa).saturating_add(fs);
+            }
+            (align_up(offset, max_align), max_align)
+        }
+        Ty::Enum(id) => {
+            if active_e.contains(id) {
+                return (8, 8);
+            }
+            active_e.push(*id);
+            let max_words = hir.enums[*id]
+                .variants
+                .iter()
+                .map(|v| estimate_ty_words_inner(&v.fields, hir, active_s, active_e))
+                .max()
+                .unwrap_or(0);
+            active_e.pop();
+            match max_words {
+                0 => (4, 4),                                          // { i32 }
+                1 => (16, 8),                                         // { i32, i64 }
+                w => (8u32.saturating_add(w.saturating_mul(8)), 8),   // { i32, [w x i64] }
+            }
+        }
+        Ty::Array { elem, len } => {
+            let (es, ea) = ty_abi_size_align_inner(elem, hir, active_s, active_e);
+            (es.saturating_mul(*len as u32), ea)
+        }
+    }
+}
+
+fn ty_leaf_scalar_count_inner(
+    ty: &Ty,
+    hir: &HirModule,
+    active_s: &mut Vec<usize>,
+    active_e: &mut Vec<usize>,
+) -> u32 {
+    match ty {
+        Ty::Unit
+        | Ty::Bool
+        | Ty::I8
+        | Ty::U8
+        | Ty::I16
+        | Ty::U16
+        | Ty::I32
+        | Ty::U32
+        | Ty::F32
+        | Ty::Char
+        | Ty::I64
+        | Ty::U64
+        | Ty::Isize
+        | Ty::Usize
+        | Ty::F64
+        | Ty::I128
+        | Ty::U128
+        | Ty::Ptr(_)
+        | Ty::CFn { .. }
+        | Ty::CapturePtr { .. }
+        | Ty::FnItem(_)
+        | Ty::FnSig { .. }
+        | Ty::Comptime(_) => 1,
+        Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => 2,
+        Ty::BoxedFn { .. } => 3,
+        Ty::Closure(cid) => ty_leaf_scalar_count_inner(
+            &Ty::Struct(hir.closures[*cid].env_struct_id),
+            hir,
+            active_s,
+            active_e,
+        ),
+        Ty::Struct(id) => {
+            if active_s.contains(id) {
+                return 0;
+            }
+            active_s.push(*id);
+            let mut total = 0u32;
+            for (_, fty) in &hir.structs[*id].fields {
+                total = total.saturating_add(ty_leaf_scalar_count_inner(
+                    fty, hir, active_s, active_e,
+                ));
+                if total > MAX_REG_RET_SCALARS {
+                    break;
+                }
+            }
+            active_s.pop();
+            total
+        }
+        Ty::Tuple(elems) => {
+            let mut total = 0u32;
+            for ety in elems {
+                total = total.saturating_add(ty_leaf_scalar_count_inner(
+                    ety, hir, active_s, active_e,
+                ));
+                if total > MAX_REG_RET_SCALARS {
+                    break;
+                }
+            }
+            total
+        }
+        Ty::Enum(id) => {
+            if active_e.contains(id) {
+                return 2;
+            }
+            active_e.push(*id);
+            let max_words = hir.enums[*id]
+                .variants
+                .iter()
+                .map(|v| estimate_ty_words_inner(&v.fields, hir, active_s, active_e))
+                .max()
+                .unwrap_or(0);
+            active_e.pop();
+            1u32.saturating_add(max_words)
+        }
+        Ty::Array { elem, len } => {
+            let ec = ty_leaf_scalar_count_inner(elem, hir, active_s, active_e);
+            ec.saturating_mul(*len as u32)
+        }
+    }
+}
+
+/// Returns true if an internal KS function returning `ty` should use a hidden `sret` output
+/// pointer instead of returning the value directly in registers.
+pub(super) fn ty_uses_sret(ty: &Ty, hir: &HirModule) -> bool {
+    if !ty.is_aggregate() {
+        return false;
+    }
+    let mut active_s = Vec::new();
+    let mut active_e = Vec::new();
+    let (size, _) = ty_abi_size_align_inner(ty, hir, &mut active_s, &mut active_e);
+    if size > MAX_REG_RET_BYTES {
+        return true;
+    }
+    active_s.clear();
+    active_e.clear();
+    ty_leaf_scalar_count_inner(ty, hir, &mut active_s, &mut active_e) > MAX_REG_RET_SCALARS
+}
+
+/// Single source of truth for whether `f` uses a hidden `sret` output pointer.
+/// C-ABI / `@export` / C-callback functions never use KS `sret`.
+pub(super) fn fn_uses_sret(f: &ks_sema::HirFn, hir: &HirModule) -> bool {
+    !f.is_c_abi && f.export_name.is_none() && ty_uses_sret(&f.ret_ty, hir)
+}
+
 pub(super) fn lower_basic_ty<'ctx>(
     ctx: &'ctx Context,
     ty: &Ty,

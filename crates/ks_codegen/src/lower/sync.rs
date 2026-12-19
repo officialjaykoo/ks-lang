@@ -531,7 +531,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .build_call(self.free, &[arg.into()], "")
                 .map_err(b_err)?;
 
-            if rt.is_aggregate() {
+            if super::types::ty_uses_sret(rt, self.hir) {
                 self.builder
                     .build_call(call_fn, &[res_ptr.into(), env_ptr.into()], "")
                     .map_err(b_err)?;
@@ -1157,7 +1157,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             };
 
         let call_fn = self.fn_values[cls.call_fn_id];
-        if ret_ty.is_aggregate() {
+        if super::types::ty_uses_sret(ret_ty, self.hir) {
             let sret_ty = self.lower_ty(ret_ty);
             let sret_slot = self.build_entry_alloca(sret_ty, "gm.sret")?;
             self.builder
@@ -1230,7 +1230,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     loaded.into()
                 };
 
-                if c_ret_ty.is_aggregate() {
+                if super::types::ty_uses_sret(c_ret_ty, self.hir) {
                     let sret_ty = self.lower_ty(c_ret_ty);
                     let sret_slot = self.build_entry_alloca(sret_ty, "rc.sret")?;
                     self.builder
@@ -1318,7 +1318,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_struct_gep(vty, payload_ptr, 0, "opt.f0")
                     .map_err(b_err)?;
 
-                if c_ret_ty.is_aggregate() {
+                if super::types::ty_uses_sret(c_ret_ty, self.hir) {
                     self.builder
                         .build_call(call_fn, &[fptr.into(), env_alloca.into(), data_ptr.into()], "")
                         .map_err(b_err)?;
@@ -1390,7 +1390,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let env_alloca = self.build_entry_alloca(env_ty.into(), "rc.env")?;
                 self.lower_expr_into(closure_expr, env_alloca)?;
 
-                if c_ret_ty.is_aggregate() {
+                if super::types::ty_uses_sret(c_ret_ty, self.hir) {
                     let sret_ty = self.lower_ty(c_ret_ty);
                     let sret_slot = self.build_entry_alloca(sret_ty, "rc.sret")?;
                     self.builder
@@ -1492,7 +1492,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .build_struct_gep(vty, payload_ptr, 0, "opt.f0")
                 .map_err(b_err)?;
 
-            if c_ret_ty.is_aggregate() {
+            if super::types::ty_uses_sret(c_ret_ty, self.hir) {
                 self.builder
                     .build_call(call_fn, &[fptr.into(), env_alloca.into(), arg1], "")
                     .map_err(b_err)?;
@@ -1545,7 +1545,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .into()
                 };
 
-            if c_ret_ty.is_aggregate() {
+            if super::types::ty_uses_sret(c_ret_ty, self.hir) {
                 let sret_ty = self.lower_ty(c_ret_ty);
                 let sret_slot = self.build_entry_alloca(sret_ty, "addr.sret")?;
                 self.builder

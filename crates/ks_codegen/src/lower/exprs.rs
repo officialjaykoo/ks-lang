@@ -417,7 +417,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             HirExprKind::Call {
                 callee: HirCallee::Fn(fid),
                 args,
-            } if self.hir.functions[*fid].ret_ty.is_aggregate() => {
+            } if super::types::fn_uses_sret(&self.hir.functions[*fid], self.hir) => {
                 self.lower_fn_call_into(*fid, args, Some(dst))?;
                 Ok(())
             }
@@ -425,7 +425,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if let Some(v) = self.lower_expr(expr)?
                     && expr.ty != Ty::Unit
                 {
-                    self.builder.build_store(dst, v).map_err(b_err)?;
+                    if expr.ty.is_aggregate() && !super::types::ty_uses_sret(&expr.ty, self.hir) {
+                        self.store_scalarized(v, dst)?;
+                    } else {
+                        self.builder.build_store(dst, v).map_err(b_err)?;
+                    }
                 }
                 Ok(())
             }
@@ -620,7 +624,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let ty = self.lower_ty(&expr.ty);
                 let tmp = self.build_entry_alloca(ty, "lit")?;
                 self.lower_expr_into(expr, tmp)?;
-                let val = self.builder.build_load(ty, tmp, "lit.val").map_err(b_err)?;
+                let val = if expr.ty.is_aggregate()
+                    && !super::types::ty_uses_sret(&expr.ty, self.hir)
+                {
+                    self.load_scalarized(ty, tmp)?
+                } else {
+                    self.builder.build_load(ty, tmp, "lit.val").map_err(b_err)?
+                };
                 Ok(Some(val))
             }
             HirExprKind::TupleIndex { base, index } => {
@@ -735,7 +745,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         self.emit_cleanups_from(0, err_cond)?;
                     }
                     if !self.current_block_terminated() {
-                        self.builder.build_return(None).map_err(b_err)?;
+                        if let Some(ret_bb) = self.cur_ret_bb {
+                            self.builder
+                                .build_unconditional_branch(ret_bb)
+                                .map_err(b_err)?;
+                        } else {
+                            self.builder.build_return(None).map_err(b_err)?;
+                        }
                     }
                     return Ok(None);
                 }
@@ -999,7 +1015,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let fn_val = self.fn_values[fid];
         let hir_fn = &self.hir.functions[fid];
-        let has_sret = !hir_fn.is_c_abi && hir_fn.ret_ty.is_aggregate();
+        let has_sret = super::types::fn_uses_sret(hir_fn, self.hir);
         let sret_slot = if has_sret {
             match sret_dst {
                 Some(d) => Some(d),

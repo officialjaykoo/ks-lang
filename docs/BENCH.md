@@ -76,7 +76,7 @@ Bench gates are targets, not blockers: a missed gate never stops development. Re
 
 ## 5. Inputs
 
-Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spectral-norm`: `5500`, `fannkuch-redux`: `12`, `k-nucleotide`: `25000000` fasta input, `fasta + reverse-complement`: `25000000`, `mandelbrot`: `16000`). For problems without a Benchmarks Game input size, pick sizes where `Rust-safe` takes between 1 and 10 seconds on J's laptop, and write them here:
+Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spectral-norm`: `5500`, `fannkuch-redux`: `11` [reduced from 12 per 2026-12-20 decision to keep runs within 1–3 s], `k-nucleotide`: `25000000` fasta input, `fasta + reverse-complement`: `25000000`, `mandelbrot`: `16000`). For problems without a Benchmarks Game input size, pick sizes where `Rust-safe` takes between 1 and 10 seconds on J's laptop, and write them here:
 
 - **Problem 6 (`json`):** `500,000` records (`102.9 MB` JSON file with UTF-8 strings, escapes, nested objects/arrays, numbers, bools, nulls), `10` UTF-8 validate + parse iterations (~2.1 s for `Rust-safe`).
 - **Problem 8 (`matmul`):** `2048` (`2048 × 2048` dense `f64` matrices, `64 × 64` cache blocking; ~1.14 s for `Rust-safe` 1t).

@@ -125,7 +125,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?
             .into_pointer_value();
 
-        let has_sret = ret_ty.is_aggregate();
+        let has_sret = super::types::ty_uses_sret(ret_ty, self.hir);
         let sret_slot = if has_sret {
             Some(self.build_entry_alloca(self.lower_ty(ret_ty), "bf.sret")?)
         } else {

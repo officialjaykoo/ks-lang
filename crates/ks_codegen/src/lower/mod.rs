@@ -351,7 +351,7 @@ pub fn build_module<'ctx>(
     let mut main_fn_val: Option<FunctionValue<'ctx>> = None;
 
     for f in &hir.functions {
-        let has_sret = !f.is_c_abi && f.ret_ty.is_aggregate();
+        let has_sret = types::fn_uses_sret(f, hir);
         let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
             Vec::with_capacity(f.params.len() + usize::from(has_sret));
         if has_sret {
@@ -522,6 +522,7 @@ pub fn build_module<'ctx>(
         cur_ret_is_result: false,
         in_relaxed: false,
         cur_sret_ptr: None,
+        cur_ret_bb: None,
         loop_stack: Vec::new(),
         usize_for_depth: 0,
         bounds_env: bounds::BoundsEnv::default(),
@@ -599,6 +600,11 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) cur_ret_is_result: bool,
     pub(super) in_relaxed: bool,
     pub(super) cur_sret_ptr: Option<PointerValue<'ctx>>,
+    /// Single return block for small register-returned aggregates (`<= 16 B`): every `return`
+    /// and tail expression stores fields into `cur_sret_ptr` (`ret.slot`) and branches here,
+    /// where fields are loaded scalar-by-scalar via `insertvalue` so SROA splits `ret.slot`
+    /// into scalar PHIs and inlining never creates an aggregate `phi`.
+    pub(super) cur_ret_bb: Option<BasicBlock<'ctx>>,
     pub(super) loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     pub(super) usize_for_depth: usize,
     pub(super) bounds_env: bounds::BoundsEnv,
@@ -710,6 +716,105 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?
             .into_struct_value();
         Ok(fat.into())
+    }
+
+    /// Loads a small aggregate field-by-field into an SSA value via `insertvalue` so LLVM
+    /// SROA sees only scalar accesses on the source alloca (never an unsplittable struct load).
+    pub(super) fn load_scalarized(
+        &mut self,
+        llvm_ty: BasicTypeEnum<'ctx>,
+        ptr: PointerValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        match llvm_ty {
+            BasicTypeEnum::StructType(st) => {
+                let mut agg = st.get_undef();
+                for i in 0..st.count_fields() {
+                    let fty = st.get_field_type_at_index(i).unwrap();
+                    let fptr = self
+                        .builder
+                        .build_struct_gep(st, ptr, i, "ret.fp")
+                        .map_err(b_err)?;
+                    let fv = self.load_scalarized(fty, fptr)?;
+                    agg = self
+                        .builder
+                        .build_insert_value(agg, fv, i, "ret.ins")
+                        .map_err(b_err)?
+                        .into_struct_value();
+                }
+                Ok(agg.into())
+            }
+            BasicTypeEnum::ArrayType(at) => {
+                let mut agg = at.get_undef();
+                let ety = at.get_element_type();
+                let i64_t = self.ctx.i64_type();
+                let zero = i64_t.const_zero();
+                for i in 0..at.len() {
+                    let idx = i64_t.const_int(i as u64, false);
+                    let eptr = unsafe {
+                        self.builder
+                            .build_in_bounds_gep(at, ptr, &[zero, idx], "ret.ep")
+                            .map_err(b_err)?
+                    };
+                    let ev = self.load_scalarized(ety, eptr)?;
+                    agg = self
+                        .builder
+                        .build_insert_value(agg, ev, i, "ret.ins")
+                        .map_err(b_err)?
+                        .into_array_value();
+                }
+                Ok(agg.into())
+            }
+            _ => self.builder.build_load(llvm_ty, ptr, "ret.fv").map_err(b_err),
+        }
+    }
+
+    /// Stores a small SSA aggregate field-by-field via `extractvalue` so LLVM SROA sees only
+    /// scalar stores on the destination alloca and `InstCombine` folds `extractvalue(insertvalue)`.
+    pub(super) fn store_scalarized(
+        &mut self,
+        val: BasicValueEnum<'ctx>,
+        dst: PointerValue<'ctx>,
+    ) -> Result<(), CodegenError> {
+        match val {
+            BasicValueEnum::StructValue(sv) => {
+                let st = sv.get_type();
+                for i in 0..st.count_fields() {
+                    let fv = self
+                        .builder
+                        .build_extract_value(sv, i, "st.ext")
+                        .map_err(b_err)?;
+                    let fptr = self
+                        .builder
+                        .build_struct_gep(st, dst, i, "st.fp")
+                        .map_err(b_err)?;
+                    self.store_scalarized(fv, fptr)?;
+                }
+                Ok(())
+            }
+            BasicValueEnum::ArrayValue(av) => {
+                let at = av.get_type();
+                let i64_t = self.ctx.i64_type();
+                let zero = i64_t.const_zero();
+                for i in 0..at.len() {
+                    let ev = self
+                        .builder
+                        .build_extract_value(av, i, "st.ext")
+                        .map_err(b_err)?;
+                    let idx = i64_t.const_int(i as u64, false);
+                    let eptr = unsafe {
+                        self.builder
+                            .build_in_bounds_gep(at, dst, &[zero, idx], "st.ep")
+                            .map_err(b_err)?
+                    };
+                    self.store_scalarized(ev, eptr)?;
+                }
+                Ok(())
+            }
+            _ => {
+                self.builder.build_store(dst, val).map_err(b_err)?;
+                Ok(())
+            }
+        }
     }
 
     /// If the current function returns `Result[T, E]`, extracts `tag == 1` (`Err`).
@@ -871,12 +976,23 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.cur_ret_ty = f.ret_ty.clone();
         self.cur_ret_is_result = matches!(&f.ret_ty, Ty::Enum(eid) if self.hir.enums[*eid].name.starts_with("Result__"));
         self.in_relaxed = f.relaxed;
-        let has_sret = !f.is_c_abi && f.ret_ty.is_aggregate();
-        self.cur_sret_ptr = if has_sret {
-            Some(fn_val.get_nth_param(0).unwrap().into_pointer_value())
+        let has_sret = types::fn_uses_sret(f, self.hir);
+        let has_reg_agg_ret =
+            !has_sret && !f.is_c_abi && f.export_name.is_none() && f.ret_ty.is_aggregate();
+        if has_sret {
+            self.cur_sret_ptr = Some(fn_val.get_nth_param(0).unwrap().into_pointer_value());
+            self.cur_ret_bb = None;
+        } else if has_reg_agg_ret {
+            let ret_slot = self
+                .builder
+                .build_alloca(self.lower_ty(&f.ret_ty), "ret.slot")
+                .map_err(b_err)?;
+            self.cur_sret_ptr = Some(ret_slot);
+            self.cur_ret_bb = Some(self.ctx.append_basic_block(fn_val, "ret.bb"));
         } else {
-            None
-        };
+            self.cur_sret_ptr = None;
+            self.cur_ret_bb = None;
+        }
         let p_off = usize::from(has_sret);
 
         let mut param_map: HashMap<usize, (usize, ParamConv)> = HashMap::new();
@@ -950,14 +1066,30 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         if !self.current_block_terminated() {
             if let Some(sp) = self.cur_sret_ptr {
                 if let Some(v) = val {
-                    self.builder.build_store(sp, v).map_err(b_err)?;
+                    if self.cur_ret_bb.is_some() {
+                        self.store_scalarized(v, sp)?;
+                    } else {
+                        self.builder.build_store(sp, v).map_err(b_err)?;
+                    }
                 }
-                self.builder.build_return(None).map_err(b_err)?;
+                if let Some(ret_bb) = self.cur_ret_bb {
+                    self.builder
+                        .build_unconditional_branch(ret_bb)
+                        .map_err(b_err)?;
+                } else {
+                    self.builder.build_return(None).map_err(b_err)?;
+                }
             } else if f.ret_ty == Ty::Unit {
                 self.builder.build_return(None).map_err(b_err)?;
             } else if let Some(v) = val {
                 self.builder.build_return(Some(&v)).map_err(b_err)?;
             }
+        }
+        if let Some(ret_bb) = self.cur_ret_bb {
+            let ret_slot = self.cur_sret_ptr.unwrap();
+            self.builder.position_at_end(ret_bb);
+            let rv = self.load_scalarized(self.lower_ty(&f.ret_ty), ret_slot)?;
+            self.builder.build_return(Some(&rv)).map_err(b_err)?;
         }
         Ok(())
     }

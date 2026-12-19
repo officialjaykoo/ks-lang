@@ -414,3 +414,187 @@ fn main() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines, vec!["4950", "4950", "9870"]);
 }
+
+#[test]
+fn small_aggregates_and_option_return_in_registers_and_iter_still_vectorizes() {
+    let src = r#"
+type SmallId {
+    ptr: usize,
+}
+
+type Pair {
+    a: i64,
+    b: i64,
+}
+
+type Big {
+    a: i64,
+    b: i64,
+    c: i64,
+}
+
+fn make_small_id(x: usize) -> SmallId {
+    SmallId(ptr: x + 1usize)
+}
+
+fn make_pair(a: i64, b: i64) -> Pair {
+    Pair(a: a + 1, b: b + 2)
+}
+
+fn maybe_val(flag: bool, x: i64) -> Option[i64] {
+    if flag {
+        Some(x * 2)
+    } else {
+        None
+    }
+}
+
+fn make_big(x: i64) -> Big {
+    Big(a: x, b: x + 1, c: x + 2)
+}
+
+fn sum_iter(xs: List[i64]) -> i64 {
+    var s: i64 = 0
+    for x in xs.iter() {
+        s += x
+    }
+    s
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    let args = io.args()
+    let n = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(100) } else { 100 }
+    let sid = make_small_id(n.to_usize())
+    let p = make_pair(n, n + 10)
+    let o1 = maybe_val(n > 0, n).unwrap_or(-1)
+    let o2 = maybe_val(n < 0, n).unwrap_or(-1)
+    let b = make_big(n)
+    var xs = List[i64].with_capacity(n.to_usize())
+    for i in 0..n {
+        xs.push(i)
+    }
+    let total = sum_iter(xs)
+    io.println(f"{sid.ptr} {p.a} {p.b} {o1} {o2} {b.a + b.b + b.c} {total}".to_string().as_str())
+}
+"#;
+    let ast = ks_syntax::parse(src).expect("parse reg_ret test");
+    let hir = ks_sema::check_module(&ast).expect("sema reg_ret test");
+
+    // 1. Unoptimized IR: <= 16 B structs (`SmallId` 8 B, `Pair` 16 B) and `Option[i64]` (16 B)
+    //    return directly in registers (no hidden `sret` ptr), while 24 B `Big` keeps `sret`.
+    let unopt_ir =
+        ks_codegen::emit_unoptimized_ir(&hir, "reg_ret_unopt").expect("emit unoptimized IR");
+    let def_line = |name: &str| -> String {
+        unopt_ir
+            .lines()
+            .find(|l| l.starts_with("define ") && l.contains(&format!("@{name}(")))
+            .unwrap_or_else(|| panic!("missing `define ... @{name}(` in unopt IR"))
+            .to_string()
+    };
+
+    let small_def = def_line("make_small_id");
+    assert!(
+        small_def.contains("%SmallId @make_small_id(") && !small_def.contains("void @make_small_id("),
+        "expected 8 B `SmallId` to return directly without sret, got:\n{small_def}"
+    );
+
+    let pair_def = def_line("make_pair");
+    assert!(
+        pair_def.contains("%Pair @make_pair(") && !pair_def.contains("void @make_pair("),
+        "expected 16 B `Pair` to return directly without sret, got:\n{pair_def}"
+    );
+
+    let opt_def = def_line("maybe_val");
+    assert!(
+        opt_def.contains("%Option__i64 @maybe_val(") && !opt_def.contains("void @maybe_val("),
+        "expected 16 B `Option[i64]` to return directly without sret, got:\n{opt_def}"
+    );
+
+    let big_def = def_line("make_big");
+    assert!(
+        big_def.contains("void @make_big(ptr noalias"),
+        "expected 24 B `Big` to keep hidden `sret` pointer, got:\n{big_def}"
+    );
+
+    // 2. Optimized O3 IR: `for x in xs.iter()` still removes the `Option` tag and vectorizes.
+    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&hir, "reg_ret_opt", true)
+        .expect("emit O3 IR");
+    let extract_fn = |fn_name: &str| -> Option<&str> {
+        let mut offset = 0usize;
+        for line in opt_ir.split_inclusive('\n') {
+            if line.starts_with("define ")
+                && let Some(at) = line.find('@')
+                && let Some(lparen) = line[at + 1..].find('(')
+                && line[at + 1..at + 1 + lparen].trim_matches('"') == fn_name
+            {
+                let rest = &opt_ir[offset..];
+                let end = rest.find("\n}\n").map(|i| i + 3).unwrap_or(rest.len());
+                return Some(&rest[..end]);
+            }
+            offset += line.len();
+        }
+        None
+    };
+    let (vec_fn_name, vec_fn_ir) = extract_fn("sum_iter")
+        .map(|s| ("sum_iter", s))
+        .or_else(|| extract_fn("__ks_main").map(|s| ("__ks_main", s)))
+        .or_else(|| extract_fn("main").map(|s| ("main", s)))
+        .unwrap_or_else(|| panic!("could not find `sum_iter`, `__ks_main`, or `main` in O3 IR"));
+    assert!(
+        !vec_fn_ir.contains("phi %Option__i64"),
+        "expected zero aggregate `phi %Option__i64` inside `{vec_fn_name}`:\n{vec_fn_ir}"
+    );
+    let has_vec_add = vec_fn_ir.lines().any(|line| {
+        line.contains("add ")
+            && (line.contains("<4 x i64>")
+                || line.contains("<2 x i64>")
+                || line.contains("<8 x i64>"))
+    });
+    assert!(
+        has_vec_add,
+        "expected `for x in xs.iter()` to still auto-vectorize `<N x i64>` add inside `{vec_fn_name}`:\n{vec_fn_ir}"
+    );
+
+    // 3. Runtime check: compiled binary returns exact values for all register and sret returns.
+    let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ks_reg_ret_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ks_file = tmp.join("reg_ret.ks");
+    let exe_file = tmp.join(if cfg!(windows) {
+        "reg_ret.exe"
+    } else {
+        "reg_ret"
+    });
+    let _ = std::fs::remove_file(&exe_file);
+    std::fs::write(&ks_file, src).unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args([
+            "build",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build for reg_ret");
+    assert!(
+        build.status.success(),
+        "ksc build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let run = Command::new(&exe_file)
+        .arg("100")
+        .output()
+        .expect("run reg_ret binary");
+    assert!(
+        run.status.success(),
+        "reg_ret binary failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    // sid.ptr=101, p.a=101, p.b=112, o1=200, o2=-1, b.a+b.b+b.c=303, total=4950
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "101 101 112 200 -1 303 4950"
+    );
+}

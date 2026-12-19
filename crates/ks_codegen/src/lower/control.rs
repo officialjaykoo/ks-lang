@@ -735,10 +735,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.bounds_env = pre_env.clone();
         self.bounds_env.apply_cond_facts(cond, true, self.hir);
         let tv = self.lower_block(then_block)?;
+        let scalarize_if_res =
+            expr_ty.is_aggregate() && !super::types::ty_uses_sret(expr_ty, self.hir);
         let then_terminated = self.current_block_terminated();
         if !then_terminated {
             if let (Some(slot), Some(v)) = (result_slot, tv) {
-                self.builder.build_store(slot, v).map_err(b_err)?;
+                if scalarize_if_res {
+                    self.store_scalarized(v, slot)?;
+                } else {
+                    self.builder.build_store(slot, v).map_err(b_err)?;
+                }
             }
             self.builder
                 .build_unconditional_branch(merge_bb)
@@ -753,7 +759,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let term = self.current_block_terminated();
             if !term {
                 if let (Some(slot), Some(v)) = (result_slot, ev) {
-                    self.builder.build_store(slot, v).map_err(b_err)?;
+                    if scalarize_if_res {
+                        self.store_scalarized(v, slot)?;
+                    } else {
+                        self.builder.build_store(slot, v).map_err(b_err)?;
+                    }
                 }
                 self.builder
                     .build_unconditional_branch(merge_bb)
@@ -793,9 +803,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.builder.position_at_end(merge_bb);
         if let Some(slot) = result_slot {
             let ty = self.lower_ty(expr_ty);
-            Ok(Some(
-                self.builder.build_load(ty, slot, "if.val").map_err(b_err)?,
-            ))
+            let val = if scalarize_if_res {
+                self.load_scalarized(ty, slot)?
+            } else {
+                self.builder.build_load(ty, slot, "if.val").map_err(b_err)?
+            };
+            Ok(Some(val))
         } else {
             Ok(None)
         }
