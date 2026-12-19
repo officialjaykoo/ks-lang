@@ -44,10 +44,15 @@ fn splitmix64(inout state: u64) -> u64 {
 fn gen_key(pattern: i32, i: usize, n: usize, inout rng: u64) -> u64 {
     if pattern == 0i32 {
         splitmix64(&rng)
-    } else if pattern == 1i32 {
+    } else if pattern == 1i32 || pattern == 4i32 {
         i.to_u64()
     } else if pattern == 2i32 {
         (n - 1usize - i).to_u64()
+    } else if pattern == 5i32 {
+        let block_len = (n + 15usize) / 16usize
+        let blk = i / block_len
+        let pos = i % block_len
+        (pos * 16usize + (15usize - blk)).to_u64()
     } else {
         splitmix64(&rng) & 15u64
     }
@@ -58,6 +63,17 @@ fn run_u64(pattern: i32, n: usize) -> (u64, f64) {
     var rng: u64 = 0x123456789ABCDEF0u64
     for i in 0usize..n {
         xs.push(gen_key(pattern, i, n, &rng))
+    }
+    if pattern == 4i32 {
+        let swaps = n / 100usize
+        let nu = n.to_u64()
+        for _ in 0usize..swaps {
+            let a = (splitmix64(&rng) % nu).to_usize()
+            let b = (splitmix64(&rng) % nu).to_usize()
+            let tmp = xs[a]
+            xs[a] = xs[b]
+            xs[b] = tmp
+        }
     }
 
     let freq = qpc_freq()
@@ -158,6 +174,10 @@ fn main() {
         2i32
     } else if pat_str == "few" {
         3i32
+    } else if pat_str == "swaps1pct" {
+        4i32
+    } else if pat_str == "blocks16" {
+        5i32
     } else {
         assert(false)
         0i32

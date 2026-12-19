@@ -14,8 +14,14 @@ fn splitmix64(state: &mut u64) -> u64 {
 fn gen_key(pattern: i32, i: usize, n: usize, rng: &mut u64) -> u64 {
     match pattern {
         0 => splitmix64(rng),
-        1 => i as u64,
+        1 | 4 => i as u64,
         2 => (n - 1 - i) as u64,
+        5 => {
+            let block_len = (n + 15) / 16;
+            let blk = i / block_len;
+            let pos = i % block_len;
+            (pos * 16 + (15 - blk)) as u64
+        }
         _ => splitmix64(rng) & 15u64,
     }
 }
@@ -25,6 +31,15 @@ fn run_u64(pattern: i32, n: usize) -> (u64, f64) {
     let mut rng: u64 = 0x123456789ABCDEF0u64;
     for i in 0..n {
         xs.push(gen_key(pattern, i, n, &mut rng));
+    }
+    if pattern == 4 {
+        let swaps = n / 100;
+        let nu = n as u64;
+        for _ in 0..swaps {
+            let a = (splitmix64(&mut rng) % nu) as usize;
+            let b = (splitmix64(&mut rng) % nu) as usize;
+            xs.swap(a, b);
+        }
     }
 
     let t0 = Instant::now();
@@ -114,6 +129,8 @@ fn main() {
         "sorted" => 1,
         "reversed" => 2,
         "few" => 3,
+        "swaps1pct" => 4,
+        "blocks16" => 5,
         _ => panic!("unknown pattern: {pat_str}"),
     };
 

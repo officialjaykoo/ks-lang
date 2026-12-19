@@ -35,17 +35,19 @@ $env:RAYON_NUM_THREADS = "1"
 [System.Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity = [IntPtr]3
 
 $cases = @(
-    @{ Type = "u64";      Pat = "random"   },
-    @{ Type = "u64";      Pat = "sorted"   },
-    @{ Type = "u64";      Pat = "reversed" },
-    @{ Type = "u64";      Pat = "few"      },
-    @{ Type = "f64";      Pat = "random"   },
-    @{ Type = "pair";     Pat = "random"   },
-    @{ Type = "pair";     Pat = "sorted"   },
-    @{ Type = "pair";     Pat = "reversed" },
-    @{ Type = "pair";     Pat = "few"      },
-    @{ Type = "pair_key"; Pat = "random"   },
-    @{ Type = "pair_key"; Pat = "few"      }
+    @{ Type = "u64";      Pat = "random"    },
+    @{ Type = "u64";      Pat = "sorted"    },
+    @{ Type = "u64";      Pat = "reversed"  },
+    @{ Type = "u64";      Pat = "few"       },
+    @{ Type = "u64";      Pat = "swaps1pct" },
+    @{ Type = "u64";      Pat = "blocks16"  },
+    @{ Type = "f64";      Pat = "random"    },
+    @{ Type = "pair";     Pat = "random"    },
+    @{ Type = "pair";     Pat = "sorted"    },
+    @{ Type = "pair";     Pat = "reversed"  },
+    @{ Type = "pair";     Pat = "few"       },
+    @{ Type = "pair_key"; Pat = "random"    },
+    @{ Type = "pair_key"; Pat = "few"       }
 )
 $sizes = @(100000, 10000000)
 $runs = 5
