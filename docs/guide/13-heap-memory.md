@@ -92,7 +92,7 @@ fn test_box_list_and_slices() {
 - `List[T]` and `SliceMut[T]` provide stable `sort()` / `sort_by(cmp)` / `sort_by_key(key)` and unstable `sort_unstable()` / `sort_unstable_by(cmp)`.
 - `sort()` / `sort_unstable()` dispatch by element type at compile time (counting sort for `bool`/`u8`/`i8`/`u16`/`i16`, stable 11-bit LSD radix sort for 32/64-bit integers and floats, driftsort/ipnsort for small, already-sorted/reversed, and general inputs). `sort_by` always uses comparison sort.
 - Floating-point `sort()` / `sort_unstable()` on `f32`/`f64` use total order matching Rust's `f64::total_cmp` (`-NaN` < `-Inf` < finite negatives < `-0.0` < `+0.0` < finite positives < `+Inf` < `+NaN`, with `NaN` ordered by sign and payload).
-- `sort_by_key(key: fn(T) -> K)` is stable and computes `key(elem)` **exactly once per element** (unlike Rust's `slice::sort_by_key`, which recomputes it on every comparison), using radix sort for primitive keys and cached-key driftsort otherwise.
+- `sort_by_key(key: fn(T) -> K)` is stable. For small `Copy` element types (`<= 16` bytes), it sorts elements directly without a gather pass (like Rust's `sort_by_key`, using direct radix sort for primitive keys at `len >= 1_000_000` and driftsort otherwise). For wider (`> 16` bytes) or non-`Copy` element types and for `@soa List[T]`, it computes `key(elem)` **once per element** and permutes once (like Rust's `sort_by_cached_key`).
 
 ```ks
 @test

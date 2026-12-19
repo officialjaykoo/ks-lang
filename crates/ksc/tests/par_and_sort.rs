@@ -785,6 +785,13 @@ type Rec {
     orig: usize,
 }
 
+type WideRec {
+    k: u64,
+    orig: usize,
+    pad0: u64,
+    pad1: u64,
+}
+
 type StrRec {
     tag: String,
     orig: usize,
@@ -958,20 +965,32 @@ fn main() {
     assert(f32_bits(f32s[2usize]) == 0x00000000u32)
     assert(f32_bits(f32s[3usize]) == 0x7FC00001u32)
 
-    // 6. `sort_by_key` (primitive key -> radix path for n=400): stable + key called ONCE per element
+    // 6a. `sort_by_key` on small Copy Rec (<= 16 B -> direct sort): stable
     var recs = List[Rec].with_capacity(400usize)
     for i in 0usize..400usize {
         recs.push(Rec(k: splitmix(&rng) & 15u64, orig: i))
     }
+    recs.sort_by_key(fn(r: Rec) => r.k)
+    for i in 1usize..400usize {
+        let prev = recs[i - 1usize]
+        let cur = recs[i]
+        assert(prev.k < cur.k || (prev.k == cur.k && prev.orig < cur.orig))
+    }
+
+    // 6b. `sort_by_key` on wide WideRec (> 16 B -> cached-key path): stable + key called ONCE per element
+    var wrecs = List[WideRec].with_capacity(400usize)
+    for i in 0usize..400usize {
+        wrecs.push(WideRec(k: splitmix(&rng) & 15u64, orig: i, pad0: 0u64, pad1: 0u64))
+    }
     var key_calls: usize = 0usize
-    recs.sort_by_key(fn[&key_calls](r: Rec) -> u64 {
+    wrecs.sort_by_key(fn[&key_calls](r: WideRec) -> u64 {
         key_calls += 1usize
         r.k
     })
     assert(key_calls == 400usize)
     for i in 1usize..400usize {
-        let prev = recs[i - 1usize]
-        let cur = recs[i]
+        let prev = wrecs[i - 1usize]
+        let cur = wrecs[i]
         assert(prev.k < cur.k || (prev.k == cur.k && prev.orig < cur.orig))
     }
 

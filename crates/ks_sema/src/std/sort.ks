@@ -866,29 +866,59 @@ fn __drift_partition[T](
     var left: usize = 0usize
     var right: usize = 0usize
     var i: usize = 0usize
-    while i < pivot_pos {
-        let elem = __mem_read[T](v_ptr, i)
-        let is_lt = cmp(elem, pivot)
-        let dst_ptr = if is_lt { v_ptr + left * elem_sz } else { scratch_ptr + right * elem_sz }
-        __mem_write[T](dst_ptr, 0usize, move elem)
-        left += if is_lt { 1usize } else { 0usize }
-        right += if is_lt { 0usize } else { 1usize }
-        i += 1usize
-    }
-    // Place pivot itself stably in `scratch[right]` without comparing against itself.
-    let pivot_out = right
-    let p_elem = __mem_read[T](v_ptr, pivot_pos)
-    __mem_write[T](scratch_ptr, right, move p_elem)
-    right += 1usize
-    i = pivot_pos + 1usize
-    while i < len {
-        let elem = __mem_read[T](v_ptr, i)
-        let is_lt = cmp(elem, pivot)
-        let dst_ptr = if is_lt { v_ptr + left * elem_sz } else { scratch_ptr + right * elem_sz }
-        __mem_write[T](dst_ptr, 0usize, move elem)
-        left += if is_lt { 1usize } else { 0usize }
-        right += if is_lt { 0usize } else { 1usize }
-        i += 1usize
+    var pivot_out: usize = 0usize
+    if __ty_is_copy[T]() && elem_sz <= 16usize {
+        // Dual-store branchless partition (matches Rust `stable/quicksort.rs`): writes to both
+        // `v[left]` and `scratch[right]` without a data-dependent address cmov.
+        while i < pivot_pos {
+            let e1 = __mem_read[T](v_ptr, i)
+            let e2 = __mem_read[T](v_ptr, i)
+            let is_lt = cmp(e1, pivot)
+            __mem_write[T](v_ptr, left, move e1)
+            __mem_write[T](scratch_ptr, right, move e2)
+            left += if is_lt { 1usize } else { 0usize }
+            right += if is_lt { 0usize } else { 1usize }
+            i += 1usize
+        }
+        pivot_out = right
+        let p_elem = __mem_read[T](v_ptr, pivot_pos)
+        __mem_write[T](scratch_ptr, right, move p_elem)
+        right += 1usize
+        i = pivot_pos + 1usize
+        while i < len {
+            let e1 = __mem_read[T](v_ptr, i)
+            let e2 = __mem_read[T](v_ptr, i)
+            let is_lt = cmp(e1, pivot)
+            __mem_write[T](v_ptr, left, move e1)
+            __mem_write[T](scratch_ptr, right, move e2)
+            left += if is_lt { 1usize } else { 0usize }
+            right += if is_lt { 0usize } else { 1usize }
+            i += 1usize
+        }
+    } else {
+        while i < pivot_pos {
+            let elem = __mem_read[T](v_ptr, i)
+            let is_lt = cmp(elem, pivot)
+            let dst_ptr = if is_lt { v_ptr + left * elem_sz } else { scratch_ptr + right * elem_sz }
+            __mem_write[T](dst_ptr, 0usize, move elem)
+            left += if is_lt { 1usize } else { 0usize }
+            right += if is_lt { 0usize } else { 1usize }
+            i += 1usize
+        }
+        pivot_out = right
+        let p_elem = __mem_read[T](v_ptr, pivot_pos)
+        __mem_write[T](scratch_ptr, right, move p_elem)
+        right += 1usize
+        i = pivot_pos + 1usize
+        while i < len {
+            let elem = __mem_read[T](v_ptr, i)
+            let is_lt = cmp(elem, pivot)
+            let dst_ptr = if is_lt { v_ptr + left * elem_sz } else { scratch_ptr + right * elem_sz }
+            __mem_write[T](dst_ptr, 0usize, move elem)
+            left += if is_lt { 1usize } else { 0usize }
+            right += if is_lt { 0usize } else { 1usize }
+            i += 1usize
+        }
     }
     __mem_forget[T](move pivot)
     __mem_copy_nonoverlapping[T](scratch_ptr, v_ptr + left * elem_sz, right)
@@ -909,14 +939,27 @@ fn __drift_partition_eq[T](
     var left: usize = 0usize
     var right: usize = 0usize
     var i: usize = 0usize
-    while i < len {
-        let elem = __mem_read[T](v_ptr, i)
-        let is_eq = !cmp(pivot, elem)
-        let dst_ptr = if is_eq { v_ptr + left * elem_sz } else { scratch_ptr + right * elem_sz }
-        __mem_write[T](dst_ptr, 0usize, move elem)
-        left += if is_eq { 1usize } else { 0usize }
-        right += if is_eq { 0usize } else { 1usize }
-        i += 1usize
+    if __ty_is_copy[T]() && elem_sz <= 16usize {
+        while i < len {
+            let e1 = __mem_read[T](v_ptr, i)
+            let e2 = __mem_read[T](v_ptr, i)
+            let is_eq = !cmp(pivot, e1)
+            __mem_write[T](v_ptr, left, move e1)
+            __mem_write[T](scratch_ptr, right, move e2)
+            left += if is_eq { 1usize } else { 0usize }
+            right += if is_eq { 0usize } else { 1usize }
+            i += 1usize
+        }
+    } else {
+        while i < len {
+            let elem = __mem_read[T](v_ptr, i)
+            let is_eq = !cmp(pivot, elem)
+            let dst_ptr = if is_eq { v_ptr + left * elem_sz } else { scratch_ptr + right * elem_sz }
+            __mem_write[T](dst_ptr, 0usize, move elem)
+            left += if is_eq { 1usize } else { 0usize }
+            right += if is_eq { 0usize } else { 1usize }
+            i += 1usize
+        }
     }
     __mem_forget[T](move pivot)
     if right > 0usize {
@@ -1028,9 +1071,16 @@ fn __drift_sort_main[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) {
 
     let elem_sz = __mem_size_of[T]()
     let scratch = __mem_alloc[T](len)
-    // Minimum natural run length to keep as a sorted run rather than coalescing into an
-    // unsorted quicksort run (matches driftsort's adaptive threshold).
-    let min_good_run = if len / 64usize > 24usize { len / 64usize } else { 24usize }
+    // Minimum natural run length to keep as a sorted run (matches Rust `drift.rs`).
+    // If the prefix is short (random / low-cardinality), skip the eager full-array run scan
+    // and go straight to `__drift_quicksort`, avoiding O(n) branch mispredictions.
+    let min_good_run = if len / 8usize > 24usize { len / 8usize } else { 24usize }
+    if first_run < min_good_run {
+        let lim = 2usize * __floor_log2(len) + 2usize
+        __drift_quicksort[T](ptr, scratch, len, false, 0usize, lim, cmp)
+        __mem_dealloc[T](scratch, len)
+        return
+    }
 
     var run_start: Array[usize, 64] = Array.filled(0usize)
     var run_len: Array[usize, 64] = Array.filled(0usize)
@@ -1709,14 +1759,115 @@ fn __sort_dispatch[T: Ord](ptr: usize, len: usize, stable: bool) {
     }
 }
 
-// Stable `sort_by_key`: computes `key(elem)` EXACTLY ONCE per element.
-// Uses 11-bit LSD radix sort when `K` is an integer, `bool`, or float primitive (`len >= 256`),
-// and driftsort on cached `(K, orig_idx)` pairs otherwise.
+// Stable `sort_by_key`:
+// - Small `Copy` element types (`<= 16` bytes): sorts elements directly without a
+//   `(key, index)` buffer or gather pass (direct 11-bit LSD radix sort for primitive
+//   keys at `len >= 1_000_000`, direct driftsort otherwise, matching Rust `sort_by_key`).
+// - Larger (`> 16` bytes) or non-`Copy` element types: computes `key(elem)` once per
+//   element into `(key, orig_idx)` (radix for primitive keys at `len >= 1_000_000`,
+//   driftsort otherwise) and permutes elements once (like Rust `sort_by_cached_key`).
 fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
     if len < 2usize {
         return
     }
     let kkind = __ty_sort_kind[K]()
+    let direct_small_copy = __ty_is_copy[T]() && __mem_size_of[T]() <= 16usize
+
+    if direct_small_copy {
+        if __sort_dispatch_enabled() && kkind != 0i32 && len >= 1000000usize {
+            // Direct 6-pass 11-bit LSD radix sort on `T` (zero pair buffer, zero gather pass).
+            let hist = __mem_alloc[usize](12288usize)
+            __mem_zero[usize](hist, 12288usize)
+
+            var all_asc = true
+            var all_desc = true
+            var prev_ek: u64 = 0u64
+            var i: usize = 0usize
+            while i < len {
+                let elem = __mem_read[T](ptr, i)
+                let k = key(elem)
+                __mem_forget[T](move elem)
+                let ek = __sort_key_encode[K](k)
+                if i > 0usize {
+                    if ek < prev_ek {
+                        all_asc = false
+                    }
+                    if !(ek < prev_ek) {
+                        all_desc = false
+                    }
+                }
+                prev_ek = ek
+                let b0 = (ek & 2047u64).to_usize()
+                let b1 = 2048usize + ((ek >> 11u64) & 2047u64).to_usize()
+                let b2 = 4096usize + ((ek >> 22u64) & 2047u64).to_usize()
+                let b3 = 6144usize + ((ek >> 33u64) & 2047u64).to_usize()
+                let b4 = 8192usize + ((ek >> 44u64) & 2047u64).to_usize()
+                let b5 = 10240usize + ((ek >> 55u64) & 511u64).to_usize()
+                __mem_write[usize](hist, b0, __mem_read[usize](hist, b0) + 1usize)
+                __mem_write[usize](hist, b1, __mem_read[usize](hist, b1) + 1usize)
+                __mem_write[usize](hist, b2, __mem_read[usize](hist, b2) + 1usize)
+                __mem_write[usize](hist, b3, __mem_read[usize](hist, b3) + 1usize)
+                __mem_write[usize](hist, b4, __mem_read[usize](hist, b4) + 1usize)
+                __mem_write[usize](hist, b5, __mem_read[usize](hist, b5) + 1usize)
+                i += 1usize
+            }
+            if all_asc {
+                __mem_dealloc[usize](hist, 12288usize)
+                return
+            }
+            if all_desc {
+                __sort_reverse[T](ptr, 0usize, len)
+                __mem_dealloc[usize](hist, 12288usize)
+                return
+            }
+
+            let scratch_v = __mem_alloc[T](len)
+            var src = ptr
+            var dst = scratch_v
+            var in_scratch = false
+            var pass: usize = 0usize
+            while pass < 6usize {
+                let base = pass * 2048usize
+                let nb = if pass == 5usize { 512usize } else { 2048usize }
+                let mask = if pass == 5usize { 511u64 } else { 2047u64 }
+                let shift = (pass * 11usize).to_u64()
+                if !__radix_prefix_sum(hist, base, nb, len) {
+                    i = 0usize
+                    while i < len {
+                        let elem = __mem_read[T](src, i)
+                        let k = key(elem)
+                        let ek = __sort_key_encode[K](k)
+                        let b = base + ((ek >> shift) & mask).to_usize()
+                        let pos = __mem_read[usize](hist, b)
+                        __mem_write[T](dst, pos, move elem)
+                        __mem_write[usize](hist, b, pos + 1usize)
+                        i += 1usize
+                    }
+                    let tmp = src
+                    src = dst
+                    dst = tmp
+                    in_scratch = !in_scratch
+                }
+                pass += 1usize
+            }
+            if in_scratch {
+                __mem_copy_nonoverlapping[T](src, ptr, len)
+            }
+            __mem_dealloc[T](scratch_v, len)
+            __mem_dealloc[usize](hist, 12288usize)
+            return
+        }
+
+        // Direct driftsort on small `Copy` `T` (matches Rust `slice::sort_by_key`).
+        if kkind == 10i32 || kkind == 11i32 {
+            __driftsort_by[T](ptr, len, fn(a: T, b: T) => __sort_key_encode[K](key(a)) < __sort_key_encode[K](key(b)))
+        } else {
+            __driftsort_by[T](ptr, len, fn(a: T, b: T) => key(a) < key(b))
+        }
+        return
+    }
+
+    // Larger (> 16 B) or non-`Copy` `T`: cache `key(elem)` once per element and permute once.
     if __sort_dispatch_enabled() && kkind != 0i32 && len >= 1000000usize {
         let pairs = __mem_alloc[(u64, usize)](len)
         let hist = __mem_alloc[usize](12288usize)
@@ -1793,7 +1944,6 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
             pass += 1usize
         }
 
-        // Permute `ptr[0..len]` into `scratch_v` using sorted original indices, then copy back.
         let scratch_v = __mem_alloc[T](len)
         i = 0usize
         while i < len {
@@ -1810,7 +1960,6 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
         return
     }
 
-    // Cached-key driftsort path (non-primitive `K`, small `len`, or `--no-sort-dispatch`).
     var cached = List[(K, usize)].with_capacity(len)
     var i: usize = 0usize
     while i < len {
