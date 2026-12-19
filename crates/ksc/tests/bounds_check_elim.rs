@@ -750,3 +750,81 @@ fn main() {
         "expected buffered `println` lines before trap to be flushed to piped stdout, got:\n{stdout}"
     );
 }
+
+#[test]
+fn flush_before_trap_stays_outlined_cold_inaccessiblemem_in_opt_ir() {
+    // Nested hot loop with unproven bounds checks (matmul-style): in optimized O3 IR,
+    // no function other than `__ks_flush_before_trap` may call `@fflush` directly, and
+    // `__ks_flush_before_trap` must carry `cold`, `noinline`, and `memory(inaccessiblemem: readwrite)`
+    // so cold trap blocks never pessimize hot-loop alias analysis or vectorization.
+    let src = r#"
+fn main() {
+    let io = BlockingIo.new()
+    let args = io.args()
+    let n = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(64usize) } else { 64usize }
+    var c = List[f64].filled(n * n, 0.0)
+    let b = List[f64].filled(n * n, 2.0)
+    var cm = c.as_slice_mut()
+    let bs_slice = b.as_slice()
+    for k in 0usize..n {
+        let b_off = k * n
+        for j in 0usize..n {
+            cm[j] += 1.5 * bs_slice[b_off + j]
+        }
+    }
+    io.println(f"{c[0usize]:.1}".to_string().as_str())
+}
+"#;
+    let ast = ks_syntax::parse(src).expect("parse flush_before_trap kernel");
+    let hir = ks_sema::check_module(&ast).expect("sema flush_before_trap kernel");
+    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&hir, "bce_flush_trap_attr", true)
+        .expect("emit O3 IR");
+
+    let names = defined_fn_names(&opt_ir);
+    for name in &names {
+        if *name == "__ks_flush_before_trap" {
+            continue;
+        }
+        let fn_ir = extract_fn_ir(&opt_ir, name);
+        assert!(
+            !fn_ir.contains("@fflush("),
+            "function `{name}` called `@fflush` directly in O3 IR (must go through `__ks_flush_before_trap`):\n{fn_ir}"
+        );
+    }
+
+    let helper_ir = extract_fn_ir(&opt_ir, "__ks_flush_before_trap");
+    assert!(
+        helper_ir.contains("@fflush("),
+        "expected `__ks_flush_before_trap` to call `@fflush`:\n{helper_ir}"
+    );
+
+    let header = helper_ir.lines().next().unwrap_or("");
+    let attr_group_id = header
+        .split_whitespace()
+        .find(|tok| tok.starts_with('#') && tok[1..].chars().all(|c| c.is_ascii_digit()));
+    let attr_text = if let Some(gid) = attr_group_id {
+        let prefix = format!("attributes {gid} =");
+        opt_ir
+            .lines()
+            .find(|l| l.starts_with(&prefix))
+            .unwrap_or_else(|| {
+                panic!("could not find `{prefix}` in O3 IR for header `{header}`")
+            })
+            .to_string()
+    } else {
+        header.to_string()
+    };
+
+    assert!(
+        attr_text.contains("cold"),
+        "expected `cold` attribute on `__ks_flush_before_trap`, got: {attr_text}"
+    );
+    assert!(
+        attr_text.contains("noinline"),
+        "expected `noinline` attribute on `__ks_flush_before_trap`, got: {attr_text}"
+    );
+    assert!(
+        attr_text.contains("memory(inaccessiblemem: readwrite)"),
+        "expected `memory(inaccessiblemem: readwrite)` on `__ks_flush_before_trap`, got: {attr_text}"
+    );
+}

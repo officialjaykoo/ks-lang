@@ -257,6 +257,47 @@ pub fn build_module<'ctx>(
         None,
     );
     let llvm_trap = module.add_function("llvm.trap", ctx.void_type().fn_type(&[], false), None);
+    // Outlined cold helper for flushing C stdio streams before `llvm.trap`.
+    // Marked `cold noinline nounwind memory(inaccessiblemem: readwrite)` so LLVM knows
+    // cold trap blocks cannot read or write KS program memory (preserving LICM,
+    // vectorization, and unrolling in hot loops like matmul) while keeping side effects.
+    let flush_before_trap = module.add_function(
+        "__ks_flush_before_trap",
+        ctx.void_type().fn_type(&[], false),
+        Some(Linkage::Private),
+    );
+    {
+        let cold_attr = Attribute::get_named_enum_kind_id("cold");
+        let noinline_attr = Attribute::get_named_enum_kind_id("noinline");
+        let nounwind_attr = Attribute::get_named_enum_kind_id("nounwind");
+        let memory_attr = Attribute::get_named_enum_kind_id("memory");
+        flush_before_trap.add_attribute(
+            AttributeLoc::Function,
+            ctx.create_enum_attribute(cold_attr, 0),
+        );
+        flush_before_trap.add_attribute(
+            AttributeLoc::Function,
+            ctx.create_enum_attribute(noinline_attr, 0),
+        );
+        flush_before_trap.add_attribute(
+            AttributeLoc::Function,
+            ctx.create_enum_attribute(nounwind_attr, 0),
+        );
+        // ModRef(3) << (Location::InaccessibleMem(1) * 2) = 12 -> `memory(inaccessiblemem: readwrite)`.
+        if memory_attr != 0 {
+            flush_before_trap.add_attribute(
+                AttributeLoc::Function,
+                ctx.create_enum_attribute(memory_attr, 12),
+            );
+        }
+        let entry = ctx.append_basic_block(flush_before_trap, "entry");
+        builder.position_at_end(entry);
+        let null_ptr = ptr_t.const_null();
+        builder
+            .build_call(fflush, &[null_ptr.into()], "")
+            .map_err(b_err)?;
+        builder.build_return(None).map_err(b_err)?;
+    }
     #[cfg(windows)]
     let os_write = module.add_function(
         "_write",
@@ -276,11 +317,12 @@ pub fn build_module<'ctx>(
         malloc,
         realloc,
         free,
-        fflush,
+        flush_before_trap,
         llvm_trap,
         count_allocs,
     )?;
-    let sync_fns = sync::emit_sync_fns(ctx, &module, &builder, malloc, free, fflush, llvm_trap)?;
+    let sync_fns =
+        sync::emit_sync_fns(ctx, &module, &builder, malloc, free, flush_before_trap, llvm_trap)?;
     let pool_fns = par::declare_pool_fns(ctx, &module);
 
     // Private globals for CLI arguments
@@ -455,7 +497,7 @@ pub fn build_module<'ctx>(
         fseek,
         ftell,
         fclose,
-        fflush,
+        flush_before_trap,
         malloc,
         free,
         alloc_fns,
@@ -531,7 +573,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) fseek: FunctionValue<'ctx>,
     pub(super) ftell: FunctionValue<'ctx>,
     pub(super) fclose: FunctionValue<'ctx>,
-    pub(super) fflush: FunctionValue<'ctx>,
+    pub(super) flush_before_trap: FunctionValue<'ctx>,
     pub(super) malloc: FunctionValue<'ctx>,
     pub(super) free: FunctionValue<'ctx>,
     pub(super) alloc_fns: AllocFns<'ctx>,
@@ -573,17 +615,15 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) sort_dispatch: bool,
 }
 
-/// Flushes all open C stdio streams (`fflush(NULL)`) before aborting via `llvm.trap` + `unreachable`.
-/// Must only be called in cold trap/failure blocks so hot loops remain untouched.
+/// Flushes all open C stdio streams via outlined cold `@__ks_flush_before_trap()` before
+/// aborting via `llvm.trap` + `unreachable`. Must only be called in cold trap/failure blocks.
 pub(super) fn emit_flush_and_trap_with<'ctx>(
-    ctx: &'ctx Context,
     builder: &Builder<'ctx>,
-    fflush: FunctionValue<'ctx>,
+    flush_before_trap: FunctionValue<'ctx>,
     llvm_trap: FunctionValue<'ctx>,
 ) -> Result<(), CodegenError> {
-    let null_ptr = ctx.ptr_type(AddressSpace::default()).const_null();
     builder
-        .build_call(fflush, &[null_ptr.into()], "")
+        .build_call(flush_before_trap, &[], "")
         .map_err(b_err)?;
     builder.build_call(llvm_trap, &[], "").map_err(b_err)?;
     builder.build_unreachable().map_err(b_err)?;
@@ -591,18 +631,17 @@ pub(super) fn emit_flush_and_trap_with<'ctx>(
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    /// Flushes all open C stdio streams (`fflush(NULL)`) before `llvm.trap` + `unreachable`
-    /// in cold failure blocks (bounds checks, asserts, OOM, aborts).
+    /// Flushes all open C stdio streams via `@__ks_flush_before_trap()` before `llvm.trap`
+    /// + `unreachable` in cold failure blocks (bounds checks, asserts, OOM, aborts).
     pub(super) fn emit_flush_and_trap(&self) -> Result<(), CodegenError> {
-        emit_flush_and_trap_with(self.ctx, self.builder, self.fflush, self.llvm_trap)
+        emit_flush_and_trap_with(self.builder, self.flush_before_trap, self.llvm_trap)
     }
 
-    /// Flushes all open C stdio streams (`fflush(NULL)`) before `llvm.trap` without terminating
-    /// the current block (for inline trap sites that return a dummy value).
+    /// Flushes all open C stdio streams via `@__ks_flush_before_trap()` before `llvm.trap`
+    /// without terminating the current block (for inline trap sites that return a dummy value).
     pub(super) fn emit_flush_and_trap_no_unreachable(&self) -> Result<(), CodegenError> {
-        let null_ptr = self.ctx.ptr_type(AddressSpace::default()).const_null();
         self.builder
-            .build_call(self.fflush, &[null_ptr.into()], "")
+            .build_call(self.flush_before_trap, &[], "")
             .map_err(b_err)?;
         self.builder
             .build_call(self.llvm_trap, &[], "")
