@@ -16,9 +16,17 @@ use ks_sema::{
 };
 use ks_syntax::{BinOp, UnaryOp};
 
-/// Maximum HIR node count (statements + expressions) in an innermost `for` loop body
-/// eligible for loop versioning, capping code growth from emitting fast + slow copies.
-pub(super) const MAX_VERSION_BODY_NODES: usize = 64;
+/// Maximum HIR node count (statements + expressions) in an outermost `for` loop nest
+/// eligible for RyuJIT-style loop cloning, capping code growth from fast + slow copies.
+pub(super) const MAX_VERSION_BODY_NODES: usize = 128;
+
+/// Recursion depth cap for symbolic index expressions in loop-nest versioning.
+const MAX_INDEX_EXPR_DEPTH: usize = 12;
+
+#[inline]
+fn expr_ptr_key(expr: &HirExpr) -> usize {
+    expr as *const HirExpr as usize
+}
 
 /// Canonical identity of a container place whose length can be tracked across statements.
 /// Indexed places (`matrix[r]`) are intentionally excluded (`None`) so dynamic inner
@@ -29,27 +37,59 @@ pub(super) enum ContainerKey {
     Field(Box<ContainerKey>, usize),
 }
 
-/// Loop-invariant offset `k` in `base[k + j]`, `base[j + k]`, or `base[j]` (`Zero`).
+/// Monotone non-decreasing unsigned (`usize`) index expression over loop-nest variables
+/// and loop-invariant `usize` locals/constants.
+///
+/// Because every operation (`Add`, `Mul`) is monotone non-decreasing on non-negative
+/// integers, evaluating `IndexExpr` at the maximum values of all enclosing loop variables
+/// with overflow-checked unsigned arithmetic (`llvm.uadd`/`umul.with.overflow.i64`)
+/// proves that neither any intermediate computation nor the final index can overflow or
+/// reach `>= base.len()` on any iteration of the nest.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) enum LoopOffset {
-    Zero,
+pub(super) enum IndexExpr {
     Const(u64),
-    Local(usize),
+    InvariantLocal(usize),
+    LoopVar(usize),
+    Add(Box<IndexExpr>, Box<IndexExpr>),
+    Mul(Box<IndexExpr>, Box<IndexExpr>),
 }
 
-/// A container index `(container, offset, var_local)` proven in-bounds for every iteration
-/// of a versioned `for` loop by its pre-loop guard.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct VersionedAccess {
-    pub(super) container: ContainerKey,
-    pub(super) offset: LoopOffset,
+impl IndexExpr {
+    pub(super) fn collect_loop_vars(&self, out: &mut HashSet<usize>) {
+        match self {
+            Self::Const(_) | Self::InvariantLocal(_) => {}
+            Self::LoopVar(v) => {
+                out.insert(*v);
+            }
+            Self::Add(l, r) | Self::Mul(l, r) => {
+                l.collect_loop_vars(out);
+                r.collect_loop_vars(out);
+            }
+        }
+    }
+}
+
+/// Upper bound (`end`) of an inner counted `usize` loop inside a versioned nest.
+#[derive(Debug, Clone)]
+pub(super) struct NestLoopBound {
     pub(super) var_local: usize,
+    pub(super) end_expr: IndexExpr,
 }
 
-/// Candidate container access to guard before a versioned loop.
+/// Deduplicated container guard hoisted before the outermost loop of a nest.
 pub(super) struct VersionedGuard<'a> {
-    pub(super) access: VersionedAccess,
     pub(super) base_place: &'a HirPlace,
+    pub(super) max_index: IndexExpr,
+    /// Exact `(container, expr_ptr)` index sites inside the nest covered by this guard.
+    pub(super) covered_exprs: Vec<(ContainerKey, usize)>,
+}
+
+/// Complete loop-nest versioning plan rooted at an outermost counted `usize` `for` loop.
+pub(super) struct NestVersionPlan<'a> {
+    pub(super) root_var: usize,
+    /// Inner counted `usize` loops referenced by `guards`, in outer-to-inner order.
+    pub(super) inner_loops: Vec<NestLoopBound>,
+    pub(super) guards: Vec<VersionedGuard<'a>>,
 }
 
 impl ContainerKey {
@@ -88,7 +128,11 @@ impl ContainerKey {
 /// inside a block or expression.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Invalidations {
+    /// Locals written by any statement (`Let`, `Assign`, `For`, `BindBorrow`, `Inout`, move/addr-of).
     pub(super) mutated_locals: HashSet<usize>,
+    /// Subset of `mutated_locals` that are reassigned, mutably borrowed, or moved (excludes `Let`),
+    /// so immutable `let` aliases inside a loop nest can be symbolically inlined.
+    pub(super) assigned_locals: HashSet<usize>,
     pub(super) resized_containers: HashSet<ContainerKey>,
 }
 
@@ -104,6 +148,7 @@ impl Invalidations {
 
     pub(super) fn merge(&mut self, other: Invalidations) {
         self.mutated_locals.extend(other.mutated_locals);
+        self.assigned_locals.extend(other.assigned_locals);
         self.resized_containers.extend(other.resized_containers);
     }
 
@@ -114,6 +159,7 @@ impl Invalidations {
         }
         if let HirPlaceKind::Local(id) = place.kind {
             self.mutated_locals.insert(id);
+            self.assigned_locals.insert(id);
             self.resized_containers.insert(ContainerKey::Local(id));
         } else if let Some(ckey) = ContainerKey::from_place(place) {
             self.resized_containers.insert(ckey);
@@ -142,8 +188,9 @@ pub(super) struct BoundsEnv {
     len_lt: HashSet<(usize, ContainerKey)>,
     /// `(local_id, C)` means `0 <= local <= C.len()`.
     len_le: HashSet<(usize, ContainerKey)>,
-    /// `(C, offset, j)` proven in-bounds by a dominating loop-versioning guard.
-    versioned_in_bounds: HashSet<VersionedAccess>,
+    /// Exact `(container, index_expr_ptr)` sites proven in-bounds by a dominating
+    /// loop-nest versioning guard.
+    versioned_exprs: HashSet<(ContainerKey, usize)>,
 }
 
 impl BoundsEnv {
@@ -152,11 +199,11 @@ impl BoundsEnv {
         self.const_le.clear();
         self.len_lt.clear();
         self.len_le.clear();
-        self.versioned_in_bounds.clear();
+        self.versioned_exprs.clear();
     }
 
-    pub(super) fn add_versioned_in_bounds(&mut self, access: VersionedAccess) {
-        self.versioned_in_bounds.insert(access);
+    pub(super) fn add_versioned_expr(&mut self, container: ContainerKey, expr_ptr: usize) {
+        self.versioned_exprs.insert((container, expr_ptr));
     }
 
     pub(super) fn add_const_lt(&mut self, local_id: usize, bound: u64) {
@@ -197,11 +244,8 @@ impl BoundsEnv {
             .retain(|(v, c)| *v != local_id && c.root_local() != local_id);
         self.len_le
             .retain(|(v, c)| *v != local_id && c.root_local() != local_id);
-        self.versioned_in_bounds.retain(|a| {
-            a.var_local != local_id
-                && a.container.root_local() != local_id
-                && !matches!(a.offset, LoopOffset::Local(k) if k == local_id)
-        });
+        self.versioned_exprs
+            .retain(|(c, _)| c.root_local() != local_id);
     }
 
     pub(super) fn invalidate_container(&mut self, key: &ContainerKey) {
@@ -209,8 +253,8 @@ impl BoundsEnv {
             .retain(|(_, c)| !c.has_prefix(key) && !key.has_prefix(c));
         self.len_le
             .retain(|(_, c)| !c.has_prefix(key) && !key.has_prefix(c));
-        self.versioned_in_bounds
-            .retain(|a| !a.container.has_prefix(key) && !key.has_prefix(&a.container));
+        self.versioned_exprs
+            .retain(|(c, _)| !c.has_prefix(key) && !key.has_prefix(c));
     }
 
     pub(super) fn apply_invalidations(&mut self, inv: &Invalidations) {
@@ -482,67 +526,17 @@ impl BoundsEnv {
         let Some(ckey) = ContainerKey::from_place(base) else {
             return false;
         };
-        if let Some(id) = extract_usize_local(index) {
-            if self.len_lt.contains(&(id, ckey.clone())) {
-                return true;
-            }
-            if self.versioned_in_bounds.contains(&VersionedAccess {
-                container: ckey,
-                offset: LoopOffset::Zero,
-                var_local: id,
-            }) {
-                return true;
-            }
-            return false;
-        }
-        if !self.versioned_in_bounds.is_empty()
-            && index.ty == Ty::Usize
-            && let HirExprKind::Binary {
-                op: BinOp::Add,
-                lhs,
-                rhs,
-            } = &index.kind
+        if !self.versioned_exprs.is_empty()
+            && self
+                .versioned_exprs
+                .contains(&(ckey.clone(), expr_ptr_key(index)))
         {
-            if let Some(var_local) = extract_usize_local(rhs) {
-                if let Some(c) = extract_usize_const(lhs) {
-                    let offset = if c == 0 { LoopOffset::Zero } else { LoopOffset::Const(c) };
-                    if self.versioned_in_bounds.contains(&VersionedAccess {
-                        container: ckey.clone(),
-                        offset,
-                        var_local,
-                    }) {
-                        return true;
-                    }
-                } else if let Some(k_id) = extract_usize_local(lhs) {
-                    if self.versioned_in_bounds.contains(&VersionedAccess {
-                        container: ckey.clone(),
-                        offset: LoopOffset::Local(k_id),
-                        var_local,
-                    }) {
-                        return true;
-                    }
-                }
-            }
-            if let Some(var_local) = extract_usize_local(lhs) {
-                if let Some(c) = extract_usize_const(rhs) {
-                    let offset = if c == 0 { LoopOffset::Zero } else { LoopOffset::Const(c) };
-                    if self.versioned_in_bounds.contains(&VersionedAccess {
-                        container: ckey.clone(),
-                        offset,
-                        var_local,
-                    }) {
-                        return true;
-                    }
-                } else if let Some(k_id) = extract_usize_local(rhs) {
-                    if self.versioned_in_bounds.contains(&VersionedAccess {
-                        container: ckey,
-                        offset: LoopOffset::Local(k_id),
-                        var_local,
-                    }) {
-                        return true;
-                    }
-                }
-            }
+            return true;
+        }
+        if let Some(id) = extract_usize_local(index)
+            && self.len_lt.contains(&(id, ckey))
+        {
+            return true;
         }
         false
     }
@@ -623,6 +617,7 @@ fn collect_stmt_invalidations(stmt: &HirStmt, inv: &mut Invalidations) {
         HirStmt::BindBorrow { local_id, place } => {
             collect_place_expr_invalidations(place, inv);
             inv.mutated_locals.insert(*local_id);
+            inv.assigned_locals.insert(*local_id);
         }
         HirStmt::Assign { target, value, .. } => {
             collect_place_expr_invalidations(target, inv);
@@ -682,6 +677,7 @@ pub(super) fn collect_expr_invalidations(expr: &HirExpr, inv: &mut Invalidations
         HirExprKind::Place(p) => collect_place_expr_invalidations(p, inv),
         HirExprKind::MoveLocal(id) | HirExprKind::AddrOfLocal(id) => {
             inv.mutated_locals.insert(*id);
+            inv.assigned_locals.insert(*id);
             inv.resized_containers.insert(ContainerKey::Local(*id));
         }
         HirExprKind::ClosureLit { fields, .. }
@@ -844,341 +840,424 @@ fn is_versionable_container_ty(ty: &Ty, hir: &HirModule) -> bool {
     }
 }
 
-fn extract_loop_offset(
-    index: &HirExpr,
-    var_local: usize,
-    body_inv: &Invalidations,
-) -> Option<LoopOffset> {
-    if index.ty != Ty::Usize {
+fn parse_index_expr(
+    expr: &HirExpr,
+    active_loop_vars: &HashSet<usize>,
+    root_inv: &Invalidations,
+    let_aliases: &HashMap<usize, IndexExpr>,
+    depth: usize,
+) -> Option<IndexExpr> {
+    if depth > MAX_INDEX_EXPR_DEPTH || expr.ty != Ty::Usize {
         return None;
     }
-    if extract_usize_local(index) == Some(var_local) {
-        return Some(LoopOffset::Zero);
+    if let Some(c) = extract_usize_const(expr) {
+        return Some(IndexExpr::Const(c));
     }
-    let HirExprKind::Binary {
-        op: BinOp::Add,
-        lhs,
-        rhs,
-    } = &index.kind
-    else {
-        return None;
-    };
-    let other = if extract_usize_local(lhs) == Some(var_local) {
-        rhs
-    } else if extract_usize_local(rhs) == Some(var_local) {
-        lhs
-    } else {
-        return None;
-    };
-    if let Some(c) = extract_usize_const(other) {
-        return Some(if c == 0 { LoopOffset::Zero } else { LoopOffset::Const(c) });
-    }
-    if let Some(k_id) = extract_usize_local(other)
-        && k_id != var_local
-        && !body_inv.mutated_locals.contains(&k_id)
-    {
-        return Some(LoopOffset::Local(k_id));
-    }
-    None
-}
-
-/// Collects unproven `base[k + j]`, `base[j + k]`, and `base[j]` accesses on dynamic
-/// containers (`List`, `@soa List`, `Slice`, `SliceMut`) whose length cannot change in `body`.
-/// Returns an empty list if every eligible access is already proven in `loop_env`.
-pub(super) fn collect_versioned_guards<'a>(
-    body: &'a HirBlock,
-    var_local: usize,
-    loop_env: &BoundsEnv,
-    body_inv: &Invalidations,
-    hir: &HirModule,
-) -> Vec<VersionedGuard<'a>> {
-    if body_inv.mutated_locals.contains(&var_local) {
-        return Vec::new();
-    }
-    let mut guards = Vec::new();
-    let mut seen = HashSet::new();
-    collect_block_guards(body, var_local, loop_env, body_inv, hir, &mut seen, &mut guards);
-    guards
-}
-
-fn record_place_guards<'a>(
-    place: &'a HirPlace,
-    var_local: usize,
-    loop_env: &BoundsEnv,
-    body_inv: &Invalidations,
-    hir: &HirModule,
-    seen: &mut HashSet<VersionedAccess>,
-    guards: &mut Vec<VersionedGuard<'a>>,
-) {
-    match &place.kind {
-        HirPlaceKind::Local(_) => {}
-        HirPlaceKind::Field { base, .. }
-        | HirPlaceKind::TupleIndex { base, .. }
-        | HirPlaceKind::DerefCapture(base) => {
-            record_place_guards(base, var_local, loop_env, body_inv, hir, seen, guards);
+    if let Some(id) = extract_usize_local(expr) {
+        if active_loop_vars.contains(&id) {
+            return Some(IndexExpr::LoopVar(id));
         }
-        HirPlaceKind::Index { base, index } => {
-            record_place_guards(base, var_local, loop_env, body_inv, hir, seen, guards);
-            record_expr_guards(index, var_local, loop_env, body_inv, hir, seen, guards);
-            if is_versionable_container_ty(&base.ty, hir)
-                && !loop_env.is_container_index_proven(base, index)
-                && let Some(ckey) = ContainerKey::from_place(base)
-                && !body_inv.is_container_invalidated(&ckey)
-                && let Some(offset) = extract_loop_offset(index, var_local, body_inv)
-            {
-                let access = VersionedAccess {
-                    container: ckey,
-                    offset,
+        if let Some(aliased) = let_aliases.get(&id) {
+            return Some(aliased.clone());
+        }
+        if !root_inv.mutated_locals.contains(&id) {
+            return Some(IndexExpr::InvariantLocal(id));
+        }
+        return None;
+    }
+    match &expr.kind {
+        HirExprKind::Binary {
+            op: BinOp::Add,
+            lhs,
+            rhs,
+        } => {
+            let l = parse_index_expr(lhs, active_loop_vars, root_inv, let_aliases, depth + 1)?;
+            let r = parse_index_expr(rhs, active_loop_vars, root_inv, let_aliases, depth + 1)?;
+            match (l, r) {
+                (IndexExpr::Const(0), other) | (other, IndexExpr::Const(0)) => Some(other),
+                (IndexExpr::Const(a), IndexExpr::Const(b)) => {
+                    a.checked_add(b).map(IndexExpr::Const)
+                }
+                (l, r) => Some(IndexExpr::Add(Box::new(l), Box::new(r))),
+            }
+        }
+        HirExprKind::Binary {
+            op: BinOp::Mul,
+            lhs,
+            rhs,
+        } => {
+            let l = parse_index_expr(lhs, active_loop_vars, root_inv, let_aliases, depth + 1)?;
+            let r = parse_index_expr(rhs, active_loop_vars, root_inv, let_aliases, depth + 1)?;
+            match (l, r) {
+                (IndexExpr::Const(0), _) | (_, IndexExpr::Const(0)) => Some(IndexExpr::Const(0)),
+                (IndexExpr::Const(1), other) | (other, IndexExpr::Const(1)) => Some(other),
+                (IndexExpr::Const(a), IndexExpr::Const(b)) => {
+                    a.checked_mul(b).map(IndexExpr::Const)
+                }
+                (l, r) => Some(IndexExpr::Mul(Box::new(l), Box::new(r))),
+            }
+        }
+        _ => None,
+    }
+}
+
+struct NestCollector<'a, 'b> {
+    root_inv: &'b Invalidations,
+    hir: &'b HirModule,
+    active_loop_vars: HashSet<usize>,
+    inner_loops: Vec<NestLoopBound>,
+    seen_inner_vars: HashSet<usize>,
+    guard_index: HashMap<(ContainerKey, IndexExpr), usize>,
+    guards: Vec<VersionedGuard<'a>>,
+}
+
+impl<'a, 'b> NestCollector<'a, 'b> {
+    fn visit_place(
+        &mut self,
+        place: &'a HirPlace,
+        env: &BoundsEnv,
+        let_aliases: &HashMap<usize, IndexExpr>,
+    ) {
+        match &place.kind {
+            HirPlaceKind::Local(_) => {}
+            HirPlaceKind::Field { base, .. }
+            | HirPlaceKind::TupleIndex { base, .. }
+            | HirPlaceKind::DerefCapture(base) => {
+                self.visit_place(base, env, let_aliases);
+            }
+            HirPlaceKind::Index { base, index } => {
+                self.visit_place(base, env, let_aliases);
+                self.visit_expr(index, env, let_aliases);
+                if is_versionable_container_ty(&base.ty, self.hir)
+                    && !env.is_container_index_proven(base, index)
+                    && let Some(ckey) = ContainerKey::from_place(base)
+                    && !self.root_inv.is_container_invalidated(&ckey)
+                    && let Some(idx_expr) = parse_index_expr(
+                        index,
+                        &self.active_loop_vars,
+                        self.root_inv,
+                        let_aliases,
+                        0,
+                    )
+                {
+                    let key = (ckey.clone(), idx_expr.clone());
+                    let site = (ckey.clone(), expr_ptr_key(index));
+                    if let Some(&gi) = self.guard_index.get(&key) {
+                        self.guards[gi].covered_exprs.push(site);
+                    } else {
+                        let gi = self.guards.len();
+                        self.guard_index.insert(key, gi);
+                        self.guards.push(VersionedGuard {
+                            base_place: base,
+                            max_index: idx_expr,
+                            covered_exprs: vec![site],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn visit_block(
+        &mut self,
+        block: &'a HirBlock,
+        parent_env: &BoundsEnv,
+        parent_aliases: &HashMap<usize, IndexExpr>,
+    ) {
+        let mut env = parent_env.clone();
+        let mut let_aliases = parent_aliases.clone();
+        for stmt in &block.stmts {
+            match stmt {
+                HirStmt::Let { local_id, value } => {
+                    self.visit_expr(value, &env, &let_aliases);
+                    if value.ty == Ty::Usize
+                        && !self.root_inv.assigned_locals.contains(local_id)
+                        && let Some(parsed) = parse_index_expr(
+                            value,
+                            &self.active_loop_vars,
+                            self.root_inv,
+                            &let_aliases,
+                            0,
+                        )
+                    {
+                        let_aliases.insert(*local_id, parsed);
+                    } else {
+                        let_aliases.remove(local_id);
+                    }
+                    env.record_let_binding(*local_id, value, self.hir);
+                }
+                HirStmt::BindBorrow { local_id, place } => {
+                    self.visit_place(place, &env, &let_aliases);
+                    let_aliases.remove(local_id);
+                    env.invalidate_local(*local_id);
+                }
+                HirStmt::Assign { target, value, .. } => {
+                    self.visit_place(target, &env, &let_aliases);
+                    self.visit_expr(value, &env, &let_aliases);
+                    env.invalidate_place_mutation(target);
+                }
+                HirStmt::Expr(e) => {
+                    self.visit_expr(e, &env, &let_aliases);
+                }
+                HirStmt::Defer(b) | HirStmt::ErrDefer(b) => {
+                    self.visit_block(b, &env, &let_aliases);
+                }
+                HirStmt::For {
                     var_local,
-                };
-                if seen.insert(access.clone()) {
-                    guards.push(VersionedGuard {
-                        access,
-                        base_place: base,
-                    });
+                    start,
+                    end,
+                    body,
+                } => {
+                    self.visit_expr(start, &env, &let_aliases);
+                    self.visit_expr(end, &env, &let_aliases);
+                    let inner_inv = collect_block_invalidations(body);
+                    if start.ty == Ty::Usize
+                        && !self.seen_inner_vars.contains(var_local)
+                        && !self.active_loop_vars.contains(var_local)
+                        && !inner_inv.mutated_locals.contains(var_local)
+                        && let Some(end_expr) = parse_index_expr(
+                            end,
+                            &self.active_loop_vars,
+                            self.root_inv,
+                            &let_aliases,
+                            0,
+                        )
+                    {
+                        self.seen_inner_vars.insert(*var_local);
+                        self.inner_loops.push(NestLoopBound {
+                            var_local: *var_local,
+                            end_expr,
+                        });
+                        let mut inner_env = env.clone();
+                        inner_env.apply_invalidations(&inner_inv);
+                        inner_env.record_for_bound(*var_local, start, end, &inner_inv, self.hir);
+                        self.active_loop_vars.insert(*var_local);
+                        self.visit_block(body, &inner_env, &let_aliases);
+                        self.active_loop_vars.remove(var_local);
+                    }
+                    env.apply_invalidations(&inner_inv);
+                    env.invalidate_local(*var_local);
+                }
+                HirStmt::While { cond, body } => {
+                    let mut w_inv = collect_block_invalidations(body);
+                    collect_expr_invalidations(cond, &mut w_inv);
+                    env.apply_invalidations(&w_inv);
+                }
+                HirStmt::Loop { body } => {
+                    let l_inv = collect_block_invalidations(body);
+                    env.apply_invalidations(&l_inv);
                 }
             }
         }
+        if let Some(tail) = &block.tail {
+            self.visit_expr(tail, &env, &let_aliases);
+        }
     }
-}
 
-fn collect_block_guards<'a>(
-    block: &'a HirBlock,
-    var_local: usize,
-    loop_env: &BoundsEnv,
-    body_inv: &Invalidations,
-    hir: &HirModule,
-    seen: &mut HashSet<VersionedAccess>,
-    guards: &mut Vec<VersionedGuard<'a>>,
-) {
-    for stmt in &block.stmts {
-        match stmt {
-            HirStmt::Let { value, .. } => {
-                record_expr_guards(value, var_local, loop_env, body_inv, hir, seen, guards);
+    fn visit_expr(
+        &mut self,
+        expr: &'a HirExpr,
+        env: &BoundsEnv,
+        let_aliases: &HashMap<usize, IndexExpr>,
+    ) {
+        match &expr.kind {
+            HirExprKind::IntLit(_)
+            | HirExprKind::U8Lit(_)
+            | HirExprKind::UsizeLit(_)
+            | HirExprKind::IntVal(_)
+            | HirExprKind::FloatLit(_)
+            | HirExprKind::BoolLit(_)
+            | HirExprKind::CharLit(_)
+            | HirExprKind::StrLit(_)
+            | HirExprKind::UnitLit
+            | HirExprKind::FnItemLit(_)
+            | HirExprKind::CFnPtr(_)
+            | HirExprKind::MoveLocal(_)
+            | HirExprKind::AddrOfLocal(_)
+            | HirExprKind::Break
+            | HirExprKind::Continue => {}
+            HirExprKind::Place(p) => {
+                self.visit_place(p, env, let_aliases);
             }
-            HirStmt::BindBorrow { place, .. } => {
-                record_place_guards(place, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::ClosureLit { fields, .. }
+            | HirExprKind::ArrayLit(fields)
+            | HirExprKind::TupleLit(fields)
+            | HirExprKind::StructLit { fields, .. }
+            | HirExprKind::EnumLit { fields, .. } => {
+                for f in fields {
+                    self.visit_expr(f, env, let_aliases);
+                }
             }
-            HirStmt::Assign { target, value, .. } => {
-                record_place_guards(target, var_local, loop_env, body_inv, hir, seen, guards);
-                record_expr_guards(value, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::BoxClosure { closure_expr, .. }
+            | HirExprKind::ThreadSpawn { closure_expr, .. } => {
+                self.visit_expr(closure_expr, env, let_aliases);
             }
-            HirStmt::Expr(e) => {
-                record_expr_guards(e, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::CallBoxedFn { callee, args } => {
+                self.visit_expr(callee, env, let_aliases);
+                for a in args {
+                    self.visit_expr(a, env, let_aliases);
+                }
             }
-            HirStmt::Defer(b) | HirStmt::ErrDefer(b) => {
-                collect_block_guards(b, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::ScopeSpawn {
+                scope_expr,
+                closure_expr,
+                ..
+            } => {
+                self.visit_expr(scope_expr, env, let_aliases);
+                self.visit_expr(closure_expr, env, let_aliases);
             }
-            HirStmt::For { .. } | HirStmt::While { .. } | HirStmt::Loop { .. } => {}
-        }
-    }
-    if let Some(tail) = &block.tail {
-        record_expr_guards(tail, var_local, loop_env, body_inv, hir, seen, guards);
-    }
-}
-
-fn record_expr_guards<'a>(
-    expr: &'a HirExpr,
-    var_local: usize,
-    loop_env: &BoundsEnv,
-    body_inv: &Invalidations,
-    hir: &HirModule,
-    seen: &mut HashSet<VersionedAccess>,
-    guards: &mut Vec<VersionedGuard<'a>>,
-) {
-    match &expr.kind {
-        HirExprKind::IntLit(_)
-        | HirExprKind::U8Lit(_)
-        | HirExprKind::UsizeLit(_)
-        | HirExprKind::IntVal(_)
-        | HirExprKind::FloatLit(_)
-        | HirExprKind::BoolLit(_)
-        | HirExprKind::CharLit(_)
-        | HirExprKind::StrLit(_)
-        | HirExprKind::UnitLit
-        | HirExprKind::FnItemLit(_)
-        | HirExprKind::CFnPtr(_)
-        | HirExprKind::MoveLocal(_)
-        | HirExprKind::AddrOfLocal(_)
-        | HirExprKind::Break
-        | HirExprKind::Continue => {}
-        HirExprKind::Place(p) => {
-            record_place_guards(p, var_local, loop_env, body_inv, hir, seen, guards);
-        }
-        HirExprKind::ClosureLit { fields, .. }
-        | HirExprKind::ArrayLit(fields)
-        | HirExprKind::TupleLit(fields)
-        | HirExprKind::StructLit { fields, .. }
-        | HirExprKind::EnumLit { fields, .. } => {
-            for f in fields {
-                record_expr_guards(f, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::TaskGroupSpawn {
+                group_expr,
+                closure_expr,
+                ..
+            } => {
+                self.visit_expr(group_expr, env, let_aliases);
+                self.visit_expr(closure_expr, env, let_aliases);
             }
-        }
-        HirExprKind::BoxClosure { closure_expr, .. }
-        | HirExprKind::ThreadSpawn { closure_expr, .. } => {
-            record_expr_guards(closure_expr, var_local, loop_env, body_inv, hir, seen, guards);
-        }
-        HirExprKind::CallBoxedFn { callee, args } => {
-            record_expr_guards(callee, var_local, loop_env, body_inv, hir, seen, guards);
-            for a in args {
-                record_expr_guards(a, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::GuardWithMut {
+                guard_expr,
+                closure_expr,
+                ..
+            } => {
+                self.visit_expr(guard_expr, env, let_aliases);
+                self.visit_expr(closure_expr, env, let_aliases);
             }
-        }
-        HirExprKind::ScopeSpawn {
-            scope_expr,
-            closure_expr,
-            ..
-        } => {
-            record_expr_guards(scope_expr, var_local, loop_env, body_inv, hir, seen, guards);
-            record_expr_guards(closure_expr, var_local, loop_env, body_inv, hir, seen, guards);
-        }
-        HirExprKind::TaskGroupSpawn {
-            group_expr,
-            closure_expr,
-            ..
-        } => {
-            record_expr_guards(group_expr, var_local, loop_env, body_inv, hir, seen, guards);
-            record_expr_guards(closure_expr, var_local, loop_env, body_inv, hir, seen, guards);
-        }
-        HirExprKind::GuardWithMut {
-            guard_expr,
-            closure_expr,
-            ..
-        } => {
-            record_expr_guards(guard_expr, var_local, loop_env, body_inv, hir, seen, guards);
-            record_expr_guards(closure_expr, var_local, loop_env, body_inv, hir, seen, guards);
-        }
-        HirExprKind::RcAccess {
-            rc_expr,
-            closure_expr,
-            ..
-        } => {
-            record_expr_guards(rc_expr, var_local, loop_env, body_inv, hir, seen, guards);
-            record_expr_guards(closure_expr, var_local, loop_env, body_inv, hir, seen, guards);
-        }
-        HirExprKind::AddrAccess {
-            addr_expr,
-            closure_expr,
-            ..
-        } => {
-            record_expr_guards(addr_expr, var_local, loop_env, body_inv, hir, seen, guards);
-            record_expr_guards(closure_expr, var_local, loop_env, body_inv, hir, seen, guards);
-        }
-        HirExprKind::ParFor { .. } | HirExprKind::VectorFor { .. } => {}
-        HirExprKind::Slice { base, start, end } => {
-            record_expr_guards(base, var_local, loop_env, body_inv, hir, seen, guards);
-            if let Some(s) = start {
-                record_expr_guards(s, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::RcAccess {
+                rc_expr,
+                closure_expr,
+                ..
+            } => {
+                self.visit_expr(rc_expr, env, let_aliases);
+                self.visit_expr(closure_expr, env, let_aliases);
             }
-            if let Some(e) = end {
-                record_expr_guards(e, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::AddrAccess {
+                addr_expr,
+                closure_expr,
+                ..
+            } => {
+                self.visit_expr(addr_expr, env, let_aliases);
+                self.visit_expr(closure_expr, env, let_aliases);
             }
-        }
-        HirExprKind::TupleIndex { base, .. }
-        | HirExprKind::Try { expr: base, .. }
-        | HirExprKind::ArrayFilled { value: base, .. }
-        | HirExprKind::Cast { expr: base, .. }
-        | HirExprKind::TryCast { expr: base, .. }
-        | HirExprKind::Unary { expr: base, .. } => {
-            record_expr_guards(base, var_local, loop_env, body_inv, hir, seen, guards);
-        }
-        HirExprKind::Call { args, .. } => {
-            for arg in args {
-                match arg {
-                    HirArg::Value(e) => {
-                        record_expr_guards(e, var_local, loop_env, body_inv, hir, seen, guards);
-                    }
-                    HirArg::Inout(p) => {
-                        record_place_guards(p, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::ParFor { .. } | HirExprKind::VectorFor { .. } => {}
+            HirExprKind::Slice { base, start, end } => {
+                self.visit_expr(base, env, let_aliases);
+                if let Some(s) = start {
+                    self.visit_expr(s, env, let_aliases);
+                }
+                if let Some(e) = end {
+                    self.visit_expr(e, env, let_aliases);
+                }
+            }
+            HirExprKind::TupleIndex { base, .. }
+            | HirExprKind::Try { expr: base, .. }
+            | HirExprKind::ArrayFilled { value: base, .. }
+            | HirExprKind::Cast { expr: base, .. }
+            | HirExprKind::TryCast { expr: base, .. }
+            | HirExprKind::Unary { expr: base, .. } => {
+                self.visit_expr(base, env, let_aliases);
+            }
+            HirExprKind::Call { args, .. } => {
+                for arg in args {
+                    match arg {
+                        HirArg::Value(e) => self.visit_expr(e, env, let_aliases),
+                        HirArg::Inout(p) => self.visit_place(p, env, let_aliases),
                     }
                 }
             }
-        }
-        HirExprKind::Binary { lhs, rhs, .. } => {
-            record_expr_guards(lhs, var_local, loop_env, body_inv, hir, seen, guards);
-            record_expr_guards(rhs, var_local, loop_env, body_inv, hir, seen, guards);
-        }
-        HirExprKind::If {
-            cond,
-            then_block,
-            else_branch,
-        } => {
-            record_expr_guards(cond, var_local, loop_env, body_inv, hir, seen, guards);
-            collect_block_guards(then_block, var_local, loop_env, body_inv, hir, seen, guards);
-            if let Some(eb) = else_branch {
-                record_expr_guards(eb, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::Binary { lhs, rhs, .. } => {
+                self.visit_expr(lhs, env, let_aliases);
+                self.visit_expr(rhs, env, let_aliases);
             }
-        }
-        HirExprKind::Match { scrutinee, arms } => {
-            record_expr_guards(scrutinee, var_local, loop_env, body_inv, hir, seen, guards);
-            for arm in arms {
-                record_expr_guards(&arm.body, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::If {
+                cond,
+                then_block,
+                else_branch,
+            } => {
+                self.visit_expr(cond, env, let_aliases);
+                let mut then_env = env.clone();
+                then_env.apply_cond_facts(cond, true, self.hir);
+                self.visit_block(then_block, &then_env, let_aliases);
+                if let Some(eb) = else_branch {
+                    let mut else_env = env.clone();
+                    else_env.apply_cond_facts(cond, false, self.hir);
+                    self.visit_expr(eb, &else_env, let_aliases);
+                }
             }
-        }
-        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => {
-            collect_block_guards(b, var_local, loop_env, body_inv, hir, seen, guards);
-        }
-        HirExprKind::Return(opt) => {
-            if let Some(e) = opt {
-                record_expr_guards(e, var_local, loop_env, body_inv, hir, seen, guards);
+            HirExprKind::Match { scrutinee, arms } => {
+                self.visit_expr(scrutinee, env, let_aliases);
+                for arm in arms {
+                    self.visit_expr(&arm.body, env, let_aliases);
+                }
+            }
+            HirExprKind::Block(b) | HirExprKind::Relaxed(b) => {
+                self.visit_block(b, env, let_aliases);
+            }
+            HirExprKind::Return(opt) => {
+                if let Some(e) = opt {
+                    self.visit_expr(e, env, let_aliases);
+                }
             }
         }
     }
 }
 
-/// Returns true if `block` contains any nested loop (`for`, `while`, `loop`, `par for`, `vector for`).
-pub(super) fn block_has_nested_loop(block: &HirBlock) -> bool {
-    for stmt in &block.stmts {
-        match stmt {
-            HirStmt::For { .. } | HirStmt::While { .. } | HirStmt::Loop { .. } => return true,
-            HirStmt::Let { value, .. } | HirStmt::Assign { value, .. } | HirStmt::Expr(value) => {
-                if expr_has_nested_loop(value) {
-                    return true;
-                }
-            }
-            HirStmt::Defer(b) | HirStmt::ErrDefer(b) => {
-                if block_has_nested_loop(b) {
-                    return true;
-                }
-            }
-            HirStmt::BindBorrow { .. } => {}
-        }
+/// Collects a RyuJIT-style outermost-nest loop-versioning plan for `for root_var in start..end { body }`.
+///
+/// Descends into nested counted `usize` `for` loops whose upper bounds are monotone `IndexExpr`s
+/// over enclosing loop variables and loop-invariant `usize` locals/constants, symbolically inlines
+/// non-reassigned `let` index aliases (such as `a_row = (ii + li) * n`, `b_off = k * n + jj`),
+/// and deduplicates hoisted guards by `(container, max_index)`.
+///
+/// Returns `None` if no unproven eligible container accesses exist in the nest.
+pub(super) fn collect_nest_version_plan<'a>(
+    body: &'a HirBlock,
+    root_var: usize,
+    root_env: &BoundsEnv,
+    root_inv: &Invalidations,
+    hir: &HirModule,
+) -> Option<NestVersionPlan<'a>> {
+    if root_inv.mutated_locals.contains(&root_var) {
+        return None;
     }
-    block.tail.as_deref().is_some_and(expr_has_nested_loop)
-}
+    let mut active_loop_vars = HashSet::new();
+    active_loop_vars.insert(root_var);
+    let mut collector = NestCollector {
+        root_inv,
+        hir,
+        active_loop_vars,
+        inner_loops: Vec::new(),
+        seen_inner_vars: HashSet::new(),
+        guard_index: HashMap::new(),
+        guards: Vec::new(),
+    };
+    let empty_aliases = HashMap::new();
+    collector.visit_block(body, root_env, &empty_aliases);
+    if collector.guards.is_empty() {
+        return None;
+    }
 
-fn expr_has_nested_loop(expr: &HirExpr) -> bool {
-    match &expr.kind {
-        HirExprKind::ParFor { .. } | HirExprKind::VectorFor { .. } => true,
-        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => block_has_nested_loop(b),
-        HirExprKind::If {
-            cond,
-            then_block,
-            else_branch,
-        } => {
-            expr_has_nested_loop(cond)
-                || block_has_nested_loop(then_block)
-                || else_branch.as_deref().is_some_and(expr_has_nested_loop)
-        }
-        HirExprKind::Match { scrutinee, arms } => {
-            expr_has_nested_loop(scrutinee) || arms.iter().any(|a| expr_has_nested_loop(&a.body))
-        }
-        HirExprKind::Binary { lhs, rhs, .. } => {
-            expr_has_nested_loop(lhs) || expr_has_nested_loop(rhs)
-        }
-        HirExprKind::Call { args, .. } => args.iter().any(|a| match a {
-            HirArg::Value(e) => expr_has_nested_loop(e),
-            HirArg::Inout(_) => false,
-        }),
-        HirExprKind::Unary { expr: e, .. }
-        | HirExprKind::Cast { expr: e, .. }
-        | HirExprKind::TryCast { expr: e, .. }
-        | HirExprKind::Try { expr: e, .. }
-        | HirExprKind::TupleIndex { base: e, .. }
-        | HirExprKind::ArrayFilled { value: e, .. } => expr_has_nested_loop(e),
-        HirExprKind::Return(opt) => opt.as_deref().is_some_and(expr_has_nested_loop),
-        _ => false,
+    // Retain only inner loops transitively referenced by at least one guard so unrelated
+    // inner loops neither emit dead guard arithmetic nor cause spurious slow-path fallbacks.
+    let mut needed_vars = HashSet::new();
+    for g in &collector.guards {
+        g.max_index.collect_loop_vars(&mut needed_vars);
     }
+    for lb in collector.inner_loops.iter().rev() {
+        if needed_vars.contains(&lb.var_local) {
+            lb.end_expr.collect_loop_vars(&mut needed_vars);
+        }
+    }
+    let inner_loops: Vec<NestLoopBound> = collector
+        .inner_loops
+        .into_iter()
+        .filter(|lb| needed_vars.contains(&lb.var_local))
+        .collect();
+
+    Some(NestVersionPlan {
+        root_var,
+        inner_loops,
+        guards: collector.guards,
+    })
 }
 
 /// Counts HIR statements and expressions in `block` to bound loop-versioning code growth.

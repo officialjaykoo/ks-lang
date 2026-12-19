@@ -523,6 +523,7 @@ pub fn build_module<'ctx>(
         in_relaxed: false,
         cur_sret_ptr: None,
         loop_stack: Vec::new(),
+        usize_for_depth: 0,
         bounds_env: bounds::BoundsEnv::default(),
         list_param_alias_md: HashMap::new(),
         all_list_elem_scopes_md: None,
@@ -599,6 +600,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) in_relaxed: bool,
     pub(super) cur_sret_ptr: Option<PointerValue<'ctx>>,
     pub(super) loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
+    pub(super) usize_for_depth: usize,
     pub(super) bounds_env: bounds::BoundsEnv,
     /// Proven-exclusive `List[T]` parameter / struct-field alias metadata:
     /// `AliasRoot -> (alias.scope list, noalias list)`.
@@ -861,6 +863,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.drop_flags.clear();
         self.scope_stack.clear();
         self.loop_stack.clear();
+        self.usize_for_depth = 0;
         self.bounds_env.clear();
         self.list_param_alias_md.clear();
         self.all_list_elem_scopes_md = None;

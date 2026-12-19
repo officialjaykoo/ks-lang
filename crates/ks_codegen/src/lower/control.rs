@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+
 use inkwell::context::Context;
-use inkwell::values::{BasicValue, BasicValueEnum, IntValue};
+use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 use ks_sema::{HirBlock, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirStmt, Ty};
@@ -8,9 +10,8 @@ use ks_syntax::AssignOp;
 use crate::CodegenError;
 
 use super::bounds::{
-    block_has_nested_loop, collect_block_invalidations, collect_expr_invalidations,
-    collect_versioned_guards, count_block_nodes, Invalidations, LoopOffset, VersionedGuard,
-    MAX_VERSION_BODY_NODES,
+    collect_block_invalidations, collect_expr_invalidations, collect_nest_version_plan,
+    count_block_nodes, IndexExpr, Invalidations, NestVersionPlan, MAX_VERSION_BODY_NODES,
 };
 use super::drop::CleanupItem;
 use super::{b_err, Lowerer};
@@ -269,72 +270,167 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    fn build_versioned_guard(
+    fn get_or_declare_u64_ovf_intrinsic(&self, name: &str) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function(name) {
+            return f;
+        }
+        let i64_t = self.ctx.i64_type();
+        let i1_t = self.ctx.bool_type();
+        let ret_ty = self.ctx.struct_type(&[i64_t.into(), i1_t.into()], false);
+        self.module
+            .add_function(name, ret_ty.fn_type(&[i64_t.into(), i64_t.into()], false), None)
+    }
+
+    fn build_u64_ovf_op(
         &mut self,
-        guards: &[VersionedGuard<'a>],
-        e_val: IntValue<'ctx>,
+        intrinsic: &str,
+        lhs: IntValue<'ctx>,
+        rhs: IntValue<'ctx>,
+        tag: &str,
+    ) -> Result<(IntValue<'ctx>, IntValue<'ctx>), CodegenError> {
+        let f = self.get_or_declare_u64_ovf_intrinsic(intrinsic);
+        let call = self
+            .builder
+            .build_call(f, &[lhs.into(), rhs.into()], tag)
+            .map_err(b_err)?;
+        let sv = call
+            .try_as_basic_value()
+            .basic()
+            .expect("overflow intrinsic returns { i64, i1 }")
+            .into_struct_value();
+        let val = self
+            .builder
+            .build_extract_value(sv, 0, "lv.val")
+            .map_err(b_err)?
+            .into_int_value();
+        let ovf = self
+            .builder
+            .build_extract_value(sv, 1, "lv.ovf")
+            .map_err(b_err)?
+            .into_int_value();
+        Ok((val, ovf))
+    }
+
+    fn combine_opt_or(
+        &mut self,
+        a: Option<IntValue<'ctx>>,
+        b: Option<IntValue<'ctx>>,
+        name: &str,
+    ) -> Result<Option<IntValue<'ctx>>, CodegenError> {
+        match (a, b) {
+            (None, x) | (x, None) => Ok(x),
+            (Some(x), Some(y)) => Ok(Some(
+                self.builder.build_or(x, y, name).map_err(b_err)?,
+            )),
+        }
+    }
+
+    fn load_usize_local(&mut self, local_id: usize) -> Result<IntValue<'ctx>, CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        let ptr = if self.borrow_ptr_locals[local_id] {
+            let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+            self.builder
+                .build_load(ptr_t, self.locals[local_id], "lv.loc.bp")
+                .map_err(b_err)?
+                .into_pointer_value()
+        } else {
+            self.locals[local_id]
+        };
+        Ok(self
+            .builder
+            .build_load(i64_t, ptr, "lv.loc")
+            .map_err(b_err)?
+            .into_int_value())
+    }
+
+    /// Evaluates a monotone `IndexExpr` at the maximum values of all enclosing loop variables
+    /// using overflow-checked unsigned arithmetic (`llvm.uadd`/`umul.with.overflow.i64`).
+    /// Returns `(max_val, Some(ovf_i1))` where `ovf_i1 == true` if any operation overflowed.
+    fn eval_index_expr_max(
+        &mut self,
+        expr: &IndexExpr,
+        loop_max_vals: &HashMap<usize, IntValue<'ctx>>,
+    ) -> Result<(IntValue<'ctx>, Option<IntValue<'ctx>>), CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        match expr {
+            IndexExpr::Const(c) => Ok((i64_t.const_int(*c, false), None)),
+            IndexExpr::InvariantLocal(id) => Ok((self.load_usize_local(*id)?, None)),
+            IndexExpr::LoopVar(v) => Ok((loop_max_vals[v], None)),
+            IndexExpr::Add(l, r) => {
+                let (lv, lovf) = self.eval_index_expr_max(l, loop_max_vals)?;
+                let (rv, rovf) = self.eval_index_expr_max(r, loop_max_vals)?;
+                let (val, op_ovf) =
+                    self.build_u64_ovf_op("llvm.uadd.with.overflow.i64", lv, rv, "lv.uadd")?;
+                let ovf = self.combine_opt_or(lovf, rovf, "lv.ovf")?;
+                let ovf = self.combine_opt_or(ovf, Some(op_ovf), "lv.ovf")?;
+                Ok((val, ovf))
+            }
+            IndexExpr::Mul(l, r) => {
+                let (lv, lovf) = self.eval_index_expr_max(l, loop_max_vals)?;
+                let (rv, rovf) = self.eval_index_expr_max(r, loop_max_vals)?;
+                let (val, op_ovf) =
+                    self.build_u64_ovf_op("llvm.umul.with.overflow.i64", lv, rv, "lv.umul")?;
+                let ovf = self.combine_opt_or(lovf, rovf, "lv.ovf")?;
+                let ovf = self.combine_opt_or(ovf, Some(op_ovf), "lv.ovf")?;
+                Ok((val, ovf))
+            }
+        }
+    }
+
+    /// Emits a single overflow-safe pre-nest guard proving that every guarded index expression
+    /// in `plan` stays strictly below its container's length across all iterations of the nest.
+    fn build_nest_versioned_guard(
+        &mut self,
+        plan: &NestVersionPlan<'a>,
+        root_end: IntValue<'ctx>,
     ) -> Result<IntValue<'ctx>, CodegenError> {
         let i64_t = self.ctx.i64_type();
-        let mut combined: Option<IntValue<'ctx>> = None;
-        for vg in guards {
-            let base_len = self.load_container_len(vg.base_place)?;
-            let b_le_len = self
-                .builder
-                .build_int_compare(IntPredicate::ULE, e_val, base_len, "lv.ble")
-                .map_err(b_err)?;
-            let access_ok = match vg.access.offset {
-                LoopOffset::Zero => b_le_len,
-                LoopOffset::Const(c) => {
-                    let rem = self
-                        .builder
-                        .build_int_sub(base_len, e_val, "lv.rem")
-                        .map_err(b_err)?;
-                    let k_val = i64_t.const_int(c, false);
-                    let k_le_rem = self
-                        .builder
-                        .build_int_compare(IntPredicate::ULE, k_val, rem, "lv.kle")
-                        .map_err(b_err)?;
-                    self.builder
-                        .build_and(b_le_len, k_le_rem, "lv.aok")
-                        .map_err(b_err)?
-                }
-                LoopOffset::Local(k_id) => {
-                    let k_ptr = if self.borrow_ptr_locals[k_id] {
-                        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
-                        self.builder
-                            .build_load(ptr_t, self.locals[k_id], "lv.k.bp")
-                            .map_err(b_err)?
-                            .into_pointer_value()
-                    } else {
-                        self.locals[k_id]
-                    };
-                    let k_val = self
-                        .builder
-                        .build_load(i64_t, k_ptr, "lv.k")
-                        .map_err(b_err)?
-                        .into_int_value();
-                    let rem = self
-                        .builder
-                        .build_int_sub(base_len, e_val, "lv.rem")
-                        .map_err(b_err)?;
-                    let k_le_rem = self
-                        .builder
-                        .build_int_compare(IntPredicate::ULE, k_val, rem, "lv.kle")
-                        .map_err(b_err)?;
-                    self.builder
-                        .build_and(b_le_len, k_le_rem, "lv.aok")
-                        .map_err(b_err)?
-                }
-            };
-            combined = Some(match combined {
-                None => access_ok,
-                Some(prev) => self
-                    .builder
-                    .build_and(prev, access_ok, "lv.guard")
-                    .map_err(b_err)?,
-            });
+        let one = i64_t.const_int(1, false);
+
+        // Compute `v_max = end_v - 1` for the root loop and every referenced inner loop.
+        // If any `end_v == 0` or any upper-bound expression overflows, `any_ovf` becomes true
+        // and the guard falls back to the checked `for.slow` nest.
+        let (root_max, root_sub_ovf) =
+            self.build_u64_ovf_op("llvm.usub.with.overflow.i64", root_end, one, "lv.rmax")?;
+        let mut any_ovf = Some(root_sub_ovf);
+        let mut loop_max_vals = HashMap::new();
+        loop_max_vals.insert(plan.root_var, root_max);
+
+        for lb in &plan.inner_loops {
+            let (end_val, end_ovf) = self.eval_index_expr_max(&lb.end_expr, &loop_max_vals)?;
+            let (max_val, sub_ovf) =
+                self.build_u64_ovf_op("llvm.usub.with.overflow.i64", end_val, one, "lv.imax")?;
+            any_ovf = self.combine_opt_or(any_ovf, end_ovf, "lv.ovf")?;
+            any_ovf = self.combine_opt_or(any_ovf, Some(sub_ovf), "lv.ovf")?;
+            loop_max_vals.insert(lb.var_local, max_val);
         }
-        Ok(combined.unwrap_or_else(|| self.ctx.bool_type().const_int(1, false)))
+
+        let mut guard = self
+            .builder
+            .build_not(any_ovf.unwrap(), "lv.no_ovf")
+            .map_err(b_err)?;
+
+        for vg in &plan.guards {
+            let (max_idx, idx_ovf) = self.eval_index_expr_max(&vg.max_index, &loop_max_vals)?;
+            let base_len = self.load_container_len(vg.base_place)?;
+            let in_bounds = self
+                .builder
+                .build_int_compare(IntPredicate::ULT, max_idx, base_len, "lv.ult")
+                .map_err(b_err)?;
+            let access_ok = if let Some(ovf) = idx_ovf {
+                let no_idx_ovf = self.builder.build_not(ovf, "lv.novf").map_err(b_err)?;
+                self.builder
+                    .build_and(in_bounds, no_idx_ovf, "lv.aok")
+                    .map_err(b_err)?
+            } else {
+                in_bounds
+            };
+            guard = self
+                .builder
+                .build_and(guard, access_ok, "lv.guard")
+                .map_err(b_err)?;
+        }
+        Ok(guard)
     }
 
     fn lower_for(
@@ -359,61 +455,91 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.bounds_env
             .record_for_bound(var_local, start, end, &body_inv, self.hir);
 
-        // Restrict loop versioning to top-level innermost counted loops (`loop_stack.is_empty()`):
-        // versioning a loop nested inside an outer loop (such as matmul's `for j in 0..bs` inside
-        // `for k`) inserts a per-outer-iteration guard + `for.fast`/`for.slow` CFG diamond and
-        // duplicates the inner loop inside the outer loop, bloating IR and blocking outer-loop
-        // unrolling/LICM (~11-12% slowdown on matmul n=2048).
-        let version_guards = if start.ty == Ty::Usize
-            && self.loop_stack.is_empty()
-            && !block_has_nested_loop(body)
+        // RyuJIT-style outermost-nest loop cloning: root versioning at outermost counted `usize`
+        // `for` loops (`usize_for_depth == 0`), hoisting all inner-nest bounds guards once above
+        // the nest instead of duplicating inner loops inside outer `for` loops.
+        let nest_plan = if start.ty == Ty::Usize
+            && self.usize_for_depth == 0
             && count_block_nodes(body) <= MAX_VERSION_BODY_NODES
         {
-            collect_versioned_guards(body, var_local, &self.bounds_env, &body_inv, self.hir)
+            collect_nest_version_plan(body, var_local, &self.bounds_env, &body_inv, self.hir)
         } else {
-            Vec::new()
+            None
         };
 
-        let res = if version_guards.is_empty() {
-            self.lower_for_values(var_local, s_val, e_val, &start.ty, const_end, start_nonneg, body)
-        } else {
-            let guard_ok = self.build_versioned_guard(&version_guards, e_val)?;
-            let fn_val = self.current_fn();
-            let fast_bb = self.ctx.append_basic_block(fn_val, "for.fast");
-            let slow_bb = self.ctx.append_basic_block(fn_val, "for.slow");
-            let merge_bb = self.ctx.append_basic_block(fn_val, "for.ver.exit");
-            self.builder
-                .build_conditional_branch(guard_ok, fast_bb, slow_bb)
-                .map_err(b_err)?;
-
-            let loop_base_env = self.bounds_env.clone();
-
-            // Fast path: all guarded accesses have their bounds checks eliminated.
-            self.builder.position_at_end(fast_bb);
-            self.bounds_env = loop_base_env.clone();
-            for vg in version_guards {
-                self.bounds_env.add_versioned_in_bounds(vg.access);
-            }
-            self.lower_for_values(var_local, s_val, e_val, &start.ty, const_end, start_nonneg, body)?;
-            if !self.current_block_terminated() {
+        if start.ty == Ty::Usize {
+            self.usize_for_depth += 1;
+        }
+        let res = match nest_plan {
+            None => self.lower_for_values(
+                var_local,
+                s_val,
+                e_val,
+                &start.ty,
+                const_end,
+                start_nonneg,
+                body,
+            ),
+            Some(plan) => (|| -> Result<(), CodegenError> {
+                let guard_ok = self.build_nest_versioned_guard(&plan, e_val)?;
+                let fn_val = self.current_fn();
+                let fast_bb = self.ctx.append_basic_block(fn_val, "for.fast");
+                let slow_bb = self.ctx.append_basic_block(fn_val, "for.slow");
+                let merge_bb = self.ctx.append_basic_block(fn_val, "for.ver.exit");
                 self.builder
-                    .build_unconditional_branch(merge_bb)
+                    .build_conditional_branch(guard_ok, fast_bb, slow_bb)
                     .map_err(b_err)?;
-            }
 
-            // Slow path: original checked loop preserves exact trap point on guard failure.
-            self.builder.position_at_end(slow_bb);
-            self.bounds_env = loop_base_env;
-            self.lower_for_values(var_local, s_val, e_val, &start.ty, const_end, start_nonneg, body)?;
-            if !self.current_block_terminated() {
-                self.builder
-                    .build_unconditional_branch(merge_bb)
-                    .map_err(b_err)?;
-            }
+                let loop_base_env = self.bounds_env.clone();
 
-            self.builder.position_at_end(merge_bb);
-            Ok(())
+                // Fast path: all guarded accesses across the entire nest drop bounds checks.
+                self.builder.position_at_end(fast_bb);
+                self.bounds_env = loop_base_env.clone();
+                for vg in &plan.guards {
+                    for (ckey, expr_ptr) in &vg.covered_exprs {
+                        self.bounds_env.add_versioned_expr(ckey.clone(), *expr_ptr);
+                    }
+                }
+                self.lower_for_values(
+                    var_local,
+                    s_val,
+                    e_val,
+                    &start.ty,
+                    const_end,
+                    start_nonneg,
+                    body,
+                )?;
+                if !self.current_block_terminated() {
+                    self.builder
+                        .build_unconditional_branch(merge_bb)
+                        .map_err(b_err)?;
+                }
+
+                // Slow path: original checked nest preserves exact trap point on guard failure.
+                self.builder.position_at_end(slow_bb);
+                self.bounds_env = loop_base_env;
+                self.lower_for_values(
+                    var_local,
+                    s_val,
+                    e_val,
+                    &start.ty,
+                    const_end,
+                    start_nonneg,
+                    body,
+                )?;
+                if !self.current_block_terminated() {
+                    self.builder
+                        .build_unconditional_branch(merge_bb)
+                        .map_err(b_err)?;
+                }
+
+                self.builder.position_at_end(merge_bb);
+                Ok(())
+            })(),
         };
+        if start.ty == Ty::Usize {
+            self.usize_for_depth -= 1;
+        }
 
         self.bounds_env = pre_env;
         self.bounds_env.apply_invalidations(&body_inv);

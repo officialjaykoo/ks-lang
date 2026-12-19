@@ -446,8 +446,9 @@ fn main() {
     let ast = ks_syntax::parse(src).expect("parse matmul kernel");
     let hir = ks_sema::check_module(&ast).expect("sema matmul kernel");
 
-    // 1. Unoptimized IR: nested `for j in 0..bs` inside `for k` must NOT be versioned
-    //    (duplicating the inner loop inside `for k` bloats IR and regresses matmul by ~11-12%).
+    // 1. Unoptimized IR: RyuJIT-style outermost-nest loop cloning must hoist ONE guard
+    //    above `for li in 0..bs` (covering `a_s`, `c_band`, and `b_s` across `li`/`k`/`j`),
+    //    with zero `llvm.trap` in `for.fast` and checked fallback retained in `for.slow`.
     let unopt_ir =
         ks_codegen::emit_unoptimized_ir(&hir, "bce_matmul_unopt").expect("emit unopt IR");
     let (unopt_name, unopt_kernel) = find_fn_by_prefix(&unopt_ir, "__par_kernel_")
@@ -457,9 +458,33 @@ fn main() {
                 defined_fn_names(&unopt_ir)
             )
         });
+    assert_eq!(
+        unopt_kernel.matches("for.fast:").count(),
+        1,
+        "expected exactly one hoisted `for.fast:` above the `li/k/j` nest inside `{unopt_name}`:\n{unopt_kernel}"
+    );
+    assert_eq!(
+        unopt_kernel.matches("for.slow:").count(),
+        1,
+        "expected exactly one `for.slow:` fallback inside `{unopt_name}`:\n{unopt_kernel}"
+    );
     assert!(
-        !unopt_kernel.contains("for.fast:") && !unopt_kernel.contains("for.slow:"),
-        "nested inner loop inside `{unopt_name}` should not be versioned:\n{unopt_kernel}"
+        unopt_kernel.contains("lv.guard"),
+        "expected hoisted `lv.guard` inside `{unopt_name}`:\n{unopt_kernel}"
+    );
+    let fast_start = unopt_kernel.find("for.fast:").unwrap();
+    let slow_start = unopt_kernel[fast_start..]
+        .find("for.slow:")
+        .map(|i| fast_start + i)
+        .unwrap();
+    assert!(
+        !unopt_kernel[fast_start..slow_start].contains("llvm.trap"),
+        "fast nest copy inside `{unopt_name}` must emit zero `llvm.trap`:\n{}",
+        &unopt_kernel[fast_start..slow_start]
+    );
+    assert!(
+        unopt_kernel[slow_start..].contains("llvm.trap"),
+        "slow fallback nest inside `{unopt_name}` must retain `llvm.trap`"
     );
 
     // 2. Optimized O3 IR: assert vectorization inside the matmul kernel function itself
@@ -827,4 +852,201 @@ fn main() {
         attr_text.contains("memory(inaccessiblemem: readwrite)"),
         "expected `memory(inaccessiblemem: readwrite)` on `__ks_flush_before_trap`, got: {attr_text}"
     );
+}
+
+#[test]
+fn loop_nest_versioning_hoists_guard_above_outer_loop() {
+    let src = r#"
+fn nested_dot(a: Slice[i64], b: Slice[i64], rows: usize, cols: usize) -> i64 {
+    var acc: i64 = 0
+    for i in 0usize..rows {
+        let row = i * cols
+        for j in 0usize..cols {
+            acc += a[row + j] * b[row + j]
+        }
+    }
+    acc
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    let a = List[i64].filled(12usize, 3)
+    let b = List[i64].filled(12usize, 4)
+    let r = nested_dot(a.as_slice(), b.as_slice(), 3usize, 4usize)
+    io.println(f"{r}".to_string().as_str())
+}
+"#;
+    let unopt_ir = emit_unopt_ir("bce_nest_hoist", src);
+    let fn_ir = extract_fn_ir(&unopt_ir, "nested_dot");
+
+    // Exactly one guard hoisted above `for i` (not duplicated inside `for i`).
+    assert_eq!(
+        fn_ir.matches("for.fast:").count(),
+        1,
+        "expected exactly one `for.fast:` above `for i` in `nested_dot`:\n{fn_ir}"
+    );
+    assert_eq!(
+        fn_ir.matches("for.slow:").count(),
+        1,
+        "expected exactly one `for.slow:` in `nested_dot`:\n{fn_ir}"
+    );
+    assert!(
+        fn_ir.contains("lv.guard")
+            && fn_ir.contains("llvm.usub.with.overflow.i64")
+            && fn_ir.contains("llvm.umul.with.overflow.i64")
+            && fn_ir.contains("llvm.uadd.with.overflow.i64"),
+        "expected overflow-safe pre-nest guard intrinsics in `nested_dot`:\n{fn_ir}"
+    );
+    let fast_start = fn_ir.find("for.fast:").unwrap();
+    let slow_start = fn_ir[fast_start..]
+        .find("for.slow:")
+        .map(|i| fast_start + i)
+        .unwrap();
+    assert!(
+        !fn_ir[fast_start..slow_start].contains("llvm.trap"),
+        "versioned fast nest in `nested_dot` must have zero `llvm.trap`"
+    );
+    assert!(
+        fn_ir[slow_start..].contains("llvm.trap"),
+        "versioned slow fallback in `nested_dot` must retain `llvm.trap`"
+    );
+
+    let exe = compile_binary("bce_nest_hoist", src);
+    let out = Command::new(&exe).output().expect("run bce_nest_hoist");
+    assert!(
+        out.status.success(),
+        "bce_nest_hoist failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "144");
+}
+
+#[test]
+fn loop_nest_versioning_slow_path_traps_at_exact_element() {
+    let src = r#"
+fn nested_sum(s: Slice[i64], rows: usize, cols: usize) -> i64 {
+    let io = BlockingIo.new()
+    var acc: i64 = 0
+    for i in 0usize..rows {
+        let row = i * cols
+        for j in 0usize..cols {
+            io.println(f"{i},{j}".to_string().as_str())
+            acc += s[row + j]
+        }
+    }
+    acc
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[i64].new()
+    xs.push(10)
+    xs.push(20)
+    xs.push(30)
+    xs.push(40)
+    xs.push(50)
+
+    let args = io.args()
+    let rows = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(3usize) } else { 3usize }
+    let cols = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(2usize) } else { 2usize }
+    let acc = nested_sum(xs.as_slice(), rows, cols)
+    io.println(f"done {acc}".to_string().as_str())
+}
+"#;
+    // Confirm `nested_sum` actually gets outermost-nest versioning.
+    let unopt_ir = emit_unopt_ir("bce_nest_exact_trap_ir", src);
+    let fn_ir = extract_fn_ir(&unopt_ir, "nested_sum");
+    assert_eq!(
+        fn_ir.matches("for.fast:").count(),
+        1,
+        "expected `nested_sum` to be nest-versioned:\n{fn_ir}"
+    );
+    let fast_start = fn_ir.find("for.fast:").unwrap();
+    let slow_start = fn_ir[fast_start..]
+        .find("for.slow:")
+        .map(|i| fast_start + i)
+        .unwrap();
+    assert!(
+        !fn_ir[fast_start..slow_start].contains("llvm.trap"),
+        "expected `nested_sum` fast nest to have zero `llvm.trap`"
+    );
+
+    let exe = compile_binary("bce_nest_exact_trap", src);
+
+    // Fast path (`rows=2, cols=2`, max index 3 < 5): computes 10+20+30+40=100.
+    let ok_out = Command::new(&exe)
+        .args(["2", "2"])
+        .output()
+        .expect("run bce_nest_exact_trap (in-bounds)");
+    assert!(
+        ok_out.status.success(),
+        "expected in-bounds nest (2x2) to succeed, stderr:\n{}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+    let ok_stdout = String::from_utf8_lossy(&ok_out.stdout).replace("\r\n", "\n");
+    assert!(ok_stdout.trim().ends_with("done 100"), "got:\n{ok_stdout}");
+
+    // Slow path (`rows=3, cols=2`, max index 5 == len 5): runs (0,0)..(2,0), prints (2,1), traps on s[5].
+    let trap_out = Command::new(&exe)
+        .args(["3", "2"])
+        .output()
+        .expect("run bce_nest_exact_trap (oob)");
+    assert!(
+        !trap_out.status.success(),
+        "expected guard-failed nest to trap at (2,1), exited with {:?}",
+        trap_out.status
+    );
+    let stdout = String::from_utf8_lossy(&trap_out.stdout).replace("\r\n", "\n");
+    assert_eq!(
+        stdout.trim(),
+        "0,0\n0,1\n1,0\n1,1\n2,0\n2,1",
+        "expected exact trap at (2,1) (index 5), got stdout:\n{stdout}"
+    );
+}
+
+#[test]
+fn loop_nest_versioning_skips_mutated_bounds_and_resized_containers() {
+    let src = r#"
+fn nest_mutated_inner_bound(xs: Slice[i64], n: usize) -> i64 {
+    var acc: i64 = 0
+    var m: usize = 1usize
+    for i in 0usize..n {
+        m += 1usize
+        for j in 0usize..m {
+            acc += xs[j]
+        }
+    }
+    acc
+}
+
+fn nest_resized_container(inout xs: List[i64], rows: usize, cols: usize) -> i64 {
+    var acc: i64 = 0
+    for i in 0usize..rows {
+        for j in 0usize..cols {
+            xs.push(1)
+            acc += xs[i * cols + j]
+        }
+    }
+    acc
+}
+
+fn main() {
+    var xs = List[i64].filled(16usize, 1)
+    let _ = nest_mutated_inner_bound(xs.as_slice(), 3usize)
+    let _ = nest_resized_container(&xs, 2usize, 2usize)
+}
+"#;
+    let ir = emit_unopt_ir("bce_nest_skip", src);
+
+    for fn_name in ["nest_mutated_inner_bound", "nest_resized_container"] {
+        let fn_ir = extract_fn_ir(&ir, fn_name);
+        assert!(
+            !fn_ir.contains("for.fast:") && !fn_ir.contains("for.slow:"),
+            "`{fn_name}` must not be versioned when inner bound or container length mutates:\n{fn_ir}"
+        );
+        assert!(
+            fn_ir.contains("llvm.trap"),
+            "`{fn_name}` must retain its bounds checks:\n{fn_ir}"
+        );
+    }
 }
