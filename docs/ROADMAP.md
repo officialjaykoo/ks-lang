@@ -37,13 +37,22 @@ Prove KS-Lang's runtime speed edges over idiomatic safe Rust before widening std
 ### Stage 4: Three real programs + async
 Only the standard library needed to build three real programs, in order, followed by the first evented async backend:
 - **4.0 Explainability + partial moves + `ksc fix` (after the Stage 3 verdict, before 4.1):** a performance explanation report (for example `ksc build --why-slow`: where vectorization failed, where hidden copies remain, which bounds checks were kept and why), machine-readable JSON diagnostics with fix suggestions, Coming from Rust errors with exact rewrites + `ksc fix` (auto-rewrite of Rust-habit forms such as `let mut`, `;`, `::`, `<T>`, `&mut`), and the fix for partial field moves out of owned structs (which currently deep-copy via `Copyable.copy`).
+  - **`--why-slow` additions:** also list functions where an optimization gave up and why (LLVM optimization remarks mapped back to KS source lines), and calls marked or expected to inline that remain inside hot loops. JSON output in the same format as the other diagnostics, top reasons first.
+  - **Light equivalence test:** opt-in `@reference(plain_fn)` on a fast function makes `ksc test` compare it with its plain reference. Inputs are fixed, documented and the same every run (no random inputs): ints `0`, `1`, `-1`, min, max; floats `0.0`, `-0.0`, `1.0`, NaN, `+inf`, `-inf`, smallest subnormal; arrays empty, length 1, 2, 3, the target vector width, width + 1, and one odd length built from those values; plus inputs the test author writes. Numeric scalars and arrays/slices of them only. `@fast_math` functions state an error tolerance in the attribute.
+  - **`@cold` + `cold_path()`** (as in Zig and Rust): replaces the codegen's list of cold function names with the attribute on those std functions; behavior unchanged.
+  - **Compile-time report:** `ksc build --time-report` prints time per phase (parse, sema, codegen, LLVM pass groups, link) and the slowest functions, to explain the compile-time growth from about 0.33 s to about 1.5 s.
 - **4.1 JSON parser:** real-world UTF-8 / parsing workload, including SIMD UTF-8 validation (Stage 2 leftover).
+  - **Direct state-machine jumps:** a `loop { match state { ... } }` whose arms set the next state to a constant compiles to a direct jump to that arm instead of back through the dispatch (like Zig's labeled switch continue and Rust nightly `loop_match`). No new syntax; the compiler recognizes the pattern. Measured on the 4.1 JSON parser against Rust stable.
 - **4.2 Image processing:** CLI filters on image files (not a viewer) — comes second as the most direct real-program test of the Stage 3 edges (`vector for`, `@soa`, `@fast_math`).
 - **Before 4.3:** `Condvar` and channels (deferred from Stage 2 M6).
 - **4.3 HTTP server (`BlockingIo` + threads):** judged against an idiomatic Rust `std` synchronous server. Every I/O call goes through an `io: Io` parameter so 4.4 can swap the backend without rewriting the server.
 - **4.4 Async (first evented `Io` backend):** `IocpIo` (Windows IOCP first; later backends unscheduled), measured on the same 4.3 HTTP server (`BlockingIo` vs `IocpIo`, plus a `tokio` Rust async reference). Last because it is a compiler feature and the riskiest item.
   - **4.4 prerequisites:** prove fixed-size stackless task frames work through function pointers and generics, and that async recursion is a compile error; resolve the contradiction that SPEC §9.1 says waiting on `Mutex` suspends the task while the current `Mutex` blocks the OS thread.
 - Full Rust-level stdlib scope, package manager (`ksc add` fetching GitHub repos with version tags; no central registry), formatter, and tooling are decided after the Stage-3 verdict.
+- **Deferred, decide on evidence:**
+  - `Simd[T, N]` value type (as in Zig, Mojo, Odin; sketched in DESIGN.md): decide after the problem 1 (`n-body`) KS vs Rust assembly comparison shows whether explicit SIMD closes the 0.84x gap.
+  - Light `requires` contracts (integer comparisons and `len()` only, to drop bounds checks): add only when `--why-slow` shows remaining bounds checks cost real time in a bench.
+- **Reviewed and not adopted (2026-12-19):** from Rattle, Gleam, Pony, Julia, Koka, Roc and Vale: proof systems, an own backend, linear types by default, actor-only concurrency, syntax changes.
 - **Gate (`docs/BENCH.md`, stages 4–5):** problems 1–17 show no regression greater than **3%** against stage 3.
 
 ### Stage 5: Platforms
