@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use ks_syntax::{ItemKind, Module};
+use ks_syntax::{ItemKind, Module, ParamConv};
 
-use crate::hir::Ty;
+use crate::hir::{MvTarget, Ty};
 
 use super::modules::{ModScope, TargetKey, PRELUDE_MOD};
 use super::mono::MonoContext;
@@ -26,6 +26,7 @@ pub(super) fn register_module_items<'a>(
         let mut is_soa = false;
         let mut explicit_align: Option<u32> = None;
         let mut export_name: Option<String> = None;
+        let mut mv_attr: Option<(Vec<MvTarget>, ks_syntax::Span)> = None;
         let mut ref_attr: Option<(String, Option<f64>, ks_syntax::Span)> = None;
         let mut ref_cases: Vec<(&'a [ks_syntax::Expr], ks_syntax::Span)> = Vec::new();
         for a in &item.attrs {
@@ -150,6 +151,49 @@ pub(super) fn register_module_items<'a>(
                     }
                     ref_cases.push((a.expr_args.as_slice(), a.span));
                 }
+                "multiversion" => {
+                    if !matches!(item.kind, ItemKind::Fn(_)) {
+                        return Err(err(
+                            "`@multiversion` is only supported on top-level `fn` definitions",
+                            a.span,
+                        ));
+                    }
+                    if mv_attr.is_some() {
+                        return Err(err(
+                            "duplicate `@multiversion` attribute on function",
+                            a.span,
+                        ));
+                    }
+                    if a.args.is_empty() {
+                        return Err(err(
+                            "`@multiversion` requires at least one target feature set (e.g. `@multiversion(avx2, avx512)`)",
+                            a.span,
+                        ));
+                    }
+                    let mut targets = Vec::with_capacity(a.args.len());
+                    for arg in &a.args {
+                        let t = match arg.as_str() {
+                            "avx2" => MvTarget::Avx2,
+                            "avx512" => MvTarget::Avx512,
+                            other => {
+                                return Err(err(
+                                    format!(
+                                        "unknown `@multiversion` target `{other}`; supported targets are `avx2`, `avx512`"
+                                    ),
+                                    a.span,
+                                ));
+                            }
+                        };
+                        if targets.contains(&t) {
+                            return Err(err(
+                                format!("duplicate `@multiversion` target `{arg}`"),
+                                a.span,
+                            ));
+                        }
+                        targets.push(t);
+                    }
+                    mv_attr = Some((targets, a.span));
+                }
                 _ => {}
             }
         }
@@ -206,8 +250,30 @@ pub(super) fn register_module_items<'a>(
                     return Err(err(format!("duplicate function `{}`", f.name), f.span));
                 }
                 let is_test = item.attrs.iter().any(|a| a.name == "test");
+                let has_export = export_name.is_some();
                 if let Some(exp) = export_name {
                     mono.fn_export_names.insert(key.clone(), exp);
+                }
+                if let Some((targets, mv_span)) = mv_attr {
+                    if !f.generics.is_empty() || f.params.iter().any(|p| p.conv == ParamConv::Comptime) {
+                        return Err(err(
+                            format!(
+                                "`@multiversion` is not supported on generic or `comptime`-parameterized function `{}`",
+                                f.name
+                            ),
+                            mv_span,
+                        ));
+                    }
+                    if has_export {
+                        return Err(err(
+                            format!(
+                                "`@multiversion` cannot be combined with `@export` on function `{}`",
+                                f.name
+                            ),
+                            mv_span,
+                        ));
+                    }
+                    mono.fn_multiversion.insert(key.clone(), targets);
                 }
                 if let Some((ref_name, tol, attr_span)) = ref_attr {
                     if !f.generics.is_empty() {

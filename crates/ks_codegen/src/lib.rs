@@ -77,25 +77,79 @@ fn reloc_mode_for_triple(triple: &str) -> RelocMode {
     }
 }
 
-/// Target machine for the host CPU with all its features (`-march=native`).
-fn host_target_machine() -> Result<TargetMachine, CodegenError> {
+/// Target CPU microarchitecture selection (`--target-cpu=...`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TargetCpu {
+    #[default]
+    Native,
+    X86_64,
+    X86_64V2,
+    X86_64V3,
+    X86_64V4,
+}
+
+impl TargetCpu {
+    pub fn parse_flag(val: &str) -> Result<Self, String> {
+        match val {
+            "native" => Ok(Self::Native),
+            "x86-64" => Ok(Self::X86_64),
+            "x86-64-v2" => Ok(Self::X86_64V2),
+            "x86-64-v3" => Ok(Self::X86_64V3),
+            "x86-64-v4" => Ok(Self::X86_64V4),
+            other => Err(format!(
+                "unknown --target-cpu `{other}` (expected `native`, `x86-64`, `x86-64-v2`, `x86-64-v3`, or `x86-64-v4`)"
+            )),
+        }
+    }
+
+    pub fn llvm_cpu_name(self) -> Option<&'static str> {
+        match self {
+            Self::Native => None,
+            Self::X86_64 => Some("x86-64"),
+            Self::X86_64V2 => Some("x86-64-v2"),
+            Self::X86_64V3 => Some("x86-64-v3"),
+            Self::X86_64V4 => Some("x86-64-v4"),
+        }
+    }
+
+    pub fn has_avx2(self) -> bool {
+        matches!(self, Self::X86_64V3 | Self::X86_64V4)
+    }
+
+    pub fn has_avx512(self) -> bool {
+        matches!(self, Self::X86_64V4)
+    }
+}
+
+fn target_machine_for(target_cpu: TargetCpu) -> Result<(TargetMachine, String, String), CodegenError> {
     Target::initialize_native(&InitializationConfig::default())
         .map_err(|e| err("initializing native target", e))?;
     let triple = TargetMachine::get_default_triple();
     let triple_str = triple.as_str().to_string_lossy();
     let target = Target::from_triple(&triple).map_err(|e| err("looking up target", e))?;
-    let cpu = TargetMachine::get_host_cpu_name();
-    let features = TargetMachine::get_host_cpu_features();
-    target
+    let (cpu, features) = match target_cpu.llvm_cpu_name() {
+        None => (
+            TargetMachine::get_host_cpu_name().to_string_lossy().into_owned(),
+            TargetMachine::get_host_cpu_features().to_string_lossy().into_owned(),
+        ),
+        Some(name) => (name.to_string(), String::new()),
+    };
+    let tm = target
         .create_target_machine(
             &triple,
-            &cpu.to_string_lossy(),
-            &features.to_string_lossy(),
+            &cpu,
+            &features,
             OptimizationLevel::Aggressive,
             reloc_mode_for_triple(&triple_str),
             CodeModel::Default,
         )
-        .ok_or_else(|| CodegenError("could not create target machine for host".into()))
+        .ok_or_else(|| CodegenError(format!("could not create target machine for `{cpu}`")))?;
+    Ok((tm, cpu, features))
+}
+
+/// Target machine for the host CPU with all its features (`-march=native`).
+fn host_target_machine() -> Result<TargetMachine, CodegenError> {
+    Ok(target_machine_for(TargetCpu::Native)?.0)
 }
 
 /// Builds the smoke module:
@@ -216,6 +270,7 @@ pub fn emit_module(
         false,
         DebugInfoLevel::None,
         WhySlowMode::OFF,
+        TargetCpu::Native,
         &[],
     )
 }
@@ -238,6 +293,7 @@ pub fn emit_module_with_opts(
         false,
         DebugInfoLevel::None,
         WhySlowMode::OFF,
+        TargetCpu::Native,
         &[],
     )
 }
@@ -261,6 +317,7 @@ pub fn emit_module_with_sort_opts(
         false,
         DebugInfoLevel::None,
         WhySlowMode::OFF,
+        TargetCpu::Native,
         &[],
     )
 }
@@ -285,6 +342,7 @@ pub fn emit_module_with_timings(
         collect_timings,
         DebugInfoLevel::None,
         WhySlowMode::OFF,
+        TargetCpu::Native,
         &[],
     )
 }
@@ -314,6 +372,37 @@ pub fn emit_module_with_debug(
         collect_timings,
         debug,
         why_slow,
+        TargetCpu::Native,
+        source_files,
+    )
+}
+
+/// Full codegen entry point with explicit `--target-cpu` selection.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_module_with_target(
+    hir: &HirModule,
+    module_name: &str,
+    obj_path: &Path,
+    test_mode: bool,
+    count_allocs: bool,
+    sort_dispatch: bool,
+    collect_timings: bool,
+    debug: DebugInfoLevel,
+    why_slow: WhySlowMode,
+    target_cpu: TargetCpu,
+    source_files: &[(String, String)],
+) -> Result<SmokeOutput, CodegenError> {
+    emit_module_inner(
+        hir,
+        module_name,
+        obj_path,
+        test_mode,
+        count_allocs,
+        sort_dispatch,
+        collect_timings,
+        debug,
+        why_slow,
+        target_cpu,
         source_files,
     )
 }
@@ -335,6 +424,7 @@ pub fn emit_test_module(
         false,
         DebugInfoLevel::None,
         WhySlowMode::OFF,
+        TargetCpu::Native,
         &[],
     )
 }
@@ -360,6 +450,9 @@ pub fn emit_ir_with_avx2_override(
         has_avx2,
         true,
         DebugInfoLevel::None,
+        TargetCpu::Native,
+        "",
+        "",
         &[],
     )?;
     let tm = host_target_machine()?;
@@ -416,6 +509,9 @@ pub fn emit_unoptimized_ir(hir: &HirModule, module_name: &str) -> Result<String,
         false,
         true,
         DebugInfoLevel::None,
+        TargetCpu::Native,
+        "",
+        "",
         &[],
     )?;
     module
@@ -457,15 +553,15 @@ fn emit_module_inner(
     collect_timings: bool,
     debug: DebugInfoLevel,
     why_slow: WhySlowMode,
+    target_cpu: TargetCpu,
     source_files: &[(String, String)],
 ) -> Result<SmokeOutput, CodegenError> {
     let t_ir = collect_timings.then(Instant::now);
-    let tm = host_target_machine()?;
-    let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
-    let features = TargetMachine::get_host_cpu_features()
-        .to_string_lossy()
-        .into_owned();
-    let has_avx2 = target_has_avx2(&features);
+    let (tm, cpu, features) = target_machine_for(target_cpu)?;
+    let has_avx2 = match target_cpu {
+        TargetCpu::Native => target_has_avx2(&features),
+        other => other.has_avx2(),
+    };
     let effective_debug = if why_slow.is_enabled() && debug == DebugInfoLevel::None {
         DebugInfoLevel::LinesOnly
     } else {
@@ -484,14 +580,23 @@ fn emit_module_inner(
         has_avx2,
         sort_dispatch,
         effective_debug,
+        target_cpu,
+        &cpu,
+        &features,
         source_files,
     )?;
     let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
     let feat_attr = ctx.create_string_attribute("target-features", &features);
     for func in module.get_functions() {
         if func.count_basic_blocks() > 0 {
+            let fname = func.get_name().to_string_lossy();
+            if fname.contains(".__mv_") {
+                continue;
+            }
             func.add_attribute(inkwell::attributes::AttributeLoc::Function, cpu_attr);
-            func.add_attribute(inkwell::attributes::AttributeLoc::Function, feat_attr);
+            if !features.is_empty() {
+                func.add_attribute(inkwell::attributes::AttributeLoc::Function, feat_attr);
+            }
         }
     }
     module.set_triple(&tm.get_triple());

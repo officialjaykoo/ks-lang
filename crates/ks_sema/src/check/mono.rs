@@ -97,6 +97,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) trait_defs: HashMap<(usize, String), (bool, &'a TraitDef)>,
     pub(super) fn_defs: HashMap<(usize, String), (bool, bool, &'a FnDef)>,
     pub(super) fn_export_names: HashMap<(usize, String), String>,
+    pub(super) fn_multiversion: HashMap<(usize, String), Vec<MvTarget>>,
     pub(super) extern_fn_defs: HashMap<(usize, String), (bool, &'a ExternFnDef)>,
     pub(super) extern_fns: Vec<HirExternFn>,
     pub(super) extern_fn_insts: HashMap<(usize, String), usize>,
@@ -128,6 +129,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) closures: Vec<HirClosure>,
     pub(super) worklist: VecDeque<MonoTask<'a>>,
     pub(super) reference_specs: Vec<ReferenceSpec<'a>>,
+    pub(super) multiversion_fns: Vec<HirMultiversion>,
 }
 
 impl<'a> MonoContext<'a> {
@@ -142,6 +144,7 @@ impl<'a> MonoContext<'a> {
             trait_defs: HashMap::new(),
             fn_defs: HashMap::new(),
             fn_export_names: HashMap::new(),
+            fn_multiversion: HashMap::new(),
             extern_fn_defs: HashMap::new(),
             extern_fns: Vec::new(),
             extern_fn_insts: HashMap::new(),
@@ -167,6 +170,7 @@ impl<'a> MonoContext<'a> {
             closures: Vec::new(),
             worklist: VecDeque::new(),
             reference_specs: Vec::new(),
+            multiversion_fns: Vec::new(),
         }
     }
 
@@ -855,6 +859,9 @@ impl<'a> MonoContext<'a> {
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);
+        if let Some(targets) = self.fn_multiversion.get(&(mod_id, name.to_string())).cloned() {
+            self.multiversion_fns.push(HirMultiversion { fn_id, targets });
+        }
         self.worklist.push_back(MonoTask {
             fn_id,
             mod_id,

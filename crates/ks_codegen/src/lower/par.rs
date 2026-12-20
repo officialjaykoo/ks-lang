@@ -155,7 +155,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .into_pointer_value();
         self.lower_expr_into(closure_expr, env_ptr)?;
 
-        let tramp_name = format!("__ks_tg_tramp_{closure_id}");
+        let tramp_name = self.mv_trampoline_name(format!("__ks_tg_tramp_{closure_id}"));
         let tramp = if let Some(existing) = self.module.get_function(&tramp_name) {
             existing
         } else {
@@ -164,13 +164,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 void_t.fn_type(&[ptr_t.into()], false),
                 Some(Linkage::Private),
             );
+            self.stamp_mv_attrs_if_active(f);
             let saved_bb = self.builder.get_insert_block();
             let saved_dbg = self.builder.get_current_debug_location();
             self.builder.unset_current_debug_location();
             let entry = self.ctx.append_basic_block(f, "entry");
             self.builder.position_at_end(entry);
             let arg = f.get_nth_param(0).unwrap().into_pointer_value();
-            let call_fn = self.fn_values[cls.call_fn_id];
+            let call_fn = self.resolve_mv_helper(cls.call_fn_id);
             self.builder
                 .build_call(call_fn, &[arg.into()], "")
                 .map_err(b_err)?;
@@ -248,8 +249,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             self.lower_expr_into(fexpr, fptr)?;
         }
 
+        let kernel_fn = self.resolve_mv_helper(kernel_fn_id);
+        let comb_fn_opt = combine_fn_id.map(|cid| self.resolve_mv_helper(cid));
         let kernel_hir = &self.hir.functions[kernel_fn_id];
-        let kernel_fn = self.fn_values[kernel_fn_id];
         let env_hir_fields = &self.hir.structs[env_struct_id].fields;
         let has_dummy = env_hir_fields.len() == 1 && env_hir_fields[0].0 == "_dummy";
         let num_caps = if has_dummy { 0 } else { env_hir_fields.len() };
@@ -271,7 +273,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             self.builder.build_store(r1, init_slot).map_err(b_err)?;
 
             // Emit chunk trampoline: void(lo: i64, hi: i64, rctx: ptr, out_slot: ptr)
-            let chunk_name = format!("__ks_par_rchunk_{kernel_fn_id}");
+            let chunk_name = self.mv_trampoline_name(format!("__ks_par_rchunk_{kernel_fn_id}"));
             let chunk_fn = if let Some(ex) = self.module.get_function(&chunk_name) {
                 ex
             } else {
@@ -283,6 +285,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     ),
                     Some(Linkage::Private),
                 );
+                self.stamp_mv_attrs_if_active(f);
                 let saved_bb = self.builder.get_insert_block();
             let saved_dbg = self.builder.get_current_debug_location();
             self.builder.unset_current_debug_location();
@@ -329,7 +332,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             };
 
             // Emit combine wrapper: void(dst_ptr: ptr, src_ptr: ptr)
-            let comb_name = format!("__ks_par_combwrap_{comb_fid}");
+            let comb_name = self.mv_trampoline_name(format!("__ks_par_combwrap_{comb_fid}"));
             let comb_wrap = if let Some(ex) = self.module.get_function(&comb_name) {
                 ex
             } else {
@@ -338,6 +341,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     void_t.fn_type(&[ptr_t.into(), ptr_t.into()], false),
                     Some(Linkage::Private),
                 );
+                self.stamp_mv_attrs_if_active(f);
                 let saved_bb = self.builder.get_insert_block();
             let saved_dbg = self.builder.get_current_debug_location();
             self.builder.unset_current_debug_location();
@@ -345,7 +349,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder.position_at_end(entry);
                 let p_dst = f.get_nth_param(0).unwrap().into_pointer_value();
                 let p_src = f.get_nth_param(1).unwrap().into_pointer_value();
-                let comb_fn = self.fn_values[comb_fid];
+                let comb_fn = comb_fn_opt.unwrap();
                 let src_arg: BasicMetadataValueEnum<'ctx> = if aty.is_aggregate() {
                     p_src.into()
                 } else {
@@ -388,7 +392,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Ok(Some(res))
         } else {
             // Non-reducing `par for`: void(lo: i64, hi: i64, env_ptr: ptr)
-            let chunk_name = format!("__ks_par_chunk_{kernel_fn_id}");
+            let chunk_name = self.mv_trampoline_name(format!("__ks_par_chunk_{kernel_fn_id}"));
             let chunk_fn = if let Some(ex) = self.module.get_function(&chunk_name) {
                 ex
             } else {
@@ -397,6 +401,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     void_t.fn_type(&[i64_t.into(), i64_t.into(), ptr_t.into()], false),
                     Some(Linkage::Private),
                 );
+                self.stamp_mv_attrs_if_active(f);
                 let saved_bb = self.builder.get_insert_block();
             let saved_dbg = self.builder.get_current_debug_location();
             self.builder.unset_current_debug_location();

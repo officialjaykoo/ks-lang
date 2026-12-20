@@ -279,6 +279,20 @@ pub enum HirRefVal {
     Seq(Vec<HirRefVal>),
 }
 
+/// Supported x86-64 target feature sets for `@multiversion(...)` runtime CPU dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MvTarget {
+    Avx2,
+    Avx512,
+}
+
+/// A `@multiversion(...)` function entry recorded for runtime CPU dispatch in codegen.
+#[derive(Debug, Clone)]
+pub struct HirMultiversion {
+    pub fn_id: usize,
+    pub targets: Vec<MvTarget>,
+}
+
 /// An `@reference(plain_fn [, tol = ...])` equivalence check run under `ksc test`.
 /// Ignored by `ksc build` / `ksc run` (zero codegen when `!test_mode`).
 #[derive(Debug, Clone)]
@@ -311,6 +325,8 @@ pub struct HirModule {
     pub uses_par_pool: bool,
     /// `@reference(...)` equivalence checks from the root module (only lowered in `test_mode`).
     pub reference_checks: Vec<HirReferenceCheck>,
+    /// `@multiversion(...)` functions lowered with runtime CPU dispatch when baseline lacks targets.
+    pub multiversion_fns: Vec<HirMultiversion>,
 }
 
 impl HirModule {

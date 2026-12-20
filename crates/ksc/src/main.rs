@@ -8,9 +8,9 @@ use ariadne::{Color, Label, Report, ReportKind, Source};
 
 const USAGE: &str = "\
 usage:
-  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--emit-llvm] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json]  compile a .ks file to a native executable
-  ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json] [-- args...]                compile and run a .ks file
-  ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--time-report] [--error-format=human|json]                                                                compile and run all @test functions
+  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4>] [--emit-llvm] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json]  compile a .ks file to a native executable
+  ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<...>] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json] [-- args...]                                                    compile and run a .ks file
+  ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<...>] [--time-report] [--error-format=human|json]                                                                                                                                      compile and run all @test functions
   ksc check <file.ks> [-L <dir>] [--error-format=human|json]                                                                                                   parse and type-check a .ks file without codegen
   ksc fix <file.ks> [--dry-run] [--maybe-incorrect] [--error-format=human|json]                                                                                apply machine-applicable diagnostic fixes
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
@@ -386,6 +386,7 @@ fn compile_file(
     debug: ks_codegen::DebugInfoLevel,
     why_slow: ks_codegen::WhySlowMode,
     why_slow_json: Option<&Path>,
+    target_cpu: ks_codegen::TargetCpu,
     error_format: ErrorFormat,
     link_opts: &LinkOpts,
 ) -> Result<Vec<(String, String, usize)>, String> {
@@ -455,7 +456,7 @@ fn compile_file(
     } else {
         ks_codegen::WhySlowMode::OFF
     };
-    let output = ks_codegen::emit_module_with_debug(
+    let output = ks_codegen::emit_module_with_target(
         &hir,
         mod_name,
         &obj,
@@ -465,6 +466,7 @@ fn compile_file(
         time_report,
         debug,
         effective_why_slow,
+        target_cpu,
         &file_sources,
     )
     .map_err(|e| e.to_string())?;
@@ -528,6 +530,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut why_slow = ks_codegen::WhySlowMode::OFF;
     let mut why_slow_json: Option<PathBuf> = None;
+    let mut target_cpu = ks_codegen::TargetCpu::Native;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
@@ -542,6 +545,13 @@ fn build(args: &[String]) -> Result<(), String> {
             "--count-allocs" => count_allocs = true,
             "--no-sort-dispatch" => sort_dispatch = false,
             "--time-report" => time_report = true,
+            "--target-cpu" => {
+                let v = it.next().ok_or("`--target-cpu` needs a value")?;
+                target_cpu = ks_codegen::TargetCpu::parse_flag(v)?;
+            }
+            s if s.starts_with("--target-cpu=") => {
+                target_cpu = ks_codegen::TargetCpu::parse_flag(&s["--target-cpu=".len()..])?;
+            }
             "--why-slow-json" => {
                 let p: PathBuf = it.next().ok_or("`--why-slow-json` needs a path")?.into();
                 why_slow_json = Some(p);
@@ -587,6 +597,7 @@ fn build(args: &[String]) -> Result<(), String> {
         debug,
         why_slow,
         why_slow_json.as_deref(),
+        target_cpu,
         error_format,
         &link_opts,
     )?;
@@ -601,6 +612,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut why_slow = ks_codegen::WhySlowMode::OFF;
     let mut why_slow_json: Option<PathBuf> = None;
+    let mut target_cpu = ks_codegen::TargetCpu::Native;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut prog_args: Vec<String> = Vec::new();
@@ -618,6 +630,8 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             && arg != "--count-allocs"
             && arg != "--no-sort-dispatch"
             && arg != "--time-report"
+            && arg != "--target-cpu"
+            && !arg.starts_with("--target-cpu=")
             && arg != "--why-slow"
             && !arg.starts_with("--why-slow=")
             && arg != "--why-slow-json"
@@ -642,6 +656,14 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             }
             "--time-report" => {
                 time_report = true;
+            }
+            "--target-cpu" => {
+                i += 1;
+                let v = args.get(i).ok_or("`--target-cpu` needs a value")?;
+                target_cpu = ks_codegen::TargetCpu::parse_flag(v)?;
+            }
+            s if s.starts_with("--target-cpu=") => {
+                target_cpu = ks_codegen::TargetCpu::parse_flag(&s["--target-cpu=".len()..])?;
             }
             "--why-slow-json" => {
                 i += 1;
@@ -699,6 +721,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
         debug,
         why_slow,
         why_slow_json.as_deref(),
+        target_cpu,
         error_format,
         &link_opts,
     )?;
@@ -718,6 +741,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut time_report = false;
     let mut debug = ks_codegen::DebugInfoLevel::None;
+    let mut target_cpu = ks_codegen::TargetCpu::Native;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
@@ -728,6 +752,13 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
             "-g" => debug = ks_codegen::DebugInfoLevel::Full,
             "-g1" => debug = ks_codegen::DebugInfoLevel::LinesOnly,
             "--time-report" => time_report = true,
+            "--target-cpu" => {
+                let v = it.next().ok_or("`--target-cpu` needs a value")?;
+                target_cpu = ks_codegen::TargetCpu::parse_flag(v)?;
+            }
+            s if s.starts_with("--target-cpu=") => {
+                target_cpu = ks_codegen::TargetCpu::parse_flag(&s["--target-cpu=".len()..])?;
+            }
             "--error-format" => {
                 let v = it.next().ok_or("`--error-format` needs `human` or `json`")?;
                 error_format = ErrorFormat::parse(v)?;
@@ -761,6 +792,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
         debug,
         ks_codegen::WhySlowMode::OFF,
         None,
+        target_cpu,
         error_format,
         &link_opts,
     )?;

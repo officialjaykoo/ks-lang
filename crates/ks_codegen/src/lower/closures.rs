@@ -70,7 +70,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let c = &self.hir.closures[closure_id];
         let env_sid = c.env_struct_id;
-        let call_fn = self.fn_values[c.call_fn_id];
+        let call_fn = self.resolve_mv_helper(c.call_fn_id);
         let drop_fn = self.get_or_emit_env_drop_fn(env_sid)?;
 
         let env_ty = Ty::Struct(env_sid);

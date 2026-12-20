@@ -1068,7 +1068,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         args: &'a [HirArg],
         sret_dst: Option<PointerValue<'ctx>>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let fn_val = self.fn_values[fid];
+        let is_closure = self.hir.functions[fid].name.starts_with("__closure_");
+        let fn_val = if self.cur_mv_clone.is_some() && is_closure {
+            self.resolve_mv_helper(fid)
+        } else {
+            self.fn_values[fid]
+        };
         let hir_fn = &self.hir.functions[fid];
         let has_sret = super::types::fn_uses_sret(hir_fn, self.hir);
         let sret_slot = if has_sret {

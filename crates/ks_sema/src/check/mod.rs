@@ -381,5 +381,6 @@ fn check_modules_inner(
         enum_drops,
         uses_par_pool: mono.uses_par_pool,
         reference_checks,
+        multiversion_fns: mono.multiversion_fns,
     })
 }

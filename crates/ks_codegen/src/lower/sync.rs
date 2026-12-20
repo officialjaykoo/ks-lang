@@ -690,11 +690,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         closure_id: usize,
         ret_ty: Option<&Ty>,
     ) -> Result<FunctionValue<'ctx>, CodegenError> {
-        let name = if ret_ty.is_some() {
+        let base_name = if ret_ty.is_some() {
             format!("__ks_thread_tramp_{closure_id}")
         } else {
             format!("__ks_scope_tramp_{closure_id}")
         };
+        let name = self.mv_trampoline_name(base_name);
         if let Some(existing) = self.module.get_function(&name) {
             return Ok(existing);
         }
@@ -708,6 +709,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let tramp = self
             .module
             .add_function(&name, tramp_ty, Some(Linkage::Private));
+        self.stamp_mv_attrs_if_active(tramp);
         let saved_bb = self.builder.get_insert_block();
         let saved_dbg = self.builder.get_current_debug_location();
         self.builder.unset_current_debug_location();
@@ -716,9 +718,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.builder.position_at_end(entry);
 
         let arg = tramp.get_nth_param(0).unwrap().into_pointer_value();
-        let cls = &self.hir.closures[closure_id];
-        let call_fn = self.fn_values[cls.call_fn_id];
-        let env_ty = Ty::Struct(cls.env_struct_id);
+        let (call_fn_id, env_struct_id) = {
+            let cls = &self.hir.closures[closure_id];
+            (cls.call_fn_id, cls.env_struct_id)
+        };
+        let call_fn = self.resolve_mv_helper(call_fn_id);
+        let env_ty = Ty::Struct(env_struct_id);
 
         let env_ptr = if let Some(rt) = ret_ty {
             let pkt_ty = self.ctx.struct_type(&[ptr_t.into(), ptr_t.into()], false);
@@ -1444,7 +1449,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into()
             };
 
-        let call_fn = self.fn_values[cls.call_fn_id];
+        let call_fn = self.resolve_mv_helper(cls.call_fn_id);
         if super::types::ty_uses_sret(ret_ty, self.hir) {
             let sret_ty = self.lower_ty(ret_ty);
             let sret_slot = self.build_entry_alloca_for_ty(ret_ty, "gm.sret")?;
@@ -1482,7 +1487,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
         let cls = &self.hir.closures[closure_id];
-        let call_fn = self.fn_values[cls.call_fn_id];
+        let call_fn = self.resolve_mv_helper(cls.call_fn_id);
         let c_ret_ty = &cls.ret_ty;
 
         let val_offset = self.ty_align(inner_ty).max(16);
@@ -1715,7 +1720,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
         let cls = &self.hir.closures[closure_id];
-        let call_fn = self.fn_values[cls.call_fn_id];
+        let call_fn = self.resolve_mv_helper(cls.call_fn_id);
         let c_ret_ty = &cls.ret_ty;
         let is_inout = self.hir.functions[cls.call_fn_id].params[1].conv == ks_syntax::ParamConv::Inout;
 

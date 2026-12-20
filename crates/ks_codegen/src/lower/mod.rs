@@ -8,6 +8,7 @@ mod drop;
 mod enums;
 mod exprs;
 mod harness;
+mod multiversion;
 mod par;
 pub(crate) mod reference;
 mod simd;
@@ -24,7 +25,7 @@ use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
-use inkwell::values::{BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
+use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 use ks_sema::{HirBlock, HirFn, HirModule, Ty};
@@ -211,6 +212,9 @@ pub fn build_module<'ctx>(
     has_avx2: bool,
     sort_dispatch: bool,
     debug_level: crate::DebugInfoLevel,
+    target_cpu: crate::TargetCpu,
+    base_cpu: &str,
+    base_features: &str,
     source_files: &[(String, String)],
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
@@ -534,11 +538,45 @@ pub fn build_module<'ctx>(
         prof_md_kind: ctx.get_kind_id("prof"),
         has_avx2,
         sort_dispatch,
+        cur_mv_clone: None,
+        mv_helper_clones: HashMap::new(),
+        pending_mv_helpers: Vec::new(),
         debug: (debug_level != crate::DebugInfoLevel::None)
             .then(|| debug::DebugContext::new(ctx, &module, printf, debug_level, source_files)),
     };
 
+    let is_x86_64 = cfg!(target_arch = "x86_64");
+    let mv_map: HashMap<usize, &[ks_sema::MvTarget]> = hir
+        .multiversion_fns
+        .iter()
+        .map(|m| (m.fn_id, m.targets.as_slice()))
+        .collect();
+    let mut cpu_level_fn: Option<FunctionValue<'ctx>> = None;
+
     for (idx, f) in hir.functions.iter().enumerate() {
+        if let Some(req) = mv_map.get(&idx) {
+            let active = multiversion::active_mv_targets(req, target_cpu, is_x86_64);
+            if !active.is_empty() {
+                let lvl_fn = match cpu_level_fn {
+                    Some(existing) => existing,
+                    None => {
+                        let f_lvl = multiversion::emit_x86_cpu_level_fn(&lowerer)?;
+                        cpu_level_fn = Some(f_lvl);
+                        f_lvl
+                    }
+                };
+                multiversion::lower_multiversion_fn(
+                    &mut lowerer,
+                    f,
+                    fn_values[idx],
+                    &active,
+                    base_cpu,
+                    base_features,
+                    lvl_fn,
+                )?;
+                continue;
+            }
+        }
         lowerer.lower_fn(f, fn_values[idx])?;
     }
 
@@ -639,6 +677,9 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) prof_md_kind: u32,
     pub(super) has_avx2: bool,
     pub(super) sort_dispatch: bool,
+    pub(super) cur_mv_clone: Option<multiversion::MvCloneCtx>,
+    pub(super) mv_helper_clones: HashMap<(usize, String), FunctionValue<'ctx>>,
+    pub(super) pending_mv_helpers: Vec<(usize, FunctionValue<'ctx>, multiversion::MvCloneCtx)>,
     pub(super) debug: Option<debug::DebugContext<'ctx>>,
 }
 
@@ -947,7 +988,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(Some(is_err))
     }
 
-    pub(super) fn populate_list_param_alias_md(&mut self, f: &HirFn) {
+    pub(super) fn populate_list_param_alias_md(&mut self, f: &HirFn, domain_key: &str) {
         if f.is_c_abi || f.export_name.is_some() || f.has_shared_ref_param {
             return;
         }
@@ -994,7 +1035,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
 
         // Build one LLVM alias.scope domain + one distinct scope MDNode per proven-exclusive List root.
-        let dom_name = self.ctx.metadata_string(&format!("ks.list.domain.{}", f.name));
+        let dom_name = self.ctx.metadata_string(&format!("ks.list.domain.{domain_key}"));
         let domain = self.ctx.metadata_node(&[dom_name.into()]);
         let scopes: Vec<inkwell::values::MetadataValue<'ctx>> = list_roots
             .iter()
@@ -1002,7 +1043,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map(|(i, _)| {
                 let sname = self
                     .ctx
-                    .metadata_string(&format!("ks.list.root.{}.{}", f.name, i));
+                    .metadata_string(&format!("ks.list.root.{domain_key}.{i}"));
                 self.ctx.metadata_node(&[sname.into(), domain.into()])
             })
             .collect();
@@ -1062,10 +1103,22 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     fn lower_fn(&mut self, f: &'a HirFn, fn_val: FunctionValue<'ctx>) -> Result<(), CodegenError> {
+        self.lower_fn_with_name(f, fn_val, None, false)
+    }
+
+    pub(super) fn lower_fn_with_name(
+        &mut self,
+        f: &'a HirFn,
+        fn_val: FunctionValue<'ctx>,
+        llvm_name_override: Option<&str>,
+        indirect_vec_abi: bool,
+    ) -> Result<(), CodegenError> {
         let entry = self.ctx.append_basic_block(fn_val, "entry");
         self.builder.position_at_end(entry);
         if let Some(ref mut dbg) = self.debug {
-            let llvm_name = if let Some(ref exp) = f.export_name {
+            let llvm_name = if let Some(ov) = llvm_name_override {
+                ov
+            } else if let Some(ref exp) = f.export_name {
                 exp.as_str()
             } else if f.name == "main" {
                 "__ks_main"
@@ -1086,11 +1139,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.bounds_env.clear();
         self.list_param_alias_md.clear();
         self.all_list_elem_scopes_md = None;
-        self.populate_list_param_alias_md(f);
+        let domain_key = llvm_name_override.unwrap_or(f.name.as_str());
+        self.populate_list_param_alias_md(f, domain_key);
         self.cur_ret_ty = f.ret_ty.clone();
         self.cur_ret_is_result = matches!(&f.ret_ty, Ty::Enum(eid) if self.hir.enums[*eid].name.starts_with("Result__"));
         self.in_relaxed = f.relaxed;
-        let has_sret = types::fn_uses_sret(f, self.hir);
+        let has_sret = types::fn_uses_sret(f, self.hir)
+            || (indirect_vec_abi && !f.is_c_abi && multiversion::is_simd_or_mask(&f.ret_ty));
         let has_reg_agg_ret =
             !has_sret && !f.is_c_abi && f.export_name.is_none() && f.ret_ty.is_aggregate();
         if has_sret {
@@ -1132,7 +1187,31 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             let _ = iv.set_alignment(align as u32);
                         }
                     }
-                    self.builder.build_store(ptr, param_val).map_err(b_err)?;
+                    let init_val = if indirect_vec_abi
+                        && !f.is_c_abi
+                        && multiversion::is_simd_or_mask(&local.ty)
+                    {
+                        let loaded = self
+                            .builder
+                            .build_load(
+                                ty,
+                                param_val.into_pointer_value(),
+                                &format!("{}.in", local.name),
+                            )
+                            .map_err(b_err)?;
+                        if align > 1 {
+                            if let Some(iv) = loaded.as_instruction_value() {
+                                let _ = iv.set_alignment(align as u32);
+                            }
+                        }
+                        loaded
+                    } else {
+                        param_val
+                    };
+                    let st = self.builder.build_store(ptr, init_val).map_err(b_err)?;
+                    if align > 1 {
+                        let _ = st.set_alignment(align as u32);
+                    }
                     self.locals.push(ptr);
                 }
                 if local.needs_drop && conv == ParamConv::Sink {
