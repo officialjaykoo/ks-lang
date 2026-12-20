@@ -339,7 +339,7 @@ impl Parser {
             let (opt_name, opt_span) = self.expect_ident()?;
             if opt_name != "width" {
                 return Err(ParseError {
-                    code: "E0001",
+                    code: "E0002",
                     message: format!(
                         "unknown `vector for` option `{opt_name}`; expected `width`"
                     ),
@@ -352,11 +352,11 @@ impl Parser {
             match self.peek().kind.clone() {
                 TokenKind::IntLit(v, _) => {
                     self.bump();
-                    width = Some(v as usize);
+                    width = Some(usize::try_from(v).unwrap_or(0));
                 }
                 _ => {
                     return Err(ParseError {
-                        code: "E0001",
+                        code: "E0002",
                         message: "expected integer lane width in `vector for(width: N)`".into(),
                         hint: Some("valid widths are 2, 4, 8, or 16".into()),
                         span: self.peek().span,
@@ -921,7 +921,7 @@ impl Parser {
                 }
                 if attr_name != "fast_math" {
                     return Err(ParseError {
-                        code: "E0001",
+                        code: "E0002",
                         message: format!(
                             "unsupported block attribute `@{attr_name}`; only `@fast_math {{ ... }}` is supported"
                         ),

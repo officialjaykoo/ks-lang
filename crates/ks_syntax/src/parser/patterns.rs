@@ -30,8 +30,15 @@ impl Parser {
             }
             TokenKind::IntLit(v, _) => {
                 self.bump();
+                let val = i64::try_from(v).map_err(|_| ParseError {
+                    code: "E0002",
+                    message: format!("integer literal `{v}` is out of range for `i64` pattern"),
+                    hint: None,
+                    span: tok.span,
+                    fixes: Vec::new(),
+                })?;
                 Ok(Pattern {
-                    kind: PatternKind::IntLit(v as i64),
+                    kind: PatternKind::IntLit(val),
                     span: tok.span,
                 })
             }
@@ -39,9 +46,25 @@ impl Parser {
                 self.bump();
                 let next = self.bump();
                 if let TokenKind::IntLit(v, _) = next.kind {
+                    let span = tok.span.merge(next.span);
+                    let val = if v == (i64::MAX as u128) + 1 {
+                        i64::MIN
+                    } else if v <= i64::MAX as u128 {
+                        -(v as i64)
+                    } else {
+                        return Err(ParseError {
+                            code: "E0002",
+                            message: format!(
+                                "integer literal `-{v}` is out of range for `i64` pattern"
+                            ),
+                            hint: None,
+                            span,
+                            fixes: Vec::new(),
+                        });
+                    };
                     Ok(Pattern {
-                        kind: PatternKind::IntLit(-(v as i64)),
-                        span: tok.span.merge(next.span),
+                        kind: PatternKind::IntLit(val),
+                        span,
                     })
                 } else {
                     Err(ParseError {

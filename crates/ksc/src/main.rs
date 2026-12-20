@@ -193,6 +193,14 @@ fn format_diagnostic_json(
     out
 }
 
+fn byte_to_char_offset(src: &str, offset: usize) -> usize {
+    let mut clamped = offset.min(src.len());
+    while clamped > 0 && !src.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+    src[..clamped].chars().count()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_diagnostic(
     error_format: ErrorFormat,
@@ -211,10 +219,16 @@ fn emit_diagnostic(
         );
         return;
     }
-    let max_len = src.len().max(1);
-    let start = span.start.min(max_len - 1);
-    let end = span.end.max(start + 1).min(max_len);
-    let range = start..end;
+    let char_len = src.chars().count();
+    let range = if char_len == 0 {
+        0..0
+    } else {
+        let start = byte_to_char_offset(src, span.start).min(char_len - 1);
+        let end = byte_to_char_offset(src, span.end)
+            .max(start + 1)
+            .min(char_len);
+        start..end
+    };
     let mut builder = Report::build(ReportKind::Error, (path, range.clone()))
         .with_code(code)
         .with_message(message)

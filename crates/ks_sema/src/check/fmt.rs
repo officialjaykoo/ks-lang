@@ -90,8 +90,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         let buf_place = self.check_place(base)?;
-        let root = place_root_local(&buf_place);
-        if !self.locals[root].mutable {
+        if !self.place_is_mutable(&buf_place) {
+            let root = place_root_local(&buf_place);
             return Err(err(
                 format!(
                     "cannot call mutating method `write_format` on immutable `{}` (declare with `var`)",
@@ -146,8 +146,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let buf_place = self.check_place(&args[0].expr)?;
-        let root = place_root_local(&buf_place);
-        if !self.locals[root].mutable {
+        if !self.place_is_mutable(&buf_place) {
+            let root = place_root_local(&buf_place);
             return Err(err(
                 format!(
                     "cannot pass immutable `{}` as `inout`",
