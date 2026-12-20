@@ -2,16 +2,16 @@
 
 Plain-JavaScript VS Code extension for KS-Lang (`.ks`) — no build step or `npm install` required.
 
-## Install (Windows PowerShell)
+## Run
 
-Create a directory junction from this folder into VS Code's extensions directory:
+Launch VS Code with the extension loaded directly from this directory:
 
 ```powershell
-New-Item -ItemType Junction -Path "$env:USERPROFILE\.vscode\extensions\ks-lang" -Target "C:\KS-LANG\editors\vscode"
+code --extensionDevelopmentPath=C:\KS-LANG\editors\vscode C:\KS-LANG
 ```
 
-(Or copy the folder instead: `Copy-Item -Recurse "C:\KS-LANG\editors\vscode" "$env:USERPROFILE\.vscode\extensions\ks-lang"`.)
+## Settings
 
-Then reload VS Code (`Ctrl+Shift+P` → **Developer: Reload Window**).
-
-If `ksc` is not on your `PATH`, set `ks.kscPath` in VS Code Settings to the full path of `ksc.exe`.
+- `ks.kscPath`: Path to the `ksc` executable (default: `"ksc"`). Set this to `C:\KS-LANG\target\release\ksc.exe` if `ksc` is not on your `PATH`.
+- `ks.mingwPath`: Path to the MinGW64 root directory (defaults to `C:\msys64\mingw64` on Windows, empty elsewhere). When set, `<mingwPath>\bin` is prepended to `PATH` for every `ksc` invocation so `ksc.exe` finds `libLLVM-23.dll` without launching VS Code from a devenv shell.
+- `ks.libPaths`: Additional library directories passed as `-L` to `ksc`.

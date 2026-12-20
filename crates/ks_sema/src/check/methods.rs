@@ -1111,6 +1111,30 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
 
+        let is_string_or_str = matches!(recv_ty, Ty::Str)
+            || matches!(
+                recv_ty,
+                Ty::Struct(sid)
+                    if self.mono.struct_origin[sid].0 == PRELUDE_MOD
+                        && self.mono.struct_origin[sid].1 == "String"
+            );
+        if method == "len" && is_string_or_str {
+            let mut e = err(format!("unknown method `.{method}()`"), span);
+            e.hint = Some(
+                "KS strings have no len(); byte_len() is the byte count (same as Rust's String::len), count_chars() counts characters"
+                    .to_string(),
+            );
+            if args.is_empty() && type_args.is_empty() && base.span.end < span.end {
+                e.fixes.push(ks_syntax::Fix::single(
+                    "rename `.len()` to `.byte_len()`",
+                    ks_syntax::Applicability::MachineApplicable,
+                    Span::new(base.span.end, span.end),
+                    ".byte_len()",
+                ));
+            }
+            return Err(e);
+        }
+
         Err(err(format!("unknown method `.{method}()`"), span))
     }
 

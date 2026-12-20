@@ -61,6 +61,11 @@
           },
           "default": [],
           "description": "Additional library directories passed as -L to ksc."
+        },
+        "ks.mingwPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to MinGW64 root (defaults to C:\\msys64\\mingw64 on Windows, empty elsewhere). When set, <mingwPath>\\bin is prepended to PATH when invoking ksc."
         }
       }
     }

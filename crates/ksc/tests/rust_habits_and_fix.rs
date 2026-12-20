@@ -480,3 +480,70 @@ fn main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rust_habit_string_and_str_len_hint_and_ksc_fix() {
+    let dir = test_dir("habit_string_len");
+    let ks_file = dir.join("str_len.ks");
+    let exe = dir.join(if cfg!(windows) {
+        "str_len.exe"
+    } else {
+        "str_len"
+    });
+
+    let src = "\
+fn main() {
+    let s = \"hello\".to_string()
+    let lit = \"world\"
+    let total = s.len() + lit.len()
+    BlockingIo.new().println(f\"{total}\".to_string().as_str())
+}
+";
+    std::fs::write(&ks_file, src).unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let chk = Command::new(ksc)
+        .args(["check", "--error-format=json", ks_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc check --error-format=json");
+    assert!(!chk.status.success(), "expected E0004 for .len() on String");
+    let stderr = String::from_utf8_lossy(&chk.stderr);
+    assert!(
+        stderr.contains("\"code\":\"E0004\"")
+            && stderr.contains("KS strings have no len(); byte_len() is the byte count (same as Rust's String::len), count_chars() counts characters")
+            && stderr.contains("\"applicability\":\"machine-applicable\"")
+            && stderr.contains("\".byte_len()\""),
+        "expected E0004 with byte_len/count_chars hint and machine-applicable fix:\n{stderr}"
+    );
+
+    let fix = Command::new(ksc)
+        .args(["fix", ks_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc fix");
+    assert!(
+        fix.status.success(),
+        "ksc fix failed:\nstderr: {}",
+        String::from_utf8_lossy(&fix.stderr)
+    );
+
+    let fixed = std::fs::read_to_string(&ks_file).unwrap();
+    assert!(
+        fixed.contains("s.byte_len() + lit.byte_len()"),
+        "expected both .len() calls to be rewritten to .byte_len():\n{fixed}"
+    );
+
+    let build = Command::new(ksc)
+        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+        .output()
+        .expect("build fixed str_len.ks");
+    assert!(
+        build.status.success(),
+        "build after ksc fix failed:\nfixed:\n{fixed}\nstderr: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&exe).output().expect("run str_len.exe");
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

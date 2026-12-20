@@ -26,7 +26,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             HirExprKind::Place(HirPlace {
                 kind: HirPlaceKind::Local(id),
                 ..
-            }) => (self.locals[*id].is_param_ptr && !self.locals[*id].needs_drop) || self.borrowed[*id],
+            }) => !self.is_owned_local(*id),
             HirExprKind::Place(_) => true,
             _ => false,
         };
