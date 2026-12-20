@@ -1012,3 +1012,109 @@ fn main() {
         String::from_utf8_lossy(&run_out.stderr)
     );
 }
+
+#[test]
+fn map_update_and_insert_probe_first_regressions() {
+    let dir = std::env::temp_dir().join(format!("ks_map_probe_first_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("map_probe_first.ks");
+    std::fs::write(
+        &ks_file,
+        r#"
+@test
+fn test_map_update_probe_first() {
+    // 1. update and insert on empty maps (cap == 0)
+    var empty = Map[i64, i64].new()
+    assert(empty.capacity() == 0usize)
+    empty.update(7, 10, fn(v: i64) -> i64 => v + 5)
+    assert(empty.len() == 1usize)
+    assert(empty.capacity() == 16usize)
+    assert(empty.get(7).unwrap() == 15)
+
+    var empty2 = Map[i64, i64].new()
+    assert(empty2.insert(42, 99).is_none())
+    assert(empty2.len() == 1usize)
+    assert(empty2.get(42).unwrap() == 99)
+
+    // 2. Fill to exact 7/8 threshold (14 of 16), verify hits do not grow,
+    //    then trigger a grow on a miss and verify all old + new entries.
+    var m = Map[i64, i64].new()
+    var k: i64 = 0
+    while k < 14 {
+        m.update(k, 0, fn(v: i64) -> i64 => v + 10)
+        k += 1
+    }
+    assert(m.len() == 14usize)
+    assert(m.capacity() == 16usize)
+
+    // Repeated hits at 7/8 load must not trigger a grow.
+    var r: i64 = 0
+    while r < 20 {
+        var h: i64 = 0
+        while h < 14 {
+            m.update(h, 0, fn(v: i64) -> i64 => v + 1)
+            h += 1
+        }
+        r += 1
+    }
+    assert(m.capacity() == 16usize)
+    assert(m.len() == 14usize)
+    assert(m.get(0).unwrap() == 30)
+    assert(m.get(13).unwrap() == 30)
+
+    // 3. Reuse a tombstone after remove at 7/8 load without growing.
+    let removed = m.remove(5)
+    assert(removed.unwrap() == 30)
+    assert(m.len() == 13usize)
+    m.update(5, 0, fn(v: i64) -> i64 => v + 77)
+    assert(m.len() == 14usize)
+    assert(m.capacity() == 16usize)
+    assert(m.get(5).unwrap() == 77)
+
+    // 4. Miss into an EMPTY slot past 7/8 triggers grow and preserves all keys/values.
+    var g: i64 = 14
+    while g < 40 {
+        m.update(g, g * 2, fn(v: i64) -> i64 => v + 1)
+        g += 1
+    }
+    assert(m.len() == 40usize)
+    assert(m.capacity() >= 64usize)
+    var check: i64 = 0
+    while check < 14 {
+        let expected = if check == 5 { 77 } else { 30 }
+        assert(m.get(check).unwrap() == expected)
+        check += 1
+    }
+    while check < 40 {
+        assert(m.get(check).unwrap() == check * 2 + 1)
+        check += 1
+    }
+
+    // 5. Set.insert delegates to Map.insert: empty, repeated hit, and grow.
+    var s = Set[i64].new()
+    var i: i64 = 0
+    while i < 20 {
+        assert(s.insert(i))
+        assert(!s.insert(i))
+        i += 1
+    }
+    assert(s.len() == 20usize)
+    assert(s.contains(0) && s.contains(19))
+}
+"#,
+    )
+    .unwrap();
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let out = Command::new(ksc)
+        .args(["test", ks_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc test");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "map probe-first regression test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

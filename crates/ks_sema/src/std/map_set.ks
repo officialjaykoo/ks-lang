@@ -152,12 +152,32 @@ impl[K: Hash + Eq, V] Map[K, V] {
         self.reserve(1usize)
     }
 
-    pub fn update(inout self, move key: K, move default: V, f: fn(V) -> V) {
-        if self.cap == 0usize || (self.used + 1usize) * 8usize > self.cap * 7usize {
-            self.grow_one()
+    fn find_empty_slot(self, h: u64) -> usize {
+        let mask = (self.cap - 1usize).to_u64()
+        var pos = __bit_and_u64(h, mask).to_usize()
+        var em = __simd_match_u8x16(self.ctrl + pos, 0u8)
+        while em == 0u32 {
+            pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
+            em = __simd_match_u8x16(self.ctrl + pos, 0u8)
         }
+        let bit = __ctz_u32(em).to_usize()
+        __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
+    }
+
+    pub fn update(inout self, move key: K, move default: V, f: fn(V) -> V) {
         let h = key.hash()
         let tag = __map_ctrl_tag(h)
+        if self.cap == 0usize {
+            self.grow_one()
+            let target = __bit_and_u64(h, (self.cap - 1usize).to_u64()).to_usize()
+            self.used += 1usize
+            let new_v = f(default)
+            self.set_ctrl(target, tag)
+            __mem_write[K](self.keys, target, move key)
+            __mem_write[V](self.vals, target, move new_v)
+            self.len += 1usize
+            return
+        }
         let mask = (self.cap - 1usize).to_u64()
         var pos = __bit_and_u64(h, mask).to_usize()
         var first_tombstone = self.cap
@@ -188,8 +208,12 @@ impl[K: Hash + Eq, V] Map[K, V] {
             if em != 0u32 {
                 let ebit = __ctz_u32(em).to_usize()
                 let eidx = __bit_and_u64((pos + ebit).to_u64(), mask).to_usize()
-                let target = if first_tombstone < self.cap { first_tombstone } else { eidx }
+                var target = if first_tombstone < self.cap { first_tombstone } else { eidx }
                 if target == eidx {
+                    if (self.used + 1usize) * 8usize > self.cap * 7usize {
+                        self.grow_one()
+                        target = self.find_empty_slot(h)
+                    }
                     self.used += 1usize
                 }
                 let new_v = f(default)
@@ -204,11 +228,18 @@ impl[K: Hash + Eq, V] Map[K, V] {
     }
 
     pub fn insert(inout self, move key: K, move val: V) -> Option[V] {
-        if self.cap == 0usize || (self.used + 1usize) * 8usize > self.cap * 7usize {
-            self.grow_one()
-        }
         let h = key.hash()
         let tag = __map_ctrl_tag(h)
+        if self.cap == 0usize {
+            self.grow_one()
+            let target = __bit_and_u64(h, (self.cap - 1usize).to_u64()).to_usize()
+            self.used += 1usize
+            self.set_ctrl(target, tag)
+            __mem_write[K](self.keys, target, move key)
+            __mem_write[V](self.vals, target, move val)
+            self.len += 1usize
+            return None
+        }
         let mask = (self.cap - 1usize).to_u64()
         var pos = __bit_and_u64(h, mask).to_usize()
         var first_tombstone = self.cap
@@ -238,8 +269,12 @@ impl[K: Hash + Eq, V] Map[K, V] {
             if em != 0u32 {
                 let ebit = __ctz_u32(em).to_usize()
                 let eidx = __bit_and_u64((pos + ebit).to_u64(), mask).to_usize()
-                let target = if first_tombstone < self.cap { first_tombstone } else { eidx }
+                var target = if first_tombstone < self.cap { first_tombstone } else { eidx }
                 if target == eidx {
+                    if (self.used + 1usize) * 8usize > self.cap * 7usize {
+                        self.grow_one()
+                        target = self.find_empty_slot(h)
+                    }
                     self.used += 1usize
                 }
                 self.set_ctrl(target, tag)
