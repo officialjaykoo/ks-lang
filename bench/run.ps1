@@ -3,7 +3,10 @@ param(
     [int]$Runs = 10,
     [int]$CooldownSeconds = 15,
     [int]$Threads = 6,
-    [int]$PinMask = 3
+    [int]$PinMask = 3,
+    [int]$ECoreMask = 0xF0,
+    [int]$ECoreThreads = 4,
+    [string[]]$ECoreProblems = @("thread-contention", "arc-contention", "par-sort")
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,7 +23,9 @@ try {
     }
 
     $cpuInfo = Get-CimInstance Win32_Processor | Select-Object -First 1
-    Write-Host "CPU: $($cpuInfo.Name) | Cores=$($cpuInfo.NumberOfCores) Logical=$($cpuInfo.NumberOfLogicalProcessors) | Multi-thread count=$Threads | PinMask (1t)=$PinMask"
+    $eCoreMaskHex = "0x{0:X}" -f $ECoreMask
+    $eCoreProblemsStr = $ECoreProblems -join ","
+    Write-Host "CPU: $($cpuInfo.Name) | Cores=$($cpuInfo.NumberOfCores) Logical=$($cpuInfo.NumberOfLogicalProcessors) | Multi-thread count=$Threads | PinMask (1t)=$PinMask | ECoreMask=$eCoreMaskHex ECoreThreads=$ECoreThreads ECoreProblems=$eCoreProblemsStr"
 
     $env:RUSTFLAGS = "-C target-cpu=native"
     Write-Host "Ensuring release ksc and bench workspace dependencies are built..."
@@ -101,7 +106,7 @@ try {
         }
     }
 
-    function Invoke-InterleavedBench([string]$label, [string]$rustSafeCmd, [string]$ksCmd, [string]$rustBestCmd, [int]$numThreads, [string]$parMode) {
+    function Invoke-InterleavedBench([string]$label, [string]$rustSafeCmd, [string]$ksCmd, [string]$rustBestCmd, [int]$numThreads, [string]$parMode, [int]$affinityMask = 0) {
         $prevRayon = $env:RAYON_NUM_THREADS
         $prevKs = $env:KS_THREADS
         $proc = [System.Diagnostics.Process]::GetCurrentProcess()
@@ -113,8 +118,15 @@ try {
                 $env:RAYON_NUM_THREADS = "$numThreads"
                 $env:KS_THREADS = "$numThreads"
             }
-            if ($numThreads -eq 1 -and $PinMask -gt 0) {
-                $proc.ProcessorAffinity = [IntPtr]$PinMask
+            $effectiveMask = if ($affinityMask -gt 0) {
+                $affinityMask
+            } elseif ($numThreads -eq 1 -and $PinMask -gt 0) {
+                $PinMask
+            } else {
+                0
+            }
+            if ($effectiveMask -gt 0) {
+                $proc.ProcessorAffinity = [IntPtr]$effectiveMask
                 $pinned = $true
             }
             $cmds = @()
@@ -218,8 +230,12 @@ try {
             }
         }
 
-        # 1. Byte-exact output verification on check input (both 1t and Mt for parallel problems)
+        # 1. Byte-exact output verification on check input (1t, Mt, and ECoreThreads when enabled)
+        $runECore = $s.ParallelMode -ne "none" -and $ECoreMask -gt 0 -and $ECoreThreads -gt 0 -and ($ECoreProblems -contains $name)
         $checkModes = if ($s.ParallelMode -eq "none") { @(1) } else { @(1, $Threads) }
+        if ($runECore -and ($checkModes -notcontains $ECoreThreads)) {
+            $checkModes += $ECoreThreads
+        }
         foreach ($tc in $checkModes) {
             $cArg = if ($s.ParallelMode -eq "arg") { "$($s.CheckArg) $tc" } else { $s.CheckArg }
             if ($s.ParallelMode -eq "env") { $env:RAYON_NUM_THREADS = "$tc"; $env:KS_THREADS = "$tc" }
@@ -301,6 +317,24 @@ try {
             $rowM = "$date,$commit,$name-${Threads}t,$bArgM,$ksMStr,$bestMStr,$safeMStr,$ratioMStr,$safe1Str,$ratio1Str,$ksCompStr,$rsCompStr,$ksSizeStr,$rsSizeStr"
             Add-Content -Path $csvPath -Value $rowM -Encoding UTF8
             Write-Host "CSV(${Threads}t): $rowM"
+
+            if ($runECore) {
+                if ($CooldownSeconds -gt 0) {
+                    Write-Host "Cooling down for $CooldownSeconds s before $name (${ECoreThreads}tE)..."
+                    Start-Sleep -Seconds $CooldownSeconds
+                }
+
+                # E-core-pinned multi-threaded interleaved run ($ECoreThreads)
+                $bArgE = if ($s.ParallelMode -eq "arg") { "$($s.BenchArg) $ECoreThreads" } else { $s.BenchArg }
+                $resE = Invoke-InterleavedBench "$name-${ECoreThreads}tE" "$safeExe $bArgE" $(if ($ksExe) { "$ksExe $bArgE" } else { $null }) $(if ($bestExe) { "$bestExe $bArgE" } else { $null }) $ECoreThreads $s.ParallelMode $ECoreMask
+                $ksEStr = if ($null -ne $resE.KsMed) { $resE.KsMed.ToString("F6", $inv) } else { "" }
+                $bestEStr = if ($null -ne $resE.BestMed) { $resE.BestMed.ToString("F6", $inv) } else { "" }
+                $safeEStr = $resE.SafeMed.ToString("F6", $inv)
+                $ratioEStr = if ($null -ne $resE.Ratio) { $resE.Ratio.ToString("F4", $inv) } else { "" }
+                $rowE = "$date,$commit,$name-${ECoreThreads}tE,$bArgE,$ksEStr,$bestEStr,$safeEStr,$ratioEStr,$safe1Str,$ratio1Str,$ksCompStr,$rsCompStr,$ksSizeStr,$rsSizeStr"
+                Add-Content -Path $csvPath -Value $rowE -Encoding UTF8
+                Write-Host "CSV(${ECoreThreads}tE): $rowE"
+            }
         }
     }
 } finally {
