@@ -782,6 +782,7 @@ impl<'a> ComptimeEval<'a> {
                     Err(err("comptime assertion failed", span))
                 }
             }
+            Builtin::ColdPath => Ok(Flow::Val(ComptimeVal::Unit)),
             Builtin::CompileError => {
                 let msg = match vals.first() {
                     Some(ComptimeVal::Str(s)) => s.clone(),

@@ -50,6 +50,13 @@ impl<'a> MonoBody<'a> {
             MonoBody::TraitDefault(_) => false,
         }
     }
+
+    pub(super) fn is_cold(&self) -> bool {
+        match self {
+            MonoBody::Fn(f) => f.is_cold,
+            MonoBody::TraitDefault(_) => false,
+        }
+    }
 }
 
 pub(super) struct MonoTask<'a> {

@@ -62,6 +62,7 @@ impl[T] List[T] {
         self.cap = new_cap
     }
 
+    @cold
     fn grow(inout self) {
         var new_cap = self.cap * 2usize
         if new_cap < 4usize {

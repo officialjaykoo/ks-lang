@@ -1164,6 +1164,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.bounds_env.apply_cond_facts(cond_e, true, self.hir);
                 Ok(None)
             }
+            Builtin::ColdPath => {
+                self.emit_cold_path()?;
+                Ok(None)
+            }
             Builtin::IoPrintln => self.lower_io_println(args),
             Builtin::IoWriteFile => self.lower_io_write_file(args),
             Builtin::IoReadFile => self.lower_io_read_file(args, ret_ty),

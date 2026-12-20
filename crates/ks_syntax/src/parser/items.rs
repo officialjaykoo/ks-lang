@@ -45,11 +45,13 @@ impl Parser {
             });
         }
         let is_relaxed = attrs.iter().any(|a| a.name == "fast_math");
+        let is_cold = attrs.iter().any(|a| a.name == "cold");
         let is_pub = self.eat(&TokenKind::Pub);
         let (kind, end) = match &self.peek().kind {
             TokenKind::Fn => {
                 let mut f = self.parse_fn(false, false)?;
                 f.is_relaxed = is_relaxed;
+                f.is_cold = is_cold;
                 let end = f.span;
                 (ItemKind::Fn(f), end)
             }
@@ -57,6 +59,7 @@ impl Parser {
                 let u_start = self.bump().span;
                 let mut f = self.parse_fn(false, true)?;
                 f.is_relaxed = is_relaxed;
+                f.is_cold = is_cold;
                 f.span = u_start.merge(f.span);
                 let end = f.span;
                 (ItemKind::Fn(f), end)
@@ -305,6 +308,7 @@ impl Parser {
         Ok(FnDef {
             is_unsafe,
             is_relaxed: false,
+            is_cold: false,
             name,
             generics,
             params,
@@ -518,6 +522,7 @@ impl Parser {
                 continue;
             }
             let mut m_relaxed = false;
+            let mut m_cold = false;
             while self.eat(&TokenKind::At) {
                 let a_start = self.tokens[self.pos - 1].span;
                 let (aname, a_end) = self.expect_ident()?;
@@ -531,6 +536,23 @@ impl Parser {
                 }
                 if aname == "fast_math" {
                     m_relaxed = true;
+                } else if aname == "cold" {
+                    if self.eat(&TokenKind::LParen) {
+                        return Err(ParseError {
+                            code: "E0002",
+                            message: "`@cold` takes no arguments".into(),
+                            hint: None,
+                            span: a_start.merge(a_end),
+                        });
+                    }
+                    m_cold = true;
+                } else {
+                    return Err(ParseError {
+                        code: "E0002",
+                        message: format!("unsupported method attribute `@{aname}`"),
+                        hint: None,
+                        span: a_start.merge(a_end),
+                    });
                 }
                 self.skip_newlines();
             }
@@ -538,6 +560,7 @@ impl Parser {
             let is_unsafe = self.eat(&TokenKind::Unsafe);
             let mut def = self.parse_fn(true, is_unsafe)?;
             def.is_relaxed = m_relaxed;
+            def.is_cold = m_cold;
             methods.push(ImplMethod { is_pub, def });
             self.skip_newlines();
         }

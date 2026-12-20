@@ -97,6 +97,7 @@ impl[T] Pool[T] {
         self.live == 0usize
     }
 
+    @cold
     fn grow(inout self) {
         let new_cap = if self.cap == 0usize { 64usize } else { self.cap * 2usize }
         if self.cap == 0usize {

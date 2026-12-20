@@ -539,6 +539,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             is_c_abi: false,
             has_shared_ref_param: false,
             relaxed: self.in_relaxed,
+            is_cold: false,
             params: hir_params,
             ret_ty: self.mono.closures[closure_id].ret_ty.clone(),
             locals: child_locals,

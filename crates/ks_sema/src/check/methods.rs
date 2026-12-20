@@ -137,6 +137,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         vec![(ParamConv::Let, Ty::Bool)],
                         Ty::Unit,
                     ),
+                    "cold_path" => (
+                        HirCallee::Builtin(Builtin::ColdPath),
+                        vec![],
+                        Ty::Unit,
+                    ),
                     "compile_error" => {
                         if args.len() == 1
                             && let ExprKind::StrLit(msg) = &args[0].expr.kind

@@ -95,6 +95,7 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
         }
         let is_c_abi = task.export_name.is_some();
         let is_relaxed = task.body.is_relaxed();
+        let is_cold = task.body.is_cold();
         let hir_fn = HirFn {
             name: task.mangled_name,
             is_test: task.is_test,
@@ -102,6 +103,7 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
             is_c_abi,
             has_shared_ref_param: false,
             relaxed: is_relaxed,
+            is_cold,
             params: hir_params,
             ret_ty,
             locals: checker.locals,

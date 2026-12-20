@@ -62,6 +62,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
         }
     }
 
+    @cold
     fn rehash(inout self, new_cap: usize) {
         let new_ctrl = __mem_alloc[u8](new_cap + 16usize)
         __mem_zero[u8](new_ctrl, new_cap + 16usize)
@@ -148,6 +149,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
         false
     }
 
+    @cold
     fn grow_one(inout self) {
         self.reserve(1usize)
     }

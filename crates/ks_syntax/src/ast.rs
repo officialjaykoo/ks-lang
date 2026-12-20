@@ -129,6 +129,7 @@ pub struct Param {
 pub struct FnDef {
     pub is_unsafe: bool,
     pub is_relaxed: bool,
+    pub is_cold: bool,
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,

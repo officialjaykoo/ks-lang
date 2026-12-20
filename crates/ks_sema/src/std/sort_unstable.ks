@@ -23,6 +23,7 @@ fn __ipn_sift_down[T](ptr: usize, lo: usize, start: usize, end: usize, cmp: fn(T
     }
 }
 
+@cold
 fn __ipn_heapsort[T](ptr: usize, lo: usize, hi: usize, cmp: fn(T, T) -> bool) {
     let n = hi - lo
     if n <= 1usize {
@@ -396,6 +397,7 @@ fn __ipn_partition_lomuto_eq[T](base_ptr: usize, len: usize, pivot_ptr: usize, c
 }
 
 // Branchy Hoare partition for large types (`size > 96`, marked cold+noinline).
+@cold
 fn __ipn_partition_hoare_slow[T](base_ptr: usize, len: usize, pivot_ptr: usize, cmp: fn(T, T) -> bool) -> usize {
     if len == 0usize {
         return 0usize

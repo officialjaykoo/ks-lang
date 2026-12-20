@@ -257,6 +257,11 @@ pub fn build_module<'ctx>(
         None,
     );
     let llvm_trap = module.add_function("llvm.trap", ctx.void_type().fn_type(&[], false), None);
+    let llvm_assume = module.add_function(
+        "llvm.assume",
+        ctx.void_type().fn_type(&[ctx.bool_type().into()], false),
+        None,
+    );
     // Outlined cold helper for flushing C stdio streams before `llvm.trap`.
     // Marked `cold noinline nounwind memory(inaccessiblemem: readwrite)` so LLVM knows
     // cold trap blocks cannot read or write KS program memory (preserving LICM,
@@ -387,14 +392,7 @@ pub fn build_module<'ctx>(
             AttributeLoc::Function,
             ctx.create_enum_attribute(nounwind_id, 0),
         );
-        if llvm_name.contains("__grow")
-            || llvm_name.contains("__rehash")
-            || llvm_name.contains("__bump_alloc_slow")
-            || llvm_name.contains("__ipn_heapsort")
-            || llvm_name.contains("__ipn_partition_hoare_slow")
-            || llvm_name.contains("__drift_mergesort_fallback")
-            || llvm_name.contains("__avx2_partition_le_")
-        {
+        if f.is_cold {
             fn_val.add_attribute(
                 AttributeLoc::Function,
                 ctx.create_enum_attribute(cold_id, 0),
@@ -508,6 +506,7 @@ pub fn build_module<'ctx>(
         llvm_sqrt_f64,
         llvm_cttz_i32,
         llvm_trap,
+        llvm_assume,
         os_write,
         g_argc,
         g_argv,
@@ -587,6 +586,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
     pub(super) llvm_cttz_i32: FunctionValue<'ctx>,
     pub(super) llvm_trap: FunctionValue<'ctx>,
+    pub(super) llvm_assume: FunctionValue<'ctx>,
     pub(super) os_write: FunctionValue<'ctx>,
     pub(super) g_argc: GlobalValue<'ctx>,
     pub(super) g_argv: GlobalValue<'ctx>,
@@ -656,6 +656,56 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.builder
             .build_call(self.llvm_trap, &[], "")
             .map_err(b_err)?;
+        Ok(())
+    }
+
+    /// Emits `call void @llvm.assume(i1 true) [ "cold"() ]` at the current builder position.
+    /// LLVM 23 preserves `"cold"()` assumption operand bundles through `-O3` (including
+    /// inlining), marks the containing block cold in `BranchProbabilityInfo`, and lowers
+    /// `llvm.assume` to zero machine instructions.
+    pub(super) fn emit_cold_path(&self) -> Result<(), CodegenError> {
+        use inkwell::context::AsContextRef;
+        use inkwell::values::AsValueRef;
+        use llvm_sys::core::*;
+
+        let true_val = self.ctx.bool_type().const_int(1, false);
+        self.builder
+            .build_call(self.llvm_assume, &[true_val.into()], "")
+            .map_err(b_err)?;
+        let placeholder = self
+            .builder
+            .get_insert_block()
+            .and_then(|bb| bb.get_last_instruction())
+            .expect("placeholder llvm.assume call");
+        unsafe {
+            let inst_ref = placeholder.as_value_ref();
+            let fn_ref = self.llvm_assume.as_value_ref();
+            let fn_ty = LLVMGlobalGetValueType(fn_ref);
+            let tmp_b = LLVMCreateBuilderInContext(self.ctx.as_ctx_ref());
+            LLVMPositionBuilderBefore(tmp_b, inst_ref);
+            let tag = b"cold";
+            let bundle = LLVMCreateOperandBundle(
+                tag.as_ptr() as *const std::ffi::c_char,
+                tag.len(),
+                std::ptr::null_mut(),
+                0,
+            );
+            let mut bundles = [bundle];
+            let mut call_args = [true_val.as_value_ref()];
+            LLVMBuildCallWithOperandBundles(
+                tmp_b,
+                fn_ty,
+                fn_ref,
+                call_args.as_mut_ptr(),
+                1,
+                bundles.as_mut_ptr(),
+                1,
+                b"\0".as_ptr() as *const std::ffi::c_char,
+            );
+            LLVMDisposeOperandBundle(bundle);
+            LLVMDisposeBuilder(tmp_b);
+            LLVMInstructionEraseFromParent(inst_ref);
+        }
         Ok(())
     }
 

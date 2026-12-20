@@ -236,6 +236,7 @@ fn __avx2_partition_lt_u32(ptr: usize, lo: usize, hi: usize, pivot: u32) -> usiz
     (write_l - lo_addr) / 4usize
 }
 
+@cold
 fn __avx2_partition_le_u32(ptr: usize, lo: usize, hi: usize, pivot: u32) -> usize {
     let lo_addr = ptr + lo * 4usize
     let hi_addr = ptr + hi * 4usize
@@ -934,6 +935,7 @@ fn __avx2_partition_lt_i32(ptr: usize, lo: usize, hi: usize, pivot: i32) -> usiz
     (write_l - lo_addr) / 4usize
 }
 
+@cold
 fn __avx2_partition_le_i32(ptr: usize, lo: usize, hi: usize, pivot: i32) -> usize {
     let lo_addr = ptr + lo * 4usize
     let hi_addr = ptr + hi * 4usize

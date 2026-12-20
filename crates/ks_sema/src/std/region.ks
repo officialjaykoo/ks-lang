@@ -77,6 +77,7 @@ impl Region {
         total
     }
 
+    @cold
     fn bump_alloc_slow(inout self, size: usize, align: usize) -> usize {
         let a = if align < 1usize { 1usize } else { align }
         // Save previous chunk if active.

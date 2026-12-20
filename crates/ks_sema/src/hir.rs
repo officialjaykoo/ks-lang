@@ -347,6 +347,7 @@ pub struct HirFn {
     pub is_c_abi: bool,
     pub has_shared_ref_param: bool,
     pub relaxed: bool,
+    pub is_cold: bool,
     pub params: Vec<HirParam>,
     pub ret_ty: Ty,
     pub locals: Vec<HirLocal>,
@@ -430,6 +431,7 @@ pub enum CastKind {
 pub enum Builtin {
     Sqrt,
     Assert,
+    ColdPath,
     IoPrint,
     IoPrintln,
     IoWriteFile,

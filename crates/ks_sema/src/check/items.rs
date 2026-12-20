@@ -70,6 +70,14 @@ pub(super) fn register_module_items<'a>(
                     }
                     export_name = Some(a.args[0].clone());
                 }
+                "cold" => {
+                    if !matches!(item.kind, ItemKind::Fn(_)) {
+                        return Err(err("`@cold` is only supported on `fn` definitions", a.span));
+                    }
+                    if !a.args.is_empty() {
+                        return Err(err("`@cold` takes no arguments", a.span));
+                    }
+                }
                 "link" => {
                     if a.args.len() != 1 || a.args[0].is_empty() {
                         return Err(err("`@link(\"lib\")` requires a single non-empty library name string", a.span));
