@@ -289,7 +289,7 @@ impl<'a> ComptimeEval<'a> {
                 locals[*local_id] = v;
                 Ok(Flow::Val(ComptimeVal::Unit))
             }
-            HirStmt::Assign { target, op, value } => {
+            HirStmt::Assign { target, op, value, .. } => {
                 self.tick(target.span)?;
                 let rhs = match self.eval_expr_flow(value, locals)? {
                     Flow::Val(v) => v,
@@ -452,7 +452,7 @@ impl<'a> ComptimeEval<'a> {
             HirExprKind::CharLit(c) => Ok(Flow::Val(ComptimeVal::Char(*c))),
             HirExprKind::StrLit(s) => Ok(Flow::Val(ComptimeVal::Str(s.clone()))),
             HirExprKind::UnitLit => Ok(Flow::Val(ComptimeVal::Unit)),
-            HirExprKind::Place(p) => Ok(Flow::Val(self.read_place(p, locals)?)),
+            HirExprKind::Place(p) | HirExprKind::MoveField(p) => Ok(Flow::Val(self.read_place(p, locals)?)),
             HirExprKind::MoveLocal(id) => {
                 Self::ensure_local(locals, *id);
                 Ok(Flow::Val(locals[*id].clone()))
@@ -664,7 +664,7 @@ impl<'a> ComptimeEval<'a> {
                 }
             }
             HirExprKind::Block(b) | HirExprKind::Relaxed(b) => self.eval_block_flow(b, locals),
-            HirExprKind::Return(val) => {
+            HirExprKind::Return { value: val, .. } => {
                 let v = match val {
                     Some(e) => match self.eval_expr_flow(e, locals)? {
                         Flow::Val(v) => v,
@@ -674,8 +674,8 @@ impl<'a> ComptimeEval<'a> {
                 };
                 Ok(Flow::Return(v))
             }
-            HirExprKind::Break => Ok(Flow::Break),
-            HirExprKind::Continue => Ok(Flow::Continue),
+            HirExprKind::Break { .. } => Ok(Flow::Break),
+            HirExprKind::Continue { .. } => Ok(Flow::Continue),
             HirExprKind::Call { callee, args } => self.eval_call(callee, args, expr.span, locals),
             _ => Err(err(
                 "comptime error: expression is not supported at comptime (closures/slices/raw pointers are runtime-only)",

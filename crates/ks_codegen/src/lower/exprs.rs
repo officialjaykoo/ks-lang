@@ -532,6 +532,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.set_drop_flag(*id, false)?;
                 Ok(Some(val))
             }
+            HirExprKind::MoveField(p) => {
+                let ptr = self.lower_place_ptr(p)?;
+                let ty = self.lower_ty(&p.ty);
+                let val = self.builder.build_load(ty, ptr, "mv.f").map_err(b_err)?;
+                if let Some(iv) = val.as_instruction_value() {
+                    self.attach_place_alias_md(iv, p);
+                }
+                Ok(Some(val))
+            }
             HirExprKind::AddrOfLocal(id) => Ok(Some(self.locals[*id].into())),
             HirExprKind::FnItemLit(_) => Ok(Some(self.ctx.i8_type().const_zero().into())),
             HirExprKind::CFnPtr(fid) => {
@@ -656,7 +665,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 err_variant,
                 ret_enum_id,
                 is_result,
-            } => self.lower_try(&expr.ty, inner, *ok_variant, *err_variant, *ret_enum_id, *is_result),
+                partial_drops,
+            } => self.lower_try(
+                &expr.ty,
+                inner,
+                *ok_variant,
+                *err_variant,
+                *ret_enum_id,
+                *is_result,
+                partial_drops,
+            ),
             HirExprKind::Cast {
                 expr: inner,
                 to,
@@ -713,7 +731,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.in_relaxed = prev;
                 res
             }
-            HirExprKind::Return(val) => {
+            HirExprKind::Return {
+                value: val,
+                partial_drops,
+            } => {
                 if let Some(sp) = self.cur_sret_ptr {
                     if let Some(e) = val {
                         self.lower_expr_into(e, sp)?;
@@ -747,7 +768,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         } else {
                             None
                         };
-                        self.emit_cleanups_from(0, err_cond)?;
+                        self.emit_cleanups_from(0, err_cond, partial_drops)?;
                     }
                     if !self.current_block_terminated() {
                         if let Some(ret_bb) = self.cur_ret_bb {
@@ -766,7 +787,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 };
                 if !self.current_block_terminated() {
                     let err_cond = self.result_err_cond(ret_val)?;
-                    self.emit_cleanups_from(0, err_cond)?;
+                    self.emit_cleanups_from(0, err_cond, partial_drops)?;
                 }
                 if !self.current_block_terminated() {
                     if let Some(bv) = ret_val {
@@ -777,9 +798,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(None)
             }
-            HirExprKind::Break => {
+            HirExprKind::Break { partial_drops } => {
                 let loop_depth = self.nearest_loop_scope_depth();
-                self.emit_cleanups_from(loop_depth, None)?;
+                self.emit_cleanups_from(loop_depth, None, partial_drops)?;
                 if !self.current_block_terminated() {
                     let (_, exit) = *self.loop_stack.last().expect("break outside loop");
                     self.builder
@@ -788,9 +809,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(None)
             }
-            HirExprKind::Continue => {
+            HirExprKind::Continue { partial_drops } => {
                 let loop_depth = self.nearest_loop_scope_depth();
-                self.emit_cleanups_from(loop_depth, None)?;
+                self.emit_cleanups_from(loop_depth, None, partial_drops)?;
                 if !self.current_block_terminated() {
                     let (cont, _) = *self.loop_stack.last().expect("continue outside loop");
                     self.builder
@@ -861,7 +882,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let r_opt = self.lower_expr(rhs)?;
             let rhs_terminated = self.current_block_terminated();
             if !rhs_terminated {
-                self.emit_cleanups_from(rhs_depth, None)?;
+                self.emit_cleanups_from(rhs_depth, None, &[])?;
             }
             self.scope_stack.pop();
             let rhs_end_bb = self.builder.get_insert_block().unwrap();

@@ -64,11 +64,11 @@ enum IndexPattern {
 
 fn expr_uses_any_local(expr: &HirExpr, set: &HashSet<usize>) -> bool {
     match &expr.kind {
-        HirExprKind::Place(p) => place_uses_any_local(p, set),
+        HirExprKind::Place(p) | HirExprKind::MoveField(p) => place_uses_any_local(p, set),
         HirExprKind::MoveLocal(id) | HirExprKind::AddrOfLocal(id) => set.contains(id),
         HirExprKind::Unary { expr: e, .. }
         | HirExprKind::Cast { expr: e, .. }
-        | HirExprKind::Return(Some(e)) => expr_uses_any_local(e, set),
+        | HirExprKind::Return { value: Some(e), .. } => expr_uses_any_local(e, set),
         HirExprKind::Binary { lhs, rhs, .. } => {
             expr_uses_any_local(lhs, set) || expr_uses_any_local(rhs, set)
         }
@@ -223,7 +223,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let locals_before = self.locals.len();
         self.scopes.push(HashMap::new());
         let var_local = self.add_local(var.to_string(), loop_ty, false, false);
-        let hir_body = self.check_block(body, Some(&Ty::Unit))?;
+        let hir_body = self.check_loop_block(body, Some(&Ty::Unit))?;
         self.scopes.pop();
 
         // Collect all locals declared inside the `vector for` body.
@@ -340,7 +340,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     collect_writes_only,
                 )
             }
-            HirStmt::Assign { target, op, value } => {
+            HirStmt::Assign { target, op, value, .. } => {
                 self.verify_vec_expr(
                     value,
                     iv,
@@ -725,11 +725,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 "`vector for` cannot call non-vectorizable functions (only `sqrt` and primitive casts are allowed)",
                 expr.span,
             )),
-            HirExprKind::Return(_) => Err(vec_err(
+            HirExprKind::Return { .. } => Err(vec_err(
                 "`vector for` does not support `return` inside vector loop",
                 expr.span,
             )),
-            HirExprKind::Break | HirExprKind::Continue => Err(vec_err(
+            HirExprKind::Break { .. } | HirExprKind::Continue { .. } => Err(vec_err(
                 "`vector for` does not support `break`/`continue` (use `while` condition for lane exit)",
                 expr.span,
             )),

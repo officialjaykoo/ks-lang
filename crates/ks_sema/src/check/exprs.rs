@@ -53,22 +53,27 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }),
             ExprKind::Move(inner) => {
                 let val = self.check_expr(inner, expected)?;
-                if let HirExprKind::Place(HirPlace {
-                    kind: HirPlaceKind::Local(id),
-                    ..
-                }) = &val.kind
-                {
-                    let id = *id;
-                    self.check_can_move(id, span)?;
-                    self.mark_moved(id);
-                    return Ok(HirExpr {
-                        kind: HirExprKind::MoveLocal(id),
-                        ty: val.ty,
-                        span,
-                    });
-                }
-                if let Some(root) = try_expr_root_local(inner, self) {
-                    self.mark_moved(root);
+                if let HirExprKind::Place(ref place) = val.kind {
+                    if let HirPlaceKind::Local(id) = place.kind {
+                        self.check_can_move(id, span)?;
+                        self.mark_moved(id);
+                        return Ok(HirExpr {
+                            kind: HirExprKind::MoveLocal(id),
+                            ty: val.ty,
+                            span,
+                        });
+                    }
+                    if !self.mono.ty_is_copy(&val.ty) {
+                        if let Some(moved_field) =
+                            self.try_move_field_place(place, &val.ty, span, true)?
+                        {
+                            return Ok(moved_field);
+                        }
+                        return Err(err(
+                            "cannot move out of indexed or captured place; call `.copy()`",
+                            span,
+                        ));
+                    }
                 }
                 Ok(val)
             }
@@ -304,8 +309,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
+                if let Some(entry) = self.loop_entry_partial.last() {
+                    self.check_loop_partial_moves(entry, span)?;
+                }
+                let partial_drops = self.snapshot_partial_drops();
                 Ok(HirExpr {
-                    kind: HirExprKind::Break,
+                    kind: HirExprKind::Break { partial_drops },
                     ty: Ty::Unit,
                     span,
                 })
@@ -317,8 +326,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
+                if let Some(entry) = self.loop_entry_partial.last() {
+                    self.check_loop_partial_moves(entry, span)?;
+                }
+                let partial_drops = self.snapshot_partial_drops();
                 Ok(HirExpr {
-                    kind: HirExprKind::Continue,
+                    kind: HirExprKind::Continue { partial_drops },
                     ty: Ty::Unit,
                     span,
                 })
@@ -453,6 +466,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
+                let partial_drops = self.snapshot_partial_drops();
                 Ok(HirExpr {
                     kind: HirExprKind::Try {
                         expr: Box::new(he),
@@ -460,6 +474,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         err_variant: 1,
                         ret_enum_id: ret_eid,
                         is_result: false,
+                        partial_drops,
                     },
                     ty: orig_args[0].clone(),
                     span,
@@ -489,6 +504,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
+                let partial_drops = self.snapshot_partial_drops();
                 Ok(HirExpr {
                     kind: HirExprKind::Try {
                         expr: Box::new(he),
@@ -496,6 +512,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         err_variant: 1,
                         ret_enum_id: ret_eid,
                         is_result: true,
+                        partial_drops,
                     },
                     ty: orig_args[0].clone(),
                     span,
@@ -833,11 +850,30 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 .or_else(|| self.infer_int_hint(rhs))
         };
         let l = self.check_expr(lhs, hint.as_ref())?;
+        let is_short_circuit = matches!(op, BinOp::And | BinOp::Or);
+        let saved_partial = if is_short_circuit {
+            Some(self.partial_moved.clone())
+        } else {
+            None
+        };
         let r = if is_shift && l.ty.is_int() {
             self.check_expr(rhs, None)?
         } else {
             self.check_expr(rhs, Some(&l.ty))?
         };
+        if let Some(saved) = saved_partial {
+            for (i, saved_set) in saved.iter().enumerate() {
+                if self.partial_moved[i] != *saved_set {
+                    return Err(err(
+                        format!(
+                            "cannot partially move field of `{}` on the right-hand side of short-circuit `{op:?}`",
+                            self.locals[i].name
+                        ),
+                        rhs.span,
+                    ));
+                }
+            }
+        }
         if is_shift && l.ty.is_int() {
             if !r.ty.is_int() {
                 return Err(err(
@@ -988,13 +1024,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
         let saved_moved = self.moved.clone();
+        let saved_partial = self.partial_moved.clone();
         let prev_branch = self.in_runtime_branch;
         self.in_runtime_branch = true;
         let tb = self.check_block(then_block, expected)?;
         let then_moved = self.moved.clone();
+        let then_partial = self.partial_moved.clone();
 
         let then_div = super::stmts::hir_block_diverges(&tb);
         self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
+        for i in 0..saved_partial.len() {
+            self.partial_moved[i] = saved_partial[i].clone();
+        }
         let (eb, ty) = match else_branch {
             Some(e) => {
                 let exp_else = if then_div { expected } else { Some(&tb.ty) };
@@ -1024,6 +1065,24 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (false, true) => then_moved[i],
                 _ => then_moved[i] || self.moved[i],
             };
+            match (then_div, else_div) {
+                (true, false) => {}
+                (false, true) => {
+                    self.partial_moved[i] = then_partial[i].clone();
+                }
+                (true, true) => {}
+                (false, false) => {
+                    if then_partial[i] != self.partial_moved[i] {
+                        return Err(err(
+                            format!(
+                                "cannot partially move field of `{}` on only one branch of `if`",
+                                self.locals[i].name
+                            ),
+                            span,
+                        ));
+                    }
+                }
+            }
         }
         Ok(HirExpr {
             kind: HirExprKind::If {
@@ -1076,8 +1135,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 None
             }
         };
+        let partial_drops = self.snapshot_partial_drops();
         Ok(HirExpr {
-            kind: HirExprKind::Return(hv),
+            kind: HirExprKind::Return {
+                value: hv,
+                partial_drops,
+            },
             ty: expected_ret,
             span,
         })
@@ -1200,7 +1263,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return 0;
         }
         match &expr.kind {
-            HirExprKind::Place(p) => self.place_region_taint(p),
+            HirExprKind::Place(p) | HirExprKind::MoveField(p) => self.place_region_taint(p),
             HirExprKind::MoveLocal(id) | HirExprKind::AddrOfLocal(id) => {
                 self.local_region_taint.get(*id).copied().unwrap_or(0)
             }

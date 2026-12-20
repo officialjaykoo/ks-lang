@@ -53,6 +53,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             // pattern binding, roll back and consume the local instead.
             let saved_locals_len = self.locals.len();
             let saved_moved = self.moved.clone();
+            let saved_partial = self.partial_moved.clone();
             let saved_borrowed = self.borrowed.clone();
             let saved_borrow_locked = self.borrow_locked.clone();
             let saved_decl_reg = self.local_decl_region.clone();
@@ -63,6 +64,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 Err(e) if e.message.contains("cannot move out of borrowed value") => {
                     self.locals.truncate(saved_locals_len);
                     self.moved = saved_moved;
+                    self.partial_moved = saved_partial;
                     self.borrowed = saved_borrowed;
                     self.borrow_locked = saved_borrow_locked;
                     self.local_decl_region = saved_decl_reg;
@@ -102,7 +104,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         borrow_lock_root: Option<usize>,
     ) -> Result<(Vec<HirMatchArm>, Option<Ty>), SemaError> {
         let saved_moved = self.moved.clone();
+        let saved_partial = self.partial_moved.clone();
         let mut merged_moved = saved_moved.clone();
+        let mut merged_partial: Option<Vec<std::collections::HashSet<Vec<usize>>>> = None;
         let lock_if_binds = !pattern_owns && !self.mono.ty_is_copy(scr_ty);
 
         let mut hir_arms = Vec::with_capacity(arms.len());
@@ -110,6 +114,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         for arm in arms {
             self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
+            for i in 0..saved_partial.len() {
+                self.partial_moved[i] = saved_partial[i].clone();
+            }
             self.scopes.push(HashMap::new());
             let hir_pat = self.check_pattern(&arm.pattern, scr_ty, pattern_owns)?;
             let arm_lock = if lock_if_binds && pattern_has_bindings(&arm.pattern) {
@@ -128,6 +135,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             let body = body_res?;
             self.scopes.pop();
+            let arm_partial_drops = self.snapshot_partial_drops();
 
             let arm_div = super::stmts::hir_expr_diverges(&body);
             if !arm_div {
@@ -145,6 +153,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 } else {
                     result_ty = Some(body.ty.clone());
                 }
+                if let Some(ref expected_partial) = merged_partial {
+                    for (i, exp_set) in expected_partial.iter().enumerate() {
+                        if self.partial_moved[i] != *exp_set {
+                            return Err(err(
+                                format!(
+                                    "cannot partially move field of `{}` on only some `match` arms",
+                                    self.locals[i].name
+                                ),
+                                arm.body.span,
+                            ));
+                        }
+                    }
+                } else {
+                    merged_partial = Some(self.partial_moved[..saved_partial.len()].to_vec());
+                }
             }
 
             for i in 0..saved_moved.len() {
@@ -153,10 +176,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             hir_arms.push(HirMatchArm {
                 pattern: hir_pat,
                 body,
+                partial_drops: arm_partial_drops,
             });
         }
 
         self.moved[..saved_moved.len()].copy_from_slice(&merged_moved);
+        if let Some(mp) = merged_partial {
+            for (i, set) in mp.into_iter().enumerate() {
+                self.partial_moved[i] = set;
+            }
+        } else {
+            for (i, set) in saved_partial.into_iter().enumerate() {
+                self.partial_moved[i] = set;
+            }
+        }
         Ok((hir_arms, result_ty))
     }
 

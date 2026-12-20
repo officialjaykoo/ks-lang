@@ -356,11 +356,27 @@ pub struct HirFn {
     pub body: HirBlock,
 }
 
+/// Snapshot of partially-moved locals at a scope or control-flow exit:
+/// `(local_id, moved field-index paths from that local)`. Empty when no locals are partially moved.
+pub type PartialDrops = Vec<(usize, Vec<Vec<usize>>)>;
+
+/// How an assignment statement drops the target's previous value before storing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssignDrop {
+    /// Normal full drop of the target.
+    Full,
+    /// Target was already moved; skip dropping the old value.
+    Skip,
+    /// Target is a struct with some sub-fields already moved; drop only live sub-fields.
+    Partial(Vec<Vec<usize>>),
+}
+
 #[derive(Debug, Clone)]
 pub struct HirBlock {
     pub stmts: Vec<HirStmt>,
     pub tail: Option<Box<HirExpr>>,
     pub ty: Ty,
+    pub partial_drops: PartialDrops,
 }
 
 #[derive(Debug, Clone)]
@@ -377,6 +393,7 @@ pub enum HirStmt {
         target: HirPlace,
         op: AssignOp,
         value: HirExpr,
+        drop_old: AssignDrop,
     },
     For {
         var_local: usize,
@@ -617,6 +634,7 @@ pub enum HirArg {
 pub struct HirMatchArm {
     pub pattern: HirPattern,
     pub body: HirExpr,
+    pub partial_drops: PartialDrops,
 }
 
 #[derive(Debug, Clone)]
@@ -667,6 +685,8 @@ pub enum HirExprKind {
     Place(HirPlace),
     /// Moves a local variable out of its slot, clearing its drop flag.
     MoveLocal(usize),
+    /// Moves a field (or nested field) out of an owned struct local without copying.
+    MoveField(HirPlace),
     /// Compiler-internal: takes the address of a local variable for closure capture.
     AddrOfLocal(usize),
     /// Constructs a closure environment struct value of type `Ty::Closure(cid)`.
@@ -769,6 +789,7 @@ pub enum HirExprKind {
         err_variant: usize,
         ret_enum_id: usize,
         is_result: bool,
+        partial_drops: PartialDrops,
     },
     ArrayFilled {
         value: Box<HirExpr>,
@@ -817,9 +838,16 @@ pub enum HirExprKind {
     },
     Block(HirBlock),
     Relaxed(HirBlock),
-    Return(Option<Box<ExprOrNone>>),
-    Break,
-    Continue,
+    Return {
+        value: Option<Box<ExprOrNone>>,
+        partial_drops: PartialDrops,
+    },
+    Break {
+        partial_drops: PartialDrops,
+    },
+    Continue {
+        partial_drops: PartialDrops,
+    },
 }
 
 pub type ExprOrNone = HirExpr;

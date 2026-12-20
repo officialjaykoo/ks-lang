@@ -271,12 +271,117 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
+    /// Drops `ty` at `ptr`, skipping any field paths listed in `moved_paths`.
+    /// When `moved_paths` is empty, delegates directly to `emit_drop_in_place`.
+    pub(super) fn emit_drop_in_place_excluding(
+        &mut self,
+        ptr: PointerValue<'ctx>,
+        ty: &Ty,
+        moved_paths: &[&[usize]],
+    ) -> Result<(), CodegenError> {
+        if moved_paths.is_empty() {
+            return self.emit_drop_in_place(ptr, ty);
+        }
+        if moved_paths.iter().any(|p| p.is_empty()) {
+            return Ok(());
+        }
+        if !self.hir.ty_needs_drop(ty) {
+            return Ok(());
+        }
+        match ty {
+            Ty::Struct(sid) => {
+                debug_assert!(
+                    self.hir.struct_drops[*sid].is_none(),
+                    "partial move out of struct with Drop impl should have been rejected by sema"
+                );
+                let fields: Vec<Ty> = self.hir.structs[*sid]
+                    .fields
+                    .iter()
+                    .map(|(_, t)| t.clone())
+                    .collect();
+                let sty = self.struct_types[*sid];
+                for (i, fty) in fields.iter().enumerate() {
+                    let sub_moved: Vec<&[usize]> = moved_paths
+                        .iter()
+                        .filter(|p| p[0] == i)
+                        .map(|p| &p[1..])
+                        .collect();
+                    if sub_moved.iter().any(|p| p.is_empty()) {
+                        continue;
+                    }
+                    if !self.hir.ty_needs_drop(fty) {
+                        continue;
+                    }
+                    let llvm_fi = self.struct_field_indices[*sid][i];
+                    let fptr = self
+                        .builder
+                        .build_struct_gep(sty, ptr, llvm_fi, "drop.pf")
+                        .map_err(b_err)?;
+                    if sub_moved.is_empty() {
+                        self.emit_drop_in_place(fptr, fty)?;
+                    } else {
+                        self.emit_drop_in_place_excluding(fptr, fty, &sub_moved)?;
+                    }
+                }
+            }
+            _ => {
+                self.emit_drop_in_place(ptr, ty)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops `local_id` if its drop flag is `true`, skipping `moved_paths`, and clears its drop flag.
+    pub(super) fn emit_drop_local_excluding_if_live(
+        &mut self,
+        local_id: usize,
+        moved_paths: &[Vec<usize>],
+    ) -> Result<(), CodegenError> {
+        if moved_paths.is_empty() {
+            return self.emit_drop_local_if_live(local_id);
+        }
+        let Some(flag_ptr) = self.drop_flags.get(local_id).copied().flatten() else {
+            return Ok(());
+        };
+        let ty = self.local_tys[local_id].clone();
+        let ptr = self.locals[local_id];
+        let is_live = self
+            .builder
+            .build_load(self.ctx.bool_type(), flag_ptr, "drop.live")
+            .map_err(b_err)?
+            .into_int_value();
+
+        let fn_val = self.current_fn();
+        let do_drop = self.ctx.append_basic_block(fn_val, "drop.do");
+        let done = self.ctx.append_basic_block(fn_val, "drop.done");
+        self.builder
+            .build_conditional_branch(is_live, do_drop, done)
+            .map_err(b_err)?;
+
+        self.builder.position_at_end(do_drop);
+        let false_v = self.ctx.bool_type().const_zero();
+        self.builder
+            .build_store(flag_ptr, false_v)
+            .map_err(b_err)?;
+        let refs: Vec<&[usize]> = moved_paths.iter().map(|p| p.as_slice()).collect();
+        self.emit_drop_in_place_excluding(ptr, &ty, &refs)?;
+        if !self.current_block_terminated() {
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(b_err)?;
+        }
+        self.builder.position_at_end(done);
+        Ok(())
+    }
+
     /// Runs cleanups in reverse order from the top of `scope_stack` down to `from_depth` (inclusive).
     /// `err_cond`: `None` => skip `errdefer`; `Some(i1)` => run `errdefer` when `i1` is true.
+    /// `partial_drops`: locals with partially-moved fields at this exit point (empty for normal code).
     pub(super) fn emit_cleanups_from(
         &mut self,
         from_depth: usize,
         err_cond: Option<IntValue<'ctx>>,
+        partial_drops: &[(usize, Vec<Vec<usize>>)],
     ) -> Result<(), CodegenError> {
         let top = self.scope_stack.len();
         let mut items: Vec<CleanupItem<'a, 'ctx>> = Vec::new();
@@ -291,7 +396,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             match item {
                 CleanupItem::DropLocal(id) => {
-                    self.emit_drop_local_if_live(id)?;
+                    if let Some((_, moved_paths)) =
+                        partial_drops.iter().find(|(lid, _)| *lid == id)
+                    {
+                        self.emit_drop_local_excluding_if_live(id, moved_paths)?;
+                    } else {
+                        self.emit_drop_local_if_live(id)?;
+                    }
                 }
                 CleanupItem::DropTemp(ptr, ty) => {
                     self.emit_drop_in_place(ptr, &ty)?;

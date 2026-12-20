@@ -252,6 +252,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         stmts: Vec::new(),
                         tail: Some(Box::new(usize_lit(0, span))),
                         ty: Ty::Usize,
+                        partial_drops: Vec::new(),
                     },
                     else_branch: Some(Box::new(HirExpr {
                         kind: HirExprKind::Block(HirBlock {
@@ -276,6 +277,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 span,
                             ))),
                             ty: Ty::Usize,
+                            partial_drops: Vec::new(),
                         }),
                         ty: Ty::Usize,
                         span,
@@ -493,6 +495,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             stmts: Vec::new(),
                             tail: Some(Box::new(usize_lit(0, span))),
                             ty: Ty::Usize,
+                            partial_drops: Vec::new(),
                         },
                         else_branch: Some(Box::new(HirExpr {
                             kind: HirExprKind::Block(HirBlock {
@@ -505,6 +508,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                     span,
                                 ))),
                                 ty: Ty::Usize,
+                                partial_drops: Vec::new(),
                             }),
                             ty: Ty::Usize,
                             span,
@@ -567,6 +571,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     })],
                     tail: None,
                     ty: Ty::Unit,
+                    partial_drops: Vec::new(),
                 },
             };
             let check_end = HirStmt::Expr(HirExpr {
@@ -597,6 +602,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         stmts: vec![check_loop, check_end],
                         tail: None,
                         ty: Ty::Unit,
+                        partial_drops: Vec::new(),
                     },
                     else_branch: None,
                 },
@@ -770,12 +776,14 @@ pub(super) fn build_chunk_loop_prefix(
                         stmts: Vec::new(),
                         tail: Some(Box::new(local_expr(rem_l, &Ty::Usize, span))),
                         ty: Ty::Usize,
+                        partial_drops: Vec::new(),
                     },
                     else_branch: Some(Box::new(HirExpr {
                         kind: HirExprKind::Block(HirBlock {
                             stmts: Vec::new(),
                             tail: Some(Box::new(local_expr(extra_param, &Ty::Usize, span))),
                             ty: Ty::Usize,
+                            partial_drops: Vec::new(),
                         }),
                         ty: Ty::Usize,
                         span,
@@ -879,5 +887,6 @@ fn abort_block(span: Span) -> HirBlock {
         })],
         tail: None,
         ty: Ty::Unit,
+        partial_drops: Vec::new(),
     }
 }

@@ -24,7 +24,7 @@ mod stmts;
 mod traits;
 mod vec_for;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ks_syntax::{Fix, Module, ParamConv, Span};
 
@@ -98,8 +98,12 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0009", Some("remove `&` from this argument".into()))
     } else if msg.contains("exclusivity violation") {
         ("E0010", Some("pass distinct variables or copy one argument first with `.copy()`".into()))
-    } else if msg.contains("use of moved value") || msg.contains("cannot move out of borrowed") {
-        ("E0011", Some("call `.copy()` before moving, or re-assign the `var` before reusing it".into()))
+    } else if msg.contains("implements `Drop`") {
+        ("E0011", Some("types implementing `Drop` cannot be partially moved; move the whole struct or call `.copy()` on the field".into()))
+    } else if msg.contains("partially move") {
+        ("E0011", Some("move the whole struct or call `.copy()` on the field instead of moving a field on only some paths".into()))
+    } else if msg.contains("use of moved") || msg.contains("use of partially moved") || msg.contains("cannot move out of borrowed") || msg.contains("cannot assign to field of moved") {
+        ("E0011", Some("call `.copy()` before moving, or re-assign the `var` (or moved field) before reusing it".into()))
     } else if msg.contains("non-exhaustive `match`") {
         ("E0012", Some("add arms for the missing cases or a catch-all `_ => ...` arm".into()))
     } else if msg.contains("must be qualified as") {
@@ -170,6 +174,11 @@ struct FnChecker<'a, 'm> {
     in_runtime_branch: bool,
     locals: Vec<HirLocal>,
     moved: Vec<bool>,
+    /// Per-local set of moved field-index paths (e.g. `[0]` for `p.a`, `[0, 1]` for `p.a.b`).
+    /// Empty for locals with no partial field moves.
+    partial_moved: Vec<HashSet<Vec<usize>>>,
+    /// Stack of `partial_moved` snapshots taken at entry to enclosing loops.
+    loop_entry_partial: Vec<Vec<HashSet<Vec<usize>>>>,
     borrowed: Vec<bool>,
     borrow_locked: Vec<usize>,
     region_depth: usize,

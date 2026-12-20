@@ -190,6 +190,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             },
                         op,
                         value: rhs,
+                        ..
                     } if *id == *local_id => {
                         if *op != AssignOp::AddAssign
                             || !matches!(rhs.kind, HirExprKind::IntLit(_) | HirExprKind::UsizeLit(_))
@@ -356,7 +357,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             HirStmt::Let { value, .. } | HirStmt::Expr(value) => {
                 Self::expr_is_trap_free_for_hoist(value)
             }
-            HirStmt::Assign { target, op, value } => {
+            HirStmt::Assign { target, op, value, .. } => {
                 if !matches!(target.kind, HirPlaceKind::Local(_)) {
                     return false;
                 }
@@ -476,7 +477,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 HirStmt::Let { value, .. } | HirStmt::Expr(value) => {
                     Self::collect_read_locals_expr(value, out);
                 }
-                HirStmt::Assign { target, op, value } => {
+                HirStmt::Assign { target, op, value, .. } => {
                     if *op != AssignOp::Assign {
                         Self::collect_read_locals_place(target, out);
                     } else if let HirPlaceKind::Index { index, .. } = &target.kind {
@@ -592,7 +593,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let (ptr, _, _) = vctx.vec_locals[local_id];
                 self.builder.build_store(ptr, val).map_err(b_err)?;
             }
-            HirStmt::Assign { target, op, value } => {
+            HirStmt::Assign { target, op, value, .. } => {
                 if let HirPlaceKind::Local(id) = &target.kind
                     && let Some(&sptr) = vctx.scalar_locals.get(id)
                 {

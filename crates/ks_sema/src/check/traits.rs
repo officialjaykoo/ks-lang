@@ -145,6 +145,15 @@ impl<'a> MonoContext<'a> {
         false
     }
 
+    pub(super) fn ty_has_own_drop(&self, ty: &Ty) -> bool {
+        let drop_key = (PRELUDE_MOD, "Drop".to_string());
+        if let Some(tk) = TargetKey::from_ty(ty, self) {
+            self.trait_impls.contains_key(&(drop_key, tk))
+        } else {
+            false
+        }
+    }
+
     pub(super) fn ty_needs_drop(&self, ty: &Ty) -> bool {
         let mut visited_structs = Vec::new();
         let mut visited_enums = Vec::new();

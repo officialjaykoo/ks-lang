@@ -471,6 +471,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
+            partial_moved: Vec::new(),
+            loop_entry_partial: Vec::new(),
             borrowed: Vec::new(),
             borrow_locked: Vec::new(),
             region_depth: self.region_depth,
@@ -500,6 +502,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let is_param_ptr = p.is_inout || pty.is_aggregate();
             let lid =
                 child.add_local_with_drop(p.name.clone(), pty.clone(), p.is_inout, is_param_ptr, false);
+            if !child.mono.ty_is_copy(pty) {
+                child.borrowed[lid] = true;
+            }
             hir_params.push(HirParam {
                 conv,
                 name: p.name.clone(),
@@ -528,6 +533,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             stmts: Vec::new(),
             tail: Some(Box::new(checked_body)),
             ty: actual_ret.clone(),
+            partial_drops: child.snapshot_partial_drops(),
         };
         let child_locals = child.locals;
         self.mono.fn_sigs[call_fn_id].ret_ty = actual_ret.clone();

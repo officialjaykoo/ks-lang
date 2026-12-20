@@ -1194,7 +1194,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let val = self.lower_block_inner(&f.body, false, true)?;
         if !self.current_block_terminated() {
             let err_cond = self.result_err_cond(val)?;
-            self.emit_cleanups_from(0, err_cond)?;
+            self.emit_cleanups_from(0, err_cond, &f.body.partial_drops)?;
         }
         self.scope_stack.pop();
         if !self.current_block_terminated() {
@@ -1314,7 +1314,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             } else {
                 None
             };
-            self.emit_cleanups_from(depth, err_cond)?;
+            self.emit_cleanups_from(depth, err_cond, &block.partial_drops)?;
         }
         self.scope_stack.pop();
         Ok(val)
@@ -1394,7 +1394,9 @@ fn collect_reassigned_in_expr(
         ks_sema::HirExprKind::Block(b) | ks_sema::HirExprKind::Relaxed(b) => {
             collect_reassigned_roots(b, out);
         }
-        ks_sema::HirExprKind::Return(Some(inner)) => collect_reassigned_in_expr(inner, out),
+        ks_sema::HirExprKind::Return { value: Some(inner), .. } => {
+            collect_reassigned_in_expr(inner, out)
+        }
         ks_sema::HirExprKind::If {
             cond,
             then_block,

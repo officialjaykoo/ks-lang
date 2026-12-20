@@ -141,6 +141,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     stmts: plan.pre_stmts,
                     tail: Some(Box::new(par_expr)),
                     ty: expr_ty.clone(),
+                    partial_drops: Vec::new(),
                 }),
                 ty: expr_ty,
                 span,
@@ -822,6 +823,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
+            partial_moved: Vec::new(),
+            loop_entry_partial: Vec::new(),
             borrowed: Vec::new(),
             borrow_locked: Vec::new(),
             region_depth: self.region_depth,
@@ -1154,6 +1157,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ty: aty.clone(),
                     span,
                 },
+                drop_old: AssignDrop::Full,
             });
         }
 
@@ -1175,6 +1179,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 stmts: kernel_stmts,
                 tail: None,
                 ty: Ty::Unit,
+                partial_drops: Vec::new(),
             },
         });
         Ok(kernel_fn_id)
@@ -1247,6 +1252,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 stmts: vec![stmt],
                 tail: None,
                 ty: Ty::Unit,
+                partial_drops: Vec::new(),
             },
         });
         Ok(comb_id)
@@ -1293,6 +1299,7 @@ fn build_reduce_update_stmt(
                 ty: acc_ty.clone(),
                 span,
             },
+            drop_old: AssignDrop::Full,
         },
         ParReduceOp::Mul => HirStmt::Assign {
             target: acc_place,
@@ -1306,6 +1313,7 @@ fn build_reduce_update_stmt(
                 ty: acc_ty.clone(),
                 span,
             },
+            drop_old: AssignDrop::Full,
         },
         ParReduceOp::Min => HirStmt::Expr(HirExpr {
             kind: HirExprKind::If {
@@ -1323,9 +1331,11 @@ fn build_reduce_update_stmt(
                         target: acc_place,
                         op: AssignOp::Assign,
                         value: val_e,
+                        drop_old: AssignDrop::Full,
                     }],
                     tail: None,
                     ty: Ty::Unit,
+                    partial_drops: Vec::new(),
                 },
                 else_branch: None,
             },
@@ -1348,9 +1358,11 @@ fn build_reduce_update_stmt(
                         target: acc_place,
                         op: AssignOp::Assign,
                         value: val_e,
+                        drop_old: AssignDrop::Full,
                     }],
                     tail: None,
                     ty: Ty::Unit,
+                    partial_drops: Vec::new(),
                 },
                 else_branch: None,
             },
@@ -1387,6 +1399,7 @@ fn build_reduce_update_stmt(
                     ty: acc_ty.clone(),
                     span,
                 },
+                drop_old: AssignDrop::Full,
             }
         }
     }

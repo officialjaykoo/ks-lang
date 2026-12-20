@@ -259,7 +259,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             });
             let arm_val = self.lower_expr(&arm.body)?;
             if !self.current_block_terminated() {
-                self.emit_cleanups_from(arm_depth, None)?;
+                self.emit_cleanups_from(arm_depth, None, &arm.partial_drops)?;
             }
             self.scope_stack.pop();
             if !self.current_block_terminated() {
@@ -459,6 +459,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         err_variant: usize,
         ret_enum_id: usize,
         is_result: bool,
+        partial_drops: &[(usize, Vec<Vec<usize>>)],
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let Ty::Enum(in_eid) = inner.ty else {
             unreachable!();
@@ -544,7 +545,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         } else {
             None
         };
-        self.emit_cleanups_from(0, err_cond)?;
+        self.emit_cleanups_from(0, err_cond, partial_drops)?;
         if !self.current_block_terminated() {
             if let Some(sp) = self.cur_sret_ptr {
                 if let Some(ret_bb) = self.cur_ret_bb {

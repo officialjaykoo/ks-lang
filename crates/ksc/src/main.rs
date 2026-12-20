@@ -229,6 +229,79 @@ fn emit_diagnostic(
     let _ = builder.finish().eprint((path, Source::from(src)));
 }
 
+/// Resolves a byte span inside the concatenated builtin prelude back to its
+/// `(std_file_name, std_file_source, local_span)` so human and JSON diagnostics
+/// report the exact `std/*.ks:line:col` location.
+fn resolve_prelude_span(
+    span: ks_syntax::Span,
+) -> Option<(&'static str, &'static str, ks_syntax::Span)> {
+    let mut offset = 0usize;
+    for (idx, &(name, src)) in ks_sema::prelude_files().iter().enumerate() {
+        if idx > 0 {
+            offset += 1; // '\n' separator inserted by prelude_source()
+        }
+        let end = offset + src.len();
+        if span.start >= offset && span.start <= end {
+            let local_start = span.start - offset;
+            let local_end = span.end.saturating_sub(offset).min(src.len());
+            return Some((name, src, ks_syntax::Span::new(local_start, local_end)));
+        }
+        offset = end;
+    }
+    None
+}
+
+fn emit_module_error(
+    error_format: ErrorFormat,
+    file_sources: &[(String, String)],
+    e: &ks_sema::ModuleError,
+) -> String {
+    if let Some(idx) = e.mod_idx
+        && let Some((path, src)) = file_sources.get(idx)
+    {
+        emit_diagnostic(
+            error_format,
+            path,
+            src,
+            e.code,
+            &e.message,
+            e.hint.as_deref(),
+            e.span,
+            &e.fixes,
+        );
+        return String::new();
+    }
+    if let Some((std_path, std_src, local_span)) = resolve_prelude_span(e.span) {
+        emit_diagnostic(
+            error_format,
+            std_path,
+            std_src,
+            e.code,
+            &e.message,
+            e.hint.as_deref(),
+            local_span,
+            &e.fixes,
+        );
+        return String::new();
+    }
+    if error_format == ErrorFormat::Json {
+        eprintln!(
+            "{}",
+            format_diagnostic_json(
+                "<prelude>",
+                None,
+                e.code,
+                &e.message,
+                e.hint.as_deref(),
+                None,
+                &e.fixes,
+            )
+        );
+        return String::new();
+    }
+    format!("[{}] {}", e.code, e.message)
+}
+
 #[derive(Default)]
 struct LinkOpts {
     lib_dirs: Vec<String>,
@@ -358,76 +431,12 @@ fn compile_file(
     let (hir, sema_timings) = if time_report {
         match ks_sema::check_modules_timed(&source_mods) {
             Ok((h, t)) => (h, Some(t)),
-            Err(e) => {
-                if let Some(idx) = e.mod_idx
-                    && let Some((path, src)) = file_sources.get(idx)
-                {
-                    emit_diagnostic(
-                        error_format,
-                        path,
-                        src,
-                        e.code,
-                        &e.message,
-                        e.hint.as_deref(),
-                        e.span,
-                        &e.fixes,
-                    );
-                    return Err(String::new());
-                }
-                if error_format == ErrorFormat::Json {
-                    eprintln!(
-                        "{}",
-                        format_diagnostic_json(
-                            "<prelude>",
-                            None,
-                            e.code,
-                            &e.message,
-                            e.hint.as_deref(),
-                            None,
-                            &e.fixes,
-                        )
-                    );
-                    return Err(String::new());
-                }
-                return Err(format!("[{}] {}", e.code, e.message));
-            }
+            Err(e) => return Err(emit_module_error(error_format, &file_sources, &e)),
         }
     } else {
         match ks_sema::check_modules(&source_mods) {
             Ok(h) => (h, None),
-            Err(e) => {
-                if let Some(idx) = e.mod_idx
-                    && let Some((path, src)) = file_sources.get(idx)
-                {
-                    emit_diagnostic(
-                        error_format,
-                        path,
-                        src,
-                        e.code,
-                        &e.message,
-                        e.hint.as_deref(),
-                        e.span,
-                        &e.fixes,
-                    );
-                    return Err(String::new());
-                }
-                if error_format == ErrorFormat::Json {
-                    eprintln!(
-                        "{}",
-                        format_diagnostic_json(
-                            "<prelude>",
-                            None,
-                            e.code,
-                            &e.message,
-                            e.hint.as_deref(),
-                            None,
-                            &e.fixes,
-                        )
-                    );
-                    return Err(String::new());
-                }
-                return Err(format!("[{}] {}", e.code, e.message));
-            }
+            Err(e) => return Err(emit_module_error(error_format, &file_sources, &e)),
         }
     };
 
@@ -932,6 +941,18 @@ fn fix_cmd(args: &[String]) -> Result<(), String> {
                         span: Some(e.span),
                         fixes: e.fixes,
                     });
+                } else if let Some((std_path, std_src, local_span)) =
+                    resolve_prelude_span(e.span)
+                {
+                    remaining = Some(RemainingDiag {
+                        file_path: std_path.to_string(),
+                        src: Some(std_src.to_string()),
+                        code: e.code,
+                        message: e.message,
+                        hint: e.hint,
+                        span: Some(local_span),
+                        fixes: e.fixes,
+                    });
                 } else {
                     remaining = Some(RemainingDiag {
                         file_path: "<prelude>".to_string(),
@@ -1076,39 +1097,7 @@ fn check_cmd(args: &[String]) -> Result<(), String> {
     let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
     match ks_sema::check_modules(&source_mods) {
         Ok(_) => Ok(()),
-        Err(e) => {
-            if let Some(idx) = e.mod_idx
-                && let Some((path, src)) = file_sources.get(idx)
-            {
-                emit_diagnostic(
-                    error_format,
-                    path,
-                    src,
-                    e.code,
-                    &e.message,
-                    e.hint.as_deref(),
-                    e.span,
-                    &e.fixes,
-                );
-                return Err(String::new());
-            }
-            if error_format == ErrorFormat::Json {
-                eprintln!(
-                    "{}",
-                    format_diagnostic_json(
-                        "<prelude>",
-                        None,
-                        e.code,
-                        &e.message,
-                        e.hint.as_deref(),
-                        None,
-                        &e.fixes,
-                    )
-                );
-                return Err(String::new());
-            }
-            Err(format!("[{}] {}", e.code, e.message))
-        }
+        Err(e) => Err(emit_module_error(error_format, &file_sources, &e)),
     }
 }
 

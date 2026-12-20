@@ -77,6 +77,7 @@ fn unit_block(stmts: Vec<HirStmt>) -> HirBlock {
         stmts,
         tail: None,
         ty: Ty::Unit,
+        partial_drops: Vec::new(),
     }
 }
 
@@ -155,6 +156,7 @@ impl<'a> MonoContext<'a> {
                             span,
                         })),
                         ty: list_ty.clone(),
+                        partial_drops: Vec::new(),
                     },
                 }
             }
@@ -188,14 +190,17 @@ impl<'a> MonoContext<'a> {
                             span,
                         )),
                         then_block: unit_block(vec![HirStmt::Expr(HirExpr {
-                            kind: HirExprKind::Return(Some(Box::new(HirExpr {
-                                kind: HirExprKind::StructLit {
-                                    struct_id: list_sid,
-                                    fields: null_fields,
-                                },
-                                ty: list_ty.clone(),
-                                span,
-                            }))),
+                            kind: HirExprKind::Return {
+                                value: Some(Box::new(HirExpr {
+                                    kind: HirExprKind::StructLit {
+                                        struct_id: list_sid,
+                                        fields: null_fields,
+                                    },
+                                    ty: list_ty.clone(),
+                                    span,
+                                })),
+                                partial_drops: Vec::new(),
+                            },
                             ty: Ty::Unit,
                             span,
                         })]),
@@ -259,6 +264,7 @@ impl<'a> MonoContext<'a> {
                             span,
                         })),
                         ty: list_ty.clone(),
+                        partial_drops: Vec::new(),
                     },
                 }
             }
@@ -295,6 +301,7 @@ impl<'a> MonoContext<'a> {
                         span,
                     ))),
                     ty: Ty::Usize,
+                    partial_drops: Vec::new(),
                 },
             },
             "capacity" => HirFn {
@@ -330,6 +337,7 @@ impl<'a> MonoContext<'a> {
                         span,
                     ))),
                     ty: Ty::Usize,
+                    partial_drops: Vec::new(),
                 },
             },
             "is_empty" => HirFn {
@@ -366,6 +374,7 @@ impl<'a> MonoContext<'a> {
                         span,
                     ))),
                     ty: Ty::Bool,
+                    partial_drops: Vec::new(),
                 },
             },
             "reserve" => {
@@ -422,7 +431,10 @@ impl<'a> MonoContext<'a> {
                                 span,
                             )),
                             then_block: unit_block(vec![HirStmt::Expr(HirExpr {
-                                kind: HirExprKind::Return(None),
+                                kind: HirExprKind::Return {
+                                    value: None,
+                                    partial_drops: Vec::new(),
+                                },
                                 ty: Ty::Unit,
                                 span,
                             })]),
@@ -454,6 +466,7 @@ impl<'a> MonoContext<'a> {
                                 target: local_place(3, Ty::Usize, span),
                                 op: AssignOp::Assign,
                                 value: usize_lit(4, span),
+                                drop_old: AssignDrop::Full,
                             }]),
                             else_branch: None,
                         },
@@ -473,6 +486,7 @@ impl<'a> MonoContext<'a> {
                                 target: local_place(3, Ty::Usize, span),
                                 op: AssignOp::Assign,
                                 value: local_expr(2, Ty::Usize, span),
+                                drop_old: AssignDrop::Full,
                             }]),
                             else_branch: None,
                         },
@@ -493,6 +507,7 @@ impl<'a> MonoContext<'a> {
                             pty.clone(),
                             span,
                         ),
+                        drop_old: AssignDrop::Full,
                     });
                     realloc_stmts.push(HirStmt::Assign {
                         target: field_place(sp.clone(), fi, pty.clone(), span),
@@ -507,6 +522,7 @@ impl<'a> MonoContext<'a> {
                             pty,
                             span,
                         ),
+                        drop_old: AssignDrop::Full,
                     });
                 }
                 stmts.push(HirStmt::Expr(HirExpr {
@@ -532,6 +548,7 @@ impl<'a> MonoContext<'a> {
                     target: field_place(sp, cap_fi, Ty::Usize, span),
                     op: AssignOp::Assign,
                     value: local_expr(3, Ty::Usize, span),
+                    drop_old: AssignDrop::Full,
                 });
                 HirFn {
                     name: mangled_name,
@@ -628,6 +645,7 @@ impl<'a> MonoContext<'a> {
                     target: field_place(sp, len_fi, Ty::Usize, span),
                     op: AssignOp::AddAssign,
                     value: usize_lit(1, span),
+                    drop_old: AssignDrop::Full,
                 });
                 HirFn {
                     name: mangled_name,
@@ -698,15 +716,18 @@ impl<'a> MonoContext<'a> {
                                 span,
                             )),
                             then_block: unit_block(vec![HirStmt::Expr(HirExpr {
-                                kind: HirExprKind::Return(Some(Box::new(HirExpr {
-                                    kind: HirExprKind::EnumLit {
-                                        enum_id: opt_eid,
-                                        variant_idx: 1, // None
-                                        fields: vec![],
-                                    },
-                                    ty: opt_ty.clone(),
-                                    span,
-                                }))),
+                                kind: HirExprKind::Return {
+                                    value: Some(Box::new(HirExpr {
+                                        kind: HirExprKind::EnumLit {
+                                            enum_id: opt_eid,
+                                            variant_idx: 1, // None
+                                            fields: vec![],
+                                        },
+                                        ty: opt_ty.clone(),
+                                        span,
+                                    })),
+                                    partial_drops: Vec::new(),
+                                },
                                 ty: Ty::Unit,
                                 span,
                             })]),
@@ -719,6 +740,7 @@ impl<'a> MonoContext<'a> {
                         target: field_place(sp, len_fi, Ty::Usize, span),
                         op: AssignOp::SubAssign,
                         value: usize_lit(1, span),
+                        drop_old: AssignDrop::Full,
                     },
                 ];
                 let some_val = HirExpr {
@@ -759,6 +781,7 @@ impl<'a> MonoContext<'a> {
                         stmts,
                         tail: Some(Box::new(some_val)),
                         ty: opt_ty,
+                        partial_drops: Vec::new(),
                     },
                 }
             }
@@ -937,7 +960,10 @@ impl<'a> MonoContext<'a> {
                                 span,
                             )),
                             then_block: unit_block(vec![HirStmt::Expr(HirExpr {
-                                kind: HirExprKind::Return(None),
+                                kind: HirExprKind::Return {
+                                    value: None,
+                                    partial_drops: Vec::new(),
+                                },
                                 ty: Ty::Unit,
                                 span,
                             })]),
@@ -1081,7 +1107,10 @@ impl<'a> MonoContext<'a> {
                             span,
                         )),
                         then_block: unit_block(vec![HirStmt::Expr(HirExpr {
-                            kind: HirExprKind::Return(None),
+                            kind: HirExprKind::Return {
+                                value: None,
+                                partial_drops: Vec::new(),
+                            },
                             ty: Ty::Unit,
                             span,
                         })]),
@@ -1117,6 +1146,7 @@ impl<'a> MonoContext<'a> {
                     target: field_place(sp, len_fi, Ty::Usize, span),
                     op: AssignOp::Assign,
                     value: local_expr(1, Ty::Usize, span),
+                    drop_old: AssignDrop::Full,
                 });
                 HirFn {
                     name: mangled_name,
@@ -1470,6 +1500,7 @@ impl<'a> MonoContext<'a> {
                     target: field_place(dp.clone(), len_fi, Ty::Usize, span),
                     op: AssignOp::Assign,
                     value: field_expr(sp, len_fi, Ty::Usize, span),
+                    drop_old: AssignDrop::Full,
                 });
                 HirFn {
                     name: mangled_name,
@@ -1493,6 +1524,7 @@ impl<'a> MonoContext<'a> {
                         stmts,
                         tail: Some(Box::new(local_expr(1, list_ty.clone(), span))),
                         ty: list_ty,
+                        partial_drops: Vec::new(),
                     },
                 }
             }

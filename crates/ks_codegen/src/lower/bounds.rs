@@ -672,9 +672,11 @@ pub(super) fn collect_expr_invalidations(expr: &HirExpr, inv: &mut Invalidations
         | HirExprKind::UnitLit
         | HirExprKind::FnItemLit(_)
         | HirExprKind::CFnPtr(_)
-        | HirExprKind::Break
-        | HirExprKind::Continue => {}
-        HirExprKind::Place(p) => collect_place_expr_invalidations(p, inv),
+        | HirExprKind::Break { .. }
+        | HirExprKind::Continue { .. } => {}
+        HirExprKind::Place(p) | HirExprKind::MoveField(p) => {
+            collect_place_expr_invalidations(p, inv)
+        }
         HirExprKind::MoveLocal(id) | HirExprKind::AddrOfLocal(id) => {
             inv.mutated_locals.insert(*id);
             inv.assigned_locals.insert(*id);
@@ -821,7 +823,7 @@ pub(super) fn collect_expr_invalidations(expr: &HirExpr, inv: &mut Invalidations
         HirExprKind::Block(b) | HirExprKind::Relaxed(b) => {
             inv.merge(collect_block_invalidations(b));
         }
-        HirExprKind::Return(opt) => {
+        HirExprKind::Return { value: opt, .. } => {
             if let Some(e) = opt {
                 collect_expr_invalidations(e, inv);
             }
@@ -1074,9 +1076,9 @@ impl<'a, 'b> NestCollector<'a, 'b> {
             | HirExprKind::CFnPtr(_)
             | HirExprKind::MoveLocal(_)
             | HirExprKind::AddrOfLocal(_)
-            | HirExprKind::Break
-            | HirExprKind::Continue => {}
-            HirExprKind::Place(p) => {
+            | HirExprKind::Break { .. }
+            | HirExprKind::Continue { .. } => {}
+            HirExprKind::Place(p) | HirExprKind::MoveField(p) => {
                 self.visit_place(p, env, let_aliases);
             }
             HirExprKind::ClosureLit { fields, .. }
@@ -1192,7 +1194,7 @@ impl<'a, 'b> NestCollector<'a, 'b> {
             HirExprKind::Block(b) | HirExprKind::Relaxed(b) => {
                 self.visit_block(b, env, let_aliases);
             }
-            HirExprKind::Return(opt) => {
+            HirExprKind::Return { value: opt, .. } => {
                 if let Some(e) = opt {
                     self.visit_expr(e, env, let_aliases);
                 }
@@ -1336,7 +1338,7 @@ fn count_expr_nodes(expr: &HirExpr) -> usize {
                 + start.as_deref().map_or(0, count_expr_nodes)
                 + end.as_deref().map_or(0, count_expr_nodes)
         }
-        HirExprKind::Return(opt) => opt.as_deref().map_or(0, count_expr_nodes),
+        HirExprKind::Return { value: opt, .. } => opt.as_deref().map_or(0, count_expr_nodes),
         _ => 0,
     }
 }

@@ -596,31 +596,42 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ));
                     }
                     if let Some(root) = is_place {
-                        if let Some(path) = super::moves::try_expr_place_path(&arg.expr, self) {
-                            read_paths.push((path, arg.span));
-                        } else {
-                            read_paths.push((
-                                super::moves::PlacePath {
-                                    root,
-                                    steps: Vec::new(),
-                                },
-                                arg.span,
-                            ));
-                        }
+                        let arg_path = super::moves::try_expr_place_path(&arg.expr, self)
+                            .unwrap_or_else(|| super::moves::PlacePath {
+                                root,
+                                steps: Vec::new(),
+                            });
+                        let mut moved_non_copy = false;
                         if !is_prim_copy || mark == ArgMark::Move {
-                            to_move.push(root);
-                            if let HirExprKind::Place(HirPlace {
-                                kind: HirPlaceKind::Local(id),
-                                ..
-                            }) = &val.kind
-                            {
-                                self.check_can_move(*id, arg.span)?;
-                                val = HirExpr {
-                                    kind: HirExprKind::MoveLocal(*id),
-                                    ty: val.ty,
-                                    span: val.span,
-                                };
+                            if let HirExprKind::Place(ref place) = val.kind {
+                                if let HirPlaceKind::Local(id) = place.kind {
+                                    self.check_can_move(id, arg.span)?;
+                                    to_move.push(id);
+                                    moved_non_copy = !self.mono.ty_is_copy(&val.ty);
+                                    val = HirExpr {
+                                        kind: HirExprKind::MoveLocal(id),
+                                        ty: val.ty,
+                                        span: val.span,
+                                    };
+                                } else if !self.mono.ty_is_copy(&val.ty) {
+                                    if let Some(moved_field) = self.try_move_field_place(
+                                        place,
+                                        &val.ty,
+                                        arg.span,
+                                        mark == ArgMark::Move,
+                                    )? {
+                                        moved_non_copy = true;
+                                        val = moved_field;
+                                    } else {
+                                        val = self.consume_if_non_copy(val)?;
+                                    }
+                                }
                             }
+                        }
+                        if moved_non_copy {
+                            inout_paths.push((arg_path, arg.span));
+                        } else {
+                            read_paths.push((arg_path, arg.span));
                         }
                     }
                     hir_args.push(HirArg::Value(val));
@@ -1172,19 +1183,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     && self.mono.ty_is_copy(recv_ty);
                 let mut val = self.check_expr(base, Some(recv_ty))?;
                 if !is_prelude_copy_enum {
-                    if let HirExprKind::Place(HirPlace {
-                        kind: HirPlaceKind::Local(id),
-                        ..
-                    }) = &val.kind
-                    {
-                        self.check_can_move(*id, base.span)?;
-                        val = HirExpr {
-                            kind: HirExprKind::MoveLocal(*id),
-                            ty: val.ty,
-                            span: val.span,
-                        };
+                    if let HirExprKind::Place(ref place) = val.kind {
+                        if let HirPlaceKind::Local(id) = place.kind {
+                            self.check_can_move(id, base.span)?;
+                            val = HirExpr {
+                                kind: HirExprKind::MoveLocal(id),
+                                ty: val.ty,
+                                span: val.span,
+                            };
+                            move_recv = Some(id);
+                        } else if !self.mono.ty_is_copy(&val.ty) {
+                            if let Some(moved_field) =
+                                self.try_move_field_place(place, &val.ty, base.span, true)?
+                            {
+                                val = moved_field;
+                            } else {
+                                val = self.consume_if_non_copy(val)?;
+                            }
+                        }
                     }
-                    move_recv = root;
                 }
                 all_args.push(HirArg::Value(val));
             }
@@ -1247,8 +1264,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         hint: Option<&Ty>,
     ) -> Result<Ty, SemaError> {
         let saved_moved = self.moved.clone();
+        let saved_partial = self.partial_moved.clone();
         let res = self.check_expr(expr, hint).map(|e| e.ty);
         self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
+        for i in 0..saved_partial.len() {
+            self.partial_moved[i] = saved_partial[i].clone();
+        }
         res
     }
 }

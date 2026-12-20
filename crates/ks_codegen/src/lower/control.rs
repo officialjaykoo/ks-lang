@@ -4,7 +4,7 @@ use inkwell::context::Context;
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_sema::{HirBlock, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirStmt, Ty};
+use ks_sema::{AssignDrop, HirBlock, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirStmt, Ty};
 use ks_syntax::AssignOp;
 
 use crate::CodegenError;
@@ -41,9 +41,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.declare_debug_local(*local_id, place.span);
                 self.bounds_env.invalidate_local(*local_id);
             }
-            HirStmt::Assign { target, op, value } => {
+            HirStmt::Assign { target, op, value, drop_old } => {
                 self.set_debug_loc(value.span);
-                self.lower_assign(target, *op, value)?;
+                self.lower_assign(target, *op, value, drop_old)?;
             }
             HirStmt::For {
                 var_local,
@@ -91,12 +91,19 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         target: &'a HirPlace,
         op: AssignOp,
         value: &'a HirExpr,
+        drop_old: &'a AssignDrop,
     ) -> Result<(), CodegenError> {
         if op == AssignOp::Assign {
             let rhs = self.lower_expr(value)?.unwrap();
             if let HirPlaceKind::Local(id) = target.kind {
                 if self.drop_flags[id].is_some() {
-                    self.emit_drop_local_if_live(id)?;
+                    match drop_old {
+                        AssignDrop::Full => self.emit_drop_local_if_live(id)?,
+                        AssignDrop::Skip => {}
+                        AssignDrop::Partial(moved_paths) => {
+                            self.emit_drop_local_excluding_if_live(id, moved_paths)?;
+                        }
+                    }
                 }
                 let ptr = self.locals[id];
                 self.builder.build_store(ptr, rhs).map_err(b_err)?;
@@ -140,7 +147,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             let ptr = self.lower_place_ptr(target)?;
             if self.hir.ty_needs_drop(&target.ty) {
-                self.emit_drop_in_place(ptr, &target.ty)?;
+                match drop_old {
+                    AssignDrop::Full => self.emit_drop_in_place(ptr, &target.ty)?,
+                    AssignDrop::Skip => {}
+                    AssignDrop::Partial(moved_paths) => {
+                        let refs: Vec<&[usize]> =
+                            moved_paths.iter().map(|p| p.as_slice()).collect();
+                        self.emit_drop_in_place_excluding(ptr, &target.ty, &refs)?;
+                    }
+                }
             }
             let st = self.builder.build_store(ptr, rhs).map_err(b_err)?;
             self.attach_place_alias_md(st, target);

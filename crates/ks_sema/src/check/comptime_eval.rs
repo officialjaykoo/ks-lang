@@ -39,6 +39,8 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
+            partial_moved: Vec::new(),
+            loop_entry_partial: Vec::new(),
             borrowed: Vec::new(),
             borrow_locked: Vec::new(),
             region_depth: 0,
@@ -70,6 +72,9 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
                 is_param_ptr,
                 needs_drop,
             );
+            if matches!(conv, ParamConv::Inout | ParamConv::Let) && !checker.mono.ty_is_copy(&ty) {
+                checker.borrowed[local_id] = true;
+            }
             hir_params.push(HirParam {
                 conv,
                 name: p.name.clone(),
@@ -148,6 +153,8 @@ pub(super) fn eval_comptime_expr(
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
+            partial_moved: Vec::new(),
+            loop_entry_partial: Vec::new(),
             borrowed: Vec::new(),
             borrow_locked: Vec::new(),
             region_depth: 0,
@@ -193,6 +200,8 @@ pub(super) fn eval_comptime_block(
             in_runtime_branch: false,
             locals: Vec::new(),
             moved: Vec::new(),
+            partial_moved: Vec::new(),
+            loop_entry_partial: Vec::new(),
             borrowed: Vec::new(),
             borrow_locked: Vec::new(),
             region_depth: 0,

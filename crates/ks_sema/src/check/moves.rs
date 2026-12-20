@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use ks_syntax::{Expr, ExprKind, Span};
 
 use crate::hir::*;
@@ -33,6 +35,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             needs_drop,
         });
         self.moved.push(false);
+        self.partial_moved.push(HashSet::new());
         self.borrowed.push(false);
         self.borrow_locked.push(0);
         self.local_decl_region.push(self.region_depth);
@@ -62,8 +65,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(())
     }
 
+    pub(super) fn is_owned_local(&self, local_id: usize) -> bool {
+        !self.borrowed[local_id]
+    }
+
     pub(super) fn check_can_move(&self, local_id: usize, span: Span) -> Result<(), SemaError> {
-        if self.borrowed[local_id] {
+        if !self.is_owned_local(local_id) {
             return Err(err(
                 format!(
                     "cannot move out of borrowed value `{}`; call `.copy()` or declare parameter as `move`",
@@ -76,9 +83,88 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(())
     }
 
-    /// Moves a local variable out if its type is non-`Copy` (move-by-default semantics),
-    /// or clones a projected place (`a[i]`, `a.f`) via `Copyable.copy` when consuming a non-`Copy`
-    /// element so borrowed place chains (`a[i][j]`, `a[i].f`, `a[i].len()`) never copy intermediates.
+    pub(super) fn format_field_path(&self, local_id: usize, path: &[usize]) -> String {
+        let mut out = self.locals[local_id].name.clone();
+        let mut cur_ty = &self.locals[local_id].ty;
+        for &fi in path {
+            if let Ty::Struct(sid) = cur_ty {
+                let (fname, fty) = &self.mono.structs[*sid].fields[fi];
+                out.push('.');
+                out.push_str(fname);
+                cur_ty = fty;
+            } else {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Verifies that no enclosing struct along `place`'s base chain implements `Drop`.
+    pub(super) fn check_no_drop_along_path(
+        &self,
+        place: &HirPlace,
+        span: Span,
+    ) -> Result<(), SemaError> {
+        let mut cur = match &place.kind {
+            HirPlaceKind::Field { base, .. } => base.as_ref(),
+            _ => return Ok(()),
+        };
+        loop {
+            if let Ty::Struct(sid) = cur.ty
+                && self.mono.ty_has_own_drop(&Ty::Struct(sid))
+            {
+                return Err(err(
+                    format!(
+                        "cannot move out of field of type `{}` because it implements `Drop`",
+                        self.mono.structs[sid].name
+                    ),
+                    span,
+                ));
+            }
+            match &cur.kind {
+                HirPlaceKind::Field { base, .. } => cur = base.as_ref(),
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    /// Attempts to partially move a non-Copy field out of an owned struct local.
+    /// Returns `Ok(Some(MoveField))` when the place is an owned struct field chain,
+    /// `Ok(None)` when the place is not an owned struct field chain (unless `explicit_move`
+    /// is set on a borrowed local, which returns an error).
+    pub(super) fn try_move_field_place(
+        &mut self,
+        place: &HirPlace,
+        ty: &Ty,
+        span: Span,
+        explicit_move: bool,
+    ) -> Result<Option<HirExpr>, SemaError> {
+        if let Some((root, path)) = extract_field_path(place) {
+            if self.is_owned_local(root) {
+                self.check_not_borrow_locked(root, span)?;
+                self.check_no_drop_along_path(place, span)?;
+                self.mark_field_moved(root, path);
+                return Ok(Some(HirExpr {
+                    kind: HirExprKind::MoveField(place.clone()),
+                    ty: ty.clone(),
+                    span,
+                }));
+            } else if explicit_move {
+                return Err(err(
+                    format!(
+                        "cannot move out of borrowed value `{}`; call `.copy()` or declare parameter as `move`",
+                        self.locals[root].name
+                    ),
+                    span,
+                ));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Moves a local variable or owned struct field out if its type is non-`Copy`
+    /// (move-by-default semantics), or clones a borrowed/indexed projected place (`a[i]`,
+    /// borrowed `p.f`) via `Copyable.copy` when consuming a non-`Copy` element.
     pub(super) fn consume_if_non_copy(&mut self, expr: HirExpr) -> Result<HirExpr, SemaError> {
         if let HirExprKind::Place(ref place) = expr.kind
             && !self.mono.ty_is_copy(&expr.ty)
@@ -91,6 +177,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ty: expr.ty,
                     span: expr.span,
                 });
+            }
+            if let Some(moved_field) =
+                self.try_move_field_place(place, &expr.ty, expr.span, false)?
+            {
+                return Ok(moved_field);
             }
             let copy_trait = (super::modules::PRELUDE_MOD, "Copyable".to_string());
             if let Some((copy_fid, _)) = self.mono.instantiate_trait_method(
@@ -138,11 +229,140 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
+        if !self.partial_moved[local_id].is_empty() {
+            let mut paths: Vec<&Vec<usize>> = self.partial_moved[local_id].iter().collect();
+            paths.sort();
+            let mp = paths[0];
+            return Err(err(
+                format!(
+                    "use of partially moved value `{}` (field `{}` was moved)",
+                    self.locals[local_id].name,
+                    self.format_field_path(local_id, mp)
+                ),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_place_not_moved(
+        &self,
+        place: &HirPlace,
+        span: Span,
+    ) -> Result<(), SemaError> {
+        let Some((root, path)) = extract_place_field_prefix(place) else {
+            return Ok(());
+        };
+        if self.moved[root] {
+            return Err(err(
+                format!("use of moved value `{}`", self.locals[root].name),
+                span,
+            ));
+        }
+        if self.partial_moved[root].is_empty() {
+            return Ok(());
+        }
+        let mut paths: Vec<&Vec<usize>> = self.partial_moved[root].iter().collect();
+        paths.sort();
+        for mp in paths {
+            if path.starts_with(mp.as_slice()) {
+                return Err(err(
+                    format!("use of moved field `{}`", self.format_field_path(root, mp)),
+                    span,
+                ));
+            }
+            if mp.starts_with(path.as_slice()) {
+                return Err(err(
+                    format!(
+                        "use of partially moved value `{}` (field `{}` was moved)",
+                        self.format_field_path(root, &path),
+                        self.format_field_path(root, mp)
+                    ),
+                    span,
+                ));
+            }
+        }
         Ok(())
     }
 
     pub(super) fn mark_moved(&mut self, local_id: usize) {
         self.moved[local_id] = true;
+        self.partial_moved[local_id].clear();
+    }
+
+    pub(super) fn mark_field_moved(&mut self, local_id: usize, path: Vec<usize>) {
+        self.partial_moved[local_id].retain(|p| !p.starts_with(path.as_slice()));
+        self.partial_moved[local_id].insert(path);
+    }
+
+    pub(super) fn clear_field_moved(&mut self, local_id: usize, path: &[usize]) {
+        self.partial_moved[local_id].retain(|p| !p.starts_with(path));
+    }
+
+    /// Computes how an overwriting assignment to `target` must drop its old value.
+    pub(super) fn compute_assign_drop(&self, target: &HirPlace) -> AssignDrop {
+        if let HirPlaceKind::Local(id) = target.kind {
+            if self.partial_moved[id].is_empty() {
+                return AssignDrop::Full;
+            }
+            let mut paths: Vec<Vec<usize>> = self.partial_moved[id].iter().cloned().collect();
+            paths.sort();
+            return AssignDrop::Partial(paths);
+        }
+        if let Some((root, path)) = extract_field_path(target) {
+            if self.partial_moved[root].is_empty() {
+                return AssignDrop::Full;
+            }
+            if self
+                .partial_moved[root]
+                .iter()
+                .any(|mp| path.starts_with(mp.as_slice()))
+            {
+                return AssignDrop::Skip;
+            }
+            let mut sub: Vec<Vec<usize>> = self.partial_moved[root]
+                .iter()
+                .filter(|mp| mp.starts_with(path.as_slice()))
+                .map(|mp| mp[path.len()..].to_vec())
+                .collect();
+            if !sub.is_empty() {
+                sub.sort();
+                return AssignDrop::Partial(sub);
+            }
+        }
+        AssignDrop::Full
+    }
+
+    /// Snapshots all currently partially-moved locals for scope/control-flow drop lowering.
+    pub(super) fn snapshot_partial_drops(&self) -> PartialDrops {
+        let mut out = Vec::new();
+        for (id, set) in self.partial_moved.iter().enumerate() {
+            if !set.is_empty() && !self.moved[id] {
+                let mut paths: Vec<Vec<usize>> = set.iter().cloned().collect();
+                paths.sort();
+                out.push((id, paths));
+            }
+        }
+        out
+    }
+
+    pub(super) fn check_loop_partial_moves(
+        &self,
+        entry: &[HashSet<Vec<usize>>],
+        span: Span,
+    ) -> Result<(), SemaError> {
+        for (i, entry_set) in entry.iter().enumerate() {
+            if self.partial_moved[i] != *entry_set {
+                return Err(err(
+                    format!(
+                        "cannot partially move field of `{}` inside a loop without re-initializing it",
+                        self.locals[i].name
+                    ),
+                    span,
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn check_exclusivity(
@@ -241,6 +461,64 @@ pub(super) fn place_root_local(place: &HirPlace) -> usize {
         | HirPlaceKind::Index { base, .. }
         | HirPlaceKind::DerefCapture(base) => place_root_local(base),
     }
+}
+
+/// If `place` is a non-empty chain of struct `Field` projections rooted at `Local(root)`
+/// (with no `Index`, `TupleIndex`, or `DerefCapture`), returns `Some((root, field_indices))`.
+pub(super) fn extract_field_path(place: &HirPlace) -> Option<(usize, Vec<usize>)> {
+    let mut path = Vec::new();
+    let mut cur = place;
+    loop {
+        match &cur.kind {
+            HirPlaceKind::Local(id) => {
+                if path.is_empty() {
+                    return None;
+                }
+                path.reverse();
+                return Some((*id, path));
+            }
+            HirPlaceKind::Field { base, field_idx } => {
+                path.push(*field_idx);
+                cur = base;
+            }
+            HirPlaceKind::TupleIndex { .. }
+            | HirPlaceKind::Index { .. }
+            | HirPlaceKind::DerefCapture(_) => return None,
+        }
+    }
+}
+
+/// Walks `place` down to its root `Local(root)` (returning `None` for captured places) and
+/// returns the leading chain of struct `Field` indices from `root` before any `Index`/`TupleIndex`.
+pub(super) fn extract_place_field_prefix(place: &HirPlace) -> Option<(usize, Vec<usize>)> {
+    enum Step {
+        Field(usize),
+        Other,
+    }
+    let mut rev_steps = Vec::new();
+    let mut cur = place;
+    let root = loop {
+        match &cur.kind {
+            HirPlaceKind::Local(id) => break *id,
+            HirPlaceKind::Field { base, field_idx } => {
+                rev_steps.push(Step::Field(*field_idx));
+                cur = base;
+            }
+            HirPlaceKind::TupleIndex { base, .. } | HirPlaceKind::Index { base, .. } => {
+                rev_steps.push(Step::Other);
+                cur = base;
+            }
+            HirPlaceKind::DerefCapture(_) => return None,
+        }
+    };
+    let mut prefix = Vec::new();
+    for step in rev_steps.into_iter().rev() {
+        match step {
+            Step::Field(fi) => prefix.push(fi),
+            Step::Other => break,
+        }
+    }
+    Some((root, prefix))
 }
 
 pub(super) fn try_expr_root_local(expr: &Expr, checker: &FnChecker<'_, '_>) -> Option<usize> {
