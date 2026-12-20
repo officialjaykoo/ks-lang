@@ -73,6 +73,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             HirExprKind::Place(p) => self.place_decl_region(p),
             _ => self.region_depth,
         };
+        let group_decl_scope = match &group_expr.kind {
+            HirExprKind::Place(p) => {
+                let root = super::moves::place_root_local(p);
+                self.local_decl_scope.get(root).copied().unwrap_or(0)
+            }
+            _ => self.scopes.len(),
+        };
         let env_fields = self.mono.structs[cls.env_struct_id].fields.clone();
         let env_inits = match &c_expr.kind {
             HirExprKind::ClosureLit { fields, .. } => fields.as_slice(),
@@ -80,6 +87,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         for (idx, (fname, fty)) in env_fields.iter().enumerate() {
             if let Some(init_e) = env_inits.get(idx) {
+                if let HirExprKind::AddrOfLocal(lid) = &init_e.kind {
+                    let cap_scope = self.local_decl_scope.get(*lid).copied().unwrap_or(0);
+                    if cap_scope > group_decl_scope {
+                        return Err(err(
+                            format!(
+                                "data-race error: `task_group` task cannot borrow `{fname}` declared inside the `task_group` or an inner block (it would be dropped before the task finishes; declare `{fname}` outside `task_group` or capture with `move {fname}`)"
+                            ),
+                            args[0].span,
+                        ));
+                    }
+                }
                 let cap_taint = match &init_e.kind {
                     HirExprKind::AddrOfLocal(lid) => {
                         self.local_region_taint.get(*lid).copied().unwrap_or(0)
@@ -165,8 +183,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
+        let lock_root = try_expr_root_local(base, self);
         if method == "with_mut" && self.mono.struct_origin[sid].1 != "MutElem" {
-            if let Some(root_lid) = try_expr_root_local(base, self) {
+            if let Some(root_lid) = lock_root {
                 if !self.locals[root_lid].mutable {
                     return Err(err(
                         format!(
@@ -176,6 +195,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         base.span,
                     ));
                 }
+                self.check_not_borrow_locked(root_lid, base.span)?;
             }
         }
         let guard_expr = self.check_expr(base, None)?;
@@ -208,7 +228,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 args[0].span,
             ));
         }
-        let c_expr = self.check_closure_with_param_hints(
+        if let Some(lr) = lock_root {
+            self.borrow_locked[lr] += 1;
+        }
+        let c_res = self.check_closure_with_param_hints(
             captures,
             params,
             ret_ty.as_ref(),
@@ -216,7 +239,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             &[inner_ty],
             expected,
             args[0].span,
-        )?;
+        );
+        if let Some(lr) = lock_root {
+            self.borrow_locked[lr] -= 1;
+        }
+        let c_expr = c_res?;
         let Ty::Closure(cid) = c_expr.ty else {
             unreachable!()
         };
@@ -311,6 +338,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             HirExprKind::Place(p) => self.place_decl_region(p),
             _ => self.region_depth,
         };
+        let scope_decl_scope = match &scope_expr.kind {
+            HirExprKind::Place(p) => {
+                let root = super::moves::place_root_local(p);
+                self.local_decl_scope.get(root).copied().unwrap_or(0)
+            }
+            _ => self.scopes.len(),
+        };
         let env_fields = self.mono.structs[cls.env_struct_id].fields.clone();
         let env_inits = match &c_expr.kind {
             HirExprKind::ClosureLit { fields, .. } => fields.as_slice(),
@@ -318,6 +352,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         for (idx, (fname, fty)) in env_fields.iter().enumerate() {
             if let Some(init_e) = env_inits.get(idx) {
+                if let HirExprKind::AddrOfLocal(lid) = &init_e.kind {
+                    let cap_scope = self.local_decl_scope.get(*lid).copied().unwrap_or(0);
+                    if cap_scope > scope_decl_scope {
+                        return Err(err(
+                            format!(
+                                "data-race error: scoped thread cannot borrow `{fname}` declared inside `thread_scope` or an inner block (it would be dropped before the thread joins; declare `{fname}` outside `thread_scope` or capture with `move {fname}`)"
+                            ),
+                            args[0].span,
+                        ));
+                    }
+                }
                 let cap_taint = match &init_e.kind {
                     HirExprKind::AddrOfLocal(lid) => {
                         self.local_region_taint.get(*lid).copied().unwrap_or(0)

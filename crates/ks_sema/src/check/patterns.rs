@@ -62,6 +62,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let saved_borrowed = self.borrowed.clone();
             let saved_borrow_locked = self.borrow_locked.clone();
             let saved_decl_reg = self.local_decl_region.clone();
+            let saved_decl_scope = self.local_decl_scope.clone();
             let saved_taint = self.local_region_taint.clone();
             let saved_scopes_len = self.scopes.len();
             match self.check_match_arms(arms, &scr_ty, expected, false, scr_root) {
@@ -73,6 +74,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.borrowed = saved_borrowed;
                     self.borrow_locked = saved_borrow_locked;
                     self.local_decl_region = saved_decl_reg;
+                    self.local_decl_scope = saved_decl_scope;
                     self.local_region_taint = saved_taint;
                     self.scopes.truncate(saved_scopes_len);
                     let scr = self.consume_if_non_copy(raw_scr)?;

@@ -185,6 +185,7 @@ struct FnChecker<'a, 'm> {
     borrow_locked: Vec<usize>,
     region_depth: usize,
     local_decl_region: Vec<usize>,
+    local_decl_scope: Vec<usize>,
     local_region_taint: Vec<usize>,
     scopes: Vec<HashMap<String, usize>>,
     capture_map: HashMap<String, closures::CaptureBinding>,

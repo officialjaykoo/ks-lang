@@ -829,6 +829,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             borrow_locked: Vec::new(),
             region_depth: self.region_depth,
             local_decl_region: Vec::new(),
+            local_decl_scope: Vec::new(),
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),

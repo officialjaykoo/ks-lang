@@ -395,7 +395,7 @@ impl<'a> MonoContext<'a> {
                             });
                         }
                         "Mutex" | "RwLock" | "JoinHandle" | "Box" | "List" | "Map" | "Set"
-                        | "Pool" => {
+                        | "Pool" | "MapIntoIter" | "SetIntoIter" => {
                             if visited_s.contains(id) {
                                 return true;
                             }

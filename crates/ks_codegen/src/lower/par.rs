@@ -305,12 +305,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 kargs.push(p_lo.into());
                 kargs.push(p_hi.into());
                 for ci in 0..num_caps {
+                    let llvm_fi = self.struct_field_indices[env_struct_id][ci];
                     let fptr = self
                         .builder
-                        .build_struct_gep(env_st, p_env, ci as u32, "cf")
+                        .build_struct_gep(env_st, p_env, llvm_fi, "cf")
                         .map_err(b_err)?;
                     let fty = &env_hir_fields[ci].1;
-                    let val = self.builder.build_load(self.lower_ty(fty), fptr, "cv").map_err(b_err)?;
+                    let param = &kernel_hir.params[ci + 2];
+                    let val = if matches!(param.conv, ParamConv::Inout) || param.ty.is_aggregate() {
+                        self.builder.build_load(ptr_t, fptr, "cp").map_err(b_err)?
+                    } else {
+                        self.builder.build_load(self.lower_ty(fty), fptr, "cv").map_err(b_err)?
+                    };
                     kargs.push(val.into());
                 }
                 if aty.is_aggregate() {
@@ -415,9 +421,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 kargs.push(p_lo.into());
                 kargs.push(p_hi.into());
                 for ci in 0..num_caps {
+                    let llvm_fi = self.struct_field_indices[env_struct_id][ci];
                     let fptr = self
                         .builder
-                        .build_struct_gep(env_st, p_env, ci as u32, "cf")
+                        .build_struct_gep(env_st, p_env, llvm_fi, "cf")
                         .map_err(b_err)?;
                     let fty = &env_hir_fields[ci].1;
                     let param = &kernel_hir.params[ci + 2];
