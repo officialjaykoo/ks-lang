@@ -8,9 +8,9 @@ use ariadne::{Color, Label, Report, ReportKind, Source};
 
 const USAGE: &str = "\
 usage:
-  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [--emit-llvm] [--count-allocs]  compile a .ks file to a native executable
-  ksc run <file.ks> [-L <dir>] [-l <lib>] [--count-allocs] [-- args...]                compile and run a .ks file
-  ksc test <file.ks> [-L <dir>] [-l <lib>]                                             compile and run all @test functions
+  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [--emit-llvm] [--count-allocs] [--time-report]  compile a .ks file to a native executable
+  ksc run <file.ks> [-L <dir>] [-l <lib>] [--count-allocs] [--time-report] [-- args...]                compile and run a .ks file
+  ksc test <file.ks> [-L <dir>] [-l <lib>] [--time-report]                                             compile and run all @test functions
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
   ksc version                                                         print ksc and LLVM versions
   ksc smoke -o <exe> [--emit-llvm]                                    build the toolchain smoke program
@@ -120,6 +120,44 @@ struct LinkOpts {
     uses_par_pool: bool,
 }
 
+fn print_time_report(
+    input: &Path,
+    load_parse: std::time::Duration,
+    sema: ks_sema::SemaTimings,
+    cg: &ks_codegen::CodegenTimings,
+    link_dur: std::time::Duration,
+    total: std::time::Duration,
+) {
+    let total_ms = total.as_secs_f64() * 1000.0;
+    let pct = |d: std::time::Duration| -> f64 {
+        if total_ms > 0.0 {
+            (d.as_secs_f64() * 1000.0 / total_ms) * 100.0
+        } else {
+            0.0
+        }
+    };
+    eprintln!("=== ksc time report ({}) ===", input.display());
+    eprintln!("{:<28} {:>10} {:>7}", "Phase", "Time (ms)", "%");
+    let rows: [(&str, std::time::Duration); 7] = [
+        ("module loading + parsing", load_parse),
+        ("semantic check", sema.semantic_check),
+        ("monomorphization", sema.monomorphization),
+        ("LLVM IR generation", cg.ir_gen),
+        ("LLVM optimization pipeline", cg.llvm_opt),
+        ("object emission", cg.obj_emit),
+        ("linking (clang)", link_dur),
+    ];
+    for (name, dur) in rows {
+        eprintln!("{:<28} {:>10.1} {:>6.1}%", name, dur.as_secs_f64() * 1000.0, pct(dur));
+    }
+    eprintln!("{:<28} {:>10.1} {:>6.1}%", "total", total_ms, 100.0);
+    eprintln!();
+    eprintln!("Top {} largest LLVM IR functions (pre-opt):", cg.largest_fns.len());
+    for (i, (name, count)) in cg.largest_fns.iter().enumerate() {
+        eprintln!("  {:>2}. {:>6} insts  {}", i + 1, count, name);
+    }
+}
+
 fn compile_file(
     input: &Path,
     exe: &Path,
@@ -127,8 +165,10 @@ fn compile_file(
     test_mode: bool,
     count_allocs: bool,
     sort_dispatch: bool,
+    time_report: bool,
     link_opts: &LinkOpts,
 ) -> Result<(), String> {
+    let t_total = time_report.then(std::time::Instant::now);
     let obj = exe.with_extension("o");
     let loaded = match ks_sema::load_program(input) {
         Ok(files) => files,
@@ -148,17 +188,33 @@ fn compile_file(
         }
     };
     let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
+    let load_parse_dur = t_total.map(|t| t.elapsed());
 
-    let hir = match ks_sema::check_modules(&source_mods) {
-        Ok(h) => h,
-        Err(e) => {
-            if let Some(idx) = e.mod_idx
-                && let Some((path, src)) = file_sources.get(idx)
-            {
-                emit_diagnostic(path, src, e.code, &e.message, e.hint.as_deref(), e.span);
-                return Err(String::new());
+    let (hir, sema_timings) = if time_report {
+        match ks_sema::check_modules_timed(&source_mods) {
+            Ok((h, t)) => (h, Some(t)),
+            Err(e) => {
+                if let Some(idx) = e.mod_idx
+                    && let Some((path, src)) = file_sources.get(idx)
+                {
+                    emit_diagnostic(path, src, e.code, &e.message, e.hint.as_deref(), e.span);
+                    return Err(String::new());
+                }
+                return Err(format!("[{}] {}", e.code, e.message));
             }
-            return Err(format!("[{}] {}", e.code, e.message));
+        }
+    } else {
+        match ks_sema::check_modules(&source_mods) {
+            Ok(h) => (h, None),
+            Err(e) => {
+                if let Some(idx) = e.mod_idx
+                    && let Some((path, src)) = file_sources.get(idx)
+                {
+                    emit_diagnostic(path, src, e.code, &e.message, e.hint.as_deref(), e.span);
+                    return Err(String::new());
+                }
+                return Err(format!("[{}] {}", e.code, e.message));
+            }
         }
     };
 
@@ -166,13 +222,14 @@ fn compile_file(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("ks_module");
-    let output = ks_codegen::emit_module_with_sort_opts(
+    let output = ks_codegen::emit_module_with_timings(
         &hir,
         mod_name,
         &obj,
         test_mode,
         test_mode || count_allocs,
         sort_dispatch,
+        time_report,
     )
     .map_err(|e| e.to_string())?;
     if emit_llvm {
@@ -190,7 +247,16 @@ fn compile_file(
         libs: all_libs,
         uses_par_pool: hir.uses_par_pool,
     };
-    link(&obj, exe, &merged)
+    let t_link = time_report.then(std::time::Instant::now);
+    link(&obj, exe, &merged)?;
+    if let (Some(total_start), Some(load_parse), Some(sema_t), Some(cg_t), Some(link_start)) =
+        (t_total, load_parse_dur, sema_timings, output.timings.as_ref(), t_link)
+    {
+        let link_dur = link_start.elapsed();
+        let total_dur = total_start.elapsed();
+        print_time_report(input, load_parse, sema_t, cg_t, link_dur, total_dur);
+    }
+    Ok(())
 }
 
 fn build(args: &[String]) -> Result<(), String> {
@@ -199,6 +265,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut emit_llvm = false;
     let mut count_allocs = false;
     let mut sort_dispatch = true;
+    let mut time_report = false;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -209,6 +276,7 @@ fn build(args: &[String]) -> Result<(), String> {
             "--emit-llvm" => emit_llvm = true,
             "--count-allocs" => count_allocs = true,
             "--no-sort-dispatch" => sort_dispatch = false,
+            "--time-report" => time_report = true,
             s if s.starts_with("-L") => link_opts.lib_dirs.push(s[2..].to_string()),
             s if s.starts_with("-l") => link_opts.libs.push(s[2..].to_string()),
             s if s.starts_with('-') => return Err(format!("unknown flag `{s}`")),
@@ -229,13 +297,23 @@ fn build(args: &[String]) -> Result<(), String> {
             input.with_extension("")
         }
     });
-    compile_file(&input, &exe, emit_llvm, false, count_allocs, sort_dispatch, &link_opts)
+    compile_file(
+        &input,
+        &exe,
+        emit_llvm,
+        false,
+        count_allocs,
+        sort_dispatch,
+        time_report,
+        &link_opts,
+    )
 }
 
 fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut count_allocs = false;
     let mut sort_dispatch = true;
+    let mut time_report = false;
     let mut link_opts = LinkOpts::default();
     let mut prog_args: Vec<String> = Vec::new();
     let mut i = 0;
@@ -249,6 +327,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             && !arg.starts_with("-l")
             && arg != "--count-allocs"
             && arg != "--no-sort-dispatch"
+            && arg != "--time-report"
         {
             prog_args.extend_from_slice(&args[i..]);
             break;
@@ -259,6 +338,9 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             }
             "--no-sort-dispatch" => {
                 sort_dispatch = false;
+            }
+            "--time-report" => {
+                time_report = true;
             }
             "-L" => {
                 i += 1;
@@ -284,7 +366,16 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let tmp_dir = env::temp_dir().join(format!("ksc_run_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "prog.exe" } else { "prog" });
-    compile_file(&input, &exe, false, false, count_allocs, sort_dispatch, &link_opts)?;
+    compile_file(
+        &input,
+        &exe,
+        false,
+        false,
+        count_allocs,
+        sort_dispatch,
+        time_report,
+        &link_opts,
+    )?;
     let status = Command::new(&exe)
         .args(&prog_args)
         .status()
@@ -299,12 +390,14 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
 
 fn test_cmd(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
+    let mut time_report = false;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-L" => link_opts.lib_dirs.push(it.next().ok_or("`-L` needs a directory")?.clone()),
             "-l" => link_opts.libs.push(it.next().ok_or("`-l` needs a library name")?.clone()),
+            "--time-report" => time_report = true,
             s if s.starts_with("-L") => link_opts.lib_dirs.push(s[2..].to_string()),
             s if s.starts_with("-l") => link_opts.libs.push(s[2..].to_string()),
             s if s.starts_with('-') => return Err(format!("unknown flag `{s}`")),
@@ -320,7 +413,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let tmp_dir = env::temp_dir().join(format!("ksc_test_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "tests.exe" } else { "tests" });
-    compile_file(&input, &exe, false, true, true, true, &link_opts)?;
+    compile_file(&input, &exe, false, true, true, true, time_report, &link_opts)?;
     let status = Command::new(&exe)
         .status()
         .map_err(|e| format!("running tests {}: {e}", exe.display()))?;

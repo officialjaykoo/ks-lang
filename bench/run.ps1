@@ -32,6 +32,8 @@ try {
     cargo build --release -p ksc --quiet
     if ($LASTEXITCODE -ne 0) { throw "cargo build --release -p ksc failed" }
     $kscExe = Join-Path $repoRoot "target\release\ksc.exe"
+    & $kscExe version | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "ksc version failed" }
 
     cargo build --release --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") --quiet
     if ($LASTEXITCODE -ne 0) { throw "cargo build bench workspace failed" }

@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
@@ -161,10 +162,22 @@ fn build_smoke_module<'ctx>(ctx: &'ctx Context) -> Result<Module<'ctx>, CodegenE
     Ok(module)
 }
 
+/// Wall-clock timings and pre-opt IR size stats for LLVM codegen (populated only when requested).
+#[derive(Debug, Default, Clone)]
+pub struct CodegenTimings {
+    pub ir_gen: Duration,
+    pub llvm_opt: Duration,
+    pub obj_emit: Duration,
+    /// Top 10 functions by pre-optimization LLVM IR instruction count: `(llvm_name, inst_count)`.
+    pub largest_fns: Vec<(String, usize)>,
+}
+
 /// Outputs of [`emit_smoke`] / [`emit_module`].
 pub struct SmokeOutput {
     /// Optimized LLVM IR, for inspection.
     pub ir: String,
+    /// Optional phase timings and pre-opt IR size stats (present when `--time-report` is enabled).
+    pub timings: Option<CodegenTimings>,
 }
 
 /// Lowers a typed [`HirModule`], verifies it, runs `default<O3>,lto<O3>` for the host CPU,
@@ -174,7 +187,7 @@ pub fn emit_module(
     module_name: &str,
     obj_path: &Path,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, false, false, true)
+    emit_module_inner(hir, module_name, obj_path, false, false, true, false)
 }
 
 /// Same as [`emit_module`], with explicit control over allocation counters.
@@ -185,7 +198,7 @@ pub fn emit_module_with_opts(
     test_mode: bool,
     count_allocs: bool,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, test_mode, count_allocs, true)
+    emit_module_inner(hir, module_name, obj_path, test_mode, count_allocs, true, false)
 }
 
 /// Same as [`emit_module_with_opts`], with explicit control over type-dispatched sort paths.
@@ -197,7 +210,36 @@ pub fn emit_module_with_sort_opts(
     count_allocs: bool,
     sort_dispatch: bool,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, test_mode, count_allocs, sort_dispatch)
+    emit_module_inner(
+        hir,
+        module_name,
+        obj_path,
+        test_mode,
+        count_allocs,
+        sort_dispatch,
+        false,
+    )
+}
+
+/// Same as [`emit_module_with_sort_opts`], optionally collecting phase timings and pre-opt IR stats.
+pub fn emit_module_with_timings(
+    hir: &HirModule,
+    module_name: &str,
+    obj_path: &Path,
+    test_mode: bool,
+    count_allocs: bool,
+    sort_dispatch: bool,
+    collect_timings: bool,
+) -> Result<SmokeOutput, CodegenError> {
+    emit_module_inner(
+        hir,
+        module_name,
+        obj_path,
+        test_mode,
+        count_allocs,
+        sort_dispatch,
+        collect_timings,
+    )
 }
 
 /// Same as [`emit_module`], but emits a test runner `main` executing all `@test` functions
@@ -207,7 +249,7 @@ pub fn emit_test_module(
     module_name: &str,
     obj_path: &Path,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, true, true, true)
+    emit_module_inner(hir, module_name, obj_path, true, true, true, false)
 }
 
 /// Returns `true` if LLVM's target feature string enables AVX2.
@@ -275,6 +317,28 @@ pub fn emit_unoptimized_ir(hir: &HirModule, module_name: &str) -> Result<String,
     Ok(module.print_to_string().to_string())
 }
 
+fn collect_largest_fns(module: &Module<'_>, limit: usize) -> Vec<(String, usize)> {
+    let mut sizes: Vec<(String, usize)> = Vec::new();
+    for func in module.get_functions() {
+        if func.count_basic_blocks() == 0 {
+            continue;
+        }
+        let mut count = 0usize;
+        for bb in func.get_basic_blocks() {
+            let mut inst = bb.get_first_instruction();
+            while let Some(i) = inst {
+                count += 1;
+                inst = i.get_next_instruction();
+            }
+        }
+        let name = func.get_name().to_string_lossy().into_owned();
+        sizes.push((name, count));
+    }
+    sizes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    sizes.truncate(limit);
+    sizes
+}
+
 fn emit_module_inner(
     hir: &HirModule,
     module_name: &str,
@@ -282,7 +346,9 @@ fn emit_module_inner(
     test_mode: bool,
     count_allocs: bool,
     sort_dispatch: bool,
+    collect_timings: bool,
 ) -> Result<SmokeOutput, CodegenError> {
+    let t_ir = collect_timings.then(Instant::now);
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
     let features = TargetMachine::get_host_cpu_features()
@@ -312,6 +378,13 @@ fn emit_module_inner(
     module
         .verify()
         .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    let ir_gen_dur = t_ir.map(|t| t.elapsed());
+    let largest_fns = if collect_timings {
+        collect_largest_fns(&module, 10)
+    } else {
+        Vec::new()
+    };
+    let t_opt = collect_timings.then(Instant::now);
     let opts = PassBuilderOptions::create();
     opts.set_loop_vectorization(true);
     opts.set_loop_slp_vectorization(true);
@@ -320,10 +393,24 @@ fn emit_module_inner(
     module
         .run_passes("default<O3>,lto<O3>", &tm, opts)
         .map_err(|e| err("running O3+LTO pipeline", e.to_string_lossy()))?;
+    let llvm_opt_dur = t_opt.map(|t| t.elapsed());
+    let t_obj = collect_timings.then(Instant::now);
     tm.write_to_file(&module, FileType::Object, obj_path)
         .map_err(|e| err("writing object file", e.to_string_lossy()))?;
+    let obj_emit_dur = t_obj.map(|t| t.elapsed());
+    let timings = if collect_timings {
+        Some(CodegenTimings {
+            ir_gen: ir_gen_dur.unwrap_or_default(),
+            llvm_opt: llvm_opt_dur.unwrap_or_default(),
+            obj_emit: obj_emit_dur.unwrap_or_default(),
+            largest_fns,
+        })
+    } else {
+        None
+    };
     Ok(SmokeOutput {
         ir: module.print_to_string().to_string(),
+        timings,
     })
 }
 
@@ -362,5 +449,6 @@ pub fn emit_smoke(obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
         .map_err(|e| err("writing object file", e.to_string_lossy()))?;
     Ok(SmokeOutput {
         ir: module.print_to_string().to_string(),
+        timings: None,
     })
 }

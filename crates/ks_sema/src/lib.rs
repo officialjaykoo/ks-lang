@@ -7,8 +7,8 @@ pub mod hir;
 pub mod loader;
 
 pub use check::{
-    check_module, check_modules, prelude_files, prelude_source, ModuleError, SemaError,
-    SourceModule,
+    check_module, check_modules, check_modules_timed, prelude_files, prelude_source, ModuleError,
+    SemaError, SemaTimings, SourceModule,
 };
 pub use hir::*;
 pub use loader::{into_source_modules, load_program, LoadError, LoadedFile};

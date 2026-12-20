@@ -188,8 +188,32 @@ pub fn check_module(module: &Module) -> Result<HirModule, SemaError> {
     })
 }
 
+/// Wall-clock timings for semantic analysis phases (populated only when requested).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SemaTimings {
+    pub semantic_check: std::time::Duration,
+    pub monomorphization: std::time::Duration,
+}
+
 /// Multi-file entry point: `modules[0]` is the root module, `modules[1..]` are imported modules.
 pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError> {
+    check_modules_inner(modules, None)
+}
+
+/// Same as [`check_modules`], also recording wall-clock phase timings.
+pub fn check_modules_timed(
+    modules: &[SourceModule],
+) -> Result<(HirModule, SemaTimings), ModuleError> {
+    let mut timings = SemaTimings::default();
+    let hir = check_modules_inner(modules, Some(&mut timings))?;
+    Ok((hir, timings))
+}
+
+fn check_modules_inner(
+    modules: &[SourceModule],
+    timings: Option<&mut SemaTimings>,
+) -> Result<HirModule, ModuleError> {
+    let t_sema = timings.as_ref().map(|_| std::time::Instant::now());
     let prelude_src = prelude::prelude_source();
     let prelude_mod = ks_syntax::parse(&prelude_src)
         .expect("internal error: failed to parse builtin prelude");
@@ -261,6 +285,7 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
 
     // Pass 5: drain the monomorphization worklist, instantiating `Drop.drop` impls
     // for all reachable structs/enums until a fixpoint is reached.
+    let t_mono = timings.as_ref().map(|_| std::time::Instant::now());
     let mut struct_drops: Vec<Option<usize>> = Vec::new();
     let mut enum_drops: Vec<Option<usize>> = Vec::new();
     let drop_trait_key = (PRELUDE_MOD, "Drop".to_string());
@@ -310,6 +335,12 @@ pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError>
         if let Some(f) = functions.get_mut(*fid) {
             f.is_c_abi = true;
         }
+    }
+
+    if let (Some(t), Some(ts), Some(tm)) = (timings, t_sema, t_mono) {
+        let now = std::time::Instant::now();
+        t.semantic_check = tm.saturating_duration_since(ts);
+        t.monomorphization = now.saturating_duration_since(tm);
     }
 
     Ok(HirModule {
