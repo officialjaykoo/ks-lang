@@ -396,6 +396,9 @@ impl BoundsEnv {
                 rhs,
             } if truth => {
                 self.apply_cond_facts(lhs, true, hir);
+                let mut rhs_inv = Invalidations::default();
+                collect_expr_invalidations(rhs, &mut rhs_inv);
+                self.apply_invalidations(&rhs_inv);
                 self.apply_cond_facts(rhs, true, hir);
             }
             HirExprKind::Binary {
@@ -404,9 +407,17 @@ impl BoundsEnv {
                 rhs,
             } if !truth => {
                 self.apply_cond_facts(lhs, false, hir);
+                let mut rhs_inv = Invalidations::default();
+                collect_expr_invalidations(rhs, &mut rhs_inv);
+                self.apply_invalidations(&rhs_inv);
                 self.apply_cond_facts(rhs, false, hir);
             }
             HirExprKind::Binary { op, lhs, rhs } => {
+                let mut rhs_inv = Invalidations::default();
+                collect_expr_invalidations(rhs, &mut rhs_inv);
+                if !rhs_inv.mutated_locals.is_empty() || !rhs_inv.resized_containers.is_empty() {
+                    return;
+                }
                 let effective_op = if truth {
                     *op
                 } else {

@@ -40,9 +40,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let end_v = self.lower_expr(end)?.unwrap().into_int_value();
 
         // Compute `vec_end = start + ((end - start) & !(W - 1))` if `start < end` else `start`.
+        let lt_pred = if start.ty.is_unsigned_int() {
+            IntPredicate::ULT
+        } else {
+            IntPredicate::SLT
+        };
         let has_iters = self
             .builder
-            .build_int_compare(IntPredicate::SLT, start_v, end_v, "vf.has")
+            .build_int_compare(lt_pred, start_v, end_v, "vf.has")
             .map_err(b_err)?;
         let raw_len = self
             .builder
@@ -110,7 +115,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .into_int_value();
         let cond = self
             .builder
-            .build_int_compare(IntPredicate::SLT, cur_iv, vec_end, "vf.cond")
+            .build_int_compare(lt_pred, cur_iv, vec_end, "vf.cond")
             .map_err(b_err)?;
         self.builder
             .build_conditional_branch(cond, body_bb, tail_bb)
@@ -198,8 +203,23 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             ok = false;
                         }
                     }
-                    HirStmt::For { body: b, .. } | HirStmt::While { body: b, .. } => {
+                    HirStmt::Assign { value: rhs, .. } | HirStmt::Let { value: rhs, .. } => {
                         let mut nested_mod = Vec::new();
+                        Self::collect_modified_vec_locals_expr(rhs, vctx, &mut nested_mod);
+                        if nested_mod.contains(local_id) {
+                            ok = false;
+                        }
+                    }
+                    HirStmt::For { body: b, .. } => {
+                        let mut nested_mod = Vec::new();
+                        Self::collect_modified_vec_locals_block(b, vctx, &mut nested_mod);
+                        if nested_mod.contains(local_id) {
+                            ok = false;
+                        }
+                    }
+                    HirStmt::While { cond, body: b } => {
+                        let mut nested_mod = Vec::new();
+                        Self::collect_modified_vec_locals_expr(cond, vctx, &mut nested_mod);
                         Self::collect_modified_vec_locals_block(b, vctx, &mut nested_mod);
                         if nested_mod.contains(local_id) {
                             ok = false;
@@ -231,22 +251,34 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<(), CodegenError> {
         for stmt in &block.stmts {
             match stmt {
-                HirStmt::Let { local_id, .. } => {
+                HirStmt::Let { local_id, value } => {
                     let ty = self.local_tys[*local_id].clone();
                     let vty = self.vec_type_for(&ty, vctx.width);
                     let ptr = self.build_entry_alloca(vty.into(), "vloc")?;
                     vctx.vec_locals.insert(*local_id, (ptr, vty, ty));
+                    self.alloc_vec_locals_in_expr(value, vctx)?;
+                }
+                HirStmt::Assign { value, .. } => {
+                    self.alloc_vec_locals_in_expr(value, vctx)?;
                 }
                 HirStmt::For {
-                    var_local, body, ..
+                    var_local,
+                    start,
+                    end,
+                    body,
                 } => {
                     let ty = self.local_tys[*var_local].clone();
                     let vty = self.vec_type_for(&ty, vctx.width);
                     let ptr = self.build_entry_alloca(vty.into(), "vfor.inner")?;
                     vctx.vec_locals.insert(*var_local, (ptr, vty, ty));
+                    self.alloc_vec_locals_in_expr(start, vctx)?;
+                    self.alloc_vec_locals_in_expr(end, vctx)?;
                     self.alloc_vec_locals_in_block(body, vctx)?;
                 }
-                HirStmt::While { body, .. } => self.alloc_vec_locals_in_block(body, vctx)?,
+                HirStmt::While { cond, body } => {
+                    self.alloc_vec_locals_in_expr(cond, vctx)?;
+                    self.alloc_vec_locals_in_block(body, vctx)?;
+                }
                 HirStmt::Expr(e) => self.alloc_vec_locals_in_expr(e, vctx)?,
                 _ => {}
             }
@@ -267,13 +299,29 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.alloc_vec_locals_in_block(b, vctx)
             }
             HirExprKind::If {
+                cond,
                 then_block,
                 else_branch,
-                ..
             } => {
+                self.alloc_vec_locals_in_expr(cond, vctx)?;
                 self.alloc_vec_locals_in_block(then_block, vctx)?;
                 if let Some(eb) = else_branch {
                     self.alloc_vec_locals_in_expr(eb, vctx)?;
+                }
+                Ok(())
+            }
+            HirExprKind::Unary { expr: e, .. } | HirExprKind::Cast { expr: e, .. } => {
+                self.alloc_vec_locals_in_expr(e, vctx)
+            }
+            HirExprKind::Binary { lhs, rhs, .. } => {
+                self.alloc_vec_locals_in_expr(lhs, vctx)?;
+                self.alloc_vec_locals_in_expr(rhs, vctx)
+            }
+            HirExprKind::Call { args, .. } => {
+                for a in args {
+                    if let HirArg::Value(e) = a {
+                        self.alloc_vec_locals_in_expr(e, vctx)?;
+                    }
                 }
                 Ok(())
             }
@@ -424,19 +472,25 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) {
         for stmt in &block.stmts {
             match stmt {
-                HirStmt::Assign {
-                    target:
-                        HirPlace {
-                            kind: HirPlaceKind::Local(id),
-                            ..
-                        },
-                    ..
-                } => {
-                    if vctx.vec_locals.contains_key(id) && !out.contains(id) {
+                HirStmt::Let { value, .. } => {
+                    Self::collect_modified_vec_locals_expr(value, vctx, out);
+                }
+                HirStmt::Assign { target, value, .. } => {
+                    if let HirPlaceKind::Local(id) = &target.kind
+                        && vctx.vec_locals.contains_key(id)
+                        && !out.contains(id)
+                    {
                         out.push(*id);
                     }
+                    Self::collect_modified_vec_locals_expr(value, vctx, out);
                 }
-                HirStmt::For { body, .. } | HirStmt::While { body, .. } => {
+                HirStmt::For { start, end, body, .. } => {
+                    Self::collect_modified_vec_locals_expr(start, vctx, out);
+                    Self::collect_modified_vec_locals_expr(end, vctx, out);
+                    Self::collect_modified_vec_locals_block(body, vctx, out);
+                }
+                HirStmt::While { cond, body } => {
+                    Self::collect_modified_vec_locals_expr(cond, vctx, out);
                     Self::collect_modified_vec_locals_block(body, vctx, out);
                 }
                 HirStmt::Expr(e) => Self::collect_modified_vec_locals_expr(e, vctx, out),
@@ -458,13 +512,28 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Self::collect_modified_vec_locals_block(b, vctx, out);
             }
             HirExprKind::If {
+                cond,
                 then_block,
                 else_branch,
-                ..
             } => {
+                Self::collect_modified_vec_locals_expr(cond, vctx, out);
                 Self::collect_modified_vec_locals_block(then_block, vctx, out);
                 if let Some(eb) = else_branch {
                     Self::collect_modified_vec_locals_expr(eb, vctx, out);
+                }
+            }
+            HirExprKind::Unary { expr: e, .. } | HirExprKind::Cast { expr: e, .. } => {
+                Self::collect_modified_vec_locals_expr(e, vctx, out);
+            }
+            HirExprKind::Binary { lhs, rhs, .. } => {
+                Self::collect_modified_vec_locals_expr(lhs, vctx, out);
+                Self::collect_modified_vec_locals_expr(rhs, vctx, out);
+            }
+            HirExprKind::Call { args, .. } => {
+                for a in args {
+                    if let HirArg::Value(e) = a {
+                        Self::collect_modified_vec_locals_expr(e, vctx, out);
+                    }
                 }
             }
             _ => {}
@@ -694,9 +763,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_load(int_t, k_ptr, "vk")
                     .map_err(b_err)?
                     .into_int_value();
+                let inner_lt = if start.ty.is_unsigned_int() {
+                    IntPredicate::ULT
+                } else {
+                    IntPredicate::SLT
+                };
                 let cmp = self
                     .builder
-                    .build_int_compare(IntPredicate::SLT, cur, e_val, "vk.c")
+                    .build_int_compare(inner_lt, cur, e_val, "vk.c")
                     .map_err(b_err)?;
                 self.builder
                     .build_conditional_branch(cmp, body_bb, exit)
@@ -1711,17 +1785,31 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .map_err(b_err)?;
 
             self.builder.position_at_end(load_bb);
-            let lane_idx = if lane == 0 {
-                idx0
+            let (lane_idx, ib) = if lane == 0 {
+                let ib = self
+                    .builder
+                    .build_int_compare(IntPredicate::ULT, idx0, len_val, "vml.ib")
+                    .map_err(b_err)?;
+                (idx0, ib)
             } else {
-                self.builder
+                let lane_idx = self
+                    .builder
                     .build_int_add(idx0, i64_t.const_int(lane as u64, false), "vml.idx")
-                    .map_err(b_err)?
+                    .map_err(b_err)?;
+                let no_wrap = self
+                    .builder
+                    .build_int_compare(IntPredicate::UGE, lane_idx, idx0, "vml.nw")
+                    .map_err(b_err)?;
+                let lt_len = self
+                    .builder
+                    .build_int_compare(IntPredicate::ULT, lane_idx, len_val, "vml.lt")
+                    .map_err(b_err)?;
+                let ib = self
+                    .builder
+                    .build_and(no_wrap, lt_len, "vml.ib")
+                    .map_err(b_err)?;
+                (lane_idx, ib)
             };
-            let ib = self
-                .builder
-                .build_int_compare(IntPredicate::ULT, lane_idx, len_val, "vml.ib")
-                .map_err(b_err)?;
             self.builder
                 .build_conditional_branch(ib, ok_bb, oob_bb)
                 .map_err(b_err)?;
@@ -1770,13 +1858,26 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let i64_t = self.ctx.i64_type();
         let (idx0, data_ptr, len_val) = self.lower_vec_unit_stride_base(base, index, vctx)?;
 
-        let end_idx = self
+        let idx_le = self
             .builder
-            .build_int_add(idx0, i64_t.const_int(vctx.width as u64, false), "vidx.end")
+            .build_int_compare(IntPredicate::ULE, idx0, len_val, "v.le")
+            .map_err(b_err)?;
+        let rem = self
+            .builder
+            .build_int_sub(len_val, idx0, "v.rem")
+            .map_err(b_err)?;
+        let has_w = self
+            .builder
+            .build_int_compare(
+                IntPredicate::UGE,
+                rem,
+                i64_t.const_int(vctx.width as u64, false),
+                "v.w",
+            )
             .map_err(b_err)?;
         let in_bounds = self
             .builder
-            .build_int_compare(IntPredicate::ULE, end_idx, len_val, "v.ib")
+            .build_and(idx_le, has_w, "v.ib")
             .map_err(b_err)?;
         let fn_val = self.current_fn();
         let ok_bb = self.ctx.append_basic_block(fn_val, "v.ok");

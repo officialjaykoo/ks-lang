@@ -51,13 +51,47 @@ fn is_indexable_container(ty: &Ty, structs: &[HirStruct]) -> Option<Ty> {
     }
 }
 
+/// Canonical representation of a uniform offset `off` in a unit-stride index `off + iv` / `iv + off`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OffsetKey {
+    Zero,
+    Const(u64),
+    Local(usize),
+    Unary(ks_syntax::UnaryOp, Box<OffsetKey>),
+    Binary(ks_syntax::BinOp, Box<OffsetKey>, Box<OffsetKey>),
+    Cast(Box<OffsetKey>, Ty),
+    Opaque,
+}
+
+fn extract_offset_key(expr: &HirExpr) -> OffsetKey {
+    match &expr.kind {
+        HirExprKind::UsizeLit(0) | HirExprKind::IntLit(0) => OffsetKey::Zero,
+        HirExprKind::UsizeLit(k) => OffsetKey::Const(*k),
+        HirExprKind::IntLit(k) if *k >= 0 => OffsetKey::Const(*k as u64),
+        HirExprKind::Place(HirPlace {
+            kind: HirPlaceKind::Local(id),
+            ..
+        }) => OffsetKey::Local(*id),
+        HirExprKind::Unary { op, expr: e } => OffsetKey::Unary(*op, Box::new(extract_offset_key(e))),
+        HirExprKind::Binary { op, lhs, rhs } => OffsetKey::Binary(
+            *op,
+            Box::new(extract_offset_key(lhs)),
+            Box::new(extract_offset_key(rhs)),
+        ),
+        HirExprKind::Cast { expr: e, to, .. } => {
+            OffsetKey::Cast(Box::new(extract_offset_key(e)), to.clone())
+        }
+        _ => OffsetKey::Opaque,
+    }
+}
+
 /// Classifies an index expression relative to the `vector for` induction variable `iv`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum IndexPattern {
     /// Does not depend on `iv` or any varying local (uniform across all lanes).
     Uniform,
     /// Unit stride in `iv`: `iv`, `base + iv`, or `iv + base` where `base` is uniform.
-    UnitStride,
+    UnitStride(OffsetKey),
     /// Anything else (non-unit stride, indirect/gather, reversed, etc.).
     Unsupported,
 }
@@ -138,7 +172,7 @@ fn classify_index(expr: &HirExpr, iv: usize, varying: &HashSet<usize>) -> IndexP
         HirExprKind::Place(HirPlace {
             kind: HirPlaceKind::Local(id),
             ..
-        }) if *id == iv => IndexPattern::UnitStride,
+        }) if *id == iv => IndexPattern::UnitStride(OffsetKey::Zero),
         HirExprKind::Binary {
             op: ks_syntax::BinOp::Add,
             lhs,
@@ -159,9 +193,9 @@ fn classify_index(expr: &HirExpr, iv: usize, varying: &HashSet<usize>) -> IndexP
                 }) if *id == iv
             );
             if l_is_iv && !expr_uses_any_local(rhs, varying) {
-                IndexPattern::UnitStride
+                IndexPattern::UnitStride(extract_offset_key(rhs))
             } else if r_is_iv && !expr_uses_any_local(lhs, varying) {
-                IndexPattern::UnitStride
+                IndexPattern::UnitStride(extract_offset_key(lhs))
             } else {
                 IndexPattern::Unsupported
             }
@@ -234,9 +268,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut varying: HashSet<usize> = inner_locals.clone();
         varying.insert(var_local);
 
-        // Pass 1: collect all outer containers written inside the body so we can detect
-        // loop-carried array dependencies (e.g. `a[i] = a[i - 1] + 1.0`).
-        let mut written_containers: HashSet<usize> = HashSet::new();
+        // Pass 1: collect all outer containers and their written unit-stride offsets so we can
+        // detect loop-carried array dependencies (e.g. `a[i + 1] = a[i] + 1.0`, `a[i] = a[i - 1] + 1.0`).
+        let mut written_containers: HashMap<usize, Vec<OffsetKey>> = HashMap::new();
         self.verify_vec_block(
             &hir_body,
             var_local,
@@ -278,7 +312,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         inner_locals: &HashSet<usize>,
         varying: &HashSet<usize>,
         in_divergent: bool,
-        written_containers: &mut HashSet<usize>,
+        written_containers: &mut HashMap<usize, Vec<OffsetKey>>,
         collect_writes_only: bool,
     ) -> Result<(), SemaError> {
         for stmt in &block.stmts {
@@ -314,7 +348,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         inner_locals: &HashSet<usize>,
         varying: &HashSet<usize>,
         in_divergent: bool,
-        written_containers: &mut HashSet<usize>,
+        written_containers: &mut HashMap<usize, Vec<OffsetKey>>,
         collect_writes_only: bool,
     ) -> Result<(), SemaError> {
         match stmt {
@@ -405,7 +439,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 target.span,
                             ));
                         }
-                        if classify_index(index, iv, varying) != IndexPattern::UnitStride {
+                        let IndexPattern::UnitStride(write_off) = classify_index(index, iv, varying) else {
                             return Err(vec_err(
                                 format!(
                                     "`vector for` requires unit-stride index (`{}` or `base + {}`) on store to `{}`",
@@ -415,8 +449,23 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 ),
                                 index.span,
                             ));
+                        };
+                        if collect_writes_only {
+                            let offs = written_containers.entry(root).or_default();
+                            if write_off == OffsetKey::Opaque || !offs.contains(&write_off) {
+                                offs.push(write_off);
+                            }
+                        } else if let Some(offs) = written_containers.get(&root)
+                            && offs.iter().any(|o| *o != write_off || (*o == OffsetKey::Opaque && offs.len() > 1))
+                        {
+                            return Err(vec_err(
+                                format!(
+                                    "`vector for` has loop-carried dependency on `{}` (writes at different unit-stride offsets)",
+                                    self.locals[root].name
+                                ),
+                                target.span,
+                            ));
                         }
-                        written_containers.insert(root);
                         Ok(())
                     }
                     _ => Err(vec_err(
@@ -520,7 +569,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         inner_locals: &HashSet<usize>,
         varying: &HashSet<usize>,
         in_divergent: bool,
-        written_containers: &mut HashSet<usize>,
+        written_containers: &mut HashMap<usize, Vec<OffsetKey>>,
         collect_writes_only: bool,
     ) -> Result<(), SemaError> {
         match &expr.kind {
@@ -568,9 +617,27 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                     let pat = classify_index(index, iv, varying);
                     match pat {
-                        IndexPattern::UnitStride => Ok(()),
+                        IndexPattern::UnitStride(read_off) => {
+                            if !collect_writes_only
+                                && let Some(write_offs) = written_containers.get(&root)
+                                && write_offs.iter().any(|w_off| {
+                                    *w_off == OffsetKey::Opaque
+                                        || read_off == OffsetKey::Opaque
+                                        || *w_off != read_off
+                                })
+                            {
+                                return Err(vec_err(
+                                    format!(
+                                        "`vector for` has loop-carried dependency on `{}` (read and write at different unit-stride offsets)",
+                                        self.locals[root].name
+                                    ),
+                                    place.span,
+                                ));
+                            }
+                            Ok(())
+                        }
                         IndexPattern::Uniform => {
-                            if !collect_writes_only && written_containers.contains(&root) {
+                            if !collect_writes_only && written_containers.contains_key(&root) {
                                 return Err(vec_err(
                                     format!(
                                         "`vector for` has loop-carried dependency on `{}` (read at uniform index while written)",
@@ -582,7 +649,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             Ok(())
                         }
                         IndexPattern::Unsupported => {
-                            if !collect_writes_only && written_containers.contains(&root) {
+                            if !collect_writes_only && written_containers.contains_key(&root) {
                                 return Err(vec_err(
                                     format!(
                                         "`vector for` has loop-carried dependency on `{}` (read at non-matching index)",
