@@ -572,11 +572,9 @@ pub enum Builtin {
     PtrOf(Ty),
     // Concurrency & synchronization prelude intrinsics (Stage 2 M6)
     ThreadJoin,
-    MutexNew,
     MutexLock,
     MutexTryLock,
     MutexUnlock,
-    MutexFree,
     RwLockNew,
     RwLockRead,
     RwLockWrite,

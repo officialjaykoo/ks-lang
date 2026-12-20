@@ -111,8 +111,8 @@ impl Drop for TaskGroup {
 // ---------------------------------------------------------------------------
 
 pub type Mutex[T] {
-    lock: usize,
-    data: usize,
+    state: u32,
+    data: T,
 }
 
 pub type MutexGuard[T] {
@@ -122,50 +122,36 @@ pub type MutexGuard[T] {
 
 impl[T] Mutex[T] {
     pub fn new(move val: T) -> Mutex[T] {
-        let lk = __mutex_new()
-        let dp = __mem_alloc[T](1usize)
-        __mem_write[T](dp, 0usize, move val)
-        Mutex[T](lock: lk, data: dp)
+        Mutex[T](state: 0u32, data: val)
     }
 
     pub fn lock(self) -> MutexGuard[T] {
-        __mutex_lock(self.lock)
-        MutexGuard[T](lock: self.lock, data: self.data)
+        let lk = __sync_addr_of[u32](self.state)
+        let dp = __sync_addr_of[T](self.data)
+        __mutex_lock(lk)
+        MutexGuard[T](lock: lk, data: dp)
     }
 
     pub fn try_lock(self) -> Option[MutexGuard[T]] {
-        if __mutex_trylock(self.lock) {
-            Some(MutexGuard[T](lock: self.lock, data: self.data))
+        let lk = __sync_addr_of[u32](self.state)
+        if __mutex_trylock(lk) {
+            let dp = __sync_addr_of[T](self.data)
+            Some(MutexGuard[T](lock: lk, data: dp))
         } else {
             None
         }
     }
 
     pub fn into_inner(move self) -> T {
-        let lk = self.lock
-        let dp = self.data
-        self.lock = 0usize
-        self.data = 0usize
-        __mem_forget[Mutex[T]](move self)
+        let dp = __sync_addr_of[T](self.data)
         let val = __mem_read[T](dp, 0usize)
-        __mem_dealloc[T](dp, 1usize)
-        __mutex_free(lk)
+        __mem_forget[Mutex[T]](move self)
         val
     }
 }
 
 impl[T] Drop for Mutex[T] {
-    fn drop(inout self) {
-        if self.data != 0usize {
-            __mem_drop_in_place[T](self.data, 0usize)
-            __mem_dealloc[T](self.data, 1usize)
-            self.data = 0usize
-        }
-        if self.lock != 0usize {
-            __mutex_free(self.lock)
-            self.lock = 0usize
-        }
-    }
+    fn drop(inout self) {}
 }
 
 impl[T] MutexGuard[T] {

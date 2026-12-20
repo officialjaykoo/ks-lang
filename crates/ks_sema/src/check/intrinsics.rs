@@ -124,11 +124,9 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__hash_seed"
             | "__folded_mul_u64"
             | "__thread_join"
-            | "__mutex_new"
             | "__mutex_lock"
             | "__mutex_trylock"
             | "__mutex_unlock"
-            | "__mutex_free"
             | "__rwlock_new"
             | "__rwlock_read"
             | "__rwlock_write"
@@ -903,7 +901,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 vec![(ParamConv::Let, Ty::Usize)],
                 Ty::Unit,
             ),
-            "__mutex_new" => (HirCallee::Builtin(Builtin::MutexNew), vec![], Ty::Usize),
             "__mutex_lock" => (
                 HirCallee::Builtin(Builtin::MutexLock),
                 vec![(ParamConv::Let, Ty::Usize)],
@@ -916,11 +913,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ),
             "__mutex_unlock" => (
                 HirCallee::Builtin(Builtin::MutexUnlock),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
-            "__mutex_free" => (
-                HirCallee::Builtin(Builtin::MutexFree),
                 vec![(ParamConv::Let, Ty::Usize)],
                 Ty::Unit,
             ),

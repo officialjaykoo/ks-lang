@@ -277,3 +277,97 @@ fn main() {}
         "E0024",
     );
 }
+
+#[test]
+fn futex_mutex_high_contention_and_inline_fast_path() {
+    let src = r#"
+fn main() {
+    let mu = Mutex.new(0i64)
+    let mu2 = Mutex.new(0i64)
+    let dropped_list_mu = Mutex.new(List[i64].new())
+
+    {
+        let g = mu.lock()
+        match mu.try_lock() {
+            Some(_) => assert(false),
+            None => {}
+        }
+        let _ = g
+    }
+    match mu.try_lock() {
+        Some(g) => {
+            let _ = g
+        }
+        None => assert(false),
+    }
+
+    thread_scope(fn(s: ThreadScope) {
+        var t: i64 = 0
+        while t < 8 {
+            let tid = t
+            s.spawn(fn[move tid]() {
+                var i: i64 = 0
+                while i < 20000 {
+                    var g = mu.lock()
+                    g.with_mut(fn(inout v) {
+                        v += 1
+                    })
+                    i += 1
+                }
+                var j: i64 = 0
+                while j < 5000 {
+                    var g2 = mu2.lock()
+                    g2.set(g2.get() + 1)
+                    j += 1
+                }
+                var lg = dropped_list_mu.lock()
+                lg.with_mut(fn(inout xs) {
+                    xs.push(tid)
+                })
+            })
+            t += 1
+        }
+    })
+
+    let total1 = mu.into_inner()
+    let total2 = mu2.into_inner()
+    assert(total1 == 160000)
+    assert(total2 == 40000)
+    {
+        let lg = dropped_list_mu.lock()
+        let n = lg.read_with(fn(xs: List[i64]) -> usize { xs.len() })
+        assert(n == 8usize)
+    }
+    BlockingIo.new().println(f"{total1} {total2}".to_string().as_str())
+}
+"#;
+
+    // Verify inline futex fast path + out-of-line slow-path helpers in unoptimized IR.
+    let ast = ks_syntax::parse(src).expect("parse futex mutex test");
+    let hir = ks_sema::check_module(&ast).expect("sema futex mutex test");
+    let unopt_ir =
+        ks_codegen::emit_unoptimized_ir(&hir, "futex_mutex_test").expect("emit unopt IR");
+    assert!(
+        unopt_ir.contains("cmpxchg ptr ") && unopt_ir.contains("i32 0, i32 1 acquire monotonic"),
+        "expected inline cmpxchg 0->1 fast path in IR"
+    );
+    assert!(
+        unopt_ir.contains("atomicrmw xchg ptr ") && unopt_ir.contains("i32 0 release"),
+        "expected inline atomicrmw xchg 0 release fast path in IR"
+    );
+    assert!(
+        unopt_ir.contains("@__ks_mutex_lock_contended("),
+        "expected out-of-line @__ks_mutex_lock_contended helper in IR"
+    );
+    assert!(
+        unopt_ir.contains("@__ks_mutex_wake("),
+        "expected out-of-line @__ks_mutex_wake helper in IR"
+    );
+    assert!(
+        !unopt_ir.contains("@__ks_mutex_new("),
+        "inline Mutex must not emit @__ks_mutex_new heap allocation"
+    );
+
+    let out = run_ks("futex_mutex_contention", src);
+    assert_eq!(out.trim(), "160000 40000");
+}

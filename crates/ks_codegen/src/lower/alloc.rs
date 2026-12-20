@@ -1590,11 +1590,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(p.into()))
             }
             Builtin::ThreadJoin
-            | Builtin::MutexNew
             | Builtin::MutexLock
             | Builtin::MutexTryLock
             | Builtin::MutexUnlock
-            | Builtin::MutexFree
             | Builtin::RwLockNew
             | Builtin::RwLockRead
             | Builtin::RwLockWrite

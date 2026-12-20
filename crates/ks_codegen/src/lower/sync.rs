@@ -1,8 +1,9 @@
+use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::BasicType;
-use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue};
+use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, AtomicOrdering, AtomicRMWBinOp, IntPredicate};
 
 use ks_sema::{Builtin, HirArg, HirExpr, HirExprKind, Ty};
@@ -14,17 +15,237 @@ use crate::CodegenError;
 pub(super) struct SyncFns<'ctx> {
     pub(super) thread_spawn: FunctionValue<'ctx>,
     pub(super) thread_join: FunctionValue<'ctx>,
-    pub(super) mutex_new: FunctionValue<'ctx>,
-    pub(super) mutex_lock: FunctionValue<'ctx>,
-    pub(super) mutex_trylock: FunctionValue<'ctx>,
-    pub(super) mutex_unlock: FunctionValue<'ctx>,
-    pub(super) mutex_free: FunctionValue<'ctx>,
+    pub(super) mutex_lock_contended: FunctionValue<'ctx>,
+    pub(super) mutex_wake: FunctionValue<'ctx>,
     pub(super) rwlock_new: FunctionValue<'ctx>,
     pub(super) rwlock_read: FunctionValue<'ctx>,
     pub(super) rwlock_write: FunctionValue<'ctx>,
     pub(super) rwlock_unlock_read: FunctionValue<'ctx>,
     pub(super) rwlock_unlock_write: FunctionValue<'ctx>,
     pub(super) rwlock_free: FunctionValue<'ctx>,
+}
+
+/// Emits out-of-line `cold noinline nounwind` futex mutex slow-path helpers:
+/// - `__ks_mutex_lock_contended(ptr %p)`: short spin while `state == 1`, then CAS `0->1` or
+///   swap to `2` (locked with waiters) and sleep via platform futex wait until acquired.
+/// - `__ks_mutex_wake(ptr %p)`: wakes one waiting thread.
+fn emit_futex_mutex_helpers<'ctx, FWait, FWake>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+    builder: &Builder<'ctx>,
+    mut emit_wait: FWait,
+    mut emit_wake: FWake,
+) -> Result<(FunctionValue<'ctx>, FunctionValue<'ctx>), CodegenError>
+where
+    FWait: FnMut(&Builder<'ctx>, PointerValue<'ctx>, PointerValue<'ctx>) -> Result<(), CodegenError>,
+    FWake: FnMut(&Builder<'ctx>, PointerValue<'ctx>) -> Result<(), CodegenError>,
+{
+    let ptr_t = ctx.ptr_type(AddressSpace::default());
+    let i32_t = ctx.i32_type();
+    let void_t = ctx.void_type();
+
+    let cold_id = Attribute::get_named_enum_kind_id("cold");
+    let noinline_id = Attribute::get_named_enum_kind_id("noinline");
+    let nounwind_id = Attribute::get_named_enum_kind_id("nounwind");
+    let mark_cold = |f: FunctionValue<'ctx>| {
+        f.add_attribute(AttributeLoc::Function, ctx.create_enum_attribute(cold_id, 0));
+        f.add_attribute(
+            AttributeLoc::Function,
+            ctx.create_enum_attribute(noinline_id, 0),
+        );
+        f.add_attribute(
+            AttributeLoc::Function,
+            ctx.create_enum_attribute(nounwind_id, 0),
+        );
+    };
+
+    #[cfg(target_arch = "x86_64")]
+    let pause_fn = module
+        .get_function("llvm.x86.sse2.pause")
+        .unwrap_or_else(|| {
+            module.add_function("llvm.x86.sse2.pause", void_t.fn_type(&[], false), None)
+        });
+
+    let lock_contended = module.add_function(
+        "__ks_mutex_lock_contended",
+        void_t.fn_type(&[ptr_t.into()], false),
+        Some(Linkage::Private),
+    );
+    mark_cold(lock_contended);
+    {
+        let entry = ctx.append_basic_block(lock_contended, "entry");
+        let spin1_hdr = ctx.append_basic_block(lock_contended, "spin1.hdr");
+        let spin1_body = ctx.append_basic_block(lock_contended, "spin1.body");
+        let spin1_done = ctx.append_basic_block(lock_contended, "spin1.done");
+        let try_acq = ctx.append_basic_block(lock_contended, "try.acq");
+        let wait_loop = ctx.append_basic_block(lock_contended, "wait.loop");
+        let do_swap = ctx.append_basic_block(lock_contended, "do.swap");
+        let do_wait = ctx.append_basic_block(lock_contended, "do.wait");
+        let spin2_hdr = ctx.append_basic_block(lock_contended, "spin2.hdr");
+        let spin2_body = ctx.append_basic_block(lock_contended, "spin2.body");
+        let ret_bb = ctx.append_basic_block(lock_contended, "ret");
+
+        let p = lock_contended.get_nth_param(0).unwrap().into_pointer_value();
+        let c0 = i32_t.const_zero();
+        let c1 = i32_t.const_int(1, false);
+        let c2 = i32_t.const_int(2, false);
+        let c100 = i32_t.const_int(100, false);
+
+        builder.position_at_end(entry);
+        let state_slot = builder.build_alloca(i32_t, "state").map_err(b_err)?;
+        let spin_slot = builder.build_alloca(i32_t, "spin").map_err(b_err)?;
+        let expected_slot = builder.build_alloca(i32_t, "exp2").map_err(b_err)?;
+        builder.build_store(expected_slot, c2).map_err(b_err)?;
+        builder.build_store(spin_slot, c100).map_err(b_err)?;
+        builder.build_unconditional_branch(spin1_hdr).map_err(b_err)?;
+
+        // Initial spin: up to 100 iterations while state == 1 (locked, no waiters).
+        builder.position_at_end(spin1_hdr);
+        let st1 = builder.build_load(i32_t, p, "st1").map_err(b_err)?;
+        let st1_iv = st1.as_instruction_value().unwrap();
+        let _ = st1_iv.set_alignment(4);
+        st1_iv
+            .set_atomic_ordering(AtomicOrdering::Monotonic)
+            .map_err(b_err)?;
+        let st1_val = st1.into_int_value();
+        builder.build_store(state_slot, st1_val).map_err(b_err)?;
+        let is_one1 = builder
+            .build_int_compare(IntPredicate::EQ, st1_val, c1, "is1")
+            .map_err(b_err)?;
+        let rem1 = builder
+            .build_load(i32_t, spin_slot, "rem1")
+            .map_err(b_err)?
+            .into_int_value();
+        let has_spin1 = builder
+            .build_int_compare(IntPredicate::NE, rem1, c0, "hs1")
+            .map_err(b_err)?;
+        let keep1 = builder.build_and(is_one1, has_spin1, "keep1").map_err(b_err)?;
+        builder
+            .build_conditional_branch(keep1, spin1_body, spin1_done)
+            .map_err(b_err)?;
+
+        builder.position_at_end(spin1_body);
+        #[cfg(target_arch = "x86_64")]
+        builder.build_call(pause_fn, &[], "").map_err(b_err)?;
+        let rem1b = builder
+            .build_load(i32_t, spin_slot, "rem1b")
+            .map_err(b_err)?
+            .into_int_value();
+        let next1 = builder.build_int_sub(rem1b, c1, "next1").map_err(b_err)?;
+        builder.build_store(spin_slot, next1).map_err(b_err)?;
+        builder.build_unconditional_branch(spin1_hdr).map_err(b_err)?;
+
+        // If unlocked after spinning, try acquiring as 1 (no waiters yet).
+        builder.position_at_end(spin1_done);
+        let st0 = builder
+            .build_load(i32_t, state_slot, "st0")
+            .map_err(b_err)?
+            .into_int_value();
+        let is_zero = builder
+            .build_int_compare(IntPredicate::EQ, st0, c0, "is0")
+            .map_err(b_err)?;
+        builder
+            .build_conditional_branch(is_zero, try_acq, wait_loop)
+            .map_err(b_err)?;
+
+        builder.position_at_end(try_acq);
+        let cx = builder
+            .build_cmpxchg(p, c0, c1, AtomicOrdering::Acquire, AtomicOrdering::Monotonic)
+            .map_err(b_err)?;
+        let cx_prev = builder.build_extract_value(cx, 0, "cx.p").map_err(b_err)?;
+        let cx_ok = builder
+            .build_extract_value(cx, 1, "cx.ok")
+            .map_err(b_err)?
+            .into_int_value();
+        builder.build_store(state_slot, cx_prev).map_err(b_err)?;
+        builder
+            .build_conditional_branch(cx_ok, ret_bb, wait_loop)
+            .map_err(b_err)?;
+
+        // Contended loop: mark state = 2 (waiters present); if we swapped 0 -> 2, we own it.
+        builder.position_at_end(wait_loop);
+        let st_w = builder
+            .build_load(i32_t, state_slot, "stw")
+            .map_err(b_err)?
+            .into_int_value();
+        let not_two = builder
+            .build_int_compare(IntPredicate::NE, st_w, c2, "ne2")
+            .map_err(b_err)?;
+        builder
+            .build_conditional_branch(not_two, do_swap, do_wait)
+            .map_err(b_err)?;
+
+        builder.position_at_end(do_swap);
+        let old = builder
+            .build_atomicrmw(AtomicRMWBinOp::Xchg, p, c2, AtomicOrdering::Acquire)
+            .map_err(b_err)?;
+        let got = builder
+            .build_int_compare(IntPredicate::EQ, old, c0, "got")
+            .map_err(b_err)?;
+        builder
+            .build_conditional_branch(got, ret_bb, do_wait)
+            .map_err(b_err)?;
+
+        builder.position_at_end(do_wait);
+        emit_wait(builder, p, expected_slot)?;
+        builder.build_store(spin_slot, c100).map_err(b_err)?;
+        builder.build_unconditional_branch(spin2_hdr).map_err(b_err)?;
+
+        // Spin briefly after waking up, then return to wait_loop (always acquiring via xchg 2).
+        builder.position_at_end(spin2_hdr);
+        let st2 = builder.build_load(i32_t, p, "st2").map_err(b_err)?;
+        let st2_iv = st2.as_instruction_value().unwrap();
+        let _ = st2_iv.set_alignment(4);
+        st2_iv
+            .set_atomic_ordering(AtomicOrdering::Monotonic)
+            .map_err(b_err)?;
+        let st2_val = st2.into_int_value();
+        builder.build_store(state_slot, st2_val).map_err(b_err)?;
+        let is_one2 = builder
+            .build_int_compare(IntPredicate::EQ, st2_val, c1, "is1.2")
+            .map_err(b_err)?;
+        let rem2 = builder
+            .build_load(i32_t, spin_slot, "rem2")
+            .map_err(b_err)?
+            .into_int_value();
+        let has_spin2 = builder
+            .build_int_compare(IntPredicate::NE, rem2, c0, "hs2")
+            .map_err(b_err)?;
+        let keep2 = builder.build_and(is_one2, has_spin2, "keep2").map_err(b_err)?;
+        builder
+            .build_conditional_branch(keep2, spin2_body, wait_loop)
+            .map_err(b_err)?;
+
+        builder.position_at_end(spin2_body);
+        #[cfg(target_arch = "x86_64")]
+        builder.build_call(pause_fn, &[], "").map_err(b_err)?;
+        let rem2b = builder
+            .build_load(i32_t, spin_slot, "rem2b")
+            .map_err(b_err)?
+            .into_int_value();
+        let next2 = builder.build_int_sub(rem2b, c1, "next2").map_err(b_err)?;
+        builder.build_store(spin_slot, next2).map_err(b_err)?;
+        builder.build_unconditional_branch(spin2_hdr).map_err(b_err)?;
+
+        builder.position_at_end(ret_bb);
+        builder.build_return(None).map_err(b_err)?;
+    }
+
+    let wake_fn = module.add_function(
+        "__ks_mutex_wake",
+        void_t.fn_type(&[ptr_t.into()], false),
+        Some(Linkage::Private),
+    );
+    mark_cold(wake_fn);
+    {
+        let entry = ctx.append_basic_block(wake_fn, "entry");
+        builder.position_at_end(entry);
+        let p = wake_fn.get_nth_param(0).unwrap().into_pointer_value();
+        emit_wake(builder, p)?;
+        builder.build_return(None).map_err(b_err)?;
+    }
+
+    Ok((lock_contended, wake_fn))
 }
 
 pub(super) fn emit_sync_fns<'ctx>(
@@ -39,12 +260,10 @@ pub(super) fn emit_sync_fns<'ctx>(
     let ptr_t = ctx.ptr_type(AddressSpace::default());
     let i32_t = ctx.i32_type();
     let i64_t = ctx.i64_type();
-    let bool_t = ctx.bool_type();
     let void_t = ctx.void_type();
 
     #[cfg(windows)]
     {
-        let i8_t = ctx.i8_type();
         let create_thread = module.add_function(
             "CreateThread",
             ptr_t.fn_type(
@@ -67,6 +286,19 @@ pub(super) fn emit_sync_fns<'ctx>(
         );
         let close_handle =
             module.add_function("CloseHandle", i32_t.fn_type(&[ptr_t.into()], false), None);
+        let wait_on_address = module.add_function(
+            "WaitOnAddress",
+            i32_t.fn_type(
+                &[ptr_t.into(), ptr_t.into(), i64_t.into(), i32_t.into()],
+                false,
+            ),
+            None,
+        );
+        let wake_by_address_single = module.add_function(
+            "WakeByAddressSingle",
+            void_t.fn_type(&[ptr_t.into()], false),
+            None,
+        );
         let acq_excl = module.add_function(
             "AcquireSRWLockExclusive",
             void_t.fn_type(&[ptr_t.into()], false),
@@ -75,11 +307,6 @@ pub(super) fn emit_sync_fns<'ctx>(
         let rel_excl = module.add_function(
             "ReleaseSRWLockExclusive",
             void_t.fn_type(&[ptr_t.into()], false),
-            None,
-        );
-        let try_excl = module.add_function(
-            "TryAcquireSRWLockExclusive",
-            i8_t.fn_type(&[ptr_t.into()], false),
             None,
         );
         let acq_shared = module.add_function(
@@ -191,33 +418,30 @@ pub(super) fn emit_sync_fns<'ctx>(
                 Ok(f)
             };
 
-        let mutex_new = emit_srw_new("__ks_mutex_new")?;
-        let mutex_lock = emit_void_op("__ks_mutex_lock", acq_excl)?;
-        let mutex_unlock = emit_void_op("__ks_mutex_unlock", rel_excl)?;
-        let mutex_free = emit_void_op("__ks_mutex_free", free)?;
-
-        let mutex_trylock = module.add_function(
-            "__ks_mutex_trylock",
-            bool_t.fn_type(&[i64_t.into()], false),
-            Some(Linkage::Private),
-        );
-        {
-            let entry = ctx.append_basic_block(mutex_trylock, "entry");
-            builder.position_at_end(entry);
-            let pi = mutex_trylock.get_nth_param(0).unwrap().into_int_value();
-            let p = builder.build_int_to_ptr(pi, ptr_t, "lk.p").map_err(b_err)?;
-            let r = builder
-                .build_call(try_excl, &[p.into()], "tl")
-                .map_err(b_err)?
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_int_value();
-            let ok = builder
-                .build_int_compare(IntPredicate::NE, r, i8_t.const_zero(), "tl.ok")
+        let (mutex_lock_contended, mutex_wake) = emit_futex_mutex_helpers(
+            ctx,
+            module,
+            builder,
+            |b, p, expected_slot| {
+                b.build_call(
+                    wait_on_address,
+                    &[
+                        p.into(),
+                        expected_slot.into(),
+                        i64_t.const_int(4, false).into(),
+                        i32_t.const_int(0xFFFF_FFFFu64, false).into(),
+                    ],
+                    "",
+                )
                 .map_err(b_err)?;
-            builder.build_return(Some(&ok)).map_err(b_err)?;
-        }
+                Ok(())
+            },
+            |b, p| {
+                b.build_call(wake_by_address_single, &[p.into()], "")
+                    .map_err(b_err)?;
+                Ok(())
+            },
+        )?;
 
         let rwlock_new = emit_srw_new("__ks_rwlock_new")?;
         let rwlock_read = emit_void_op("__ks_rwlock_read", acq_shared)?;
@@ -229,11 +453,8 @@ pub(super) fn emit_sync_fns<'ctx>(
         Ok(SyncFns {
             thread_spawn,
             thread_join,
-            mutex_new,
-            mutex_lock,
-            mutex_trylock,
-            mutex_unlock,
-            mutex_free,
+            mutex_lock_contended,
+            mutex_wake,
             rwlock_new,
             rwlock_read,
             rwlock_write,
@@ -255,29 +476,9 @@ pub(super) fn emit_sync_fns<'ctx>(
             i32_t.fn_type(&[i64_t.into(), ptr_t.into()], false),
             None,
         );
-        let pm_init = module.add_function(
-            "pthread_mutex_init",
-            i32_t.fn_type(&[ptr_t.into(), ptr_t.into()], false),
-            None,
-        );
-        let pm_lock = module.add_function(
-            "pthread_mutex_lock",
-            i32_t.fn_type(&[ptr_t.into()], false),
-            None,
-        );
-        let pm_trylock = module.add_function(
-            "pthread_mutex_trylock",
-            i32_t.fn_type(&[ptr_t.into()], false),
-            None,
-        );
-        let pm_unlock = module.add_function(
-            "pthread_mutex_unlock",
-            i32_t.fn_type(&[ptr_t.into()], false),
-            None,
-        );
-        let pm_destroy = module.add_function(
-            "pthread_mutex_destroy",
-            i32_t.fn_type(&[ptr_t.into()], false),
+        let syscall_fn = module.add_function(
+            "syscall",
+            i64_t.fn_type(&[i64_t.into()], true),
             None,
         );
         let rw_init = module.add_function(
@@ -420,33 +621,47 @@ pub(super) fn emit_sync_fns<'ctx>(
             Ok(f)
         };
 
-        let mutex_new = emit_pthread_new("__ks_mutex_new", pm_init)?;
-        let mutex_lock = emit_pthread_void("__ks_mutex_lock", pm_lock)?;
-        let mutex_unlock = emit_pthread_void("__ks_mutex_unlock", pm_unlock)?;
-        let mutex_free = emit_pthread_free("__ks_mutex_free", pm_destroy)?;
+        #[cfg(target_arch = "x86_64")]
+        const SYS_FUTEX: u64 = 202;
+        #[cfg(target_arch = "aarch64")]
+        const SYS_FUTEX: u64 = 98;
+        const FUTEX_WAIT_PRIVATE: u64 = 128;
+        const FUTEX_WAKE_PRIVATE: u64 = 129;
 
-        let mutex_trylock = module.add_function(
-            "__ks_mutex_trylock",
-            bool_t.fn_type(&[i64_t.into()], false),
-            Some(Linkage::Private),
-        );
-        {
-            let entry = ctx.append_basic_block(mutex_trylock, "entry");
-            builder.position_at_end(entry);
-            let pi = mutex_trylock.get_nth_param(0).unwrap().into_int_value();
-            let p = builder.build_int_to_ptr(pi, ptr_t, "lk.p").map_err(b_err)?;
-            let rc = builder
-                .build_call(pm_trylock, &[p.into()], "tl")
-                .map_err(b_err)?
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_int_value();
-            let ok = builder
-                .build_int_compare(IntPredicate::EQ, rc, i32_t.const_zero(), "tl.ok")
+        let (mutex_lock_contended, mutex_wake) = emit_futex_mutex_helpers(
+            ctx,
+            module,
+            builder,
+            |b, p, _expected_slot| {
+                b.build_call(
+                    syscall_fn,
+                    &[
+                        i64_t.const_int(SYS_FUTEX, false).into(),
+                        p.into(),
+                        i64_t.const_int(FUTEX_WAIT_PRIVATE, false).into(),
+                        i64_t.const_int(2, false).into(),
+                        ptr_t.const_null().into(),
+                    ],
+                    "",
+                )
                 .map_err(b_err)?;
-            builder.build_return(Some(&ok)).map_err(b_err)?;
-        }
+                Ok(())
+            },
+            |b, p| {
+                b.build_call(
+                    syscall_fn,
+                    &[
+                        i64_t.const_int(SYS_FUTEX, false).into(),
+                        p.into(),
+                        i64_t.const_int(FUTEX_WAKE_PRIVATE, false).into(),
+                        i64_t.const_int(1, false).into(),
+                    ],
+                    "",
+                )
+                .map_err(b_err)?;
+                Ok(())
+            },
+        )?;
 
         let rwlock_new = emit_pthread_new("__ks_rwlock_new", rw_init)?;
         let rwlock_read = emit_pthread_void("__ks_rwlock_read", rw_rdlock)?;
@@ -458,11 +673,8 @@ pub(super) fn emit_sync_fns<'ctx>(
         Ok(SyncFns {
             thread_spawn,
             thread_join,
-            mutex_new,
-            mutex_lock,
-            mutex_trylock,
-            mutex_unlock,
-            mutex_free,
+            mutex_lock_contended,
+            mutex_wake,
             rwlock_new,
             rwlock_read,
             rwlock_write,
@@ -751,44 +963,106 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 Ok(None)
             }
-            Builtin::MutexNew => {
-                let c = self
-                    .builder
-                    .build_call(self.sync_fns.mutex_new, &[], "mn")
-                    .map_err(b_err)?;
-                Ok(c.try_as_basic_value().basic())
-            }
             Builtin::MutexLock => {
                 let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap();
-                self.builder
-                    .build_call(self.sync_fns.mutex_lock, &[v.into()], "")
+                let lk = self.lower_expr(e)?.unwrap().into_int_value();
+                let p = self
+                    .builder
+                    .build_int_to_ptr(lk, ptr_t, "ml.p")
                     .map_err(b_err)?;
+                let pair = self
+                    .builder
+                    .build_cmpxchg(
+                        p,
+                        i32_t.const_zero(),
+                        i32_t.const_int(1, false),
+                        AtomicOrdering::Acquire,
+                        AtomicOrdering::Monotonic,
+                    )
+                    .map_err(b_err)?;
+                let ok = self
+                    .builder
+                    .build_extract_value(pair, 1, "ml.ok")
+                    .map_err(b_err)?
+                    .into_int_value();
+                let fn_val = self.current_fn();
+                let slow_bb = self.ctx.append_basic_block(fn_val, "ml.slow");
+                let done_bb = self.ctx.append_basic_block(fn_val, "ml.done");
+                self.builder
+                    .build_conditional_branch(ok, done_bb, slow_bb)
+                    .map_err(b_err)?;
+                self.builder.position_at_end(slow_bb);
+                self.builder
+                    .build_call(self.sync_fns.mutex_lock_contended, &[p.into()], "")
+                    .map_err(b_err)?;
+                self.builder
+                    .build_unconditional_branch(done_bb)
+                    .map_err(b_err)?;
+                self.builder.position_at_end(done_bb);
                 Ok(None)
             }
             Builtin::MutexTryLock => {
                 let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap();
-                let c = self
+                let lk = self.lower_expr(e)?.unwrap().into_int_value();
+                let p = self
                     .builder
-                    .build_call(self.sync_fns.mutex_trylock, &[v.into()], "mtl")
+                    .build_int_to_ptr(lk, ptr_t, "mtl.p")
                     .map_err(b_err)?;
-                Ok(c.try_as_basic_value().basic())
+                let pair = self
+                    .builder
+                    .build_cmpxchg(
+                        p,
+                        i32_t.const_zero(),
+                        i32_t.const_int(1, false),
+                        AtomicOrdering::Acquire,
+                        AtomicOrdering::Monotonic,
+                    )
+                    .map_err(b_err)?;
+                let ok = self
+                    .builder
+                    .build_extract_value(pair, 1, "mtl.ok")
+                    .map_err(b_err)?;
+                Ok(Some(ok))
             }
             Builtin::MutexUnlock => {
                 let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap();
-                self.builder
-                    .build_call(self.sync_fns.mutex_unlock, &[v.into()], "")
+                let lk = self.lower_expr(e)?.unwrap().into_int_value();
+                let p = self
+                    .builder
+                    .build_int_to_ptr(lk, ptr_t, "mu.p")
                     .map_err(b_err)?;
-                Ok(None)
-            }
-            Builtin::MutexFree => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap();
-                self.builder
-                    .build_call(self.sync_fns.mutex_free, &[v.into()], "")
+                let old = self
+                    .builder
+                    .build_atomicrmw(
+                        AtomicRMWBinOp::Xchg,
+                        p,
+                        i32_t.const_zero(),
+                        AtomicOrdering::Release,
+                    )
                     .map_err(b_err)?;
+                let has_waiters = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        old,
+                        i32_t.const_int(2, false),
+                        "mu.w",
+                    )
+                    .map_err(b_err)?;
+                let fn_val = self.current_fn();
+                let wake_bb = self.ctx.append_basic_block(fn_val, "mu.wake");
+                let done_bb = self.ctx.append_basic_block(fn_val, "mu.done");
+                self.builder
+                    .build_conditional_branch(has_waiters, wake_bb, done_bb)
+                    .map_err(b_err)?;
+                self.builder.position_at_end(wake_bb);
+                self.builder
+                    .build_call(self.sync_fns.mutex_wake, &[p.into()], "")
+                    .map_err(b_err)?;
+                self.builder
+                    .build_unconditional_branch(done_bb)
+                    .map_err(b_err)?;
+                self.builder.position_at_end(done_bb);
                 Ok(None)
             }
             Builtin::RwLockNew => {

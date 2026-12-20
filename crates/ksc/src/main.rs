@@ -412,6 +412,10 @@ fn link(obj: &Path, exe: &Path, link_opts: &LinkOpts) -> Result<(), String> {
     for lib in &link_opts.libs {
         cmd.arg(format!("-l{lib}"));
     }
+    #[cfg(windows)]
+    {
+        cmd.arg("-lsynchronization");
+    }
     #[cfg(not(windows))]
     {
         cmd.arg("-lpthread");
