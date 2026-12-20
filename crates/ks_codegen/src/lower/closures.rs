@@ -150,12 +150,49 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         for arg in args {
             if arg.ty.is_aggregate() {
                 param_tys.push(ptr_t.into());
-                if let HirExprKind::Place(p) = &arg.kind {
+                let is_soa_whole_elem = matches!(
+                    &arg.kind,
+                    HirExprKind::Place(ks_sema::HirPlace {
+                        kind: ks_sema::HirPlaceKind::Index { base, .. },
+                        ..
+                    }) if matches!(base.ty, Ty::Struct(sid) if self.hir.structs[sid].soa_elem.is_some())
+                );
+                if let HirExprKind::Place(p) = &arg.kind && !is_soa_whole_elem {
                     let p_ptr = self.lower_place_ptr(p)?;
                     llvm_args.push(p_ptr.into());
                 } else {
                     let tmp = self.build_entry_alloca_for_ty(&arg.ty, "bf.arg")?;
+                    let needs_tmp_drop = !is_soa_whole_elem && self.hir.ty_needs_drop(&arg.ty);
+                    let flag_ptr = if needs_tmp_drop {
+                        let fn_val = self.current_fn();
+                        let entry = fn_val.get_first_basic_block().unwrap();
+                        let tmp_b = self.ctx.create_builder();
+                        if let Some(first_inst) = entry.get_first_instruction() {
+                            tmp_b.position_before(&first_inst);
+                        } else {
+                            tmp_b.position_at_end(entry);
+                        }
+                        let fp = tmp_b
+                            .build_alloca(self.ctx.bool_type(), "bf.arg.live")
+                            .map_err(b_err)?;
+                        tmp_b
+                            .build_store(fp, self.ctx.bool_type().const_zero())
+                            .map_err(b_err)?;
+                        Some(fp)
+                    } else {
+                        None
+                    };
                     self.lower_expr_into(arg, tmp)?;
+                    if let Some(fp) = flag_ptr
+                        && let Some(frame) = self.scope_stack.last_mut()
+                    {
+                        self.builder
+                            .build_store(fp, self.ctx.bool_type().const_int(1, false))
+                            .map_err(b_err)?;
+                        frame
+                            .cleanups
+                            .push(super::CleanupItem::DropTemp(tmp, fp, arg.ty.clone()));
+                    }
                     llvm_args.push(tmp.into());
                 }
             } else {

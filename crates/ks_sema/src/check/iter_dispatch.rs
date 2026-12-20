@@ -247,10 +247,29 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let (act_p, act_r): (Vec<Ty>, Ty) = match actual {
             Ty::Closure(cid) => {
                 let c = &self.mono.closures[*cid];
+                if self.mono.fn_sigs[c.call_fn_id].params[1..]
+                    .iter()
+                    .any(|(conv, _)| *conv == ks_syntax::ParamConv::Inout)
+                {
+                    return Err(err(
+                        "callable with `inout` parameter cannot be passed where `fn(...)` is expected",
+                        span,
+                    ));
+                }
                 (c.params.clone(), c.ret_ty.clone())
             }
             Ty::FnItem(fid) => {
                 let sig = &self.mono.fn_sigs[*fid];
+                if sig
+                    .params
+                    .iter()
+                    .any(|(conv, _)| *conv == ks_syntax::ParamConv::Inout)
+                {
+                    return Err(err(
+                        "function with `inout` parameter cannot be passed where `fn(...)` is expected",
+                        span,
+                    ));
+                }
                 (
                     sig.params.iter().map(|(_, t)| t.clone()).collect(),
                     sig.ret_ty.clone(),
@@ -412,6 +431,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let other = self.check_expr(&args[0].expr, None)?;
                 let other = self.consume_if_non_copy(other)?;
                 let other_ty = other.ty.clone();
+                if !self.mono.implements_trait(&iter_trait, &other_ty) {
+                    return Err(err(
+                        format!(
+                            "type `{}` does not implement trait `Iter` (required by `Iter.zip`)",
+                            other_ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        args[0].span,
+                    ));
+                }
                 let sid = self.mono.instantiate_struct(
                     PRELUDE_MOD,
                     "ZipAdapter",
@@ -430,6 +458,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             "take" => {
                 expect_arity(1)?;
                 let n = self.check_expr(&args[0].expr, Some(&Ty::Usize))?;
+                if n.ty != Ty::Usize {
+                    return Err(err(
+                        format!(
+                            "`Iter.take` expects `usize`, found `{}`",
+                            n.ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        args[0].span,
+                    ));
+                }
                 let sid = self.mono.instantiate_struct(
                     PRELUDE_MOD,
                     "TakeAdapter",
@@ -448,6 +485,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             "skip" => {
                 expect_arity(1)?;
                 let n = self.check_expr(&args[0].expr, Some(&Ty::Usize))?;
+                if n.ty != Ty::Usize {
+                    return Err(err(
+                        format!(
+                            "`Iter.skip` expects `usize`, found `{}`",
+                            n.ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        args[0].span,
+                    ));
+                }
                 let sid = self.mono.instantiate_struct(
                     PRELUDE_MOD,
                     "SkipAdapter",
@@ -468,6 +514,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let other = self.check_expr(&args[0].expr, None)?;
                 let other = self.consume_if_non_copy(other)?;
                 let other_ty = other.ty.clone();
+                if !self.mono.implements_trait(&iter_trait, &other_ty) {
+                    return Err(err(
+                        format!(
+                            "type `{}` does not implement trait `Iter` (required by `Iter.chain`)",
+                            other_ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        args[0].span,
+                    ));
+                }
+                let other_item = self.mono.resolve_assoc_type(&other_ty, "Item", args[0].span)?;
+                if other_item != item_ty {
+                    return Err(err(
+                        format!(
+                            "`Iter.chain` item type mismatch: expected `{}`, found `{}`",
+                            item_ty.display(&self.mono.structs, &self.mono.enums),
+                            other_item.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        args[0].span,
+                    ));
+                }
                 let sid = self.mono.instantiate_struct(
                     PRELUDE_MOD,
                     "ChainAdapter",
@@ -681,18 +747,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             body,
         } = &expr.kind
         {
+            if params.iter().any(|p| p.is_inout) {
+                return Err(err(
+                    "iterator adapter closure cannot have `inout` parameters",
+                    span,
+                ));
+            }
             let exp = Ty::FnSig {
                 params: param_tys.to_vec(),
                 ret: Box::new(ret_ty.cloned().unwrap_or(Ty::Unit)),
             };
             // If ret_ty is None (e.g. `map`), don't force `Unit` return type!
             if ret_ty.is_none() {
-                let mut annotated_params = params.clone();
-                for (i, p) in annotated_params.iter_mut().enumerate() {
-                    if p.ty.is_none() && i < param_tys.len() {
-                        // Pass via expected params while leaving ret unconstrained
-                    }
-                }
                 return self.check_closure_with_param_hints(
                     captures,
                     params,
@@ -706,7 +772,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_closure(captures, params, ret_ast.as_ref(), body, Some(&exp), span);
         }
         let e = self.check_expr(expr, None)?;
-        self.consume_if_non_copy(e)
+        let e = self.consume_if_non_copy(e)?;
+        let exp = Ty::FnSig {
+            params: param_tys.to_vec(),
+            ret: Box::new(ret_ty.cloned().unwrap_or_else(|| {
+                self.callable_ret_ty(&e.ty, span).unwrap_or(Ty::Unit)
+            })),
+        };
+        self.verify_callable_matches(&e.ty, &exp, span)?;
+        Ok(e)
     }
 
     fn callable_ret_ty(&self, ty: &Ty, span: Span) -> Result<Ty, SemaError> {

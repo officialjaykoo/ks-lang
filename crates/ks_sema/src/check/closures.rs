@@ -791,6 +791,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 arg_expr.span,
             ));
         }
+        if self.mono.fn_sigs[c.call_fn_id].params[1..]
+            .iter()
+            .any(|(conv, _)| *conv == ParamConv::Inout)
+        {
+            return Err(err(
+                "escaping `Box[fn(..)]` closure cannot have `inout` parameters",
+                arg_expr.span,
+            ));
+        }
         let boxed_ty = Ty::BoxedFn {
             params: c.params.clone(),
             ret: Box::new(c.ret_ty.clone()),
@@ -985,7 +994,30 @@ fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Ve
             inner.insert(var.clone());
             collect_free_vars_block(body, &mut inner, out);
         }
-        ExprKind::ParFor { idx_var, var, body, .. } => {
+        ExprKind::ParFor {
+            idx_var,
+            var,
+            iter,
+            grain,
+            reduce,
+            body,
+        } => {
+            match iter {
+                ks_syntax::ParIter::Range { start, end } => {
+                    collect_free_vars_expr(start, bound, out);
+                    collect_free_vars_expr(end, bound, out);
+                }
+                ks_syntax::ParIter::Slice(s) => collect_free_vars_expr(s, bound, out),
+            }
+            if let Some(g) = grain {
+                collect_free_vars_expr(g, bound, out);
+            }
+            if let Some(r) = reduce {
+                collect_free_vars_expr(&r.init, bound, out);
+                if let ks_syntax::ParReduceOp::Custom(f) = &r.op {
+                    collect_free_vars_expr(f, bound, out);
+                }
+            }
             let mut inner = bound.clone();
             if let Some(iv) = idx_var {
                 inner.insert(iv.clone());
