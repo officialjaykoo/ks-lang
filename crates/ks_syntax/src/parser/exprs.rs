@@ -67,7 +67,25 @@ impl Parser {
                         span,
                     })
                 } else {
-                    let (name, _) = self.expect_ident()?;
+                    let (name, name_span) = self.expect_ident()?;
+                    if !mutable
+                        && name == "mut"
+                        && !matches!(self.peek().kind, TokenKind::Colon | TokenKind::Eq)
+                    {
+                        let kw_span = start.merge(name_span);
+                        return Err(ParseError {
+                            code: "E0039",
+                            message: "Rust `let mut` is written `var` in KS-Lang".into(),
+                            hint: Some("replace `let mut` with `var`".into()),
+                            span: kw_span,
+                            fixes: vec![crate::diag::Fix::single(
+                                "replace `let mut` with `var`",
+                                crate::diag::Applicability::MachineApplicable,
+                                kw_span,
+                                "var",
+                            )],
+                        });
+                    }
                     let ty = if self.eat(&TokenKind::Colon) {
                         Some(self.parse_type_expr()?)
                     } else {
@@ -621,6 +639,30 @@ impl Parser {
                 None
             };
             let mark = if self.eat(&TokenKind::Amp) {
+                if let TokenKind::Ident(s) = &self.peek().kind
+                    && s == "mut"
+                    && matches!(
+                        self.peek_at(1).kind,
+                        TokenKind::Ident(_) | TokenKind::LParen | TokenKind::Star
+                    )
+                {
+                    let amp_span = self.tokens[self.pos - 1].span;
+                    let mut_span = self.peek().span;
+                    let next_span = self.peek_at(1).span;
+                    let remove_span = Span::new(mut_span.start, next_span.start);
+                    return Err(ParseError {
+                        code: "E0039",
+                        message: "Rust `&mut` call-site marker is written `&` in KS-Lang".into(),
+                        hint: Some("replace `&mut x` with `&x` for `inout` arguments".into()),
+                        span: amp_span.merge(mut_span),
+                        fixes: vec![crate::diag::Fix::single(
+                            "replace `&mut ` with `&`",
+                            crate::diag::Applicability::MachineApplicable,
+                            remove_span,
+                            "",
+                        )],
+                    });
+                }
                 ArgMark::Inout
             } else if self.eat(&TokenKind::Move) {
                 ArgMark::Move
@@ -749,6 +791,48 @@ impl Parser {
                     span,
                 };
             } else {
+                self.check_rust_double_colon()?;
+                if matches!(self.peek().kind, TokenKind::Bang)
+                    && matches!(self.peek_at(1).kind, TokenKind::LParen | TokenKind::LBracket)
+                    && let ExprKind::Ident(ref name) = expr.kind
+                {
+                    let bang_span = self.peek().span;
+                    let full = expr.span.merge(bang_span);
+                    let (hint, fixes) = match name.as_str() {
+                        "println" | "print" => (
+                            "use `io.println(...)` / `io.print(...)` (or `f\"...\"` for formatting)".to_string(),
+                            Vec::new(),
+                        ),
+                        "format" => (
+                            "use an f-string `f\"...\"` instead of `format!(...)`".to_string(),
+                            Vec::new(),
+                        ),
+                        "vec" => (
+                            "use `List[T].new()` with `.push(...)` or `List[T].filled(n, val)`".to_string(),
+                            Vec::new(),
+                        ),
+                        "assert" if matches!(self.peek_at(1).kind, TokenKind::LParen) => (
+                            "use `assert(...)` without `!`".to_string(),
+                            vec![crate::diag::Fix::single(
+                                "remove `!` from `assert!`",
+                                crate::diag::Applicability::MachineApplicable,
+                                bang_span,
+                                "",
+                            )],
+                        ),
+                        _ => (
+                            "KS-Lang uses functions, `comptime`, and `f\"...\"` strings instead of `!` macros".to_string(),
+                            Vec::new(),
+                        ),
+                    };
+                    return Err(ParseError {
+                        code: "E0039",
+                        message: format!("Rust macro `{name}!` is not used in KS-Lang"),
+                        hint: Some(hint),
+                        span: full,
+                        fixes,
+                    });
+                }
                 break;
             }
         }
@@ -896,25 +980,99 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.bump();
+                let is_pascal = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
                 let mut type_args = Vec::new();
                 let mut end = tok.span;
                 // Check for explicit generic type arguments:
                 // - PascalCase type name followed by `[...]` (e.g. `Pair[i64, f64](...)`, `Option[i64].None`)
                 // - lowercase fn name followed by `[...](...)` (e.g. `id[i64](42)`)
                 if matches!(self.peek().kind, TokenKind::LBracket) {
-                    let is_pascal = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
                     let saved_pos = self.pos;
                     self.bump(); // consume `[`
-                    if let Ok((parsed_args, rbracket_span)) = self.parse_type_arg_list() {
-                        let followed_by_call = matches!(self.peek().kind, TokenKind::LParen);
-                        if is_pascal || followed_by_call {
-                            type_args = parsed_args;
-                            end = rbracket_span;
-                        } else {
+                    match self.parse_type_arg_list() {
+                        Ok((parsed_args, rbracket_span)) => {
+                            let followed_by_call = matches!(self.peek().kind, TokenKind::LParen);
+                            if is_pascal || followed_by_call {
+                                type_args = parsed_args;
+                                end = rbracket_span;
+                            } else {
+                                self.pos = saved_pos;
+                            }
+                        }
+                        Err(e) if is_pascal && e.code == "E0039" => return Err(e),
+                        Err(_) => {
                             self.pos = saved_pos;
                         }
-                    } else {
-                        self.pos = saved_pos;
+                    }
+                } else if is_pascal
+                    && let Some(e) = self.rust_angle_generics_error(self.pos, true)
+                {
+                    return Err(e);
+                }
+                if is_pascal && matches!(self.peek().kind, TokenKind::LBrace) {
+                    let mut look = 1usize;
+                    while matches!(self.peek_at(look).kind, TokenKind::Nl) {
+                        look += 1;
+                    }
+                    if matches!(self.peek_at(look).kind, TokenKind::Ident(_))
+                        && matches!(self.peek_at(look + 1).kind, TokenKind::Colon)
+                    {
+                        let lbrace_span = self.bump().span;
+                        self.skip_newlines();
+                        let mut ok_pairs = true;
+                        let mut field_count = 0usize;
+                        while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                            if self.expect_ident().is_err()
+                                || self.expect(TokenKind::Colon, "`:`").is_err()
+                                || self.parse_expr().is_err()
+                            {
+                                ok_pairs = false;
+                                break;
+                            }
+                            field_count += 1;
+                            if !self.eat(&TokenKind::Comma) {
+                                self.skip_newlines();
+                                break;
+                            }
+                            self.skip_newlines();
+                        }
+                        let rbrace_span = if ok_pairs && matches!(self.peek().kind, TokenKind::RBrace) {
+                            Some(self.bump().span)
+                        } else {
+                            None
+                        };
+                        let (full_span, fixes) = if let Some(rb) = rbrace_span
+                            && field_count > 0
+                        {
+                            (
+                                tok.span.merge(rb),
+                                vec![crate::diag::Fix {
+                                    label: format!("use parentheses for struct literal `{name}(...)`"),
+                                    applicability: crate::diag::Applicability::MachineApplicable,
+                                    edits: vec![
+                                        crate::diag::TextEdit {
+                                            span: lbrace_span,
+                                            replacement: "(".into(),
+                                            label: "replace `{` with `(`".into(),
+                                        },
+                                        crate::diag::TextEdit {
+                                            span: rb,
+                                            replacement: ")".into(),
+                                            label: "replace `}` with `)`".into(),
+                                        },
+                                    ],
+                                }],
+                            )
+                        } else {
+                            (tok.span.merge(lbrace_span), Vec::new())
+                        };
+                        return Err(ParseError {
+                            code: "E0039",
+                            message: format!("Rust braced struct literal `{name} {{ ... }}` uses parentheses in KS-Lang"),
+                            hint: Some(format!("write `{name}(field: value)` instead of `{name} {{ field: value }}`")),
+                            span: full_span,
+                            fixes,
+                        });
                     }
                 }
                 if self.eat(&TokenKind::LParen) {
@@ -968,6 +1126,13 @@ impl Parser {
                     })
                 }
             }
+            TokenKind::Pipe | TokenKind::OrOr => Err(ParseError {
+                code: "E0039",
+                message: "Rust pipe closure syntax `|...|` is not used in KS-Lang".into(),
+                hint: Some("use `fn(x: T) -> R => expr` (or `fn(x: T) -> R { ... }`) for closures".into()),
+                span: tok.span,
+                fixes: Vec::new(),
+            }),
             _ => Err(ParseError {
                 code: "E0002",
                 message: format!("expected expression, found `{:?}`", tok.kind),

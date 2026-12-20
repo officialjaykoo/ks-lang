@@ -11,4 +11,6 @@ pub use check::{
     SemaError, SemaTimings, SourceModule,
 };
 pub use hir::*;
-pub use loader::{into_source_modules, load_program, LoadError, LoadedFile};
+pub use loader::{
+    into_source_modules, load_program, load_program_with_overrides, LoadError, LoadedFile,
+};

@@ -113,6 +113,7 @@ impl Parser {
             }
             TokenKind::Ident(first) => {
                 self.bump();
+                self.check_rust_double_colon()?;
                 let mut end = tok.span;
                 let (qualifier, name) = if self.eat(&TokenKind::Dot) {
                     let (second, s_span) = self.expect_ident()?;
@@ -121,6 +122,9 @@ impl Parser {
                 } else {
                     (None, first)
                 };
+                if let Some(e) = self.rust_angle_generics_error(self.pos, false) {
+                    return Err(e);
+                }
                 let mut args = Vec::new();
                 if self.eat(&TokenKind::LBracket) {
                     let (parsed_args, rbracket_span) = self.parse_type_arg_list()?;
@@ -188,7 +192,14 @@ impl Parser {
                 | TokenKind::Comptime => {
                     args.push(TypeArg::ConstExpr(self.parse_expr()?));
                 }
-                TokenKind::Ident(_) if next_is_expr_op => {
+                TokenKind::Ident(ref name) if next_is_expr_op => {
+                    let is_pascal = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+                    if is_pascal
+                        && matches!(self.peek_at(1).kind, TokenKind::Lt)
+                        && let Some(e) = self.rust_angle_generics_error(self.pos + 1, false)
+                    {
+                        return Err(e);
+                    }
                     args.push(TypeArg::ConstExpr(self.parse_expr()?));
                 }
                 _ => {

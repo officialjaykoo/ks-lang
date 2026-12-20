@@ -100,7 +100,11 @@ impl Parser {
                 let mut path = Vec::new();
                 let (first, mut end) = self.expect_ident()?;
                 path.push(first);
-                while self.eat(&TokenKind::Dot) {
+                loop {
+                    self.check_rust_double_colon()?;
+                    if !self.eat(&TokenKind::Dot) {
+                        break;
+                    }
                     let (seg, s) = self.expect_ident()?;
                     path.push(seg);
                     end = s;
@@ -125,6 +129,21 @@ impl Parser {
                     let end = b.span;
                     (ItemKind::ComptimeBlock(b), end)
                 }
+            }
+            TokenKind::Ident(s) if s == "struct" => {
+                let sp = self.peek().span;
+                return Err(ParseError {
+                    code: "E0039",
+                    message: "Rust `struct` is written `type` in KS-Lang".into(),
+                    hint: Some("replace `struct` with `type`".into()),
+                    span: sp,
+                    fixes: vec![crate::diag::Fix::single(
+                        "replace `struct` with `type`",
+                        crate::diag::Applicability::MachineApplicable,
+                        sp,
+                        "type",
+                    )],
+                });
             }
             other => {
                 return Err(ParseError {

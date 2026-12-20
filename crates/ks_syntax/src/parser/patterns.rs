@@ -76,6 +76,7 @@ impl Parser {
                         span: tok.span,
                     });
                 }
+                self.check_rust_double_colon()?;
                 let mut end = tok.span;
                 // Support `mod.Shape.Circle(r)`, `Shape.Circle(r)`, or `Some(x)` / `None`
                 let (mod_name, enum_name, variant) = if self.eat(&TokenKind::Dot) {

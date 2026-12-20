@@ -28,6 +28,14 @@ pub struct LoadError {
 /// parent directory. One `.ks` file = one module (`use foo` -> `foo.ks` or `foo/mod.ks`;
 /// `use foo.Item` -> loads `foo.ks` and imports `Item` during sema).
 pub fn load_program(root_file: &Path) -> Result<Vec<LoadedFile>, LoadError> {
+    load_program_with_overrides(root_file, &HashMap::new())
+}
+
+/// Same as [`load_program`], but reads any path present in `overrides` from memory instead of disk.
+pub fn load_program_with_overrides(
+    root_file: &Path,
+    overrides: &HashMap<PathBuf, String>,
+) -> Result<Vec<LoadedFile>, LoadError> {
     let root_dir = root_file
         .parent()
         .unwrap_or_else(|| Path::new("."))
@@ -46,15 +54,19 @@ pub fn load_program(root_file: &Path) -> Result<Vec<LoadedFile>, LoadError> {
     queue.push_back((root_name, root_file.to_path_buf()));
 
     while let Some((mod_name, path)) = queue.pop_front() {
-        let src = std::fs::read_to_string(&path).map_err(|e| LoadError {
-            code: "E0020",
-            file_path: path.to_string_lossy().into_owned(),
-            src: None,
-            span: None,
-            hint: None,
-            message: format!("reading {}: {e}", path.display()),
-            fixes: Vec::new(),
-        })?;
+        let src = if let Some(overridden) = overrides.get(&path) {
+            overridden.clone()
+        } else {
+            std::fs::read_to_string(&path).map_err(|e| LoadError {
+                code: "E0020",
+                file_path: path.to_string_lossy().into_owned(),
+                src: None,
+                span: None,
+                hint: None,
+                message: format!("reading {}: {e}", path.display()),
+                fixes: Vec::new(),
+            })?
+        };
         let ast = ks_syntax::parse(&src).map_err(|e| LoadError {
             code: e.code,
             file_path: path.to_string_lossy().into_owned(),

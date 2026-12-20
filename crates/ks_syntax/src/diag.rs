@@ -133,6 +133,7 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0036", "Vector loop (`vector for`) cannot be vectorized"),
     error_entry!("E0037", "Invalid `@soa` attribute or contiguous view"),
     error_entry!("E0038", "Conflicting extern declaration"),
+    error_entry!("E0039", "Rust syntax habit in KS-Lang"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

@@ -76,7 +76,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             } else {
                 return Err(err(
                     format!(
-                        "cannot infer type of closure parameter `{}`; add a type annotation",
+                        "closure parameter `{}` requires a type annotation in KS-Lang",
                         p.name
                     ),
                     p.span,
