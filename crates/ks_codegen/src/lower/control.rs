@@ -62,7 +62,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     && self.hir.ty_needs_drop(&e.ty)
                     && let Some(v) = val
                 {
-                    let tmp = self.build_entry_alloca(self.lower_ty(&e.ty), "discard.tmp")?;
+                    let tmp = self.build_entry_alloca_for_ty(&e.ty, "discard.tmp")?;
                     self.builder.build_store(tmp, v).map_err(b_err)?;
                     self.emit_drop_in_place(tmp, &e.ty)?;
                 }
@@ -107,9 +107,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     if self.hir.ty_needs_drop(fty) {
                         self.emit_drop_in_place(fptr, fty)?;
                     }
+                    let llvm_fi = self.struct_field_indices[elem_sid][fi];
                     let fv = self
                         .builder
-                        .build_extract_value(sv, fi as u32, "soa.ext")
+                        .build_extract_value(sv, llvm_fi, "soa.ext")
                         .map_err(b_err)?;
                     let st = self.builder.build_store(fptr, fv).map_err(b_err)?;
                     if let HirPlaceKind::Local(lid) = list_place.kind
@@ -722,7 +723,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let merge_bb = self.ctx.append_basic_block(fn_val, "if.merge");
 
         let result_slot = if *expr_ty != Ty::Unit {
-            Some(self.build_entry_alloca(self.lower_ty(expr_ty), "if.res")?)
+            Some(self.build_entry_alloca_for_ty(expr_ty, "if.res")?)
         } else {
             None
         };

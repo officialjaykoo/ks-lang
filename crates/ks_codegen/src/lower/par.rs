@@ -138,13 +138,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let void_t = self.ctx.void_type();
 
         let cls = &self.hir.closures[closure_id];
-        let env_llvm_ty = self.struct_types[cls.env_struct_id];
-        let env_size = env_llvm_ty.size_of().unwrap_or_else(|| i64_t.const_int(8, false));
+        let env_ty = Ty::Struct(cls.env_struct_id);
+        let env_size = self.ty_size_i64(&env_ty);
+        let env_align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
         let env_ptr = self
             .builder
             .build_call(
                 self.alloc_fns.alloc,
-                &[env_size.into(), i64_t.const_int(8, false).into()],
+                &[env_size.into(), env_align.into()],
                 "tgenv.p",
             )
             .map_err(b_err)?
@@ -171,12 +172,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             self.builder
                 .build_call(call_fn, &[arg.into()], "")
                 .map_err(b_err)?;
-            let env_ty = Ty::Struct(cls.env_struct_id);
             if self.hir.ty_needs_drop(&env_ty) {
                 self.emit_drop_in_place(arg, &env_ty)?;
             }
             self.builder
-                .build_call(self.free, &[arg.into()], "")
+                .build_call(
+                    self.alloc_fns.dealloc,
+                    &[arg.into(), env_size.into(), env_align.into()],
+                    "",
+                )
                 .map_err(b_err)?;
             self.builder.build_return(None).map_err(b_err)?;
             if let Some(bb) = saved_bb {
@@ -229,11 +233,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         // Build stack-allocated env struct holding captured pointers/values (plus optional init).
         let env_st = self.struct_types[env_struct_id];
-        let env_alloca = self.build_entry_alloca(env_st.into(), "par.env")?;
+        let env_alloca = self.build_entry_alloca_for_ty(&Ty::Struct(env_struct_id), "par.env")?;
         for (i, fexpr) in env_fields.iter().enumerate() {
+            let llvm_fi = self.struct_field_indices[env_struct_id][i];
             let fptr = self
                 .builder
-                .build_struct_gep(env_st, env_alloca, i as u32, "pe.f")
+                .build_struct_gep(env_st, env_alloca, llvm_fi, "pe.f")
                 .map_err(b_err)?;
             self.lower_expr_into(fexpr, fptr)?;
         }

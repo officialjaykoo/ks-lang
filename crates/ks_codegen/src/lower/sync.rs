@@ -2,7 +2,6 @@ use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
-use inkwell::types::BasicType;
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, AtomicOrdering, AtomicRMWBinOp, IntPredicate};
 
@@ -769,8 +768,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         if self.hir.ty_needs_drop(&env_ty) {
             self.emit_drop_in_place(env_ptr, &env_ty)?;
         }
+        let env_size = self.ty_size_i64(&env_ty);
+        let env_align = self
+            .ctx
+            .i64_type()
+            .const_int(self.ty_align(&env_ty).max(16), false);
         self.builder
-            .build_call(self.free, &[env_ptr.into()], "")
+            .build_call(
+                self.alloc_fns.dealloc,
+                &[env_ptr.into(), env_size.into(), env_align.into()],
+                "",
+            )
             .map_err(b_err)?;
 
         #[cfg(windows)]
@@ -800,13 +808,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
         let cls = &self.hir.closures[closure_id];
-        let env_llvm_ty = self.struct_types[cls.env_struct_id];
-        let env_size = env_llvm_ty.size_of().unwrap_or_else(|| i64_t.const_int(8, false));
+        let env_ty = Ty::Struct(cls.env_struct_id);
+        let env_size = self.ty_size_i64(&env_ty);
+        let env_align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
         let env_ptr = self
             .builder
             .build_call(
                 self.alloc_fns.alloc,
-                &[env_size.into(), i64_t.const_int(8, false).into()],
+                &[env_size.into(), env_align.into()],
                 "env.p",
             )
             .map_err(b_err)?
@@ -816,13 +825,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .into_pointer_value();
         self.lower_expr_into(closure_expr, env_ptr)?;
 
-        let res_llvm_ty = self.lower_ty(ret_ty);
-        let res_size = res_llvm_ty.size_of().unwrap_or_else(|| i64_t.const_int(8, false));
+        let res_size = self.ty_size_i64(ret_ty);
+        let res_align = i64_t.const_int(self.ty_align(ret_ty).max(16), false);
         let res_ptr = self
             .builder
             .build_call(
                 self.alloc_fns.alloc,
-                &[res_size.into(), i64_t.const_int(8, false).into()],
+                &[res_size.into(), res_align.into()],
                 "res.p",
             )
             .map_err(b_err)?
@@ -899,13 +908,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let i64_t = self.ctx.i64_type();
         let cls = &self.hir.closures[closure_id];
-        let env_llvm_ty = self.struct_types[cls.env_struct_id];
-        let env_size = env_llvm_ty.size_of().unwrap_or_else(|| i64_t.const_int(8, false));
+        let env_ty = Ty::Struct(cls.env_struct_id);
+        let env_size = self.ty_size_i64(&env_ty);
+        let env_align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
         let env_ptr = self
             .builder
             .build_call(
                 self.alloc_fns.alloc,
-                &[env_size.into(), i64_t.const_int(8, false).into()],
+                &[env_size.into(), env_align.into()],
                 "senv.p",
             )
             .map_err(b_err)?
@@ -1411,8 +1421,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         };
 
         let cls = &self.hir.closures[closure_id];
-        let env_ty = self.struct_types[cls.env_struct_id];
-        let env_alloca = self.build_entry_alloca(env_ty.into(), "gm.env")?;
+        let env_alloca = self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "gm.env")?;
         self.lower_expr_into(closure_expr, env_alloca)?;
 
         let call_hir_fn = &self.hir.functions[cls.call_fn_id];
@@ -1433,7 +1442,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let call_fn = self.fn_values[cls.call_fn_id];
         if super::types::ty_uses_sret(ret_ty, self.hir) {
             let sret_ty = self.lower_ty(ret_ty);
-            let sret_slot = self.build_entry_alloca(sret_ty, "gm.sret")?;
+            let sret_slot = self.build_entry_alloca_for_ty(ret_ty, "gm.sret")?;
             self.builder
                 .build_call(
                     call_fn,
@@ -1469,7 +1478,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let i64_t = self.ctx.i64_type();
         let cls = &self.hir.closures[closure_id];
         let call_fn = self.fn_values[cls.call_fn_id];
-        let env_ty = self.struct_types[cls.env_struct_id];
         let c_ret_ty = &cls.ret_ty;
 
         let val_offset = self.ty_align(inner_ty).max(16);
@@ -1491,7 +1499,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_int_to_ptr(data_addr, ptr_t, "rc.dp")
                     .map_err(b_err)?;
 
-                let env_alloca = self.build_entry_alloca(env_ty.into(), "rc.env")?;
+                let env_alloca = self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "rc.env")?;
                 self.lower_expr_into(closure_expr, env_alloca)?;
 
                 let arg1: inkwell::values::BasicMetadataValueEnum<'ctx> = if inner_ty.is_aggregate() {
@@ -1506,7 +1514,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                 if super::types::ty_uses_sret(c_ret_ty, self.hir) {
                     let sret_ty = self.lower_ty(c_ret_ty);
-                    let sret_slot = self.build_entry_alloca(sret_ty, "rc.sret")?;
+                    let sret_slot = self.build_entry_alloca_for_ty(c_ret_ty, "rc.sret")?;
                     self.builder
                         .build_call(call_fn, &[sret_slot.into(), env_alloca.into(), arg1], "")
                         .map_err(b_err)?;
@@ -1572,7 +1580,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_int_to_ptr(data_addr, ptr_t, "rc.dp")
                     .map_err(b_err)?;
 
-                let env_alloca = self.build_entry_alloca(env_ty.into(), "rc.env")?;
+                let env_alloca = self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "rc.env")?;
                 self.lower_expr_into(closure_expr, env_alloca)?;
 
                 let tag_ptr = self
@@ -1661,12 +1669,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_int_to_ptr(data_addr, ptr_t, "rc.dp")
                     .map_err(b_err)?;
 
-                let env_alloca = self.build_entry_alloca(env_ty.into(), "rc.env")?;
+                let env_alloca = self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "rc.env")?;
                 self.lower_expr_into(closure_expr, env_alloca)?;
 
                 if super::types::ty_uses_sret(c_ret_ty, self.hir) {
                     let sret_ty = self.lower_ty(c_ret_ty);
-                    let sret_slot = self.build_entry_alloca(sret_ty, "rc.sret")?;
+                    let sret_slot = self.build_entry_alloca_for_ty(c_ret_ty, "rc.sret")?;
                     self.builder
                         .build_call(
                             call_fn,
@@ -1703,7 +1711,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let i64_t = self.ctx.i64_type();
         let cls = &self.hir.closures[closure_id];
         let call_fn = self.fn_values[cls.call_fn_id];
-        let env_ty = self.struct_types[cls.env_struct_id];
         let c_ret_ty = &cls.ret_ty;
         let is_inout = self.hir.functions[cls.call_fn_id].params[1].conv == ks_syntax::ParamConv::Inout;
 
@@ -1736,7 +1743,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .builder
                 .build_int_to_ptr(addr_val, ptr_t, "addr.dp")
                 .map_err(b_err)?;
-            let env_alloca = self.build_entry_alloca(env_ty.into(), "addr.env")?;
+            let env_alloca = self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "addr.env")?;
             self.lower_expr_into(closure_expr, env_alloca)?;
 
             let arg1: inkwell::values::BasicMetadataValueEnum<'ctx> =
@@ -1806,7 +1813,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .builder
                 .build_int_to_ptr(addr_val, ptr_t, "addr.dp")
                 .map_err(b_err)?;
-            let env_alloca = self.build_entry_alloca(env_ty.into(), "addr.env")?;
+            let env_alloca = self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "addr.env")?;
             self.lower_expr_into(closure_expr, env_alloca)?;
 
             let arg1: inkwell::values::BasicMetadataValueEnum<'ctx> =
@@ -1821,7 +1828,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
             if super::types::ty_uses_sret(c_ret_ty, self.hir) {
                 let sret_ty = self.lower_ty(c_ret_ty);
-                let sret_slot = self.build_entry_alloca(sret_ty, "addr.sret")?;
+                let sret_slot = self.build_entry_alloca_for_ty(c_ret_ty, "addr.sret")?;
                 self.builder
                     .build_call(call_fn, &[sret_slot.into(), env_alloca.into(), arg1], "")
                     .map_err(b_err)?;

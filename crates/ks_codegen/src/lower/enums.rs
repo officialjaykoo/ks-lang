@@ -54,7 +54,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let scr_slot = if let ks_sema::HirExprKind::Place(p) = &scrutinee.kind {
             self.lower_place_ptr(p)?
         } else {
-            let slot = self.build_entry_alloca(scr_ty, "match.scr")?;
+            let slot = self.build_entry_alloca_for_ty(&scrutinee.ty, "match.scr")?;
             self.lower_expr_into(scrutinee, slot)?;
             slot
         };
@@ -62,7 +62,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let fn_val = self.current_fn();
         let merge_bb = self.ctx.append_basic_block(fn_val, "match.merge");
         let result_slot = if *expr_ty != Ty::Unit {
-            Some(self.build_entry_alloca(self.lower_ty(expr_ty), "match.res")?)
+            Some(self.build_entry_alloca_for_ty(expr_ty, "match.res")?)
         } else {
             None
         };

@@ -240,6 +240,8 @@ pub(super) fn emit_allocator_fns<'ctx>(
         let check_new = ctx.append_basic_block(realloc_fn, "check_new");
         let new_zero = ctx.append_basic_block(realloc_fn, "new_zero");
         let do_realloc = ctx.append_basic_block(realloc_fn, "do_realloc");
+        let std_realloc = ctx.append_basic_block(realloc_fn, "std_realloc");
+        let aligned_realloc = ctx.append_basic_block(realloc_fn, "aligned_realloc");
         let oom_bb = ctx.append_basic_block(realloc_fn, "oom");
         let ok_bb = ctx.append_basic_block(realloc_fn, "ok");
 
@@ -283,6 +285,14 @@ pub(super) fn emit_allocator_fns<'ctx>(
         builder.build_return(Some(&dangling)).map_err(b_err)?;
 
         builder.position_at_end(do_realloc);
+        let is_over = builder
+            .build_int_compare(IntPredicate::UGT, align, i64_t.const_int(16, false), "is_over")
+            .map_err(b_err)?;
+        builder
+            .build_conditional_branch(is_over, aligned_realloc, std_realloc)
+            .map_err(b_err)?;
+
+        builder.position_at_end(std_realloc);
         let np = builder
             .build_call(realloc, &[p.into(), new_sz.into()], "raw_r")
             .map_err(b_err)?
@@ -294,6 +304,29 @@ pub(super) fn emit_allocator_fns<'ctx>(
         builder
             .build_conditional_branch(is_null, oom_bb, ok_bb)
             .map_err(b_err)?;
+
+        builder.position_at_end(aligned_realloc);
+        let afresh = builder
+            .build_call(alloc_fn, &[new_sz.into(), align.into()], "afresh")
+            .map_err(b_err)?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let old_lt_new = builder
+            .build_int_compare(IntPredicate::ULT, old_sz, new_sz, "old_lt")
+            .map_err(b_err)?;
+        let copy_sz = builder
+            .build_select(old_lt_new, old_sz, new_sz, "copy_sz")
+            .map_err(b_err)?
+            .into_int_value();
+        builder
+            .build_memcpy(afresh, 1, p, 1, copy_sz)
+            .map_err(b_err)?;
+        builder
+            .build_call(dealloc_fn, &[p.into(), old_sz.into(), align.into()], "")
+            .map_err(b_err)?;
+        builder.build_return(Some(&afresh)).map_err(b_err)?;
 
         builder.position_at_end(oom_bb);
         super::emit_flush_and_trap_with(builder, flush_before_trap, llvm_trap)?;
@@ -398,7 +431,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let i64_t = self.ctx.i64_type();
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
-        let align = i64_t.const_int(16, false);
 
         match builtin {
             Builtin::MemSizeOf(ty) => Ok(Some(self.ty_size_i64(ty).into())),
@@ -616,9 +648,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_int_mul(count, elem_sz, "alloc.bytes")
                     .map_err(b_err)?;
+                let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 let ptr = self
                     .builder
-                    .build_call(self.alloc_fns.alloc, &[total.into(), align.into()], "palloc")
+                    .build_call(self.alloc_fns.alloc, &[total.into(), ty_al.into()], "palloc")
                     .map_err(b_err)?
                     .try_as_basic_value()
                     .basic()
@@ -643,11 +676,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_int_mul(new_c, elem_sz, "new.bytes")
                     .map_err(b_err)?;
+                let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 let np = self
                     .builder
                     .build_call(
                         self.alloc_fns.realloc,
-                        &[ptr.into(), old_b.into(), new_b.into(), align.into()],
+                        &[ptr.into(), old_b.into(), new_b.into(), ty_al.into()],
                         "prealloc",
                     )
                     .map_err(b_err)?
@@ -667,10 +701,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_int_mul(count, elem_sz, "free.bytes")
                     .map_err(b_err)?;
+                let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 self.builder
                     .build_call(
                         self.alloc_fns.dealloc,
-                        &[ptr.into(), total.into(), align.into()],
+                        &[ptr.into(), total.into(), ty_al.into()],
                         "",
                     )
                     .map_err(b_err)?;
@@ -808,9 +843,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_int_mul(count, elem_sz, "alloc.bytes")
                     .map_err(b_err)?;
+                let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 let ptr = self
                     .builder
-                    .build_call(self.alloc_fns.alloc, &[total.into(), align.into()], "alloc")
+                    .build_call(self.alloc_fns.alloc, &[total.into(), ty_al.into()], "alloc")
                     .map_err(b_err)?
                     .try_as_basic_value()
                     .basic()
@@ -844,11 +880,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "p")
                     .map_err(b_err)?;
+                let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 let np = self
                     .builder
                     .build_call(
                         self.alloc_fns.realloc,
-                        &[ptr.into(), old_b.into(), new_b.into(), align.into()],
+                        &[ptr.into(), old_b.into(), new_b.into(), ty_al.into()],
                         "realloc",
                     )
                     .map_err(b_err)?
@@ -877,10 +914,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "p")
                     .map_err(b_err)?;
+                let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 self.builder
                     .build_call(
                         self.alloc_fns.dealloc,
-                        &[ptr.into(), total.into(), align.into()],
+                        &[ptr.into(), total.into(), ty_al.into()],
                         "",
                     )
                     .map_err(b_err)?;

@@ -110,6 +110,7 @@ impl Drop for TaskGroup {
 // Mutex[T] and MutexGuard[T]
 // ---------------------------------------------------------------------------
 
+@align(64)
 pub type Mutex[T] {
     state: u32,
     data: T,

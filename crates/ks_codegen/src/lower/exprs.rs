@@ -61,8 +61,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Ty::Closure(cid) => self.hir.closures[cid].env_struct_id,
                     _ => unreachable!(),
                 };
+                let llvm_fi = self.struct_field_indices[sid][*field_idx];
                 self.builder
-                    .build_struct_gep(self.struct_types[sid], base_ptr, *field_idx as u32, "field")
+                    .build_struct_gep(self.struct_types[sid], base_ptr, llvm_fi, "field")
                     .map_err(b_err)
             }
             HirPlaceKind::TupleIndex { base, index } => {
@@ -309,9 +310,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             HirExprKind::StructLit { struct_id, fields } => {
                 let sty = self.struct_types[*struct_id];
                 for (i, f) in fields.iter().enumerate() {
+                    let llvm_fi = self.struct_field_indices[*struct_id][i];
                     let fptr = self
                         .builder
-                        .build_struct_gep(sty, dst, i as u32, "f")
+                        .build_struct_gep(sty, dst, llvm_fi, "f")
                         .map_err(b_err)?;
                     self.lower_expr_into(f, fptr)?;
                 }
@@ -321,9 +323,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let sid = self.hir.closures[*closure_id].env_struct_id;
                 let sty = self.struct_types[sid];
                 for (i, f) in fields.iter().enumerate() {
+                    let llvm_fi = self.struct_field_indices[sid][i];
                     let fptr = self
                         .builder
-                        .build_struct_gep(sty, dst, i as u32, "cap")
+                        .build_struct_gep(sty, dst, llvm_fi, "cap")
                         .map_err(b_err)?;
                     self.lower_expr_into(f, fptr)?;
                 }
@@ -504,9 +507,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             let _ = iv.set_metadata(scope_md, self.alias_scope_md_kind);
                             let _ = iv.set_metadata(noalias_md, self.noalias_md_kind);
                         }
+                        let llvm_fi = self.struct_field_indices[elem_sid][fi];
                         agg = self
                             .builder
-                            .build_insert_value(agg, fv, fi as u32, "soa.ins")
+                            .build_insert_value(agg, fv, llvm_fi, "soa.ins")
                             .map_err(b_err)?
                             .into_struct_value();
                     }
@@ -622,7 +626,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | HirExprKind::ArrayLit(_)
             | HirExprKind::ArrayFilled { .. } => {
                 let ty = self.lower_ty(&expr.ty);
-                let tmp = self.build_entry_alloca(ty, "lit")?;
+                let tmp = self.build_entry_alloca_for_ty(&expr.ty, "lit")?;
                 self.lower_expr_into(expr, tmp)?;
                 let val = if expr.ty.is_aggregate()
                     && !super::types::ty_uses_sret(&expr.ty, self.hir)
@@ -1019,7 +1023,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let sret_slot = if has_sret {
             match sret_dst {
                 Some(d) => Some(d),
-                None => Some(self.build_entry_alloca(self.lower_ty(&hir_fn.ret_ty), "sret")?),
+                None => Some(self.build_entry_alloca_for_ty(&hir_fn.ret_ty, "sret")?),
             }
         } else {
             None
@@ -1042,8 +1046,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             let ptr = self.lower_place_ptr(p)?;
                             llvm_args.push(ptr.into());
                         } else {
-                            let ty = self.lower_ty(&param.ty);
-                            let tmp = self.build_entry_alloca(ty, "arg.tmp")?;
+                            let tmp = self.build_entry_alloca_for_ty(&param.ty, "arg.tmp")?;
                             self.lower_expr_into(expr, tmp)?;
                             if matches!(param.conv, ks_syntax::ParamConv::Let)
                                 && self.hir.ty_needs_drop(&param.ty)

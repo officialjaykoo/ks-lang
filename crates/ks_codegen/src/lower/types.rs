@@ -6,11 +6,13 @@ use ks_sema::{HirModule, Ty};
 
 pub(super) struct LlvmTypes<'ctx> {
     pub(super) structs: Vec<StructType<'ctx>>,
+    pub(super) struct_field_indices: Vec<Vec<u32>>,
     pub(super) enums: Vec<StructType<'ctx>>,
     pub(super) variants: Vec<Vec<StructType<'ctx>>>,
 }
 
 pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, hir: &HirModule) -> LlvmTypes<'ctx> {
+    let i8_t = ctx.i8_type();
     let i32_t = ctx.i32_type();
     let i64_t = ctx.i64_type();
 
@@ -22,13 +24,36 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, hir: &HirModule) -> Llv
     for e in &hir.enums {
         enums.push(ctx.opaque_struct_type(&e.name));
     }
+    let mut struct_field_indices: Vec<Vec<u32>> = Vec::with_capacity(hir.structs.len());
     for (idx, s) in hir.structs.iter().enumerate() {
-        let field_tys: Vec<BasicTypeEnum<'ctx>> = s
-            .fields
-            .iter()
-            .map(|(_, ty)| lower_basic_ty(ctx, ty, hir, &structs, &enums))
-            .collect();
+        let mut field_tys: Vec<BasicTypeEnum<'ctx>> = Vec::with_capacity(s.fields.len());
+        let mut field_map: Vec<u32> = Vec::with_capacity(s.fields.len());
+        let mut cur_offset: u32 = 0;
+        let mut max_align: u32 = s.align.unwrap_or(1);
+        let mut max_nat_align: u32 = 1;
+        for (_, ty) in &s.fields {
+            let (f_size, f_align) = ty_abi_size_align(ty, hir);
+            let f_nat_align = llvm_natural_align(ty, hir);
+            max_align = max_align.max(f_align);
+            max_nat_align = max_nat_align.max(f_nat_align);
+            let target_offset = align_up(cur_offset, f_align);
+            let llvm_cur_offset = align_up(cur_offset, f_nat_align);
+            if target_offset > llvm_cur_offset {
+                let pad = target_offset - cur_offset;
+                field_tys.push(i8_t.array_type(pad).into());
+            }
+            field_map.push(field_tys.len() as u32);
+            field_tys.push(lower_basic_ty(ctx, ty, hir, &structs, &enums));
+            cur_offset = target_offset.saturating_add(f_size);
+        }
+        let target_total = align_up(cur_offset, max_align);
+        let llvm_total = align_up(cur_offset, max_nat_align);
+        if target_total > llvm_total {
+            let pad = target_total - cur_offset;
+            field_tys.push(i8_t.array_type(pad).into());
+        }
         structs[idx].set_body(&field_tys, false);
+        struct_field_indices.push(field_map);
     }
     let mut variants: Vec<Vec<StructType<'ctx>>> = Vec::with_capacity(hir.enums.len());
     for (eid, e) in hir.enums.iter().enumerate() {
@@ -59,6 +84,7 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, hir: &HirModule) -> Llv
 
     LlvmTypes {
         structs,
+        struct_field_indices,
         enums,
         variants,
     }
@@ -91,19 +117,7 @@ fn estimate_ty_bytes_inner(
             active_s,
             active_e,
         ),
-        Ty::Struct(id) => {
-            if active_s.contains(id) {
-                return 0;
-            }
-            active_s.push(*id);
-            let total: u32 = hir.structs[*id]
-                .fields
-                .iter()
-                .map(|(_, t)| ((estimate_ty_bytes_inner(t, hir, active_s, active_e) + 7) / 8) * 8)
-                .sum();
-            active_s.pop();
-            total
-        }
+        Ty::Struct(_) => ty_abi_size_align_inner(ty, hir, active_s, active_e).0,
         Ty::Tuple(elems) => elems
             .iter()
             .map(|t| ((estimate_ty_bytes_inner(t, hir, active_s, active_e) + 7) / 8) * 8)
@@ -174,6 +188,88 @@ fn align_up(offset: u32, align: u32) -> u32 {
     }
 }
 
+fn ty_abi_size_align(ty: &Ty, hir: &HirModule) -> (u32, u32) {
+    let mut active_s = Vec::new();
+    let mut active_e = Vec::new();
+    ty_abi_size_align_inner(ty, hir, &mut active_s, &mut active_e)
+}
+
+fn llvm_natural_align(ty: &Ty, hir: &HirModule) -> u32 {
+    let mut active_s = Vec::new();
+    let mut active_e = Vec::new();
+    llvm_natural_align_inner(ty, hir, &mut active_s, &mut active_e)
+}
+
+fn llvm_natural_align_inner(
+    ty: &Ty,
+    hir: &HirModule,
+    active_s: &mut Vec<usize>,
+    active_e: &mut Vec<usize>,
+) -> u32 {
+    match ty {
+        Ty::Unit
+        | Ty::Bool
+        | Ty::I8
+        | Ty::U8
+        | Ty::FnItem(_)
+        | Ty::FnSig { .. }
+        | Ty::Comptime(_) => 1,
+        Ty::I16 | Ty::U16 => 2,
+        Ty::I32 | Ty::U32 | Ty::F32 | Ty::Char => 4,
+        Ty::I64
+        | Ty::U64
+        | Ty::Isize
+        | Ty::Usize
+        | Ty::F64
+        | Ty::Ptr(_)
+        | Ty::CFn { .. }
+        | Ty::CapturePtr { .. }
+        | Ty::Str
+        | Ty::Slice(_)
+        | Ty::SliceMut(_)
+        | Ty::BoxedFn { .. } => 8,
+        Ty::I128 | Ty::U128 => 16,
+        Ty::Closure(cid) => llvm_natural_align_inner(
+            &Ty::Struct(hir.closures[*cid].env_struct_id),
+            hir,
+            active_s,
+            active_e,
+        ),
+        Ty::Struct(id) => {
+            if active_s.contains(id) {
+                return 1;
+            }
+            active_s.push(*id);
+            let mut max_align = 1u32;
+            for (_, fty) in &hir.structs[*id].fields {
+                max_align = max_align.max(llvm_natural_align_inner(fty, hir, active_s, active_e));
+            }
+            active_s.pop();
+            max_align
+        }
+        Ty::Tuple(elems) => elems
+            .iter()
+            .map(|t| llvm_natural_align_inner(t, hir, active_s, active_e))
+            .max()
+            .unwrap_or(1),
+        Ty::Enum(id) => {
+            if active_e.contains(id) {
+                return 8;
+            }
+            active_e.push(*id);
+            let max_words = hir.enums[*id]
+                .variants
+                .iter()
+                .map(|v| estimate_ty_words_inner(&v.fields, hir, active_s, active_e))
+                .max()
+                .unwrap_or(0);
+            active_e.pop();
+            if max_words == 0 { 4 } else { 8 }
+        }
+        Ty::Array { elem, .. } => llvm_natural_align_inner(elem, hir, active_s, active_e),
+    }
+}
+
 fn ty_abi_size_align_inner(
     ty: &Ty,
     hir: &HirModule,
@@ -213,7 +309,7 @@ fn ty_abi_size_align_inner(
             }
             active_s.push(*id);
             let mut offset = 0u32;
-            let mut max_align = 1u32;
+            let mut max_align = hir.structs[*id].align.unwrap_or(1);
             for (_, fty) in &hir.structs[*id].fields {
                 let (fs, fa) = ty_abi_size_align_inner(fty, hir, active_s, active_e);
                 max_align = max_align.max(fa);

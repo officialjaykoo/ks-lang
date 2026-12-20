@@ -483,6 +483,7 @@ pub fn build_module<'ctx>(
         builder: &builder,
         hir,
         struct_types: &llvm_types.structs,
+        struct_field_indices: &llvm_types.struct_field_indices,
         enum_types: &llvm_types.enums,
         variant_types: &llvm_types.variants,
         fn_values: &fn_values,
@@ -561,6 +562,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) builder: &'a Builder<'ctx>,
     pub(super) hir: &'a HirModule,
     pub(super) struct_types: &'a [StructType<'ctx>],
+    pub(super) struct_field_indices: &'a [Vec<u32>],
     pub(super) enum_types: &'a [StructType<'ctx>],
     pub(super) variant_types: &'a [Vec<StructType<'ctx>>],
     pub(super) fn_values: &'a [FunctionValue<'ctx>],
@@ -687,6 +689,22 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             tmp_builder.position_at_end(entry);
         }
         tmp_builder.build_alloca(ty, name).map_err(b_err)
+    }
+
+    pub(super) fn build_entry_alloca_for_ty(
+        &self,
+        ty: &Ty,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
+        let llvm_ty = self.lower_ty(ty);
+        let ptr = self.build_entry_alloca(llvm_ty, name)?;
+        let align = self.ty_align(ty);
+        if align > 1 {
+            if let Some(iv) = ptr.as_instruction() {
+                let _ = iv.set_alignment(align as u32);
+            }
+        }
+        Ok(ptr)
     }
 
     pub(super) fn lower_ty(&self, ty: &Ty) -> BasicTypeEnum<'ctx> {
@@ -1011,6 +1029,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 } else {
                     let ty = self.lower_ty(&local.ty);
                     let ptr = self.builder.build_alloca(ty, &local.name).map_err(b_err)?;
+                    let align = self.ty_align(&local.ty);
+                    if align > 1 {
+                        if let Some(iv) = ptr.as_instruction() {
+                            let _ = iv.set_alignment(align as u32);
+                        }
+                    }
                     self.builder.build_store(ptr, param_val).map_err(b_err)?;
                     self.locals.push(ptr);
                 }
@@ -1037,6 +1061,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.borrow_ptr_locals.push(false);
                 let ty = self.lower_ty(&local.ty);
                 let ptr = self.builder.build_alloca(ty, &local.name).map_err(b_err)?;
+                let align = self.ty_align(&local.ty);
+                if align > 1 {
+                    if let Some(iv) = ptr.as_instruction() {
+                        let _ = iv.set_alignment(align as u32);
+                    }
+                }
                 self.locals.push(ptr);
                 if local.needs_drop {
                     let flag = self

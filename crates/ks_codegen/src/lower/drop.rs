@@ -68,9 +68,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let sty = self.struct_types[*sid];
                 for (i, fty) in fields.iter().enumerate() {
                     if self.hir.ty_needs_drop(fty) {
+                        let llvm_fi = self.struct_field_indices[*sid][i];
                         let fptr = self
                             .builder
-                            .build_struct_gep(sty, ptr, i as u32, "drop.f")
+                            .build_struct_gep(sty, ptr, llvm_fi, "drop.f")
                             .map_err(b_err)?;
                         self.emit_drop_in_place_inner(fptr, fty, active_s, active_e)?;
                     }

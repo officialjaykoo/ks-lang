@@ -42,7 +42,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let env_ty = Ty::Struct(env_struct_id);
         self.emit_drop_in_place(env_ptr, &env_ty)?;
         let env_sz = self.ty_size_i64(&env_ty);
-        let align = i64_t.const_int(16, false);
+        let align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
         self.builder
             .build_call(
                 self.alloc_fns.dealloc,
@@ -70,7 +70,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         let env_ty = Ty::Struct(env_sid);
         let env_sz = self.ty_size_i64(&env_ty);
-        let align = self.ctx.i64_type().const_int(16, false);
+        let align = self.ctx.i64_type().const_int(self.ty_align(&env_ty).max(16), false);
         let env_ptr = self
             .builder
             .build_call(
@@ -127,7 +127,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         let has_sret = super::types::ty_uses_sret(ret_ty, self.hir);
         let sret_slot = if has_sret {
-            Some(self.build_entry_alloca(self.lower_ty(ret_ty), "bf.sret")?)
+            Some(self.build_entry_alloca_for_ty(ret_ty, "bf.sret")?)
         } else {
             None
         };
@@ -149,8 +149,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     let p_ptr = self.lower_place_ptr(p)?;
                     llvm_args.push(p_ptr.into());
                 } else {
-                    let aty = self.lower_ty(&arg.ty);
-                    let tmp = self.build_entry_alloca(aty, "bf.arg")?;
+                    let tmp = self.build_entry_alloca_for_ty(&arg.ty, "bf.arg")?;
                     self.lower_expr_into(arg, tmp)?;
                     llvm_args.push(tmp.into());
                 }

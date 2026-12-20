@@ -371,3 +371,84 @@ fn main() {
     let out = run_ks("futex_mutex_contention", src);
     assert_eq!(out.trim(), "160000 40000");
 }
+
+#[test]
+fn mutex_64_byte_alignment_stack_struct_and_heap() {
+    let src = r#"
+type Holder {
+    tag: u8,
+    mu: Mutex[i64],
+}
+
+fn main() {
+    // 1. Stack locals separated by 1-byte locals.
+    var pad0: u8 = 1u8
+    var m1 = Mutex.new(1i64)
+    var pad1: u8 = 2u8
+    var m2 = Mutex.new(2i64)
+    assert(ptr_of(&m1).addr() % 64usize == 0usize)
+    assert(ptr_of(&m2).addr() % 64usize == 0usize)
+    assert(pad0 == 1u8 && pad1 == 2u8)
+
+    // 2. Struct field after a 1-byte field must sit at offset 64.
+    var h = Holder(tag: 7u8, mu: Mutex.new(3i64))
+    assert(ptr_of(&h).addr() % 64usize == 0usize)
+    assert(ptr_of(&h.mu).addr() % 64usize == 0usize)
+    assert(ptr_of(&h.mu).addr() - ptr_of(&h).addr() == 64usize)
+    assert(h.tag == 7u8)
+
+    // 3. Heap via Arc[Mutex[i64]].
+    var a = Arc.new(Mutex.new(10i64))
+    let a_addr = a.get_mut(fn(inout m) -> usize {
+        ptr_of(&m).addr()
+    })
+    assert(a_addr.unwrap() % 64usize == 0usize)
+
+    // 4. Heap via List[Mutex[i64]] across realloc growth.
+    var xs = List[Mutex[i64]].new()
+    var i: i64 = 0
+    while i < 8 {
+        xs.push(Mutex.new(i))
+        i += 1
+    }
+    var prev_addr: usize = 0usize
+    for elem in xs.iter_mut() {
+        let addr = elem.with_mut(fn(inout m) -> usize {
+            ptr_of(&m).addr()
+        })
+        assert(addr % 64usize == 0usize)
+        if prev_addr != 0usize {
+            assert(addr - prev_addr == 64usize)
+        }
+        prev_addr = addr
+    }
+
+    // 5. Heap via Box[Mutex[i64]] (alloc + dealloc with align 64).
+    let b = Box.new(Mutex.new(42i64))
+    let inner = b.into_inner().into_inner()
+    assert(inner == 42)
+
+    BlockingIo.new().println("mutex-align64-ok")
+}
+"#;
+
+    let ast = ks_syntax::parse(src).expect("parse mutex align64 test");
+    let hir = ks_sema::check_module(&ast).expect("sema mutex align64 test");
+    let unopt_ir =
+        ks_codegen::emit_unoptimized_ir(&hir, "mutex_align64_test").expect("emit unopt IR");
+    assert!(
+        unopt_ir.contains("%Mutex__i64 = type { i32, i64, [48 x i8] }"),
+        "expected Mutex[i64] to keep state and data together with tail padding to 64 B"
+    );
+    assert!(
+        unopt_ir.contains("%Holder = type { i8, [63 x i8], %Mutex__i64 }"),
+        "expected Holder to pad mu to offset 64"
+    );
+    assert!(
+        unopt_ir.contains("alloca %Mutex__i64, align 64"),
+        "expected stack Mutex[i64] alloca with align 64"
+    );
+
+    let out = run_ks("mutex_align64", src);
+    assert_eq!(out.trim(), "mutex-align64-ok");
+}
