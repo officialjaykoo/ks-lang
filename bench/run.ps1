@@ -40,6 +40,7 @@ try {
 
     $specs = @{
         "nbody"                 = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt"; ParallelMode = "none"; HasBest = $true; KsDir = "nbody"; RustPkg = "nbody-rust-safe"; RustMain = "nbody\rust_safe\src\main.rs" }
+        "nbody-simd"            = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt"; ParallelMode = "none"; HasBest = $true; KsDir = "nbody"; KsFile = "nbody\ks\nbody-simd.ks"; RustPkg = "nbody-rust-safe"; RustMain = "nbody\rust_safe\src\main.rs" }
         "spectral-norm"         = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt"; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "spectral-norm"; RustPkg = "spectral-norm-rust-safe"; RustMain = "spectral-norm\rust_safe\src\main.rs" }
         "fannkuch-redux"        = @{ BenchArg = "11"; CheckArg = "7"; Expected = "bench\fannkuch-redux\expected.txt"; ParallelMode = "env"; HasBest = $true; KsDir = "fannkuch-redux"; RustPkg = "fannkuch-redux-rust-safe"; RustMain = "fannkuch-redux\rust_safe\src\main.rs" }
         "k-nucleotide"          = @{ BenchArg = "bench/k-nucleotide/input_25m.fasta"; CheckArg = "bench/k-nucleotide/input_25k.fasta"; Expected = $null; ParallelMode = "none"; HasBest = $false; KsDir = "k-nucleotide"; RustPkg = "k-nucleotide-rust-safe"; RustMain = "k-nucleotide\rust_safe\src\main.rs" }
@@ -166,8 +167,9 @@ try {
                     $noisy = $true
                 }
                 $noiseTag = if ($noisy) { " [NOISY: sigma > 5%]" } else { "" }
-                Write-Host ("STATS {0} ({1}t): KS min={2:F3}s med={3:F3}s sigma={4:F3}s ({5:F1}%) | Rust-safe min={6:F3}s med={7:F3}s sigma={8:F3}s ({9:F1}%) | ratio={10:F4}x{11}" -f `
-                    $label, $numThreads, $ksMin, $ksMed, $ksStd, (100.0 * $ksStd / $ksMed), $safeMin, $safeMed, $safeStd, (100.0 * $safeStd / $safeMed), $ratio, $noiseTag)
+                $bestTag = if ($null -ne $bestMed) { " | Rust-best={0:F3}s (vs best={1:F4}x)" -f $bestMed, ($bestMed / $ksMed) } else { "" }
+                Write-Host ("STATS {0} ({1}t): KS min={2:F3}s med={3:F3}s sigma={4:F3}s ({5:F1}%) | Rust-safe min={6:F3}s med={7:F3}s sigma={8:F3}s ({9:F1}%) | ratio={10:F4}x{11}{12}" -f `
+                    $label, $numThreads, $ksMin, $ksMed, $ksStd, (100.0 * $ksStd / $ksMed), $safeMin, $safeMed, $safeStd, (100.0 * $safeStd / $safeMed), $ratio, $bestTag, $noiseTag)
             }
             return @{ BestMed = $bestMed; SafeMed = $safeMed; SafeMin = $safeMin; SafeStd = $safeStd; KsMed = $ksMed; KsMin = $ksMin; KsStd = $ksStd; Ratio = $ratio; Noisy = $noisy }
         } finally {
@@ -206,17 +208,17 @@ try {
         $rustSize = Get-StrippedSize $rustSafe
 
         # Measure KS-Lang release compile time and stripped size
-        $ksSrc = Join-Path $PSScriptRoot "$ksDir\ks\$ksDir.ks"
-        $ksBin = Join-Path $PSScriptRoot "$ksDir\ks\main.exe"
+        $ksSrc = if ($s.KsFile) { Join-Path $PSScriptRoot $s.KsFile } else { Join-Path $PSScriptRoot "$ksDir\ks\$ksDir.ks" }
+        $ksBin = if ($s.KsFile) { Join-Path $PSScriptRoot "$ksDir\ks\$name.exe" } else { Join-Path $PSScriptRoot "$ksDir\ks\main.exe" }
         $hasKs = $false
         $ksCompileS = $null
         $ksSize = $null
         if (Test-Path $ksSrc) {
-            Write-Host "Building KS-Lang $ksDir via release ksc..."
+            Write-Host "Building KS-Lang $name via release ksc..."
             $swKs = [System.Diagnostics.Stopwatch]::StartNew()
             & $kscExe build $ksSrc -o $ksBin
             $swKs.Stop()
-            if ($LASTEXITCODE -ne 0) { throw "ksc build failed for $ksDir" }
+            if ($LASTEXITCODE -ne 0) { throw "ksc build failed for $name" }
             $ksCompileS = $swKs.Elapsed.TotalSeconds
             $ksSize = Get-StrippedSize $ksBin
             $hasKs = $true
