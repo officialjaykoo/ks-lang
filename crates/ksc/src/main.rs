@@ -11,6 +11,7 @@ usage:
   ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--emit-llvm] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json]  compile a .ks file to a native executable
   ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json] [-- args...]                compile and run a .ks file
   ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--time-report] [--error-format=human|json]                                                                compile and run all @test functions
+  ksc check <file.ks> [-L <dir>] [--error-format=human|json]                                                                                                   parse and type-check a .ks file without codegen
   ksc fix <file.ks> [--dry-run] [--maybe-incorrect] [--error-format=human|json]                                                                                apply machine-applicable diagnostic fixes
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
   ksc version                                                         print ksc and LLVM versions
@@ -26,6 +27,7 @@ fn main() -> ExitCode {
         Some("build") => build(&args[1..]),
         Some("run") => run_cmd(&args[1..]),
         Some("test") => test_cmd(&args[1..]),
+        Some("check") => check_cmd(&args[1..]),
         Some("fix") => fix_cmd(&args[1..]),
         Some("explain") => explain_cmd(&args[1..]),
         Some("version" | "--version" | "-V") => {
@@ -1007,6 +1009,107 @@ fn fix_cmd(args: &[String]) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+fn check_cmd(args: &[String]) -> Result<(), String> {
+    let mut input: Option<PathBuf> = None;
+    let mut error_format = ErrorFormat::Human;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-L" => {
+                let _ = it.next().ok_or("`-L` needs a directory")?;
+            }
+            "--error-format" => {
+                let v = it.next().ok_or("`--error-format` needs `human` or `json`")?;
+                error_format = ErrorFormat::parse(v)?;
+            }
+            s if s.starts_with("--error-format=") => {
+                error_format = ErrorFormat::parse(&s["--error-format=".len()..])?;
+            }
+            s if s.starts_with("-L") => {}
+            s if s.starts_with('-') => return Err(format!("unknown flag `{s}`")),
+            path => {
+                if input.is_some() {
+                    return Err(format!("unexpected extra input `{path}`"));
+                }
+                input = Some(PathBuf::from(path));
+            }
+        }
+    }
+    let input = input.ok_or("missing input `.ks` file")?;
+
+    let loaded = match ks_sema::load_program(&input) {
+        Ok(files) => files,
+        Err(e) => {
+            if let (Some(src), Some(span)) = (e.src.as_deref(), e.span) {
+                emit_diagnostic(
+                    error_format,
+                    &e.file_path,
+                    src,
+                    e.code,
+                    &e.message,
+                    e.hint.as_deref(),
+                    span,
+                    &e.fixes,
+                );
+                return Err(String::new());
+            }
+            if error_format == ErrorFormat::Json {
+                eprintln!(
+                    "{}",
+                    format_diagnostic_json(
+                        &e.file_path,
+                        None,
+                        e.code,
+                        &e.message,
+                        e.hint.as_deref(),
+                        None,
+                        &e.fixes,
+                    )
+                );
+                return Err(String::new());
+            }
+            return Err(format!("[{}] {}", e.code, e.message));
+        }
+    };
+    let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
+    match ks_sema::check_modules(&source_mods) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            if let Some(idx) = e.mod_idx
+                && let Some((path, src)) = file_sources.get(idx)
+            {
+                emit_diagnostic(
+                    error_format,
+                    path,
+                    src,
+                    e.code,
+                    &e.message,
+                    e.hint.as_deref(),
+                    e.span,
+                    &e.fixes,
+                );
+                return Err(String::new());
+            }
+            if error_format == ErrorFormat::Json {
+                eprintln!(
+                    "{}",
+                    format_diagnostic_json(
+                        "<prelude>",
+                        None,
+                        e.code,
+                        &e.message,
+                        e.hint.as_deref(),
+                        None,
+                        &e.fixes,
+                    )
+                );
+                return Err(String::new());
+            }
+            Err(format!("[{}] {}", e.code, e.message))
+        }
+    }
 }
 
 fn smoke(args: &[String]) -> Result<(), String> {

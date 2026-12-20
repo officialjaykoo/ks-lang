@@ -1,0 +1,68 @@
+{
+  "name": "ks-lang",
+  "displayName": "KS-Lang",
+  "description": "Syntax highlighting, diagnostics, quick fixes, and --why-slow hints for KS-Lang (.ks).",
+  "version": "0.0.1",
+  "publisher": "ks-lang",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:ks"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "ks",
+        "aliases": [
+          "KS-Lang",
+          "KS",
+          "ks"
+        ],
+        "extensions": [
+          ".ks"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "ks",
+        "scopeName": "source.ks",
+        "path": "./syntaxes/ks.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "ks.fixFile",
+        "title": "KS: Fix file"
+      },
+      {
+        "command": "ks.whySlow",
+        "title": "KS: Why slow"
+      }
+    ],
+    "configuration": {
+      "title": "KS-Lang",
+      "properties": {
+        "ks.kscPath": {
+          "type": "string",
+          "default": "ksc",
+          "description": "Path to the ksc compiler executable."
+        },
+        "ks.libPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Additional library directories passed as -L to ksc."
+        }
+      }
+    }
+  }
+}

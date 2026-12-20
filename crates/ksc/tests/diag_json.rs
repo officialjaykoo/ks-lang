@@ -359,3 +359,76 @@ fn main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ksc_check_valid_and_matches_build_json_for_e0009() {
+    let dir = test_dir("ksc_check_json");
+    let valid_file = dir.join("valid.ks");
+    let bad_file = dir.join("bad_move.ks");
+    let exe = dir.join(if cfg!(windows) { "bad.exe" } else { "bad" });
+
+    let valid_src = "\
+fn main() {
+    var xs = List[i64].new()
+    xs.push(42)
+    assert(xs[0usize] == 42)
+}
+";
+    let bad_src = "\
+fn main() {
+    var buckets = List[List[i64]].new()
+    var b0 = List[i64].new()
+    b0.push(10)
+    buckets.push(b0)
+    assert(buckets[0usize][0usize] == 10)
+}
+";
+    std::fs::write(&valid_file, valid_src).unwrap();
+    std::fs::write(&bad_file, bad_src).unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+
+    // 1. Valid file exits 0 with empty stdout and stderr.
+    let ok = Command::new(ksc)
+        .args(["check", "--error-format=json", valid_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc check on valid file");
+    assert!(
+        ok.status.success(),
+        "expected ksc check to succeed:\nstderr: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert!(
+        ok.stdout.is_empty() && ok.stderr.is_empty(),
+        "expected no output for valid ksc check, got stdout=`{}` stderr=`{}`",
+        String::from_utf8_lossy(&ok.stdout),
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    // 2. E0009 file emits the exact same JSON diagnostic as `ksc build --error-format=json`.
+    let check_bad = Command::new(ksc)
+        .args(["check", "--error-format=json", bad_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc check on bad file");
+    assert!(!check_bad.status.success(), "expected ksc check to fail");
+
+    let build_bad = Command::new(ksc)
+        .args([
+            "build",
+            "--error-format=json",
+            bad_file.to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build on bad file");
+    assert!(!build_bad.status.success(), "expected ksc build to fail");
+
+    assert_eq!(
+        String::from_utf8_lossy(&check_bad.stderr),
+        String::from_utf8_lossy(&build_bad.stderr),
+        "ksc check and ksc build JSON diagnostics should match"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
