@@ -1165,7 +1165,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::ColdPath => {
-                self.emit_cold_path()?;
+                // Handled by attaching `!prof !{!"branch_weights", ...}` on the dominating
+                // `if`/`match` branch; standalone `cold_path()` is a documented no-op.
                 Ok(None)
             }
             Builtin::IoPrintln => self.lower_io_println(args),

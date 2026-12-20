@@ -257,11 +257,6 @@ pub fn build_module<'ctx>(
         None,
     );
     let llvm_trap = module.add_function("llvm.trap", ctx.void_type().fn_type(&[], false), None);
-    let llvm_assume = module.add_function(
-        "llvm.assume",
-        ctx.void_type().fn_type(&[ctx.bool_type().into()], false),
-        None,
-    );
     // Outlined cold helper for flushing C stdio streams before `llvm.trap`.
     // Marked `cold noinline nounwind memory(inaccessiblemem: readwrite)` so LLVM knows
     // cold trap blocks cannot read or write KS program memory (preserving LICM,
@@ -506,7 +501,6 @@ pub fn build_module<'ctx>(
         llvm_sqrt_f64,
         llvm_cttz_i32,
         llvm_trap,
-        llvm_assume,
         os_write,
         g_argc,
         g_argv,
@@ -530,6 +524,7 @@ pub fn build_module<'ctx>(
         all_list_elem_scopes_md: None,
         alias_scope_md_kind: ctx.get_kind_id("alias.scope"),
         noalias_md_kind: ctx.get_kind_id("noalias"),
+        prof_md_kind: ctx.get_kind_id("prof"),
         has_avx2,
         sort_dispatch,
     };
@@ -586,7 +581,6 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
     pub(super) llvm_cttz_i32: FunctionValue<'ctx>,
     pub(super) llvm_trap: FunctionValue<'ctx>,
-    pub(super) llvm_assume: FunctionValue<'ctx>,
     pub(super) os_write: FunctionValue<'ctx>,
     pub(super) g_argc: GlobalValue<'ctx>,
     pub(super) g_argv: GlobalValue<'ctx>,
@@ -621,6 +615,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) all_list_elem_scopes_md: Option<inkwell::values::MetadataValue<'ctx>>,
     pub(super) alias_scope_md_kind: u32,
     pub(super) noalias_md_kind: u32,
+    pub(super) prof_md_kind: u32,
     pub(super) has_avx2: bool,
     pub(super) sort_dispatch: bool,
 }
@@ -638,6 +633,37 @@ pub(super) fn emit_flush_and_trap_with<'ctx>(
     builder.build_call(llvm_trap, &[], "").map_err(b_err)?;
     builder.build_unreachable().map_err(b_err)?;
     Ok(())
+}
+
+/// Returns `true` if `block` unconditionally executes `cold_path()` at this block level
+/// (without recursing into nested branches, loops, or closures).
+pub(super) fn block_has_cold_path(block: &HirBlock) -> bool {
+    block.stmts.iter().any(stmt_has_cold_path)
+        || block.tail.as_deref().is_some_and(expr_has_cold_path)
+}
+
+fn stmt_has_cold_path(stmt: &ks_sema::HirStmt) -> bool {
+    match stmt {
+        ks_sema::HirStmt::Expr(e) => expr_has_cold_path(e),
+        ks_sema::HirStmt::Let { value, .. } | ks_sema::HirStmt::Assign { value, .. } => {
+            expr_has_cold_path(value)
+        }
+        _ => false,
+    }
+}
+
+/// Returns `true` if `expr` unconditionally executes `cold_path()` at this branch level.
+pub(super) fn expr_has_cold_path(expr: &ks_sema::HirExpr) -> bool {
+    match &expr.kind {
+        ks_sema::HirExprKind::Call {
+            callee: ks_sema::HirCallee::Builtin(ks_sema::Builtin::ColdPath),
+            ..
+        } => true,
+        ks_sema::HirExprKind::Block(b) | ks_sema::HirExprKind::Relaxed(b) => {
+            block_has_cold_path(b)
+        }
+        _ => false,
+    }
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
@@ -659,54 +685,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
-    /// Emits `call void @llvm.assume(i1 true) [ "cold"() ]` at the current builder position.
-    /// LLVM 23 preserves `"cold"()` assumption operand bundles through `-O3` (including
-    /// inlining), marks the containing block cold in `BranchProbabilityInfo`, and lowers
-    /// `llvm.assume` to zero machine instructions.
-    pub(super) fn emit_cold_path(&self) -> Result<(), CodegenError> {
-        use inkwell::context::AsContextRef;
-        use inkwell::values::AsValueRef;
-        use llvm_sys::core::*;
-
-        let true_val = self.ctx.bool_type().const_int(1, false);
-        self.builder
-            .build_call(self.llvm_assume, &[true_val.into()], "")
-            .map_err(b_err)?;
-        let placeholder = self
-            .builder
-            .get_insert_block()
-            .and_then(|bb| bb.get_last_instruction())
-            .expect("placeholder llvm.assume call");
-        unsafe {
-            let inst_ref = placeholder.as_value_ref();
-            let fn_ref = self.llvm_assume.as_value_ref();
-            let fn_ty = LLVMGlobalGetValueType(fn_ref);
-            let tmp_b = LLVMCreateBuilderInContext(self.ctx.as_ctx_ref());
-            LLVMPositionBuilderBefore(tmp_b, inst_ref);
-            let tag = b"cold";
-            let bundle = LLVMCreateOperandBundle(
-                tag.as_ptr() as *const std::ffi::c_char,
-                tag.len(),
-                std::ptr::null_mut(),
-                0,
-            );
-            let mut bundles = [bundle];
-            let mut call_args = [true_val.as_value_ref()];
-            LLVMBuildCallWithOperandBundles(
-                tmp_b,
-                fn_ty,
-                fn_ref,
-                call_args.as_mut_ptr(),
-                1,
-                bundles.as_mut_ptr(),
-                1,
-                b"\0".as_ptr() as *const std::ffi::c_char,
-            );
-            LLVMDisposeOperandBundle(bundle);
-            LLVMDisposeBuilder(tmp_b);
-            LLVMInstructionEraseFromParent(inst_ref);
-        }
-        Ok(())
+    /// Attaches `!prof !{!"branch_weights", i32 true_w, i32 false_w}` to a conditional branch.
+    pub(super) fn attach_branch_weights(
+        &self,
+        br: inkwell::values::InstructionValue<'ctx>,
+        true_w: u32,
+        false_w: u32,
+    ) {
+        let i32_t = self.ctx.i32_type();
+        let md = self.ctx.metadata_node(&[
+            self.ctx.metadata_string("branch_weights").into(),
+            i32_t.const_int(true_w as u64, false).into(),
+            i32_t.const_int(false_w as u64, false).into(),
+        ]);
+        let _ = br.set_metadata(md, self.prof_md_kind);
     }
 
     pub(super) fn current_fn(&self) -> FunctionValue<'ctx> {

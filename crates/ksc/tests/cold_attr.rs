@@ -55,6 +55,16 @@ fn hot_branch(x: i64) -> i64 {
     x + 1
 }
 
+fn hot_match(x: i64) -> i64 {
+    match x {
+        999 => {
+            cold_path()
+            slow_helper(x)
+        }
+        _ => x + 2,
+    }
+}
+
 fn ct_helper() -> i64 {
     cold_path()
     42
@@ -64,11 +74,15 @@ comptime let CT_VAL: i64 = ct_helper()
 
 fn main() {
     let n = env.args().len().to_i64()
+    // Standalone `cold_path()` with no dominating branch is a no-op.
+    cold_path()
     var c = Counter(val: n)
     let a = hot_branch(n)
     assert(a == n + 1)
     let b = hot_branch(n + 200)
     assert(b == (n + 200) * 3 + 7)
+    let m = hot_match(n)
+    assert(m == n + 2)
     let d = c.bump_slow(5)
     assert(d == n + 10)
     assert(CT_VAL == 42)
@@ -105,10 +119,17 @@ fn main() {
         );
     }
 
-    // `cold_path()` must lower to `llvm.assume(i1 true) [ "cold"() ]`.
+    // `cold_path()` must emit `!prof !{!"branch_weights", ...}` on the dominating branches
+    // (surviving `-O3` in `--emit-llvm` output) and emit no `llvm.assume` or fake call.
     assert!(
-        ir.contains("@llvm.assume(i1 true) [ \"cold\"() ]"),
-        "expected `@llvm.assume(i1 true) [ \"cold\"() ]` in emitted LLVM IR:\n{ir}"
+        ir.contains("!prof !")
+            && (ir.contains("!\"branch_weights\", i32 1, i32 2000")
+                || ir.contains("!\"branch_weights\", i32 2000, i32 1")),
+        "expected `!prof` with `branch_weights` (1, 2000) in emitted LLVM IR:\n{ir}"
+    );
+    assert!(
+        !ir.contains("llvm.assume"),
+        "`cold_path()` must not emit `llvm.assume`:\n{ir}"
     );
 
     // Compiled binary must execute cleanly and pass all assertions.

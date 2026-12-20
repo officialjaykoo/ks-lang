@@ -728,9 +728,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             None
         };
 
-        self.builder
+        let then_cold = super::block_has_cold_path(then_block);
+        let else_cold = else_branch.is_some_and(super::expr_has_cold_path);
+        let br = self
+            .builder
             .build_conditional_branch(c, then_bb, else_bb)
             .map_err(b_err)?;
+        if then_cold && !else_cold {
+            self.attach_branch_weights(br, 1, 2000);
+        } else if else_cold && !then_cold {
+            self.attach_branch_weights(br, 2000, 1);
+        }
 
         self.builder.position_at_end(then_bb);
         self.bounds_env = pre_env.clone();

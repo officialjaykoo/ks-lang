@@ -74,6 +74,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         for (arm_i, arm) in arms.iter().enumerate() {
             self.bounds_env = pre_match_env.clone();
+            let arm_cold = super::expr_has_cold_path(&arm.body);
+            let rest_all_cold = !arms[arm_i + 1..].is_empty()
+                && arms[arm_i + 1..]
+                    .iter()
+                    .all(|a| super::expr_has_cold_path(&a.body));
+            let arm_weights = if arm_cold && !rest_all_cold {
+                Some((1u32, 2000u32))
+            } else if !arm_cold && rest_all_cold {
+                Some((2000u32, 1u32))
+            } else {
+                None
+            };
             let arm_bb = self
                 .ctx
                 .append_basic_block(fn_val, &format!("match.arm.{arm_i}"));
@@ -114,9 +126,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             "bcmp",
                         )
                         .map_err(b_err)?;
-                    self.builder
+                    let br = self
+                        .builder
                         .build_conditional_branch(cmp, arm_bb, next_bb)
                         .map_err(b_err)?;
+                    if let Some((tw, fw)) = arm_weights {
+                        self.attach_branch_weights(br, tw, fw);
+                    }
                 }
                 HirPattern::IntLit(n) => {
                     let v = self
@@ -131,9 +147,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .builder
                         .build_int_compare(IntPredicate::EQ, v, c, "icmp")
                         .map_err(b_err)?;
-                    self.builder
+                    let br = self
+                        .builder
                         .build_conditional_branch(cmp, arm_bb, next_bb)
                         .map_err(b_err)?;
+                    if let Some((tw, fw)) = arm_weights {
+                        self.attach_branch_weights(br, tw, fw);
+                    }
                 }
                 HirPattern::CharLit(ch) => {
                     let v = self
@@ -146,9 +166,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .builder
                         .build_int_compare(IntPredicate::EQ, v, c, "ccmp")
                         .map_err(b_err)?;
-                    self.builder
+                    let br = self
+                        .builder
                         .build_conditional_branch(cmp, arm_bb, next_bb)
                         .map_err(b_err)?;
+                    if let Some((tw, fw)) = arm_weights {
+                        self.attach_branch_weights(br, tw, fw);
+                    }
                 }
                 HirPattern::Variant {
                     enum_id,
@@ -174,9 +198,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             "tcmp",
                         )
                         .map_err(b_err)?;
-                    self.builder
+                    let br = self
+                        .builder
                         .build_conditional_branch(cmp, arm_bb, next_bb)
                         .map_err(b_err)?;
+                    if let Some((tw, fw)) = arm_weights {
+                        self.attach_branch_weights(br, tw, fw);
+                    }
 
                     self.builder.position_at_end(arm_bb);
                     if !bindings.is_empty() {
