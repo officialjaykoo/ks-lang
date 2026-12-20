@@ -1285,6 +1285,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ));
                     }
                 }
+            } else if let Some(base_path) = super::moves::try_expr_place_path(base, self) {
+                for a in args {
+                    if a.mark == ArgMark::Inout
+                        && let Some(arg_path) = super::moves::try_expr_place_path(&a.expr, self)
+                        && super::moves::place_paths_overlap(&base_path, &arg_path)
+                    {
+                        return Err(err(
+                            format!(
+                                "exclusivity violation: `{}` cannot be both read as `self` and mutated (`&`) in the same call",
+                                self.locals[base_path.root].name
+                            ),
+                            a.span,
+                        ));
+                    }
+                }
             }
             all_args.append(&mut rest_hir);
         }

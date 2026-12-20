@@ -74,6 +74,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.set_debug_loc(e.span);
                 let val = self.lower_expr(e)?;
                 if !self.current_block_terminated()
+                    && !matches!(e.kind, HirExprKind::Place(_))
                     && self.hir.ty_needs_drop(&e.ty)
                     && let Some(v) = val
                 {
@@ -679,10 +680,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .build_unconditional_branch(header)
             .map_err(b_err)?;
         self.builder.position_at_end(header);
+        let cond_depth = self.scope_stack.len();
+        self.scope_stack.push(super::drop::ScopeFrame {
+            is_loop_body: false,
+            cleanups: Vec::new(),
+        });
         let c = self.lower_expr(cond)?.unwrap().into_int_value();
-        self.builder
-            .build_conditional_branch(c, body_bb, exit)
-            .map_err(b_err)?;
+        if !self.current_block_terminated() {
+            self.emit_cleanups_from(cond_depth, None, &[])?;
+        }
+        self.scope_stack.pop();
+        if !self.current_block_terminated() {
+            self.builder
+                .build_conditional_branch(c, body_bb, exit)
+                .map_err(b_err)?;
+        }
 
         self.builder.position_at_end(body_bb);
         // Condition holds at loop-body entry; sequential statements invalidate mutated locals/containers.

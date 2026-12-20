@@ -412,7 +412,7 @@ pub(super) struct PlacePath {
     pub(super) steps: Vec<PlaceStep>,
 }
 
-fn place_paths_overlap(a: &PlacePath, b: &PlacePath) -> bool {
+pub(super) fn place_paths_overlap(a: &PlacePath, b: &PlacePath) -> bool {
     if a.root != b.root {
         return false;
     }

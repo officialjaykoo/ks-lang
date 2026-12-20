@@ -42,7 +42,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             HirExprKind::Place(p) => Some(super::moves::place_root_local(p)),
             _ => None,
         };
-        let (scr, hir_arms, result_ty) = if !any_arm_binds || !is_non_copy || is_projected_or_borrowed_place {
+        let is_temp_drop_scr = !matches!(raw_scr.kind, HirExprKind::Place(_))
+            && self.mono.ty_needs_drop(&scr_ty);
+        let (scr, hir_arms, result_ty) = if (!any_arm_binds && !is_temp_drop_scr)
+            || !is_non_copy
+            || is_projected_or_borrowed_place
+        {
             let (hir_arms, result_ty) =
                 self.check_match_arms(arms, &scr_ty, expected, false, scr_root)?;
             (raw_scr, hir_arms, result_ty)
@@ -200,7 +205,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         pattern_owns: bool,
     ) -> Result<HirPattern, SemaError> {
         match &pat.kind {
-            PatternKind::Wildcard => Ok(HirPattern::Wildcard),
+            PatternKind::Wildcard => {
+                if pattern_owns && self.mono.ty_needs_drop(scr_ty) {
+                    let id = self.add_local_with_drop("_" .into(), scr_ty.clone(), false, false, true);
+                    Ok(HirPattern::Bind(id))
+                } else {
+                    Ok(HirPattern::Wildcard)
+                }
+            }
             PatternKind::Ident(name) => {
                 let id = if !pattern_owns && !self.mono.ty_is_copy(scr_ty) {
                     self.add_borrowed_local(name.clone(), scr_ty.clone())
@@ -346,7 +358,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let mut hir_bindings = Vec::with_capacity(bindings.len());
                 for (bname, (_, fty)) in bindings.iter().zip(fields.iter()) {
                     if bname == "_" {
-                        hir_bindings.push(None);
+                        if pattern_owns && self.mono.ty_needs_drop(fty) {
+                            let id = self.add_local_with_drop("_" .into(), fty.clone(), false, false, true);
+                            hir_bindings.push(Some(id));
+                        } else {
+                            hir_bindings.push(None);
+                        }
                     } else {
                         let id = if !pattern_owns && !self.mono.ty_is_copy(fty) {
                             self.add_borrowed_local(bname.clone(), fty.clone())

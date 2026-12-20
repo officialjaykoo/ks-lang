@@ -1103,14 +1103,37 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             llvm_args.push(ptr.into());
                         } else {
                             let tmp = self.build_entry_alloca_for_ty(&param.ty, "arg.tmp")?;
+                            let needs_tmp_drop = matches!(param.conv, ks_syntax::ParamConv::Let)
+                                && self.hir.ty_needs_drop(&param.ty);
+                            let flag_ptr = if needs_tmp_drop {
+                                let fn_val = self.current_fn();
+                                let entry = fn_val.get_first_basic_block().unwrap();
+                                let tmp_b = self.ctx.create_builder();
+                                if let Some(first_inst) = entry.get_first_instruction() {
+                                    tmp_b.position_before(&first_inst);
+                                } else {
+                                    tmp_b.position_at_end(entry);
+                                }
+                                let fp = tmp_b
+                                    .build_alloca(self.ctx.bool_type(), "arg.tmp.live")
+                                    .map_err(b_err)?;
+                                tmp_b
+                                    .build_store(fp, self.ctx.bool_type().const_zero())
+                                    .map_err(b_err)?;
+                                Some(fp)
+                            } else {
+                                None
+                            };
                             self.lower_expr_into(expr, tmp)?;
-                            if matches!(param.conv, ks_syntax::ParamConv::Let)
-                                && self.hir.ty_needs_drop(&param.ty)
+                            if let Some(fp) = flag_ptr
                                 && let Some(frame) = self.scope_stack.last_mut()
                             {
+                                self.builder
+                                    .build_store(fp, self.ctx.bool_type().const_int(1, false))
+                                    .map_err(b_err)?;
                                 frame
                                     .cleanups
-                                    .push(CleanupItem::DropTemp(tmp, param.ty.clone()));
+                                    .push(CleanupItem::DropTemp(tmp, fp, param.ty.clone()));
                             }
                             llvm_args.push(tmp.into());
                         }

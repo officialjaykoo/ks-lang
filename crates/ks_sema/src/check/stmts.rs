@@ -1108,15 +1108,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 },
             });
 
-            // If slicing a local directly (`for x in xs[a..b]`), lock `xs` against mutation
-            // for the duration of the loop body.
+            // If slicing or viewing a local (`for x in xs[a..b]`, `xs.as_slice()`, `s.as_bytes()`),
+            // lock its root local against mutation for the duration of the loop body.
             let lock_root = match &iter_expr.kind {
-                ExprKind::Slice { base, .. } => {
-                    if let ExprKind::Ident(n) = &base.kind {
-                        self.lookup_local(n)
-                    } else {
-                        None
-                    }
+                ExprKind::Slice { base, .. } => super::moves::try_expr_root_local(base, self),
+                ExprKind::MethodCall { base, method, .. }
+                    if matches!(
+                        method.as_str(),
+                        "as_slice" | "as_slice_mut" | "as_bytes" | "as_str"
+                    ) =>
+                {
+                    super::moves::try_expr_root_local(base, self)
                 }
                 _ => None,
             };

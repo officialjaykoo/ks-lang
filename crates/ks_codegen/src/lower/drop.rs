@@ -10,7 +10,7 @@ use super::{b_err, Lowerer};
 #[derive(Clone)]
 pub(super) enum CleanupItem<'hir, 'ctx> {
     DropLocal(usize),
-    DropTemp(PointerValue<'ctx>, Ty),
+    DropTemp(PointerValue<'ctx>, PointerValue<'ctx>, Ty),
     Defer(&'hir HirBlock),
     ErrDefer(&'hir HirBlock),
 }
@@ -404,8 +404,30 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         self.emit_drop_local_if_live(id)?;
                     }
                 }
-                CleanupItem::DropTemp(ptr, ty) => {
+                CleanupItem::DropTemp(ptr, flag_ptr, ty) => {
+                    let is_live = self
+                        .builder
+                        .build_load(self.ctx.bool_type(), flag_ptr, "tmp.live")
+                        .map_err(b_err)?
+                        .into_int_value();
+                    let fn_val = self.current_fn();
+                    let do_drop = self.ctx.append_basic_block(fn_val, "drop.tmp.do");
+                    let done = self.ctx.append_basic_block(fn_val, "drop.tmp.done");
+                    self.builder
+                        .build_conditional_branch(is_live, do_drop, done)
+                        .map_err(b_err)?;
+                    self.builder.position_at_end(do_drop);
+                    let false_v = self.ctx.bool_type().const_zero();
+                    self.builder
+                        .build_store(flag_ptr, false_v)
+                        .map_err(b_err)?;
                     self.emit_drop_in_place(ptr, &ty)?;
+                    if !self.current_block_terminated() {
+                        self.builder
+                            .build_unconditional_branch(done)
+                            .map_err(b_err)?;
+                    }
+                    self.builder.position_at_end(done);
                 }
                 CleanupItem::Defer(block) => {
                     self.lower_block(block)?;

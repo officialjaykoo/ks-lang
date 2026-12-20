@@ -134,7 +134,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         }
                         CaptureKind::Inout
                     }
-                    CaptureMode::Move => CaptureKind::Move,
+                    CaptureMode::Move => {
+                        self.check_can_move(outer_id, cap.span)?;
+                        CaptureKind::Move
+                    }
                 };
                 seen_caps.insert(cap.name.clone());
                 cap_specs.push((cap.name.clone(), CapSource::Local(outer_id), var_ty, kind, cap.span));
@@ -157,6 +160,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         if parent_cb.is_ptr {
                             return Err(err(
                                 format!("cannot move out of borrowed capture `{}`", cap.name),
+                                cap.span,
+                            ));
+                        }
+                        if !self.mono.ty_is_copy(&var_ty) {
+                            return Err(err(
+                                format!(
+                                    "cannot move non-Copy captured value `{}` out of enclosing closure; call `.copy()`",
+                                    cap.name
+                                ),
                                 cap.span,
                             ));
                         }
@@ -192,8 +204,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let var_ty = parent_cb.ty.clone();
                 let kind = if parent_cb.is_ptr {
                     CaptureKind::LetRef
-                } else {
+                } else if self.mono.ty_is_copy(&var_ty) {
                     CaptureKind::LetCopy
+                } else {
+                    return Err(err(
+                        format!(
+                            "cannot capture non-Copy value `{name}` from enclosing closure; call `.copy()` or pass it as a parameter"
+                        ),
+                        span,
+                    ));
                 };
                 seen_caps.insert(name.clone());
                 cap_specs.push((name, CapSource::Parent(parent_cb), var_ty, kind, span));
