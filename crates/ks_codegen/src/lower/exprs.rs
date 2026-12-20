@@ -443,6 +443,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         &mut self,
         expr: &'a HirExpr,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        self.set_debug_loc(expr.span);
         match &expr.kind {
             HirExprKind::IntLit(v) => {
                 let it = self.lower_ty(&expr.ty).into_int_type();

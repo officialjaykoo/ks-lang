@@ -540,6 +540,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             has_shared_ref_param: false,
             relaxed: self.in_relaxed,
             is_cold: false,
+            mod_idx: if self.mod_id == super::modules::PRELUDE_MOD {
+                None
+            } else {
+                Some(self.mod_id - 1)
+            },
+            span,
             params: hir_params,
             ret_ty: self.mono.closures[closure_id].ret_ty.clone(),
             locals: child_locals,

@@ -709,6 +709,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .module
             .add_function(&name, tramp_ty, Some(Linkage::Private));
         let saved_bb = self.builder.get_insert_block();
+        let saved_dbg = self.builder.get_current_debug_location();
+        self.builder.unset_current_debug_location();
 
         let entry = self.ctx.append_basic_block(tramp, "entry");
         self.builder.position_at_end(entry);
@@ -794,6 +796,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         if let Some(bb) = saved_bb {
             self.builder.position_at_end(bb);
+        }
+        if let Some(loc) = saved_dbg {
+            self.builder.set_current_debug_location(loc);
         }
         Ok(tramp)
     }

@@ -8,9 +8,9 @@ use ariadne::{Color, Label, Report, ReportKind, Source};
 
 const USAGE: &str = "\
 usage:
-  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [--emit-llvm] [--count-allocs] [--time-report]  compile a .ks file to a native executable
-  ksc run <file.ks> [-L <dir>] [-l <lib>] [--count-allocs] [--time-report] [-- args...]                compile and run a .ks file
-  ksc test <file.ks> [-L <dir>] [-l <lib>] [--time-report]                                             compile and run all @test functions
+  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--emit-llvm] [--count-allocs] [--time-report]  compile a .ks file to a native executable
+  ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--count-allocs] [--time-report] [-- args...]                compile and run a .ks file
+  ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--time-report]                                             compile and run all @test functions
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
   ksc version                                                         print ksc and LLVM versions
   ksc smoke -o <exe> [--emit-llvm]                                    build the toolchain smoke program
@@ -118,6 +118,7 @@ struct LinkOpts {
     lib_dirs: Vec<String>,
     libs: Vec<String>,
     uses_par_pool: bool,
+    keep_debug_info: bool,
 }
 
 fn print_time_report(
@@ -158,6 +159,7 @@ fn print_time_report(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_file(
     input: &Path,
     exe: &Path,
@@ -166,6 +168,7 @@ fn compile_file(
     count_allocs: bool,
     sort_dispatch: bool,
     time_report: bool,
+    debug: ks_codegen::DebugInfoLevel,
     link_opts: &LinkOpts,
 ) -> Result<(), String> {
     let t_total = time_report.then(std::time::Instant::now);
@@ -222,7 +225,7 @@ fn compile_file(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("ks_module");
-    let output = ks_codegen::emit_module_with_timings(
+    let output = ks_codegen::emit_module_with_debug(
         &hir,
         mod_name,
         &obj,
@@ -230,6 +233,8 @@ fn compile_file(
         test_mode || count_allocs,
         sort_dispatch,
         time_report,
+        debug,
+        &file_sources,
     )
     .map_err(|e| e.to_string())?;
     if emit_llvm {
@@ -246,6 +251,7 @@ fn compile_file(
         lib_dirs: link_opts.lib_dirs.clone(),
         libs: all_libs,
         uses_par_pool: hir.uses_par_pool,
+        keep_debug_info: debug != ks_codegen::DebugInfoLevel::None,
     };
     let t_link = time_report.then(std::time::Instant::now);
     link(&obj, exe, &merged)?;
@@ -266,6 +272,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut count_allocs = false;
     let mut sort_dispatch = true;
     let mut time_report = false;
+    let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -273,6 +280,8 @@ fn build(args: &[String]) -> Result<(), String> {
             "-o" => out = Some(it.next().ok_or("`-o` needs a path")?.into()),
             "-L" => link_opts.lib_dirs.push(it.next().ok_or("`-L` needs a directory")?.clone()),
             "-l" => link_opts.libs.push(it.next().ok_or("`-l` needs a library name")?.clone()),
+            "-g" => debug = ks_codegen::DebugInfoLevel::Full,
+            "-g1" => debug = ks_codegen::DebugInfoLevel::LinesOnly,
             "--emit-llvm" => emit_llvm = true,
             "--count-allocs" => count_allocs = true,
             "--no-sort-dispatch" => sort_dispatch = false,
@@ -305,6 +314,7 @@ fn build(args: &[String]) -> Result<(), String> {
         count_allocs,
         sort_dispatch,
         time_report,
+        debug,
         &link_opts,
     )
 }
@@ -314,6 +324,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut count_allocs = false;
     let mut sort_dispatch = true;
     let mut time_report = false;
+    let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut link_opts = LinkOpts::default();
     let mut prog_args: Vec<String> = Vec::new();
     let mut i = 0;
@@ -325,6 +336,8 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
         } else if input.is_some()
             && !arg.starts_with("-L")
             && !arg.starts_with("-l")
+            && arg != "-g"
+            && arg != "-g1"
             && arg != "--count-allocs"
             && arg != "--no-sort-dispatch"
             && arg != "--time-report"
@@ -333,6 +346,12 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             break;
         }
         match arg {
+            "-g" => {
+                debug = ks_codegen::DebugInfoLevel::Full;
+            }
+            "-g1" => {
+                debug = ks_codegen::DebugInfoLevel::LinesOnly;
+            }
             "--count-allocs" => {
                 count_allocs = true;
             }
@@ -374,6 +393,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
         count_allocs,
         sort_dispatch,
         time_report,
+        debug,
         &link_opts,
     )?;
     let status = Command::new(&exe)
@@ -391,12 +411,15 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
 fn test_cmd(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut time_report = false;
+    let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-L" => link_opts.lib_dirs.push(it.next().ok_or("`-L` needs a directory")?.clone()),
             "-l" => link_opts.libs.push(it.next().ok_or("`-l` needs a library name")?.clone()),
+            "-g" => debug = ks_codegen::DebugInfoLevel::Full,
+            "-g1" => debug = ks_codegen::DebugInfoLevel::LinesOnly,
             "--time-report" => time_report = true,
             s if s.starts_with("-L") => link_opts.lib_dirs.push(s[2..].to_string()),
             s if s.starts_with("-l") => link_opts.libs.push(s[2..].to_string()),
@@ -413,7 +436,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let tmp_dir = env::temp_dir().join(format!("ksc_test_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "tests.exe" } else { "tests" });
-    compile_file(&input, &exe, false, true, true, true, time_report, &link_opts)?;
+    compile_file(&input, &exe, false, true, true, true, time_report, debug, &link_opts)?;
     let status = Command::new(&exe)
         .status()
         .map_err(|e| format!("running tests {}: {e}", exe.display()))?;
@@ -494,6 +517,9 @@ fn ensure_pool_runtime_obj(cc: &str) -> Result<PathBuf, String> {
 fn link(obj: &Path, exe: &Path, link_opts: &LinkOpts) -> Result<(), String> {
     let cc = env::var("KS_CC").unwrap_or_else(|_| "clang".to_string());
     let mut cmd = Command::new(&cc);
+    if link_opts.keep_debug_info {
+        cmd.arg("-g");
+    }
     cmd.arg(obj);
     if link_opts.uses_par_pool {
         let pool_obj = ensure_pool_runtime_obj(&cc)?;

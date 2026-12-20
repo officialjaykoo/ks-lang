@@ -342,6 +342,8 @@ pub struct HirLocal {
 #[derive(Debug, Clone)]
 pub struct HirFn {
     pub name: String,
+    pub mod_idx: Option<usize>,
+    pub span: Span,
     pub is_test: bool,
     pub export_name: Option<String>,
     pub is_c_abi: bool,

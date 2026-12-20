@@ -20,8 +20,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn lower_stmt(&mut self, stmt: &'a HirStmt) -> Result<(), CodegenError> {
         match stmt {
             HirStmt::Let { local_id, value } => {
+                self.set_debug_loc(value.span);
                 let ptr = self.locals[*local_id];
                 self.lower_expr_into(value, ptr)?;
+                self.declare_debug_local(*local_id, value.span);
                 self.bounds_env.record_let_binding(*local_id, value, self.hir);
                 if self.drop_flags[*local_id].is_some() {
                     self.set_drop_flag(*local_id, true)?;
@@ -31,20 +33,32 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
             }
             HirStmt::BindBorrow { local_id, place } => {
+                self.set_debug_loc(place.span);
                 let ptr = self.lower_place_ptr(place)?;
                 self.builder
                     .build_store(self.locals[*local_id], ptr)
                     .map_err(b_err)?;
+                self.declare_debug_local(*local_id, place.span);
                 self.bounds_env.invalidate_local(*local_id);
             }
-            HirStmt::Assign { target, op, value } => self.lower_assign(target, *op, value)?,
+            HirStmt::Assign { target, op, value } => {
+                self.set_debug_loc(value.span);
+                self.lower_assign(target, *op, value)?;
+            }
             HirStmt::For {
                 var_local,
                 start,
                 end,
                 body,
-            } => self.lower_for(*var_local, start, end, body)?,
-            HirStmt::While { cond, body } => self.lower_while(cond, body)?,
+            } => {
+                self.set_debug_loc(start.span);
+                self.declare_debug_local(*var_local, start.span);
+                self.lower_for(*var_local, start, end, body)?;
+            }
+            HirStmt::While { cond, body } => {
+                self.set_debug_loc(cond.span);
+                self.lower_while(cond, body)?;
+            }
             HirStmt::Loop { body } => self.lower_loop(body)?,
             HirStmt::Defer(b) => {
                 if let Some(frame) = self.scope_stack.last_mut() {
@@ -57,6 +71,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
             }
             HirStmt::Expr(e) => {
+                self.set_debug_loc(e.span);
                 let val = self.lower_expr(e)?;
                 if !self.current_block_terminated()
                     && self.hir.ty_needs_drop(&e.ty)

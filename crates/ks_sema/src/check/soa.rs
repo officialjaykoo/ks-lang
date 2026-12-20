@@ -139,6 +139,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![],
                     ret_ty: list_ty.clone(),
                     locals: vec![],
@@ -236,6 +238,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![HirParam {
                         conv: ParamConv::Let,
                         name: "cap".into(),
@@ -266,6 +270,8 @@ impl<'a> MonoContext<'a> {
                 has_shared_ref_param: false,
                 relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                 params: vec![HirParam {
                     conv: ParamConv::Let,
                     name: "self".into(),
@@ -299,6 +305,8 @@ impl<'a> MonoContext<'a> {
                 has_shared_ref_param: false,
                 relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                 params: vec![HirParam {
                     conv: ParamConv::Let,
                     name: "self".into(),
@@ -332,6 +340,8 @@ impl<'a> MonoContext<'a> {
                 has_shared_ref_param: false,
                 relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                 params: vec![HirParam {
                     conv: ParamConv::Let,
                     name: "self".into(),
@@ -531,6 +541,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![
                         HirParam {
                             conv: ParamConv::Inout,
@@ -625,6 +637,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![
                         HirParam {
                             conv: ParamConv::Inout,
@@ -731,6 +745,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![HirParam {
                         conv: ParamConv::Inout,
                         name: "self".into(),
@@ -825,6 +841,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![
                         HirParam {
                             conv: ParamConv::Inout,
@@ -1000,6 +1018,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![
                         HirParam {
                             conv: ParamConv::Inout,
@@ -1106,6 +1126,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![
                         HirParam {
                             conv: ParamConv::Inout,
@@ -1146,6 +1168,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![HirParam {
                         conv: ParamConv::Inout,
                         name: "self".into(),
@@ -1285,6 +1309,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![HirParam {
                         conv: ParamConv::Inout,
                         name: "self".into(),
@@ -1453,6 +1479,8 @@ impl<'a> MonoContext<'a> {
                     has_shared_ref_param: false,
                     relaxed: false,
                     is_cold: false,
+                    mod_idx: None,
+                    span: ks_syntax::Span::new(0, 0),
                     params: vec![HirParam {
                         conv: ParamConv::Let,
                         name: "self".into(),

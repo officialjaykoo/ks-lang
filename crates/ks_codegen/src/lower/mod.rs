@@ -3,6 +3,7 @@ mod bounds;
 mod builtins;
 mod closures;
 mod control;
+mod debug;
 mod drop;
 mod enums;
 mod exprs;
@@ -198,6 +199,7 @@ fn ty_can_alias_inner(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_module<'ctx>(
     ctx: &'ctx Context,
     hir: &HirModule,
@@ -206,6 +208,8 @@ pub fn build_module<'ctx>(
     count_allocs: bool,
     has_avx2: bool,
     sort_dispatch: bool,
+    debug_level: crate::DebugInfoLevel,
+    source_files: &[(String, String)],
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     let builder = ctx.create_builder();
@@ -509,6 +513,7 @@ pub fn build_module<'ctx>(
         fmt_str_ln: None,
         locals: Vec::new(),
         local_tys: Vec::new(),
+        local_names: Vec::new(),
         borrow_ptr_locals: Vec::new(),
         drop_flags: Vec::new(),
         scope_stack: Vec::new(),
@@ -527,10 +532,16 @@ pub fn build_module<'ctx>(
         prof_md_kind: ctx.get_kind_id("prof"),
         has_avx2,
         sort_dispatch,
+        debug: (debug_level != crate::DebugInfoLevel::None)
+            .then(|| debug::DebugContext::new(ctx, &module, printf, debug_level, source_files)),
     };
 
     for (idx, f) in hir.functions.iter().enumerate() {
         lowerer.lower_fn(f, fn_values[idx])?;
+    }
+
+    if let Some(ref dbg) = lowerer.debug {
+        dbg.finalize();
     }
 
     harness::emit_entry_point(
@@ -589,6 +600,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) fmt_str_ln: Option<PointerValue<'ctx>>,
     pub(super) locals: Vec<PointerValue<'ctx>>,
     pub(super) local_tys: Vec<Ty>,
+    pub(super) local_names: Vec<String>,
     pub(super) borrow_ptr_locals: Vec<bool>,
     pub(super) drop_flags: Vec<Option<PointerValue<'ctx>>>,
     pub(super) scope_stack: Vec<ScopeFrame<'a, 'ctx>>,
@@ -618,6 +630,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) prof_md_kind: u32,
     pub(super) has_avx2: bool,
     pub(super) sort_dispatch: bool,
+    pub(super) debug: Option<debug::DebugContext<'ctx>>,
 }
 
 /// Flushes all open C stdio streams via outlined cold `@__ks_flush_before_trap()` before
@@ -699,6 +712,26 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             i32_t.const_int(false_w as u64, false).into(),
         ]);
         let _ = br.set_metadata(md, self.prof_md_kind);
+    }
+
+    pub(super) fn set_debug_loc(&self, span: ks_syntax::Span) {
+        if let Some(ref dbg) = self.debug
+            && let Some(loc) = dbg.location_for_span(self.ctx, span)
+        {
+            self.builder.set_current_debug_location(loc);
+        }
+    }
+
+    pub(super) fn declare_debug_local(&mut self, local_id: usize, span: ks_syntax::Span) {
+        if let Some(ref mut dbg) = self.debug
+            && let Some(bb) = self.builder.get_insert_block()
+            && let Some(fn_val) = bb.get_parent()
+        {
+            let name = &self.local_names[local_id];
+            let ty = &self.local_tys[local_id];
+            let storage = self.locals[local_id];
+            dbg.declare_local(self.ctx, self.hir, fn_val, name, ty, span, storage, bb);
+        }
     }
 
     pub(super) fn current_fn(&self) -> FunctionValue<'ctx> {
@@ -1022,8 +1055,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     fn lower_fn(&mut self, f: &'a HirFn, fn_val: FunctionValue<'ctx>) -> Result<(), CodegenError> {
         let entry = self.ctx.append_basic_block(fn_val, "entry");
         self.builder.position_at_end(entry);
+        if let Some(ref mut dbg) = self.debug {
+            let llvm_name = if let Some(ref exp) = f.export_name {
+                exp.as_str()
+            } else if f.name == "main" {
+                "__ks_main"
+            } else {
+                f.name.as_str()
+            };
+            let entry_loc = dbg.begin_function(self.ctx, f, llvm_name, fn_val);
+            self.builder.set_current_debug_location(entry_loc);
+        }
         self.locals.clear();
         self.local_tys.clear();
+        self.local_names.clear();
         self.borrow_ptr_locals.clear();
         self.drop_flags.clear();
         self.scope_stack.clear();
@@ -1063,6 +1108,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let mut root_cleanups: Vec<CleanupItem<'a, 'ctx>> = Vec::new();
         for (local_id, local) in f.locals.iter().enumerate() {
             self.local_tys.push(local.ty.clone());
+            self.local_names.push(local.name.clone());
             if let Some(&(p_idx, conv)) = param_map.get(&local_id) {
                 self.borrow_ptr_locals.push(false);
                 let param_val = fn_val.get_nth_param(p_idx as u32).unwrap();
@@ -1125,6 +1171,22 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
         }
 
+        if let Some(ref mut dbg) = self.debug {
+            for (i, p) in f.params.iter().enumerate() {
+                dbg.declare_param(
+                    self.ctx,
+                    self.hir,
+                    fn_val,
+                    &p.name,
+                    (i + 1) as u32,
+                    &p.ty,
+                    f.span,
+                    self.locals[p.local_id],
+                    entry,
+                );
+            }
+        }
+
         self.scope_stack.push(ScopeFrame {
             is_loop_body: false,
             cleanups: root_cleanups,
@@ -1162,6 +1224,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             self.builder.position_at_end(ret_bb);
             let rv = self.load_scalarized(self.lower_ty(&f.ret_ty), ret_slot)?;
             self.builder.build_return(Some(&rv)).map_err(b_err)?;
+        }
+        if let Some(ref mut dbg) = self.debug {
+            self.builder.unset_current_debug_location();
+            dbg.end_function();
         }
         Ok(())
     }

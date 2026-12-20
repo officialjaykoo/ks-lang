@@ -188,7 +188,7 @@ fn align_up(offset: u32, align: u32) -> u32 {
     }
 }
 
-fn ty_abi_size_align(ty: &Ty, hir: &HirModule) -> (u32, u32) {
+pub(super) fn ty_abi_size_align(ty: &Ty, hir: &HirModule) -> (u32, u32) {
     let mut active_s = Vec::new();
     let mut active_e = Vec::new();
     ty_abi_size_align_inner(ty, hir, &mut active_s, &mut active_e)

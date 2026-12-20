@@ -57,6 +57,13 @@ impl<'a> MonoBody<'a> {
             MonoBody::TraitDefault(_) => false,
         }
     }
+
+    pub(super) fn span(&self) -> Span {
+        match self {
+            MonoBody::Fn(f) => f.span,
+            MonoBody::TraitDefault(m) => m.span,
+        }
+    }
 }
 
 pub(super) struct MonoTask<'a> {

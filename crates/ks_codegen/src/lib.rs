@@ -162,6 +162,15 @@ fn build_smoke_module<'ctx>(ctx: &'ctx Context) -> Result<Module<'ctx>, CodegenE
     Ok(module)
 }
 
+/// DWARF debug info emission level (opt-in via `-g` / `-g1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DebugInfoLevel {
+    #[default]
+    None,
+    LinesOnly,
+    Full,
+}
+
 /// Wall-clock timings and pre-opt IR size stats for LLVM codegen (populated only when requested).
 #[derive(Debug, Default, Clone)]
 pub struct CodegenTimings {
@@ -187,7 +196,17 @@ pub fn emit_module(
     module_name: &str,
     obj_path: &Path,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, false, false, true, false)
+    emit_module_inner(
+        hir,
+        module_name,
+        obj_path,
+        false,
+        false,
+        true,
+        false,
+        DebugInfoLevel::None,
+        &[],
+    )
 }
 
 /// Same as [`emit_module`], with explicit control over allocation counters.
@@ -198,7 +217,17 @@ pub fn emit_module_with_opts(
     test_mode: bool,
     count_allocs: bool,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, test_mode, count_allocs, true, false)
+    emit_module_inner(
+        hir,
+        module_name,
+        obj_path,
+        test_mode,
+        count_allocs,
+        true,
+        false,
+        DebugInfoLevel::None,
+        &[],
+    )
 }
 
 /// Same as [`emit_module_with_opts`], with explicit control over type-dispatched sort paths.
@@ -218,6 +247,8 @@ pub fn emit_module_with_sort_opts(
         count_allocs,
         sort_dispatch,
         false,
+        DebugInfoLevel::None,
+        &[],
     )
 }
 
@@ -239,6 +270,34 @@ pub fn emit_module_with_timings(
         count_allocs,
         sort_dispatch,
         collect_timings,
+        DebugInfoLevel::None,
+        &[],
+    )
+}
+
+/// Full codegen entry point supporting timings and opt-in DWARF debug info (`-g` / `-g1`).
+#[allow(clippy::too_many_arguments)]
+pub fn emit_module_with_debug(
+    hir: &HirModule,
+    module_name: &str,
+    obj_path: &Path,
+    test_mode: bool,
+    count_allocs: bool,
+    sort_dispatch: bool,
+    collect_timings: bool,
+    debug: DebugInfoLevel,
+    source_files: &[(String, String)],
+) -> Result<SmokeOutput, CodegenError> {
+    emit_module_inner(
+        hir,
+        module_name,
+        obj_path,
+        test_mode,
+        count_allocs,
+        sort_dispatch,
+        collect_timings,
+        debug,
+        source_files,
     )
 }
 
@@ -249,7 +308,17 @@ pub fn emit_test_module(
     module_name: &str,
     obj_path: &Path,
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(hir, module_name, obj_path, true, true, true, false)
+    emit_module_inner(
+        hir,
+        module_name,
+        obj_path,
+        true,
+        true,
+        true,
+        false,
+        DebugInfoLevel::None,
+        &[],
+    )
 }
 
 /// Returns `true` if LLVM's target feature string enables AVX2.
@@ -264,7 +333,17 @@ pub fn emit_ir_with_avx2_override(
     has_avx2: bool,
 ) -> Result<String, CodegenError> {
     let ctx = Context::create();
-    let module = lower::build_module(&ctx, hir, module_name, false, false, has_avx2, true)?;
+    let module = lower::build_module(
+        &ctx,
+        hir,
+        module_name,
+        false,
+        false,
+        has_avx2,
+        true,
+        DebugInfoLevel::None,
+        &[],
+    )?;
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
     let raw_features = TargetMachine::get_host_cpu_features()
@@ -310,7 +389,17 @@ pub fn emit_ir_with_avx2_override(
 /// Lowers `hir` to verified, unoptimized LLVM IR (before LLVM passes run), for compiler IR tests.
 pub fn emit_unoptimized_ir(hir: &HirModule, module_name: &str) -> Result<String, CodegenError> {
     let ctx = Context::create();
-    let module = lower::build_module(&ctx, hir, module_name, false, false, false, true)?;
+    let module = lower::build_module(
+        &ctx,
+        hir,
+        module_name,
+        false,
+        false,
+        false,
+        true,
+        DebugInfoLevel::None,
+        &[],
+    )?;
     module
         .verify()
         .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
@@ -339,6 +428,7 @@ fn collect_largest_fns(module: &Module<'_>, limit: usize) -> Vec<(String, usize)
     sizes
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_module_inner(
     hir: &HirModule,
     module_name: &str,
@@ -347,6 +437,8 @@ fn emit_module_inner(
     count_allocs: bool,
     sort_dispatch: bool,
     collect_timings: bool,
+    debug: DebugInfoLevel,
+    source_files: &[(String, String)],
 ) -> Result<SmokeOutput, CodegenError> {
     let t_ir = collect_timings.then(Instant::now);
     let tm = host_target_machine()?;
@@ -364,6 +456,8 @@ fn emit_module_inner(
         count_allocs,
         has_avx2,
         sort_dispatch,
+        debug,
+        source_files,
     )?;
     let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
     let feat_attr = ctx.create_string_attribute("target-features", &features);

@@ -96,8 +96,16 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
         let is_c_abi = task.export_name.is_some();
         let is_relaxed = task.body.is_relaxed();
         let is_cold = task.body.is_cold();
+        let fn_span = task.body.span();
+        let mod_idx = if task_mod == super::modules::PRELUDE_MOD {
+            None
+        } else {
+            Some(task_mod - 1)
+        };
         let hir_fn = HirFn {
             name: task.mangled_name,
+            mod_idx,
+            span: fn_span,
             is_test: task.is_test,
             export_name: task.export_name,
             is_c_abi,

@@ -165,6 +165,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Some(Linkage::Private),
             );
             let saved_bb = self.builder.get_insert_block();
+            let saved_dbg = self.builder.get_current_debug_location();
+            self.builder.unset_current_debug_location();
             let entry = self.ctx.append_basic_block(f, "entry");
             self.builder.position_at_end(entry);
             let arg = f.get_nth_param(0).unwrap().into_pointer_value();
@@ -185,6 +187,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             self.builder.build_return(None).map_err(b_err)?;
             if let Some(bb) = saved_bb {
                 self.builder.position_at_end(bb);
+            }
+            if let Some(loc) = saved_dbg {
+                self.builder.set_current_debug_location(loc);
             }
             f
         };
@@ -279,6 +284,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Some(Linkage::Private),
                 );
                 let saved_bb = self.builder.get_insert_block();
+            let saved_dbg = self.builder.get_current_debug_location();
+            self.builder.unset_current_debug_location();
                 let entry = self.ctx.append_basic_block(f, "entry");
                 self.builder.position_at_end(entry);
                 let p_lo = f.get_nth_param(0).unwrap();
@@ -315,6 +322,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if let Some(bb) = saved_bb {
                     self.builder.position_at_end(bb);
                 }
+                if let Some(loc) = saved_dbg {
+                    self.builder.set_current_debug_location(loc);
+                }
                 f
             };
 
@@ -329,6 +339,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Some(Linkage::Private),
                 );
                 let saved_bb = self.builder.get_insert_block();
+            let saved_dbg = self.builder.get_current_debug_location();
+            self.builder.unset_current_debug_location();
                 let entry = self.ctx.append_basic_block(f, "entry");
                 self.builder.position_at_end(entry);
                 let p_dst = f.get_nth_param(0).unwrap().into_pointer_value();
@@ -345,6 +357,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder.build_return(None).map_err(b_err)?;
                 if let Some(bb) = saved_bb {
                     self.builder.position_at_end(bb);
+                }
+                if let Some(loc) = saved_dbg {
+                    self.builder.set_current_debug_location(loc);
                 }
                 f
             };
@@ -383,6 +398,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Some(Linkage::Private),
                 );
                 let saved_bb = self.builder.get_insert_block();
+            let saved_dbg = self.builder.get_current_debug_location();
+            self.builder.unset_current_debug_location();
                 let entry = self.ctx.append_basic_block(f, "entry");
                 self.builder.position_at_end(entry);
                 let p_lo = f.get_nth_param(0).unwrap();
@@ -410,6 +427,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder.build_return(None).map_err(b_err)?;
                 if let Some(bb) = saved_bb {
                     self.builder.position_at_end(bb);
+                }
+                if let Some(loc) = saved_dbg {
+                    self.builder.set_current_debug_location(loc);
                 }
                 f
             };
