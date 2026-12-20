@@ -637,7 +637,7 @@ fn emit_ref_case_fn<'a, 'ctx>(
 #[derive(Clone, Copy)]
 enum RefResult<'ctx> {
     Scalar(BasicValueEnum<'ctx>),
-    ListSlot(PointerValue<'ctx>, usize),
+    ListSlot(PointerValue<'ctx>),
 }
 
 fn emit_scalar_const<'ctx>(
@@ -746,7 +746,7 @@ fn emit_call_ref_target<'a, 'ctx>(
             .build_alloca(lowerer.struct_types[*struct_id], "ref.sret")
             .map_err(b_err)?;
         call_args.push(slot.into());
-        Some((slot, *struct_id))
+        Some(slot)
     } else {
         None
     };
@@ -811,8 +811,8 @@ fn emit_call_ref_target<'a, 'ctx>(
         .build_call(target_fn, &call_args, "ref.call")
         .map_err(b_err)?;
 
-    if let Some((slot, sid)) = sret_slot {
-        return Ok(RefResult::ListSlot(slot, sid));
+    if let Some(slot) = sret_slot {
+        return Ok(RefResult::ListSlot(slot));
     }
     let bv = call.try_as_basic_value().basic().unwrap();
     match ret {
@@ -823,7 +823,7 @@ fn emit_call_ref_target<'a, 'ctx>(
                 .build_alloca(lowerer.struct_types[*struct_id], "ref.retl")
                 .map_err(b_err)?;
             lowerer.builder.build_store(slot, bv).map_err(b_err)?;
-            Ok(RefResult::ListSlot(slot, *struct_id))
+            Ok(RefResult::ListSlot(slot))
         }
         HirRefTy::Slice { .. } => unreachable!(),
     }
@@ -834,7 +834,7 @@ fn emit_drop_ref_result<'a, 'ctx>(
     ret: &HirRefTy,
     res: RefResult<'ctx>,
 ) -> Result<(), CodegenError> {
-    if let (HirRefTy::List { struct_id, .. }, RefResult::ListSlot(slot, _)) = (ret, res) {
+    if let (HirRefTy::List { struct_id, .. }, RefResult::ListSlot(slot)) = (ret, res) {
         lowerer.emit_drop_in_place(slot, &Ty::Struct(*struct_id))?;
     }
     Ok(())
@@ -910,8 +910,8 @@ fn emit_compare_ref_results<'a, 'ctx>(
         }
         (
             HirRefTy::List { elem, struct_id },
-            RefResult::ListSlot(ap, _),
-            RefResult::ListSlot(bp, _),
+            RefResult::ListSlot(ap),
+            RefResult::ListSlot(bp),
         ) => {
             let ctx = lowerer.ctx;
             let b = lowerer.builder;
@@ -1050,7 +1050,7 @@ fn emit_print_ref_result<'a, 'ctx>(
 ) -> Result<(), CodegenError> {
     match (ret, res) {
         (HirRefTy::Scalar(ty), RefResult::Scalar(v)) => emit_print_scalar(lowerer, ty, v),
-        (HirRefTy::List { elem, struct_id }, RefResult::ListSlot(slot, _)) => {
+        (HirRefTy::List { elem, struct_id }, RefResult::ListSlot(slot)) => {
             let ctx = lowerer.ctx;
             let b = lowerer.builder;
             let i64_t = ctx.i64_type();
@@ -1267,7 +1267,7 @@ pub(super) fn emit_ref_cli_dispatch<'ctx>(
         .map_err(b_err)?;
 
     builder.position_at_end(run_case_bb);
-    let mut load_argv_int = |idx: u64| -> Result<IntValue<'ctx>, CodegenError> {
+    let load_argv_int = |idx: u64| -> Result<IntValue<'ctx>, CodegenError> {
         let p = unsafe {
             builder
                 .build_in_bounds_gep(ptr_t, argv, &[i64_t.const_int(idx, false)], "av.p")
