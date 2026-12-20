@@ -120,3 +120,191 @@ fn main() {
 "#;
     run_ok("simd_store_closure_inout", src, &[]);
 }
+
+fn check_fails(tag: &str, src: &str, expected_substr: &str) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_sms_{tag}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join(format!("{tag}.ks"));
+    std::fs::write(&ks_file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["check", ks_file.to_str().unwrap()])
+        .output()
+        .expect("run ksc check");
+    assert!(
+        !out.status.success(),
+        "{tag}: expected ksc check to fail, but it succeeded"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(expected_substr),
+        "{tag}: expected error containing `{expected_substr}`, got:\n{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn soa_whole_element_let_value_call_and_method_without_corruption() {
+    let src = r#"
+@soa
+type Particle {
+    x: f64,
+    y: f64,
+}
+
+impl Particle {
+    fn sum(self) -> f64 {
+        self.x + self.y
+    }
+}
+
+@soa
+type Item {
+    name: String,
+    val: i64,
+}
+
+fn inspect_item(it: Item) -> i64 {
+    it.val + it.name.byte_len().to_i64()
+}
+
+fn run_test() {
+    var ps = List[Particle].new()
+    ps.push(Particle(x: 1.0, y: 2.0))
+    ps.push(Particle(x: 3.0, y: 4.0))
+    assert(ps[0usize].sum() == 3.0)
+    assert(ps[1usize].sum() == 7.0)
+    var total = 0.0
+    for p in ps {
+        total += p.sum()
+    }
+    assert(total == 10.0)
+
+    var items = List[Item].new()
+    items.push(Item(name: String.from_str("ab"), val: 10))
+    items.push(Item(name: String.from_str("cde"), val: 20))
+    assert(inspect_item(items[0usize]) == 12)
+    assert(inspect_item(items[1usize]) == 23)
+    // Field-level inout method on @soa element must still work.
+    items[0usize].name.push('!')
+    assert(items[0usize].name.as_str() == "ab!")
+}
+
+fn main() {
+    let a0 = alloc_count()
+    let d0 = dealloc_count()
+    run_test()
+    assert(alloc_count() - a0 == dealloc_count() - d0)
+}
+"#;
+    run_ok("soa_whole_elem_let_call", src, &["--count-allocs"]);
+}
+
+#[test]
+fn soa_whole_element_inout_rejected_with_e0037() {
+    let bad_arg = r#"
+@soa
+type Particle {
+    x: f64,
+    y: f64,
+}
+
+fn bump(inout p: Particle) {
+    p.x += 1.0
+}
+
+fn main() {
+    var ps = List[Particle].new()
+    ps.push(Particle(x: 1.0, y: 2.0))
+    bump(&ps[0usize])
+}
+"#;
+    check_fails("soa_inout_arg_e0037", bad_arg, "E0037");
+
+    let bad_method = r#"
+@soa
+type Particle {
+    x: f64,
+    y: f64,
+}
+
+impl Particle {
+    fn bump(inout self) {
+        self.x += 1.0
+    }
+}
+
+fn main() {
+    var ps = List[Particle].new()
+    ps.push(Particle(x: 1.0, y: 2.0))
+    ps[0usize].bump()
+}
+"#;
+    check_fails("soa_inout_method_e0037", bad_method, "E0037");
+}
+
+#[test]
+fn soa_sort_by_key_handles_borrowed_string_key_without_uaf_and_rejects_non_copyable_key() {
+    let bad_non_copyable = r#"
+type NoCopyKey {
+    s: String,
+}
+
+impl Eq for NoCopyKey {
+    fn eq(self, other: NoCopyKey) -> bool {
+        self.s.as_str() == other.s.as_str()
+    }
+}
+
+impl Ord for NoCopyKey {
+    fn lt(self, rhs: NoCopyKey) -> bool {
+        self.s.as_str() < rhs.s.as_str()
+    }
+}
+
+@soa
+type Item {
+    k: NoCopyKey,
+    val: i64,
+}
+
+fn main() {
+    var items = List[Item].new()
+    items.push(Item(k: NoCopyKey(s: String.from_str("b")), val: 2))
+    items.push(Item(k: NoCopyKey(s: String.from_str("a")), val: 1))
+    items.sort_by_key(fn(it) => it.k)
+}
+"#;
+    check_fails("soa_sort_non_copyable_key", bad_non_copyable, "cannot move non-Copyable");
+
+    // Borrowed `String` key (`fn(it) => it.name`) previously caused UAF + double-free;
+    // `consume_if_non_copy` now clones it safely, and `inout` closure capture works.
+    let ok_src = r#"
+@soa
+type Item {
+    name: String,
+    val: i64,
+}
+
+fn run_sort() {
+    var items = List[Item].new()
+    items.push(Item(name: String.from_str("beta"), val: 2))
+    items.push(Item(name: String.from_str("alpha"), val: 1))
+    let do_sort = fn[&items]() {
+        items.sort_by_key(fn(it) => it.name)
+    }
+    do_sort()
+    assert(items[0usize].val == 1)
+    assert(items[1usize].val == 2)
+    assert(items[0usize].name.as_str() == "alpha")
+    assert(items[1usize].name.as_str() == "beta")
+}
+
+fn main() {
+    let a0 = alloc_count()
+    let d0 = dealloc_count()
+    run_sort()
+    assert(alloc_count() - a0 == dealloc_count() - d0)
+}
+"#;
+    run_ok("soa_sort_string_key_and_closure", ok_src, &["--count-allocs"]);
+}

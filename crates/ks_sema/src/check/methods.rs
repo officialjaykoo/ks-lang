@@ -492,6 +492,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             match (conv, arg.mark) {
                 (ParamConv::Inout, ArgMark::Inout) => {
                     let place = self.check_place(&arg.expr)?;
+                    if matches!(
+                        &place.kind,
+                        HirPlaceKind::Index { base, .. }
+                            if matches!(base.ty, Ty::Struct(sid) if self.mono.structs[sid].soa_elem.is_some())
+                    ) {
+                        return Err(err(
+                            "cannot pass whole element of `@soa` `List[T]` as `inout` (fields are stored in separate arrays; pass a field like `&ps[i].field` or copy out and assign back)",
+                            arg.span,
+                        ));
+                    }
                     let root = place_root_local(&place);
                     if !self.locals[root].mutable {
                         return Err(err(
@@ -1209,6 +1219,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         match recv_conv {
             ParamConv::Inout => {
                 let place = self.check_place(base)?;
+                if matches!(
+                    &place.kind,
+                    HirPlaceKind::Index { base: list_base, .. }
+                        if matches!(list_base.ty, Ty::Struct(sid) if self.mono.structs[sid].soa_elem.is_some())
+                ) {
+                    return Err(err(
+                        format!(
+                            "cannot call `inout` method `{method}` on whole element of `@soa` `List[T]` (fields are stored in separate arrays; mutate fields directly or copy out and assign back)"
+                        ),
+                        base.span,
+                    ));
+                }
                 let root = place_root_local(&place);
                 if !self.locals[root].mutable {
                     return Err(err(

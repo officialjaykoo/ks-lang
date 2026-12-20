@@ -148,6 +148,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .map_err(b_err)
                         }
                     }
+                    Ty::Struct(sid) if self.hir.structs[*sid].soa_elem.is_some() => {
+                        return Err(CodegenError(
+                            "internal error: cannot take contiguous element pointer into `@soa` `List[T]`".into(),
+                        ));
+                    }
                     Ty::Struct(sid) if self.hir.structs[*sid].name.starts_with("List__") => {
                         let list_ty = self.struct_types[*sid];
                         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
@@ -1098,12 +1103,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 HirArg::Value(expr) => {
                     if !hir_fn.is_c_abi && param.ty.is_aggregate() {
-                        if let HirExprKind::Place(p) = &expr.kind {
+                        let is_soa_whole_elem = matches!(
+                            &expr.kind,
+                            HirExprKind::Place(HirPlace {
+                                kind: HirPlaceKind::Index { base, .. },
+                                ..
+                            }) if matches!(base.ty, Ty::Struct(sid) if self.hir.structs[sid].soa_elem.is_some())
+                        );
+                        if let HirExprKind::Place(p) = &expr.kind && !is_soa_whole_elem {
                             let ptr = self.lower_place_ptr(p)?;
                             llvm_args.push(ptr.into());
                         } else {
                             let tmp = self.build_entry_alloca_for_ty(&param.ty, "arg.tmp")?;
-                            let needs_tmp_drop = matches!(param.conv, ks_syntax::ParamConv::Let)
+                            let needs_tmp_drop = !is_soa_whole_elem
+                                && matches!(param.conv, ks_syntax::ParamConv::Let)
                                 && self.hir.ty_needs_drop(&param.ty);
                             let flag_ptr = if needs_tmp_drop {
                                 let fn_val = self.current_fn();

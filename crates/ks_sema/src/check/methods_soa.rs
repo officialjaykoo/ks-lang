@@ -100,7 +100,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         let list_place = self.check_place(base)?;
         let root = place_root_local(&list_place);
-        if !self.locals[root].mutable {
+        if !self.place_is_mutable(&list_place) {
             return Err(err(
                 format!(
                     "cannot call mutating method `sort_by_key` on immutable `{}` (declare with `var`)",
@@ -178,7 +178,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let res = self.check_expr(body, None);
             self.soa_elem_bindings.remove(&param_local);
             self.scopes.pop();
-            res?
+            self.consume_if_non_copy(res?)?
         } else {
             return Err(err(
                 "`@soa` `List.sort_by_key` expects a closure `fn(x) => x.field`",
