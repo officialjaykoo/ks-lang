@@ -310,7 +310,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 let dst_place = self.check_place(&args[0].expr)?;
                 let root = place_root_local(&dst_place);
-                if !self.locals[root].mutable {
+                if !self.place_is_mutable(&dst_place) {
                     return Err(err(
                         format!(
                             "cannot pass immutable `{}` as `inout` (`&`)",

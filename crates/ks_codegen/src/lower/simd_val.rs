@@ -108,7 +108,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     fn simd_buf_ptr_len_from_val(
         &mut self,
         src: &'a HirExpr,
-    ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), CodegenError> {
+    ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>, Option<PointerValue<'ctx>>), CodegenError> {
         let i64_t = self.ctx.i64_type();
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         match &src.ty {
@@ -124,32 +124,32 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_extract_value(sv, 1, "simd.sl")
                     .map_err(b_err)?
                     .into_int_value();
-                Ok((p, l))
+                Ok((p, l, None))
             }
             Ty::Array { len, .. } => {
                 let ptr = match &src.kind {
                     HirExprKind::Place(place) => self.lower_place_ptr(place)?,
                     _ => {
-                        let v = self.lower_expr(src)?.unwrap();
-                        let slot = self
-                            .builder
-                            .build_alloca(self.lower_ty(&src.ty), "simd.arr")
-                            .map_err(b_err)?;
-                        self.builder.build_store(slot, v).map_err(b_err)?;
+                        let slot = self.build_entry_alloca_for_ty(&src.ty, "simd.arr")?;
+                        self.lower_expr_into(src, slot)?;
                         slot
                     }
                 };
-                Ok((ptr, i64_t.const_int(*len as u64, false)))
+                Ok((ptr, i64_t.const_int(*len as u64, false), None))
             }
             Ty::Struct(sid) => {
                 let sty = self.struct_types[*sid];
-                let slot = match &src.kind {
-                    HirExprKind::Place(place) => self.lower_place_ptr(place)?,
+                let (slot, temp_drop) = match &src.kind {
+                    HirExprKind::Place(place) => (self.lower_place_ptr(place)?, None),
                     _ => {
-                        let v = self.lower_expr(src)?.unwrap();
-                        let s = self.builder.build_alloca(sty, "simd.lst").map_err(b_err)?;
-                        self.builder.build_store(s, v).map_err(b_err)?;
-                        s
+                        let s = self.build_entry_alloca_for_ty(&src.ty, "simd.lst")?;
+                        self.lower_expr_into(src, s)?;
+                        let td = if self.hir.ty_needs_drop(&src.ty) {
+                            Some(s)
+                        } else {
+                            None
+                        };
+                        (s, td)
                     }
                 };
                 let p_fi = self.struct_field_indices[*sid][0];
@@ -176,7 +176,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     )
                     .map_err(b_err)?
                     .into_int_value();
-                Ok((p, l))
+                Ok((p, l, temp_drop))
             }
             _ => unreachable!("unsupported SIMD load source"),
         }
@@ -257,7 +257,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         elem: &Ty,
         len: usize,
     ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-        let (buf_ptr, buf_len) = self.simd_buf_ptr_len_from_val(src)?;
+        let (buf_ptr, buf_len, temp_drop) = self.simd_buf_ptr_len_from_val(src)?;
         let idx = self.lower_expr(idx_e)?.unwrap().into_int_value();
         if !unchecked {
             self.emit_simd_bounds_check(idx, buf_len, len)?;
@@ -275,6 +275,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
         if let Some(iv) = v.as_instruction_value() {
             let _ = iv.set_alignment(Self::elem_align(elem));
+        }
+        if let Some(slot) = temp_drop {
+            self.emit_drop_in_place(slot, &src.ty)?;
         }
         Ok(v)
     }
@@ -725,7 +728,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let vty = i8_t.vec_type(w);
                 let triple = self.module.get_triple().as_str().to_string_lossy().into_owned();
                 let is_x86 = triple.starts_with("x86_64") || triple.starts_with("i686");
-                if is_x86 && (*len == 16 || (*len == 32 && self.has_avx2)) {
+                if is_x86 && self.has_avx2 && (*len == 16 || *len == 32) {
                     // Force idx >= 16 to 0x80 so pshufb zeroes out-of-range lanes (matching portable fallback).
                     let lim_v = self.splat_basic(i8_t.const_int(16, false).into(), w)?;
                     let oob = self
