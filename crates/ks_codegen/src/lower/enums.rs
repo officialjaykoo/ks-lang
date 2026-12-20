@@ -439,13 +439,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     .builder
                                     .build_struct_gep(vty, payload_ptr, fi as u32, "tbf")
                                     .map_err(b_err)?;
-                                let fty = self.lower_ty(
-                                    &self.hir.enums[*enum_id].variants[*variant_idx].fields[fi].1,
-                                );
+                                let field_ty =
+                                    &self.hir.enums[*enum_id].variants[*variant_idx].fields[fi].1;
+                                let fty = self.lower_ty(field_ty);
                                 let fval = self
                                     .builder
                                     .build_load(fty, fptr, "tbv")
                                     .map_err(b_err)?;
+                                if self.ty_align(field_ty) > 8
+                                    && let Some(iv) = fval.as_instruction_value()
+                                {
+                                    let _ = iv.set_alignment(8);
+                                }
                                 self.builder
                                     .build_store(self.locals[*lid], fval)
                                     .map_err(b_err)?;
@@ -528,12 +533,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .builder
                 .build_struct_gep(in_evty, in_pay, 0, "try.ef")
                 .map_err(b_err)?;
-            let err_field_ty =
-                self.lower_ty(&self.hir.enums[in_eid].variants[err_variant].fields[0].1);
+            let err_hir_ty = &self.hir.enums[in_eid].variants[err_variant].fields[0].1;
+            let err_field_ty = self.lower_ty(err_hir_ty);
             let err_val = self
                 .builder
                 .build_load(err_field_ty, in_efptr, "try.ev")
                 .map_err(b_err)?;
+            if self.ty_align(err_hir_ty) > 8
+                && let Some(iv) = err_val.as_instruction_value()
+            {
+                let _ = iv.set_alignment(8);
+            }
 
             let ret_pay = self
                 .builder
@@ -544,7 +554,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .builder
                 .build_struct_gep(ret_evty, ret_pay, 0, "try.ref")
                 .map_err(b_err)?;
-            self.builder.build_store(ret_efptr, err_val).map_err(b_err)?;
+            let st = self.builder.build_store(ret_efptr, err_val).map_err(b_err)?;
+            if self.ty_align(err_hir_ty) > 8 {
+                let _ = st.set_alignment(8);
+            }
         }
         let ret_val = self
             .builder
@@ -591,6 +604,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .builder
             .build_load(ok_llvm_ty, in_ofptr, "try.ov")
             .map_err(b_err)?;
+        if self.ty_align(ok_ty) > 8
+            && let Some(iv) = ok_val.as_instruction_value()
+        {
+            let _ = iv.set_alignment(8);
+        }
         Ok(Some(ok_val))
     }
 }

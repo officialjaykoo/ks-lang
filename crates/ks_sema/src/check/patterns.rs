@@ -234,6 +234,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 if !scr_ty.is_int() {
                     return Err(err("integer pattern on non-integer scrutinee", pat.span));
                 }
+                let in_range = match scr_ty {
+                    Ty::I8 => *n >= i8::MIN as i64 && *n <= i8::MAX as i64,
+                    Ty::I16 => *n >= i16::MIN as i64 && *n <= i16::MAX as i64,
+                    Ty::I32 => *n >= i32::MIN as i64 && *n <= i32::MAX as i64,
+                    Ty::I64 | Ty::Isize | Ty::I128 => true,
+                    Ty::U8 => *n >= 0 && *n <= u8::MAX as i64,
+                    Ty::U16 => *n >= 0 && *n <= u16::MAX as i64,
+                    Ty::U32 => *n >= 0 && *n <= u32::MAX as i64,
+                    Ty::U64 | Ty::Usize | Ty::U128 => *n >= 0,
+                    _ => false,
+                };
+                if !in_range {
+                    return Err(err(
+                        format!(
+                            "integer pattern `{n}` is out of range for type `{}`",
+                            scr_ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        pat.span,
+                    ));
+                }
                 Ok(HirPattern::IntLit(*n))
             }
             PatternKind::CharLit(c) => {
@@ -520,6 +540,32 @@ fn is_exhaustive_matrix(tys: &[Ty], rows: &[Vec<&HirPattern>], enums: &[HirEnum]
                 .collect();
             is_exhaustive_matrix(rest_tys, &specialized, enums)
         }),
+        Ty::Tuple(sub_tys) => {
+            let mut flat_tys = Vec::with_capacity(sub_tys.len() + rest_tys.len());
+            flat_tys.extend_from_slice(sub_tys);
+            flat_tys.extend_from_slice(rest_tys);
+            let wild = HirPattern::Wildcard;
+            let flat_rows: Vec<Vec<&HirPattern>> = rows
+                .iter()
+                .filter_map(|r| {
+                    let mut row = Vec::with_capacity(sub_tys.len() + rest_tys.len());
+                    match r[0] {
+                        HirPattern::Tuple(sub) if sub.len() == sub_tys.len() => {
+                            row.extend(sub.iter());
+                        }
+                        p if is_irrefutable(p) => {
+                            for _ in 0..sub_tys.len() {
+                                row.push(&wild);
+                            }
+                        }
+                        _ => return None,
+                    }
+                    row.extend_from_slice(&r[1..]);
+                    Some(row)
+                })
+                .collect();
+            is_exhaustive_matrix(&flat_tys, &flat_rows, enums)
+        }
         _ => {
             let default_rows: Vec<Vec<&HirPattern>> = rows
                 .iter()
