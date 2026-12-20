@@ -110,16 +110,13 @@ fn advance(inout bodies: Array[Body, 5], dt: f64) {
             let d2 = dx * dx + dy * dy + dz * dz
             let mag = dt / (d2 * sqrt(d2))
 
-            let mi = bi.mass * mag
-            let mj = bodies[j].mass * mag
+            bi.vx -= dx * bodies[j].mass * mag
+            bi.vy -= dy * bodies[j].mass * mag
+            bi.vz -= dz * bodies[j].mass * mag
 
-            bi.vx -= dx * mj
-            bi.vy -= dy * mj
-            bi.vz -= dz * mj
-
-            bodies[j].vx += dx * mi
-            bodies[j].vy += dy * mi
-            bodies[j].vz += dz * mi
+            bodies[j].vx += dx * bi.mass * mag
+            bodies[j].vy += dy * bi.mass * mag
+            bodies[j].vz += dz * bi.mass * mag
         }
         bodies[i] = bi
     }
