@@ -8,8 +8,8 @@ use ariadne::{Color, Label, Report, ReportKind, Source};
 
 const USAGE: &str = "\
 usage:
-  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--emit-llvm] [--count-allocs] [--time-report] [--why-slow[=all,verbose]]  compile a .ks file to a native executable
-  ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [-- args...]                compile and run a .ks file
+  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--emit-llvm] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>]  compile a .ks file to a native executable
+  ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [-- args...]                compile and run a .ks file
   ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--time-report]                                                                compile and run all @test functions
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
   ksc version                                                         print ksc and LLVM versions
@@ -171,10 +171,17 @@ fn print_why_slow_report(input: &Path, remarks: &[ks_codegen::OptRemark]) {
             eprintln!("[{}]", r.fn_name);
             cur_fn = Some(r.fn_name.as_str());
         }
-        eprintln!(
-            "  {}:{}:{}  {}  {}  {}",
-            r.file, r.line, r.col, r.fn_name, r.pass, r.reason
-        );
+        if let Some(hint) = &r.hint {
+            eprintln!(
+                "  {}:{}:{}  {}  {}  {}  (hint: {})",
+                r.file, r.line, r.col, r.fn_name, r.pass, r.reason, hint
+            );
+        } else {
+            eprintln!(
+                "  {}:{}:{}  {}  {}  {}",
+                r.file, r.line, r.col, r.fn_name, r.pass, r.reason
+            );
+        }
     }
 }
 
@@ -189,6 +196,7 @@ fn compile_file(
     time_report: bool,
     debug: ks_codegen::DebugInfoLevel,
     why_slow: ks_codegen::WhySlowMode,
+    why_slow_json: Option<&Path>,
     link_opts: &LinkOpts,
 ) -> Result<(), String> {
     let t_total = time_report.then(std::time::Instant::now);
@@ -245,6 +253,17 @@ fn compile_file(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("ks_module");
+    let effective_why_slow = if why_slow.is_enabled() {
+        why_slow
+    } else if why_slow_json.is_some() {
+        ks_codegen::WhySlowMode {
+            enabled: true,
+            include_std: false,
+            verbose: false,
+        }
+    } else {
+        ks_codegen::WhySlowMode::OFF
+    };
     let output = ks_codegen::emit_module_with_debug(
         &hir,
         mod_name,
@@ -254,7 +273,7 @@ fn compile_file(
         sort_dispatch,
         time_report,
         debug,
-        why_slow,
+        effective_why_slow,
         &file_sources,
     )
     .map_err(|e| e.to_string())?;
@@ -286,6 +305,11 @@ fn compile_file(
     if why_slow.is_enabled() {
         print_why_slow_report(input, &output.remarks);
     }
+    if let Some(json_path) = why_slow_json {
+        let json = ks_codegen::format_remarks_json(&output.remarks);
+        std::fs::write(json_path, json)
+            .map_err(|e| format!("writing {}: {e}", json_path.display()))?;
+    }
     Ok(())
 }
 
@@ -298,6 +322,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut time_report = false;
     let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut why_slow = ks_codegen::WhySlowMode::OFF;
+    let mut why_slow_json: Option<PathBuf> = None;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -311,6 +336,10 @@ fn build(args: &[String]) -> Result<(), String> {
             "--count-allocs" => count_allocs = true,
             "--no-sort-dispatch" => sort_dispatch = false,
             "--time-report" => time_report = true,
+            "--why-slow-json" => {
+                let p: PathBuf = it.next().ok_or("`--why-slow-json` needs a path")?.into();
+                why_slow_json = Some(p);
+            }
             s if s == "--why-slow" || s.starts_with("--why-slow=") => {
                 why_slow = ks_codegen::WhySlowMode::parse_flag(s)?;
             }
@@ -344,6 +373,7 @@ fn build(args: &[String]) -> Result<(), String> {
         time_report,
         debug,
         why_slow,
+        why_slow_json.as_deref(),
         &link_opts,
     )
 }
@@ -355,6 +385,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut time_report = false;
     let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut why_slow = ks_codegen::WhySlowMode::OFF;
+    let mut why_slow_json: Option<PathBuf> = None;
     let mut link_opts = LinkOpts::default();
     let mut prog_args: Vec<String> = Vec::new();
     let mut i = 0;
@@ -373,6 +404,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             && arg != "--time-report"
             && arg != "--why-slow"
             && !arg.starts_with("--why-slow=")
+            && arg != "--why-slow-json"
         {
             prog_args.extend_from_slice(&args[i..]);
             break;
@@ -392,6 +424,14 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             }
             "--time-report" => {
                 time_report = true;
+            }
+            "--why-slow-json" => {
+                i += 1;
+                let p: PathBuf = args
+                    .get(i)
+                    .ok_or("`--why-slow-json` needs a path")?
+                    .into();
+                why_slow_json = Some(p);
             }
             s if s == "--why-slow" || s.starts_with("--why-slow=") => {
                 why_slow = ks_codegen::WhySlowMode::parse_flag(s)?;
@@ -430,6 +470,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
         time_report,
         debug,
         why_slow,
+        why_slow_json.as_deref(),
         &link_opts,
     )?;
     let status = Command::new(&exe)
@@ -482,6 +523,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
         time_report,
         debug,
         ks_codegen::WhySlowMode::OFF,
+        None,
         &link_opts,
     )?;
     let status = Command::new(&exe)

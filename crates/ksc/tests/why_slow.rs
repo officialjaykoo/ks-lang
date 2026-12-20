@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::process::Command;
 
 fn normalize_ir_line(line: &str) -> String {
@@ -65,6 +66,7 @@ fn has_passed_remark(stderr: &str) -> bool {
             || lower.contains("stores slp vectorized")
             || lower.contains("hoisting ")
             || lower.contains("load eliminated")
+            || lower.contains("computed dependence info, invoking the transform")
         {
             return true;
         }
@@ -72,32 +74,21 @@ fn has_passed_remark(stderr: &str) -> bool {
     false
 }
 
-#[test]
-fn why_slow_reports_missed_vectorize_and_inline_and_matches_g1_codegen() {
-    let dir = std::env::temp_dir().join(format!("ks_s4_why_slow_{}", std::process::id()));
+fn test_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ks_s4_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn why_slow_reports_missed_vectorize_and_matches_g1_codegen() {
+    let dir = test_dir("why_slow_llvm");
     let ks_file = dir.join("slow_sample.ks");
-    let exe_ws = dir.join(if cfg!(windows) {
-        "slow_ws.exe"
-    } else {
-        "slow_ws"
-    });
-    let exe_g1 = dir.join(if cfg!(windows) {
-        "slow_g1.exe"
-    } else {
-        "slow_g1"
-    });
-    let exe_all = dir.join(if cfg!(windows) {
-        "slow_all.exe"
-    } else {
-        "slow_all"
-    });
-    let exe_verbose = dir.join(if cfg!(windows) {
-        "slow_verbose.exe"
-    } else {
-        "slow_verbose"
-    });
+    let exe_ws = dir.join(if cfg!(windows) { "slow_ws.exe" } else { "slow_ws" });
+    let exe_g1 = dir.join(if cfg!(windows) { "slow_g1.exe" } else { "slow_g1" });
+    let exe_all = dir.join(if cfg!(windows) { "slow_all.exe" } else { "slow_all" });
+    let exe_verbose = dir.join(if cfg!(windows) { "slow_verbose.exe" } else { "slow_verbose" });
 
     let src = "\
 @cold
@@ -165,10 +156,6 @@ fn main() {
         "expected `no_vec_loop` and `loop-vectorize` remark in --why-slow output:\n{stderr}"
     );
     assert!(
-        stderr.contains("inline"),
-        "expected `inline` remark in --why-slow output:\n{stderr}"
-    );
-    assert!(
         !stderr.contains("<prelude>"),
         "expected std `<prelude>` remarks hidden by default:\n{stderr}"
     );
@@ -180,8 +167,12 @@ fn main() {
         !has_passed_remark(&stderr),
         "expected passed/success remarks hidden by default:\n{stderr}"
     );
+    assert!(
+        !stderr.contains("never_inlined"),
+        "expected @cold noinline remark hidden in default mode:\n{stderr}"
+    );
 
-    // --why-slow=verbose should include passed/success remarks (e.g. `inlined into`).
+    // --why-slow=verbose should include passed/success remarks and @cold noinline remarks.
     let out_verbose = Command::new(ksc)
         .args([
             "build",
@@ -265,6 +256,444 @@ fn main() {
     assert!(
         run.status.success(),
         "--why-slow executable failed:\nstderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn why_slow_ks_checks_and_json_output() {
+    let dir = test_dir("why_slow_ks_checks");
+    let ks_file = dir.join("ks_checks.ks");
+    let json_file = dir.join("findings.json");
+    let exe_ws = dir.join(if cfg!(windows) { "checks_ws.exe" } else { "checks_ws" });
+    let exe_g1 = dir.join(if cfg!(windows) { "checks_g1.exe" } else { "checks_g1" });
+
+    let src = "\
+type BigBuf {
+    data: Array[i64, 16]
+}
+
+fn rec_work(k: i64, x: i64) -> i64 {
+    if k <= 0 {
+        return x
+    }
+    rec_work(k - 1, x + 1) + rec_work(k - 2, x + 2)
+}
+
+fn check_bounds(xs: Slice[i64], n: usize) -> i64 {
+    var acc: i64 = 0
+    for i in 0usize..n {
+        acc += xs[i]
+    }
+    acc
+}
+
+fn check_alloc(n: usize) -> i64 {
+    var outer = List[List[i64]].with_capacity(n)
+    for i in 0usize..n {
+        var tmp = List[i64].with_capacity(8usize)
+        tmp.push(i.to_i64())
+        outer.push(move tmp)
+    }
+    var sum: i64 = 0
+    for i in 0usize..outer.len() {
+        sum += outer[i][0usize]
+    }
+    sum
+}
+
+fn check_call(n: usize, depth: i64) -> i64 {
+    var acc: i64 = 0
+    for i in 0usize..n {
+        acc += rec_work(depth, i.to_i64())
+    }
+    acc
+}
+
+fn check_copy(inout dst: List[BigBuf], src: Slice[BigBuf]) -> i64 {
+    var acc: i64 = 0
+    for i in 0usize..src.len() {
+        var tmp = src[i]
+        tmp.data[0usize] += i.to_i64()
+        dst[i] = tmp
+        acc += dst[i].data[0usize]
+    }
+    acc
+}
+
+fn main() {
+    let argc = env.args().len()
+    let n = 4usize + argc
+    var xs = List[i64].with_capacity(16usize)
+    for i in 0usize..16usize {
+        xs.push(i.to_i64())
+    }
+    let a = check_bounds(xs.as_slice(), n)
+    let b = check_alloc(n)
+    let c = check_call(n, 3 + argc.to_i64())
+
+    var src = List[BigBuf].with_capacity(n)
+    var dst = List[BigBuf].with_capacity(n)
+    for i in 0usize..n {
+        let arr: Array[i64, 16] = Array.filled(i.to_i64() + 1)
+        src.push(BigBuf(data: arr))
+        let z: Array[i64, 16] = Array.filled(0)
+        dst.push(BigBuf(data: z))
+    }
+    let d = check_copy(&dst, src.as_slice())
+    assert(a + b + c + d != 0)
+}
+";
+    std::fs::write(&ks_file, src).unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let out_ws = Command::new(ksc)
+        .args([
+            "build",
+            "--why-slow",
+            "--why-slow-json",
+            json_file.to_str().unwrap(),
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_ws.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --why-slow --why-slow-json");
+    assert!(
+        out_ws.status.success(),
+        "ksc build failed:\nstderr: {}",
+        String::from_utf8_lossy(&out_ws.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_ws.stdout).trim().is_empty(),
+        "expected empty stdout"
+    );
+
+    let stderr = String::from_utf8_lossy(&out_ws.stderr);
+    assert!(
+        stderr.contains("ks-bounds") && stderr.contains("innermost loop"),
+        "expected bounds-check finding in stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("ks-alloc"),
+        "expected alloc-in-loop finding in stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("ks-call") && stderr.contains("rec_work"),
+        "expected call-in-loop finding for `rec_work` in stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("ks-copy") && stderr.contains("128 bytes"),
+        "expected copy-in-loop finding (128 bytes) in stderr:\n{stderr}"
+    );
+
+    let json = std::fs::read_to_string(&json_file).expect("read findings.json");
+    assert!(
+        json.starts_with('[') && json.trim_end().ends_with(']'),
+        "expected JSON array in findings.json:\n{json}"
+    );
+    for expected_key in [
+        "\"file\": \"ks_checks.ks\"",
+        "\"line\":",
+        "\"col\":",
+        "\"function\":",
+        "\"kind\": \"bounds-check\"",
+        "\"kind\": \"alloc-in-loop\"",
+        "\"kind\": \"call-in-loop\"",
+        "\"kind\": \"copy-in-loop\"",
+        "\"pass\":",
+        "\"reason\":",
+        "\"hint\":",
+    ] {
+        assert!(
+            json.contains(expected_key),
+            "expected `{expected_key}` in findings.json:\n{json}"
+        );
+    }
+
+    // Codegen invariance vs -g1.
+    let out_g1 = Command::new(ksc)
+        .args([
+            "build",
+            "-g1",
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_g1.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build -g1");
+    assert!(out_g1.status.success());
+    let ir_ws = std::fs::read_to_string(exe_ws.with_extension("ll")).expect("read ws.ll");
+    let ir_g1 = std::fs::read_to_string(exe_g1.with_extension("ll")).expect("read g1.ll");
+    assert_eq!(
+        extract_stripped_fn_body(&ir_g1, "main", "-g1"),
+        extract_stripped_fn_body(&ir_ws, "main", "--why-slow"),
+        "optimized IR for `main` changed under --why-slow --why-slow-json"
+    );
+
+    let run = Command::new(&exe_ws).output().expect("run checks exe");
+    assert!(
+        run.status.success(),
+        "checks exe failed:\nstderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn why_slow_clean_program_triggers_no_ks_checks() {
+    let dir = test_dir("why_slow_clean");
+    let ks_file = dir.join("clean.ks");
+    let json_file = dir.join("clean.json");
+    let exe = dir.join(if cfg!(windows) { "clean.exe" } else { "clean" });
+
+    let src = "\
+fn clean_sum(xs: Slice[i64]) -> i64 {
+    var acc: i64 = 0
+    for i in 0usize..xs.len() {
+        acc += xs[i]
+    }
+    acc
+}
+
+fn main() {
+    let n = 64usize + env.args().len()
+    var xs = List[i64].with_capacity(n)
+    for i in 0usize..n {
+        xs.push(i.to_i64())
+    }
+    let s = clean_sum(xs.as_slice())
+    assert(s >= 0)
+}
+";
+    std::fs::write(&ks_file, src).unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let out = Command::new(ksc)
+        .args([
+            "build",
+            "--why-slow",
+            "--why-slow-json",
+            json_file.to_str().unwrap(),
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --why-slow on clean program");
+    assert!(
+        out.status.success(),
+        "ksc build failed:\nstderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let json = std::fs::read_to_string(&json_file).expect("read clean.json");
+    for ks_kind in [
+        "\"bounds-check\"",
+        "\"alloc-in-loop\"",
+        "\"call-in-loop\"",
+        "\"copy-in-loop\"",
+    ] {
+        assert!(
+            !json.contains(ks_kind),
+            "expected no {ks_kind} findings in clean program:\n{json}"
+        );
+    }
+
+    let run = Command::new(&exe).output().expect("run clean exe");
+    assert!(run.status.success());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn why_slow_inlined_std_and_independent_json_flag() {
+    let dir = test_dir("why_slow_inlined_std");
+    let ks_file = dir.join("inlined_std.ks");
+    let json_only = dir.join("only.json");
+    let json_both = dir.join("both.json");
+    let exe_json = dir.join(if cfg!(windows) { "std_json.exe" } else { "std_json" });
+    let exe_both = dir.join(if cfg!(windows) { "std_both.exe" } else { "std_both" });
+    let exe_g1 = dir.join(if cfg!(windows) { "std_g1.exe" } else { "std_g1" });
+
+    // Line numbers are intentionally pinned for location assertions:
+    // line 5:  assert(total >= 0)              (assert in loop; must not be reported as bounds-check)
+    // line 6:  var s = String.with_capacity(16usize)  (inlined std alloc -> alloc-in-loop at line 6)
+    // line 10: dst.set(i, v)                   (inlined std index/bounds check -> bounds-check at line 10)
+    let src = "\
+fn inlined_std_loop(inout dst: List[i64], n: usize) -> i64 {
+    var kept = List[String].with_capacity(n)
+    var total: i64 = 0
+    for i in 0usize..n {
+        assert(total >= 0)
+        var s = String.with_capacity(16usize)
+        s.push_str(\"hi\")
+        let v = s.byte_len().to_i64() + i.to_i64()
+        kept.push(move s)
+        dst.set(i, v)
+        total += v
+    }
+    for i in 0usize..kept.len() {
+        total += kept[i].byte_len().to_i64()
+    }
+    total
+}
+
+fn main() {
+    let n = 4usize + env.args().len()
+    var dst = List[i64].with_capacity(16usize)
+    for i in 0usize..16usize {
+        dst.push(0)
+    }
+    let r = inlined_std_loop(&dst, n)
+    assert(r > 0)
+}
+";
+    std::fs::write(&ks_file, src).unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+
+    // 1. --why-slow-json alone: writes JSON file, prints nothing to stderr.
+    let out_json = Command::new(ksc)
+        .args([
+            "build",
+            "--why-slow-json",
+            json_only.to_str().unwrap(),
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_json.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --why-slow-json");
+    assert!(
+        out_json.status.success(),
+        "ksc build --why-slow-json failed:\nstderr: {}",
+        String::from_utf8_lossy(&out_json.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_json.stdout).trim().is_empty(),
+        "expected empty stdout for --why-slow-json"
+    );
+    assert!(
+        String::from_utf8_lossy(&out_json.stderr).trim().is_empty(),
+        "expected empty stderr for --why-slow-json alone, got:\n{}",
+        String::from_utf8_lossy(&out_json.stderr)
+    );
+
+    let json = std::fs::read_to_string(&json_only).expect("read only.json");
+    assert!(
+        !json.contains("<prelude>"),
+        "expected no <prelude> entries in default JSON output:\n{json}"
+    );
+
+    let entries: Vec<&str> = json.split("  {").skip(1).collect();
+    let has_alloc_line_6 = entries.iter().any(|e| {
+        e.contains("\"file\": \"inlined_std.ks\"")
+            && e.contains("\"line\": 6,")
+            && e.contains("\"kind\": \"alloc-in-loop\"")
+    });
+    assert!(
+        has_alloc_line_6,
+        "expected alloc-in-loop at inlined_std.ks:6 (inlined String.with_capacity):\n{json}"
+    );
+
+    let has_bounds_line_10 = entries.iter().any(|e| {
+        e.contains("\"file\": \"inlined_std.ks\"")
+            && e.contains("\"line\": 10,")
+            && e.contains("\"kind\": \"bounds-check\"")
+    });
+    assert!(
+        has_bounds_line_10,
+        "expected bounds-check at inlined_std.ks:10 (inlined List.set):\n{json}"
+    );
+
+    let has_assert_as_bounds = entries.iter().any(|e| {
+        e.contains("\"file\": \"inlined_std.ks\"")
+            && e.contains("\"line\": 5,")
+            && e.contains("\"kind\": \"bounds-check\"")
+    });
+    assert!(
+        !has_assert_as_bounds,
+        "assert(total >= 0) at line 5 must not be reported as bounds-check:\n{json}"
+    );
+
+    // Regression: top-level env.args() at line 20 inlines std __collect_args's loop,
+    // which is not a user loop and must not trigger alloc-in-loop.
+    let has_env_args_alloc = entries.iter().any(|e| {
+        e.contains("\"file\": \"inlined_std.ks\"")
+            && e.contains("\"line\": 20,")
+            && e.contains("\"kind\": \"alloc-in-loop\"")
+    });
+    assert!(
+        !has_env_args_alloc,
+        "top-level env.args() at line 20 must not be reported as alloc-in-loop:\n{json}"
+    );
+
+    // 2. Both --why-slow and --why-slow-json: prints text report to stderr AND writes JSON.
+    let out_both = Command::new(ksc)
+        .args([
+            "build",
+            "--why-slow",
+            "--why-slow-json",
+            json_both.to_str().unwrap(),
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_both.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --why-slow --why-slow-json");
+    assert!(
+        out_both.status.success(),
+        "ksc build --why-slow --why-slow-json failed:\nstderr: {}",
+        String::from_utf8_lossy(&out_both.stderr)
+    );
+    let stderr_both = String::from_utf8_lossy(&out_both.stderr);
+    assert!(
+        stderr_both.contains("inlined_std.ks:6:") && stderr_both.contains("ks-alloc"),
+        "expected alloc-in-loop at inlined_std.ks:6 in stderr:\n{stderr_both}"
+    );
+    assert!(
+        stderr_both.contains("inlined_std.ks:10:") && stderr_both.contains("ks-bounds"),
+        "expected bounds-check at inlined_std.ks:10 in stderr:\n{stderr_both}"
+    );
+    assert!(
+        !stderr_both.contains("<prelude>"),
+        "expected no <prelude> in stderr:\n{stderr_both}"
+    );
+    let json2 = std::fs::read_to_string(&json_both).expect("read both.json");
+    assert_eq!(json, json2, "JSON output should match with or without --why-slow");
+
+    // 3. Codegen invariance vs -g1.
+    let out_g1 = Command::new(ksc)
+        .args([
+            "build",
+            "-g1",
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe_g1.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build -g1");
+    assert!(out_g1.status.success());
+    let ir_both = std::fs::read_to_string(exe_both.with_extension("ll")).expect("read both.ll");
+    let ir_g1 = std::fs::read_to_string(exe_g1.with_extension("ll")).expect("read g1.ll");
+    assert_eq!(
+        extract_stripped_fn_body(&ir_g1, "main", "-g1"),
+        extract_stripped_fn_body(&ir_both, "main", "--why-slow"),
+        "optimized IR for `main` changed under --why-slow --why-slow-json"
+    );
+
+    let run = Command::new(&exe_both).output().expect("run inlined_std exe");
+    assert!(
+        run.status.success(),
+        "inlined_std exe failed:\nstderr: {}",
         String::from_utf8_lossy(&run.stderr)
     );
 

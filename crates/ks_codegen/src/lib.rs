@@ -20,7 +20,7 @@ use ks_sema::HirModule;
 mod lower;
 mod remarks;
 
-pub use remarks::{OptRemark, WhySlowMode};
+pub use remarks::{format_remarks_json, OptRemark, WhySlowMode};
 
 /// The value the smoke program prints: `sum_to(100)`.
 pub const SMOKE_EXPECTED_OUTPUT: &str = "5050";
@@ -506,12 +506,14 @@ fn emit_module_inner(
     opts.set_loop_slp_vectorization(true);
     opts.set_loop_unrolling(true);
     opts.set_loop_interleaving(true);
-    let remark_cap = why_slow.is_enabled().then(|| remarks::RemarkCapture::start(&ctx));
+    let remark_cap = why_slow
+        .is_enabled()
+        .then(|| remarks::RemarkCapture::start(&ctx, &module, source_files));
     module
         .run_passes("default<O3>,lto<O3>", &tm, opts)
         .map_err(|e| err("running O3+LTO pipeline", e.to_string_lossy()))?;
     let remarks = match remark_cap {
-        Some(cap) => cap.finish(why_slow, hir, source_files),
+        Some(cap) => cap.finish(&module, why_slow, hir, source_files),
         None => Vec::new(),
     };
     let llvm_opt_dur = t_opt.map(|t| t.elapsed());
