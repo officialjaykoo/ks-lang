@@ -340,7 +340,7 @@ The three items originally left open are all decided. Only details to be settled
 - `cold_path()` inside a branch marks that branch unlikely via LLVM `!prof` branch weights.
 
 ### 14.2 Partial field moves and borrowed parameters
-- Moving an owned field out of a `var` struct tracks field-level move state so remaining fields stay live and only unmoved `Drop` fields run their destructors (no implicit `Copyable.copy` fallback).
+- Moving an owned field out of any owned local (`let` or `var`) struct tracks field-level move state so remaining fields stay live and only unmoved `Drop` fields run their destructors (no implicit `Copyable.copy` fallback).
 - Non-`Copy` `let` and `inout` parameters are treated as borrowed: returning or moving out of a `let` parameter is a compile error.
 
 ### 14.3 `@reference` and `@reference_case`
@@ -350,7 +350,8 @@ The three items originally left open are all decided. Only details to be settled
 ### 14.4 `Simd[T, N]` and `Mask[T, N]`
 - Portable `Copy` value types with element `T` in `{i8, i16, i32, i64, u8, u16, u32, u64, f32, f64}` and compile-time power-of-two lane count `N` in `2..=64`.
 - **Memory & ABI:** Over-aligned in structs, containers, enums, closures, and generics; `Mask[T, N]` is stored in memory as `<N x i8>`. Neither `Simd` nor `Mask` is allowed in `extern "C" fn` or `@export` signatures.
-- **Semantics:** Integer `+`, `-`, `*`, and unary `-` wrap (no `nsw`/`nuw` flags). Shifts (`<<`, `>>`) mask shift amounts to `bit_width - 1` per lane. `table_lookup_16` (`Simd[u8, 16]` / `Simd[u8, 32]`) shuffles within each 16-byte half with indices `>= 16` returning `0`.
+- **Operators:** Float `+`, `-`, `*`, `/`; integer `+`, `-`, `*` (wrapping, no `nsw`/`nuw`), `&`, `|`, `^`, `<<`, `>>` (shift RHS scalar or vector, masked to `bit_width - 1` per lane); unary `-` (float, signed int) and `!` (int); comparisons `==`, `!=`, `<`, `<=`, `>`, `>=` returning `Mask[T, N]` (ordered for floats).
+- **Semantics:** `table_lookup_16` (`Simd[u8, 16]` / `Simd[u8, 32]`) shuffles within each 16-byte half with indices `>= 16` returning `0`. Float `min`/`max` lower to LLVM `minnum`/`maxnum`. Float `sum`/`product` are ordered unless `@fast_math`.
 - **Constructors & memory:** `Simd[T, N].splat(v)`, `Simd[T, N].from(v0, ...)`, `Simd[T, N].load(src, idx)`, `v.store(&dst, idx)`, plus `unsafe` `load_unchecked`/`store_unchecked`. Sources/destinations may be `List[T]`, `Slice[T]`, `SliceMut[T]` (stores require `SliceMut`/`List`/`Array`), or `Array[T, M]`.
 - **Operations:** `get(const_idx)`, `set(const_idx, val)`, `min`, `max`, `abs`, float `sqrt`/`floor`/`ceil`/`round`/`mul_add(b, c)`, reductions `sum`/`product`/`reduce_min`/`reduce_max`, `shuffle(i0, ...)`, `table_lookup_16(idx_vec)`.
 - **`Mask[T, N]` methods:** `any() -> bool`, `all() -> bool`, `to_bitmask() -> u64`, `select(a, b) -> Simd[T, N]`, plus `&`, `|`, `^`, `!`, `==`, `!=`.

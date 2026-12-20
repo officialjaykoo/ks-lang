@@ -79,4 +79,4 @@ cargo test -p ksc --test smoke
 - MSYS2's `llvm-config --link-static --system-libs` omits `-lffi`. `crates/ks_codegen/build.rs` adds it for `windows-gnu`.
 - `ksc.exe` still loads a few MSYS2 runtime DLLs (`libstdc++-6`, `libffi-8`, `libz-1`, `libzstd`, `libwinpthread-1`), so run it inside the dev env. A fully static `ksc` is a later task.
 - The first build compiles llvm-sys and links static LLVM, which takes about a minute; incremental builds take about 20 s.
-- Run the full integration test suite with `cargo test -p ksc --no-fail-fast -j 1`; parallel linking of test binaries runs `ld` out of memory on the 8 GB-class laptop.
+- Run the full integration test suite with `cargo test -p ksc --no-fail-fast -j 1`; parallel linking of test binaries ran `ld` out of memory on the laptop.

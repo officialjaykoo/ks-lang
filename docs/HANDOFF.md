@@ -17,7 +17,7 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
   9. `@multiversion(avx2, avx512)` with CPUID+XGETBV dispatch and `--target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4>`, default `native` (`bb1394d`). 9b NEON deferred to Stage 5.
   Steps 6–9a kept all 17 bench IRs byte-identical vs `611eef4`.
 - **`nbody-simd` (J decision 2026-12-20, option D):** Official `nbody` stays scalar vs `Rust-safe`. New edge problem `bench/nbody/ks/nbody-simd.ks` uses safe `Simd[f64, 4]`, exact `sqrt`, `@fast_math` on `advance`; reuses `nbody` Rust/inputs/`expected.txt` via `run.ps1` `KsFile`. Run at `4114878`, 1t, Best performance: `nbody` `0.927×` Rust-safe (`0.875×` Rust-best); `nbody-simd` `1.211×` Rust-safe, `1.149×` Rust-best.
-- **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. Run full test suite with `cargo test -p ksc --no-fail-fast -j 1` (parallel linking OOMs `ld` on 8 GB laptop).
+- **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. Run full test suite with `cargo test -p ksc --no-fail-fast -j 1` (parallel linking ran `ld` out of memory on the laptop).
 
 ## Stage plan
 
@@ -42,7 +42,7 @@ None.
 - `ksc.exe` loads MSYS2 DLLs (`libstdc++-6`, `libffi-8`, `libz-1`, `libzstd`, `libwinpthread-1`), so run inside `scripts/devenv.*`.
 - MSYS2 `llvm-config` omits `-lffi` for static links; `crates/ks_codegen/build.rs` adds it.
 - User PATH has Android NDK clang and WinLibs UCRT gcc; always use `scripts/devenv.*`.
-- Parallel linking of `ksc` integration tests OOMs `ld` on the 8 GB laptop; use `cargo test -p ksc --no-fail-fast -j 1`.
+- Parallel linking of `ksc` integration tests ran `ld` out of memory on the laptop; use `cargo test -p ksc --no-fail-fast -j 1`.
 
 ## Session log
 

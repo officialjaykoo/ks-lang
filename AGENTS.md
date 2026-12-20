@@ -38,7 +38,7 @@ These rules apply to every coding session (human or agent) in this repository.
 - Docs are in English.
 
 ## Tests and CI
-- Run only the related tests: see `docs/TESTS.md`. For the full suite on the 8 GB-class laptop, use `cargo test -p ksc --no-fail-fast -j 1` (parallel linking OOMs `ld`).
+- Run only the related tests: see `docs/TESTS.md`. For the full suite, use `cargo test -p ksc --no-fail-fast -j 1` (parallel linking of test binaries ran `ld` out of memory on the laptop).
 - Do not check or wait for CI; J watches CI.
 
 ## End of session

@@ -1,7 +1,7 @@
 # Test Suite Map (`crates/ksc/tests`)
 
 Run only the tests related to your change: `cargo test -p ksc --test <name>`.
-Run the full suite sequentially to avoid `ld` running out of memory during parallel linking on the 8 GB-class laptop: `cargo test -p ksc --no-fail-fast -j 1`.
+Run the full suite sequentially because parallel linking of test binaries ran `ld` out of memory on the laptop: `cargo test -p ksc --no-fail-fast -j 1`.
 
 - `bench_and_bounds.rs` — `Array.filled`, contextual `for` index inference, `spectral-norm` / `fannkuch-redux` parity, OOB array abort, and `nbody` proven bounds / `nuw`/`nsw` / unroll IR.
 - `bitwise_ops.rs` — Rust-style `& | ^ << >>`, unary `!` on integers and `bool`, compound `%= &= |= ^= <<= >>=`, Rust precedence, masked shift-by-width, `&` call-mark vs binary `&`, and user-type operator traits (`BitXor`, `Add`, ...).
