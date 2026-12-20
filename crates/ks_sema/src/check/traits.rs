@@ -126,6 +126,16 @@ impl<'a> MonoContext<'a> {
     }
 
     pub(super) fn implements_trait(&self, trait_key: &(usize, String), ty: &Ty) -> bool {
+        let mut visited = Vec::new();
+        self.implements_trait_inner(trait_key, ty, &mut visited)
+    }
+
+    fn implements_trait_inner(
+        &self,
+        trait_key: &(usize, String),
+        ty: &Ty,
+        visited: &mut Vec<((usize, String), Ty)>,
+    ) -> bool {
         if trait_key.0 == PRELUDE_MOD {
             if trait_key.1 == "Copyable" && self.ty_is_copy(ty) {
                 return true;
@@ -133,16 +143,40 @@ impl<'a> MonoContext<'a> {
             if matches!(trait_key.1.as_str(), "Show" | "Debug")
                 && let Ty::Tuple(elems) = ty
             {
-                return elems.iter().all(|e| self.implements_trait(trait_key, e));
+                return elems
+                    .iter()
+                    .all(|e| self.implements_trait_inner(trait_key, e, visited));
             }
             if primitive_implements_prelude_trait(&trait_key.1, ty) {
                 return true;
             }
         }
-        if let Some(tk) = TargetKey::from_ty(ty, self) {
-            return self.trait_impls.contains_key(&(trait_key.clone(), tk));
+        let Some(tk) = TargetKey::from_ty(ty, self) else {
+            return false;
+        };
+        let Some(&(impl_mod, imp)) = self.trait_impls.get(&(trait_key.clone(), tk)) else {
+            return false;
+        };
+        if imp.generics.is_empty() {
+            return true;
         }
-        false
+        let visit_key = (trait_key.clone(), ty.clone());
+        if visited.contains(&visit_key) {
+            return true;
+        }
+        visited.push(visit_key);
+        let target_args = self.target_type_args(ty);
+        let ok = imp.generics.iter().zip(target_args.iter()).all(|(gp, cty)| {
+            if gp.is_comptime {
+                return matches!(cty, Ty::Comptime(_));
+            }
+            gp.bounds.iter().all(|bound| {
+                self.resolve_trait_target(impl_mod, None, bound, gp.span)
+                    .is_ok_and(|bk| self.implements_trait_inner(&bk, cty, visited))
+            })
+        });
+        visited.pop();
+        ok
     }
 
     pub(super) fn ty_has_own_drop(&self, ty: &Ty) -> bool {
@@ -742,19 +776,35 @@ impl<'a> MonoContext<'a> {
         let Some(tk) = TargetKey::from_ty(recv_ty, self) else {
             return Ok(None);
         };
-        let matching_trait = self.trait_impls.keys().find_map(|(tkey, target_k)| {
-            if *target_k == tk {
-                let (_, tdef) = self.trait_defs[tkey];
-                if tdef.methods.iter().any(|m| m.name == method_name) {
-                    return Some(tkey.clone());
+        let mut matches: Vec<(usize, String)> = self
+            .trait_impls
+            .keys()
+            .filter_map(|(tkey, target_k)| {
+                if *target_k == tk {
+                    let (_, tdef) = self.trait_defs[tkey];
+                    if tdef.methods.iter().any(|m| m.name == method_name) {
+                        return Some(tkey.clone());
+                    }
                 }
-            }
-            None
-        });
-        let Some(trait_key) = matching_trait else {
+                None
+            })
+            .collect();
+        if matches.is_empty() {
             return Ok(None);
-        };
-        self.instantiate_trait_method(&trait_key, recv_ty, method_name, Vec::new(), span)
+        }
+        if matches.len() > 1 {
+            matches.sort();
+            let names: Vec<&str> = matches.iter().map(|(_, n)| n.as_str()).collect();
+            return Err(err(
+                format!(
+                    "ambiguous trait method `{method_name}` on `{}`: implemented by multiple traits ({})",
+                    recv_ty.display(&self.structs, &self.enums),
+                    names.join(", ")
+                ),
+                span,
+            ));
+        }
+        self.instantiate_trait_method(&matches[0], recv_ty, method_name, Vec::new(), span)
     }
 }
 

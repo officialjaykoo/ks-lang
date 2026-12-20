@@ -73,7 +73,18 @@ impl ComptimeVal {
                 let parts: Vec<String> = es.iter().map(|e| e.mangle_suffix()).collect();
                 format!("t_{}", parts.join("_"))
             }
-            ComptimeVal::Array(es) => format!("a{}", es.len()),
+            ComptimeVal::Array(es) => {
+                let mut h: u64 = 0xcbf29ce484222325;
+                for e in es {
+                    for b in e.mangle_suffix().as_bytes() {
+                        h ^= *b as u64;
+                        h = h.wrapping_mul(0x100000001b3);
+                    }
+                    h ^= 0xff;
+                    h = h.wrapping_mul(0x100000001b3);
+                }
+                format!("a{}_{h:x}", es.len())
+            }
             ComptimeVal::Struct { struct_id, fields } => {
                 let parts: Vec<String> = fields.iter().map(|e| e.mangle_suffix()).collect();
                 format!("S{struct_id}_{}", parts.join("_"))
@@ -1185,25 +1196,32 @@ fn eval_binary(
         },
         (ComptimeVal::Float { bits: ab, ty }, ComptimeVal::Float { bits: bb, .. }) => {
             let (a, b) = (f64::from_bits(ab), f64::from_bits(bb));
+            let round = |v: f64, t: &Ty| -> u64 {
+                if *t == Ty::F32 {
+                    ((v as f32) as f64).to_bits()
+                } else {
+                    v.to_bits()
+                }
+            };
             match op {
                 BinOp::Add => Ok(ComptimeVal::Float {
-                    bits: (a + b).to_bits(),
+                    bits: round(a + b, &ty),
                     ty,
                 }),
                 BinOp::Sub => Ok(ComptimeVal::Float {
-                    bits: (a - b).to_bits(),
+                    bits: round(a - b, &ty),
                     ty,
                 }),
                 BinOp::Mul => Ok(ComptimeVal::Float {
-                    bits: (a * b).to_bits(),
+                    bits: round(a * b, &ty),
                     ty,
                 }),
                 BinOp::Div => Ok(ComptimeVal::Float {
-                    bits: (a / b).to_bits(),
+                    bits: round(a / b, &ty),
                     ty,
                 }),
                 BinOp::Rem => Ok(ComptimeVal::Float {
-                    bits: (a % b).to_bits(),
+                    bits: round(a % b, &ty),
                     ty,
                 }),
                 BinOp::Eq => Ok(ComptimeVal::Bool(a == b)),
@@ -1326,8 +1344,11 @@ fn eval_try_cast(v: ComptimeVal, to: &Ty) -> Option<ComptimeVal> {
         char::from_u32(code).map(|c| ComptimeVal::Char(c as u32))
     } else if to.is_signed_int() {
         let bits = to.int_bits()?;
-        let min = -(1i128 << (bits - 1));
-        let max = (1i128 << (bits - 1)) - 1;
+        let (min, max) = if bits == 128 {
+            (i128::MIN, i128::MAX)
+        } else {
+            (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+        };
         let val = match v {
             ComptimeVal::Int { val, .. } => val,
             ComptimeVal::UInt { val, .. } => i128::try_from(val).ok()?,
