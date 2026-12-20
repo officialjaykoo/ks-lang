@@ -11,6 +11,7 @@ mod harness;
 mod par;
 pub(crate) mod reference;
 mod simd;
+mod simd_val;
 mod sync;
 mod types;
 mod vec_for;

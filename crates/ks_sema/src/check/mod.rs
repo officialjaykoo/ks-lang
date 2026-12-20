@@ -9,6 +9,7 @@ mod iter_dispatch;
 mod methods;
 mod methods_handles;
 mod methods_ptr;
+mod methods_simd;
 mod methods_soa;
 mod methods_sync;
 mod modules;

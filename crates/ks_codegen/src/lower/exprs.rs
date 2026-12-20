@@ -686,6 +686,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 option_enum_id,
             } => self.lower_try_cast(inner, to, *option_enum_id),
             HirExprKind::Unary { op, expr: inner } => {
+                if inner.ty.is_simd() || inner.ty.is_mask() {
+                    return Ok(Some(self.lower_simd_unary(*op, inner)?));
+                }
                 let v = self.lower_expr(inner)?.unwrap();
                 match op {
                     UnaryOp::Neg => {
@@ -820,6 +823,29 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(None)
             }
+            HirExprKind::SimdOp { op, args } => {
+                Ok(Some(self.lower_simd_op(op, args, &expr.ty)?))
+            }
+            HirExprKind::SimdLoad {
+                src,
+                idx,
+                unchecked,
+                elem,
+                len,
+            } => Ok(Some(
+                self.lower_simd_load(src, idx, *unchecked, elem, *len)?,
+            )),
+            HirExprKind::SimdStore {
+                vec,
+                dst_place,
+                idx,
+                unchecked,
+                elem,
+                len,
+            } => {
+                self.lower_simd_store(vec, dst_place, idx, *unchecked, elem, *len)?;
+                Ok(None)
+            }
         }
     }
 
@@ -854,6 +880,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         lhs: &'a HirExpr,
         rhs: &'a HirExpr,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        if lhs.ty.is_simd() || lhs.ty.is_mask() {
+            return Ok(Some(self.lower_simd_binary(op, lhs, rhs)?));
+        }
         // Short-circuiting `&&` and `||`: only evaluate `rhs` when needed.
         if matches!(op, BinOp::And | BinOp::Or) {
             let l = self.lower_expr(lhs)?.unwrap().into_int_value();

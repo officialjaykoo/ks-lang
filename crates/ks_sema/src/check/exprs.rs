@@ -351,6 +351,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         let he = self.check_expr(inner, expected)?;
+        if he.ty.is_simd() || he.ty.is_mask() {
+            return self.check_simd_unary(op, he, span);
+        }
         match op {
             UnaryOp::Neg => {
                 if he.ty.is_signed_int() || he.ty.is_float() {
@@ -844,7 +847,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 .or_else(|| self.infer_int_hint(lhs))
         } else {
             expected
-                .filter(|t| t.is_numeric())
+                .filter(|t| t.is_numeric() || t.is_simd() || t.is_mask())
                 .cloned()
                 .or_else(|| self.infer_int_hint(lhs))
                 .or_else(|| self.infer_int_hint(rhs))
@@ -873,6 +876,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
             }
+        }
+        if l.ty.is_simd() || l.ty.is_mask() {
+            return self.check_simd_binary(op, l, r, span);
         }
         if is_shift && l.ty.is_int() {
             if !r.ty.is_int() {

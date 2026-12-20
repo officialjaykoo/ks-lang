@@ -15,7 +15,7 @@ use llvm_sys::debuginfo::{
     LLVMCreateDIBuilder, LLVMDIBuilderCreateArrayType, LLVMDIBuilderCreateAutoVariable,
     LLVMDIBuilderCreateBasicType, LLVMDIBuilderCreateDebugLocation, LLVMDIBuilderCreateExpression,
     LLVMDIBuilderCreateMemberType, LLVMDIBuilderCreateParameterVariable,
-    LLVMDIBuilderCreatePointerType, LLVMDIBuilderCreateStructType,
+    LLVMDIBuilderCreatePointerType, LLVMDIBuilderCreateStructType, LLVMDIBuilderCreateVectorType,
     LLVMDIBuilderGetOrCreateSubrange, LLVMDIBuilderInsertDeclareRecordAtEnd, LLVMDIScopeGetFile,
     LLVMDisposeDIBuilder, LLVMGetSubprogram,
 };
@@ -546,6 +546,40 @@ impl<'ctx> DebugContext<'ctx> {
                         total_bits,
                         elem_align * 8,
                         elem_di,
+                        sub.as_mut_ptr(),
+                        1,
+                    )
+                }
+                Ty::Simd { elem, len } => {
+                    let elem_di = self.lower_di_type(elem, hir, di_file);
+                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, hir);
+                    let mut sub = [LLVMDIBuilderGetOrCreateSubrange(
+                        self.raw_dib,
+                        0,
+                        *len as i64,
+                    )];
+                    LLVMDIBuilderCreateVectorType(
+                        self.raw_dib,
+                        (total_size as u64).saturating_mul(8),
+                        total_align * 8,
+                        elem_di,
+                        sub.as_mut_ptr(),
+                        1,
+                    )
+                }
+                Ty::Mask { len, .. } => {
+                    let bool_di = self.basic_type("bool", 8, DW_ATE_BOOLEAN);
+                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, hir);
+                    let mut sub = [LLVMDIBuilderGetOrCreateSubrange(
+                        self.raw_dib,
+                        0,
+                        *len as i64,
+                    )];
+                    LLVMDIBuilderCreateVectorType(
+                        self.raw_dib,
+                        (total_size as u64).saturating_mul(8),
+                        total_align * 8,
+                        bool_di,
                         sub.as_mut_ptr(),
                         1,
                     )

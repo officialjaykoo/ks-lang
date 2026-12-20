@@ -338,6 +338,8 @@ impl<'a> MonoContext<'a> {
             | Ty::Usize
             | Ty::F32
             | Ty::F64
+            | Ty::Simd { .. }
+            | Ty::Mask { .. }
             | Ty::FnItem(_)
             | Ty::CFn { .. } => true,
             Ty::Ptr(_)

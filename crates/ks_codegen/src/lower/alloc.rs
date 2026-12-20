@@ -375,6 +375,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Ty::BoxedFn { .. } => 8,
             Ty::I128 | Ty::U128 => 16,
             Ty::Array { elem, .. } => self.ty_align_inner(elem, active_s, active_e),
+            Ty::Simd { elem, len } => {
+                let ea = self.ty_align_inner(elem, active_s, active_e);
+                (ea * (*len as u64)).min(64)
+            }
+            Ty::Mask { len, .. } => (*len as u64).min(64),
             Ty::Tuple(es) => es
                 .iter()
                 .map(|t| self.ty_align_inner(t, active_s, active_e))

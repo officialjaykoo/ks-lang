@@ -140,6 +140,11 @@ fn estimate_ty_bytes_inner(
             let eb = estimate_ty_bytes_inner(elem, hir, active_s, active_e);
             eb * (*len as u32)
         }
+        Ty::Simd { elem, len } => {
+            let eb = estimate_ty_bytes_inner(elem, hir, active_s, active_e);
+            eb * (*len as u32)
+        }
+        Ty::Mask { len, .. } => *len as u32,
         Ty::Comptime(_) => 0,
     }
 }
@@ -156,6 +161,21 @@ fn estimate_ty_words_inner(
     active_s: &mut Vec<usize>,
     active_e: &mut Vec<usize>,
 ) -> u32 {
+    let has_overaligned = fields
+        .iter()
+        .any(|(_, t)| llvm_natural_align_inner(t, hir, active_s, active_e) > 8);
+    if has_overaligned {
+        let mut offset = 0u32;
+        let mut max_align = 1u32;
+        for (_, t) in fields {
+            let (fs, fa) = ty_abi_size_align_inner(t, hir, active_s, active_e);
+            let na = llvm_natural_align_inner(t, hir, active_s, active_e).max(fa);
+            max_align = max_align.max(na);
+            offset = align_up(offset, na).saturating_add(fs);
+        }
+        let total = align_up(offset, max_align);
+        return total.div_ceil(8);
+    }
     let bytes: u32 = fields
         .iter()
         .map(|(_, t)| ((estimate_ty_bytes_inner(t, hir, active_s, active_e) + 7) / 8) * 8)
@@ -267,6 +287,11 @@ fn llvm_natural_align_inner(
             if max_words == 0 { 4 } else { 8 }
         }
         Ty::Array { elem, .. } => llvm_natural_align_inner(elem, hir, active_s, active_e),
+        Ty::Simd { elem, len } => {
+            let es = ty_abi_size_align_inner(elem, hir, active_s, active_e).0;
+            es.saturating_mul(*len as u32).min(64)
+        }
+        Ty::Mask { len, .. } => (*len as u32).min(64),
     }
 }
 
@@ -350,6 +375,15 @@ fn ty_abi_size_align_inner(
             let (es, ea) = ty_abi_size_align_inner(elem, hir, active_s, active_e);
             (es.saturating_mul(*len as u32), ea)
         }
+        Ty::Simd { elem, len } => {
+            let (es, _) = ty_abi_size_align_inner(elem, hir, active_s, active_e);
+            let sz = es.saturating_mul(*len as u32);
+            (sz, sz.min(64))
+        }
+        Ty::Mask { len, .. } => {
+            let sz = *len as u32;
+            (sz, sz.min(64))
+        }
     }
 }
 
@@ -382,6 +416,8 @@ fn ty_leaf_scalar_count_inner(
         | Ty::CapturePtr { .. }
         | Ty::FnItem(_)
         | Ty::FnSig { .. }
+        | Ty::Simd { .. }
+        | Ty::Mask { .. }
         | Ty::Comptime(_) => 1,
         Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => 2,
         Ty::BoxedFn { .. } => 3,
@@ -507,6 +543,12 @@ pub(super) fn lower_basic_ty<'ctx>(
         Ty::Array { elem, len } => lower_basic_ty(ctx, elem, hir, struct_types, enum_types)
             .array_type(*len as u32)
             .into(),
+        Ty::Simd { elem, len } => match lower_basic_ty(ctx, elem, hir, struct_types, enum_types) {
+            BasicTypeEnum::FloatType(ft) => ft.vec_type(*len as u32).into(),
+            BasicTypeEnum::IntType(it) => it.vec_type(*len as u32).into(),
+            _ => unreachable!("non-primitive SIMD element type"),
+        },
+        Ty::Mask { len, .. } => ctx.i8_type().vec_type(*len as u32).into(),
         Ty::Comptime(_) => ctx.i8_type().into(),
     }
 }

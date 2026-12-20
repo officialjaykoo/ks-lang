@@ -281,7 +281,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    fn elem_align(ty: &Ty) -> u32 {
+    pub(super) fn elem_align(ty: &Ty) -> u32 {
         match ty {
             Ty::F64 | Ty::I64 | Ty::U64 | Ty::Usize | Ty::Isize => 8,
             Ty::F32 | Ty::I32 | Ty::U32 => 4,
@@ -290,7 +290,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    fn vec_type_for(&self, ty: &Ty, w: u32) -> VectorType<'ctx> {
+    pub(super) fn vec_type_for(&self, ty: &Ty, w: u32) -> VectorType<'ctx> {
         match self.lower_ty(ty) {
             BasicTypeEnum::FloatType(ft) => ft.vec_type(w),
             BasicTypeEnum::IntType(it) => it.vec_type(w),
@@ -298,7 +298,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    fn splat_basic(
+    pub(super) fn splat_basic(
         &self,
         val: BasicValueEnum<'ctx>,
         w: u32,
@@ -321,7 +321,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)
     }
 
-    fn apply_relaxed_fmf_vec(&self, val: VectorValue<'ctx>) {
+    pub(super) fn apply_relaxed_fmf_vec(&self, val: VectorValue<'ctx>) {
         if !self.in_relaxed {
             return;
         }

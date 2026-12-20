@@ -567,7 +567,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (ParamConv::Sink, mark) => {
                     let is_place = try_expr_root_local(&arg.expr, self);
                     let is_prim_copy = pty.is_numeric()
-                        || matches!(pty, Ty::Bool | Ty::Char | Ty::Unit | Ty::Ptr(_) | Ty::CFn { .. });
+                        || matches!(
+                            pty,
+                            Ty::Bool
+                                | Ty::Char
+                                | Ty::Unit
+                                | Ty::Ptr(_)
+                                | Ty::CFn { .. }
+                                | Ty::Simd { .. }
+                                | Ty::Mask { .. }
+                        );
                     if is_place.is_some() && !is_prim_copy && mark != ArgMark::Move {
                         let insert_span = Span {
                             start: arg.expr.span.start,
@@ -754,6 +763,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_ptr_assoc_method(ptr_targs, method, args, span);
         }
 
+        // 1s. `Simd[T, N].splat(...)`, `.from(...)`, `.load(...)`, `.load_unchecked(...)`
+        if let ExprKind::TypeApp {
+            name,
+            type_args: simd_targs,
+        } = &base.kind
+            && name == "Simd"
+        {
+            return self.check_simd_assoc_method(simd_targs, method, args, span);
+        }
+
         // 1a. Associated functions on primitive types (e.g. `Str.from_utf8(slice)`)
         if let ExprKind::Ident(name) = &base.kind
             && let Some(prim_ty) = Ty::from_primitive_name(name)
@@ -913,8 +932,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_numeric_cast(base, method, mode, to, args, span);
         }
 
-        // 6. Instance method: `*T` raw pointer methods, `buf.write_format(f"...")`, tuple `.show`/`.debug`, callable struct field, inherent impl, Iter adapters/consumers, then trait impl.
+        // 6. Instance method: `Simd`/`Mask` methods, `*T` raw pointer methods, `buf.write_format(f"...")`, tuple `.show`/`.debug`, callable struct field, inherent impl, Iter adapters/consumers, then trait impl.
         let recv_ty = self.peek_expr_type(base)?;
+        if let Ty::Simd { elem, len } = &recv_ty {
+            return self.check_simd_instance_method(base, (**elem).clone(), *len, method, args, span);
+        }
+        if let Ty::Mask { elem, len } = &recv_ty {
+            return self.check_mask_instance_method(base, (**elem).clone(), *len, method, args, span);
+        }
         if let Ty::Ptr(inner_ty) = &recv_ty {
             let inner = (**inner_ty).clone();
             return self.check_ptr_instance_method(

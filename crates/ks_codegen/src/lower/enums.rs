@@ -1,4 +1,4 @@
-use inkwell::values::{BasicValueEnum, PointerValue};
+use inkwell::values::{BasicValue, BasicValueEnum, PointerValue};
 use inkwell::IntPredicate;
 
 use ks_sema::{HirExpr, HirMatchArm, HirPattern, Ty};
@@ -38,7 +38,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_struct_gep(vty, payload_ptr, i as u32, "vf")
                     .map_err(b_err)?;
-                self.lower_expr_into(f, fptr)?;
+                if self.ty_align(&f.ty) > 8 {
+                    let fv = self.lower_expr(f)?.unwrap();
+                    let st = self.builder.build_store(fptr, fv).map_err(b_err)?;
+                    let _ = st.set_alignment(8);
+                } else {
+                    self.lower_expr_into(f, fptr)?;
+                }
             }
         }
         Ok(())
@@ -219,13 +225,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     .builder
                                     .build_struct_gep(vty, payload_ptr, fi as u32, "bf")
                                     .map_err(b_err)?;
-                                let fty = self.lower_ty(
-                                    &self.hir.enums[*enum_id].variants[*variant_idx].fields[fi].1,
-                                );
+                                let field_ty = &self.hir.enums[*enum_id].variants[*variant_idx].fields[fi].1;
+                                let fty = self.lower_ty(field_ty);
                                 let fval = self
                                     .builder
                                     .build_load(fty, fptr, "bv")
                                     .map_err(b_err)?;
+                                if self.ty_align(field_ty) > 8
+                                    && let Some(iv) = fval.as_instruction_value()
+                                {
+                                    let _ = iv.set_alignment(8);
+                                }
                                 self.builder
                                     .build_store(self.locals[*lid], fval)
                                     .map_err(b_err)?;

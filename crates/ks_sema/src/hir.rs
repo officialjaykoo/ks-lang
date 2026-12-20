@@ -52,6 +52,10 @@ pub enum Ty {
     Enum(usize),
     Tuple(Vec<Ty>),
     Array { elem: Box<Ty>, len: usize },
+    /// Portable SIMD vector value `Simd[T, N]` (lowers to LLVM `<N x T>`).
+    Simd { elem: Box<Ty>, len: usize },
+    /// Portable SIMD mask value `Mask[T, N]` (lowers to LLVM `<N x i1>`).
+    Mask { elem: Box<Ty>, len: usize },
     /// Compile-time value used in generic/monomorphization substitutions (`comptime N: usize`).
     Comptime(Box<crate::comptime::ComptimeVal>),
 }
@@ -129,6 +133,30 @@ impl Ty {
         self.is_int() || self.is_float()
     }
 
+    pub fn is_simd_elem(&self) -> bool {
+        matches!(
+            self,
+            Ty::I8
+                | Ty::I16
+                | Ty::I32
+                | Ty::I64
+                | Ty::U8
+                | Ty::U16
+                | Ty::U32
+                | Ty::U64
+                | Ty::F32
+                | Ty::F64
+        )
+    }
+
+    pub fn is_simd(&self) -> bool {
+        matches!(self, Ty::Simd { .. })
+    }
+
+    pub fn is_mask(&self) -> bool {
+        matches!(self, Ty::Mask { .. })
+    }
+
     pub fn int_bits(&self) -> Option<u32> {
         Some(match self {
             Ty::I8 | Ty::U8 => 8,
@@ -176,6 +204,12 @@ impl Ty {
             }
             Ty::Array { elem, len } => {
                 format!("Array[{}, {}]", elem.display(structs, enums), len)
+            }
+            Ty::Simd { elem, len } => {
+                format!("Simd[{}, {}]", elem.display(structs, enums), len)
+            }
+            Ty::Mask { elem, len } => {
+                format!("Mask[{}, {}]", elem.display(structs, enums), len)
             }
             Ty::Slice(elem) => format!("Slice[{}]", elem.display(structs, enums)),
             Ty::SliceMut(elem) => format!("SliceMut[{}]", elem.display(structs, enums)),
@@ -886,6 +920,54 @@ pub enum HirExprKind {
     Continue {
         partial_drops: PartialDrops,
     },
+    /// Portable SIMD operation lowered directly to LLVM `<N x T>` / `<N x i1>` vector IR.
+    SimdOp {
+        op: SimdOp,
+        args: Vec<HirExpr>,
+    },
+    /// Vector load from `Slice[T]`, `SliceMut[T]`, `List[T]`, or `Array[T, M]` at element index `idx`.
+    SimdLoad {
+        src: Box<HirExpr>,
+        idx: Box<HirExpr>,
+        unchecked: bool,
+        elem: Ty,
+        len: usize,
+    },
+    /// Vector store into `inout List[T]`, `inout SliceMut[T]`, or `inout Array[T, M]` at element index `idx`.
+    SimdStore {
+        vec: Box<HirExpr>,
+        dst_place: HirPlace,
+        idx: Box<HirExpr>,
+        unchecked: bool,
+        elem: Ty,
+        len: usize,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SimdOp {
+    Splat,
+    From,
+    Get(usize),
+    Set(usize),
+    Min,
+    Max,
+    Abs,
+    Sqrt,
+    MulAdd,
+    Floor,
+    Ceil,
+    Round,
+    Sum,
+    Product,
+    ReduceMin,
+    ReduceMax,
+    Shuffle(Vec<usize>),
+    TableLookup,
+    MaskAny,
+    MaskAll,
+    MaskSelect,
+    MaskToBitmask,
 }
 
 pub type ExprOrNone = HirExpr;

@@ -183,6 +183,8 @@ impl<'a> MonoContext<'a> {
                 format!("tup_{}", parts.join("_"))
             }
             Ty::Array { elem, len } => format!("arr_{}_{}", self.mangle_ty(elem), len),
+            Ty::Simd { elem, len } => format!("simd_{}_{}", self.mangle_ty(elem), len),
+            Ty::Mask { elem, len } => format!("mask_{}_{}", self.mangle_ty(elem), len),
             Ty::Slice(elem) => format!("slice_{}", self.mangle_ty(elem)),
             Ty::SliceMut(elem) => format!("slicemut_{}", self.mangle_ty(elem)),
             Ty::Ptr(inner) => format!("ptr_{}", self.mangle_ty(inner)),
@@ -369,6 +371,42 @@ impl<'a> MonoContext<'a> {
                             len,
                         });
                     }
+                    if name == "Simd" || name == "Mask" {
+                        if args.len() != 2 {
+                            return Err(err(
+                                format!("`{name}` expects 2 arguments: `{name}[T, N]`"),
+                                ty.span,
+                            ));
+                        }
+                        let elem = match &args[0] {
+                            TypeArg::Type(t) => self.resolve_type(from_mod, t, subst)?,
+                            TypeArg::ConstInt(_, s) => {
+                                return Err(err(
+                                    format!("first argument to `{name}` must be a type"),
+                                    *s,
+                                ));
+                            }
+                            TypeArg::ConstExpr(e) => {
+                                return Err(err(
+                                    format!("first argument to `{name}` must be a type"),
+                                    e.span,
+                                ));
+                            }
+                        };
+                        let len = self.resolve_array_len(from_mod, &args[1], subst)?;
+                        super::methods_simd::validate_simd_params(self, name, &elem, len, ty.span)?;
+                        return Ok(if name == "Simd" {
+                            Ty::Simd {
+                                elem: Box::new(elem),
+                                len,
+                            }
+                        } else {
+                            Ty::Mask {
+                                elem: Box::new(elem),
+                                len,
+                            }
+                        });
+                    }
                 }
                 let resolved_args = self.resolve_type_args(from_mod, args, subst)?;
                 if qualifier.is_none()
@@ -430,7 +468,7 @@ impl<'a> MonoContext<'a> {
         Ok(None)
     }
 
-    fn resolve_array_len(
+    pub(super) fn resolve_array_len(
         &mut self,
         from_mod: usize,
         arg: &TypeArg,
@@ -878,6 +916,13 @@ impl<'a> MonoContext<'a> {
                 ),
                 span,
             )),
+            Ty::Simd { .. } | Ty::Mask { .. } => Err(err(
+                format!(
+                    "FFI error: `{}` cannot be passed or returned across C ABI / `@export` boundary yet; pass a pointer or scalar array instead",
+                    ty.display(&self.structs, &self.enums)
+                ),
+                span,
+            )),
             _ => Err(err(
                 format!(
                     "FFI error: `{}` is not C-ABI-compatible in {context} (annotate structs with `@c` and pass by `*T`)",
@@ -1269,6 +1314,54 @@ impl<'a> MonoContext<'a> {
                         }
                     }
                     Ty::Array { elem, len } if name == "Array" => {
+                        if let Some(TypeArg::Type(t)) = args.first() {
+                            self.unify_type_expr(t, elem, generic_names, inferred);
+                        }
+                        if let Some(TypeArg::Type(TypeExpr {
+                            kind:
+                                TypeExprKind::Named {
+                                    qualifier: None,
+                                    name: n,
+                                    args: sub_a,
+                                },
+                            ..
+                        })) = args.get(1)
+                            && sub_a.is_empty()
+                            && generic_names.iter().any(|g| g == n)
+                        {
+                            inferred.entry(n.clone()).or_insert_with(|| {
+                                Ty::Comptime(Box::new(crate::comptime::ComptimeVal::UInt {
+                                    val: *len as u128,
+                                    ty: Ty::Usize,
+                                }))
+                            });
+                        }
+                    }
+                    Ty::Simd { elem, len } if name == "Simd" => {
+                        if let Some(TypeArg::Type(t)) = args.first() {
+                            self.unify_type_expr(t, elem, generic_names, inferred);
+                        }
+                        if let Some(TypeArg::Type(TypeExpr {
+                            kind:
+                                TypeExprKind::Named {
+                                    qualifier: None,
+                                    name: n,
+                                    args: sub_a,
+                                },
+                            ..
+                        })) = args.get(1)
+                            && sub_a.is_empty()
+                            && generic_names.iter().any(|g| g == n)
+                        {
+                            inferred.entry(n.clone()).or_insert_with(|| {
+                                Ty::Comptime(Box::new(crate::comptime::ComptimeVal::UInt {
+                                    val: *len as u128,
+                                    ty: Ty::Usize,
+                                }))
+                            });
+                        }
+                    }
+                    Ty::Mask { elem, len } if name == "Mask" => {
                         if let Some(TypeArg::Type(t)) = args.first() {
                             self.unify_type_expr(t, elem, generic_names, inferred);
                         }

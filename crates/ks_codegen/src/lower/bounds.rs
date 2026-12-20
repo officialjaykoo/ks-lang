@@ -828,6 +828,23 @@ pub(super) fn collect_expr_invalidations(expr: &HirExpr, inv: &mut Invalidations
                 collect_expr_invalidations(e, inv);
             }
         }
+        HirExprKind::SimdOp { args, .. } => {
+            for a in args {
+                collect_expr_invalidations(a, inv);
+            }
+        }
+        HirExprKind::SimdLoad { src, idx, .. } => {
+            collect_expr_invalidations(src, inv);
+            collect_expr_invalidations(idx, inv);
+        }
+        HirExprKind::SimdStore {
+            vec, dst_place, idx, ..
+        } => {
+            collect_expr_invalidations(vec, inv);
+            collect_place_expr_invalidations(dst_place, inv);
+            collect_expr_invalidations(idx, inv);
+            inv.record_place_mutation(dst_place);
+        }
     }
 }
 
@@ -1199,6 +1216,22 @@ impl<'a, 'b> NestCollector<'a, 'b> {
                     self.visit_expr(e, env, let_aliases);
                 }
             }
+            HirExprKind::SimdOp { args, .. } => {
+                for a in args {
+                    self.visit_expr(a, env, let_aliases);
+                }
+            }
+            HirExprKind::SimdLoad { src, idx, .. } => {
+                self.visit_expr(src, env, let_aliases);
+                self.visit_expr(idx, env, let_aliases);
+            }
+            HirExprKind::SimdStore {
+                vec, dst_place, idx, ..
+            } => {
+                self.visit_expr(vec, env, let_aliases);
+                self.visit_place(dst_place, env, let_aliases);
+                self.visit_expr(idx, env, let_aliases);
+            }
         }
     }
 }
@@ -1339,6 +1372,11 @@ fn count_expr_nodes(expr: &HirExpr) -> usize {
                 + end.as_deref().map_or(0, count_expr_nodes)
         }
         HirExprKind::Return { value: opt, .. } => opt.as_deref().map_or(0, count_expr_nodes),
+        HirExprKind::SimdOp { args, .. } => args.iter().map(count_expr_nodes).sum(),
+        HirExprKind::SimdLoad { src, idx, .. } => count_expr_nodes(src) + count_expr_nodes(idx),
+        HirExprKind::SimdStore {
+            vec, dst_place, idx, ..
+        } => count_expr_nodes(vec) + count_place_nodes(dst_place) + count_expr_nodes(idx),
         _ => 0,
     }
 }
