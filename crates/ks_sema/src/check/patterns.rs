@@ -265,11 +265,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         let is_allowed_prelude = prelude_variant(variant)
                             .is_some_and(|(pe, _)| pe == orig_enum_name);
                         if !is_allowed_prelude {
-                            return Err(err(
+                            let insert_span = Span {
+                                start: pat.span.start,
+                                end: pat.span.start,
+                            };
+                            return Err(super::err_with_fix(
                                 format!(
                                     "enum variant `{variant}` must be qualified as `{orig_enum_name}.{variant}`"
                                 ),
                                 pat.span,
+                                ks_syntax::Fix::single(
+                                    format!("qualify variant as `{orig_enum_name}.{variant}`"),
+                                    ks_syntax::Applicability::MachineApplicable,
+                                    insert_span,
+                                    format!("{orig_enum_name}."),
+                                ),
                             ));
                         }
                     }

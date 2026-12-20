@@ -1,4 +1,82 @@
-//! Canonical diagnostic error code catalog for KS-Lang (`ksc explain <code>`).
+//! Canonical diagnostic error code catalog and structured fix types for KS-Lang (`ksc explain <code>`).
+
+use crate::lexer::Span;
+
+/// How safe a suggested fix is to apply automatically (mirrors `rustc`'s `Applicability`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Applicability {
+    /// Safe to apply automatically without changing user intent.
+    MachineApplicable,
+    /// Likely right, but may need human review.
+    MaybeIncorrect,
+}
+
+impl Applicability {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Applicability::MachineApplicable => "machine-applicable",
+            Applicability::MaybeIncorrect => "maybe-incorrect",
+        }
+    }
+}
+
+/// One byte-span text replacement within a diagnostic fix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextEdit {
+    pub span: Span,
+    pub replacement: String,
+    pub label: String,
+}
+
+/// A structured fix suggestion attached to a compiler diagnostic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fix {
+    pub label: String,
+    pub applicability: Applicability,
+    pub edits: Vec<TextEdit>,
+}
+
+impl Fix {
+    /// Convenience constructor for a single-edit fix.
+    pub fn single(
+        label: impl Into<String>,
+        applicability: Applicability,
+        span: Span,
+        replacement: impl Into<String>,
+    ) -> Self {
+        let label = label.into();
+        Self {
+            edits: vec![TextEdit {
+                span,
+                replacement: replacement.into(),
+                label: label.clone(),
+            }],
+            label,
+            applicability,
+        }
+    }
+}
+
+/// Escapes a string as a JSON string literal (including surrounding quotes).
+pub fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
 
 pub struct ErrorInfo {
     pub code: &'static str,

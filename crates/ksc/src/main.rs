@@ -8,9 +8,9 @@ use ariadne::{Color, Label, Report, ReportKind, Source};
 
 const USAGE: &str = "\
 usage:
-  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--emit-llvm] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>]  compile a .ks file to a native executable
-  ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [-- args...]                compile and run a .ks file
-  ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--time-report]                                                                compile and run all @test functions
+  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--emit-llvm] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json]  compile a .ks file to a native executable
+  ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json] [-- args...]                compile and run a .ks file
+  ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--time-report] [--error-format=human|json]                                                                compile and run all @test functions
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
   ksc version                                                         print ksc and LLVM versions
   ksc smoke -o <exe> [--emit-llvm]                                    build the toolchain smoke program
@@ -87,14 +87,126 @@ fn explain_cmd(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ErrorFormat {
+    #[default]
+    Human,
+    Json,
+}
+
+impl ErrorFormat {
+    fn parse(val: &str) -> Result<Self, String> {
+        match val {
+            "human" => Ok(Self::Human),
+            "json" => Ok(Self::Json),
+            other => Err(format!(
+                "unknown --error-format `{other}` (expected `human` or `json`)"
+            )),
+        }
+    }
+}
+
+fn offset_to_line_col(src: &str, offset: usize) -> (usize, usize) {
+    let mut clamped = offset.min(src.len());
+    while clamped > 0 && !src.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+    let mut line = 1usize;
+    let mut col = 1usize;
+    for ch in src[..clamped].chars() {
+        if ch == '\n' {
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    (line, col)
+}
+
+fn format_span_json(src: &str, span: ks_syntax::Span) -> String {
+    let (line_start, col_start) = offset_to_line_col(src, span.start);
+    let (line_end, col_end) = offset_to_line_col(src, span.end);
+    format!(
+        "{{\"start\":{},\"end\":{},\"line_start\":{},\"col_start\":{},\"line_end\":{},\"col_end\":{}}}",
+        span.start, span.end, line_start, col_start, line_end, col_end
+    )
+}
+
+fn format_diagnostic_json(
+    path: &str,
+    src: Option<&str>,
+    code: &str,
+    message: &str,
+    hint: Option<&str>,
+    span: Option<ks_syntax::Span>,
+    fixes: &[ks_syntax::Fix],
+) -> String {
+    use ks_syntax::json_escape;
+    let mut out = String::from("{\"severity\":\"error\"");
+    out.push_str(&format!(",\"code\":{}", json_escape(code)));
+    out.push_str(&format!(",\"message\":{}", json_escape(message)));
+    match hint {
+        Some(h) => out.push_str(&format!(",\"hint\":{}", json_escape(h))),
+        None => out.push_str(",\"hint\":null"),
+    }
+    out.push_str(&format!(",\"file\":{}", json_escape(path)));
+    match (src, span) {
+        (Some(s), Some(sp)) => out.push_str(&format!(",\"span\":{}", format_span_json(s, sp))),
+        _ => out.push_str(",\"span\":null"),
+    }
+    out.push_str(",\"fixes\":[");
+    for (fi, fix) in fixes.iter().enumerate() {
+        if fi > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"label\":{},\"applicability\":{},\"edits\":[",
+            json_escape(&fix.label),
+            json_escape(fix.applicability.as_str())
+        ));
+        for (ei, edit) in fix.edits.iter().enumerate() {
+            if ei > 0 {
+                out.push(',');
+            }
+            let edit_span = match src {
+                Some(s) => format_span_json(s, edit.span),
+                None => format!(
+                    "{{\"start\":{},\"end\":{},\"line_start\":1,\"col_start\":1,\"line_end\":1,\"col_end\":1}}",
+                    edit.span.start, edit.span.end
+                ),
+            };
+            out.push_str(&format!(
+                "{{\"span\":{},\"replacement\":{},\"label\":{}}}",
+                edit_span,
+                json_escape(&edit.replacement),
+                json_escape(&edit.label)
+            ));
+        }
+        out.push_str("]}");
+    }
+    out.push_str("]}");
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
 fn emit_diagnostic(
+    error_format: ErrorFormat,
     path: &str,
     src: &str,
     code: &str,
     message: &str,
     hint: Option<&str>,
     span: ks_syntax::Span,
+    fixes: &[ks_syntax::Fix],
 ) {
+    if error_format == ErrorFormat::Json {
+        eprintln!(
+            "{}",
+            format_diagnostic_json(path, Some(src), code, message, hint, Some(span), fixes)
+        );
+        return;
+    }
     let max_len = src.len().max(1);
     let start = span.start.min(max_len - 1);
     let end = span.end.max(start + 1).min(max_len);
@@ -197,6 +309,7 @@ fn compile_file(
     debug: ks_codegen::DebugInfoLevel,
     why_slow: ks_codegen::WhySlowMode,
     why_slow_json: Option<&Path>,
+    error_format: ErrorFormat,
     link_opts: &LinkOpts,
 ) -> Result<(), String> {
     let t_total = time_report.then(std::time::Instant::now);
@@ -206,12 +319,29 @@ fn compile_file(
         Err(e) => {
             if let (Some(src), Some(span)) = (e.src.as_deref(), e.span) {
                 emit_diagnostic(
+                    error_format,
                     &e.file_path,
                     src,
                     e.code,
                     &e.message,
                     e.hint.as_deref(),
                     span,
+                    &e.fixes,
+                );
+                return Err(String::new());
+            }
+            if error_format == ErrorFormat::Json {
+                eprintln!(
+                    "{}",
+                    format_diagnostic_json(
+                        &e.file_path,
+                        None,
+                        e.code,
+                        &e.message,
+                        e.hint.as_deref(),
+                        None,
+                        &e.fixes,
+                    )
                 );
                 return Err(String::new());
             }
@@ -228,7 +358,31 @@ fn compile_file(
                 if let Some(idx) = e.mod_idx
                     && let Some((path, src)) = file_sources.get(idx)
                 {
-                    emit_diagnostic(path, src, e.code, &e.message, e.hint.as_deref(), e.span);
+                    emit_diagnostic(
+                        error_format,
+                        path,
+                        src,
+                        e.code,
+                        &e.message,
+                        e.hint.as_deref(),
+                        e.span,
+                        &e.fixes,
+                    );
+                    return Err(String::new());
+                }
+                if error_format == ErrorFormat::Json {
+                    eprintln!(
+                        "{}",
+                        format_diagnostic_json(
+                            "<prelude>",
+                            None,
+                            e.code,
+                            &e.message,
+                            e.hint.as_deref(),
+                            None,
+                            &e.fixes,
+                        )
+                    );
                     return Err(String::new());
                 }
                 return Err(format!("[{}] {}", e.code, e.message));
@@ -241,7 +395,31 @@ fn compile_file(
                 if let Some(idx) = e.mod_idx
                     && let Some((path, src)) = file_sources.get(idx)
                 {
-                    emit_diagnostic(path, src, e.code, &e.message, e.hint.as_deref(), e.span);
+                    emit_diagnostic(
+                        error_format,
+                        path,
+                        src,
+                        e.code,
+                        &e.message,
+                        e.hint.as_deref(),
+                        e.span,
+                        &e.fixes,
+                    );
+                    return Err(String::new());
+                }
+                if error_format == ErrorFormat::Json {
+                    eprintln!(
+                        "{}",
+                        format_diagnostic_json(
+                            "<prelude>",
+                            None,
+                            e.code,
+                            &e.message,
+                            e.hint.as_deref(),
+                            None,
+                            &e.fixes,
+                        )
+                    );
                     return Err(String::new());
                 }
                 return Err(format!("[{}] {}", e.code, e.message));
@@ -323,6 +501,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut why_slow = ks_codegen::WhySlowMode::OFF;
     let mut why_slow_json: Option<PathBuf> = None;
+    let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -339,6 +518,13 @@ fn build(args: &[String]) -> Result<(), String> {
             "--why-slow-json" => {
                 let p: PathBuf = it.next().ok_or("`--why-slow-json` needs a path")?.into();
                 why_slow_json = Some(p);
+            }
+            "--error-format" => {
+                let v = it.next().ok_or("`--error-format` needs `human` or `json`")?;
+                error_format = ErrorFormat::parse(v)?;
+            }
+            s if s.starts_with("--error-format=") => {
+                error_format = ErrorFormat::parse(&s["--error-format=".len()..])?;
             }
             s if s == "--why-slow" || s.starts_with("--why-slow=") => {
                 why_slow = ks_codegen::WhySlowMode::parse_flag(s)?;
@@ -374,6 +560,7 @@ fn build(args: &[String]) -> Result<(), String> {
         debug,
         why_slow,
         why_slow_json.as_deref(),
+        error_format,
         &link_opts,
     )
 }
@@ -386,6 +573,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut why_slow = ks_codegen::WhySlowMode::OFF;
     let mut why_slow_json: Option<PathBuf> = None;
+    let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut prog_args: Vec<String> = Vec::new();
     let mut i = 0;
@@ -405,6 +593,8 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             && arg != "--why-slow"
             && !arg.starts_with("--why-slow=")
             && arg != "--why-slow-json"
+            && arg != "--error-format"
+            && !arg.starts_with("--error-format=")
         {
             prog_args.extend_from_slice(&args[i..]);
             break;
@@ -432,6 +622,16 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
                     .ok_or("`--why-slow-json` needs a path")?
                     .into();
                 why_slow_json = Some(p);
+            }
+            "--error-format" => {
+                i += 1;
+                let v = args
+                    .get(i)
+                    .ok_or("`--error-format` needs `human` or `json`")?;
+                error_format = ErrorFormat::parse(v)?;
+            }
+            s if s.starts_with("--error-format=") => {
+                error_format = ErrorFormat::parse(&s["--error-format=".len()..])?;
             }
             s if s == "--why-slow" || s.starts_with("--why-slow=") => {
                 why_slow = ks_codegen::WhySlowMode::parse_flag(s)?;
@@ -471,6 +671,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
         debug,
         why_slow,
         why_slow_json.as_deref(),
+        error_format,
         &link_opts,
     )?;
     let status = Command::new(&exe)
@@ -489,6 +690,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut time_report = false;
     let mut debug = ks_codegen::DebugInfoLevel::None;
+    let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -498,6 +700,13 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
             "-g" => debug = ks_codegen::DebugInfoLevel::Full,
             "-g1" => debug = ks_codegen::DebugInfoLevel::LinesOnly,
             "--time-report" => time_report = true,
+            "--error-format" => {
+                let v = it.next().ok_or("`--error-format` needs `human` or `json`")?;
+                error_format = ErrorFormat::parse(v)?;
+            }
+            s if s.starts_with("--error-format=") => {
+                error_format = ErrorFormat::parse(&s["--error-format=".len()..])?;
+            }
             s if s.starts_with("-L") => link_opts.lib_dirs.push(s[2..].to_string()),
             s if s.starts_with("-l") => link_opts.libs.push(s[2..].to_string()),
             s if s.starts_with('-') => return Err(format!("unknown flag `{s}`")),
@@ -524,6 +733,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
         debug,
         ks_codegen::WhySlowMode::OFF,
         None,
+        error_format,
         &link_opts,
     )?;
     let status = Command::new(&exe)

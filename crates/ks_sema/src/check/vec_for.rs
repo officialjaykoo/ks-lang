@@ -16,6 +16,7 @@ fn vec_err(msg: impl Into<String>, span: Span) -> SemaError {
                 .into(),
         ),
         span,
+        fixes: Vec::new(),
     }
 }
 

@@ -26,7 +26,7 @@ mod vec_for;
 
 use std::collections::HashMap;
 
-use ks_syntax::{Module, ParamConv, Span};
+use ks_syntax::{Fix, Module, ParamConv, Span};
 
 use crate::hir::*;
 
@@ -41,6 +41,7 @@ pub struct SemaError {
     pub message: String,
     pub hint: Option<String>,
     pub span: Span,
+    pub fixes: Vec<Fix>,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +52,7 @@ pub struct ModuleError {
     pub message: String,
     pub hint: Option<String>,
     pub span: Span,
+    pub fixes: Vec<Fix>,
 }
 
 pub(super) fn err(message: impl Into<String>, span: Span) -> SemaError {
@@ -61,7 +63,14 @@ pub(super) fn err(message: impl Into<String>, span: Span) -> SemaError {
         message,
         hint,
         span,
+        fixes: Vec::new(),
     }
+}
+
+pub(super) fn err_with_fix(message: impl Into<String>, span: Span, fix: Fix) -> SemaError {
+    let mut e = err(message, span);
+    e.fixes.push(fix);
+    e
 }
 
 fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
@@ -185,6 +194,7 @@ pub fn check_module(module: &Module) -> Result<HirModule, SemaError> {
         message: e.message,
         hint: e.hint,
         span: e.span,
+        fixes: e.fixes,
     })
 }
 
@@ -229,6 +239,7 @@ fn check_modules_inner(
         message: e.message,
         hint: e.hint,
         span: e.span,
+        fixes: e.fixes,
     };
 
     // Expand `@derive(...)` attributes into AST `impl` blocks before registration.

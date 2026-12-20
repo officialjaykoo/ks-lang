@@ -42,6 +42,12 @@ impl Parser {
                 message: "`@relaxed` was renamed to `@fast_math`".into(),
                 hint: Some("replace `@relaxed` with `@fast_math`".into()),
                 span: old.span,
+                fixes: vec![crate::diag::Fix::single(
+                    "replace `@relaxed` with `@fast_math`",
+                    crate::diag::Applicability::MachineApplicable,
+                    old.span,
+                    "@fast_math",
+                )],
             });
         }
         let is_relaxed = attrs.iter().any(|a| a.name == "fast_math");
@@ -128,6 +134,7 @@ impl Parser {
                     ),
                     hint: None,
                     span: self.peek().span,
+                    fixes: Vec::new(),
                 });
             }
         };
@@ -194,6 +201,7 @@ impl Parser {
                     message: format!("expected ABI string literal (e.g. `\"C\"`), found `{other:?}`"),
                     hint: Some("write `extern \"C\" fn name(...)`".into()),
                     span: self.peek().span,
+                    fixes: Vec::new(),
                 });
             }
         };
@@ -254,6 +262,12 @@ impl Parser {
                     message: "`sink` parameter mode was renamed to `move`".into(),
                     hint: Some("replace `sink x: T` / `sink self` with `move x: T` / `move self`".into()),
                     span: sp,
+                    fixes: vec![crate::diag::Fix::single(
+                        "replace `sink` with `move`",
+                        crate::diag::Applicability::MachineApplicable,
+                        sp,
+                        "move",
+                    )],
                 });
             } else if self.eat(&TokenKind::Comptime) {
                 ParamConv::Comptime
@@ -269,6 +283,7 @@ impl Parser {
                             .into(),
                         hint: Some("move this function into an `impl Type { ... }` block or give the parameter an explicit type".into()),
                         span: p_name_span,
+                        fixes: Vec::new(),
                     });
                 }
                 let ty = TypeExpr {
@@ -414,6 +429,12 @@ impl Parser {
                         message: "`sink` parameter mode was renamed to `move`".into(),
                         hint: Some("replace `sink x: T` / `sink self` with `move x: T` / `move self`".into()),
                         span: sp,
+                        fixes: vec![crate::diag::Fix::single(
+                            "replace `sink` with `move`",
+                            crate::diag::Applicability::MachineApplicable,
+                            sp,
+                            "move",
+                        )],
                     });
                 } else {
                     ParamConv::Let
@@ -527,11 +548,18 @@ impl Parser {
                 let a_start = self.tokens[self.pos - 1].span;
                 let (aname, a_end) = self.expect_ident()?;
                 if aname == "relaxed" {
+                    let full_span = a_start.merge(a_end);
                     return Err(ParseError {
                         code: "E0002",
                         message: "`@relaxed` was renamed to `@fast_math`".into(),
                         hint: Some("replace `@relaxed` with `@fast_math`".into()),
-                        span: a_start.merge(a_end),
+                        span: full_span,
+                        fixes: vec![crate::diag::Fix::single(
+                            "replace `@relaxed` with `@fast_math`",
+                            crate::diag::Applicability::MachineApplicable,
+                            full_span,
+                            "@fast_math",
+                        )],
                     });
                 }
                 if aname == "fast_math" {
@@ -543,6 +571,7 @@ impl Parser {
                             message: "`@cold` takes no arguments".into(),
                             hint: None,
                             span: a_start.merge(a_end),
+                            fixes: Vec::new(),
                         });
                     }
                     m_cold = true;
@@ -552,6 +581,7 @@ impl Parser {
                         message: format!("unsupported method attribute `@{aname}`"),
                         hint: None,
                         span: a_start.merge(a_end),
+                        fixes: Vec::new(),
                     });
                 }
                 self.skip_newlines();

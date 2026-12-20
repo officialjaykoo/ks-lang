@@ -128,9 +128,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         if args[0].mark != ArgMark::Inout {
-            return Err(err(
+            let insert_span = Span {
+                start: args[0].expr.span.start,
+                end: args[0].expr.span.start,
+            };
+            return Err(super::err_with_fix(
                 format!("argument 1 of `{method}`: parameter is `inout` (prefix with `&`)"),
                 args[0].span,
+                ks_syntax::Fix::single(
+                    "prefix argument with `&`",
+                    ks_syntax::Applicability::MachineApplicable,
+                    insert_span,
+                    "&",
+                ),
             ));
         }
         let buf_place = self.check_place(&args[0].expr)?;

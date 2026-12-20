@@ -21,6 +21,7 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
         message: e.message,
         hint: e.hint,
         span: e.span,
+        fixes: e.fixes,
     };
 
     while let Some(task) = mono.worklist.pop_front() {
@@ -164,6 +165,7 @@ pub(super) fn eval_comptime_expr(
         message: me.message,
         hint: me.hint,
         span: me.span,
+        fixes: me.fixes,
     })?;
     let mut locals = Vec::new();
     let mut eval = ComptimeEval::new(&mono.functions, &mono.fn_is_prelude);
@@ -208,6 +210,7 @@ pub(super) fn eval_comptime_block(
         message: me.message,
         hint: me.hint,
         span: me.span,
+        fixes: me.fixes,
     })?;
     let mut locals = Vec::new();
     let mut eval = ComptimeEval::new(&mono.functions, &mono.fn_is_prelude);

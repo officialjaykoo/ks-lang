@@ -1,0 +1,361 @@
+use std::path::PathBuf;
+use std::process::Command;
+
+fn test_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ks_s4_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Minimal strict JSON value parser (no external crate) so the test genuinely
+/// validates JSON syntax and extracts structured fields and byte offsets.
+#[derive(Debug, PartialEq)]
+enum JsonVal {
+    Null,
+    Bool(bool),
+    Num(i64),
+    Str(String),
+    Arr(Vec<JsonVal>),
+    Obj(Vec<(String, JsonVal)>),
+}
+
+impl JsonVal {
+    fn get(&self, key: &str) -> Option<&JsonVal> {
+        let JsonVal::Obj(entries) = self else {
+            return None;
+        };
+        entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            JsonVal::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+    fn as_num(&self) -> Option<i64> {
+        match self {
+            JsonVal::Num(n) => Some(*n),
+            _ => None,
+        }
+    }
+    fn as_arr(&self) -> Option<&[JsonVal]> {
+        match self {
+            JsonVal::Arr(a) => Some(a),
+            _ => None,
+        }
+    }
+}
+
+struct JsonParser<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.i < self.b.len() && self.b[self.i].is_ascii_whitespace() {
+            self.i += 1;
+        }
+    }
+    fn parse_val(&mut self) -> Result<JsonVal, String> {
+        self.skip_ws();
+        if self.i >= self.b.len() {
+            return Err("unexpected EOF".into());
+        }
+        match self.b[self.i] {
+            b'{' => self.parse_obj(),
+            b'[' => self.parse_arr(),
+            b'"' => self.parse_str().map(JsonVal::Str),
+            b'n' => {
+                if self.b[self.i..].starts_with(b"null") {
+                    self.i += 4;
+                    Ok(JsonVal::Null)
+                } else {
+                    Err("expected null".into())
+                }
+            }
+            b't' => {
+                if self.b[self.i..].starts_with(b"true") {
+                    self.i += 4;
+                    Ok(JsonVal::Bool(true))
+                } else {
+                    Err("expected true".into())
+                }
+            }
+            b'f' => {
+                if self.b[self.i..].starts_with(b"false") {
+                    self.i += 5;
+                    Ok(JsonVal::Bool(false))
+                } else {
+                    Err("expected false".into())
+                }
+            }
+            b'-' | b'0'..=b'9' => self.parse_num(),
+            c => Err(format!("unexpected byte `{}` at {}", c as char, self.i)),
+        }
+    }
+    fn parse_str(&mut self) -> Result<String, String> {
+        if self.b.get(self.i) != Some(&b'"') {
+            return Err("expected `\"`".into());
+        }
+        self.i += 1;
+        let mut out = String::new();
+        while self.i < self.b.len() {
+            let c = self.b[self.i];
+            self.i += 1;
+            if c == b'"' {
+                return Ok(out);
+            }
+            if c == b'\\' {
+                let esc = *self.b.get(self.i).ok_or("unterminated escape")?;
+                self.i += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => {
+                        let hex = std::str::from_utf8(
+                            self.b.get(self.i..self.i + 4).ok_or("short \\u escape")?,
+                        )
+                        .map_err(|_| "bad utf8")?;
+                        let code = u32::from_str_radix(hex, 16).map_err(|_| "bad hex")?;
+                        self.i += 4;
+                        out.push(char::from_u32(code).ok_or("bad unicode scalar")?);
+                    }
+                    other => return Err(format!("bad escape `\\{}`", other as char)),
+                }
+            } else {
+                let start = self.i - 1;
+                let s = std::str::from_utf8(&self.b[start..]).map_err(|_| "bad utf8")?;
+                let ch = s.chars().next().unwrap();
+                out.push(ch);
+                self.i = start + ch.len_utf8();
+            }
+        }
+        Err("unterminated string".into())
+    }
+    fn parse_num(&mut self) -> Result<JsonVal, String> {
+        let start = self.i;
+        if self.b[self.i] == b'-' {
+            self.i += 1;
+        }
+        while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+            self.i += 1;
+        }
+        let s = std::str::from_utf8(&self.b[start..self.i]).map_err(|_| "bad num")?;
+        let n = s.parse::<i64>().map_err(|_| format!("invalid int `{s}`"))?;
+        Ok(JsonVal::Num(n))
+    }
+    fn parse_arr(&mut self) -> Result<JsonVal, String> {
+        self.i += 1; // '['
+        let mut items = Vec::new();
+        self.skip_ws();
+        if self.b.get(self.i) == Some(&b']') {
+            self.i += 1;
+            return Ok(JsonVal::Arr(items));
+        }
+        loop {
+            items.push(self.parse_val()?);
+            self.skip_ws();
+            match self.b.get(self.i) {
+                Some(b',') => self.i += 1,
+                Some(b']') => {
+                    self.i += 1;
+                    return Ok(JsonVal::Arr(items));
+                }
+                _ => return Err("expected `,` or `]`".into()),
+            }
+        }
+    }
+    fn parse_obj(&mut self) -> Result<JsonVal, String> {
+        self.i += 1; // '{'
+        let mut entries = Vec::new();
+        self.skip_ws();
+        if self.b.get(self.i) == Some(&b'}') {
+            self.i += 1;
+            return Ok(JsonVal::Obj(entries));
+        }
+        loop {
+            self.skip_ws();
+            let k = self.parse_str()?;
+            self.skip_ws();
+            if self.b.get(self.i) != Some(&b':') {
+                return Err("expected `:`".into());
+            }
+            self.i += 1;
+            let v = self.parse_val()?;
+            entries.push((k, v));
+            self.skip_ws();
+            match self.b.get(self.i) {
+                Some(b',') => self.i += 1,
+                Some(b'}') => {
+                    self.i += 1;
+                    return Ok(JsonVal::Obj(entries));
+                }
+                _ => return Err("expected `,` or `}`".into()),
+            }
+        }
+    }
+}
+
+fn parse_json(s: &str) -> Result<JsonVal, String> {
+    let mut p = JsonParser {
+        b: s.as_bytes(),
+        i: 0,
+    };
+    let v = p.parse_val()?;
+    p.skip_ws();
+    if p.i != p.b.len() {
+        return Err(format!("trailing bytes at {}", p.i));
+    }
+    Ok(v)
+}
+
+#[test]
+fn e0009_human_json_and_apply_fix_roundtrip() {
+    let dir = test_dir("diag_json_e0009");
+    let ks_file = dir.join("missing_move.ks");
+    let exe = dir.join(if cfg!(windows) {
+        "missing_move.exe"
+    } else {
+        "missing_move"
+    });
+
+    // Missing `move` on line 6 (`buckets.push(b0)` -> `buckets.push(move b0)`).
+    let broken_src = "\
+fn main() {
+    var buckets = List[List[i64]].new()
+    var b0 = List[i64].new()
+    b0.push(10)
+    b0.push(20)
+    buckets.push(b0)
+    assert(buckets[0usize][1usize] == 20)
+}
+";
+    std::fs::write(&ks_file, broken_src).unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+
+    // (a) Default human output preserves E0009 and its existing help text.
+    let out_human = Command::new(ksc)
+        .args([
+            "build",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build (human)");
+    assert!(!out_human.status.success(), "expected E0009 compile failure");
+    let human_stderr = String::from_utf8_lossy(&out_human.stderr);
+    assert!(
+        human_stderr.contains("E0009")
+            && human_stderr.contains("prefix the argument with `move` (or pass `x.copy()`)"),
+        "expected E0009 and existing help text in human output:\n{human_stderr}"
+    );
+
+    // (b) --error-format=json emits one valid JSON object per line with code, span, and fix.
+    let out_json = Command::new(ksc)
+        .args([
+            "build",
+            "--error-format=json",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build --error-format=json");
+    assert!(!out_json.status.success(), "expected E0009 compile failure");
+    assert!(
+        String::from_utf8_lossy(&out_json.stdout).trim().is_empty(),
+        "expected empty stdout for --error-format=json"
+    );
+
+    let json_stderr = String::from_utf8_lossy(&out_json.stderr);
+    let lines: Vec<&str> = json_stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(
+        lines.len(),
+        1,
+        "expected exactly one JSON diagnostic line on stderr:\n{json_stderr}"
+    );
+
+    let diag = parse_json(lines[0]).unwrap_or_else(|e| {
+        panic!("invalid JSON diagnostic `{e}`:\n{}", lines[0]);
+    });
+    assert_eq!(diag.get("severity").and_then(JsonVal::as_str), Some("error"));
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0009"));
+    assert!(
+        diag.get("file")
+            .and_then(JsonVal::as_str)
+            .is_some_and(|f| f.ends_with("missing_move.ks")),
+        "expected file path in JSON diagnostic:\n{}",
+        lines[0]
+    );
+
+    let span = diag.get("span").expect("span field");
+    assert_eq!(span.get("line_start").and_then(JsonVal::as_num), Some(6));
+    assert_eq!(span.get("col_start").and_then(JsonVal::as_num), Some(18));
+    assert_eq!(span.get("line_end").and_then(JsonVal::as_num), Some(6));
+    assert_eq!(span.get("col_end").and_then(JsonVal::as_num), Some(20));
+
+    let fixes = diag
+        .get("fixes")
+        .and_then(JsonVal::as_arr)
+        .expect("fixes array");
+    assert_eq!(fixes.len(), 1, "expected 1 fix in JSON:\n{}", lines[0]);
+    assert_eq!(
+        fixes[0].get("applicability").and_then(JsonVal::as_str),
+        Some("machine-applicable")
+    );
+    let edits = fixes[0]
+        .get("edits")
+        .and_then(JsonVal::as_arr)
+        .expect("edits array");
+    assert_eq!(edits.len(), 1);
+    let edit_span = edits[0].get("span").expect("edit span");
+    let edit_start = edit_span.get("start").and_then(JsonVal::as_num).unwrap() as usize;
+    let edit_end = edit_span.get("end").and_then(JsonVal::as_num).unwrap() as usize;
+    let replacement = edits[0]
+        .get("replacement")
+        .and_then(JsonVal::as_str)
+        .unwrap();
+    assert_eq!(replacement, "move ");
+    assert_eq!(edit_start, edit_end, "expected pure insertion span");
+
+    // (c) Applying the fix's byte-span edit to the source text and recompiling succeeds and runs.
+    let mut fixed_src = broken_src.to_string();
+    fixed_src.replace_range(edit_start..edit_end, replacement);
+    assert!(
+        fixed_src.contains("buckets.push(move b0)"),
+        "expected fixed source to contain `buckets.push(move b0)`, got:\n{fixed_src}"
+    );
+    std::fs::write(&ks_file, &fixed_src).unwrap();
+
+    let out_fixed = Command::new(ksc)
+        .args([
+            "build",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build on fixed source");
+    assert!(
+        out_fixed.status.success(),
+        "expected fixed source to compile cleanly:\nstderr: {}",
+        String::from_utf8_lossy(&out_fixed.stderr)
+    );
+
+    let run = Command::new(&exe).output().expect("run fixed executable");
+    assert!(
+        run.status.success(),
+        "fixed executable failed:\nstderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
-use ks_syntax::{ItemKind, Module, Span};
+use ks_syntax::{Fix, ItemKind, Module, Span};
 
 use crate::check::SourceModule;
 
@@ -21,6 +21,7 @@ pub struct LoadError {
     pub span: Option<Span>,
     pub hint: Option<String>,
     pub message: String,
+    pub fixes: Vec<Fix>,
 }
 
 /// Loads `root_file` and recursively resolves all `use` declarations relative to `root_file`'s
@@ -52,6 +53,7 @@ pub fn load_program(root_file: &Path) -> Result<Vec<LoadedFile>, LoadError> {
             span: None,
             hint: None,
             message: format!("reading {}: {e}", path.display()),
+            fixes: Vec::new(),
         })?;
         let ast = ks_syntax::parse(&src).map_err(|e| LoadError {
             code: e.code,
@@ -60,6 +62,7 @@ pub fn load_program(root_file: &Path) -> Result<Vec<LoadedFile>, LoadError> {
             span: Some(e.span),
             hint: e.hint,
             message: e.message,
+            fixes: e.fixes,
         })?;
 
         for item in &ast.items {
@@ -98,6 +101,7 @@ pub fn load_program(root_file: &Path) -> Result<Vec<LoadedFile>, LoadError> {
                     span: Some(item.span),
                     hint: Some(format!("create `{}.ks` relative to the root module", segments.join("/"))),
                     message: format!("cannot find module `{joined}`"),
+                    fixes: Vec::new(),
                 });
             }
         }

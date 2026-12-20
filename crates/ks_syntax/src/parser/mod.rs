@@ -5,6 +5,7 @@ mod patterns;
 mod types;
 
 use crate::ast::Module;
+use crate::diag::Fix;
 use crate::lexer::{lex, Span, Token, TokenKind};
 
 #[derive(Debug, Clone)]
@@ -13,6 +14,7 @@ pub struct ParseError {
     pub message: String,
     pub hint: Option<String>,
     pub span: Span,
+    pub fixes: Vec<Fix>,
 }
 
 pub fn parse(src: &str) -> Result<Module, ParseError> {
@@ -21,6 +23,7 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
         message: e.message,
         hint: None,
         span: e.span,
+        fixes: Vec::new(),
     })?;
     let mut parser = Parser { tokens, pos: 0 };
     parser.parse_module()
@@ -74,6 +77,7 @@ impl Parser {
                 message: format!("expected {label}, found `{:?}`", tok.kind),
                 hint: None,
                 span: tok.span,
+                fixes: Vec::new(),
             })
         }
     }
@@ -90,6 +94,7 @@ impl Parser {
                 message: format!("expected identifier, found `{:?}`", tok.kind),
                 hint: None,
                 span: tok.span,
+                fixes: Vec::new(),
             }),
         }
     }

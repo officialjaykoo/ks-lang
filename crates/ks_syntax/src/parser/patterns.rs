@@ -49,6 +49,7 @@ impl Parser {
                         message: "expected integer literal after `-` in pattern".into(),
                         hint: None,
                         span: next.span,
+                        fixes: Vec::new(),
                     })
                 }
             }
@@ -124,6 +125,7 @@ impl Parser {
                 message: format!("expected pattern, found `{:?}`", tok.kind),
                 hint: None,
                 span: tok.span,
+                fixes: Vec::new(),
             }),
         }
     }

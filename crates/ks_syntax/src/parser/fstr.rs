@@ -79,6 +79,7 @@ pub(super) fn parse_fstr_parts(raw: &str, span: Span) -> Result<Vec<FStrPart>, P
                         message: "unclosed `{` in f-string".into(),
                         hint: Some("close the placeholder with `}` or escape a literal brace as `{{`".into()),
                         span,
+                        fixes: Vec::new(),
                     });
                 }
                 let expr_end = colon_pos.unwrap_or(i);
@@ -89,6 +90,7 @@ pub(super) fn parse_fstr_parts(raw: &str, span: Span) -> Result<Vec<FStrPart>, P
                         message: "empty placeholder `{}` in f-string".into(),
                         hint: Some("put an expression inside `{...}`, e.g. `f\"{x}\"`".into()),
                         span,
+                        fixes: Vec::new(),
                     });
                 }
                 let expr = parse_embedded_expr(expr_src, span)?;
@@ -111,6 +113,7 @@ pub(super) fn parse_fstr_parts(raw: &str, span: Span) -> Result<Vec<FStrPart>, P
                     message: "unmatched `}` in f-string".into(),
                     hint: Some("escape a literal closing brace as `}}`".into()),
                     span,
+                    fixes: Vec::new(),
                 });
             }
             _ => {
@@ -133,6 +136,7 @@ fn parse_embedded_expr(src: &str, outer_span: Span) -> Result<Expr, ParseError> 
         message: format!("invalid expression in f-string placeholder: {}", e.message),
         hint: None,
         span: outer_span,
+        fixes: Vec::new(),
     })?;
     let mut parser = Parser { tokens, pos: 0 };
     let expr = parser.parse_expr().map_err(|e| ParseError {
@@ -140,6 +144,7 @@ fn parse_embedded_expr(src: &str, outer_span: Span) -> Result<Expr, ParseError> 
         message: format!("invalid expression in f-string placeholder: {}", e.message),
         hint: e.hint,
         span: outer_span,
+        fixes: Vec::new(),
     })?;
     parser.skip_newlines();
     if !matches!(parser.peek().kind, TokenKind::Eof) {
@@ -151,6 +156,7 @@ fn parse_embedded_expr(src: &str, outer_span: Span) -> Result<Expr, ParseError> 
             ),
             hint: None,
             span: outer_span,
+            fixes: Vec::new(),
         });
     }
     Ok(expr)
@@ -203,6 +209,7 @@ fn parse_fmt_spec(raw: &str, span: Span) -> Result<FmtSpec, ParseError> {
             message: format!("invalid width `{s}` in format specifier"),
             hint: None,
             span,
+            fixes: Vec::new(),
         })?);
     }
 
@@ -219,6 +226,7 @@ fn parse_fmt_spec(raw: &str, span: Span) -> Result<FmtSpec, ParseError> {
                 message: "expected precision digits after `.` in format specifier".into(),
                 hint: Some("write e.g. `{x:.2}` for 2 decimal places".into()),
                 span,
+                fixes: Vec::new(),
             });
         }
         let s: String = chars[p_start..i].iter().collect();
@@ -227,6 +235,7 @@ fn parse_fmt_spec(raw: &str, span: Span) -> Result<FmtSpec, ParseError> {
             message: format!("invalid precision `{s}` in format specifier"),
             hint: None,
             span,
+            fixes: Vec::new(),
         })?);
     }
 
@@ -243,6 +252,7 @@ fn parse_fmt_spec(raw: &str, span: Span) -> Result<FmtSpec, ParseError> {
                     message: format!("unknown format specifier `{other}`"),
                     hint: Some("supported specifiers are `?` (Debug), `x`/`X` (hex), `b` (binary), width/alignment (`<`/`>`/`^`), and `.precision`".into()),
                     span,
+                    fixes: Vec::new(),
                 });
             }
         }
@@ -255,6 +265,7 @@ fn parse_fmt_spec(raw: &str, span: Span) -> Result<FmtSpec, ParseError> {
             message: format!("unexpected trailing characters in format specifier `:{raw}`"),
             hint: None,
             span,
+            fixes: Vec::new(),
         });
     }
 

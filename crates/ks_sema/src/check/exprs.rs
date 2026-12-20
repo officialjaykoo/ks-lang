@@ -177,9 +177,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         .user_variant_owner
                         .get(&(self.mod_id, callee.clone()))
                 {
-                    return Err(err(
+                    let insert_span = Span {
+                        start: span.start,
+                        end: span.start,
+                    };
+                    return Err(super::err_with_fix(
                         format!("enum variant `{callee}` must be qualified as `{ename}.{callee}`"),
                         span,
+                        ks_syntax::Fix::single(
+                            format!("qualify variant as `{ename}.{callee}`"),
+                            ks_syntax::Applicability::MachineApplicable,
+                            insert_span,
+                            format!("{ename}."),
+                        ),
                     ));
                 }
                 self.check_call(None, callee, type_args, args, expected, span)
@@ -621,9 +631,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .user_variant_owner
             .get(&(self.mod_id, name.to_string()))
         {
-            return Err(err(
+            let insert_span = Span {
+                start: span.start,
+                end: span.start,
+            };
+            return Err(super::err_with_fix(
                 format!("enum variant `{name}` must be qualified as `{ename}.{name}`"),
                 span,
+                ks_syntax::Fix::single(
+                    format!("qualify variant as `{ename}.{name}`"),
+                    ks_syntax::Applicability::MachineApplicable,
+                    insert_span,
+                    format!("{ename}."),
+                ),
             ));
         }
         if let Some((fn_mod, fn_name)) = self.mono.resolve_fn_target(self.mod_id, None, name, span)? {

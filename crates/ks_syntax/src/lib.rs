@@ -6,6 +6,6 @@ pub mod lexer;
 pub mod parser;
 
 pub use ast::*;
-pub use diag::{lookup_error, ErrorInfo, ERROR_CATALOG};
+pub use diag::{json_escape, lookup_error, Applicability, ErrorInfo, Fix, TextEdit, ERROR_CATALOG};
 pub use lexer::{lex, Span, Token, TokenKind};
 pub use parser::{parse, ParseError};

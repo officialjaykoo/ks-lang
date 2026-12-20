@@ -527,12 +527,38 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     hir_args.push(HirArg::Inout(place));
                 }
                 (ParamConv::Inout, _) => {
-                    return Err(err(
+                    let insert_span = Span {
+                        start: arg.expr.span.start,
+                        end: arg.expr.span.start,
+                    };
+                    return Err(super::err_with_fix(
                         "parameter is `inout`; call site must mark the argument with `&`",
                         arg.span,
+                        ks_syntax::Fix::single(
+                            "prefix argument with `&`",
+                            ks_syntax::Applicability::MachineApplicable,
+                            insert_span,
+                            "&",
+                        ),
                     ));
                 }
                 (_, ArgMark::Inout) => {
+                    if arg.name.is_none() && arg.span.start < arg.expr.span.start {
+                        let amp_span = Span {
+                            start: arg.span.start,
+                            end: arg.expr.span.start,
+                        };
+                        return Err(super::err_with_fix(
+                            "unexpected `&` on argument for non-`inout` parameter",
+                            arg.span,
+                            ks_syntax::Fix::single(
+                                "remove `&` from argument",
+                                ks_syntax::Applicability::MachineApplicable,
+                                amp_span,
+                                "",
+                            ),
+                        ));
+                    }
                     return Err(err(
                         "unexpected `&` on argument for non-`inout` parameter",
                         arg.span,
@@ -543,9 +569,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     let is_prim_copy = pty.is_numeric()
                         || matches!(pty, Ty::Bool | Ty::Char | Ty::Unit | Ty::Ptr(_) | Ty::CFn { .. });
                     if is_place.is_some() && !is_prim_copy && mark != ArgMark::Move {
-                        return Err(err(
+                        let insert_span = Span {
+                            start: arg.expr.span.start,
+                            end: arg.expr.span.start,
+                        };
+                        return Err(super::err_with_fix(
                             "parameter is `move`; call site must mark moved variable with `move`",
                             arg.span,
+                            ks_syntax::Fix::single(
+                                "insert `move ` before argument",
+                                ks_syntax::Applicability::MachineApplicable,
+                                insert_span,
+                                "move ",
+                            ),
                         ));
                     }
                     let mut val = self.check_expr(&arg.expr, Some(pty))?;

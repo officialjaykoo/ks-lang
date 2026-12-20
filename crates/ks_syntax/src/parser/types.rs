@@ -50,6 +50,7 @@ impl Parser {
                             message: format!("expected `\"C\"` after `extern` in function pointer type, found `{other:?}`"),
                             hint: Some("write `extern \"C\" fn(A, B) -> R`".into()),
                             span: self.peek().span,
+                            fixes: Vec::new(),
                         });
                     }
                 }
@@ -140,6 +141,7 @@ impl Parser {
                 message: format!("expected type, found `{:?}`", tok.kind),
                 hint: None,
                 span: tok.span,
+                fixes: Vec::new(),
             }),
         }
     }
@@ -217,6 +219,7 @@ impl Parser {
                         message: "closure capture must start with `&` or `move`".into(),
                         hint: None,
                         span: c_start,
+                        fixes: Vec::new(),
                     });
                 };
                 let (name, c_end) = self.expect_ident()?;

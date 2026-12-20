@@ -327,6 +327,7 @@ impl Parser {
                     ),
                     hint: Some("use `vector for(width: 4) i in 0..n { ... }`".into()),
                     span: opt_span,
+                    fixes: Vec::new(),
                 });
             }
             self.expect(TokenKind::Colon, "`:`")?;
@@ -341,6 +342,7 @@ impl Parser {
                         message: "expected integer lane width in `vector for(width: N)`".into(),
                         hint: Some("valid widths are 2, 4, 8, or 16".into()),
                         span: self.peek().span,
+                        fixes: Vec::new(),
                     });
                 }
             }
@@ -379,6 +381,7 @@ impl Parser {
                         message: format!("expected `grain` option in `par for(...)`, found `{k}`"),
                         hint: Some("write `par for(grain: 64) i in 0..n { ... }`".into()),
                         span: kspan,
+                        fixes: Vec::new(),
                     });
                 }
                 grain = Some(Box::new(self.parse_expr()?));
@@ -818,11 +821,18 @@ impl Parser {
                 self.bump();
                 let (attr_name, attr_span) = self.expect_ident()?;
                 if attr_name == "relaxed" {
+                    let full_span = tok.span.merge(attr_span);
                     return Err(ParseError {
                         code: "E0002",
                         message: "`@relaxed` was renamed to `@fast_math`".into(),
                         hint: Some("replace `@relaxed { ... }` with `@fast_math { ... }`".into()),
-                        span: tok.span.merge(attr_span),
+                        span: full_span,
+                        fixes: vec![crate::diag::Fix::single(
+                            "replace `@relaxed` with `@fast_math`",
+                            crate::diag::Applicability::MachineApplicable,
+                            full_span,
+                            "@fast_math",
+                        )],
                     });
                 }
                 if attr_name != "fast_math" {
@@ -833,6 +843,7 @@ impl Parser {
                         ),
                         hint: None,
                         span: tok.span.merge(attr_span),
+                        fixes: Vec::new(),
                     });
                 }
                 let b = self.parse_block()?;
@@ -962,6 +973,7 @@ impl Parser {
                 message: format!("expected expression, found `{:?}`", tok.kind),
                 hint: None,
                 span: tok.span,
+                fixes: Vec::new(),
             }),
         }
     }
