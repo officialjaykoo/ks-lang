@@ -698,6 +698,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     });
                 }
+                if def.is_unsafe {
+                    return Err(err(
+                        format!(
+                            "unsafe operation: cannot use `unsafe fn {fn_name}` as a safe function value (wrap it in a closure with an `unsafe` block instead)"
+                        ),
+                        span,
+                    ));
+                }
                 return Ok(HirExpr {
                     kind: HirExprKind::FnItemLit(fid),
                     ty: Ty::FnItem(fid),

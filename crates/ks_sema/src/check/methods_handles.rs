@@ -27,8 +27,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let type_name = self.mono.struct_origin[sid].1.clone();
         let inner_ty = self.mono.struct_origin[sid].2[0].clone();
         let is_mut_op = matches!(method, "get_mut" | "make_mut");
+        let lock_root = try_expr_root_local(base, self);
         if is_mut_op {
-            if let Some(root_lid) = try_expr_root_local(base, self) {
+            if let Some(root_lid) = lock_root {
                 if !self.locals[root_lid].mutable {
                     return Err(err(
                         format!(
@@ -38,6 +39,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         base.span,
                     ));
                 }
+                self.check_not_borrow_locked(root_lid, base.span)?;
             } else {
                 return Err(err(
                     format!("`.{method}()` requires a mutable variable (`var` or `inout`)"),
@@ -85,7 +87,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let c_expected = if method == "get_mut" { None } else { expected };
-        let c_expr = self.check_closure_with_param_hints(
+        if let Some(lr) = lock_root {
+            self.borrow_locked[lr] += 1;
+        }
+        let c_res = self.check_closure_with_param_hints(
             captures,
             params,
             ret_ty.as_ref(),
@@ -93,7 +98,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             &[inner_ty.clone()],
             c_expected,
             args[0].span,
-        )?;
+        );
+        if let Some(lr) = lock_root {
+            self.borrow_locked[lr] -= 1;
+        }
+        let c_expr = c_res?;
         let Ty::Closure(cid) = c_expr.ty else {
             unreachable!()
         };
@@ -434,7 +443,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 args[1].span,
             ));
         }
-        let c_expr = self.check_closure_with_param_hints(
+        let lock_root = try_expr_root_local(base, self);
+        if let Some(lr) = lock_root {
+            self.borrow_locked[lr] += 1;
+        }
+        let c_res = self.check_closure_with_param_hints(
             captures,
             params,
             ret_ty.as_ref(),
@@ -442,7 +455,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             &[inner_ty.clone()],
             None,
             args[1].span,
-        )?;
+        );
+        if let Some(lr) = lock_root {
+            self.borrow_locked[lr] -= 1;
+        }
+        let c_expr = c_res?;
         let Ty::Closure(cid) = c_expr.ty else {
             unreachable!()
         };
@@ -485,15 +502,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let rb_place = self.check_place(base)?;
-        if is_mut_op && !self.place_is_mutable(&rb_place) {
-            let root = place_root_local(&rb_place);
-            return Err(err(
-                format!(
-                    "cannot call mutating method `{method}` on immutable `{}` (declare with `var`)",
-                    self.locals[root].name
-                ),
-                base.span,
-            ));
+        let rb_root = place_root_local(&rb_place);
+        if is_mut_op {
+            if !self.place_is_mutable(&rb_place) {
+                return Err(err(
+                    format!(
+                        "cannot call mutating method `{method}` on immutable `{}` (declare with `var`)",
+                        self.locals[rb_root].name
+                    ),
+                    base.span,
+                ));
+            }
+            self.check_not_borrow_locked(rb_root, base.span)?;
         }
         let inner_ty = self.mono.struct_origin[sid].2[0].clone();
         let addr_expr = HirExpr {
@@ -544,7 +564,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 args[0].span,
             ));
         }
-        let c_expr = self.check_closure_with_param_hints(
+        self.borrow_locked[rb_root] += 1;
+        let c_res = self.check_closure_with_param_hints(
             captures,
             params,
             ret_ty.as_ref(),
@@ -552,7 +573,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             &[inner_ty.clone()],
             expected,
             args[0].span,
-        )?;
+        );
+        self.borrow_locked[rb_root] -= 1;
+        let c_expr = c_res?;
         let Ty::Closure(cid) = c_expr.ty else {
             unreachable!()
         };

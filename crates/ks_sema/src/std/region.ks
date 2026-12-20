@@ -108,9 +108,8 @@ impl Region {
             (self.cur_off + a - 1usize).to_u64(),
             __bit_xor_u64(mask, 0xFFFFFFFFFFFFFFFFu64),
         ).to_usize()
-        let end = start + size
-        if end <= self.cur_cap && (a <= 16usize || a <= self.cur_align) {
-            self.cur_off = end
+        if self.cur_cap > 0usize && start >= self.cur_off && start <= self.cur_cap && size <= self.cur_cap - start && (a <= 16usize || a <= self.cur_align) {
+            self.cur_off = start + size
             return self.cur_ptr + start
         }
         self.bump_alloc_slow(size, a)
@@ -133,6 +132,9 @@ impl Region {
     }
 
     pub fn get[T: Copyable](self, id: RegionId[T]) -> T {
+        if id.ptr == 0usize {
+            __abort()
+        }
         let v = __mem_read[T](id.ptr, 0usize)
         let cloned = v.copy()
         __mem_forget[T](move v)
@@ -140,6 +142,9 @@ impl Region {
     }
 
     pub fn set[T](inout self, id: RegionId[T], move val: T) {
+        if id.ptr == 0usize {
+            __abort()
+        }
         __mem_write[T](id.ptr, 0usize, move val)
     }
 
@@ -147,7 +152,11 @@ impl Region {
         if len == 0usize {
             return __slice_mut_from_parts[T](__mem_align_of[T](), 0usize)
         }
-        let sz = __mem_size_of[T]() * len
+        let elem_sz = __mem_size_of[T]()
+        if elem_sz > 0usize && len > (0usize - 1usize) / elem_sz {
+            __abort()
+        }
+        let sz = elem_sz * len
         let al = __mem_align_of[T]()
         let p = self.bump_alloc(sz, al)
         var i: usize = 0usize

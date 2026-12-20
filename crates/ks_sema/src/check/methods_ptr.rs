@@ -155,6 +155,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         args[0].span,
                     ));
                 }
+                if !self.mono.ty_is_copy(&inner)
+                    && matches!(val.kind, HirExprKind::Place(_))
+                    && args[0].mark != ks_syntax::ArgMark::Move
+                {
+                    return Err(err(
+                        "parameter is `move`; call site must mark moved variable with `move`",
+                        args[0].span,
+                    ));
+                }
+                let val = self.consume_if_non_copy(val)?;
                 Ok(HirExpr {
                     kind: HirExprKind::Call {
                         callee: HirCallee::Builtin(Builtin::PtrWrite(inner)),

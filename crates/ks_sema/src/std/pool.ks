@@ -99,6 +99,10 @@ impl[T] Pool[T] {
 
     @cold
     fn grow(inout self) {
+        let max_usize = 0usize - 1usize
+        if self.cap > max_usize / 2usize {
+            __abort()
+        }
         let new_cap = if self.cap == 0usize { 64usize } else { self.cap * 2usize }
         if self.cap == 0usize {
             self.meta_ptr = __mem_alloc[PoolMeta](new_cap)
@@ -120,6 +124,9 @@ impl[T] Pool[T] {
             __mem_write[T](self.data_ptr, slot_idx, move val)
             self.live += 1usize
             return Handle[T](idx: slot_idx.wrapping_to_u32(), gen: meta.gen)
+        }
+        if self.len >= 4294967295usize {
+            __abort()
         }
         if self.len == self.cap {
             self.grow()
