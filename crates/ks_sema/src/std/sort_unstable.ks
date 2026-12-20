@@ -535,6 +535,9 @@ fn __ipn_sort_main[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) {
 }
 
 fn __ipnsort_by[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) {
+    if __mem_size_of[T]() == 0usize {
+        return
+    }
     if len < 2usize {
         return
     }

@@ -18,6 +18,9 @@ fn __map_ctrl_tag(h: u64) -> u8 {
 }
 
 fn __map_next_pow2(n: usize) -> usize {
+    if n > 0x8000000000000000usize {
+        __abort()
+    }
     var c: usize = 16usize
     while c < n {
         c = c * 2usize
@@ -33,6 +36,10 @@ impl[K: Hash + Eq, V] Map[K, V] {
     pub fn with_capacity(min_cap: usize) -> Map[K, V] {
         if min_cap == 0usize {
             return Map[K, V].new()
+        }
+        let max_usize = 0usize - 1usize
+        if min_cap > max_usize / 8usize {
+            __abort()
         }
         let target = (min_cap * 8usize) / 7usize + 1usize
         let cap = __map_next_pow2(target)
@@ -109,9 +116,16 @@ impl[K: Hash + Eq, V] Map[K, V] {
     }
 
     pub fn reserve(inout self, additional: usize) {
+        let max_usize = 0usize - 1usize
+        if additional > max_usize - self.used {
+            __abort()
+        }
         let needed = self.used + additional
-        if self.cap > 0usize && needed * 8usize <= self.cap * 7usize {
+        if self.cap > 0usize && needed <= (self.cap / 8usize) * 7usize {
             return
+        }
+        if self.len + additional > max_usize / 8usize {
+            __abort()
         }
         var target = (self.len + additional) * 8usize / 7usize + 1usize
         if target < self.cap * 2usize {

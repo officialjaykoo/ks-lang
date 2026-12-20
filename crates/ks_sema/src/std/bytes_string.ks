@@ -289,6 +289,9 @@ impl Str {
                 return None
             }
             let d = (b - 48u8).to_usize()
+            if acc > 1844674407370955161usize || (acc == 1844674407370955161usize && d > 5usize) {
+                return None
+            }
             acc = acc * 10usize + d
             i += 1usize
         }

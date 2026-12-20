@@ -1335,16 +1335,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         self.scopes.push(HashMap::new());
         let mut arm_stmts = Vec::new();
-        let item_local = self.add_local(
-            if is_tuple {
-                "__for_item".into()
-            } else {
-                bindings[0].clone()
-            },
-            item_ty.clone(),
-            false,
-            false,
-        );
+        let item_local = if is_tuple {
+            self.add_local_with_drop(
+                "__for_item".into(),
+                item_ty.clone(),
+                false,
+                false,
+                false,
+            )
+        } else {
+            self.add_local(bindings[0].clone(), item_ty.clone(), false, false)
+        };
         if is_tuple {
             let Ty::Tuple(elem_tys) = &item_ty else {
                 return Err(err(
@@ -1366,10 +1367,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ));
             }
             for (idx, (bname, ety)) in bindings.iter().zip(elem_tys.iter()).enumerate() {
-                if bname == "_" {
+                let ety_copy = self.mono.ty_is_copy(ety);
+                if bname == "_" && ety_copy {
                     continue;
                 }
-                let blid = self.add_local(bname.clone(), ety.clone(), false, false);
+                let local_name = if bname == "_" {
+                    "__for_discard".to_string()
+                } else {
+                    bname.clone()
+                };
+                let blid = self.add_local(local_name, ety.clone(), false, false);
                 let place = HirPlace {
                     kind: HirPlaceKind::TupleIndex {
                         base: Box::new(HirPlace {
@@ -1382,10 +1389,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ty: ety.clone(),
                     span,
                 };
+                let kind = if ety_copy {
+                    HirExprKind::Place(place)
+                } else {
+                    HirExprKind::MoveField(place)
+                };
                 arm_stmts.push(HirStmt::Let {
                     local_id: blid,
                     value: HirExpr {
-                        kind: HirExprKind::Place(place),
+                        kind,
                         ty: ety.clone(),
                         span,
                     },

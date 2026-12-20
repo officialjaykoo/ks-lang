@@ -1,0 +1,243 @@
+//! Regression tests for Chunk 3 code review:
+//! containers (`List`, `Map`, `Set`, `String`, `Str`, iterators) and `sort`.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+fn compile_binary(tag: &str, src: &str, extra_args: &[&str]) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_cs_{tag}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join(format!("{tag}.ks"));
+    let exe_file = dir.join(if cfg!(windows) {
+        format!("{tag}.exe")
+    } else {
+        tag.to_string()
+    });
+    let _ = std::fs::remove_file(&exe_file);
+    std::fs::write(&ks_file, src).unwrap();
+
+    let mut args = vec![
+        "build",
+        ks_file.to_str().unwrap(),
+        "-o",
+        exe_file.to_str().unwrap(),
+    ];
+    args.extend_from_slice(extra_args);
+
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(&args)
+        .output()
+        .expect("run ksc build");
+    assert!(
+        out.status.success(),
+        "ksc build failed for {tag}:\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    exe_file
+}
+
+fn run_ok(tag: &str, src: &str, extra_args: &[&str]) {
+    let exe = compile_binary(tag, src, extra_args);
+    let out = Command::new(&exe).output().expect("run binary");
+    assert!(
+        out.status.success(),
+        "{tag} failed with {:?}\nstdout:\n{}\nstderr:\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn run_expect_abort(tag: &str, src: &str) {
+    let exe = compile_binary(tag, src, &[]);
+    let out = Command::new(&exe).output().expect("run binary");
+    assert!(
+        !out.status.success(),
+        "expected `{tag}` to abort, but it exited with {:?}\nstdout:\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn set_union_intersection_difference_with_tombstones() {
+    // Deterministically place a key in a tombstone slot AFTER an empty slot in the same
+    // 16-byte SIMD group:
+    //   1. insert (id: 1, h: 5) -> slot 5
+    //   2. remove (id: 1, h: 5) -> slot 5 becomes tombstone (0x7F), slots 0..4 stay EMPTY (0x00)
+    //   3. insert (id: 2, h: 0) -> SIMD group probe reuses tombstone at slot 5 while slot 0..4 are EMPTY
+    // Previously `__raw_table_contains` used scalar linear probing and stopped at slot 0 (EMPTY),
+    // breaking `Set.union`, `Set.intersection`, and `Set.difference`.
+    let src = r#"
+type HashKey {
+    id: i64,
+    h: u64,
+}
+
+impl Hash for HashKey {
+    fn hash(self) -> u64 {
+        self.h
+    }
+}
+
+impl Eq for HashKey {
+    fn eq(self, rhs: HashKey) -> bool {
+        self.id == rhs.id
+    }
+}
+
+impl Copyable for HashKey {
+    fn copy(self) -> HashKey {
+        HashKey(id: self.id, h: self.h)
+    }
+}
+
+fn main() {
+    var a = Set[HashKey].with_capacity(8usize)
+    let k1 = HashKey(id: 1, h: 5u64)
+    let k2 = HashKey(id: 2, h: 0u64)
+    assert(a.insert(k1.copy()))
+    assert(a.remove(k1))
+    assert(a.insert(k2.copy()))
+    assert(a.contains(k2))
+
+    var b = Set[HashKey].with_capacity(8usize)
+    assert(b.insert(k2.copy()))
+
+    // union(a, b) must NOT duplicate k2
+    var u_cnt: usize = 0usize
+    for _ in a.union(b) {
+        u_cnt += 1usize
+    }
+    assert(u_cnt == 1usize)
+
+    // intersection(b, a) probes `a` via `__raw_table_contains` and must find k2
+    var i_cnt: usize = 0usize
+    for x in b.intersection(a) {
+        assert(x.id == 2)
+        i_cnt += 1usize
+    }
+    assert(i_cnt == 1usize)
+
+    // difference(b, a) probes `a` via `__raw_table_contains` and must exclude k2
+    var d_cnt: usize = 0usize
+    for _ in b.difference(a) {
+        d_cnt += 1usize
+    }
+    assert(d_cnt == 0usize)
+}
+"#;
+    run_ok("set_tombstone_ops", src, &[]);
+}
+
+#[test]
+fn map_into_iter_drop_balanced_with_count_allocs() {
+    let src = r#"
+fn run_maps() {
+    var m1 = Map[String, String].new()
+    for i in 0..20 {
+        let _ = m1.insert(f"key_{i}".to_string(), f"val_{i}".to_string())
+    }
+    var seen: usize = 0usize
+    for (k, v) in m1.into_iter() {
+        assert(!k.is_empty())
+        assert(!v.is_empty())
+        seen += 1usize
+        if seen == 5usize {
+            break
+        }
+    }
+    assert(seen == 5usize)
+
+    var m2 = Map[String, String].new()
+    for i in 0..10 {
+        let _ = m2.insert(f"k_{i}".to_string(), f"v_{i}".to_string())
+    }
+    var all: usize = 0usize
+    for (k, _) in m2.into_iter() {
+        assert(!k.is_empty())
+        all += 1usize
+    }
+    assert(all == 10usize)
+}
+
+fn main() {
+    let a0 = alloc_count()
+    let d0 = dealloc_count()
+    run_maps()
+    assert(alloc_count() - a0 > 0usize)
+    assert(alloc_count() - a0 == dealloc_count() - d0)
+}
+"#;
+    run_ok("map_into_iter_drop", src, &["--count-allocs"]);
+}
+
+#[test]
+fn list_and_map_capacity_overflow_aborts() {
+    let list_reserve_src = r#"
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    let args = BlockingIo.new().args()
+    let z = args.len() - args.len()
+    xs.reserve(z - 1usize)
+}
+"#;
+    run_expect_abort("list_reserve_overflow", list_reserve_src);
+
+    let map_with_cap_src = r#"
+fn main() {
+    let args = BlockingIo.new().args()
+    let z = args.len() - args.len()
+    let m = Map[i64, i64].with_capacity(z - 1usize)
+    assert(m.len() == 0usize)
+}
+"#;
+    run_expect_abort("map_with_cap_overflow", map_with_cap_src);
+
+    let map_reserve_src = r#"
+fn main() {
+    var m = Map[i64, i64].new()
+    let _ = m.insert(1, 2)
+    let args = BlockingIo.new().args()
+    let z = args.len() - args.len()
+    m.reserve(z - 1usize)
+}
+"#;
+    run_expect_abort("map_reserve_overflow", map_reserve_src);
+}
+
+#[test]
+fn str_try_parse_usize_overflow_returns_none() {
+    let src = r#"
+fn main() {
+    let max_ok = "18446744073709551615".try_parse_usize()
+    assert(max_ok.is_some())
+    assert(max_ok.unwrap() == 18446744073709551615usize)
+
+    assert("18446744073709551616".try_parse_usize().is_none())
+    assert("99999999999999999999999999".try_parse_usize().is_none())
+    assert("18446744073709551620".try_parse_usize().is_none())
+    assert("+0".try_parse_usize().unwrap() == 0usize)
+    assert("42".try_parse_usize().unwrap() == 42usize)
+}
+"#;
+    run_ok("try_parse_usize_overflow", src, &[]);
+}
+
+#[test]
+fn sort_and_sort_unstable_handle_zero_sized_types() {
+    let src = r#"
+fn main() {
+    var xs = List[Array[u8, 0]].new()
+    for _ in 0..40 {
+        let e: Array[u8, 0] = Array.filled(0u8)
+        xs.push(move e)
+    }
+    xs.sort_by(fn(a: Array[u8, 0], b: Array[u8, 0]) => false)
+    xs.sort_unstable_by(fn(a: Array[u8, 0], b: Array[u8, 0]) => false)
+    assert(xs.len() == 40usize)
+}
+"#;
+    run_ok("sort_zst", src, &[]);
+}

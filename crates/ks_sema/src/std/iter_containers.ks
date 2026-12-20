@@ -418,9 +418,12 @@ impl[K, V] Drop for MapIntoIter[K, V] {
                 }
                 i += 1usize
             }
-            __mem_dealloc[u8](self.ctrl, self.cap)
+            __mem_dealloc[u8](self.ctrl, self.cap + 16usize)
             __mem_dealloc[K](self.keys, self.cap)
             __mem_dealloc[V](self.vals, self.cap)
+            self.ctrl = 0usize
+            self.keys = 0usize
+            self.vals = 0usize
             self.cap = 0usize
         }
     }
@@ -599,23 +602,24 @@ fn __raw_table_contains[T: Hash + Eq](ctrl: usize, keys: usize, cap: usize, key:
     let h = key.hash()
     let tag = __map_ctrl_tag(h)
     let mask = (cap - 1usize).to_u64()
-    var idx = __bit_and_u64(h, mask).to_usize()
-    var probes: usize = 0usize
-    while probes < cap {
-        let c = __mem_read[u8](ctrl, idx)
-        if c == 0u8 {
-            return false
-        }
-        if c == tag {
+    var pos = __bit_and_u64(h, mask).to_usize()
+    loop {
+        var m = __simd_match_u8x16(ctrl + pos, tag)
+        while m != 0u32 {
+            let bit = __ctz_u32(m).to_usize()
+            let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
             let slot_k = __mem_read[T](keys, idx)
             let eq = slot_k == key
             __mem_forget[T](move slot_k)
             if eq {
                 return true
             }
+            m = __bit_and_u64(m.to_u64(), (m - 1u32).to_u64()).wrapping_to_u32()
         }
-        idx = __bit_and_u64((idx + 1usize).to_u64(), mask).to_usize()
-        probes += 1usize
+        if __simd_match_u8x16(ctrl + pos, 0u8) != 0u32 {
+            return false
+        }
+        pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
     }
     false
 }

@@ -42,12 +42,20 @@ impl[T] List[T] {
     }
 
     pub fn reserve(inout self, additional: usize) {
-        let needed = self.len + additional
-        if needed <= self.cap {
+        if additional <= self.cap - self.len {
             return
         }
+        let max_usize = 0usize - 1usize
+        if additional > max_usize - self.len {
+            __abort()
+        }
+        let needed = self.len + additional
         // Rust Vec growth policy: start at 4 (or needed), then double.
-        var new_cap = self.cap * 2usize
+        var new_cap = if self.cap > max_usize / 2usize {
+            needed
+        } else {
+            self.cap * 2usize
+        }
         if new_cap < 4usize {
             new_cap = 4usize
         }
