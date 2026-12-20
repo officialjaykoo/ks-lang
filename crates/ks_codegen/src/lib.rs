@@ -18,6 +18,9 @@ use inkwell::{AddressSpace, IntPredicate, OptimizationLevel};
 use ks_sema::HirModule;
 
 mod lower;
+mod remarks;
+
+pub use remarks::{OptRemark, WhySlowMode};
 
 /// The value the smoke program prints: `sum_to(100)`.
 pub const SMOKE_EXPECTED_OUTPUT: &str = "5050";
@@ -187,6 +190,8 @@ pub struct SmokeOutput {
     pub ir: String,
     /// Optional phase timings and pre-opt IR size stats (present when `--time-report` is enabled).
     pub timings: Option<CodegenTimings>,
+    /// Captured LLVM optimization remarks (non-empty when `--why-slow` is enabled).
+    pub remarks: Vec<OptRemark>,
 }
 
 /// Lowers a typed [`HirModule`], verifies it, runs `default<O3>,lto<O3>` for the host CPU,
@@ -205,6 +210,7 @@ pub fn emit_module(
         true,
         false,
         DebugInfoLevel::None,
+        WhySlowMode::OFF,
         &[],
     )
 }
@@ -226,6 +232,7 @@ pub fn emit_module_with_opts(
         true,
         false,
         DebugInfoLevel::None,
+        WhySlowMode::OFF,
         &[],
     )
 }
@@ -248,6 +255,7 @@ pub fn emit_module_with_sort_opts(
         sort_dispatch,
         false,
         DebugInfoLevel::None,
+        WhySlowMode::OFF,
         &[],
     )
 }
@@ -271,11 +279,13 @@ pub fn emit_module_with_timings(
         sort_dispatch,
         collect_timings,
         DebugInfoLevel::None,
+        WhySlowMode::OFF,
         &[],
     )
 }
 
-/// Full codegen entry point supporting timings and opt-in DWARF debug info (`-g` / `-g1`).
+/// Full codegen entry point supporting timings, opt-in DWARF debug info (`-g` / `-g1`),
+/// and LLVM optimization remarks (`--why-slow`).
 #[allow(clippy::too_many_arguments)]
 pub fn emit_module_with_debug(
     hir: &HirModule,
@@ -286,6 +296,7 @@ pub fn emit_module_with_debug(
     sort_dispatch: bool,
     collect_timings: bool,
     debug: DebugInfoLevel,
+    why_slow: WhySlowMode,
     source_files: &[(String, String)],
 ) -> Result<SmokeOutput, CodegenError> {
     emit_module_inner(
@@ -297,6 +308,7 @@ pub fn emit_module_with_debug(
         sort_dispatch,
         collect_timings,
         debug,
+        why_slow,
         source_files,
     )
 }
@@ -317,6 +329,7 @@ pub fn emit_test_module(
         true,
         false,
         DebugInfoLevel::None,
+        WhySlowMode::OFF,
         &[],
     )
 }
@@ -438,6 +451,7 @@ fn emit_module_inner(
     sort_dispatch: bool,
     collect_timings: bool,
     debug: DebugInfoLevel,
+    why_slow: WhySlowMode,
     source_files: &[(String, String)],
 ) -> Result<SmokeOutput, CodegenError> {
     let t_ir = collect_timings.then(Instant::now);
@@ -447,6 +461,14 @@ fn emit_module_inner(
         .to_string_lossy()
         .into_owned();
     let has_avx2 = target_has_avx2(&features);
+    let effective_debug = if why_slow.is_enabled() && debug == DebugInfoLevel::None {
+        DebugInfoLevel::LinesOnly
+    } else {
+        debug
+    };
+    if why_slow.is_enabled() {
+        remarks::enable_llvm_remark_flags();
+    }
     let ctx = Context::create();
     let module = lower::build_module(
         &ctx,
@@ -456,7 +478,7 @@ fn emit_module_inner(
         count_allocs,
         has_avx2,
         sort_dispatch,
-        debug,
+        effective_debug,
         source_files,
     )?;
     let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
@@ -484,9 +506,14 @@ fn emit_module_inner(
     opts.set_loop_slp_vectorization(true);
     opts.set_loop_unrolling(true);
     opts.set_loop_interleaving(true);
+    let remark_cap = why_slow.is_enabled().then(|| remarks::RemarkCapture::start(&ctx));
     module
         .run_passes("default<O3>,lto<O3>", &tm, opts)
         .map_err(|e| err("running O3+LTO pipeline", e.to_string_lossy()))?;
+    let remarks = match remark_cap {
+        Some(cap) => cap.finish(why_slow, hir, source_files),
+        None => Vec::new(),
+    };
     let llvm_opt_dur = t_opt.map(|t| t.elapsed());
     let t_obj = collect_timings.then(Instant::now);
     tm.write_to_file(&module, FileType::Object, obj_path)
@@ -505,6 +532,7 @@ fn emit_module_inner(
     Ok(SmokeOutput {
         ir: module.print_to_string().to_string(),
         timings,
+        remarks,
     })
 }
 
@@ -544,5 +572,6 @@ pub fn emit_smoke(obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
     Ok(SmokeOutput {
         ir: module.print_to_string().to_string(),
         timings: None,
+        remarks: Vec::new(),
     })
 }

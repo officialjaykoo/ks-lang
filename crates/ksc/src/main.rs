@@ -8,9 +8,9 @@ use ariadne::{Color, Label, Report, ReportKind, Source};
 
 const USAGE: &str = "\
 usage:
-  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--emit-llvm] [--count-allocs] [--time-report]  compile a .ks file to a native executable
-  ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--count-allocs] [--time-report] [-- args...]                compile and run a .ks file
-  ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--time-report]                                             compile and run all @test functions
+  ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--emit-llvm] [--count-allocs] [--time-report] [--why-slow[=all,verbose]]  compile a .ks file to a native executable
+  ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [-- args...]                compile and run a .ks file
+  ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--time-report]                                                                compile and run all @test functions
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
   ksc version                                                         print ksc and LLVM versions
   ksc smoke -o <exe> [--emit-llvm]                                    build the toolchain smoke program
@@ -159,6 +159,25 @@ fn print_time_report(
     }
 }
 
+fn print_why_slow_report(input: &Path, remarks: &[ks_codegen::OptRemark]) {
+    eprintln!("=== ksc --why-slow ({}) ===", input.display());
+    if remarks.is_empty() {
+        eprintln!("(no missed/analysis optimization remarks)");
+        return;
+    }
+    let mut cur_fn: Option<&str> = None;
+    for r in remarks {
+        if cur_fn != Some(r.fn_name.as_str()) {
+            eprintln!("[{}]", r.fn_name);
+            cur_fn = Some(r.fn_name.as_str());
+        }
+        eprintln!(
+            "  {}:{}:{}  {}  {}  {}",
+            r.file, r.line, r.col, r.fn_name, r.pass, r.reason
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compile_file(
     input: &Path,
@@ -169,6 +188,7 @@ fn compile_file(
     sort_dispatch: bool,
     time_report: bool,
     debug: ks_codegen::DebugInfoLevel,
+    why_slow: ks_codegen::WhySlowMode,
     link_opts: &LinkOpts,
 ) -> Result<(), String> {
     let t_total = time_report.then(std::time::Instant::now);
@@ -234,6 +254,7 @@ fn compile_file(
         sort_dispatch,
         time_report,
         debug,
+        why_slow,
         &file_sources,
     )
     .map_err(|e| e.to_string())?;
@@ -262,6 +283,9 @@ fn compile_file(
         let total_dur = total_start.elapsed();
         print_time_report(input, load_parse, sema_t, cg_t, link_dur, total_dur);
     }
+    if why_slow.is_enabled() {
+        print_why_slow_report(input, &output.remarks);
+    }
     Ok(())
 }
 
@@ -273,6 +297,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut sort_dispatch = true;
     let mut time_report = false;
     let mut debug = ks_codegen::DebugInfoLevel::None;
+    let mut why_slow = ks_codegen::WhySlowMode::OFF;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -286,6 +311,9 @@ fn build(args: &[String]) -> Result<(), String> {
             "--count-allocs" => count_allocs = true,
             "--no-sort-dispatch" => sort_dispatch = false,
             "--time-report" => time_report = true,
+            s if s == "--why-slow" || s.starts_with("--why-slow=") => {
+                why_slow = ks_codegen::WhySlowMode::parse_flag(s)?;
+            }
             s if s.starts_with("-L") => link_opts.lib_dirs.push(s[2..].to_string()),
             s if s.starts_with("-l") => link_opts.libs.push(s[2..].to_string()),
             s if s.starts_with('-') => return Err(format!("unknown flag `{s}`")),
@@ -315,6 +343,7 @@ fn build(args: &[String]) -> Result<(), String> {
         sort_dispatch,
         time_report,
         debug,
+        why_slow,
         &link_opts,
     )
 }
@@ -325,6 +354,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut sort_dispatch = true;
     let mut time_report = false;
     let mut debug = ks_codegen::DebugInfoLevel::None;
+    let mut why_slow = ks_codegen::WhySlowMode::OFF;
     let mut link_opts = LinkOpts::default();
     let mut prog_args: Vec<String> = Vec::new();
     let mut i = 0;
@@ -341,6 +371,8 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             && arg != "--count-allocs"
             && arg != "--no-sort-dispatch"
             && arg != "--time-report"
+            && arg != "--why-slow"
+            && !arg.starts_with("--why-slow=")
         {
             prog_args.extend_from_slice(&args[i..]);
             break;
@@ -360,6 +392,9 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             }
             "--time-report" => {
                 time_report = true;
+            }
+            s if s == "--why-slow" || s.starts_with("--why-slow=") => {
+                why_slow = ks_codegen::WhySlowMode::parse_flag(s)?;
             }
             "-L" => {
                 i += 1;
@@ -394,6 +429,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
         sort_dispatch,
         time_report,
         debug,
+        why_slow,
         &link_opts,
     )?;
     let status = Command::new(&exe)
@@ -436,7 +472,18 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let tmp_dir = env::temp_dir().join(format!("ksc_test_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "tests.exe" } else { "tests" });
-    compile_file(&input, &exe, false, true, true, true, time_report, debug, &link_opts)?;
+    compile_file(
+        &input,
+        &exe,
+        false,
+        true,
+        true,
+        true,
+        time_report,
+        debug,
+        ks_codegen::WhySlowMode::OFF,
+        &link_opts,
+    )?;
     let status = Command::new(&exe)
         .status()
         .map_err(|e| format!("running tests {}: {e}", exe.display()))?;
