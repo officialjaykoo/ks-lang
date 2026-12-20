@@ -22,6 +22,11 @@ mod remarks;
 
 pub use remarks::{format_remarks_json, OptRemark, WhySlowMode};
 
+/// Returns the deterministic number of input cases generated for a `@reference` check.
+pub fn reference_case_count(check: &ks_sema::HirReferenceCheck) -> usize {
+    lower::reference::build_reference_cases(check).len()
+}
+
 /// The value the smoke program prints: `sum_to(100)`.
 pub const SMOKE_EXPECTED_OUTPUT: &str = "5050";
 

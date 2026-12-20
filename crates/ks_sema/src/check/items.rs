@@ -26,6 +26,8 @@ pub(super) fn register_module_items<'a>(
         let mut is_soa = false;
         let mut explicit_align: Option<u32> = None;
         let mut export_name: Option<String> = None;
+        let mut ref_attr: Option<(String, Option<f64>, ks_syntax::Span)> = None;
+        let mut ref_cases: Vec<(&'a [ks_syntax::Expr], ks_syntax::Span)> = Vec::new();
         for a in &item.attrs {
             match a.name.as_str() {
                 "c" => {
@@ -86,6 +88,68 @@ pub(super) fn register_module_items<'a>(
                         mono.link_libs.push(a.args[0].clone());
                     }
                 }
+                "reference" => {
+                    if !matches!(item.kind, ItemKind::Fn(_)) {
+                        return Err(err(
+                            "`@reference` is only supported on top-level `fn` definitions",
+                            a.span,
+                        ));
+                    }
+                    if ref_attr.is_some() {
+                        return Err(err(
+                            "duplicate `@reference` attribute on function",
+                            a.span,
+                        ));
+                    }
+                    if a.args.is_empty() || a.args.len() > 2 {
+                        return Err(err(
+                            "`@reference` expects `(plain_fn)` or `(plain_fn, tol = <float>)`",
+                            a.span,
+                        ));
+                    }
+                    let target = a.args[0].clone();
+                    if target.contains('=') {
+                        return Err(err(
+                            "`@reference` first argument must be the reference function name",
+                            a.span,
+                        ));
+                    }
+                    let mut tol = None;
+                    if let Some(opt) = a.args.get(1) {
+                        if let Some(val_str) = opt.strip_prefix("tol=") {
+                            let Ok(v) = val_str.parse::<f64>() else {
+                                return Err(err(
+                                    format!("`@reference` invalid tolerance `{val_str}`"),
+                                    a.span,
+                                ));
+                            };
+                            if !v.is_finite() || v < 0.0 {
+                                return Err(err(
+                                    "`@reference` tolerance must be finite and non-negative",
+                                    a.span,
+                                ));
+                            }
+                            tol = Some(v);
+                        } else {
+                            return Err(err(
+                                format!(
+                                    "`@reference` unknown option `{opt}`; expected `tol = <float>`"
+                                ),
+                                a.span,
+                            ));
+                        }
+                    }
+                    ref_attr = Some((target, tol, a.span));
+                }
+                "reference_case" => {
+                    if !matches!(item.kind, ItemKind::Fn(_)) {
+                        return Err(err(
+                            "`@reference_case` is only supported on top-level `fn` definitions",
+                            a.span,
+                        ));
+                    }
+                    ref_cases.push((a.expr_args.as_slice(), a.span));
+                }
                 _ => {}
             }
         }
@@ -144,6 +208,27 @@ pub(super) fn register_module_items<'a>(
                 let is_test = item.attrs.iter().any(|a| a.name == "test");
                 if let Some(exp) = export_name {
                     mono.fn_export_names.insert(key.clone(), exp);
+                }
+                if let Some((ref_name, tol, attr_span)) = ref_attr {
+                    if !f.generics.is_empty() {
+                        return Err(err(
+                            format!("`@reference` is not supported on generic function `{}`", f.name),
+                            attr_span,
+                        ));
+                    }
+                    mono.reference_specs.push(super::mono::ReferenceSpec {
+                        mod_id,
+                        fast_name: f.name.clone(),
+                        ref_name,
+                        tol,
+                        attr_span,
+                        cases: ref_cases,
+                    });
+                } else if let Some((_, cspan)) = ref_cases.first() {
+                    return Err(err(
+                        "`@reference_case` requires `@reference(plain_fn)` on the same function",
+                        *cspan,
+                    ));
                 }
                 mono.fn_defs.insert(key, (is_pub, is_test, f));
             }

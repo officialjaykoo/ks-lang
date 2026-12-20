@@ -9,6 +9,7 @@ mod enums;
 mod exprs;
 mod harness;
 mod par;
+pub(crate) mod reference;
 mod simd;
 mod sync;
 mod types;
@@ -544,6 +545,12 @@ pub fn build_module<'ctx>(
         dbg.finalize();
     }
 
+    let ref_runners = if test_mode && !hir.reference_checks.is_empty() {
+        reference::emit_reference_runners(&mut lowerer)?
+    } else {
+        Vec::new()
+    };
+
     harness::emit_entry_point(
         ctx,
         &module,
@@ -556,6 +563,7 @@ pub fn build_module<'ctx>(
         g_argv,
         g_hash_seed,
         test_mode,
+        &ref_runners,
     )?;
 
     Ok(module)

@@ -76,6 +76,15 @@ pub(super) struct MonoTask<'a> {
     pub(super) subst: HashMap<String, Ty>,
 }
 
+pub(super) struct ReferenceSpec<'a> {
+    pub(super) mod_id: usize,
+    pub(super) fast_name: String,
+    pub(super) ref_name: String,
+    pub(super) tol: Option<f64>,
+    pub(super) attr_span: Span,
+    pub(super) cases: Vec<(&'a [ks_syntax::Expr], Span)>,
+}
+
 /// Demand-driven monomorphization collector (inspired by `rustc_monomorphize::collector`).
 pub(super) struct MonoContext<'a> {
     pub(super) mod_scopes: Vec<ModScope>,
@@ -118,6 +127,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) fn_is_prelude: Vec<bool>,
     pub(super) closures: Vec<HirClosure>,
     pub(super) worklist: VecDeque<MonoTask<'a>>,
+    pub(super) reference_specs: Vec<ReferenceSpec<'a>>,
 }
 
 impl<'a> MonoContext<'a> {
@@ -156,6 +166,7 @@ impl<'a> MonoContext<'a> {
             fn_is_prelude: Vec::new(),
             closures: Vec::new(),
             worklist: VecDeque::new(),
+            reference_specs: Vec::new(),
         }
     }
 

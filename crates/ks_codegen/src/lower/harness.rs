@@ -23,6 +23,7 @@ pub(super) fn emit_entry_point<'ctx>(
     g_argv: GlobalValue<'ctx>,
     g_hash_seed: GlobalValue<'ctx>,
     test_mode: bool,
+    ref_runners: &[(FunctionValue<'ctx>, FunctionValue<'ctx>)],
 ) -> Result<(), CodegenError> {
     let i32_t = ctx.i32_type();
     let ptr_t = ctx.ptr_type(AddressSpace::default());
@@ -46,6 +47,15 @@ pub(super) fn emit_entry_point<'ctx>(
         builder
             .build_store(g_argv.as_pointer_value(), argv)
             .map_err(b_err)?;
+
+        super::reference::emit_ref_cli_dispatch(
+            ctx,
+            module,
+            builder,
+            argc.into_int_value(),
+            argv.into_pointer_value(),
+            ref_runners,
+        )?;
 
         let mut test_count = 0usize;
         for (idx, f) in hir.functions.iter().enumerate() {

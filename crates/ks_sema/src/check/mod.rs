@@ -19,6 +19,7 @@ mod par_analyze;
 mod par_chunks;
 mod patterns;
 mod prelude;
+mod reference;
 mod soa;
 mod stmts;
 mod traits;
@@ -305,6 +306,9 @@ fn check_modules_inner(
         items::seed_concrete_roots(&mut mono, mid, &sm.ast).map_err(|e| to_mod_err(mid, e))?;
     }
 
+    // Validate `@reference(...)` equivalence checks and collect root-module checks.
+    let reference_checks = reference::resolve_reference_checks(&mut mono)?;
+
     // Pass 5: drain the monomorphization worklist, instantiating `Drop.drop` impls
     // for all reachable structs/enums until a fixpoint is reached.
     let t_mono = timings.as_ref().map(|_| std::time::Instant::now());
@@ -375,5 +379,6 @@ fn check_modules_inner(
         struct_drops,
         enum_drops,
         uses_par_pool: mono.uses_par_pool,
+        reference_checks,
     })
 }

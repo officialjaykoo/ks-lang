@@ -225,6 +225,42 @@ pub struct HirExternFn {
     pub ret_ty: Ty,
 }
 
+/// Supported parameter/return type for `@reference(plain_fn)` light equivalence tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HirRefTy {
+    Scalar(Ty),
+    /// Prelude `List[elem]` with its concrete `HirStruct` id.
+    List { elem: Ty, struct_id: usize },
+    /// `Slice[elem]`.
+    Slice { elem: Ty },
+}
+
+/// Compile-time constant input value for `@reference` equivalence tests.
+#[derive(Debug, Clone)]
+pub enum HirRefVal {
+    Int(i128),
+    UInt(u128),
+    F32Bits(u32),
+    F64Bits(u64),
+    Seq(Vec<HirRefVal>),
+}
+
+/// An `@reference(plain_fn [, tol = ...])` equivalence check run under `ksc test`.
+/// Ignored by `ksc build` / `ksc run` (zero codegen when `!test_mode`).
+#[derive(Debug, Clone)]
+pub struct HirReferenceCheck {
+    pub fast_fn_id: usize,
+    pub ref_fn_id: usize,
+    pub fast_name: String,
+    pub ref_name: String,
+    pub params: Vec<(ParamConv, HirRefTy)>,
+    pub ret: HirRefTy,
+    /// `None` => bitwise float equality (`NaN == NaN`); `Some(tol)` => `|a - b| <= tol` (required for `@fast_math`).
+    pub tol: Option<f64>,
+    /// Author-added `@reference_case(...)` inputs.
+    pub extra_cases: Vec<Vec<HirRefVal>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct HirModule {
     pub structs: Vec<HirStruct>,
@@ -239,6 +275,8 @@ pub struct HirModule {
     pub enum_drops: Vec<Option<usize>>,
     /// True if the program uses `par for`, `task_group`, or `par_set_threads`/`par_num_threads`.
     pub uses_par_pool: bool,
+    /// `@reference(...)` equivalence checks from the root module (only lowered in `test_mode`).
+    pub reference_checks: Vec<HirReferenceCheck>,
 }
 
 impl HirModule {

@@ -388,7 +388,7 @@ fn compile_file(
     why_slow_json: Option<&Path>,
     error_format: ErrorFormat,
     link_opts: &LinkOpts,
-) -> Result<(), String> {
+) -> Result<Vec<(String, String, usize)>, String> {
     let t_total = time_report.then(std::time::Instant::now);
     let obj = exe.with_extension("o");
     let loaded = match ks_sema::load_program(input) {
@@ -501,7 +501,21 @@ fn compile_file(
         std::fs::write(json_path, json)
             .map_err(|e| format!("writing {}: {e}", json_path.display()))?;
     }
-    Ok(())
+    let ref_summary = if test_mode {
+        hir.reference_checks
+            .iter()
+            .map(|c| {
+                (
+                    c.fast_name.clone(),
+                    c.ref_name.clone(),
+                    ks_codegen::reference_case_count(c),
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(ref_summary)
 }
 
 fn build(args: &[String]) -> Result<(), String> {
@@ -562,7 +576,7 @@ fn build(args: &[String]) -> Result<(), String> {
             input.with_extension("")
         }
     });
-    compile_file(
+    let _ = compile_file(
         &input,
         &exe,
         emit_llvm,
@@ -575,7 +589,8 @@ fn build(args: &[String]) -> Result<(), String> {
         why_slow_json.as_deref(),
         error_format,
         &link_opts,
-    )
+    )?;
+    Ok(())
 }
 
 fn run_cmd(args: &[String]) -> Result<(), String> {
@@ -673,7 +688,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let tmp_dir = env::temp_dir().join(format!("ksc_run_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "prog.exe" } else { "prog" });
-    compile_file(
+    let _ = compile_file(
         &input,
         &exe,
         false,
@@ -735,7 +750,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let tmp_dir = env::temp_dir().join(format!("ksc_test_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("creating temp dir: {e}"))?;
     let exe = tmp_dir.join(if cfg!(windows) { "tests.exe" } else { "tests" });
-    compile_file(
+    let ref_checks = compile_file(
         &input,
         &exe,
         false,
@@ -752,11 +767,95 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let status = Command::new(&exe)
         .status()
         .map_err(|e| format!("running tests {}: {e}", exe.display()))?;
+    let mut any_failed = !status.success();
+
+    for (check_idx, (fast_name, ref_name, num_cases)) in ref_checks.iter().enumerate() {
+        let bulk = Command::new(&exe)
+            .args(["--__ks-ref-all", &check_idx.to_string()])
+            .status()
+            .map_err(|e| format!("running @reference check {}: {e}", fast_name))?;
+        if bulk.success() {
+            continue;
+        }
+        any_failed = true;
+        if bulk.code() == Some(2) {
+            // Value mismatch already printed by the harness.
+            continue;
+        }
+        // One or both sides aborted (panic/bounds/trap): isolate the first aborting case.
+        let mut failing_case = None;
+        for k in 0..*num_cases {
+            let st = Command::new(&exe)
+                .args([
+                    "--__ks-ref-case",
+                    &check_idx.to_string(),
+                    &k.to_string(),
+                    "0",
+                ])
+                .output()
+                .map_err(|e| format!("isolating @reference case {k}: {e}"))?;
+            if !st.status.success() {
+                failing_case = Some(k);
+                break;
+            }
+        }
+        if let Some(k) = failing_case {
+            let inp_out = Command::new(&exe)
+                .args([
+                    "--__ks-ref-case",
+                    &check_idx.to_string(),
+                    &k.to_string(),
+                    "3",
+                ])
+                .output()
+                .ok();
+            let inputs = inp_out
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .and_then(|s| {
+                    s.lines()
+                        .find_map(|l| l.strip_prefix("INPUTS:"))
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| format!("case #{k}"));
+            let run_side = |side: &str| -> String {
+                match Command::new(&exe)
+                    .args([
+                        "--__ks-ref-case",
+                        &check_idx.to_string(),
+                        &k.to_string(),
+                        side,
+                    ])
+                    .output()
+                {
+                    Ok(o) if o.status.success() => String::from_utf8(o.stdout)
+                        .ok()
+                        .and_then(|s| {
+                            s.lines()
+                                .find_map(|l| l.strip_prefix("VALUE:"))
+                                .map(str::to_string)
+                        })
+                        .unwrap_or_else(|| "<ok>".into()),
+                    _ => "<aborted>".into(),
+                }
+            };
+            let fast_str = run_side("1");
+            let ref_str = run_side("2");
+            println!("FAIL @reference: {fast_name} vs {ref_name}");
+            println!("  inputs: {inputs}");
+            println!("  {fast_name}: {fast_str}");
+            println!("  {ref_name}: {ref_str}");
+        } else {
+            println!("FAIL @reference: {fast_name} vs {ref_name} (<aborted>)");
+        }
+    }
+
     let _ = std::fs::remove_dir_all(&tmp_dir);
-    if status.success() {
+    if !any_failed {
         Ok(())
-    } else {
+    } else if !status.success() {
         Err(format!("test suite failed with {status}"))
+    } else {
+        Err("@reference equivalence check failed".into())
     }
 }
 

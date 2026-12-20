@@ -11,20 +11,56 @@ impl Parser {
             let a_start = self.tokens[self.pos - 1].span;
             let (name, mut a_end) = self.expect_ident()?;
             let mut args = Vec::new();
+            let mut expr_args = Vec::new();
             if self.eat(&TokenKind::LParen) {
-                while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
-                    if let TokenKind::StrLit(s) = self.peek().kind.clone() {
-                        self.bump();
-                        args.push(s);
-                    } else if let TokenKind::IntLit(n, _) = self.peek().kind.clone() {
-                        self.bump();
-                        args.push(n.to_string());
-                    } else {
-                        let (arg, _) = self.expect_ident()?;
-                        args.push(arg);
+                if name == "reference_case" {
+                    while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                        expr_args.push(self.parse_expr()?);
+                        if !self.eat(&TokenKind::Comma) {
+                            break;
+                        }
                     }
-                    if !self.eat(&TokenKind::Comma) {
-                        break;
+                } else {
+                    while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                        if let TokenKind::StrLit(s) = self.peek().kind.clone() {
+                            self.bump();
+                            args.push(s);
+                        } else if let TokenKind::IntLit(n, _) = self.peek().kind.clone() {
+                            self.bump();
+                            args.push(n.to_string());
+                        } else if let TokenKind::FloatLit(f) = self.peek().kind.clone() {
+                            self.bump();
+                            args.push(f.to_string());
+                        } else {
+                            let (arg, _) = self.expect_ident()?;
+                            if self.eat(&TokenKind::Eq) || self.eat(&TokenKind::Colon) {
+                                let neg = self.eat(&TokenKind::Minus);
+                                let val_str = match self.peek().kind.clone() {
+                                    TokenKind::FloatLit(f) => {
+                                        self.bump();
+                                        if neg { format!("-{f}") } else { f.to_string() }
+                                    }
+                                    TokenKind::IntLit(n, _) => {
+                                        self.bump();
+                                        if neg { format!("-{n}") } else { n.to_string() }
+                                    }
+                                    TokenKind::StrLit(s) if !neg => {
+                                        self.bump();
+                                        s
+                                    }
+                                    _ => {
+                                        let (v, _) = self.expect_ident()?;
+                                        v
+                                    }
+                                };
+                                args.push(format!("{arg}={val_str}"));
+                            } else {
+                                args.push(arg);
+                            }
+                        }
+                        if !self.eat(&TokenKind::Comma) {
+                            break;
+                        }
                     }
                 }
                 a_end = self.expect(TokenKind::RParen, "`)`")?;
@@ -32,6 +68,7 @@ impl Parser {
             attrs.push(Attr {
                 name,
                 args,
+                expr_args,
                 span: a_start.merge(a_end),
             });
             self.skip_newlines();

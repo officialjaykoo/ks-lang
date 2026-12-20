@@ -9,6 +9,8 @@ pub struct Module {
 pub struct Attr {
     pub name: String,
     pub args: Vec<String>,
+    /// Expression arguments (used by `@reference_case(e1, e2, ...)`).
+    pub expr_args: Vec<Expr>,
     pub span: Span,
 }
 
