@@ -1,0 +1,60 @@
+# Stage 4 Session History (newest first)
+
+For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
+
+## 2026-12-20: Stage 4.0 complete (`bb1394d`)
+
+### Step 9a — `@multiversion(avx2, avx512)` & `--target-cpu` (`bb1394d`)
+- Added opt-in `@multiversion(avx2, avx512)` with inline x86-64 `cpuid` + `xgetbv` OS-support detection (`@__ks_cpu_level`), monotonic atomic pointer dispatch, per-clone `target-cpu`/`target-features`, and `KS_MV_DEBUG` one-time tracing inside `@<name>.__mv_resolve`.
+- Added `ksc --target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4>` (default `native`).
+- Self-review fixes: unique alias-scope domains per clone, suffixed trampolines (`__ks_par_*`, `__ks_tg_tramp_*`, `__ks_thread_tramp_*`, `__ks_scope_tramp_*`), `resolve_mv_helper` / `flush_pending_mv_helpers` so outlined `par for` and closure helpers inherit clone `target-features`, and pointer-indirect ABI across the internal dispatch boundary for `Simd`/`Mask` params and returns.
+- Test: `crates/ksc/tests/multiversion.rs`. All 17 bench IRs byte-identical vs `611eef4`.
+- Step 9b (NEON multiversioning) deferred to Stage 5 (ARM targets).
+
+### Step 8b — `nbody-simd` edge benchmark (`4114878`)
+- J decision (option D, 2026-12-20): keep official `nbody` scalar vs `Rust-safe`; add edge problem `bench/nbody/ks/nbody-simd.ks` (Sun scalar + 4 planets SoA `Simd[f64, 4]`, exact `sqrt`, `@fast_math` on `advance`, no `unsafe`).
+- Reuses `nbody`'s Rust programs, inputs, and `expected.txt` via the `KsFile` field in `bench/run.ps1`; not part of the closed Stage 3 verdict.
+- Run at `4114878`, 1t, Best performance: `nbody` `0.927×` Rust-safe (`0.875×` Rust-best); `nbody-simd` `1.211×` Rust-safe, `1.149×` Rust-best.
+
+### Step 8a — `Simd[T, N]` and `Mask[T, N]` (`ac75aec`)
+- Added portable `Simd[T, N]` and `Mask[T, N]` value types (`Copy`, power-of-two lane count `2..=64`, elements `i8`/`i16`/`i32`/`i64`/`u8`/`u16`/`u32`/`u64`/`f32`/`f64`).
+- Semantics: `table_lookup_16` operates per 16-byte half (`u8x16`/`u8x32`), shifts masked to bit width, integer arithmetic wraps (no `nsw`/`nuw`), `Mask` stored in memory as `<N x i8>`, disallowed in `extern`/`@export` signatures.
+- Handled over-aligned `alloca`/heap/enum payloads, DWARF vector types in `debug.rs`, `bounds.rs` invalidation on `SimdStore`, and `Copy` predicate consistency.
+- Test: `crates/ksc/tests/simd_type.rs`. All 17 bench IRs byte-identical vs `611eef4`.
+
+### Step 7 — `@reference` light equivalence testing (`c6a85bf`, `a0b83c5`)
+- Added `@reference(plain_fn[, tol = x])` and `@reference_case(...)` executed by `ksc test` over fixed deterministic edge inputs (scalars and slices/arrays of numerics).
+- Test: `crates/ksc/tests/light_equivalence.rs`. All 17 bench IRs byte-identical vs `611eef4`.
+
+### Step 6 — Partial field moves out of owned structs (`29e8288`)
+- Implemented partial field moves out of owned structs (eliminating implicit `Copyable.copy` fallback).
+- Non-`Copy` `let`/`inout` parameters are now treated as borrowed (returning/moving a `let` param is an error); prelude diagnostics report std file and line.
+- Test: `crates/ksc/tests/partial_moves.rs`. All 17 bench IRs byte-identical vs `611eef4`.
+
+### Step 5 — JSON diagnostics, Coming-from-Rust errors, `ksc fix`, `ksc check`, VS Code extension (`1abdb1a`, `611eef4`, `992b653`)
+- Added `--error-format=json` with structured fix suggestions (`1abdb1a`).
+- Added Coming-from-Rust diagnostics (`E0039`), `ksc fix`, `ksc check`, `String.len()` hint + fix, and VS Code extension under `editors/vscode` (`611eef4`, `992b653`).
+- Tests: `crates/ksc/tests/diag_json.rs`, `crates/ksc/tests/rust_habits_and_fix.rs`.
+
+### Step 4 — `--why-slow` and `--why-slow-json` (`cdfa393`, `cb816f0`)
+- Added LLVM optimization remarks mapped to KS source lines, remaining bounds-check/copy reporting, and JSON output.
+- Test: `crates/ksc/tests/why_slow.rs`.
+
+### Step 3 — Debug info `-g` / `-g1` (`60c66e1`)
+- Added DWARF (Linux) / CodeView-PDB (Windows) line tables and local variables via LLVM `DIBuilder`.
+- Test: `crates/ksc/tests/debug_info.rs`.
+
+### Step 2 — `ksc build --time-report` (`47d95b9`)
+- Prints per-phase compile timings (parse, sema, codegen, LLVM passes, link) and largest/slowest functions.
+- Test: `crates/ksc/tests/time_report.rs`.
+
+### Step 1 — `@cold` + `cold_path()` (`1b05329`, `2212d5c`)
+- Replaced hardcoded cold function name list with `@cold` attribute and `cold_path()` branch-weight hint.
+- Test: `crates/ksc/tests/cold_attr.rs`.
+
+### Pre-4.1 plan decision (2026-12-20)
+- J decided to run (1) per-feature code review & bug fixes with regression tests, (2) MIR (CFG IR between HIR and LLVM) in chunks checked with the full `ksc` test suite + IR diff (and bench A/B on later chunks), and (3) per-crate refactor of what remains after MIR before starting Stage 4.1.
+
+## 2026-12-20: Stage 3 closed (`183c44b`, verdict `75ca61e`)
+- 1t verdict (Balanced power): all-17 geomean **1.22×**, general **1.03×**, edge **1.55×**; edge below 1.1×: `mandelbrot` (`1.008×`), `aliasing-kernel` (`1.030×`); floor miss: `nbody` only (`0.890×`); 6t geomean **1.16×**.
+- Laptop power switched to Best performance on 2026-12-20; compare only same-run ratios across that change.

@@ -38,10 +38,10 @@ These rules apply to every coding session (human or agent) in this repository.
 - Docs are in English.
 
 ## Tests and CI
-- Run only the related tests: see `docs/TESTS.md`.
+- Run only the related tests: see `docs/TESTS.md`. For the full suite on the 8 GB-class laptop, use `cargo test -p ksc --no-fail-fast -j 1` (parallel linking OOMs `ld`).
 - Do not check or wait for CI; J watches CI.
 
 ## End of session
-- Overwrite `docs/HANDOFF.md`'s Current state, Stage plan, Open questions for J, and Known issues sections, replace its single latest session entry, and add the full entry to the top of the current stage's history file (see `docs/HISTORY.md`, currently `docs/history/stage3.md`). `docs/HANDOFF.md` must not grow over time.
+- Overwrite `docs/HANDOFF.md`'s Current state, Stage plan, Open questions for J, and Known issues sections, replace its single latest session entry, and add the full entry to the top of the current stage's history file (see `docs/HISTORY.md`, currently `docs/history/stage4.md`). `docs/HANDOFF.md` must not grow over time.
 - Commit with a clear message and push to `origin main` (https://github.com/officialjaykoo/ks-lang).
 - If you cannot run shell commands (`cargo`, `git`), finish the file edits and end your report with the exact PowerShell commands the owner should run in `C:\KS-LANG` (related tests, `git add` with explicit paths, `git commit`, `git push`).

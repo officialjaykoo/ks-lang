@@ -23,27 +23,34 @@ Status: draft v0, 2026-12-17 (updated 2026-12-18). There are seven stages (0–6
 - `Io` keeps only `BlockingIo` (the `io: Io` parameter leaves room for a fast backend later without changing user code).
 - **Gate target (`docs/BENCH.md`):** problems 1–14 geomean **≥ 1.0× Rust-safe**; problem 12 (aliasing kernel) **≥ 1.1×**; none below **0.9×**. Every safety test (use after move, aliasing violation, region escape, overlapping `inout`) is a **compile error**.
 
-### Stage 3: Edge proof
-Prove KS-Lang's runtime speed edges over idiomatic safe Rust before widening stdlib scope:
-- **3.1 Aliasing:** pointer provenance, proven-exclusive scoped `!alias.scope`/`!noalias` on owned `List` parameters and struct-field `List` buffers (problem 15 `struct-buffers`).
-- **3.2 Hidden-copy audit:** systematically audit and eliminate avoidable aggregate copies in hot loops, with IR regression tests.
-- **3.3 Relaxed float + `vector for`:** `@fast_math` (`reassoc contract`) and guaranteed `vector for` with problems 1 (`n-body`), 2 (`spectral-norm`), 7 (`mandelbrot`), and new problem 17 (`float-reduce`).
-- **3.4 `@soa`:** struct-of-arrays layout transform with new problem 16 (`particles`).
-- **3.5 Region multi-thread — DONE (2026-12-19):** per-worker lexical regions (`par for` / `task_group` / `thread_scope`), read-only outer region views, `E0033`/`E0035` static safety, direct-address `RegionId[T]` (`Region.alloc_id`/`get`/`set`), mask-aligned `bump_alloc` with cold non-inlined `bump_alloc_slow`, and recursive-type cycle guards. Fair per-node Problem 10 (`binary-trees`) measures **`1.1338×`** 1t (KS `2.023 s` vs `Rust-safe` `2.294 s`, pinned, σ `4.1%`, byte-exact) / **`1.1586×`** 6t (noisy, σ `6.3%`/`7.9%`). Open item for later: small-struct (`<= 16 B`) returns still use hidden `sret` pointers instead of registers. `Region.reset()` and a `mimalloc`-style global allocator remain deferred until a Stage 4 workload shows large-chunk contention.
-- **3.6 Floor fixes + bounds checks:** bring problems 9 (`par-sort`) and 11 (`graph-bfs`, currently `0.89×`) above `0.90×` Rust-safe, plus guaranteed bounds-check elimination where a loop range proves the index in range.
-  - **3.6 remaining work (2026-12-19):** stable sort as a line-by-line port of Rust `core::slice::sort::stable` (driftsort) with partly sorted bench inputs; `sort_by_key` small-`Copy` direct path; loop versioning in `ks_codegen` (one overflow-safe range guard before an innermost counted loop, then an unchecked copy of the loop; motivated by problem 8 `matmul`); extern declaration type mismatch becomes a compile error (today it can emit invalid IR); problem 1 (`n-body`, `0.84×`) KS vs Rust assembly comparison before any further change.
-- **Before the Stage 3 verdict run:** small-struct (`<= 16 B`) returns in registers instead of hidden `sret`; explicit fixed bench inputs for every problem (for example `fannkuch-redux` n = 11); then the full 1–17 rerun in batches on a cool, plugged-in machine (6t numbers from 2026-12-19 are not reliable).
+### Stage 3: Edge proof — CLOSED at `183c44b` (2026-12-20)
+Verdict recorded in `bench/results/results.csv` (`75ca61e`), 1t Balanced power: all-17 geomean **1.22×**, general **1.03×**, edge **1.55×**; edge below 1.1×: `mandelbrot`, `aliasing-kernel`; floor miss: `nbody` only (**0.890×**); 6t geomean **1.16×**. (Laptop power switched to Best performance on 2026-12-20; compare only same-run ratios across that change.)
+- **3.1 Aliasing — DONE:** proven-exclusive scoped `!alias.scope`/`!noalias` on owned `List` parameters and struct-field `List` buffers (`struct-buffers`).
+- **3.2 Hidden-copy audit — DONE:** 26-pattern IR audit, 8 fixes, `hidden_copy_audit.rs`.
+- **3.3 Relaxed float + `vector for` — DONE:** `@fast_math` (`reassoc contract`) and guaranteed `vector for` (`spectral-norm`, `mandelbrot`, `float-reduce`).
+- **3.4 `@soa` — DONE:** struct-of-arrays layout transform (`particles`).
+- **3.5 Region multi-thread — DONE:** per-worker lexical regions, `E0033`/`E0035`, direct-address `RegionId[T]`, mask-aligned `bump_alloc` + cold `bump_alloc_slow` (`binary-trees`).
+- **3.6 Floor fixes + bounds checks — DONE:** `ipnsort` port (`par-sort`), sub-slicing + `extend_from_slice` (`graph-bfs`), guaranteed bounds-check elimination (`bounds_check_elim.rs`), small-struct (`<= 16 B`) register returns.
 - Automatic pipeline fusion remains deferred (not planned for any stage yet).
-- **Gate target (`docs/BENCH.md`):** verdict at **1 thread** (6t is reference only) across problems 1–17: general problems 1t geomean **≥ 0.95× Rust-safe**, edge problems each **≥ 1.1×** and geomean **≥ 1.2×**, none below **0.90×**. If no edge problem reaches 1.1×, the design is reviewed before stage 4.
+- **Gate target (`docs/BENCH.md`):** verdict at **1 thread** (6t reference only) across problems 1–17: general problems 1t geomean **≥ 0.95× Rust-safe**, edge problems each **≥ 1.1×** and geomean **≥ 1.2×**, none below **0.90×**.
 
 ### Stage 4: Three real programs + async
 Only the standard library needed to build three real programs, in order, followed by the first evented async backend:
-- **4.0 Explainability + partial moves + `ksc fix` (after the Stage 3 verdict, before 4.1):** a performance explanation report (for example `ksc build --why-slow`: where vectorization failed, where hidden copies remain, which bounds checks were kept and why), machine-readable JSON diagnostics with fix suggestions, Coming from Rust errors with exact rewrites + `ksc fix` (auto-rewrite of Rust-habit forms such as `let mut`, `;`, `::`, `<T>`, `&mut`), and the fix for partial field moves out of owned structs (which currently deep-copy via `Copyable.copy`).
-  - **`--why-slow` additions:** also list functions where an optimization gave up and why (LLVM optimization remarks mapped back to KS source lines), and calls marked or expected to inline that remain inside hot loops. JSON output in the same format as the other diagnostics, top reasons first.
-  - **Light equivalence test:** opt-in `@reference(plain_fn)` on a fast function makes `ksc test` compare it with its plain reference. Inputs are fixed, documented and the same every run (no random inputs): ints `0`, `1`, `-1`, min, max; floats `0.0`, `-0.0`, `1.0`, NaN, `+inf`, `-inf`, smallest subnormal; arrays empty, length 1, 2, 3, the target vector width, width + 1, and one odd length built from those values; plus inputs the test author writes. Numeric scalars and arrays/slices of them only. `@fast_math` functions state an error tolerance in the attribute.
-  - **`@cold` + `cold_path()`** (as in Zig and Rust): replaces the codegen's list of cold function names with the attribute on those std functions; behavior unchanged.
-  - **Debug info:** DWARF (Linux) and CodeView/PDB (Windows) line tables and local variables via LLVM `DIBuilder`, so KS programs can be stepped in gdb/lldb/Visual Studio; needed before the Stage 4 real programs. Release builds keep line tables only; no change to generated code.
-  - **Compile-time report:** `ksc build --time-report` prints time per phase (parse, sema, codegen, LLVM pass groups, link) and the slowest functions, to explain the compile-time growth from about 0.33 s to about 1.5 s.
+- **4.0 Explainability, tooling, SIMD & dispatch — DONE (`bb1394d`):**
+  1. `@cold` + `cold_path()` (`1b05329`, `2212d5c`).
+  2. `ksc build --time-report` (`47d95b9`).
+  3. Debug info `-g` / `-g1` (`60c66e1`): DWARF (Linux) / CodeView-PDB (Windows) line tables and local variables via LLVM `DIBuilder`.
+  4. `--why-slow` and `--why-slow-json` (`cdfa393`, `cb816f0`): LLVM optimization remarks mapped to KS source lines, remaining bounds checks, and hidden copies.
+  5. `--error-format=json` with structured fixes (`1abdb1a`), Coming-from-Rust errors (`E0039`) + `ksc fix`, `ksc check`, and VS Code extension `editors/vscode` (`611eef4`, `992b653`; `String.len()` hint + fix).
+  6. Partial field moves out of owned structs (`29e8288`; non-`Copy` `let`/`inout` params treated as borrowed; prelude diagnostics show std file and line).
+  7. `@reference(plain_fn[, tol = x])` + `@reference_case(...)` light equivalence testing in `ksc test` (`c6a85bf`, `a0b83c5`).
+  8. **8a:** `Simd[T, N]` and `Mask[T, N]` (`ac75aec`; `table_lookup_16` per 16-byte half, shifts masked to bit width, wrapping int ops, `Mask` stored as `<N x i8>`, disallowed in `extern`/`@export`). **8b:** `nbody-simd` edge benchmark (`4114878`).
+  9. **9a:** `@multiversion(avx2, avx512)` with CPUID+XGETBV runtime dispatch and `ksc --target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4>`, default `native` (`bb1394d`).
+  *(Every step 6–9a left the IR of all 17 benchmarks byte-identical vs `611eef4`.)*
+- **Pre-4.1 engineering (J decision 2026-12-20):**
+  1. Per-feature code review and bug fixes with regression tests.
+  2. MIR (a CFG IR between HIR and LLVM), in several chunks, each checked with the full `ksc` test suite and an IR diff over benches + test programs (later chunks with benchmark A/B).
+  3. Per-crate refactor of what is left after MIR.
 - **4.1 JSON parser:** real-world UTF-8 / parsing workload, including SIMD UTF-8 validation (Stage 2 leftover).
   - **Direct state-machine jumps:** a `loop { match state { ... } }` whose arms set the next state to a constant compiles to a direct jump to that arm instead of back through the dispatch (like Zig's labeled switch continue and Rust nightly `loop_match`). No new syntax; the compiler recognizes the pattern. Measured on the 4.1 JSON parser against Rust stable.
 - **4.2 Image processing:** CLI filters on image files (not a viewer) — comes second as the most direct real-program test of the Stage 3 edges (`vector for`, `@soa`, `@fast_math`).
@@ -53,14 +60,13 @@ Only the standard library needed to build three real programs, in order, followe
   - **4.4 prerequisites:** prove fixed-size stackless task frames work through function pointers and generics, and that async recursion is a compile error; resolve the contradiction that SPEC §9.1 says waiting on `Mutex` suspends the task while the current `Mutex` blocks the OS thread.
 - Full Rust-level stdlib scope, package manager (`ksc add` fetching GitHub repos with version tags; no central registry), formatter, and tooling are decided after the Stage-3 verdict.
 - **Deferred, decide on evidence:**
-  - `Simd[T, N]` value type (as in Zig, Mojo, Odin; sketched in DESIGN.md): decide after the problem 1 (`n-body`) KS vs Rust assembly comparison shows whether explicit SIMD closes the 0.84x gap.
   - Light `requires` contracts (integer comparisons and `len()` only, to drop bounds checks): add only when `--why-slow` shows remaining bounds checks cost real time in a bench.
 - **Reviewed and not adopted (2026-12-19):** from Rattle, Gleam, Pony, Julia, Koka, Roc and Vale: proof systems, an own backend, linear types by default, actor-only concurrency, syntax changes.
 - **Gate (`docs/BENCH.md`, stages 4–5):** problems 1–17 show no regression greater than **3%** against stage 3.
 
 ### Stage 5: Platforms
 - Windows x64 and Linux x64 first (macOS and ARM later if needed); no WASM, no embedded, no `@no_std`.
-- **Deferred for ARM:** ARM NEON SIMD sort is required later, with the macOS/ARM work (`vqsort` is a reference for ARM).
+- **Deferred for ARM (9b):** NEON `@multiversion` dispatch and ARM NEON SIMD sort (`vqsort` reference), with the macOS/ARM targets.
 - **Deferred for x86 SIMD sort:** Enable the AVX2/AVX-512 SIMD sort by default only after it beats `ipnsort` by >=5% on a measured CPU (tie on i3-1315U AVX2, 2026-12-19).
 
 - **Memory-model checkpoint (end of Stage 4):** workarounds for memory rules found while building the 4.1-4.4 programs are logged during Stage 4; at the end of Stage 4 the memory rules are reviewed against that log and frozen before Stage 6 starts.
@@ -76,7 +82,8 @@ Canonical problem definitions, baselines, and gates live in `docs/BENCH.md`. Cur
 
 | # | Benchmark | Measures | Stage | Group |
 |---|---|---|---|---|
-| 1 | n-body | float math, small structs | 1 / 3.3 | general / edge (`@fast_math` + `vector for`) |
+| 1 | n-body | float math, small structs | 1 / 3.3 | general / scalar (`Rust-safe`) |
+| 1b | nbody-simd | safe `Simd[f64, 4]` n-body (exact `sqrt`, `@fast_math`) | 4.0 (8b) | edge (`Simd[T, N]`; outside Stage 3 verdict) |
 | 2 | spectral-norm | float loops | 1 / 2 / 3.3 | general / edge (`@fast_math` + `vector for`) |
 | 3 | fannkuch-redux | integer arrays, permutations | 1 / 2 | general |
 | 4 | k-nucleotide | hash maps, strings | 2 | general |

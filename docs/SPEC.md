@@ -143,7 +143,7 @@ fn main() -> Result[(), Error] {
 - **`Copy`, `Copyable`, and `Drop`:** `Copy` is the implicit bit-copy marker for small types (primitives, `Array[T, N]` of `Copy` elements, tuples of `Copy` elements, and small structs with no heap ownership). Everything else moves. Explicit deep copy uses `.copy()` from the `Copyable` trait; there is no `Clone`. A `Drop` type cannot be `Copy`.
 - **Standard containers:** `List[T]` (including `extend_from_slice(Slice[T])` for `Copyable` `T`, which reserves once and bulk-copies via `memcpy` for plain-data `Copy` `T`, and `sort`/`sort_unstable`/`sort_by`/`sort_by_key`, where `sort_by_key` sorts small `Copy` types `<= 16` B directly and caches the key once per element for wider/non-`Copy` types and `@soa List[T]`), `Map[K, V]`, `Box[T]`, `Rc[T]`, `Arc[T]`, `Pool[T]`, `Option[T]`, `Result[T, E]`.
 - **Second-class views:** `Slice[T]` (read) and `SliceMut[T]` (mutate), obtained via `list.as_slice()`, `list.as_slice_mut()`, or Rust-style sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, with a single `a <= b <= len` check that traps on out-of-range). `for x in slice` iterates directly over `Slice[T]` / `SliceMut[T]` as a plain pointer loop with no per-element bounds checks (`Copy` elements by value, non-`Copy` elements by read-only borrow). Slices can be passed as parameters, but cannot be stored or returned. `Str` is also second-class; struct fields use `String`.
-- **SIMD vector types** are portable, parameterized by element type and lane count. The exact spelling is decided in stage 3; the owner's draft writes `vec<f32, 8>`, which in KS-Lang bracket syntax would be `Vec[f32, 8]`.
+- **SIMD vector types:** portable `Simd[T, N]` and `Mask[T, N]` value types (implemented in Stage 4.0 step 8a; see §14).
 - **Strings:** `String` (owned), `Str` (second-class view), `Bytes` (unvalidated data), `Format` (non-allocating format value); see §10.
 - **Function types:** `fn(i32) -> i32`; escaping closures are `Box[fn(i32) -> i32]`; see §11.
 - **Async:** `Io` (trait), `Task[T]`, `Duration`, `Instant`, `Channel[T]`, `IoError`; see §9.
@@ -222,9 +222,10 @@ The default is value semantics. There is no GC and no default reference counting
 | `@fast_math` | Allows FP reassociation and contraction in its scope | none; it only widens what is allowed |
 | `@inline` | The function is always inlined | Compile error if recursive |
 | `@c` | C field order and C ABI layout | none |
-| `@cold`, `@align(N)` | Hot/cold field split (stage 3); power-of-two struct alignment (`1..=4096`, respected by `Rc`/`Arc`/`Region`/`__ks_alloc`) | Compile error if `N` is not a power of two in `1..=4096` |
+| `@cold`, `cold_path()`, `@align(N)` | Marks cold functions/paths (`cold noinline` / branch weights); power-of-two struct alignment (`1..=4096`, respected by `Rc`/`Arc`/`Region`/`__ks_alloc`) | Compile error if `N` is not a power of two in `1..=4096` |
+| `@multiversion(avx2, avx512)` | Emits baseline + per-ISA clones with CPUID+XGETBV runtime dispatch (x86-64) | Compile error on unknown/empty/duplicate targets, generic/`comptime`-param fn, or `@export` |
 | `region` | Bulk free, no per-object drop | Compile error on escape or `Drop` type (`E0035`) |
-| bounds checks | Removed where proven | Remaining checks listed by `--explain-opt` |
+| bounds checks | Removed where proven | Remaining checks listed by `--why-slow` / `--why-slow-json` |
 
 ## 8. Errors, panics, and cleanup
 
@@ -331,4 +332,33 @@ The three items originally left open are all decided. Only details to be settled
 - Also decided by benchmark: the cache-layout defaults (§6 item 15, stage 3) and the global allocator (§6 item 16, stage 0).
 
 - **Stage 1 temporary builtins:** `arg_i64`, `print_f64`, `print_i64`, `print_i64_inline`, and `print_str` were removed in stage 2 (replaced by `io.args()`, `Str.try_parse_*`, `f"..."`, and `BlockingIo`). Only `sqrt(x)` remains as a temporary builtin until `std.math` lands.
+
+## 14. Stage 4.0 additions
+
+### 14.1 `@cold` and `cold_path()`
+- `@cold` on a function marks it `cold` and `noinline` in LLVM IR so hot callers keep instruction cache locality.
+- `cold_path()` inside a branch marks that branch unlikely via LLVM `!prof` branch weights.
+
+### 14.2 Partial field moves and borrowed parameters
+- Moving an owned field out of a `var` struct tracks field-level move state so remaining fields stay live and only unmoved `Drop` fields run their destructors (no implicit `Copyable.copy` fallback).
+- Non-`Copy` `let` and `inout` parameters are treated as borrowed: returning or moving out of a `let` parameter is a compile error.
+
+### 14.3 `@reference` and `@reference_case`
+- `@reference(plain_fn)` or `@reference(plain_fn, tol = 1e-10)` on a fast function registers a light equivalence test run by `ksc test` against `plain_fn`.
+- `@reference_case(...)` adds explicit author-supplied inputs alongside the fixed deterministic edge-case suite (numeric scalars, arrays, and slices only).
+
+### 14.4 `Simd[T, N]` and `Mask[T, N]`
+- Portable `Copy` value types with element `T` in `{i8, i16, i32, i64, u8, u16, u32, u64, f32, f64}` and compile-time power-of-two lane count `N` in `2..=64`.
+- **Memory & ABI:** Over-aligned in structs, containers, enums, closures, and generics; `Mask[T, N]` is stored in memory as `<N x i8>`. Neither `Simd` nor `Mask` is allowed in `extern "C" fn` or `@export` signatures.
+- **Semantics:** Integer `+`, `-`, `*`, and unary `-` wrap (no `nsw`/`nuw` flags). Shifts (`<<`, `>>`) mask shift amounts to `bit_width - 1` per lane. `table_lookup_16` (`Simd[u8, 16]` / `Simd[u8, 32]`) shuffles within each 16-byte half with indices `>= 16` returning `0`.
+- **Constructors & memory:** `Simd[T, N].splat(v)`, `Simd[T, N].from(v0, ...)`, `Simd[T, N].load(src, idx)`, `v.store(&dst, idx)`, plus `unsafe` `load_unchecked`/`store_unchecked`. Sources/destinations may be `List[T]`, `Slice[T]`, `SliceMut[T]` (stores require `SliceMut`/`List`/`Array`), or `Array[T, M]`.
+- **Operations:** `get(const_idx)`, `set(const_idx, val)`, `min`, `max`, `abs`, float `sqrt`/`floor`/`ceil`/`round`/`mul_add(b, c)`, reductions `sum`/`product`/`reduce_min`/`reduce_max`, `shuffle(i0, ...)`, `table_lookup_16(idx_vec)`.
+- **`Mask[T, N]` methods:** `any() -> bool`, `all() -> bool`, `to_bitmask() -> u64`, `select(a, b) -> Simd[T, N]`, plus `&`, `|`, `^`, `!`, `==`, `!=`.
+
+### 14.5 `@multiversion` and `--target-cpu`
+- `@multiversion(avx2, avx512)` on a top-level non-generic, non-`comptime`-parameterized, non-`@export` function emits a baseline clone plus clones for the requested feature sets (`avx2` = x86-64-v3, `avx512` = x86-64-v4).
+- First call runs a cold resolver that checks x86-64 `CPUID` and `XGETBV` (OS YMM/ZMM save support), atomically caches the chosen function pointer, and dispatches via a single indirect call afterward.
+- Outlined helpers (`par for` / `par reduce` kernels, trampolines, closures) created inside a clone inherit that clone's `target-cpu`/`target-features`.
+- `KS_MV_DEBUG=1` prints one `[ks-mv] <fn> -> <target>` line inside the one-time cold resolver (zero cost on subsequent calls).
+- CLI flag: `ksc --target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4>` (default `native`). With `native`, no runtime dispatch clones are emitted. NEON multiversioning (9b) is deferred to Stage 5.
 

@@ -22,7 +22,8 @@ Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14,
 
 | # | Problem | What it stresses | KS-Lang feature it tests | Baseline source | Measurement point |
 | --- | --- | --- | --- | --- | --- |
-| 1 | n-body | float math, small structs | value semantics, `@soa` | Benchmarks Game | Stage 1 |
+| 1 | n-body | float math, small structs | value semantics, scalar FP | Benchmarks Game (`Rust-safe`, scalar) | Stage 1 |
+| 1b | nbody-simd | safe portable SIMD n-body | `Simd[f64, 4]`, `@fast_math`, exact `sqrt` | Reuses `nbody`'s `Rust-safe` (gate) & `Rust-best` (ref) via `run.ps1` `KsFile` | Stage 4.0 (8b) |
 | 2 | spectral-norm | float loops | `vector for`, `par for` | Benchmarks Game | Stage 1 / Stage 2 |
 | 3 | fannkuch-redux | integer arrays, permutations | `Array`, noalias | Benchmarks Game | Stage 1 |
 | 4 | k-nucleotide | hash maps, strings | `Map` (seeded foldhash), `String`, iterators | Benchmarks Game (`Rust-safe`: `FxHashMap`, gate row) | Stage 2 (point 1) |
@@ -91,28 +92,36 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 16 (`particles`):** `2000000 250` (`2,000,000` 64-byte particles — `128 MB`, well beyond L2/L3 — with 9 fields: `x, y, z, vx, vy, vz, mass: f64`, `charge: f32`, `flags: u32`; 250 single-threaded 3D position-drift steps touching only `x, y, z, vx, vy, vz`; ~1.98 s for idiomatic `Rust-safe` `Vec<Particle>` AoS, ~1.10 s for `Rust-best` manual SoA in safe Rust, ~0.98 s for KS `@soa` with the identical loop).
 - **Problem 17 (`float-reduce`):** `131072 16000` (`131,072`-element `f64` dot product + sum of squares over `16,000` iterations, `16,384`-element chunks, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr, normalized output rounded to 9 decimal places / `< 1e-9` relative tolerance; ~1.98–2.00 s for idiomatic `Rust-safe` 1t, ~0.43 s for `Rust-best` 1t [100% safe manual 8-way accumulators + `f64::mul_add`], ~0.44 s for KS `@fast_math` 1t).
 
-## 6. Stage-2 Gate Summary (latest recorded numbers)
+## 6. Stage-3 Verdict & Latest Numbers
 
-Multi-thread policy: from `791f037` onward, multi-thread runs use **6 threads** (one per physical core on `i3-1315U`); earlier runs are marked `(8t)`.
+**Stage 3 verdict (`183c44b`, `bench/results/results.csv`, `75ca61e`, Balanced power):**
+- **1t:** all-17 geomean **1.22×**, general **1.03×**, edge **1.55×**; edge below 1.1×: `mandelbrot`, `aliasing-kernel`; floor miss: `nbody` only (**0.890×**).
+- **6t:** geomean **1.16×** (one thread per physical core on `i3-1315U`).
+- Laptop power switched to **Best performance** on 2026-12-20; compare only same-run ratios across that change.
 
-| # | Problem | 1t x-Rust | 1t Commit | 6t x-Rust (or prior 8t) | MT Commit | Notes |
+**`nbody-simd` decision (J, 2026-12-20, option D):**
+- Official problem 1 `nbody` stays scalar and judged vs `Rust-safe` (floor gap to be fixed in the compiler, asm comparison first).
+- New edge problem `nbody-simd` (`bench/nbody/ks/nbody-simd.ks`): safe `Simd[f64, 4]`, exact `sqrt`, `@fast_math` on `advance`; gate vs `Rust-safe`, `Rust-best` as reference (`Rust-best` uses `f32` rsqrt + Newton, no FMA). Reuses `nbody`'s Rust programs, inputs, and `expected.txt` via the `run.ps1` `KsFile` field; not part of the closed Stage 3 verdict.
+- **Run at `4114878`, 1t, Best performance:** `nbody` **0.927×** `Rust-safe` (**0.875×** `Rust-best`); `nbody-simd` **1.211×** `Rust-safe`, **1.149×** `Rust-best`.
+
+| # | Problem | 1t x-Rust | 1t Commit | 6t x-Rust | MT Commit | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | n-body | **0.8414×** | `9c9481f` | — | — | `<0.9×` floor (1t) |
-| 2 | spectral-norm *(edge: `@fast_math`)* | **1.5961×** | `010d29f` | 1.3278× (6t NOISY) | `010d29f` | **PASS `>= 1.1×` edge target** (clean σ 1.0%/1.0%; 1.23× faster than `Rust-best`) |
-| 3 | fannkuch-redux | 1.1676× | `41c5dcf` | 0.9584× (8t) | `41c5dcf` | OK |
-| 4 | k-nucleotide | 1.0395× | `9c9481f` | — | — | OK |
-| 5 | fasta-revcomp | 0.9934× | `9c9481f` | — | — | OK |
-| 6 | json | 1.0950× | `c6edd10` | — | — | OK |
-| 7 | mandelbrot *(edge: `vector for`)* | **1.0132×** | `33bc460`* | **0.8979×** (6t NOISY) | `33bc460`* | clean 1t σ 0.7%/1.0% vs BG #4 `F64x8` (`<1.1×` edge target; beats old KS `0.9323×`) |
-| 8 | matmul | 1.1322× | `41c5dcf` | **0.8878×** (8t) | `41c5dcf` | `<0.9×` (8t), data-parallel |
-| 9 | par-sort | **0.5681×** | `41c5dcf` | **0.8843×** (8t) | `41c5dcf` | `<0.9×` (1t, 8t), data-parallel |
-| 10 | binary-trees | **1.1754×** | `791f037` | **1.5062×** (6t) | `791f037` | PASS |
-| 11 | graph-bfs | **0.8863×** | `791f037` | 0.9362× (6t) | `791f037` | `<0.9×` (1t NOISY) |
-| 12 | aliasing-kernel | **1.0415×** | `e9d188b` | 0.9761× (6t) | `e9d188b` | `<1.1×` target (faster than `Rust-best` 1t) |
-| 13 | thread-contention | 0.9985× | `41c5dcf` | **0.8683×** (8t) | `41c5dcf` | `<0.9×` (8t) |
-| 14 | arc-contention | 1.0057× | `f2f3620` | 1.0302× (8t) | `f2f3620` | OK |
-| 15 | struct-buffers *(edge: aliasing)* | **1.5831×** | `717aea1` | **1.1097×** (6t) | `717aea1` | **PASS `>= 1.1×` edge target** (clean σ 1.9%/2.9%; faster than `Rust-best`) |
-| 16 | particles *(edge: `@soa`)* | **2.0216×** | `2e8bf36`* | — | — | **PASS `>= 1.1×` edge target** (1t clean σ 2.1%/1.8%; faster than manual-SoA `Rust-best` `1.101 s` vs KS `0.977 s` = `1.13×`) |
-| 17 | float-reduce *(edge: `@fast_math`)* | **4.5741×** | `010d29f` | **4.2694×** (6t) | `010d29f`* | **PASS `>= 1.1×` edge target** (1t clean σ 2.8%/1.2%; with `mul_add` `Rust-best` 0.425 s vs KS 0.438 s = `0.97×`) |
-
-- **Stage-3 edge problems measured so far (5 clean 1t verdicts):** Problem 15 (`1.5831×`), Problem 2 (`1.5961×`), Problem 7 (`1.0132×`, `<1.1×` edge target vs BG #4 `F64x8`), Problem 16 (`2.0216×`), Problem 17 (`4.5741×`) -> **edge geomean `1.8830×`** (`1.5083×` without `#17`; target `>= 1.20×`). *(`2e8bf36`* = Stage 3.4a working tree on top of `2e8bf36`, committed immediately after bench.)*
+| 1 | n-body | **0.8902×** | `183c44b` | — | — | Stage 3 verdict floor miss; Best perf `4114878`: `0.927×` vs `Rust-safe` (`0.875×` vs `Rust-best`) |
+| 1b | nbody-simd *(edge: `Simd`)* | **1.211×** | `4114878` | — | — | Best perf (outside Stage 3 verdict); `1.149×` vs `Rust-best` |
+| 2 | spectral-norm *(edge: `@fast_math`)* | **1.6003×** | `183c44b` | 1.2925× | `183c44b` | PASS |
+| 3 | fannkuch-redux | 1.2740× | `183c44b` | 0.9454× | `183c44b` | `n = 11` |
+| 4 | k-nucleotide | 0.9786× | `183c44b` | — | — | OK |
+| 4b | k-nucleotide-defaults *(ref)* | 3.2001× | `183c44b` | — | — | vs Rust SipHash |
+| 5 | fasta-revcomp | 1.0376× | `183c44b` | — | — | OK |
+| 6 | json | 1.1433× | `183c44b` | — | — | OK |
+| 7 | mandelbrot *(edge: `vector for`)* | **1.0083×** | `183c44b` | 0.8605× | `183c44b` | `<1.1×` edge target vs BG #4 `F64x8` |
+| 8 | matmul | 1.0066× | `183c44b` | 0.9224× | `183c44b` | OK |
+| 9 | par-sort | 0.9845× | `183c44b` | 0.8512× | `183c44b` | `ipnsort` port |
+| 10 | binary-trees | 1.2049× | `183c44b` | 0.9950× | `183c44b` | PASS |
+| 11 | graph-bfs | 1.0591× | `183c44b` | 1.7591× | `183c44b` | OK |
+| 12 | aliasing-kernel | **1.0304×** | `183c44b` | 0.9767× | `183c44b` | `<1.1×` edge target |
+| 13 | thread-contention | 0.9958× | `183c44b` | 0.7887× | `183c44b` | `016e3bc`: 1t `1.0219×`, 6t `1.0275×`, 4tE `0.9607×` |
+| 14 | arc-contention | 0.9955× | `183c44b` | 1.1188× | `183c44b` | OK |
+| 15 | struct-buffers *(edge: aliasing)* | **1.4931×** | `183c44b` | 1.0587× | `183c44b` | PASS |
+| 16 | particles *(edge: `@soa`)* | **1.9114×** | `183c44b` | — | — | PASS |
+| 17 | float-reduce *(edge: `@fast_math`)* | **3.6925×** | `183c44b` | 4.4760× | `183c44b` | PASS |
