@@ -27,6 +27,19 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `rc_and_arc.rs` — `Rc`/`RcWeak` and `Arc`/`ArcWeak` refcounting, copy-on-write `make_mut`, `@align(N)`, `E0033` `Sendable`/`Sync` checks, and `noalias` suppression.
 - `region_and_pool.rs` — `region r` bump arena, `RegionBox`/`RegionId`, `E0035` escape/`Drop` rejections, recursive type-walk cycle guards, `Pool[T]` generational slab, and opt-in alloc counters.
 - `relaxed_float.rs` — `@fast_math` blocks and functions, LLVM `reassoc contract` fast-math flags (including `sqrt`), strict-mode NaN/Inf preservation, and SIMD accumulator reduction IR.
+- `review_bounds_vec_for.rs` — Pre-MIR review regressions for bounds-check elimination and `vector for` lowering/validation.
+- `review_closures_iter.rs` — Pre-MIR review regressions for `Box[fn]` temp-arg drops, `inout` callable rejections, `Iter` adapter type checks, and `par for` header captures.
+- `review_containers_sort.rs` — Pre-MIR review regressions for `List`/`Map`/`Set`/`String`/`Bytes` and sorting edge cases.
+- `review_debug_ref_remarks.rs` — Pre-MIR review regressions for `@reference_case` integer literal range and suffix validation.
+- `review_enums_match_try.rs` — Pre-MIR review regressions for `enum`, `match` patterns/exhaustiveness, and postfix `?`.
+- `review_generics_traits_comptime.rs` — Pre-MIR review regressions for generics, traits, and `comptime` evaluation.
+- `review_handles_unsafe.rs` — Pre-MIR review regressions for `Region`/`Pool`, `Rc`/`Arc`, `unsafe`, and FFI boundaries.
+- `review_modules_derive_ops.rs` — Pre-MIR review regressions for `truncated_to_*` saturation, `try_to_*` float-to-int bounds, and `u128` conversion above `i128::MAX`.
+- `review_moves_drops.rs` — Pre-MIR review regressions for move checking, partial moves, and drop-flag soundness.
+- `review_parser_diag_fmt.rs` — Pre-MIR review regressions for `i64::MIN` pattern parsing, UTF-8 diagnostic spans, `write_format`/tuple formatting, and parser error codes.
+- `review_runtime_abi.rs` — Pre-MIR review regressions for `Enum`/over-aligned closure `ty_align` ABI parity and concurrent external-thread `ks_pool` `par for reduce`.
+- `review_simd_mv_soa.rs` — Pre-MIR review regressions for `Simd.load`/`store`, x86-64 SSSE3 `table_lookup_16`, `@soa` whole-element reads/`inout` rejection, and `sort_by_key` non-`Copy` key safety.
+- `review_threads_par.rs` — Pre-MIR review regressions for `thread_scope`, `task_group`, `Mutex`/`RwLock` guards, and `par for` capture alignment.
 - `rust_habits_and_fix.rs` — Coming-from-Rust diagnostics (`E0039`), `String.len()` hint + fix, `ksc fix` auto-rewrites, and `ksc check`.
 - `simd_sort.rs` — Prelude-only AVX2 SIMD builtins, compile-time `+avx2` gate IR (`emit_ir_with_avx2_override`), and `__avx2_sort_*` parity with `ipnsort` across `u64`/`i64`/`u32`/`i32`.
 - `simd_type.rs` — `Simd[T, N]` and `Mask[T, N]` ops, `table_lookup_16`, masked shifts, wrapping int ops, memory/container/closure/generic alignment, `extern`/`@export` rejection, and IR shape.

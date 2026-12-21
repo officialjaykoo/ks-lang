@@ -2,6 +2,18 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-21: Pre-4.1 Priority 1 — Per-feature code review complete (pre-MIR baseline)
+- Audited the entire compiler and stdlib across 13 feature chunks plus 2 deep-dives (`@soa` and SIMD/Radix sort) to establish a bug-free safety net before MIR migration:
+  - Chunks 1–7: moves/drops/partial moves (`review_moves_drops.rs`), bounds-check elim/`vector for` (`review_bounds_vec_for.rs`), containers/sort (`review_containers_sort.rs`), enums/match/`?` (`review_enums_match_try.rs`), generics/traits/comptime (`review_generics_traits_comptime.rs`), `Region`/`Pool`/`Rc`/`Arc`/`unsafe`/FFI (`review_handles_unsafe.rs`), threads/locks/`par for`/`task_group` (`review_threads_par.rs`).
+  - Chunk 8 + Deep-dive 8 (`Simd`, `@multiversion`, `@soa`, `@fast_math`, `review_simd_mv_soa.rs`): fixed `Simd.load` temp `List` leak, x86-64 SSSE3 `table_lookup_16` gate, `Simd.store` `inout` closure mutability, `@soa` whole-element `lower_place_ptr` heap corruption, whole-element `@soa` `inout` rejection (`E0037`), and `sort_by_key` non-`Copy` key UAF.
+  - Deep-dive 3 (SIMD/Radix sort): audited `std/sort_radix.ks`, `std/sort_simd_32.ks`, `std/sort_simd_64.ks`, `lower/simd.rs`, `SortKeyEncode`, `std/sort.ks` — clean (0 real bugs).
+  - Chunk 9 (`review_parser_diag_fmt.rs`): fixed `i64::MIN` pattern overflow panic & range checks, UTF-8 byte-to-char span conversion for `ariadne`, `write_format`/tuple formatting mutability, and parser syntax error code `E0002`.
+  - Chunk 10 (`review_closures_iter.rs`): fixed `Box[fn]` temp aggregate arg leak + `@soa` passing, rejected `inout` params in `Box[fn]` and higher-order/iter callables, validated `take`/`skip`/`zip`/`chain` types, and fixed `ParFor` header free-variable capture.
+  - Chunk 11 (`review_modules_derive_ops.rs`): fixed float-to-int `truncated_to_*` UB via `llvm.fptosi.sat`/`llvm.fptoui.sat`, fixed `try_to_*` power-of-two round-up UB with exclusive `OLT` bounds, and fixed `u128` `try_to_u128` above `i128::MAX`.
+  - Chunk 12 (`review_debug_ref_remarks.rs`): added integer literal range and suffix validation in `@reference_case` (`eval_ref_scalar`).
+  - Chunk 13 (`review_runtime_abi.rs`): fixed external-thread `deques[0]` SPMC data race, `stack_acc` 64-byte alignment, and unsigned range subtraction in `ks_pool.c`; unified `Lowerer::ty_align` with `types::ty_abi_size_align` to fix `Enum` and over-aligned `Closure` alignment.
+- Full workspace test suite (`cargo test --workspace -j 1`) verified green. Synced `docs/HANDOFF.md`, `docs/TESTS.md`, and `docs/history/stage4.md` to lock the `pre-mir-baseline`.
+
 ## 2026-12-20: Stage 4.0 complete (`bb1394d`)
 
 ### Step 9a — `@multiversion(avx2, avx512)` & `--target-cpu` (`bb1394d`)
