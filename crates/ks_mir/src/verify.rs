@@ -116,8 +116,23 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                             check_operand(&mut errors, bb, lhs);
                             check_operand(&mut errors, bb, rhs);
                         }
-                        Rvalue::UnaryOp { operand, .. } | Rvalue::Cast { operand, .. } => {
+                        Rvalue::UnaryOp { operand, .. }
+                        | Rvalue::Cast { operand, .. }
+                        | Rvalue::TryCast { operand, .. }
+                        | Rvalue::Repeat { operand, .. } => {
                             check_operand(&mut errors, bb, operand);
+                        }
+                        Rvalue::Slice { base, start, end } => {
+                            match base {
+                                MirSliceBase::Place(p) => check_place(&mut errors, bb, p),
+                                MirSliceBase::Operand(op) => check_operand(&mut errors, bb, op),
+                            }
+                            if let Some(s) = start {
+                                check_operand(&mut errors, bb, s);
+                            }
+                            if let Some(e) = end {
+                                check_operand(&mut errors, bb, e);
+                            }
                         }
                         Rvalue::Ref { place, .. } | Rvalue::Discriminant(place) => {
                             check_place(&mut errors, bb, place);
@@ -128,6 +143,10 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                             }
                         }
                     }
+                }
+                StatementKind::BindBorrow { local, place } => {
+                    check_local(&mut errors, bb, *local);
+                    check_place(&mut errors, bb, place);
                 }
                 StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => {
                     check_local(&mut errors, bb, *l);

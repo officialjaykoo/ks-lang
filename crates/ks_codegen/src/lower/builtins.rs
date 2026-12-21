@@ -138,11 +138,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         option_enum_id: usize,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let v = self.lower_expr(inner)?.unwrap();
-        let in_range: IntValue<'ctx> = if inner.ty.is_int() && (to.is_int() || *to == Ty::Char) {
+        self.emit_try_cast_value(v, &inner.ty, to, option_enum_id).map(Some)
+    }
+
+    pub(super) fn emit_try_cast_value(
+        &mut self,
+        v: BasicValueEnum<'ctx>,
+        from_ty: &Ty,
+        to: &Ty,
+        option_enum_id: usize,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        let in_range: IntValue<'ctx> = if from_ty.is_int() && (to.is_int() || *to == Ty::Char) {
             let i128_t = self.ctx.i128_type();
             let iv = v.into_int_value();
-            let wide = if inner.ty.int_bits().unwrap() < 128 {
-                if inner.ty.is_signed_int() {
+            let wide = if from_ty.int_bits().unwrap() < 128 {
+                if from_ty.is_signed_int() {
                     self.builder.build_int_s_extend(iv, i128_t, "w_sext").map_err(b_err)?
                 } else {
                     self.builder.build_int_z_extend(iv, i128_t, "w_zext").map_err(b_err)?
@@ -151,7 +161,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 iv
             };
             if *to == Ty::Char {
-                let ge0 = if inner.ty.is_signed_int() {
+                let ge0 = if from_ty.is_signed_int() {
                     self.builder
                         .build_int_compare(IntPredicate::SGE, wide, i128_t.const_zero(), "ge0")
                         .map_err(b_err)?
@@ -189,7 +199,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let a = self.builder.build_and(ge0, le_max, "c1").map_err(b_err)?;
                 self.builder.build_and(a, not_sur, "c_ok").map_err(b_err)?
             } else if *to == Ty::U128 {
-                if inner.ty.is_signed_int() {
+                if from_ty.is_signed_int() {
                     self.builder
                         .build_int_compare(IntPredicate::SGE, wide, i128_t.const_zero(), "ge0")
                         .map_err(b_err)?
@@ -200,14 +210,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let (min_i, max_i) = int_bounds_i128(to);
                 let min_c = i128_const(self.ctx, min_i);
                 let max_c = i128_const(self.ctx, max_i);
-                let ge_min = if inner.ty.is_signed_int() {
+                let ge_min = if from_ty.is_signed_int() {
                     self.builder
                         .build_int_compare(IntPredicate::SGE, wide, min_c, "ge_min")
                         .map_err(b_err)?
                 } else {
                     self.ctx.bool_type().const_int(1, false)
                 };
-                let le_max = if inner.ty.is_signed_int() {
+                let le_max = if from_ty.is_signed_int() {
                     self.builder
                         .build_int_compare(IntPredicate::SLE, wide, max_c, "le_max")
                         .map_err(b_err)?
@@ -223,7 +233,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 };
                 self.builder.build_and(ge_min, le_max, "in_rng").map_err(b_err)?
             }
-        } else if inner.ty.is_float() && to.is_int() {
+        } else if from_ty.is_float() && to.is_int() {
             let fv = v.into_float_value();
             let ft = fv.get_type();
             let (min_f, max_excl_f) = float_excl_bounds_for_int(to);
@@ -258,7 +268,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         // Some(casted) (variant 0)
         self.builder.position_at_end(ok_bb);
-        let casted = self.emit_cast_value(v, &inner.ty, to, CastKind::Normal)?;
+        let casted = self.emit_cast_value(v, from_ty, to, CastKind::Normal)?;
         let tag_ptr = self
             .builder
             .build_struct_gep(ety, res_slot, 0, "tc.tag")
@@ -298,7 +308,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .builder
             .build_load(ety, res_slot, "trycast.val")
             .map_err(b_err)?;
-        Ok(Some(out))
+        Ok(out)
     }
 
     /// Allocates a temporary NUL-terminated C string from a fat-pointer `Str` (`{ ptr, i64 }`).

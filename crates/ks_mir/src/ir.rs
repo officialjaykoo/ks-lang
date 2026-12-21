@@ -145,6 +145,12 @@ pub enum AggregateKind {
 }
 
 #[derive(Debug, Clone)]
+pub enum MirSliceBase {
+    Place(Place),
+    Operand(Operand),
+}
+
+#[derive(Debug, Clone)]
 pub enum Rvalue {
     Use(Operand),
     BinaryOp {
@@ -163,6 +169,11 @@ pub enum Rvalue {
         operand: Operand,
         to: Ty,
     },
+    TryCast {
+        operand: Operand,
+        to: Ty,
+        option_enum_id: usize,
+    },
     Ref {
         place: Place,
         mutable: bool,
@@ -170,6 +181,15 @@ pub enum Rvalue {
     Aggregate {
         kind: AggregateKind,
         operands: Vec<Operand>,
+    },
+    Repeat {
+        operand: Operand,
+        len: usize,
+    },
+    Slice {
+        base: MirSliceBase,
+        start: Option<Operand>,
+        end: Option<Operand>,
     },
     Discriminant(Place),
 }
@@ -183,6 +203,7 @@ pub struct Statement {
 #[derive(Debug, Clone)]
 pub enum StatementKind {
     Assign(Place, Rvalue),
+    BindBorrow { local: LocalId, place: Place },
     StorageLive(LocalId),
     StorageDead(LocalId),
     SetDiscriminant { place: Place, variant_idx: usize },

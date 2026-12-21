@@ -1,8 +1,8 @@
 use std::fmt;
 
 use ks_sema::{
-    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirPlace,
-    HirPlaceKind, HirStmt, Ty,
+    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirMatchArm, HirModule,
+    HirPattern, HirPlace, HirPlaceKind, HirStmt, Ty,
 };
 use ks_syntax::{AssignOp, BinOp, Span};
 
@@ -217,12 +217,14 @@ impl<'a> MirBuilder<'a> {
     }
 
     fn lower_body(&mut self, f: &HirFn) -> Result<(), MirLowerError> {
-        // Chunk 1/2 handles scalar/view locals and control flow; aggregates and drops land in Chunks 3+.
+        // Chunk 2 handles scalars, views, and non-drop aggregates; drops/closures/SIMD land in Chunks 3+.
         if self.locals.iter().any(|l| l.needs_drop) {
             return Err(self.unsupported("drop-requiring locals (scheduled for MIR Chunk 3)"));
         }
-        if self.locals.iter().any(|l| l.ty.is_aggregate() || l.ty.is_simd() || l.ty.is_mask()) {
-            return Err(self.unsupported("aggregate/SIMD locals (scheduled for MIR Chunk 3+)"));
+        for l in &self.locals {
+            if self.ty_unsupported_in_chunk2(&l.ty) {
+                return Err(self.unsupported("closure/SIMD/@soa local (scheduled for MIR Chunk 4+)"));
+            }
         }
         let val = self.lower_block(&f.body)?;
         if !self.is_terminated() {
@@ -465,8 +467,11 @@ impl<'a> MirBuilder<'a> {
                 self.cur_bb = exit_bb;
                 Ok(())
             }
-            HirStmt::BindBorrow { .. } => {
-                Err(self.unsupported("BindBorrow (scheduled for MIR Chunk 2/3)"))
+            HirStmt::BindBorrow { local_id, place } => {
+                let local = self.mir_local(*local_id);
+                let mp = self.lower_place(place)?;
+                self.push_stmt(StatementKind::BindBorrow { local, place: mp }, place.span);
+                Ok(())
             }
             HirStmt::Defer(_) | HirStmt::ErrDefer(_) => {
                 Err(self.unsupported("defer/errdefer (scheduled for MIR Chunk 3)"))
@@ -493,6 +498,9 @@ impl<'a> MirBuilder<'a> {
                 Ok(p)
             }
             HirPlaceKind::Index { base, index } => {
+                if !matches!(base.ty, Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_)) {
+                    return Err(self.unsupported("container/SoA indexing (scheduled for MIR Chunk 3+)"));
+                }
                 let mut p = self.lower_place(base)?;
                 let idx_op = self
                     .lower_expr(index)?
@@ -732,17 +740,28 @@ impl<'a> MirBuilder<'a> {
                 let mir_callee = match callee {
                     HirCallee::Fn(id) => {
                         let callee_fn = &self.hir.functions[*id];
-                        if callee_fn.ret_ty.is_aggregate()
-                            || callee_fn.params.iter().any(|p| p.ty.is_aggregate())
+                        if self.ty_unsupported_in_chunk2(&callee_fn.ret_ty)
+                            || callee_fn.params.iter().any(|p| self.ty_unsupported_in_chunk2(&p.ty))
                         {
-                            return Err(self.unsupported("aggregate fn call (scheduled for MIR Chunk 3)"));
+                            return Err(self.unsupported("closure/SIMD/@soa fn call (scheduled for MIR Chunk 4+)"));
                         }
                         MirCallee::Fn(*id)
                     }
                     HirCallee::ExternFn(id) => MirCallee::ExternFn(*id),
                     HirCallee::Builtin(b) => {
-                        if !matches!(b, Builtin::Sqrt | Builtin::Assert | Builtin::ColdPath | Builtin::Abort) {
-                            return Err(self.unsupported(format!("builtin `{b:?}` (scheduled for later MIR chunks)")));
+                        if !matches!(
+                            b,
+                            Builtin::Sqrt
+                                | Builtin::Assert
+                                | Builtin::ColdPath
+                                | Builtin::Abort
+                                | Builtin::SliceLen(_)
+                                | Builtin::SliceMutLen(_)
+                                | Builtin::StrLen
+                        ) {
+                            return Err(self.unsupported(format!(
+                                "builtin `{b:?}` (scheduled for later MIR chunks)"
+                            )));
                         }
                         MirCallee::Builtin(b.clone())
                     }
@@ -767,6 +786,204 @@ impl<'a> MirBuilder<'a> {
                 );
                 self.cur_bb = next_bb;
                 Ok(ret_op)
+            }
+            HirExprKind::StructLit { struct_id, fields } => {
+                if self.ty_unsupported_in_chunk2(&expr.ty) {
+                    return Err(self.unsupported("unsupported struct type in StructLit"));
+                }
+                let mut ops = Vec::with_capacity(fields.len());
+                for f in fields {
+                    let Some(op) = self.lower_expr(f)? else {
+                        return Ok(None);
+                    };
+                    ops.push(op);
+                }
+                let tmp = self.new_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::Aggregate {
+                            kind: AggregateKind::Struct(*struct_id),
+                            operands: ops,
+                        },
+                    ),
+                    expr.span,
+                );
+                Ok(Some(self.operand_for_place(dst)))
+            }
+            HirExprKind::TupleLit(elems) => {
+                let mut ops = Vec::with_capacity(elems.len());
+                for e in elems {
+                    let Some(op) = self.lower_expr(e)? else {
+                        return Ok(None);
+                    };
+                    ops.push(op);
+                }
+                let tmp = self.new_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::Aggregate {
+                            kind: AggregateKind::Tuple,
+                            operands: ops,
+                        },
+                    ),
+                    expr.span,
+                );
+                Ok(Some(self.operand_for_place(dst)))
+            }
+            HirExprKind::TupleIndex { base, index } => {
+                let mut bp = self.materialize_place(base)?;
+                bp.projection.push(PlaceElem::TupleIndex(*index));
+                bp.ty = expr.ty.clone();
+                Ok(Some(self.operand_for_place(bp)))
+            }
+            HirExprKind::ArrayLit(elems) => {
+                let Ty::Array { elem, .. } = &expr.ty else {
+                    return Err(self.unsupported("non-Array ArrayLit"));
+                };
+                let mut ops = Vec::with_capacity(elems.len());
+                for e in elems {
+                    let Some(op) = self.lower_expr(e)? else {
+                        return Ok(None);
+                    };
+                    ops.push(op);
+                }
+                let tmp = self.new_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::Aggregate {
+                            kind: AggregateKind::Array((**elem).clone()),
+                            operands: ops,
+                        },
+                    ),
+                    expr.span,
+                );
+                Ok(Some(self.operand_for_place(dst)))
+            }
+            HirExprKind::ArrayFilled { value, len } => {
+                let Some(op) = self.lower_expr(value)? else {
+                    return Ok(None);
+                };
+                let tmp = self.new_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(dst.clone(), Rvalue::Repeat { operand: op, len: *len }),
+                    expr.span,
+                );
+                Ok(Some(self.operand_for_place(dst)))
+            }
+            HirExprKind::EnumLit {
+                enum_id,
+                variant_idx,
+                fields,
+            } => {
+                let mut ops = Vec::with_capacity(fields.len());
+                for f in fields {
+                    let Some(op) = self.lower_expr(f)? else {
+                        return Ok(None);
+                    };
+                    ops.push(op);
+                }
+                let tmp = self.new_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::Aggregate {
+                            kind: AggregateKind::Enum {
+                                enum_id: *enum_id,
+                                variant_idx: *variant_idx,
+                            },
+                            operands: ops,
+                        },
+                    ),
+                    expr.span,
+                );
+                Ok(Some(self.operand_for_place(dst)))
+            }
+            HirExprKind::TryCast {
+                expr: inner,
+                to,
+                option_enum_id,
+            } => {
+                let Some(val) = self.lower_expr(inner)? else {
+                    return Ok(None);
+                };
+                let tmp = self.new_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::TryCast {
+                            operand: val,
+                            to: to.clone(),
+                            option_enum_id: *option_enum_id,
+                        },
+                    ),
+                    expr.span,
+                );
+                Ok(Some(self.operand_for_place(dst)))
+            }
+            HirExprKind::Slice { base, start, end } => {
+                let mir_base = if matches!(base.ty, Ty::Array { .. }) {
+                    MirSliceBase::Place(self.materialize_place(base)?)
+                } else if matches!(base.ty, Ty::Slice(_) | Ty::SliceMut(_) | Ty::Str) {
+                    let Some(op) = self.lower_expr(base)? else {
+                        return Ok(None);
+                    };
+                    MirSliceBase::Operand(op)
+                } else {
+                    return Err(self.unsupported("container slice base (scheduled for MIR Chunk 3+)"));
+                };
+                let s_op = match start {
+                    Some(se) => match self.lower_expr(se)? {
+                        Some(op) => Some(op),
+                        None => return Ok(None),
+                    },
+                    None => None,
+                };
+                let e_op = match end {
+                    Some(ee) => match self.lower_expr(ee)? {
+                        Some(op) => Some(op),
+                        None => return Ok(None),
+                    },
+                    None => None,
+                };
+                let tmp = self.new_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::Slice {
+                            base: mir_base,
+                            start: s_op,
+                            end: e_op,
+                        },
+                    ),
+                    expr.span,
+                );
+                Ok(Some(self.operand_for_place(dst)))
+            }
+            HirExprKind::Match { scrutinee, arms } => {
+                self.lower_match(scrutinee, arms, &expr.ty, expr.span)
+            }
+            HirExprKind::Try {
+                expr: inner,
+                ok_variant,
+                err_variant,
+                ret_enum_id,
+                is_result,
+                partial_drops,
+            } => {
+                if !partial_drops.is_empty() {
+                    return Err(self.unsupported("partial drops on `?` (scheduled for MIR Chunk 3)"));
+                }
+                self.lower_try(inner, *ok_variant, *err_variant, *ret_enum_id, *is_result, &expr.ty, expr.span)
             }
             other => Err(self.unsupported(format!(
                 "{} (scheduled for later MIR chunks)",
@@ -904,6 +1121,360 @@ impl<'a> MirBuilder<'a> {
             Some(p) => Some(self.operand_for_place(p)),
             None => Some(Operand::Const(MirConst::Unit)),
         })
+    }
+
+    fn ty_unsupported_in_chunk2(&self, ty: &Ty) -> bool {
+        let mut visited_s = Vec::new();
+        let mut visited_e = Vec::new();
+        self.ty_unsupported_in_chunk2_inner(ty, &mut visited_s, &mut visited_e)
+    }
+
+    fn ty_unsupported_in_chunk2_inner(
+        &self,
+        ty: &Ty,
+        visited_s: &mut Vec<usize>,
+        visited_e: &mut Vec<usize>,
+    ) -> bool {
+        match ty {
+            Ty::Simd { .. }
+            | Ty::Mask { .. }
+            | Ty::Closure(_)
+            | Ty::BoxedFn { .. }
+            | Ty::CapturePtr { .. } => true,
+            Ty::Struct(sid) => {
+                let s = &self.hir.structs[*sid];
+                if s.is_soa || s.soa_elem.is_some() {
+                    return true;
+                }
+                if visited_s.contains(sid) {
+                    return false;
+                }
+                visited_s.push(*sid);
+                s.fields
+                    .iter()
+                    .any(|(_, ft)| self.ty_unsupported_in_chunk2_inner(ft, visited_s, visited_e))
+            }
+            Ty::Enum(eid) => {
+                if visited_e.contains(eid) {
+                    return false;
+                }
+                visited_e.push(*eid);
+                self.hir.enums[*eid].variants.iter().any(|v| {
+                    v.fields
+                        .iter()
+                        .any(|(_, ft)| self.ty_unsupported_in_chunk2_inner(ft, visited_s, visited_e))
+                })
+            }
+            Ty::Tuple(es) => es
+                .iter()
+                .any(|t| self.ty_unsupported_in_chunk2_inner(t, visited_s, visited_e)),
+            Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::SliceMut(elem) => {
+                self.ty_unsupported_in_chunk2_inner(elem, visited_s, visited_e)
+            }
+            _ => false,
+        }
+    }
+
+    fn materialize_place(&mut self, expr: &HirExpr) -> Result<Place, MirLowerError> {
+        if let HirExprKind::Place(p) = &expr.kind {
+            return self.lower_place(p);
+        }
+        let op = self
+            .lower_expr(expr)?
+            .ok_or_else(|| self.unsupported("diverging expression in place context"))?;
+        let tmp = self.new_temp(expr.ty.clone(), expr.span);
+        let dst = Place::from_local(tmp, expr.ty.clone());
+        self.push_stmt(StatementKind::Assign(dst.clone(), Rvalue::Use(op)), expr.span);
+        Ok(dst)
+    }
+
+    fn lower_match(
+        &mut self,
+        scrutinee: &HirExpr,
+        arms: &[HirMatchArm],
+        res_ty: &Ty,
+        span: Span,
+    ) -> Result<Option<Operand>, MirLowerError> {
+        let scr_place = self.materialize_place(scrutinee)?;
+        let merge_bb = self.new_block(false);
+        let res_place = if *res_ty != Ty::Unit {
+            let tmp = self.new_temp(res_ty.clone(), span);
+            Some(Place::from_local(tmp, res_ty.clone()))
+        } else {
+            None
+        };
+        let mut merge_reachable = false;
+
+        for (arm_i, arm) in arms.iter().enumerate() {
+            if !arm.partial_drops.is_empty() {
+                return Err(self.unsupported("partial drops on match arm (MIR Chunk 3)"));
+            }
+            let arm_bb = self.new_block(false);
+            let next_bb = self.new_block(false);
+            let arm_cold = expr_has_cold_path(&arm.body);
+            let rest_all_cold = !arms[arm_i + 1..].is_empty()
+                && arms[arm_i + 1..].iter().all(|a| expr_has_cold_path(&a.body));
+            let cold_hint = if arm_cold && !rest_all_cold {
+                Some(arm_bb)
+            } else if !arm_cold && rest_all_cold {
+                Some(next_bb)
+            } else {
+                None
+            };
+
+            self.lower_pattern_test(&arm.pattern, &scr_place, arm_bb, next_bb, cold_hint, span)?;
+
+            self.cur_bb = arm_bb;
+            let val = self.lower_expr(&arm.body)?;
+            if !self.is_terminated() {
+                if let (Some(dst), Some(v)) = (&res_place, val) {
+                    self.push_stmt(StatementKind::Assign(dst.clone(), Rvalue::Use(v)), arm.body.span);
+                }
+                self.terminate(TerminatorKind::Goto { target: merge_bb }, arm.body.span);
+                merge_reachable = true;
+            }
+            self.cur_bb = next_bb;
+        }
+
+        // Exhaustive match fallback
+        self.terminate(TerminatorKind::Unreachable, span);
+
+        self.cur_bb = merge_bb;
+        if !merge_reachable {
+            self.terminate(TerminatorKind::Unreachable, span);
+            return Ok(None);
+        }
+        Ok(match res_place {
+            Some(p) => Some(self.operand_for_place(p)),
+            None => Some(Operand::Const(MirConst::Unit)),
+        })
+    }
+
+    fn lower_pattern_test(
+        &mut self,
+        pat: &HirPattern,
+        place: &Place,
+        match_bb: BasicBlockId,
+        fail_bb: BasicBlockId,
+        cold_hint: Option<BasicBlockId>,
+        span: Span,
+    ) -> Result<(), MirLowerError> {
+        let mut cold_targets = Vec::new();
+        if let Some(cb) = cold_hint {
+            cold_targets.push(cb);
+        }
+        match pat {
+            HirPattern::Wildcard => {
+                self.terminate(TerminatorKind::Goto { target: match_bb }, span);
+                Ok(())
+            }
+            HirPattern::Bind(local_id) => {
+                let mid = self.mir_local(*local_id);
+                let dst = Place::from_local(mid, self.locals[mid.0 as usize].ty.clone());
+                let op = self.operand_for_place(place.clone());
+                self.push_stmt(StatementKind::Assign(dst, Rvalue::Use(op)), span);
+                self.terminate(TerminatorKind::Goto { target: match_bb }, span);
+                Ok(())
+            }
+            HirPattern::BoolLit(b) => {
+                let target_val = u128::from(*b);
+                self.terminate(
+                    TerminatorKind::SwitchInt {
+                        discr: Operand::Copy(place.clone()),
+                        targets: vec![(target_val, match_bb)],
+                        otherwise: fail_bb,
+                        cold_targets,
+                    },
+                    span,
+                );
+                Ok(())
+            }
+            HirPattern::IntLit(n) => {
+                let val_u128 = match place.ty.int_bits() {
+                    Some(8) => (*n as u8) as u128,
+                    Some(16) => (*n as u16) as u128,
+                    Some(32) => (*n as u32) as u128,
+                    Some(128) if place.ty.is_signed_int() => (*n as i128) as u128,
+                    _ => (*n as u64) as u128,
+                };
+                self.terminate(
+                    TerminatorKind::SwitchInt {
+                        discr: Operand::Copy(place.clone()),
+                        targets: vec![(val_u128, match_bb)],
+                        otherwise: fail_bb,
+                        cold_targets,
+                    },
+                    span,
+                );
+                Ok(())
+            }
+            HirPattern::CharLit(ch) => {
+                self.terminate(
+                    TerminatorKind::SwitchInt {
+                        discr: Operand::Copy(place.clone()),
+                        targets: vec![(*ch as u128, match_bb)],
+                        otherwise: fail_bb,
+                        cold_targets,
+                    },
+                    span,
+                );
+                Ok(())
+            }
+            HirPattern::Variant {
+                enum_id,
+                variant_idx,
+                bindings,
+            } => {
+                let tag_tmp = self.new_temp(Ty::I32, span);
+                let tag_place = Place::from_local(tag_tmp, Ty::I32);
+                self.push_stmt(
+                    StatementKind::Assign(tag_place.clone(), Rvalue::Discriminant(place.clone())),
+                    span,
+                );
+                let bind_bb = self.new_block(false);
+                let mut v_cold = Vec::new();
+                if cold_hint == Some(match_bb) {
+                    v_cold.push(bind_bb);
+                } else if cold_hint == Some(fail_bb) {
+                    v_cold.push(fail_bb);
+                }
+                self.terminate(
+                    TerminatorKind::SwitchInt {
+                        discr: Operand::Copy(tag_place),
+                        targets: vec![(*variant_idx as u128, bind_bb)],
+                        otherwise: fail_bb,
+                        cold_targets: v_cold,
+                    },
+                    span,
+                );
+                self.cur_bb = bind_bb;
+                let vfields = &self.hir.enums[*enum_id].variants[*variant_idx].fields;
+                for (fi, bind_opt) in bindings.iter().enumerate() {
+                    if let Some(hid) = bind_opt {
+                        let mid = self.mir_local(*hid);
+                        let fty = vfields[fi].1.clone();
+                        let mut src = place.clone();
+                        src.projection.push(PlaceElem::Downcast(*variant_idx));
+                        src.projection.push(PlaceElem::Field(fi));
+                        src.ty = fty.clone();
+                        let dst = Place::from_local(mid, fty);
+                        let op = self.operand_for_place(src);
+                        self.push_stmt(StatementKind::Assign(dst, Rvalue::Use(op)), span);
+                    }
+                }
+                self.terminate(TerminatorKind::Goto { target: match_bb }, span);
+                Ok(())
+            }
+            HirPattern::Tuple(sub_pats) => {
+                let Ty::Tuple(elem_tys) = &place.ty else {
+                    return Err(self.unsupported("Tuple pattern on non-Tuple scrutinee"));
+                };
+                if sub_pats.is_empty() {
+                    self.terminate(TerminatorKind::Goto { target: match_bb }, span);
+                    return Ok(());
+                }
+                for (i, sub) in sub_pats.iter().enumerate() {
+                    let is_last = i + 1 == sub_pats.len();
+                    let next_step_bb = if is_last { match_bb } else { self.new_block(false) };
+                    let mut elem_place = place.clone();
+                    elem_place.projection.push(PlaceElem::TupleIndex(i));
+                    elem_place.ty = elem_tys[i].clone();
+                    self.lower_pattern_test(sub, &elem_place, next_step_bb, fail_bb, None, span)?;
+                    if !is_last {
+                        self.cur_bb = next_step_bb;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_try(
+        &mut self,
+        inner: &HirExpr,
+        ok_variant: usize,
+        err_variant: usize,
+        ret_enum_id: usize,
+        is_result: bool,
+        ok_ty: &Ty,
+        span: Span,
+    ) -> Result<Option<Operand>, MirLowerError> {
+        let Ty::Enum(src_enum_id) = inner.ty else {
+            return Err(self.unsupported("`?` on non-enum expression"));
+        };
+        let src_place = self.materialize_place(inner)?;
+        let tag_tmp = self.new_temp(Ty::I32, span);
+        let tag_place = Place::from_local(tag_tmp, Ty::I32);
+        self.push_stmt(
+            StatementKind::Assign(tag_place.clone(), Rvalue::Discriminant(src_place.clone())),
+            span,
+        );
+
+        let ok_bb = self.new_block(false);
+        let err_bb = self.new_block(false);
+        let cont_bb = self.new_block(false);
+
+        self.terminate(
+            TerminatorKind::SwitchInt {
+                discr: Operand::Copy(tag_place),
+                targets: vec![(ok_variant as u128, ok_bb)],
+                otherwise: err_bb,
+                cold_targets: vec![err_bb],
+            },
+            span,
+        );
+
+        // Err / None early return
+        self.cur_bb = err_bb;
+        let ret_ty = self.locals[RETURN_PLACE.0 as usize].ty.clone();
+        let ret_place = Place::from_local(RETURN_PLACE, ret_ty);
+        let err_operands = if is_result && !self.hir.enums[src_enum_id].variants[err_variant].fields.is_empty() {
+            let err_fty = self.hir.enums[src_enum_id].variants[err_variant].fields[0].1.clone();
+            let mut err_src = src_place.clone();
+            err_src.projection.push(PlaceElem::Downcast(err_variant));
+            err_src.projection.push(PlaceElem::Field(0));
+            err_src.ty = err_fty;
+            vec![self.operand_for_place(err_src)]
+        } else {
+            Vec::new()
+        };
+        self.push_stmt(
+            StatementKind::Assign(
+                ret_place,
+                Rvalue::Aggregate {
+                    kind: AggregateKind::Enum {
+                        enum_id: ret_enum_id,
+                        variant_idx: err_variant,
+                    },
+                    operands: err_operands,
+                },
+            ),
+            span,
+        );
+        self.terminate(TerminatorKind::Return, span);
+
+        // Ok / Some unwrap
+        self.cur_bb = ok_bb;
+        let out_op = if *ok_ty == Ty::Unit
+            || self.hir.enums[src_enum_id].variants[ok_variant].fields.is_empty()
+        {
+            Operand::Const(MirConst::Unit)
+        } else {
+            let mut ok_src = src_place;
+            ok_src.projection.push(PlaceElem::Downcast(ok_variant));
+            ok_src.projection.push(PlaceElem::Field(0));
+            ok_src.ty = ok_ty.clone();
+            let out_tmp = self.new_temp(ok_ty.clone(), span);
+            let out_place = Place::from_local(out_tmp, ok_ty.clone());
+            let op = self.operand_for_place(ok_src);
+            self.push_stmt(StatementKind::Assign(out_place.clone(), Rvalue::Use(op)), span);
+            self.operand_for_place(out_place)
+        };
+        self.terminate(TerminatorKind::Goto { target: cont_bb }, span);
+
+        self.cur_bb = cont_bb;
+        Ok(Some(out_op))
     }
 }
 

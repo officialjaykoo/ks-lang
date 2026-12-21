@@ -237,6 +237,10 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                     format_operand(out, operand, hir);
                     let _ = write!(out, " {k} {}", to.display(&hir.structs, &hir.enums));
                 }
+                Rvalue::TryCast { operand, to, .. } => {
+                    format_operand(out, operand, hir);
+                    let _ = write!(out, " try_as {}", to.display(&hir.structs, &hir.enums));
+                }
                 Rvalue::Ref { place, mutable } => {
                     out.push_str(if *mutable { "&inout " } else { "&" });
                     format_place(out, place);
@@ -251,12 +255,36 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                     }
                     out.push(')');
                 }
+                Rvalue::Repeat { operand, len } => {
+                    out.push('[');
+                    format_operand(out, operand, hir);
+                    let _ = write!(out, "; {len}]");
+                }
+                Rvalue::Slice { base, start, end } => {
+                    match base {
+                        MirSliceBase::Place(p) => format_place(out, p),
+                        MirSliceBase::Operand(op) => format_operand(out, op, hir),
+                    }
+                    out.push('[');
+                    if let Some(s) = start {
+                        format_operand(out, s, hir);
+                    }
+                    out.push_str("..");
+                    if let Some(e) = end {
+                        format_operand(out, e, hir);
+                    }
+                    out.push(']');
+                }
                 Rvalue::Discriminant(p) => {
                     out.push_str("discriminant(");
                     format_place(out, p);
                     out.push(')');
                 }
             }
+        }
+        StatementKind::BindBorrow { local, place } => {
+            let _ = write!(out, "_{} = &borrow ", local.0);
+            format_place(out, place);
         }
         StatementKind::StorageLive(l) => {
             let _ = write!(out, "StorageLive(_{})", l.0);
