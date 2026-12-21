@@ -63,56 +63,28 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into())
             };
         }
-        // Float -> Int/Char (with saturating clamp for CastKind::Truncated)
+        // Float -> Int/Char (with UB-free LLVM saturating intrinsic for CastKind::Truncated)
         if from.is_float() && (to.is_int() || *to == Ty::Char) {
             let fv = v.into_float_value();
             let it = self.lower_ty(to).into_int_type();
             if kind == CastKind::Truncated {
                 let ft = fv.get_type();
-                let (min_f, max_f) = float_bounds_for_int(to);
-                let is_nan = self
+                let f_suffix = if *from == Ty::F32 { "f32" } else { "f64" };
+                let i_bits = to.int_bits().unwrap_or(32);
+                let op = if to.is_signed_int() { "fptosi" } else { "fptoui" };
+                let intr_name = format!("llvm.{op}.sat.i{i_bits}.{f_suffix}");
+                let intr = self.module.get_function(&intr_name).unwrap_or_else(|| {
+                    self.module
+                        .add_function(&intr_name, it.fn_type(&[ft.into()], false), None)
+                });
+                let res = self
                     .builder
-                    .build_float_compare(FloatPredicate::UNO, fv, fv, "isnan")
-                    .map_err(b_err)?;
-                let zero_f = ft.const_float(0.0);
-                let fv_no_nan = self
-                    .builder
-                    .build_select(is_nan, zero_f, fv, "no_nan")
+                    .build_call(intr, &[fv.into()], "fp2i.sat")
                     .map_err(b_err)?
-                    .into_float_value();
-                let lo_c = ft.const_float(min_f);
-                let hi_c = ft.const_float(max_f);
-                let below = self
-                    .builder
-                    .build_float_compare(FloatPredicate::OLT, fv_no_nan, lo_c, "below")
-                    .map_err(b_err)?;
-                let c1 = self
-                    .builder
-                    .build_select(below, lo_c, fv_no_nan, "cl_lo")
-                    .map_err(b_err)?
-                    .into_float_value();
-                let above = self
-                    .builder
-                    .build_float_compare(FloatPredicate::OGT, c1, hi_c, "above")
-                    .map_err(b_err)?;
-                let clamped = self
-                    .builder
-                    .build_select(above, hi_c, c1, "cl_hi")
-                    .map_err(b_err)?
-                    .into_float_value();
-                return if to.is_signed_int() {
-                    Ok(self
-                        .builder
-                        .build_float_to_signed_int(clamped, it, "fptosi")
-                        .map_err(b_err)?
-                        .into())
-                } else {
-                    Ok(self
-                        .builder
-                        .build_float_to_unsigned_int(clamped, it, "fptoui")
-                        .map_err(b_err)?
-                        .into())
-                };
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                return Ok(res);
             }
             return if to.is_signed_int() {
                 Ok(self
@@ -216,6 +188,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let not_sur = self.builder.build_or(lo_sur, hi_sur, "not_sur").map_err(b_err)?;
                 let a = self.builder.build_and(ge0, le_max, "c1").map_err(b_err)?;
                 self.builder.build_and(a, not_sur, "c_ok").map_err(b_err)?
+            } else if *to == Ty::U128 {
+                if inner.ty.is_signed_int() {
+                    self.builder
+                        .build_int_compare(IntPredicate::SGE, wide, i128_t.const_zero(), "ge0")
+                        .map_err(b_err)?
+                } else {
+                    self.ctx.bool_type().const_int(1, false)
+                }
             } else {
                 let (min_i, max_i) = int_bounds_i128(to);
                 let min_c = i128_const(self.ctx, min_i);
@@ -246,7 +226,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         } else if inner.ty.is_float() && to.is_int() {
             let fv = v.into_float_value();
             let ft = fv.get_type();
-            let (min_f, max_f) = float_bounds_for_int(to);
+            let (min_f, max_excl_f) = float_excl_bounds_for_int(to);
             let ord = self
                 .builder
                 .build_float_compare(FloatPredicate::ORD, fv, fv, "ord")
@@ -255,12 +235,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .builder
                 .build_float_compare(FloatPredicate::OGE, fv, ft.const_float(min_f), "fge")
                 .map_err(b_err)?;
-            let le = self
+            let lt = self
                 .builder
-                .build_float_compare(FloatPredicate::OLE, fv, ft.const_float(max_f), "fle")
+                .build_float_compare(FloatPredicate::OLT, fv, ft.const_float(max_excl_f), "flt")
                 .map_err(b_err)?;
             let a = self.builder.build_and(ord, ge, "fa").map_err(b_err)?;
-            self.builder.build_and(a, le, "f_ok").map_err(b_err)?
+            self.builder.build_and(a, lt, "f_ok").map_err(b_err)?
         } else {
             self.ctx.bool_type().const_int(1, false)
         };
@@ -751,18 +731,23 @@ fn int_bounds_i128(ty: &Ty) -> (i128, i128) {
     }
 }
 
-fn float_bounds_for_int(ty: &Ty) -> (f64, f64) {
+/// Exact power-of-two `(min_inclusive, max_exclusive)` bounds for float-to-int `try_to_*`.
+/// Using strict `fv < max_exclusive` avoids IEEE 754 round-up UB where `MAX as f64 == 2^N`.
+fn float_excl_bounds_for_int(ty: &Ty) -> (f64, f64) {
     match ty {
-        Ty::I8 => (i8::MIN as f64, i8::MAX as f64),
-        Ty::I16 => (i16::MIN as f64, i16::MAX as f64),
-        Ty::I32 => (i32::MIN as f64, i32::MAX as f64),
-        Ty::I64 | Ty::Isize => (i64::MIN as f64, i64::MAX as f64),
-        Ty::I128 => (i128::MIN as f64, i128::MAX as f64),
-        Ty::U8 => (0.0, u8::MAX as f64),
-        Ty::U16 => (0.0, u16::MAX as f64),
-        Ty::U32 | Ty::Char => (0.0, u32::MAX as f64),
-        Ty::U64 | Ty::Usize => (0.0, u64::MAX as f64),
-        Ty::U128 => (0.0, u128::MAX as f64),
+        Ty::I8 => (-128.0, 128.0),
+        Ty::I16 => (-32768.0, 32768.0),
+        Ty::I32 => (-2147483648.0, 2147483648.0),
+        Ty::I64 | Ty::Isize => (-9223372036854775808.0, 9223372036854775808.0),
+        Ty::I128 => (
+            -170141183460469231731687303715884105728.0,
+            170141183460469231731687303715884105728.0,
+        ),
+        Ty::U8 => (0.0, 256.0),
+        Ty::U16 => (0.0, 65536.0),
+        Ty::U32 | Ty::Char => (0.0, 4294967296.0),
+        Ty::U64 | Ty::Usize => (0.0, 18446744073709551616.0),
+        Ty::U128 => (0.0, 340282366920938463463374607431768211456.0),
         _ => (0.0, 0.0),
     }
 }
