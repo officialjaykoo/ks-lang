@@ -3,7 +3,7 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue};
 use inkwell::AddressSpace;
 
-use ks_sema::{Builtin, HirArg, HirExpr, Ty};
+use ks_sema::{Builtin, HirExpr, Ty};
 use ks_syntax::ParamConv;
 
 use super::{b_err, Lowerer};
@@ -90,12 +90,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn lower_pool_builtin(
         &mut self,
         builtin: &Builtin,
-        args: &'a [HirArg],
+        args: super::BuiltinArgs<'a, '_, 'ctx>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         match builtin {
             Builtin::ParSetThreads => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let n = self.lower_expr(e)?.unwrap();
+                let n = self.eval_builtin_val(args, 0)?;
                 self.builder
                     .build_call(self.pool_fns.set_threads, &[n.into()], "")
                     .map_err(b_err)?;
@@ -116,8 +115,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(c.try_as_basic_value().basic())
             }
             Builtin::TaskGroupWait => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap();
+                let v = self.eval_builtin_val(args, 0)?;
                 self.builder
                     .build_call(self.pool_fns.tg_wait, &[v.into()], "")
                     .map_err(b_err)?;

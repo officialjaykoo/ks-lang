@@ -72,6 +72,7 @@ pub struct LocalDecl {
 
 #[derive(Debug, Clone)]
 pub struct BasicBlockData {
+    pub label: Option<&'static str>,
     pub statements: Vec<Statement>,
     pub terminator: Option<Terminator>,
     pub is_cleanup: bool,
@@ -80,6 +81,7 @@ pub struct BasicBlockData {
 impl BasicBlockData {
     pub fn new(is_cleanup: bool) -> Self {
         Self {
+            label: None,
             statements: Vec::new(),
             terminator: None,
             is_cleanup,
@@ -151,6 +153,13 @@ pub enum MirSliceBase {
     Operand(Operand),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckedU64Op {
+    Add,
+    Sub,
+    Mul,
+}
+
 #[derive(Debug, Clone)]
 pub enum Rvalue {
     Use(Operand),
@@ -208,6 +217,12 @@ pub enum Rvalue {
         elem: Ty,
         len: usize,
     },
+    CheckedU64Op {
+        op: CheckedU64Op,
+        lhs: Operand,
+        rhs: Operand,
+    },
+    ContainerLen(Place),
 }
 
 #[derive(Debug, Clone)]

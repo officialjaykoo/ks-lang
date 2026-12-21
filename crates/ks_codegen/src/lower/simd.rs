@@ -12,7 +12,7 @@ use inkwell::values::{
     ArrayValue, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue, VectorValue,
 };
 use inkwell::{AddressSpace, IntPredicate};
-use ks_sema::{Builtin, HirArg};
+use ks_sema::Builtin;
 
 use crate::CodegenError;
 
@@ -243,14 +243,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     fn lower_arg_vec(
         &mut self,
-        arg: &'a HirArg,
+        args: super::BuiltinArgs<'a, '_, 'ctx>,
+        idx: usize,
         elem_ty: IntType<'ctx>,
         lanes: u32,
     ) -> Result<VectorValue<'ctx>, CodegenError> {
-        let HirArg::Value(e) = arg else {
-            unreachable!();
-        };
-        let arr = self.lower_expr(e)?.unwrap().into_array_value();
+        let arr = self.eval_builtin_val(args, idx)?.into_array_value();
         self.array_to_vec(arr, elem_ty, lanes)
     }
 
@@ -265,7 +263,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn lower_simd_builtin(
         &mut self,
         builtin: &Builtin,
-        args: &'a [HirArg],
+        args: super::BuiltinArgs<'a, '_, 'ctx>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let i32_t = self.ctx.i32_type();
         let i64_t = self.ctx.i64_type();
@@ -280,10 +278,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 return Ok(Some(v.into()));
             }
             Builtin::PopcntU32 => {
-                let HirArg::Value(x_e) = &args[0] else {
-                    unreachable!();
-                };
-                let x = self.lower_expr(x_e)?.unwrap().into_int_value();
+                let x = self.eval_builtin_val(args, 0)?.into_int_value();
                 let ctpop = self.get_or_declare_ctpop_i32();
                 let res = self
                     .builder
@@ -339,10 +334,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         match builtin {
             // Unaligned 256-bit loads
             Builtin::SimdLoadU64x4 | Builtin::SimdLoadI64x4 => {
-                let HirArg::Value(p_e) = &args[0] else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
                 let ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "simd.lp")
@@ -356,10 +348,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(arr.into()))
             }
             Builtin::SimdLoadU32x8 | Builtin::SimdLoadI32x8 => {
-                let HirArg::Value(p_e) = &args[0] else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
                 let ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "simd.lp")
@@ -375,11 +364,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
             // Unaligned 256-bit stores
             Builtin::SimdStoreU64x4 | Builtin::SimdStoreI64x4 => {
-                let HirArg::Value(p_e) = &args[0] else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let vec = self.lower_arg_vec(&args[1], i64_t, 4)?;
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let vec = self.lower_arg_vec(args, 1, i64_t, 4)?;
                 let ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "simd.sp")
@@ -389,11 +375,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::SimdStoreU32x8 | Builtin::SimdStoreI32x8 => {
-                let HirArg::Value(p_e) = &args[0] else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let vec = self.lower_arg_vec(&args[1], i32_t, 8)?;
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let vec = self.lower_arg_vec(args, 1, i32_t, 8)?;
                 let ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "simd.sp")
@@ -405,10 +388,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
             // Broadcast (splat)
             Builtin::SimdSplatU64x4 | Builtin::SimdSplatI64x4 => {
-                let HirArg::Value(x_e) = &args[0] else {
-                    unreachable!();
-                };
-                let x = self.lower_expr(x_e)?.unwrap().into_int_value();
+                let x = self.eval_builtin_val(args, 0)?.into_int_value();
                 let vty = i64_t.vec_type(4);
                 let ins = self
                     .builder
@@ -422,10 +402,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(arr.into()))
             }
             Builtin::SimdSplatU32x8 | Builtin::SimdSplatI32x8 => {
-                let HirArg::Value(x_e) = &args[0] else {
-                    unreachable!();
-                };
-                let x = self.lower_expr(x_e)?.unwrap().into_int_value();
+                let x = self.eval_builtin_val(args, 0)?.into_int_value();
                 let vty = i32_t.vec_type(8);
                 let ins = self
                     .builder
@@ -446,8 +423,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 } else {
                     IntPredicate::SLT
                 };
-                let a = self.lower_arg_vec(&args[0], i64_t, 4)?;
-                let b = self.lower_arg_vec(&args[1], i64_t, 4)?;
+                let a = self.lower_arg_vec(args, 0, i64_t, 4)?;
+                let b = self.lower_arg_vec(args, 1, i64_t, 4)?;
                 let cmp = self
                     .builder
                     .build_int_compare(pred, a, b, "simd.lt")
@@ -465,8 +442,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 } else {
                     IntPredicate::SLT
                 };
-                let a = self.lower_arg_vec(&args[0], i32_t, 8)?;
-                let b = self.lower_arg_vec(&args[1], i32_t, 8)?;
+                let a = self.lower_arg_vec(args, 0, i32_t, 8)?;
+                let b = self.lower_arg_vec(args, 1, i32_t, 8)?;
                 let cmp = self
                     .builder
                     .build_int_compare(pred, a, b, "simd.lt")
@@ -481,9 +458,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
             // Blend / select: sign bit of `mask` picks `b_true` (1) or `a_false` (0)
             Builtin::SimdBlendU64x4 | Builtin::SimdBlendI64x4 => {
-                let mask = self.lower_arg_vec(&args[0], i64_t, 4)?;
-                let a_false = self.lower_arg_vec(&args[1], i64_t, 4)?;
-                let b_true = self.lower_arg_vec(&args[2], i64_t, 4)?;
+                let mask = self.lower_arg_vec(args, 0, i64_t, 4)?;
+                let a_false = self.lower_arg_vec(args, 1, i64_t, 4)?;
+                let b_true = self.lower_arg_vec(args, 2, i64_t, 4)?;
                 let cond = self
                     .builder
                     .build_int_compare(IntPredicate::SLT, mask, i64_t.vec_type(4).const_zero(), "simd.msb")
@@ -497,9 +474,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(arr.into()))
             }
             Builtin::SimdBlendU32x8 | Builtin::SimdBlendI32x8 => {
-                let mask = self.lower_arg_vec(&args[0], i32_t, 8)?;
-                let a_false = self.lower_arg_vec(&args[1], i32_t, 8)?;
-                let b_true = self.lower_arg_vec(&args[2], i32_t, 8)?;
+                let mask = self.lower_arg_vec(args, 0, i32_t, 8)?;
+                let a_false = self.lower_arg_vec(args, 1, i32_t, 8)?;
+                let b_true = self.lower_arg_vec(args, 2, i32_t, 8)?;
                 let cond = self
                     .builder
                     .build_int_compare(IntPredicate::SLT, mask, i32_t.vec_type(8).const_zero(), "simd.msb")
@@ -525,8 +502,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Builtin::SimdMaxI64x4 => IntPredicate::SGT,
                     _ => unreachable!(),
                 };
-                let a = self.lower_arg_vec(&args[0], i64_t, 4)?;
-                let b = self.lower_arg_vec(&args[1], i64_t, 4)?;
+                let a = self.lower_arg_vec(args, 0, i64_t, 4)?;
+                let b = self.lower_arg_vec(args, 1, i64_t, 4)?;
                 let cond = self
                     .builder
                     .build_int_compare(pred, a, b, "simd.mm")
@@ -550,8 +527,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Builtin::SimdMaxI32x8 => IntPredicate::SGT,
                     _ => unreachable!(),
                 };
-                let a = self.lower_arg_vec(&args[0], i32_t, 8)?;
-                let b = self.lower_arg_vec(&args[1], i32_t, 8)?;
+                let a = self.lower_arg_vec(args, 0, i32_t, 8)?;
+                let b = self.lower_arg_vec(args, 1, i32_t, 8)?;
                 let cond = self
                     .builder
                     .build_int_compare(pred, a, b, "simd.mm")
@@ -567,7 +544,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
             // Movemask (MSB of each lane -> bitmask in u32) via vmovmskpd / vmovmskps
             Builtin::SimdMovemaskU64x4 | Builtin::SimdMovemaskI64x4 => {
-                let mask = self.lower_arg_vec(&args[0], i64_t, 4)?;
+                let mask = self.lower_arg_vec(args, 0, i64_t, 4)?;
                 let v4f64 = self.ctx.f64_type().vec_type(4);
                 let as_f64 = self
                     .builder
@@ -584,7 +561,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(m32))
             }
             Builtin::SimdMovemaskU32x8 | Builtin::SimdMovemaskI32x8 => {
-                let mask = self.lower_arg_vec(&args[0], i32_t, 8)?;
+                let mask = self.lower_arg_vec(args, 0, i32_t, 8)?;
                 let v8f32 = self.ctx.f32_type().vec_type(8);
                 let as_f32 = self
                     .builder
@@ -603,8 +580,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
             // Variable permute by index vector via AVX2 `vpermd` (`llvm.x86.avx2.permd`)
             Builtin::SimdPermuteU64x4 | Builtin::SimdPermuteI64x4 => {
-                let v = self.lower_arg_vec(&args[0], i64_t, 4)?;
-                let idx4 = self.lower_arg_vec(&args[1], i32_t, 4)?;
+                let v = self.lower_arg_vec(args, 0, i64_t, 4)?;
+                let idx4 = self.lower_arg_vec(args, 1, i32_t, 4)?;
                 let one4 = VectorType::const_vector(&[
                     i32_t.const_int(1, false),
                     i32_t.const_int(1, false),
@@ -656,8 +633,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(arr.into()))
             }
             Builtin::SimdPermuteU32x8 | Builtin::SimdPermuteI32x8 => {
-                let v = self.lower_arg_vec(&args[0], i32_t, 8)?;
-                let idx = self.lower_arg_vec(&args[1], i32_t, 8)?;
+                let v = self.lower_arg_vec(args, 0, i32_t, 8)?;
+                let idx = self.lower_arg_vec(args, 1, i32_t, 8)?;
                 let permd = self.get_or_declare_avx2_permd();
                 let perm = self
                     .builder
@@ -680,10 +657,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     builtin,
                     Builtin::SimdCompressStoreRightU64x4 | Builtin::SimdCompressStoreRightI64x4
                 );
-                let (HirArg::Value(p_e), HirArg::Value(m_e)) = (&args[0], &args[2]) else {
-                    unreachable!();
-                };
-                let raw_addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let raw_addr = self.eval_builtin_val(args, 0)?.into_int_value();
                 let addr = if is_right {
                     self.builder
                         .build_int_sub(raw_addr, i64_t.const_int(32, false), "cs64.raddr")
@@ -691,8 +665,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 } else {
                     raw_addr
                 };
-                let v = self.lower_arg_vec(&args[1], i64_t, 4)?;
-                let mask = self.lower_expr(m_e)?.unwrap().into_int_value();
+                let v = self.lower_arg_vec(args, 1, i64_t, 4)?;
+                let mask = self.eval_builtin_val(args, 2)?.into_int_value();
                 let m4 = self
                     .builder
                     .build_and(mask, i32_t.const_int(0xF, false), "cs64.m4")
@@ -765,10 +739,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     builtin,
                     Builtin::SimdCompressStoreRightU32x8 | Builtin::SimdCompressStoreRightI32x8
                 );
-                let (HirArg::Value(p_e), HirArg::Value(m_e)) = (&args[0], &args[2]) else {
-                    unreachable!();
-                };
-                let raw_addr = self.lower_expr(p_e)?.unwrap().into_int_value();
+                let raw_addr = self.eval_builtin_val(args, 0)?.into_int_value();
                 let addr = if is_right {
                     self.builder
                         .build_int_sub(raw_addr, i64_t.const_int(32, false), "cs32.raddr")
@@ -776,8 +747,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 } else {
                     raw_addr
                 };
-                let v = self.lower_arg_vec(&args[1], i32_t, 8)?;
-                let mask = self.lower_expr(m_e)?.unwrap().into_int_value();
+                let v = self.lower_arg_vec(args, 1, i32_t, 8)?;
+                let mask = self.eval_builtin_val(args, 2)?.into_int_value();
                 let m8 = self
                     .builder
                     .build_and(mask, i32_t.const_int(0xFF, false), "cs32.m8")

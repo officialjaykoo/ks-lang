@@ -157,6 +157,13 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                                 check_operand(&mut errors, bb, op);
                             }
                         }
+                        Rvalue::CheckedU64Op { lhs, rhs, .. } => {
+                            check_operand(&mut errors, bb, lhs);
+                            check_operand(&mut errors, bb, rhs);
+                        }
+                        Rvalue::ContainerLen(place) => {
+                            check_place(&mut errors, bb, place);
+                        }
                     }
                 }
                 StatementKind::BindBorrow { local, place } => {

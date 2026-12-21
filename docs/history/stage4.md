@@ -2,6 +2,17 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-21: Pre-4.1 Priority 2 — MIR (`ks_mir`) complete & default codegen cutover
+- Built `crates/ks_mir` (CFG IR, verifier, `--emit-mir` pretty-printer, `BoundsEnv` + RyuJIT-style outermost-nest loop cloning) and `crates/ks_codegen/src/lower/mir.rs` across 6 stages:
+  - Stage 1 (`mir_stage1.rs`): scalars, control flow, loops, `inout`, short-circuit `&&`/`||`, `@fast_math`, `cold_path()`.
+  - Stage 2 (`mir_stage2.rs`): aggregates, `match`, `?`, `try_to_*`, slicing, `BindBorrow`, `sret` vs 16 B register returns.
+  - Stage 3 (`mir_stage3.rs`): ownership, moves, partial moves, drop flags, `defer`/`errdefer`, `alloc_count`/`dealloc_count`.
+  - Stage 4 (`mir_stage4.rs`): closures, `Box[fn]`, iterators, `List__*` indexing, `Region`/`Pool`, `Rc`/`Arc`, threads, `Mutex`/`RwLock`.
+  - Stage 5 (`mir_stage5.rs`): `Simd`/`Mask`, `@soa` (`PlaceElem::SoaField` + whole-element gather/scatter), `vector for`, `par for` + `reduce`, `@multiversion`, MIR bounds-check elimination, and `!alias.scope`/`!noalias`.
+  - Stage 6-A..D: connected all remaining prelude/stdlib builtins via shared `BuiltinArgs` (**0 `Unlowered` functions** across the entire compiled module), ported full `BoundsEnv` + loop-nest versioning into `ks_mir/src/bounds.rs`, switched default `ksc`/`ks_codegen` codegen to MIR, fixed all workspace edge cases (drop hoisting for f-string `MoveLocal` blocks, `Tuple` pattern wildcard drops, `__for_item` scrutinee drop-flag clearing, `is_param_ptr` slice-loop `Let` stores, shared `mir.ret` scalarized register returns, `VectorFor` `vf_counter` reset across cloned fast/slow loops).
+- Verified `cargo test --workspace -j 1` 100% green and `ir-ab.ps1 -Base pre-mir-baseline` across all 17 benchmarks (0 `vector.memcheck`, all hot-loop SIMD vectorization and `llvm.trap` counts preserved).
+- Removed legacy HIR `lower_fn`/`lower_fn_with_name` paths and `--no-mir` fallback; synced `docs/HANDOFF.md`, `docs/TESTS.md`, `docs/DESIGN.md`, and `docs/history/stage4.md`.
+
 ## 2026-12-21: Pre-4.1 Priority 1 — Per-feature code review complete (pre-MIR baseline)
 - Audited the entire compiler and stdlib across 13 feature chunks plus 2 deep-dives (`@soa` and SIMD/Radix sort) to establish a bug-free safety net before MIR migration:
   - Chunks 1–7: moves/drops/partial moves (`review_moves_drops.rs`), bounds-check elim/`vector for` (`review_bounds_vec_for.rs`), containers/sort (`review_containers_sort.rs`), enums/match/`?` (`review_enums_match_try.rs`), generics/traits/comptime (`review_generics_traits_comptime.rs`), `Region`/`Pool`/`Rc`/`Arc`/`unsafe`/FFI (`review_handles_unsafe.rs`), threads/locks/`par for`/`task_group` (`review_threads_par.rs`).

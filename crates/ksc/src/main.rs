@@ -401,7 +401,6 @@ fn compile_file(
     why_slow: ks_codegen::WhySlowMode,
     why_slow_json: Option<&Path>,
     target_cpu: ks_codegen::TargetCpu,
-    use_mir: bool,
     error_format: ErrorFormat,
     link_opts: &LinkOpts,
 ) -> Result<Vec<(String, String, usize)>, String> {
@@ -471,24 +470,18 @@ fn compile_file(
     } else {
         ks_codegen::WhySlowMode::OFF
     };
-    let enable_mir = use_mir || env::var_os("KS_MIR").is_some_and(|v| v == "1");
-    let mir_mod = if enable_mir {
-        let m = ks_mir::lower_module(&hir);
-        if let Err(errs) = ks_mir::verify_module(&m) {
-            let msg = errs
-                .into_iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            return Err(msg);
-        }
-        Some(m)
-    } else {
-        None
-    };
+    let mir_mod = ks_mir::lower_module(&hir);
+    if let Err(errs) = ks_mir::verify_module(&mir_mod) {
+        let msg = errs
+            .into_iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(msg);
+    }
     let output = ks_codegen::emit_module_with_mir(
         &hir,
-        mir_mod.as_ref(),
+        &mir_mod,
         mod_name,
         &obj,
         test_mode,
@@ -562,7 +555,6 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut why_slow = ks_codegen::WhySlowMode::OFF;
     let mut why_slow_json: Option<PathBuf> = None;
     let mut target_cpu = ks_codegen::TargetCpu::Native;
-    let mut use_mir = false;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
@@ -574,7 +566,7 @@ fn build(args: &[String]) -> Result<(), String> {
             "-g" => debug = ks_codegen::DebugInfoLevel::Full,
             "-g1" => debug = ks_codegen::DebugInfoLevel::LinesOnly,
             "--emit-llvm" => emit_llvm = true,
-            "--mir" => use_mir = true,
+            "--mir" => {},
             "--count-allocs" => count_allocs = true,
             "--no-sort-dispatch" => sort_dispatch = false,
             "--time-report" => time_report = true,
@@ -631,7 +623,6 @@ fn build(args: &[String]) -> Result<(), String> {
         why_slow,
         why_slow_json.as_deref(),
         target_cpu,
-        use_mir,
         error_format,
         &link_opts,
     )?;
@@ -647,7 +638,6 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut why_slow = ks_codegen::WhySlowMode::OFF;
     let mut why_slow_json: Option<PathBuf> = None;
     let mut target_cpu = ks_codegen::TargetCpu::Native;
-    let mut use_mir = false;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut prog_args: Vec<String> = Vec::new();
@@ -662,6 +652,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             && !arg.starts_with("-l")
             && arg != "-g"
             && arg != "-g1"
+            && arg != "--mir"
             && arg != "--count-allocs"
             && arg != "--no-sort-dispatch"
             && arg != "--time-report"
@@ -683,9 +674,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             "-g1" => {
                 debug = ks_codegen::DebugInfoLevel::LinesOnly;
             }
-            "--mir" => {
-                use_mir = true;
-            }
+            "--mir" => {}
             "--count-allocs" => {
                 count_allocs = true;
             }
@@ -760,7 +749,6 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
         why_slow,
         why_slow_json.as_deref(),
         target_cpu,
-        use_mir,
         error_format,
         &link_opts,
     )?;
@@ -781,7 +769,6 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let mut time_report = false;
     let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut target_cpu = ks_codegen::TargetCpu::Native;
-    let mut use_mir = false;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
@@ -791,7 +778,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
             "-l" => link_opts.libs.push(it.next().ok_or("`-l` needs a library name")?.clone()),
             "-g" => debug = ks_codegen::DebugInfoLevel::Full,
             "-g1" => debug = ks_codegen::DebugInfoLevel::LinesOnly,
-            "--mir" => use_mir = true,
+            "--mir" => {},
             "--time-report" => time_report = true,
             "--target-cpu" => {
                 let v = it.next().ok_or("`--target-cpu` needs a value")?;
@@ -834,7 +821,6 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
         ks_codegen::WhySlowMode::OFF,
         None,
         target_cpu,
-        use_mir,
         error_format,
         &link_opts,
     )?;

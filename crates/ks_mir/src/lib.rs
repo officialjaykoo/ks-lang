@@ -2,6 +2,7 @@
 //!
 //! Sits between `ks_sema` (`HirModule`) and `ks_codegen` (LLVM IR) with zero LLVM dependency.
 
+pub mod bounds;
 pub mod ir;
 pub mod lower;
 pub mod pretty;

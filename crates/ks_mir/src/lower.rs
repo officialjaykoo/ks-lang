@@ -5,8 +5,13 @@ use ks_sema::{
     AssignDrop, Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirMatchArm,
     HirModule, HirPattern, HirPlace, HirPlaceKind, HirStmt, RcAccessKind, Ty,
 };
-use ks_syntax::{AssignOp, BinOp, ParamConv, Span};
+use ks_syntax::{AssignOp, BinOp, ParamConv, Span, UnaryOp};
 
+use crate::bounds::{
+    collect_block_invalidations, collect_expr_invalidations, collect_nest_version_plan,
+    count_block_nodes, BoundsEnv, IndexExpr, Invalidations, NestVersionPlan,
+    MAX_VERSION_BODY_NODES,
+};
 use crate::ir::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,14 +95,9 @@ struct MirBuilder<'a> {
     scope_stack: Vec<MirScopeFrame<'a>>,
     /// Pre-order counter of `HirExprKind::VectorFor` nodes in this function.
     vf_counter: usize,
-    /// Active canonical `for var in 0..bound` ranges for MIR bounds-check elimination.
-    for_bounds: Vec<(LocalId, ForBound)>,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum ForBound {
-    ConstLen(usize),
-    ContainerLen(LocalId),
+    /// Flow-sensitive proven bounds environment (SPEC §7) and outermost `usize` `for` nest depth.
+    bounds_env: BoundsEnv,
+    usize_for_depth: usize,
 }
 
 impl<'a> MirBuilder<'a> {
@@ -180,7 +180,8 @@ impl<'a> MirBuilder<'a> {
             loop_stack: Vec::new(),
             scope_stack: Vec::new(),
             vf_counter: 0,
-            for_bounds: Vec::new(),
+            bounds_env: BoundsEnv::default(),
+            usize_for_depth: 0,
         }
     }
 
@@ -210,6 +211,14 @@ impl<'a> MirBuilder<'a> {
     fn new_block(&mut self, is_cleanup: bool) -> BasicBlockId {
         let id = BasicBlockId(self.blocks.len() as u32);
         self.blocks.push(BasicBlockData::new(is_cleanup));
+        id
+    }
+
+    fn new_labeled_block(&mut self, label: &'static str) -> BasicBlockId {
+        let id = BasicBlockId(self.blocks.len() as u32);
+        let mut bb = BasicBlockData::new(false);
+        bb.label = Some(label);
+        self.blocks.push(bb);
         id
     }
 
@@ -635,8 +644,9 @@ impl<'a> MirBuilder<'a> {
             None
         };
 
-        // If a non-fn block returns a live temporary that needs drop, hoist its DropTemp to the
-        // parent scope so this block's cleanup does not prematurely drop the returned value.
+        // If a non-fn block returns a moved temporary or local (e.g. `move __fstr_buf` from an
+        // f-string block) that needs drop, hoist its drop ownership to the parent scope so this
+        // block neither prematurely drops nor leaks it when the caller only borrows it.
         if !is_fn_body
             && !self.is_terminated()
             && let Some(Operand::Move(ref p)) = val
@@ -651,6 +661,20 @@ impl<'a> MirBuilder<'a> {
                 .rposition(|c| matches!(c, MirCleanup::DropTemp(id) if *id == tmp_id))
             {
                 frame.cleanups.remove(pos);
+                if depth > 0 {
+                    self.scope_stack[depth - 1]
+                        .cleanups
+                        .push(MirCleanup::DropTemp(tmp_id));
+                }
+            } else if let Some(pos) = frame
+                .cleanups
+                .iter()
+                .rposition(|c| matches!(c, MirCleanup::DropLocal(_, id) if *id == tmp_id))
+            {
+                frame.cleanups.remove(pos);
+                // `MoveLocal` cleared the drop flag; re-arm it under the parent scope so an
+                // unconsumed borrower (like `f"...".as_str()`) drops it at statement end.
+                self.set_drop_flag(tmp_id, true, self.fn_span);
                 if depth > 0 {
                     self.scope_stack[depth - 1]
                         .cleanups
@@ -695,7 +719,11 @@ impl<'a> MirBuilder<'a> {
         match stmt {
             HirStmt::Let { local_id, value } => {
                 let dst_id = self.mir_local(*local_id);
-                let dst_ty = self.locals[dst_id.0 as usize].ty.clone();
+                let dst_ty = if self.locals[dst_id.0 as usize].is_param_ptr {
+                    value.ty.clone()
+                } else {
+                    self.locals[dst_id.0 as usize].ty.clone()
+                };
                 let dst = Place::from_local(dst_id, dst_ty);
                 let stmt_depth = self.scope_stack.len();
                 self.scope_stack.push(MirScopeFrame {
@@ -725,6 +753,7 @@ impl<'a> MirBuilder<'a> {
                         frame.cleanups.push(MirCleanup::DropLocal(*local_id, dst_id));
                     }
                 }
+                self.bounds_env.record_let_binding(*local_id, value, self.hir);
                 Ok(())
             }
             HirStmt::Assign {
@@ -803,6 +832,7 @@ impl<'a> MirBuilder<'a> {
                         self.push_stmt(StatementKind::Assign(dst, rv), target.span);
                     }
                 }
+                self.bounds_env.invalidate_place_mutation(target);
                 if !self.is_terminated() {
                     self.emit_cleanups_from(stmt_depth, None, &[], value.span)?;
                 }
@@ -815,7 +845,20 @@ impl<'a> MirBuilder<'a> {
                     is_loop_body: false,
                     cleanups: Vec::new(),
                 });
-                let _ = self.lower_expr(e)?;
+                let val_opt = self.lower_expr(e)?;
+                if let Some(Operand::Move(p)) = val_opt
+                    && !self.is_terminated()
+                    && self.hir.ty_needs_drop(&p.ty)
+                {
+                    let already_queued = p.projection.is_empty()
+                        && self.scope_stack[stmt_depth]
+                            .cleanups
+                            .iter()
+                            .any(|c| matches!(c, MirCleanup::DropTemp(id) if *id == p.local));
+                    if !already_queued {
+                        self.emit_drop_place_uncond(p, e.span);
+                    }
+                }
                 if !self.is_terminated() {
                     self.emit_cleanups_from(stmt_depth, None, &[], e.span)?;
                 }
@@ -823,6 +866,11 @@ impl<'a> MirBuilder<'a> {
                 Ok(())
             }
             HirStmt::While { cond, body } => {
+                let mut loop_inv = collect_block_invalidations(body);
+                collect_expr_invalidations(cond, &mut loop_inv);
+                let pre_env = self.bounds_env.clone();
+                self.bounds_env.apply_invalidations(&loop_inv);
+
                 let cond_bb = self.new_block(false);
                 let body_bb = self.new_block(false);
                 let exit_bb = self.new_block(false);
@@ -854,6 +902,7 @@ impl<'a> MirBuilder<'a> {
                 }
 
                 self.cur_bb = body_bb;
+                self.bounds_env.apply_cond_facts(cond, true, self.hir);
                 self.loop_stack.push(LoopTarget {
                     break_bb: exit_bb,
                     continue_bb: cond_bb,
@@ -864,9 +913,15 @@ impl<'a> MirBuilder<'a> {
                     self.terminate(TerminatorKind::Goto { target: cond_bb }, cond.span);
                 }
                 self.cur_bb = exit_bb;
+                self.bounds_env = pre_env;
+                self.bounds_env.apply_invalidations(&loop_inv);
                 Ok(())
             }
             HirStmt::Loop { body } => {
+                let body_inv = collect_block_invalidations(body);
+                let pre_env = self.bounds_env.clone();
+                self.bounds_env.apply_invalidations(&body_inv);
+
                 let body_bb = self.new_block(false);
                 let exit_bb = self.new_block(false);
                 self.terminate(TerminatorKind::Goto { target: body_bb }, self.fn_span);
@@ -882,6 +937,8 @@ impl<'a> MirBuilder<'a> {
                     self.terminate(TerminatorKind::Goto { target: body_bb }, self.fn_span);
                 }
                 self.cur_bb = exit_bb;
+                self.bounds_env = pre_env;
+                self.bounds_env.apply_invalidations(&body_inv);
                 Ok(())
             }
             HirStmt::For {
@@ -892,7 +949,6 @@ impl<'a> MirBuilder<'a> {
             } => {
                 let var_id = self.mir_local(*var_local);
                 let var_ty = self.locals[var_id.0 as usize].ty.clone();
-                let var_place = Place::from_local(var_id, var_ty.clone());
 
                 let start_op = self
                     .lower_expr(start)?
@@ -900,10 +956,12 @@ impl<'a> MirBuilder<'a> {
                 let end_op = self
                     .lower_expr(end)?
                     .ok_or_else(|| self.unsupported("diverging `for` end expression"))?;
-                let end_tmp = self.new_temp(var_ty.clone(), end.span);
+                let start_tmp = self.new_raw_temp(var_ty.clone(), start.span);
+                let start_place = Place::from_local(start_tmp, var_ty.clone());
+                let end_tmp = self.new_raw_temp(var_ty.clone(), end.span);
                 let end_place = Place::from_local(end_tmp, var_ty.clone());
                 self.push_stmt(
-                    StatementKind::Assign(var_place.clone(), Rvalue::Use(start_op)),
+                    StatementKind::Assign(start_place.clone(), Rvalue::Use(start_op)),
                     start.span,
                 );
                 self.push_stmt(
@@ -911,101 +969,114 @@ impl<'a> MirBuilder<'a> {
                     end.span,
                 );
 
-                let cond_bb = self.new_block(false);
-                let body_bb = self.new_block(false);
-                let step_bb = self.new_block(false);
-                let exit_bb = self.new_block(false);
+                let body_inv = collect_block_invalidations(body);
+                let pre_env = self.bounds_env.clone();
+                self.bounds_env.apply_invalidations(&body_inv);
+                self.bounds_env
+                    .record_for_bound(*var_local, start, end, &body_inv, self.hir);
 
-                self.terminate(TerminatorKind::Goto { target: cond_bb }, start.span);
-
-                self.cur_bb = cond_bb;
-                let cmp_tmp = self.new_raw_temp(Ty::Bool, start.span);
-                let cmp_place = Place::from_local(cmp_tmp, Ty::Bool);
-                self.push_stmt(
-                    StatementKind::Assign(
-                        cmp_place.clone(),
-                        Rvalue::BinaryOp {
-                            op: BinOp::Lt,
-                            lhs: Operand::Copy(var_place.clone()),
-                            rhs: Operand::Copy(end_place),
-                            relaxed: false,
-                        },
-                    ),
-                    start.span,
-                );
-                self.terminate(
-                    TerminatorKind::SwitchInt {
-                        discr: Operand::Copy(cmp_place),
-                        targets: vec![(1, body_bb)],
-                        otherwise: exit_bb,
-                        cold_targets: Vec::new(),
-                    },
-                    start.span,
-                );
-
-                self.cur_bb = body_bb;
-                let pushed_bound = if expr_is_zero(start) {
-                    if let Some(n) = expr_const_usize(end) {
-                        self.for_bounds.push((var_id, ForBound::ConstLen(n)));
-                        true
-                    } else if let Some(cid) = expr_container_len_local(end, self.hir)
-                        && !block_mutates_local_len(body, cid)
-                    {
-                        let c_mid = self.mir_local(cid);
-                        self.for_bounds.push((var_id, ForBound::ContainerLen(c_mid)));
-                        true
-                    } else {
-                        false
-                    }
+                let nest_plan = if start.ty == Ty::Usize
+                    && self.usize_for_depth == 0
+                    && count_block_nodes(body) <= MAX_VERSION_BODY_NODES
+                {
+                    collect_nest_version_plan(
+                        body,
+                        *var_local,
+                        &self.bounds_env,
+                        &body_inv,
+                        self.hir,
+                    )
                 } else {
-                    false
+                    None
                 };
-                self.loop_stack.push(LoopTarget {
-                    break_bb: exit_bb,
-                    continue_bb: step_bb,
-                });
-                let _ = self.lower_block_inner(body, true, false)?;
-                self.loop_stack.pop();
-                if pushed_bound {
-                    self.for_bounds.pop();
-                }
-                if !self.is_terminated() {
-                    self.terminate(TerminatorKind::Goto { target: step_bb }, start.span);
-                }
 
-                self.cur_bb = step_bb;
-                let one = if var_ty.is_unsigned_int() {
-                    MirConst::UInt {
-                        val: 1,
-                        ty: var_ty.clone(),
-                    }
-                } else {
-                    MirConst::Int {
-                        val: 1,
-                        ty: var_ty.clone(),
-                    }
-                };
-                self.push_stmt(
-                    StatementKind::Assign(
-                        var_place.clone(),
-                        Rvalue::BinaryOp {
-                            op: BinOp::Add,
-                            lhs: Operand::Copy(var_place),
-                            rhs: Operand::Const(one),
-                            relaxed: false,
-                        },
+                if start.ty == Ty::Usize {
+                    self.usize_for_depth += 1;
+                }
+                let res = match nest_plan {
+                    None => self.emit_for_loop(
+                        var_id,
+                        &var_ty,
+                        Operand::Copy(start_place),
+                        Operand::Copy(end_place),
+                        body,
+                        start.span,
                     ),
-                    start.span,
-                );
-                self.terminate(TerminatorKind::Goto { target: cond_bb }, start.span);
+                    Some(plan) => (|| -> Result<(), MirLowerError> {
+                        let guard_ok = self.emit_nest_versioned_guard(
+                            &plan,
+                            Operand::Copy(end_place.clone()),
+                            start.span,
+                        )?;
+                        let fast_bb = self.new_labeled_block("for.fast");
+                        let slow_bb = self.new_labeled_block("for.slow");
+                        let merge_bb = self.new_labeled_block("for.ver.exit");
+                        self.terminate(
+                            TerminatorKind::SwitchInt {
+                                discr: guard_ok,
+                                targets: vec![(1, fast_bb)],
+                                otherwise: slow_bb,
+                                cold_targets: Vec::new(),
+                            },
+                            start.span,
+                        );
 
-                self.cur_bb = exit_bb;
-                Ok(())
+                        let loop_base_env = self.bounds_env.clone();
+                        let saved_vf = self.vf_counter;
+
+                        // Fast path: all guarded accesses across the entire nest drop bounds checks.
+                        self.cur_bb = fast_bb;
+                        self.bounds_env = loop_base_env.clone();
+                        for vg in &plan.guards {
+                            for (ckey, expr_ptr) in &vg.covered_exprs {
+                                self.bounds_env.add_versioned_expr(ckey.clone(), *expr_ptr);
+                            }
+                        }
+                        self.emit_for_loop(
+                            var_id,
+                            &var_ty,
+                            Operand::Copy(start_place.clone()),
+                            Operand::Copy(end_place.clone()),
+                            body,
+                            start.span,
+                        )?;
+                        if !self.is_terminated() {
+                            self.terminate(TerminatorKind::Goto { target: merge_bb }, start.span);
+                        }
+
+                        // Slow path: original checked nest preserves exact trap point on guard failure.
+                        self.cur_bb = slow_bb;
+                        self.vf_counter = saved_vf;
+                        self.bounds_env = loop_base_env;
+                        self.emit_for_loop(
+                            var_id,
+                            &var_ty,
+                            Operand::Copy(start_place),
+                            Operand::Copy(end_place),
+                            body,
+                            start.span,
+                        )?;
+                        if !self.is_terminated() {
+                            self.terminate(TerminatorKind::Goto { target: merge_bb }, start.span);
+                        }
+
+                        self.cur_bb = merge_bb;
+                        Ok(())
+                    })(),
+                };
+                if start.ty == Ty::Usize {
+                    self.usize_for_depth -= 1;
+                }
+                self.bounds_env = pre_env;
+                self.bounds_env.apply_invalidations(&body_inv);
+                self.bounds_env.invalidate_local(*var_local);
+                res
             }
             HirStmt::BindBorrow { local_id, place } => {
                 let local = self.mir_local(*local_id);
                 let mp = self.lower_place(place)?;
                 self.push_stmt(StatementKind::BindBorrow { local, place: mp }, place.span);
+                self.bounds_env.invalidate_local(*local_id);
                 Ok(())
             }
             HirStmt::Defer(block) => {
@@ -1302,36 +1373,7 @@ impl<'a> MirBuilder<'a> {
                 let mir_callee = match callee {
                     HirCallee::Fn(id) => MirCallee::Fn(*id),
                     HirCallee::ExternFn(id) => MirCallee::ExternFn(*id),
-                    HirCallee::Builtin(b) => {
-                        if !matches!(
-                            b,
-                            Builtin::Sqrt
-                                | Builtin::Assert
-                                | Builtin::ColdPath
-                                | Builtin::Abort
-                                | Builtin::CompileError
-                                | Builtin::IoPrint
-                                | Builtin::IoPrintln
-                                | Builtin::SliceLen(_)
-                                | Builtin::SliceMutLen(_)
-                                | Builtin::StrLen
-                                | Builtin::AllocCount
-                                | Builtin::DeallocCount
-                                | Builtin::ParSetThreads
-                                | Builtin::ParNumThreads
-                                | Builtin::TaskGroupNew
-                                | Builtin::TaskGroupWait
-                                | Builtin::MemSizeOf(_)
-                                | Builtin::MemAlignOf(_)
-                                | Builtin::TyIsCopy(_)
-                                | Builtin::MemForget(_)
-                        ) {
-                            return Err(self.unsupported(format!(
-                                "builtin `{b:?}` (scheduled for later MIR chunks)"
-                            )));
-                        }
-                        MirCallee::Builtin(b.clone())
-                    }
+                    HirCallee::Builtin(b) => MirCallee::Builtin(b.clone()),
                 };
                 let mut mir_args = Vec::with_capacity(args.len());
                 for (i, a) in args.iter().enumerate() {
@@ -1341,7 +1383,13 @@ impl<'a> MirBuilder<'a> {
                                 return Ok(None);
                             };
                             let is_sink = matches!(callee, HirCallee::Fn(fid) if self.hir.functions[*fid].params[i].conv == ParamConv::Sink)
-                                || matches!(callee, HirCallee::Builtin(Builtin::MemForget(_)));
+                                || matches!(
+                                    (callee, i),
+                                    (HirCallee::Builtin(Builtin::MemForget(_)), 0)
+                                        | (HirCallee::Builtin(Builtin::PtrWrite(_)), 1)
+                                        | (HirCallee::Builtin(Builtin::MemWrite(_)), 2)
+                                        | (HirCallee::Builtin(Builtin::PtrWriteAt(_)), 2)
+                                );
                             let final_op = if is_sink {
                                 self.consume_operand(op, e.span)
                             } else {
@@ -1351,6 +1399,7 @@ impl<'a> MirBuilder<'a> {
                         }
                         HirArg::Inout(p) => {
                             mir_args.push(MirArg::Inout(self.lower_place(p)?));
+                            self.bounds_env.invalidate_place_mutation(p);
                         }
                     }
                 }
@@ -1372,6 +1421,11 @@ impl<'a> MirBuilder<'a> {
                     expr.span,
                 );
                 self.cur_bb = next_bb;
+                if matches!(callee, HirCallee::Builtin(Builtin::Assert))
+                    && let Some(HirArg::Value(cond_e)) = args.first()
+                {
+                    self.bounds_env.apply_cond_facts(cond_e, true, self.hir);
+                }
                 if let (Some(dst), Some(tmp)) = (dest, ret_tmp_opt) {
                     self.mark_temp_live(tmp, expr.span);
                     Ok(Some(self.operand_for_temp(dst)))
@@ -2091,11 +2145,15 @@ impl<'a> MirBuilder<'a> {
             span,
         );
 
+        let pre_env = self.bounds_env.clone();
         let mut merge_reachable = false;
 
         self.cur_bb = then_bb;
+        self.bounds_env = pre_env.clone();
+        self.bounds_env.apply_cond_facts(cond, true, self.hir);
         let tv = self.lower_block(then_block)?;
-        if !self.is_terminated() {
+        let then_terminated = self.is_terminated();
+        if !then_terminated {
             if let (Some(dst), Some(v)) = (&res_place, tv) {
                 let consumed = self.consume_operand(v, span);
                 self.push_stmt(
@@ -2109,9 +2167,12 @@ impl<'a> MirBuilder<'a> {
         }
 
         self.cur_bb = else_bb;
-        if let Some(eb) = else_branch {
+        self.bounds_env = pre_env.clone();
+        self.bounds_env.apply_cond_facts(cond, false, self.hir);
+        let else_terminated = if let Some(eb) = else_branch {
             let ev = self.lower_expr(eb)?;
-            if !self.is_terminated() {
+            let term = self.is_terminated();
+            if !term {
                 if let (Some(dst), Some(v)) = (&res_place, ev) {
                     let consumed = self.consume_operand(v, eb.span);
                     self.push_stmt(
@@ -2123,12 +2184,31 @@ impl<'a> MirBuilder<'a> {
                 self.terminate(TerminatorKind::Goto { target: merge_bb }, eb.span);
                 merge_reachable = true;
             }
+            term
         } else {
             self.terminate(TerminatorKind::Goto { target: merge_bb }, span);
             merge_reachable = true;
-        }
+            false
+        };
 
         self.cur_bb = merge_bb;
+        self.bounds_env = pre_env;
+        if !then_terminated {
+            let then_inv = collect_block_invalidations(then_block);
+            self.bounds_env.apply_invalidations(&then_inv);
+        }
+        if !else_terminated
+            && let Some(eb) = else_branch
+        {
+            let mut else_inv = Invalidations::default();
+            collect_expr_invalidations(eb, &mut else_inv);
+            self.bounds_env.apply_invalidations(&else_inv);
+        }
+        if then_terminated && !else_terminated {
+            self.bounds_env.apply_cond_facts(cond, false, self.hir);
+        } else if else_terminated && !then_terminated {
+            self.bounds_env.apply_cond_facts(cond, true, self.hir);
+        }
         if !merge_reachable {
             self.terminate(TerminatorKind::Unreachable, span);
             return Ok(None);
@@ -2179,11 +2259,314 @@ impl<'a> MirBuilder<'a> {
         }
     }
 
+    fn emit_for_loop(
+        &mut self,
+        var_id: LocalId,
+        var_ty: &Ty,
+        start_op: Operand,
+        end_op: Operand,
+        body: &'a HirBlock,
+        span: Span,
+    ) -> Result<(), MirLowerError> {
+        let var_place = Place::from_local(var_id, var_ty.clone());
+        self.push_stmt(
+            StatementKind::Assign(var_place.clone(), Rvalue::Use(start_op)),
+            span,
+        );
+
+        let cond_bb = self.new_block(false);
+        let body_bb = self.new_block(false);
+        let step_bb = self.new_block(false);
+        let exit_bb = self.new_block(false);
+
+        self.terminate(TerminatorKind::Goto { target: cond_bb }, span);
+
+        self.cur_bb = cond_bb;
+        let cmp_tmp = self.new_raw_temp(Ty::Bool, span);
+        let cmp_place = Place::from_local(cmp_tmp, Ty::Bool);
+        self.push_stmt(
+            StatementKind::Assign(
+                cmp_place.clone(),
+                Rvalue::BinaryOp {
+                    op: BinOp::Lt,
+                    lhs: Operand::Copy(var_place.clone()),
+                    rhs: end_op,
+                    relaxed: false,
+                },
+            ),
+            span,
+        );
+        self.terminate(
+            TerminatorKind::SwitchInt {
+                discr: Operand::Copy(cmp_place),
+                targets: vec![(1, body_bb)],
+                otherwise: exit_bb,
+                cold_targets: Vec::new(),
+            },
+            span,
+        );
+
+        self.cur_bb = body_bb;
+        self.loop_stack.push(LoopTarget {
+            break_bb: exit_bb,
+            continue_bb: step_bb,
+        });
+        let _ = self.lower_block_inner(body, true, false)?;
+        self.loop_stack.pop();
+        if !self.is_terminated() {
+            self.terminate(TerminatorKind::Goto { target: step_bb }, span);
+        }
+
+        self.cur_bb = step_bb;
+        let one = if var_ty.is_unsigned_int() {
+            MirConst::UInt {
+                val: 1,
+                ty: var_ty.clone(),
+            }
+        } else {
+            MirConst::Int {
+                val: 1,
+                ty: var_ty.clone(),
+            }
+        };
+        self.push_stmt(
+            StatementKind::Assign(
+                var_place.clone(),
+                Rvalue::BinaryOp {
+                    op: BinOp::Add,
+                    lhs: Operand::Copy(var_place),
+                    rhs: Operand::Const(one),
+                    relaxed: false,
+                },
+            ),
+            span,
+        );
+        self.terminate(TerminatorKind::Goto { target: cond_bb }, span);
+
+        self.cur_bb = exit_bb;
+        Ok(())
+    }
+
+    fn emit_u64_checked_op(
+        &mut self,
+        op: CheckedU64Op,
+        lhs: Operand,
+        rhs: Operand,
+        span: Span,
+    ) -> (Operand, Operand) {
+        let tup_ty = Ty::Tuple(vec![Ty::Usize, Ty::Bool]);
+        let tup_local = self.new_raw_temp(tup_ty.clone(), span);
+        let tup_place = Place::from_local(tup_local, tup_ty);
+        self.push_stmt(
+            StatementKind::Assign(tup_place.clone(), Rvalue::CheckedU64Op { op, lhs, rhs }),
+            span,
+        );
+        let mut val_p = tup_place.clone();
+        val_p.projection.push(PlaceElem::TupleIndex(0));
+        val_p.ty = Ty::Usize;
+        let mut ovf_p = tup_place;
+        ovf_p.projection.push(PlaceElem::TupleIndex(1));
+        ovf_p.ty = Ty::Bool;
+        (Operand::Copy(val_p), Operand::Copy(ovf_p))
+    }
+
+    fn combine_opt_bool_or(
+        &mut self,
+        a: Option<Operand>,
+        b: Option<Operand>,
+        span: Span,
+    ) -> Option<Operand> {
+        match (a, b) {
+            (None, x) | (x, None) => x,
+            (Some(x), Some(y)) => {
+                let tmp = self.new_raw_temp(Ty::Bool, span);
+                let dst = Place::from_local(tmp, Ty::Bool);
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::BinaryOp {
+                            op: BinOp::BitOr,
+                            lhs: x,
+                            rhs: y,
+                            relaxed: false,
+                        },
+                    ),
+                    span,
+                );
+                Some(Operand::Copy(dst))
+            }
+        }
+    }
+
+    fn emit_index_expr_max(
+        &mut self,
+        expr: &IndexExpr,
+        loop_max_vals: &HashMap<usize, Operand>,
+        span: Span,
+    ) -> (Operand, Option<Operand>) {
+        match expr {
+            IndexExpr::Const(c) => (
+                Operand::Const(MirConst::UInt {
+                    val: *c as u128,
+                    ty: Ty::Usize,
+                }),
+                None,
+            ),
+            IndexExpr::InvariantLocal(id) => {
+                let mid = self.mir_local(*id);
+                (Operand::Copy(Place::from_local(mid, Ty::Usize)), None)
+            }
+            IndexExpr::LoopVar(v) => (loop_max_vals[v].clone(), None),
+            IndexExpr::Add(l, r) => {
+                let (lv, lovf) = self.emit_index_expr_max(l, loop_max_vals, span);
+                let (rv, rovf) = self.emit_index_expr_max(r, loop_max_vals, span);
+                let (val, op_ovf) = self.emit_u64_checked_op(CheckedU64Op::Add, lv, rv, span);
+                let ovf = self.combine_opt_bool_or(lovf, rovf, span);
+                let ovf = self.combine_opt_bool_or(ovf, Some(op_ovf), span);
+                (val, ovf)
+            }
+            IndexExpr::Mul(l, r) => {
+                let (lv, lovf) = self.emit_index_expr_max(l, loop_max_vals, span);
+                let (rv, rovf) = self.emit_index_expr_max(r, loop_max_vals, span);
+                let (val, op_ovf) = self.emit_u64_checked_op(CheckedU64Op::Mul, lv, rv, span);
+                let ovf = self.combine_opt_bool_or(lovf, rovf, span);
+                let ovf = self.combine_opt_bool_or(ovf, Some(op_ovf), span);
+                (val, ovf)
+            }
+        }
+    }
+
+    fn emit_nest_versioned_guard(
+        &mut self,
+        plan: &NestVersionPlan<'a>,
+        root_end: Operand,
+        span: Span,
+    ) -> Result<Operand, MirLowerError> {
+        let one = Operand::Const(MirConst::UInt {
+            val: 1,
+            ty: Ty::Usize,
+        });
+        let (root_max, root_sub_ovf) = self.emit_u64_checked_op(CheckedU64Op::Sub, root_end, one.clone(), span);
+        let mut any_ovf = Some(root_sub_ovf);
+        let mut loop_max_vals = HashMap::new();
+        loop_max_vals.insert(plan.root_var, root_max);
+
+        for lb in &plan.inner_loops {
+            let (end_val, end_ovf) = self.emit_index_expr_max(&lb.end_expr, &loop_max_vals, span);
+            let (max_val, sub_ovf) = self.emit_u64_checked_op(CheckedU64Op::Sub, end_val, one.clone(), span);
+            any_ovf = self.combine_opt_bool_or(any_ovf, end_ovf, span);
+            any_ovf = self.combine_opt_bool_or(any_ovf, Some(sub_ovf), span);
+            loop_max_vals.insert(lb.var_local, max_val);
+        }
+
+        let guard_tmp = self.new_raw_temp(Ty::Bool, span);
+        let guard_place = Place::from_local(guard_tmp, Ty::Bool);
+        self.push_stmt(
+            StatementKind::Assign(
+                guard_place.clone(),
+                Rvalue::UnaryOp {
+                    op: UnaryOp::Not,
+                    operand: any_ovf.unwrap(),
+                    relaxed: false,
+                },
+            ),
+            span,
+        );
+        let mut guard = Operand::Copy(guard_place);
+
+        for vg in &plan.guards {
+            let (max_idx, idx_ovf) = self.emit_index_expr_max(&vg.max_index, &loop_max_vals, span);
+            let base_mir_place = self.lower_place(vg.base_place)?;
+            let len_tmp = self.new_raw_temp(Ty::Usize, span);
+            let len_place = Place::from_local(len_tmp, Ty::Usize);
+            self.push_stmt(
+                StatementKind::Assign(len_place.clone(), Rvalue::ContainerLen(base_mir_place)),
+                span,
+            );
+            let ult_tmp = self.new_raw_temp(Ty::Bool, span);
+            let ult_place = Place::from_local(ult_tmp, Ty::Bool);
+            self.push_stmt(
+                StatementKind::Assign(
+                    ult_place.clone(),
+                    Rvalue::BinaryOp {
+                        op: BinOp::Lt,
+                        lhs: max_idx,
+                        rhs: Operand::Copy(len_place),
+                        relaxed: false,
+                    },
+                ),
+                span,
+            );
+            let access_ok = if let Some(ovf) = idx_ovf {
+                let novf_tmp = self.new_raw_temp(Ty::Bool, span);
+                let novf_place = Place::from_local(novf_tmp, Ty::Bool);
+                self.push_stmt(
+                    StatementKind::Assign(
+                        novf_place.clone(),
+                        Rvalue::UnaryOp {
+                            op: UnaryOp::Not,
+                            operand: ovf,
+                            relaxed: false,
+                        },
+                    ),
+                    span,
+                );
+                let aok_tmp = self.new_raw_temp(Ty::Bool, span);
+                let aok_place = Place::from_local(aok_tmp, Ty::Bool);
+                self.push_stmt(
+                    StatementKind::Assign(
+                        aok_place.clone(),
+                        Rvalue::BinaryOp {
+                            op: BinOp::BitAnd,
+                            lhs: Operand::Copy(ult_place),
+                            rhs: Operand::Copy(novf_place),
+                            relaxed: false,
+                        },
+                    ),
+                    span,
+                );
+                Operand::Copy(aok_place)
+            } else {
+                Operand::Copy(ult_place)
+            };
+            let next_guard_tmp = self.new_raw_temp(Ty::Bool, span);
+            self.locals[next_guard_tmp.0 as usize].name = Some("lv.guard".into());
+            let next_guard_place = Place::from_local(next_guard_tmp, Ty::Bool);
+            self.push_stmt(
+                StatementKind::Assign(
+                    next_guard_place.clone(),
+                    Rvalue::BinaryOp {
+                        op: BinOp::BitAnd,
+                        lhs: guard,
+                        rhs: access_ok,
+                        relaxed: false,
+                    },
+                ),
+                span,
+            );
+            guard = Operand::Copy(next_guard_place);
+        }
+        Ok(guard)
+    }
+
     fn lower_index_local(
         &mut self,
         base: &'a HirPlace,
         index: &'a HirExpr,
     ) -> Result<(LocalId, bool), MirLowerError> {
+        let unchecked = match &base.ty {
+            Ty::Array { len, .. } => self.bounds_env.is_array_index_proven(base, index, *len),
+            Ty::Slice(_) | Ty::SliceMut(_) => {
+                self.bounds_env.is_container_index_proven(base, index)
+            }
+            Ty::Struct(sid)
+                if self.hir.structs[*sid].name.starts_with("List__")
+                    || self.hir.structs[*sid].soa_elem.is_some() =>
+            {
+                self.bounds_env.is_container_index_proven(base, index)
+            }
+            _ => false,
+        };
         let idx_op = self
             .lower_expr(index)?
             .ok_or_else(|| self.unsupported("diverging index expression"))?;
@@ -2201,33 +2584,7 @@ impl<'a> MirBuilder<'a> {
                 tmp
             }
         };
-        let unchecked = self.is_index_proven_in_bounds(base, idx_local);
         Ok((idx_local, unchecked))
-    }
-
-    fn is_index_proven_in_bounds(&self, base: &HirPlace, idx_local: LocalId) -> bool {
-        for &(var, bound) in self.for_bounds.iter().rev() {
-            if var != idx_local {
-                continue;
-            }
-            match bound {
-                ForBound::ConstLen(n) => {
-                    if let Ty::Array { len, .. } = base.ty
-                        && n <= len
-                    {
-                        return true;
-                    }
-                }
-                ForBound::ContainerLen(c_mid) => {
-                    if let HirPlaceKind::Local(base_hid) = base.kind
-                        && self.mir_local(base_hid) == c_mid
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
     }
 
     fn materialize_place(&mut self, expr: &'a HirExpr) -> Result<Place, MirLowerError> {
@@ -2268,6 +2625,7 @@ impl<'a> MirBuilder<'a> {
         } else {
             None
         };
+        let pre_match_env = self.bounds_env.clone();
         let mut merge_reachable = false;
 
         for (arm_i, arm) in arms.iter().enumerate() {
@@ -2293,6 +2651,7 @@ impl<'a> MirBuilder<'a> {
             self.lower_pattern_test(&arm.pattern, &scr_place, arm_bb, next_bb, cold_hint, span)?;
 
             self.cur_bb = arm_bb;
+            self.bounds_env = pre_match_env.clone();
             let val = self.lower_expr(&arm.body)?;
             if !self.is_terminated() {
                 if let (Some(dst), Some(v)) = (&res_place, val) {
@@ -2317,6 +2676,12 @@ impl<'a> MirBuilder<'a> {
         self.terminate(TerminatorKind::Unreachable, span);
 
         self.cur_bb = merge_bb;
+        let mut all_arm_inv = Invalidations::default();
+        for arm in arms {
+            collect_expr_invalidations(&arm.body, &mut all_arm_inv);
+        }
+        self.bounds_env = pre_match_env;
+        self.bounds_env.apply_invalidations(&all_arm_inv);
         if !merge_reachable {
             self.terminate(TerminatorKind::Unreachable, span);
             return Ok(None);
@@ -2448,8 +2813,13 @@ impl<'a> MirBuilder<'a> {
                 );
                 self.cur_bb = bind_bb;
                 let vfields = &self.hir.enums[*enum_id].variants[*variant_idx].fields;
-                let any_drop_moved = bindings.iter().any(|b| {
-                    b.is_some_and(|hid| self.locals[self.mir_local(hid).0 as usize].needs_drop)
+                let any_drop_moved = bindings.iter().enumerate().any(|(fi, b)| {
+                    b.is_some_and(|hid| {
+                        let decl = &self.locals[self.mir_local(hid).0 as usize];
+                        decl.needs_drop
+                            || (decl.name.as_deref() == Some("__for_item")
+                                && self.hir.ty_needs_drop(&vfields[fi].1))
+                    })
                 });
                 if any_drop_moved && place.projection.is_empty() {
                     // Scrutinee payload moved into owned bindings: clear scrutinee drop flag so
@@ -2494,19 +2864,45 @@ impl<'a> MirBuilder<'a> {
                     self.terminate(TerminatorKind::Goto { target: match_bb }, span);
                     return Ok(());
                 }
+                let any_drop_moved = sub_pats.iter().any(|sp| self.pattern_moves_drop(sp));
+                if any_drop_moved && place.projection.is_empty() {
+                    self.set_drop_flag(place.local, false, span);
+                }
                 for (i, sub) in sub_pats.iter().enumerate() {
                     let is_last = i + 1 == sub_pats.len();
                     let next_step_bb = if is_last { match_bb } else { self.new_block(false) };
                     let mut elem_place = place.clone();
                     elem_place.projection.push(PlaceElem::TupleIndex(i));
                     elem_place.ty = elem_tys[i].clone();
-                    self.lower_pattern_test(sub, &elem_place, next_step_bb, fail_bb, None, span)?;
+                    if any_drop_moved
+                        && matches!(sub, HirPattern::Wildcard)
+                        && self.hir.ty_needs_drop(&elem_tys[i])
+                    {
+                        self.emit_drop_place_uncond(elem_place, span);
+                        self.terminate(TerminatorKind::Goto { target: next_step_bb }, span);
+                    } else {
+                        self.lower_pattern_test(sub, &elem_place, next_step_bb, fail_bb, None, span)?;
+                    }
                     if !is_last {
                         self.cur_bb = next_step_bb;
                     }
                 }
                 Ok(())
             }
+        }
+    }
+
+    fn pattern_moves_drop(&self, pat: &HirPattern) -> bool {
+        match pat {
+            HirPattern::Bind(hid) => self.locals[self.mir_local(*hid).0 as usize].needs_drop,
+            HirPattern::Variant { bindings, .. } => bindings
+                .iter()
+                .any(|b| b.is_some_and(|hid| self.locals[self.mir_local(hid).0 as usize].needs_drop)),
+            HirPattern::Tuple(sub_pats) => sub_pats.iter().any(|sp| self.pattern_moves_drop(sp)),
+            HirPattern::Wildcard
+            | HirPattern::BoolLit(_)
+            | HirPattern::IntLit(_)
+            | HirPattern::CharLit(_) => false,
         }
     }
 
@@ -2651,133 +3047,4 @@ fn expr_has_cold_path(expr: &HirExpr) -> bool {
     }
 }
 
-fn expr_is_zero(e: &HirExpr) -> bool {
-    matches!(
-        e.kind,
-        HirExprKind::IntLit(0) | HirExprKind::UsizeLit(0) | HirExprKind::U8Lit(0) | HirExprKind::IntVal(0)
-    )
-}
 
-fn expr_const_usize(e: &HirExpr) -> Option<usize> {
-    match e.kind {
-        HirExprKind::IntLit(v) if v >= 0 => usize::try_from(v).ok(),
-        HirExprKind::UsizeLit(v) => usize::try_from(v).ok(),
-        HirExprKind::U8Lit(v) => Some(v as usize),
-        HirExprKind::IntVal(v) => usize::try_from(v).ok(),
-        _ => None,
-    }
-}
-
-fn expr_container_len_local(e: &HirExpr, hir: &HirModule) -> Option<usize> {
-    if let HirExprKind::Call { callee, args } = &e.kind
-        && args.len() == 1
-        && let HirArg::Value(arg_e) = &args[0]
-        && let HirExprKind::Place(HirPlace {
-            kind: HirPlaceKind::Local(lid),
-            ..
-        }) = &arg_e.kind
-    {
-        let is_len = match callee {
-            HirCallee::Builtin(
-                Builtin::SliceLen(_) | Builtin::SliceMutLen(_) | Builtin::StrLen,
-            ) => true,
-            HirCallee::Fn(fid) => hir.functions[*fid].name.starts_with("List__len__"),
-            _ => false,
-        };
-        if is_len {
-            return Some(*lid);
-        }
-    }
-    None
-}
-
-fn block_mutates_local_len(block: &HirBlock, local_id: usize) -> bool {
-    for stmt in &block.stmts {
-        match stmt {
-            HirStmt::Assign { target, value, .. } => {
-                if matches!(target.kind, HirPlaceKind::Local(id) if id == local_id) {
-                    return true;
-                }
-                if expr_mutates_local_len(value, local_id) {
-                    return true;
-                }
-            }
-            HirStmt::Let { value, .. } | HirStmt::Expr(value) => {
-                if expr_mutates_local_len(value, local_id) {
-                    return true;
-                }
-            }
-            HirStmt::While { cond, body } => {
-                if expr_mutates_local_len(cond, local_id) || block_mutates_local_len(body, local_id)
-                {
-                    return true;
-                }
-            }
-            HirStmt::For { start, end, body, .. } => {
-                if expr_mutates_local_len(start, local_id)
-                    || expr_mutates_local_len(end, local_id)
-                    || block_mutates_local_len(body, local_id)
-                {
-                    return true;
-                }
-            }
-            HirStmt::Loop { body } | HirStmt::Defer(body) | HirStmt::ErrDefer(body) => {
-                if block_mutates_local_len(body, local_id) {
-                    return true;
-                }
-            }
-            HirStmt::BindBorrow { .. } => {}
-        }
-    }
-    block
-        .tail
-        .as_deref()
-        .is_some_and(|e| expr_mutates_local_len(e, local_id))
-}
-
-fn expr_mutates_local_len(e: &HirExpr, local_id: usize) -> bool {
-    match &e.kind {
-        HirExprKind::Call { args, .. } => args.iter().any(|a| match a {
-            HirArg::Inout(p) => place_root_local(p) == Some(local_id),
-            HirArg::Value(ve) => expr_mutates_local_len(ve, local_id),
-        }),
-        HirExprKind::If { cond, then_block, else_branch } => {
-            expr_mutates_local_len(cond, local_id)
-                || block_mutates_local_len(then_block, local_id)
-                || else_branch
-                    .as_deref()
-                    .is_some_and(|eb| expr_mutates_local_len(eb, local_id))
-        }
-        HirExprKind::Match { scrutinee, arms } => {
-            expr_mutates_local_len(scrutinee, local_id)
-                || arms.iter().any(|a| expr_mutates_local_len(&a.body, local_id))
-        }
-        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => block_mutates_local_len(b, local_id),
-        HirExprKind::Binary { lhs, rhs, .. } => {
-            expr_mutates_local_len(lhs, local_id) || expr_mutates_local_len(rhs, local_id)
-        }
-        HirExprKind::AddrOfLocal(id) => *id == local_id,
-        HirExprKind::ClosureLit { fields, .. }
-        | HirExprKind::StructLit { fields, .. }
-        | HirExprKind::EnumLit { fields, .. }
-        | HirExprKind::ArrayLit(fields)
-        | HirExprKind::TupleLit(fields) => {
-            fields.iter().any(|f| expr_mutates_local_len(f, local_id))
-        }
-        HirExprKind::Unary { expr: inner, .. }
-        | HirExprKind::Cast { expr: inner, .. }
-        | HirExprKind::TryCast { expr: inner, .. }
-        | HirExprKind::Try { expr: inner, .. } => expr_mutates_local_len(inner, local_id),
-        _ => false,
-    }
-}
-
-fn place_root_local(p: &HirPlace) -> Option<usize> {
-    match &p.kind {
-        HirPlaceKind::Local(id) => Some(*id),
-        HirPlaceKind::Field { base, .. }
-        | HirPlaceKind::TupleIndex { base, .. }
-        | HirPlaceKind::Index { base, .. }
-        | HirPlaceKind::DerefCapture(base) => place_root_local(base),
-    }
-}

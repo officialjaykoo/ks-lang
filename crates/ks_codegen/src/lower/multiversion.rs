@@ -213,12 +213,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let clone_name = helper_fn.get_name().to_string_lossy().into_owned();
             self.has_avx2 = mv_ctx.has_avx2;
             self.cur_mv_clone = Some(mv_ctx);
-            if let Some(mir_mod) = self.mir
-                && let ks_mir::MirFnBody::Mir(ref mir_body) = mir_mod.functions[fid].body
-            {
-                self.lower_mir_fn_with_opts(f, mir_body, helper_fn, Some(&clone_name), false)?;
-            } else {
-                self.lower_fn_with_name(f, helper_fn, Some(&clone_name), false)?;
+            match &self.mir.functions[fid].body {
+                ks_mir::MirFnBody::Mir(mir_body) => {
+                    self.lower_mir_fn_with_opts(f, mir_body, helper_fn, Some(&clone_name), false)?;
+                }
+                ks_mir::MirFnBody::Unlowered { reason } => {
+                    return Err(CodegenError(format!(
+                        "MIR lowering unsupported for multiversion helper `{}`: {reason}",
+                        f.name
+                    )));
+                }
             }
         }
         self.has_avx2 = saved_has_avx2;
@@ -638,12 +642,22 @@ pub(super) fn lower_multiversion_fn<'a, 'ctx>(
             features: feat_str.to_string(),
             has_avx2: clone_has_avx2,
         });
-        if let Some(mir_mod) = lowerer.mir
-            && let ks_mir::MirFnBody::Mir(ref mir_body) = mir_mod.functions[fn_id].body
-        {
-            lowerer.lower_mir_fn_with_opts(f, mir_body, clone_fn, Some(&clone_name), indirect_vec)?;
-        } else {
-            lowerer.lower_fn_with_name(f, clone_fn, Some(&clone_name), indirect_vec)?;
+        match &lowerer.mir.functions[fn_id].body {
+            ks_mir::MirFnBody::Mir(mir_body) => {
+                lowerer.lower_mir_fn_with_opts(
+                    f,
+                    mir_body,
+                    clone_fn,
+                    Some(&clone_name),
+                    indirect_vec,
+                )?;
+            }
+            ks_mir::MirFnBody::Unlowered { reason } => {
+                return Err(CodegenError(format!(
+                    "MIR lowering unsupported for multiversion fn `{}`: {reason}",
+                    f.name
+                )));
+            }
         }
         lowerer.flush_pending_mv_helpers()?;
         Ok(clone_fn)

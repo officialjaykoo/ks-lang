@@ -5,7 +5,7 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_sema::{Builtin, HirArg, HirExpr, Ty};
+use ks_sema::{Builtin, HirExpr, Ty};
 
 use crate::CodegenError;
 
@@ -358,7 +358,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn lower_stage2_builtin(
         &mut self,
         builtin: &Builtin,
-        args: &'a [HirArg],
+        args: super::BuiltinArgs<'a, '_, 'ctx>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let i64_t = self.ctx.i64_type();
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
@@ -398,10 +398,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into(),
             )),
             Builtin::SortKeyEncode(ty) => {
-                let HirArg::Value(v_e) = &args[0] else {
-                    unreachable!();
-                };
-                let val = self.lower_expr(v_e)?;
+                let val = self.eval_builtin_val_opt(args, 0)?;
                 let encoded = match ty {
                     Ty::Bool | Ty::U8 | Ty::U16 | Ty::U32 => self
                         .builder
@@ -502,11 +499,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(encoded.into()))
             }
             Builtin::MemAllocRaw => {
-                let (HirArg::Value(s_e), HirArg::Value(a_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let sz = self.lower_expr(s_e)?.unwrap().into_int_value();
-                let al = self.lower_expr(a_e)?.unwrap().into_int_value();
+                let sz = self.eval_builtin_val(args, 0)?.into_int_value();
+                let al = self.eval_builtin_val(args, 1)?.into_int_value();
                 let ptr = self
                     .builder
                     .build_call(self.alloc_fns.alloc, &[sz.into(), al.into()], "ralloc")
@@ -522,14 +516,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(addr.into()))
             }
             Builtin::MemDeallocRaw => {
-                let (HirArg::Value(p_e), HirArg::Value(s_e), HirArg::Value(a_e)) =
-                    (&args[0], &args[1], &args[2])
-                else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let sz = self.lower_expr(s_e)?.unwrap().into_int_value();
-                let al = self.lower_expr(a_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let sz = self.eval_builtin_val(args, 1)?.into_int_value();
+                let al = self.eval_builtin_val(args, 2)?.into_int_value();
                 let ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "rfree.p")
@@ -570,10 +559,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
             }
             Builtin::PtrAlloc(ty) => {
-                let HirArg::Value(cnt_e) = &args[0] else {
-                    unreachable!();
-                };
-                let count = self.lower_expr(cnt_e)?.unwrap().into_int_value();
+                let count = self.eval_builtin_val(args, 0)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
                 let total = self
                     .builder
@@ -590,14 +576,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(ptr))
             }
             Builtin::PtrRealloc(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(o_e), HirArg::Value(n_e)) =
-                    (&args[0], &args[1], &args[2])
-                else {
-                    unreachable!();
-                };
-                let ptr = self.lower_expr(p_e)?.unwrap().into_pointer_value();
-                let old_c = self.lower_expr(o_e)?.unwrap().into_int_value();
-                let new_c = self.lower_expr(n_e)?.unwrap().into_int_value();
+                let ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let old_c = self.eval_builtin_val(args, 1)?.into_int_value();
+                let new_c = self.eval_builtin_val(args, 2)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
                 let old_b = self
                     .builder
@@ -622,11 +603,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(np))
             }
             Builtin::PtrDealloc(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(c_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let ptr = self.lower_expr(p_e)?.unwrap().into_pointer_value();
-                let count = self.lower_expr(c_e)?.unwrap().into_int_value();
+                let ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let count = self.eval_builtin_val(args, 1)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
                 let total = self
                     .builder
@@ -643,11 +621,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::PtrReadAt(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(i_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let base_ptr = self.lower_expr(p_e)?.unwrap().into_pointer_value();
-                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let base_ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let idx = self.eval_builtin_val(args, 1)?.into_int_value();
                 let elem_ty = self.lower_ty(ty);
                 let elem_ptr = unsafe {
                     self.builder
@@ -661,28 +636,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(val))
             }
             Builtin::PtrWriteAt(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(i_e), HirArg::Value(v_e)) =
-                    (&args[0], &args[1], &args[2])
-                else {
-                    unreachable!();
-                };
-                let base_ptr = self.lower_expr(p_e)?.unwrap().into_pointer_value();
-                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let base_ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let idx = self.eval_builtin_val(args, 1)?.into_int_value();
                 let elem_ty = self.lower_ty(ty);
                 let elem_ptr = unsafe {
                     self.builder
                         .build_in_bounds_gep(elem_ty, base_ptr, &[idx], "ep")
                         .map_err(b_err)?
                 };
-                self.lower_expr_into(v_e, elem_ptr)?;
+                self.eval_builtin_store_into(args, 2, elem_ptr)?;
                 Ok(None)
             }
             Builtin::PtrDropInPlace(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(i_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let base_ptr = self.lower_expr(p_e)?.unwrap().into_pointer_value();
-                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let base_ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let idx = self.eval_builtin_val(args, 1)?.into_int_value();
                 if self.hir.ty_needs_drop(ty) {
                     let elem_ty = self.lower_ty(ty);
                     let elem_ptr = unsafe {
@@ -695,14 +662,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::PtrCopyNonoverlapping(ty) | Builtin::PtrCopy(ty) => {
-                let (HirArg::Value(s_e), HirArg::Value(d_e), HirArg::Value(c_e)) =
-                    (&args[0], &args[1], &args[2])
-                else {
-                    unreachable!();
-                };
-                let s_ptr = self.lower_expr(s_e)?.unwrap().into_pointer_value();
-                let d_ptr = self.lower_expr(d_e)?.unwrap().into_pointer_value();
-                let count = self.lower_expr(c_e)?.unwrap().into_int_value();
+                let s_ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let d_ptr = self.eval_builtin_val(args, 1)?.into_pointer_value();
+                let count = self.eval_builtin_val(args, 2)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
                 let bytes = self
                     .builder
@@ -720,11 +682,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::PtrOffsetUsize(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(i_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let base_ptr = self.lower_expr(p_e)?.unwrap().into_pointer_value();
-                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let base_ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let idx = self.eval_builtin_val(args, 1)?.into_int_value();
                 let elem_ty = self.lower_ty(ty);
                 let out_ptr = unsafe {
                     self.builder
@@ -734,10 +693,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(out_ptr.into()))
             }
             Builtin::StrRawPtr | Builtin::SliceRawPtr(_) | Builtin::SliceMutRawPtr(_) => {
-                let HirArg::Value(v_e) = &args[0] else {
-                    unreachable!();
-                };
-                let fat = self.lower_expr(v_e)?.unwrap().into_struct_value();
+                let fat = self.eval_builtin_val(args, 0)?.into_struct_value();
                 let ptr = self
                     .builder
                     .build_extract_value(fat, 0, "fat.ptr")
@@ -745,11 +701,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(ptr))
             }
             Builtin::StrFromRaw | Builtin::SliceFromRaw(_) | Builtin::SliceMutFromRaw(_) => {
-                let (HirArg::Value(p_e), HirArg::Value(l_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let ptr = self.lower_expr(p_e)?.unwrap().into_pointer_value();
-                let len = self.lower_expr(l_e)?.unwrap().into_int_value();
+                let ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let len = self.eval_builtin_val(args, 1)?.into_int_value();
                 let fat_ty = self.fat_ptr_type();
                 let mut fat = fat_ty.get_undef();
                 fat = self
@@ -765,10 +718,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(fat.into()))
             }
             Builtin::MemAlloc(ty) => {
-                let HirArg::Value(cnt_e) = &args[0] else {
-                    unreachable!();
-                };
-                let count = self.lower_expr(cnt_e)?.unwrap().into_int_value();
+                let count = self.eval_builtin_val(args, 0)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
                 let total = self
                     .builder
@@ -790,14 +740,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(addr.into()))
             }
             Builtin::MemRealloc(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(o_e), HirArg::Value(n_e)) =
-                    (&args[0], &args[1], &args[2])
-                else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let old_c = self.lower_expr(o_e)?.unwrap().into_int_value();
-                let new_c = self.lower_expr(n_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let old_c = self.eval_builtin_val(args, 1)?.into_int_value();
+                let new_c = self.eval_builtin_val(args, 2)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
                 let old_b = self
                     .builder
@@ -831,11 +776,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(naddr.into()))
             }
             Builtin::MemDealloc(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(c_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let count = self.lower_expr(c_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let count = self.eval_builtin_val(args, 1)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
                 let total = self
                     .builder
@@ -856,11 +798,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::MemRead(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(i_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let idx = self.eval_builtin_val(args, 1)?.into_int_value();
                 let base_ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "p")
@@ -878,13 +817,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(val))
             }
             Builtin::MemWrite(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(i_e), HirArg::Value(v_e)) =
-                    (&args[0], &args[1], &args[2])
-                else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let idx = self.eval_builtin_val(args, 1)?.into_int_value();
                 let base_ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "p")
@@ -895,15 +829,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .build_gep(elem_ty, base_ptr, &[idx], "ep")
                         .map_err(b_err)?
                 };
-                self.lower_expr_into(v_e, elem_ptr)?;
+                self.eval_builtin_store_into(args, 2, elem_ptr)?;
                 Ok(None)
             }
             Builtin::MemDropInPlace(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(i_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let idx = self.eval_builtin_val(args, 1)?.into_int_value();
                 if self.hir.ty_needs_drop(ty) {
                     let base_ptr = self
                         .builder
@@ -920,21 +851,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::MemForget(_) => {
-                let HirArg::Value(v_e) = &args[0] else {
-                    unreachable!();
-                };
-                let _ = self.lower_expr(v_e)?;
+                let _ = self.eval_builtin_val_opt(args, 0)?;
                 Ok(None)
             }
             Builtin::MemCopyNonoverlapping(ty) | Builtin::MemCopy(ty) => {
-                let (HirArg::Value(s_e), HirArg::Value(d_e), HirArg::Value(c_e)) =
-                    (&args[0], &args[1], &args[2])
-                else {
-                    unreachable!();
-                };
-                let s_addr = self.lower_expr(s_e)?.unwrap().into_int_value();
-                let d_addr = self.lower_expr(d_e)?.unwrap().into_int_value();
-                let count = self.lower_expr(c_e)?.unwrap().into_int_value();
+                let s_addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let d_addr = self.eval_builtin_val(args, 1)?.into_int_value();
+                let count = self.eval_builtin_val(args, 2)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
                 let bytes = self
                     .builder
@@ -960,11 +883,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::MemZero(ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(c_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let count = self.lower_expr(c_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let count = self.eval_builtin_val(args, 1)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
                 let bytes = self
                     .builder
@@ -980,10 +900,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::StrPtr | Builtin::SlicePtr(_) | Builtin::SliceMutPtr(_) => {
-                let HirArg::Value(v_e) = &args[0] else {
-                    unreachable!();
-                };
-                let fat = self.lower_expr(v_e)?.unwrap().into_struct_value();
+                let fat = self.eval_builtin_val(args, 0)?.into_struct_value();
                 let ptr = self
                     .builder
                     .build_extract_value(fat, 0, "fat.ptr")
@@ -996,10 +913,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(addr.into()))
             }
             Builtin::StrLen | Builtin::SliceLen(_) | Builtin::SliceMutLen(_) => {
-                let HirArg::Value(v_e) = &args[0] else {
-                    unreachable!();
-                };
-                let fat = self.lower_expr(v_e)?.unwrap().into_struct_value();
+                let fat = self.eval_builtin_val(args, 0)?.into_struct_value();
                 let len = self
                     .builder
                     .build_extract_value(fat, 1, "fat.len")
@@ -1009,11 +923,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::StrFromParts
             | Builtin::SliceFromParts(_)
             | Builtin::SliceMutFromParts(_) => {
-                let (HirArg::Value(p_e), HirArg::Value(l_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let len = self.lower_expr(l_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let len = self.eval_builtin_val(args, 1)?.into_int_value();
                 let ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "fp")
@@ -1041,8 +952,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(self.builder.build_or(l, r, "bor").map_err(b_err)?.into()))
             }
             Builtin::BoolToU8 => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap().into_int_value();
+                let v = self.eval_builtin_val(args, 0)?.into_int_value();
                 Ok(Some(
                     self.builder
                         .build_int_z_extend(v, self.ctx.i8_type(), "b2u8")
@@ -1086,15 +996,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::FmtF64Buf => {
-                let (HirArg::Value(v_e), HirArg::Value(p_e), HirArg::Value(d_e), HirArg::Value(c_e)) =
-                    (&args[0], &args[1], &args[2], &args[3])
-                else {
-                    unreachable!();
-                };
-                let val = self.lower_expr(v_e)?.unwrap();
-                let prec = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let dst_addr = self.lower_expr(d_e)?.unwrap().into_int_value();
-                let cap = self.lower_expr(c_e)?.unwrap().into_int_value();
+                let val = self.eval_builtin_val(args, 0)?;
+                let prec = self.eval_builtin_val(args, 1)?.into_int_value();
+                let dst_addr = self.eval_builtin_val(args, 2)?.into_int_value();
+                let cap = self.eval_builtin_val(args, 3)?.into_int_value();
                 let dst_ptr = self
                     .builder
                     .build_int_to_ptr(dst_addr, ptr_t, "f64.dst")
@@ -1210,10 +1115,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(out.into()))
             }
             Builtin::IoArgvAt => {
-                let HirArg::Value(i_e) = &args[0] else {
-                    unreachable!();
-                };
-                let idx = self.lower_expr(i_e)?.unwrap().into_int_value();
+                let idx = self.eval_builtin_val(args, 0)?.into_int_value();
                 let argv = self
                     .builder
                     .build_load(ptr_t, self.g_argv.as_pointer_value(), "argv")
@@ -1240,11 +1142,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(self.build_fat_ptr(cstr, len)?))
             }
             Builtin::SimdMatchU8x16 => {
-                let (HirArg::Value(p_e), HirArg::Value(b_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let byte = self.lower_expr(b_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let byte = self.eval_builtin_val(args, 1)?.into_int_value();
                 let ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "simd.p")
@@ -1286,10 +1185,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(mask32.into()))
             }
             Builtin::CtzU32 => {
-                let HirArg::Value(x_e) = &args[0] else {
-                    unreachable!();
-                };
-                let x = self.lower_expr(x_e)?.unwrap().into_int_value();
+                let x = self.eval_builtin_val(args, 0)?.into_int_value();
                 let res = self
                     .builder
                     .build_call(
@@ -1304,11 +1200,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(res))
             }
             Builtin::MemReadU64Unaligned => {
-                let (HirArg::Value(p_e), HirArg::Value(off_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let off = self.lower_expr(off_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let off = self.eval_builtin_val(args, 1)?.into_int_value();
                 let sum = self
                     .builder
                     .build_int_add(addr, off, "u64.addr")
@@ -1327,11 +1220,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(val))
             }
             Builtin::IoWriteBytes | Builtin::IoWriteStderrBytes => {
-                let (HirArg::Value(p_e), HirArg::Value(l_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(p_e)?.unwrap().into_int_value();
-                let total_len = self.lower_expr(l_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let total_len = self.eval_builtin_val(args, 1)?.into_int_value();
                 let base_ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "wb.p")
@@ -1477,10 +1367,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             Builtin::PtrNull(_) => Ok(Some(ptr_t.const_null().into())),
             Builtin::PtrFromAddr(_) => {
-                let HirArg::Value(a_e) = &args[0] else {
-                    unreachable!();
-                };
-                let addr = self.lower_expr(a_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
                 let p = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "ptr.fa")
@@ -1488,10 +1375,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(p.into()))
             }
             Builtin::PtrAddr(_) => {
-                let HirArg::Value(p_e) = &args[0] else {
-                    unreachable!();
-                };
-                let p = self.lower_expr(p_e)?.unwrap().into_pointer_value();
+                let p = self.eval_builtin_val(args, 0)?.into_pointer_value();
                 let addr = self
                     .builder
                     .build_ptr_to_int(p, i64_t, "ptr.addr")
@@ -1499,10 +1383,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(addr.into()))
             }
             Builtin::PtrIsNull(_) => {
-                let HirArg::Value(p_e) = &args[0] else {
-                    unreachable!();
-                };
-                let p = self.lower_expr(p_e)?.unwrap().into_pointer_value();
+                let p = self.eval_builtin_val(args, 0)?.into_pointer_value();
                 let is_null = self
                     .builder
                     .build_is_null(p, "ptr.null")
@@ -1510,39 +1391,27 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(is_null.into()))
             }
             Builtin::PtrCast(_, _) => {
-                let HirArg::Value(p_e) = &args[0] else {
-                    unreachable!();
-                };
                 // LLVM opaque pointers: cast is a no-op at IR level.
-                let p = self.lower_expr(p_e)?.unwrap();
+                let p = self.eval_builtin_val(args, 0)?;
                 Ok(Some(p))
             }
             Builtin::PtrRead(elem_ty) => {
-                let HirArg::Value(p_e) = &args[0] else {
-                    unreachable!();
-                };
-                let p = self.lower_expr(p_e)?.unwrap().into_pointer_value();
+                let p = self.eval_builtin_val(args, 0)?.into_pointer_value();
                 let llvm_t = self.lower_ty(elem_ty);
                 let val = self.builder.build_load(llvm_t, p, "ptr.rd").map_err(b_err)?;
                 Ok(Some(val))
             }
             Builtin::PtrWrite(_) => {
-                let (HirArg::Value(p_e), HirArg::Value(v_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let p = self.lower_expr(p_e)?.unwrap().into_pointer_value();
+                let p = self.eval_builtin_val(args, 0)?.into_pointer_value();
                 let v = self
-                    .lower_expr(v_e)?
+                    .eval_builtin_val_opt(args, 1)?
                     .unwrap_or_else(|| self.ctx.i8_type().const_zero().into());
                 self.builder.build_store(p, v).map_err(b_err)?;
                 Ok(None)
             }
             Builtin::PtrOffset(elem_ty) => {
-                let (HirArg::Value(p_e), HirArg::Value(n_e)) = (&args[0], &args[1]) else {
-                    unreachable!();
-                };
-                let p = self.lower_expr(p_e)?.unwrap().into_pointer_value();
-                let n = self.lower_expr(n_e)?.unwrap().into_int_value();
+                let p = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let n = self.eval_builtin_val(args, 1)?.into_int_value();
                 let llvm_t = self.lower_ty(elem_ty);
                 let out = unsafe {
                     self.builder
@@ -1552,10 +1421,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(out.into()))
             }
             Builtin::PtrOf(_) => {
-                let HirArg::Inout(place) = &args[0] else {
-                    unreachable!();
-                };
-                let p = self.lower_place_ptr(place)?;
+                let p = self.eval_builtin_ptr(args, 0)?;
                 Ok(Some(p.into()))
             }
             Builtin::ThreadJoin
@@ -1632,13 +1498,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     fn lower_two_ints(
         &mut self,
-        args: &'a [HirArg],
+        args: super::BuiltinArgs<'a, '_, 'ctx>,
     ) -> Result<(IntValue<'ctx>, IntValue<'ctx>), CodegenError> {
-        let (HirArg::Value(le), HirArg::Value(re)) = (&args[0], &args[1]) else {
-            unreachable!();
-        };
-        let l = self.lower_expr(le)?.unwrap().into_int_value();
-        let r = self.lower_expr(re)?.unwrap().into_int_value();
+        let l = self.eval_builtin_val(args, 0)?.into_int_value();
+        let r = self.eval_builtin_val(args, 1)?.into_int_value();
         Ok((l, r))
     }
 

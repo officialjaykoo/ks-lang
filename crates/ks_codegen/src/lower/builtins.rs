@@ -1,7 +1,7 @@
 use inkwell::values::{BasicValueEnum, IntValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
-use ks_sema::{CastKind, HirArg, HirExpr, Ty};
+use ks_sema::{CastKind, HirExpr, Ty};
 
 use crate::CodegenError;
 
@@ -357,12 +357,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     pub(super) fn lower_io_println(
         &mut self,
-        args: &'a [HirArg],
+        args: super::BuiltinArgs<'a, '_, 'ctx>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let HirArg::Value(s_e) = &args[0] else {
-            unreachable!()
-        };
-        let s = self.lower_expr(s_e)?.unwrap().into_struct_value();
+        let s = self.eval_builtin_val(args, 0)?.into_struct_value();
         let s_ptr = self
             .builder
             .build_extract_value(s, 0, "pl.p")
@@ -396,16 +393,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     pub(super) fn lower_io_write_file(
         &mut self,
-        args: &'a [HirArg],
+        args: super::BuiltinArgs<'a, '_, 'ctx>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let HirArg::Value(p_e) = &args[0] else {
-            unreachable!()
-        };
-        let HirArg::Value(c_e) = &args[1] else {
-            unreachable!()
-        };
-        let path_fat = self.lower_expr(p_e)?.unwrap();
-        let content_fat = self.lower_expr(c_e)?.unwrap().into_struct_value();
+        let path_fat = self.eval_builtin_val(args, 0)?;
+        let content_fat = self.eval_builtin_val(args, 1)?.into_struct_value();
         let cpath = self.build_cstr_from_str(path_fat)?;
 
         let i64_t = self.ctx.i64_type();
@@ -484,16 +475,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     pub(super) fn lower_io_read_file(
         &mut self,
-        args: &'a [HirArg],
+        args: super::BuiltinArgs<'a, '_, 'ctx>,
         ret_ty: &Ty,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let HirArg::Value(p_e) = &args[0] else {
-            unreachable!()
-        };
         let Ty::Enum(res_eid) = *ret_ty else {
             unreachable!()
         };
-        let path_fat = self.lower_expr(p_e)?.unwrap();
+        let path_fat = self.eval_builtin_val(args, 0)?;
         let cpath = self.build_cstr_from_str(path_fat)?;
         let i32_t = self.ctx.i32_type();
         let i64_t = self.ctx.i64_type();

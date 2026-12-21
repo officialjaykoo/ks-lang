@@ -5,7 +5,7 @@ use inkwell::module::{Linkage, Module};
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, AtomicOrdering, AtomicRMWBinOp, IntPredicate};
 
-use ks_sema::{Builtin, HirArg, HirExpr, HirExprKind, Ty};
+use ks_sema::{Builtin, HirExpr, HirExprKind, Ty};
 
 use super::{b_err, Lowerer};
 use crate::CodegenError;
@@ -968,7 +968,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(super) fn lower_sync_builtin(
         &mut self,
         builtin: &Builtin,
-        args: &'a [HirArg],
+        args: super::BuiltinArgs<'a, '_, 'ctx>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
@@ -976,16 +976,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         match builtin {
             Builtin::ThreadJoin => {
-                let HirArg::Value(h_e) = &args[0] else { unreachable!() };
-                let h = self.lower_expr(h_e)?.unwrap();
+                let h = self.eval_builtin_val(args, 0)?;
                 self.builder
                     .build_call(self.sync_fns.thread_join, &[h.into()], "")
                     .map_err(b_err)?;
                 Ok(None)
             }
             Builtin::MutexLock => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let lk = self.lower_expr(e)?.unwrap().into_int_value();
+                let lk = self.eval_builtin_val(args, 0)?.into_int_value();
                 let p = self
                     .builder
                     .build_int_to_ptr(lk, ptr_t, "ml.p")
@@ -1022,8 +1020,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::MutexTryLock => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let lk = self.lower_expr(e)?.unwrap().into_int_value();
+                let lk = self.eval_builtin_val(args, 0)?.into_int_value();
                 let p = self
                     .builder
                     .build_int_to_ptr(lk, ptr_t, "mtl.p")
@@ -1045,8 +1042,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(ok))
             }
             Builtin::MutexUnlock => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let lk = self.lower_expr(e)?.unwrap().into_int_value();
+                let lk = self.eval_builtin_val(args, 0)?.into_int_value();
                 let p = self
                     .builder
                     .build_int_to_ptr(lk, ptr_t, "mu.p")
@@ -1093,51 +1089,42 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(c.try_as_basic_value().basic())
             }
             Builtin::RwLockRead => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap();
+                let v = self.eval_builtin_val(args, 0)?;
                 self.builder
                     .build_call(self.sync_fns.rwlock_read, &[v.into()], "")
                     .map_err(b_err)?;
                 Ok(None)
             }
             Builtin::RwLockWrite => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap();
+                let v = self.eval_builtin_val(args, 0)?;
                 self.builder
                     .build_call(self.sync_fns.rwlock_write, &[v.into()], "")
                     .map_err(b_err)?;
                 Ok(None)
             }
             Builtin::RwLockUnlockRead => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap();
+                let v = self.eval_builtin_val(args, 0)?;
                 self.builder
                     .build_call(self.sync_fns.rwlock_unlock_read, &[v.into()], "")
                     .map_err(b_err)?;
                 Ok(None)
             }
             Builtin::RwLockUnlockWrite => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap();
+                let v = self.eval_builtin_val(args, 0)?;
                 self.builder
                     .build_call(self.sync_fns.rwlock_unlock_write, &[v.into()], "")
                     .map_err(b_err)?;
                 Ok(None)
             }
             Builtin::RwLockFree => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let v = self.lower_expr(e)?.unwrap();
+                let v = self.eval_builtin_val(args, 0)?;
                 self.builder
                     .build_call(self.sync_fns.rwlock_free, &[v.into()], "")
                     .map_err(b_err)?;
                 Ok(None)
             }
             Builtin::SyncAddrOf(_) => {
-                let HirArg::Value(e) = &args[0] else { unreachable!() };
-                let HirExprKind::Place(p) = &e.kind else {
-                    unreachable!("__sync_addr_of expects a place")
-                };
-                let ptr = self.lower_place_ptr(p)?;
+                let ptr = self.eval_builtin_ptr(args, 0)?;
                 let addr = self
                     .builder
                     .build_ptr_to_int(ptr, i64_t, "saddr")
@@ -1145,8 +1132,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(addr.into()))
             }
             Builtin::AtomicFence => {
-                let HirArg::Value(o_e) = &args[0] else { unreachable!() };
-                let ord = self.lower_expr(o_e)?.unwrap().into_int_value();
+                let ord = self.eval_builtin_val(args, 0)?.into_int_value();
                 self.emit_atomic_switch_void(ord, |this, ao| {
                     let fence_ord = match ao {
                         AtomicOrdering::Monotonic => AtomicOrdering::Acquire,
@@ -1158,11 +1144,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::AtomicLoad(elem_ty) => {
-                let (HirArg::Value(a_e), HirArg::Value(o_e)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
-                let addr = self.lower_expr(a_e)?.unwrap().into_int_value();
-                let ord = self.lower_expr(o_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let ord = self.eval_builtin_val(args, 1)?.into_int_value();
                 let ptr = self.builder.build_int_to_ptr(addr, ptr_t, "ap").map_err(b_err)?;
                 let llvm_t = self.lower_ty(elem_ty);
                 let res = self.emit_atomic_switch_val(ord, llvm_t, |this, ao| {
@@ -1183,14 +1166,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(res))
             }
             Builtin::AtomicStore(elem_ty) => {
-                let (HirArg::Value(a_e), HirArg::Value(v_e), HirArg::Value(o_e)) =
-                    (&args[0], &args[1], &args[2])
-                else {
-                    unreachable!()
-                };
-                let addr = self.lower_expr(a_e)?.unwrap().into_int_value();
-                let val = self.lower_expr(v_e)?.unwrap();
-                let ord = self.lower_expr(o_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let val = self.eval_builtin_val(args, 1)?;
+                let ord = self.eval_builtin_val(args, 2)?.into_int_value();
                 let ptr = self.builder.build_int_to_ptr(addr, ptr_t, "ap").map_err(b_err)?;
                 let align = if matches!(elem_ty, Ty::U8 | Ty::Bool) { 1 } else { 8 };
                 self.emit_atomic_switch_void(ord, |this, ao| {
@@ -1211,20 +1189,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::AtomicSwap(elem_ty)
             | Builtin::AtomicFetchAdd(elem_ty)
             | Builtin::AtomicFetchSub(elem_ty) => {
-                let (HirArg::Value(a_e), HirArg::Value(v_e), HirArg::Value(o_e)) =
-                    (&args[0], &args[1], &args[2])
-                else {
-                    unreachable!()
-                };
                 let op = match builtin {
                     Builtin::AtomicSwap(_) => AtomicRMWBinOp::Xchg,
                     Builtin::AtomicFetchAdd(_) => AtomicRMWBinOp::Add,
                     Builtin::AtomicFetchSub(_) => AtomicRMWBinOp::Sub,
                     _ => unreachable!(),
                 };
-                let addr = self.lower_expr(a_e)?.unwrap().into_int_value();
-                let val = self.lower_expr(v_e)?.unwrap().into_int_value();
-                let ord = self.lower_expr(o_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let val = self.eval_builtin_val(args, 1)?.into_int_value();
+                let ord = self.eval_builtin_val(args, 2)?.into_int_value();
                 let ptr = self.builder.build_int_to_ptr(addr, ptr_t, "ap").map_err(b_err)?;
                 let llvm_t = self.lower_ty(elem_ty);
                 let res = self.emit_atomic_switch_val(ord, llvm_t, |this, ao| {
@@ -1237,21 +1210,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(res))
             }
             Builtin::AtomicCmpXchg(elem_ty) => {
-                let (
-                    HirArg::Value(a_e),
-                    HirArg::Value(c_e),
-                    HirArg::Value(n_e),
-                    HirArg::Value(s_e),
-                    HirArg::Value(f_e),
-                ) = (&args[0], &args[1], &args[2], &args[3], &args[4])
-                else {
-                    unreachable!()
-                };
-                let addr = self.lower_expr(a_e)?.unwrap().into_int_value();
-                let cur = self.lower_expr(c_e)?.unwrap().into_int_value();
-                let new_v = self.lower_expr(n_e)?.unwrap().into_int_value();
-                let s_ord = self.lower_expr(s_e)?.unwrap().into_int_value();
-                let _f_ord = self.lower_expr(f_e)?.unwrap().into_int_value();
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let cur = self.eval_builtin_val(args, 1)?.into_int_value();
+                let new_v = self.eval_builtin_val(args, 2)?.into_int_value();
+                let s_ord = self.eval_builtin_val(args, 3)?.into_int_value();
+                let _f_ord = self.eval_builtin_val(args, 4)?.into_int_value();
                 let ptr = self.builder.build_int_to_ptr(addr, ptr_t, "ap").map_err(b_err)?;
                 let llvm_t = self.lower_ty(elem_ty);
                 let tup_ty = self

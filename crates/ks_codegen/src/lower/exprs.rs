@@ -1261,11 +1261,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 // `if`/`match` branch; standalone `cold_path()` is a documented no-op.
                 Ok(None)
             }
-            Builtin::IoPrintln => self.lower_io_println(args),
-            Builtin::IoWriteFile => self.lower_io_write_file(args),
-            Builtin::IoReadFile => self.lower_io_read_file(args, ret_ty),
+            Builtin::IoPrintln => self.lower_io_println(super::BuiltinArgs::Hir(args)),
+            Builtin::IoWriteFile => self.lower_io_write_file(super::BuiltinArgs::Hir(args)),
+            Builtin::IoReadFile => self.lower_io_read_file(super::BuiltinArgs::Hir(args), ret_ty),
             Builtin::IoReadLine => self.lower_io_read_line(ret_ty),
-            other => self.lower_stage2_builtin(other, args),
+            other => self.lower_stage2_builtin(other, super::BuiltinArgs::Hir(args)),
         }
     }
 }

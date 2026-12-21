@@ -302,7 +302,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    fn get_or_declare_u64_ovf_intrinsic(&self, name: &str) -> FunctionValue<'ctx> {
+    pub(super) fn get_or_declare_u64_ovf_intrinsic(&self, name: &str) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function(name) {
             return f;
         }

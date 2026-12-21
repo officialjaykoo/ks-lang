@@ -407,11 +407,11 @@ pub fn emit_module_with_target(
     )
 }
 
-/// Full codegen entry point with explicit `--target-cpu` and optional MIR module (`--mir`).
+/// Full codegen entry point with explicit `--target-cpu` and pre-verified `MirModule`.
 #[allow(clippy::too_many_arguments)]
 pub fn emit_module_with_mir(
     hir: &HirModule,
-    mir: Option<&ks_mir::MirModule>,
+    mir: &ks_mir::MirModule,
     module_name: &str,
     obj_path: &Path,
     test_mode: bool,
@@ -466,12 +466,26 @@ pub fn target_has_avx2(features: &str) -> bool {
     features.split(',').any(|f| f.trim() == "+avx2")
 }
 
+fn lower_and_verify_mir(hir: &HirModule) -> Result<ks_mir::MirModule, CodegenError> {
+    let m = ks_mir::lower_module(hir);
+    if let Err(errs) = ks_mir::verify_module(&m) {
+        let msg = errs
+            .into_iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(err("MIR verification failed", msg));
+    }
+    Ok(m)
+}
+
 /// Lowers and runs `default<O3>` with an explicit `has_avx2` override (for tests).
 pub fn emit_ir_with_avx2_override(
     hir: &HirModule,
     module_name: &str,
     has_avx2: bool,
 ) -> Result<String, CodegenError> {
+    let mir = lower_and_verify_mir(hir)?;
     let ctx = Context::create();
     let module = lower::build_module(
         &ctx,
@@ -486,7 +500,7 @@ pub fn emit_ir_with_avx2_override(
         "",
         "",
         &[],
-        None,
+        &mir,
     )?;
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
@@ -532,6 +546,7 @@ pub fn emit_ir_with_avx2_override(
 
 /// Lowers `hir` to verified, unoptimized LLVM IR (before LLVM passes run), for compiler IR tests.
 pub fn emit_unoptimized_ir(hir: &HirModule, module_name: &str) -> Result<String, CodegenError> {
+    let mir = lower_and_verify_mir(hir)?;
     let ctx = Context::create();
     let module = lower::build_module(
         &ctx,
@@ -546,7 +561,7 @@ pub fn emit_unoptimized_ir(hir: &HirModule, module_name: &str) -> Result<String,
         "",
         "",
         &[],
-        None,
+        &mir,
     )?;
     module
         .verify()
@@ -590,9 +605,10 @@ fn emit_module_inner(
     target_cpu: TargetCpu,
     source_files: &[(String, String)],
 ) -> Result<SmokeOutput, CodegenError> {
+    let mir = lower_and_verify_mir(hir)?;
     emit_module_inner_with_mir(
         hir,
-        None,
+        &mir,
         module_name,
         obj_path,
         test_mode,
@@ -609,7 +625,7 @@ fn emit_module_inner(
 #[allow(clippy::too_many_arguments)]
 fn emit_module_inner_with_mir(
     hir: &HirModule,
-    mir: Option<&ks_mir::MirModule>,
+    mir: &ks_mir::MirModule,
     module_name: &str,
     obj_path: &Path,
     test_mode: bool,

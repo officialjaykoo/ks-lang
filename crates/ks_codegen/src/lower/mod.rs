@@ -217,7 +217,7 @@ pub fn build_module<'ctx>(
     base_cpu: &str,
     base_features: &str,
     source_files: &[(String, String)],
-    mir: Option<&ks_mir::MirModule>,
+    mir: &ks_mir::MirModule,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     let builder = ctx.create_builder();
@@ -581,12 +581,16 @@ pub fn build_module<'ctx>(
                 continue;
             }
         }
-        if let Some(mir_mod) = mir
-            && let ks_mir::MirFnBody::Mir(ref mir_body) = mir_mod.functions[idx].body
-        {
-            lowerer.lower_mir_fn(f, mir_body, fn_values[idx])?;
-        } else {
-            lowerer.lower_fn(f, fn_values[idx])?;
+        match &mir.functions[idx].body {
+            ks_mir::MirFnBody::Mir(mir_body) => {
+                lowerer.lower_mir_fn(f, mir_body, fn_values[idx])?;
+            }
+            ks_mir::MirFnBody::Unlowered { reason } => {
+                return Err(CodegenError(format!(
+                    "MIR lowering unsupported for `{}`: {reason}",
+                    f.name
+                )));
+            }
         }
     }
 
@@ -616,6 +620,34 @@ pub fn build_module<'ctx>(
     )?;
 
     Ok(module)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum EvalArg<'ctx> {
+    Val(BasicValueEnum<'ctx>),
+    Ptr(PointerValue<'ctx>),
+}
+
+impl<'ctx> EvalArg<'ctx> {
+    pub(super) fn into_val(self) -> BasicValueEnum<'ctx> {
+        match self {
+            EvalArg::Val(v) => v,
+            EvalArg::Ptr(p) => p.into(),
+        }
+    }
+
+    pub(super) fn into_ptr(self) -> PointerValue<'ctx> {
+        match self {
+            EvalArg::Ptr(p) => p,
+            EvalArg::Val(v) => v.into_pointer_value(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum BuiltinArgs<'a, 'b, 'ctx> {
+    Hir(&'a [ks_sema::HirArg]),
+    Mir(&'b [EvalArg<'ctx>]),
 }
 
 pub(in crate::lower) struct Lowerer<'a, 'ctx> {
@@ -690,7 +722,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) cur_mv_clone: Option<multiversion::MvCloneCtx>,
     pub(super) mv_helper_clones: HashMap<(usize, String), FunctionValue<'ctx>>,
     pub(super) pending_mv_helpers: Vec<(usize, FunctionValue<'ctx>, multiversion::MvCloneCtx)>,
-    pub(super) mir: Option<&'a ks_mir::MirModule>,
+    pub(super) mir: &'a ks_mir::MirModule,
     pub(super) debug: Option<debug::DebugContext<'ctx>>,
 }
 
@@ -1113,223 +1145,70 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    fn lower_fn(&mut self, f: &'a HirFn, fn_val: FunctionValue<'ctx>) -> Result<(), CodegenError> {
-        self.lower_fn_with_name(f, fn_val, None, false)
-    }
-
-    pub(super) fn lower_fn_with_name(
+    pub(super) fn eval_builtin_val_opt(
         &mut self,
-        f: &'a HirFn,
-        fn_val: FunctionValue<'ctx>,
-        llvm_name_override: Option<&str>,
-        indirect_vec_abi: bool,
-    ) -> Result<(), CodegenError> {
-        let entry = self.ctx.append_basic_block(fn_val, "entry");
-        self.builder.position_at_end(entry);
-        if let Some(ref mut dbg) = self.debug {
-            let llvm_name = if let Some(ov) = llvm_name_override {
-                ov
-            } else if let Some(ref exp) = f.export_name {
-                exp.as_str()
-            } else if f.name == "main" {
-                "__ks_main"
-            } else {
-                f.name.as_str()
-            };
-            let entry_loc = dbg.begin_function(self.ctx, f, llvm_name, fn_val);
-            self.builder.set_current_debug_location(entry_loc);
-        }
-        self.locals.clear();
-        self.local_tys.clear();
-        self.local_names.clear();
-        self.borrow_ptr_locals.clear();
-        self.drop_flags.clear();
-        self.scope_stack.clear();
-        self.loop_stack.clear();
-        self.usize_for_depth = 0;
-        self.bounds_env.clear();
-        self.list_param_alias_md.clear();
-        self.all_list_elem_scopes_md = None;
-        let domain_key = llvm_name_override.unwrap_or(f.name.as_str());
-        self.populate_list_param_alias_md(f, domain_key);
-        self.cur_ret_ty = f.ret_ty.clone();
-        self.cur_ret_is_result = matches!(&f.ret_ty, Ty::Enum(eid) if self.hir.enums[*eid].name.starts_with("Result__"));
-        self.in_relaxed = f.relaxed;
-        let has_sret = types::fn_uses_sret(f, self.hir)
-            || (indirect_vec_abi && !f.is_c_abi && multiversion::is_simd_or_mask(&f.ret_ty));
-        let has_reg_agg_ret =
-            !has_sret && !f.is_c_abi && f.export_name.is_none() && f.ret_ty.is_aggregate();
-        if has_sret {
-            self.cur_sret_ptr = Some(fn_val.get_nth_param(0).unwrap().into_pointer_value());
-            self.cur_ret_bb = None;
-        } else if has_reg_agg_ret {
-            let ret_slot = self
-                .builder
-                .build_alloca(self.lower_ty(&f.ret_ty), "ret.slot")
-                .map_err(b_err)?;
-            self.cur_sret_ptr = Some(ret_slot);
-            self.cur_ret_bb = Some(self.ctx.append_basic_block(fn_val, "ret.bb"));
-        } else {
-            self.cur_sret_ptr = None;
-            self.cur_ret_bb = None;
-        }
-        let p_off = usize::from(has_sret);
-
-        let mut param_map: HashMap<usize, (usize, ParamConv)> = HashMap::new();
-        for (i, p) in f.params.iter().enumerate() {
-            param_map.insert(p.local_id, (i + p_off, p.conv));
-        }
-
-        let mut root_cleanups: Vec<CleanupItem<'a, 'ctx>> = Vec::new();
-        for (local_id, local) in f.locals.iter().enumerate() {
-            self.local_tys.push(local.ty.clone());
-            self.local_names.push(local.name.clone());
-            if let Some(&(p_idx, conv)) = param_map.get(&local_id) {
-                self.borrow_ptr_locals.push(false);
-                let param_val = fn_val.get_nth_param(p_idx as u32).unwrap();
-                if !f.is_c_abi && local.is_param_ptr {
-                    self.locals.push(param_val.into_pointer_value());
-                } else {
-                    let ty = self.lower_ty(&local.ty);
-                    let ptr = self.builder.build_alloca(ty, &local.name).map_err(b_err)?;
-                    let align = self.ty_align(&local.ty);
-                    if align > 1 {
-                        if let Some(iv) = ptr.as_instruction() {
-                            let _ = iv.set_alignment(align as u32);
-                        }
-                    }
-                    let init_val = if indirect_vec_abi
-                        && !f.is_c_abi
-                        && multiversion::is_simd_or_mask(&local.ty)
-                    {
-                        let loaded = self
-                            .builder
-                            .build_load(
-                                ty,
-                                param_val.into_pointer_value(),
-                                &format!("{}.in", local.name),
-                            )
-                            .map_err(b_err)?;
-                        if align > 1 {
-                            if let Some(iv) = loaded.as_instruction_value() {
-                                let _ = iv.set_alignment(align as u32);
-                            }
-                        }
-                        loaded
-                    } else {
-                        param_val
-                    };
-                    let st = self.builder.build_store(ptr, init_val).map_err(b_err)?;
-                    if align > 1 {
-                        let _ = st.set_alignment(align as u32);
-                    }
-                    self.locals.push(ptr);
-                }
-                if local.needs_drop && conv == ParamConv::Sink {
-                    let flag = self
-                        .builder
-                        .build_alloca(self.ctx.bool_type(), &format!("{}.live", local.name))
-                        .map_err(b_err)?;
-                    self.builder
-                        .build_store(flag, self.ctx.bool_type().const_int(1, false))
-                        .map_err(b_err)?;
-                    self.drop_flags.push(Some(flag));
-                    root_cleanups.push(CleanupItem::DropLocal(local_id));
-                } else {
-                    self.drop_flags.push(None);
-                }
-            } else if local.is_param_ptr {
-                self.borrow_ptr_locals.push(true);
-                let ptr_t = self.ctx.ptr_type(AddressSpace::default());
-                let ptr = self.builder.build_alloca(ptr_t, &local.name).map_err(b_err)?;
-                self.locals.push(ptr);
-                self.drop_flags.push(None);
-            } else {
-                self.borrow_ptr_locals.push(false);
-                let ty = self.lower_ty(&local.ty);
-                let ptr = self.builder.build_alloca(ty, &local.name).map_err(b_err)?;
-                let align = self.ty_align(&local.ty);
-                if align > 1 {
-                    if let Some(iv) = ptr.as_instruction() {
-                        let _ = iv.set_alignment(align as u32);
-                    }
-                }
-                self.locals.push(ptr);
-                if local.needs_drop {
-                    let flag = self
-                        .builder
-                        .build_alloca(self.ctx.bool_type(), &format!("{}.live", local.name))
-                        .map_err(b_err)?;
-                    self.builder
-                        .build_store(flag, self.ctx.bool_type().const_zero())
-                        .map_err(b_err)?;
-                    self.drop_flags.push(Some(flag));
-                } else {
-                    self.drop_flags.push(None);
-                }
+        args: BuiltinArgs<'a, '_, 'ctx>,
+        idx: usize,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        match args {
+            BuiltinArgs::Hir(hir_args) => {
+                let ks_sema::HirArg::Value(e) = &hir_args[idx] else {
+                    unreachable!("expected HirArg::Value at builtin arg {idx}");
+                };
+                self.lower_expr(e)
             }
+            BuiltinArgs::Mir(mir_args) => Ok(Some(mir_args[idx].into_val())),
         }
-
-        if let Some(ref mut dbg) = self.debug {
-            for (i, p) in f.params.iter().enumerate() {
-                dbg.declare_param(
-                    self.ctx,
-                    self.hir,
-                    fn_val,
-                    &p.name,
-                    (i + 1) as u32,
-                    &p.ty,
-                    f.span,
-                    self.locals[p.local_id],
-                    entry,
-                );
-            }
-        }
-
-        self.scope_stack.push(ScopeFrame {
-            is_loop_body: false,
-            cleanups: root_cleanups,
-        });
-        let val = self.lower_block_inner(&f.body, false, true)?;
-        if !self.current_block_terminated() {
-            let err_cond = self.result_err_cond(val)?;
-            self.emit_cleanups_from(0, err_cond, &f.body.partial_drops)?;
-        }
-        self.scope_stack.pop();
-        if !self.current_block_terminated() {
-            if let Some(sp) = self.cur_sret_ptr {
-                if let Some(v) = val {
-                    if self.cur_ret_bb.is_some() {
-                        self.store_scalarized(v, sp)?;
-                    } else {
-                        self.builder.build_store(sp, v).map_err(b_err)?;
-                    }
-                }
-                if let Some(ret_bb) = self.cur_ret_bb {
-                    self.builder
-                        .build_unconditional_branch(ret_bb)
-                        .map_err(b_err)?;
-                } else {
-                    self.builder.build_return(None).map_err(b_err)?;
-                }
-            } else if f.ret_ty == Ty::Unit {
-                self.builder.build_return(None).map_err(b_err)?;
-            } else if let Some(v) = val {
-                self.builder.build_return(Some(&v)).map_err(b_err)?;
-            }
-        }
-        if let Some(ret_bb) = self.cur_ret_bb {
-            let ret_slot = self.cur_sret_ptr.unwrap();
-            self.builder.position_at_end(ret_bb);
-            let rv = self.load_scalarized(self.lower_ty(&f.ret_ty), ret_slot)?;
-            self.builder.build_return(Some(&rv)).map_err(b_err)?;
-        }
-        if let Some(ref mut dbg) = self.debug {
-            self.builder.unset_current_debug_location();
-            dbg.end_function();
-        }
-        Ok(())
     }
+
+    pub(super) fn eval_builtin_val(
+        &mut self,
+        args: BuiltinArgs<'a, '_, 'ctx>,
+        idx: usize,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        Ok(self.eval_builtin_val_opt(args, idx)?.unwrap())
+    }
+
+    pub(super) fn eval_builtin_ptr(
+        &mut self,
+        args: BuiltinArgs<'a, '_, 'ctx>,
+        idx: usize,
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
+        match args {
+            BuiltinArgs::Hir(hir_args) => match &hir_args[idx] {
+                ks_sema::HirArg::Inout(p) => self.lower_place_ptr(p),
+                ks_sema::HirArg::Value(e) => {
+                    let ks_sema::HirExprKind::Place(p) = &e.kind else {
+                        unreachable!("expected place at builtin ptr arg {idx}");
+                    };
+                    self.lower_place_ptr(p)
+                }
+            },
+            BuiltinArgs::Mir(mir_args) => Ok(mir_args[idx].into_ptr()),
+        }
+    }
+
+    pub(super) fn eval_builtin_store_into(
+        &mut self,
+        args: BuiltinArgs<'a, '_, 'ctx>,
+        idx: usize,
+        dst: PointerValue<'ctx>,
+    ) -> Result<(), CodegenError> {
+        match args {
+            BuiltinArgs::Hir(hir_args) => {
+                let ks_sema::HirArg::Value(e) = &hir_args[idx] else {
+                    unreachable!("expected HirArg::Value at builtin store arg {idx}");
+                };
+                self.lower_expr_into(e, dst)
+            }
+            BuiltinArgs::Mir(mir_args) => {
+                let v = mir_args[idx].into_val();
+                self.builder.build_store(dst, v).map_err(b_err)?;
+                Ok(())
+            }
+        }
+    }
+
 
     pub(super) fn lower_block(
         &mut self,

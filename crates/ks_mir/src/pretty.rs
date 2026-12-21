@@ -309,6 +309,18 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                     format_operand(out, idx, hir);
                     out.push(')');
                 }
+                Rvalue::CheckedU64Op { op, lhs, rhs } => {
+                    let _ = write!(out, "checked_u64::{op:?}(");
+                    format_operand(out, lhs, hir);
+                    out.push_str(", ");
+                    format_operand(out, rhs, hir);
+                    out.push(')');
+                }
+                Rvalue::ContainerLen(p) => {
+                    out.push_str("len(");
+                    format_place(out, p);
+                    out.push(')');
+                }
             }
         }
         StatementKind::BindBorrow { local, place } => {

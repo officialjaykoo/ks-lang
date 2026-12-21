@@ -91,22 +91,22 @@ Rows marked *parity* are listed so that we never lose them, not because they bea
 
 **Crate layout.** The workspace contains `crates/ksc` (CLI driver), `crates/ks_syntax` (lexer, parser, AST), `crates/ks_sema` (name resolution, type checking, monomorphization, HIR), `crates/ks_mir` (CFG middle IR, verifier, pretty-printer, and KS-level analyses/transforms), and `crates/ks_codegen` (LLVM 23 backend). The `bench/` harness lives beside them.
 
-### 5.1 MIR architecture (*proposal*, Stage 4 pre-4.1)
+### 5.1 MIR architecture (implemented, Stage 4 pre-4.1)
 
-`ks_mir` sits between `ks_sema` (`HirModule`) and `ks_codegen` (LLVM IR) with zero LLVM dependency:
+`ks_mir` sits between `ks_sema` (`HirModule`) and `ks_codegen` (LLVM IR) with zero LLVM dependency and is the sole codegen path for all KS-Lang functions:
 
 ```
-HirModule (ks_sema) ──► MirModule (ks_mir: CFG + verify + passes) ──► LLVM IR (ks_codegen)
+HirModule (ks_sema) ──► MirModule (ks_mir: CFG + verify + bounds/loop-versioning) ──► LLVM IR (ks_codegen)
 ```
 
-- **Representation:** CFG of `BasicBlockData` (`statements: Vec<Statement>`, `terminator: Terminator`). Local `_0` is always the return place; `_1..=_P` are parameters; `_P+1..` are user locals and temporaries. Expressions are flattened to `Place` (`local` + `PlaceElem` projections), `Operand` (`Copy`/`Move`/`Const`), and `Rvalue`, with short-circuit `&&`/`||`, `if`, `match`, `for`/`while`/`loop`, `break`/`continue`/`return`, and `defer`/`errdefer` lowered into explicit CFG edges.
-- **Preserved performance metadata:** MIR explicitly preserves every fact `ks_codegen` needs so 17-bench IR parity is maintained across migration:
+- **Representation:** CFG of `BasicBlockData` (`label: Option<&'static str>`, `statements: Vec<Statement>`, `terminator: Terminator`). Local `_0` is always the return place; `_1..=_P` are parameters; `_P+1..` are user locals and temporaries. Expressions are flattened to `Place` (`local` + `PlaceElem` projections including `IndexUnchecked` and `SoaField`), `Operand` (`Copy`/`Move`/`Const`), and `Rvalue` (including `CheckedU64Op`, `ContainerLen`, `SimdOp`, `SimdLoad`, `BoxClosure`), with short-circuit `&&`/`||`, `if`, `match`, `for`/`while`/`loop`, `break`/`continue`/`return`, `defer`/`errdefer`, and drop flags lowered into explicit CFG edges.
+- **Preserved performance metadata:** MIR explicitly preserves every fact `ks_codegen` needs so 17-bench IR parity is maintained:
   - `@fast_math` (`relaxed: bool` per function and arithmetic `Rvalue`) → LLVM `reassoc contract`
   - `cold_path()` branch weights (`cold_targets` on `SwitchInt`) → LLVM `!prof`
-  - `List` / `@soa` alias roots → LLVM `!alias.scope` / `!noalias`
-  - Bounds-check proofs, `vector for`, `par for`, `@multiversion`, `sret` vs 16 B register returns, and source `Span`s (`-g`, `--why-slow`)
-- **Why before Stage 4.1:** Direct state-machine jumps (4.1 JSON parser), stackless fixed-size `async` frames (4.4), unified drop elaboration / partial moves (replacing split sema+codegen snapshots), and KS-level copy/bounds optimizations all require an explicit CFG.
-- **Incremental migration:** Built in chunks under an opt-in `--mir` / `--emit-mir` path alongside the existing HIR→LLVM path, gated on `mir::verify`, full `cargo test --workspace -j 1`, and `ir-ab.ps1` 17-bench IR comparison against `pre-mir-baseline` before switching the default.
+  - `List` / `Struct` field / `@soa` alias roots → LLVM `!alias.scope` / `!noalias`
+  - Flow-sensitive `BoundsEnv` + RyuJIT-style outermost-nest loop cloning (`for.fast`/`for.slow`), `vector for`, `par for`, `@multiversion`, `sret` vs 16 B register returns (shared `mir.ret` scalarized return), and source `Span`s (`-g`, `--why-slow`)
+- **Why before Stage 4.1:** Direct state-machine jumps (4.1 JSON parser), stackless fixed-size `async` frames (4.4), unified drop elaboration / partial moves, and KS-level copy/bounds optimizations all require an explicit CFG.
+- **Migration status:** Completed across Stages 1–6D (0 `Unlowered` functions across user and stdlib/prelude code, 100% workspace test pass, 17-bench `ir-ab.ps1 -Base pre-mir-baseline` hot-loop parity verified, legacy HIR `lower_fn` removed). `--emit-mir` remains available in `ksc check` for inspecting verified MIR.
 
 ## 6. Toolchain choices (stage 0)
 
