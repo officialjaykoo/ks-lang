@@ -4,14 +4,14 @@ use ks_syntax::{CallArg, ExprKind, Span};
 
 use crate::hir::*;
 
-use super::{err, FnChecker, SemaError};
+use crate::check::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     /// Virtual SoA `m.with_mut(fn(inout p) { ... })` and `m.with_ref(fn(p) { ... })`
     /// inside `for m in ps.iter_mut()` on an `@soa` `List[T]`: inline-check the closure
     /// body with `p` bound directly to the SoA element projection `(ps, idx)` so only
     /// touched field arrays are loaded/stored.
-    pub(super) fn check_soa_mut_iter_access(
+    pub(in crate::check) fn check_soa_mut_iter_access(
         &mut self,
         method: &str,
         list_place: HirPlace,
@@ -79,7 +79,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ///    primitive keys, driftsort otherwise) to obtain the permutation.
     /// 3. Applies the permutation to each column once via `__soa_gather_col[F_j]`
     ///    (or `__soa_reverse_col[F_j]` for strictly reversed inputs).
-    pub(super) fn check_soa_sort_by_key(
+    pub(in crate::check) fn check_soa_sort_by_key(
         &mut self,
         base: &ks_syntax::Expr,
         _list_sid: usize,
@@ -88,8 +88,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         use ks_syntax::{AssignOp, BinOp};
-        use super::modules::PRELUDE_MOD;
-        use super::moves::place_root_local;
+        use crate::check::modules::PRELUDE_MOD;
+        use crate::check::moves::place_root_local;
 
         if args.len() != 1 {
             return Err(err(

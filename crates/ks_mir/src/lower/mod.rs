@@ -1,0 +1,620 @@
+mod expr;
+mod pattern;
+mod stmt;
+
+use std::collections::HashMap;
+use std::fmt;
+
+use ks_sema::{
+    Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirStmt, Ty,
+};
+use ks_syntax::{BinOp, ParamConv, Span};
+
+use crate::ir::*;
+use crate::passes::bounds::BoundsEnv;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirLowerError {
+    pub fn_name: String,
+    pub reason: String,
+}
+
+impl fmt::Display for MirLowerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "MIR lowering `{}`: {}", self.fn_name, self.reason)
+    }
+}
+
+impl std::error::Error for MirLowerError {}
+
+pub fn lower_module(hir: &HirModule) -> MirModule {
+    let mut functions = Vec::with_capacity(hir.functions.len());
+    for (fn_id, f) in hir.functions.iter().enumerate() {
+        let body = match lower_fn(hir, fn_id) {
+            Ok(b) => MirFnBody::Mir(b),
+            Err(e) => MirFnBody::Unlowered { reason: e.reason },
+        };
+        functions.push(MirFn {
+            fn_id,
+            name: f.name.clone(),
+            body,
+        });
+    }
+    MirModule { functions }
+}
+
+pub fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<MirBody, MirLowerError> {
+    let f = &hir.functions[fn_id];
+    let mut builder = MirBuilder::new(hir, fn_id, f);
+    builder.lower_body(f)?;
+    Ok(builder.finish())
+}
+
+struct LoopTarget {
+    break_bb: BasicBlockId,
+    continue_bb: BasicBlockId,
+}
+
+#[derive(Clone)]
+enum MirCleanup<'a> {
+    /// User local (`hir_local_id`, `mir_local_id`) dropped via its drop flag.
+    DropLocal(usize, LocalId),
+    /// Compiler temporary dropped via its drop flag if not moved out.
+    DropTemp(LocalId),
+    Defer(&'a HirBlock),
+    ErrDefer(&'a HirBlock),
+}
+
+struct MirScopeFrame<'a> {
+    is_loop_body: bool,
+    cleanups: Vec<MirCleanup<'a>>,
+}
+
+struct MirBuilder<'a> {
+    hir: &'a HirModule,
+    fn_id: usize,
+    fn_name: String,
+    mod_idx: Option<usize>,
+    fn_span: Span,
+    relaxed: bool,
+    is_cold: bool,
+    is_c_abi: bool,
+    export_name: Option<String>,
+    cur_ret_is_result: bool,
+    params: Vec<LocalId>,
+    locals: Vec<LocalDecl>,
+    /// Maps HIR `local_id` -> MIR `LocalId`.
+    hir_to_mir_local: Vec<LocalId>,
+    /// Maps MIR local with `needs_drop` -> companion `Ty::Bool` drop-flag `LocalId`.
+    drop_flags: HashMap<LocalId, LocalId>,
+    blocks: Vec<BasicBlockData>,
+    cur_bb: BasicBlockId,
+    in_relaxed: bool,
+    loop_stack: Vec<LoopTarget>,
+    scope_stack: Vec<MirScopeFrame<'a>>,
+    /// Pre-order counter of `HirExprKind::VectorFor` nodes in this function.
+    vf_counter: usize,
+    /// Flow-sensitive proven bounds environment (SPEC §7) and outermost `usize` `for` nest depth.
+    bounds_env: BoundsEnv,
+    usize_for_depth: usize,
+}
+
+impl<'a> MirBuilder<'a> {
+    fn new(hir: &'a HirModule, fn_id: usize, f: &HirFn) -> Self {
+        let mut locals = Vec::with_capacity(f.locals.len() + 1);
+        // _0: return place
+        locals.push(LocalDecl {
+            ty: f.ret_ty.clone(),
+            name: Some("_return".into()),
+            mutable: true,
+            conv: None,
+            is_param_ptr: false,
+            needs_drop: hir.ty_needs_drop(&f.ret_ty),
+            span: f.span,
+        });
+
+        let mut hir_to_mir_local = vec![LocalId(0); f.locals.len()];
+        let mut params = Vec::with_capacity(f.params.len());
+        let mut is_param = vec![false; f.locals.len()];
+
+        // _1..=_P: parameters in source order
+        for p in &f.params {
+            is_param[p.local_id] = true;
+            let hloc = &f.locals[p.local_id];
+            let mid = LocalId(locals.len() as u32);
+            locals.push(LocalDecl {
+                ty: p.ty.clone(),
+                name: Some(p.name.clone()),
+                mutable: hloc.mutable,
+                conv: Some(p.conv),
+                is_param_ptr: hloc.is_param_ptr,
+                needs_drop: hloc.needs_drop,
+                span: f.span,
+            });
+            hir_to_mir_local[p.local_id] = mid;
+            params.push(mid);
+        }
+
+        // Remaining user locals
+        for (hid, hloc) in f.locals.iter().enumerate() {
+            if is_param[hid] {
+                continue;
+            }
+            let mid = LocalId(locals.len() as u32);
+            locals.push(LocalDecl {
+                ty: hloc.ty.clone(),
+                name: Some(hloc.name.clone()),
+                mutable: hloc.mutable,
+                conv: None,
+                is_param_ptr: hloc.is_param_ptr,
+                needs_drop: hloc.needs_drop,
+                span: f.span,
+            });
+            hir_to_mir_local[hid] = mid;
+        }
+
+        let cur_ret_is_result = matches!(
+            &f.ret_ty,
+            Ty::Enum(eid) if hir.enums[*eid].name.starts_with("Result__")
+        );
+
+        Self {
+            hir,
+            fn_id,
+            fn_name: f.name.clone(),
+            mod_idx: f.mod_idx,
+            fn_span: f.span,
+            relaxed: f.relaxed,
+            is_cold: f.is_cold,
+            is_c_abi: f.is_c_abi,
+            export_name: f.export_name.clone(),
+            cur_ret_is_result,
+            params,
+            locals,
+            hir_to_mir_local,
+            drop_flags: HashMap::new(),
+            blocks: vec![BasicBlockData::new(false)],
+            cur_bb: START_BLOCK,
+            in_relaxed: f.relaxed,
+            loop_stack: Vec::new(),
+            scope_stack: Vec::new(),
+            vf_counter: 0,
+            bounds_env: BoundsEnv::default(),
+            usize_for_depth: 0,
+        }
+    }
+
+    fn finish(self) -> MirBody {
+        MirBody {
+            fn_id: self.fn_id,
+            name: self.fn_name,
+            mod_idx: self.mod_idx,
+            span: self.fn_span,
+            relaxed: self.relaxed,
+            is_cold: self.is_cold,
+            is_c_abi: self.is_c_abi,
+            export_name: self.export_name,
+            params: self.params,
+            locals: self.locals,
+            blocks: self.blocks,
+        }
+    }
+
+    fn unsupported(&self, msg: impl Into<String>) -> MirLowerError {
+        MirLowerError {
+            fn_name: self.fn_name.clone(),
+            reason: msg.into(),
+        }
+    }
+
+    fn new_block(&mut self, is_cleanup: bool) -> BasicBlockId {
+        let id = BasicBlockId(self.blocks.len() as u32);
+        self.blocks.push(BasicBlockData::new(is_cleanup));
+        id
+    }
+
+    fn new_labeled_block(&mut self, label: &'static str) -> BasicBlockId {
+        let id = BasicBlockId(self.blocks.len() as u32);
+        let mut bb = BasicBlockData::new(false);
+        bb.label = Some(label);
+        self.blocks.push(bb);
+        id
+    }
+
+    fn new_raw_temp(&mut self, ty: Ty, span: Span) -> LocalId {
+        let id = LocalId(self.locals.len() as u32);
+        let needs_drop = self.hir.ty_needs_drop(&ty);
+        self.locals.push(LocalDecl {
+            ty,
+            name: None,
+            mutable: true,
+            conv: None,
+            is_param_ptr: false,
+            needs_drop,
+            span,
+        });
+        id
+    }
+
+    fn new_temp(&mut self, ty: Ty, span: Span) -> LocalId {
+        let id = self.new_raw_temp(ty, span);
+        if self.locals[id.0 as usize].needs_drop {
+            let flag = self.alloc_drop_flag(id, false, span);
+            let _ = flag;
+        }
+        id
+    }
+
+    /// Allocates a `Ty::Bool` drop flag for `owner` and initializes it to `init` in `bb0` (if `init == false`
+    /// or at function entry) or in `cur_bb`.
+    fn alloc_drop_flag(&mut self, owner: LocalId, init: bool, span: Span) -> LocalId {
+        let flag_id = LocalId(self.locals.len() as u32);
+        let flag_name = self.locals[owner.0 as usize]
+            .name
+            .as_deref()
+            .map(|n| format!("{n}.live"));
+        self.locals.push(LocalDecl {
+            ty: Ty::Bool,
+            name: flag_name,
+            mutable: true,
+            conv: None,
+            is_param_ptr: false,
+            needs_drop: false,
+            span,
+        });
+        self.drop_flags.insert(owner, flag_id);
+        // Always initialize drop flags in `bb0` so they are defined along all CFG paths (even loops).
+        let init_stmt = Statement {
+            kind: StatementKind::Assign(
+                Place::from_local(flag_id, Ty::Bool),
+                Rvalue::Use(Operand::Const(MirConst::Bool(init))),
+            ),
+            span,
+        };
+        if self.cur_bb == START_BLOCK {
+            self.blocks[START_BLOCK.0 as usize].statements.push(init_stmt);
+        } else {
+            self.blocks[START_BLOCK.0 as usize].statements.insert(0, init_stmt);
+        }
+        flag_id
+    }
+
+    fn set_drop_flag(&mut self, local: LocalId, live: bool, span: Span) {
+        if let Some(&flag_id) = self.drop_flags.get(&local) {
+            self.push_stmt(
+                StatementKind::Assign(
+                    Place::from_local(flag_id, Ty::Bool),
+                    Rvalue::Use(Operand::Const(MirConst::Bool(live))),
+                ),
+                span,
+            );
+        }
+    }
+
+    /// Marks a temp local as live and schedules it to be dropped at the end of the current scope
+    /// unless moved out before then.
+    fn mark_temp_live(&mut self, temp_id: LocalId, span: Span) {
+        if self.locals[temp_id.0 as usize].needs_drop {
+            self.set_drop_flag(temp_id, true, span);
+            if let Some(frame) = self.scope_stack.last_mut() {
+                frame.cleanups.push(MirCleanup::DropTemp(temp_id));
+            }
+        }
+    }
+
+    /// Consumes an operand into an owning destination, clearing any temp drop flag so ownership
+    /// transfers without double-dropping.
+    fn consume_operand(&mut self, op: Operand, span: Span) -> Operand {
+        if let Operand::Move(ref p) = op
+            && p.projection.is_empty()
+        {
+            self.set_drop_flag(p.local, false, span);
+        }
+        op
+    }
+
+    fn is_terminated(&self) -> bool {
+        self.blocks[self.cur_bb.0 as usize].terminator.is_some()
+    }
+
+    fn push_stmt(&mut self, kind: StatementKind, span: Span) {
+        self.blocks[self.cur_bb.0 as usize]
+            .statements
+            .push(Statement { kind, span });
+    }
+
+    fn terminate(&mut self, kind: TerminatorKind, span: Span) {
+        let bb = &mut self.blocks[self.cur_bb.0 as usize];
+        debug_assert!(bb.terminator.is_none(), "double terminator on bb{}", self.cur_bb.0);
+        bb.terminator = Some(Terminator { kind, span });
+    }
+
+    fn mir_local(&self, hir_id: usize) -> LocalId {
+        self.hir_to_mir_local[hir_id]
+    }
+
+    fn operand_for_temp(&self, place: Place) -> Operand {
+        if self.hir.ty_needs_drop(&place.ty) {
+            Operand::Move(place)
+        } else {
+            Operand::Copy(place)
+        }
+    }
+
+    fn lower_body(&mut self, f: &'a HirFn) -> Result<(), MirLowerError> {
+
+        // Allocate drop flags for Sink params (live = true) and user locals (live = false).
+        let mut root_cleanups = Vec::new();
+        let param_convs: HashMap<usize, ParamConv> =
+            f.params.iter().map(|p| (p.local_id, p.conv)).collect();
+        for (hid, hloc) in f.locals.iter().enumerate() {
+            if !hloc.needs_drop {
+                continue;
+            }
+            let mid = self.mir_local(hid);
+            if let Some(&conv) = param_convs.get(&hid) {
+                if conv == ParamConv::Sink {
+                    self.alloc_drop_flag(mid, true, f.span);
+                    root_cleanups.push(MirCleanup::DropLocal(hid, mid));
+                }
+            } else if !hloc.is_param_ptr {
+                self.alloc_drop_flag(mid, false, f.span);
+            }
+        }
+
+        self.scope_stack.push(MirScopeFrame {
+            is_loop_body: false,
+            cleanups: root_cleanups,
+        });
+
+        let val = self.lower_block_inner(&f.body, false, true)?;
+        if !self.is_terminated() {
+            let err_cond = if self.cur_ret_is_result {
+                Some(self.emit_return_place_is_err(f.span))
+            } else {
+                None
+            };
+            self.emit_cleanups_from(0, err_cond, &f.body.partial_drops, f.span)?;
+        }
+        self.scope_stack.pop();
+
+        if !self.is_terminated() {
+            if let Some(op) = val {
+                let consumed = self.consume_operand(op, f.span);
+                let ret_place = Place::from_local(RETURN_PLACE, f.ret_ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(ret_place, Rvalue::Use(consumed)),
+                    f.span,
+                );
+            } else if f.ret_ty == Ty::Unit {
+                let ret_place = Place::from_local(RETURN_PLACE, Ty::Unit);
+                self.push_stmt(
+                    StatementKind::Assign(ret_place, Rvalue::Use(Operand::Const(MirConst::Unit))),
+                    f.span,
+                );
+            }
+            self.terminate(TerminatorKind::Return, f.span);
+        }
+        Ok(())
+    }
+
+    fn emit_return_place_is_err(&mut self, span: Span) -> Operand {
+        let ret_ty = self.locals[RETURN_PLACE.0 as usize].ty.clone();
+        let ret_place = Place::from_local(RETURN_PLACE, ret_ty);
+        let tag_tmp = self.new_raw_temp(Ty::I32, span);
+        let tag_place = Place::from_local(tag_tmp, Ty::I32);
+        self.push_stmt(
+            StatementKind::Assign(tag_place.clone(), Rvalue::Discriminant(ret_place)),
+            span,
+        );
+        let eq_tmp = self.new_raw_temp(Ty::Bool, span);
+        let eq_place = Place::from_local(eq_tmp, Ty::Bool);
+        self.push_stmt(
+            StatementKind::Assign(
+                eq_place.clone(),
+                Rvalue::BinaryOp {
+                    op: BinOp::Eq,
+                    lhs: Operand::Copy(tag_place),
+                    rhs: Operand::Const(MirConst::Int { val: 1, ty: Ty::I32 }),
+                    relaxed: false,
+                },
+            ),
+            span,
+        );
+        Operand::Copy(eq_place)
+    }
+
+    fn emit_drop_place_uncond(&mut self, place: Place, span: Span) {
+        if !self.hir.ty_needs_drop(&place.ty) {
+            return;
+        }
+        let next_bb = self.new_block(false);
+        self.terminate(
+            TerminatorKind::Drop {
+                place,
+                target: next_bb,
+            },
+            span,
+        );
+        self.cur_bb = next_bb;
+    }
+
+    fn emit_drop_place_excluding(
+        &mut self,
+        place: &Place,
+        moved_paths: &[&[usize]],
+        span: Span,
+    ) {
+        if moved_paths.is_empty() {
+            self.emit_drop_place_uncond(place.clone(), span);
+            return;
+        }
+        if moved_paths.iter().any(|p| p.is_empty()) {
+            return;
+        }
+        if !self.hir.ty_needs_drop(&place.ty) {
+            return;
+        }
+        if let Ty::Struct(sid) = place.ty {
+            let fields: Vec<Ty> = self.hir.structs[sid]
+                .fields
+                .iter()
+                .map(|(_, t)| t.clone())
+                .collect();
+            for (fi, fty) in fields.into_iter().enumerate() {
+                let sub_moved: Vec<&[usize]> = moved_paths
+                    .iter()
+                    .filter(|p| p[0] == fi)
+                    .map(|p| &p[1..])
+                    .collect();
+                if sub_moved.iter().any(|p| p.is_empty()) || !self.hir.ty_needs_drop(&fty) {
+                    continue;
+                }
+                let mut fplace = place.clone();
+                fplace.projection.push(PlaceElem::Field(fi));
+                fplace.ty = fty;
+                if sub_moved.is_empty() {
+                    self.emit_drop_place_uncond(fplace, span);
+                } else {
+                    self.emit_drop_place_excluding(&fplace, &sub_moved, span);
+                }
+            }
+        } else {
+            self.emit_drop_place_uncond(place.clone(), span);
+        }
+    }
+
+    fn emit_drop_local_if_live(
+        &mut self,
+        local: LocalId,
+        moved_paths: &[Vec<usize>],
+        span: Span,
+    ) {
+        let Some(&flag_id) = self.drop_flags.get(&local) else {
+            return;
+        };
+        let ty = self.locals[local.0 as usize].ty.clone();
+        if !self.hir.ty_needs_drop(&ty) {
+            return;
+        }
+        let do_bb = self.new_block(true);
+        let done_bb = self.new_block(false);
+        self.terminate(
+            TerminatorKind::SwitchInt {
+                discr: Operand::Copy(Place::from_local(flag_id, Ty::Bool)),
+                targets: vec![(1, do_bb)],
+                otherwise: done_bb,
+                cold_targets: Vec::new(),
+            },
+            span,
+        );
+
+        self.cur_bb = do_bb;
+        self.set_drop_flag(local, false, span);
+        let place = Place::from_local(local, ty);
+        if moved_paths.is_empty() {
+            self.emit_drop_place_uncond(place, span);
+        } else {
+            let refs: Vec<&[usize]> = moved_paths.iter().map(|p| p.as_slice()).collect();
+            self.emit_drop_place_excluding(&place, &refs, span);
+        }
+        if !self.is_terminated() {
+            self.terminate(TerminatorKind::Goto { target: done_bb }, span);
+        }
+        self.cur_bb = done_bb;
+    }
+
+    fn emit_cleanups_from(
+        &mut self,
+        from_depth: usize,
+        err_cond: Option<Operand>,
+        partial_drops: &[(usize, Vec<Vec<usize>>)],
+        span: Span,
+    ) -> Result<(), MirLowerError> {
+        let top = self.scope_stack.len();
+        let mut items: Vec<MirCleanup<'a>> = Vec::new();
+        for depth in (from_depth..top).rev() {
+            for item in self.scope_stack[depth].cleanups.iter().rev() {
+                items.push(item.clone());
+            }
+        }
+        for item in items {
+            if self.is_terminated() {
+                break;
+            }
+            match item {
+                MirCleanup::DropLocal(hir_id, mir_id) => {
+                    if let Some((_, moved_paths)) =
+                        partial_drops.iter().find(|(lid, _)| *lid == hir_id)
+                    {
+                        self.emit_drop_local_if_live(mir_id, moved_paths, span);
+                    } else {
+                        self.emit_drop_local_if_live(mir_id, &[], span);
+                    }
+                }
+                MirCleanup::DropTemp(tmp_id) => {
+                    self.emit_drop_local_if_live(tmp_id, &[], span);
+                }
+                MirCleanup::Defer(block) => {
+                    let _ = self.lower_block_inner(block, false, false)?;
+                }
+                MirCleanup::ErrDefer(block) => {
+                    if let Some(ref cond) = err_cond {
+                        if matches!(cond, Operand::Const(MirConst::Bool(true))) {
+                            let _ = self.lower_block_inner(block, false, false)?;
+                        } else {
+                            let run_bb = self.new_block(true);
+                            let skip_bb = self.new_block(false);
+                            self.terminate(
+                                TerminatorKind::SwitchInt {
+                                    discr: cond.clone(),
+                                    targets: vec![(1, run_bb)],
+                                    otherwise: skip_bb,
+                                    cold_targets: vec![run_bb],
+                                },
+                                span,
+                            );
+                            self.cur_bb = run_bb;
+                            let _ = self.lower_block_inner(block, false, false)?;
+                            if !self.is_terminated() {
+                                self.terminate(TerminatorKind::Goto { target: skip_bb }, span);
+                            }
+                            self.cur_bb = skip_bb;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn nearest_loop_scope_depth(&self) -> usize {
+        for (i, frame) in self.scope_stack.iter().enumerate().rev() {
+            if frame.is_loop_body {
+                return i;
+            }
+        }
+        0
+    }
+}
+
+fn block_has_cold_path(block: &HirBlock) -> bool {
+    block.stmts.iter().any(|s| match s {
+        HirStmt::Expr(e) | HirStmt::Let { value: e, .. } | HirStmt::Assign { value: e, .. } => {
+            expr_has_cold_path(e)
+        }
+        _ => false,
+    }) || block.tail.as_deref().is_some_and(expr_has_cold_path)
+}
+
+fn expr_has_cold_path(expr: &HirExpr) -> bool {
+    match &expr.kind {
+        HirExprKind::Call {
+            callee: HirCallee::Builtin(Builtin::ColdPath),
+            ..
+        } => true,
+        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => block_has_cold_path(b),
+        _ => false,
+    }
+}
+

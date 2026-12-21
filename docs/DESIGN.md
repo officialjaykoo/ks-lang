@@ -89,7 +89,14 @@ Rows marked *parity* are listed so that we never lose them, not because they bea
 - `--explain-opt` reads KS IR decisions together with LLVM optimization remarks (`-pass-remarks-missed`).
 - Linking: currently through the C compiler driver (`clang`, overridable with `KS_CC`). Embedding lld comes later.
 
-**Crate layout.** The workspace contains `crates/ksc` (CLI driver), `crates/ks_syntax` (lexer, parser, AST), `crates/ks_sema` (name resolution, type checking, monomorphization, HIR), `crates/ks_mir` (CFG middle IR, verifier, pretty-printer, and KS-level analyses/transforms), and `crates/ks_codegen` (LLVM 23 backend). The `bench/` harness lives beside them.
+**Crate layout.** The workspace contains:
+- `crates/ksc` — CLI driver (`main`, `diag`, `driver`, `fix`, `link`)
+- `crates/ks_syntax` — lexer, recursive-descent `parser/`, AST, error catalog
+- `crates/ks_sema` — module loader, type checker (`check/`, with `methods/` and `par/` submodules), comptime, derives, monomorphization, HIR, and `std/` prelude
+- `crates/ks_mir` — CFG middle IR (`ir`, `verify`, `pretty`), HIR→MIR `lower/{mod,stmt,expr,pattern}`, and `passes/{mod,bounds}` (flow-sensitive bounds & loop-versioning, extension point for future CFG/async passes)
+- `crates/ks_codegen` — LLVM 23 backend (`lower/mir/{mod,place,rvalue,call,special}`, `lower/runtime/{alloc,builtins,par,sync}`, `lower/simd/{intrinsics,values,vec_for,multiversion}`, `types`, `drop`, `debug`, `harness`, `reference`)
+
+The `bench/` harness lives beside them.
 
 ### 5.1 MIR architecture (implemented, Stage 4 pre-4.1)
 

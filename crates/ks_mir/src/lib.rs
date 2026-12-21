@@ -2,14 +2,15 @@
 //!
 //! Sits between `ks_sema` (`HirModule`) and `ks_codegen` (LLVM IR) with zero LLVM dependency.
 
-pub mod bounds;
 pub mod ir;
 pub mod lower;
+pub mod passes;
 pub mod pretty;
 pub mod verify;
 
 pub use ir::*;
 pub use lower::{lower_fn, lower_module, MirLowerError};
+pub use passes::bounds;
 pub use pretty::{format_mir_body, format_mir_module};
 pub use verify::{verify_body, verify_module, VerifyError};
 

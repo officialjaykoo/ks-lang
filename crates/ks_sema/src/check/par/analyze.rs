@@ -4,15 +4,15 @@ use ks_syntax::{ArgMark, BinOp, Block, Expr, ExprKind, Stmt, StmtKind};
 
 use crate::hir::*;
 
-use super::modules::PRELUDE_MOD;
-use super::{err, FnChecker, SemaError};
+use crate::check::modules::PRELUDE_MOD;
+use crate::check::{err, FnChecker, SemaError};
 
 #[derive(Clone)]
-pub(super) struct DisjointWriteInfo;
+pub(in crate::check) struct DisjointWriteInfo;
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn analyze_par_block(
+    pub(in crate::check) fn analyze_par_block(
         &self,
         block: &Block,
         loop_var: Option<&str>,
@@ -788,7 +788,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(())
     }
 
-    pub(super) fn verify_written_reads_block(
+    pub(in crate::check) fn verify_written_reads_block(
         &self,
         block: &Block,
         loop_var: Option<&str>,

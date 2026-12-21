@@ -398,7 +398,7 @@ impl<'a> MonoContext<'a> {
                             }
                         };
                         let len = self.resolve_array_len(from_mod, &args[1], subst)?;
-                        super::methods_simd::validate_simd_params(self, name, &elem, len, ty.span)?;
+                        super::methods::simd::validate_simd_params(self, name, &elem, len, ty.span)?;
                         return Ok(if name == "Simd" {
                             Ty::Simd {
                                 elem: Box::new(elem),

@@ -2,6 +2,16 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-21: Pre-4.1 Priority 3 — Per-crate architectural refactor complete
+- **`ks_codegen` ↔ `ks_mir` boundary & `ks_codegen` cleanup:**
+  - Moved `vector for` scalar tail (`vec_end..end`) to `ks_mir/src/lower/expr.rs` (`emit_for_loop`) and replaced remaining `lower_expr`/`lower_place_ptr` calls in `vec_for.rs` with self-contained uniform helpers.
+  - Deleted 5 obsolete legacy HIR codegen files (`bounds.rs`, `closures.rs`, `control.rs`, `enums.rs`, `exprs.rs`, ~186 KB), ~1,000 lines of dead HIR wrapper methods across `alloc.rs`/`builtins.rs`/`par.rs`/`simd_val.rs`/`sync.rs`, and 13 dead `Lowerer` fields; simplified `BuiltinArgs` to `&[EvalArg<'ctx>]`.
+  - Reorganized `crates/ks_codegen/src/lower/` into `mir/{mod,place,rvalue,call,special}.rs`, `runtime/{mod,alloc,builtins,par,sync}.rs`, and `simd/{mod,intrinsics,values,vec_for,multiversion}.rs`.
+- **`ks_mir` reorganization:** Split `lower.rs` (118 KB) into `lower/{mod,stmt,expr,pattern}.rs` and introduced `passes/{mod,bounds}.rs` as the extension point for future CFG/copy/async passes (re-exporting `bounds` from `lib.rs`).
+- **`ks_sema` reorganization:** Grouped 10 flat files in `crates/ks_sema/src/check/` into `methods/{mod,handles,ptr,simd,soa,sync,iter_dispatch}.rs` and `par/{mod,analyze,chunks}.rs`.
+- **`ksc` driver split:** Split `crates/ksc/src/main.rs` (50 KB) into `{main,diag,driver,fix,link}.rs`. (`ks_syntax` audited and already cleanly structured.)
+- **Tooling & verification:** Added `scripts/verify.ps1` (live per-suite progress + `target\verify.log` + optional `-Bench`); verified `241 passed, 0 failed, 0 warnings` across 64 suites + 17-bench `ir-ab.ps1 -Base pre-mir-baseline`.
+
 ## 2026-12-21: Pre-4.1 Priority 2 — MIR (`ks_mir`) complete & default codegen cutover
 - Built `crates/ks_mir` (CFG IR, verifier, `--emit-mir` pretty-printer, `BoundsEnv` + RyuJIT-style outermost-nest loop cloning) and `crates/ks_codegen/src/lower/mir.rs` across 6 stages:
   - Stage 1 (`mir_stage1.rs`): scalars, control flow, loops, `inout`, short-circuit `&&`/`||`, `@fast_math`, `cold_path()`.

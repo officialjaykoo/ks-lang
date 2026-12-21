@@ -2,13 +2,13 @@ use ks_syntax::{ArgMark, BinOp, CallArg, Expr, ExprKind, Span};
 
 use crate::hir::*;
 
-use super::modules::{TargetKey, PRELUDE_MOD};
-use super::{err, FnChecker, SemaError};
+use crate::check::modules::{TargetKey, PRELUDE_MOD};
+use crate::check::{err, FnChecker, SemaError};
 
 /// Resolved mutable-chunk iteration mode for `par for`:
 /// - `Even`: `src.chunks_mut(chunk_size)`
 /// - `Offsets`: `src.split_at_offsets_mut(offsets)`
-pub(super) enum ParChunkKind {
+pub(in crate::check) enum ParChunkKind {
     Even {
         base_slice_local: usize,
         chunk_size_local: usize,
@@ -19,18 +19,18 @@ pub(super) enum ParChunkKind {
     },
 }
 
-pub(super) struct ParChunkPlan {
-    pub(super) src_name: String,
-    pub(super) elem_ty: Ty,
-    pub(super) kind: ParChunkKind,
-    pub(super) pre_stmts: Vec<HirStmt>,
-    pub(super) end_i64: HirExpr,
+pub(in crate::check) struct ParChunkPlan {
+    pub(in crate::check) src_name: String,
+    pub(in crate::check) elem_ty: Ty,
+    pub(in crate::check) kind: ParChunkKind,
+    pub(in crate::check) pre_stmts: Vec<HirStmt>,
+    pub(in crate::check) end_i64: HirExpr,
 }
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     /// Checks `base.chunks_mut(chunk_size)` or `base.split_at_offsets_mut(offsets)`
     /// used as the iterable of a `par for` loop.
-    pub(super) fn check_par_chunk_iter(
+    pub(in crate::check) fn check_par_chunk_iter(
         &mut self,
         base: &Expr,
         method: &str,
@@ -634,7 +634,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 }
 
-pub(super) fn build_chunk_loop_prefix(
+pub(in crate::check) fn build_chunk_loop_prefix(
     child: &mut FnChecker<'_, '_>,
     idx_var: Option<&str>,
     var: &str,

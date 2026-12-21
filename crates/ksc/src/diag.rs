@@ -1,0 +1,292 @@
+use std::path::Path;
+
+use ariadne::{Color, Label, Report, ReportKind, Source};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ErrorFormat {
+    #[default]
+    Human,
+    Json,
+}
+
+impl ErrorFormat {
+    pub(crate) fn parse(val: &str) -> Result<Self, String> {
+        match val {
+            "human" => Ok(Self::Human),
+            "json" => Ok(Self::Json),
+            other => Err(format!(
+                "unknown --error-format `{other}` (expected `human` or `json`)"
+            )),
+        }
+    }
+}
+
+fn offset_to_line_col(src: &str, offset: usize) -> (usize, usize) {
+    let mut clamped = offset.min(src.len());
+    while clamped > 0 && !src.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+    let mut line = 1usize;
+    let mut col = 1usize;
+    for ch in src[..clamped].chars() {
+        if ch == '\n' {
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    (line, col)
+}
+
+fn format_span_json(src: &str, span: ks_syntax::Span) -> String {
+    let (line_start, col_start) = offset_to_line_col(src, span.start);
+    let (line_end, col_end) = offset_to_line_col(src, span.end);
+    format!(
+        "{{\"start\":{},\"end\":{},\"line_start\":{},\"col_start\":{},\"line_end\":{},\"col_end\":{}}}",
+        span.start, span.end, line_start, col_start, line_end, col_end
+    )
+}
+
+pub(crate) fn format_diagnostic_json(
+    path: &str,
+    src: Option<&str>,
+    code: &str,
+    message: &str,
+    hint: Option<&str>,
+    span: Option<ks_syntax::Span>,
+    fixes: &[ks_syntax::Fix],
+) -> String {
+    use ks_syntax::json_escape;
+    let mut out = String::from("{\"severity\":\"error\"");
+    out.push_str(&format!(",\"code\":{}", json_escape(code)));
+    out.push_str(&format!(",\"message\":{}", json_escape(message)));
+    match hint {
+        Some(h) => out.push_str(&format!(",\"hint\":{}", json_escape(h))),
+        None => out.push_str(",\"hint\":null"),
+    }
+    out.push_str(&format!(",\"file\":{}", json_escape(path)));
+    match (src, span) {
+        (Some(s), Some(sp)) => out.push_str(&format!(",\"span\":{}", format_span_json(s, sp))),
+        _ => out.push_str(",\"span\":null"),
+    }
+    out.push_str(",\"fixes\":[");
+    for (fi, fix) in fixes.iter().enumerate() {
+        if fi > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"label\":{},\"applicability\":{},\"edits\":[",
+            json_escape(&fix.label),
+            json_escape(fix.applicability.as_str())
+        ));
+        for (ei, edit) in fix.edits.iter().enumerate() {
+            if ei > 0 {
+                out.push(',');
+            }
+            let edit_span = match src {
+                Some(s) => format_span_json(s, edit.span),
+                None => format!(
+                    "{{\"start\":{},\"end\":{},\"line_start\":1,\"col_start\":1,\"line_end\":1,\"col_end\":1}}",
+                    edit.span.start, edit.span.end
+                ),
+            };
+            out.push_str(&format!(
+                "{{\"span\":{},\"replacement\":{},\"label\":{}}}",
+                edit_span,
+                json_escape(&edit.replacement),
+                json_escape(&edit.label)
+            ));
+        }
+        out.push_str("]}");
+    }
+    out.push_str("]}");
+    out
+}
+
+fn byte_to_char_offset(src: &str, offset: usize) -> usize {
+    let mut clamped = offset.min(src.len());
+    while clamped > 0 && !src.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+    src[..clamped].chars().count()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_diagnostic(
+    error_format: ErrorFormat,
+    path: &str,
+    src: &str,
+    code: &str,
+    message: &str,
+    hint: Option<&str>,
+    span: ks_syntax::Span,
+    fixes: &[ks_syntax::Fix],
+) {
+    if error_format == ErrorFormat::Json {
+        eprintln!(
+            "{}",
+            format_diagnostic_json(path, Some(src), code, message, hint, Some(span), fixes)
+        );
+        return;
+    }
+    let char_len = src.chars().count();
+    let range = if char_len == 0 {
+        0..0
+    } else {
+        let start = byte_to_char_offset(src, span.start).min(char_len - 1);
+        let end = byte_to_char_offset(src, span.end)
+            .max(start + 1)
+            .min(char_len);
+        start..end
+    };
+    let mut builder = Report::build(ReportKind::Error, (path, range.clone()))
+        .with_code(code)
+        .with_message(message)
+        .with_label(
+            Label::new((path, range))
+                .with_message(message)
+                .with_color(Color::Red),
+        );
+    if let Some(h) = hint {
+        builder = builder.with_help(h);
+    }
+    let _ = builder.finish().eprint((path, Source::from(src)));
+}
+
+/// Resolves a byte span inside the concatenated builtin prelude back to its
+/// `(std_file_name, std_file_source, local_span)` so human and JSON diagnostics
+/// report the exact `std/*.ks:line:col` location.
+pub(crate) fn resolve_prelude_span(
+    span: ks_syntax::Span,
+) -> Option<(&'static str, &'static str, ks_syntax::Span)> {
+    let mut offset = 0usize;
+    for (idx, &(name, src)) in ks_sema::prelude_files().iter().enumerate() {
+        if idx > 0 {
+            offset += 1; // '\n' separator inserted by prelude_source()
+        }
+        let end = offset + src.len();
+        if span.start >= offset && span.start <= end {
+            let local_start = span.start - offset;
+            let local_end = span.end.saturating_sub(offset).min(src.len());
+            return Some((name, src, ks_syntax::Span::new(local_start, local_end)));
+        }
+        offset = end;
+    }
+    None
+}
+
+pub(crate) fn emit_module_error(
+    error_format: ErrorFormat,
+    file_sources: &[(String, String)],
+    e: &ks_sema::ModuleError,
+) -> String {
+    if let Some(idx) = e.mod_idx
+        && let Some((path, src)) = file_sources.get(idx)
+    {
+        emit_diagnostic(
+            error_format,
+            path,
+            src,
+            e.code,
+            &e.message,
+            e.hint.as_deref(),
+            e.span,
+            &e.fixes,
+        );
+        return String::new();
+    }
+    if let Some((std_path, std_src, local_span)) = resolve_prelude_span(e.span) {
+        emit_diagnostic(
+            error_format,
+            std_path,
+            std_src,
+            e.code,
+            &e.message,
+            e.hint.as_deref(),
+            local_span,
+            &e.fixes,
+        );
+        return String::new();
+    }
+    if error_format == ErrorFormat::Json {
+        eprintln!(
+            "{}",
+            format_diagnostic_json(
+                "<prelude>",
+                None,
+                e.code,
+                &e.message,
+                e.hint.as_deref(),
+                None,
+                &e.fixes,
+            )
+        );
+        return String::new();
+    }
+    format!("[{}] {}", e.code, e.message)
+}
+
+pub(crate) fn print_time_report(
+    input: &Path,
+    load_parse: std::time::Duration,
+    sema: ks_sema::SemaTimings,
+    cg: &ks_codegen::CodegenTimings,
+    link_dur: std::time::Duration,
+    total: std::time::Duration,
+) {
+    let total_ms = total.as_secs_f64() * 1000.0;
+    let pct = |d: std::time::Duration| -> f64 {
+        if total_ms > 0.0 {
+            (d.as_secs_f64() * 1000.0 / total_ms) * 100.0
+        } else {
+            0.0
+        }
+    };
+    eprintln!("=== ksc time report ({}) ===", input.display());
+    eprintln!("{:<28} {:>10} {:>7}", "Phase", "Time (ms)", "%");
+    let rows: [(&str, std::time::Duration); 7] = [
+        ("module loading + parsing", load_parse),
+        ("semantic check", sema.semantic_check),
+        ("monomorphization", sema.monomorphization),
+        ("LLVM IR generation", cg.ir_gen),
+        ("LLVM optimization pipeline", cg.llvm_opt),
+        ("object emission", cg.obj_emit),
+        ("linking (clang)", link_dur),
+    ];
+    for (name, dur) in rows {
+        eprintln!("{:<28} {:>10.1} {:>6.1}%", name, dur.as_secs_f64() * 1000.0, pct(dur));
+    }
+    eprintln!("{:<28} {:>10.1} {:>6.1}%", "total", total_ms, 100.0);
+    eprintln!();
+    eprintln!("Top {} largest LLVM IR functions (pre-opt):", cg.largest_fns.len());
+    for (i, (name, count)) in cg.largest_fns.iter().enumerate() {
+        eprintln!("  {:>2}. {:>6} insts  {}", i + 1, count, name);
+    }
+}
+
+pub(crate) fn print_why_slow_report(input: &Path, remarks: &[ks_codegen::OptRemark]) {
+    eprintln!("=== ksc --why-slow ({}) ===", input.display());
+    if remarks.is_empty() {
+        eprintln!("(no missed/analysis optimization remarks)");
+        return;
+    }
+    let mut cur_fn: Option<&str> = None;
+    for r in remarks {
+        if cur_fn != Some(r.fn_name.as_str()) {
+            eprintln!("[{}]", r.fn_name);
+            cur_fn = Some(r.fn_name.as_str());
+        }
+        if let Some(hint) = &r.hint {
+            eprintln!(
+                "  {}:{}:{}  {}  {}  {}  (hint: {})",
+                r.file, r.line, r.col, r.fn_name, r.pass, r.reason, hint
+            );
+        } else {
+            eprintln!(
+                "  {}:{}:{}  {}  {}  {}",
+                r.file, r.line, r.col, r.fn_name, r.pass, r.reason
+            );
+        }
+    }
+}

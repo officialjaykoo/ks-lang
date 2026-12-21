@@ -2,13 +2,13 @@ use ks_syntax::{CallArg, Expr, ExprKind, Span};
 
 use crate::hir::*;
 
-use super::modules::{TargetKey, PRELUDE_MOD};
-use super::moves::try_expr_root_local;
-use super::{err, FnChecker, SemaError};
+use crate::check::modules::{TargetKey, PRELUDE_MOD};
+use crate::check::moves::try_expr_root_local;
+use crate::check::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     /// `TaskGroup.start(fn() { ... })`
-    pub(super) fn check_task_group_start(
+    pub(in crate::check) fn check_task_group_start(
         &mut self,
         base: &Expr,
         args: &[CallArg],
@@ -75,7 +75,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         let group_decl_scope = match &group_expr.kind {
             HirExprKind::Place(p) => {
-                let root = super::moves::place_root_local(p);
+                let root = crate::check::moves::place_root_local(p);
                 self.local_decl_scope.get(root).copied().unwrap_or(0)
             }
             _ => self.scopes.len(),
@@ -168,7 +168,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     /// Direct in-place mutable access on `MutexGuard[T]` / `RwLockWriteGuard[T]` / `MutElem[T]`:
     /// `g.with_mut(fn(inout x) { ... })` and `m.with_ref(fn(x) { ... })` on `MutElem` —
     /// zero moves, zero copies, zero drops.
-    pub(super) fn check_guard_with_access(
+    pub(in crate::check) fn check_guard_with_access(
         &mut self,
         base: &Expr,
         sid: usize,
@@ -260,7 +260,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     /// `ThreadScope.spawn(fn() { ... })`
-    pub(super) fn check_thread_scope_spawn(
+    pub(in crate::check) fn check_thread_scope_spawn(
         &mut self,
         base: &Expr,
         recv_ty: &Ty,
@@ -340,7 +340,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         let scope_decl_scope = match &scope_expr.kind {
             HirExprKind::Place(p) => {
-                let root = super::moves::place_root_local(p);
+                let root = crate::check::moves::place_root_local(p);
                 self.local_decl_scope.get(root).copied().unwrap_or(0)
             }
             _ => self.scopes.len(),

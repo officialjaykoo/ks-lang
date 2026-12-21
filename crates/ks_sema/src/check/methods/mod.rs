@@ -1,3 +1,9 @@
+mod handles;
+mod iter_dispatch;
+mod ptr;
+pub(super) mod simd;
+mod soa;
+mod sync;
 use std::collections::HashMap;
 
 use ks_syntax::{ArgMark, CallArg, Expr, ExprKind, FieldInit, ParamConv, Span, TypeArg};

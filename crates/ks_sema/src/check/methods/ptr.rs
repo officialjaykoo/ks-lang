@@ -2,11 +2,11 @@ use ks_syntax::{CallArg, Expr, ParamConv, Span, TypeArg};
 
 use crate::hir::*;
 
-use super::{err, FnChecker, SemaError};
+use crate::check::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     /// `Ptr[T].null()` and `Ptr[T].from_addr(addr)`
-    pub(super) fn check_ptr_assoc_method(
+    pub(in crate::check) fn check_ptr_assoc_method(
         &mut self,
         ptr_targs: &[TypeArg],
         method: &str,
@@ -51,7 +51,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     /// Raw pointer `*T` instance methods: `is_null`, `addr`, `cast`, `read`, `write`, `offset`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn check_ptr_instance_method(
+    pub(in crate::check) fn check_ptr_instance_method(
         &mut self,
         base: &Expr,
         recv_ty: &Ty,

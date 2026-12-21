@@ -4,14 +4,14 @@ use ks_syntax::{CallArg, Expr, FnDef, Span, TypeArg, TypeExprKind};
 
 use crate::hir::*;
 
-use super::modules::{TargetKey, PRELUDE_MOD};
-use super::mono::{MonoBody, MonoContext, MonoTask};
-use super::{err, FnChecker, FnSig, SemaError};
+use crate::check::modules::{TargetKey, PRELUDE_MOD};
+use crate::check::mono::{MonoBody, MonoContext, MonoTask};
+use crate::check::{err, FnChecker, FnSig, SemaError};
 
 impl<'a> MonoContext<'a> {
     /// Instantiates a function that has one or more `fn(...) -> ...` parameters,
     /// replacing those parameters with concrete callable types (`Closure`, `FnItem`, `BoxedFn`).
-    pub(super) fn instantiate_fn_with_overrides(
+    pub(in crate::check) fn instantiate_fn_with_overrides(
         &mut self,
         mod_id: usize,
         name: &str,
@@ -78,7 +78,7 @@ impl<'a> MonoContext<'a> {
 
     /// Instantiates an inherent method with `fn(...) -> ...` parameter overrides.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn instantiate_inherent_method_with_overrides(
+    pub(in crate::check) fn instantiate_inherent_method_with_overrides(
         &mut self,
         from_mod: usize,
         target_key: &TargetKey,
@@ -200,7 +200,7 @@ impl<'a> MonoContext<'a> {
 impl<'a, 'm> FnChecker<'a, 'm> {
     /// Checks a call to a function or method whose AST `FnDef` has `fn(...)` parameters,
     /// returning `(param_overrides, prechecked_args_by_arg_index)`.
-    pub(super) fn resolve_fn_param_overrides(
+    pub(in crate::check) fn resolve_fn_param_overrides(
         &mut self,
         def_mod: usize,
         def: &FnDef,
@@ -231,7 +231,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok((overrides, prechecked))
     }
 
-    pub(super) fn verify_callable_matches(
+    pub(in crate::check) fn verify_callable_matches(
         &self,
         actual: &Ty,
         expected_sig: &Ty,
@@ -307,7 +307,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     /// Dispatches `Iter` adapter and consumer methods (`map`, `filter`, `enumerate`, `zip`,
     /// `take`, `skip`, `chain`, `fold`, `sum`, `count`, `any`, `all`, `find`, `collect`).
-    pub(super) fn try_check_iter_method(
+    pub(in crate::check) fn try_check_iter_method(
         &mut self,
         base: &Expr,
         recv_ty: &Ty,

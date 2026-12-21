@@ -2,14 +2,14 @@ use ks_syntax::{CallArg, Expr, ExprKind, Span, TypeArg};
 
 use crate::hir::*;
 
-use super::modules::{TargetKey, PRELUDE_MOD};
-use super::moves::{place_root_local, try_expr_root_local};
-use super::{err, FnChecker, SemaError};
+use crate::check::modules::{TargetKey, PRELUDE_MOD};
+use crate::check::moves::{place_root_local, try_expr_root_local};
+use crate::check::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     /// `Rc[T]` and `Arc[T]` closure-based access: `with_ref(fn(x) -> R)`,
     /// `get_mut(fn(inout x) -> R) -> Option[R]`, and `make_mut(fn(inout x) -> R) -> R`.
-    pub(super) fn check_rc_arc_access(
+    pub(in crate::check) fn check_rc_arc_access(
         &mut self,
         base: &Expr,
         sid: usize,
@@ -185,7 +185,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     /// `Region.alloc[T](val)`, `Region.alloc_id[T](val)`, and `Region.alloc_slice[T](count, fill)`:
     /// infer `T` from argument (or explicit type_args) and reject types with non-trivial `Drop` (E0035).
-    pub(super) fn check_region_alloc_method(
+    pub(in crate::check) fn check_region_alloc_method(
         &mut self,
         base: &Expr,
         recv_ty: &Ty,
@@ -257,7 +257,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     /// `Region.get[T](id: RegionId[T])` and `Region.set[T](id: RegionId[T], val: T)`:
     /// infer `T` from the `RegionId[T]` first argument.
-    pub(super) fn check_region_get_set_method(
+    pub(in crate::check) fn check_region_get_set_method(
         &mut self,
         base: &Expr,
         recv_ty: &Ty,
@@ -333,7 +333,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     /// `Pool[T].with_ref(h, fn(x) -> R)` and `Pool[T].with_mut(h, fn(inout x) -> R)`:
     /// Returns `Option[R]` (`None` on stale/invalid handle). Exclusive `inout` keeps LLVM `noalias`.
-    pub(super) fn check_pool_access(
+    pub(in crate::check) fn check_pool_access(
         &mut self,
         base: &Expr,
         recv_ty: &Ty,
@@ -482,7 +482,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     /// `RegionBox[T].with_ref(fn(x) -> R)` and `RegionBox[T].with_mut(fn(inout x) -> R)`:
     /// `with_mut` requires `var` (exclusive, keeps `noalias`); `with_ref` marks `has_shared_ref_param = true`.
-    pub(super) fn check_region_box_access(
+    pub(in crate::check) fn check_region_box_access(
         &mut self,
         base: &Expr,
         sid: usize,

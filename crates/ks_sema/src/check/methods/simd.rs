@@ -2,12 +2,12 @@ use ks_syntax::{ArgMark, BinOp, CallArg, Expr, ExprKind, Span, TypeArg, UnaryOp}
 
 use crate::hir::*;
 
-use super::mono::MonoContext;
-use super::moves::place_root_local;
-use super::{err, FnChecker, SemaError};
+use crate::check::mono::MonoContext;
+use crate::check::moves::place_root_local;
+use crate::check::{err, FnChecker, SemaError};
 
 /// Validates a `Simd[T, N]` or `Mask[T, N]` element type and lane count.
-pub(super) fn validate_simd_params(
+pub(in crate::check) fn validate_simd_params(
     mono: &MonoContext<'_>,
     kind_name: &str,
     elem: &Ty,
@@ -83,7 +83,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 )
             })?,
             _ => {
-                let (_, cv) = super::comptime_eval::eval_comptime_expr(
+                let (_, cv) = crate::check::comptime_eval::eval_comptime_expr(
                     self.mono,
                     self.mod_id,
                     self.subst,
@@ -113,7 +113,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(idx)
     }
 
-    pub(super) fn check_simd_assoc_method(
+    pub(in crate::check) fn check_simd_assoc_method(
         &mut self,
         type_args: &[TypeArg],
         method: &str,
@@ -270,7 +270,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
-    pub(super) fn check_simd_instance_method(
+    pub(in crate::check) fn check_simd_instance_method(
         &mut self,
         base: &Expr,
         elem: Ty,
@@ -620,7 +620,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
-    pub(super) fn check_mask_instance_method(
+    pub(in crate::check) fn check_mask_instance_method(
         &mut self,
         base: &Expr,
         elem: Ty,
@@ -715,7 +715,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
-    pub(super) fn check_simd_unary(
+    pub(in crate::check) fn check_simd_unary(
         &self,
         op: UnaryOp,
         inner: HirExpr,
@@ -759,7 +759,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
-    pub(super) fn check_simd_binary(
+    pub(in crate::check) fn check_simd_binary(
         &self,
         op: BinOp,
         l: HirExpr,

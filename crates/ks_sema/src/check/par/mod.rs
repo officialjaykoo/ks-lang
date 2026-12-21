@@ -1,3 +1,5 @@
+mod analyze;
+mod chunks;
 use std::collections::{HashMap, HashSet};
 
 use ks_syntax::{
@@ -7,7 +9,7 @@ use ks_syntax::{
 use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
-use super::par_analyze::DisjointWriteInfo;
+use self::analyze::DisjointWriteInfo;
 use super::{err, FnChecker, FnSig, SemaError};
 
 struct ParDomain {
@@ -16,7 +18,7 @@ struct ParDomain {
     idx_ty: Ty,
     elem_ty_opt: Option<Ty>,
     slice_src_info: Option<(HirExpr, Ty)>,
-    chunk_plan: Option<super::par_chunks::ParChunkPlan>,
+    chunk_plan: Option<self::chunks::ParChunkPlan>,
     grain_hir: Option<Box<HirExpr>>,
 }
 
@@ -161,7 +163,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<ParDomain, SemaError> {
         let mut slice_src_info: Option<(HirExpr, Ty)> = None;
-        let mut chunk_plan: Option<super::par_chunks::ParChunkPlan> = None;
+        let mut chunk_plan: Option<self::chunks::ParChunkPlan> = None;
         let (start_i64, end_i64, idx_ty, elem_ty_opt) = match iter {
             ParIter::Range { start, end } => {
                 if idx_var.is_some() {
@@ -591,7 +593,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let base_idx = cap_meta.len();
             let sm_ty = Ty::SliceMut(Box::new(plan.elem_ty.clone()));
             let (base_lid, extra_lid, extra_ty, extra_name, is_offsets) = match &plan.kind {
-                super::par_chunks::ParChunkKind::Even {
+                self::chunks::ParChunkKind::Even {
                     base_slice_local,
                     chunk_size_local,
                 } => (
@@ -601,7 +603,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     "__par_csize",
                     false,
                 ),
-                super::par_chunks::ParChunkKind::Offsets {
+                self::chunks::ParChunkKind::Offsets {
                     base_slice_local,
                     offsets_slice_local,
                 } => (
@@ -939,7 +941,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if let (Some((_, _, cet, is_offsets)), Some((base_p, extra_p))) =
             (&env.chunk_cap_indices, chunk_param_ids)
         {
-            loop_prefix = super::par_chunks::build_chunk_loop_prefix(
+            loop_prefix = self::chunks::build_chunk_loop_prefix(
                 &mut child,
                 idx_var,
                 var,
