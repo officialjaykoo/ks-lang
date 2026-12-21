@@ -11,7 +11,7 @@ usage:
   ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4>] [--emit-llvm] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json]  compile a .ks file to a native executable
   ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<...>] [--count-allocs] [--time-report] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json] [-- args...]                                                    compile and run a .ks file
   ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<...>] [--time-report] [--error-format=human|json]                                                                                                                                      compile and run all @test functions
-  ksc check <file.ks> [-L <dir>] [--error-format=human|json]                                                                                                   parse and type-check a .ks file without codegen
+  ksc check <file.ks> [-L <dir>] [--emit-mir] [--error-format=human|json]                                                                                      parse and type-check a .ks file (optionally dump verified MIR)
   ksc fix <file.ks> [--dry-run] [--maybe-incorrect] [--error-format=human|json]                                                                                apply machine-applicable diagnostic fixes
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
   ksc version                                                         print ksc and LLVM versions
@@ -401,6 +401,7 @@ fn compile_file(
     why_slow: ks_codegen::WhySlowMode,
     why_slow_json: Option<&Path>,
     target_cpu: ks_codegen::TargetCpu,
+    use_mir: bool,
     error_format: ErrorFormat,
     link_opts: &LinkOpts,
 ) -> Result<Vec<(String, String, usize)>, String> {
@@ -470,8 +471,24 @@ fn compile_file(
     } else {
         ks_codegen::WhySlowMode::OFF
     };
-    let output = ks_codegen::emit_module_with_target(
+    let enable_mir = use_mir || env::var_os("KS_MIR").is_some_and(|v| v == "1");
+    let mir_mod = if enable_mir {
+        let m = ks_mir::lower_module(&hir);
+        if let Err(errs) = ks_mir::verify_module(&m) {
+            let msg = errs
+                .into_iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(msg);
+        }
+        Some(m)
+    } else {
+        None
+    };
+    let output = ks_codegen::emit_module_with_mir(
         &hir,
+        mir_mod.as_ref(),
         mod_name,
         &obj,
         test_mode,
@@ -545,6 +562,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut why_slow = ks_codegen::WhySlowMode::OFF;
     let mut why_slow_json: Option<PathBuf> = None;
     let mut target_cpu = ks_codegen::TargetCpu::Native;
+    let mut use_mir = false;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
@@ -556,6 +574,7 @@ fn build(args: &[String]) -> Result<(), String> {
             "-g" => debug = ks_codegen::DebugInfoLevel::Full,
             "-g1" => debug = ks_codegen::DebugInfoLevel::LinesOnly,
             "--emit-llvm" => emit_llvm = true,
+            "--mir" => use_mir = true,
             "--count-allocs" => count_allocs = true,
             "--no-sort-dispatch" => sort_dispatch = false,
             "--time-report" => time_report = true,
@@ -612,6 +631,7 @@ fn build(args: &[String]) -> Result<(), String> {
         why_slow,
         why_slow_json.as_deref(),
         target_cpu,
+        use_mir,
         error_format,
         &link_opts,
     )?;
@@ -627,6 +647,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut why_slow = ks_codegen::WhySlowMode::OFF;
     let mut why_slow_json: Option<PathBuf> = None;
     let mut target_cpu = ks_codegen::TargetCpu::Native;
+    let mut use_mir = false;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut prog_args: Vec<String> = Vec::new();
@@ -661,6 +682,9 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
             }
             "-g1" => {
                 debug = ks_codegen::DebugInfoLevel::LinesOnly;
+            }
+            "--mir" => {
+                use_mir = true;
             }
             "--count-allocs" => {
                 count_allocs = true;
@@ -736,6 +760,7 @@ fn run_cmd(args: &[String]) -> Result<(), String> {
         why_slow,
         why_slow_json.as_deref(),
         target_cpu,
+        use_mir,
         error_format,
         &link_opts,
     )?;
@@ -756,6 +781,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
     let mut time_report = false;
     let mut debug = ks_codegen::DebugInfoLevel::None;
     let mut target_cpu = ks_codegen::TargetCpu::Native;
+    let mut use_mir = false;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut it = args.iter();
@@ -765,6 +791,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
             "-l" => link_opts.libs.push(it.next().ok_or("`-l` needs a library name")?.clone()),
             "-g" => debug = ks_codegen::DebugInfoLevel::Full,
             "-g1" => debug = ks_codegen::DebugInfoLevel::LinesOnly,
+            "--mir" => use_mir = true,
             "--time-report" => time_report = true,
             "--target-cpu" => {
                 let v = it.next().ok_or("`--target-cpu` needs a value")?;
@@ -807,6 +834,7 @@ fn test_cmd(args: &[String]) -> Result<(), String> {
         ks_codegen::WhySlowMode::OFF,
         None,
         target_cpu,
+        use_mir,
         error_format,
         &link_opts,
     )?;
@@ -1179,6 +1207,7 @@ fn fix_cmd(args: &[String]) -> Result<(), String> {
 
 fn check_cmd(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
+    let mut emit_mir = false;
     let mut error_format = ErrorFormat::Human;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -1186,6 +1215,7 @@ fn check_cmd(args: &[String]) -> Result<(), String> {
             "-L" => {
                 let _ = it.next().ok_or("`-L` needs a directory")?;
             }
+            "--emit-mir" => emit_mir = true,
             "--error-format" => {
                 let v = it.next().ok_or("`--error-format` needs `human` or `json`")?;
                 error_format = ErrorFormat::parse(v)?;
@@ -1241,7 +1271,21 @@ fn check_cmd(args: &[String]) -> Result<(), String> {
     };
     let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
     match ks_sema::check_modules(&source_mods) {
-        Ok(_) => Ok(()),
+        Ok(hir) => {
+            if emit_mir {
+                let mir = ks_mir::lower_module(&hir);
+                if let Err(errs) = ks_mir::verify_module(&mir) {
+                    let msg = errs
+                        .into_iter()
+                        .map(|e| e.to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    return Err(msg);
+                }
+                print!("{}", ks_mir::format_mir_module(&mir, &hir));
+            }
+            Ok(())
+        }
         Err(e) => Err(emit_module_error(error_format, &file_sources, &e)),
     }
 }

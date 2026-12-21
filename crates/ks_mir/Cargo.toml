@@ -1,0 +1,10 @@
+[package]
+name = "ks_mir"
+description = "Mid-level CFG intermediate representation (MIR) for the KS-Lang compiler"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+ks_sema.workspace = true
+ks_syntax.workspace = true

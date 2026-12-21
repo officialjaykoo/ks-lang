@@ -1,0 +1,223 @@
+use std::fmt;
+
+use ks_sema::Ty;
+
+use crate::ir::*;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyError {
+    pub fn_name: String,
+    pub block: Option<BasicBlockId>,
+    pub message: String,
+}
+
+impl fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(bb) = self.block {
+            write!(f, "MIR verify error in `{}` (bb{}): {}", self.fn_name, bb.0, self.message)
+        } else {
+            write!(f, "MIR verify error in `{}`: {}", self.fn_name, self.message)
+        }
+    }
+}
+
+impl std::error::Error for VerifyError {}
+
+pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
+    let mut errors = Vec::new();
+    for f in &module.functions {
+        if let MirFnBody::Mir(ref body) = f.body
+            && let Err(errs) = verify_body(body)
+        {
+            errors.extend(errs);
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
+    let mut errors = Vec::new();
+    let num_locals = body.locals.len() as u32;
+    let num_blocks = body.blocks.len() as u32;
+
+    if body.locals.is_empty() {
+        errors.push(VerifyError {
+            fn_name: body.name.clone(),
+            block: None,
+            message: "missing return place `_0`".into(),
+        });
+    }
+    if body.blocks.is_empty() {
+        errors.push(VerifyError {
+            fn_name: body.name.clone(),
+            block: None,
+            message: "function has no basic blocks (missing `bb0`)".into(),
+        });
+    }
+    for &p in &body.params {
+        if p.0 == 0 || p.0 >= num_locals {
+            errors.push(VerifyError {
+                fn_name: body.name.clone(),
+                block: None,
+                message: format!("invalid param local `_{}`", p.0),
+            });
+        }
+    }
+
+    let check_local = |errors: &mut Vec<VerifyError>, bb: BasicBlockId, id: LocalId| {
+        if id.0 >= num_locals {
+            errors.push(VerifyError {
+                fn_name: body.name.clone(),
+                block: Some(bb),
+                message: format!("local `_{}` out of bounds (len {num_locals})", id.0),
+            });
+        }
+    };
+
+    let check_block = |errors: &mut Vec<VerifyError>, bb: BasicBlockId, target: BasicBlockId| {
+        if target.0 >= num_blocks {
+            errors.push(VerifyError {
+                fn_name: body.name.clone(),
+                block: Some(bb),
+                message: format!("target `bb{}` out of bounds (len {num_blocks})", target.0),
+            });
+        }
+    };
+
+    let check_place = |errors: &mut Vec<VerifyError>, bb: BasicBlockId, place: &Place| {
+        check_local(errors, bb, place.local);
+        for elem in &place.projection {
+            if let PlaceElem::Index(idx) = elem {
+                check_local(errors, bb, *idx);
+            }
+        }
+    };
+
+    let check_operand = |errors: &mut Vec<VerifyError>, bb: BasicBlockId, op: &Operand| {
+        match op {
+            Operand::Copy(p) | Operand::Move(p) => check_place(errors, bb, p),
+            Operand::Const(_) => {}
+        }
+    };
+
+    for (bi, bb_data) in body.blocks.iter().enumerate() {
+        let bb = BasicBlockId(bi as u32);
+        for stmt in &bb_data.statements {
+            match &stmt.kind {
+                StatementKind::Assign(dst, rv) => {
+                    check_place(&mut errors, bb, dst);
+                    match rv {
+                        Rvalue::Use(op) => check_operand(&mut errors, bb, op),
+                        Rvalue::BinaryOp { lhs, rhs, .. } => {
+                            check_operand(&mut errors, bb, lhs);
+                            check_operand(&mut errors, bb, rhs);
+                        }
+                        Rvalue::UnaryOp { operand, .. } | Rvalue::Cast { operand, .. } => {
+                            check_operand(&mut errors, bb, operand);
+                        }
+                        Rvalue::Ref { place, .. } | Rvalue::Discriminant(place) => {
+                            check_place(&mut errors, bb, place);
+                        }
+                        Rvalue::Aggregate { operands, .. } => {
+                            for op in operands {
+                                check_operand(&mut errors, bb, op);
+                            }
+                        }
+                    }
+                }
+                StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => {
+                    check_local(&mut errors, bb, *l);
+                }
+                StatementKind::SetDiscriminant { place, .. } => {
+                    check_place(&mut errors, bb, place);
+                }
+                StatementKind::Nop => {}
+            }
+        }
+
+        let Some(ref term) = bb_data.terminator else {
+            errors.push(VerifyError {
+                fn_name: body.name.clone(),
+                block: Some(bb),
+                message: "basic block missing terminator".into(),
+            });
+            continue;
+        };
+
+        match &term.kind {
+            TerminatorKind::Goto { target } => check_block(&mut errors, bb, *target),
+            TerminatorKind::SwitchInt {
+                discr,
+                targets,
+                otherwise,
+                cold_targets,
+            } => {
+                check_operand(&mut errors, bb, discr);
+                let discr_ty = operand_ty(discr);
+                if !matches!(discr_ty, Ty::Bool | Ty::Char) && !discr_ty.is_int() {
+                    errors.push(VerifyError {
+                        fn_name: body.name.clone(),
+                        block: Some(bb),
+                        message: format!("SwitchInt discriminant must be int/bool/char, found `{discr_ty:?}`"),
+                    });
+                }
+                for &(_, t) in targets {
+                    check_block(&mut errors, bb, t);
+                }
+                check_block(&mut errors, bb, *otherwise);
+                for &ct in cold_targets {
+                    check_block(&mut errors, bb, ct);
+                }
+            }
+            TerminatorKind::Call {
+                args,
+                destination,
+                target,
+                ..
+            } => {
+                for a in args {
+                    match a {
+                        MirArg::Operand(op) => check_operand(&mut errors, bb, op),
+                        MirArg::Inout(p) => check_place(&mut errors, bb, p),
+                    }
+                }
+                if let Some(dst) = destination {
+                    check_place(&mut errors, bb, dst);
+                }
+                if let Some(t) = target {
+                    check_block(&mut errors, bb, *t);
+                }
+            }
+            TerminatorKind::Drop { place, target } => {
+                check_place(&mut errors, bb, place);
+                check_block(&mut errors, bb, *target);
+            }
+            TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Abort => {}
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+fn operand_ty(op: &Operand) -> &Ty {
+    match op {
+        Operand::Copy(p) | Operand::Move(p) => &p.ty,
+        Operand::Const(c) => match c {
+            MirConst::Int { ty, .. } | MirConst::UInt { ty, .. } | MirConst::Float { ty, .. } => ty,
+            MirConst::Bool(_) => &Ty::Bool,
+            MirConst::Char(_) => &Ty::Char,
+            MirConst::Str(_) => &Ty::Str,
+            MirConst::Unit => &Ty::Unit,
+            MirConst::FnItem(_) => &Ty::Unit,
+            MirConst::CFnPtr(_) => &Ty::Unit,
+        },
+    }
+}

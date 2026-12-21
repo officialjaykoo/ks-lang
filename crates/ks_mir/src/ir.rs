@@ -1,0 +1,236 @@
+use ks_sema::{Builtin, CastKind, Ty};
+use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
+
+/// Index into `MirBody::locals`. `_0` is always the return place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LocalId(pub u32);
+
+pub const RETURN_PLACE: LocalId = LocalId(0);
+
+/// Index into `MirBody::blocks`. `bb0` is always the entry block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BasicBlockId(pub u32);
+
+pub const START_BLOCK: BasicBlockId = BasicBlockId(0);
+
+/// A complete MIR module corresponding 1-to-1 with `HirModule::functions`.
+#[derive(Debug, Clone)]
+pub struct MirModule {
+    pub functions: Vec<MirFn>,
+}
+
+/// One function entry in `MirModule`.
+#[derive(Debug, Clone)]
+pub struct MirFn {
+    pub fn_id: usize,
+    pub name: String,
+    pub body: MirFnBody,
+}
+
+/// Either a lowered CFG `MirBody`, or a recorded unsupported construct during incremental migration.
+#[derive(Debug, Clone)]
+pub enum MirFnBody {
+    Mir(MirBody),
+    Unlowered { reason: String },
+}
+
+/// CFG body of a single monomorphized KS-Lang function.
+#[derive(Debug, Clone)]
+pub struct MirBody {
+    pub fn_id: usize,
+    pub name: String,
+    pub mod_idx: Option<usize>,
+    pub span: Span,
+    pub relaxed: bool,
+    pub is_cold: bool,
+    pub is_c_abi: bool,
+    pub export_name: Option<String>,
+    /// Parameter locals (`_1..=_P`), in source declaration order.
+    pub params: Vec<LocalId>,
+    /// All locals in the function: `_0` is return place, `_1..=_P` are params, rest are user locals & temps.
+    pub locals: Vec<LocalDecl>,
+    /// Basic blocks in the CFG (`bb0` is entry).
+    pub blocks: Vec<BasicBlockData>,
+}
+
+impl MirBody {
+    pub fn ret_ty(&self) -> &Ty {
+        &self.locals[RETURN_PLACE.0 as usize].ty
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalDecl {
+    pub ty: Ty,
+    pub name: Option<String>,
+    pub mutable: bool,
+    pub conv: Option<ParamConv>,
+    pub is_param_ptr: bool,
+    pub needs_drop: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct BasicBlockData {
+    pub statements: Vec<Statement>,
+    pub terminator: Option<Terminator>,
+    pub is_cleanup: bool,
+}
+
+impl BasicBlockData {
+    pub fn new(is_cleanup: bool) -> Self {
+        Self {
+            statements: Vec::new(),
+            terminator: None,
+            is_cleanup,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub local: LocalId,
+    pub projection: Vec<PlaceElem>,
+    pub ty: Ty,
+}
+
+impl Place {
+    pub fn from_local(local: LocalId, ty: Ty) -> Self {
+        Self {
+            local,
+            projection: Vec::new(),
+            ty,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaceElem {
+    Field(usize),
+    TupleIndex(usize),
+    Index(LocalId),
+    SoaField(usize),
+    Deref,
+    DerefCapture,
+    Downcast(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Operand {
+    Copy(Place),
+    Move(Place),
+    Const(MirConst),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MirConst {
+    Int { val: i128, ty: Ty },
+    UInt { val: u128, ty: Ty },
+    Float { bits: u64, ty: Ty },
+    Bool(bool),
+    Char(u32),
+    Str(String),
+    Unit,
+    FnItem(usize),
+    CFnPtr(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AggregateKind {
+    Struct(usize),
+    Enum { enum_id: usize, variant_idx: usize },
+    Tuple,
+    Array(Ty),
+    Closure(usize),
+}
+
+#[derive(Debug, Clone)]
+pub enum Rvalue {
+    Use(Operand),
+    BinaryOp {
+        op: BinOp,
+        lhs: Operand,
+        rhs: Operand,
+        relaxed: bool,
+    },
+    UnaryOp {
+        op: UnaryOp,
+        operand: Operand,
+        relaxed: bool,
+    },
+    Cast {
+        kind: CastKind,
+        operand: Operand,
+        to: Ty,
+    },
+    Ref {
+        place: Place,
+        mutable: bool,
+    },
+    Aggregate {
+        kind: AggregateKind,
+        operands: Vec<Operand>,
+    },
+    Discriminant(Place),
+}
+
+#[derive(Debug, Clone)]
+pub struct Statement {
+    pub kind: StatementKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum StatementKind {
+    Assign(Place, Rvalue),
+    StorageLive(LocalId),
+    StorageDead(LocalId),
+    SetDiscriminant { place: Place, variant_idx: usize },
+    Nop,
+}
+
+#[derive(Debug, Clone)]
+pub enum MirCallee {
+    Fn(usize),
+    ExternFn(usize),
+    Builtin(Builtin),
+}
+
+#[derive(Debug, Clone)]
+pub enum MirArg {
+    Operand(Operand),
+    Inout(Place),
+}
+
+#[derive(Debug, Clone)]
+pub struct Terminator {
+    pub kind: TerminatorKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum TerminatorKind {
+    Goto {
+        target: BasicBlockId,
+    },
+    SwitchInt {
+        discr: Operand,
+        targets: Vec<(u128, BasicBlockId)>,
+        otherwise: BasicBlockId,
+        /// Targets marked cold (e.g. `cold_path()`), mapped to LLVM `!prof` branch weights.
+        cold_targets: Vec<BasicBlockId>,
+    },
+    Call {
+        callee: MirCallee,
+        args: Vec<MirArg>,
+        destination: Option<Place>,
+        target: Option<BasicBlockId>,
+    },
+    Drop {
+        place: Place,
+        target: BasicBlockId,
+    },
+    Return,
+    Unreachable,
+    Abort,
+}

@@ -8,5 +8,6 @@ repository.workspace = true
 [dependencies]
 inkwell.workspace = true
 llvm-sys = "231"
+ks_mir.workspace = true
 ks_sema.workspace = true
 ks_syntax.workspace = true

@@ -81,9 +81,18 @@ name = "ks_codegen"
 version = "0.0.1"
 dependencies = [
  "inkwell",
+ "ks_mir",
  "ks_sema",
  "ks_syntax",
  "llvm-sys",
+]
+
+[[package]]
+name = "ks_mir"
+version = "0.0.1"
+dependencies = [
+ "ks_sema",
+ "ks_syntax",
 ]
 
 [[package]]
@@ -106,6 +115,7 @@ version = "0.0.1"
 dependencies = [
  "ariadne",
  "ks_codegen",
+ "ks_mir",
  "ks_sema",
  "ks_syntax",
 ]

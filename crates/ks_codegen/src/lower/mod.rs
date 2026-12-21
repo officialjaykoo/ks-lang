@@ -8,6 +8,7 @@ mod drop;
 mod enums;
 mod exprs;
 mod harness;
+mod mir;
 mod multiversion;
 mod par;
 pub(crate) mod reference;
@@ -216,6 +217,7 @@ pub fn build_module<'ctx>(
     base_cpu: &str,
     base_features: &str,
     source_files: &[(String, String)],
+    mir: Option<&ks_mir::MirModule>,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     let builder = ctx.create_builder();
@@ -577,7 +579,13 @@ pub fn build_module<'ctx>(
                 continue;
             }
         }
-        lowerer.lower_fn(f, fn_values[idx])?;
+        if let Some(mir_mod) = mir
+            && let ks_mir::MirFnBody::Mir(ref mir_body) = mir_mod.functions[idx].body
+        {
+            lowerer.lower_mir_fn(f, mir_body, fn_values[idx])?;
+        } else {
+            lowerer.lower_fn(f, fn_values[idx])?;
+        }
     }
 
     if let Some(ref dbg) = lowerer.debug {

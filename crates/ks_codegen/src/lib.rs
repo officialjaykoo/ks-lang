@@ -407,6 +407,38 @@ pub fn emit_module_with_target(
     )
 }
 
+/// Full codegen entry point with explicit `--target-cpu` and optional MIR module (`--mir`).
+#[allow(clippy::too_many_arguments)]
+pub fn emit_module_with_mir(
+    hir: &HirModule,
+    mir: Option<&ks_mir::MirModule>,
+    module_name: &str,
+    obj_path: &Path,
+    test_mode: bool,
+    count_allocs: bool,
+    sort_dispatch: bool,
+    collect_timings: bool,
+    debug: DebugInfoLevel,
+    why_slow: WhySlowMode,
+    target_cpu: TargetCpu,
+    source_files: &[(String, String)],
+) -> Result<SmokeOutput, CodegenError> {
+    emit_module_inner_with_mir(
+        hir,
+        mir,
+        module_name,
+        obj_path,
+        test_mode,
+        count_allocs,
+        sort_dispatch,
+        collect_timings,
+        debug,
+        why_slow,
+        target_cpu,
+        source_files,
+    )
+}
+
 /// Same as [`emit_module`], but emits a test runner `main` executing all `@test` functions
 /// (with allocation counters enabled).
 pub fn emit_test_module(
@@ -454,6 +486,7 @@ pub fn emit_ir_with_avx2_override(
         "",
         "",
         &[],
+        None,
     )?;
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
@@ -513,6 +546,7 @@ pub fn emit_unoptimized_ir(hir: &HirModule, module_name: &str) -> Result<String,
         "",
         "",
         &[],
+        None,
     )?;
     module
         .verify()
@@ -556,6 +590,37 @@ fn emit_module_inner(
     target_cpu: TargetCpu,
     source_files: &[(String, String)],
 ) -> Result<SmokeOutput, CodegenError> {
+    emit_module_inner_with_mir(
+        hir,
+        None,
+        module_name,
+        obj_path,
+        test_mode,
+        count_allocs,
+        sort_dispatch,
+        collect_timings,
+        debug,
+        why_slow,
+        target_cpu,
+        source_files,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_module_inner_with_mir(
+    hir: &HirModule,
+    mir: Option<&ks_mir::MirModule>,
+    module_name: &str,
+    obj_path: &Path,
+    test_mode: bool,
+    count_allocs: bool,
+    sort_dispatch: bool,
+    collect_timings: bool,
+    debug: DebugInfoLevel,
+    why_slow: WhySlowMode,
+    target_cpu: TargetCpu,
+    source_files: &[(String, String)],
+) -> Result<SmokeOutput, CodegenError> {
     let t_ir = collect_timings.then(Instant::now);
     let (tm, cpu, features) = target_machine_for(target_cpu)?;
     let has_avx2 = match target_cpu {
@@ -584,6 +649,7 @@ fn emit_module_inner(
         &cpu,
         &features,
         source_files,
+        mir,
     )?;
     let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
     let feat_attr = ctx.create_string_attribute("target-features", &features);

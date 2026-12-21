@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ksc", "crates/ks_syntax", "crates/ks_sema", "crates/ks_codegen"]
+members = ["crates/ksc", "crates/ks_syntax", "crates/ks_sema", "crates/ks_mir", "crates/ks_codegen"]
 
 [workspace.package]
 version = "0.0.1"
@@ -10,6 +10,7 @@ repository = "https://github.com/officialjaykoo/ks-lang"
 [workspace.dependencies]
 ks_syntax = { path = "crates/ks_syntax" }
 ks_sema = { path = "crates/ks_sema" }
+ks_mir = { path = "crates/ks_mir" }
 ks_codegen = { path = "crates/ks_codegen" }
 logos = "0.15"
 ariadne = "0.5"
