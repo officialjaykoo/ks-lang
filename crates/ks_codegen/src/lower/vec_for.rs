@@ -34,13 +34,25 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         width: usize,
         body: &'a HirBlock,
     ) -> Result<(), CodegenError> {
-        let w = width as u32;
-        let i64_t = self.ctx.i64_type();
         let start_v = self.lower_expr(start)?.unwrap().into_int_value();
         let end_v = self.lower_expr(end)?.unwrap().into_int_value();
+        self.lower_vector_for_values(var_local, start_v, end_v, &start.ty, width, body)
+    }
+
+    pub(super) fn lower_vector_for_values(
+        &mut self,
+        var_local: usize,
+        start_v: IntValue<'ctx>,
+        end_v: IntValue<'ctx>,
+        start_ty: &Ty,
+        width: usize,
+        body: &'a HirBlock,
+    ) -> Result<(), CodegenError> {
+        let w = width as u32;
+        let i64_t = self.ctx.i64_type();
 
         // Compute `vec_end = start + ((end - start) & !(W - 1))` if `start < end` else `start`.
-        let lt_pred = if start.ty.is_unsigned_int() {
+        let lt_pred = if start_ty.is_unsigned_int() {
             IntPredicate::ULT
         } else {
             IntPredicate::SLT
@@ -84,7 +96,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             cur_mask: None,
         };
         vctx.vec_locals
-            .insert(var_local, (iv_vec_ptr, iv_vty, start.ty.clone()));
+            .insert(var_local, (iv_vec_ptr, iv_vty, start_ty.clone()));
 
         // Pre-allocate vector slots for all inner locals declared inside `body`.
         self.alloc_vec_locals_in_block(body, &mut vctx)?;
@@ -146,7 +158,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         // Scalar tail loop: `vec_end..end_v`
         self.builder.position_at_end(tail_bb);
-        self.lower_for_values(var_local, vec_end, end_v, &start.ty, None, false, body)?;
+        self.lower_for_values(var_local, vec_end, end_v, start_ty, None, false, body)?;
         Ok(())
     }
 

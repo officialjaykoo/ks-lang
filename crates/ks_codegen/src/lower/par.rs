@@ -226,10 +226,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         combine_fn_id: Option<usize>,
         acc_ty: Option<&Ty>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
-        let void_t = self.ctx.void_type();
-
         let lo_val = self.lower_expr(start)?.unwrap();
         let hi_val = self.lower_expr(end)?.unwrap();
         let grain_val = match grain {
@@ -249,6 +246,46 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             self.lower_expr_into(fexpr, fptr)?;
         }
 
+        let out_acc = if let (Some(init_e), Some(_), Some(aty)) = (reduce_init, combine_fn_id, acc_ty) {
+            let acc_llvm_ty = self.lower_ty(aty);
+            let slot = self.build_entry_alloca(acc_llvm_ty, "par.acc")?;
+            self.lower_expr_into(init_e, slot)?;
+            Some(slot)
+        } else {
+            None
+        };
+
+        self.emit_par_for_values(
+            lo_val,
+            hi_val,
+            grain_val,
+            env_struct_id,
+            env_alloca,
+            kernel_fn_id,
+            out_acc,
+            combine_fn_id,
+            acc_ty,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_par_for_values(
+        &mut self,
+        lo_val: BasicValueEnum<'ctx>,
+        hi_val: BasicValueEnum<'ctx>,
+        grain_val: inkwell::values::IntValue<'ctx>,
+        env_struct_id: usize,
+        env_alloca: inkwell::values::PointerValue<'ctx>,
+        kernel_fn_id: usize,
+        out_acc: Option<inkwell::values::PointerValue<'ctx>>,
+        combine_fn_id: Option<usize>,
+        acc_ty: Option<&Ty>,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let i64_t = self.ctx.i64_type();
+        let void_t = self.ctx.void_type();
+        let env_st = self.struct_types[env_struct_id];
+
         let kernel_fn = self.resolve_mv_helper(kernel_fn_id);
         let comb_fn_opt = combine_fn_id.map(|cid| self.resolve_mv_helper(cid));
         let kernel_hir = &self.hir.functions[kernel_fn_id];
@@ -256,10 +293,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let has_dummy = env_hir_fields.len() == 1 && env_hir_fields[0].0 == "_dummy";
         let num_caps = if has_dummy { 0 } else { env_hir_fields.len() };
 
-        if let (Some(init_e), Some(comb_fid), Some(aty)) = (reduce_init, combine_fn_id, acc_ty) {
+        if let (Some(out_acc), Some(comb_fid), Some(aty)) = (out_acc, combine_fn_id, acc_ty) {
             let acc_llvm_ty = self.lower_ty(aty);
-            let out_acc = self.build_entry_alloca(acc_llvm_ty, "par.acc")?;
-            self.lower_expr_into(init_e, out_acc)?;
 
             // Pack `{ env_ptr: ptr, init_ptr: ptr }` on the stack for the chunk trampoline.
             let init_slot = self.build_entry_alloca(acc_llvm_ty, "par.init")?;

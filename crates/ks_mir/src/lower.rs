@@ -88,6 +88,16 @@ struct MirBuilder<'a> {
     in_relaxed: bool,
     loop_stack: Vec<LoopTarget>,
     scope_stack: Vec<MirScopeFrame<'a>>,
+    /// Pre-order counter of `HirExprKind::VectorFor` nodes in this function.
+    vf_counter: usize,
+    /// Active canonical `for var in 0..bound` ranges for MIR bounds-check elimination.
+    for_bounds: Vec<(LocalId, ForBound)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ForBound {
+    ConstLen(usize),
+    ContainerLen(LocalId),
 }
 
 impl<'a> MirBuilder<'a> {
@@ -169,6 +179,8 @@ impl<'a> MirBuilder<'a> {
             in_relaxed: f.relaxed,
             loop_stack: Vec::new(),
             scope_stack: Vec::new(),
+            vf_counter: 0,
+            for_bounds: Vec::new(),
         }
     }
 
@@ -322,11 +334,6 @@ impl<'a> MirBuilder<'a> {
     }
 
     fn lower_body(&mut self, f: &'a HirFn) -> Result<(), MirLowerError> {
-        for l in &self.locals {
-            if self.ty_unsupported_in_chunk4(&l.ty) {
-                return Err(self.unsupported("SIMD/@soa local (scheduled for MIR Chunk 5)"));
-            }
-        }
 
         // Allocate drop flags for Sink params (live = true) and user locals (live = false).
         let mut root_cleanups = Vec::new();
@@ -937,12 +944,31 @@ impl<'a> MirBuilder<'a> {
                 );
 
                 self.cur_bb = body_bb;
+                let pushed_bound = if expr_is_zero(start) {
+                    if let Some(n) = expr_const_usize(end) {
+                        self.for_bounds.push((var_id, ForBound::ConstLen(n)));
+                        true
+                    } else if let Some(cid) = expr_container_len_local(end, self.hir)
+                        && !block_mutates_local_len(body, cid)
+                    {
+                        let c_mid = self.mir_local(cid);
+                        self.for_bounds.push((var_id, ForBound::ContainerLen(c_mid)));
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
                 self.loop_stack.push(LoopTarget {
                     break_bb: exit_bb,
                     continue_bb: step_bb,
                 });
                 let _ = self.lower_block_inner(body, true, false)?;
                 self.loop_stack.pop();
+                if pushed_bound {
+                    self.for_bounds.pop();
+                }
                 if !self.is_terminated() {
                     self.terminate(TerminatorKind::Goto { target: step_bb }, start.span);
                 }
@@ -1004,6 +1030,25 @@ impl<'a> MirBuilder<'a> {
                 Ok(Place::from_local(mid, place.ty.clone()))
             }
             HirPlaceKind::Field { base, field_idx } => {
+                // Direct `@soa` `List[T]` field projection (`ps[i].f`).
+                if let HirPlaceKind::Index {
+                    base: list_place,
+                    index,
+                } = &base.kind
+                    && let Ty::Struct(list_sid) = list_place.ty
+                    && self.hir.structs[list_sid].soa_elem.is_some()
+                {
+                    let mut p = self.lower_place(list_place)?;
+                    let (idx_local, unchecked) = self.lower_index_local(list_place, index)?;
+                    p.projection.push(if unchecked {
+                        PlaceElem::IndexUnchecked(idx_local)
+                    } else {
+                        PlaceElem::Index(idx_local)
+                    });
+                    p.projection.push(PlaceElem::SoaField(*field_idx));
+                    p.ty = place.ty.clone();
+                    return Ok(p);
+                }
                 let mut p = self.lower_place(base)?;
                 p.projection.push(PlaceElem::Field(*field_idx));
                 p.ty = place.ty.clone();
@@ -1019,33 +1064,21 @@ impl<'a> MirBuilder<'a> {
                 let is_list_struct = matches!(
                     base.ty,
                     Ty::Struct(sid)
-                        if self.hir.structs[sid].soa_elem.is_none()
-                            && self.hir.structs[sid].name.starts_with("List__")
+                        if self.hir.structs[sid].soa_elem.is_some()
+                            || self.hir.structs[sid].name.starts_with("List__")
                 );
                 if !is_list_struct
                     && !matches!(base.ty, Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_))
                 {
-                    return Err(self.unsupported("SoA/unsupported indexing (scheduled for MIR Chunk 5)"));
+                    return Err(self.unsupported("unsupported indexing base"));
                 }
                 let mut p = self.lower_place(base)?;
-                let idx_op = self
-                    .lower_expr(index)?
-                    .ok_or_else(|| self.unsupported("diverging index expression"))?;
-                let idx_local = match idx_op {
-                    Operand::Copy(ip) | Operand::Move(ip) if ip.projection.is_empty() => ip.local,
-                    other => {
-                        let tmp = self.new_raw_temp(index.ty.clone(), index.span);
-                        self.push_stmt(
-                            StatementKind::Assign(
-                                Place::from_local(tmp, index.ty.clone()),
-                                Rvalue::Use(other),
-                            ),
-                            index.span,
-                        );
-                        tmp
-                    }
-                };
-                p.projection.push(PlaceElem::Index(idx_local));
+                let (idx_local, unchecked) = self.lower_index_local(base, index)?;
+                p.projection.push(if unchecked {
+                    PlaceElem::IndexUnchecked(idx_local)
+                } else {
+                    PlaceElem::Index(idx_local)
+                });
                 p.ty = place.ty.clone();
                 Ok(p)
             }
@@ -1267,20 +1300,7 @@ impl<'a> MirBuilder<'a> {
                     return Ok(None);
                 }
                 let mir_callee = match callee {
-                    HirCallee::Fn(id) => {
-                        let callee_fn = &self.hir.functions[*id];
-                        if self.ty_unsupported_in_chunk4(&callee_fn.ret_ty)
-                            || callee_fn
-                                .params
-                                .iter()
-                                .any(|p| self.ty_unsupported_in_chunk4(&p.ty))
-                        {
-                            return Err(self.unsupported(
-                                "SIMD/@soa fn call (scheduled for MIR Chunk 5)",
-                            ));
-                        }
-                        MirCallee::Fn(*id)
-                    }
+                    HirCallee::Fn(id) => MirCallee::Fn(*id),
                     HirCallee::ExternFn(id) => MirCallee::ExternFn(*id),
                     HirCallee::Builtin(b) => {
                         if !matches!(
@@ -1360,9 +1380,6 @@ impl<'a> MirBuilder<'a> {
                 }
             }
             HirExprKind::StructLit { struct_id, fields } => {
-                if self.ty_unsupported_in_chunk4(&expr.ty) {
-                    return Err(self.unsupported("unsupported struct type in StructLit"));
-                }
                 let mut ops = Vec::with_capacity(fields.len());
                 for f in fields {
                     let Some(op) = self.lower_expr(f)? else {
@@ -1793,10 +1810,175 @@ impl<'a> MirBuilder<'a> {
                     expr.span,
                 )
             }
-            other => Err(self.unsupported(format!(
-                "{} (scheduled for later MIR chunks)",
-                hir_expr_tag(other)
-            ))),
+            HirExprKind::SimdOp { op, args } => {
+                let mut mir_args = Vec::with_capacity(args.len());
+                for a in args {
+                    let Some(v) = self.lower_expr(a)? else {
+                        return Ok(None);
+                    };
+                    mir_args.push(v);
+                }
+                let tmp = self.new_raw_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::SimdOp {
+                            op: op.clone(),
+                            args: mir_args,
+                        },
+                    ),
+                    expr.span,
+                );
+                Ok(Some(Operand::Copy(dst)))
+            }
+            HirExprKind::SimdLoad {
+                src,
+                idx,
+                unchecked,
+                elem,
+                len,
+            } => {
+                let mir_src = if matches!(src.ty, Ty::Slice(_) | Ty::SliceMut(_)) {
+                    let Some(op) = self.lower_expr(src)? else {
+                        return Ok(None);
+                    };
+                    MirSliceBase::Operand(op)
+                } else {
+                    MirSliceBase::Place(self.materialize_place(src)?)
+                };
+                let Some(idx_op) = self.lower_expr(idx)? else {
+                    return Ok(None);
+                };
+                let tmp = self.new_raw_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::SimdLoad {
+                            src: mir_src,
+                            idx: idx_op,
+                            unchecked: *unchecked,
+                            elem: elem.clone(),
+                            len: *len,
+                        },
+                    ),
+                    expr.span,
+                );
+                Ok(Some(Operand::Copy(dst)))
+            }
+            HirExprKind::SimdStore {
+                vec,
+                dst_place,
+                idx,
+                unchecked,
+                elem,
+                len,
+            } => {
+                let Some(vec_op) = self.lower_expr(vec)? else {
+                    return Ok(None);
+                };
+                let dst = self.lower_place(dst_place)?;
+                let Some(idx_op) = self.lower_expr(idx)? else {
+                    return Ok(None);
+                };
+                self.push_stmt(
+                    StatementKind::SimdStore {
+                        vec: vec_op,
+                        dst,
+                        idx: idx_op,
+                        unchecked: *unchecked,
+                        elem: elem.clone(),
+                        len: *len,
+                    },
+                    expr.span,
+                );
+                Ok(Some(Operand::Const(MirConst::Unit)))
+            }
+            HirExprKind::ParFor {
+                start,
+                end,
+                grain,
+                env_struct_id,
+                env_fields,
+                kernel_fn_id,
+                reduce_init,
+                combine_fn_id,
+                acc_ty,
+            } => {
+                let Some(start_op) = self.lower_expr(start)? else {
+                    return Ok(None);
+                };
+                let Some(end_op) = self.lower_expr(end)? else {
+                    return Ok(None);
+                };
+                let grain_op = match grain {
+                    Some(g) => match self.lower_expr(g)? {
+                        Some(op) => Some(op),
+                        None => return Ok(None),
+                    },
+                    None => None,
+                };
+                let mut mir_fields = Vec::with_capacity(env_fields.len());
+                for f in env_fields {
+                    let Some(op) = self.lower_expr(f)? else {
+                        return Ok(None);
+                    };
+                    mir_fields.push(self.consume_operand(op, f.span));
+                }
+                let init_op = match reduce_init {
+                    Some(ri) => match self.lower_expr(ri)? {
+                        Some(op) => Some(self.consume_operand(op, ri.span)),
+                        None => return Ok(None),
+                    },
+                    None => None,
+                };
+                self.emit_special_call(
+                    MirCallee::ParFor {
+                        start: start_op,
+                        end: end_op,
+                        grain: grain_op,
+                        env_struct_id: *env_struct_id,
+                        env_fields: mir_fields,
+                        kernel_fn_id: *kernel_fn_id,
+                        reduce_init: init_op,
+                        combine_fn_id: *combine_fn_id,
+                        acc_ty: acc_ty.clone(),
+                    },
+                    Vec::new(),
+                    &expr.ty,
+                    expr.span,
+                )
+            }
+            HirExprKind::VectorFor {
+                var_local,
+                start,
+                end,
+                width,
+                ..
+            } => {
+                let vf_index = self.vf_counter;
+                self.vf_counter += 1;
+                let Some(start_op) = self.lower_expr(start)? else {
+                    return Ok(None);
+                };
+                let Some(end_op) = self.lower_expr(end)? else {
+                    return Ok(None);
+                };
+                let var_mid = self.mir_local(*var_local);
+                self.emit_special_call(
+                    MirCallee::VectorFor {
+                        vf_index,
+                        var_local: var_mid,
+                        start: start_op,
+                        end: end_op,
+                        width: *width,
+                    },
+                    Vec::new(),
+                    &Ty::Unit,
+                    expr.span,
+                )
+            }
         }
     }
 
@@ -1997,65 +2179,55 @@ impl<'a> MirBuilder<'a> {
         }
     }
 
-    fn ty_unsupported_in_chunk4(&self, ty: &Ty) -> bool {
-        let mut visited_s = Vec::new();
-        let mut visited_e = Vec::new();
-        self.ty_unsupported_in_chunk4_inner(ty, &mut visited_s, &mut visited_e)
+    fn lower_index_local(
+        &mut self,
+        base: &'a HirPlace,
+        index: &'a HirExpr,
+    ) -> Result<(LocalId, bool), MirLowerError> {
+        let idx_op = self
+            .lower_expr(index)?
+            .ok_or_else(|| self.unsupported("diverging index expression"))?;
+        let idx_local = match idx_op {
+            Operand::Copy(ip) | Operand::Move(ip) if ip.projection.is_empty() => ip.local,
+            other => {
+                let tmp = self.new_raw_temp(index.ty.clone(), index.span);
+                self.push_stmt(
+                    StatementKind::Assign(
+                        Place::from_local(tmp, index.ty.clone()),
+                        Rvalue::Use(other),
+                    ),
+                    index.span,
+                );
+                tmp
+            }
+        };
+        let unchecked = self.is_index_proven_in_bounds(base, idx_local);
+        Ok((idx_local, unchecked))
     }
 
-    fn ty_unsupported_in_chunk4_inner(
-        &self,
-        ty: &Ty,
-        visited_s: &mut Vec<usize>,
-        visited_e: &mut Vec<usize>,
-    ) -> bool {
-        match ty {
-            Ty::Simd { .. } | Ty::Mask { .. } => true,
-            Ty::Closure(cid) => {
-                let sid = self.hir.closures[*cid].env_struct_id;
-                self.ty_unsupported_in_chunk4_inner(&Ty::Struct(sid), visited_s, visited_e)
+    fn is_index_proven_in_bounds(&self, base: &HirPlace, idx_local: LocalId) -> bool {
+        for &(var, bound) in self.for_bounds.iter().rev() {
+            if var != idx_local {
+                continue;
             }
-            Ty::BoxedFn { params, ret } => {
-                params
-                    .iter()
-                    .any(|p| self.ty_unsupported_in_chunk4_inner(p, visited_s, visited_e))
-                    || self.ty_unsupported_in_chunk4_inner(ret, visited_s, visited_e)
-            }
-            Ty::CapturePtr { ty: inner, .. } => {
-                self.ty_unsupported_in_chunk4_inner(inner, visited_s, visited_e)
-            }
-            Ty::Struct(sid) => {
-                let s = &self.hir.structs[*sid];
-                if s.is_soa || s.soa_elem.is_some() {
-                    return true;
+            match bound {
+                ForBound::ConstLen(n) => {
+                    if let Ty::Array { len, .. } = base.ty
+                        && n <= len
+                    {
+                        return true;
+                    }
                 }
-                if visited_s.contains(sid) {
-                    return false;
+                ForBound::ContainerLen(c_mid) => {
+                    if let HirPlaceKind::Local(base_hid) = base.kind
+                        && self.mir_local(base_hid) == c_mid
+                    {
+                        return true;
+                    }
                 }
-                visited_s.push(*sid);
-                s.fields
-                    .iter()
-                    .any(|(_, ft)| self.ty_unsupported_in_chunk4_inner(ft, visited_s, visited_e))
             }
-            Ty::Enum(eid) => {
-                if visited_e.contains(eid) {
-                    return false;
-                }
-                visited_e.push(*eid);
-                self.hir.enums[*eid].variants.iter().any(|v| {
-                    v.fields
-                        .iter()
-                        .any(|(_, ft)| self.ty_unsupported_in_chunk4_inner(ft, visited_s, visited_e))
-                })
-            }
-            Ty::Tuple(es) => es
-                .iter()
-                .any(|t| self.ty_unsupported_in_chunk4_inner(t, visited_s, visited_e)),
-            Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::SliceMut(elem) => {
-                self.ty_unsupported_in_chunk4_inner(elem, visited_s, visited_e)
-            }
-            _ => false,
         }
+        false
     }
 
     fn materialize_place(&mut self, expr: &'a HirExpr) -> Result<Place, MirLowerError> {
@@ -2479,33 +2651,133 @@ fn expr_has_cold_path(expr: &HirExpr) -> bool {
     }
 }
 
-fn hir_expr_tag(kind: &HirExprKind) -> &'static str {
-    match kind {
-        HirExprKind::StructLit { .. } => "StructLit",
-        HirExprKind::EnumLit { .. } => "EnumLit",
-        HirExprKind::ArrayLit(_) => "ArrayLit",
-        HirExprKind::ArrayFilled { .. } => "ArrayFilled",
-        HirExprKind::TupleLit(_) => "TupleLit",
-        HirExprKind::TupleIndex { .. } => "TupleIndex",
-        HirExprKind::Match { .. } => "Match",
-        HirExprKind::Try { .. } => "Try",
-        HirExprKind::TryCast { .. } => "TryCast",
-        HirExprKind::Slice { .. } => "Slice",
-        HirExprKind::ClosureLit { .. } => "ClosureLit",
-        HirExprKind::BoxClosure { .. } => "BoxClosure",
-        HirExprKind::CallBoxedFn { .. } => "CallBoxedFn",
-        HirExprKind::AddrOfLocal(_) => "AddrOfLocal",
-        HirExprKind::ParFor { .. } => "ParFor",
-        HirExprKind::VectorFor { .. } => "VectorFor",
-        HirExprKind::SimdOp { .. } => "SimdOp",
-        HirExprKind::SimdLoad { .. } => "SimdLoad",
-        HirExprKind::SimdStore { .. } => "SimdStore",
-        HirExprKind::ThreadSpawn { .. } => "ThreadSpawn",
-        HirExprKind::ScopeSpawn { .. } => "ScopeSpawn",
-        HirExprKind::TaskGroupSpawn { .. } => "TaskGroupSpawn",
-        HirExprKind::GuardWithMut { .. } => "GuardWithMut",
-        HirExprKind::RcAccess { .. } => "RcAccess",
-        HirExprKind::AddrAccess { .. } => "AddrAccess",
-        _ => "other HirExprKind",
+fn expr_is_zero(e: &HirExpr) -> bool {
+    matches!(
+        e.kind,
+        HirExprKind::IntLit(0) | HirExprKind::UsizeLit(0) | HirExprKind::U8Lit(0) | HirExprKind::IntVal(0)
+    )
+}
+
+fn expr_const_usize(e: &HirExpr) -> Option<usize> {
+    match e.kind {
+        HirExprKind::IntLit(v) if v >= 0 => usize::try_from(v).ok(),
+        HirExprKind::UsizeLit(v) => usize::try_from(v).ok(),
+        HirExprKind::U8Lit(v) => Some(v as usize),
+        HirExprKind::IntVal(v) => usize::try_from(v).ok(),
+        _ => None,
+    }
+}
+
+fn expr_container_len_local(e: &HirExpr, hir: &HirModule) -> Option<usize> {
+    if let HirExprKind::Call { callee, args } = &e.kind
+        && args.len() == 1
+        && let HirArg::Value(arg_e) = &args[0]
+        && let HirExprKind::Place(HirPlace {
+            kind: HirPlaceKind::Local(lid),
+            ..
+        }) = &arg_e.kind
+    {
+        let is_len = match callee {
+            HirCallee::Builtin(
+                Builtin::SliceLen(_) | Builtin::SliceMutLen(_) | Builtin::StrLen,
+            ) => true,
+            HirCallee::Fn(fid) => hir.functions[*fid].name.starts_with("List__len__"),
+            _ => false,
+        };
+        if is_len {
+            return Some(*lid);
+        }
+    }
+    None
+}
+
+fn block_mutates_local_len(block: &HirBlock, local_id: usize) -> bool {
+    for stmt in &block.stmts {
+        match stmt {
+            HirStmt::Assign { target, value, .. } => {
+                if matches!(target.kind, HirPlaceKind::Local(id) if id == local_id) {
+                    return true;
+                }
+                if expr_mutates_local_len(value, local_id) {
+                    return true;
+                }
+            }
+            HirStmt::Let { value, .. } | HirStmt::Expr(value) => {
+                if expr_mutates_local_len(value, local_id) {
+                    return true;
+                }
+            }
+            HirStmt::While { cond, body } => {
+                if expr_mutates_local_len(cond, local_id) || block_mutates_local_len(body, local_id)
+                {
+                    return true;
+                }
+            }
+            HirStmt::For { start, end, body, .. } => {
+                if expr_mutates_local_len(start, local_id)
+                    || expr_mutates_local_len(end, local_id)
+                    || block_mutates_local_len(body, local_id)
+                {
+                    return true;
+                }
+            }
+            HirStmt::Loop { body } | HirStmt::Defer(body) | HirStmt::ErrDefer(body) => {
+                if block_mutates_local_len(body, local_id) {
+                    return true;
+                }
+            }
+            HirStmt::BindBorrow { .. } => {}
+        }
+    }
+    block
+        .tail
+        .as_deref()
+        .is_some_and(|e| expr_mutates_local_len(e, local_id))
+}
+
+fn expr_mutates_local_len(e: &HirExpr, local_id: usize) -> bool {
+    match &e.kind {
+        HirExprKind::Call { args, .. } => args.iter().any(|a| match a {
+            HirArg::Inout(p) => place_root_local(p) == Some(local_id),
+            HirArg::Value(ve) => expr_mutates_local_len(ve, local_id),
+        }),
+        HirExprKind::If { cond, then_block, else_branch } => {
+            expr_mutates_local_len(cond, local_id)
+                || block_mutates_local_len(then_block, local_id)
+                || else_branch
+                    .as_deref()
+                    .is_some_and(|eb| expr_mutates_local_len(eb, local_id))
+        }
+        HirExprKind::Match { scrutinee, arms } => {
+            expr_mutates_local_len(scrutinee, local_id)
+                || arms.iter().any(|a| expr_mutates_local_len(&a.body, local_id))
+        }
+        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => block_mutates_local_len(b, local_id),
+        HirExprKind::Binary { lhs, rhs, .. } => {
+            expr_mutates_local_len(lhs, local_id) || expr_mutates_local_len(rhs, local_id)
+        }
+        HirExprKind::AddrOfLocal(id) => *id == local_id,
+        HirExprKind::ClosureLit { fields, .. }
+        | HirExprKind::StructLit { fields, .. }
+        | HirExprKind::EnumLit { fields, .. }
+        | HirExprKind::ArrayLit(fields)
+        | HirExprKind::TupleLit(fields) => {
+            fields.iter().any(|f| expr_mutates_local_len(f, local_id))
+        }
+        HirExprKind::Unary { expr: inner, .. }
+        | HirExprKind::Cast { expr: inner, .. }
+        | HirExprKind::TryCast { expr: inner, .. }
+        | HirExprKind::Try { expr: inner, .. } => expr_mutates_local_len(inner, local_id),
+        _ => false,
+    }
+}
+
+fn place_root_local(p: &HirPlace) -> Option<usize> {
+    match &p.kind {
+        HirPlaceKind::Local(id) => Some(*id),
+        HirPlaceKind::Field { base, .. }
+        | HirPlaceKind::TupleIndex { base, .. }
+        | HirPlaceKind::Index { base, .. }
+        | HirPlaceKind::DerefCapture(base) => place_root_local(base),
     }
 }

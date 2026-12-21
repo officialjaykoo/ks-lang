@@ -103,6 +103,9 @@ fn format_place(out: &mut String, p: &Place) {
             PlaceElem::Index(idx) => {
                 let _ = write!(out, "[_{}]", idx.0);
             }
+            PlaceElem::IndexUnchecked(idx) => {
+                let _ = write!(out, "[unchecked _{}]", idx.0);
+            }
             PlaceElem::SoaField(i) => {
                 let _ = write!(out, ".@soa.{i}");
             }
@@ -285,11 +288,42 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                     format_operand(out, env, hir);
                     out.push(')');
                 }
+                Rvalue::SimdOp { op, args } => {
+                    let _ = write!(out, "simd::{op:?}(");
+                    for (i, a) in args.iter().enumerate() {
+                        if i > 0 {
+                            out.push_str(", ");
+                        }
+                        format_operand(out, a, hir);
+                    }
+                    out.push(')');
+                }
+                Rvalue::SimdLoad { src, idx, unchecked, len, .. } => {
+                    let tag = if *unchecked { "simd_load_unchecked" } else { "simd_load" };
+                    let _ = write!(out, "{tag}#{len}(");
+                    match src {
+                        MirSliceBase::Place(p) => format_place(out, p),
+                        MirSliceBase::Operand(op) => format_operand(out, op, hir),
+                    }
+                    out.push_str(", ");
+                    format_operand(out, idx, hir);
+                    out.push(')');
+                }
             }
         }
         StatementKind::BindBorrow { local, place } => {
             let _ = write!(out, "_{} = &borrow ", local.0);
             format_place(out, place);
+        }
+        StatementKind::SimdStore { vec, dst, idx, unchecked, len, .. } => {
+            let tag = if *unchecked { "simd_store_unchecked" } else { "simd_store" };
+            let _ = write!(out, "{tag}#{len}(");
+            format_place(out, dst);
+            out.push_str(", ");
+            format_operand(out, idx, hir);
+            out.push_str(", ");
+            format_operand(out, vec, hir);
+            out.push(')');
         }
         StatementKind::StorageLive(l) => {
             let _ = write!(out, "StorageLive(_{})", l.0);
@@ -432,6 +466,20 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                     format_operand(out, group, hir);
                     out.push_str(", ");
                     format_operand(out, env, hir);
+                    out.push_str("; ");
+                }
+                MirCallee::ParFor { start, end, kernel_fn_id, .. } => {
+                    let _ = write!(out, "par_for#fn{kernel_fn_id}(");
+                    format_operand(out, start, hir);
+                    out.push_str("..");
+                    format_operand(out, end, hir);
+                    out.push_str("; ");
+                }
+                MirCallee::VectorFor { vf_index, var_local, start, end, width } => {
+                    let _ = write!(out, "vector_for#{vf_index}[w={width}](_{} in ", var_local.0);
+                    format_operand(out, start, hir);
+                    out.push_str("..");
+                    format_operand(out, end, hir);
                     out.push_str("; ");
                 }
             }

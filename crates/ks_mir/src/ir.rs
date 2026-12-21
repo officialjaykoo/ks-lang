@@ -1,4 +1,4 @@
-use ks_sema::{Builtin, CastKind, RcAccessKind, Ty};
+use ks_sema::{Builtin, CastKind, RcAccessKind, SimdOp, Ty};
 use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
 
 /// Index into `MirBody::locals`. `_0` is always the return place.
@@ -109,6 +109,7 @@ pub enum PlaceElem {
     Field(usize),
     TupleIndex(usize),
     Index(LocalId),
+    IndexUnchecked(LocalId),
     SoaField(usize),
     Deref,
     DerefCapture,
@@ -196,6 +197,17 @@ pub enum Rvalue {
         closure_id: usize,
         env: Operand,
     },
+    SimdOp {
+        op: SimdOp,
+        args: Vec<Operand>,
+    },
+    SimdLoad {
+        src: MirSliceBase,
+        idx: Operand,
+        unchecked: bool,
+        elem: Ty,
+        len: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -214,6 +226,14 @@ pub struct Statement {
 pub enum StatementKind {
     Assign(Place, Rvalue),
     BindBorrow { local: LocalId, place: Place },
+    SimdStore {
+        vec: Operand,
+        dst: Place,
+        idx: Operand,
+        unchecked: bool,
+        elem: Ty,
+        len: usize,
+    },
     StorageLive(LocalId),
     StorageDead(LocalId),
     SetDiscriminant { place: Place, variant_idx: usize },
@@ -261,6 +281,24 @@ pub enum MirCallee {
         group: Operand,
         closure_id: usize,
         env: Operand,
+    },
+    ParFor {
+        start: Operand,
+        end: Operand,
+        grain: Option<Operand>,
+        env_struct_id: usize,
+        env_fields: Vec<Operand>,
+        kernel_fn_id: usize,
+        reduce_init: Option<Operand>,
+        combine_fn_id: Option<usize>,
+        acc_ty: Option<Ty>,
+    },
+    VectorFor {
+        vf_index: usize,
+        var_local: LocalId,
+        start: Operand,
+        end: Operand,
+        width: usize,
     },
 }
 

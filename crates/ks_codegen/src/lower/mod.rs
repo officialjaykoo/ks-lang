@@ -543,6 +543,7 @@ pub fn build_module<'ctx>(
         cur_mv_clone: None,
         mv_helper_clones: HashMap::new(),
         pending_mv_helpers: Vec::new(),
+        mir,
         debug: (debug_level != crate::DebugInfoLevel::None)
             .then(|| debug::DebugContext::new(ctx, &module, printf, debug_level, source_files)),
     };
@@ -569,6 +570,7 @@ pub fn build_module<'ctx>(
                 };
                 multiversion::lower_multiversion_fn(
                     &mut lowerer,
+                    idx,
                     f,
                     fn_values[idx],
                     &active,
@@ -688,6 +690,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) cur_mv_clone: Option<multiversion::MvCloneCtx>,
     pub(super) mv_helper_clones: HashMap<(usize, String), FunctionValue<'ctx>>,
     pub(super) pending_mv_helpers: Vec<(usize, FunctionValue<'ctx>, multiversion::MvCloneCtx)>,
+    pub(super) mir: Option<&'a ks_mir::MirModule>,
     pub(super) debug: Option<debug::DebugContext<'ctx>>,
 }
 

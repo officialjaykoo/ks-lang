@@ -91,7 +91,7 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
     let check_place = |errors: &mut Vec<VerifyError>, bb: BasicBlockId, place: &Place| {
         check_local(errors, bb, place.local);
         for elem in &place.projection {
-            if let PlaceElem::Index(idx) = elem {
+            if let PlaceElem::Index(idx) | PlaceElem::IndexUnchecked(idx) = elem {
                 check_local(errors, bb, *idx);
             }
         }
@@ -140,6 +140,18 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                         Rvalue::BoxClosure { env, .. } => {
                             check_operand(&mut errors, bb, env);
                         }
+                        Rvalue::SimdOp { args, .. } => {
+                            for op in args {
+                                check_operand(&mut errors, bb, op);
+                            }
+                        }
+                        Rvalue::SimdLoad { src, idx, .. } => {
+                            match src {
+                                MirSliceBase::Place(p) => check_place(&mut errors, bb, p),
+                                MirSliceBase::Operand(op) => check_operand(&mut errors, bb, op),
+                            }
+                            check_operand(&mut errors, bb, idx);
+                        }
                         Rvalue::Aggregate { operands, .. } => {
                             for op in operands {
                                 check_operand(&mut errors, bb, op);
@@ -150,6 +162,11 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                 StatementKind::BindBorrow { local, place } => {
                     check_local(&mut errors, bb, *local);
                     check_place(&mut errors, bb, place);
+                }
+                StatementKind::SimdStore { vec, dst, idx, .. } => {
+                    check_operand(&mut errors, bb, vec);
+                    check_place(&mut errors, bb, dst);
+                    check_operand(&mut errors, bb, idx);
                 }
                 StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => {
                     check_local(&mut errors, bb, *l);
@@ -229,6 +246,36 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                     MirCallee::TaskGroupSpawn { group, env, .. } => {
                         check_operand(&mut errors, bb, group);
                         check_operand(&mut errors, bb, env);
+                    }
+                    MirCallee::ParFor {
+                        start,
+                        end,
+                        grain,
+                        env_fields,
+                        reduce_init,
+                        ..
+                    } => {
+                        check_operand(&mut errors, bb, start);
+                        check_operand(&mut errors, bb, end);
+                        if let Some(g) = grain {
+                            check_operand(&mut errors, bb, g);
+                        }
+                        for f in env_fields {
+                            check_operand(&mut errors, bb, f);
+                        }
+                        if let Some(ri) = reduce_init {
+                            check_operand(&mut errors, bb, ri);
+                        }
+                    }
+                    MirCallee::VectorFor {
+                        var_local,
+                        start,
+                        end,
+                        ..
+                    } => {
+                        check_local(&mut errors, bb, *var_local);
+                        check_operand(&mut errors, bb, start);
+                        check_operand(&mut errors, bb, end);
                     }
                 }
                 for a in args {

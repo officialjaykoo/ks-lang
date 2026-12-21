@@ -66,7 +66,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    fn emit_simd_bounds_check(
+    pub(super) fn emit_simd_bounds_check(
         &mut self,
         idx: IntValue<'ctx>,
         buf_len: IntValue<'ctx>,
@@ -314,7 +314,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         inner: &'a HirExpr,
     ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         let v = self.lower_expr(inner)?.unwrap().into_vector_value();
-        let out = match (&inner.ty, op) {
+        self.emit_simd_unary_val(op, &inner.ty, v)
+    }
+
+    pub(super) fn emit_simd_unary_val(
+        &mut self,
+        op: UnaryOp,
+        inner_ty: &Ty,
+        v: VectorValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        let out = match (inner_ty, op) {
             (Ty::Simd { elem, .. }, UnaryOp::Neg) => {
                 if elem.is_float() {
                     let fv = self.builder.build_float_neg(v, "simd.fneg").map_err(b_err)?;
@@ -340,7 +349,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         let lv = self.lower_expr(lhs)?.unwrap().into_vector_value();
         let r_raw = self.lower_expr(rhs)?.unwrap();
-        let out: VectorValue<'ctx> = match &lhs.ty {
+        self.emit_simd_binary_val(op, &lhs.ty, &rhs.ty, lv, r_raw)
+    }
+
+    pub(super) fn emit_simd_binary_val(
+        &mut self,
+        op: BinOp,
+        lhs_ty: &Ty,
+        rhs_ty: &Ty,
+        lv: VectorValue<'ctx>,
+        r_raw: BasicValueEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        let out: VectorValue<'ctx> = match lhs_ty {
             Ty::Mask { len, .. } => {
                 let rv = r_raw.into_vector_value();
                 let m_i8_ty = self.ctx.i8_type().vec_type(*len as u32);
@@ -378,7 +398,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         r_raw.into_vector_value()
                     } else {
                         let rs = r_raw.into_int_value();
-                        let rhs_bits = rhs.ty.int_bits().unwrap();
+                        let rhs_bits = rhs_ty.int_bits().unwrap();
                         let resized = if rhs_bits < elem_bits {
                             self.builder
                                 .build_int_z_extend(rs, lane_ty, "simd.shz")
@@ -491,13 +511,29 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         args: &'a [HirExpr],
         res_ty: &Ty,
     ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        let mut vals = Vec::with_capacity(args.len());
+        let mut tys = Vec::with_capacity(args.len());
+        for a in args {
+            vals.push(self.lower_expr(a)?.unwrap());
+            tys.push(a.ty.clone());
+        }
+        self.emit_simd_op_vals(op, &vals, &tys, res_ty)
+    }
+
+    pub(super) fn emit_simd_op_vals(
+        &mut self,
+        op: &SimdOp,
+        arg_vals: &[BasicValueEnum<'ctx>],
+        arg_tys: &[Ty],
+        res_ty: &Ty,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         let i32_t = self.ctx.i32_type();
         match op {
             SimdOp::Splat => {
                 let Ty::Simd { len, .. } = res_ty else {
                     unreachable!()
                 };
-                let scalar = self.lower_expr(&args[0])?.unwrap();
+                let scalar = arg_vals[0];
                 Ok(self.splat_basic(scalar, *len as u32)?.into())
             }
             SimdOp::From => {
@@ -506,8 +542,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 };
                 let vty = self.vec_type_for(elem, *len as u32);
                 let mut vec = vty.get_poison();
-                for (i, a) in args.iter().enumerate() {
-                    let lane = self.lower_expr(a)?.unwrap();
+                for (i, &lane) in arg_vals.iter().enumerate() {
                     vec = self
                         .builder
                         .build_insert_element(vec, lane, i32_t.const_int(i as u64, false), "simd.ins")
@@ -516,14 +551,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(vec.into())
             }
             SimdOp::Get(idx) => {
-                let v = self.lower_expr(&args[0])?.unwrap().into_vector_value();
+                let v = arg_vals[0].into_vector_value();
                 self.builder
                     .build_extract_element(v, i32_t.const_int(*idx as u64, false), "simd.get")
                     .map_err(b_err)
             }
             SimdOp::Set(idx) => {
-                let v = self.lower_expr(&args[0])?.unwrap().into_vector_value();
-                let lane = self.lower_expr(&args[1])?.unwrap();
+                let v = arg_vals[0].into_vector_value();
+                let lane = arg_vals[1];
                 Ok(self
                     .builder
                     .build_insert_element(v, lane, i32_t.const_int(*idx as u64, false), "simd.set")
@@ -534,8 +569,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let Ty::Simd { elem, len } = res_ty else {
                     unreachable!()
                 };
-                let a = self.lower_expr(&args[0])?.unwrap().into_vector_value();
-                let b = self.lower_expr(&args[1])?.unwrap().into_vector_value();
+                let a = arg_vals[0].into_vector_value();
+                let b = arg_vals[1].into_vector_value();
                 let vty = self.vec_type_for(elem, *len as u32);
                 let suf = Self::llvm_elem_suffix(elem);
                 let op_name = if elem.is_float() {
@@ -556,7 +591,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let Ty::Simd { elem, len } = res_ty else {
                     unreachable!()
                 };
-                let v = self.lower_expr(&args[0])?.unwrap().into_vector_value();
+                let v = arg_vals[0].into_vector_value();
                 if elem.is_unsigned_int() {
                     return Ok(v.into());
                 }
@@ -586,7 +621,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let Ty::Simd { elem, len } = res_ty else {
                     unreachable!()
                 };
-                let v = self.lower_expr(&args[0])?.unwrap().into_vector_value();
+                let v = arg_vals[0].into_vector_value();
                 let vty = self.vec_type_for(elem, *len as u32);
                 let suf = Self::llvm_elem_suffix(elem);
                 let intr = match op {
@@ -605,9 +640,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let Ty::Simd { elem, len } = res_ty else {
                     unreachable!()
                 };
-                let a = self.lower_expr(&args[0])?.unwrap().into_vector_value();
-                let b = self.lower_expr(&args[1])?.unwrap().into_vector_value();
-                let c = self.lower_expr(&args[2])?.unwrap().into_vector_value();
+                let a = arg_vals[0].into_vector_value();
+                let b = arg_vals[1].into_vector_value();
+                let c = arg_vals[2].into_vector_value();
                 let vty = self.vec_type_for(elem, *len as u32);
                 let suf = Self::llvm_elem_suffix(elem);
                 let name = format!("llvm.fma.v{len}{suf}");
@@ -631,10 +666,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(res.into())
             }
             SimdOp::Sum | SimdOp::Product | SimdOp::ReduceMin | SimdOp::ReduceMax => {
-                let Ty::Simd { elem, len } = &args[0].ty else {
+                let Ty::Simd { elem, len } = &arg_tys[0] else {
                     unreachable!()
                 };
-                let v = self.lower_expr(&args[0])?.unwrap().into_vector_value();
+                let v = arg_vals[0].into_vector_value();
                 let vty = self.vec_type_for(elem, *len as u32);
                 let elem_ty = self.lower_ty(elem);
                 let suf = Self::llvm_elem_suffix(elem);
@@ -703,7 +738,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let Ty::Simd { elem, len } = res_ty else {
                     unreachable!()
                 };
-                let v = self.lower_expr(&args[0])?.unwrap().into_vector_value();
+                let v = arg_vals[0].into_vector_value();
                 let vty = self.vec_type_for(elem, *len as u32);
                 let mask_vals: Vec<IntValue<'ctx>> = indices
                     .iter()
@@ -721,8 +756,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let Ty::Simd { len, .. } = res_ty else {
                     unreachable!()
                 };
-                let tbl = self.lower_expr(&args[0])?.unwrap().into_vector_value();
-                let idx = self.lower_expr(&args[1])?.unwrap().into_vector_value();
+                let tbl = arg_vals[0].into_vector_value();
+                let idx = arg_vals[1].into_vector_value();
                 let i8_t = self.ctx.i8_type();
                 let w = *len as u32;
                 let vty = i8_t.vec_type(w);
@@ -798,10 +833,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
             }
             SimdOp::MaskAny | SimdOp::MaskAll => {
-                let Ty::Mask { len, .. } = &args[0].ty else {
+                let Ty::Mask { len, .. } = &arg_tys[0] else {
                     unreachable!()
                 };
-                let m8 = self.lower_expr(&args[0])?.unwrap().into_vector_value();
+                let m8 = arg_vals[0].into_vector_value();
                 let bool_t = self.ctx.bool_type();
                 let mty = bool_t.vec_type(*len as u32);
                 let m1 = self
@@ -821,25 +856,25 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(call.try_as_basic_value().basic().unwrap())
             }
             SimdOp::MaskSelect => {
-                let Ty::Mask { len, .. } = &args[0].ty else {
+                let Ty::Mask { len, .. } = &arg_tys[0] else {
                     unreachable!()
                 };
-                let m8 = self.lower_expr(&args[0])?.unwrap().into_vector_value();
+                let m8 = arg_vals[0].into_vector_value();
                 let m1 = self
                     .builder
                     .build_int_truncate(m8, self.ctx.bool_type().vec_type(*len as u32), "mask.i1")
                     .map_err(b_err)?;
-                let a = self.lower_expr(&args[1])?.unwrap().into_vector_value();
-                let b = self.lower_expr(&args[2])?.unwrap().into_vector_value();
+                let a = arg_vals[1].into_vector_value();
+                let b = arg_vals[2].into_vector_value();
                 self.builder
                     .build_select(m1, a, b, "mask.sel")
                     .map_err(b_err)
             }
             SimdOp::MaskToBitmask => {
-                let Ty::Mask { len, .. } = &args[0].ty else {
+                let Ty::Mask { len, .. } = &arg_tys[0] else {
                     unreachable!()
                 };
-                let m8 = self.lower_expr(&args[0])?.unwrap().into_vector_value();
+                let m8 = arg_vals[0].into_vector_value();
                 let m1 = self
                     .builder
                     .build_int_truncate(m8, self.ctx.bool_type().vec_type(*len as u32), "mask.i1")

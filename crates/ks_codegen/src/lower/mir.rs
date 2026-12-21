@@ -29,23 +29,40 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         mir: &MirBody,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), CodegenError> {
+        self.lower_mir_fn_with_opts(hir_fn, mir, fn_val, None, false)
+    }
+
+    pub(super) fn lower_mir_fn_with_opts(
+        &mut self,
+        hir_fn: &'a HirFn,
+        mir: &MirBody,
+        fn_val: FunctionValue<'ctx>,
+        name_override: Option<&str>,
+        indirect_vec: bool,
+    ) -> Result<(), CodegenError> {
         let entry = self.ctx.append_basic_block(fn_val, "entry");
         self.builder.position_at_end(entry);
+        let llvm_name = if let Some(ov) = name_override {
+            ov
+        } else if let Some(ref exp) = hir_fn.export_name {
+            exp.as_str()
+        } else if hir_fn.name == "main" {
+            "__ks_main"
+        } else {
+            hir_fn.name.as_str()
+        };
         if let Some(ref mut dbg) = self.debug {
-            let llvm_name = if let Some(ref exp) = hir_fn.export_name {
-                exp.as_str()
-            } else if hir_fn.name == "main" {
-                "__ks_main"
-            } else {
-                hir_fn.name.as_str()
-            };
             let entry_loc = dbg.begin_function(self.ctx, hir_fn, llvm_name, fn_val);
             self.builder.set_current_debug_location(entry_loc);
         }
 
         self.in_relaxed = mir.relaxed;
+        self.list_param_alias_md.clear();
+        self.all_list_elem_scopes_md = None;
+        self.populate_list_param_alias_md(hir_fn, llvm_name);
 
-        let has_sret = super::types::fn_uses_sret(hir_fn, self.hir);
+        let has_sret = super::types::fn_uses_sret(hir_fn, self.hir)
+            || (indirect_vec && super::multiversion::is_simd_or_mask(&hir_fn.ret_ty));
         let has_reg_agg_ret =
             !has_sret && !hir_fn.is_c_abi && hir_fn.export_name.is_none() && hir_fn.ret_ty.is_aggregate();
         let p_off = u32::from(has_sret);
@@ -69,7 +86,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             } else if let Some(&pidx) = param_index_by_local.get(&id) {
                 borrow_ptr_slots.push(false);
                 let param_val = fn_val.get_nth_param(pidx).unwrap();
-                if !mir.is_c_abi && (matches!(decl.conv, Some(ParamConv::Inout)) || decl.ty.is_aggregate()) {
+                if !mir.is_c_abi
+                    && (matches!(decl.conv, Some(ParamConv::Inout))
+                        || decl.ty.is_aggregate()
+                        || (indirect_vec && super::multiversion::is_simd_or_mask(&decl.ty)))
+                {
                     mir_locals.push(param_val.into_pointer_value());
                 } else {
                     let llvm_ty = self.lower_ty(&decl.ty);
@@ -142,18 +163,69 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.set_debug_loc(stmt.span);
                 match &stmt.kind {
                     StatementKind::Assign(dst, rv) => {
-                        let (dst_ptr, dst_align_cap) =
-                            self.mir_place_ptr(dst, mir, &mir_locals, &borrow_ptr_slots, fn_val)?;
-                        self.lower_mir_assign_into(
-                            dst_ptr,
-                            &dst.ty,
-                            dst_align_cap,
-                            rv,
-                            mir,
-                            &mir_locals,
-                            &borrow_ptr_slots,
-                            fn_val,
-                        )?;
+                        if let Some((list_place, list_sid, elem_sid, idx_local, unchecked)) =
+                            self.split_soa_whole_elem_place(dst, mir)
+                        {
+                            let val = self.lower_mir_rvalue(
+                                rv,
+                                &dst.ty,
+                                mir,
+                                &mir_locals,
+                                &borrow_ptr_slots,
+                                fn_val,
+                            )?;
+                            let agg = val.into_struct_value();
+                            let (list_ptr, _) = self.mir_place_ptr(
+                                &list_place,
+                                mir,
+                                &mir_locals,
+                                &borrow_ptr_slots,
+                                fn_val,
+                            )?;
+                            let idx_val = self.load_mir_index_i64(
+                                idx_local,
+                                mir,
+                                &mir_locals,
+                            )?;
+                            if !unchecked {
+                                self.emit_mir_soa_bounds_check(list_ptr, idx_val, list_sid, elem_sid, fn_val)?;
+                            }
+                            let nfields = self.hir.structs[elem_sid].fields.len();
+                            for fi in 0..nfields {
+                                let fptr = self.lower_soa_field_ptr(
+                                    list_ptr,
+                                    idx_val,
+                                    list_sid,
+                                    elem_sid,
+                                    fi,
+                                )?;
+                                let llvm_fi = self.struct_field_indices[elem_sid][fi];
+                                let fv = self
+                                    .builder
+                                    .build_extract_value(agg, llvm_fi, "soa.ext")
+                                    .map_err(b_err)?;
+                                self.builder.build_store(fptr, fv).map_err(b_err)?;
+                            }
+                        } else {
+                            let (dst_ptr, dst_align_cap) = self.mir_place_ptr(
+                                dst,
+                                mir,
+                                &mir_locals,
+                                &borrow_ptr_slots,
+                                fn_val,
+                            )?;
+                            self.lower_mir_assign_into(
+                                dst,
+                                dst_ptr,
+                                &dst.ty,
+                                dst_align_cap,
+                                rv,
+                                mir,
+                                &mir_locals,
+                                &borrow_ptr_slots,
+                                fn_val,
+                            )?;
+                        }
                     }
                     StatementKind::BindBorrow { local, place } => {
                         let (src_ptr, _) =
@@ -161,6 +233,39 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         self.builder
                             .build_store(mir_locals[local.0 as usize], src_ptr)
                             .map_err(b_err)?;
+                    }
+                    StatementKind::SimdStore {
+                        vec,
+                        dst,
+                        idx,
+                        unchecked,
+                        elem,
+                        len,
+                    } => {
+                        let v = self
+                            .lower_mir_operand(vec, mir, &mir_locals, &borrow_ptr_slots, fn_val)?
+                            .into_vector_value();
+                        let (buf_ptr, buf_len) = self.mir_simd_buf_from_place(
+                            dst,
+                            mir,
+                            &mir_locals,
+                            &borrow_ptr_slots,
+                            fn_val,
+                        )?;
+                        let idx_v = self
+                            .lower_mir_operand(idx, mir, &mir_locals, &borrow_ptr_slots, fn_val)?
+                            .into_int_value();
+                        if !*unchecked {
+                            self.emit_simd_bounds_check(idx_v, buf_len, *len)?;
+                        }
+                        let elem_ty = self.lower_ty(elem);
+                        let ep = unsafe {
+                            self.builder
+                                .build_in_bounds_gep(elem_ty, buf_ptr, &[idx_v], "simd.step")
+                                .map_err(b_err)?
+                        };
+                        let st = self.builder.build_store(ep, v).map_err(b_err)?;
+                        let _ = st.set_alignment(Self::elem_align(elem));
                     }
                     StatementKind::StorageLive(_)
                     | StatementKind::StorageDead(_)
@@ -261,6 +366,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     target,
                 } => {
                     self.lower_mir_call(
+                        hir_fn,
                         callee,
                         args,
                         destination.as_ref(),
@@ -325,7 +431,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Resolves a MIR `Place` to `(ptr, optional_max_align)` where `Some(8)` indicates an enum
     /// payload pointer whose ABI alignment is capped at 8 bytes.
     fn mir_place_ptr(
-        &self,
+        &mut self,
         place: &Place,
         mir: &MirBody,
         mir_locals: &[PointerValue<'ctx>],
@@ -344,6 +450,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
         let mut cur_ty = mir.locals[lid].ty.clone();
         let mut active_variant: Option<(usize, usize)> = None;
+        let mut pending_soa: Option<(usize, usize, inkwell::values::IntValue<'ctx>)> = None;
         let mut align_cap: Option<u32> = None;
 
         for elem in &place.projection {
@@ -401,25 +508,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .map_err(b_err)?;
                     cur_ty = elems[*ti].clone();
                 }
-                PlaceElem::Index(idx_local) => {
-                    let idx_ty = &mir.locals[idx_local.0 as usize].ty;
-                    let idx_llvm_ty = self.lower_ty(idx_ty);
-                    let mut idx_val = self
-                        .builder
-                        .build_load(idx_llvm_ty, mir_locals[idx_local.0 as usize], "idx")
-                        .map_err(b_err)?
-                        .into_int_value();
+                PlaceElem::Index(idx_local) | PlaceElem::IndexUnchecked(idx_local) => {
+                    let unchecked = matches!(elem, PlaceElem::IndexUnchecked(_));
+                    let idx_val = self.load_mir_index_i64(*idx_local, mir, mir_locals)?;
                     let i64_t = self.ctx.i64_type();
-                    if idx_val.get_type().get_bit_width() < 64 {
-                        idx_val = if idx_ty.is_signed_int() {
-                            self.builder
-                                .build_int_s_extend(idx_val, i64_t, "idx.sx")
-                                .map_err(b_err)?
-                        } else {
-                            self.builder
-                                .build_int_z_extend(idx_val, i64_t, "idx.zx")
-                                .map_err(b_err)?
-                        };
+                    if let Ty::Struct(list_sid) = cur_ty
+                        && let Some(elem_sid) = self.hir.structs[list_sid].soa_elem
+                    {
+                        if !unchecked {
+                            self.emit_mir_soa_bounds_check(ptr, idx_val, list_sid, elem_sid, fn_val)?;
+                        }
+                        pending_soa = Some((list_sid, elem_sid, idx_val));
+                        cur_ty = Ty::Struct(elem_sid);
+                        align_cap = None;
+                        continue;
                     }
                     let (data_ptr, len_val, elem_ty) = match &cur_ty {
                         Ty::Array { elem, len } => (
@@ -460,21 +562,27 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .builder
                                 .build_struct_gep(list_ty, ptr, 1, "list.l.ptr")
                                 .map_err(b_err)?;
-                            let dp = self
+                            let dp_val = self
                                 .builder
                                 .build_load(ptr_t, ptr_field, "list.p")
-                                .map_err(b_err)?
-                                .into_pointer_value();
-                            let lv = self
+                                .map_err(b_err)?;
+                            let lv_val = self
                                 .builder
                                 .build_load(i64_t, len_field, "list.len")
-                                .map_err(b_err)?
-                                .into_int_value();
+                                .map_err(b_err)?;
+                            if let Some(all_md) = self.all_list_elem_scopes_md {
+                                if let Some(iv) = dp_val.as_instruction_value() {
+                                    let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+                                }
+                                if let Some(iv) = lv_val.as_instruction_value() {
+                                    let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+                                }
+                            }
                             let elem = match &self.hir.structs[*sid].fields[0].1 {
                                 Ty::Ptr(inner) => (**inner).clone(),
                                 _ => place.ty.clone(),
                             };
-                            (dp, lv, elem)
+                            (dp_val.into_pointer_value(), lv_val.into_int_value(), elem)
                         }
                         other => {
                             return Err(CodegenError(format!(
@@ -482,20 +590,22 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             )));
                         }
                     };
-                    let in_bounds = self
-                        .builder
-                        .build_int_compare(IntPredicate::ULT, idx_val, len_val, "idx.ok")
-                        .map_err(b_err)?;
-                    let ok_bb = self.ctx.append_basic_block(fn_val, "idx.ok");
-                    let oob_bb = self.ctx.append_basic_block(fn_val, "idx.oob");
-                    let br = self
-                        .builder
-                        .build_conditional_branch(in_bounds, ok_bb, oob_bb)
-                        .map_err(b_err)?;
-                    self.attach_branch_weights(br, 2000, 1);
-                    self.builder.position_at_end(oob_bb);
-                    self.emit_flush_and_trap()?;
-                    self.builder.position_at_end(ok_bb);
+                    if !unchecked {
+                        let in_bounds = self
+                            .builder
+                            .build_int_compare(IntPredicate::ULT, idx_val, len_val, "idx.ok")
+                            .map_err(b_err)?;
+                        let ok_bb = self.ctx.append_basic_block(fn_val, "idx.ok");
+                        let oob_bb = self.ctx.append_basic_block(fn_val, "idx.oob");
+                        let br = self
+                            .builder
+                            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+                            .map_err(b_err)?;
+                        self.attach_branch_weights(br, 2000, 1);
+                        self.builder.position_at_end(oob_bb);
+                        self.emit_flush_and_trap()?;
+                        self.builder.position_at_end(ok_bb);
+                    }
 
                     let llvm_elem = self.lower_ty(&elem_ty);
                     ptr = unsafe {
@@ -504,6 +614,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .map_err(b_err)?
                     };
                     cur_ty = elem_ty;
+                    align_cap = None;
+                }
+                PlaceElem::SoaField(fi) => {
+                    let Some((list_sid, elem_sid, idx_val)) = pending_soa.take() else {
+                        return Err(CodegenError("MIR SoaField without preceding SoA Index".into()));
+                    };
+                    ptr = self.lower_soa_field_ptr(ptr, idx_val, list_sid, elem_sid, *fi)?;
+                    cur_ty = self.hir.structs[elem_sid].fields[*fi].1.clone();
                     align_cap = None;
                 }
                 PlaceElem::DerefCapture => {
@@ -535,6 +653,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     #[allow(clippy::too_many_arguments)]
     fn lower_mir_assign_into(
         &mut self,
+        dst_place: &Place,
         dst_ptr: PointerValue<'ctx>,
         dst_ty: &Ty,
         dst_align_cap: Option<u32>,
@@ -716,7 +835,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(())
             }
             _ => {
-                let val = self.lower_mir_rvalue(rv, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                let val = self.lower_mir_rvalue(rv, dst_ty, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 if *dst_ty != Ty::Unit {
                     let st = self.builder.build_store(dst_ptr, val).map_err(b_err)?;
                     if let Some(cap) = dst_align_cap
@@ -724,6 +843,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     {
                         let _ = st.set_alignment(cap);
                     }
+                    self.attach_mir_place_alias_md(st, dst_place, mir);
                 }
                 Ok(())
             }
@@ -743,15 +863,48 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if p.ty == Ty::Unit {
                     return Ok(self.ctx.i8_type().const_zero().into());
                 }
+                // Whole-element gather for `@soa` `List[T]` indexing (`let v = ps[i]`).
+                if let Some((list_place, list_sid, elem_sid, idx_local, unchecked)) =
+                    self.split_soa_whole_elem_place(p, mir)
+                {
+                    let (list_ptr, _) = self.mir_place_ptr(
+                        &list_place,
+                        mir,
+                        mir_locals,
+                        borrow_ptr_slots,
+                        fn_val,
+                    )?;
+                    let idx_val = self.load_mir_index_i64(idx_local, mir, mir_locals)?;
+                    if !unchecked {
+                        self.emit_mir_soa_bounds_check(list_ptr, idx_val, list_sid, elem_sid, fn_val)?;
+                    }
+                    let elem_sty = self.struct_types[elem_sid];
+                    let elem_fields = &self.hir.structs[elem_sid].fields;
+                    let mut agg = elem_sty.get_undef();
+                    for (fi, (_, fty)) in elem_fields.iter().enumerate() {
+                        let fptr = self.lower_soa_field_ptr(list_ptr, idx_val, list_sid, elem_sid, fi)?;
+                        let llvm_fty = self.lower_ty(fty);
+                        let fv = self.builder.build_load(llvm_fty, fptr, "soa.ld").map_err(b_err)?;
+                        let llvm_fi = self.struct_field_indices[elem_sid][fi];
+                        agg = self
+                            .builder
+                            .build_insert_value(agg, fv, llvm_fi, "soa.ins")
+                            .map_err(b_err)?
+                            .into_struct_value();
+                    }
+                    return Ok(agg.into());
+                }
                 let (ptr, align_cap) =
                     self.mir_place_ptr(p, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let llvm_ty = self.lower_ty(&p.ty);
                 let ld = self.builder.build_load(llvm_ty, ptr, "v").map_err(b_err)?;
-                if let Some(cap) = align_cap
-                    && self.ty_align(&p.ty) > u64::from(cap)
-                    && let Some(iv) = ld.as_instruction_value()
-                {
-                    let _ = iv.set_alignment(cap);
+                if let Some(iv) = ld.as_instruction_value() {
+                    if let Some(cap) = align_cap
+                        && self.ty_align(&p.ty) > u64::from(cap)
+                    {
+                        let _ = iv.set_alignment(cap);
+                    }
+                    self.attach_mir_place_alias_md(iv, p, mir);
                 }
                 Ok(ld)
             }
@@ -815,6 +968,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     fn lower_mir_rvalue(
         &mut self,
         rv: &Rvalue,
+        dst_ty: &Ty,
         mir: &MirBody,
         mir_locals: &[PointerValue<'ctx>],
         borrow_ptr_slots: &[bool],
@@ -831,27 +985,31 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let v = self.lower_mir_operand(operand, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let prev = self.in_relaxed;
                 self.in_relaxed = *relaxed;
-                let res = match op {
-                    UnaryOp::Neg => {
-                        if ty.is_float() {
-                            let fv = self
-                                .builder
-                                .build_float_neg(v.into_float_value(), "fneg")
-                                .map_err(b_err)?;
-                            self.apply_relaxed_fmf(fv);
-                            fv.into()
-                        } else {
-                            self.builder
-                                .build_int_neg(v.into_int_value(), "ineg")
-                                .map_err(b_err)?
-                                .into()
+                let res = if ty.is_simd() || ty.is_mask() {
+                    self.emit_simd_unary_val(*op, &ty, v.into_vector_value())?
+                } else {
+                    match op {
+                        UnaryOp::Neg => {
+                            if ty.is_float() {
+                                let fv = self
+                                    .builder
+                                    .build_float_neg(v.into_float_value(), "fneg")
+                                    .map_err(b_err)?;
+                                self.apply_relaxed_fmf(fv);
+                                fv.into()
+                            } else {
+                                self.builder
+                                    .build_int_neg(v.into_int_value(), "ineg")
+                                    .map_err(b_err)?
+                                    .into()
+                            }
                         }
+                        UnaryOp::Not => self
+                            .builder
+                            .build_not(v.into_int_value(), "not")
+                            .map_err(b_err)?
+                            .into(),
                     }
-                    UnaryOp::Not => self
-                        .builder
-                        .build_not(v.into_int_value(), "not")
-                        .map_err(b_err)?
-                        .into(),
                 };
                 self.in_relaxed = prev;
                 Ok(res)
@@ -868,7 +1026,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let r = self.lower_mir_operand(rhs, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let prev = self.in_relaxed;
                 self.in_relaxed = *relaxed;
-                let res: BasicValueEnum<'ctx> = if lhs_ty.is_float() {
+                let res: BasicValueEnum<'ctx> = if lhs_ty.is_simd() || lhs_ty.is_mask() {
+                    self.emit_simd_binary_val(*op, &lhs_ty, &rhs_ty, l.into_vector_value(), r)?
+                } else if lhs_ty.is_float() {
                     let lf = l.into_float_value();
                     let rf = r.into_float_value();
                     match op {
@@ -1173,6 +1333,62 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_struct_value();
                 Ok(bf.into())
             }
+            Rvalue::SimdOp { op, args } => {
+                let mut vals = Vec::with_capacity(args.len());
+                let mut tys = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(self.lower_mir_operand(a, mir, mir_locals, borrow_ptr_slots, fn_val)?);
+                    tys.push(mir_operand_ty(a).clone());
+                }
+                self.emit_simd_op_vals(op, &vals, &tys, dst_ty)
+            }
+            Rvalue::SimdLoad {
+                src,
+                idx,
+                unchecked,
+                elem,
+                len,
+            } => {
+                let (buf_ptr, buf_len) = match src {
+                    MirSliceBase::Operand(op) => {
+                        let sv = self
+                            .lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?
+                            .into_struct_value();
+                        let p = self
+                            .builder
+                            .build_extract_value(sv, 0, "simd.sp")
+                            .map_err(b_err)?
+                            .into_pointer_value();
+                        let l = self
+                            .builder
+                            .build_extract_value(sv, 1, "simd.sl")
+                            .map_err(b_err)?
+                            .into_int_value();
+                        (p, l)
+                    }
+                    MirSliceBase::Place(p) => {
+                        self.mir_simd_buf_from_place(p, mir, mir_locals, borrow_ptr_slots, fn_val)?
+                    }
+                };
+                let idx_v = self
+                    .lower_mir_operand(idx, mir, mir_locals, borrow_ptr_slots, fn_val)?
+                    .into_int_value();
+                if !*unchecked {
+                    self.emit_simd_bounds_check(idx_v, buf_len, *len)?;
+                }
+                let elem_ty = self.lower_ty(elem);
+                let ep = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(elem_ty, buf_ptr, &[idx_v], "simd.ldep")
+                        .map_err(b_err)?
+                };
+                let vty = self.vec_type_for(elem, *len as u32);
+                let v = self.builder.build_load(vty, ep, "simd.ld").map_err(b_err)?;
+                if let Some(iv) = v.as_instruction_value() {
+                    let _ = iv.set_alignment(Self::elem_align(elem));
+                }
+                Ok(v)
+            }
             Rvalue::Aggregate { .. } | Rvalue::Repeat { .. } => {
                 unreachable!("Aggregate/Repeat handled in lower_mir_assign_into")
             }
@@ -1182,6 +1398,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     #[allow(clippy::too_many_arguments)]
     fn lower_mir_call(
         &mut self,
+        hir_fn: &'a HirFn,
         callee: &MirCallee,
         args: &[MirArg],
         destination: Option<&Place>,
@@ -1266,9 +1483,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 }
 
+                let callee_fv = self.resolve_mv_helper(*fid);
                 let call = self
                     .builder
-                    .build_call(self.fn_values[*fid], &llvm_args, "call")
+                    .build_call(callee_fv, &llvm_args, "call")
                     .map_err(b_err)?;
                 if !callee_sret
                     && let Some(dst) = destination
@@ -2583,8 +2801,451 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(())
             }
+            MirCallee::ParFor {
+                start,
+                end,
+                grain,
+                env_struct_id,
+                env_fields,
+                kernel_fn_id,
+                reduce_init,
+                combine_fn_id,
+                acc_ty,
+            } => {
+                let i64_t = self.ctx.i64_type();
+                let lo_val =
+                    self.lower_mir_operand(start, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                let hi_val =
+                    self.lower_mir_operand(end, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                let grain_val = match grain {
+                    Some(g) => self
+                        .lower_mir_operand(g, mir, mir_locals, borrow_ptr_slots, fn_val)?
+                        .into_int_value(),
+                    None => i64_t.const_zero(),
+                };
+                let env_st = self.struct_types[*env_struct_id];
+                let env_alloca =
+                    self.build_entry_alloca_for_ty(&Ty::Struct(*env_struct_id), "par.env")?;
+                for (i, fop) in env_fields.iter().enumerate() {
+                    let llvm_fi = self.struct_field_indices[*env_struct_id][i];
+                    let fptr = self
+                        .builder
+                        .build_struct_gep(env_st, env_alloca, llvm_fi, "pe.f")
+                        .map_err(b_err)?;
+                    let fv =
+                        self.lower_mir_operand(fop, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                    self.builder.build_store(fptr, fv).map_err(b_err)?;
+                }
+                let out_acc = if let (Some(ri), Some(_), Some(aty)) =
+                    (reduce_init, combine_fn_id, acc_ty)
+                {
+                    let acc_llvm_ty = self.lower_ty(aty);
+                    let slot = self.build_entry_alloca(acc_llvm_ty, "par.acc")?;
+                    let iv =
+                        self.lower_mir_operand(ri, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                    self.builder.build_store(slot, iv).map_err(b_err)?;
+                    Some(slot)
+                } else {
+                    None
+                };
+                let res = self.emit_par_for_values(
+                    lo_val,
+                    hi_val,
+                    grain_val,
+                    *env_struct_id,
+                    env_alloca,
+                    *kernel_fn_id,
+                    out_acc,
+                    *combine_fn_id,
+                    acc_ty.as_ref(),
+                )?;
+                if let (Some(dst), Some(val)) = (destination, res) {
+                    let (ptr, _) =
+                        self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                    if dst.ty.is_aggregate() {
+                        self.store_scalarized(val, ptr)?;
+                    } else {
+                        self.builder.build_store(ptr, val).map_err(b_err)?;
+                    }
+                }
+                if let Some(t) = target {
+                    self.builder
+                        .build_unconditional_branch(mir_bbs[t.0 as usize])
+                        .map_err(b_err)?;
+                }
+                Ok(())
+            }
+            MirCallee::VectorFor {
+                vf_index,
+                start,
+                end,
+                width,
+                ..
+            } => {
+                let start_ty = mir_operand_ty(start).clone();
+                let start_v = self
+                    .lower_mir_operand(start, mir, mir_locals, borrow_ptr_slots, fn_val)?
+                    .into_int_value();
+                let end_v = self
+                    .lower_mir_operand(end, mir, mir_locals, borrow_ptr_slots, fn_val)?
+                    .into_int_value();
+                let (hir_var_local, vf_body) = find_vector_for_nth(&hir_fn.body, *vf_index)
+                    .ok_or_else(|| {
+                        CodegenError(format!("MIR VectorFor #{vf_index} not found in HIR"))
+                    })?;
+                // Map HIR locals -> MIR local pointers for `lower_vector_for_values`.
+                let mut hir_locals = vec![mir_locals[0]; hir_fn.locals.len()];
+                let mut hir_borrows = vec![false; hir_fn.locals.len()];
+                let mut is_param = vec![false; hir_fn.locals.len()];
+                for (i, p) in hir_fn.params.iter().enumerate() {
+                    is_param[p.local_id] = true;
+                    let mid = mir.params[i].0 as usize;
+                    hir_locals[p.local_id] = mir_locals[mid];
+                    hir_borrows[p.local_id] = borrow_ptr_slots[mid];
+                }
+                let mut next_mid = 1 + mir.params.len();
+                for hid in 0..hir_fn.locals.len() {
+                    if is_param[hid] {
+                        continue;
+                    }
+                    hir_locals[hid] = mir_locals[next_mid];
+                    hir_borrows[hid] = borrow_ptr_slots[next_mid];
+                    next_mid += 1;
+                }
+                let saved_locals = std::mem::replace(&mut self.locals, hir_locals);
+                let saved_tys = std::mem::replace(
+                    &mut self.local_tys,
+                    hir_fn.locals.iter().map(|l| l.ty.clone()).collect(),
+                );
+                let saved_borrows = std::mem::replace(&mut self.borrow_ptr_locals, hir_borrows);
+                let vf_res = self.lower_vector_for_values(
+                    hir_var_local,
+                    start_v,
+                    end_v,
+                    &start_ty,
+                    *width,
+                    vf_body,
+                );
+                self.locals = saved_locals;
+                self.local_tys = saved_tys;
+                self.borrow_ptr_locals = saved_borrows;
+                vf_res?;
+                if let Some(t) = target {
+                    self.builder
+                        .build_unconditional_branch(mir_bbs[t.0 as usize])
+                        .map_err(b_err)?;
+                }
+                Ok(())
+            }
         }
     }
+
+    fn attach_mir_place_alias_md(
+        &self,
+        inst: inkwell::values::InstructionValue<'ctx>,
+        place: &Place,
+        mir: &MirBody,
+    ) {
+        if self.list_param_alias_md.is_empty() || place.projection.is_empty() {
+            return;
+        }
+        let Some(param_pos) = mir.params.iter().position(|&pid| pid == place.local) else {
+            return;
+        };
+        let hir_lid = self.hir.functions[mir.fn_id].params[param_pos].local_id;
+        let root = match place.projection.as_slice() {
+            [PlaceElem::Index(_) | PlaceElem::IndexUnchecked(_), PlaceElem::SoaField(fi), ..] => {
+                super::AliasRoot::ParamSoaField(hir_lid, *fi)
+            }
+            [PlaceElem::Index(_) | PlaceElem::IndexUnchecked(_), ..] => {
+                super::AliasRoot::Param(hir_lid)
+            }
+            _ => return,
+        };
+        if let Some(&(scope_md, noalias_md)) = self.list_param_alias_md.get(&root) {
+            let _ = inst.set_metadata(scope_md, self.alias_scope_md_kind);
+            let _ = inst.set_metadata(noalias_md, self.noalias_md_kind);
+        }
+    }
+
+    fn load_mir_index_i64(
+        &self,
+        idx_local: ks_mir::LocalId,
+        mir: &MirBody,
+        mir_locals: &[PointerValue<'ctx>],
+    ) -> Result<inkwell::values::IntValue<'ctx>, CodegenError> {
+        let idx_ty = &mir.locals[idx_local.0 as usize].ty;
+        let idx_llvm_ty = self.lower_ty(idx_ty);
+        let mut idx_val = self
+            .builder
+            .build_load(idx_llvm_ty, mir_locals[idx_local.0 as usize], "idx")
+            .map_err(b_err)?
+            .into_int_value();
+        let i64_t = self.ctx.i64_type();
+        if idx_val.get_type().get_bit_width() < 64 {
+            idx_val = if idx_ty.is_signed_int() {
+                self.builder
+                    .build_int_s_extend(idx_val, i64_t, "idx.sx")
+                    .map_err(b_err)?
+            } else {
+                self.builder
+                    .build_int_z_extend(idx_val, i64_t, "idx.zx")
+                    .map_err(b_err)?
+            };
+        }
+        Ok(idx_val)
+    }
+
+    fn emit_mir_soa_bounds_check(
+        &self,
+        list_ptr: PointerValue<'ctx>,
+        idx_val: inkwell::values::IntValue<'ctx>,
+        list_sid: usize,
+        elem_sid: usize,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        let list_ty = self.struct_types[list_sid];
+        let nfields = self.hir.structs[elem_sid].fields.len();
+        let len_fi = self.struct_field_indices[list_sid][nfields];
+        let len_ptr = self
+            .builder
+            .build_struct_gep(list_ty, list_ptr, len_fi, "soa.l.p")
+            .map_err(b_err)?;
+        let list_len_val = self
+            .builder
+            .build_load(i64_t, len_ptr, "soa.len")
+            .map_err(b_err)?;
+        if let Some(all_md) = self.all_list_elem_scopes_md
+            && let Some(iv) = list_len_val.as_instruction_value()
+        {
+            let _ = iv.set_metadata(all_md, self.noalias_md_kind);
+        }
+        let in_bounds = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, idx_val, list_len_val.into_int_value(), "soa.ib")
+            .map_err(b_err)?;
+        let ok_bb = self.ctx.append_basic_block(fn_val, "soa.ok");
+        let oob_bb = self.ctx.append_basic_block(fn_val, "soa.oob");
+        let br = self
+            .builder
+            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+            .map_err(b_err)?;
+        self.attach_branch_weights(br, 2000, 1);
+        self.builder.position_at_end(oob_bb);
+        self.emit_flush_and_trap()?;
+        self.builder.position_at_end(ok_bb);
+        Ok(())
+    }
+
+    fn split_soa_whole_elem_place(
+        &self,
+        place: &Place,
+        mir: &MirBody,
+    ) -> Option<(Place, usize, usize, ks_mir::LocalId, bool)> {
+        let (idx_local, unchecked) = match place.projection.last()? {
+            PlaceElem::Index(id) => (*id, false),
+            PlaceElem::IndexUnchecked(id) => (*id, true),
+            _ => return None,
+        };
+        let mut cur_ty = mir.locals[place.local.0 as usize].ty.clone();
+        let mut active_variant: Option<(usize, usize)> = None;
+        for elem in &place.projection[..place.projection.len() - 1] {
+            match elem {
+                PlaceElem::Downcast(v) => {
+                    if let Ty::Enum(eid) = cur_ty {
+                        active_variant = Some((eid, *v));
+                    }
+                }
+                PlaceElem::Field(fi) => {
+                    if let Some((eid, v)) = active_variant.take() {
+                        cur_ty = self.hir.enums[eid].variants[v].fields[*fi].1.clone();
+                    } else if let Ty::Struct(sid) = cur_ty {
+                        cur_ty = self.hir.structs[sid].fields[*fi].1.clone();
+                    } else if let Ty::Closure(cid) = cur_ty {
+                        let sid = self.hir.closures[cid].env_struct_id;
+                        cur_ty = self.hir.structs[sid].fields[*fi].1.clone();
+                    }
+                }
+                PlaceElem::TupleIndex(ti) => {
+                    if let Ty::Tuple(ref es) = cur_ty {
+                        cur_ty = es[*ti].clone();
+                    }
+                }
+                PlaceElem::DerefCapture => {
+                    if let Ty::CapturePtr { ty, .. } = cur_ty {
+                        cur_ty = (*ty).clone();
+                    }
+                }
+                _ => return None,
+            }
+        }
+        let Ty::Struct(list_sid) = cur_ty else {
+            return None;
+        };
+        let elem_sid = self.hir.structs[list_sid].soa_elem?;
+        let list_place = Place {
+            local: place.local,
+            projection: place.projection[..place.projection.len() - 1].to_vec(),
+            ty: Ty::Struct(list_sid),
+        };
+        Some((list_place, list_sid, elem_sid, idx_local, unchecked))
+    }
+
+    fn mir_simd_buf_from_place(
+        &mut self,
+        place: &Place,
+        mir: &MirBody,
+        mir_locals: &[PointerValue<'ctx>],
+        borrow_ptr_slots: &[bool],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let (slot, _) = self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+        match &place.ty {
+            Ty::Slice(_) | Ty::SliceMut(_) => {
+                let sty = self.lower_ty(&place.ty).into_struct_type();
+                let p = self
+                    .builder
+                    .build_load(
+                        ptr_t,
+                        self.builder
+                            .build_struct_gep(sty, slot, 0, "simd.mp")
+                            .map_err(b_err)?,
+                        "simd.mdp",
+                    )
+                    .map_err(b_err)?
+                    .into_pointer_value();
+                let l = self
+                    .builder
+                    .build_load(
+                        i64_t,
+                        self.builder
+                            .build_struct_gep(sty, slot, 1, "simd.ml")
+                            .map_err(b_err)?,
+                        "simd.mdl",
+                    )
+                    .map_err(b_err)?
+                    .into_int_value();
+                Ok((p, l))
+            }
+            Ty::Array { len, .. } => Ok((slot, i64_t.const_int(*len as u64, false))),
+            Ty::Struct(sid) => {
+                let sty = self.struct_types[*sid];
+                let p_fi = self.struct_field_indices[*sid][0];
+                let l_fi = self.struct_field_indices[*sid][1];
+                let p = self
+                    .builder
+                    .build_load(
+                        ptr_t,
+                        self.builder
+                            .build_struct_gep(sty, slot, p_fi, "simd.lp")
+                            .map_err(b_err)?,
+                        "simd.ldp",
+                    )
+                    .map_err(b_err)?
+                    .into_pointer_value();
+                let l = self
+                    .builder
+                    .build_load(
+                        i64_t,
+                        self.builder
+                            .build_struct_gep(sty, slot, l_fi, "simd.ll")
+                            .map_err(b_err)?,
+                        "simd.ldl",
+                    )
+                    .map_err(b_err)?
+                    .into_int_value();
+                Ok((p, l))
+            }
+            other => Err(CodegenError(format!("unsupported MIR SIMD buffer `{other:?}`"))),
+        }
+    }
+}
+
+fn find_vector_for_nth<'a>(
+    block: &'a ks_sema::HirBlock,
+    target: usize,
+) -> Option<(usize, &'a ks_sema::HirBlock)> {
+    fn walk_block<'a>(
+        block: &'a ks_sema::HirBlock,
+        cur: &mut usize,
+        target: usize,
+    ) -> Option<(usize, &'a ks_sema::HirBlock)> {
+        for stmt in &block.stmts {
+            match stmt {
+                ks_sema::HirStmt::Let { value, .. }
+                | ks_sema::HirStmt::Assign { value, .. }
+                | ks_sema::HirStmt::Expr(value) => {
+                    if let Some(found) = walk_expr(value, cur, target) {
+                        return Some(found);
+                    }
+                }
+                ks_sema::HirStmt::For { start, end, body, .. } => {
+                    if let Some(found) = walk_expr(start, cur, target)
+                        .or_else(|| walk_expr(end, cur, target))
+                        .or_else(|| walk_block(body, cur, target))
+                    {
+                        return Some(found);
+                    }
+                }
+                ks_sema::HirStmt::While { cond, body } => {
+                    if let Some(found) = walk_expr(cond, cur, target)
+                        .or_else(|| walk_block(body, cur, target))
+                    {
+                        return Some(found);
+                    }
+                }
+                ks_sema::HirStmt::Loop { body }
+                | ks_sema::HirStmt::Defer(body)
+                | ks_sema::HirStmt::ErrDefer(body) => {
+                    if let Some(found) = walk_block(body, cur, target) {
+                        return Some(found);
+                    }
+                }
+                ks_sema::HirStmt::BindBorrow { .. } => {}
+            }
+        }
+        block.tail.as_deref().and_then(|e| walk_expr(e, cur, target))
+    }
+    fn walk_expr<'a>(
+        expr: &'a ks_sema::HirExpr,
+        cur: &mut usize,
+        target: usize,
+    ) -> Option<(usize, &'a ks_sema::HirBlock)> {
+        match &expr.kind {
+            ks_sema::HirExprKind::VectorFor { var_local, body, .. } => {
+                if *cur == target {
+                    return Some((*var_local, body));
+                }
+                *cur += 1;
+                None
+            }
+            ks_sema::HirExprKind::Block(b) | ks_sema::HirExprKind::Relaxed(b) => {
+                walk_block(b, cur, target)
+            }
+            ks_sema::HirExprKind::If { cond, then_block, else_branch } => {
+                walk_expr(cond, cur, target)
+                    .or_else(|| walk_block(then_block, cur, target))
+                    .or_else(|| else_branch.as_deref().and_then(|e| walk_expr(e, cur, target)))
+            }
+            ks_sema::HirExprKind::Match { scrutinee, arms } => {
+                if let Some(found) = walk_expr(scrutinee, cur, target) {
+                    return Some(found);
+                }
+                for a in arms {
+                    if let Some(found) = walk_expr(&a.body, cur, target) {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+    let mut cur = 0;
+    walk_block(block, &mut cur, target)
 }
 
 fn mir_operand_ty(op: &Operand) -> &Ty {

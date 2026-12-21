@@ -213,7 +213,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let clone_name = helper_fn.get_name().to_string_lossy().into_owned();
             self.has_avx2 = mv_ctx.has_avx2;
             self.cur_mv_clone = Some(mv_ctx);
-            self.lower_fn_with_name(f, helper_fn, Some(&clone_name), false)?;
+            if let Some(mir_mod) = self.mir
+                && let ks_mir::MirFnBody::Mir(ref mir_body) = mir_mod.functions[fid].body
+            {
+                self.lower_mir_fn_with_opts(f, mir_body, helper_fn, Some(&clone_name), false)?;
+            } else {
+                self.lower_fn_with_name(f, helper_fn, Some(&clone_name), false)?;
+            }
         }
         self.has_avx2 = saved_has_avx2;
         self.cur_mv_clone = saved_mv;
@@ -577,6 +583,7 @@ pub(super) fn emit_x86_cpu_level_fn<'ctx>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_multiversion_fn<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
+    fn_id: usize,
     f: &'a HirFn,
     dispatcher_fn: FunctionValue<'ctx>,
     active_targets: &[MvTarget],
@@ -631,7 +638,13 @@ pub(super) fn lower_multiversion_fn<'a, 'ctx>(
             features: feat_str.to_string(),
             has_avx2: clone_has_avx2,
         });
-        lowerer.lower_fn_with_name(f, clone_fn, Some(&clone_name), indirect_vec)?;
+        if let Some(mir_mod) = lowerer.mir
+            && let ks_mir::MirFnBody::Mir(ref mir_body) = mir_mod.functions[fn_id].body
+        {
+            lowerer.lower_mir_fn_with_opts(f, mir_body, clone_fn, Some(&clone_name), indirect_vec)?;
+        } else {
+            lowerer.lower_fn_with_name(f, clone_fn, Some(&clone_name), indirect_vec)?;
+        }
         lowerer.flush_pending_mv_helpers()?;
         Ok(clone_fn)
     };
