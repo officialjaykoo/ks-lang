@@ -2,6 +2,13 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-21: Stage 4.1 — JSON parser, MIR Direct State-Machine Jumps, SIMD UTF-8 complete
+- **MIR Direct State-Machine Jumps (`ks_mir/src/passes/state_machine.rs`):** Added first post-lowering MIR pass (`passes::run_passes`) recognizing pure `SwitchInt` dispatch chains over scalar or unit-`enum` locals and threading constant-state `Goto` transitions (including through empty trampoline blocks) directly to target arm blocks. Verified 0 central-switch back-edges in `crates/ksc/tests/state_machine_jumps.rs` and `stage4_json.rs`.
+- **SIMD UTF-8 Validation (`ks_sema/src/std/bytes_string.ks`):** Upgraded `__is_utf8_valid` from 8B SWAR to a 32-byte `Simd[u8, 32]` ASCII fast path + 16-byte Keiser-Lemire `table_lookup_16` (`pshufb`) non-ASCII validator with 3-byte boundary rewind and scalar tail. Verified across all chunk alignments and 9 invalid UTF-8 classes in `crates/ksc/tests/simd_utf8.rs`.
+- **RFC 8259 JSON Parser (`examples/json/json.ks`, `examples/json/main.ks`):** Flat-arena Tape (`JsonDoc`) with zero per-node heap allocations, O(1) container subtree-skip pointers, zero-copy raw string slices, 32B SIMD plain-string scanning, UTF-16 surrogate pair unescaping, 512 max nesting depth, and `loop { match state { ... } }` direct-jump state machine. Verified in `crates/ksc/tests/stage4_json.rs` and on 108 MB `bench/json/input_500k.json`.
+- **Memory-model checkpoint note (Stage 4 log):** Plain value-only structs like `JsonNode(tag: u8, a: u64, b: u64)` without `Drop` still require explicit `move` when passed to `List.push(move x)` from a tuple field (`nodes.push(move pair.1)`).
+- **Verification:** `.\scripts\verify.ps1 -Bench` green (`244 passed, 0 failed, 0 warnings` across 67 suites + 17-bench `ir-ab.ps1 -Base pre-mir-baseline`).
+
 ## 2026-12-21: Pre-4.1 Priority 3 — Per-crate architectural refactor complete
 - **`ks_codegen` ↔ `ks_mir` boundary & `ks_codegen` cleanup:**
   - Moved `vector for` scalar tail (`vec_end..end`) to `ks_mir/src/lower/expr.rs` (`emit_for_loop`) and replaced remaining `lower_expr`/`lower_place_ptr` calls in `vec_for.rs` with self-contained uniform helpers.

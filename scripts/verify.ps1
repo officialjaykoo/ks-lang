@@ -1,14 +1,26 @@
 param(
+    [string[]]$Tests = @(),
     [switch]$Bench,
     [string]$Base = "pre-mir-baseline"
 )
 
 $ErrorActionPreference = "Continue"
-$logDir = "target"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$logDir = Join-Path $repoRoot "target"
 if (!(Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir | Out-Null }
 $logFile = Join-Path $logDir "verify.log"
 
-Write-Host "[1/2] Running cargo test --workspace --no-fail-fast -j 1 ..." -ForegroundColor Cyan
+$cargoArgs = @("test")
+if ($Tests.Count -gt 0) {
+    $cargoArgs += @("-p", "ksc", "--no-fail-fast", "-j", "1")
+    foreach ($t in $Tests) {
+        $cargoArgs += @("--test", $t)
+    }
+} else {
+    $cargoArgs += @("--workspace", "--no-fail-fast", "-j", "1")
+}
+
+Write-Host "[1/2] Running cargo $($cargoArgs -join ' ') ..." -ForegroundColor Cyan
 
 $passed = 0
 $failed = 0
@@ -21,7 +33,7 @@ $errorLines = [System.Collections.Generic.List[string]]::new()
 
 $writer = [System.IO.StreamWriter]::new($logFile, $false, [System.Text.Encoding]::UTF8)
 try {
-    & cargo test --workspace --no-fail-fast -j 1 2>&1 | ForEach-Object {
+    & cargo @cargoArgs 2>&1 | ForEach-Object {
         $s = "$_"
         $writer.WriteLine($s)
 

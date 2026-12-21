@@ -118,69 +118,141 @@ impl Hash for Bytes {
     }
 }
 
-fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
-    var i: usize = 0usize
-    while i < len {
-        // SWAR 8-byte ASCII fast path (modeled on Rust core::str::from_utf8)
-        while i + 8usize <= len {
-            let w = __mem_read_u64_unaligned(ptr, i)
-            if __bit_and_u64(w, 0x8080808080808080u64) == 0u64 {
-                i += 8usize
-            } else {
-                break
-            }
+fn __is_utf8_valid_scalar_step(ptr: usize, len: usize, i: usize) -> usize {
+    let b0 = __mem_read[u8](ptr, i)
+    if b0 < 0x80u8 {
+        return i + 1usize
+    } else if b0 >= 0xC2u8 && b0 <= 0xDFu8 {
+        if i + 1usize >= len {
+            return len + 1usize
         }
-        if i >= len {
+        let b1 = __mem_read[u8](ptr, i + 1usize)
+        if __bit_and_u8(b1, 0xC0u8) != 0x80u8 {
+            return len + 1usize
+        }
+        return i + 2usize
+    } else if b0 >= 0xE0u8 && b0 <= 0xEFu8 {
+        if i + 2usize >= len {
+            return len + 1usize
+        }
+        let b1 = __mem_read[u8](ptr, i + 1usize)
+        let b2 = __mem_read[u8](ptr, i + 2usize)
+        if __bit_and_u8(b1, 0xC0u8) != 0x80u8 || __bit_and_u8(b2, 0xC0u8) != 0x80u8 {
+            return len + 1usize
+        }
+        if b0 == 0xE0u8 && b1 < 0xA0u8 {
+            return len + 1usize
+        }
+        if b0 == 0xEDu8 && b1 >= 0xA0u8 {
+            return len + 1usize
+        }
+        return i + 3usize
+    } else if b0 >= 0xF0u8 && b0 <= 0xF4u8 {
+        if i + 3usize >= len {
+            return len + 1usize
+        }
+        let b1 = __mem_read[u8](ptr, i + 1usize)
+        let b2 = __mem_read[u8](ptr, i + 2usize)
+        let b3 = __mem_read[u8](ptr, i + 3usize)
+        if __bit_and_u8(b1, 0xC0u8) != 0x80u8 || __bit_and_u8(b2, 0xC0u8) != 0x80u8 || __bit_and_u8(b3, 0xC0u8) != 0x80u8 {
+            return len + 1usize
+        }
+        if b0 == 0xF0u8 && b1 < 0x90u8 {
+            return len + 1usize
+        }
+        if b0 == 0xF4u8 && b1 >= 0x90u8 {
+            return len + 1usize
+        }
+        return i + 4usize
+    }
+    len + 1usize
+}
+
+fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
+    let s = __slice_from_parts[u8](ptr, len)
+    var i: usize = 0usize
+
+    // 1. 32-byte SIMD ASCII fast path
+    let high_32 = Simd[u8, 32].splat(0x80u8)
+    let zero_32 = Simd[u8, 32].splat(0u8)
+    while i + 32usize <= len {
+        let v = unsafe { Simd[u8, 32].load_unchecked(s, i) }
+        if ((v & high_32) != zero_32).any() {
             break
         }
-        let b0 = __mem_read[u8](ptr, i)
-        if b0 < 0x80u8 {
-            i += 1usize
-        } else if b0 >= 0xC2u8 && b0 <= 0xDFu8 {
-            if i + 1usize >= len {
-                return false
-            }
-            let b1 = __mem_read[u8](ptr, i + 1usize)
-            if __bit_and_u8(b1, 0xC0u8) != 0x80u8 {
-                return false
-            }
-            i += 2usize
-        } else if b0 >= 0xE0u8 && b0 <= 0xEFu8 {
-            if i + 2usize >= len {
-                return false
-            }
-            let b1 = __mem_read[u8](ptr, i + 1usize)
-            let b2 = __mem_read[u8](ptr, i + 2usize)
-            if __bit_and_u8(b1, 0xC0u8) != 0x80u8 || __bit_and_u8(b2, 0xC0u8) != 0x80u8 {
-                return false
-            }
-            if b0 == 0xE0u8 && b1 < 0xA0u8 {
-                return false
-            }
-            if b0 == 0xEDu8 && b1 >= 0xA0u8 {
-                return false
-            }
-            i += 3usize
-        } else if b0 >= 0xF0u8 && b0 <= 0xF4u8 {
-            if i + 3usize >= len {
-                return false
-            }
-            let b1 = __mem_read[u8](ptr, i + 1usize)
-            let b2 = __mem_read[u8](ptr, i + 2usize)
-            let b3 = __mem_read[u8](ptr, i + 3usize)
-            if __bit_and_u8(b1, 0xC0u8) != 0x80u8 || __bit_and_u8(b2, 0xC0u8) != 0x80u8 || __bit_and_u8(b3, 0xC0u8) != 0x80u8 {
-                return false
-            }
-            if b0 == 0xF0u8 && b1 < 0x90u8 {
-                return false
-            }
-            if b0 == 0xF4u8 && b1 >= 0x90u8 {
-                return false
-            }
-            i += 4usize
-        } else {
+        i += 32usize
+    }
+    if i >= len {
+        return true
+    }
+
+    // Ensure at least 3 validated prefix bytes so overlapping prev1/prev2/prev3 loads are in-bounds
+    while i < 3usize && i < len {
+        let next = __is_utf8_valid_scalar_step(ptr, len, i)
+        if next > len {
             return false
         }
+        i = next
+    }
+
+    // 2. 16-byte SIMD Keiser-Lemire lookup validation for non-ASCII stretches
+    if i >= 3usize && i + 16usize <= len {
+        let high_16 = Simd[u8, 16].splat(0x80u8)
+        let zero_16 = Simd[u8, 16].splat(0u8)
+        let low_mask = Simd[u8, 16].splat(0x0Fu8)
+        let e0_16 = Simd[u8, 16].splat(0xE0u8)
+        let f0_16 = Simd[u8, 16].splat(0xF0u8)
+        let byte_1_high = Simd[u8, 16].from(
+            0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8,
+            0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x21u8, 0x01u8, 0x15u8, 0x49u8,
+        )
+        let byte_1_low = Simd[u8, 16].from(
+            0xE7u8, 0xA3u8, 0x83u8, 0x83u8, 0x8Bu8, 0xCBu8, 0xCBu8, 0xCBu8,
+            0xCBu8, 0xCBu8, 0xCBu8, 0xCBu8, 0xCBu8, 0xDBu8, 0xCBu8, 0xCBu8,
+        )
+        let byte_2_high = Simd[u8, 16].from(
+            0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8,
+            0xE6u8, 0xAEu8, 0xBAu8, 0xBAu8, 0x01u8, 0x01u8, 0x01u8, 0x01u8,
+        )
+
+        while i + 16usize <= len {
+            let cur = unsafe { Simd[u8, 16].load_unchecked(s, i) }
+            if ((cur & high_16) == zero_16).all() && __mem_read[u8](ptr, i - 1usize) < 0xC0u8 && __mem_read[u8](ptr, i - 2usize) < 0xE0u8 && __mem_read[u8](ptr, i - 3usize) < 0xF0u8 {
+                i += 16usize
+                continue
+            }
+            let prev1 = unsafe { Simd[u8, 16].load_unchecked(s, i - 1usize) }
+            let prev2 = unsafe { Simd[u8, 16].load_unchecked(s, i - 2usize) }
+            let prev3 = unsafe { Simd[u8, 16].load_unchecked(s, i - 3usize) }
+            let e1 = byte_1_high.table_lookup_16(prev1 >> 4u8)
+            let e2 = byte_1_low.table_lookup_16(prev1 & low_mask)
+            let e3 = byte_2_high.table_lookup_16(cur >> 4u8)
+            let is_34 = (prev2 >= e0_16) | (prev3 >= f0_16)
+            let expected = is_34.select(high_16, zero_16)
+            let err = (e1 & e2 & e3) ^ expected
+            if (err != zero_16).any() {
+                return false
+            }
+            i += 16usize
+        }
+
+        // Rewind past any incomplete multi-byte lead at the end of the last SIMD chunk
+        if i >= 1usize && __mem_read[u8](ptr, i - 1usize) >= 0xC0u8 {
+            i -= 1usize
+        } else if i >= 2usize && __mem_read[u8](ptr, i - 2usize) >= 0xE0u8 {
+            i -= 2usize
+        } else if i >= 3usize && __mem_read[u8](ptr, i - 3usize) >= 0xF0u8 {
+            i -= 3usize
+        }
+    }
+
+    // 3. Scalar tail (< 16 bytes or trailing incomplete sequence)
+    while i < len {
+        let next = __is_utf8_valid_scalar_step(ptr, len, i)
+        if next > len {
+            return false
+        }
+        i = next
     }
     true
 }

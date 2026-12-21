@@ -47,7 +47,9 @@ pub fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<MirBody, MirLowerError>
     let f = &hir.functions[fn_id];
     let mut builder = MirBuilder::new(hir, fn_id, f);
     builder.lower_body(f)?;
-    Ok(builder.finish())
+    let mut body = builder.finish();
+    crate::passes::run_passes(&mut body);
+    Ok(body)
 }
 
 struct LoopTarget {
