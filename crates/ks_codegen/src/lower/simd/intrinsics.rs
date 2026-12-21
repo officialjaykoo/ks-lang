@@ -243,7 +243,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     fn lower_arg_vec(
         &mut self,
-        args: super::BuiltinArgs<'a, '_, 'ctx>,
+        args: super::BuiltinArgs<'_, 'ctx>,
         idx: usize,
         elem_ty: IntType<'ctx>,
         lanes: u32,
@@ -260,10 +260,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(ret)
     }
 
-    pub(super) fn lower_simd_builtin(
+    pub(in crate::lower) fn lower_simd_builtin(
         &mut self,
         builtin: &Builtin,
-        args: super::BuiltinArgs<'a, '_, 'ctx>,
+        args: super::BuiltinArgs<'_, 'ctx>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let i32_t = self.ctx.i32_type();
         let i64_t = self.ctx.i64_type();

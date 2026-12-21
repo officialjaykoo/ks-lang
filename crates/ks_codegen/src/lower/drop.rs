@@ -1,24 +1,12 @@
-use inkwell::values::{IntValue, PointerValue};
-use inkwell::IntPredicate;
+use inkwell::module::Linkage;
+use inkwell::values::{FunctionValue, PointerValue};
+use inkwell::{AddressSpace, IntPredicate};
 
-use ks_sema::{HirBlock, Ty};
+use ks_sema::Ty;
 
 use crate::CodegenError;
 
 use super::{b_err, Lowerer};
-
-#[derive(Clone)]
-pub(super) enum CleanupItem<'hir, 'ctx> {
-    DropLocal(usize),
-    DropTemp(PointerValue<'ctx>, PointerValue<'ctx>, Ty),
-    Defer(&'hir HirBlock),
-    ErrDefer(&'hir HirBlock),
-}
-
-pub(super) struct ScopeFrame<'hir, 'ctx> {
-    pub(super) is_loop_body: bool,
-    pub(super) cleanups: Vec<CleanupItem<'hir, 'ctx>>,
-}
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Recursively runs `Drop.drop` (if any) and drops all fields/variants/elements of `ty` at `ptr`.
@@ -224,243 +212,96 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
-    pub(super) fn set_drop_flag(
+    /// Gets or emits a cached `__ks_drop_env_<sid>(ptr)` function that drops the
+    /// closure environment in place and frees it via `__ks_dealloc`.
+    pub(super) fn get_or_emit_env_drop_fn(
         &mut self,
-        local_id: usize,
-        live: bool,
-    ) -> Result<(), CodegenError> {
-        if let Some(flag_ptr) = self.drop_flags.get(local_id).copied().flatten() {
-            let v = self.ctx.bool_type().const_int(u64::from(live), false);
-            self.builder.build_store(flag_ptr, v).map_err(b_err)?;
+        env_struct_id: usize,
+    ) -> Result<FunctionValue<'ctx>, CodegenError> {
+        if let Some(&fv) = self.env_drop_fns.get(&env_struct_id) {
+            return Ok(fv);
         }
-        Ok(())
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let i64_t = self.ctx.i64_type();
+        let fn_name = format!("__ks_drop_env_{env_struct_id}");
+        let drop_fn = self.module.add_function(
+            &fn_name,
+            self.ctx.void_type().fn_type(&[ptr_t.into()], false),
+            Some(Linkage::Private),
+        );
+        self.env_drop_fns.insert(env_struct_id, drop_fn);
+
+        let saved_bb = self.builder.get_insert_block();
+        let saved_dbg = self.builder.get_current_debug_location();
+        self.builder.unset_current_debug_location();
+        let entry = self.ctx.append_basic_block(drop_fn, "entry");
+        self.builder.position_at_end(entry);
+        let env_ptr = drop_fn.get_nth_param(0).unwrap().into_pointer_value();
+        let env_ty = Ty::Struct(env_struct_id);
+        self.emit_drop_in_place(env_ptr, &env_ty)?;
+        let env_sz = self.ty_size_i64(&env_ty);
+        let align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
+        self.builder
+            .build_call(
+                self.alloc_fns.dealloc,
+                &[env_ptr.into(), env_sz.into(), align.into()],
+                "",
+            )
+            .map_err(b_err)?;
+        self.builder.build_return(None).map_err(b_err)?;
+
+        if let Some(bb) = saved_bb {
+            self.builder.position_at_end(bb);
+        }
+        if let Some(loc) = saved_dbg {
+            self.builder.set_current_debug_location(loc);
+        }
+        Ok(drop_fn)
     }
 
-    /// Drops `local_id` if its drop flag is `true`, and clears its drop flag to `false`.
-    pub(super) fn emit_drop_local_if_live(&mut self, local_id: usize) -> Result<(), CodegenError> {
-        let Some(flag_ptr) = self.drop_flags.get(local_id).copied().flatten() else {
-            return Ok(());
-        };
-        let ty = self.local_tys[local_id].clone();
-        let ptr = self.locals[local_id];
-        let is_live = self
-            .builder
-            .build_load(self.ctx.bool_type(), flag_ptr, "drop.live")
-            .map_err(b_err)?
-            .into_int_value();
-
-        let fn_val = self.current_fn();
-        let do_drop = self.ctx.append_basic_block(fn_val, "drop.do");
-        let done = self.ctx.append_basic_block(fn_val, "drop.done");
-        self.builder
-            .build_conditional_branch(is_live, do_drop, done)
-            .map_err(b_err)?;
-
-        self.builder.position_at_end(do_drop);
-        let false_v = self.ctx.bool_type().const_zero();
-        self.builder
-            .build_store(flag_ptr, false_v)
-            .map_err(b_err)?;
-        self.emit_drop_in_place(ptr, &ty)?;
-        if !self.current_block_terminated() {
-            self.builder
-                .build_unconditional_branch(done)
-                .map_err(b_err)?;
-        }
-        self.builder.position_at_end(done);
-        Ok(())
-    }
-
-    /// Drops `ty` at `ptr`, skipping any field paths listed in `moved_paths`.
-    /// When `moved_paths` is empty, delegates directly to `emit_drop_in_place`.
-    pub(super) fn emit_drop_in_place_excluding(
+    pub(super) fn emit_drop_boxed_fn(
         &mut self,
         ptr: PointerValue<'ctx>,
-        ty: &Ty,
-        moved_paths: &[&[usize]],
     ) -> Result<(), CodegenError> {
-        if moved_paths.is_empty() {
-            return self.emit_drop_in_place(ptr, ty);
-        }
-        if moved_paths.iter().any(|p| p.is_empty()) {
-            return Ok(());
-        }
-        if !self.hir.ty_needs_drop(ty) {
-            return Ok(());
-        }
-        match ty {
-            Ty::Struct(sid) => {
-                debug_assert!(
-                    self.hir.struct_drops[*sid].is_none(),
-                    "partial move out of struct with Drop impl should have been rejected by sema"
-                );
-                let fields: Vec<Ty> = self.hir.structs[*sid]
-                    .fields
-                    .iter()
-                    .map(|(_, t)| t.clone())
-                    .collect();
-                let sty = self.struct_types[*sid];
-                for (i, fty) in fields.iter().enumerate() {
-                    let sub_moved: Vec<&[usize]> = moved_paths
-                        .iter()
-                        .filter(|p| p[0] == i)
-                        .map(|p| &p[1..])
-                        .collect();
-                    if sub_moved.iter().any(|p| p.is_empty()) {
-                        continue;
-                    }
-                    if !self.hir.ty_needs_drop(fty) {
-                        continue;
-                    }
-                    let llvm_fi = self.struct_field_indices[*sid][i];
-                    let fptr = self
-                        .builder
-                        .build_struct_gep(sty, ptr, llvm_fi, "drop.pf")
-                        .map_err(b_err)?;
-                    if sub_moved.is_empty() {
-                        self.emit_drop_in_place(fptr, fty)?;
-                    } else {
-                        self.emit_drop_in_place_excluding(fptr, fty, &sub_moved)?;
-                    }
-                }
-            }
-            _ => {
-                self.emit_drop_in_place(ptr, ty)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Drops `local_id` if its drop flag is `true`, skipping `moved_paths`, and clears its drop flag.
-    pub(super) fn emit_drop_local_excluding_if_live(
-        &mut self,
-        local_id: usize,
-        moved_paths: &[Vec<usize>],
-    ) -> Result<(), CodegenError> {
-        if moved_paths.is_empty() {
-            return self.emit_drop_local_if_live(local_id);
-        }
-        let Some(flag_ptr) = self.drop_flags.get(local_id).copied().flatten() else {
-            return Ok(());
-        };
-        let ty = self.local_tys[local_id].clone();
-        let ptr = self.locals[local_id];
-        let is_live = self
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let bf_ty = self.boxed_fn_type();
+        let bf = self
             .builder
-            .build_load(self.ctx.bool_type(), flag_ptr, "drop.live")
+            .build_load(bf_ty, ptr, "drop.bf")
             .map_err(b_err)?
-            .into_int_value();
+            .into_struct_value();
+        let drop_ptr = self
+            .builder
+            .build_extract_value(bf, 1, "drop.bf.fn")
+            .map_err(b_err)?
+            .into_pointer_value();
+        let env_ptr = self
+            .builder
+            .build_extract_value(bf, 2, "drop.bf.env")
+            .map_err(b_err)?
+            .into_pointer_value();
+        let not_null = self
+            .builder
+            .build_is_not_null(drop_ptr, "drop.bf.nn")
+            .map_err(b_err)?;
 
         let fn_val = self.current_fn();
-        let do_drop = self.ctx.append_basic_block(fn_val, "drop.do");
-        let done = self.ctx.append_basic_block(fn_val, "drop.done");
+        let do_bb = self.ctx.append_basic_block(fn_val, "drop.bf.do");
+        let done_bb = self.ctx.append_basic_block(fn_val, "drop.bf.done");
         self.builder
-            .build_conditional_branch(is_live, do_drop, done)
+            .build_conditional_branch(not_null, do_bb, done_bb)
             .map_err(b_err)?;
 
-        self.builder.position_at_end(do_drop);
-        let false_v = self.ctx.bool_type().const_zero();
+        self.builder.position_at_end(do_bb);
+        let drop_fn_ty = self.ctx.void_type().fn_type(&[ptr_t.into()], false);
         self.builder
-            .build_store(flag_ptr, false_v)
+            .build_indirect_call(drop_fn_ty, drop_ptr, &[env_ptr.into()], "")
             .map_err(b_err)?;
-        let refs: Vec<&[usize]> = moved_paths.iter().map(|p| p.as_slice()).collect();
-        self.emit_drop_in_place_excluding(ptr, &ty, &refs)?;
-        if !self.current_block_terminated() {
-            self.builder
-                .build_unconditional_branch(done)
-                .map_err(b_err)?;
-        }
-        self.builder.position_at_end(done);
-        Ok(())
-    }
+        self.builder
+            .build_unconditional_branch(done_bb)
+            .map_err(b_err)?;
 
-    /// Runs cleanups in reverse order from the top of `scope_stack` down to `from_depth` (inclusive).
-    /// `err_cond`: `None` => skip `errdefer`; `Some(i1)` => run `errdefer` when `i1` is true.
-    /// `partial_drops`: locals with partially-moved fields at this exit point (empty for normal code).
-    pub(super) fn emit_cleanups_from(
-        &mut self,
-        from_depth: usize,
-        err_cond: Option<IntValue<'ctx>>,
-        partial_drops: &[(usize, Vec<Vec<usize>>)],
-    ) -> Result<(), CodegenError> {
-        let top = self.scope_stack.len();
-        let mut items: Vec<CleanupItem<'a, 'ctx>> = Vec::new();
-        for depth in (from_depth..top).rev() {
-            for item in self.scope_stack[depth].cleanups.iter().rev() {
-                items.push(item.clone());
-            }
-        }
-        for item in items {
-            if self.current_block_terminated() {
-                break;
-            }
-            match item {
-                CleanupItem::DropLocal(id) => {
-                    if let Some((_, moved_paths)) =
-                        partial_drops.iter().find(|(lid, _)| *lid == id)
-                    {
-                        self.emit_drop_local_excluding_if_live(id, moved_paths)?;
-                    } else {
-                        self.emit_drop_local_if_live(id)?;
-                    }
-                }
-                CleanupItem::DropTemp(ptr, flag_ptr, ty) => {
-                    let is_live = self
-                        .builder
-                        .build_load(self.ctx.bool_type(), flag_ptr, "tmp.live")
-                        .map_err(b_err)?
-                        .into_int_value();
-                    let fn_val = self.current_fn();
-                    let do_drop = self.ctx.append_basic_block(fn_val, "drop.tmp.do");
-                    let done = self.ctx.append_basic_block(fn_val, "drop.tmp.done");
-                    self.builder
-                        .build_conditional_branch(is_live, do_drop, done)
-                        .map_err(b_err)?;
-                    self.builder.position_at_end(do_drop);
-                    let false_v = self.ctx.bool_type().const_zero();
-                    self.builder
-                        .build_store(flag_ptr, false_v)
-                        .map_err(b_err)?;
-                    self.emit_drop_in_place(ptr, &ty)?;
-                    if !self.current_block_terminated() {
-                        self.builder
-                            .build_unconditional_branch(done)
-                            .map_err(b_err)?;
-                    }
-                    self.builder.position_at_end(done);
-                }
-                CleanupItem::Defer(block) => {
-                    self.lower_block(block)?;
-                }
-                CleanupItem::ErrDefer(block) => {
-                    if let Some(cond) = err_cond {
-                        let fn_val = self.current_fn();
-                        let run_bb = self.ctx.append_basic_block(fn_val, "errdefer.run");
-                        let skip_bb = self.ctx.append_basic_block(fn_val, "errdefer.skip");
-                        self.builder
-                            .build_conditional_branch(cond, run_bb, skip_bb)
-                            .map_err(b_err)?;
-                        self.builder.position_at_end(run_bb);
-                        self.lower_block(block)?;
-                        if !self.current_block_terminated() {
-                            self.builder
-                                .build_unconditional_branch(skip_bb)
-                                .map_err(b_err)?;
-                        }
-                        self.builder.position_at_end(skip_bb);
-                    }
-                }
-            }
-        }
+        self.builder.position_at_end(done_bb);
         Ok(())
-    }
-
-    pub(super) fn nearest_loop_scope_depth(&self) -> usize {
-        for (i, frame) in self.scope_stack.iter().enumerate().rev() {
-            if frame.is_loop_body {
-                return i;
-            }
-        }
-        0
     }
 }

@@ -23,21 +23,21 @@ pub(crate) const MV_AVX512_FEATURES: &str =
     "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave,+avx512f,+avx512bw,+avx512cd,+avx512dq,+avx512vl";
 
 #[derive(Clone)]
-pub(super) struct MvCloneCtx {
-    pub(super) suffix: String,
-    pub(super) cpu: String,
-    pub(super) features: String,
-    pub(super) has_avx2: bool,
+pub(in crate::lower) struct MvCloneCtx {
+    pub(in crate::lower) suffix: String,
+    pub(in crate::lower) cpu: String,
+    pub(in crate::lower) features: String,
+    pub(in crate::lower) has_avx2: bool,
 }
 
-pub(super) fn is_simd_or_mask(ty: &Ty) -> bool {
+pub(in crate::lower) fn is_simd_or_mask(ty: &Ty) -> bool {
     matches!(ty, Ty::Simd { .. } | Ty::Mask { .. })
 }
 
 /// Returns the runtime-dispatched feature sets needed above `target_cpu` in priority order
 /// (`Avx512` before `Avx2`). Returns empty when targeting `Native`, non-x86-64, or when the
 /// baseline CPU already guarantees every requested feature set.
-pub(super) fn active_mv_targets(
+pub(in crate::lower) fn active_mv_targets(
     requested: &[MvTarget],
     target_cpu: TargetCpu,
     is_x86_64: bool,
@@ -154,7 +154,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Resolves an outlined internal helper (`__par_kernel_*`, `__par_combine_*`, `__closure_*`)
     /// to a clone carrying the active multiversion clone's `target-cpu`/`target-features`,
     /// queuing it to be lowered once the enclosing clone finishes.
-    pub(super) fn resolve_mv_helper(&mut self, fid: usize) -> FunctionValue<'ctx> {
+    pub(in crate::lower) fn resolve_mv_helper(&mut self, fid: usize) -> FunctionValue<'ctx> {
         let Some(mv) = self.cur_mv_clone.clone() else {
             return self.fn_values[fid];
         };
@@ -183,7 +183,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         helper_fn
     }
 
-    pub(super) fn mv_trampoline_name(&self, base: String) -> String {
+    pub(in crate::lower) fn mv_trampoline_name(&self, base: String) -> String {
         if let Some(ref mv) = self.cur_mv_clone {
             format!("{base}.__mv_{}", mv.suffix)
         } else {
@@ -191,7 +191,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    pub(super) fn stamp_mv_attrs_if_active(&self, fn_val: FunctionValue<'ctx>) {
+    pub(in crate::lower) fn stamp_mv_attrs_if_active(&self, fn_val: FunctionValue<'ctx>) {
         if let Some(ref mv) = self.cur_mv_clone {
             fn_val.add_attribute(
                 AttributeLoc::Function,
@@ -205,7 +205,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    pub(super) fn flush_pending_mv_helpers(&mut self) -> Result<(), CodegenError> {
+    pub(in crate::lower) fn flush_pending_mv_helpers(&mut self) -> Result<(), CodegenError> {
         let saved_has_avx2 = self.has_avx2;
         let saved_mv = self.cur_mv_clone.take();
         while let Some((fid, helper_fn, mv_ctx)) = self.pending_mv_helpers.pop() {
@@ -337,7 +337,7 @@ fn emit_x86_xgetbv_fn<'ctx>(lowerer: &Lowerer<'_, 'ctx>) -> FunctionValue<'ctx> 
 /// - `1`: AVX2 (`x86-64-v3`: CPUID + OSXSAVE + XGETBV XMM/YMM + AVX2/FMA/BMI1/BMI2/F16C/MOVBE/POPCNT/LZCNT)
 /// - `2`: AVX-512 (`x86-64-v4`: AVX2 + XGETBV opmask/ZMM + AVX512F/BW/CD/DQ/VL)
 /// Cached in `@__ks_cpu_level_cache` via monotonic atomic load/store (benign race on init).
-pub(super) fn emit_x86_cpu_level_fn<'ctx>(
+pub(in crate::lower) fn emit_x86_cpu_level_fn<'ctx>(
     lowerer: &Lowerer<'_, 'ctx>,
 ) -> Result<FunctionValue<'ctx>, CodegenError> {
     if let Some(existing) = lowerer.module.get_function("__ks_cpu_level") {
@@ -585,7 +585,7 @@ pub(super) fn emit_x86_cpu_level_fn<'ctx>(
 /// - `@<name>.__mv_resolve` (one-time CPUID+XGETBV resolver + monotonic atomic store)
 /// - `@<name>` (thin dispatcher: monotonic atomic load + indirect call)
 #[allow(clippy::too_many_arguments)]
-pub(super) fn lower_multiversion_fn<'a, 'ctx>(
+pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
     fn_id: usize,
     f: &'a HirFn,

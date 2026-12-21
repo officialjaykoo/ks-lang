@@ -19,6 +19,9 @@ struct VecCtx<'ctx> {
     width: u32,
     iv_local: usize,
     iv_scalar_ptr: PointerValue<'ctx>,
+    hir_locals: Vec<PointerValue<'ctx>>,
+    hir_local_tys: Vec<Ty>,
+    hir_borrows: Vec<bool>,
     vec_locals: HashMap<usize, (PointerValue<'ctx>, VectorType<'ctx>, Ty)>,
     /// Inner locals proven to be uniform scalar `i64` counters (stored in a single GPR instead of `<W x i64>`).
     scalar_locals: HashMap<usize, PointerValue<'ctx>>,
@@ -26,20 +29,10 @@ struct VecCtx<'ctx> {
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    pub(super) fn lower_vector_for(
-        &mut self,
-        var_local: usize,
-        start: &'a HirExpr,
-        end: &'a HirExpr,
-        width: usize,
-        body: &'a HirBlock,
-    ) -> Result<(), CodegenError> {
-        let start_v = self.lower_expr(start)?.unwrap().into_int_value();
-        let end_v = self.lower_expr(end)?.unwrap().into_int_value();
-        self.lower_vector_for_values(var_local, start_v, end_v, &start.ty, width, body)
-    }
-
-    pub(super) fn lower_vector_for_values(
+    /// Lowers the vectorized main loop of `vector for` (`start_v..vec_end`) and returns `vec_end`
+    /// with the builder positioned at `vfor.tail` for the MIR scalar tail loop.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::lower) fn lower_vector_for_values(
         &mut self,
         var_local: usize,
         start_v: IntValue<'ctx>,
@@ -47,7 +40,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         start_ty: &Ty,
         width: usize,
         body: &'a HirBlock,
-    ) -> Result<(), CodegenError> {
+        hir_locals: Vec<PointerValue<'ctx>>,
+        hir_local_tys: Vec<Ty>,
+        hir_borrows: Vec<bool>,
+    ) -> Result<IntValue<'ctx>, CodegenError> {
         let w = width as u32;
         let i64_t = self.ctx.i64_type();
 
@@ -91,6 +87,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             width: w,
             iv_local: var_local,
             iv_scalar_ptr,
+            hir_locals,
+            hir_local_tys,
+            hir_borrows,
             vec_locals: HashMap::new(),
             scalar_locals: HashMap::new(),
             cur_mask: None,
@@ -156,10 +155,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .map_err(b_err)?;
         }
 
-        // Scalar tail loop: `vec_end..end_v`
+        // Position at `vfor.tail` and return `vec_end` for the MIR scalar tail loop.
         self.builder.position_at_end(tail_bb);
-        self.lower_for_values(var_local, vec_end, end_v, start_ty, None, false, body)?;
-        Ok(())
+        Ok(vec_end)
     }
 
     /// Identifies top-level `var c = const; while ... { ... c += const }` locals that are
@@ -174,7 +172,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let HirStmt::Let { local_id, value } = stmt else {
                 continue;
             };
-            let ty = &self.local_tys[*local_id];
+            let ty = &vctx.hir_local_tys[*local_id];
             if !matches!(ty, Ty::I64 | Ty::Usize) {
                 continue;
             }
@@ -264,7 +262,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         for stmt in &block.stmts {
             match stmt {
                 HirStmt::Let { local_id, value } => {
-                    let ty = self.local_tys[*local_id].clone();
+                    let ty = vctx.hir_local_tys[*local_id].clone();
                     let vty = self.vec_type_for(&ty, vctx.width);
                     let ptr = self.build_entry_alloca(vty.into(), "vloc")?;
                     vctx.vec_locals.insert(*local_id, (ptr, vty, ty));
@@ -279,7 +277,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     end,
                     body,
                 } => {
-                    let ty = self.local_tys[*var_local].clone();
+                    let ty = vctx.hir_local_tys[*var_local].clone();
                     let vty = self.vec_type_for(&ty, vctx.width);
                     let ptr = self.build_entry_alloca(vty.into(), "vfor.inner")?;
                     vctx.vec_locals.insert(*var_local, (ptr, vty, ty));
@@ -341,7 +339,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    pub(super) fn elem_align(ty: &Ty) -> u32 {
+    pub(in crate::lower) fn elem_align(ty: &Ty) -> u32 {
         match ty {
             Ty::F64 | Ty::I64 | Ty::U64 | Ty::Usize | Ty::Isize => 8,
             Ty::F32 | Ty::I32 | Ty::U32 => 4,
@@ -350,7 +348,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    pub(super) fn vec_type_for(&self, ty: &Ty, w: u32) -> VectorType<'ctx> {
+    pub(in crate::lower) fn vec_type_for(&self, ty: &Ty, w: u32) -> VectorType<'ctx> {
         match self.lower_ty(ty) {
             BasicTypeEnum::FloatType(ft) => ft.vec_type(w),
             BasicTypeEnum::IntType(it) => it.vec_type(w),
@@ -358,7 +356,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    pub(super) fn splat_basic(
+    pub(in crate::lower) fn splat_basic(
         &self,
         val: BasicValueEnum<'ctx>,
         w: u32,
@@ -381,7 +379,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)
     }
 
-    pub(super) fn apply_relaxed_fmf_vec(&self, val: VectorValue<'ctx>) {
+    pub(in crate::lower) fn apply_relaxed_fmf_vec(&self, val: VectorValue<'ctx>) {
         if !self.in_relaxed {
             return;
         }
@@ -666,7 +664,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         match stmt {
             HirStmt::Let { local_id, value } => {
                 if let Some(&sptr) = vctx.scalar_locals.get(local_id) {
-                    let v = self.lower_expr(value)?.unwrap();
+                    let v = self.lower_vec_uniform_expr(value, vctx)?;
                     self.builder.build_store(sptr, v).map_err(b_err)?;
                     return Ok(());
                 }
@@ -679,7 +677,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     && let Some(&sptr) = vctx.scalar_locals.get(id)
                 {
                     let i64_t = self.ctx.i64_type();
-                    let rhs_s = self.lower_expr(value)?.unwrap().into_int_value();
+                    let rhs_s = self.lower_vec_uniform_expr(value, vctx)?.into_int_value();
                     let next_s = if *op == AssignOp::Assign {
                         rhs_s
                     } else {
@@ -755,8 +753,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 end,
                 body,
             } => {
-                let s_val = self.lower_expr(start)?.unwrap().into_int_value();
-                let e_val = self.lower_expr(end)?.unwrap().into_int_value();
+                let s_val = self.lower_vec_uniform_expr(start, vctx)?.into_int_value();
+                let e_val = self.lower_vec_uniform_expr(end, vctx)?.into_int_value();
                 let int_t = self.lower_ty(&start.ty).into_int_type();
                 let k_ptr = self.build_entry_alloca(int_t.into(), "vinner.k")?;
                 self.builder.build_store(k_ptr, s_val).map_err(b_err)?;
@@ -1140,7 +1138,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .into_vector_value(),
                         ))
                     } else {
-                        let ptr = self.lower_place_ptr(place)?;
+                        let ptr = self.lower_vec_uniform_place_ptr(place, vctx)?;
                         let lty = self.lower_ty(&place.ty);
                         let sc = self.builder.build_load(lty, ptr, "uld").map_err(b_err)?;
                         Ok(Some(self.splat_basic(sc, w)?))
@@ -1151,7 +1149,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         if let Some(mask) = vctx.cur_mask {
                             Ok(Some(self.lower_vec_masked_uniform_load(place, mask, vctx)?))
                         } else {
-                            let ptr = self.lower_place_ptr(place)?;
+                            let ptr = self.lower_vec_uniform_place_ptr(place, vctx)?;
                             let lty = self.lower_ty(&place.ty);
                             let sc = self.builder.build_load(lty, ptr, "uld.i").map_err(b_err)?;
                             Ok(Some(self.splat_basic(sc, w)?))
@@ -1658,7 +1656,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             _ => unreachable!(),
         };
 
-        let base_ptr = self.lower_place_ptr(base)?;
+        let base_ptr = self.lower_vec_uniform_place_ptr(base, vctx)?;
         let (data_ptr, len_val) = match &base.ty {
             Ty::Array { len, .. } => (base_ptr, i64_t.const_int(*len as u64, false)),
             Ty::Slice(_) | Ty::SliceMut(_) => {
@@ -1744,7 +1742,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
 
         self.builder.position_at_end(load_bb);
-        let ptr = self.lower_place_ptr(place)?;
+        let ptr = self.lower_vec_uniform_place_ptr(place, vctx)?;
         let lty = self.lower_ty(&place.ty);
         let sc = self.builder.build_load(lty, ptr, "uld.mi").map_err(b_err)?;
         let splatted = self.splat_basic(sc, w)?;
@@ -1909,5 +1907,362 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         };
         let vty = self.vec_type_for(elem_ty, vctx.width);
         Ok((elem_ptr, vty))
+    }
+
+    /// Self-contained uniform place-pointer lowering for `vector for`.
+    fn lower_vec_uniform_place_ptr(
+        &mut self,
+        place: &'a HirPlace,
+        vctx: &VecCtx<'ctx>,
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let i64_t = self.ctx.i64_type();
+        match &place.kind {
+            HirPlaceKind::Local(id) => {
+                if let Some(&sptr) = vctx.scalar_locals.get(id) {
+                    return Ok(sptr);
+                }
+                let slot = vctx.hir_locals[*id];
+                if vctx.hir_borrows[*id] {
+                    Ok(self
+                        .builder
+                        .build_load(ptr_t, slot, "vf.bptr")
+                        .map_err(b_err)?
+                        .into_pointer_value())
+                } else {
+                    Ok(slot)
+                }
+            }
+            HirPlaceKind::Field { base, field_idx } => {
+                let bp = self.lower_vec_uniform_place_ptr(base, vctx)?;
+                match &base.ty {
+                    Ty::Struct(sid) => {
+                        let sty = self.struct_types[*sid];
+                        let llvm_fi = self.struct_field_indices[*sid][*field_idx];
+                        self.builder
+                            .build_struct_gep(sty, bp, llvm_fi, "vf.fld")
+                            .map_err(b_err)
+                    }
+                    Ty::Tuple(_) => {
+                        let tty = self.lower_ty(&base.ty).into_struct_type();
+                        self.builder
+                            .build_struct_gep(tty, bp, *field_idx as u32, "vf.tup")
+                            .map_err(b_err)
+                    }
+                    _ => Err(CodegenError(format!(
+                        "unsupported uniform field base type in vector for: {:?}",
+                        base.ty
+                    ))),
+                }
+            }
+            HirPlaceKind::TupleIndex { base, index } => {
+                let bp = self.lower_vec_uniform_place_ptr(base, vctx)?;
+                let tty = self.lower_ty(&base.ty).into_struct_type();
+                self.builder
+                    .build_struct_gep(tty, bp, *index as u32, "vf.tup")
+                    .map_err(b_err)
+            }
+            HirPlaceKind::DerefCapture(base) => {
+                let bp = self.lower_vec_uniform_place_ptr(base, vctx)?;
+                Ok(self
+                    .builder
+                    .build_load(ptr_t, bp, "vf.deref")
+                    .map_err(b_err)?
+                    .into_pointer_value())
+            }
+            HirPlaceKind::Index { base, index } => {
+                let base_ptr = self.lower_vec_uniform_place_ptr(base, vctx)?;
+                let raw_idx = self.lower_vec_uniform_expr(index, vctx)?.into_int_value();
+                let idx_i64 = if raw_idx.get_type().get_bit_width() == 64 {
+                    raw_idx
+                } else if index.ty.is_unsigned_int() {
+                    self.builder
+                        .build_int_z_extend(raw_idx, i64_t, "vf.u.zext")
+                        .map_err(b_err)?
+                } else {
+                    self.builder
+                        .build_int_s_extend(raw_idx, i64_t, "vf.u.sext")
+                        .map_err(b_err)?
+                };
+                let (data_ptr, len_val) = match &base.ty {
+                    Ty::Array { len, .. } => (base_ptr, i64_t.const_int(*len as u64, false)),
+                    Ty::Slice(_) | Ty::SliceMut(_) => {
+                        let fat = self
+                            .builder
+                            .build_load(self.fat_ptr_type(), base_ptr, "vf.usl.fat")
+                            .map_err(b_err)?
+                            .into_struct_value();
+                        let dp = self
+                            .builder
+                            .build_extract_value(fat, 0, "vf.usl.p")
+                            .map_err(b_err)?
+                            .into_pointer_value();
+                        let sl = self
+                            .builder
+                            .build_extract_value(fat, 1, "vf.usl.l")
+                            .map_err(b_err)?
+                            .into_int_value();
+                        (dp, sl)
+                    }
+                    Ty::Struct(sid) if self.hir.structs[*sid].name.starts_with("List__") => {
+                        let list_ty = self.struct_types[*sid];
+                        let pf = self
+                            .builder
+                            .build_struct_gep(list_ty, base_ptr, 0, "vf.ul.p.ptr")
+                            .map_err(b_err)?;
+                        let lf = self
+                            .builder
+                            .build_struct_gep(list_ty, base_ptr, 1, "vf.ul.l.ptr")
+                            .map_err(b_err)?;
+                        let dp = self
+                            .builder
+                            .build_load(ptr_t, pf, "vf.ul.p")
+                            .map_err(b_err)?
+                            .into_pointer_value();
+                        let ll = self
+                            .builder
+                            .build_load(i64_t, lf, "vf.ul.l")
+                            .map_err(b_err)?
+                            .into_int_value();
+                        (dp, ll)
+                    }
+                    _ => {
+                        return Err(CodegenError(format!(
+                            "unsupported uniform index base type in vector for: {:?}",
+                            base.ty
+                        )));
+                    }
+                };
+                let in_bounds = self
+                    .builder
+                    .build_int_compare(IntPredicate::ULT, idx_i64, len_val, "vf.u.ib")
+                    .map_err(b_err)?;
+                let fn_val = self.current_fn();
+                let ok_bb = self.ctx.append_basic_block(fn_val, "vf.u.ok");
+                let oob_bb = self.ctx.append_basic_block(fn_val, "vf.u.oob");
+                let br = self
+                    .builder
+                    .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+                    .map_err(b_err)?;
+                self.attach_branch_weights(br, 2000, 1);
+                self.builder.position_at_end(oob_bb);
+                self.emit_flush_and_trap()?;
+                self.builder.position_at_end(ok_bb);
+
+                let elem_llvm_ty = self.lower_ty(&place.ty);
+                unsafe {
+                    self.builder
+                        .build_in_bounds_gep(elem_llvm_ty, data_ptr, &[idx_i64], "vf.u.elem")
+                        .map_err(b_err)
+                }
+            }
+        }
+    }
+
+    /// Self-contained uniform scalar expression lowering for `vector for` (inner loop bounds,
+    /// promoted scalar counters, and uniform index expressions).
+    fn lower_vec_uniform_expr(
+        &mut self,
+        expr: &'a HirExpr,
+        vctx: &VecCtx<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        match &expr.kind {
+            HirExprKind::IntLit(v) => {
+                let ty = self.lower_ty(&expr.ty).into_int_type();
+                Ok(ty.const_int(*v as u64, !expr.ty.is_unsigned_int()).into())
+            }
+            HirExprKind::UsizeLit(v) => Ok(self.ctx.i64_type().const_int(*v, false).into()),
+            HirExprKind::FloatLit(v) => {
+                let ty = self.lower_ty(&expr.ty).into_float_type();
+                Ok(ty.const_float(*v).into())
+            }
+            HirExprKind::BoolLit(v) => Ok(self.ctx.bool_type().const_int(*v as u64, false).into()),
+            HirExprKind::Place(place) => {
+                let ptr = self.lower_vec_uniform_place_ptr(place, vctx)?;
+                let lty = self.lower_ty(&place.ty);
+                self.builder.build_load(lty, ptr, "vf.u.ld").map_err(b_err)
+            }
+            HirExprKind::Unary { op, expr: inner } => {
+                let v = self.lower_vec_uniform_expr(inner, vctx)?;
+                match op {
+                    UnaryOp::Neg => {
+                        if inner.ty.is_float() {
+                            Ok(self
+                                .builder
+                                .build_float_neg(v.into_float_value(), "vf.u.fneg")
+                                .map_err(b_err)?
+                                .into())
+                        } else {
+                            Ok(self
+                                .builder
+                                .build_int_neg(v.into_int_value(), "vf.u.ineg")
+                                .map_err(b_err)?
+                                .into())
+                        }
+                    }
+                    UnaryOp::Not => Ok(self
+                        .builder
+                        .build_not(v.into_int_value(), "vf.u.not")
+                        .map_err(b_err)?
+                        .into()),
+                }
+            }
+            HirExprKind::Binary { op, lhs, rhs } => {
+                let lv = self.lower_vec_uniform_expr(lhs, vctx)?;
+                let rv = self.lower_vec_uniform_expr(rhs, vctx)?;
+                if lhs.ty.is_float() {
+                    let (lf, rf) = (lv.into_float_value(), rv.into_float_value());
+                    let res: BasicValueEnum<'ctx> = match op {
+                        BinOp::Add => self.builder.build_float_add(lf, rf, "vf.u.fa").map_err(b_err)?.into(),
+                        BinOp::Sub => self.builder.build_float_sub(lf, rf, "vf.u.fs").map_err(b_err)?.into(),
+                        BinOp::Mul => self.builder.build_float_mul(lf, rf, "vf.u.fm").map_err(b_err)?.into(),
+                        BinOp::Div => self.builder.build_float_div(lf, rf, "vf.u.fd").map_err(b_err)?.into(),
+                        BinOp::Rem => self.builder.build_float_rem(lf, rf, "vf.u.fr").map_err(b_err)?.into(),
+                        BinOp::Eq => self.builder.build_float_compare(FloatPredicate::OEQ, lf, rf, "vf.u.feq").map_err(b_err)?.into(),
+                        BinOp::Ne => self.builder.build_float_compare(FloatPredicate::UNE, lf, rf, "vf.u.fne").map_err(b_err)?.into(),
+                        BinOp::Lt => self.builder.build_float_compare(FloatPredicate::OLT, lf, rf, "vf.u.flt").map_err(b_err)?.into(),
+                        BinOp::Le => self.builder.build_float_compare(FloatPredicate::OLE, lf, rf, "vf.u.fle").map_err(b_err)?.into(),
+                        BinOp::Gt => self.builder.build_float_compare(FloatPredicate::OGT, lf, rf, "vf.u.fgt").map_err(b_err)?.into(),
+                        BinOp::Ge => self.builder.build_float_compare(FloatPredicate::OGE, lf, rf, "vf.u.fge").map_err(b_err)?.into(),
+                        _ => return Err(CodegenError(format!("unsupported float op {op:?} in vector for"))),
+                    };
+                    Ok(res)
+                } else {
+                    let (li, ri) = (lv.into_int_value(), rv.into_int_value());
+                    let uns = lhs.ty.is_unsigned_int();
+                    let res: BasicValueEnum<'ctx> = match op {
+                        BinOp::Add => self.builder.build_int_add(li, ri, "vf.u.ia").map_err(b_err)?.into(),
+                        BinOp::Sub => self.builder.build_int_sub(li, ri, "vf.u.is").map_err(b_err)?.into(),
+                        BinOp::Mul => self.builder.build_int_mul(li, ri, "vf.u.im").map_err(b_err)?.into(),
+                        BinOp::Div => if uns {
+                            self.builder.build_int_unsigned_div(li, ri, "vf.u.ud").map_err(b_err)?.into()
+                        } else {
+                            self.builder.build_int_signed_div(li, ri, "vf.u.sd").map_err(b_err)?.into()
+                        },
+                        BinOp::Rem => if uns {
+                            self.builder.build_int_unsigned_rem(li, ri, "vf.u.ur").map_err(b_err)?.into()
+                        } else {
+                            self.builder.build_int_signed_rem(li, ri, "vf.u.sr").map_err(b_err)?.into()
+                        },
+                        BinOp::BitAnd | BinOp::And => self.builder.build_and(li, ri, "vf.u.and").map_err(b_err)?.into(),
+                        BinOp::BitOr | BinOp::Or => self.builder.build_or(li, ri, "vf.u.or").map_err(b_err)?.into(),
+                        BinOp::BitXor => self.builder.build_xor(li, ri, "vf.u.xor").map_err(b_err)?.into(),
+                        BinOp::Shl => {
+                            let sh = self.lower_shift_amount(li, ri, &lhs.ty, &rhs.ty)?;
+                            self.builder.build_left_shift(li, sh, "vf.u.shl").map_err(b_err)?.into()
+                        }
+                        BinOp::Shr => {
+                            let sh = self.lower_shift_amount(li, ri, &lhs.ty, &rhs.ty)?;
+                            self.builder.build_right_shift(li, sh, !uns, "vf.u.shr").map_err(b_err)?.into()
+                        }
+                        BinOp::Eq => self.builder.build_int_compare(IntPredicate::EQ, li, ri, "vf.u.eq").map_err(b_err)?.into(),
+                        BinOp::Ne => self.builder.build_int_compare(IntPredicate::NE, li, ri, "vf.u.ne").map_err(b_err)?.into(),
+                        BinOp::Lt => self.builder.build_int_compare(if uns { IntPredicate::ULT } else { IntPredicate::SLT }, li, ri, "vf.u.lt").map_err(b_err)?.into(),
+                        BinOp::Le => self.builder.build_int_compare(if uns { IntPredicate::ULE } else { IntPredicate::SLE }, li, ri, "vf.u.le").map_err(b_err)?.into(),
+                        BinOp::Gt => self.builder.build_int_compare(if uns { IntPredicate::UGT } else { IntPredicate::SGT }, li, ri, "vf.u.gt").map_err(b_err)?.into(),
+                        BinOp::Ge => self.builder.build_int_compare(if uns { IntPredicate::UGE } else { IntPredicate::SGE }, li, ri, "vf.u.ge").map_err(b_err)?.into(),
+                    };
+                    Ok(res)
+                }
+            }
+            HirExprKind::Cast { expr: inner, to: target, .. } => {
+                let v = self.lower_vec_uniform_expr(inner, vctx)?;
+                let dst_ty = self.lower_ty(target);
+                if inner.ty.is_int() && target.is_int() {
+                    let iv = v.into_int_value();
+                    let dst_it = dst_ty.into_int_type();
+                    let sb = iv.get_type().get_bit_width();
+                    let db = dst_it.get_bit_width();
+                    if db < sb {
+                        Ok(self.builder.build_int_truncate(iv, dst_it, "vf.u.tr").map_err(b_err)?.into())
+                    } else if db > sb {
+                        if inner.ty.is_unsigned_int() {
+                            Ok(self.builder.build_int_z_extend(iv, dst_it, "vf.u.zx").map_err(b_err)?.into())
+                        } else {
+                            Ok(self.builder.build_int_s_extend(iv, dst_it, "vf.u.sx").map_err(b_err)?.into())
+                        }
+                    } else {
+                        Ok(iv.into())
+                    }
+                } else if inner.ty.is_int() && target.is_float() {
+                    let iv = v.into_int_value();
+                    let dst_ft = dst_ty.into_float_type();
+                    if inner.ty.is_unsigned_int() {
+                        Ok(self.builder.build_unsigned_int_to_float(iv, dst_ft, "vf.u.uitof").map_err(b_err)?.into())
+                    } else {
+                        Ok(self.builder.build_signed_int_to_float(iv, dst_ft, "vf.u.sitof").map_err(b_err)?.into())
+                    }
+                } else if inner.ty.is_float() && target.is_int() {
+                    let fv = v.into_float_value();
+                    let dst_it = dst_ty.into_int_type();
+                    if target.is_unsigned_int() {
+                        Ok(self.builder.build_float_to_unsigned_int(fv, dst_it, "vf.u.ftoui").map_err(b_err)?.into())
+                    } else {
+                        Ok(self.builder.build_float_to_signed_int(fv, dst_it, "vf.u.ftosi").map_err(b_err)?.into())
+                    }
+                } else if inner.ty.is_float() && target.is_float() {
+                    Ok(self
+                        .builder
+                        .build_float_cast(v.into_float_value(), dst_ty.into_float_type(), "vf.u.fcast")
+                        .map_err(b_err)?
+                        .into())
+                } else {
+                    Ok(v)
+                }
+            }
+            HirExprKind::Call {
+                callee:
+                    HirCallee::Builtin(Builtin::SliceLen(_) | Builtin::SliceMutLen(_) | Builtin::StrLen),
+                args,
+            } => {
+                let HirArg::Value(arg_expr) = &args[0] else {
+                    unreachable!();
+                };
+                let fat = self.lower_vec_uniform_expr(arg_expr, vctx)?.into_struct_value();
+                self.builder.build_extract_value(fat, 1, "vf.u.len").map_err(b_err)
+            }
+            HirExprKind::Call {
+                callee: HirCallee::Fn(fid),
+                args,
+            } => {
+                let callee_fn = self.resolve_mv_helper(*fid);
+                let mut llvm_args: Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> =
+                    Vec::with_capacity(args.len());
+                for (i, a) in args.iter().enumerate() {
+                    let p = &self.hir.functions[*fid].params[i];
+                    match a {
+                        HirArg::Inout(pl) => {
+                            llvm_args.push(self.lower_vec_uniform_place_ptr(pl, vctx)?.into());
+                        }
+                        HirArg::Value(ae) => {
+                            if !self.hir.functions[*fid].is_c_abi && p.ty.is_aggregate() {
+                                if let HirExprKind::Place(pl) = &ae.kind {
+                                    llvm_args.push(self.lower_vec_uniform_place_ptr(pl, vctx)?.into());
+                                } else {
+                                    let v = self.lower_vec_uniform_expr(ae, vctx)?;
+                                    let tmp = self.build_entry_alloca(v.get_type(), "vf.u.arg")?;
+                                    self.builder.build_store(tmp, v).map_err(b_err)?;
+                                    llvm_args.push(tmp.into());
+                                }
+                            } else {
+                                llvm_args.push(self.lower_vec_uniform_expr(ae, vctx)?.into());
+                            }
+                        }
+                    }
+                }
+                let call = self
+                    .builder
+                    .build_call(callee_fn, &llvm_args, "vf.u.call")
+                    .map_err(b_err)?;
+                Ok(call.try_as_basic_value().basic().unwrap())
+            }
+            HirExprKind::Block(b) | HirExprKind::Relaxed(b) if b.stmts.is_empty() => {
+                self.lower_vec_uniform_expr(b.tail.as_deref().unwrap(), vctx)
+            }
+            _ => Err(CodegenError(format!(
+                "unsupported uniform expression in vector for: {:?}",
+                expr.kind
+            ))),
+        }
     }
 }

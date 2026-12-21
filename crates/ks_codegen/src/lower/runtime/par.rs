@@ -3,24 +3,24 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue};
 use inkwell::AddressSpace;
 
-use ks_sema::{Builtin, HirExpr, Ty};
+use ks_sema::{Builtin, Ty};
 use ks_syntax::ParamConv;
 
 use super::{b_err, Lowerer};
 use crate::CodegenError;
 
 #[derive(Clone, Copy)]
-pub(super) struct PoolFns<'ctx> {
-    pub(super) set_threads: FunctionValue<'ctx>,
-    pub(super) num_threads: FunctionValue<'ctx>,
-    pub(super) par_for: FunctionValue<'ctx>,
-    pub(super) par_reduce: FunctionValue<'ctx>,
-    pub(super) tg_create: FunctionValue<'ctx>,
-    pub(super) tg_spawn: FunctionValue<'ctx>,
-    pub(super) tg_wait: FunctionValue<'ctx>,
+pub(in crate::lower) struct PoolFns<'ctx> {
+    pub(in crate::lower) set_threads: FunctionValue<'ctx>,
+    pub(in crate::lower) num_threads: FunctionValue<'ctx>,
+    pub(in crate::lower) par_for: FunctionValue<'ctx>,
+    pub(in crate::lower) par_reduce: FunctionValue<'ctx>,
+    pub(in crate::lower) tg_create: FunctionValue<'ctx>,
+    pub(in crate::lower) tg_spawn: FunctionValue<'ctx>,
+    pub(in crate::lower) tg_wait: FunctionValue<'ctx>,
 }
 
-pub(super) fn declare_pool_fns<'ctx>(
+pub(in crate::lower) fn declare_pool_fns<'ctx>(
     ctx: &'ctx inkwell::context::Context,
     module: &inkwell::module::Module<'ctx>,
 ) -> PoolFns<'ctx> {
@@ -87,10 +87,10 @@ pub(super) fn declare_pool_fns<'ctx>(
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    pub(super) fn lower_pool_builtin(
+    pub(in crate::lower) fn lower_pool_builtin(
         &mut self,
         builtin: &Builtin,
-        args: super::BuiltinArgs<'a, '_, 'ctx>,
+        args: super::BuiltinArgs<'_, 'ctx>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         match builtin {
             Builtin::ParSetThreads => {
@@ -125,149 +125,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    pub(super) fn lower_task_group_spawn(
-        &mut self,
-        group_expr: &'a HirExpr,
-        closure_id: usize,
-        closure_expr: &'a HirExpr,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
-        let i64_t = self.ctx.i64_type();
-        let void_t = self.ctx.void_type();
-
-        let cls = &self.hir.closures[closure_id];
-        let env_ty = Ty::Struct(cls.env_struct_id);
-        let env_size = self.ty_size_i64(&env_ty);
-        let env_align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
-        let env_ptr = self
-            .builder
-            .build_call(
-                self.alloc_fns.alloc,
-                &[env_size.into(), env_align.into()],
-                "tgenv.p",
-            )
-            .map_err(b_err)?
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_pointer_value();
-        self.lower_expr_into(closure_expr, env_ptr)?;
-
-        let tramp_name = self.mv_trampoline_name(format!("__ks_tg_tramp_{closure_id}"));
-        let tramp = if let Some(existing) = self.module.get_function(&tramp_name) {
-            existing
-        } else {
-            let f = self.module.add_function(
-                &tramp_name,
-                void_t.fn_type(&[ptr_t.into()], false),
-                Some(Linkage::Private),
-            );
-            self.stamp_mv_attrs_if_active(f);
-            let saved_bb = self.builder.get_insert_block();
-            let saved_dbg = self.builder.get_current_debug_location();
-            self.builder.unset_current_debug_location();
-            let entry = self.ctx.append_basic_block(f, "entry");
-            self.builder.position_at_end(entry);
-            let arg = f.get_nth_param(0).unwrap().into_pointer_value();
-            let call_fn = self.resolve_mv_helper(cls.call_fn_id);
-            self.builder
-                .build_call(call_fn, &[arg.into()], "")
-                .map_err(b_err)?;
-            if self.hir.ty_needs_drop(&env_ty) {
-                self.emit_drop_in_place(arg, &env_ty)?;
-            }
-            self.builder
-                .build_call(
-                    self.alloc_fns.dealloc,
-                    &[arg.into(), env_size.into(), env_align.into()],
-                    "",
-                )
-                .map_err(b_err)?;
-            self.builder.build_return(None).map_err(b_err)?;
-            if let Some(bb) = saved_bb {
-                self.builder.position_at_end(bb);
-            }
-            if let Some(loc) = saved_dbg {
-                self.builder.set_current_debug_location(loc);
-            }
-            f
-        };
-
-        // Extract `TaskGroup.ptr` (field 0)
-        let tg_val = self.lower_expr(group_expr)?.unwrap().into_struct_value();
-        let tg_addr = self
-            .builder
-            .build_extract_value(tg_val, 0, "tg.a")
-            .map_err(b_err)?;
-
-        let tramp_ptr = tramp.as_global_value().as_pointer_value();
-        self.builder
-            .build_call(
-                self.pool_fns.tg_spawn,
-                &[tg_addr.into(), tramp_ptr.into(), env_ptr.into()],
-                "",
-            )
-            .map_err(b_err)?;
-        Ok(None)
-    }
-
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn lower_par_for(
-        &mut self,
-        start: &'a HirExpr,
-        end: &'a HirExpr,
-        grain: Option<&'a HirExpr>,
-        env_struct_id: usize,
-        env_fields: &'a [HirExpr],
-        kernel_fn_id: usize,
-        reduce_init: Option<&'a HirExpr>,
-        combine_fn_id: Option<usize>,
-        acc_ty: Option<&Ty>,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let i64_t = self.ctx.i64_type();
-        let lo_val = self.lower_expr(start)?.unwrap();
-        let hi_val = self.lower_expr(end)?.unwrap();
-        let grain_val = match grain {
-            Some(g) => self.lower_expr(g)?.unwrap().into_int_value(),
-            None => i64_t.const_zero(),
-        };
-
-        // Build stack-allocated env struct holding captured pointers/values (plus optional init).
-        let env_st = self.struct_types[env_struct_id];
-        let env_alloca = self.build_entry_alloca_for_ty(&Ty::Struct(env_struct_id), "par.env")?;
-        for (i, fexpr) in env_fields.iter().enumerate() {
-            let llvm_fi = self.struct_field_indices[env_struct_id][i];
-            let fptr = self
-                .builder
-                .build_struct_gep(env_st, env_alloca, llvm_fi, "pe.f")
-                .map_err(b_err)?;
-            self.lower_expr_into(fexpr, fptr)?;
-        }
-
-        let out_acc = if let (Some(init_e), Some(_), Some(aty)) = (reduce_init, combine_fn_id, acc_ty) {
-            let acc_llvm_ty = self.lower_ty(aty);
-            let slot = self.build_entry_alloca(acc_llvm_ty, "par.acc")?;
-            self.lower_expr_into(init_e, slot)?;
-            Some(slot)
-        } else {
-            None
-        };
-
-        self.emit_par_for_values(
-            lo_val,
-            hi_val,
-            grain_val,
-            env_struct_id,
-            env_alloca,
-            kernel_fn_id,
-            out_acc,
-            combine_fn_id,
-            acc_ty,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn emit_par_for_values(
+    pub(in crate::lower) fn emit_par_for_values(
         &mut self,
         lo_val: BasicValueEnum<'ctx>,
         hi_val: BasicValueEnum<'ctx>,

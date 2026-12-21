@@ -1,25 +1,15 @@
 use inkwell::values::{BasicValueEnum, IntValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
-use ks_sema::{CastKind, HirExpr, Ty};
+use ks_sema::{CastKind, Ty};
 
 use crate::CodegenError;
 
 use super::{b_err, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    pub(super) fn lower_cast(
-        &mut self,
-        inner: &'a HirExpr,
-        to: &Ty,
-        kind: CastKind,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let v = self.lower_expr(inner)?.unwrap();
-        let res = self.emit_cast_value(v, &inner.ty, to, kind)?;
-        Ok(Some(res))
-    }
 
-    pub(super) fn emit_cast_value(
+    pub(in crate::lower) fn emit_cast_value(
         &mut self,
         v: BasicValueEnum<'ctx>,
         from: &Ty,
@@ -130,18 +120,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(v)
     }
 
-    /// Lowers `x.try_to_T()` -> `Option[T]` (`Some(casted)` if in range, `None` otherwise).
-    pub(super) fn lower_try_cast(
-        &mut self,
-        inner: &'a HirExpr,
-        to: &Ty,
-        option_enum_id: usize,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let v = self.lower_expr(inner)?.unwrap();
-        self.emit_try_cast_value(v, &inner.ty, to, option_enum_id).map(Some)
-    }
 
-    pub(super) fn emit_try_cast_value(
+    pub(in crate::lower) fn emit_try_cast_value(
         &mut self,
         v: BasicValueEnum<'ctx>,
         from_ty: &Ty,
@@ -355,45 +335,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(buf)
     }
 
-    pub(super) fn lower_io_println(
+    pub(in crate::lower) fn lower_io_write_file(
         &mut self,
-        args: super::BuiltinArgs<'a, '_, 'ctx>,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let s = self.eval_builtin_val(args, 0)?.into_struct_value();
-        let s_ptr = self
-            .builder
-            .build_extract_value(s, 0, "pl.p")
-            .map_err(b_err)?;
-        let s_len = self
-            .builder
-            .build_extract_value(s, 1, "pl.l")
-            .map_err(b_err)?
-            .into_int_value();
-        let len_i32 = self
-            .builder
-            .build_int_truncate(s_len, self.ctx.i32_type(), "pl.l32")
-            .map_err(b_err)?;
-        let fmt = match self.fmt_str_ln {
-            Some(p) => p,
-            None => {
-                let g = self
-                    .builder
-                    .build_global_string_ptr("%.*s\n", "fmt_str_ln")
-                    .map_err(b_err)?;
-                let p = g.as_pointer_value();
-                self.fmt_str_ln = Some(p);
-                p
-            }
-        };
-        self.builder
-            .build_call(self.printf, &[fmt.into(), len_i32.into(), s_ptr.into()], "")
-            .map_err(b_err)?;
-        Ok(None)
-    }
-
-    pub(super) fn lower_io_write_file(
-        &mut self,
-        args: super::BuiltinArgs<'a, '_, 'ctx>,
+        args: super::BuiltinArgs<'_, 'ctx>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let path_fat = self.eval_builtin_val(args, 0)?;
         let content_fat = self.eval_builtin_val(args, 1)?.into_struct_value();
@@ -473,9 +417,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(Some(out))
     }
 
-    pub(super) fn lower_io_read_file(
+    pub(in crate::lower) fn lower_io_read_file(
         &mut self,
-        args: super::BuiltinArgs<'a, '_, 'ctx>,
+        args: super::BuiltinArgs<'_, 'ctx>,
         ret_ty: &Ty,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let Ty::Enum(res_eid) = *ret_ty else {
@@ -606,7 +550,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     /// Portable stdin line reader using `getchar()` into a 4096-byte buffer (works on both
     /// Windows MinGW and Linux glibc with no `stdin` ABI/macro dependency).
-    pub(super) fn lower_io_read_line(
+    pub(in crate::lower) fn lower_io_read_line(
         &mut self,
         ret_ty: &Ty,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {

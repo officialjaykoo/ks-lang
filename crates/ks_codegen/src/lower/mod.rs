@@ -1,43 +1,28 @@
-mod alloc;
-mod bounds;
-mod builtins;
-mod closures;
-mod control;
 mod debug;
 mod drop;
-mod enums;
-mod exprs;
 mod harness;
 mod mir;
-mod multiversion;
-mod par;
 pub(crate) mod reference;
+mod runtime;
 mod simd;
-mod simd_val;
-mod sync;
 mod types;
-mod vec_for;
 
 use std::collections::HashMap;
 
 use inkwell::attributes::{Attribute, AttributeLoc};
-use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
-use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
-use inkwell::{AddressSpace, IntPredicate};
+use inkwell::values::{BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
+use inkwell::AddressSpace;
 
-use ks_sema::{HirBlock, HirFn, HirModule, Ty};
+use ks_sema::{HirFn, HirModule, Ty};
 use ks_syntax::ParamConv;
 
 use crate::CodegenError;
 
-use self::alloc::AllocFns;
-use self::drop::{CleanupItem, ScopeFrame};
-use self::par::PoolFns;
-use self::sync::SyncFns;
+use self::runtime::{AllocFns, PoolFns, SyncFns};
 
 pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
     CodegenError(format!("LLVM IR builder error: {e}"))
@@ -322,7 +307,7 @@ pub fn build_module<'ctx>(
         i64_t.fn_type(&[i32_t.into(), ptr_t.into(), i64_t.into()], false),
         None,
     );
-    let alloc_fns = alloc::emit_allocator_fns(
+    let alloc_fns = runtime::emit_allocator_fns(
         ctx,
         &module,
         &builder,
@@ -334,8 +319,8 @@ pub fn build_module<'ctx>(
         count_allocs,
     )?;
     let sync_fns =
-        sync::emit_sync_fns(ctx, &module, &builder, malloc, free, flush_before_trap, llvm_trap)?;
-    let pool_fns = par::declare_pool_fns(ctx, &module);
+        runtime::emit_sync_fns(ctx, &module, &builder, malloc, free, flush_before_trap, llvm_trap)?;
+    let pool_fns = runtime::declare_pool_fns(ctx, &module);
 
     // Private globals for CLI arguments
     let g_argc = module.add_global(i32_t, None, "__ks_argc");
@@ -519,20 +504,7 @@ pub fn build_module<'ctx>(
         g_hash_seed,
         fmt_str: None,
         fmt_str_ln: None,
-        locals: Vec::new(),
-        local_tys: Vec::new(),
-        local_names: Vec::new(),
-        borrow_ptr_locals: Vec::new(),
-        drop_flags: Vec::new(),
-        scope_stack: Vec::new(),
-        cur_ret_ty: Ty::Unit,
-        cur_ret_is_result: false,
         in_relaxed: false,
-        cur_sret_ptr: None,
-        cur_ret_bb: None,
-        loop_stack: Vec::new(),
-        usize_for_depth: 0,
-        bounds_env: bounds::BoundsEnv::default(),
         list_param_alias_md: HashMap::new(),
         all_list_elem_scopes_md: None,
         alias_scope_md_kind: ctx.get_kind_id("alias.scope"),
@@ -558,17 +530,17 @@ pub fn build_module<'ctx>(
 
     for (idx, f) in hir.functions.iter().enumerate() {
         if let Some(req) = mv_map.get(&idx) {
-            let active = multiversion::active_mv_targets(req, target_cpu, is_x86_64);
+            let active = simd::active_mv_targets(req, target_cpu, is_x86_64);
             if !active.is_empty() {
                 let lvl_fn = match cpu_level_fn {
                     Some(existing) => existing,
                     None => {
-                        let f_lvl = multiversion::emit_x86_cpu_level_fn(&lowerer)?;
+                        let f_lvl = simd::emit_x86_cpu_level_fn(&lowerer)?;
                         cpu_level_fn = Some(f_lvl);
                         f_lvl
                     }
                 };
-                multiversion::lower_multiversion_fn(
+                simd::lower_multiversion_fn(
                     &mut lowerer,
                     idx,
                     f,
@@ -644,11 +616,7 @@ impl<'ctx> EvalArg<'ctx> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum BuiltinArgs<'a, 'b, 'ctx> {
-    Hir(&'a [ks_sema::HirArg]),
-    Mir(&'b [EvalArg<'ctx>]),
-}
+pub(super) type BuiltinArgs<'b, 'ctx> = &'b [EvalArg<'ctx>];
 
 pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) ctx: &'ctx Context,
@@ -687,24 +655,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) g_hash_seed: GlobalValue<'ctx>,
     pub(super) fmt_str: Option<PointerValue<'ctx>>,
     pub(super) fmt_str_ln: Option<PointerValue<'ctx>>,
-    pub(super) locals: Vec<PointerValue<'ctx>>,
-    pub(super) local_tys: Vec<Ty>,
-    pub(super) local_names: Vec<String>,
-    pub(super) borrow_ptr_locals: Vec<bool>,
-    pub(super) drop_flags: Vec<Option<PointerValue<'ctx>>>,
-    pub(super) scope_stack: Vec<ScopeFrame<'a, 'ctx>>,
-    pub(super) cur_ret_ty: Ty,
-    pub(super) cur_ret_is_result: bool,
     pub(super) in_relaxed: bool,
-    pub(super) cur_sret_ptr: Option<PointerValue<'ctx>>,
-    /// Single return block for small register-returned aggregates (`<= 16 B`): every `return`
-    /// and tail expression stores fields into `cur_sret_ptr` (`ret.slot`) and branches here,
-    /// where fields are loaded scalar-by-scalar via `insertvalue` so SROA splits `ret.slot`
-    /// into scalar PHIs and inlining never creates an aggregate `phi`.
-    pub(super) cur_ret_bb: Option<BasicBlock<'ctx>>,
-    pub(super) loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
-    pub(super) usize_for_depth: usize,
-    pub(super) bounds_env: bounds::BoundsEnv,
     /// Proven-exclusive `List[T]` parameter / struct-field alias metadata:
     /// `AliasRoot -> (alias.scope list, noalias list)`.
     pub(super) list_param_alias_md: HashMap<
@@ -719,9 +670,9 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) prof_md_kind: u32,
     pub(super) has_avx2: bool,
     pub(super) sort_dispatch: bool,
-    pub(super) cur_mv_clone: Option<multiversion::MvCloneCtx>,
+    pub(super) cur_mv_clone: Option<simd::MvCloneCtx>,
     pub(super) mv_helper_clones: HashMap<(usize, String), FunctionValue<'ctx>>,
-    pub(super) pending_mv_helpers: Vec<(usize, FunctionValue<'ctx>, multiversion::MvCloneCtx)>,
+    pub(super) pending_mv_helpers: Vec<(usize, FunctionValue<'ctx>, simd::MvCloneCtx)>,
     pub(super) mir: &'a ks_mir::MirModule,
     pub(super) debug: Option<debug::DebugContext<'ctx>>,
 }
@@ -741,36 +692,6 @@ pub(super) fn emit_flush_and_trap_with<'ctx>(
     Ok(())
 }
 
-/// Returns `true` if `block` unconditionally executes `cold_path()` at this block level
-/// (without recursing into nested branches, loops, or closures).
-pub(super) fn block_has_cold_path(block: &HirBlock) -> bool {
-    block.stmts.iter().any(stmt_has_cold_path)
-        || block.tail.as_deref().is_some_and(expr_has_cold_path)
-}
-
-fn stmt_has_cold_path(stmt: &ks_sema::HirStmt) -> bool {
-    match stmt {
-        ks_sema::HirStmt::Expr(e) => expr_has_cold_path(e),
-        ks_sema::HirStmt::Let { value, .. } | ks_sema::HirStmt::Assign { value, .. } => {
-            expr_has_cold_path(value)
-        }
-        _ => false,
-    }
-}
-
-/// Returns `true` if `expr` unconditionally executes `cold_path()` at this branch level.
-pub(super) fn expr_has_cold_path(expr: &ks_sema::HirExpr) -> bool {
-    match &expr.kind {
-        ks_sema::HirExprKind::Call {
-            callee: ks_sema::HirCallee::Builtin(ks_sema::Builtin::ColdPath),
-            ..
-        } => true,
-        ks_sema::HirExprKind::Block(b) | ks_sema::HirExprKind::Relaxed(b) => {
-            block_has_cold_path(b)
-        }
-        _ => false,
-    }
-}
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Flushes all open C stdio streams via `@__ks_flush_before_trap()` before `llvm.trap`
@@ -812,18 +733,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             && let Some(loc) = dbg.location_for_span(self.ctx, span)
         {
             self.builder.set_current_debug_location(loc);
-        }
-    }
-
-    pub(super) fn declare_debug_local(&mut self, local_id: usize, span: ks_syntax::Span) {
-        if let Some(ref mut dbg) = self.debug
-            && let Some(bb) = self.builder.get_insert_block()
-            && let Some(fn_val) = bb.get_parent()
-        {
-            let name = &self.local_names[local_id];
-            let ty = &self.local_tys[local_id];
-            let storage = self.locals[local_id];
-            dbg.declare_local(self.ctx, self.hir, fn_val, name, ty, span, storage, bb);
         }
     }
 
@@ -883,6 +792,37 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
         self.ctx.struct_type(&[ptr_t.into(), i64_t.into()], false)
+    }
+
+    pub(super) fn boxed_fn_type(&self) -> StructType<'ctx> {
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        self.ctx
+            .struct_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false)
+    }
+
+    pub(super) fn lower_shift_amount(
+        &self,
+        lhs: IntValue<'ctx>,
+        rhs: IntValue<'ctx>,
+        lhs_ty: &Ty,
+        rhs_ty: &Ty,
+    ) -> Result<IntValue<'ctx>, CodegenError> {
+        let lhs_bits = lhs_ty.int_bits().unwrap();
+        let rhs_bits = rhs_ty.int_bits().unwrap();
+        let l_int_ty = lhs.get_type();
+        let resized = if rhs_bits < lhs_bits {
+            self.builder
+                .build_int_z_extend(rhs, l_int_ty, "shamt.ext")
+                .map_err(b_err)?
+        } else if rhs_bits > lhs_bits {
+            self.builder
+                .build_int_truncate(rhs, l_int_ty, "shamt.trunc")
+                .map_err(b_err)?
+        } else {
+            rhs
+        };
+        let mask = l_int_ty.const_int((lhs_bits - 1) as u64, false);
+        self.builder.build_and(resized, mask, "shamt").map_err(b_err)
     }
 
     pub(super) fn build_fat_ptr(
@@ -1003,33 +943,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    /// If the current function returns `Result[T, E]`, extracts `tag == 1` (`Err`).
-    pub(super) fn result_err_cond(
-        &self,
-        val: Option<BasicValueEnum<'ctx>>,
-    ) -> Result<Option<IntValue<'ctx>>, CodegenError> {
-        if !self.cur_ret_is_result {
-            return Ok(None);
-        }
-        let Some(v) = val else {
-            return Ok(None);
-        };
-        let tag = self
-            .builder
-            .build_extract_value(v.into_struct_value(), 0, "ret.tag")
-            .map_err(b_err)?
-            .into_int_value();
-        let is_err = self
-            .builder
-            .build_int_compare(
-                IntPredicate::EQ,
-                tag,
-                self.ctx.i32_type().const_int(1, false),
-                "ret.is_err",
-            )
-            .map_err(b_err)?;
-        Ok(Some(is_err))
-    }
 
     pub(super) fn populate_list_param_alias_md(&mut self, f: &HirFn, domain_key: &str) {
         if f.is_c_abi || f.export_name.is_some() || f.has_shared_ref_param {
@@ -1147,155 +1060,37 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     pub(super) fn eval_builtin_val_opt(
         &mut self,
-        args: BuiltinArgs<'a, '_, 'ctx>,
+        args: BuiltinArgs<'_, 'ctx>,
         idx: usize,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        match args {
-            BuiltinArgs::Hir(hir_args) => {
-                let ks_sema::HirArg::Value(e) = &hir_args[idx] else {
-                    unreachable!("expected HirArg::Value at builtin arg {idx}");
-                };
-                self.lower_expr(e)
-            }
-            BuiltinArgs::Mir(mir_args) => Ok(Some(mir_args[idx].into_val())),
-        }
+        Ok(Some(args[idx].into_val()))
     }
 
     pub(super) fn eval_builtin_val(
         &mut self,
-        args: BuiltinArgs<'a, '_, 'ctx>,
+        args: BuiltinArgs<'_, 'ctx>,
         idx: usize,
     ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-        Ok(self.eval_builtin_val_opt(args, idx)?.unwrap())
+        Ok(args[idx].into_val())
     }
 
     pub(super) fn eval_builtin_ptr(
         &mut self,
-        args: BuiltinArgs<'a, '_, 'ctx>,
+        args: BuiltinArgs<'_, 'ctx>,
         idx: usize,
     ) -> Result<PointerValue<'ctx>, CodegenError> {
-        match args {
-            BuiltinArgs::Hir(hir_args) => match &hir_args[idx] {
-                ks_sema::HirArg::Inout(p) => self.lower_place_ptr(p),
-                ks_sema::HirArg::Value(e) => {
-                    let ks_sema::HirExprKind::Place(p) = &e.kind else {
-                        unreachable!("expected place at builtin ptr arg {idx}");
-                    };
-                    self.lower_place_ptr(p)
-                }
-            },
-            BuiltinArgs::Mir(mir_args) => Ok(mir_args[idx].into_ptr()),
-        }
+        Ok(args[idx].into_ptr())
     }
 
     pub(super) fn eval_builtin_store_into(
         &mut self,
-        args: BuiltinArgs<'a, '_, 'ctx>,
+        args: BuiltinArgs<'_, 'ctx>,
         idx: usize,
         dst: PointerValue<'ctx>,
     ) -> Result<(), CodegenError> {
-        match args {
-            BuiltinArgs::Hir(hir_args) => {
-                let ks_sema::HirArg::Value(e) = &hir_args[idx] else {
-                    unreachable!("expected HirArg::Value at builtin store arg {idx}");
-                };
-                self.lower_expr_into(e, dst)
-            }
-            BuiltinArgs::Mir(mir_args) => {
-                let v = mir_args[idx].into_val();
-                self.builder.build_store(dst, v).map_err(b_err)?;
-                Ok(())
-            }
-        }
-    }
-
-
-    pub(super) fn lower_block(
-        &mut self,
-        block: &'a HirBlock,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        self.lower_block_inner(block, false, false)
-    }
-
-    pub(super) fn lower_loop_block(
-        &mut self,
-        block: &'a HirBlock,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        self.lower_block_inner(block, true, false)
-    }
-
-    fn lower_block_inner(
-        &mut self,
-        block: &'a HirBlock,
-        is_loop_body: bool,
-        is_fn_body: bool,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let depth = self.scope_stack.len();
-        self.scope_stack.push(ScopeFrame {
-            is_loop_body,
-            cleanups: Vec::new(),
-        });
-        for stmt in &block.stmts {
-            if self.current_block_terminated() {
-                break;
-            }
-            self.lower_stmt(stmt)?;
-        }
-        let val = if self.current_block_terminated() {
-            None
-        } else if let Some(tail) = &block.tail {
-            if is_fn_body
-                && let Some(sp) = self.cur_sret_ptr
-            {
-                self.lower_expr_into(tail, sp)?;
-                None
-            } else {
-                self.lower_expr(tail)?
-            }
-        } else {
-            None
-        };
-        if !self.current_block_terminated() {
-            let err_cond = if is_fn_body {
-                if let Some(sp) = self.cur_sret_ptr {
-                    if self.cur_ret_is_result {
-                        let tag_p = self
-                            .builder
-                            .build_struct_gep(
-                                self.lower_ty(&self.cur_ret_ty).into_struct_type(),
-                                sp,
-                                0,
-                                "tail.tagp",
-                            )
-                            .map_err(b_err)?;
-                        let tag = self
-                            .builder
-                            .build_load(self.ctx.i32_type(), tag_p, "tail.tag")
-                            .map_err(b_err)?
-                            .into_int_value();
-                        Some(
-                            self.builder
-                                .build_int_compare(
-                                    IntPredicate::EQ,
-                                    tag,
-                                    self.ctx.i32_type().const_int(1, false),
-                                    "tail.is_err",
-                                )
-                                .map_err(b_err)?,
-                        )
-                    } else {
-                        None
-                    }
-                } else {
-                    self.result_err_cond(val)?
-                }
-            } else {
-                None
-            };
-            self.emit_cleanups_from(depth, err_cond, &block.partial_drops)?;
-        }
-        self.scope_stack.pop();
-        Ok(val)
+        let v = args[idx].into_val();
+        self.builder.build_store(dst, v).map_err(b_err)?;
+        Ok(())
     }
 }
 

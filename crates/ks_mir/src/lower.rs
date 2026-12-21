@@ -2009,7 +2009,7 @@ impl<'a> MirBuilder<'a> {
                 start,
                 end,
                 width,
-                ..
+                body,
             } => {
                 let vf_index = self.vf_counter;
                 self.vf_counter += 1;
@@ -2020,18 +2020,26 @@ impl<'a> MirBuilder<'a> {
                     return Ok(None);
                 };
                 let var_mid = self.mir_local(*var_local);
-                self.emit_special_call(
+                let Some(vec_end_op) = self.emit_special_call(
                     MirCallee::VectorFor {
                         vf_index,
                         var_local: var_mid,
                         start: start_op,
-                        end: end_op,
+                        end: end_op.clone(),
                         width: *width,
                     },
                     Vec::new(),
-                    &Ty::Unit,
+                    &start.ty,
                     expr.span,
-                )
+                )? else {
+                    return Ok(None);
+                };
+                // Scalar tail loop: `vec_end..end`
+                let var_ty = self.locals[var_mid.0 as usize].ty.clone();
+                self.bounds_env.invalidate_local(*var_local);
+                self.emit_for_loop(var_mid, &var_ty, vec_end_op, end_op, body, expr.span)?;
+                self.bounds_env.invalidate_local(*var_local);
+                Ok(None)
             }
         }
     }

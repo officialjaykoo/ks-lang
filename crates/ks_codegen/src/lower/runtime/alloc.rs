@@ -5,7 +5,7 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_sema::{Builtin, HirExpr, Ty};
+use ks_sema::{Builtin, Ty};
 
 use crate::CodegenError;
 
@@ -13,15 +13,15 @@ use super::{b_err, Lowerer};
 
 /// Swappable allocator hooks emitted into the LLVM module.
 /// Stage 3 can swap the underlying calls (e.g. mimalloc) in this single place.
-pub(super) struct AllocFns<'ctx> {
-    pub(super) alloc: FunctionValue<'ctx>,
-    pub(super) realloc: FunctionValue<'ctx>,
-    pub(super) dealloc: FunctionValue<'ctx>,
-    pub(super) alloc_calls: Option<inkwell::values::GlobalValue<'ctx>>,
-    pub(super) dealloc_calls: Option<inkwell::values::GlobalValue<'ctx>>,
+pub(in crate::lower) struct AllocFns<'ctx> {
+    pub(in crate::lower) alloc: FunctionValue<'ctx>,
+    pub(in crate::lower) realloc: FunctionValue<'ctx>,
+    pub(in crate::lower) dealloc: FunctionValue<'ctx>,
+    pub(in crate::lower) alloc_calls: Option<inkwell::values::GlobalValue<'ctx>>,
+    pub(in crate::lower) dealloc_calls: Option<inkwell::values::GlobalValue<'ctx>>,
 }
 
-pub(super) fn emit_allocator_fns<'ctx>(
+pub(in crate::lower) fn emit_allocator_fns<'ctx>(
     ctx: &'ctx Context,
     module: &Module<'ctx>,
     builder: &Builder<'ctx>,
@@ -345,20 +345,20 @@ pub(super) fn emit_allocator_fns<'ctx>(
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    pub(super) fn ty_align(&self, ty: &Ty) -> u64 {
+    pub(in crate::lower) fn ty_align(&self, ty: &Ty) -> u64 {
         u64::from(super::types::ty_abi_size_align(ty, self.hir).1)
     }
 
-    pub(super) fn ty_size_i64(&self, ty: &Ty) -> IntValue<'ctx> {
+    pub(in crate::lower) fn ty_size_i64(&self, ty: &Ty) -> IntValue<'ctx> {
         let lty = self.lower_ty(ty);
         lty.size_of()
             .unwrap_or_else(|| self.ctx.i64_type().const_int(1, false))
     }
 
-    pub(super) fn lower_stage2_builtin(
+    pub(in crate::lower) fn lower_stage2_builtin(
         &mut self,
         builtin: &Builtin,
-        args: super::BuiltinArgs<'a, '_, 'ctx>,
+        args: super::BuiltinArgs<'_, 'ctx>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let i64_t = self.ctx.i64_type();
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
@@ -1498,162 +1498,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     fn lower_two_ints(
         &mut self,
-        args: super::BuiltinArgs<'a, '_, 'ctx>,
+        args: super::BuiltinArgs<'_, 'ctx>,
     ) -> Result<(IntValue<'ctx>, IntValue<'ctx>), CodegenError> {
         let l = self.eval_builtin_val(args, 0)?.into_int_value();
         let r = self.eval_builtin_val(args, 1)?.into_int_value();
         Ok((l, r))
-    }
-
-    /// Lowers sub-slicing (`xs[a..b]`) on `Array[T, N]`, `Slice[T]`, `SliceMut[T]`, or `Str`.
-    pub(super) fn lower_slice(
-        &mut self,
-        base: &'a HirExpr,
-        start: Option<&'a HirExpr>,
-        end: Option<&'a HirExpr>,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        let i64_t = self.ctx.i64_type();
-        let i8_t = self.ctx.i8_type();
-
-        let (data_ptr, total_len, elem_ty, is_str) = match &base.ty {
-            Ty::Array { elem, len } => {
-                let arr_ptr = if let ks_sema::HirExprKind::Place(p) = &base.kind {
-                    self.lower_place_ptr(p)?
-                } else {
-                    let aty = self.lower_ty(&base.ty);
-                    let tmp = self.build_entry_alloca(aty, "sarr.tmp")?;
-                    self.lower_expr_into(base, tmp)?;
-                    tmp
-                };
-                (
-                    arr_ptr,
-                    i64_t.const_int(*len as u64, false),
-                    self.lower_ty(elem),
-                    false,
-                )
-            }
-            Ty::Slice(elem) | Ty::SliceMut(elem) => {
-                let fat = self.lower_expr(base)?.unwrap().into_struct_value();
-                let p = self
-                    .builder
-                    .build_extract_value(fat, 0, "sl.p")
-                    .map_err(b_err)?
-                    .into_pointer_value();
-                let l = self
-                    .builder
-                    .build_extract_value(fat, 1, "sl.l")
-                    .map_err(b_err)?
-                    .into_int_value();
-                (p, l, self.lower_ty(elem), false)
-            }
-            Ty::Str => {
-                let fat = self.lower_expr(base)?.unwrap().into_struct_value();
-                let p = self
-                    .builder
-                    .build_extract_value(fat, 0, "str.p")
-                    .map_err(b_err)?
-                    .into_pointer_value();
-                let l = self
-                    .builder
-                    .build_extract_value(fat, 1, "str.l")
-                    .map_err(b_err)?
-                    .into_int_value();
-                (p, l, i8_t.into(), true)
-            }
-            _ => unreachable!("unsupported slice base type"),
-        };
-
-        let s_val = match start {
-            Some(se) => self.lower_expr(se)?.unwrap().into_int_value(),
-            None => i64_t.const_zero(),
-        };
-        let e_val = match end {
-            Some(ee) => self.lower_expr(ee)?.unwrap().into_int_value(),
-            None => total_len,
-        };
-
-        // Bounds check: s <= e && e <= total_len
-        let s_le_e = self
-            .builder
-            .build_int_compare(IntPredicate::ULE, s_val, e_val, "s_le_e")
-            .map_err(b_err)?;
-        let e_le_len = self
-            .builder
-            .build_int_compare(IntPredicate::ULE, e_val, total_len, "e_le_len")
-            .map_err(b_err)?;
-        let in_bounds = self
-            .builder
-            .build_and(s_le_e, e_le_len, "slice.ok")
-            .map_err(b_err)?;
-
-        let fn_val = self.current_fn();
-        let ok_bb = self.ctx.append_basic_block(fn_val, "slice.ok");
-        let oob_bb = self.ctx.append_basic_block(fn_val, "slice.oob");
-        self.builder
-            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
-            .map_err(b_err)?;
-        self.builder.position_at_end(oob_bb);
-        self.emit_flush_and_trap()?;
-
-        self.builder.position_at_end(ok_bb);
-        if is_str {
-            // SPEC §10.4: abort if start or end is not on a UTF-8 char boundary.
-            for bound in [s_val, e_val] {
-                let not_end = self
-                    .builder
-                    .build_int_compare(IntPredicate::ULT, bound, total_len, "utf8.ne")
-                    .map_err(b_err)?;
-                let chk_bb = self.ctx.append_basic_block(fn_val, "utf8.chk");
-                let cont_bb = self.ctx.append_basic_block(fn_val, "utf8.ok");
-                let bad_bb = self.ctx.append_basic_block(fn_val, "utf8.bad");
-                self.builder
-                    .build_conditional_branch(not_end, chk_bb, cont_bb)
-                    .map_err(b_err)?;
-
-                self.builder.position_at_end(chk_bb);
-                let bp = unsafe {
-                    self.builder
-                        .build_in_bounds_gep(i8_t, data_ptr, &[bound], "utf8.bp")
-                        .map_err(b_err)?
-                };
-                let b = self
-                    .builder
-                    .build_load(i8_t, bp, "utf8.b")
-                    .map_err(b_err)?
-                    .into_int_value();
-                let masked = self
-                    .builder
-                    .build_and(b, i8_t.const_int(0xC0, false), "utf8.m")
-                    .map_err(b_err)?;
-                let is_cont = self
-                    .builder
-                    .build_int_compare(
-                        IntPredicate::EQ,
-                        masked,
-                        i8_t.const_int(0x80, false),
-                        "utf8.cont",
-                    )
-                    .map_err(b_err)?;
-                self.builder
-                    .build_conditional_branch(is_cont, bad_bb, cont_bb)
-                    .map_err(b_err)?;
-
-                self.builder.position_at_end(bad_bb);
-                self.emit_flush_and_trap()?;
-
-                self.builder.position_at_end(cont_bb);
-            }
-        }
-
-        let new_ptr = unsafe {
-            self.builder
-                .build_in_bounds_gep(elem_ty, data_ptr, &[s_val], "slice.p")
-                .map_err(b_err)?
-        };
-        let new_len = self
-            .builder
-            .build_int_sub(e_val, s_val, "slice.len")
-            .map_err(b_err)?;
-        Ok(Some(self.build_fat_ptr(new_ptr, new_len)?))
     }
 }

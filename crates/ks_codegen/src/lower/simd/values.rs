@@ -1,7 +1,7 @@
 use inkwell::types::{BasicType, VectorType};
-use inkwell::values::{BasicValue, BasicValueEnum, IntValue, PointerValue, VectorValue};
-use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
-use ks_sema::{HirExpr, HirExprKind, HirPlace, SimdOp, Ty};
+use inkwell::values::{BasicValueEnum, IntValue, VectorValue};
+use inkwell::{FloatPredicate, IntPredicate};
+use ks_sema::{SimdOp, Ty};
 use ks_syntax::{BinOp, UnaryOp};
 
 use crate::CodegenError;
@@ -66,7 +66,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    pub(super) fn emit_simd_bounds_check(
+    pub(in crate::lower) fn emit_simd_bounds_check(
         &mut self,
         idx: IntValue<'ctx>,
         buf_len: IntValue<'ctx>,
@@ -105,219 +105,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
-    fn simd_buf_ptr_len_from_val(
-        &mut self,
-        src: &'a HirExpr,
-    ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>, Option<PointerValue<'ctx>>), CodegenError> {
-        let i64_t = self.ctx.i64_type();
-        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
-        match &src.ty {
-            Ty::Slice(_) | Ty::SliceMut(_) => {
-                let sv = self.lower_expr(src)?.unwrap().into_struct_value();
-                let p = self
-                    .builder
-                    .build_extract_value(sv, 0, "simd.sp")
-                    .map_err(b_err)?
-                    .into_pointer_value();
-                let l = self
-                    .builder
-                    .build_extract_value(sv, 1, "simd.sl")
-                    .map_err(b_err)?
-                    .into_int_value();
-                Ok((p, l, None))
-            }
-            Ty::Array { len, .. } => {
-                let ptr = match &src.kind {
-                    HirExprKind::Place(place) => self.lower_place_ptr(place)?,
-                    _ => {
-                        let slot = self.build_entry_alloca_for_ty(&src.ty, "simd.arr")?;
-                        self.lower_expr_into(src, slot)?;
-                        slot
-                    }
-                };
-                Ok((ptr, i64_t.const_int(*len as u64, false), None))
-            }
-            Ty::Struct(sid) => {
-                let sty = self.struct_types[*sid];
-                let (slot, temp_drop) = match &src.kind {
-                    HirExprKind::Place(place) => (self.lower_place_ptr(place)?, None),
-                    _ => {
-                        let s = self.build_entry_alloca_for_ty(&src.ty, "simd.lst")?;
-                        self.lower_expr_into(src, s)?;
-                        let td = if self.hir.ty_needs_drop(&src.ty) {
-                            Some(s)
-                        } else {
-                            None
-                        };
-                        (s, td)
-                    }
-                };
-                let p_fi = self.struct_field_indices[*sid][0];
-                let l_fi = self.struct_field_indices[*sid][1];
-                let p = self
-                    .builder
-                    .build_load(
-                        ptr_t,
-                        self.builder
-                            .build_struct_gep(sty, slot, p_fi, "simd.lp")
-                            .map_err(b_err)?,
-                        "simd.ldp",
-                    )
-                    .map_err(b_err)?
-                    .into_pointer_value();
-                let l = self
-                    .builder
-                    .build_load(
-                        i64_t,
-                        self.builder
-                            .build_struct_gep(sty, slot, l_fi, "simd.ll")
-                            .map_err(b_err)?,
-                        "simd.ldl",
-                    )
-                    .map_err(b_err)?
-                    .into_int_value();
-                Ok((p, l, temp_drop))
-            }
-            _ => unreachable!("unsupported SIMD load source"),
-        }
-    }
 
-    fn simd_buf_ptr_len_from_place(
-        &mut self,
-        place: &'a HirPlace,
-    ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), CodegenError> {
-        let i64_t = self.ctx.i64_type();
-        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
-        let slot = self.lower_place_ptr(place)?;
-        match &place.ty {
-            Ty::SliceMut(_) => {
-                let sty = self.lower_ty(&place.ty).into_struct_type();
-                let p = self
-                    .builder
-                    .build_load(
-                        ptr_t,
-                        self.builder
-                            .build_struct_gep(sty, slot, 0, "simd.mp")
-                            .map_err(b_err)?,
-                        "simd.mdp",
-                    )
-                    .map_err(b_err)?
-                    .into_pointer_value();
-                let l = self
-                    .builder
-                    .build_load(
-                        i64_t,
-                        self.builder
-                            .build_struct_gep(sty, slot, 1, "simd.ml")
-                            .map_err(b_err)?,
-                        "simd.mdl",
-                    )
-                    .map_err(b_err)?
-                    .into_int_value();
-                Ok((p, l))
-            }
-            Ty::Array { len, .. } => Ok((slot, i64_t.const_int(*len as u64, false))),
-            Ty::Struct(sid) => {
-                let sty = self.struct_types[*sid];
-                let p_fi = self.struct_field_indices[*sid][0];
-                let l_fi = self.struct_field_indices[*sid][1];
-                let p = self
-                    .builder
-                    .build_load(
-                        ptr_t,
-                        self.builder
-                            .build_struct_gep(sty, slot, p_fi, "simd.lp")
-                            .map_err(b_err)?,
-                        "simd.ldp",
-                    )
-                    .map_err(b_err)?
-                    .into_pointer_value();
-                let l = self
-                    .builder
-                    .build_load(
-                        i64_t,
-                        self.builder
-                            .build_struct_gep(sty, slot, l_fi, "simd.ll")
-                            .map_err(b_err)?,
-                        "simd.ldl",
-                    )
-                    .map_err(b_err)?
-                    .into_int_value();
-                Ok((p, l))
-            }
-            _ => unreachable!("unsupported SIMD store target"),
-        }
-    }
 
-    pub(super) fn lower_simd_load(
-        &mut self,
-        src: &'a HirExpr,
-        idx_e: &'a HirExpr,
-        unchecked: bool,
-        elem: &Ty,
-        len: usize,
-    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-        let (buf_ptr, buf_len, temp_drop) = self.simd_buf_ptr_len_from_val(src)?;
-        let idx = self.lower_expr(idx_e)?.unwrap().into_int_value();
-        if !unchecked {
-            self.emit_simd_bounds_check(idx, buf_len, len)?;
-        }
-        let elem_ty = self.lower_ty(elem);
-        let ep = unsafe {
-            self.builder
-                .build_in_bounds_gep(elem_ty, buf_ptr, &[idx], "simd.ldep")
-                .map_err(b_err)?
-        };
-        let vty = self.vec_type_for(elem, len as u32);
-        let v = self
-            .builder
-            .build_load(vty, ep, "simd.ld")
-            .map_err(b_err)?;
-        if let Some(iv) = v.as_instruction_value() {
-            let _ = iv.set_alignment(Self::elem_align(elem));
-        }
-        if let Some(slot) = temp_drop {
-            self.emit_drop_in_place(slot, &src.ty)?;
-        }
-        Ok(v)
-    }
-
-    pub(super) fn lower_simd_store(
-        &mut self,
-        vec_e: &'a HirExpr,
-        dst_place: &'a HirPlace,
-        idx_e: &'a HirExpr,
-        unchecked: bool,
-        elem: &Ty,
-        len: usize,
-    ) -> Result<(), CodegenError> {
-        let v = self.lower_expr(vec_e)?.unwrap().into_vector_value();
-        let (buf_ptr, buf_len) = self.simd_buf_ptr_len_from_place(dst_place)?;
-        let idx = self.lower_expr(idx_e)?.unwrap().into_int_value();
-        if !unchecked {
-            self.emit_simd_bounds_check(idx, buf_len, len)?;
-        }
-        let elem_ty = self.lower_ty(elem);
-        let ep = unsafe {
-            self.builder
-                .build_in_bounds_gep(elem_ty, buf_ptr, &[idx], "simd.step")
-                .map_err(b_err)?
-        };
-        let st = self.builder.build_store(ep, v).map_err(b_err)?;
-        let _ = st.set_alignment(Self::elem_align(elem));
-        Ok(())
-    }
-
-    pub(super) fn lower_simd_unary(
-        &mut self,
-        op: UnaryOp,
-        inner: &'a HirExpr,
-    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-        let v = self.lower_expr(inner)?.unwrap().into_vector_value();
-        self.emit_simd_unary_val(op, &inner.ty, v)
-    }
-
-    pub(super) fn emit_simd_unary_val(
+    pub(in crate::lower) fn emit_simd_unary_val(
         &mut self,
         op: UnaryOp,
         inner_ty: &Ty,
@@ -341,18 +131,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(out.into())
     }
 
-    pub(super) fn lower_simd_binary(
-        &mut self,
-        op: BinOp,
-        lhs: &'a HirExpr,
-        rhs: &'a HirExpr,
-    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-        let lv = self.lower_expr(lhs)?.unwrap().into_vector_value();
-        let r_raw = self.lower_expr(rhs)?.unwrap();
-        self.emit_simd_binary_val(op, &lhs.ty, &rhs.ty, lv, r_raw)
-    }
 
-    pub(super) fn emit_simd_binary_val(
+    pub(in crate::lower) fn emit_simd_binary_val(
         &mut self,
         op: BinOp,
         lhs_ty: &Ty,
@@ -505,22 +285,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(out.into())
     }
 
-    pub(super) fn lower_simd_op(
-        &mut self,
-        op: &SimdOp,
-        args: &'a [HirExpr],
-        res_ty: &Ty,
-    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-        let mut vals = Vec::with_capacity(args.len());
-        let mut tys = Vec::with_capacity(args.len());
-        for a in args {
-            vals.push(self.lower_expr(a)?.unwrap());
-            tys.push(a.ty.clone());
-        }
-        self.emit_simd_op_vals(op, &vals, &tys, res_ty)
-    }
 
-    pub(super) fn emit_simd_op_vals(
+    pub(in crate::lower) fn emit_simd_op_vals(
         &mut self,
         op: &SimdOp,
         arg_vals: &[BasicValueEnum<'ctx>],
