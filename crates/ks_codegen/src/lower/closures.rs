@@ -18,7 +18,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     /// Gets or emits a cached `__ks_drop_env_<sid>(ptr)` function that drops the
     /// closure environment in place and frees it via `__ks_dealloc`.
-    fn get_or_emit_env_drop_fn(
+    pub(super) fn get_or_emit_env_drop_fn(
         &mut self,
         env_struct_id: usize,
     ) -> Result<FunctionValue<'ctx>, CodegenError> {

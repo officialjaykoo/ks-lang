@@ -3,7 +3,7 @@ use std::fmt;
 
 use ks_sema::{
     AssignDrop, Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirMatchArm,
-    HirModule, HirPattern, HirPlace, HirPlaceKind, HirStmt, Ty,
+    HirModule, HirPattern, HirPlace, HirPlaceKind, HirStmt, RcAccessKind, Ty,
 };
 use ks_syntax::{AssignOp, BinOp, ParamConv, Span};
 
@@ -323,8 +323,8 @@ impl<'a> MirBuilder<'a> {
 
     fn lower_body(&mut self, f: &'a HirFn) -> Result<(), MirLowerError> {
         for l in &self.locals {
-            if self.ty_unsupported_in_chunk3(&l.ty) {
-                return Err(self.unsupported("closure/SIMD/@soa local (scheduled for MIR Chunk 4+)"));
+            if self.ty_unsupported_in_chunk4(&l.ty) {
+                return Err(self.unsupported("SIMD/@soa local (scheduled for MIR Chunk 5)"));
             }
         }
 
@@ -1016,8 +1016,16 @@ impl<'a> MirBuilder<'a> {
                 Ok(p)
             }
             HirPlaceKind::Index { base, index } => {
-                if !matches!(base.ty, Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_)) {
-                    return Err(self.unsupported("container/SoA indexing (scheduled for MIR Chunk 4+)"));
+                let is_list_struct = matches!(
+                    base.ty,
+                    Ty::Struct(sid)
+                        if self.hir.structs[sid].soa_elem.is_none()
+                            && self.hir.structs[sid].name.starts_with("List__")
+                );
+                if !is_list_struct
+                    && !matches!(base.ty, Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_))
+                {
+                    return Err(self.unsupported("SoA/unsupported indexing (scheduled for MIR Chunk 5)"));
                 }
                 let mut p = self.lower_place(base)?;
                 let idx_op = self
@@ -1261,14 +1269,14 @@ impl<'a> MirBuilder<'a> {
                 let mir_callee = match callee {
                     HirCallee::Fn(id) => {
                         let callee_fn = &self.hir.functions[*id];
-                        if self.ty_unsupported_in_chunk3(&callee_fn.ret_ty)
+                        if self.ty_unsupported_in_chunk4(&callee_fn.ret_ty)
                             || callee_fn
                                 .params
                                 .iter()
-                                .any(|p| self.ty_unsupported_in_chunk3(&p.ty))
+                                .any(|p| self.ty_unsupported_in_chunk4(&p.ty))
                         {
                             return Err(self.unsupported(
-                                "closure/SIMD/@soa fn call (scheduled for MIR Chunk 4+)",
+                                "SIMD/@soa fn call (scheduled for MIR Chunk 5)",
                             ));
                         }
                         MirCallee::Fn(*id)
@@ -1281,11 +1289,22 @@ impl<'a> MirBuilder<'a> {
                                 | Builtin::Assert
                                 | Builtin::ColdPath
                                 | Builtin::Abort
+                                | Builtin::CompileError
+                                | Builtin::IoPrint
+                                | Builtin::IoPrintln
                                 | Builtin::SliceLen(_)
                                 | Builtin::SliceMutLen(_)
                                 | Builtin::StrLen
                                 | Builtin::AllocCount
                                 | Builtin::DeallocCount
+                                | Builtin::ParSetThreads
+                                | Builtin::ParNumThreads
+                                | Builtin::TaskGroupNew
+                                | Builtin::TaskGroupWait
+                                | Builtin::MemSizeOf(_)
+                                | Builtin::MemAlignOf(_)
+                                | Builtin::TyIsCopy(_)
+                                | Builtin::MemForget(_)
                         ) {
                             return Err(self.unsupported(format!(
                                 "builtin `{b:?}` (scheduled for later MIR chunks)"
@@ -1301,7 +1320,8 @@ impl<'a> MirBuilder<'a> {
                             let Some(op) = self.lower_expr(e)? else {
                                 return Ok(None);
                             };
-                            let is_sink = matches!(callee, HirCallee::Fn(fid) if self.hir.functions[*fid].params[i].conv == ParamConv::Sink);
+                            let is_sink = matches!(callee, HirCallee::Fn(fid) if self.hir.functions[*fid].params[i].conv == ParamConv::Sink)
+                                || matches!(callee, HirCallee::Builtin(Builtin::MemForget(_)));
                             let final_op = if is_sink {
                                 self.consume_operand(op, e.span)
                             } else {
@@ -1340,7 +1360,7 @@ impl<'a> MirBuilder<'a> {
                 }
             }
             HirExprKind::StructLit { struct_id, fields } => {
-                if self.ty_unsupported_in_chunk3(&expr.ty) {
+                if self.ty_unsupported_in_chunk4(&expr.ty) {
                     return Err(self.unsupported("unsupported struct type in StructLit"));
                 }
                 let mut ops = Vec::with_capacity(fields.len());
@@ -1546,6 +1566,233 @@ impl<'a> MirBuilder<'a> {
                 &expr.ty,
                 expr.span,
             ),
+            HirExprKind::AddrOfLocal(lid) => {
+                let mid = self.mir_local(*lid);
+                let lty = self.locals[mid.0 as usize].ty.clone();
+                let tmp = self.new_raw_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                let mutable = matches!(expr.ty, Ty::CapturePtr { mutable: true, .. });
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::Ref {
+                            place: Place::from_local(mid, lty),
+                            mutable,
+                        },
+                    ),
+                    expr.span,
+                );
+                Ok(Some(Operand::Copy(dst)))
+            }
+            HirExprKind::ClosureLit { closure_id, fields } => {
+                let mut ops = Vec::with_capacity(fields.len());
+                for f in fields {
+                    let Some(op) = self.lower_expr(f)? else {
+                        return Ok(None);
+                    };
+                    ops.push(self.consume_operand(op, f.span));
+                }
+                let tmp = self.new_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::Aggregate {
+                            kind: AggregateKind::Closure(*closure_id),
+                            operands: ops,
+                        },
+                    ),
+                    expr.span,
+                );
+                self.mark_temp_live(tmp, expr.span);
+                Ok(Some(self.operand_for_temp(dst)))
+            }
+            HirExprKind::BoxClosure {
+                closure_id,
+                closure_expr,
+            } => {
+                let Some(env_op) = self.lower_expr(closure_expr)? else {
+                    return Ok(None);
+                };
+                let env = self.consume_operand(env_op, closure_expr.span);
+                let tmp = self.new_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(
+                    StatementKind::Assign(
+                        dst.clone(),
+                        Rvalue::BoxClosure {
+                            closure_id: *closure_id,
+                            env,
+                        },
+                    ),
+                    expr.span,
+                );
+                self.mark_temp_live(tmp, expr.span);
+                Ok(Some(self.operand_for_temp(dst)))
+            }
+            HirExprKind::CallBoxedFn { callee, args } => {
+                let Some(callee_op) = self.lower_expr(callee)? else {
+                    return Ok(None);
+                };
+                let mut mir_args = Vec::with_capacity(args.len());
+                for a in args {
+                    let Some(op) = self.lower_expr(a)? else {
+                        return Ok(None);
+                    };
+                    mir_args.push(MirArg::Operand(op));
+                }
+                self.emit_special_call(MirCallee::BoxedFn(callee_op), mir_args, &expr.ty, expr.span)
+            }
+            HirExprKind::GuardWithMut {
+                guard_expr,
+                closure_id,
+                closure_expr,
+            } => {
+                let Some(guard) = self.lower_expr(guard_expr)? else {
+                    return Ok(None);
+                };
+                let Some(env) = self.lower_expr(closure_expr)? else {
+                    return Ok(None);
+                };
+                self.emit_special_call(
+                    MirCallee::GuardWithMut {
+                        guard,
+                        closure_id: *closure_id,
+                        env,
+                    },
+                    Vec::new(),
+                    &expr.ty,
+                    expr.span,
+                )
+            }
+            HirExprKind::RcAccess {
+                rc_expr,
+                kind,
+                closure_id,
+                closure_expr,
+                inner_ty,
+            } => {
+                let rc = match kind {
+                    RcAccessKind::WithRef => {
+                        let Some(op) = self.lower_expr(rc_expr)? else {
+                            return Ok(None);
+                        };
+                        MirRcTarget::Operand(op)
+                    }
+                    RcAccessKind::GetMut { .. } | RcAccessKind::MakeMut { .. } => {
+                        MirRcTarget::Place(self.materialize_place(rc_expr)?)
+                    }
+                };
+                let Some(env) = self.lower_expr(closure_expr)? else {
+                    return Ok(None);
+                };
+                self.emit_special_call(
+                    MirCallee::RcAccess {
+                        rc,
+                        kind: kind.clone(),
+                        closure_id: *closure_id,
+                        env,
+                        inner_ty: inner_ty.clone(),
+                    },
+                    Vec::new(),
+                    &expr.ty,
+                    expr.span,
+                )
+            }
+            HirExprKind::AddrAccess {
+                addr_expr,
+                closure_id,
+                closure_expr,
+                inner_ty,
+                option_enum_id,
+            } => {
+                let Some(addr) = self.lower_expr(addr_expr)? else {
+                    return Ok(None);
+                };
+                let Some(env) = self.lower_expr(closure_expr)? else {
+                    return Ok(None);
+                };
+                self.emit_special_call(
+                    MirCallee::AddrAccess {
+                        addr,
+                        closure_id: *closure_id,
+                        env,
+                        inner_ty: inner_ty.clone(),
+                        option_enum_id: *option_enum_id,
+                    },
+                    Vec::new(),
+                    &expr.ty,
+                    expr.span,
+                )
+            }
+            HirExprKind::ThreadSpawn {
+                closure_id,
+                closure_expr,
+                handle_struct_id,
+                ret_ty,
+            } => {
+                let Some(env_op) = self.lower_expr(closure_expr)? else {
+                    return Ok(None);
+                };
+                let env = self.consume_operand(env_op, closure_expr.span);
+                self.emit_special_call(
+                    MirCallee::ThreadSpawn {
+                        closure_id: *closure_id,
+                        env,
+                        handle_struct_id: *handle_struct_id,
+                        ret_ty: ret_ty.clone(),
+                    },
+                    Vec::new(),
+                    &expr.ty,
+                    expr.span,
+                )
+            }
+            HirExprKind::ScopeSpawn {
+                scope_expr,
+                push_fn_id,
+                closure_id,
+                closure_expr,
+            } => {
+                let scope = self.materialize_place(scope_expr)?;
+                let Some(env_op) = self.lower_expr(closure_expr)? else {
+                    return Ok(None);
+                };
+                let env = self.consume_operand(env_op, closure_expr.span);
+                self.emit_special_call(
+                    MirCallee::ScopeSpawn {
+                        scope,
+                        push_fn_id: *push_fn_id,
+                        closure_id: *closure_id,
+                        env,
+                    },
+                    Vec::new(),
+                    &expr.ty,
+                    expr.span,
+                )
+            }
+            HirExprKind::TaskGroupSpawn {
+                group_expr,
+                closure_id,
+                closure_expr,
+            } => {
+                let Some(group) = self.lower_expr(group_expr)? else {
+                    return Ok(None);
+                };
+                let Some(env_op) = self.lower_expr(closure_expr)? else {
+                    return Ok(None);
+                };
+                let env = self.consume_operand(env_op, closure_expr.span);
+                self.emit_special_call(
+                    MirCallee::TaskGroupSpawn {
+                        group,
+                        closure_id: *closure_id,
+                        env,
+                    },
+                    Vec::new(),
+                    &expr.ty,
+                    expr.span,
+                )
+            }
             other => Err(self.unsupported(format!(
                 "{} (scheduled for later MIR chunks)",
                 hir_expr_tag(other)
@@ -1717,24 +1964,66 @@ impl<'a> MirBuilder<'a> {
         })
     }
 
-    fn ty_unsupported_in_chunk3(&self, ty: &Ty) -> bool {
-        let mut visited_s = Vec::new();
-        let mut visited_e = Vec::new();
-        self.ty_unsupported_in_chunk3_inner(ty, &mut visited_s, &mut visited_e)
+    fn emit_special_call(
+        &mut self,
+        callee: MirCallee,
+        args: Vec<MirArg>,
+        ret_ty: &Ty,
+        span: Span,
+    ) -> Result<Option<Operand>, MirLowerError> {
+        let next_bb = self.new_block(false);
+        let (dest, ret_tmp_opt) = if *ret_ty == Ty::Unit {
+            (None, None)
+        } else {
+            let tmp = self.new_temp(ret_ty.clone(), span);
+            let dst = Place::from_local(tmp, ret_ty.clone());
+            (Some(dst), Some(tmp))
+        };
+        self.terminate(
+            TerminatorKind::Call {
+                callee,
+                args,
+                destination: dest.clone(),
+                target: Some(next_bb),
+            },
+            span,
+        );
+        self.cur_bb = next_bb;
+        if let (Some(dst), Some(tmp)) = (dest, ret_tmp_opt) {
+            self.mark_temp_live(tmp, span);
+            Ok(Some(self.operand_for_temp(dst)))
+        } else {
+            Ok(Some(Operand::Const(MirConst::Unit)))
+        }
     }
 
-    fn ty_unsupported_in_chunk3_inner(
+    fn ty_unsupported_in_chunk4(&self, ty: &Ty) -> bool {
+        let mut visited_s = Vec::new();
+        let mut visited_e = Vec::new();
+        self.ty_unsupported_in_chunk4_inner(ty, &mut visited_s, &mut visited_e)
+    }
+
+    fn ty_unsupported_in_chunk4_inner(
         &self,
         ty: &Ty,
         visited_s: &mut Vec<usize>,
         visited_e: &mut Vec<usize>,
     ) -> bool {
         match ty {
-            Ty::Simd { .. }
-            | Ty::Mask { .. }
-            | Ty::Closure(_)
-            | Ty::BoxedFn { .. }
-            | Ty::CapturePtr { .. } => true,
+            Ty::Simd { .. } | Ty::Mask { .. } => true,
+            Ty::Closure(cid) => {
+                let sid = self.hir.closures[*cid].env_struct_id;
+                self.ty_unsupported_in_chunk4_inner(&Ty::Struct(sid), visited_s, visited_e)
+            }
+            Ty::BoxedFn { params, ret } => {
+                params
+                    .iter()
+                    .any(|p| self.ty_unsupported_in_chunk4_inner(p, visited_s, visited_e))
+                    || self.ty_unsupported_in_chunk4_inner(ret, visited_s, visited_e)
+            }
+            Ty::CapturePtr { ty: inner, .. } => {
+                self.ty_unsupported_in_chunk4_inner(inner, visited_s, visited_e)
+            }
             Ty::Struct(sid) => {
                 let s = &self.hir.structs[*sid];
                 if s.is_soa || s.soa_elem.is_some() {
@@ -1746,7 +2035,7 @@ impl<'a> MirBuilder<'a> {
                 visited_s.push(*sid);
                 s.fields
                     .iter()
-                    .any(|(_, ft)| self.ty_unsupported_in_chunk3_inner(ft, visited_s, visited_e))
+                    .any(|(_, ft)| self.ty_unsupported_in_chunk4_inner(ft, visited_s, visited_e))
             }
             Ty::Enum(eid) => {
                 if visited_e.contains(eid) {
@@ -1756,14 +2045,14 @@ impl<'a> MirBuilder<'a> {
                 self.hir.enums[*eid].variants.iter().any(|v| {
                     v.fields
                         .iter()
-                        .any(|(_, ft)| self.ty_unsupported_in_chunk3_inner(ft, visited_s, visited_e))
+                        .any(|(_, ft)| self.ty_unsupported_in_chunk4_inner(ft, visited_s, visited_e))
                 })
             }
             Ty::Tuple(es) => es
                 .iter()
-                .any(|t| self.ty_unsupported_in_chunk3_inner(t, visited_s, visited_e)),
+                .any(|t| self.ty_unsupported_in_chunk4_inner(t, visited_s, visited_e)),
             Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::SliceMut(elem) => {
-                self.ty_unsupported_in_chunk3_inner(elem, visited_s, visited_e)
+                self.ty_unsupported_in_chunk4_inner(elem, visited_s, visited_e)
             }
             _ => false,
         }

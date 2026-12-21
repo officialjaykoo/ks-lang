@@ -1,4 +1,4 @@
-use ks_sema::{Builtin, CastKind, Ty};
+use ks_sema::{Builtin, CastKind, RcAccessKind, Ty};
 use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
 
 /// Index into `MirBody::locals`. `_0` is always the return place.
@@ -192,6 +192,16 @@ pub enum Rvalue {
         end: Option<Operand>,
     },
     Discriminant(Place),
+    BoxClosure {
+        closure_id: usize,
+        env: Operand,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum MirRcTarget {
+    Operand(Operand),
+    Place(Place),
 }
 
 #[derive(Debug, Clone)]
@@ -215,6 +225,43 @@ pub enum MirCallee {
     Fn(usize),
     ExternFn(usize),
     Builtin(Builtin),
+    BoxedFn(Operand),
+    GuardWithMut {
+        guard: Operand,
+        closure_id: usize,
+        env: Operand,
+    },
+    RcAccess {
+        rc: MirRcTarget,
+        kind: RcAccessKind,
+        closure_id: usize,
+        env: Operand,
+        inner_ty: Ty,
+    },
+    AddrAccess {
+        addr: Operand,
+        closure_id: usize,
+        env: Operand,
+        inner_ty: Ty,
+        option_enum_id: Option<usize>,
+    },
+    ThreadSpawn {
+        closure_id: usize,
+        env: Operand,
+        handle_struct_id: usize,
+        ret_ty: Ty,
+    },
+    ScopeSpawn {
+        scope: Place,
+        push_fn_id: usize,
+        closure_id: usize,
+        env: Operand,
+    },
+    TaskGroupSpawn {
+        group: Operand,
+        closure_id: usize,
+        env: Operand,
+    },
 }
 
 #[derive(Debug, Clone)]

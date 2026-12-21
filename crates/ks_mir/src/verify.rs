@@ -137,6 +137,9 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                         Rvalue::Ref { place, .. } | Rvalue::Discriminant(place) => {
                             check_place(&mut errors, bb, place);
                         }
+                        Rvalue::BoxClosure { env, .. } => {
+                            check_operand(&mut errors, bb, env);
+                        }
                         Rvalue::Aggregate { operands, .. } => {
                             for op in operands {
                                 check_operand(&mut errors, bb, op);
@@ -193,11 +196,41 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                 }
             }
             TerminatorKind::Call {
+                callee,
                 args,
                 destination,
                 target,
-                ..
             } => {
+                match callee {
+                    MirCallee::Fn(_) | MirCallee::ExternFn(_) | MirCallee::Builtin(_) => {}
+                    MirCallee::BoxedFn(op) => check_operand(&mut errors, bb, op),
+                    MirCallee::GuardWithMut { guard, env, .. } => {
+                        check_operand(&mut errors, bb, guard);
+                        check_operand(&mut errors, bb, env);
+                    }
+                    MirCallee::RcAccess { rc, env, .. } => {
+                        match rc {
+                            MirRcTarget::Operand(op) => check_operand(&mut errors, bb, op),
+                            MirRcTarget::Place(p) => check_place(&mut errors, bb, p),
+                        }
+                        check_operand(&mut errors, bb, env);
+                    }
+                    MirCallee::AddrAccess { addr, env, .. } => {
+                        check_operand(&mut errors, bb, addr);
+                        check_operand(&mut errors, bb, env);
+                    }
+                    MirCallee::ThreadSpawn { env, .. } => {
+                        check_operand(&mut errors, bb, env);
+                    }
+                    MirCallee::ScopeSpawn { scope, env, .. } => {
+                        check_place(&mut errors, bb, scope);
+                        check_operand(&mut errors, bb, env);
+                    }
+                    MirCallee::TaskGroupSpawn { group, env, .. } => {
+                        check_operand(&mut errors, bb, group);
+                        check_operand(&mut errors, bb, env);
+                    }
+                }
                 for a in args {
                     match a {
                         MirArg::Operand(op) => check_operand(&mut errors, bb, op),

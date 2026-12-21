@@ -280,6 +280,11 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                     format_place(out, p);
                     out.push(')');
                 }
+                Rvalue::BoxClosure { closure_id, env } => {
+                    let _ = write!(out, "box_closure#{closure_id}(");
+                    format_operand(out, env, hir);
+                    out.push(')');
+                }
             }
         }
         StatementKind::BindBorrow { local, place } => {
@@ -355,6 +360,79 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                 }
                 MirCallee::Builtin(b) => {
                     let _ = write!(out, "builtin::{b:?}(");
+                }
+                MirCallee::BoxedFn(op) => {
+                    out.push_str("boxed_fn(");
+                    format_operand(out, op, hir);
+                    out.push_str(")(");
+                }
+                MirCallee::GuardWithMut {
+                    guard,
+                    closure_id,
+                    env,
+                } => {
+                    let _ = write!(out, "guard_with_mut#{closure_id}(");
+                    format_operand(out, guard, hir);
+                    out.push_str(", ");
+                    format_operand(out, env, hir);
+                    out.push_str("; ");
+                }
+                MirCallee::RcAccess {
+                    rc,
+                    closure_id,
+                    env,
+                    ..
+                } => {
+                    let _ = write!(out, "rc_access#{closure_id}(");
+                    match rc {
+                        MirRcTarget::Operand(op) => format_operand(out, op, hir),
+                        MirRcTarget::Place(p) => format_place(out, p),
+                    }
+                    out.push_str(", ");
+                    format_operand(out, env, hir);
+                    out.push_str("; ");
+                }
+                MirCallee::AddrAccess {
+                    addr,
+                    closure_id,
+                    env,
+                    ..
+                } => {
+                    let _ = write!(out, "addr_access#{closure_id}(");
+                    format_operand(out, addr, hir);
+                    out.push_str(", ");
+                    format_operand(out, env, hir);
+                    out.push_str("; ");
+                }
+                MirCallee::ThreadSpawn {
+                    closure_id, env, ..
+                } => {
+                    let _ = write!(out, "thread_spawn#{closure_id}(");
+                    format_operand(out, env, hir);
+                    out.push_str("; ");
+                }
+                MirCallee::ScopeSpawn {
+                    scope,
+                    closure_id,
+                    env,
+                    ..
+                } => {
+                    let _ = write!(out, "scope_spawn#{closure_id}(");
+                    format_place(out, scope);
+                    out.push_str(", ");
+                    format_operand(out, env, hir);
+                    out.push_str("; ");
+                }
+                MirCallee::TaskGroupSpawn {
+                    group,
+                    closure_id,
+                    env,
+                } => {
+                    let _ = write!(out, "task_group_spawn#{closure_id}(");
+                    format_operand(out, group, hir);
+                    out.push_str(", ");
+                    format_operand(out, env, hir);
+                    out.push_str("; ");
                 }
             }
             for (i, a) in args.iter().enumerate() {

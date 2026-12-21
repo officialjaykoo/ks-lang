@@ -685,7 +685,7 @@ pub(super) fn emit_sync_fns<'ctx>(
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    fn emit_thread_trampoline(
+    pub(super) fn emit_thread_trampoline(
         &mut self,
         closure_id: usize,
         ret_ty: Option<&Ty>,
