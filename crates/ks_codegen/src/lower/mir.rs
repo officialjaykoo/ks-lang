@@ -270,7 +270,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         fn_val,
                     )?;
                 }
-                TerminatorKind::Drop { target, .. } => {
+                TerminatorKind::Drop { place, target } => {
+                    if self.hir.ty_needs_drop(&place.ty) {
+                        let (ptr, _) = self.mir_place_ptr(
+                            place,
+                            mir,
+                            &mir_locals,
+                            &borrow_ptr_slots,
+                            fn_val,
+                        )?;
+                        self.emit_drop_in_place(ptr, &place.ty)?;
+                    }
                     self.builder
                         .build_unconditional_branch(mir_bbs[target.0 as usize])
                         .map_err(b_err)?;
@@ -1272,6 +1282,38 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         let (ptr, _) =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(ptr, len).map_err(b_err)?;
+                    }
+                    if let Some(t) = target {
+                        self.builder
+                            .build_unconditional_branch(mir_bbs[t.0 as usize])
+                            .map_err(b_err)?;
+                    }
+                    Ok(())
+                }
+                Builtin::AllocCount | Builtin::DeallocCount => {
+                    let i64_t = self.ctx.i64_type();
+                    let global = if matches!(b, Builtin::AllocCount) {
+                        self.alloc_fns.alloc_calls
+                    } else {
+                        self.alloc_fns.dealloc_calls
+                    };
+                    let val: BasicValueEnum<'ctx> = if let Some(g) = global {
+                        let inst = self
+                            .builder
+                            .build_load(i64_t, g.as_pointer_value(), "acnt")
+                            .map_err(b_err)?;
+                        let iv = inst.as_instruction_value().unwrap();
+                        let _ = iv.set_alignment(8);
+                        iv.set_atomic_ordering(inkwell::AtomicOrdering::Acquire)
+                            .map_err(b_err)?;
+                        inst
+                    } else {
+                        i64_t.const_zero().into()
+                    };
+                    if let Some(dst) = destination {
+                        let (ptr, _) =
+                            self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                        self.builder.build_store(ptr, val).map_err(b_err)?;
                     }
                     if let Some(t) = target {
                         self.builder
