@@ -2,6 +2,12 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-21: Stage 4.2 — Image processing CLI filters, binary file I/O, float literal suffixes complete
+- **Float literal suffixes (`ks_syntax` + `ks_sema`):** Added Rust-style optional `_?(f32|f64)` suffixes on float literals across `lexer.rs`, `ast.rs`, `parser/{exprs,items}.rs`, `check/exprs.rs`, and `check/reference.rs` while preserving contextual inference when omitted.
+- **Binary file I/O (`ks_sema/src/std/core.ks`):** Added `BlockingIo.read_file_bytes(path) -> Result[Bytes, IoError]` and `write_file_bytes(path, Slice[u8]) -> Result[(), IoError]`.
+- **Image processing library & CLI (`examples/imgproc/imgproc.ks`, `examples/imgproc/main.ks`):** Pure-KS binary PPM (`P6`) decoder/encoder, `@soa type Pixel { r: f32, g: f32, b: f32 }`, `@fast_math` color filters (`grayscale`, `contrast`, `sepia`), and 2D `vector for` + `@fast_math` separable 5-tap Gaussian `blur` and 3×3 `sobel` edge detection.
+- **Verification:** Added `crates/ksc/tests/stage4_imgproc.rs` (scalar reference equivalence, `<4 x double>`/`<8 x double>` SIMD IR check, and `ks_imgproc.exe` PPM roundtrip across all 5 filters) and ran `.\scripts\verify.ps1 -Bench` (`0 failed, 0 warnings` across 68 suites + 17-bench `ir-ab.ps1 -Base pre-mir-baseline`).
+
 ## 2026-12-21: Stage 4.1 — JSON parser, MIR Direct State-Machine Jumps, SIMD UTF-8 complete
 - **MIR Direct State-Machine Jumps (`ks_mir/src/passes/state_machine.rs`):** Added first post-lowering MIR pass (`passes::run_passes`) recognizing pure `SwitchInt` dispatch chains over scalar or unit-`enum` locals and threading constant-state `Goto` transitions (including through empty trampoline blocks) directly to target arm blocks. Verified 0 central-switch back-edges in `crates/ksc/tests/state_machine_jumps.rs` and `stage4_json.rs`.
 - **SIMD UTF-8 Validation (`ks_sema/src/std/bytes_string.ks`):** Upgraded `__is_utf8_valid` from 8B SWAR to a 32-byte `Simd[u8, 32]` ASCII fast path + 16-byte Keiser-Lemire `table_lookup_16` (`pshufb`) non-ASCII validator with 3-byte boundary rewind and scalar tail. Verified across all chunk alignments and 9 invalid UTF-8 classes in `crates/ksc/tests/simd_utf8.rs`.

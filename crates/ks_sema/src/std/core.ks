@@ -255,6 +255,24 @@ impl Io for BlockingIo {
     }
 }
 
+impl BlockingIo {
+    pub fn write_file_bytes(self, path: Str, data: Slice[u8]) -> Result[(), IoError] {
+        let raw = __str_from_parts(__slice_ptr[u8](data), data.len())
+        if __io_write_file(path, raw) {
+            Ok(())
+        } else {
+            Err(IoError.Failed)
+        }
+    }
+
+    pub fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError] {
+        match __io_read_file(path) {
+            Ok(raw) => Ok(Bytes.from_slice(__slice_from_parts[u8](__str_ptr(raw), __str_len(raw)))),
+            Err(e) => Err(e),
+        }
+    }
+}
+
 pub enum Option[T] {
     Some(T),
     None,

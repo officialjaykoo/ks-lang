@@ -28,7 +28,7 @@ impl Parser {
                         } else if let TokenKind::IntLit(n, _) = self.peek().kind.clone() {
                             self.bump();
                             args.push(n.to_string());
-                        } else if let TokenKind::FloatLit(f) = self.peek().kind.clone() {
+                        } else if let TokenKind::FloatLit(f, _) = self.peek().kind.clone() {
                             self.bump();
                             args.push(f.to_string());
                         } else {
@@ -36,7 +36,7 @@ impl Parser {
                             if self.eat(&TokenKind::Eq) || self.eat(&TokenKind::Colon) {
                                 let neg = self.eat(&TokenKind::Minus);
                                 let val_str = match self.peek().kind.clone() {
-                                    TokenKind::FloatLit(f) => {
+                                    TokenKind::FloatLit(f, _) => {
                                         self.bump();
                                         if neg { format!("-{f}") } else { f.to_string() }
                                     }

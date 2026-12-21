@@ -849,10 +849,10 @@ impl Parser {
                     span: tok.span,
                 })
             }
-            TokenKind::FloatLit(v) => {
+            TokenKind::FloatLit(v, suffix) => {
                 self.bump();
                 Ok(Expr {
-                    kind: ExprKind::FloatLit(v),
+                    kind: ExprKind::FloatLit(v, suffix),
                     span: tok.span,
                 })
             }

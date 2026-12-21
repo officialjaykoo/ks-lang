@@ -19,11 +19,23 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ExprKind::IntLit(v, suffix) => {
                 self.check_int_lit(*v, suffix.as_deref(), expected, span)
             }
-            ExprKind::FloatLit(v) => {
-                let ty = if matches!(expected, Some(Ty::F32)) {
-                    Ty::F32
-                } else {
-                    Ty::F64
+            ExprKind::FloatLit(v, suffix) => {
+                let ty = match suffix.as_deref() {
+                    Some("f32") => Ty::F32,
+                    Some("f64") => Ty::F64,
+                    Some(other) => {
+                        return Err(err(
+                            format!("unknown float literal suffix `{other}` (expected `f32` or `f64`)"),
+                            span,
+                        ));
+                    }
+                    None => {
+                        if matches!(expected, Some(Ty::F32)) {
+                            Ty::F32
+                        } else {
+                            Ty::F64
+                        }
+                    }
                 };
                 Ok(HirExpr {
                     kind: HirExprKind::FloatLit(*v),

@@ -438,7 +438,7 @@ pub enum ParIter {
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     IntLit(u128, Option<String>),
-    FloatLit(f64),
+    FloatLit(f64, Option<String>),
     BoolLit(bool),
     StrLit(String),
     FStr(Vec<FStrPart>),

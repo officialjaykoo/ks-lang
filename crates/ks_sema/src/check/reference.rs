@@ -322,10 +322,10 @@ fn eval_ref_scalar(
         ExprKind::IntLit(v, suffix) if ty.is_int() => {
             return check_ref_int_lit(mono, *v, false, suffix.as_deref(), ty, expr.span);
         }
-        ExprKind::FloatLit(f) if *ty == Ty::F64 => {
+        ExprKind::FloatLit(f, suf) if *ty == Ty::F64 && suf.as_deref() != Some("f32") => {
             return Ok(HirRefVal::F64Bits(f.to_bits()));
         }
-        ExprKind::FloatLit(f) if *ty == Ty::F32 => {
+        ExprKind::FloatLit(f, suf) if *ty == Ty::F32 && suf.as_deref() != Some("f64") => {
             return Ok(HirRefVal::F32Bits((*f as f32).to_bits()));
         }
         ExprKind::Unary {
@@ -335,10 +335,10 @@ fn eval_ref_scalar(
             ExprKind::IntLit(v, suffix) if ty.is_int() => {
                 return check_ref_int_lit(mono, *v, true, suffix.as_deref(), ty, expr.span);
             }
-            ExprKind::FloatLit(f) if *ty == Ty::F64 => {
+            ExprKind::FloatLit(f, suf) if *ty == Ty::F64 && suf.as_deref() != Some("f32") => {
                 return Ok(HirRefVal::F64Bits((-*f).to_bits()));
             }
-            ExprKind::FloatLit(f) if *ty == Ty::F32 => {
+            ExprKind::FloatLit(f, suf) if *ty == Ty::F32 && suf.as_deref() != Some("f64") => {
                 return Ok(HirRefVal::F32Bits((-((*f) as f32)).to_bits()));
             }
             _ => {}

@@ -99,7 +99,7 @@ pub enum RawToken {
     False,
 
     // Literals
-    #[regex(r"[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?|[0-9][0-9_]*[eE][+-]?[0-9][0-9_]*", |lex| lex.slice().to_string())]
+    #[regex(r"([0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?|[0-9][0-9_]*[eE][+-]?[0-9][0-9_]*)(_?(f32|f64))?", |lex| lex.slice().to_string())]
     FloatLit(String),
 
     #[regex(r"0x[0-9a-fA-F_]+([a-z][a-z0-9]*)?|0b[01_]+([a-z][a-z0-9]*)?|[0-9][0-9_]*([a-z][a-z0-9]*)?", |lex| lex.slice().to_string())]
@@ -252,7 +252,7 @@ pub enum TokenKind {
     False,
 
     // Literals
-    FloatLit(f64),
+    FloatLit(f64, Option<String>),
     IntLit(u128, Option<String>),
     StrLit(String),
     FStrLit(String),
@@ -312,7 +312,7 @@ impl TokenKind {
             self,
             TokenKind::Ident(_)
                 | TokenKind::IntLit(_, _)
-                | TokenKind::FloatLit(_)
+                | TokenKind::FloatLit(_, _)
                 | TokenKind::StrLit(_)
                 | TokenKind::FStrLit(_)
                 | TokenKind::CharLit(_)
@@ -494,12 +494,19 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             RawToken::True => TokenKind::True,
             RawToken::False => TokenKind::False,
             RawToken::FloatLit(s) => {
-                let clean = s.replace('_', "");
+                let (num_part, suffix) = if let Some(stripped) = s.strip_suffix("f32") {
+                    (stripped, Some("f32".to_string()))
+                } else if let Some(stripped) = s.strip_suffix("f64") {
+                    (stripped, Some("f64".to_string()))
+                } else {
+                    (s.as_str(), None)
+                };
+                let clean = num_part.replace('_', "");
                 let val = clean.parse::<f64>().map_err(|e| LexError {
                     message: format!("invalid float literal `{s}`: {e}"),
                     span,
                 })?;
-                TokenKind::FloatLit(val)
+                TokenKind::FloatLit(val, suffix)
             }
             RawToken::IntLit(s) => parse_int_lit(&s, span)?,
             RawToken::StrLit(s) => TokenKind::StrLit(unescape_str(&s)),
