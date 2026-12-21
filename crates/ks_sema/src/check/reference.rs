@@ -242,6 +242,75 @@ fn eval_ref_case_expr(
     }
 }
 
+fn check_ref_int_lit(
+    mono: &MonoContext<'_>,
+    v: u128,
+    neg: bool,
+    suffix: Option<&str>,
+    ty: &Ty,
+    span: Span,
+) -> Result<HirRefVal, SemaError> {
+    if let Some(suf) = suffix {
+        let suf_ty = Ty::from_primitive_name(suf)
+            .filter(|t| t.is_int())
+            .ok_or_else(|| err(format!("unsupported integer suffix `{suf}`"), span))?;
+        if &suf_ty != ty {
+            return Err(err(
+                format!(
+                    "`@reference_case` argument type mismatch: expected `{}`, found `{suf}`",
+                    ty.display(&mono.structs, &mono.enums)
+                ),
+                span,
+            ));
+        }
+    }
+    if ty.is_signed_int() {
+        let max_mag: u128 = match ty {
+            Ty::I8 => i8::MAX as u128 + u128::from(neg),
+            Ty::I16 => i16::MAX as u128 + u128::from(neg),
+            Ty::I32 => i32::MAX as u128 + u128::from(neg),
+            Ty::I64 | Ty::Isize => i64::MAX as u128 + u128::from(neg),
+            Ty::I128 => i128::MAX as u128 + u128::from(neg),
+            _ => unreachable!(),
+        };
+        if v > max_mag {
+            let sign = if neg { "-" } else { "" };
+            return Err(err(
+                format!(
+                    "`@reference_case` integer literal `{sign}{v}` out of range for `{}`",
+                    ty.display(&mono.structs, &mono.enums)
+                ),
+                span,
+            ));
+        }
+        let val = if neg {
+            (v as i128).wrapping_neg()
+        } else {
+            v as i128
+        };
+        return Ok(HirRefVal::Int(val));
+    }
+    let max_u: u128 = match ty {
+        Ty::U8 => u8::MAX as u128,
+        Ty::U16 => u16::MAX as u128,
+        Ty::U32 => u32::MAX as u128,
+        Ty::U64 | Ty::Usize => u64::MAX as u128,
+        Ty::U128 => u128::MAX,
+        _ => unreachable!(),
+    };
+    if neg || v > max_u {
+        let sign = if neg { "-" } else { "" };
+        return Err(err(
+            format!(
+                "`@reference_case` integer literal `{sign}{v}` out of range for `{}`",
+                ty.display(&mono.structs, &mono.enums)
+            ),
+            span,
+        ));
+    }
+    Ok(HirRefVal::UInt(v))
+}
+
 fn eval_ref_scalar(
     mono: &mut MonoContext<'_>,
     mod_id: usize,
@@ -250,11 +319,8 @@ fn eval_ref_scalar(
 ) -> Result<HirRefVal, SemaError> {
     // Fast path for literals and negated literals (including `-0.0`, `i64::MIN`, etc.).
     match &expr.kind {
-        ExprKind::IntLit(v, _) if ty.is_signed_int() => {
-            return Ok(HirRefVal::Int(*v as i128));
-        }
-        ExprKind::IntLit(v, _) if ty.is_unsigned_int() => {
-            return Ok(HirRefVal::UInt(*v));
+        ExprKind::IntLit(v, suffix) if ty.is_int() => {
+            return check_ref_int_lit(mono, *v, false, suffix.as_deref(), ty, expr.span);
         }
         ExprKind::FloatLit(f) if *ty == Ty::F64 => {
             return Ok(HirRefVal::F64Bits(f.to_bits()));
@@ -266,8 +332,8 @@ fn eval_ref_scalar(
             op: UnaryOp::Neg,
             expr: inner,
         } => match &inner.kind {
-            ExprKind::IntLit(v, _) if ty.is_signed_int() => {
-                return Ok(HirRefVal::Int((*v as i128).wrapping_neg()));
+            ExprKind::IntLit(v, suffix) if ty.is_int() => {
+                return check_ref_int_lit(mono, *v, true, suffix.as_deref(), ty, expr.span);
             }
             ExprKind::FloatLit(f) if *ty == Ty::F64 => {
                 return Ok(HirRefVal::F64Bits((-*f).to_bits()));
