@@ -30,3 +30,8 @@
 *~
 .DS_Store
 Thumbs.db
+
+# Local scratch and A/B scripts
+/temp/
+/ir-ab.ps1
+/map-ab.ps1
