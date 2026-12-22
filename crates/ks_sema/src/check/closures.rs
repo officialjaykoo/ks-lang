@@ -934,11 +934,9 @@ fn collect_pattern_names(pat: &Pattern, bound: &mut HashSet<String>) {
         PatternKind::Ident(n) => {
             bound.insert(n.clone());
         }
-        PatternKind::Variant { bindings, .. } => {
-            for b in bindings {
-                if b != "_" {
-                    bound.insert(b.clone());
-                }
+        PatternKind::Variant { fields, .. } => {
+            for f in fields {
+                collect_pattern_names(&f.pattern, bound);
             }
         }
         PatternKind::Tuple(ps) => {

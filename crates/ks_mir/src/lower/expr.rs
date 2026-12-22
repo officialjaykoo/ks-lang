@@ -1302,16 +1302,22 @@ impl<'a> MirBuilder<'a> {
     }
 
     pub(super) fn materialize_place(&mut self, expr: &'a HirExpr) -> Result<Place, MirLowerError> {
+        self.try_materialize_place(expr)?
+            .ok_or_else(|| self.unsupported("diverging expression in place context"))
+    }
+
+    /// `None` if the control flow ends in `expr`.
+    pub(super) fn try_materialize_place(&mut self, expr: &'a HirExpr) -> Result<Option<Place>, MirLowerError> {
         if let HirExprKind::Place(p) = &expr.kind {
-            return self.lower_place(p);
+            return self.lower_place(p).map(Some);
         }
-        let op = self
-            .lower_expr(expr)?
-            .ok_or_else(|| self.unsupported("diverging expression in place context"))?;
+        let Some(op) = self.lower_expr(expr)? else {
+            return Ok(None);
+        };
         if let Operand::Move(ref p) | Operand::Copy(ref p) = op
             && p.projection.is_empty()
         {
-            return Ok(p.clone());
+            return Ok(Some(p.clone()));
         }
         let tmp = self.new_temp(expr.ty.clone(), expr.span);
         let dst = Place::from_local(tmp, expr.ty.clone());
@@ -1321,7 +1327,7 @@ impl<'a> MirBuilder<'a> {
             expr.span,
         );
         self.mark_temp_live(tmp, expr.span);
-        Ok(dst)
+        Ok(Some(dst))
     }
 }
 

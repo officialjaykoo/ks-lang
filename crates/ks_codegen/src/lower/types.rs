@@ -97,6 +97,7 @@ fn estimate_ty_bytes_inner(
     active_e: &mut Vec<usize>,
 ) -> u32 {
     match ty {
+        Ty::Never => unreachable!("sema gives a call that never returns another type"),
         Ty::Unit | Ty::Bool | Ty::I8 | Ty::U8 => 1,
         Ty::I16 | Ty::U16 => 2,
         Ty::I32 | Ty::U32 | Ty::F32 | Ty::Char => 4,
@@ -227,6 +228,7 @@ fn llvm_natural_align_inner(
     active_e: &mut Vec<usize>,
 ) -> u32 {
     match ty {
+        Ty::Never => unreachable!("sema gives a call that never returns another type"),
         Ty::Unit
         | Ty::Bool
         | Ty::I8
@@ -302,6 +304,7 @@ fn ty_abi_size_align_inner(
     active_e: &mut Vec<usize>,
 ) -> (u32, u32) {
     match ty {
+        Ty::Never => unreachable!("sema gives a call that never returns another type"),
         Ty::Unit
         | Ty::Bool
         | Ty::I8
@@ -394,6 +397,7 @@ fn ty_leaf_scalar_count_inner(
     active_e: &mut Vec<usize>,
 ) -> u32 {
     match ty {
+        Ty::Never => unreachable!("sema gives a call that never returns another type"),
         Ty::Unit
         | Ty::Bool
         | Ty::I8
@@ -508,6 +512,7 @@ pub(super) fn lower_basic_ty<'ctx>(
     enum_types: &[StructType<'ctx>],
 ) -> BasicTypeEnum<'ctx> {
     match ty {
+        Ty::Never => unreachable!("sema gives a call that never returns another type"),
         Ty::Unit | Ty::FnItem(_) | Ty::FnSig { .. } => ctx.i8_type().into(),
         Ty::Bool => ctx.bool_type().into(),
         Ty::I8 | Ty::U8 => ctx.i8_type().into(),

@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use ks_syntax::{Expr, MatchArm, Pattern, PatternKind, Span};
+use ks_syntax::{Expr, FieldPattern, MatchArm, Pattern, PatternKind, Span};
 
 use crate::hir::*;
 
@@ -91,7 +91,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             (scr, hir_arms, result_ty)
         };
 
-        check_exhaustiveness(&scr_ty, &hir_arms, &self.mono.enums, span)?;
+        self.check_exhaustiveness(&scr_ty, &hir_arms, span)?;
 
         Ok(HirExpr {
             kind: HirExprKind::Match {
@@ -114,13 +114,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let saved_moved = self.moved.clone();
         let saved_partial = self.partial_moved.clone();
         let mut merged_moved = saved_moved.clone();
-        let mut merged_partial: Option<Vec<std::collections::HashSet<Vec<usize>>>> = None;
+        let mut merged_partial: Option<Vec<HashSet<Vec<usize>>>> = None;
         let lock_if_binds = !pattern_owns && !self.mono.ty_is_copy(scr_ty);
 
         let mut hir_arms = Vec::with_capacity(arms.len());
         let mut result_ty: Option<Ty> = expected.cloned();
 
         for arm in arms {
+            if let Some((name, span)) = repeated_name(&arm.pattern, &mut HashSet::new()) {
+                return Err(err(format!("duplicate name `{name}` in pattern"), span));
+            }
             self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
             for i in 0..saved_partial.len() {
                 self.partial_moved[i] = saved_partial[i].clone();
@@ -293,8 +296,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 mod_name,
                 enum_name,
                 variant,
-                bindings,
+                fields: pats,
+                rest,
             } => {
+                if let Ty::Struct(sid) = *scr_ty {
+                    let module = if mod_name.is_none() { enum_name.as_deref() } else { None };
+                    return self.check_struct_pattern(sid, module, variant, pats, *rest, pattern_owns, pat);
+                }
                 let Ty::Enum(eid) = *scr_ty else {
                     return Err(err(
                         format!(
@@ -368,41 +376,218 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         })?;
                     (vi, vdef.fields.clone())
                 };
-                if bindings.len() != fields.len() {
+                if let Some(rest) = rest {
+                    let mut e = err(format!("`..` in a pattern for variant `{variant}`"), *rest);
+                    e.hint = Some("give every field of the variant a pattern; `_` ignores one".into());
+                    return Err(e);
+                }
+                if let Some(f) = pats.iter().find(|f| f.field.is_some()) {
+                    let mut e = err(format!("field name in a pattern for variant `{variant}`"), f.pattern.span);
+                    e.hint = Some("the fields of a variant are matched by position: write only the pattern".into());
+                    return Err(e);
+                }
+                if pats.len() != fields.len() {
                     return Err(err(
                         format!(
                             "variant `{variant}` has {} fields, pattern has {}",
                             fields.len(),
-                            bindings.len()
+                            pats.len()
                         ),
                         pat.span,
                     ));
                 }
-                let mut hir_bindings = Vec::with_capacity(bindings.len());
-                for (bname, (_, fty)) in bindings.iter().zip(fields.iter()) {
-                    if bname == "_" {
-                        if pattern_owns && self.mono.ty_needs_drop(fty) {
-                            let id = self.add_local_with_drop("_" .into(), fty.clone(), false, false, true);
-                            hir_bindings.push(Some(id));
-                        } else {
-                            hir_bindings.push(None);
-                        }
-                    } else {
-                        let id = if !pattern_owns && !self.mono.ty_is_copy(fty) {
-                            self.add_borrowed_local(bname.clone(), fty.clone())
-                        } else {
-                            let needs_drop = pattern_owns && self.mono.ty_needs_drop(fty);
-                            self.add_local_with_drop(bname.clone(), fty.clone(), false, false, needs_drop)
-                        };
-                        hir_bindings.push(Some(id));
-                    }
+                let fields_owned = self.pattern_splits(pat, scr_ty, pattern_owns)?;
+                let mut hir_fields = Vec::with_capacity(pats.len());
+                for (f, (_, fty)) in pats.iter().zip(fields.iter()) {
+                    hir_fields.push(self.check_pattern(&f.pattern, fty, fields_owned)?);
                 }
                 Ok(HirPattern::Variant {
                     enum_id: eid,
                     variant_idx: vidx,
-                    bindings: hir_bindings,
+                    fields: hir_fields,
                 })
             }
+        }
+    }
+
+    /// Whether the parts of a value matched by `pat` belong to the pattern. A type that implements
+    /// `Drop` stays whole, so nothing in it can be bound if the pattern owns the value.
+    fn pattern_splits(&self, pat: &Pattern, ty: &Ty, pattern_owns: bool) -> Result<bool, SemaError> {
+        if !pattern_owns || !self.mono.ty_has_own_drop(ty) {
+            return Ok(pattern_owns);
+        }
+        if pattern_has_bindings(pat) {
+            let mut e = err(
+                format!(
+                    "cannot move out of field of type `{}` because it implements `Drop`",
+                    ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                pat.span,
+            );
+            e.hint = Some("put the matched value in a local and only read the parts in the arms".into());
+            return Err(e);
+        }
+        Ok(false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_struct_pattern(
+        &mut self,
+        sid: usize,
+        module: Option<&str>,
+        name: &str,
+        pats: &[FieldPattern],
+        rest: Option<Span>,
+        pattern_owns: bool,
+        pat: &Pattern,
+    ) -> Result<HirPattern, SemaError> {
+        let (orig_mod, orig_name) = (self.mono.struct_origin[sid].0, self.mono.struct_origin[sid].1.clone());
+        let same_module = match module {
+            Some(m) => {
+                let found = self.mono.lookup_imported_mod(self.mod_id, m);
+                found.ok_or_else(|| err(format!("unknown module `{m}`"), pat.span))? == orig_mod
+            }
+            None => true,
+        };
+        if name != orig_name || !same_module {
+            return Err(err(format!("pattern `{name}` does not match scrutinee `{orig_name}`"), pat.span));
+        }
+        let fields = self.mono.structs[sid].fields.clone();
+        let mut given: Vec<Option<&Pattern>> = vec![None; fields.len()];
+        for f in pats {
+            let field = match (&f.field, &f.pattern.kind) {
+                (Some(field), _) | (None, PatternKind::Ident(field)) => field,
+                _ => {
+                    let mut e = err(format!("pattern for `{orig_name}` without a field name"), f.pattern.span);
+                    e.hint = Some("write `field: pattern`, or just `field` to bind the field to its own name".into());
+                    return Err(e);
+                }
+            };
+            self.check_field_visible(sid, field, f.pattern.span)?;
+            let Some(i) = fields.iter().position(|(n, _)| n == field) else {
+                return Err(err(format!("no field `{field}` on `{orig_name}`"), f.pattern.span));
+            };
+            if given[i].replace(&f.pattern).is_some() {
+                return Err(err(format!("duplicate field `{field}` in pattern"), f.pattern.span));
+            }
+        }
+        let left_out: Vec<String> = (fields.iter().zip(&given))
+            .filter(|(_, g)| g.is_none())
+            .map(|((n, _), _)| format!("`{n}`"))
+            .collect();
+        if rest.is_none() && !left_out.is_empty() {
+            let mut e = err(format!("pattern for `{orig_name}` leaves out {}", left_out.join(", ")), pat.span);
+            e.hint = Some("give every field a pattern, or end the pattern with `..`".into());
+            return Err(e);
+        }
+        let fields_owned = self.pattern_splits(pat, &Ty::Struct(sid), pattern_owns)?;
+        let ignored = Pattern { kind: PatternKind::Wildcard, span: pat.span };
+        let mut out = Vec::with_capacity(fields.len());
+        for (g, (_, fty)) in given.iter().zip(&fields) {
+            out.push(self.check_pattern(g.unwrap_or(&ignored), fty, fields_owned)?);
+        }
+        Ok(HirPattern::Struct(out))
+    }
+
+    /// SPEC §3: a non-exhaustive match is a compile error.
+    fn check_exhaustiveness(&self, scr_ty: &Ty, arms: &[HirMatchArm], span: Span) -> Result<(), SemaError> {
+        let rows: Vec<Vec<&HirPattern>> = arms.iter().map(|a| vec![&a.pattern]).collect();
+        let Some(missing) = self.uncovered(std::slice::from_ref(scr_ty), &rows) else {
+            return Ok(());
+        };
+        let message = match scr_ty {
+            Ty::Bool => "non-exhaustive `match` on `bool`".to_string(),
+            Ty::Enum(eid) => {
+                let edef = &self.mono.enums[*eid];
+                let seen = |vi: usize| {
+                    arms.iter()
+                        .any(|a| matches!(a.pattern, HirPattern::Variant { variant_idx, .. } if variant_idx == vi))
+                };
+                let unseen: Vec<&str> = (edef.variants.iter().enumerate())
+                    .filter(|(i, _)| !seen(*i))
+                    .map(|(_, v)| v.name.as_str())
+                    .collect();
+                let what = if unseen.is_empty() { format!("`{}`", missing[0]) } else { unseen.join(", ") };
+                format!("non-exhaustive `match` on `{}`: missing {what}", edef.name)
+            }
+            _ if missing[0] != "_" => format!("non-exhaustive `match`: missing `{}`", missing[0]),
+            _ => "non-exhaustive `match`: add a wildcard `_ => ...` arm".to_string(),
+        };
+        Err(err(message, span))
+    }
+
+    /// Values of the types `tys` that no row matches, written as one pattern for each column
+    /// (Maranget's matrix algorithm).
+    fn uncovered(&self, tys: &[Ty], rows: &[Vec<&HirPattern>]) -> Option<Vec<String>> {
+        let Some((first, rest)) = tys.split_first() else {
+            return rows.is_empty().then(Vec::new);
+        };
+        let is_wild = |p: &HirPattern| matches!(p, HirPattern::Wildcard | HirPattern::Bind(_));
+        // The rows that go on when the first column has the constructor whose fields `open` finds.
+        let wild = HirPattern::Wildcard;
+        let specialized = |subs: &[Ty], open: &dyn Fn(&HirPattern) -> bool| {
+            let mut next_tys = subs.to_vec();
+            next_tys.extend_from_slice(rest);
+            let mut next_rows = Vec::new();
+            for r in rows {
+                let mut row: Vec<&HirPattern> = match r[0] {
+                    p if is_wild(p) => vec![&wild; subs.len()],
+                    p if !open(p) => continue,
+                    HirPattern::Variant { fields, .. } | HirPattern::Tuple(fields) | HirPattern::Struct(fields) => {
+                        fields.iter().collect()
+                    }
+                    _ => Vec::new(),
+                };
+                row.extend_from_slice(&r[1..]);
+                next_rows.push(row);
+            }
+            let mut found = self.uncovered(&next_tys, &next_rows)?;
+            let tail = found.split_off(subs.len());
+            Some((found, tail))
+        };
+        let join = |head: String, tail: Vec<String>| {
+            let mut all = vec![head];
+            all.extend(tail);
+            all
+        };
+        if rows.iter().all(|r| is_wild(r[0])) {
+            return specialized(&[], &|_| true).map(|(_, tail)| join("_".into(), tail));
+        }
+        match first {
+            Ty::Bool => [true, false].into_iter().find_map(|b| {
+                specialized(&[], &|p| matches!(p, HirPattern::BoolLit(v) if *v == b))
+                    .map(|(_, tail)| join(b.to_string(), tail))
+            }),
+            Ty::Enum(eid) => {
+                let edef = &self.mono.enums[*eid];
+                edef.variants.iter().enumerate().find_map(|(vi, v)| {
+                    let subs: Vec<Ty> = v.fields.iter().map(|(_, t)| t.clone()).collect();
+                    let is_it = |p: &HirPattern| matches!(p, HirPattern::Variant { variant_idx, .. } if *variant_idx == vi);
+                    specialized(&subs, &is_it).map(|(subs, tail)| {
+                        let mut head = v.name.clone();
+                        if prelude_variant(&v.name).is_none_or(|(item, _)| edef.lang != Some(item)) {
+                            head = format!("{}.{head}", self.mono.enum_origin[*eid].1);
+                        }
+                        if !subs.is_empty() {
+                            head = format!("{head}({})", subs.join(", "));
+                        }
+                        join(head, tail)
+                    })
+                })
+            }
+            Ty::Tuple(subs) => {
+                specialized(subs, &|_| true).map(|(subs, tail)| join(format!("({})", subs.join(", ")), tail))
+            }
+            Ty::Struct(sid) => {
+                let fields = &self.mono.structs[*sid].fields;
+                let subs: Vec<Ty> = fields.iter().map(|(_, t)| t.clone()).collect();
+                specialized(&subs, &|_| true).map(|(subs, tail)| {
+                    let named: Vec<String> = (fields.iter().zip(subs)).map(|((n, _), s)| format!("{n}: {s}")).collect();
+                    join(format!("{}({})", self.mono.struct_origin[*sid].1, named.join(", ")), tail)
+                })
+            }
+            // No list of literals covers the other types.
+            _ => specialized(&[], &|_| false).map(|(_, tail)| join("_".into(), tail)),
         }
     }
 }
@@ -410,170 +595,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 fn pattern_has_bindings(pat: &Pattern) -> bool {
     match &pat.kind {
         PatternKind::Ident(_) => true,
-        PatternKind::Variant { bindings, .. } => bindings.iter().any(|b| b != "_"),
+        PatternKind::Variant { fields, .. } => fields.iter().any(|f| pattern_has_bindings(&f.pattern)),
         PatternKind::Tuple(sub) => sub.iter().any(pattern_has_bindings),
         _ => false,
     }
 }
 
-fn is_irrefutable(pat: &HirPattern) -> bool {
-    match pat {
-        HirPattern::Wildcard | HirPattern::Bind(_) => true,
-        HirPattern::Tuple(sub) => sub.iter().all(is_irrefutable),
-        _ => false,
-    }
-}
-
-/// Maranget-style pattern exhaustiveness check (SPEC §3: non-exhaustive match is a compile error).
-fn check_exhaustiveness(
-    scr_ty: &Ty,
-    arms: &[HirMatchArm],
-    enums: &[HirEnum],
-    span: Span,
-) -> Result<(), SemaError> {
-    let pats: Vec<&HirPattern> = arms.iter().map(|a| &a.pattern).collect();
-    if is_exhaustive_ty(scr_ty, &pats, enums) {
-        return Ok(());
-    }
-
-    match scr_ty {
-        Ty::Bool => Err(err("non-exhaustive `match` on `bool`", span)),
-        Ty::Enum(eid) => {
-            let edef = &enums[*eid];
-            let mut covered = vec![false; edef.variants.len()];
-            for p in &pats {
-                if let HirPattern::Variant { variant_idx, .. } = p {
-                    covered[*variant_idx] = true;
-                }
-            }
-            let missing: Vec<&str> = edef
-                .variants
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !covered[*i])
-                .map(|(_, v)| v.name.as_str())
-                .collect();
-            Err(err(
-                format!(
-                    "non-exhaustive `match` on `{}`: missing {}",
-                    edef.name,
-                    missing.join(", ")
-                ),
-                span,
-            ))
-        }
-        _ => Err(err(
-            "non-exhaustive `match`: add a wildcard `_ => ...` arm",
-            span,
-        )),
-    }
-}
-
-fn is_exhaustive_ty(ty: &Ty, pats: &[&HirPattern], enums: &[HirEnum]) -> bool {
-    if pats.iter().any(|p| is_irrefutable(p)) {
-        return true;
-    }
-    match ty {
-        Ty::Bool => {
-            let has_true = pats.iter().any(|p| matches!(p, HirPattern::BoolLit(true)));
-            let has_false = pats.iter().any(|p| matches!(p, HirPattern::BoolLit(false)));
-            has_true && has_false
-        }
-        Ty::Enum(eid) => {
-            let edef = &enums[*eid];
-            let mut covered = vec![false; edef.variants.len()];
-            for p in pats {
-                if let HirPattern::Variant { variant_idx, .. } = p {
-                    covered[*variant_idx] = true;
-                }
-            }
-            covered.into_iter().all(|c| c)
-        }
-        Ty::Tuple(elem_tys) => {
-            let rows: Vec<Vec<&HirPattern>> = pats
-                .iter()
-                .filter_map(|p| match p {
-                    HirPattern::Tuple(sub) if sub.len() == elem_tys.len() => {
-                        Some(sub.iter().collect())
-                    }
-                    _ => None,
-                })
-                .collect();
-            is_exhaustive_matrix(elem_tys, &rows, enums)
-        }
-        _ => false,
-    }
-}
-
-fn is_exhaustive_matrix(tys: &[Ty], rows: &[Vec<&HirPattern>], enums: &[HirEnum]) -> bool {
-    if rows.is_empty() {
-        return false;
-    }
-    if tys.is_empty() {
-        return true;
-    }
-    let first_ty = &tys[0];
-    let rest_tys = &tys[1..];
-
-    // If all rows have an irrefutable first column, check the remaining columns directly.
-    if rows.iter().all(|r| is_irrefutable(r[0])) {
-        let rest_rows: Vec<Vec<&HirPattern>> = rows.iter().map(|r| r[1..].to_vec()).collect();
-        return is_exhaustive_matrix(rest_tys, &rest_rows, enums);
-    }
-
-    match first_ty {
-        Ty::Bool => [true, false].iter().all(|&b| {
-            let specialized: Vec<Vec<&HirPattern>> = rows
-                .iter()
-                .filter(|r| matches!(r[0], HirPattern::BoolLit(v) if *v == b) || is_irrefutable(r[0]))
-                .map(|r| r[1..].to_vec())
-                .collect();
-            is_exhaustive_matrix(rest_tys, &specialized, enums)
-        }),
-        Ty::Enum(eid) => (0..enums[*eid].variants.len()).all(|vidx| {
-            let specialized: Vec<Vec<&HirPattern>> = rows
-                .iter()
-                .filter(|r| {
-                    matches!(r[0], HirPattern::Variant { variant_idx, .. } if *variant_idx == vidx)
-                        || is_irrefutable(r[0])
-                })
-                .map(|r| r[1..].to_vec())
-                .collect();
-            is_exhaustive_matrix(rest_tys, &specialized, enums)
-        }),
-        Ty::Tuple(sub_tys) => {
-            let mut flat_tys = Vec::with_capacity(sub_tys.len() + rest_tys.len());
-            flat_tys.extend_from_slice(sub_tys);
-            flat_tys.extend_from_slice(rest_tys);
-            let wild = HirPattern::Wildcard;
-            let flat_rows: Vec<Vec<&HirPattern>> = rows
-                .iter()
-                .filter_map(|r| {
-                    let mut row = Vec::with_capacity(sub_tys.len() + rest_tys.len());
-                    match r[0] {
-                        HirPattern::Tuple(sub) if sub.len() == sub_tys.len() => {
-                            row.extend(sub.iter());
-                        }
-                        p if is_irrefutable(p) => {
-                            for _ in 0..sub_tys.len() {
-                                row.push(&wild);
-                            }
-                        }
-                        _ => return None,
-                    }
-                    row.extend_from_slice(&r[1..]);
-                    Some(row)
-                })
-                .collect();
-            is_exhaustive_matrix(&flat_tys, &flat_rows, enums)
-        }
-        _ => {
-            let default_rows: Vec<Vec<&HirPattern>> = rows
-                .iter()
-                .filter(|r| is_irrefutable(r[0]))
-                .map(|r| r[1..].to_vec())
-                .collect();
-            is_exhaustive_matrix(rest_tys, &default_rows, enums)
-        }
+/// A name bound twice in one pattern.
+fn repeated_name<'p>(pat: &'p Pattern, seen: &mut HashSet<&'p str>) -> Option<(&'p str, Span)> {
+    match &pat.kind {
+        PatternKind::Ident(n) => (!seen.insert(n)).then_some((n, pat.span)),
+        PatternKind::Variant { fields, .. } => fields.iter().find_map(|f| repeated_name(&f.pattern, seen)),
+        PatternKind::Tuple(sub) => sub.iter().find_map(|p| repeated_name(p, seen)),
+        _ => None,
     }
 }

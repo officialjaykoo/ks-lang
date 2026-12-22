@@ -88,9 +88,19 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
                 local_id,
             });
         }
+        let never = ret_ty == Ty::Never;
+        let ret_ty = if never { Ty::Unit } else { ret_ty };
         let body = checker
             .check_block(task.body.block(), Some(&ret_ty))
             .map_err(|e| to_mod_err(task_mod, e))?;
+        if never && !super::stmts::hir_block_diverges(&body) {
+            let mut e = err(
+                format!("function `{}` returns `Never`, but its end can be reached", task.body.name()),
+                task.body.block().span,
+            );
+            e.hint = Some("end it with a call that never returns, `assert(false)` or a `loop` without `break`".into());
+            return Err(to_mod_err(task_mod, e));
+        }
         if body.ty != ret_ty {
             return Err(to_mod_err(
                 task_mod,

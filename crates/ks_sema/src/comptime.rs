@@ -1014,7 +1014,7 @@ fn match_pattern(pat: &HirPattern, val: &ComptimeVal, locals: &mut Vec<ComptimeV
         (
             HirPattern::Variant {
                 variant_idx,
-                bindings,
+                fields: ps,
                 ..
             },
             ComptimeVal::Enum {
@@ -1022,15 +1022,14 @@ fn match_pattern(pat: &HirPattern, val: &ComptimeVal, locals: &mut Vec<ComptimeV
                 fields,
                 ..
             },
-        ) if variant_idx == vv => {
-            for (b, f) in bindings.iter().zip(fields.iter()) {
-                if let Some(lid) = b {
-                    ComptimeEval::ensure_local(locals, *lid);
-                    locals[*lid] = f.clone();
-                }
-            }
-            true
-        }
+        ) if variant_idx == vv => ps
+            .iter()
+            .zip(fields.iter())
+            .all(|(p, v)| match_pattern(p, v, locals)),
+        (HirPattern::Struct(ps), ComptimeVal::Struct { fields, .. }) => ps
+            .iter()
+            .zip(fields.iter())
+            .all(|(p, v)| match_pattern(p, v, locals)),
         _ => false,
     }
 }

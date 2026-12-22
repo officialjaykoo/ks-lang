@@ -368,13 +368,23 @@ pub enum PatternKind {
     IntLit(i64),
     BoolLit(bool),
     CharLit(char),
+    /// `Shape.Circle(r)`, `Some(x)` or, on a struct, `Point(x: a, ..)`: the types tell them apart.
     Variant {
         mod_name: Option<String>,
         enum_name: Option<String>,
         variant: String,
-        bindings: Vec<String>,
+        fields: Vec<FieldPattern>,
+        /// Where `..` leaves out the other fields of a struct.
+        rest: Option<Span>,
     },
     Tuple(Vec<Pattern>),
+}
+
+/// `pattern` or `field: pattern`.
+#[derive(Debug, Clone)]
+pub struct FieldPattern {
+    pub field: Option<String>,
+    pub pattern: Pattern,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

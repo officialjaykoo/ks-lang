@@ -1464,7 +1464,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         pattern: HirPattern::Variant {
                             enum_id: opt_eid,
                             variant_idx: 0,
-                            bindings: vec![Some(item_local)],
+                            fields: vec![HirPattern::Bind(item_local)],
                         },
                         body: HirExpr {
                             kind: HirExprKind::Block(hir_body),
@@ -1477,7 +1477,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         pattern: HirPattern::Variant {
                             enum_id: opt_eid,
                             variant_idx: 1,
-                            bindings: Vec::new(),
+                            fields: Vec::new(),
                         },
                         body: HirExpr {
                             kind: HirExprKind::Break {
@@ -1627,7 +1627,7 @@ pub(super) fn hir_block_diverges(b: &HirBlock) -> bool {
     b.stmts.iter().any(hir_stmt_diverges)
 }
 
-fn hir_stmt_diverges(s: &HirStmt) -> bool {
+pub(super) fn hir_stmt_diverges(s: &HirStmt) -> bool {
     match s {
         HirStmt::Expr(e) => hir_expr_diverges(e),
         HirStmt::Loop { breaks, .. } => !breaks,
@@ -1639,7 +1639,11 @@ pub(super) fn hir_expr_diverges(e: &HirExpr) -> bool {
     match &e.kind {
         HirExprKind::Return { .. }
         | HirExprKind::Break { .. }
-        | HirExprKind::Continue { .. } => true,
+        | HirExprKind::Continue { .. }
+        | HirExprKind::Call { callee: HirCallee::Builtin(Builtin::Abort), .. } => true,
+        HirExprKind::Match { scrutinee, arms } => {
+            hir_expr_diverges(scrutinee) || arms.iter().all(|a| hir_expr_diverges(&a.body))
+        }
         HirExprKind::Block(b) | HirExprKind::Relaxed(b) => hir_block_diverges(b),
         HirExprKind::If {
             then_block,

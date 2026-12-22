@@ -7,6 +7,9 @@ pub use crate::lang::{BuiltinType, LangItem, LangKind, TypeFlags};
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
     Unit,
+    /// Only the return type of a function that never returns, and of the calls to it until
+    /// `check_expr` gives them the type their place needs.
+    Never,
     Bool,
     Char,
     I8,
@@ -200,6 +203,7 @@ impl Ty {
         }
         match self {
             Ty::Unit => "()".into(),
+            Ty::Never => "Never".into(),
             Ty::Struct(id) => structs[*id].name.clone(),
             Ty::Enum(id) => enums[*id].name.clone(),
             Ty::Tuple(elems) => {
@@ -837,9 +841,11 @@ pub enum HirPattern {
     Variant {
         enum_id: usize,
         variant_idx: usize,
-        bindings: Vec<Option<usize>>,
+        fields: Vec<HirPattern>,
     },
     Tuple(Vec<HirPattern>),
+    /// One pattern for each field, in declaration order.
+    Struct(Vec<HirPattern>),
 }
 
 #[derive(Debug, Clone)]

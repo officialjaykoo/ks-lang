@@ -21,6 +21,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_returned_place(expr, ty, *mutable);
         }
         let e = self.check_expr_value(expr, expected)?;
+        if ends_here(&e) {
+            return Ok(never_as(e, expected.cloned().unwrap_or(Ty::Unit)));
+        }
         Ok(self.call_place(expr, e))
     }
 
@@ -740,6 +743,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
+                if self.mono.fn_sigs[fid].ret_ty == Ty::Never {
+                    let mut e = err(format!("`{fn_name}` never returns, so it is no function value"), span);
+                    e.hint = Some("call it in a closure".into());
+                    return Err(e);
+                }
                 if let ty @ Ty::CapturePtr { .. } = &self.mono.fn_sigs[fid].ret_ty {
                     let ty = ty.display(&self.mono.structs, &self.mono.enums);
                     return Err(err(
@@ -1162,6 +1170,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let expected_ret = self.ret_ty.clone();
+        if expected_ret == Ty::Never {
+            return Err(err("`return` in a function that returns `Never`", span));
+        }
         let hv = match val {
             Some(e) => {
                 let he = self.check_expr(e, Some(&expected_ret))?;
@@ -1415,4 +1426,32 @@ fn hir_expr_is_pure_const(e: &HirExpr) -> bool {
         HirExprKind::Cast { expr, .. } => hir_expr_is_pure_const(expr),
         _ => false,
     }
+}
+
+/// A call that does not come back: to a function that returns `Never`, `assert(false)`, an abort.
+fn ends_here(e: &HirExpr) -> bool {
+    match &e.kind {
+        HirExprKind::Call { callee: HirCallee::Builtin(Builtin::Abort), .. } => true,
+        HirExprKind::Call { callee: HirCallee::Builtin(Builtin::Assert), args, .. } => {
+            matches!(args.first(), Some(HirArg::Value(HirExpr { kind: HirExprKind::BoolLit(false), .. })))
+        }
+        _ => e.ty == Ty::Never,
+    }
+}
+
+/// `call`, which does not come back, as an expression of type `ty`. The abort behind it tells
+/// later passes that the control flow ends here.
+fn never_as(mut call: HirExpr, ty: Ty) -> HirExpr {
+    let span = call.span;
+    call.ty = Ty::Unit;
+    let mut stmts = vec![HirStmt::Expr(call)];
+    if !super::stmts::hir_stmt_diverges(&stmts[0]) {
+        stmts.push(HirStmt::Expr(HirExpr {
+            kind: HirExprKind::Call { callee: HirCallee::Builtin(Builtin::Abort), args: Vec::new() },
+            ty: Ty::Unit,
+            span,
+        }));
+    }
+    let block = HirBlock { stmts, tail: None, ty: ty.clone(), partial_drops: Vec::new() };
+    HirExpr { kind: HirExprKind::Block(block), ty, span }
 }

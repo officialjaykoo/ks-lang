@@ -480,6 +480,7 @@ impl<'ctx> DebugContext<'ctx> {
 
         let di_ty: LLVMMetadataRef = unsafe {
             match ty {
+                Ty::Never => unreachable!("sema gives a call that never returns another type"),
                 Ty::I8 => self.basic_type("i8", 8, DW_ATE_SIGNED),
                 Ty::I16 => self.basic_type("i16", 16, DW_ATE_SIGNED),
                 Ty::I32 => self.basic_type("i32", 32, DW_ATE_SIGNED),

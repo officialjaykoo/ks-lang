@@ -529,7 +529,17 @@ fn variant_pat(enum_name: &str, vname: &str, bindings: Vec<String>, span: Span) 
             mod_name: None,
             enum_name: Some(enum_name.to_string()),
             variant: vname.to_string(),
-            bindings,
+            fields: bindings
+                .into_iter()
+                .map(|b| ks_syntax::FieldPattern {
+                    field: None,
+                    pattern: Pattern {
+                        kind: if b == "_" { PatternKind::Wildcard } else { PatternKind::Ident(b) },
+                        span,
+                    },
+                })
+                .collect(),
+            rest: None,
         },
         span,
     }

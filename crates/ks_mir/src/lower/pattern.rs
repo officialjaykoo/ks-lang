@@ -1,4 +1,4 @@
-use ks_sema::{HirExpr, HirMatchArm, HirPattern, Ty};
+use ks_sema::{HirExpr, HirExprKind, HirMatchArm, HirPattern, Ty};
 use ks_syntax::Span;
 
 use crate::ir::*;
@@ -13,7 +13,18 @@ impl<'a> MirBuilder<'a> {
         res_ty: &Ty,
         span: Span,
     ) -> Result<Option<Operand>, MirLowerError> {
-        let scr_place = self.materialize_place(scrutinee)?;
+        let Some(mut scr_place) = self.try_materialize_place(scrutinee)? else {
+            return Ok(None);
+        };
+        // The fields of an `@soa` element lie apart, so patterns look at a copy of its bits.
+        if let HirExprKind::Place(p) = &scrutinee.kind
+            && self.is_soa_element(p)
+            && arms.iter().any(|a| matches!(a.pattern, HirPattern::Struct(_)))
+        {
+            let copy = Place::from_local(self.new_raw_temp(scrutinee.ty.clone(), span), scrutinee.ty.clone());
+            self.push_stmt(StatementKind::Assign(copy.clone(), Rvalue::Use(Operand::Copy(scr_place))), span);
+            scr_place = copy;
+        }
         let merge_bb = self.new_block(false);
         let res_place = if *res_ty != Ty::Unit {
             let tmp = self.new_temp(res_ty.clone(), span);
@@ -94,6 +105,8 @@ impl<'a> MirBuilder<'a> {
         })
     }
 
+    /// Goes to `match_bb` with everything bound if the value matches, else to `fail_bb`. All tests
+    /// come before the first binding, so a value that fails halfway is still whole for the next arm.
     fn lower_pattern_test(
         &mut self,
         pat: &HirPattern,
@@ -103,202 +116,151 @@ impl<'a> MirBuilder<'a> {
         cold_hint: Option<BasicBlockId>,
         span: Span,
     ) -> Result<(), MirLowerError> {
-        let mut cold_targets = Vec::new();
-        if let Some(cb) = cold_hint {
-            cold_targets.push(cb);
+        let mut tests = Vec::new();
+        self.pattern_tests(pat, place, &mut tests)?;
+        let bind_bb = if tests.is_empty() || !pattern_binds(pat) { None } else { Some(self.new_block(false)) };
+        let count = tests.len();
+        for (i, (tested, value)) in tests.into_iter().enumerate() {
+            let is_last = i + 1 == count;
+            let pass_bb = if is_last { bind_bb.unwrap_or(match_bb) } else { self.new_block(false) };
+            let cold_targets = if cold_hint == Some(fail_bb) {
+                vec![fail_bb]
+            } else if is_last && cold_hint == Some(match_bb) {
+                vec![pass_bb]
+            } else {
+                Vec::new()
+            };
+            let discr = if let Ty::Enum(_) = tested.ty {
+                let tag = Place::from_local(self.new_raw_temp(Ty::I32, span), Ty::I32);
+                self.push_stmt(StatementKind::Assign(tag.clone(), Rvalue::Discriminant(tested)), span);
+                tag
+            } else {
+                tested
+            };
+            self.terminate(
+                TerminatorKind::SwitchInt {
+                    discr: Operand::Copy(discr),
+                    targets: vec![(value, pass_bb)],
+                    otherwise: fail_bb,
+                    cold_targets,
+                },
+                span,
+            );
+            self.cur_bb = pass_bb;
         }
+        if count == 0 || bind_bb.is_some() {
+            let splits = self.pattern_moves_drop(pat, &place.ty);
+            if splits && place.projection.is_empty() {
+                // The bindings own the parts now.
+                self.set_drop_flag(place.local, false, span);
+            }
+            self.bind_pattern(pat, place, splits, span);
+            self.terminate(TerminatorKind::Goto { target: match_bb }, span);
+        }
+        Ok(())
+    }
+
+    /// The places to compare and the value (for an enum: the variant) each must have, outer before
+    /// inner.
+    fn pattern_tests(
+        &self,
+        pat: &HirPattern,
+        place: &Place,
+        out: &mut Vec<(Place, u128)>,
+    ) -> Result<(), MirLowerError> {
         match pat {
-            HirPattern::Wildcard => {
-                self.terminate(TerminatorKind::Goto { target: match_bb }, span);
-                Ok(())
-            }
-            HirPattern::Bind(local_id) => {
-                let mid = self.mir_local(*local_id);
-                let dst_ty = self.locals[mid.0 as usize].ty.clone();
-                let dst_owns = self.locals[mid.0 as usize].needs_drop;
-                let dst = Place::from_local(mid, dst_ty);
-                let op = if dst_owns {
-                    if place.projection.is_empty() {
-                        self.set_drop_flag(place.local, false, span);
-                    }
-                    Operand::Move(place.clone())
-                } else {
-                    Operand::Copy(place.clone())
-                };
-                self.push_stmt(StatementKind::Assign(dst, Rvalue::Use(op)), span);
-                if dst_owns {
-                    self.set_drop_flag(mid, true, span);
-                    if let Some(frame) = self.scope_stack.last_mut() {
-                        frame.cleanups.push(MirCleanup::DropLocal(*local_id, mid));
-                    }
-                }
-                self.terminate(TerminatorKind::Goto { target: match_bb }, span);
-                Ok(())
-            }
-            HirPattern::BoolLit(b) => {
-                let target_val = u128::from(*b);
-                self.terminate(
-                    TerminatorKind::SwitchInt {
-                        discr: Operand::Copy(place.clone()),
-                        targets: vec![(target_val, match_bb)],
-                        otherwise: fail_bb,
-                        cold_targets,
-                    },
-                    span,
-                );
-                Ok(())
-            }
+            HirPattern::Wildcard | HirPattern::Bind(_) => {}
+            HirPattern::BoolLit(b) => out.push((place.clone(), u128::from(*b))),
             HirPattern::IntLit(n) => {
-                let val_u128 = match place.ty.int_bits() {
+                let value = match place.ty.int_bits() {
                     Some(8) => (*n as u8) as u128,
                     Some(16) => (*n as u16) as u128,
                     Some(32) => (*n as u32) as u128,
                     Some(128) if place.ty.is_signed_int() => (*n as i128) as u128,
                     _ => (*n as u64) as u128,
                 };
-                self.terminate(
-                    TerminatorKind::SwitchInt {
-                        discr: Operand::Copy(place.clone()),
-                        targets: vec![(val_u128, match_bb)],
-                        otherwise: fail_bb,
-                        cold_targets,
-                    },
-                    span,
-                );
-                Ok(())
+                out.push((place.clone(), value));
             }
-            HirPattern::CharLit(ch) => {
-                self.terminate(
-                    TerminatorKind::SwitchInt {
-                        discr: Operand::Copy(place.clone()),
-                        targets: vec![(*ch as u128, match_bb)],
-                        otherwise: fail_bb,
-                        cold_targets,
-                    },
-                    span,
-                );
-                Ok(())
+            HirPattern::CharLit(ch) => out.push((place.clone(), *ch as u128)),
+            HirPattern::Variant { variant_idx, .. } => out.push((place.clone(), *variant_idx as u128)),
+            HirPattern::Tuple(_) if !matches!(place.ty, Ty::Tuple(_)) => {
+                return Err(self.unsupported("Tuple pattern on non-Tuple scrutinee"));
             }
-            HirPattern::Variant {
-                enum_id,
-                variant_idx,
-                bindings,
-            } => {
-                let tag_tmp = self.new_raw_temp(Ty::I32, span);
-                let tag_place = Place::from_local(tag_tmp, Ty::I32);
-                self.push_stmt(
-                    StatementKind::Assign(tag_place.clone(), Rvalue::Discriminant(place.clone())),
-                    span,
-                );
-                let bind_bb = self.new_block(false);
-                let mut v_cold = Vec::new();
-                if cold_hint == Some(match_bb) {
-                    v_cold.push(bind_bb);
-                } else if cold_hint == Some(fail_bb) {
-                    v_cold.push(fail_bb);
-                }
-                self.terminate(
-                    TerminatorKind::SwitchInt {
-                        discr: Operand::Copy(tag_place),
-                        targets: vec![(*variant_idx as u128, bind_bb)],
-                        otherwise: fail_bb,
-                        cold_targets: v_cold,
-                    },
-                    span,
-                );
-                self.cur_bb = bind_bb;
-                let vfields = &self.hir.enums[*enum_id].variants[*variant_idx].fields;
-                let any_drop_moved = bindings.iter().enumerate().any(|(fi, b)| {
-                    b.is_some_and(|hid| {
-                        let decl = &self.locals[self.mir_local(hid).0 as usize];
-                        decl.needs_drop
-                            || (decl.name.as_deref() == Some("__for_item")
-                                && self.hir.ty_needs_drop(&vfields[fi].1))
-                    })
-                });
-                if any_drop_moved && place.projection.is_empty() {
-                    // Scrutinee payload moved into owned bindings: clear scrutinee drop flag so
-                    // bound fields are dropped by the arm bindings (and any unbound drop fields below).
-                    self.set_drop_flag(place.local, false, span);
-                }
-                for (fi, bind_opt) in bindings.iter().enumerate() {
-                    let fty = vfields[fi].1.clone();
-                    let mut src = place.clone();
-                    src.projection.push(PlaceElem::Downcast(*variant_idx));
-                    src.projection.push(PlaceElem::Field(fi));
-                    src.ty = fty.clone();
-                    if let Some(hid) = bind_opt {
-                        let mid = self.mir_local(*hid);
-                        let dst_owns = self.locals[mid.0 as usize].needs_drop;
-                        let dst = Place::from_local(mid, fty.clone());
-                        let op = if dst_owns {
-                            Operand::Move(src)
-                        } else {
-                            Operand::Copy(src)
-                        };
-                        self.push_stmt(StatementKind::Assign(dst, Rvalue::Use(op)), span);
-                        if dst_owns {
-                            self.set_drop_flag(mid, true, span);
-                            if let Some(frame) = self.scope_stack.last_mut() {
-                                frame.cleanups.push(MirCleanup::DropLocal(*hid, mid));
-                            }
-                        }
-                    } else if any_drop_moved && self.hir.ty_needs_drop(&fty) {
-                        // Drop unbound drop-requiring sibling field when scrutinee flag was cleared.
-                        self.emit_drop_place_uncond(src, span);
-                    }
-                }
-                self.terminate(TerminatorKind::Goto { target: match_bb }, span);
-                Ok(())
+            HirPattern::Tuple(_) | HirPattern::Struct(_) => {}
+        }
+        for (sub, sub_place) in self.sub_patterns(pat, place) {
+            self.pattern_tests(sub, &sub_place, out)?;
+        }
+        Ok(())
+    }
+
+    fn sub_patterns<'p>(&self, pat: &'p HirPattern, place: &Place) -> Vec<(&'p HirPattern, Place)> {
+        let part = |elems: &[PlaceElem], ty: &Ty| {
+            let mut p = place.clone();
+            p.projection.extend(elems.iter().cloned());
+            p.ty = ty.clone();
+            p
+        };
+        match (pat, &place.ty) {
+            (HirPattern::Variant { enum_id, variant_idx, fields }, _) => {
+                let tys = &self.hir.enums[*enum_id].variants[*variant_idx].fields;
+                (fields.iter().zip(tys).enumerate())
+                    .map(|(i, (f, (_, ty)))| (f, part(&[PlaceElem::Downcast(*variant_idx), PlaceElem::Field(i)], ty)))
+                    .collect()
             }
-            HirPattern::Tuple(sub_pats) => {
-                let Ty::Tuple(elem_tys) = &place.ty else {
-                    return Err(self.unsupported("Tuple pattern on non-Tuple scrutinee"));
-                };
-                if sub_pats.is_empty() {
-                    self.terminate(TerminatorKind::Goto { target: match_bb }, span);
-                    return Ok(());
-                }
-                let any_drop_moved = sub_pats.iter().any(|sp| self.pattern_moves_drop(sp));
-                if any_drop_moved && place.projection.is_empty() {
-                    self.set_drop_flag(place.local, false, span);
-                }
-                for (i, sub) in sub_pats.iter().enumerate() {
-                    let is_last = i + 1 == sub_pats.len();
-                    let next_step_bb = if is_last { match_bb } else { self.new_block(false) };
-                    let mut elem_place = place.clone();
-                    elem_place.projection.push(PlaceElem::TupleIndex(i));
-                    elem_place.ty = elem_tys[i].clone();
-                    if any_drop_moved
-                        && matches!(sub, HirPattern::Wildcard)
-                        && self.hir.ty_needs_drop(&elem_tys[i])
-                    {
-                        self.emit_drop_place_uncond(elem_place, span);
-                        self.terminate(TerminatorKind::Goto { target: next_step_bb }, span);
-                    } else {
-                        self.lower_pattern_test(sub, &elem_place, next_step_bb, fail_bb, None, span)?;
-                    }
-                    if !is_last {
-                        self.cur_bb = next_step_bb;
-                    }
-                }
-                Ok(())
-            }
+            (HirPattern::Struct(fields), Ty::Struct(sid)) => (fields.iter().zip(&self.hir.structs[*sid].fields).enumerate())
+                .map(|(i, (f, (_, ty)))| (f, part(&[PlaceElem::Field(i)], ty)))
+                .collect(),
+            (HirPattern::Tuple(subs), Ty::Tuple(tys)) => (subs.iter().zip(tys).enumerate())
+                .map(|(i, (s, ty))| (s, part(&[PlaceElem::TupleIndex(i)], ty)))
+                .collect(),
+            _ => Vec::new(),
         }
     }
 
-    fn pattern_moves_drop(&self, pat: &HirPattern) -> bool {
-        match pat {
-            HirPattern::Bind(hid) => self.locals[self.mir_local(*hid).0 as usize].needs_drop,
-            HirPattern::Variant { bindings, .. } => bindings
-                .iter()
-                .any(|b| b.is_some_and(|hid| self.locals[self.mir_local(hid).0 as usize].needs_drop)),
-            HirPattern::Tuple(sub_pats) => sub_pats.iter().any(|sp| self.pattern_moves_drop(sp)),
-            HirPattern::Wildcard
-            | HirPattern::BoolLit(_)
-            | HirPattern::IntLit(_)
-            | HirPattern::CharLit(_) => false,
+    /// Binds the names of a pattern that matched. If the value is split up (`splits`), what the
+    /// pattern does not take is dropped.
+    fn bind_pattern(&mut self, pat: &HirPattern, place: &Place, splits: bool, span: Span) {
+        if let HirPattern::Bind(local_id) = pat {
+            let mid = self.mir_local(*local_id);
+            let dst_owns = self.locals[mid.0 as usize].needs_drop;
+            let dst = Place::from_local(mid, self.locals[mid.0 as usize].ty.clone());
+            let op = if dst_owns { Operand::Move(place.clone()) } else { Operand::Copy(place.clone()) };
+            self.push_stmt(StatementKind::Assign(dst, Rvalue::Use(op)), span);
+            if dst_owns {
+                self.set_drop_flag(mid, true, span);
+                if let Some(frame) = self.scope_stack.last_mut() {
+                    frame.cleanups.push(MirCleanup::DropLocal(*local_id, mid));
+                }
+            }
+            return;
         }
+        // Sema binds nothing inside a value whose type implements `Drop`.
+        if splits && (matches!(pat, HirPattern::Wildcard) || self.has_own_drop(&place.ty)) {
+            self.emit_drop_place_uncond(place.clone(), span);
+            return;
+        }
+        for (sub, sub_place) in self.sub_patterns(pat, place) {
+            self.bind_pattern(sub, &sub_place, splits, span);
+        }
+    }
+
+    fn has_own_drop(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Struct(id) => self.hir.struct_drops.get(*id).is_some_and(|d| d.is_some()),
+            Ty::Enum(id) => self.hir.enum_drops.get(*id).is_some_and(|d| d.is_some()),
+            _ => false,
+        }
+    }
+
+    /// Whether the pattern takes a part that needs dropping out of a value of type `ty`.
+    fn pattern_moves_drop(&self, pat: &HirPattern, ty: &Ty) -> bool {
+        if let HirPattern::Bind(hid) = pat {
+            let decl = &self.locals[self.mir_local(*hid).0 as usize];
+            return decl.needs_drop || (decl.name.as_deref() == Some("__for_item") && self.hir.ty_needs_drop(ty));
+        }
+        let place = Place::from_local(RETURN_PLACE, ty.clone());
+        self.sub_patterns(pat, &place).iter().any(|(sub, part)| self.pattern_moves_drop(sub, &part.ty))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -316,7 +278,9 @@ impl<'a> MirBuilder<'a> {
         let Ty::Enum(src_enum_id) = inner.ty else {
             return Err(self.unsupported("`?` on non-enum expression"));
         };
-        let src_place = self.materialize_place(inner)?;
+        let Some(src_place) = self.try_materialize_place(inner)? else {
+            return Ok(None);
+        };
         let tag_tmp = self.new_raw_temp(Ty::I32, span);
         let tag_place = Place::from_local(tag_tmp, Ty::I32);
         self.push_stmt(
@@ -419,5 +383,15 @@ impl<'a> MirBuilder<'a> {
 
         self.cur_bb = cont_bb;
         Ok(Some(out_op))
+    }
+}
+
+fn pattern_binds(pat: &HirPattern) -> bool {
+    match pat {
+        HirPattern::Bind(_) => true,
+        HirPattern::Variant { fields: subs, .. } | HirPattern::Tuple(subs) | HirPattern::Struct(subs) => {
+            subs.iter().any(pattern_binds)
+        }
+        _ => false,
     }
 }

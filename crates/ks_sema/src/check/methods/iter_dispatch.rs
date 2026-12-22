@@ -47,7 +47,7 @@ impl<'a> MonoContext<'a> {
             params.push((p.conv, ty));
         }
         let ret_ty = match &def.ret_ty {
-            Some(t) => self.resolve_type(mod_id, t, &subst)?,
+            Some(t) => self.resolve_ret_type(mod_id, t, &subst)?,
             None => Ty::Unit,
         };
         if mod_id != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {
@@ -184,7 +184,7 @@ impl<'a> MonoContext<'a> {
             params.push((p.conv, ty));
         }
         let ret_ty = match &m.def.ret_ty {
-            Some(t) => self.resolve_type(impl_mod, t, &subst)?,
+            Some(t) => self.resolve_ret_type(impl_mod, t, &subst)?,
             None => Ty::Unit,
         };
         let ret_ty = place_ret_ty(ret_ty, m.def.ret_place);

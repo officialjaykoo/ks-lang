@@ -34,7 +34,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Call-site marks | `f(x, &y, move z)` | A mutated argument shows `&`; a moved argument shows `move` |
 | Struct | `type Point { x: f32, y: f32 }` | The compiler reorders fields; `@c` fixes C order |
 | Enum | `enum Shape { Circle(r: f32), Rect(w: f32, h: f32) }` | Tagged union carrying data; variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) except prelude `Some`, `None`, `Ok`, `Err` |
-| Match | `match s { Shape.Circle(r) => ..., Shape.Rect(w, h) => ... }` | A non-exhaustive match is a compile error; user enum variants must be qualified |
+| Match | `match s { Shape.Circle(r) => ..., Shape.Rect(w, h) => ... }` | A non-exhaustive match is a compile error; user enum variants must be qualified. Patterns nest: `Some((1, Shape.Circle(r)))`. A struct pattern names its fields, `Point(x: 0, y)` (`y` alone binds the field to its own name), and lists all of them or ends with `..`. A pattern that owns the matched value cannot bind parts of a type that implements `Drop` |
 | Trait | `trait Hash { fn hash(self) -> u64 }` / `impl Hash for Point { ... }` | No inheritance |
 | Generics | `fn max[T: Ord](a: T, b: T) -> T` | Monomorphized, zero runtime cost |
 | Loops | `for i in 0..n`, `while c { }`, `loop { }` | `0..n` is half-open |
@@ -95,9 +95,12 @@ stmt        = ( "let" | "var" ) pattern [ ":" type ] "=" expr
             | "while" expr block | "region" ident block | "task_group" ident block
             | "defer" ( block | stmt ) | "errdefer" block | expr ;
 expr        = "if" expr block [ "else" ( block | expr ) ]
-            | "match" expr "{" { arm } "}" | "loop" block | "unsafe" block | "comptime" block
+            | "match" expr "{" { mpattern "=>" expr "," } "}" | "loop" block | "unsafe" block | "comptime" block
             | "cancel_shield" block | "timeout" "(" expr ")" block | "select" "{" { arm } "}"
             | closure | "return" [ expr ] | "break" [ expr ] | "continue" | binary ;
+mpattern    = "_" | ident | [ "-" ] int | char | "true" | "false" | "(" mpattern { "," mpattern } ")"
+            | path [ "(" [ fpattern { "," fpattern } ] [ ".." ] ")" ] ;
+fpattern    = [ ident ":" ] mpattern ;
 closure     = "fn" [ "[" capture { "," capture } "]" ] "(" [ cparam { "," cparam } ] ")"
               ( "=>" expr | block ) ;
 capture     = ( "&" | "move" ) ident ;
@@ -141,6 +144,7 @@ fn main() -> Result[(), Error] {
   - Integers: `i8 i16 i32 i64 i128`, `u8 u16 u32 u64 u128`, `isize usize` (indexes and lengths are `usize`). Integer literals take their type from context (as in Rust: `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal.
   - Floats: `f32 f64` (optional `_?(f32|f64)` literal suffixes; unsuffixed literals infer from context and default to `f64`; fast math is enabled only via `@fast_math`; `sort` / `sort_unstable` use IEEE `totalOrder` matching Rust's `f64::total_cmp`: `-0.0` before `+0.0`, `NaN` ordered by sign and payload).
   - Other primitives: `bool`, `char` (one Unicode scalar, 4 bytes), and the unit type `()`.
+  - `Never` is only the return type of a function that never returns: the compiler rejects one whose end can be reached, and one with a `return`. A call to it fits where any type is expected, and so does `assert(false)`: `match o { Some(x) => x, None => assert(false) }`. No value, field, parameter or type argument has type `Never`, and such a function is no function value.
 - **Compound value types:** `Array[T, N]` (fixed array with `comptime N`, using generic notation to avoid semicolons; `Copy` if `T` is `Copy`; literal syntax `[a, b, c]`, fill syntax `Array.filled(x)` with `N` taken from the type, no `[x; n]` syntax) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
 - **`Copy`, `Copyable`, and `Drop`:** `Copy` is the implicit bit-copy marker for small types (primitives, `Array[T, N]` of `Copy` elements, tuples of `Copy` elements, and small structs with no heap ownership). Everything else moves. Explicit deep copy uses `.copy()` from the `Copyable` trait; there is no `Clone`. A `Drop` type cannot be `Copy`.
 - **Standard containers:** `List[T]` (including `extend_from_slice(Slice[T])` for `Copyable` `T`, which reserves once and bulk-copies via `memcpy` for plain-data `Copy` `T`, and `sort`/`sort_unstable`/`sort_by`/`sort_by_key`, where `sort_by_key` sorts small `Copy` types `<= 16` B directly and caches the key once per element for wider/non-`Copy` types and `@soa List[T]`), `Map[K, V]`, `Box[T]`, `Rc[T]`, `Arc[T]`, `Pool[T]`, `Option[T]`, `Result[T, E]`.

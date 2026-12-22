@@ -123,11 +123,25 @@ impl Parser {
                         });
                     }
                 };
-                let mut bindings = Vec::new();
+                let mut fields = Vec::new();
+                let mut rest = None;
                 if self.eat(&TokenKind::LParen) {
                     while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
-                        let (b, _) = self.expect_ident()?;
-                        bindings.push(b);
+                        if self.peek().kind == TokenKind::DotDot {
+                            rest = Some(self.bump().span);
+                            break;
+                        }
+                        let field = if matches!(self.peek().kind, TokenKind::Ident(_))
+                            && self.peek_at(1).kind == TokenKind::Colon
+                        {
+                            let (name, _) = self.expect_ident()?;
+                            self.bump();
+                            Some(name)
+                        } else {
+                            None
+                        };
+                        let pattern = self.parse_pattern()?;
+                        fields.push(FieldPattern { field, pattern });
                         if !self.eat(&TokenKind::Comma) {
                             break;
                         }
@@ -139,7 +153,8 @@ impl Parser {
                         mod_name,
                         enum_name,
                         variant,
-                        bindings,
+                        fields,
+                        rest,
                     },
                     span: tok.span.merge(end),
                 })

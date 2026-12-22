@@ -278,6 +278,7 @@ impl<'a> MonoContext<'a> {
         }
         match ty {
             Ty::Unit => "unit".into(),
+            Ty::Never => "never".into(),
             Ty::Struct(id) => self.structs[*id].name.clone(),
             Ty::Enum(id) => self.enums[*id].name.clone(),
             Ty::Tuple(elems) => {
@@ -325,6 +326,19 @@ impl<'a> MonoContext<'a> {
         } else {
             let m = self.mod_scopes[mod_id].name.replace('.', "_");
             format!("{m}__{name}")
+        }
+    }
+
+    /// The return type of a function, the one place where `Never` may stand.
+    pub(super) fn resolve_ret_type(
+        &mut self,
+        from_mod: usize,
+        ty: &TypeExpr,
+        subst: &HashMap<String, Ty>,
+    ) -> Result<Ty, SemaError> {
+        match &ty.kind {
+            TypeExprKind::Named { qualifier: None, name, args } if name == "Never" && args.is_empty() => Ok(Ty::Never),
+            _ => self.resolve_type(from_mod, ty, subst),
         }
     }
 
@@ -400,6 +414,11 @@ impl<'a> MonoContext<'a> {
                 if qualifier.is_none() {
                     if let Some(prim) = Ty::from_primitive_name(name) {
                         return Ok(prim);
+                    }
+                    if name == "Never" {
+                        let mut e = err("`Never` is not the type of a value", ty.span);
+                        e.hint = Some("only a KS function that never returns can have it, as its return type".into());
+                        return Err(e);
                     }
                     let builtin = BuiltinType::parse(name);
                     if matches!(builtin, Some(BuiltinType::Slice | BuiltinType::SliceMut)) {
@@ -903,7 +922,7 @@ impl<'a> MonoContext<'a> {
             params.push((p.conv, ty));
         }
         let ret_ty = match &def.ret_ty {
-            Some(t) => self.resolve_type(mod_id, t, &subst)?,
+            Some(t) => self.resolve_ret_type(mod_id, t, &subst)?,
             None => Ty::Unit,
         };
         if mod_id != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {
@@ -1199,7 +1218,7 @@ impl<'a> MonoContext<'a> {
             params.push((p.conv, ty));
         }
         let ret_ty = match &def.ret_ty {
-            Some(t) => self.resolve_type(mod_id, t, &subst)?,
+            Some(t) => self.resolve_ret_type(mod_id, t, &subst)?,
             None => Ty::Unit,
         };
         if mod_id != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {
@@ -1337,7 +1356,7 @@ impl<'a> MonoContext<'a> {
             params.push((p.conv, ty));
         }
         let ret_ty = match &m.def.ret_ty {
-            Some(t) => self.resolve_type(impl_mod, t, &subst)?,
+            Some(t) => self.resolve_ret_type(impl_mod, t, &subst)?,
             None => Ty::Unit,
         };
         if impl_mod != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {

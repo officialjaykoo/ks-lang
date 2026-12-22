@@ -1041,8 +1041,7 @@ impl<'c, 'h> Builder<'c, 'h> {
 fn collect_bindings(pat: &HirPattern, out: &mut Vec<usize>) {
     match pat {
         HirPattern::Bind(id) => out.push(*id),
-        HirPattern::Variant { bindings, .. } => out.extend(bindings.iter().flatten()),
-        HirPattern::Tuple(pats) => pats.iter().for_each(|p| collect_bindings(p, out)),
+        HirPattern::Variant { fields: pats, .. } | HirPattern::Tuple(pats) | HirPattern::Struct(pats) => pats.iter().for_each(|p| collect_bindings(p, out)),
         HirPattern::Wildcard
         | HirPattern::IntLit(_)
         | HirPattern::BoolLit(_)

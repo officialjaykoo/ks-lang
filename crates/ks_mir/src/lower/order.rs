@@ -206,7 +206,7 @@ impl<'a> MirBuilder<'a> {
                 })
     }
 
-    fn is_soa_element(&self, place: &HirPlace) -> bool {
+    pub(super) fn is_soa_element(&self, place: &HirPlace) -> bool {
         matches!(&place.kind, HirPlaceKind::Index { base, .. }
             if matches!(base.ty, Ty::Struct(sid) if self.hir.structs[sid].soa_elem.is_some()))
     }

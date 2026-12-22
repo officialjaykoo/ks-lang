@@ -482,6 +482,7 @@ impl<'a> MonoContext<'a> {
             | Ty::F64
             | Ty::Simd { .. }
             | Ty::Mask { .. }
+            | Ty::Never
             | Ty::FnItem(_)
             | Ty::CFn { .. } => true,
             Ty::Ptr(_)
@@ -822,7 +823,7 @@ impl<'a> MonoContext<'a> {
             params.push((p.conv, ty));
         }
         let ret_ty = match ret_ast {
-            Some(t) => self.resolve_type(body_mod, t, &subst)?,
+            Some(t) => self.resolve_ret_type(body_mod, t, &subst)?,
             None => Ty::Unit,
         };
 
