@@ -18,11 +18,11 @@ fn __rc_alloc_size[T]() -> usize {
 // Single-threaded Rc[T] and RcWeak[T]
 // ---------------------------------------------------------------------------
 
-pub type Rc[T] {
+@lang(Rc, interior) pub type Rc[T] {
     ptr: usize,
 }
 
-pub type RcWeak[T] {
+@lang(RcWeak, interior) pub type RcWeak[T] {
     ptr: usize,
 }
 
@@ -212,11 +212,11 @@ impl[T] Drop for RcWeak[T] {
 // - Before drop/dealloc: Acquire fence
 // ---------------------------------------------------------------------------
 
-pub type Arc[T] {
+@lang(Arc, interior) pub type Arc[T] {
     ptr: usize,
 }
 
-pub type ArcWeak[T] {
+@lang(ArcWeak, interior) pub type ArcWeak[T] {
     ptr: usize,
 }
 

@@ -590,7 +590,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .build_extract_value(fat, 1, "lv.len")
                             .map_err(b_err)?
                     }
-                    Ty::Struct(sid) if self.hir.structs[*sid].name.starts_with("List__") => {
+                    Ty::Struct(sid) if self.hir.is_list(*sid) => {
                         let list_ty = self.struct_types[*sid];
                         let i64_t = self.ctx.i64_type();
                         let len_field = self

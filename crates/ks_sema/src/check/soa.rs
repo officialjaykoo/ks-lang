@@ -677,9 +677,8 @@ impl<'a> MonoContext<'a> {
                 }
             }
             "pop" => {
-                let opt_eid = self.instantiate_enum(
-                    PRELUDE_MOD,
-                    "Option",
+                let opt_eid = self.lang_enum(
+                    LangItem::Option,
                     vec![elem_ty.clone()],
                     span,
                 )?;
@@ -1234,6 +1233,9 @@ impl<'a> MonoContext<'a> {
         });
         self.functions.push(Some(hir_fn));
         self.fn_insts.insert(key, fn_id);
+        if method_name == "len" {
+            self.len_fns.insert(fn_id);
+        }
         Ok(Some((fn_id, has_self)))
     }
 
@@ -1242,11 +1244,11 @@ impl<'a> MonoContext<'a> {
         &mut self,
         list_sid: usize,
         elem_sid: usize,
-        trait_name: &str,
+        item: LangItem,
         method_name: &str,
         span: Span,
     ) -> Result<Option<(usize, bool)>, SemaError> {
-        let inst_key_name = format!("__soa_List__{trait_name}__{method_name}");
+        let inst_key_name = format!("__soa_List__{}__{method_name}", item.text());
         let key = (PRELUDE_MOD, inst_key_name.clone(), vec![Ty::Struct(elem_sid)]);
         if let Some(&id) = self.fn_insts.get(&key) {
             return Ok(Some((id, true)));
@@ -1260,8 +1262,8 @@ impl<'a> MonoContext<'a> {
         let elem_ty = Ty::Struct(elem_sid);
         let mangled_name = self.mangle_name(&inst_key_name, &[elem_ty.clone()]);
 
-        let hir_fn = match (trait_name, method_name) {
-            ("Drop", "drop") => {
+        let hir_fn = match (item, method_name) {
+            (LangItem::Drop, "drop") => {
                 // locals: 0=self, 1=idx
                 let locals = vec![
                     HirLocal {
@@ -1352,7 +1354,7 @@ impl<'a> MonoContext<'a> {
                     body: unit_block(body_stmts),
                 }
             }
-            ("Copyable", "copy") => {
+            (LangItem::Copyable, "copy") => {
                 // Only valid if all fields are Copy or Copyable
                 let with_cap_id = self
                     .instantiate_soa_list_method(list_sid, elem_sid, "with_capacity", span)?
@@ -1415,7 +1417,7 @@ impl<'a> MonoContext<'a> {
                             span,
                         )));
                     } else {
-                        let copy_trait = (PRELUDE_MOD, "Copyable".to_string());
+                        let copy_trait = self.lang_key(LangItem::Copyable);
                         let Some((cfid, true)) = self.instantiate_trait_method(
                             &copy_trait,
                             fty,

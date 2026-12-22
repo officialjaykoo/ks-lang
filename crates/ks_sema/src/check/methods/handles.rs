@@ -24,7 +24,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
-        let type_name = self.mono.struct_origin[sid].1.clone();
         let inner_ty = self.mono.struct_origin[sid].2[0].clone();
         let is_mut_op = matches!(method, "get_mut" | "make_mut");
         let lock_root = try_expr_root_local(base, self);
@@ -108,7 +107,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         let call_fid = self.mono.closures[cid].call_fn_id;
         let ret_t = self.mono.closures[cid].ret_ty.clone();
-        let tk = TargetKey::Named(PRELUDE_MOD, type_name);
+        let tk = TargetKey::from_ty(&rc_expr.ty, self.mono).expect("`Rc` and `Arc` are structs");
 
         let (kind, out_ty) = match method {
             "with_ref" => {
@@ -133,7 +132,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     .ok_or_else(|| err("missing __is_unique on Rc/Arc", span))?;
                 let opt_eid =
                     self.mono
-                        .instantiate_enum(PRELUDE_MOD, "Option", vec![ret_t.clone()], span)?;
+                        .lang_enum(LangItem::Option, vec![ret_t.clone()], span)?;
                 (
                     RcAccessKind::GetMut {
                         is_unique_fn,
@@ -143,7 +142,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 )
             }
             "make_mut" => {
-                let copy_trait = (PRELUDE_MOD, "Copyable".to_string());
+                let copy_trait = self.mono.lang_key(LangItem::Copyable);
                 if !self.mono.implements_trait(&copy_trait, &inner_ty) {
                     return Err(err(
                         format!(
@@ -239,7 +238,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 args[val_arg_idx].span,
             ));
         }
-        let tk = TargetKey::Named(PRELUDE_MOD, "Region".into());
+        let tk = self.mono.lang_target(LangItem::Region);
         let (fid, _) = self
             .mono
             .instantiate_inherent_method(
@@ -301,8 +300,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let id_probed = self.check_expr(&args[0].expr, None)?;
             match id_probed.ty {
                 Ty::Struct(id_sid)
-                    if self.mono.struct_origin[id_sid].0 == PRELUDE_MOD
-                        && self.mono.struct_origin[id_sid].1 == "RegionId"
+                    if self.mono.structs[id_sid].lang == Some(LangItem::RegionId)
                         && self.mono.struct_origin[id_sid].2.len() == 1 =>
                 {
                     self.mono.struct_origin[id_sid].2[0].clone()
@@ -315,7 +313,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
         };
-        let tk = TargetKey::Named(PRELUDE_MOD, "Region".into());
+        let tk = self.mono.lang_target(LangItem::Region);
         let (fid, _) = self
             .mono
             .instantiate_inherent_method(
@@ -367,9 +365,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.check_not_borrow_locked(self.capture_root(&place), base.span)?;
         }
         let inner_ty = self.mono.struct_origin[sid].2[0].clone();
-        let handle_sid = self.mono.instantiate_struct(
-            PRELUDE_MOD,
-            "Handle",
+        let handle_sid = self.mono.lang_struct(
+            LangItem::Handle,
             vec![inner_ty.clone()],
             args[0].span,
         )?;
@@ -386,7 +383,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let pool_expr = self.check_expr(base, None)?;
-        let tk = TargetKey::Named(PRELUDE_MOD, "Pool".into());
+        let tk = self.mono.lang_target(LangItem::Pool);
         let (slot_addr_fid, _) = self
             .mono
             .instantiate_inherent_method(
@@ -466,7 +463,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let ret_t = self.mono.closures[cid].ret_ty.clone();
         let opt_eid = self
             .mono
-            .instantiate_enum(PRELUDE_MOD, "Option", vec![ret_t], span)?;
+            .lang_enum(LangItem::Option, vec![ret_t], span)?;
         Ok(HirExpr {
             kind: HirExprKind::AddrAccess {
                 addr_expr: Box::new(addr_expr),

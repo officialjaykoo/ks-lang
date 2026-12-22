@@ -1,8 +1,8 @@
-pub trait Show {
+@lang(Show) pub trait Show {
     fn show(self, inout buf: String)
 }
 
-pub trait Debug {
+@lang(Debug) pub trait Debug {
     fn debug(self, inout buf: String)
 }
 

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use ks_syntax::{Module, Span};
 
-use crate::hir::Ty;
+use crate::hir::{BuiltinType, Ty};
 
 use super::mono::MonoContext;
 use super::{err, SemaError};
@@ -274,11 +274,10 @@ impl<'a> MonoContext<'a> {
         span: Span,
     ) -> Result<TargetKey, SemaError> {
         if qualifier.is_none() {
-            if name == "Slice" {
-                return Ok(TargetKey::Slice);
-            }
-            if name == "SliceMut" {
-                return Ok(TargetKey::SliceMut);
+            match BuiltinType::parse(name) {
+                Some(BuiltinType::Slice) => return Ok(TargetKey::Slice),
+                Some(BuiltinType::SliceMut) => return Ok(TargetKey::SliceMut),
+                _ => {}
             }
             if let Some(p) = Ty::from_primitive_name(name).and_then(|t| t.primitive_name()) {
                 return Ok(TargetKey::Primitive(p));

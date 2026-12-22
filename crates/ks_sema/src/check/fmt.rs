@@ -2,7 +2,7 @@ use ks_syntax::{ArgMark, CallArg, Expr, FStrPart, FmtAlign, Span};
 
 use crate::hir::*;
 
-use super::modules::{TargetKey, PRELUDE_MOD};
+use super::modules::PRELUDE_MOD;
 use super::moves::place_root_local;
 use super::{err, FnChecker, SemaError};
 
@@ -16,9 +16,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<HirExpr, SemaError> {
         let str_sid = self
             .mono
-            .instantiate_struct(PRELUDE_MOD, "String", Vec::new(), span)?;
+            .lang_struct(LangItem::String, Vec::new(), span)?;
         let string_ty = Ty::Struct(str_sid);
-        let tk = TargetKey::Named(PRELUDE_MOD, "String".into());
+        let tk = self.mono.lang_target(LangItem::String);
         let Some((with_cap_fid, false)) = self.mono.instantiate_inherent_method(
             PRELUDE_MOD,
             &tk,
@@ -158,7 +158,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         let str_sid = self
             .mono
-            .instantiate_struct(PRELUDE_MOD, "String", Vec::new(), span)?;
+            .lang_struct(LangItem::String, Vec::new(), span)?;
         if buf_place.ty != Ty::Struct(str_sid) {
             return Err(err(
                 format!(
@@ -193,7 +193,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if lit.is_empty() {
             return Ok(());
         }
-        let tk = TargetKey::Named(PRELUDE_MOD, "String".into());
+        let tk = self.mono.lang_target(LangItem::String);
         let Some((push_str_fid, true)) = self.mono.instantiate_inherent_method(
             PRELUDE_MOD,
             &tk,
@@ -229,7 +229,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         buf_place: &HirPlace,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        let tk = TargetKey::Named(PRELUDE_MOD, "String".into());
+        let tk = self.mono.lang_target(LangItem::String);
         let Some((byte_len_fid, true)) = self.mono.instantiate_inherent_method(
             PRELUDE_MOD,
             &tk,
@@ -550,12 +550,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Ok(());
         }
 
-        let (trait_name, method_name) = if debug {
-            ("Debug", "debug")
+        let (item, method_name) = if debug {
+            (LangItem::Debug, "debug")
         } else {
-            ("Show", "show")
+            (LangItem::Show, "show")
         };
-        let trait_key = (PRELUDE_MOD, trait_name.to_string());
+        let trait_name = item.text();
+        let trait_key = self.mono.lang_key(item);
         let Some((fid, true)) = self.mono.instantiate_trait_method(
             &trait_key,
             &val_ty,

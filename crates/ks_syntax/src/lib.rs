@@ -1,6 +1,7 @@
 //! Lexer, AST, and recursive-descent parser for KS-Lang.
 
 pub mod ast;
+pub mod attrs;
 pub mod diag;
 pub mod lexer;
 pub mod parser;

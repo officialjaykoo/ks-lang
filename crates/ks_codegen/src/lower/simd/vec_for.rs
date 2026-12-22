@@ -1680,7 +1680,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_int_value();
                 (dp, sl)
             }
-            Ty::Struct(sid) if self.hir.structs[*sid].name.starts_with("List__") => {
+            Ty::Struct(sid) if self.hir.is_list(*sid) => {
                 let list_ty = self.struct_types[*sid];
                 let ptr_t = self.ctx.ptr_type(AddressSpace::default());
                 let pf = self
@@ -2006,7 +2006,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .into_int_value();
                         (dp, sl)
                     }
-                    Ty::Struct(sid) if self.hir.structs[*sid].name.starts_with("List__") => {
+                    Ty::Struct(sid) if self.hir.is_list(*sid) => {
                         let list_ty = self.struct_types[*sid];
                         let pf = self
                             .builder

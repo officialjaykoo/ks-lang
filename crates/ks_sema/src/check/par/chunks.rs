@@ -2,7 +2,7 @@ use ks_syntax::{ArgMark, BinOp, CallArg, Expr, ExprKind, Span};
 
 use crate::hir::*;
 
-use crate::check::modules::{TargetKey, PRELUDE_MOD};
+use crate::check::modules::PRELUDE_MOD;
 use crate::check::{err, FnChecker, SemaError};
 
 /// Resolved mutable-chunk iteration mode for `par for`:
@@ -128,11 +128,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (e, sl)
             }
             Ty::Struct(sid)
-                if self.mono.struct_origin[*sid].0 == PRELUDE_MOD
-                    && self.mono.struct_origin[*sid].1 == "List" =>
+                if self.mono.structs[*sid].lang == Some(LangItem::List) =>
             {
                 let e = self.mono.struct_origin[*sid].2[0].clone();
-                let tk = TargetKey::Named(PRELUDE_MOD, "List".into());
+                let tk = self.mono.lang_target(LangItem::List);
                 let (sm_fid, _) = self
                     .mono
                     .instantiate_inherent_method(
@@ -332,11 +331,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     whole_slice(hoff, off_slice_ty.clone())
                 }
                 Ty::Struct(sid)
-                    if self.mono.struct_origin[*sid].0 == PRELUDE_MOD
-                        && self.mono.struct_origin[*sid].1 == "List"
+                    if self.mono.structs[*sid].lang == Some(LangItem::List)
                         && self.mono.struct_origin[*sid].2[0] == Ty::Usize =>
                 {
-                    let tk = TargetKey::Named(PRELUDE_MOD, "List".into());
+                    let tk = self.mono.lang_target(LangItem::List);
                     let (as_fid, _) = self
                         .mono
                         .instantiate_inherent_method(

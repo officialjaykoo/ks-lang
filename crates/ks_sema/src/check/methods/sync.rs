@@ -2,7 +2,7 @@ use ks_syntax::{CallArg, Expr, ExprKind, Span};
 
 use crate::hir::*;
 
-use crate::check::modules::{TargetKey, PRELUDE_MOD};
+use crate::check::modules::PRELUDE_MOD;
 use crate::check::moves::try_expr_root_local;
 use crate::check::{err, FnChecker, SemaError};
 
@@ -184,7 +184,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let lock_root = try_expr_root_local(base, self);
-        if method == "with_mut" && self.mono.struct_origin[sid].1 != "MutElem" {
+        if method == "with_mut" && self.mono.structs[sid].lang != Some(LangItem::MutElem) {
             if let Some(root_lid) = lock_root {
                 if !self.locals[root_lid].mutable {
                     return Err(err(
@@ -295,7 +295,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let scope_expr = self.check_expr(base, None)?;
-        let tk = TargetKey::Named(PRELUDE_MOD, "ThreadScope".into());
+        let tk = self.mono.lang_target(LangItem::ThreadScope);
         let (push_fn_id, _) = self
             .mono
             .instantiate_inherent_method(

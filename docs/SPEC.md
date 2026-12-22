@@ -224,7 +224,7 @@ The default is value semantics. There is no GC and no default reference counting
 | `par for` | Iterations run on the thread pool; writes are proven disjoint (or disjoint by construction via `xs.chunks_mut(n)` / `xs.split_at_offsets_mut(offsets)`). | Compile error (unprovable disjointness, shared mutation, aliasing chunked source) |
 | `@soa` | Struct-of-arrays storage for `List[T]` | Compile error if `T` cannot be split (e.g. `@c`) |
 | `@fast_math` | Allows FP reassociation and contraction in its scope | none; it only widens what is allowed |
-| `@inline` | The function is always inlined | Compile error if recursive |
+| `@inline` | The function is always inlined | Compile error if recursive. Not implemented yet: rejected as an unknown attribute (E0002) |
 | `@c` | C field order and C ABI layout | none |
 | `@cold`, `cold_path()`, `@align(N)` | Marks cold functions/paths (`cold noinline` / branch weights); power-of-two struct alignment (`1..=4096`, respected by `Rc`/`Arc`/`Region`/`__ks_alloc`) | Compile error if `N` is not a power of two in `1..=4096` |
 | `@multiversion(avx2, avx512)` | Emits baseline + per-ISA clones with CPUID+XGETBV runtime dispatch (x86-64) | Compile error on unknown/empty/duplicate targets, generic/`comptime`-param fn, or `@export` |

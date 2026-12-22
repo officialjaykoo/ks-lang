@@ -13,7 +13,7 @@ type RegionChunk {
     align: usize,
 }
 
-pub type Region {
+@lang(Region, second_class, region_ref) pub type Region {
     cur_ptr: usize,
     cur_off: usize,
     cur_cap: usize,
@@ -21,11 +21,11 @@ pub type Region {
     old_chunks: List[RegionChunk],
 }
 
-pub type RegionBox[T] {
+@lang(RegionBox, second_class, region_ref) pub type RegionBox[T] {
     ptr: usize,
 }
 
-pub type RegionId[T] {
+@lang(RegionId, region_ref) pub type RegionId[T] {
     ptr: usize,
 }
 

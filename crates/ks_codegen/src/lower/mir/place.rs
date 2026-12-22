@@ -131,7 +131,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         }
                         Ty::Struct(sid)
                             if self.hir.structs[*sid].soa_elem.is_none()
-                                && self.hir.structs[*sid].name.starts_with("List__") =>
+                                && self.hir.is_list(*sid) =>
                         {
                             let list_ty = self.struct_types[*sid];
                             let ptr_t = self.ctx.ptr_type(AddressSpace::default());

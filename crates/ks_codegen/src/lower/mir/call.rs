@@ -101,8 +101,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 }
 
-                let is_closure = self.hir.functions[*fid].name.starts_with("__closure_");
-                let callee_fv = if self.cur_mv_clone.is_some() && is_closure {
+                let is_closure = || self.hir.closures.iter().any(|c| c.call_fn_id == *fid);
+                let callee_fv = if self.cur_mv_clone.is_some() && is_closure() {
                     self.resolve_mv_helper(*fid)
                 } else {
                     self.fn_values[*fid]

@@ -4,7 +4,7 @@
 // `get` / `with_ref` / `with_mut`, O(1) free-list slot reuse, and 32-bit generation
 // counters on `Handle[T]` so stale handles are always detected safely.
 
-pub type Handle[T] {
+@lang(Handle) pub type Handle[T] {
     idx: u32,
     gen: u32,
 }
@@ -48,7 +48,7 @@ type PoolMeta {
     next_free: u32,
 }
 
-pub type Pool[T] {
+@lang(Pool, owns_memory) pub type Pool[T] {
     meta_ptr: usize,
     data_ptr: usize,
     len: usize,

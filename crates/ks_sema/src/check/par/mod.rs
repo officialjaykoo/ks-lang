@@ -67,7 +67,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.mono.uses_par_pool = true;
         let tg_sid = self
             .mono
-            .instantiate_struct(PRELUDE_MOD, "TaskGroup", Vec::new(), span)?;
+            .lang_struct(LangItem::TaskGroup, Vec::new(), span)?;
         let tg_ty = Ty::Struct(tg_sid);
 
         self.scopes.push(HashMap::new());
@@ -293,11 +293,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             (e, len_e)
                         }
                         Ty::Struct(sid)
-                            if self.mono.struct_origin[*sid].0 == PRELUDE_MOD
-                                && self.mono.struct_origin[*sid].1 == "List" =>
+                            if self.mono.structs[*sid].lang == Some(LangItem::List) =>
                         {
                             let e = self.mono.struct_origin[*sid].2[0].clone();
-                            let tk = super::modules::TargetKey::Named(PRELUDE_MOD, "List".into());
+                            let tk = self.mono.lang_target(LangItem::List);
                             let (len_fid, _) = self
                                 .mono
                                 .instantiate_inherent_method(
@@ -518,6 +517,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             is_soa: false,
             soa_elem: None,
             align: None,
+            lang: None,
+            flags: TypeFlags::default(),
         });
         self.mono
             .struct_origin
@@ -575,8 +576,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             Ty::Array { elem, .. } if c.written => Some((**elem).clone()),
             Ty::Struct(sid)
                 if c.written
-                    && self.mono.struct_origin[*sid].0 == PRELUDE_MOD
-                    && self.mono.struct_origin[*sid].1 == "List" =>
+                    && self.mono.structs[*sid].lang == Some(LangItem::List) =>
             {
                 Some(self.mono.struct_origin[*sid].2[0].clone())
             }
@@ -956,7 +956,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             } else {
                 // `List[T]` via `Index.index`
-                let idx_trait = (PRELUDE_MOD, "Index".to_string());
+                let idx_trait = child.mono.lang_key(LangItem::Index);
                 let (idx_fid, _) = child
                     .mono
                     .instantiate_trait_method(&idx_trait, &src_ty, "index", Vec::new(), span)?

@@ -1,10 +1,10 @@
-pub trait Iter {
+@lang(Iter) pub trait Iter {
     type Item
     fn next(inout self) -> Option[Item]
 }
 
 // Second-class mutable element handle yielded by `iter_mut()`.
-pub type MutElem[T] {
+@lang(MutElem, second_class) pub type MutElem[T] {
     ptr: *T,
 }
 
@@ -25,7 +25,7 @@ impl[T: Copyable] MutElem[T] {
 }
 
 // Second-class borrowed slice iterator.
-pub type SliceIter[T] {
+@lang(SliceIter, second_class) pub type SliceIter[T] {
     ptr: *T,
     idx: usize,
     len: usize,
@@ -52,7 +52,7 @@ impl[T: Copyable] Iter for SliceIter[T] {
 }
 
 // Second-class reverse slice iterator.
-pub type SliceRevIter[T] {
+@lang(SliceRevIter, second_class) pub type SliceRevIter[T] {
     ptr: *T,
     start: usize,
     end: usize,
@@ -73,7 +73,7 @@ impl[T: Copyable] Iter for SliceRevIter[T] {
 }
 
 // Second-class mutable slice iterator yielding `MutElem[T]`.
-pub type SliceMutIter[T] {
+@lang(SliceMutIter, second_class) pub type SliceMutIter[T] {
     ptr: *T,
     idx: usize,
     len: usize,
@@ -150,7 +150,7 @@ impl[T] Drop for ListIntoIter[T] {
 
 // --- Zero-cost monomorphized iterator adapters ---
 
-pub type MapAdapter[I, F, B] {
+@lang(MapAdapter) pub type MapAdapter[I, F, B] {
     iter: I,
     f: F,
 }
@@ -165,7 +165,7 @@ impl[I: Iter, F, B] Iter for MapAdapter[I, F, B] {
     }
 }
 
-pub type FilterAdapter[I, F] {
+@lang(FilterAdapter) pub type FilterAdapter[I, F] {
     iter: I,
     pred: F,
 }
@@ -187,7 +187,7 @@ impl[I: Iter, F] Iter for FilterAdapter[I, F] {
     }
 }
 
-pub type EnumerateAdapter[I] {
+@lang(EnumerateAdapter) pub type EnumerateAdapter[I] {
     iter: I,
     idx: usize,
 }
@@ -206,7 +206,7 @@ impl[I: Iter] Iter for EnumerateAdapter[I] {
     }
 }
 
-pub type ZipAdapter[A, B] {
+@lang(ZipAdapter) pub type ZipAdapter[A, B] {
     a: A,
     b: B,
 }
@@ -224,7 +224,7 @@ impl[A: Iter, B: Iter] Iter for ZipAdapter[A, B] {
     }
 }
 
-pub type TakeAdapter[I] {
+@lang(TakeAdapter) pub type TakeAdapter[I] {
     iter: I,
     remaining: usize,
 }
@@ -240,7 +240,7 @@ impl[I: Iter] Iter for TakeAdapter[I] {
     }
 }
 
-pub type SkipAdapter[I] {
+@lang(SkipAdapter) pub type SkipAdapter[I] {
     iter: I,
     to_skip: usize,
 }
@@ -259,7 +259,7 @@ impl[I: Iter] Iter for SkipAdapter[I] {
     }
 }
 
-pub type ChainAdapter[A, B] {
+@lang(ChainAdapter) pub type ChainAdapter[A, B] {
     a: A,
     b: B,
     a_done: bool,

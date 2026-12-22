@@ -53,7 +53,7 @@ impl<'a> MirBuilder<'a> {
                     base.ty,
                     Ty::Struct(sid)
                         if self.hir.structs[sid].soa_elem.is_some()
-                            || self.hir.structs[sid].name.starts_with("List__")
+                            || self.hir.is_list(sid)
                 );
                 if !is_list_struct
                     && !matches!(base.ty, Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_))
@@ -1221,7 +1221,7 @@ impl<'a> MirBuilder<'a> {
                 self.bounds_env.is_container_index_proven(base, index)
             }
             Ty::Struct(sid)
-                if self.hir.structs[*sid].name.starts_with("List__")
+                if self.hir.is_list(*sid)
                     || self.hir.structs[*sid].soa_elem.is_some() =>
             {
                 self.bounds_env.is_container_index_proven(base, index)

@@ -331,7 +331,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                     None => {
                         let is_allowed_prelude = prelude_variant(variant)
-                            .is_some_and(|(pe, _)| pe == orig_enum_name);
+                            .is_some_and(|(item, _)| self.mono.enums[eid].lang == Some(item));
                         if !is_allowed_prelude {
                             let insert_span = Span {
                                 start: pat.span.start,

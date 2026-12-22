@@ -275,6 +275,7 @@ fn check_modules_inner(
     // Pass 1: register top-level items in prelude (mod 0) and user modules (1..=N).
     items::register_module_items(&mut mono, PRELUDE_MOD, "prelude".into(), &prelude_mod)
         .map_err(|e| to_mod_err(PRELUDE_MOD, e))?;
+    mono.check_lang_items().map_err(|e| to_mod_err(PRELUDE_MOD, e))?;
 
     let mut name_to_mod: HashMap<String, usize> = HashMap::new();
     for (idx, sm) in modules.iter().enumerate() {
@@ -319,7 +320,7 @@ fn check_modules_inner(
     let t_mono = timings.as_ref().map(|_| std::time::Instant::now());
     let mut struct_drops: Vec<Option<usize>> = Vec::new();
     let mut enum_drops: Vec<Option<usize>> = Vec::new();
-    let drop_trait_key = (PRELUDE_MOD, "Drop".to_string());
+    let drop_trait_key = mono.lang_key(LangItem::Drop);
 
     loop {
         comptime_eval::drain_worklist(&mut mono)?;
@@ -386,5 +387,7 @@ fn check_modules_inner(
         uses_par_pool: mono.uses_par_pool,
         reference_checks,
         multiversion_fns: mono.multiversion_fns,
+        len_fns: mono.len_fns,
+        noinline_fns: mono.noinline_fns,
     })
 }

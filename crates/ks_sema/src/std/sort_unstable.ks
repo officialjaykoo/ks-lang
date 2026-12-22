@@ -55,7 +55,7 @@ fn __ipn_median3[T](ptr: usize, a: usize, b: usize, c: usize, cmp: fn(T, T) -> b
     }
 }
 
-fn __ipn_median3_rec[T](ptr: usize, a: usize, b: usize, c: usize, n: usize, cmp: fn(T, T) -> bool) -> usize {
+@noinline fn __ipn_median3_rec[T](ptr: usize, a: usize, b: usize, c: usize, n: usize, cmp: fn(T, T) -> bool) -> usize {
     var ma = a
     var mb = b
     var mc = c
@@ -509,8 +509,8 @@ fn __ipn_quicksort[T](ptr: usize, lo_in: usize, hi_in: usize, has_anc_in: bool, 
     }
 }
 
-// Outlined ipnsort entrypoint (marked noinline, matches Rust `unstable/mod.rs::ipnsort`).
-fn __ipn_sort_main[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) {
+// Outlined ipnsort entrypoint (matches Rust `unstable/mod.rs::ipnsort`).
+@noinline fn __ipn_sort_main[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) {
     // Existing sorted/reversed run detection.
     var run_len: usize = 2usize
     var was_reversed = false

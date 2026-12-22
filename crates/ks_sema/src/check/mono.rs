@@ -130,6 +130,14 @@ pub(super) struct MonoContext<'a> {
     pub(super) std_clear_fns: HashSet<usize>,
     /// Instances of std methods that only read the length of their receiver.
     pub(super) std_len_fns: HashSet<usize>,
+    /// Instances of `len` on `List`, `Slice` and `SliceMut`.
+    pub(super) len_fns: HashSet<usize>,
+    pub(super) noinline_fns: HashSet<usize>,
+    /// Std functions marked `@noinline`.
+    pub(super) std_noinline: HashSet<String>,
+    pub(super) lang_items: HashMap<LangItem, LangDef>,
+    /// The `@lang` items by the name std gives them.
+    pub(super) lang_by_name: HashMap<String, LangItem>,
     pub(super) closures: Vec<HirClosure>,
     /// For each closure, the name and root of the value behind each environment field.
     pub(super) closure_captures: Vec<Vec<(String, super::moves::CaptureRoot)>>,
@@ -138,7 +146,70 @@ pub(super) struct MonoContext<'a> {
     pub(super) multiversion_fns: Vec<HirMultiversion>,
 }
 
+/// A std item marked `@lang`.
+pub(super) struct LangDef {
+    pub(super) name: String,
+    pub(super) flags: TypeFlags,
+}
+
 impl<'a> MonoContext<'a> {
+    /// The std item called `name` in module `mod_id`, if the compiler knows it.
+    pub(super) fn lang_of(&self, mod_id: usize, name: &str) -> Option<LangItem> {
+        if mod_id != PRELUDE_MOD {
+            return None;
+        }
+        self.lang_by_name.get(name).copied()
+    }
+
+    pub(super) fn trait_lang(&self, key: &(usize, String)) -> Option<LangItem> {
+        self.lang_of(key.0, &key.1)
+    }
+
+    /// The module and name of `item`.
+    pub(super) fn lang_key(&self, item: LangItem) -> (usize, String) {
+        (PRELUDE_MOD, self.lang_items[&item].name.clone())
+    }
+
+    pub(super) fn lang_target(&self, item: LangItem) -> TargetKey {
+        let (m, n) = self.lang_key(item);
+        TargetKey::Named(m, n)
+    }
+
+    pub(super) fn lang_struct(
+        &mut self,
+        item: LangItem,
+        type_args: Vec<Ty>,
+        span: Span,
+    ) -> Result<usize, SemaError> {
+        let (m, n) = self.lang_key(item);
+        self.instantiate_struct(m, &n, type_args, span)
+    }
+
+    pub(super) fn lang_enum(
+        &mut self,
+        item: LangItem,
+        type_args: Vec<Ty>,
+        span: Span,
+    ) -> Result<usize, SemaError> {
+        let (m, n) = self.lang_key(item);
+        self.instantiate_enum(m, &n, type_args, span)
+    }
+
+    /// Records instance `fn_id` of the function `name` if std marks it `@noinline`.
+    pub(super) fn note_noinline(&mut self, mod_id: usize, name: &str, fn_id: usize) {
+        if mod_id == PRELUDE_MOD && self.std_noinline.contains(name) {
+            self.noinline_fns.insert(fn_id);
+        }
+    }
+
+    /// Std must declare every item the compiler knows.
+    pub(super) fn check_lang_items(&self) -> Result<(), SemaError> {
+        match LangItem::ALL.iter().find(|i| !self.lang_items.contains_key(i)) {
+            Some(i) => Err(err(format!("std has no `@lang({})` item", i.text()), Span::new(0, 0))),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn fn_in_prelude(&self, fn_id: usize) -> bool {
         self.fn_is_prelude.get(fn_id) == Some(&true)
             || self.worklist.iter().any(|t| t.fn_id == fn_id && t.mod_id == PRELUDE_MOD)
@@ -180,6 +251,11 @@ impl<'a> MonoContext<'a> {
             fn_is_prelude: Vec::new(),
             std_clear_fns: HashSet::new(),
             std_len_fns: HashSet::new(),
+            len_fns: HashSet::new(),
+            noinline_fns: HashSet::new(),
+            std_noinline: HashSet::new(),
+            lang_items: HashMap::new(),
+            lang_by_name: HashMap::new(),
             closures: Vec::new(),
             closure_captures: Vec::new(),
             worklist: VecDeque::new(),
@@ -317,7 +393,8 @@ impl<'a> MonoContext<'a> {
                     if let Some(prim) = Ty::from_primitive_name(name) {
                         return Ok(prim);
                     }
-                    if name == "Slice" || name == "SliceMut" {
+                    let builtin = BuiltinType::parse(name);
+                    if matches!(builtin, Some(BuiltinType::Slice | BuiltinType::SliceMut)) {
                         if args.len() != 1 {
                             return Err(err(
                                 format!("`{name}` expects 1 type argument: `{name}[T]`"),
@@ -342,13 +419,13 @@ impl<'a> MonoContext<'a> {
                                 ty.span,
                             ));
                         }
-                        return Ok(if name == "Slice" {
+                        return Ok(if builtin == Some(BuiltinType::Slice) {
                             Ty::Slice(Box::new(elem))
                         } else {
                             Ty::SliceMut(Box::new(elem))
                         });
                     }
-                    if name == "Array" {
+                    if builtin == Some(BuiltinType::Array) {
                         if args.len() != 2 {
                             return Err(err(
                                 "`Array` expects 2 arguments: `Array[T, N]`",
@@ -379,7 +456,7 @@ impl<'a> MonoContext<'a> {
                             len,
                         });
                     }
-                    if name == "Simd" || name == "Mask" {
+                    if matches!(builtin, Some(BuiltinType::Simd | BuiltinType::Mask)) {
                         if args.len() != 2 {
                             return Err(err(
                                 format!("`{name}` expects 2 arguments: `{name}[T, N]`"),
@@ -403,7 +480,7 @@ impl<'a> MonoContext<'a> {
                         };
                         let len = self.resolve_array_len(from_mod, &args[1], subst)?;
                         super::methods::simd::validate_simd_params(self, name, &elem, len, ty.span)?;
-                        return Ok(if name == "Simd" {
+                        return Ok(if builtin == Some(BuiltinType::Simd) {
                             Ty::Simd {
                                 elem: Box::new(elem),
                                 len,
@@ -417,17 +494,18 @@ impl<'a> MonoContext<'a> {
                     }
                 }
                 let resolved_args = self.resolve_type_args(from_mod, args, subst)?;
-                if qualifier.is_none()
-                    && name == "Box"
-                    && resolved_args.len() == 1
-                    && let Ty::FnSig { params, ret } = &resolved_args[0]
+                let target =
+                    self.resolve_type_target(from_mod, qualifier.as_deref(), name, ty.span)?;
+                if let Some(ResolvedTypeTarget::Struct(m, n)) = &target
+                    && self.lang_of(*m, n) == Some(LangItem::Box)
+                    && let [Ty::FnSig { params, ret }] = resolved_args.as_slice()
                 {
                     return Ok(Ty::BoxedFn {
                         params: params.clone(),
                         ret: ret.clone(),
                     });
                 }
-                match self.resolve_type_target(from_mod, qualifier.as_deref(), name, ty.span)? {
+                match target {
                     Some(ResolvedTypeTarget::Struct(m, n)) => {
                         let id = self.instantiate_struct(m, &n, resolved_args, ty.span)?;
                         Ok(Ty::Struct(id))
@@ -604,16 +682,16 @@ impl<'a> MonoContext<'a> {
             ));
         }
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
-        if mod_id == PRELUDE_MOD && matches!(name, "Mutex" | "RwLock") && !type_args.is_empty() {
-            if !self.ty_is_sendable(&type_args[0]) {
-                return Err(err(
-                    format!(
-                        "data-race error: `{}` is not `Sendable` and cannot be wrapped in `{name}[T]`",
-                        type_args[0].display(&self.structs, &self.enums)
-                    ),
-                    span,
-                ));
-            }
+        if matches!(self.lang_of(mod_id, name), Some(LangItem::Mutex | LangItem::RwLock))
+            && !self.ty_is_sendable(&type_args[0])
+        {
+            return Err(err(
+                format!(
+                    "data-race error: `{}` is not `Sendable` and cannot be wrapped in `{name}[T]`",
+                    type_args[0].display(&self.structs, &self.enums)
+                ),
+                span,
+            ));
         }
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
@@ -627,7 +705,8 @@ impl<'a> MonoContext<'a> {
                 def.span,
             ));
         }
-        let soa_elem = if mod_id == PRELUDE_MOD && name == "List" && type_args.len() == 1 {
+        let lang = self.lang_of(mod_id, name);
+        let soa_elem = if lang == Some(LangItem::List) {
             if let Ty::Struct(esid) = type_args[0]
                 && self.structs[esid].is_soa
             {
@@ -639,6 +718,7 @@ impl<'a> MonoContext<'a> {
             None
         };
         let align = self.type_align.get(&(mod_id, name.to_string())).copied();
+        let flags = lang.map_or_else(TypeFlags::default, |item| self.lang_items[&item].flags);
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled = self.mangle_name(&base, &type_args);
         let id = self.structs.len();
@@ -649,6 +729,8 @@ impl<'a> MonoContext<'a> {
             is_soa,
             soa_elem,
             align,
+            lang,
+            flags,
         });
         self.struct_origin.push((mod_id, name.to_string(), type_args));
         self.struct_insts.insert(key, id);
@@ -713,17 +795,6 @@ impl<'a> MonoContext<'a> {
             ));
         }
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
-        if mod_id == PRELUDE_MOD && matches!(name, "Mutex" | "RwLock") && !type_args.is_empty() {
-            if !self.ty_is_sendable(&type_args[0]) {
-                return Err(err(
-                    format!(
-                        "data-race error: `{}` is not `Sendable` and cannot be wrapped in `{name}[T]`",
-                        type_args[0].display(&self.structs, &self.enums)
-                    ),
-                    span,
-                ));
-            }
-        }
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
@@ -733,6 +804,7 @@ impl<'a> MonoContext<'a> {
         let id = self.enums.len();
         self.enums.push(HirEnum {
             name: mangled,
+            lang: self.lang_of(mod_id, name),
             variants: Vec::new(),
         });
         self.enum_origin.push((mod_id, name.to_string(), type_args));
@@ -790,17 +862,6 @@ impl<'a> MonoContext<'a> {
             ));
         }
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
-        if mod_id == PRELUDE_MOD && matches!(name, "Mutex" | "RwLock") && !type_args.is_empty() {
-            if !self.ty_is_sendable(&type_args[0]) {
-                return Err(err(
-                    format!(
-                        "data-race error: `{}` is not `Sendable` and cannot be wrapped in `{name}[T]`",
-                        type_args[0].display(&self.structs, &self.enums)
-                    ),
-                    span,
-                ));
-            }
-        }
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
@@ -857,6 +918,7 @@ impl<'a> MonoContext<'a> {
         if let Some(targets) = self.fn_multiversion.get(&(mod_id, name.to_string())).cloned() {
             self.multiversion_fns.push(HirMultiversion { fn_id, targets });
         }
+        self.note_noinline(mod_id, name, fn_id);
         self.worklist.push_back(MonoTask {
             fn_id,
             mod_id,
@@ -1089,17 +1151,6 @@ impl<'a> MonoContext<'a> {
             ));
         }
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
-        if mod_id == PRELUDE_MOD && matches!(name, "Mutex" | "RwLock") && !type_args.is_empty() {
-            if !self.ty_is_sendable(&type_args[0]) {
-                return Err(err(
-                    format!(
-                        "data-race error: `{}` is not `Sendable` and cannot be wrapped in `{name}[T]`",
-                        type_args[0].display(&self.structs, &self.enums)
-                    ),
-                    span,
-                ));
-            }
-        }
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
@@ -1137,6 +1188,7 @@ impl<'a> MonoContext<'a> {
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled_name = self.mangle_name(&base, &key_args);
         let fn_id = self.fn_sigs.len();
+        self.note_noinline(mod_id, name, fn_id);
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);
@@ -1268,6 +1320,13 @@ impl<'a> MonoContext<'a> {
                 "len" | "is_empty" | "capacity" => self.std_len_fns.insert(fn_id),
                 _ => false,
             };
+            let has_len = match target_ty {
+                Ty::Struct(sid) => self.structs[*sid].lang == Some(LangItem::List),
+                _ => target_ty.is_slice_view(),
+            };
+            if method_name == "len" && has_len {
+                self.len_fns.insert(fn_id);
+            }
         }
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
@@ -1301,6 +1360,7 @@ impl<'a> MonoContext<'a> {
                     inferred.entry(name.clone()).or_insert_with(|| actual.clone());
                     return;
                 }
+                let builtin = BuiltinType::parse(name);
                 match actual {
                     Ty::Struct(sid) => {
                         let (_, orig_name, orig_args) = &self.struct_origin[*sid];
@@ -1322,7 +1382,7 @@ impl<'a> MonoContext<'a> {
                             }
                         }
                     }
-                    Ty::Array { elem, len } if name == "Array" => {
+                    Ty::Array { elem, len } if builtin == Some(BuiltinType::Array) => {
                         if let Some(TypeArg::Type(t)) = args.first() {
                             self.unify_type_expr(t, elem, generic_names, inferred);
                         }
@@ -1346,7 +1406,7 @@ impl<'a> MonoContext<'a> {
                             });
                         }
                     }
-                    Ty::Simd { elem, len } if name == "Simd" => {
+                    Ty::Simd { elem, len } if builtin == Some(BuiltinType::Simd) => {
                         if let Some(TypeArg::Type(t)) = args.first() {
                             self.unify_type_expr(t, elem, generic_names, inferred);
                         }
@@ -1370,7 +1430,7 @@ impl<'a> MonoContext<'a> {
                             });
                         }
                     }
-                    Ty::Mask { elem, len } if name == "Mask" => {
+                    Ty::Mask { elem, len } if builtin == Some(BuiltinType::Mask) => {
                         if let Some(TypeArg::Type(t)) = args.first() {
                             self.unify_type_expr(t, elem, generic_names, inferred);
                         }
@@ -1394,12 +1454,12 @@ impl<'a> MonoContext<'a> {
                             });
                         }
                     }
-                    Ty::Slice(elem) if name == "Slice" => {
+                    Ty::Slice(elem) if builtin == Some(BuiltinType::Slice) => {
                         if let Some(TypeArg::Type(t)) = args.first() {
                             self.unify_type_expr(t, elem, generic_names, inferred);
                         }
                     }
-                    Ty::SliceMut(elem) if name == "SliceMut" => {
+                    Ty::SliceMut(elem) if builtin == Some(BuiltinType::SliceMut) => {
                         if let Some(TypeArg::Type(t)) = args.first() {
                             self.unify_type_expr(t, elem, generic_names, inferred);
                         }

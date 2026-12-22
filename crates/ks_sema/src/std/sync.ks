@@ -24,7 +24,7 @@ fn __ord_code(ord: Ordering) -> i32 {
 // Threads: JoinHandle[T] and ThreadScope
 // ---------------------------------------------------------------------------
 
-pub type JoinHandle[T] {
+@lang(JoinHandle) pub type JoinHandle[T] {
     handle: usize,
     result_ptr: usize,
 }
@@ -59,7 +59,7 @@ impl[T] Drop for JoinHandle[T] {
     }
 }
 
-pub type ThreadScope {
+@lang(ThreadScope, interior, second_class) pub type ThreadScope {
     handles_ptr: usize,
 }
 
@@ -93,7 +93,7 @@ pub fn thread_scope(f: fn(ThreadScope)) {
     f(s)
 }
 
-pub type TaskGroup {
+@lang(TaskGroup, interior, second_class) pub type TaskGroup {
     ptr: usize,
 }
 
@@ -111,12 +111,12 @@ impl Drop for TaskGroup {
 // ---------------------------------------------------------------------------
 
 @align(64)
-pub type Mutex[T] {
+@lang(Mutex, interior) pub type Mutex[T] {
     state: u32,
     data: T,
 }
 
-pub type MutexGuard[T] {
+@lang(MutexGuard, interior, second_class) pub type MutexGuard[T] {
     lock: usize,
     data: usize,
 }
@@ -197,17 +197,17 @@ impl[T] Drop for MutexGuard[T] {
 // RwLock[T], RwLockReadGuard[T], and RwLockWriteGuard[T]
 // ---------------------------------------------------------------------------
 
-pub type RwLock[T] {
+@lang(RwLock, interior) pub type RwLock[T] {
     lock: usize,
     data: usize,
 }
 
-pub type RwLockReadGuard[T] {
+@lang(RwLockReadGuard, interior, second_class) pub type RwLockReadGuard[T] {
     lock: usize,
     data: usize,
 }
 
-pub type RwLockWriteGuard[T] {
+@lang(RwLockWriteGuard, interior, second_class) pub type RwLockWriteGuard[T] {
     lock: usize,
     data: usize,
 }
@@ -327,7 +327,7 @@ impl[T] Drop for RwLockWriteGuard[T] {
 // Inline storage (zero heap allocation); non-Copy via Drop; interior-mutable.
 // ---------------------------------------------------------------------------
 
-pub type AtomicI64 {
+@lang(AtomicI64, interior) pub type AtomicI64 {
     val: i64,
 }
 
@@ -372,7 +372,7 @@ impl AtomicI64 {
     }
 }
 
-pub type AtomicU64 {
+@lang(AtomicU64, interior) pub type AtomicU64 {
     val: u64,
 }
 
@@ -417,7 +417,7 @@ impl AtomicU64 {
     }
 }
 
-pub type AtomicUsize {
+@lang(AtomicUsize, interior) pub type AtomicUsize {
     val: usize,
 }
 
@@ -462,7 +462,7 @@ impl AtomicUsize {
     }
 }
 
-pub type AtomicBool {
+@lang(AtomicBool, interior) pub type AtomicBool {
     val: u8,
 }
 
@@ -504,7 +504,7 @@ impl AtomicBool {
     }
 }
 
-pub type AtomicPtr[T] {
+@lang(AtomicPtr, interior) pub type AtomicPtr[T] {
     val: usize,
 }
 
@@ -547,7 +547,7 @@ impl[T] AtomicPtr[T] {
 // ---------------------------------------------------------------------------
 
 @align(64)
-pub type Condvar {
+@lang(Condvar, interior) pub type Condvar {
     seq: u32,
 }
 
@@ -677,12 +677,12 @@ type ChannelShared[T] {
     not_full: Condvar,
 }
 
-pub type Sender[T] {
+@lang(Sender) pub type Sender[T] {
     shared: Arc[ChannelShared[T]],
     active: bool,
 }
 
-pub type Receiver[T] {
+@lang(Receiver) pub type Receiver[T] {
     shared: Arc[ChannelShared[T]],
     active: bool,
 }

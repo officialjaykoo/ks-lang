@@ -4,7 +4,7 @@ use inkwell::values::{BasicMetadataValueEnum, FunctionValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 use ks_mir::{MirBody, MirCallee, MirRcTarget, Place};
-use ks_sema::{HirFn, RcAccessKind, Ty};
+use ks_sema::{HirFn, LangItem, RcAccessKind, Ty};
 use ks_syntax::ParamConv;
 
 use crate::CodegenError;
@@ -38,7 +38,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_struct_value();
                 let is_mut_elem = matches!(
                     guard_ty,
-                    Ty::Struct(sid) if self.hir.structs[sid].name.starts_with("MutElem__")
+                    Ty::Struct(sid) if self.hir.structs[sid].lang == Some(LangItem::MutElem)
                 );
                 let data_ptr = if is_mut_elem {
                     self.builder

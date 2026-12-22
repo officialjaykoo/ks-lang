@@ -61,6 +61,7 @@ impl<'a> MonoContext<'a> {
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled_name = self.mangle_name(&base, &cache_args);
         let fn_id = self.fn_sigs.len();
+        self.note_noinline(mod_id, name, fn_id);
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);
@@ -318,7 +319,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<Option<HirExpr>, SemaError> {
-        let iter_trait = (PRELUDE_MOD, "Iter".to_string());
+        let iter_trait = self.mono.lang_key(LangItem::Iter);
         if !self.mono.implements_trait(&iter_trait, recv_ty) {
             return Ok(None);
         }
@@ -368,9 +369,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let _ = hint;
                 let f_ty = f_hir.ty.clone();
                 let out_ty = self.callable_ret_ty(&f_ty, args[0].span)?;
-                let sid = self.mono.instantiate_struct(
-                    PRELUDE_MOD,
-                    "MapAdapter",
+                let sid = self.mono.lang_struct(
+                    LangItem::MapAdapter,
                     vec![recv_ty.clone(), f_ty, out_ty],
                     span,
                 )?;
@@ -388,9 +388,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let f_hir =
                     self.check_iter_closure(&args[0].expr, &[item_ty], Some(&Ty::Bool), args[0].span)?;
                 let f_ty = f_hir.ty.clone();
-                let sid = self.mono.instantiate_struct(
-                    PRELUDE_MOD,
-                    "FilterAdapter",
+                let sid = self.mono.lang_struct(
+                    LangItem::FilterAdapter,
                     vec![recv_ty.clone(), f_ty],
                     span,
                 )?;
@@ -405,9 +404,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             "enumerate" => {
                 expect_arity(0)?;
-                let sid = self.mono.instantiate_struct(
-                    PRELUDE_MOD,
-                    "EnumerateAdapter",
+                let sid = self.mono.lang_struct(
+                    LangItem::EnumerateAdapter,
                     vec![recv_ty.clone()],
                     span,
                 )?;
@@ -441,9 +439,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         args[0].span,
                     ));
                 }
-                let sid = self.mono.instantiate_struct(
-                    PRELUDE_MOD,
-                    "ZipAdapter",
+                let sid = self.mono.lang_struct(
+                    LangItem::ZipAdapter,
                     vec![recv_ty.clone(), other_ty],
                     span,
                 )?;
@@ -468,9 +465,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         args[0].span,
                     ));
                 }
-                let sid = self.mono.instantiate_struct(
-                    PRELUDE_MOD,
-                    "TakeAdapter",
+                let sid = self.mono.lang_struct(
+                    LangItem::TakeAdapter,
                     vec![recv_ty.clone()],
                     span,
                 )?;
@@ -495,9 +491,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         args[0].span,
                     ));
                 }
-                let sid = self.mono.instantiate_struct(
-                    PRELUDE_MOD,
-                    "SkipAdapter",
+                let sid = self.mono.lang_struct(
+                    LangItem::SkipAdapter,
                     vec![recv_ty.clone()],
                     span,
                 )?;
@@ -535,9 +530,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         args[0].span,
                     ));
                 }
-                let sid = self.mono.instantiate_struct(
-                    PRELUDE_MOD,
-                    "ChainAdapter",
+                let sid = self.mono.lang_struct(
+                    LangItem::ChainAdapter,
                     vec![recv_ty.clone(), other_ty],
                     span,
                 )?;
@@ -684,30 +678,27 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let Ty::Struct(sid) = target_ty else {
                     return Err(err("`collect` target must be `List`, `Set`, `Map`, or `String`", span));
                 };
-                let (m, name, targs) = self.mono.struct_origin[sid].clone();
-                if m != PRELUDE_MOD {
-                    return Err(err("`collect` target must be `List`, `Set`, `Map`, or `String`", span));
-                }
-                let fid = match name.as_str() {
-                    "List" => self.mono.instantiate_fn(
+                let (_, name, targs) = self.mono.struct_origin[sid].clone();
+                let fid = match self.mono.structs[sid].lang {
+                    Some(LangItem::List) => self.mono.instantiate_fn(
                         PRELUDE_MOD,
                         "__iter_collect_list",
                         vec![recv_ty.clone(), targs[0].clone()],
                         span,
                     )?,
-                    "Set" => self.mono.instantiate_fn(
+                    Some(LangItem::Set) => self.mono.instantiate_fn(
                         PRELUDE_MOD,
                         "__iter_collect_set",
                         vec![recv_ty.clone(), targs[0].clone()],
                         span,
                     )?,
-                    "Map" => self.mono.instantiate_fn(
+                    Some(LangItem::Map) => self.mono.instantiate_fn(
                         PRELUDE_MOD,
                         "__iter_collect_map",
                         vec![recv_ty.clone(), targs[0].clone(), targs[1].clone()],
                         span,
                     )?,
-                    "String" => self.mono.instantiate_fn(
+                    Some(LangItem::String) => self.mono.instantiate_fn(
                         PRELUDE_MOD,
                         "__iter_collect_string",
                         vec![recv_ty.clone()],

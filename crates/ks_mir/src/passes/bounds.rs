@@ -663,12 +663,7 @@ pub(crate) fn extract_container_len(expr: &HirExpr, hir: &HirModule) -> Option<C
     }
     let is_len_call = match callee {
         HirCallee::Builtin(Builtin::SliceLen(_) | Builtin::SliceMutLen(_)) => true,
-        HirCallee::Fn(fid) => hir.functions.get(*fid).is_some_and(|f| {
-            f.name.starts_with("List__len__")
-                || f.name.starts_with("__soa_List__len__")
-                || f.name.starts_with("Slice__len__")
-                || f.name.starts_with("SliceMut__len__")
-        }),
+        HirCallee::Fn(fid) => hir.len_fns.contains(fid),
         _ => false,
     };
     if !is_len_call {
@@ -687,10 +682,7 @@ pub(crate) fn extract_container_len(expr: &HirExpr, hir: &HirModule) -> Option<C
 fn is_versionable_container_ty(ty: &Ty, hir: &HirModule) -> bool {
     match ty {
         Ty::Slice(_) | Ty::SliceMut(_) => true,
-        Ty::Struct(sid) => {
-            let s = &hir.structs[*sid];
-            s.name.starts_with("List__") || s.soa_elem.is_some()
-        }
+        Ty::Struct(sid) => hir.is_list(*sid),
         _ => false,
     }
 }

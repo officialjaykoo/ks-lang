@@ -174,10 +174,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 type_args,
                 args,
             } => {
-                if let Some((ename, vidx)) = prelude_variant(callee) {
+                if let Some((item, vidx)) = prelude_variant(callee) {
+                    let (emod, ename) = self.mono.lang_key(item);
                     return self.check_enum_variant_ctor(
-                        PRELUDE_MOD,
-                        ename,
+                        emod,
+                        &ename,
                         type_args,
                         vidx,
                         args,
@@ -385,7 +386,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     });
                 }
-                let trait_key = (PRELUDE_MOD, "Neg".to_string());
+                let trait_key = self.mono.lang_key(LangItem::Neg);
                 if let Some((fid, _)) =
                     self.mono
                         .instantiate_trait_method(&trait_key, &he.ty, "neg", Vec::new(), span)?
@@ -420,7 +421,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     });
                 }
-                let trait_key = (PRELUDE_MOD, "Not".to_string());
+                let trait_key = self.mono.lang_key(LangItem::Not);
                 if let Some((fid, _)) =
                     self.mono
                         .instantiate_trait_method(&trait_key, &he.ty, "not", Vec::new(), span)?
@@ -467,24 +468,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         };
-        let (orig_mod, orig_name, orig_args) = self.mono.enum_origin[eid].clone();
-        if orig_mod != PRELUDE_MOD {
-            return Err(err(
-                format!("`?` requires `Option[T]` or `Result[T, E]`, found `{orig_name}`"),
-                span,
-            ));
-        }
-        match orig_name.as_str() {
-            "Option" => {
+        let (_, orig_name, orig_args) = self.mono.enum_origin[eid].clone();
+        match self.mono.enums[eid].lang {
+            Some(LangItem::Option) => {
                 let Ty::Enum(ret_eid) = self.ret_ty else {
                     return Err(err(
                         "`?` on `Option` requires enclosing function to return `Option`",
                         span,
                     ));
                 };
-                if self.mono.enum_origin[ret_eid].0 != PRELUDE_MOD
-                    || self.mono.enum_origin[ret_eid].1 != "Option"
-                {
+                if self.mono.enums[ret_eid].lang != Some(LangItem::Option) {
                     return Err(err(
                         "`?` on `Option` requires enclosing function to return `Option`",
                         span,
@@ -504,15 +497,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 })
             }
-            "Result" => {
+            Some(LangItem::Result) => {
                 let Ty::Enum(ret_eid) = self.ret_ty else {
                     return Err(err(
                         "`?` on `Result` requires enclosing function to return `Result`",
                         span,
                     ));
                 };
-                let (ret_mod, ret_name, ret_args) = self.mono.enum_origin[ret_eid].clone();
-                if ret_mod != PRELUDE_MOD || ret_name != "Result" {
+                let ret_args = self.mono.enum_origin[ret_eid].2.clone();
+                if self.mono.enums[ret_eid].lang != Some(LangItem::Result) {
                     return Err(err(
                         "`?` on `Result` requires enclosing function to return `Result`",
                         span,
@@ -597,7 +590,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             });
         }
         if matches!(base_ty, Ty::Struct(_) | Ty::Enum(_)) {
-            let trait_key = (PRELUDE_MOD, "Index".to_string());
+            let trait_key = self.mono.lang_key(LangItem::Index);
             if let Some((fid, _)) = self.mono.instantiate_trait_method(
                 &trait_key,
                 &base_ty,
@@ -664,8 +657,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         {
             return Ok(cval.to_hir_expr(&cty, span));
         }
-        if let Some((ename, vidx)) = prelude_variant(name) {
-            return self.check_unit_enum_variant(PRELUDE_MOD, ename, &[], vidx, expected, span);
+        if let Some((item, vidx)) = prelude_variant(name) {
+            let (emod, ename) = self.mono.lang_key(item);
+            return self.check_unit_enum_variant(emod, &ename, &[], vidx, expected, span);
         }
         if let Some(ename) = self
             .mono
@@ -932,8 +926,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // User-defined types (and fat-pointer `Str`) dispatch through prelude operator traits.
         if matches!(l.ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Str) {
-            if let Some((trait_name, method_name, swap, negate)) = binop_operator_trait(op) {
-                let trait_key = (PRELUDE_MOD, trait_name.to_string());
+            if let Some((op_trait, method_name, swap, negate)) = binop_operator_trait(op) {
+                let trait_key = self.mono.lang_key(op_trait);
+                let trait_name = op_trait.text();
                 if let Some((fid, _)) = self.mono.instantiate_trait_method(
                     &trait_key,
                     &l.ty,
@@ -1193,9 +1188,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<HirExpr, SemaError> {
         let reg_sid = self
             .mono
-            .instantiate_struct(PRELUDE_MOD, "Region", Vec::new(), span)?;
+            .lang_struct(LangItem::Region, Vec::new(), span)?;
         let reg_ty = Ty::Struct(reg_sid);
-        let tk = super::modules::TargetKey::Named(PRELUDE_MOD, "Region".into());
+        let tk = self.mono.lang_target(LangItem::Region);
         let (new_fid, _) = self
             .mono
             .instantiate_inherent_method(

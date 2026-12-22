@@ -1,4 +1,4 @@
-pub type List[T] {
+@lang(List, owns_memory) pub type List[T] {
     ptr: *T,
     len: usize,
     cap: usize,

@@ -1,3 +1,5 @@
+use crate::hir::{LangItem, Ty};
+
 pub const PRELUDE_FILES: &[(&str, &str)] = &[
     ("std/core.ks", include_str!("../std/core.ks")),
     ("std/box.ks", include_str!("../std/box.ks")),
@@ -37,28 +39,28 @@ pub fn prelude_source() -> String {
     out
 }
 
-/// Returns `(enum_name, variant_idx)` if `name` is one of the four prelude variants
+/// Returns `(enum, variant_idx)` if `name` is one of the four prelude variants
 /// allowed to be written unqualified (`Some`, `None`, `Ok`, `Err`).
-pub(super) fn prelude_variant(name: &str) -> Option<(&'static str, usize)> {
+pub(super) fn prelude_variant(name: &str) -> Option<(LangItem, usize)> {
     match name {
-        "Some" => Some(("Option", 0)),
-        "None" => Some(("Option", 1)),
-        "Ok" => Some(("Result", 0)),
-        "Err" => Some(("Result", 1)),
+        "Some" => Some((LangItem::Option, 0)),
+        "None" => Some((LangItem::Option, 1)),
+        "Ok" => Some((LangItem::Result, 0)),
+        "Err" => Some((LangItem::Result, 1)),
         _ => None,
     }
 }
 
 /// Returns true if a primitive `Ty` natively satisfies the given prelude operator trait.
-pub(super) fn primitive_implements_prelude_trait(trait_name: &str, ty: &crate::hir::Ty) -> bool {
-    use crate::hir::Ty;
-    match trait_name {
-        "Add" | "Sub" | "Mul" | "Div" | "Rem" => ty.is_numeric(),
-        "BitAnd" | "BitOr" | "BitXor" | "Not" => ty.is_int() || matches!(ty, Ty::Bool),
-        "Shl" | "Shr" => ty.is_int(),
-        "Neg" => ty.is_signed_int() || ty.is_float(),
-        "Eq" => ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Char),
-        "Ord" => ty.is_numeric() || matches!(ty, Ty::Char | Ty::Bool),
+pub(super) fn primitive_implements_prelude_trait(item: LangItem, ty: &Ty) -> bool {
+    use LangItem::*;
+    match item {
+        Add | Sub | Mul | Div | Rem => ty.is_numeric(),
+        BitAnd | BitOr | BitXor | Not => ty.is_int() || matches!(ty, Ty::Bool),
+        Shl | Shr => ty.is_int(),
+        Neg => ty.is_signed_int() || ty.is_float(),
+        Eq => ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Char),
+        Ord => ty.is_numeric() || matches!(ty, Ty::Char | Ty::Bool),
         _ => false,
     }
 }

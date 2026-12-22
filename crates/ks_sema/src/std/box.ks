@@ -1,4 +1,4 @@
-pub type Box[T] {
+@lang(Box, owns_memory) pub type Box[T] {
     ptr: *T,
 }
 

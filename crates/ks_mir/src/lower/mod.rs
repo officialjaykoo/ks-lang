@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use ks_sema::{
-    Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirStmt, Ty,
+    Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirStmt, LangItem, Ty,
 };
 use ks_syntax::{BinOp, ParamConv, Span};
 
@@ -159,7 +159,7 @@ impl<'a> MirBuilder<'a> {
 
         let cur_ret_is_result = matches!(
             &f.ret_ty,
-            Ty::Enum(eid) if hir.enums[*eid].name.starts_with("Result__")
+            Ty::Enum(eid) if hir.enums[*eid].lang == Some(LangItem::Result)
         );
 
         Self {

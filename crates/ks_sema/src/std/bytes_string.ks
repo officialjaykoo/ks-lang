@@ -2,7 +2,7 @@ pub enum Utf8Error {
     InvalidUtf8,
 }
 
-pub type Bytes {
+@lang(Bytes, owns_memory) pub type Bytes {
     data: List[u8],
 }
 
@@ -525,7 +525,7 @@ impl Hash for Str {
     }
 }
 
-pub type String {
+@lang(String, owns_memory) pub type String {
     buf: List[u8],
 }
 
@@ -758,7 +758,7 @@ impl Hash for String {
     }
 }
 
-pub type CString {
+@lang(CString) pub type CString {
     buf: Bytes,
 }
 

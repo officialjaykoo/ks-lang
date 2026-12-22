@@ -1,6 +1,6 @@
 use ks_syntax::{CallArg, Expr, ParamConv, Span, TypeArg};
 
-use crate::hir::{Builtin, CastKind, HirArg, HirCallee, HirExpr, HirExprKind, Ty};
+use crate::hir::{Builtin, CastKind, HirArg, HirCallee, HirExpr, HirExprKind, LangItem, Ty};
 
 use super::modules::{TargetKey, PRELUDE_MOD};
 use super::{err, FnChecker, SemaError};
@@ -1086,13 +1086,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (b, Ty::Str)
             }
             Ty::Struct(sid) => {
-                let (m, name, _) = self.mono.struct_origin[*sid].clone();
-                let view_method = if m == PRELUDE_MOD && name == "String" {
-                    Some("as_str")
-                } else if m == PRELUDE_MOD && (name == "List" || name == "Bytes") {
-                    Some("as_slice")
-                } else {
-                    None
+                let view_method = match self.mono.structs[*sid].lang {
+                    Some(LangItem::String) => Some("as_str"),
+                    Some(LangItem::List | LangItem::Bytes) => Some("as_slice"),
+                    _ => None,
                 };
                 if let Some(mname) = view_method {
                     let tk = TargetKey::from_ty(&base_ty, self.mono).unwrap();
@@ -1253,7 +1250,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             CastMode::Try => {
                 let opt_id =
                     self.mono
-                        .instantiate_enum(PRELUDE_MOD, "Option", vec![to.clone()], span)?;
+                        .lang_enum(LangItem::Option, vec![to.clone()], span)?;
                 Ok(HirExpr {
                     kind: HirExprKind::TryCast {
                         expr: Box::new(recv),

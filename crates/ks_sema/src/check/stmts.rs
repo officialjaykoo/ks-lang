@@ -4,7 +4,6 @@ use ks_syntax::{AssignOp, BinOp, Block, Expr, ExprKind, Stmt, StmtKind};
 
 use crate::hir::*;
 
-use super::modules::PRELUDE_MOD;
 use super::moves::place_root_local;
 use super::traits::binop_operator_trait;
 use super::{err, FnChecker, SemaError};
@@ -295,9 +294,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         AssignOp::ShrAssign => BinOp::Shr,
                         AssignOp::Assign => unreachable!(),
                     };
-                    let (trait_name, method_name, _, _) =
+                    let (op_trait, method_name, _, _) =
                         binop_operator_trait(bin_op).expect("compound op maps to operator trait");
-                    let trait_key = (PRELUDE_MOD, trait_name.to_string());
+                    let trait_key = self.mono.lang_key(op_trait);
+                    let trait_name = op_trait.text();
                     let Some((fid, _)) = self.mono.instantiate_trait_method(
                         &trait_key,
                         &place.ty,
@@ -546,8 +546,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let is_result_ret = matches!(
                     self.ret_ty,
                     Ty::Enum(eid)
-                        if self.mono.enum_origin[eid].0 == super::modules::PRELUDE_MOD
-                            && self.mono.enum_origin[eid].1 == "Result"
+                        if self.mono.enums[eid].lang == Some(LangItem::Result)
                 );
                 if !is_result_ret {
                     return Err(err(
@@ -779,8 +778,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             )
             && let Ok(base_place) = self.check_place_inner(iter_expr, true)
             && let Ty::Struct(list_sid) = base_place.ty
-            && self.mono.struct_origin[list_sid].0 == super::modules::PRELUDE_MOD
-            && self.mono.struct_origin[list_sid].1 == "List"
+            && self.mono.structs[list_sid].lang == Some(LangItem::List)
         {
             let elem_ty = self.mono.struct_origin[list_sid].2[0].clone();
             let is_soa_list = self.mono.structs[list_sid].soa_elem.is_some();
@@ -906,9 +904,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let idx_local = self.add_local("__soa_idx".into(), Ty::Usize, false, false);
                 self.scopes.push(HashMap::new());
                 let bind_ty = if method == "iter_mut" {
-                    let me_sid = self.mono.instantiate_struct(
-                        super::modules::PRELUDE_MOD,
-                        "MutElem",
+                    let me_sid = self.mono.lang_struct(
+                        LangItem::MutElem,
                         vec![elem_ty.clone()],
                         iter_expr.span,
                     )?;
@@ -974,8 +971,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let elem_ty_opt = match &recv.ty {
                 Ty::Slice(e) | Ty::SliceMut(e) => Some(e.as_ref().clone()),
                 Ty::Struct(sid)
-                    if self.mono.struct_origin[*sid].0 == super::modules::PRELUDE_MOD
-                        && self.mono.struct_origin[*sid].1 == "List" =>
+                    if self.mono.structs[*sid].lang == Some(LangItem::List) =>
                 {
                     Some(self.mono.struct_origin[*sid].2[0].clone())
                 }
@@ -1300,7 +1296,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Ok(());
         }
 
-        let iter_trait = (super::modules::PRELUDE_MOD, "Iter".to_string());
+        let iter_trait = self.mono.lang_key(LangItem::Iter);
         let Some((next_fid, true)) =
             self.mono
                 .instantiate_trait_method(&iter_trait, &iter_ty, "next", Vec::new(), iter_expr.span)?

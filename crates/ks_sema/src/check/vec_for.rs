@@ -39,7 +39,7 @@ fn is_vec_primitive(ty: &Ty) -> bool {
 fn is_indexable_container(ty: &Ty, structs: &[HirStruct]) -> Option<Ty> {
     match ty {
         Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::SliceMut(elem) => Some((**elem).clone()),
-        Ty::Struct(sid) if structs[*sid].name.starts_with("List__") => {
+        Ty::Struct(sid) if structs[*sid].lang == Some(LangItem::List) => {
             // Field 0 is `ptr: *T`
             if let Some((_, Ty::Ptr(elem))) = structs[*sid].fields.first() {
                 Some((**elem).clone())

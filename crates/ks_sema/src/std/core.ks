@@ -1,70 +1,70 @@
-pub trait Add {
+@lang(Add) pub trait Add {
     fn add(self, rhs: Self) -> Self
 }
 
-pub trait Sub {
+@lang(Sub) pub trait Sub {
     fn sub(self, rhs: Self) -> Self
 }
 
-pub trait Mul {
+@lang(Mul) pub trait Mul {
     fn mul(self, rhs: Self) -> Self
 }
 
-pub trait Div {
+@lang(Div) pub trait Div {
     fn div(self, rhs: Self) -> Self
 }
 
-pub trait Rem {
+@lang(Rem) pub trait Rem {
     fn rem(self, rhs: Self) -> Self
 }
 
-pub trait Neg {
+@lang(Neg) pub trait Neg {
     fn neg(self) -> Self
 }
 
-pub trait BitAnd {
+@lang(BitAnd) pub trait BitAnd {
     fn bitand(self, rhs: Self) -> Self
 }
 
-pub trait BitOr {
+@lang(BitOr) pub trait BitOr {
     fn bitor(self, rhs: Self) -> Self
 }
 
-pub trait BitXor {
+@lang(BitXor) pub trait BitXor {
     fn bitxor(self, rhs: Self) -> Self
 }
 
-pub trait Shl {
+@lang(Shl) pub trait Shl {
     fn shl(self, rhs: Self) -> Self
 }
 
-pub trait Shr {
+@lang(Shr) pub trait Shr {
     fn shr(self, rhs: Self) -> Self
 }
 
-pub trait Not {
+@lang(Not) pub trait Not {
     fn not(self) -> Self
 }
 
-pub trait Eq {
+@lang(Eq) pub trait Eq {
     fn eq(self, rhs: Self) -> bool
 }
 
-pub trait Ord {
+@lang(Ord) pub trait Ord {
     fn lt(self, rhs: Self) -> bool
 }
 
-pub trait Index {
+@lang(Index) pub trait Index {
     type Idx
     type Output
     fn index(self, idx: Idx) -> Output
 }
 
-pub trait Drop {
+@lang(Drop) pub trait Drop {
     fn drop(inout self)
 }
 
-pub trait Copyable {
+@lang(Copyable) pub trait Copyable {
     fn copy(self) -> Self
 }
 
@@ -178,7 +178,7 @@ impl Hash for bool {
     }
 }
 
-pub enum IoError {
+@lang(IoError) pub enum IoError {
     NotFound,
     PermissionDenied,
     Failed,
@@ -284,12 +284,12 @@ impl BlockingIo {
     }
 }
 
-pub enum Option[T] {
+@lang(Option) pub enum Option[T] {
     Some(T),
     None,
 }
 
-pub enum Result[T, E] {
+@lang(Result) pub enum Result[T, E] {
     Ok(T),
     Err(E),
 }

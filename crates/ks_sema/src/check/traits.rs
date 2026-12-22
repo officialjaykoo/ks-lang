@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use ks_syntax::{BinOp, GenericParam, ImplDef, Span};
 
-use crate::hir::Ty;
+use crate::hir::{LangItem, Ty};
 
 use super::modules::{TargetKey, PRELUDE_MOD};
 use super::mono::{MonoBody, MonoContext, MonoTask};
@@ -136,18 +136,18 @@ impl<'a> MonoContext<'a> {
         ty: &Ty,
         visited: &mut Vec<((usize, String), Ty)>,
     ) -> bool {
-        if trait_key.0 == PRELUDE_MOD {
-            if trait_key.1 == "Copyable" && self.ty_is_copy(ty) {
+        if let Some(item) = self.trait_lang(trait_key) {
+            if item == LangItem::Copyable && self.ty_is_copy(ty) {
                 return true;
             }
-            if matches!(trait_key.1.as_str(), "Show" | "Debug")
+            if matches!(item, LangItem::Show | LangItem::Debug)
                 && let Ty::Tuple(elems) = ty
             {
                 return elems
                     .iter()
                     .all(|e| self.implements_trait_inner(trait_key, e, visited));
             }
-            if primitive_implements_prelude_trait(&trait_key.1, ty) {
+            if primitive_implements_prelude_trait(item, ty) {
                 return true;
             }
         }
@@ -180,7 +180,7 @@ impl<'a> MonoContext<'a> {
     }
 
     pub(super) fn ty_has_own_drop(&self, ty: &Ty) -> bool {
-        let drop_key = (PRELUDE_MOD, "Drop".to_string());
+        let drop_key = self.lang_key(LangItem::Drop);
         if let Some(tk) = TargetKey::from_ty(ty, self) {
             self.trait_impls.contains_key(&(drop_key, tk))
         } else {
@@ -200,7 +200,7 @@ impl<'a> MonoContext<'a> {
         visited_s: &mut Vec<usize>,
         visited_e: &mut Vec<usize>,
     ) -> bool {
-        let drop_key = (PRELUDE_MOD, "Drop".to_string());
+        let drop_key = self.lang_key(LangItem::Drop);
         match ty {
             Ty::BoxedFn { .. } => true,
             Ty::Closure(cid) => {
@@ -255,9 +255,8 @@ impl<'a> MonoContext<'a> {
     /// If `ty` is prelude `List[T]`, returns `Some(T)`.
     pub(super) fn list_elem_ty(&self, ty: &Ty) -> Option<Ty> {
         if let Ty::Struct(id) = ty {
-            let (m, name, targs) = &self.struct_origin[*id];
-            if *m == PRELUDE_MOD && name == "List" && targs.len() == 1 {
-                return Some(targs[0].clone());
+            if self.structs[*id].lang == Some(LangItem::List) {
+                return Some(self.struct_origin[*id].2[0].clone());
             }
         }
         None
@@ -328,34 +327,8 @@ impl<'a> MonoContext<'a> {
             Ty::Slice(_) | Ty::SliceMut(_) | Ty::FnSig { .. } | Ty::CapturePtr { .. } => true,
             Ty::Closure(_) => true,
             Ty::Struct(id) => {
-                let (m, name, targs) = &self.struct_origin[*id];
-                if *m == PRELUDE_MOD
-                    && matches!(
-                        name.as_str(),
-                        "SliceIter"
-                            | "SliceRevIter"
-                            | "SliceMutIter"
-                            | "MutElem"
-                            | "Chars"
-                            | "Lines"
-                            | "Split"
-                            | "MapIter"
-                            | "MapIterMut"
-                            | "MapKeys"
-                            | "MapValues"
-                            | "SetIter"
-                            | "UnionIter"
-                            | "IntersectionIter"
-                            | "DifferenceIter"
-                            | "MutexGuard"
-                            | "RwLockReadGuard"
-                            | "RwLockWriteGuard"
-                            | "ThreadScope"
-                            | "TaskGroup"
-                            | "Region"
-                            | "RegionBox"
-                    )
-                {
+                let targs = &self.struct_origin[*id].2;
+                if self.structs[*id].flags.second_class {
                     return true;
                 }
                 if visited_s.contains(id) {
@@ -434,39 +407,18 @@ impl<'a> MonoContext<'a> {
             | Ty::BoxedFn { .. }
             | Ty::Comptime(_) => false,
             Ty::Struct(id) => {
-                let (m, name, targs) = &self.struct_origin[*id];
-                if *m == PRELUDE_MOD {
-                    match name.as_str() {
-                        "MutexGuard"
-                        | "RwLockReadGuard"
-                        | "RwLockWriteGuard"
-                        | "ThreadScope"
-                        | "TaskGroup"
-                        | "Region"
-                        | "RegionBox"
-                        | "RegionId"
-                        | "Rc"
-                        | "RcWeak"
-                        | "SliceIter"
-                        | "SliceRevIter"
-                        | "SliceMutIter"
-                        | "MutElem"
-                        | "Chars"
-                        | "Lines"
-                        | "Split"
-                        | "MapIter"
-                        | "MapIterMut"
-                        | "MapKeys"
-                        | "MapValues"
-                        | "SetIter"
-                        | "UnionIter"
-                        | "IntersectionIter"
-                        | "DifferenceIter" => return false,
-                        "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "AtomicPtr"
-                        | "Handle" => {
+                let targs = &self.struct_origin[*id].2;
+                if self.structs[*id].flags.second_class {
+                    return false;
+                }
+                if let Some(item) = self.structs[*id].lang {
+                    match item {
+                        LangItem::RegionId | LangItem::Rc | LangItem::RcWeak => return false,
+                        LangItem::AtomicI64 | LangItem::AtomicU64 | LangItem::AtomicUsize | LangItem::AtomicBool | LangItem::AtomicPtr
+                        | LangItem::Handle => {
                             return true;
                         }
-                        "Arc" | "ArcWeak" => {
+                        LangItem::Arc | LangItem::ArcWeak => {
                             if visited_s.contains(id) {
                                 return true;
                             }
@@ -476,8 +428,8 @@ impl<'a> MonoContext<'a> {
                                     && self.ty_is_sync_inner(t, visited_s, visited_e)
                             });
                         }
-                        "Mutex" | "RwLock" | "JoinHandle" | "Box" | "List" | "Map" | "Set"
-                        | "Pool" | "MapIntoIter" | "SetIntoIter" | "Sender" | "Receiver" => {
+                        LangItem::Mutex | LangItem::RwLock | LangItem::JoinHandle | LangItem::Box | LangItem::List | LangItem::Map | LangItem::Set
+                        | LangItem::Pool | LangItem::MapIntoIter | LangItem::SetIntoIter | LangItem::Sender | LangItem::Receiver => {
                             if visited_s.contains(id) {
                                 return true;
                             }
@@ -486,7 +438,7 @@ impl<'a> MonoContext<'a> {
                                 .iter()
                                 .all(|t| self.ty_is_sendable_inner(t, visited_s, visited_e));
                         }
-                        "String" | "Bytes" | "CString" => return true,
+                        LangItem::String | LangItem::Bytes | LangItem::CString => return true,
                         _ => {}
                     }
                 }
@@ -555,19 +507,7 @@ impl<'a> MonoContext<'a> {
             | Ty::CapturePtr { .. }
             | Ty::Closure(_) => true,
             Ty::Struct(id) => {
-                let (m, name, _) = &self.struct_origin[*id];
-                if *m == PRELUDE_MOD
-                    && matches!(
-                        name.as_str(),
-                        "Region"
-                            | "RegionBox"
-                            | "RegionId"
-                            | "SliceIter"
-                            | "SliceRevIter"
-                            | "SliceMutIter"
-                            | "MutElem"
-                    )
-                {
+                if self.structs[*id].flags.region_ref {
                     return true;
                 }
                 if visited_s.contains(id) {
@@ -700,13 +640,12 @@ impl<'a> MonoContext<'a> {
     ) -> Result<Option<(usize, bool)>, SemaError> {
         if let Ty::Struct(list_sid) = target_ty
             && let Some(elem_sid) = self.structs[*list_sid].soa_elem
-            && trait_key.0 == PRELUDE_MOD
-            && matches!(trait_key.1.as_str(), "Drop" | "Copyable")
+            && let Some(item @ (LangItem::Drop | LangItem::Copyable)) = self.trait_lang(trait_key)
         {
             if let Some(res) = self.instantiate_soa_list_trait_method(
                 *list_sid,
                 elem_sid,
-                &trait_key.1,
+                item,
                 method_name,
                 span,
             )? {
@@ -857,24 +796,24 @@ impl<'a> MonoContext<'a> {
 }
 
 /// Maps binary operators on user types to `(prelude_trait, method, swap_args, negate_result)`.
-pub(super) fn binop_operator_trait(op: BinOp) -> Option<(&'static str, &'static str, bool, bool)> {
+pub(super) fn binop_operator_trait(op: BinOp) -> Option<(LangItem, &'static str, bool, bool)> {
     match op {
-        BinOp::Add => Some(("Add", "add", false, false)),
-        BinOp::Sub => Some(("Sub", "sub", false, false)),
-        BinOp::Mul => Some(("Mul", "mul", false, false)),
-        BinOp::Div => Some(("Div", "div", false, false)),
-        BinOp::Rem => Some(("Rem", "rem", false, false)),
-        BinOp::BitAnd => Some(("BitAnd", "bitand", false, false)),
-        BinOp::BitOr => Some(("BitOr", "bitor", false, false)),
-        BinOp::BitXor => Some(("BitXor", "bitxor", false, false)),
-        BinOp::Shl => Some(("Shl", "shl", false, false)),
-        BinOp::Shr => Some(("Shr", "shr", false, false)),
-        BinOp::Eq => Some(("Eq", "eq", false, false)),
-        BinOp::Ne => Some(("Eq", "eq", false, true)),
-        BinOp::Lt => Some(("Ord", "lt", false, false)),
-        BinOp::Gt => Some(("Ord", "lt", true, false)),
-        BinOp::Le => Some(("Ord", "lt", true, true)),
-        BinOp::Ge => Some(("Ord", "lt", false, true)),
+        BinOp::Add => Some((LangItem::Add, "add", false, false)),
+        BinOp::Sub => Some((LangItem::Sub, "sub", false, false)),
+        BinOp::Mul => Some((LangItem::Mul, "mul", false, false)),
+        BinOp::Div => Some((LangItem::Div, "div", false, false)),
+        BinOp::Rem => Some((LangItem::Rem, "rem", false, false)),
+        BinOp::BitAnd => Some((LangItem::BitAnd, "bitand", false, false)),
+        BinOp::BitOr => Some((LangItem::BitOr, "bitor", false, false)),
+        BinOp::BitXor => Some((LangItem::BitXor, "bitxor", false, false)),
+        BinOp::Shl => Some((LangItem::Shl, "shl", false, false)),
+        BinOp::Shr => Some((LangItem::Shr, "shr", false, false)),
+        BinOp::Eq => Some((LangItem::Eq, "eq", false, false)),
+        BinOp::Ne => Some((LangItem::Eq, "eq", false, true)),
+        BinOp::Lt => Some((LangItem::Ord, "lt", false, false)),
+        BinOp::Gt => Some((LangItem::Ord, "lt", true, false)),
+        BinOp::Le => Some((LangItem::Ord, "lt", true, true)),
+        BinOp::Ge => Some((LangItem::Ord, "lt", false, true)),
         BinOp::And | BinOp::Or => None,
     }
 }

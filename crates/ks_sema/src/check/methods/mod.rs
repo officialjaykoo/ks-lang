@@ -16,6 +16,15 @@ use super::moves::{place_root_local, try_expr_root_local};
 use super::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
+    /// True if `name` is std's `Box` in this module.
+    fn names_box(&self, name: &str, span: Span) -> Result<bool, SemaError> {
+        let target = self.mono.resolve_type_target(self.mod_id, None, name, span)?;
+        Ok(matches!(
+            target,
+            Some(ResolvedTypeTarget::Struct(m, n)) if self.mono.lang_of(m, &n) == Some(LangItem::Box)
+        ))
+    }
+
     pub(super) fn check_call(
         &mut self,
         qualifier: Option<&str>,
@@ -103,9 +112,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 args[0].span,
                             ));
                         }
-                        let handle_sid = self.mono.instantiate_struct(
-                            PRELUDE_MOD,
-                            "JoinHandle",
+                        let handle_sid = self.mono.lang_struct(
+                            LangItem::JoinHandle,
                             vec![cls.ret_ty.clone()],
                             span,
                         )?;
@@ -177,10 +185,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         Ty::Bool,
                     ),
                     "__io_read_file" => {
-                        let io_err = self.mono.instantiate_enum(PRELUDE_MOD, "IoError", Vec::new(), span)?;
-                        let res_ty = self.mono.instantiate_enum(
-                            PRELUDE_MOD,
-                            "Result",
+                        let io_err = self.mono.lang_enum(LangItem::IoError, Vec::new(), span)?;
+                        let res_ty = self.mono.lang_enum(
+                            LangItem::Result,
                             vec![Ty::Str, Ty::Enum(io_err)],
                             span,
                         )?;
@@ -191,10 +198,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         )
                     }
                     "__io_read_line" => {
-                        let io_err = self.mono.instantiate_enum(PRELUDE_MOD, "IoError", Vec::new(), span)?;
-                        let res_ty = self.mono.instantiate_enum(
-                            PRELUDE_MOD,
-                            "Result",
+                        let io_err = self.mono.lang_enum(LangItem::IoError, Vec::new(), span)?;
+                        let res_ty = self.mono.lang_enum(
+                            LangItem::Result,
                             vec![Ty::Str, Ty::Enum(io_err)],
                             span,
                         )?;
@@ -712,9 +718,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // 0c. Clear error for renamed `Str.from_utf8` -> `Str.try_from_utf8`
         if let ExprKind::Ident(name) = &base.kind
-            && name == "Str"
+            && Ty::from_primitive_name(name) == Some(Ty::Str)
             && method == "from_utf8"
-            && self.lookup_local("Str").is_none()
+            && self.lookup_local(name).is_none()
         {
             return Err(err(
                 "`Str.from_utf8` was renamed to `Str.try_from_utf8` (`try_` prefix for functions that may fail)",
@@ -724,7 +730,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // 1. `Array.filled(x)`
         if let ExprKind::Ident(name) = &base.kind
-            && name == "Array"
+            && BuiltinType::parse(name) == Some(BuiltinType::Array)
             && method == "filled"
         {
             return self.check_array_filled(args, expected, span);
@@ -735,7 +741,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             name,
             type_args: ptr_targs,
         } = &base.kind
-            && name == "Ptr"
+            && BuiltinType::parse(name) == Some(BuiltinType::Ptr)
             && ptr_targs.len() == 1
         {
             return self.check_ptr_assoc_method(ptr_targs, method, args, span);
@@ -746,7 +752,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             name,
             type_args: simd_targs,
         } = &base.kind
-            && name == "Simd"
+            && BuiltinType::parse(name) == Some(BuiltinType::Simd)
         {
             return self.check_simd_assoc_method(simd_targs, method, args, span);
         }
@@ -781,10 +787,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // 1b. `Box.new(closure)` or `Box[fn(..)].new(closure)` -> `Box[fn(..)]`
         if method == "new" && args.len() == 1 {
             let is_box_fn = match &base.kind {
-                ExprKind::TypeApp { name, type_args: ta } if name == "Box" && ta.len() == 1 => {
+                ExprKind::TypeApp { name, type_args: ta } if self.names_box(name, span)? && ta.len() == 1 => {
                     matches!(&ta[0], TypeArg::Type(t) if matches!(t.kind, ks_syntax::TypeExprKind::Fn { .. }))
                 }
-                ExprKind::Ident(name) if name == "Box" => {
+                ExprKind::Ident(name) if self.names_box(name, span)? => {
                     matches!(expected, Some(Ty::BoxedFn { .. }))
                         || matches!(args[0].expr.kind, ExprKind::Closure { .. })
                 }
@@ -881,7 +887,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 return Err(err("`.copy()` takes no arguments", span));
             }
             let recv_ty = self.peek_expr_type(base)?;
-            let copyable_key = (PRELUDE_MOD, "Copyable".to_string());
+            let copyable_key = self.mono.lang_key(LangItem::Copyable);
             if let Some((fid, true)) = self.mono.instantiate_trait_method(
                 &copyable_key,
                 &recv_ty,
@@ -926,8 +932,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         if method == "start"
             && let Ty::Struct(sid) = recv_ty
-            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
-            && self.mono.struct_origin[sid].1 == "TaskGroup"
+            && self.mono.structs[sid].lang == Some(LangItem::TaskGroup)
         {
             return self.check_task_group_start(base, args, span);
         }
@@ -942,62 +947,54 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         if matches!(method, "with_mut" | "with_ref")
             && let Ty::Struct(sid) = recv_ty
-            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
-            && ((method == "with_mut"
-                && matches!(
-                    self.mono.struct_origin[sid].1.as_str(),
-                    "MutexGuard" | "RwLockWriteGuard" | "MutElem"
-                ))
-                || (method == "with_ref" && self.mono.struct_origin[sid].1 == "MutElem"))
+            && match self.mono.structs[sid].lang {
+                Some(LangItem::MutElem) => true,
+                Some(LangItem::MutexGuard | LangItem::RwLockWriteGuard) => method == "with_mut",
+                _ => false,
+            }
         {
             return self.check_guard_with_access(base, sid, method, args, expected, span);
         }
         if matches!(method, "with_ref" | "get_mut" | "make_mut")
             && let Ty::Struct(sid) = recv_ty
-            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
-            && matches!(self.mono.struct_origin[sid].1.as_str(), "Rc" | "Arc")
+            && matches!(self.mono.structs[sid].lang, Some(LangItem::Rc | LangItem::Arc))
         {
             return self.check_rc_arc_access(base, sid, method, args, expected, span);
         }
         if matches!(method, "alloc" | "alloc_id" | "alloc_slice")
             && let Ty::Struct(sid) = recv_ty
-            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
-            && self.mono.struct_origin[sid].1 == "Region"
+            && self.mono.structs[sid].lang == Some(LangItem::Region)
         {
             return self.check_region_alloc_method(base, &recv_ty, method, type_args, args, span);
         }
         if matches!(method, "get" | "set")
             && let Ty::Struct(sid) = recv_ty
-            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
-            && self.mono.struct_origin[sid].1 == "Region"
+            && self.mono.structs[sid].lang == Some(LangItem::Region)
         {
             return self.check_region_get_set_method(base, &recv_ty, method, type_args, args, span);
         }
         if matches!(method, "with_ref" | "with_mut")
             && let Ty::Struct(sid) = recv_ty
-            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
-            && self.mono.struct_origin[sid].1 == "Pool"
+            && self.mono.structs[sid].lang == Some(LangItem::Pool)
         {
             return self.check_pool_access(base, &recv_ty, sid, method, args, span);
         }
         if matches!(method, "with_ref" | "with_mut")
             && let Ty::Struct(sid) = recv_ty
-            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
-            && self.mono.struct_origin[sid].1 == "RegionBox"
+            && self.mono.structs[sid].lang == Some(LangItem::RegionBox)
         {
             return self.check_region_box_access(base, sid, method, args, expected, span);
         }
         if method == "spawn"
             && let Ty::Struct(sid) = recv_ty
-            && self.mono.struct_origin[sid].0 == PRELUDE_MOD
-            && self.mono.struct_origin[sid].1 == "ThreadScope"
+            && self.mono.structs[sid].lang == Some(LangItem::ThreadScope)
         {
             return self.check_thread_scope_spawn(base, &recv_ty, args, span);
         }
         if method == "write_format" {
             let str_sid = self
                 .mono
-                .instantiate_struct(PRELUDE_MOD, "String", Vec::new(), span)?;
+                .lang_struct(LangItem::String, Vec::new(), span)?;
             if recv_ty == Ty::Struct(str_sid) {
                 if args.len() != 1 {
                     return Err(err(
@@ -1124,8 +1121,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             || matches!(
                 recv_ty,
                 Ty::Struct(sid)
-                    if self.mono.struct_origin[sid].0 == PRELUDE_MOD
-                        && self.mono.struct_origin[sid].1 == "String"
+                    if self.mono.structs[sid].lang == Some(LangItem::String)
             );
         if method == "len" && is_string_or_str {
             let mut e = err(format!("unknown method `.{method}()`"), span);

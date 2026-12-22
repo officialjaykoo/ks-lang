@@ -1,4 +1,8 @@
+use std::collections::HashSet;
+
 use ks_syntax::{AssignOp, BinOp, ParamConv, Span, UnaryOp};
+
+pub use crate::lang::{BuiltinType, LangItem, LangKind, TypeFlags};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -327,9 +331,18 @@ pub struct HirModule {
     pub reference_checks: Vec<HirReferenceCheck>,
     /// `@multiversion(...)` functions lowered with runtime CPU dispatch when baseline lacks targets.
     pub multiversion_fns: Vec<HirMultiversion>,
+    /// Instances of `len` on `List`, `Slice` and `SliceMut`.
+    pub len_fns: HashSet<usize>,
+    /// Functions that std keeps out of line.
+    pub noinline_fns: HashSet<usize>,
 }
 
 impl HirModule {
+    /// True for `List[T]`, also when `T` is `@soa`.
+    pub fn is_list(&self, sid: usize) -> bool {
+        self.structs[sid].lang == Some(LangItem::List)
+    }
+
     pub fn ty_needs_drop(&self, ty: &Ty) -> bool {
         let mut visited_s = Vec::new();
         let mut visited_e = Vec::new();
@@ -396,6 +409,9 @@ pub struct HirStruct {
     /// Its fields are `(__soa_0: *F0, ..., __soa_{K-1}: *F_{K-1}, len: usize, cap: usize)`.
     pub soa_elem: Option<usize>,
     pub align: Option<u32>,
+    /// The std type this is an instance of, if the compiler knows it.
+    pub lang: Option<LangItem>,
+    pub flags: TypeFlags,
 }
 
 #[derive(Debug, Clone)]
@@ -407,6 +423,7 @@ pub struct HirVariant {
 #[derive(Debug, Clone)]
 pub struct HirEnum {
     pub name: String,
+    pub lang: Option<LangItem>,
     pub variants: Vec<HirVariant>,
 }
 

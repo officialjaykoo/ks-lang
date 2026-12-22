@@ -471,6 +471,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             is_soa: false,
             soa_elem: None,
             align: None,
+            lang: None,
+            flags: TypeFlags::default(),
         });
         self.mono
             .struct_origin

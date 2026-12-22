@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
-use ks_syntax::{ItemKind, Module, ParamConv};
+use ks_syntax::{Attr, ItemKind, Module, ParamConv};
 
-use crate::hir::{MvTarget, Ty};
+use crate::hir::{LangItem, LangKind, MvTarget, Ty, TypeFlags};
 
 use super::modules::{ModScope, TargetKey, PRELUDE_MOD};
-use super::mono::MonoContext;
+use super::mono::{LangDef, MonoContext};
 use super::{err, SemaError};
 
 /// Pass 1: register all top-level items (types, enums, traits, functions) per module.
@@ -194,7 +194,33 @@ pub(super) fn register_module_items<'a>(
                     }
                     mv_attr = Some((targets, a.span));
                 }
-                _ => {}
+                "test" | "fast_math" => {
+                    if !matches!(item.kind, ItemKind::Fn(_)) {
+                        return Err(err(
+                            format!("`@{}` is only supported on `fn` definitions", a.name),
+                            a.span,
+                        ));
+                    }
+                    if !a.args.is_empty() {
+                        return Err(err(format!("`@{}` takes no arguments", a.name), a.span));
+                    }
+                }
+                // Already expanded.
+                "derive" => {}
+                name if mod_id != PRELUDE_MOD => {
+                    return Err(err(
+                        format!("only the standard library may use `@{name}`"),
+                        a.span,
+                    ));
+                }
+                "lang" => register_lang_item(mono, a, &item.kind)?,
+                "noinline" => {
+                    let ItemKind::Fn(f) = &item.kind else {
+                        return Err(err("`@noinline` is only supported on `fn` definitions", a.span));
+                    };
+                    mono.std_noinline.insert(f.name.clone());
+                }
+                name => return Err(err(format!("unhandled attribute `@{name}`"), a.span)),
             }
         }
         match &item.kind {
@@ -323,6 +349,46 @@ pub(super) fn register_module_items<'a>(
             ItemKind::Impl(_) | ItemKind::Use(_) | ItemKind::ComptimeBlock(_) => {}
         }
     }
+    Ok(())
+}
+
+/// Registers the std item marked with `@lang(Item, flag, ...)`.
+fn register_lang_item(
+    mono: &mut MonoContext<'_>,
+    attr: &Attr,
+    kind: &ItemKind,
+) -> Result<(), SemaError> {
+    let bad = |msg: String| Err(err(format!("`@lang`: {msg}"), attr.span));
+    let (name, found) = match kind {
+        ItemKind::Type(t) => (&t.name, LangKind::Struct),
+        ItemKind::Enum(e) => (&e.name, LangKind::Enum),
+        ItemKind::Trait(t) => (&t.name, LangKind::Trait),
+        _ => return bad("expected a `type`, `enum` or `trait`".into()),
+    };
+    let Some((first, rest)) = attr.args.split_first() else {
+        return bad("expected `(Item, flag, ...)`".into());
+    };
+    let Some(item) = LangItem::parse(first) else {
+        return bad(format!("the compiler knows no item `{first}`"));
+    };
+    if item.kind() != found {
+        return bad(format!("`{first}` is not a {found:?}"));
+    }
+    let mut flags = TypeFlags::default();
+    for flag in rest {
+        match flags.get_mut(flag) {
+            Some(set) if !*set && found == LangKind::Struct => *set = true,
+            _ => return bad(format!("bad or repeated flag `{flag}`")),
+        }
+    }
+    if flags.owns_memory && (flags.second_class || flags.region_ref) {
+        return bad("a view does not own its memory".into());
+    }
+    let def = LangDef { name: name.clone(), flags };
+    if mono.lang_items.insert(item, def).is_some() {
+        return bad(format!("`{first}` is declared twice"));
+    }
+    mono.lang_by_name.insert(name.clone(), item);
     Ok(())
 }
 

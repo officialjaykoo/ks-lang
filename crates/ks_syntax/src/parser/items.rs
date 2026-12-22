@@ -1,4 +1,5 @@
 use crate::ast::*;
+use crate::attrs::{repeated_attr, unknown_attr, ITEM_ATTRS, METHOD_ATTRS, STD_ATTRS};
 use crate::lexer::TokenKind;
 
 use super::{ParseError, Parser};
@@ -6,10 +7,20 @@ use super::{ParseError, Parser};
 impl Parser {
     pub(super) fn parse_item(&mut self) -> Result<Item, ParseError> {
         let start = self.peek().span;
-        let mut attrs = Vec::new();
+        let mut attrs: Vec<Attr> = Vec::new();
         while self.eat(&TokenKind::At) {
             let a_start = self.tokens[self.pos - 1].span;
             let (name, mut a_end) = self.expect_ident()?;
+            let name_span = a_start.merge(a_end);
+            let known = ITEM_ATTRS.contains(&name.as_str()) || STD_ATTRS.contains(&name.as_str());
+            if !known && name != "relaxed" {
+                return Err(unknown_attr("attribute", &name, ITEM_ATTRS, name_span));
+            }
+            if attrs.iter().any(|a| a.name == name)
+                && let Some(e) = repeated_attr(&name, name_span)
+            {
+                return Err(e);
+            }
             let mut args = Vec::new();
             let mut expr_args = Vec::new();
             if self.eat(&TokenKind::LParen) {
@@ -618,6 +629,13 @@ impl Parser {
                         )],
                     });
                 }
+                let given = if aname == "cold" { m_cold } else { m_relaxed };
+                if given
+                    && METHOD_ATTRS.contains(&aname.as_str())
+                    && let Some(e) = repeated_attr(&aname, a_start.merge(a_end))
+                {
+                    return Err(e);
+                }
                 if aname == "fast_math" {
                     m_relaxed = true;
                 } else if aname == "cold" {
@@ -632,13 +650,8 @@ impl Parser {
                     }
                     m_cold = true;
                 } else {
-                    return Err(ParseError {
-                        code: "E0002",
-                        message: format!("unsupported method attribute `@{aname}`"),
-                        hint: None,
-                        span: a_start.merge(a_end),
-                        fixes: Vec::new(),
-                    });
+                    let span = a_start.merge(a_end);
+                    return Err(unknown_attr("method attribute", &aname, METHOD_ATTRS, span));
                 }
                 self.skip_newlines();
             }

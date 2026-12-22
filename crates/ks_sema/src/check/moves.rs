@@ -194,7 +194,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             {
                 return Ok(moved_field);
             }
-            let copy_trait = (super::modules::PRELUDE_MOD, "Copyable".to_string());
+            let copy_trait = self.mono.lang_key(LangItem::Copyable);
             if let Some((copy_fid, _)) = self.mono.instantiate_trait_method(
                 &copy_trait,
                 &expr.ty,

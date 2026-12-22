@@ -104,7 +104,7 @@ impl Bytes {
 
 // --- Str / String iterators (`Chars`, `Lines`, `Split`) ---
 
-pub type Chars {
+@lang(Chars, second_class) pub type Chars {
     ptr: usize,
     idx: usize,
     len: usize,
@@ -161,7 +161,7 @@ impl Iter for Chars {
     }
 }
 
-pub type Lines {
+@lang(Lines, second_class) pub type Lines {
     ptr: usize,
     idx: usize,
     len: usize,
@@ -188,7 +188,7 @@ impl Iter for Lines {
     }
 }
 
-pub type Split {
+@lang(Split, second_class) pub type Split {
     ptr: usize,
     idx: usize,
     len: usize,
@@ -279,7 +279,7 @@ impl String {
 
 // --- Map & Set iterators ---
 
-pub type MapIter[K, V] {
+@lang(MapIter, second_class) pub type MapIter[K, V] {
     ctrl: usize,
     keys: usize,
     vals: usize,
@@ -307,7 +307,7 @@ impl[K: Copyable, V: Copyable] Iter for MapIter[K, V] {
     }
 }
 
-pub type MapIterMut[K, V] {
+@lang(MapIterMut, second_class) pub type MapIterMut[K, V] {
     ctrl: usize,
     keys: usize,
     vals: usize,
@@ -334,7 +334,7 @@ impl[K: Copyable, V] Iter for MapIterMut[K, V] {
     }
 }
 
-pub type MapKeys[K, V] {
+@lang(MapKeys, second_class) pub type MapKeys[K, V] {
     ctrl: usize,
     keys: usize,
     idx: usize,
@@ -358,7 +358,7 @@ impl[K: Copyable, V] Iter for MapKeys[K, V] {
     }
 }
 
-pub type MapValues[K, V] {
+@lang(MapValues, second_class) pub type MapValues[K, V] {
     ctrl: usize,
     vals: usize,
     idx: usize,
@@ -382,7 +382,7 @@ impl[K, V: Copyable] Iter for MapValues[K, V] {
     }
 }
 
-pub type MapIntoIter[K, V] {
+@lang(MapIntoIter) pub type MapIntoIter[K, V] {
     ctrl: usize,
     keys: usize,
     vals: usize,
@@ -459,7 +459,7 @@ impl[K, V] Map[K, V] {
     }
 }
 
-pub type SetIter[T] {
+@lang(SetIter, second_class) pub type SetIter[T] {
     ctrl: usize,
     keys: usize,
     idx: usize,
@@ -483,7 +483,7 @@ impl[T: Copyable] Iter for SetIter[T] {
     }
 }
 
-pub type SetIntoIter[T] {
+@lang(SetIntoIter) pub type SetIntoIter[T] {
     inner: MapIntoIter[T, u8],
 }
 
@@ -497,7 +497,7 @@ impl[T] Iter for SetIntoIter[T] {
     }
 }
 
-pub type UnionIter[T] {
+@lang(UnionIter, second_class) pub type UnionIter[T] {
     a_ctrl: usize,
     a_keys: usize,
     a_cap: usize,
@@ -537,7 +537,7 @@ impl[T: Hash + Eq + Copyable] Iter for UnionIter[T] {
     }
 }
 
-pub type IntersectionIter[T] {
+@lang(IntersectionIter, second_class) pub type IntersectionIter[T] {
     a_ctrl: usize,
     a_keys: usize,
     a_cap: usize,
@@ -566,7 +566,7 @@ impl[T: Hash + Eq + Copyable] Iter for IntersectionIter[T] {
     }
 }
 
-pub type DifferenceIter[T] {
+@lang(DifferenceIter, second_class) pub type DifferenceIter[T] {
     a_ctrl: usize,
     a_keys: usize,
     a_cap: usize,

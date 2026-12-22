@@ -797,8 +797,8 @@ fn __drift_sort[T](
 
 // --- stable/mod.rs ---
 
-// Outlined driftsort entrypoint (marked noinline in codegen, matches Rust `stable/mod.rs::driftsort_main`).
-fn __drift_sort_main[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) {
+// Outlined driftsort entrypoint (matches Rust `stable/mod.rs::driftsort_main`).
+@noinline fn __drift_sort_main[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) {
     let elem_sz = __mem_size_of[T]()
     let max_full_alloc = 8000000usize / elem_sz
     let half = len - len / 2usize

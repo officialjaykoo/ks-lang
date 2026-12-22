@@ -3,7 +3,7 @@
 //   0x7F        = DELETED (tombstone)
 //   0x80 | h2   = FULL, where h2 = top 7 bits of 64-bit hash
 // Load factor: max 7/8 (87.5%), power-of-two capacity (minimum 8).
-pub type Map[K, V] {
+@lang(Map, owns_memory) pub type Map[K, V] {
     ctrl: usize,
     keys: usize,
     vals: usize,
@@ -433,7 +433,7 @@ impl[K: Hash + Eq + Copyable, V: Copyable] Copyable for Map[K, V] {
     }
 }
 
-pub type Set[T] {
+@lang(Set, owns_memory) pub type Set[T] {
     inner: Map[T, u8],
 }
 

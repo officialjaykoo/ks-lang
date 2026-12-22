@@ -377,7 +377,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             is_exclusive: &|t| self.is_exclusive(t),
             is_direct: &|t| {
                 matches!(t, Ty::SliceMut(_))
-                    || matches!(self.std_struct(t), Some("MutElem" | "RegionBox"))
+                    || matches!(self.std_item(t), Some(LangItem::MutElem | LangItem::RegionBox))
             },
             is_std: &|f| self.mono.fn_in_prelude(f),
             clears: &|f| self.mono.std_clear_fns.contains(&f),
@@ -385,12 +385,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         })
     }
 
-    fn std_struct(&self, ty: &Ty) -> Option<&str> {
-        let Ty::Struct(id) = ty else {
-            return None;
-        };
-        let (module, name, _) = &self.mono.struct_origin[*id];
-        (*module == PRELUDE_MOD).then_some(name.as_str())
+    fn std_item(&self, ty: &Ty) -> Option<LangItem> {
+        match ty {
+            Ty::Struct(id) => self.mono.structs[*id].lang,
+            _ => None,
+        }
     }
 
     /// True if a value of type `ty` holds a view that can be written through.
@@ -402,8 +401,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         match ty {
             Ty::SliceMut(_) => true,
             Ty::Struct(id) => {
-                let std = self.std_struct(ty);
-                if matches!(std, Some("MutElem" | "SliceMutIter" | "MapIterMut" | "RegionBox")) {
+                let std = self.std_item(ty);
+                if matches!(
+                    std,
+                    Some(
+                        LangItem::MutElem
+                            | LangItem::SliceMutIter
+                            | LangItem::MapIterMut
+                            | LangItem::RegionBox
+                    )
+                ) {
                     return true;
                 }
                 seen.insert(ty.clone())
@@ -486,10 +493,10 @@ impl<'c> LoanCheck<'c, '_, '_> {
             Ty::Struct(id) => &self.ck.mono.struct_origin[*id].2,
             _ => return,
         };
-        match self.std_name(ty) {
-            Some("Chars" | "Lines" | "Split") => out.elems.push(Ty::U8),
+        match self.std_item(ty) {
+            Some(LangItem::Chars | LangItem::Lines | LangItem::Split) => out.elems.push(Ty::U8),
             // The region does not show the types allocated in it.
-            Some("RegionBox") => out.any = true,
+            Some(LangItem::RegionBox) => out.any = true,
             _ if targs.is_empty() => out.any = true,
             _ => out.elems.extend(targs.iter().cloned()),
         }
@@ -528,8 +535,8 @@ impl<'c> LoanCheck<'c, '_, '_> {
         k.any || !k.elems.is_empty()
     }
 
-    fn std_name(&self, ty: &Ty) -> Option<&str> {
-        self.ck.std_struct(ty)
+    fn std_item(&self, ty: &Ty) -> Option<LangItem> {
+        self.ck.std_item(ty)
     }
 
     /// A std struct that is a view itself (iterators, guards, scopes), rather than one holding
@@ -549,10 +556,10 @@ impl<'c> LoanCheck<'c, '_, '_> {
     /// True if a value of type `ty` owns storage that a view of one of `kinds` could point into.
     fn owns(&self, ty: &Ty, kinds: &Kinds) -> bool {
         if kinds.any {
-            return match self.std_name(ty) {
+            return match self.std_item(ty) {
                 // Allocating more never moves what a region holds, and its views cannot leave the
                 // region block (E0035). The other two are ids, not storage.
-                Some("Region" | "RegionId" | "Handle") => false,
+                Some(LangItem::Region | LangItem::RegionId | LangItem::Handle) => false,
                 _ => {
                     ty.is_aggregate() && !self.is_view_struct(ty) && !matches!(ty, Ty::Closure(_))
                 }
@@ -623,7 +630,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 if own_drop {
                     *module != PRELUDE_MOD
                         // A region only frees its chunks: what it holds has no `drop`.
-                        || self.is_view_struct(ty) && self.std_name(ty) != Some("Region")
+                        || self.is_view_struct(ty) && self.std_item(ty) != Some(LangItem::Region)
                         || targs.iter().any(|t| self.drop_uses_view(t, seen))
                 } else {
                     fields.iter().any(|(_, t)| self.drop_uses_view(t, seen))
@@ -1268,7 +1275,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
 
     /// A thread scope or a task group.
     fn runs_tasks(&self, ty: &Ty) -> bool {
-        matches!(self.std_name(ty), Some("ThreadScope" | "TaskGroup"))
+        matches!(self.std_item(ty), Some(LangItem::ThreadScope | LangItem::TaskGroup))
     }
 
     /// Nothing that the running tasks can see, `loans`, may have changed since they started.
@@ -1623,7 +1630,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
             if let Some(place) = &a.place
                 && self.holds_view(&a.ty)
                 // Views allocated in a region are only reachable through the box or id returned.
-                && self.std_name(&a.ty) != Some("Region")
+                && self.std_item(&a.ty) != Some(LangItem::Region)
             {
                 let kinds = self.kinds(&a.ty);
                 let others = args.iter().enumerate().filter(|(j, _)| *j != i);

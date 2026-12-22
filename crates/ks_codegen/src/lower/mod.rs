@@ -17,7 +17,7 @@ use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType
 use inkwell::values::{BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
 use inkwell::AddressSpace;
 
-use ks_sema::{HirFn, HirModule, Ty};
+use ks_sema::{HirFn, HirModule, LangItem, Ty};
 use ks_syntax::ParamConv;
 
 use crate::CodegenError;
@@ -58,21 +58,7 @@ fn ty_has_interior_mutability_inner(
 ) -> bool {
     match ty {
         Ty::Struct(sid) => {
-            let name = hir.structs[*sid].name.as_str();
-            if matches!(
-                name,
-                "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "Condvar" | "ThreadScope" | "TaskGroup"
-            ) || name.starts_with("AtomicPtr__")
-                || name.starts_with("Mutex__")
-                || name.starts_with("RwLock__")
-                || name.starts_with("MutexGuard__")
-                || name.starts_with("RwLockReadGuard__")
-                || name.starts_with("RwLockWriteGuard__")
-                || name.starts_with("Rc__")
-                || name.starts_with("RcWeak__")
-                || name.starts_with("Arc__")
-                || name.starts_with("ArcWeak__")
-            {
+            if hir.structs[*sid].flags.interior {
                 return true;
             }
             if visited_s.contains(sid) {
@@ -135,23 +121,12 @@ fn ty_can_alias_inner(
         | Ty::CapturePtr { .. }
         | Ty::BoxedFn { .. } => true,
         Ty::Struct(sid) => {
-            let sname = &hir.structs[*sid].name;
-            if sname == "Region"
-                || sname.starts_with("RegionBox__")
-                || sname.starts_with("RegionId__")
-            {
+            let flags = hir.structs[*sid].flags;
+            if flags.region_ref {
                 return true;
             }
-            // Owned prelude containers uniquely own their backing buffer (`*T`)
-            // and never alias another live container in safe KS-Lang.
-            if sname.starts_with("List__")
-                || sname.starts_with("Box__")
-                || sname == "Bytes"
-                || sname == "String"
-                || sname.starts_with("Map__")
-                || sname.starts_with("Set__")
-                || sname.starts_with("Pool__")
-            {
+            // The only owner of its buffer (`*T`) never aliases another live container.
+            if flags.owns_memory {
                 return false;
             }
             if visited_s.contains(sid) {
@@ -347,7 +322,7 @@ pub fn build_module<'ctx>(
     let mut fn_values: Vec<FunctionValue<'ctx>> = Vec::with_capacity(hir.functions.len());
     let mut main_fn_val: Option<FunctionValue<'ctx>> = None;
 
-    for f in &hir.functions {
+    for (idx, f) in hir.functions.iter().enumerate() {
         let has_sret = types::fn_uses_sret(f, hir);
         let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
             Vec::with_capacity(f.params.len() + usize::from(has_sret));
@@ -393,10 +368,7 @@ pub fn build_module<'ctx>(
                 AttributeLoc::Function,
                 ctx.create_enum_attribute(noinline_id, 0),
             );
-        } else if llvm_name.contains("__ipn_sort_main")
-            || llvm_name.contains("__ipn_median3_rec")
-            || llvm_name.contains("__drift_sort_main")
-        {
+        } else if hir.noinline_fns.contains(&idx) {
             fn_val.add_attribute(
                 AttributeLoc::Function,
                 ctx.create_enum_attribute(noinline_id, 0),
@@ -968,7 +940,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     for fi in 0..nfields {
                         list_roots.push(AliasRoot::ParamSoaField(p.local_id, fi));
                     }
-                } else if sdef.name.starts_with("List__") {
+                } else if sdef.lang == Some(LangItem::List) {
                     list_roots.push(AliasRoot::Param(p.local_id));
                 } else {
                     for (fi, (_, fty)) in sdef.fields.iter().enumerate() {
@@ -977,7 +949,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             continue;
                         }
                         if let Ty::Struct(fsid) = fty
-                            && self.hir.structs[*fsid].name.starts_with("List__")
+                            && self.hir.is_list(*fsid)
                             && !ty_can_alias(fty, self.hir)
                         {
                             list_roots.push(root);
@@ -1235,7 +1207,7 @@ fn list_index_alias_root(place: &ks_sema::HirPlace, hir: &HirModule) -> Option<A
         }
         ks_sema::HirPlaceKind::Index { base, .. } => {
             if let Ty::Struct(sid) = &base.ty
-                && hir.structs[*sid].name.starts_with("List__")
+                && hir.is_list(*sid)
                 && hir.structs[*sid].soa_elem.is_none()
                 && let Some(r) = place_to_alias_root(base)
             {
