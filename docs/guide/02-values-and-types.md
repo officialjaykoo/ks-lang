@@ -11,7 +11,7 @@ KS-Lang provides fixed-width integers, pointer-sized integers, IEEE floats, `boo
 - Floats: `f32`, `f64`
 - Other: `bool`, `char`, `()`
 
-Integer literals take their type from context (defaulting to `i64`), and float literals default to `f64`.
+Integer literals take their type from context (defaulting to `i64`), and float literals accept optional `f32`/`f64` suffixes (`1.5f32`, `2.5_f64`) while inferring from context (defaulting to `f64`) when omitted.
 
 ```ks
 @test

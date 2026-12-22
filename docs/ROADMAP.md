@@ -1,23 +1,23 @@
 # KS-Lang Roadmap
 
-Status: draft v0, 2026-12-17 (updated 2026-12-18). There are seven stages (0–6), taken in order. Each stage targets its **benchmark gate** in `docs/BENCH.md` (gates are targets, not blockers; a missed gate is recorded in `docs/HANDOFF.md` and never stops development): same machine, same run, interleaved, with Rust alongside. See DESIGN §2 for the metric.
+Status: synced 2026-12-22. There are seven stages (0–6), taken in order. Each stage targets its **benchmark gate** in `docs/BENCH.md` (gates are targets, not blockers; a missed gate is recorded in `docs/HANDOFF.md` and never stops development): same machine, same run, interleaved, with Rust alongside. See DESIGN §2 for the metric.
 
 ## Stages
 
-### Stage 0: Foundation
+### Stage 0: Foundation — DONE (2026-12-17)
 - Repository, workspace, `ksc` driver, LLVM toolchain proven (smoke test). **Done 2026-12-17.**
-- Design docs: DESIGN, SPEC (including the memory model), ROADMAP, SETUP. **Done, draft v0.**
-- Benchmark harness with `Rust-safe` and `Rust-best` baselines (starting with problems 1–4 and 8 in `docs/BENCH.md`). It runs them in the same session and reports x-times Rust. **Done 2026-12-17.**
-- Choose the global allocator by benchmark (mimalloc vs. the system allocator). **To do.**
-- **Gate (`docs/BENCH.md`):** problems 1–4 and 8 build and run in `Rust-safe` and `Rust-best`, outputs match, and CSV results are written. No KS-Lang yet.
+- Design docs: DESIGN, SPEC (including the memory model), ROADMAP, SETUP. **Done 2026-12-17.**
+- Benchmark harness (`bench/run.ps1`) with `Rust-safe` and `Rust-best` baselines (problems 1–3, 7, 12 in `docs/BENCH.md`). Runs interleaved via `hyperfine` and writes CSV results. **Done 2026-12-17.**
+- Choose the global allocator by benchmark (mimalloc vs. the system allocator). **Deferred** (system allocator in use via swappable `__ks_alloc` hooks).
+- **Gate (`docs/BENCH.md`):** problems 1–3, 7, 12 build and run in `Rust-safe` and `Rust-best`, outputs match, and CSV results are written. No KS-Lang yet.
 
-### Stage 1: Minimal language plus native LLVM
+### Stage 1: Minimal language plus native LLVM — CLOSED at `e2cd1ea` (2026-12-17)
 - Integers, floats and `bool`; functions; `type` structs; `enum` and `match`; arrays and slices; control flow; monomorphized generics; value semantics with `let`/`inout`/`move` and the call-site marks; `panic=abort`; native executables.
 - Memory-model *rules* apply from stage 1. Code written now must not use rules that change later; only the full checker waits for stage 2.
-- The `Io` trait with `BlockingIo` (`start` runs inline, `start_concurrent` uses a thread pool), as the async benchmark baseline. Check whether misuse of `start` vs `start_concurrent` can be caught at compile time (SPEC §9).
-- **Gate target (`docs/BENCH.md`):** problems 1–4 (n-body, spectral-norm, fannkuch-redux, mandelbrot) are **each ≥ 0.9× Rust-safe**.
+- The `Io` trait with `BlockingIo` as the synchronous benchmark baseline.
+- **Gate target (`docs/BENCH.md`):** problems 1–3 (n-body, spectral-norm, fannkuch-redux) are **each ≥ 0.9× Rust-safe**.
 
-### Stage 2: Memory and safety
+### Stage 2: Memory and safety — CLOSED at `e9d188b` (2026-12-18)
 - Complete move and ownership checker, traits, heap containers (`List`, `Map`, `Box`), regions, `Rc`/`Arc`, `unsafe` and raw pointers, C FFI in both directions.
 - `noalias` only where exclusivity is proven; shared (`Rc`/`Arc`), slice, and FFI pointers get their own rule and tests.
 - `Io` keeps only `BlockingIo` (the `io: Io` parameter leaves room for a fast backend later without changing user code).
@@ -47,15 +47,14 @@ Only the standard library needed to build three real programs, in order, followe
   8. **8a:** `Simd[T, N]` and `Mask[T, N]` (`ac75aec`; `table_lookup_16` per 16-byte half, shifts masked to bit width, wrapping int ops, `Mask` stored as `<N x i8>`, disallowed in `extern`/`@export`). **8b:** `nbody-simd` edge benchmark (`4114878`).
   9. **9a:** `@multiversion(avx2, avx512)` with CPUID+XGETBV runtime dispatch and `ksc --target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4>`, default `native` (`bb1394d`).
   *(Every step 6–9a left the IR of all 17 benchmarks byte-identical vs `611eef4`.)*
-- **Pre-4.1 engineering (J decision 2026-12-20):**
-  1. Per-feature code review and bug fixes with regression tests.
-  2. MIR (a CFG IR between HIR and LLVM), in several chunks, each checked with the full `ksc` test suite and an IR diff over benches + test programs (later chunks with benchmark A/B).
-  3. Per-crate refactor of what is left after MIR.
-- **4.1 JSON parser:** real-world UTF-8 / parsing workload, including SIMD UTF-8 validation (Stage 2 leftover).
-  - **Direct state-machine jumps:** a `loop { match state { ... } }` whose arms set the next state to a constant compiles to a direct jump to that arm instead of back through the dispatch (like Zig's labeled switch continue and Rust nightly `loop_match`). No new syntax; the compiler recognizes the pattern. Measured on the 4.1 JSON parser against Rust stable.
-- **4.2 Image processing:** CLI filters on image files (not a viewer) — comes second as the most direct real-program test of the Stage 3 edges (`vector for`, `@soa`, `@fast_math`).
-- **Before 4.3:** `Condvar` and channels (deferred from Stage 2 M6).
-- **4.3 HTTP server (`BlockingIo` + threads):** judged against an idiomatic Rust `std` synchronous server. Every I/O call goes through an `io: Io` parameter so 4.4 can swap the backend without rewriting the server.
+- **Pre-4.1 engineering (J decision 2026-12-20) — DONE (2026-12-21):**
+  1. Per-feature code review and bug fixes with regression tests — **DONE (`d2edd1e`, `pre-mir-baseline`).**
+  2. MIR (`ks_mir`, CFG IR between HIR and LLVM) as the sole codegen path, verified with full `ksc` suite + 17-bench IR A/B — **DONE (`44487dc`).**
+  3. Per-crate refactor of `ks_codegen`, `ks_mir`, `ks_sema`, and `ksc` — **DONE (`e1f2b6d`, `c92a3f8`).**
+- **4.1 JSON parser — DONE (`6692aaa`, 2026-12-21):** RFC 8259 flat-arena Tape parser (`examples/json/{json,main}.ks`), 32B ASCII + 16B Keiser-Lemire SIMD UTF-8 validation (`std/bytes_string.ks`), and MIR **direct state-machine jumps** (`ks_mir/src/passes/state_machine.rs`) threading constant-state `loop { match state { ... } }` transitions directly to target arms without new syntax.
+- **4.2 Image processing — DONE (`201d394`, 2026-12-21):** pure-KS PPM (`P6`) image filter CLI (`examples/imgproc/{imgproc,main}.ks`) exercising `@soa`, `@fast_math`, and 2D `vector for` (`grayscale`, `contrast`, `sepia`, 5-tap Gaussian `blur`, 3×3 `sobel`), plus `f32`/`f64` float literal suffixes and `BlockingIo.read_file_bytes`/`write_file_bytes`.
+- **Before 4.3 (`Condvar` and MPMC channels) — DONE (`5215188`, 2026-12-22):** sequence-counter futex `Condvar` (`new`, `wait`, `notify_one`, `notify_all`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `SendError`, `RecvError`, `TryRecvError`) in `std/sync.ks`.
+- **4.3 HTTP server (`BlockingIo` + threads) — NEXT:** judged against an idiomatic Rust `std` synchronous server. Every I/O call goes through an `io: Io` parameter so 4.4 can swap the backend without rewriting the server.
 - **4.4 Async (first evented `Io` backend):** `IocpIo` (Windows IOCP first; later backends unscheduled), measured on the same 4.3 HTTP server (`BlockingIo` vs `IocpIo`, plus a `tokio` Rust async reference). Last because it is a compiler feature and the riskiest item.
   - **4.4 prerequisites:** prove fixed-size stackless task frames work through function pointers and generics, and that async recursion is a compile error; resolve the contradiction that SPEC §9.1 says waiting on `Mutex` suspends the task while the current `Mutex` blocks the OS thread.
 - Full Rust-level stdlib scope, package manager (`ksc add` fetching GitHub repos with version tags; no central registry), formatter, and tooling are decided after the Stage-3 verdict.
@@ -109,20 +108,20 @@ Canonical problem definitions, baselines, and gates live in `docs/BENCH.md`. Cur
 - Median of at least 10 runs per binary (`hyperfine --warmup 3`, per `docs/BENCH.md`). Runs are **interleaved** (A B A B ...) in one harness session, so drift such as thermal or background load hits every language equally.
 - The report records the toolchain versions (`rustc -vV`, `ksc version`, LLVM), the CPU, the OS and the power state.
 - **Hybrid CPUs** (the dev laptop is an i3-1315U with 2 P-cores and 4 E-cores): pin single-threaded benchmarks to one P-core (affinity), run on AC power with the high-performance power plan, and report the core type. Multi-threaded benchmarks use all cores and say so.
-- **Never silent:** the report lists every benchmark with its ratio. Any ratio < 1.0 is named. A regression greater than 3% against the previous recorded run is flagged (*proposal*).
+- **Never silent:** the report lists every benchmark with its ratio. Any ratio < 1.0 is named. A regression greater than 3% against the stage 3 result is flagged.
 
-## Harness design (*proposal*, built in stage 0)
+## Harness design (built in stage 0)
 
 ```
 bench/
   <name>/
     rust_safe/   Cargo project
     rust_best/   Cargo project
-    ks/          main.ks        (added when the stage opens)
-    input.*      or a generator, plus expected output hash
-  runner/        Rust binary: builds all versions, runs interleaved, writes report
-  results/       JSON + Markdown reports, one per run (committed when gating)
+    ks/          main.ks (or problem-specific .ks via KsFile)
+    expected.*   expected output / hash check
+  run.ps1        PowerShell harness: builds all versions, runs interleaved via hyperfine, verifies output, appends CSV
+  results/       results.csv (one row per benchmark run)
 ```
 
-- The runner is a Rust workspace member (no Python dependency). hyperfine remains available for ad-hoc checks.
-- Report columns: Rust-safe, Rust-best (reference), and KS times; KS speedup vs Rust-safe (`rust_safe_time / ks_time`); geomean per group; target status.
+- `bench/run.ps1` drives builds, byte-for-byte output verification, interleaved `hyperfine` timing (`--warmup 3`, ≥ 10 runs), P-core / 4tE affinity pinning, compile-time and stripped binary-size reporting, and CSV logging.
+- Report columns: Rust-safe, Rust-best (reference), and KS median times; KS speedup vs Rust-safe (`rust_safe_time / ks_time`); compile times and stripped binary sizes; geomean per group.

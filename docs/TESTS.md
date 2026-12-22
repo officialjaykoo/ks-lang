@@ -9,6 +9,7 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `closures_and_iter.rs` — Closures (`let`/`&`/`move` captures), `Box[fn(..)]`, `Iter` adapters/consumers, container iterators, escape rejections (`E0024`/`E0026`), and LLVM IR inlining.
 - `cold_attr.rs` — `@cold` attribute and `cold_path()` branch-weight lowering and IR checks.
 - `comptime.rs` — `comptime` HIR interpreter, `comptime let`/`comptime { ... }`, `[comptime N: usize]` generics, parameter specialization IR, and purity/limit rejections (`E0029`/`E0030`).
+- `condvar_and_channels.rs` — `Condvar` (`notify_one`/`notify_all`/`wait`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `send`/`recv`/`try_recv`/`close`, owned `String` transfer across threads).
 - `debug_info.rs` — `-g` / `-g1` DWARF/CodeView debug info metadata, line tables, and local variable declarations (including `Simd`/`Mask` vector types).
 - `diag_json.rs` — `--error-format=json` machine-readable diagnostics and structured fix suggestions.
 - `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all 21 chapters in `docs/guide/`.
@@ -48,9 +49,13 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `rust_habits_and_fix.rs` — Coming-from-Rust diagnostics (`E0039`), `String.len()` hint + fix, `ksc fix` auto-rewrites, and `ksc check`.
 - `simd_sort.rs` — Prelude-only AVX2 SIMD builtins, compile-time `+avx2` gate IR (`emit_ir_with_avx2_override`), and `__avx2_sort_*` parity with `ipnsort` across `u64`/`i64`/`u32`/`i32`.
 - `simd_type.rs` — `Simd[T, N]` and `Mask[T, N]` ops, `table_lookup_16`, masked shifts, wrapping int ops, memory/container/closure/generic alignment, `extern`/`@export` rejection, and IR shape.
+- `simd_utf8.rs` — 32-byte `Simd[u8, 32]` ASCII fast path + 16-byte Keiser-Lemire `table_lookup_16` UTF-8 validation across chunk alignments and 9 invalid UTF-8 classes.
 - `slicing_and_extend.rs` — Sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, empty/nested/OOB traps), zero-bounds-check `for x in slice` IR, and `List.extend_from_slice` (`memcpy` for `Copy`, deep copy for `Drop`).
 - `smoke.rs` — Toolchain smoke test (`ksc smoke` builds, links, and runs a native executable via LLVM 23) plus syntax polish checks (leading `.` chains, `move` params, `@fast_math`, `Str.try_from_utf8`, and old-form diagnostics).
 - `soa.rs` — `@soa` `List[T]` struct-of-arrays layout, per-field `!alias.scope`/`!noalias` IR, gather/scatter and virtual iterator projections, and `E0037` rejections.
+- `stage4_imgproc.rs` — Stage 4.2 PPM (`P6`) image processing CLI (`examples/imgproc`), float literal suffixes (`f32`/`f64`), `BlockingIo.read_file_bytes`/`write_file_bytes`, `@soa` `Pixel`, `@fast_math` color filters, and 2D `vector for` `blur`/`sobel` SIMD IR.
+- `stage4_json.rs` — Stage 4.1 RFC 8259 flat-arena Tape JSON parser (`examples/json`), zero-copy string slices, UTF-16 surrogate unescaping, nesting depth limits, and direct state-machine jump IR.
+- `state_machine_jumps.rs` — MIR `state_machine` pass threading constant-state `loop { match state { ... } }` transitions directly to target arm blocks (zero central-switch back-edges).
 - `threads_and_sync.rs` — `thread_spawn`, `thread_scope`, `Sendable`/`Sync` (`E0033`), `Mutex`/`RwLock` (including `with_mut`), and `Atomic*` operations.
 - `time_report.rs` — `ksc build --time-report` phase timings and slowest/largest function listing.
 - `traits.rs` — `trait` declarations, default methods, associated types, generic bounds, operator traits (`Add`..`Ord`), coherence (`E0017`), and orphan rule (`E0018`).

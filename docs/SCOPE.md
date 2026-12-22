@@ -1,6 +1,6 @@
 # KS-Lang Scope and Core API Names
 
-Status: draft v0, 2026-12-17. Companion to `docs/SPEC.md`. Where they disagree, SPEC.md wins; fix this file.
+Status: synced 2026-12-22. Companion to `docs/SPEC.md`. Where they disagree, SPEC.md wins; fix this file.
 
 Goal: feature parity with Rust for writing real programs, with KS-Lang's own rules (mutable value semantics, second-class references, cost-in-name naming). Each stage targets its benchmark gate in `docs/BENCH.md` (gates are targets, not blockers).
 
@@ -21,7 +21,7 @@ Goal: feature parity with Rust for writing real programs, with KS-Lang's own rul
 | Generics with trait bounds | `fn f[T: Ord](x: T)`, monomorphized | 1 |
 | Traits, default methods | Same; no inheritance | 1 |
 | Associated types and consts | `trait Iter { type Item; fn next(inout self) -> Option[Item] }` | 1 |
-| Operator overloading | Numeric traits only (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Index`) | 1 |
+| Operator overloading | Prelude operator traits (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Not`, `Eq`, `Ord`, `Index`) | 1 |
 | Modules, `pub`, `use` | One file = one module, dotted paths | 1 |
 | `Box`, `Vec`, `String`, `HashMap` | `Box[T]`, `List[T]`, `String`/`Str`, `Map[K, V]` | 2 |
 | `Drop` | `Drop` trait plus `defer` / `errdefer` | 2 |
@@ -32,17 +32,17 @@ Goal: feature parity with Rust for writing real programs, with KS-Lang's own rul
 | FFI `extern "C"` | `extern "C" fn`, `@export("name")`, `@c` layout | 2 |
 | Closures, `Fn` traits | `fn(x) => e`, non-escaping by default, `Box[fn(..)]` to escape | 2 |
 | Iterators and adapters | `Iter` trait, adapters below (automatic pipeline fusion deferred) | 2 |
-| Threads, `Send`/`Sync` | `move` to other threads; `Sendable`/`Sync` marker traits inferred | 2 |
+| Threads, `Send`/`Sync`, `Condvar`, channels | `thread_spawn`/`thread_scope`, `Mutex`/`RwLock`/`Atomic*` (Stage 2), `Condvar` + bounded/unbounded MPMC `channel[T](cap)` (`Sender`/`Receiver`, Stage 4); `Sendable`/`Sync` inferred | 2 / 4 |
 | `rayon` | `par for`, `par_` methods built in | 2 |
 | async/await, tokio | `io: Io` (suspend marker, no `async` keyword), `task_group`, evented `Io` backend (see SPEC §9) | 4.4 |
 | `const fn`, const generics | `comptime` | 2 |
 | Macros (`macro_rules!`, proc macros) | **Not included.** `comptime` and `@` attributes cover the use cases | - |
-| `#[derive]` | `@derive(Eq, Hash, Copy, Show)` run at comptime | 2 |
+| `#[derive]` | `@derive(Eq, Ord, Hash, Show, Debug, Copyable)` expanded before type checking | 2 |
 | Formatting `format!`, `Display`, `Debug` | `f"..."`, `Show` trait (`{x}`), `Debug` trait (`{x:?}`) | 2 |
 | `#[test]`, `cargo test` | `@test fn`, `ksc test` | 1 |
 | Doc comments | `///` | 1 |
-| SIMD (`std::simd`) | `vector for`, `Vec[T, N]` (spelling decided in stage 3, SPEC §4) | 3 |
-| `#[repr]`, alignment | `@c`, `@align(n)`, `@soa`, `@cold` | 3 |
+| SIMD (`std::simd`) | `vector for` (Stage 3), portable `Simd[T, N]` & `Mask[T, N]`, `@multiversion(avx2, avx512)` (Stage 4.0) | 3 / 4.0 |
+| `#[repr]`, alignment | `@c`, `@align(n)`, `@soa`, `@cold`, `@fast_math` | 3 / 4.0 |
 | Inline assembly | `asm { }` inside `unsafe` | 5 |
 | Cargo, crates.io | `ksc build/run/test/bench/add`, `ks.toml`, GitHub repos with version tags (no central registry) | 4 |
 | `no_std`, WASM, embedded | **Not included.** Windows x64 and Linux x64 only (macOS/ARM later if needed) | - |
@@ -71,8 +71,8 @@ Each stage lists what is built (**In**) and what must not be started yet (**Out*
 - Out: new syntax not needed for speed, automatic pipeline fusion (deferred).
 
 ### Stage 4: three real programs + async
-- 4.0 (after the Stage-3 verdict, before 4.1): performance explanation report (e.g. `ksc build --why-slow`: failed vectorization, remaining hidden copies, kept bounds checks and why), machine-readable JSON diagnostics with fix suggestions, and the fix for partial field moves out of owned structs (currently copy).
-- In (ordered): only the stdlib needed for **4.1** JSON parser (including SIMD UTF-8 validation), **4.2** image processing (CLI filters on image files, not a viewer), `Condvar` and channels before **4.3** HTTP server on `BlockingIo` + threads (all I/O through `io: Io`, judged against idiomatic Rust `std` sync server), and **4.4** async (first evented `Io` backend `IocpIo` on the same 4.3 server + `tokio` Rust async reference; prerequisites: stackless frames through fn pointers/generics, async recursion compile error, resolve `Mutex` suspend-vs-OS-block contradiction). Full Rust-level stdlib scope, `ks.toml`, GitHub repo dependencies with version tags via `ksc add`, `ksc fmt`, `ksc doc`, and language server basics are decided after the Stage-3 verdict.
+- **4.0 (DONE):** `@cold`/`cold_path()`, `--time-report`, `-g`/`-g1`, `--why-slow`/`--why-slow-json`, `--error-format=json`/`E0039`/`ksc fix`/`ksc check`/VS Code ext, partial field moves out of owned structs, `@reference`/`@reference_case`, `Simd[T, N]`/`Mask[T, N]`, and `@multiversion(avx2, avx512)` + `--target-cpu`. Followed by Pre-4.1 code review, `ks_mir` CFG IR migration, and 5-crate refactor (all **DONE**).
+- **In (ordered):** **4.1** JSON parser + SIMD UTF-8 + MIR direct state-machine jumps (**DONE**), **4.2** image processing CLI filters + float literal suffixes + binary file I/O (**DONE**), `Condvar` and bounded/unbounded MPMC channels (**DONE**), **4.3** HTTP server on `BlockingIo` + threads (**NEXT**; all I/O through `io: Io`, judged against idiomatic Rust `std` sync server), and **4.4** async (first evented `Io` backend `IocpIo` on the same 4.3 server + `tokio` Rust async reference; prerequisites: stackless frames through fn pointers/generics, async recursion compile error, resolve `Mutex` suspend-vs-OS-block contradiction). Full Rust-level stdlib scope, `ks.toml`, GitHub repo dependencies with version tags via `ksc add`, `ksc fmt`, `ksc doc`, and language server basics are decided after Stage 4.
 - Out: central package registry.
 
 ### Stage 5: platforms
@@ -130,7 +130,7 @@ All names follow SPEC naming rules: noun = O(1) and no allocation, verb = change
 | `clear()`, `reserve(n)`, `retain(f)` | change in place |
 | `Set`: `insert(x)`, `remove(x)`, `contains(x)`, `union(&o)`, `intersection(&o)`, `difference(&o)` | set ops; the last three return iterators |
 
-Hash function: decided by stage 2 bench (candidates: foldhash, ahash-style). Not DoS-resistant by default; `Map.with_hasher(h)` for that.
+Hash function: per-process seeded foldhash-style 128-bit folded multiply (`__hash_seed()` + `__folded_mul_u64`), with explicit `hash_unseeded_u64(x)` for unseeded hashing.
 
 ### String, Str, Bytes
 See SPEC "Strings". Methods:
@@ -160,26 +160,39 @@ Parallel: `par_iter()` on `List`/`Slice` gives the same adapters, split across c
 ### Box, Rc, Arc, Pool
 | Name | Meaning |
 | --- | --- |
-| `Box.new(x)`, `Box.new_in(r)` | heap value, single owner |
-| `Rc.new(x)`, `Arc.new(x)` | shared, copy-on-write |
-| `share()` | new handle, refcount +1 (verb: it writes the count) |
-| `count_refs()` | refcount, O(1) but named as a verb because it is atomic for `Arc` |
-| `make_unique()` | copies if shared, then gives `inout` access |
-| `Pool.new()`, `pool.insert(x) -> Handle[T]`, `pool.get(h)`, `pool.remove(h)`, `pool.is_alive(h)` | generational handles |
+| `Box.new(x)` | heap value, single owner |
+| `Rc.new(x)`, `Arc.new(x)` | shared, copy-on-write (`RcWeak[T]` / `ArcWeak[T]` via `downgrade()` / `upgrade()`) |
+| `clone()` / `copy()` | new handle, strong refcount +1 |
+| `strong_count()`, `weak_count()`, `ptr_eq(other)` | refcounts and pointer identity |
+| `with_ref(f)`, `get_mut(f)`, `make_mut(f)` | shared read, unique in-place mutation, and copy-on-write mutation |
+| `Pool.new()`, `pool.insert(x) -> Handle[T]`, `pool.get(h)`, `pool.remove(h)`, `pool.is_alive(h)` | generational handles (`with_ref`, `with_mut`, `set`) |
+
+### Concurrency and Synchronization
+| Name | Meaning |
+| --- | --- |
+| `thread_spawn(f) -> JoinHandle[T]`, `handle.join() -> T` | unscoped OS thread (`move`-only `Sendable` captures) |
+| `thread_scope(fn(s: ThreadScope) { s.spawn(f) })` | scoped OS threads (may borrow `Sync` outer values) |
+| `task_group g { g.start(f) }` | structured fork-join on the shared work-stealing pool |
+| `Mutex[T]` (`new`, `lock`, `try_lock`, `into_inner`) | mutual exclusion; `MutexGuard[T]` (`get`, `set`, `swap`, `read_with`, `with_mut`) |
+| `RwLock[T]` (`new`, `read`, `write`, `into_inner`) | reader-writer lock; `RwLockReadGuard[T]` / `RwLockWriteGuard[T]` |
+| `Condvar` (`new`, `wait[T](&guard)`, `notify_one`, `notify_all`) | sequence-counter futex condition variable |
+| `channel[T](cap) -> (Sender[T], Receiver[T])` | MPMC channel (`cap == 0` unbounded, `cap > 0` bounded) |
+| `Sender[T]` (`clone`, `send(move v) -> Result[(), SendError]`, `close`) | MPMC channel sender end |
+| `Receiver[T]` (`clone`, `recv() -> Result[T, RecvError]`, `try_recv() -> Result[T, TryRecvError]`) | MPMC channel receiver end |
+| `AtomicI64`, `AtomicU64`, `AtomicUsize`, `AtomicBool`, `AtomicPtr[T]` | inline atomics (`load`, `store`, `swap`, `fetch_add`, `fetch_sub`, `compare_exchange`) with `Ordering` |
 
 ### Traits in std
-`Copy`, `Drop`, `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Default`, `Iter`, `IntoIter`, `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Index`, `Sendable`, `Sync`, `Io`.
+`Copy`, `Copyable`, `Drop`, `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Iter`, `IntoIter`, `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Not`, `Index`, `Sendable`, `Sync`, `Io`.
 `Clone` does not exist: deep copy is `.copy()` from the `Copyable` trait. (`Copy` = implicit bit copy for small types, `Copyable` = explicit `.copy()`.)
 
 ### Io
-See SPEC "Async" tables; those names are final for stage 1-2.
+See SPEC §9 (`Io` trait and `BlockingIo`, including `print`, `println`, `write_bytes`, `write_file`, `read_file`, `read_line`, `args`, plus `BlockingIo.eprintln`, `read_file_bytes`, and `write_file_bytes`).
 
-### Process and environment (stage 2)
-`env.args()`, `env.var(name) -> Option[String]`, `exit(code)`, `print(x)`, `println(x)`, `eprint(x)`, `eprintln(x)`. `print` takes anything with `Show`.
+### Process and environment
+`env.args()` / `io.args()` return `List[String]`; `BlockingIo` provides `print`, `println`, `eprintln`, `write_bytes`, `read_line`, `read_file`/`write_file`, and `read_file_bytes`/`write_file_bytes`.
 
-## 4. Decide during implementation (report to J)
-- Hash function for `Map`.
-- Sort algorithm (pdqsort / driftsort-style).
-- Whether `Show` and `Debug` merge.
-- `ks.toml` fields.
-Record each choice and the reason in HANDOFF.md.
+## 4. Decided / remaining implementation choices
+- **Hash function for `Map`:** decided — per-process seeded foldhash-style 128-bit folded multiply (`DECISIONS.md`, 2026-12-18).
+- **Sort algorithm:** decided — `ipnsort` (`sort_unstable`) and adaptive natural-run merge sort (`sort`), with IEEE `totalOrder` for floats.
+- **`Show` and `Debug`:** decided — kept separate, both writing into `inout String` (`DECISIONS.md`, 2026-12-17).
+- **`ks.toml` fields:** open (to be decided when packaging lands).

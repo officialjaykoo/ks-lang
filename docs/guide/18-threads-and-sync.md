@@ -1,6 +1,6 @@
 # Chapter 18: Threads and Synchronization
 
-KS-Lang provides OS threads, scoped threads, `Mutex[T]`, `RwLock[T]`, and `Atomic*` types with compile-time data-race safety.
+KS-Lang provides OS threads, scoped threads, `Mutex[T]`, `RwLock[T]`, `Condvar`, bounded/unbounded MPMC channels, and `Atomic*` types with compile-time data-race safety.
 
 ## Unscoped Threads (`thread_spawn` and `JoinHandle[T]`)
 
@@ -103,5 +103,70 @@ fn main() {
         Err(_) => assert(false),
     }
     assert(a.load(Ordering.SeqCst) == 42u64)
+}
+```
+
+## Condition Variables (`Condvar`)
+
+`Condvar` is a cache-line-aligned (`@align(64)`) sequence-counter futex condition variable (`WaitOnAddress`/`WakeByAddress*` on Windows, `SYS_futex` on Linux). Call `cv.wait[T](&guard)` inside a predicate `while` loop to atomically release `guard`, sleep until notified, and re-acquire `guard`. Wake one waiter with `cv.notify_one()` or all waiters with `cv.notify_all()`.
+
+```ks
+fn main() {
+    let mu = Mutex[bool].new(false)
+    let cv = Condvar.new()
+
+    thread_scope(fn(s: ThreadScope) {
+        s.spawn(fn() {
+            var g = mu.lock()
+            while !g.get() {
+                cv.wait[bool](&g)
+            }
+            assert(g.get())
+        })
+        s.spawn(fn() {
+            var g = mu.lock()
+            g.set(true)
+            cv.notify_one()
+        })
+    })
+}
+```
+
+## MPMC Channels (`channel`, `Sender[T]`, `Receiver[T]`)
+
+`channel[T](cap: usize)` returns a `(Sender[T], Receiver[T])` pair backed by a ring buffer, `Mutex`, and two `Condvar`s. Pass `0usize` for an unbounded channel or a positive capacity for a bounded channel with backpressure. Both `Sender[T]` and `Receiver[T]` can be cloned for multi-producer, multi-consumer communication (`Sendable + Sync` iff `T: Sendable`). Dropping the last active `Sender` (or calling `tx.close()`) closes the channel and wakes waiting receivers; `rx.recv()` returns `Err(RecvError.Disconnected)` once drained, and `rx.try_recv()` returns `Err(TryRecvError.Empty)` or `Err(TryRecvError.Disconnected)` without blocking.
+
+```ks
+fn main() {
+    let (tx, rx) = channel[i64](4usize)
+    let total = AtomicI64.new(0)
+
+    thread_scope(fn(s: ThreadScope) {
+        let tx1 = tx.clone()
+        s.spawn(fn[move tx1]() {
+            var i: i64 = 1
+            while i <= 20 {
+                match tx1.send(i) {
+                    Ok(_) => {}
+                    Err(_) => assert(false),
+                }
+                i += 1
+            }
+            var closer = tx1.clone()
+            closer.close()
+        })
+        s.spawn(fn() {
+            loop {
+                match rx.recv() {
+                    Ok(v) => {
+                        let _ = total.fetch_add(v, Ordering.Relaxed)
+                    }
+                    Err(_) => break,
+                }
+            }
+        })
+    })
+
+    assert(total.load(Ordering.Acquire) == 210)
 }
 ```

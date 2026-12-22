@@ -58,7 +58,7 @@ Benchmarks Game programs and reference outputs: https://benchmarksgame-team.page
 ## 3. Measurement schedule
 
 1. **Stage 1:** problems 1–3.
-2. **Stage 2, benchmark point 1 (now):** problems 4–6 (single-threaded `Rust-safe` vs. KS-Lang).
+2. **Stage 2, benchmark point 1:** problems 4–6 (single-threaded `Rust-safe` vs. KS-Lang).
 3. **Stage 2, after `par for` + threads/`Mutex`/`Atomic`:** problems 7–9 and 13.
 4. **End of Stage 2 (after `Rc`/`Arc`, `region`, `Pool`, `aliasing-kernel`):** problems 10–12 and 14.
 5. **End of Stage 3:** full rerun of all problems 1–17 in batches (each batch under 30 minutes).

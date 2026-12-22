@@ -1,6 +1,6 @@
 # KS-Lang Specification
 
-Status: draft v1, 2026-12-17 (all syntax proposals confirmed final by J 2026-12-18). Source: the owner's spec doc "KS-Lang 명세 초안: 문법·네이밍·메모리", rev 22 (syntax, naming, memory, async, strings, closures, references).
+Status: synced 2026-12-22 (all syntax proposals confirmed final by J 2026-12-18). Source: the owner's spec doc "KS-Lang 명세 초안: 문법·네이밍·메모리", rev 22 plus confirmed decisions in `docs/DECISIONS.md`.
 
 ## 1. Principles
 
@@ -18,7 +18,7 @@ The syntax follows no existing language. It is held to four tests:
 - **No semicolons.** A newline ends a statement when the last token on the line can end an expression: an identifier, a literal, `)`, `]`, `}`, `?`, or one of `return`, `break`, `continue`. Newlines are ignored inside `( )` and `[ ]`. A line starting with `.` continues the previous line (so method chains can be split across lines). A line cannot continue the previous expression by starting with a binary operator; put the operator at the end of the line instead (Go-style).
 - An opening `{` must be on the same line as the construct it belongs to (`fn`, `if`, `for`, `match`, `type`, ...).
 - **Keywords** (minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer self Self true false`. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
-- **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`) — integer literals take their type from context (as in Rust, e.g. `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal; floats `1.0`, `2.5e-3` (default `f64`); `char` literals `'a'` (one Unicode scalar, 4 bytes); `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
+- **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`) — integer literals take their type from context (as in Rust, e.g. `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal; floats `1.0`, `2.5e-3`, with an optional `f32`/`f64` suffix (`0.0f32`, `0.1_f32`, `1.0e-4f64`) — unsuffixed float literals infer from context and default to `f64`; `char` literals `'a'` (one Unicode scalar, 4 bytes); `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
 
 ## 3. Syntax
 
@@ -137,7 +137,7 @@ fn main() -> Result[(), Error] {
 
 - **Primitive types** (lowercase — the only exception to PascalCase, and all `Copy`):
   - Integers: `i8 i16 i32 i64 i128`, `u8 u16 u32 u64 u128`, `isize usize` (indexes and lengths are `usize`). Integer literals take their type from context (as in Rust: `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal.
-  - Floats: `f32 f64` (default `f64` for float literals; fast math is enabled only via `@fast_math`; `sort` / `sort_unstable` use IEEE `totalOrder` matching Rust's `f64::total_cmp`: `-0.0` before `+0.0`, `NaN` ordered by sign and payload).
+  - Floats: `f32 f64` (optional `_?(f32|f64)` literal suffixes; unsuffixed literals infer from context and default to `f64`; fast math is enabled only via `@fast_math`; `sort` / `sort_unstable` use IEEE `totalOrder` matching Rust's `f64::total_cmp`: `-0.0` before `+0.0`, `NaN` ordered by sign and payload).
   - Other primitives: `bool`, `char` (one Unicode scalar, 4 bytes), and the unit type `()`.
 - **Compound value types:** `Array[T, N]` (fixed array with `comptime N`, using generic notation to avoid semicolons; `Copy` if `T` is `Copy`; literal syntax `[a, b, c]`, fill syntax `Array.filled(x)` with `N` taken from the type, no `[x; n]` syntax) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
 - **`Copy`, `Copyable`, and `Drop`:** `Copy` is the implicit bit-copy marker for small types (primitives, `Array[T, N]` of `Copy` elements, tuples of `Copy` elements, and small structs with no heap ownership). Everything else moves. Explicit deep copy uses `.copy()` from the `Copyable` trait; there is no `Clone`. A `Drop` type cannot be `Copy`.
@@ -146,7 +146,7 @@ fn main() -> Result[(), Error] {
 - **SIMD vector types:** portable `Simd[T, N]` and `Mask[T, N]` value types (implemented in Stage 4.0 step 8a; see §14).
 - **Strings:** `String` (owned), `Str` (second-class view), `Bytes` (unvalidated data), `Format` (non-allocating format value); see §10.
 - **Function types:** `fn(i32) -> i32`; escaping closures are `Box[fn(i32) -> i32]`; see §11.
-- **Async:** `Io` (trait), `Task[T]`, `Duration`, `Instant`, `Channel[T]`, `IoError`; see §9.
+- **Concurrency & Async:** OS-thread sync (`JoinHandle[T]`, `ThreadScope`, `TaskGroup`, `Mutex[T]`, `RwLock[T]`, `Condvar`, `Atomic*`, `Ordering`, and MPMC `Sender[T]` / `Receiver[T]` via `channel[T](cap)`); `Io` (trait), `BlockingIo`, `IoError`, and planned Stage 4.4 async types (`Task[T]`, `Duration`, `Instant`); see §9 and §15.
 
 ## 5. Naming rules
 
@@ -204,12 +204,12 @@ The default is value semantics. There is no GC and no default reference counting
 8. **Regions.** A `region r { ... }` block binds a lexical bump-allocation arena (`var r: Region`, backed by 64 KB doubling chunks via `__ks_alloc`). `r.alloc(val)` returns a second-class `RegionBox[T]` and `r.alloc_slice(len, fill)` returns a `SliceMut[T]` (convertible to read-only `Slice[T]` via `.as_slice()`). All chunks are freed in bulk when the block exits, with no per-object `free` and no per-object `Drop`. Allocating a type with non-trivial `Drop` in a region, or letting any `RegionBox[T]`, `Slice[T]`/`SliceMut[T]`, or raw pointer from `r` escape `r` (via block return, `return`, outer `var` assignment, or an outer `thread_scope`/`task_group`), is a compile error (`E0035`). `Region` and `RegionBox[T]` are non-`Sendable` and non-`Sync` (`E0033`); read-only `Slice[T]` views from `r` may be read inside nested `par for` / `thread_scope` / `task_group` blocks.
 9. **Graphs and cycles.** Use indices instead of pointers. The standard library provides `Pool[T]`, a typed generational slab allocator (SoA metadata + data slabs via `__ks_alloc`, starting at 64 slots and doubling) with $O(1)$ `insert`/`remove`/`get`/`set`/`with_ref`/`with_mut`, $O(1)$ intrusive free-list slot reuse, exact-once `Drop` on removal and pool drop, and 32-bit generation counters on `Copyable` `Handle[T]` (`idx: u32, gen: u32`) so stale handles are safely detected (`is_alive` returns `false`, lookups return `None`). Global `__ks_alloc` / `__ks_dealloc` call counts are exposed via `alloc_count()` and `dealloc_count()`.
 10. **No hidden allocation.** Language features never allocate on their own. Closures live on the stack by default and are inlined; an escaping closure is written explicitly as `Box[fn]`.
-11. **Threads and shared ownership.** Values cross to another thread only by `move`. A `par for` reads shared values, and the compiler splits any array it writes into disjoint pieces. Shared mutation uses only `Atomic` and `Mutex[T]`. `Rc[T]`/`RcWeak[T]` provide single-threaded reference counting (non-`Sendable`, non-`Sync`); `Arc[T]`/`ArcWeak[T]` provide atomic thread-safe reference counting (`Sendable + Sync` iff `T` is `Sendable + Sync`). Both support `with_ref` (shared, no `noalias`/`readonly`), `get_mut` (unique only), and copy-on-write `make_mut`. Strong cycles leak.
+11. **Threads and shared ownership.** Values cross to another thread only by `move`. A `par for` reads shared values, and the compiler splits any array it writes into disjoint pieces. Shared mutation uses `Atomic*`, `Mutex[T]`, `RwLock[T]`, `Condvar`, and MPMC channels (`channel[T](cap)` returning `(Sender[T], Receiver[T])`, both `Sendable + Sync` iff `T: Sendable`). `Rc[T]`/`RcWeak[T]` provide single-threaded reference counting (non-`Sendable`, non-`Sync`); `Arc[T]`/`ArcWeak[T]` provide atomic thread-safe reference counting (`Sendable + Sync` iff `T` is `Sendable + Sync`). Both support `with_ref` (shared, no `noalias`/`readonly`), `get_mut` (unique only), and copy-on-write `make_mut`. Strong cycles leak.
 12. **Structured concurrency.** A task lives only inside the scope that created it. A `task_group { ... }` block waits for all of its tasks when it ends, and no task outlives its scope: there are no detached background tasks. Because of this, a task may safely borrow outer variables, and tasks need no heap allocation or reference counting. Async code follows the same rule.
 13. **Regions and parallelism.** `par for` and `task_group` only read the outer region, and each task has its own region. The scope rule above guarantees the outer region is not freed before the tasks finish. These rules follow Elsman and Henriksen's work on regions with fork-join parallelism (PLDI 2023), but region inference is not adopted.
 14. **Layout.** The compiler reorders struct fields. With `@soa`, a `List` of that type is stored as one array per field, and the code does not change.
-15. **Cache layout (stage 3).** `@cold` splits rarely used fields from hot ones, `@align(64)` aligns to a cache line, and per-task padding prevents false sharing. Which of these become defaults is decided by stage 3 benchmarks.
-16. **Allocator.** The global allocator is chosen by stage 0 benchmarks; mimalloc is a candidate. Containers can take a different allocator. Out of memory aborts.
+15. **Cache layout.** `@align(N)` (power of two in `1..=4096`, e.g. `@align(64)` on `Mutex[T]` and `Condvar`) aligns structs to cache lines to prevent false sharing, and `@cold` marks cold functions `cold noinline` (see §14.1).
+16. **Allocator.** Global allocation routes through swappable `__ks_alloc`/`__ks_realloc`/`__ks_dealloc` hooks (currently the system allocator; mimalloc remains a benchmark-gated candidate). Out of memory aborts.
 17. **unsafe and FFI (stage 2).** Raw pointers, manual allocation and freeing, and FFI are allowed only inside `unsafe`. External C functions are declared with `extern "C" fn puts(s: *u8) -> i32` and are callable only inside `unsafe`; `@export("name")` exposes a KS-Lang function to C. FFI is implemented in stage 2. Safe code has no memory errors under the rules above, without any `unsafe`.
 
 ## 7. Performance constructs
@@ -262,9 +262,9 @@ These follow the naming rules (§5): a noun is O(1), and a verb does work. Every
 | Time | `io.sleep(d)`, `io.now()`, `timeout(d) { }`, types `Duration`, `Instant`, error `TimedOut` | `now` is a system call, but it is short, so it is allowed as a noun (exception) |
 | Files | `File`, `Dir`: `f.read(&buf)`, `f.read_at(&buf, pos)`, `f.write(bytes)`, `f.write_all(bytes)`, `f.write_at(bytes, pos)`, `f.stat()` | Size is `f.stat().size`, not `f.size()`, so a system call never hides behind a noun |
 | Network | `TcpListener`, `TcpStream`, `UdpSocket`, `SocketAddr`: `l.accept()`, `s.connect(addr)`, `s.read(&buf)`, `s.write(bytes)` | The same verbs as files |
-| Communication | `Channel[T]`: `c.send(v)`, `c.receive()`, `c.close()` / `select { }` | Passing values (moved) between tasks; whichever of several waits is ready first |
-| Synchronization | `Mutex[T]`, `RwLock[T]`, `Semaphore`, `Event`, `Atomic[T]` | Waiting suspends the task, not the thread |
-| Errors | `IoError` enum | `NotFound`, `PermissionDenied`, `WouldBlock`, `Canceled`, `TimedOut`, ... |
+| Communication | `channel[T](cap) -> (Sender[T], Receiver[T])`: `send(move v)`, `recv()`, `try_recv()`, `close()`, `clone()` (implemented for OS threads; `select { }` planned for Stage 4.4) | Bounded (`cap > 0`) / unbounded (`cap == 0`) MPMC channels passing moved values |
+| Synchronization | `Mutex[T]`, `RwLock[T]`, `Condvar`, `Atomic*` (`Ordering`) | Current implementations block the OS thread; resolving async task suspension vs. OS-thread blocking is a Stage 4.4 prerequisite (`docs/ROADMAP.md`) |
+| Errors | `IoError` enum | `Failed` (current `BlockingIo`), with `NotFound`, `PermissionDenied`, `WouldBlock`, `Canceled`, `TimedOut`, ... planned for Stage 4.3–4.4 |
 
 ### 9.2 Backends
 
@@ -291,7 +291,7 @@ Strings are always UTF-8 bytes. Length and slicing are in bytes, and character-l
 3. **Character access.** `s.chars()` yields Unicode scalars in order. There is no operation that indexes the n-th character. Grapheme clusters are handled by a Unicode package outside the standard library.
 4. **Slicing.** `s[a..b]` is a byte range and aborts (panic=abort) if a bound is not on a character boundary. The unchecked `s.slice_unchecked(a..b)` is allowed only inside `unsafe`.
 5. **Validation.** `String.try_from_utf8(bytes)` uses SIMD validation (simdutf8, Lemire's method). Unvalidated data stays `Bytes`.
-6. **Small strings.** Storing short strings inside the value without a heap allocation (SSO) is a candidate. It is added only if it wins the stage 3 benchmark (for comparison: compact_str 24 bytes, Swift 15 bytes).
+6. **Small strings.** Storing short strings inside the value without a heap allocation (SSO) remains a benchmark-gated candidate (added only if a benchmark proves a win; for comparison: compact_str 24 bytes, Swift 15 bytes).
 7. **Formatting.** `f"x = {x}"` is a non-allocating `Format` value. Allocation happens only when `.to_string()` is called. To write into an existing buffer, use `buf.write_format(f"…")`.
 8. **Conversion names.** A function that returns a new value is a past participle (`s.uppercased()`), and one that changes the string in place is a verb (`s.uppercase()`), the same as the naming rules.
 
@@ -324,13 +324,12 @@ Research consulted for the memory rules and performance work. Only the methods a
 
 ## 13. Remaining decisions
 
-The three items originally left open are all decided. Only details to be settled by benchmarks remain:
+The three items originally left open are all decided. Only benchmark-gated candidates remain:
 
-- **Strings:** decided in §10. Only SSO is left, decided by a stage 3 benchmark.
-- **Async:** direction, Io names and backends decided in §9. Nothing left except the benchmark-gated IoRing and RIO candidates (stage 3).
+- **Strings:** decided in §10. SSO remains a benchmark-gated candidate.
+- **Async:** direction, `Io` names, and backends decided in §9. Windows IoRing and RIO remain benchmark-gated candidates (evaluated after Stage 4.4 `IocpIo`).
 - **Closures:** decided in §11. Nothing left.
-- Also decided by benchmark: the cache-layout defaults (§6 item 15, stage 3) and the global allocator (§6 item 16, stage 0).
-
+- **Allocator:** swappable `__ks_alloc` hooks use the system allocator; mimalloc remains a benchmark-gated candidate.
 - **Stage 1 temporary builtins:** `arg_i64`, `print_f64`, `print_i64`, `print_i64_inline`, and `print_str` were removed in stage 2 (replaced by `io.args()`, `Str.try_parse_*`, `f"..."`, and `BlockingIo`). Only `sqrt(x)` remains as a temporary builtin until `std.math` lands.
 
 ## 14. Stage 4.0 additions
@@ -362,4 +361,26 @@ The three items originally left open are all decided. Only details to be settled
 - Outlined helpers (`par for` / `par reduce` kernels, trampolines, closures) created inside a clone inherit that clone's `target-cpu`/`target-features`.
 - `KS_MV_DEBUG=1` prints one `[ks-mv] <fn> -> <target>` line inside the one-time cold resolver (zero cost on subsequent calls).
 - CLI flag: `ksc --target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4>` (default `native`). With `native`, no runtime dispatch clones are emitted. NEON multiversioning (9b) is deferred to Stage 5.
+
+## 15. Stage 4.1–4.2 & Concurrency additions
+
+### 15.1 MIR Direct State-Machine Jumps
+- A `loop { match state { ... } }` whose state variable is an integer or unit `enum` and whose arms assign a constant next state compiles via the MIR `state_machine` pass (`ks_mir/src/passes/state_machine.rs`) into direct jumps to the target arm block rather than branching back through the central dispatch switch. No new syntax is required.
+
+### 15.2 SIMD UTF-8 Validation
+- `Str.try_from_utf8(Slice[u8])` and `String.try_from_utf8(Bytes)` validate UTF-8 using a 32-byte `Simd[u8, 32]` ASCII fast path and a 16-byte Keiser-Lemire `table_lookup_16` (`pshufb`) non-ASCII validator with 3-byte chunk-boundary rewind and a scalar tail.
+
+### 15.3 Float Literal Suffixes & Binary File I/O
+- Float literals accept optional `_?(f32|f64)` suffixes (`0.0f32`, `0.1_f32`, `1.0e-4f64`) while preserving contextual type inference (defaulting to `f64`) when omitted.
+- `BlockingIo` provides binary file I/O: `read_file_bytes(path: Str) -> Result[Bytes, IoError]` and `write_file_bytes(path: Str, data: Slice[u8]) -> Result[(), IoError]`.
+
+### 15.4 `Condvar` and MPMC Channels
+- **`Condvar`:** `@align(64)` sequence-counter futex condition variable (Win32 `WaitOnAddress` / `WakeByAddressSingle` / `WakeByAddressAll` on Windows x64; `SYS_futex` on Linux x64), marked interior-mutable to suppress `noalias`/`readonly`:
+  - `Condvar.new() -> Condvar`
+  - `cv.wait[T](inout guard: MutexGuard[T])` (atomically releases `guard`, sleeps on `seq`, and re-acquires `guard`; always call inside a predicate `while` loop)
+  - `cv.notify_one()`, `cv.notify_all()`
+- **MPMC Channels:** `channel[T](cap: usize) -> (Sender[T], Receiver[T])` backed by `Arc` + `Mutex` + ring buffer + two `Condvar`s (`not_empty`, `not_full`). `cap == 0` creates an unbounded channel; `cap > 0` creates a bounded channel with backpressure.
+  - `Sender[T]` (`Sendable + Sync` iff `T: Sendable`): `clone() -> Sender[T]`, `send(move val: T) -> Result[(), SendError]`, `close(inout self)`. Dropping the last active `Sender` automatically closes the channel and wakes waiting receivers.
+  - `Receiver[T]` (`Sendable + Sync` iff `T: Sendable`): `clone() -> Receiver[T]`, `recv() -> Result[T, RecvError]`, `try_recv() -> Result[T, TryRecvError]`. Dropping the last active `Receiver` closes the channel and wakes blocked senders.
+  - Error enums: `SendError.Disconnected`, `RecvError.Disconnected`, `TryRecvError.Empty`, `TryRecvError.Disconnected`.
 

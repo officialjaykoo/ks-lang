@@ -2,6 +2,10 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-22: Condvar + MPMC channels (`5215188`) and full `docs/` synchronization
+- **`Condvar` & MPMC channels (`5215188`):** Added sequence-counter futex `Condvar` (`new`, `wait[T](inout guard)`, `notify_one`, `notify_all`; Win32 `WaitOnAddress`/`WakeByAddressSingle`/`WakeByAddressAll` and Linux `SYS_futex`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `SendError`, `RecvError`, `TryRecvError`) in `std/sync.ks`, with interior-mutability `noalias`/`readonly` suppression on `Condvar`, `Sendable`/`Sync` propagation on `Sender`/`Receiver`, and integration test `crates/ksc/tests/condvar_and_channels.rs`.
+- **Full `docs/` synchronization:** Audited and updated `docs/DESIGN.md`, `docs/SPEC.md`, `docs/SCOPE.md`, `docs/ROADMAP.md`, `docs/BENCH.md`, `docs/TESTS.md`, `docs/HISTORY.md`, `docs/HANDOFF.md`, `docs/errors.md`, and `docs/guide/{README,01-getting-started,02-values-and-types,11-io,18-threads-and-sync}.md` to remove stale references and contradictions (`--explain-opt` -> `--why-slow`, `Vec[T, N]` -> `Simd[T, N]`, removed obsolete C-baseline / open-question text, synced `Rc`/`Arc` and `Io`/`BlockingIo` APIs, documented float suffixes, SIMD UTF-8, MIR `state_machine` pass, `Condvar`, and MPMC channels, and added the 5 missing integration test entries to `TESTS.md`).
+
 ## 2026-12-21: Stage 4.2 — Image processing CLI filters, binary file I/O, float literal suffixes complete
 - **Float literal suffixes (`ks_syntax` + `ks_sema`):** Added Rust-style optional `_?(f32|f64)` suffixes on float literals across `lexer.rs`, `ast.rs`, `parser/{exprs,items}.rs`, `check/exprs.rs`, and `check/reference.rs` while preserving contextual inference when omitted.
 - **Binary file I/O (`ks_sema/src/std/core.ks`):** Added `BlockingIo.read_file_bytes(path) -> Result[Bytes, IoError]` and `write_file_bytes(path, Slice[u8]) -> Result[(), IoError]`.

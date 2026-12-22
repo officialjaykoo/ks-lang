@@ -19,6 +19,8 @@ fn main() {
 ksc build hello.ks -o hello.exe   # compile to a native executable
 ksc run hello.ks                  # compile to a temp binary and run it
 ksc run prog.ks -- 42             # pass CLI arguments after `--`
+ksc check hello.ks                # type-check without linking
+ksc fix hello.ks                  # auto-rewrite common Rust-habit diagnostics (E0039)
 ksc test hello.ks                 # compile and run all @test functions
 ksc explain E0011                 # explain a compiler error code
 ksc explain --list                # list all error codes
