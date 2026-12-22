@@ -19,14 +19,14 @@ fn condvar_notify_one_handoff() {
     thread_scope(fn(s) {
         s.spawn(fn() {
             var g = mu.lock()
-            while !g.get() {
+            while !g.value() {
                 cv.wait[bool](&g)
             }
-            assert(g.get())
+            assert(g.value())
         })
         s.spawn(fn() {
             var g = mu.lock()
-            g.set(true)
+            g.value_mut() = true
             cv.notify_one()
         })
     })

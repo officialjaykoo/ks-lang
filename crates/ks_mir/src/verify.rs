@@ -229,7 +229,7 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                 match callee {
                     MirCallee::Fn(_) | MirCallee::ExternFn(_) | MirCallee::Builtin(_) => {}
                     MirCallee::BoxedFn(op) => check_operand(&mut errors, bb, op),
-                    MirCallee::GuardWithMut { guard, env, .. } => {
+                    MirCallee::MutElemAccess { guard, env, .. } => {
                         check_operand(&mut errors, bb, guard);
                         check_operand(&mut errors, bb, env);
                     }

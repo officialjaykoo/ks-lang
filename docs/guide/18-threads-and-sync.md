@@ -60,9 +60,9 @@ fn main() {
 
 ## `Mutex[T]` and `RwLock[T]`
 
-`Mutex[T]` provides mutually exclusive access to a `Sendable` value `T`. Calling `mu.lock()` returns a second-class `MutexGuard[T]` that automatically unlocks when it leaves scope (`Drop`). Use `.with_mut(fn(inout v) { ... })` for zero-move in-place mutation under the lock, `.get()` (for `Copyable` types), `.set(move v)`, `.swap(move v)`, or `.read_with(fn(v: T) -> R)`. `g.value()` and `g.value_mut()` are the protected value as a place: `g.value_mut() += 1`, `while !g.value() { cv.wait[bool](&g) }`. The guards of `RwLock[T]` work the same way; a read guard has only `value()`. So do `Box[T]` and `RegionBox[T]`.
+`Mutex[T]` provides mutually exclusive access to a `Sendable` value `T`. Calling `mu.lock()` returns a second-class `MutexGuard[T]` that automatically unlocks when it leaves scope (`Drop`). `g.value()` and `g.value_mut()` are the protected value as a place: `g.value_mut() += 1`, `g.value_mut().push(x)`, `let n = g.value().len()`, `while !g.value() { cv.wait[bool](&g) }`. `g.swap(move v)` puts in a new value and returns the old one. The guards of `RwLock[T]` work the same way; a read guard has only `value()`. So do `Box[T]` and `RegionBox[T]`.
 
-`RwLock[T]` allows multiple concurrent readers (`rw.read()`) or a single exclusive writer (`rw.write()`, which also supports `.with_mut(fn(inout v) { ... })`), also unlocked automatically via `Drop`.
+`RwLock[T]` allows multiple concurrent readers (`rw.read()`) or a single exclusive writer (`rw.write()`), also unlocked automatically via `Drop`.
 
 ```ks
 fn main() {
@@ -74,9 +74,9 @@ fn main() {
         while i < 4 {
             s.spawn(fn() {
                 let rg = rw.read()
-                let base = rg.get()
+                let base = rg.value()
                 var g = mu.lock()
-                g.set(g.get() + base)
+                g.value_mut() += base
             })
             i += 1
         }
@@ -118,14 +118,14 @@ fn main() {
     thread_scope(fn(s: ThreadScope) {
         s.spawn(fn() {
             var g = mu.lock()
-            while !g.get() {
+            while !g.value() {
                 cv.wait[bool](&g)
             }
-            assert(g.get())
+            assert(g.value())
         })
         s.spawn(fn() {
             var g = mu.lock()
-            g.set(true)
+            g.value_mut() = true
             cv.notify_one()
         })
     })

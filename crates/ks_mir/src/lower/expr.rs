@@ -668,20 +668,20 @@ impl<'a> MirBuilder<'a> {
                 }
                 self.emit_special_call(MirCallee::BoxedFn(callee_op), mir_args, &expr.ty, expr.span)
             }
-            HirExprKind::GuardWithMut {
-                guard_expr,
+            HirExprKind::MutElemAccess {
+                elem_expr,
                 closure_id,
                 closure_expr,
             } => {
-                let Some(guard) = self.lower_expr(guard_expr)? else {
+                let Some(guard) = self.lower_expr(elem_expr)? else {
                     return Ok(None);
                 };
-                let guard = self.hold(guard, guard_expr, may_write(closure_expr), guard_expr.ty.is_aggregate());
+                let guard = self.hold(guard, elem_expr, may_write(closure_expr), elem_expr.ty.is_aggregate());
                 let Some(env) = self.lower_expr(closure_expr)? else {
                     return Ok(None);
                 };
                 self.emit_special_call(
-                    MirCallee::GuardWithMut {
+                    MirCallee::MutElemAccess {
                         guard,
                         closure_id: *closure_id,
                         env,

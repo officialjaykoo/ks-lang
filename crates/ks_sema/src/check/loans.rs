@@ -1635,7 +1635,14 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 .iter()
                 .map(|a| {
                     let mut own = a.ptr.map(|p| self.val(p));
-                    if a.place.is_some() {
+                    if let Some(place) = &a.place {
+                        if self.is_inout_place(self.root(place).0) {
+                            // Not what its container borrows from: see `targets`.
+                            let targets = self.targets(place);
+                            own.iter_mut().for_each(|l| {
+                                l.retain(|loan, _| targets.iter().any(|t| t.place == loan.place));
+                            });
+                        }
                         // Remade: the call's own `inout` access has just ended it.
                         own.iter_mut().flat_map(|l| l.values_mut()).for_each(|ended| *ended = None);
                     }
@@ -1787,6 +1794,16 @@ impl<'c> LoanCheck<'c, '_, '_> {
                     LoanKind::Exclusive => exclusive.push(strong(loan.place)),
                     _ => {}
                 }
+            }
+            // `&g.value_mut()`: the callee changes what the hidden local points at. Making that
+            // place ended the views of `g`, but a closure that captured `g` still reaches it.
+            if let Some(root) = a.place.as_ref().map(|p| self.root(p).0)
+                && self.is_inout_place(root)
+            {
+                let places = self.loans_of(root).into_keys();
+                exclusive.extend(
+                    places.filter(|l| l.kind == LoanKind::Exclusive).map(|l| strong(l.place)),
+                );
             }
             for (j, b) in args.iter().enumerate() {
                 let held = self.reachable(b.val);

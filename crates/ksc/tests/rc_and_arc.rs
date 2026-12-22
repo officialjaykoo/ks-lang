@@ -200,9 +200,7 @@ fn main() {
             for _ in 0..1000 {
                 a_mu.with_ref(fn(mu) {
                     var g = mu.lock()
-                    g.with_mut(fn(inout v) {
-                        v += 1
-                    })
+                    g.value_mut() += 1
                 })
                 let _ = a_at.with_ref(fn(at) => at.fetch_add(1, Ordering.Relaxed))
             }
@@ -223,7 +221,7 @@ fn main() {
     }
     assert(tid_sum == 6)
     assert(shared_mu.strong_count() == 1usize)
-    let mu_total = shared_mu.with_ref(fn(mu) => mu.lock().get())
+    let mu_total = shared_mu.with_ref(fn(mu) => mu.lock().value())
     assert(mu_total == 4000)
     assert(shared_atomic.with_ref(fn(at) => at.load(Ordering.SeqCst)) == 4000)
 

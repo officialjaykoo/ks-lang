@@ -177,7 +177,7 @@ fn main() {
                 assert(label.byte_len() == 5usize)
                 let _ = counter.fetch_add(v, Ordering.Relaxed)
                 var lk = mu.lock()
-                lk.set(lk.get() + v)
+                lk.value_mut() += v
             })
         }
         // Nested task_group must never deadlock (help-stealing)

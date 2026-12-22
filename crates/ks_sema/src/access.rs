@@ -116,7 +116,7 @@ pub enum AccessOp {
     Closure { id: usize, captures: Vec<CaptureSource>, out: Val, span: Span },
     /// `callee` is `None` for builtins, C functions, boxed closures and task spawns.
     Call { callee: Option<usize>, args: Vec<AccessArg>, ret: Ty, out: Val, span: Span },
-    /// `guard.with_mut(f)`, `rc.with_ref(f)`, ...: runs `closure` on the contents of `container`.
+    /// `pool.with_mut(h, f)`, `rc.with_ref(f)`, ...: runs `closure` on the contents of `container`.
     InPlace {
         container: Path,
         base: Val,
@@ -826,7 +826,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                 }
                 out
             }
-            HirExprKind::GuardWithMut { guard_expr: x, closure_id, closure_expr }
+            HirExprKind::MutElemAccess { elem_expr: x, closure_id, closure_expr }
             | HirExprKind::RcAccess { rc_expr: x, closure_id, closure_expr, .. }
             | HirExprKind::AddrAccess { addr_expr: x, closure_id, closure_expr, .. } => {
                 self.in_place(x, *closure_id, closure_expr, e)

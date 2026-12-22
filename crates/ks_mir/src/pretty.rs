@@ -419,12 +419,12 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                     format_operand(out, op, hir);
                     out.push_str(")(");
                 }
-                MirCallee::GuardWithMut {
+                MirCallee::MutElemAccess {
                     guard,
                     closure_id,
                     env,
                 } => {
-                    let _ = write!(out, "guard_with_mut#{closure_id}(");
+                    let _ = write!(out, "mut_elem_access#{closure_id}(");
                     format_operand(out, guard, hir);
                     out.push_str(", ");
                     format_operand(out, env, hir);

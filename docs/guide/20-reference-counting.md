@@ -62,7 +62,7 @@ fn main() {
         for _ in 0..500 {
             a1.with_ref(fn(mu) {
                 var g = mu.lock()
-                g.with_mut(fn(inout v) { v += 1 })
+                g.value_mut() += 1
             })
         }
     })
@@ -70,7 +70,7 @@ fn main() {
         for _ in 0..500 {
             a2.with_ref(fn(mu) {
                 var g = mu.lock()
-                g.with_mut(fn(inout v) { v += 1 })
+                g.value_mut() += 1
             })
         }
     })
@@ -78,6 +78,6 @@ fn main() {
     h1.join()
     h2.join()
     assert(w.upgrade().is_some())
-    assert(counter.with_ref(fn(mu) => mu.lock().get()) == 1000)
+    assert(counter.with_ref(fn(mu) => mu.lock().value()) == 1000)
 }
 ```

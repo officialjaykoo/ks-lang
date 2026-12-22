@@ -262,7 +262,7 @@ pub enum MirCallee {
     ExternFn(usize),
     Builtin(Builtin),
     BoxedFn(Operand),
-    GuardWithMut {
+    MutElemAccess {
         guard: Operand,
         closure_id: usize,
         env: Operand,

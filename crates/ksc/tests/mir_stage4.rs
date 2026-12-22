@@ -192,7 +192,7 @@ fn test_mir4_threads_locks_and_task_group() {
     })
     assert(h.join() == 123)
 
-    // 2. Scoped threads + Mutex Guard.with_mut + AtomicI64.
+    // 2. Scoped threads + MutexGuard.value_mut + AtomicI64.
     let counter = AtomicI64.new(0)
     let mu = Mutex.new(List[i64].new())
     thread_scope(fn(s: ThreadScope) {
@@ -201,9 +201,7 @@ fn test_mir4_threads_locks_and_task_group() {
             s.spawn(fn[move tid]() {
                 let _ = counter.fetch_add(10, Ordering.SeqCst)
                 var g = mu.lock()
-                g.with_mut(fn(inout xs) {
-                    xs.push(tid)
-                })
+                g.value_mut().push(tid)
             })
         }
     })

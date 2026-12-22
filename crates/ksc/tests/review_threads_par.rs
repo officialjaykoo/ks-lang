@@ -106,35 +106,37 @@ fn main() {
 }
 
 #[test]
-fn mutex_and_rwlock_guard_with_mut_locks_guard() {
+fn guard_value_cannot_be_changed_while_a_closure_holds_the_guard() {
     expect_compile_err(
-        "mutex_guard_move_in_with_mut",
+        "mutex_guard_moved_into_closure",
         r#"
+fn add(inout s: String, f: fn()) {
+    f()
+    s.push_str("!")
+}
 fn main() {
     let m = Mutex.new(String.from_str("hi"))
     var g = m.lock()
-    g.with_mut(fn[move g](inout s) {
-        let _ = g
-        s.push_str("!")
-    })
+    add(&g.value_mut(), fn[move g]() { let _ = g.value().byte_len() })
 }
 "#,
-        "borrowed",
+        "use of moved value `g`",
     );
 
     expect_compile_err(
-        "rwlock_guard_inout_in_with_mut",
+        "rwlock_guard_captured_by_closure",
         r#"
+fn add(inout s: String, f: fn()) {
+    f()
+    s.push_str("!")
+}
 fn main() {
     let rw = RwLock.new(String.from_str("hi"))
     var g = rw.write()
-    g.with_mut(fn[&g](inout s) {
-        g.set(String.from_str("bye"))
-        s.push_str("!")
-    })
+    add(&g.value_mut(), fn[&g]() { g.value_mut() = String.from_str("bye") })
 }
 "#,
-        "borrowed",
+        "exclusivity violation",
     );
 }
 

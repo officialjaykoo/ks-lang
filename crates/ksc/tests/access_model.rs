@@ -331,16 +331,22 @@ fn exclusive_views() {
 fn scoped_access() {
     check_pairs(&[
         Pair {
-            name: "guard",
+            name: "guard's value",
             code: "E0040",
-            reject: "let m = Mutex[i64].new(1)\nvar g = m.lock()\ng.with_mut(fn(inout v) { v += g.get() })",
-            accept: "let m = Mutex[i64].new(1)\nvar g = m.lock()\nlet n = g.get()\ng.with_mut(fn(inout v) { v += n })",
+            reject: "fn add_to(inout v: i64, f: fn() -> i64) { v += f() }\nfn main() {\nlet m = Mutex[i64].new(1)\nvar g = m.lock()\nadd_to(&g.value_mut(), fn() -> i64 { g.value() })\n}",
+            accept: "fn add_to(inout v: i64, f: fn() -> i64) { v += f() }\nfn main() {\nlet m = Mutex[i64].new(1)\nvar g = m.lock()\nlet n = g.value()\nadd_to(&g.value_mut(), fn() -> i64 { n })\n}",
         },
         Pair {
-            name: "guard, through another closure",
+            name: "guard's value, closure made earlier",
             code: "E0040",
-            reject: "let m = Mutex[i64].new(1)\nvar g = m.lock()\nlet f = fn() -> i64 { g.get() }\ng.with_mut(fn(inout v) { v += f() })",
-            accept: "let m = Mutex[i64].new(1)\nvar g = m.lock()\nlet f = fn() -> i64 { g.get() }\nlet n = f()\ng.with_mut(fn(inout v) { v += n })",
+            reject: "fn add_to(inout v: i64, f: fn() -> i64) { v += f() }\nfn main() {\nlet m = Mutex[i64].new(1)\nvar g = m.lock()\nlet f = fn() -> i64 { g.value() }\nadd_to(&g.value_mut(), f)\n}",
+            accept: "fn add_to(inout v: i64, f: fn() -> i64) { v += f() }\nfn main() {\nlet m = Mutex[i64].new(1)\nvar g = m.lock()\nvar h = Box.new(2)\nlet f = fn() -> i64 { h.value() }\nadd_to(&g.value_mut(), f)\n}",
+        },
+        Pair {
+            name: "place result given to a closure",
+            code: "E0040",
+            reject: "fn add_to(inout v: i64, f: fn() -> i64) { v += f() }\nfn main() {\nvar b = Box.new(1)\nlet f = fn(inout v: i64) { v += b.value() }\nf(&b.value_mut())\n}",
+            accept: "fn add_to(inout v: i64, f: fn() -> i64) { v += f() }\nfn main() {\nvar b = Box.new(1)\nlet c = Box.new(1)\nlet f = fn(inout v: i64) { v += c.value() }\nf(&b.value_mut())\n}",
         },
         Pair {
             name: "Rc",
@@ -375,8 +381,8 @@ fn scoped_access() {
         Pair {
             name: "view made inside the access",
             code: "E0041",
-            reject: "let m = Mutex[List[i64]].new(list())\nvar g = m.lock()\ng.with_mut(fn(inout v) {\n    let s = v[0usize..2usize]\n    v.push(1)\n    let _ = s[0usize]\n})",
-            accept: "let m = Mutex[List[i64]].new(list())\nvar g = m.lock()\ng.with_mut(fn(inout v) {\n    let s = v[0usize..2usize]\n    let k = s[0usize]\n    v.push(k)\n})",
+            reject: "let m = Mutex[List[i64]].new(list())\nvar g = m.lock()\nlet s = g.value()[0usize..2usize]\ng.value_mut().push(1)\nlet _ = s[0usize]",
+            accept: "let m = Mutex[List[i64]].new(list())\nvar g = m.lock()\nlet s = g.value()[0usize..2usize]\nlet k = s[0usize]\ng.value_mut().push(k)",
         },
     ]);
 }
@@ -528,8 +534,8 @@ fn people() -> List[P] {
             "var t = text()\nlet p = person(t)\nt = text()\nassert(p.name.is_empty())",
             "var t = text()\nlet p = person(t)\nassert(!p.name.is_empty())\nt = text()"),
         ("view out of a guard", "E0041",
-            "let m = Mutex.new(text())\nvar g = m.lock()\nlet s = g.read_with(fn(t: String) -> Str { t.as_str() })\ng.set(text())\nassert(s.is_empty())",
-            "let m = Mutex.new(text())\nvar g = m.lock()\nlet s = g.read_with(fn(t: String) -> Str { t.as_str() })\nassert(!s.is_empty())\ng.set(text())"),
+            "let m = Mutex.new(text())\nvar g = m.lock()\nlet s = g.value().as_str()\ng.value_mut() = text()\nassert(s.is_empty())",
+            "let m = Mutex.new(text())\nvar g = m.lock()\nlet s = g.value().as_str()\nassert(!s.is_empty())\ng.value_mut() = text()"),
         ("halves and their list", "E0041",
             "var xs = list()\nlet (a, b) = xs.as_slice_mut().split_at_mut(2usize)\nxs.push(1)\na[0usize] = 1",
             "var xs = list()\nlet (a, b) = xs.as_slice_mut().split_at_mut(2usize)\nboth(a, b)\nb[0usize] = 2\na[0usize] = 1\nxs.push(1)"),

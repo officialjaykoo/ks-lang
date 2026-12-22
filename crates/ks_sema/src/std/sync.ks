@@ -169,24 +169,10 @@ impl[T] MutexGuard[T] {
         __place_at[T](self.data, 0usize)
     }
 
-    pub fn set(inout self, move val: T) {
-        self.value_mut() = move val
-    }
-
     pub fn swap(inout self, move val: T) -> T {
         let old = __ptr_read[T](self.data, 0usize)
         __ptr_write[T](self.data, 0usize, move val)
         old
-    }
-
-    pub fn read_with[R](self, f: fn(T) -> R) -> R {
-        f(self.value())
-    }
-}
-
-impl[T: Copyable] MutexGuard[T] {
-    pub fn get(self) -> T {
-        self.value().copy()
     }
 }
 
@@ -270,16 +256,6 @@ impl[T] RwLockReadGuard[T] {
     pub fn value(self) -> let T {
         __place_at[T](self.data, 0usize)
     }
-
-    pub fn read_with[R](self, f: fn(T) -> R) -> R {
-        f(self.value())
-    }
-}
-
-impl[T: Copyable] RwLockReadGuard[T] {
-    pub fn get(self) -> T {
-        self.value().copy()
-    }
 }
 
 impl[T] Drop for RwLockReadGuard[T] {
@@ -300,24 +276,10 @@ impl[T] RwLockWriteGuard[T] {
         __place_at[T](self.data, 0usize)
     }
 
-    pub fn set(inout self, move val: T) {
-        self.value_mut() = move val
-    }
-
     pub fn swap(inout self, move val: T) -> T {
         let old = __ptr_read[T](self.data, 0usize)
         __ptr_write[T](self.data, 0usize, move val)
         old
-    }
-
-    pub fn read_with[R](self, f: fn(T) -> R) -> R {
-        f(self.value())
-    }
-}
-
-impl[T: Copyable] RwLockWriteGuard[T] {
-    pub fn get(self) -> T {
-        self.value().copy()
     }
 }
 

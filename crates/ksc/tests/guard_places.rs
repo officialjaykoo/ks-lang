@@ -36,13 +36,13 @@ fn main() {
         w.value_mut().xs.push(7)
         bump(&w.value_mut().x)
         io.println(f"{w.value().x} {size(w.value())}".to_string().as_str())
-        w.set(P(x: 5, xs: List.new()))
+        w.value_mut() = P(x: 5, xs: List.new())
         w.value_mut().xs.push(8)
     }
     {
         let a = rw.read()
         let b = rw.read()
-        io.println(f"{a.value().x + b.value().x} {a.value().xs[0usize]} {b.read_with(fn(p: P) => p.x)}".to_string().as_str())
+        io.println(f"{a.value().x + b.value().x} {a.value().xs[0usize]} {b.value().x}".to_string().as_str())
     }
     var b = Box.new(P(x: 1, xs: List.new()))
     b.value_mut().xs.push(3)
@@ -75,7 +75,7 @@ fn replaced_values_are_dropped_once() {
         b.value_mut() = mk(100)
         let rw = RwLock.new(mk(1000))
         var g = rw.write()
-        g.set(mk(10000))
+        g.value_mut() = mk(10000)
         g.value_mut() = mk(100000)
         let old = g.swap(mk(1000000))
     }
@@ -96,6 +96,8 @@ fn misuse_is_rejected() {
         ("move_out", "E0011", "let g = rw.write()\n    let p = g.value()"),
         ("view_after_unlock", "E0041", "var v = \"\"\n    {\n        let g = rw.read()\n        v = g.value().s.as_str()\n    }\n    let n = v.byte_len()"),
         ("view_after_set", "E0041", "var b = Box.new(\"a\".to_string())\n    let v = b.value().as_str()\n    b.set(\"b\".to_string())\n    let n = v.byte_len()"),
+        ("removed_guard_method", "place: read `g.value()`", "var g = rw.write()\n    g.with_mut(fn(inout p) { p.x = 2 })"),
+        ("removed_read_guard_method", "place `g.value()`", "let g = rw.read()\n    let n = g.read_with(fn(p: P) -> i64 { p.x })"),
     ] {
         let (ok, out) = ksc(tag, "check", &format!("{head}    {body}\n}}\n"));
         assert!(!ok && out.contains(code), "`{tag}` wants {code}:\n{out}");

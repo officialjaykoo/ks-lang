@@ -967,12 +967,12 @@ impl<'a, 'b> NestCollector<'a, 'b> {
                 self.visit_expr(group_expr, env, let_aliases);
                 self.visit_expr(closure_expr, env, let_aliases);
             }
-            HirExprKind::GuardWithMut {
-                guard_expr,
+            HirExprKind::MutElemAccess {
+                elem_expr,
                 closure_expr,
                 ..
             } => {
-                self.visit_expr(guard_expr, env, let_aliases);
+                self.visit_expr(elem_expr, env, let_aliases);
                 self.visit_expr(closure_expr, env, let_aliases);
             }
             HirExprKind::RcAccess {

@@ -165,10 +165,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         })
     }
 
-    /// Direct in-place mutable access on `MutexGuard[T]` / `RwLockWriteGuard[T]` / `MutElem[T]`:
-    /// `g.with_mut(fn(inout x) { ... })` and `m.with_ref(fn(x) { ... })` on `MutElem` —
+    /// Direct in-place access on `MutElem[T]`:
+    /// `m.with_mut(fn(inout x) { ... })` and `m.with_ref(fn(x) { ... })` —
     /// zero moves, zero copies, zero drops.
-    pub(in crate::check) fn check_guard_with_access(
+    pub(in crate::check) fn check_mut_elem_access(
         &mut self,
         base: &Expr,
         sid: usize,
@@ -184,23 +184,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let lock_root = try_expr_root_local(base, self);
-        if method == "with_mut" && self.mono.structs[sid].lang != Some(LangItem::MutElem) {
-            if let Some(root_lid) = lock_root {
-                if !self.locals[root_lid].mutable {
-                    return Err(err(
-                        format!(
-                            "cannot mutate through immutable `{}`; declare the guard with `var`",
-                            self.locals[root_lid].name
-                        ),
-                        base.span,
-                    ));
-                }
-                self.check_not_borrow_locked(self.local_root(root_lid), base.span)?;
-            }
-        }
-        let guard_expr = self.check_expr(base, None)?;
+        let elem_expr = self.check_expr(base, None)?;
         if method == "with_mut"
-            && let HirExprKind::Place(p) = &guard_expr.kind
+            && let HirExprKind::Place(p) = &elem_expr.kind
         {
             self.check_place_writable(p, base.span)?;
         }
@@ -254,8 +240,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         let ret_t = self.mono.closures[cid].ret_ty.clone();
         Ok(HirExpr {
-            kind: HirExprKind::GuardWithMut {
-                guard_expr: Box::new(guard_expr),
+            kind: HirExprKind::MutElemAccess {
+                elem_expr: Box::new(elem_expr),
                 closure_id: cid,
                 closure_expr: Box::new(c_expr),
             },

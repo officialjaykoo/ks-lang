@@ -26,7 +26,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), CodegenError> {
         match callee {
-            MirCallee::GuardWithMut {
+            MirCallee::MutElemAccess {
                 guard,
                 closure_id,
                 env,

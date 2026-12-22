@@ -105,13 +105,11 @@ fn main() {
                 var j: i64 = 0
                 while j < 500 {
                     var g = mu.lock()
-                    g.set(g.get() + 1)
+                    g.value_mut() += 1
                     j += 1
                 }
                 var lg = list_mu.lock()
-                lg.with_mut(fn(inout cur) {
-                    cur.push(tid)
-                })
+                lg.value_mut().push(tid)
             })
             t += 1
         }
@@ -170,12 +168,12 @@ fn main() {
     thread_scope(fn(s: ThreadScope) {
         s.spawn(fn() {
             let rg = rw.read()
-            assert(rg.get() == 10)
+            assert(rg.value() == 10)
             let _ = readers_done.fetch_add(1usize, Ordering.Release)
         })
         s.spawn(fn() {
             let rg = rw.read()
-            let v = rg.read_with(fn(x: i64) -> i64 { x * 2 })
+            let v = rg.value() * 2
             assert(v == 20)
             let _ = readers_done.fetch_add(1usize, Ordering.Release)
         })
@@ -184,7 +182,7 @@ fn main() {
 
     {
         var wg = rw.write()
-        wg.set(77)
+        wg.value_mut() = 77
     }
     let out_v = rw.into_inner()
     assert(out_v == 77)
@@ -309,21 +307,17 @@ fn main() {
                 var i: i64 = 0
                 while i < 20000 {
                     var g = mu.lock()
-                    g.with_mut(fn(inout v) {
-                        v += 1
-                    })
+                    g.value_mut() += 1
                     i += 1
                 }
                 var j: i64 = 0
                 while j < 5000 {
                     var g2 = mu2.lock()
-                    g2.set(g2.get() + 1)
+                    g2.value_mut() += 1
                     j += 1
                 }
                 var lg = dropped_list_mu.lock()
-                lg.with_mut(fn(inout xs) {
-                    xs.push(tid)
-                })
+                lg.value_mut().push(tid)
             })
             t += 1
         }
@@ -335,7 +329,7 @@ fn main() {
     assert(total2 == 40000)
     {
         let lg = dropped_list_mu.lock()
-        let n = lg.read_with(fn(xs: List[i64]) -> usize { xs.len() })
+        let n = lg.value().len()
         assert(n == 8usize)
     }
     BlockingIo.new().println(f"{total1} {total2}".to_string().as_str())

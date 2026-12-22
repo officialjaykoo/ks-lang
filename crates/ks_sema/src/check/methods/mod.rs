@@ -951,13 +951,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         if matches!(method, "with_mut" | "with_ref")
             && let Ty::Struct(sid) = recv_ty
-            && match self.mono.structs[sid].lang {
-                Some(LangItem::MutElem) => true,
-                Some(LangItem::MutexGuard | LangItem::RwLockWriteGuard) => method == "with_mut",
-                _ => false,
-            }
+            && self.mono.structs[sid].lang == Some(LangItem::MutElem)
         {
-            return self.check_guard_with_access(base, sid, method, args, expected, span);
+            return self.check_mut_elem_access(base, sid, method, args, expected, span);
         }
         if matches!(method, "with_ref" | "get_mut" | "make_mut")
             && let Ty::Struct(sid) = recv_ty
@@ -1145,7 +1141,22 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Err(e);
         }
 
-        Err(err(format!("unknown method `.{method}()`"), span))
+        let mut e = err(format!("unknown method `.{method}()`"), span);
+        if matches!(method, "get" | "set" | "read_with" | "with_mut")
+            && let Ty::Struct(sid) = recv_ty
+        {
+            e.hint = match self.mono.structs[sid].lang {
+                Some(LangItem::RwLockReadGuard) => {
+                    Some("a read guard's value is the place `g.value()`".to_string())
+                }
+                Some(LangItem::MutexGuard | LangItem::RwLockWriteGuard) => Some(
+                    "a guard's value is a place: read `g.value()`, write `g.value_mut() = v`, change it in place with `g.value_mut().push(v)`"
+                        .to_string(),
+                ),
+                _ => None,
+            };
+        }
+        Err(e)
     }
 
     pub(super) fn check_instance_method(

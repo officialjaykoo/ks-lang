@@ -99,7 +99,7 @@ pub fn may_exit(e: &HirExpr) -> bool {
         | HirExprKind::ThreadSpawn { closure_expr: expr, .. } => may_exit(expr),
         HirExprKind::Binary { lhs: a, rhs: b, .. }
         | HirExprKind::SimdLoad { src: a, idx: b, .. }
-        | HirExprKind::GuardWithMut { guard_expr: a, closure_expr: b, .. }
+        | HirExprKind::MutElemAccess { elem_expr: a, closure_expr: b, .. }
         | HirExprKind::RcAccess { rc_expr: a, closure_expr: b, .. }
         | HirExprKind::AddrAccess { addr_expr: a, closure_expr: b, .. }
         | HirExprKind::ScopeSpawn { scope_expr: a, closure_expr: b, .. }
