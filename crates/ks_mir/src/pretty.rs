@@ -288,7 +288,10 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                     format_operand(out, env, hir);
                     out.push(')');
                 }
-                Rvalue::SimdOp { op, args } => {
+                Rvalue::SimdOp { op, args, relaxed } => {
+                    if *relaxed {
+                        out.push_str("@fast_math ");
+                    }
                     let _ = write!(out, "simd::{op:?}(");
                     for (i, a) in args.iter().enumerate() {
                         if i > 0 {
@@ -382,10 +385,14 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
             args,
             destination,
             target,
+            relaxed,
         } => {
             if let Some(dst) = destination {
                 format_place(out, dst);
                 out.push_str(" = ");
+            }
+            if *relaxed {
+                out.push_str("@fast_math ");
             }
             match callee {
                 MirCallee::Fn(id) => {

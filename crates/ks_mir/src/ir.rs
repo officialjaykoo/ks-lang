@@ -209,6 +209,7 @@ pub enum Rvalue {
     SimdOp {
         op: SimdOp,
         args: Vec<Operand>,
+        relaxed: bool,
     },
     SimdLoad {
         src: MirSliceBase,
@@ -346,6 +347,9 @@ pub enum TerminatorKind {
         args: Vec<MirArg>,
         destination: Option<Place>,
         target: Option<BasicBlockId>,
+        /// Call sits inside `@fast_math` (function- or block-level): FP work it lowers to
+        /// (`sqrt`, `vector for` bodies, ...) gets `reassoc contract`.
+        relaxed: bool,
     },
     Drop {
         place: Place,

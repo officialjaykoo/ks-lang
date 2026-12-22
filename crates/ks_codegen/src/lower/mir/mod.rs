@@ -409,7 +409,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     args,
                     destination,
                     target,
+                    relaxed,
                 } => {
+                    let prev = self.in_relaxed;
+                    self.in_relaxed = *relaxed;
                     self.lower_mir_call(
                         hir_fn,
                         callee,
@@ -422,6 +425,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         &mir_bbs,
                         fn_val,
                     )?;
+                    self.in_relaxed = prev;
                 }
                 TerminatorKind::Drop { place, target } => {
                     if self.hir.ty_needs_drop(&place.ty) {

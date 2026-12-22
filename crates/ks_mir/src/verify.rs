@@ -224,6 +224,7 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                 args,
                 destination,
                 target,
+                ..
             } => {
                 match callee {
                     MirCallee::Fn(_) | MirCallee::ExternFn(_) | MirCallee::Builtin(_) => {}

@@ -1,0 +1,232 @@
+//! Optimized-IR shape checks for MIR lowering: block-level `@fast_math` must reach every FP
+//! construct, and small constant matches must not become indirect jumps.
+
+use std::process::Command;
+
+/// Builds and runs `src` (its asserts check results), and returns the optimized LLVM IR.
+fn build_ir(tag: &str, src: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("ks_mir_shape_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("t.ks");
+    let exe_file = dir.join(if cfg!(windows) { "t.exe" } else { "t" });
+    std::fs::write(&ks_file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["build", "--emit-llvm"])
+        .arg(&ks_file)
+        .arg("-o")
+        .arg(&exe_file)
+        .output()
+        .expect("run ksc build");
+    assert!(
+        out.status.success(),
+        "`{tag}` build failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&exe_file).output().expect("run program");
+    assert!(
+        run.status.success(),
+        "`{tag}` run failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");
+    let _ = std::fs::remove_dir_all(&dir);
+    ir
+}
+
+fn ir_fn<'a>(ir: &'a str, name: &str) -> &'a str {
+    let needle = format!("@{name}(");
+    let start = ir
+        .match_indices("define ")
+        .map(|(i, _)| i)
+        .find(|&i| ir[i..].lines().next().unwrap().contains(&needle))
+        .unwrap_or_else(|| panic!("no `@{name}` in IR:\n{ir}"));
+    let end = ir[start..].find("\n}").unwrap();
+    &ir[start..start + end]
+}
+
+/// Asserts that FP lines in `fast` carry `reassoc contract` and those in `strict` do not.
+fn assert_fmf(ir: &str, fast: &str, strict: &str, op: &str) {
+    let f = ir_fn(ir, fast);
+    let s = ir_fn(ir, strict);
+    let fp = |body: &str| -> Vec<String> {
+        body.lines().filter(|l| l.contains(op)).map(str::to_string).collect()
+    };
+    let (fl, sl) = (fp(f), fp(s));
+    assert!(!fl.is_empty() && !sl.is_empty(), "no `{op}` found:\n{f}\n{s}");
+    assert!(
+        fl.iter().all(|l| l.contains("reassoc contract")),
+        "`{fast}` lost block-level `@fast_math` on `{op}`:\n{f}"
+    );
+    assert!(
+        sl.iter().all(|l| !l.contains("reassoc") && !l.contains("contract")),
+        "`{strict}` must stay strict on `{op}`:\n{s}"
+    );
+}
+
+#[test]
+fn block_fast_math_reaches_vector_for_sqrt_and_simd_ops() {
+    let src = r#"
+@cold
+fn vf_fast(xs: List[f64], inout out: List[f64], a: f64) {
+    let n = xs.len()
+    assert(out.len() == n)
+    @fast_math {
+        vector for i in 0usize..n {
+            out[i] = xs[i] * a + 1.0
+        }
+    }
+}
+
+@cold
+fn vf_strict(xs: List[f64], inout out: List[f64], a: f64) {
+    let n = xs.len()
+    assert(out.len() == n)
+    vector for i in 0usize..n {
+        out[i] = xs[i] * a + 1.0
+    }
+}
+
+@cold
+fn sqrt_fast(x: f64) -> f64 {
+    var r = 0.0
+    @fast_math {
+        r = sqrt(x)
+    }
+    r
+}
+
+@cold
+fn sqrt_strict(x: f64) -> f64 {
+    sqrt(x)
+}
+
+@cold
+fn simd_fast(x: f64, y: f64) -> f64 {
+    let v = Simd[f64, 4].from(x, y, x, y)
+    var r = 0.0
+    @fast_math {
+        r = v.sum()
+    }
+    r
+}
+
+@cold
+fn simd_strict(x: f64, y: f64) -> f64 {
+    let v = Simd[f64, 4].from(x, y, x, y)
+    v.sum()
+}
+
+fn main() {
+    var xs = List[f64].new()
+    var out = List[f64].new()
+    for i in 0usize..37usize {
+        xs.push(i.to_f64())
+        out.push(0.0)
+    }
+    vf_fast(xs, &out, 2.0)
+    assert(out[36usize] == 73.0)
+    vf_strict(xs, &out, 3.0)
+    assert(out[36usize] == 109.0)
+    assert(sqrt_fast(out[1usize]) == 2.0)
+    assert(sqrt_strict(out[1usize]) == 2.0)
+    assert(simd_fast(xs[1usize], xs[2usize]) == 6.0)
+    assert(simd_strict(xs[1usize], xs[2usize]) == 6.0)
+}
+"#;
+    let ir = build_ir("fmf", src);
+    assert_fmf(&ir, "vf_fast", "vf_strict", " = fmul ");
+    assert_fmf(&ir, "sqrt_fast", "sqrt_strict", "@llvm.sqrt.f64(");
+    // The reduction may be expanded into shuffles + `fadd`; without FMF it stays an ordered chain.
+    let fast = ir_fn(&ir, "simd_fast");
+    let strict = ir_fn(&ir, "simd_strict");
+    assert!(fast.contains("reassoc"), "SIMD `sum` lost block `@fast_math`:\n{fast}");
+    assert!(!strict.contains("reassoc"), "strict SIMD `sum` got FMF:\n{strict}");
+}
+
+/// `x == A || x == B` chains next to another test of the same value used to merge into one
+/// switch, lowered as an indirect jump that mispredicts on random input (k-nucleotide).
+#[test]
+fn small_const_match_in_loop_has_no_switch() {
+    let src = r#"
+fn encode_base(b: u8) -> u8 {
+    if b == 97u8 || b == 65u8 {
+        0u8
+    } else if b == 99u8 || b == 67u8 {
+        1u8
+    } else if b == 103u8 || b == 71u8 {
+        2u8
+    } else {
+        3u8
+    }
+}
+
+@cold
+fn encode_all(raw: Slice[u8]) -> Bytes {
+    var seq = Bytes.with_capacity(raw.len())
+    for b in raw.iter() {
+        if b == 62u8 {
+            break
+        }
+        if b != 10u8 && b != 13u8 {
+            seq.push(encode_base(b))
+        }
+    }
+    seq
+}
+
+fn main() {
+    let text = "ACGT\nacgtN>AC".to_string()
+    let out = encode_all(text.as_bytes())
+    let got = out.as_slice()
+    assert(got.len() == 9usize)
+    assert(got[0usize] == 0u8 && got[1usize] == 1u8 && got[2usize] == 2u8 && got[3usize] == 3u8)
+    assert(got[4usize] == 0u8 && got[5usize] == 1u8 && got[6usize] == 2u8 && got[7usize] == 3u8)
+    assert(got[8usize] == 3u8)
+}
+"#;
+    let ir = build_ir("constmatch", src);
+    let f = ir_fn(&ir, "encode_all");
+    assert!(!f.contains("@encode_base("), "expected inlining:\n{f}");
+    // A switch on the rare separators (`>`, newlines) is fine; one on the bases is not.
+    for base in [97, 65, 99, 67, 103, 71] {
+        assert!(
+            !f.contains(&format!(" {base}, label ")),
+            "base {base} is a switch case:\n{f}"
+        );
+    }
+}
+
+/// Eager evaluation applies only to compares that cannot trap: an indexing right side must
+/// still be skipped when the left side decides.
+#[test]
+fn short_circuit_still_skips_trapping_rhs() {
+    let src = r#"
+@cold
+fn at_end_or_zero(xs: Slice[u8], i: usize) -> bool {
+    i >= xs.len() || xs[i] == 0u8
+}
+
+@cold
+fn both(a: i64, b: i64) -> bool {
+    a > 3 && b != 7
+}
+
+@cold
+fn either(a: i64, flag: bool) -> bool {
+    flag || a == 5
+}
+
+fn main() {
+    var b = Bytes.with_capacity(4usize)
+    b.push(0u8)
+    b.push(1u8)
+    assert(at_end_or_zero(b.as_slice(), 0usize))
+    assert(!at_end_or_zero(b.as_slice(), 1usize))
+    assert(at_end_or_zero(b.as_slice(), 99usize))
+    assert(both(4, 8) && !both(4, 7) && !both(3, 8) && !both(3, 7))
+    assert(either(5, false) && either(1, true) && !either(1, false))
+}
+"#;
+    build_ir("shortcircuit", src);
+}

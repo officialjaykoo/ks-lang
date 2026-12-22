@@ -337,6 +337,7 @@ impl<'a> MirBuilder<'a> {
                         args: mir_args,
                         destination: dest.clone(),
                         target: Some(next_bb),
+                        relaxed: self.in_relaxed,
                     },
                     expr.span,
                 );
@@ -800,6 +801,7 @@ impl<'a> MirBuilder<'a> {
                         Rvalue::SimdOp {
                             op: op.clone(),
                             args: mir_args,
+                            relaxed: self.in_relaxed,
                         },
                     ),
                     expr.span,
@@ -976,6 +978,29 @@ impl<'a> MirBuilder<'a> {
         };
         let res_tmp = self.new_raw_temp(Ty::Bool, span);
         let res_place = Place::from_local(res_tmp, Ty::Bool);
+
+        // `x == A || x == B`: evaluate the pure right side eagerly and emit a plain `and`/`or`.
+        // As control flow, LLVM turns such chains into a raw switch that merges with nearby
+        // compares of `x` and ends up as an indirect jump instead of a mask/lookup table.
+        if is_const_compare(rhs) {
+            let Some(r) = self.lower_expr(rhs)? else {
+                return Ok(None);
+            };
+            let bit_op = if op == BinOp::And { BinOp::BitAnd } else { BinOp::BitOr };
+            self.push_stmt(
+                StatementKind::Assign(
+                    res_place.clone(),
+                    Rvalue::BinaryOp {
+                        op: bit_op,
+                        lhs: l,
+                        rhs: r,
+                        relaxed: false,
+                    },
+                ),
+                span,
+            );
+            return Ok(Some(Operand::Copy(res_place)));
+        }
 
         let eval_rhs_bb = self.new_block(false);
         let short_bb = self.new_block(false);
@@ -1175,6 +1200,7 @@ impl<'a> MirBuilder<'a> {
                 args,
                 destination: dest.clone(),
                 target: Some(next_bb),
+                relaxed: self.in_relaxed,
             },
             span,
         );
@@ -1247,4 +1273,37 @@ impl<'a> MirBuilder<'a> {
         self.mark_temp_live(tmp, expr.span);
         Ok(dst)
     }
+}
+
+/// `true` for an integer/bool/char comparison of a plain local with a literal: it cannot trap,
+/// has no side effects, and costs one instruction, so it may run even when `&&`/`||` skips it.
+fn is_const_compare(e: &HirExpr) -> bool {
+    let HirExprKind::Binary { op, lhs, rhs } = &e.kind else {
+        return false;
+    };
+    let is_cmp = matches!(
+        op,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+    );
+    let scalar = lhs.ty.is_int() || matches!(lhs.ty, Ty::Bool | Ty::Char);
+    is_cmp
+        && scalar
+        && ((is_plain_local(lhs) && is_scalar_lit(rhs))
+            || (is_scalar_lit(lhs) && is_plain_local(rhs)))
+}
+
+fn is_plain_local(e: &HirExpr) -> bool {
+    matches!(&e.kind, HirExprKind::Place(p) if matches!(p.kind, HirPlaceKind::Local(_)))
+}
+
+fn is_scalar_lit(e: &HirExpr) -> bool {
+    matches!(
+        e.kind,
+        HirExprKind::IntLit(_)
+            | HirExprKind::U8Lit(_)
+            | HirExprKind::UsizeLit(_)
+            | HirExprKind::IntVal(_)
+            | HirExprKind::BoolLit(_)
+            | HirExprKind::CharLit(_)
+    )
 }

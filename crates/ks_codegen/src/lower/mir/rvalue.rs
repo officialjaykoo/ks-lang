@@ -493,14 +493,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_struct_value();
                 Ok(bf.into())
             }
-            Rvalue::SimdOp { op, args } => {
+            Rvalue::SimdOp { op, args, relaxed } => {
                 let mut vals = Vec::with_capacity(args.len());
                 let mut tys = Vec::with_capacity(args.len());
                 for a in args {
                     vals.push(self.lower_mir_operand(a, mir, mir_locals, borrow_ptr_slots, fn_val)?);
                     tys.push(mir_operand_ty(a).clone());
                 }
-                self.emit_simd_op_vals(op, &vals, &tys, dst_ty)
+                let prev = self.in_relaxed;
+                self.in_relaxed = *relaxed;
+                let res = self.emit_simd_op_vals(op, &vals, &tys, dst_ty);
+                self.in_relaxed = prev;
+                res
             }
             Rvalue::SimdLoad {
                 src,

@@ -25,6 +25,7 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `mir_stage3.rs` — `ks_mir` Stage 3 (ownership, moves, partial moves, drop elaboration, `defer`/`errdefer`, alloc counters).
 - `mir_stage4.rs` — `ks_mir` Stage 4 (closures, `Box[fn]`, iterators, `Region`/`Pool`, `Rc`/`Arc`, threads, `Mutex`/`RwLock`).
 - `mir_stage5.rs` — `ks_mir` Stage 5 & 6 (`Simd`/`Mask`, `@soa`, `vector for`, `par for`, `@multiversion`, bounds-check elimination, and 0 `Unlowered` functions across the entire module).
+- `mir_ir_shape.rs` — optimized-IR shape of MIR lowering: block-level `@fast_math` flags on `vector for`/`sqrt`/SIMD reductions, no switch for small constant matches, and `&&`/`||` still skipping a trapping right side.
 - `modules.rs` — Multi-file `use` loading, `pub` visibility, and missing/private module/item diagnostics (`E0020`/`E0021`).
 - `multiversion.rs` — `@multiversion(avx2, avx512)` CPUID+XGETBV runtime dispatch, `--target-cpu`, `KS_MV_DEBUG`, outlined helper feature propagation, vector/sret/inout ABI forwarding, and recursion.
 - `par_and_sort.rs` — `par for` (ranges, slices, reductions, `chunks_mut`, `split_at_offsets_mut`), `task_group`, `E0034` race rejections, and `sort`/`sort_unstable` correctness and randomized hardening.
