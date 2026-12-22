@@ -109,7 +109,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 base.span,
             ));
         }
-        self.check_not_borrow_locked(root, base.span)?;
+        let list_root = self.capture_root(&list_place);
+        self.check_not_borrow_locked(list_root, base.span)?;
 
         let elem_fields = self.mono.structs[elem_sid].fields.clone();
         let num_fields = elem_fields.len();
@@ -171,7 +172,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ));
             }
             // The body is checked inline, so its captures never reach `check_closure_exclusivity`.
-            let list_root = self.capture_root(&list_place);
             for cap in captures {
                 let cap_root = match self.lookup_local(&cap.name) {
                     Some(id) => Some(self.local_root(id)),
@@ -198,9 +198,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.soa_elem_bindings
                 .insert(param_local, (list_place.clone(), i_local, false));
             // The key body may not change the list, directly or through another closure.
-            self.borrow_locked[root] += 1;
+            self.lock_root(list_root);
             let res = self.check_expr(body, None);
-            self.borrow_locked[root] -= 1;
+            self.unlock_root(list_root);
             self.soa_elem_bindings.remove(&param_local);
             self.scopes.pop();
             self.consume_if_non_copy(res?)?

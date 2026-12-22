@@ -60,6 +60,8 @@ pub struct AccessArg {
     pub ty: Ty,
     /// The argument place, for `inout`.
     pub place: Option<Path>,
+    /// The place of an exclusive view the callee may write through.
+    pub lend: Option<Path>,
     /// The argument's value: carries the views it holds.
     pub val: Val,
     /// A view of the argument itself, if the callee receives a pointer to it.
@@ -71,8 +73,8 @@ pub struct AccessArg {
 pub enum CaptureSource {
     /// Captured by reference.
     Ref { path: Path, mutable: bool },
-    /// Copied or moved into the closure.
-    Value(Val),
+    /// Copied or moved into the closure. `path`: copied from an exclusive view stored there.
+    Value { val: Val, path: Option<Path> },
 }
 
 #[derive(Debug, Clone)]
@@ -80,7 +82,10 @@ pub enum AccessOp {
     /// An instant access. `out` receives the value read or moved out.
     Access { kind: AccessKind, path: Path, ty: Ty, out: Option<Val>, span: Span },
     /// `out` is a view of `path`.
-    Borrow { path: Path, out: Val },
+    Borrow { path: Path, exclusive: bool, out: Val },
+    /// `val`, a copy of the exclusive view in `path`, may be written through: until `val` is last
+    /// used, nothing else may use that view.
+    Lend { path: Path, val: Val },
     /// `out` is built from `from`. With `ty`, it keeps their views only if `ty` can hold one.
     Derive { out: Val, from: Vec<Val>, ty: Option<Ty> },
     /// Initializes a local. `by_ref`: the local is a pointer to what `val` views.
@@ -92,7 +97,7 @@ pub enum AccessOp {
     Call { callee: Option<usize>, args: Vec<AccessArg>, ret: Ty, out: Val, span: Span },
     /// `guard.with_mut(f)`, `rc.with_ref(f)`, ...: runs `closure` on the contents of `container`.
     InPlace {
-        container: Option<Path>,
+        container: Path,
         base: Val,
         base_ty: Ty,
         closure: Val,
@@ -121,6 +126,14 @@ pub struct AccessCx<'a> {
     pub is_copy: &'a dyn Fn(&Ty) -> bool,
     /// Convention of parameter `.1` of function `.0`.
     pub param_conv: &'a dyn Fn(usize, usize) -> ParamConv,
+    /// True if a value of this type holds a view that can be written through.
+    pub is_exclusive: &'a dyn Fn(&Ty) -> bool,
+    /// True for exclusive views that write to what they point at, rather than iterate over it.
+    pub is_direct: &'a dyn Fn(&Ty) -> bool,
+    /// True for functions of the standard library.
+    pub is_std: &'a dyn Fn(usize) -> bool,
+    /// True for `clear` methods, which forget the views their receiver holds.
+    pub clears: &'a dyn Fn(usize) -> bool,
 }
 
 /// Lists the accesses of `body`. Every path through the list ends in [`AccessOp::Exit`].
@@ -192,8 +205,32 @@ impl<'h> Builder<'_, 'h> {
 
     fn borrow(&mut self, path: Path) -> Val {
         let out = self.new_val();
-        self.ops.push(AccessOp::Borrow { path, out });
+        self.ops.push(AccessOp::Borrow { path, exclusive: false, out });
         out
+    }
+
+    /// Evaluates an operand that is only read, so an exclusive view in a place is not lent.
+    fn operand(&mut self, e: &'h HirExpr) -> Val {
+        let HirExprKind::Place(p) = &e.kind else {
+            return self.expr(e);
+        };
+        self.indices(p);
+        let mut path = self.path(p);
+        let val = self.access(AccessKind::Read, path.clone(), &e.ty, e.span);
+        if (self.cx.is_exclusive)(&e.ty) {
+            path.steps.push(Step::Deref);
+            let (kind, ty) = (AccessKind::Read, Ty::Unit);
+            self.ops.push(AccessOp::Access { kind, path, ty, out: None, span: e.span });
+        }
+        val
+    }
+
+    /// The place `e` copies an exclusive view from.
+    fn exclusive_place(&self, e: &HirExpr) -> Option<Path> {
+        match &e.kind {
+            HirExprKind::Place(p) if (self.cx.is_exclusive)(&e.ty) => Some(self.path(p)),
+            _ => None,
+        }
     }
 
     fn access(&mut self, kind: AccessKind, path: Path, ty: &Ty, span: Span) -> Val {
@@ -397,7 +434,13 @@ impl<'h> Builder<'_, 'h> {
         })
     }
 
-    fn bind_pattern(&mut self, pat: &HirPattern, value: Val, pointer: Option<Val>) {
+    fn bind_pattern(
+        &mut self,
+        pat: &HirPattern,
+        value: Val,
+        pointer: Option<Val>,
+        exclusive: Option<&Path>,
+    ) {
         let mut ids: Vec<usize> = Vec::new();
         collect_bindings(pat, &mut ids);
         for id in ids {
@@ -407,6 +450,11 @@ impl<'h> Builder<'_, 'h> {
                 Some(ptr) if !(self.cx.is_copy)(ty) => self.bind(id, ptr, true),
                 _ => {
                     let val = self.derive(vec![value], ty);
+                    if let Some(path) = exclusive
+                        && (self.cx.is_exclusive)(ty)
+                    {
+                        self.ops.push(AccessOp::Lend { path: path.clone(), val });
+                    }
                     self.bind(id, val, false);
                 }
             }
@@ -414,8 +462,9 @@ impl<'h> Builder<'_, 'h> {
         }
     }
 
-    fn value_arg(&mut self, e: &'h HirExpr, conv: ParamConv) -> AccessArg {
-        let val = self.expr(e);
+    fn value_arg(&mut self, e: &'h HirExpr, conv: ParamConv, only_reads: bool) -> AccessArg {
+        let val = self.operand(e);
+        let lend = if only_reads { None } else { self.exclusive_place(e) };
         let by_pointer = conv == ParamConv::Let && e.ty.is_aggregate();
         let ptr = by_pointer.then(|| {
             let path = match &e.kind {
@@ -424,26 +473,34 @@ impl<'h> Builder<'_, 'h> {
             };
             self.borrow(path)
         });
-        AccessArg { conv, ty: e.ty.clone(), place: None, val, ptr, span: e.span }
+        AccessArg { conv, ty: e.ty.clone(), place: None, lend, val, ptr, span: e.span }
     }
 
     fn call(&mut self, callee: Option<usize>, args: &'h [HirArg], ret: &Ty, span: Span) -> Val {
         let mut list: Vec<AccessArg> = Vec::with_capacity(args.len());
+        let is_std = callee.is_none_or(|f| (self.cx.is_std)(f));
+        // Std functions that take an exclusive view by value and return data only read it.
+        let only_reads = is_std && *ret != Ty::Unit && !(self.cx.is_exclusive)(ret);
+        let clears = callee.is_some_and(|f| (self.cx.clears)(f));
         for (i, a) in args.iter().enumerate() {
             let arg = match a {
                 HirArg::Value(e) => {
                     let conv = callee.map_or(ParamConv::Let, |f| (self.cx.param_conv)(f, i));
-                    self.value_arg(e, conv)
+                    self.value_arg(e, conv, only_reads)
                 }
                 HirArg::Inout(p) => {
                     self.indices(p);
                     let path = self.path(p);
                     // The address of an element is taken here, before the later arguments run.
                     let ptr = path.steps.contains(&Step::Index).then(|| self.borrow(path.clone()));
+                    // Std iterators hand out each element once, so `next` leaves earlier ones alone.
+                    let advances = is_std && !(self.cx.is_direct)(&p.ty);
+                    let lend = (!advances && (self.cx.is_exclusive)(&p.ty)).then(|| path.clone());
                     AccessArg {
                         conv: ParamConv::Inout,
                         ty: p.ty.clone(),
                         place: Some(path),
+                        lend,
                         val: 0,
                         ptr,
                         span: p.span,
@@ -454,7 +511,11 @@ impl<'h> Builder<'_, 'h> {
         }
         for arg in &mut list {
             if let Some(path) = &arg.place {
-                arg.val = self.access(AccessKind::Read, path.clone(), &arg.ty, arg.span);
+                arg.val = if clears {
+                    self.new_val()
+                } else {
+                    self.access(AccessKind::Read, path.clone(), &arg.ty, arg.span)
+                };
                 if arg.ptr.is_none() {
                     arg.ptr = Some(self.borrow(path.clone()));
                 }
@@ -482,12 +543,15 @@ impl<'h> Builder<'_, 'h> {
         closure: &'h HirExpr,
         e: &HirExpr,
     ) -> Val {
-        let base_val = self.expr(base);
+        let base_val = self.operand(base);
         let closure_val = self.expr(closure);
         let out = self.new_val();
         let container = container_place(base);
         self.ops.push(AccessOp::InPlace {
-            container: container.map(|p| self.path(p)),
+            container: container.map_or(
+                Path { base: Base::Temp(base_val), steps: Vec::new() },
+                |p| self.path(p),
+            ),
             base: base_val,
             base_ty: container.map_or(&base.ty, |p| &p.ty).clone(),
             closure: closure_val,
@@ -519,7 +583,12 @@ impl<'h> Builder<'_, 'h> {
             | HirExprKind::CFnPtr(_) => self.new_val(),
             HirExprKind::Place(p) => {
                 self.indices(p);
-                self.access(AccessKind::Read, self.path(p), &e.ty, e.span)
+                let path = self.path(p);
+                let val = self.access(AccessKind::Read, path.clone(), &e.ty, e.span);
+                if (self.cx.is_exclusive)(&e.ty) {
+                    self.ops.push(AccessOp::Lend { path, val });
+                }
+                val
             }
             HirExprKind::MoveLocal(id) => {
                 self.access(AccessKind::Consume, Path::local(*id), &e.ty, e.span)
@@ -552,14 +621,14 @@ impl<'h> Builder<'_, 'h> {
                 self.derive(vec![val], &e.ty)
             }
             HirExprKind::CallBoxedFn { callee, args } => {
-                let mut list = vec![self.value_arg(callee, ParamConv::Let)];
-                list.extend(args.iter().map(|a| self.value_arg(a, ParamConv::Let)));
+                let mut list = vec![self.value_arg(callee, ParamConv::Let, false)];
+                list.extend(args.iter().map(|a| self.value_arg(a, ParamConv::Let, false)));
                 self.finish_call(None, list, &e.ty, e.span)
             }
             HirExprKind::ScopeSpawn { scope_expr: x, closure_expr, .. }
             | HirExprKind::TaskGroupSpawn { group_expr: x, closure_expr, .. } => {
                 self.expr(x);
-                let closure = self.value_arg(closure_expr, ParamConv::Sink);
+                let closure = self.value_arg(closure_expr, ParamConv::Sink, false);
                 self.finish_call(None, vec![closure], &e.ty, e.span)
             }
             HirExprKind::GuardWithMut { guard_expr: x, closure_id, closure_expr }
@@ -595,19 +664,30 @@ impl<'h> Builder<'_, 'h> {
                 self.new_val()
             }
             HirExprKind::Slice { base, start, end } => {
-                let held = self.expr(base);
+                let held = self.operand(base);
+                let exclusive = matches!(e.ty, Ty::SliceMut(_));
+                let lent = if exclusive { self.exclusive_place(base) } else { None };
                 let storage = match &base.kind {
+                    _ if lent.is_some() => None,
                     HirExprKind::Place(p) => Some(self.contents(p)),
                     _ if is_fat_view(&base.ty) => None,
                     _ => Some(Path { base: Base::Temp(held), steps: Vec::new() }),
                 };
                 let mut from = vec![held];
-                from.extend(storage.map(|p| self.borrow(p)));
-                let out = self.derive(from, &e.ty);
+                from.extend(storage.clone().map(|p| self.borrow(p)));
                 for bound in [start, end].into_iter().flatten() {
                     self.expr(bound);
                 }
-                out
+                // The bounds may still read the source, so exclusivity starts here.
+                if let Some(path) = lent {
+                    self.ops.push(AccessOp::Lend { path, val: held });
+                } else if let Some(path) = storage.filter(|_| exclusive) {
+                    let val = self.new_val();
+                    self.modify(path.clone(), &Ty::Unit, e.span);
+                    self.ops.push(AccessOp::Borrow { path, exclusive, out: val });
+                    from = vec![val];
+                }
+                self.derive(from, &e.ty)
             }
             HirExprKind::Try { expr, err_variant, is_result, .. } => {
                 let val = self.expr(expr);
@@ -634,7 +714,7 @@ impl<'h> Builder<'_, 'h> {
                     | Builtin::PtrOffsetUsize(_)
                     | Builtin::PtrReadAt(_),
                 ) if let [HirArg::Value(ptr), rest @ ..] = args.as_slice() => {
-                    let val = self.expr(ptr);
+                    let val = self.operand(ptr);
                     for a in rest {
                         if let HirArg::Value(x) = a {
                             self.expr(x);
@@ -668,7 +748,8 @@ impl<'h> Builder<'_, 'h> {
                 out
             }
             HirExprKind::Match { scrutinee, arms } => {
-                let value = self.expr(scrutinee);
+                let value = self.operand(scrutinee);
+                let exclusive = self.exclusive_place(scrutinee);
                 let pointer = match &scrutinee.kind {
                     HirExprKind::Place(p) => Some(self.reference(p, scrutinee.span)),
                     _ => None,
@@ -678,7 +759,7 @@ impl<'h> Builder<'_, 'h> {
                 for a in arms {
                     lists.push(self.arm(out, |s| {
                         let depth = s.cleanups.len();
-                        s.bind_pattern(&a.pattern, value, pointer);
+                        s.bind_pattern(&a.pattern, value, pointer, exclusive.as_ref());
                         let val = s.expr(&a.body);
                         s.cleanup(depth, Some(val), ErrDefers::Never, a.body.span);
                         s.cleanups.truncate(depth);
@@ -709,7 +790,7 @@ impl<'h> Builder<'_, 'h> {
                 self.new_val()
             }
             HirExprKind::SimdLoad { src, idx, .. } => {
-                self.expr(src);
+                self.operand(src);
                 self.expr(idx);
                 self.new_val()
             }
@@ -727,13 +808,14 @@ impl<'h> Builder<'_, 'h> {
 
     fn capture(&mut self, f: &'h HirExpr) -> CaptureSource {
         let Ty::CapturePtr { mutable, .. } = f.ty else {
-            return CaptureSource::Value(self.expr(f));
+            let path = self.exclusive_place(f);
+            return CaptureSource::Value { val: self.operand(f), path };
         };
         let path = match &f.kind {
             HirExprKind::AddrOfLocal(id) => Path::local(*id),
             // Passes on a pointer the enclosing closure captured.
             HirExprKind::Place(p) => self.path(p),
-            _ => return CaptureSource::Value(self.expr(f)),
+            _ => return CaptureSource::Value { val: self.expr(f), path: None },
         };
         CaptureSource::Ref { path, mutable }
     }
@@ -755,6 +837,12 @@ fn collect_bindings(pat: &HirPattern, out: &mut Vec<usize>) {
 /// `__slot_addr`, or the `RegionBox` whose pointer field is read.
 pub fn container_place(base: &HirExpr) -> Option<&HirPlace> {
     match &base.kind {
+        // The address stored in a `RegionBox`.
+        HirExprKind::Place(HirPlace {
+            kind: HirPlaceKind::Field { base, field_idx: 0 },
+            ty: Ty::Usize,
+            ..
+        }) => Some(base),
         HirExprKind::Place(p) => Some(p),
         HirExprKind::Call { args, .. } => match args.first()? {
             HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. }) => Some(p),

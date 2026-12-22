@@ -266,7 +266,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
                 if !is_soa_mut_write {
-                    self.check_not_borrow_locked(root, target.span)?;
+                    self.check_not_borrow_locked(self.capture_root(&place), target.span)?;
                 }
                 let is_shift_assign = matches!(op, AssignOp::ShlAssign | AssignOp::ShrAssign);
                 let is_user_compound = *op != AssignOp::Assign
@@ -810,8 +810,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 false,
             );
             self.borrowed[elem_local] = true;
-            let lock_root = place_root_local(&base_place);
-            self.borrow_locked[lock_root] += 1;
+            let lock_root = self.capture_root(&base_place);
+            self.lock_root(lock_root);
             if is_soa_list {
                 self.soa_elem_bindings
                     .insert(elem_local, (base_place.clone(), idx_local, false));
@@ -820,7 +820,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if is_soa_list {
                 self.soa_elem_bindings.remove(&elem_local);
             }
-            self.borrow_locked[lock_root] -= 1;
+            self.unlock_root(lock_root);
             let hb = hb_res?;
             self.scopes.pop();
             let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 1);
@@ -889,13 +889,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && let Some(elem_sid) = self.mono.structs[list_sid].soa_elem
         {
             let elem_ty = Ty::Struct(elem_sid);
-                let lock_root = place_root_local(&base_place);
+                let lock_root = self.capture_root(&base_place);
                 if method == "iter_mut" {
                     if !self.place_is_mutable(&base_place) {
                         return Err(err(
                             format!(
                                 "cannot call `iter_mut` on immutable `{}` (declare it with `var`)",
-                                self.locals[lock_root].name
+                                self.locals[place_root_local(&base_place)].name
                             ),
                             base.span,
                         ));
@@ -931,7 +931,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     false,
                 );
                 self.borrowed[elem_local] = true;
-                self.borrow_locked[lock_root] += 1;
+                self.lock_root(lock_root);
                 if method == "iter_mut" {
                     self.soa_mut_iter_bindings
                         .insert(elem_local, (base_place, idx_local));
@@ -945,7 +945,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 } else {
                     self.soa_elem_bindings.remove(&elem_local);
                 }
-                self.borrow_locked[lock_root] -= 1;
+                self.unlock_root(lock_root);
                 let hb = hb_res?;
                 self.scopes.pop();
                 out.push(HirStmt::For {
@@ -1024,10 +1024,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ty: elem_ty,
                     span: iter_expr.span,
                 };
-                let lock_root = place_root_local(&elem_place);
-                self.borrow_locked[lock_root] += 1;
+                let lock_root = self.capture_root(&elem_place);
+                self.lock_root(lock_root);
                 let hb_res = self.check_loop_block(body, Some(&Ty::Unit));
-                self.borrow_locked[lock_root] -= 1;
+                self.unlock_root(lock_root);
                 let hb = hb_res?;
                 self.scopes.pop();
                 let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 1);
@@ -1131,7 +1131,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 _ => None,
             };
             if let Some(root) = lock_root {
-                self.borrow_locked[root] += 1;
+                self.lock_root(self.local_root(root));
             }
 
             let idx_local = self.add_local("__for_idx".into(), Ty::Usize, false, false);
@@ -1200,7 +1200,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if is_tuple {
                 let Ty::Tuple(elem_tys) = &elem_ty else {
                     if let Some(root) = lock_root {
-                        self.borrow_locked[root] -= 1;
+                        self.unlock_root(self.local_root(root));
                     }
                     self.scopes.pop();
                     return Err(err(
@@ -1213,7 +1213,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 };
                 if bindings.len() != elem_tys.len() {
                     if let Some(root) = lock_root {
-                        self.borrow_locked[root] -= 1;
+                        self.unlock_root(self.local_root(root));
                     }
                     self.scopes.pop();
                     return Err(err(
@@ -1272,7 +1272,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
             let hb_res = self.check_loop_block(body, Some(&Ty::Unit));
             if let Some(root) = lock_root {
-                self.borrow_locked[root] -= 1;
+                self.unlock_root(self.local_root(root));
             }
             let hb = hb_res?;
             self.scopes.pop();
@@ -1418,11 +1418,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             None
         };
         if let Some(lr) = lock_iter_root {
-            self.borrow_locked[lr] += 1;
+            self.lock_root(self.local_root(lr));
         }
         let hir_body_res = self.check_loop_block(body, Some(&Ty::Unit));
         if let Some(lr) = lock_iter_root {
-            self.borrow_locked[lr] -= 1;
+            self.unlock_root(self.local_root(lr));
         }
         let mut hir_body = hir_body_res?;
         self.scopes.pop();

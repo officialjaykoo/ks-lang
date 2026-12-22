@@ -182,7 +182,8 @@ struct FnChecker<'a, 'm> {
     /// Stack of `partial_moved` snapshots taken at entry to enclosing loops.
     loop_entry_partial: Vec<Vec<HashSet<Vec<usize>>>>,
     borrowed: Vec<bool>,
-    borrow_locked: Vec<usize>,
+    /// How many enclosing loops, matches and in-place accesses borrow each value.
+    borrow_locked: HashMap<moves::CaptureRoot, usize>,
     region_depth: usize,
     local_decl_region: Vec<usize>,
     local_decl_scope: Vec<usize>,

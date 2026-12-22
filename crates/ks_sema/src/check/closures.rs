@@ -121,7 +121,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         for cap in captures {
             if let Some(outer_id) = self.lookup_local(&cap.name) {
                 self.check_not_moved(outer_id, cap.span)?;
-                self.check_not_borrow_locked(outer_id, cap.span)?;
+                self.check_not_borrow_locked(self.local_root(outer_id), cap.span)?;
                 let var_ty = self.locals[outer_id].ty.clone();
                 let kind = match cap.mode {
                     CaptureMode::Inout => {
@@ -534,7 +534,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             partial_moved: Vec::new(),
             loop_entry_partial: Vec::new(),
             borrowed: Vec::new(),
-            borrow_locked: Vec::new(),
+            borrow_locked: HashMap::new(),
             region_depth: self.region_depth,
             local_decl_region: Vec::new(),
             local_decl_scope: Vec::new(),

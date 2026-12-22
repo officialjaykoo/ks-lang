@@ -40,7 +40,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         let scr_views = self.expr_view_roots(&raw_scr);
         let scr_root = match &raw_scr.kind {
-            HirExprKind::Place(p) => Some(super::moves::place_root_local(p)),
+            HirExprKind::Place(p) => Some(self.capture_root(p)),
             _ => None,
         };
         let is_temp_drop_scr = !matches!(raw_scr.kind, HirExprKind::Place(_))
@@ -110,7 +110,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         scr_ty: &Ty,
         expected: Option<&Ty>,
         pattern_owns: bool,
-        borrow_lock_root: Option<usize>,
+        borrow_lock_root: Option<super::moves::CaptureRoot>,
         scr_views: &[super::moves::CaptureRoot],
     ) -> Result<(Vec<HirMatchArm>, Option<Ty>), SemaError> {
         let saved_moved = self.moved.clone();
@@ -143,13 +143,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 None
             };
             if let Some(lr) = arm_lock {
-                self.borrow_locked[lr] += 1;
+                self.lock_root(lr);
             }
             let body_res = self
                 .check_expr(&arm.body, result_ty.as_ref())
                 .and_then(|b| self.consume_if_non_copy(b));
             if let Some(lr) = arm_lock {
-                self.borrow_locked[lr] -= 1;
+                self.unlock_root(lr);
             }
             let body = body_res?;
             self.scopes.pop();

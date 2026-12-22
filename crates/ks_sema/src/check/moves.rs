@@ -37,7 +37,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.moved.push(false);
         self.partial_moved.push(HashSet::new());
         self.borrowed.push(false);
-        self.borrow_locked.push(0);
         self.local_decl_region.push(self.region_depth);
         self.local_decl_scope.push(self.scopes.len());
         self.local_region_taint.push(0);
@@ -56,17 +55,28 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         id
     }
 
-    pub(super) fn check_not_borrow_locked(&self, local_id: usize, span: Span) -> Result<(), SemaError> {
-        if self.borrow_locked[local_id] > 0 {
-            return Err(err(
-                format!(
-                    "cannot mutate or move `{}` while it is borrowed",
-                    self.locals[local_id].name
-                ),
-                span,
-            ));
+    pub(super) fn check_not_borrow_locked(&self, root: CaptureRoot, span: Span) -> Result<(), SemaError> {
+        if !self.is_root_locked(root) {
+            return Ok(());
         }
-        Ok(())
+        let name = match root {
+            CaptureRoot::Local { body, id } if body == self.body_id => &self.locals[id].name,
+            _ => self
+                .capture_map
+                .iter()
+                .find(|(_, cb)| cb.root == root)
+                .map_or("_", |(name, _)| name),
+        };
+        Err(err(format!("cannot mutate or move `{name}` while it is borrowed"), span))
+    }
+
+    /// Keeps `root` from being changed or moved until the matching `unlock_root`.
+    pub(super) fn lock_root(&mut self, root: CaptureRoot) {
+        *self.borrow_locked.entry(root).or_default() += 1;
+    }
+
+    pub(super) fn unlock_root(&mut self, root: CaptureRoot) {
+        *self.borrow_locked.get_mut(&root).expect("unlock without a lock") -= 1;
     }
 
     pub(super) fn is_owned_local(&self, local_id: usize) -> bool {
@@ -83,7 +93,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
-        self.check_not_borrow_locked(local_id, span)?;
+        self.check_not_borrow_locked(self.local_root(local_id), span)?;
         Ok(())
     }
 
@@ -145,7 +155,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<Option<HirExpr>, SemaError> {
         if let Some((root, path)) = extract_field_path(place) {
             if self.is_owned_local(root) {
-                self.check_not_borrow_locked(root, span)?;
+                self.check_not_borrow_locked(self.capture_root(place), span)?;
                 self.check_no_drop_along_path(place, span)?;
                 self.mark_field_moved(root, path);
                 return Ok(Some(HirExpr {
@@ -591,14 +601,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     fn is_root_locked(&self, root: CaptureRoot) -> bool {
-        match root {
-            CaptureRoot::Local { body, id } if body == self.body_id => self.borrow_locked[id] > 0,
-            // Borrowing any captured value locks the whole environment (local 0).
-            _ => {
-                self.borrow_locked.first().is_some_and(|n| *n > 0)
-                    && self.capture_map.values().any(|cb| cb.root == root)
-            }
-        }
+        self.borrow_locked.get(&root).is_some_and(|n| *n > 0)
     }
 
     pub(super) fn add_view_roots(&mut self, local_id: usize, roots: Vec<CaptureRoot>) {

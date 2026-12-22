@@ -126,6 +126,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) fn_insts: HashMap<(usize, String, Vec<Ty>), usize>,
     pub(super) functions: Vec<Option<HirFn>>,
     pub(super) fn_is_prelude: Vec<bool>,
+    /// Instances of std `clear` methods.
+    pub(super) std_clear_fns: HashSet<usize>,
     pub(super) closures: Vec<HirClosure>,
     /// For each closure, the name and root of the value behind each environment field.
     pub(super) closure_captures: Vec<Vec<(String, super::moves::CaptureRoot)>>,
@@ -174,6 +176,7 @@ impl<'a> MonoContext<'a> {
             fn_insts: HashMap::new(),
             functions: Vec::new(),
             fn_is_prelude: Vec::new(),
+            std_clear_fns: HashSet::new(),
             closures: Vec::new(),
             closure_captures: Vec::new(),
             worklist: VecDeque::new(),
@@ -1275,6 +1278,9 @@ impl<'a> MonoContext<'a> {
 
         let mangled_name = self.mangle_name(&inst_key_name, &all_args);
         let fn_id = self.fn_sigs.len();
+        if impl_mod == PRELUDE_MOD && method_name == "clear" {
+            self.std_clear_fns.insert(fn_id);
+        }
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);

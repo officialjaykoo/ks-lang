@@ -196,7 +196,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         base.span,
                     ));
                 }
-                self.check_not_borrow_locked(root_lid, base.span)?;
+                self.check_not_borrow_locked(self.local_root(root_lid), base.span)?;
             }
         }
         let guard_expr = self.check_expr(base, None)?;
@@ -230,7 +230,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         if let Some(lr) = lock_root {
-            self.borrow_locked[lr] += 1;
+            self.lock_root(self.local_root(lr));
         }
         let c_res = self.check_closure_with_param_hints(
             captures,
@@ -242,7 +242,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             args[0].span,
         );
         if let Some(lr) = lock_root {
-            self.borrow_locked[lr] -= 1;
+            self.unlock_root(self.local_root(lr));
         }
         let c_expr = c_res?;
         let Ty::Closure(cid) = c_expr.ty else {

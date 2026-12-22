@@ -266,3 +266,165 @@ fn file_contents_are_owned() {
         accept: "let io = BlockingIo.new()\nvar path = text()\nlet data = io.read_file(path.as_str()).unwrap()\npath.push_str(\"x\")\nlet _ = data.as_str().is_empty()",
     }]);
 }
+
+#[test]
+fn exclusive_views() {
+    check_pairs(&[
+        Pair {
+            name: "one view passed twice",
+            code: "E0010",
+            reject: "fn muts(a: SliceMut[i64], b: SliceMut[i64]) { a[0usize] = b[0usize] }\nfn main() {\nvar xs = list()\nlet m = xs.as_slice_mut()\nmuts(m, m)\n}",
+            accept: "fn muts(a: SliceMut[i64], b: SliceMut[i64]) { a[0usize] = b[0usize] }\nfn main() {\nvar xs = list()\nvar ys = list()\nmuts(xs.as_slice_mut(), ys.as_slice_mut())\n}",
+        },
+        Pair {
+            name: "a view and a shared view of it",
+            code: "E0010",
+            reject: "fn mutread(a: SliceMut[i64], b: Slice[i64]) { a[0usize] = b[0usize] }\nfn main() {\nvar xs = list()\nlet m = xs.as_slice_mut()\nmutread(m, m.as_slice())\n}",
+            accept: "fn mutread(a: SliceMut[i64], b: Slice[i64]) { a[0usize] = b[0usize] }\nfn main() {\nvar xs = list()\nlet ys = list()\nlet m = xs.as_slice_mut()\nmutread(m, ys.as_slice())\n}",
+        },
+        Pair {
+            name: "a view and its source",
+            code: "E0041",
+            reject: "fn mutread(a: SliceMut[i64], b: Slice[i64]) { a[0usize] = b[0usize] }\nfn main() {\nvar xs = list()\nlet m = xs.as_slice_mut()\nmutread(m, xs[0usize..2usize])\n}",
+            accept: "fn mutread(a: SliceMut[i64], b: Slice[i64]) { a[0usize] = b[0usize] }\nfn main() {\nvar xs = list()\nlet c = xs.copy()\nlet m = xs.as_slice_mut()\nmutread(m, c[0usize..2usize])\n}",
+        },
+        Pair {
+            name: "a copied region slice",
+            code: "E0041",
+            reject: "fn muts(a: SliceMut[i64], b: SliceMut[i64]) { a[0usize] = b[0usize] }\nfn main() {\nregion r {\n    let a = r.alloc_slice(4usize, 0)\n    let b = a\n    muts(a, b)\n}\n}",
+            accept: "fn muts(a: SliceMut[i64], b: SliceMut[i64]) { a[0usize] = b[0usize] }\nfn main() {\nregion r {\n    let a = r.alloc_slice(4usize, 0)\n    let b = r.alloc_slice(4usize, 0)\n    muts(a, b)\n    muts(b, a)\n}\n}",
+        },
+        Pair {
+            name: "the source is read between writes",
+            code: "E0041",
+            reject: "var xs = list()\nvar m = xs.as_slice_mut()\nlet v = xs[0usize]\nm[0usize] = v",
+            accept: "var xs = list()\nvar m = xs.as_slice_mut()\nm[0usize] = 2\nlet _ = xs[0usize]",
+        },
+        Pair {
+            name: "a lent view is used after its owner",
+            code: "E0041",
+            reject: "var xs = list()\nvar m = xs.as_slice_mut()\nvar b = m\nm[0usize] = 1\nb[0usize] = 2",
+            accept: "var xs = list()\nvar m = xs.as_slice_mut()\nvar b = m\nb[0usize] = 2\nm[0usize] = 1",
+        },
+        Pair {
+            name: "a list is read while it is iterated mutably",
+            code: "E0041",
+            reject: "var xs = list()\nfor e in xs.iter_mut() { e.set(xs[0usize]) }",
+            accept: "var xs = list()\nlet k = xs[0usize]\nfor e in xs.iter_mut() { e.set(e.get() + k) }",
+        },
+        Pair {
+            name: "a closure writes a view between uses of another",
+            code: "E0041",
+            reject: "var xs = list()\nvar m = xs.as_slice_mut()\nlet put = fn[&m](i: usize) { m[i] = 0 }\nlet s = m.as_slice()\nput(0usize)\nlet _ = s[0usize]",
+            accept: "var xs = list()\nvar m = xs.as_slice_mut()\nlet get = fn(i: usize) -> i64 { m[i] }\nlet _ = get(0usize) + m[1usize] + get(1usize)",
+        },
+        Pair {
+            name: "a callee holds a view while its closure reads the list",
+            code: "E0040",
+            reject: "fn go(m: SliceMut[i64], f: fn() -> i64) { m[0usize] = f() }\nfn main() {\nvar xs = list()\ngo(xs.as_slice_mut(), fn() -> i64 { xs[0usize] })\n}",
+            accept: "fn go(m: SliceMut[i64], f: fn() -> i64) { m[0usize] = f() }\nfn main() {\nvar xs = list()\nlet ys = list()\ngo(xs.as_slice_mut(), fn() -> i64 { ys[0usize] })\n}",
+        },
+    ]);
+}
+
+#[test]
+fn scoped_access() {
+    check_pairs(&[
+        Pair {
+            name: "guard",
+            code: "E0040",
+            reject: "let m = Mutex[i64].new(1)\nvar g = m.lock()\ng.with_mut(fn(inout v) { v += g.get() })",
+            accept: "let m = Mutex[i64].new(1)\nvar g = m.lock()\nlet n = g.get()\ng.with_mut(fn(inout v) { v += n })",
+        },
+        Pair {
+            name: "guard, through another closure",
+            code: "E0040",
+            reject: "let m = Mutex[i64].new(1)\nvar g = m.lock()\nlet f = fn() -> i64 { g.get() }\ng.with_mut(fn(inout v) { v += f() })",
+            accept: "let m = Mutex[i64].new(1)\nvar g = m.lock()\nlet f = fn() -> i64 { g.get() }\nlet n = f()\ng.with_mut(fn(inout v) { v += n })",
+        },
+        Pair {
+            name: "Rc",
+            code: "E0040",
+            reject: "var rc = Rc[i64].new(1)\nlet _ = rc.get_mut(fn(inout v) { v += rc.get() })",
+            accept: "var rc = Rc[i64].new(1)\nlet _ = rc.with_ref(fn(v) -> i64 { v + rc.get() })",
+        },
+        Pair {
+            name: "pool",
+            code: "E0040",
+            reject: "var p = Pool[i64].new()\nlet h = p.insert(1)\nlet _ = p.with_mut(h, fn(inout v) { v += p.len().to_i64() })",
+            accept: "var p = Pool[i64].new()\nlet h = p.insert(1)\nlet n = p.len().to_i64()\nlet _ = p.with_mut(h, fn(inout v) { v += n })",
+        },
+        Pair {
+            name: "region box",
+            code: "E0041",
+            reject: "region r {\n    var b = r.alloc(1)\n    let c = b\n    b.with_mut(fn(inout v) { v += c.get() })\n}",
+            accept: "region r {\n    var b = r.alloc(1)\n    let c = r.alloc(2)\n    b.with_mut(fn(inout v) { v += c.get() })\n}",
+        },
+        Pair {
+            name: "view of shared data after a write",
+            code: "E0041",
+            reject: "var rc = Rc[String].new(text())\nlet s = rc.with_ref(fn(v) -> Str { v.as_str() })\nrc = Rc[String].new(text())\nlet _ = s.is_empty()",
+            accept: "var rc = Rc[String].new(text())\nlet s = rc.with_ref(fn(v) -> Str { v.as_str() })\nlet _ = s.is_empty()\nrc = Rc[String].new(text())",
+        },
+        Pair {
+            name: "view of data behind a temporary handle",
+            code: "E0041",
+            reject: "let s = Rc[String].new(text()).with_ref(fn(v) -> Str { v.as_str() })\nlet _ = s.is_empty()",
+            accept: "var rc = Rc[String].new(text())\nlet s = rc.with_ref(fn(v) -> Str { v.as_str() })\nlet _ = s.is_empty()",
+        },
+        Pair {
+            name: "view made inside the access",
+            code: "E0041",
+            reject: "let m = Mutex[List[i64]].new(list())\nvar g = m.lock()\ng.with_mut(fn(inout v) {\n    let s = v[0usize..2usize]\n    v.push(1)\n    let _ = s[0usize]\n})",
+            accept: "let m = Mutex[List[i64]].new(list())\nvar g = m.lock()\ng.with_mut(fn(inout v) {\n    let s = v[0usize..2usize]\n    let k = s[0usize]\n    v.push(k)\n})",
+        },
+    ]);
+}
+
+#[test]
+fn one_lock_per_capture() {
+    check_pairs(&[
+        Pair {
+            name: "loop",
+            code: "E0006",
+            reject: "var xs = list()\nlet run = fn[&xs]() {\n    for x in xs { xs.push(x) }\n}\nrun()",
+            accept: "let xs = list()\nvar total = 0\nlet run = fn[&total]() {\n    for x in xs { total += x }\n}\nrun()",
+        },
+        Pair {
+            name: "match",
+            code: "E0006",
+            reject: "var o = Some(text())\nlet run = fn[&o]() {\n    match o {\n        Some(s) => {\n            o = None\n            let _ = s.is_empty()\n        },\n        None => {},\n    }\n}\nrun()",
+            accept: "let o = Some(text())\nvar n = 0\nlet run = fn[&n]() {\n    match o {\n        Some(s) => { if s.is_empty() { n += 1 } },\n        None => {},\n    }\n}\nrun()",
+        },
+    ]);
+}
+
+#[test]
+fn cleared_containers() {
+    check_pairs(&[
+        Pair {
+            name: "list reused in a loop",
+            code: "E0041",
+            reject: "var names = List[Str].new()\nfor i in 0..3 {\n    names.clear()\n    let t = text()\n    names.push(t.as_str())\n}\nlet _ = names[0usize].is_empty()",
+            accept: "var names = List[Str].new()\nfor i in 0..3 {\n    let t = text()\n    names.clear()\n    names.push(t.as_str())\n    let _ = names[0usize].is_empty()\n}",
+        },
+    ]);
+}
+
+#[test]
+fn moves_inside_one_call() {
+    check_pairs(&[
+        Pair {
+            name: "view of a moved argument",
+            code: "E0011",
+            reject: "fn two(move t: String, s: Str) {}\nfn main() {\n    let t = text()\n    two(move t, t.as_str())\n}",
+            accept: "fn two(move t: String, s: Str) {}\nfn main() {\n    let t = text()\n    let c = t.copy()\n    two(move t, c.as_str())\n}",
+        },
+        Pair {
+            name: "read of a moved argument",
+            code: "E0011",
+            reject: "fn two(move t: String, b: bool) {}\nfn main() {\n    let t = text()\n    two(move t, t.is_empty())\n}",
+            accept: "fn two(b: bool, move t: String) {}\nfn main() {\n    let t = text()\n    two(t.is_empty(), move t)\n}",
+        },
+    ]);
+}

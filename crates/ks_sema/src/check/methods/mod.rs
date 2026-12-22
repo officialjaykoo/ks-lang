@@ -487,7 +487,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         let mut inout_paths: Vec<(super::moves::PlacePath, Span)> = Vec::new();
         let mut read_paths: Vec<(super::moves::PlacePath, Span)> = Vec::new();
-        let mut to_move: Vec<usize> = Vec::new();
         let mut hir_args = Vec::with_capacity(args.len());
 
         for (arg_idx, (arg, (conv, pty))) in args.iter().zip(param_sigs.iter()).enumerate() {
@@ -519,7 +518,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ));
                     }
                     self.check_captured_mutable(&place, arg.span)?;
-                    self.check_not_borrow_locked(root, arg.span)?;
+                    self.check_not_borrow_locked(self.capture_root(&place), arg.span)?;
                     if &place.ty != pty {
                         return Err(err(
                             format!(
@@ -632,7 +631,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             if let HirExprKind::Place(ref place) = val.kind {
                                 if let HirPlaceKind::Local(id) = place.kind {
                                     self.check_can_move(id, arg.span)?;
-                                    to_move.push(id);
+                                    // Now, not after the call: later arguments may not use it.
+                                    self.mark_moved(id);
                                     moved_non_copy = !self.mono.ty_is_copy(&val.ty);
                                     val = HirExpr {
                                         kind: HirExprKind::MoveLocal(id),
@@ -690,9 +690,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         self.check_exclusivity(&inout_paths, &read_paths)?;
         self.check_closure_exclusivity(&hir_args)?;
-        for root in to_move {
-            self.mark_moved(root);
-        }
 
         Ok(HirExpr {
             kind: HirExprKind::Call {
@@ -1227,7 +1224,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         let mut all_args = Vec::with_capacity(args.len() + 1);
-        let mut move_recv: Option<usize> = None;
         let mut recv_inout_root: Option<usize> = None;
 
         match recv_conv {
@@ -1256,14 +1252,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
                 self.check_captured_mutable(&place, base.span)?;
-                self.check_not_borrow_locked(root, base.span)?;
+                self.check_not_borrow_locked(self.capture_root(&place), base.span)?;
                 recv_inout_root = Some(root);
                 all_args.push(HirArg::Inout(place));
             }
             ParamConv::Sink => {
                 let root = try_expr_root_local(base, self);
                 if let Some(r) = root {
-                    self.check_not_borrow_locked(r, base.span)?;
+                    self.check_not_borrow_locked(self.local_root(r), base.span)?;
                 }
                 let is_prelude_copy_enum = matches!(recv_ty, Ty::Enum(eid) if self.mono.enum_origin[*eid].0 == PRELUDE_MOD)
                     && self.mono.ty_is_copy(recv_ty);
@@ -1277,7 +1273,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 ty: val.ty,
                                 span: val.span,
                             };
-                            move_recv = Some(id);
+                            self.mark_moved(id);
                         } else if !self.mono.ty_is_copy(&val.ty) {
                             if let Some(moved_field) =
                                 self.try_move_field_place(place, &val.ty, base.span, true)?
@@ -1341,10 +1337,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             all_args.append(&mut rest_hir);
         }
         self.check_closure_exclusivity(&all_args)?;
-
-        if let Some(r) = move_recv {
-            self.mark_moved(r);
-        }
 
         Ok(HirExpr {
             kind: HirExprKind::Call {
