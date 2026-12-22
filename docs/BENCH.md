@@ -127,3 +127,4 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 | 15 | struct-buffers *(edge: aliasing)* | **1.4931×** | `183c44b` | 1.0587× | `183c44b` | PASS |
 | 16 | particles *(edge: `@soa`)* | **1.9114×** | `183c44b` | — | — | PASS |
 | 17 | float-reduce *(edge: `@fast_math`)* | **3.6925×** | `183c44b` | 4.4760× | `183c44b` | PASS |
+| 18 | channel | 0.9987× | `eb989de` | 9.4640× | `eb989de` | Outside the Stage 3 verdict; vs `Rust-best` 1t `0.996×`, 6t `0.887×` |
