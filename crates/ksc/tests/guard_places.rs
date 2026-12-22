@@ -30,20 +30,23 @@ fn size(p: P) -> usize { p.xs.len() }
 fn main() {
     let io = BlockingIo.new()
     let rw = RwLock.new(P(x: 1, xs: List.new()))
-    {
+    let written = {
         var w = rw.write()
         w.value_mut().x += 1
         w.value_mut().xs.push(7)
         bump(&w.value_mut().x)
-        io.println(f"{w.value().x} {size(w.value())}".to_string().as_str())
+        let line = f"{w.value().x} {size(w.value())}".to_string()
         w.value_mut() = P(x: 5, xs: List.new())
         w.value_mut().xs.push(8)
+        line
     }
-    {
+    io.println(written.as_str())
+    let read = {
         let a = rw.read()
         let b = rw.read()
-        io.println(f"{a.value().x + b.value().x} {a.value().xs[0usize]} {b.value().x}".to_string().as_str())
+        f"{a.value().x + b.value().x} {a.value().xs[0usize]} {b.value().x}".to_string()
     }
+    io.println(read.as_str())
     var b = Box.new(P(x: 1, xs: List.new()))
     b.value_mut().xs.push(3)
     b.value_mut().x = b.value().x + 41

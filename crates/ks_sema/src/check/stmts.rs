@@ -1053,6 +1053,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if let Some(elem_ty) = elem_ty_opt
                 && !self.mono.ty_is_copy(&elem_ty)
                 && let HirExprKind::Place(base_place) = recv.kind
+                // The loop would run the call again in every iteration.
+                && base_place.root_call().is_none()
             {
                 let len_expr = self.check_method_call(
                     base,
@@ -1129,10 +1131,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let elem_ty = elem_box.as_ref().clone();
             let is_mut = matches!(&iter_ty, Ty::SliceMut(_));
             let slice_local = self.add_local("__for_slice".into(), iter_ty.clone(), false, false);
-            out.push(HirStmt::Let {
-                local_id: slice_local,
-                value: iter_hir,
-            });
+            let mut stmts = Vec::with_capacity(3);
             let slice_ref = |sp: ks_syntax::Span| HirExpr {
                 kind: HirExprKind::Place(HirPlace {
                     kind: HirPlaceKind::Local(slice_local),
@@ -1154,7 +1153,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             };
             let ptr_ty = Ty::Ptr(Box::new(elem_ty.clone()));
             let ptr_local = self.add_local("__for_ptr".into(), ptr_ty.clone(), false, false);
-            out.push(HirStmt::Let {
+            stmts.push(HirStmt::Let {
                 local_id: ptr_local,
                 value: HirExpr {
                     kind: HirExprKind::Call {
@@ -1166,7 +1165,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 },
             });
             let len_local = self.add_local("__for_len".into(), Ty::Usize, false, false);
-            out.push(HirStmt::Let {
+            stmts.push(HirStmt::Let {
                 local_id: len_local,
                 value: HirExpr {
                     kind: HirExprKind::Call {
@@ -1311,7 +1310,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let hb = self.check_loop_block(body, Some(&Ty::Unit))?;
             self.scopes.pop();
             loop_stmts.extend(hb.stmts);
-            out.push(HirStmt::For {
+            stmts.push(HirStmt::For {
                 var_local: idx_local,
                 start: HirExpr {
                     kind: HirExprKind::UsizeLit(0),
@@ -1334,6 +1333,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     partial_drops: hb.partial_drops,
                 },
             });
+            out.push(loop_over(slice_local, iter_hir, stmts, span));
             return Ok(());
         }
 
@@ -1357,10 +1357,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let item_ty = self.mono.enums[opt_eid].variants[0].fields[0].1.clone();
 
         let it_local = self.add_local("__for_iter".into(), iter_ty.clone(), true, false);
-        out.push(HirStmt::Let {
-            local_id: it_local,
-            value: iter_hir,
-        });
 
         let next_call = HirExpr {
             kind: HirExprKind::Call {
@@ -1491,7 +1487,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             span,
         };
 
-        out.push(HirStmt::Loop {
+        let the_loop = HirStmt::Loop {
             body: HirBlock {
                 stmts: vec![HirStmt::Expr(match_expr)],
                 tail: None,
@@ -1499,9 +1495,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 partial_drops: Vec::new(),
             },
             breaks: true,
-        });
+        };
+        out.push(loop_over(it_local, iter_hir, vec![the_loop], span));
         Ok(())
     }
+}
+
+/// `match iter { local => stmts }`: what `iter` borrows from may be a temporary, as in
+/// `for x in make()[..]`, and the temporaries of a `match` live until it ends.
+fn loop_over(local: usize, iter: HirExpr, stmts: Vec<HirStmt>, span: ks_syntax::Span) -> HirStmt {
+    let body = HirBlock { stmts, tail: None, ty: Ty::Unit, partial_drops: Vec::new() };
+    let arm = HirMatchArm {
+        pattern: HirPattern::Bind(local),
+        body: HirExpr { kind: HirExprKind::Block(body), ty: Ty::Unit, span },
+        partial_drops: Vec::new(),
+    };
+    HirStmt::Expr(HirExpr {
+        kind: HirExprKind::Match { scrutinee: Box::new(iter), arms: vec![arm] },
+        ty: Ty::Unit,
+        span,
+    })
 }
 
 pub(super) fn block_uses_var_as_index(block: &Block, var: &str) -> bool {

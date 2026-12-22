@@ -13,7 +13,7 @@
 //! exclusive loans on it; changing it ends all of them. A view made from a view `v` also borrows
 //! from `v`, written `*v`: using an exclusive `v` again ends it.
 //!
-//! A call that gets an `Io` may wait, so no `MutexGuard` may be alive during it (E0043).
+//! A call that gets an `Io` may wait, so no guard of a `Mutex` or `RwLock` may be alive during it (E0043).
 //!
 //! A thread scope or task group holds the views its tasks captured until the tasks are joined.
 //!
@@ -295,8 +295,8 @@ struct LoanCheck<'c, 'a, 'm> {
     kinds: RefCell<HashMap<Ty, Rc<Kinds>>>,
     /// Uses of captured values, while checking the body of a `par for`.
     log: Option<Vec<ParAccess>>,
-    /// Temporaries that are a `MutexGuard`, or own one.
-    lock_temps: HashSet<(usize, Val)>,
+    /// Temporaries that are the guard of a lock, or own one.
+    lock_temps: HashMap<(usize, Val), &'static str>,
     /// Closure bodies from this frame on run at some other time: the locks of the frames before it
     /// say nothing about them.
     lock_frame: usize,
@@ -378,7 +378,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             lends_captures: HashSet::new(),
             kinds: RefCell::new(HashMap::new()),
             log,
-            lock_temps: HashSet::new(),
+            lock_temps: HashMap::new(),
             lock_frame: 0,
             at: Span::new(0, 0),
             par_call: false,
@@ -1164,8 +1164,8 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 for a in args.iter().filter(|a| a.conv == ParamConv::Sink) {
                     self.lock_temps.remove(&(body, a.val));
                 }
-                if self.owns_lock(ret) {
-                    self.lock_temps.insert((body, *out));
+                if let Some(lock) = self.owned_lock(ret) {
+                    self.lock_temps.insert((body, *out), lock);
                 }
             }
             AccessOp::Held { val, span } => {
@@ -1263,7 +1263,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
             AccessOp::EndTemps { from, keep } => {
                 let body = self.body();
                 let dies = |v: Val| v >= *from;
-                self.lock_temps.retain(|(b, v)| *b != body || !dies(*v));
+                self.lock_temps.retain(|(b, v), _| *b != body || !dies(*v));
                 let source: Rc<str> = "a temporary value".into();
                 self.st.held.retain(|h, _| match h {
                     Holder::Val(b, v) => *b != body || !dies(*v) || Some(*v) == *keep,
@@ -1372,18 +1372,21 @@ impl<'c> LoanCheck<'c, '_, '_> {
         ))
     }
 
-    /// True if a value of type `ty` is a `MutexGuard` or has one as a part. An enum such as the
-    /// result of `try_lock` may hold none, so only what its patterns bind counts.
-    fn owns_lock(&self, ty: &Ty) -> bool {
+    /// The kind of lock that a value of type `ty` holds, because it is a guard or has one as a part.
+    /// An enum such as the result of `try_lock` may hold none, so only what its patterns bind counts.
+    fn owned_lock(&self, ty: &Ty) -> Option<&'static str> {
         match ty {
-            Ty::Struct(id) => {
-                self.std_item(ty) == Some(LangItem::MutexGuard)
-                    || self.is_user_struct(*id)
-                        && self.ck.mono.structs[*id].fields.iter().any(|(_, t)| self.owns_lock(t))
-            }
-            Ty::Closure(id) => self.owns_lock(&Ty::Struct(self.ck.mono.closures[*id].env_struct_id)),
-            Ty::Tuple(ts) => ts.iter().any(|t| self.owns_lock(t)),
-            _ => false,
+            Ty::Struct(id) => match self.std_item(ty) {
+                Some(LangItem::MutexGuard) => Some("Mutex"),
+                Some(LangItem::RwLockReadGuard | LangItem::RwLockWriteGuard) => Some("RwLock"),
+                _ if self.is_user_struct(*id) => {
+                    self.ck.mono.structs[*id].fields.iter().find_map(|(_, t)| self.owned_lock(t))
+                }
+                _ => None,
+            },
+            Ty::Closure(id) => self.owned_lock(&Ty::Struct(self.ck.mono.closures[*id].env_struct_id)),
+            Ty::Tuple(ts) => ts.iter().find_map(|t| self.owned_lock(t)),
+            _ => None,
         }
     }
 
@@ -1410,21 +1413,22 @@ impl<'c> LoanCheck<'c, '_, '_> {
         }
     }
 
-    /// Fails if the call gets an `Io` while a `Mutex` is locked: it may wait, and everyone who
+    /// Fails if the call gets an `Io` while a `Mutex` or `RwLock` is locked: it may wait, and everyone who
     /// wants the lock would wait with it.
     fn check_no_lock(&self, callee: Option<usize>, args: &[AccessArg], span: Span) -> Result<(), SemaError> {
         let runs = |body: usize| self.frames[self.lock_frame..].iter().any(|f| f.body == body);
-        let is_locked = |holder: &Holder| match holder {
-            Holder::Val(body, val) => runs(*body) && self.lock_temps.contains(&(*body, *val)),
-            Holder::Var(CaptureRoot::Local { body, id }) => {
-                runs(*body) && self.owns_lock(&self.bodies[body].locals[*id].ty)
+        let lock_of = |holder: &Holder| match holder {
+            Holder::Val(body, val) if runs(*body) => self.lock_temps.get(&(*body, *val)).copied(),
+            Holder::Var(CaptureRoot::Local { body, id }) if runs(*body) => {
+                self.owned_lock(&self.bodies[body].locals[*id].ty)
             }
-            Holder::Var(CaptureRoot::EnvField { body, field }) => {
+            Holder::Var(CaptureRoot::EnvField { body, field }) if runs(*body) => {
                 let env = self.ck.mono.closures[body - 1].env_struct_id;
-                runs(*body) && self.owns_lock(&self.ck.mono.structs[env].fields[*field].1)
+                self.owned_lock(&self.ck.mono.structs[env].fields[*field].1)
             }
+            _ => None,
         };
-        let Some(holder) = self.st.held.keys().find(|h| is_locked(h)) else {
+        let Some((holder, lock)) = self.st.held.keys().find_map(|h| Some((h, lock_of(h)?))) else {
             return Ok(());
         };
         // Std containers only store what they get.
@@ -1447,7 +1451,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
         let by = guard.map_or(String::new(), |n| format!(" by `{n}`"));
         Err(Self::error(
             "E0043",
-            format!("a `Mutex` is still locked{by} during a call that gets an `Io`, which may wait"),
+            format!("{} `{lock}` is still locked{by} during a call that gets an `Io`, which may wait", if lock == "Mutex" { "a" } else { "an" }),
             "copy or move what the call needs out of the lock first, and end the lock before the call: put it in a block of its own",
             span,
         ))

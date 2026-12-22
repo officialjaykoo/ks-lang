@@ -2313,9 +2313,9 @@ fn main() { let n = P(n: 1).get() }
     );
 }
 
-/// No `Mutex` stays locked during a call that gets an `Io` (E0043).
+/// No `Mutex` or `RwLock` stays locked during a call that gets an `Io` (E0043).
 #[test]
-fn no_mutex_is_locked_during_an_io_call() {
+fn no_lock_is_held_during_an_io_call() {
     check_cases(
         r##"
 === mx_ok | 2,3,4,free,5,w,6,7
@@ -2440,6 +2440,151 @@ fn main() {
     let m = Mutex.new(1)
     let t = (m.lock(), 1)
     io.println("x")
+}
+=== rw_ok | 1,2,3,4
+fn get(l: RwLock[i64]) -> i64 { let g = l.read()
+    g.value() }
+fn main() {
+    let io = BlockingIo.new()
+    let l = RwLock.new(1)
+    io.println(f"{get(l)}")
+    let n = {
+        var g = l.write()
+        g.value_mut() += 1
+        g.value()
+    }
+    io.println(f"{n}")
+    let m = l.read().value() + 1
+    io.println(f"{m}")
+    {
+        var g = l.write()
+        g.value_mut() = 4
+    }
+    io.println(f"{get(l)}")
+}
+=== rw_read | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let l = RwLock.new(1)
+    let g = l.read()
+    io.println("x")
+}
+=== rw_write | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let l = RwLock.new(1)
+    var g = l.write()
+    io.println("x")
+}
+=== rw_temp | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let l = RwLock.new(1)
+    io.println(f"{l.read().value()}")
+}
+=== rw_tuple | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let l = RwLock.new(1)
+    let t = (l.read(), 1)
+    io.println("x")
+}
+=== rw_for | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let l = RwLock.new([1, 2])
+    for x in l.read().value()[..] { io.println(f"{x}") }
+}
+=== rw_param | E0043
+fn say(io: Io, g: RwLockWriteGuard[i64]) { io.println("x") }
+fn main() {
+    let io = BlockingIo.new()
+    let l = RwLock.new(1)
+    say(io, l.write())
+}
+"##,
+    );
+}
+
+/// The temporaries of a `for` header live until the loop ends, and are dropped then.
+#[test]
+fn loops_run_over_views_of_temporaries() {
+    check_cases(
+        r##"
+=== tmp_ok | 1,2,a,b,0a,1b,2,3,5,8,x,y,3,a
+fn names() -> List[String] { var l = List[String].new()
+    l.push("a".to_string())
+    l.push("b".to_string())
+    l }
+fn first() -> String { for x in names()[..] { return x.copy() }
+    "none".to_string() }
+fn main() {
+    let io = BlockingIo.new()
+    for x in [1, 2][..] { io.println(f"{x}") }
+    for x in names()[..] { io.println(x.as_str()) }
+    for (i, x) in names().iter().enumerate() { io.println(f"{i}{x}") }
+    for x in [1, 2][..].iter().map(fn(x: i64) => x + 1) { io.println(f"{x}") }
+    for x in [5, 6, 7, 8][..] { if x == 6 { continue }
+        if x == 7 { continue }
+        io.println(f"{x}") }
+    for w in "x y z".to_string().as_str().split(" ") { if w == "z" { break }
+        io.println(w) }
+    let m = Mutex.new(names())
+    var n = 0usize
+    for x in m.lock().value().iter() { n += x.byte_len() }
+    for x in m.lock().value()[1..] { n += x.byte_len() }
+    io.println(f"{n}")
+    io.println(first().as_str())
+}
+=== tmp_drop | made,1,2,dropped,after,made,1,dropped,end
+type Noisy[I: Io] { io: I, l: List[i64] }
+impl[I: Io] Drop for Noisy[I] { fn drop(inout self) { self.io.println("dropped") } }
+impl[I: Io] Noisy[I] { fn all(self) -> Slice[i64] { self.l[..] } }
+fn make[I: Io](io: I) -> Noisy[I] { io.println("made")
+    var l = List[i64].new()
+    l.push(1)
+    l.push(2)
+    Noisy(io: io, l: move l) }
+fn main() {
+    let io = BlockingIo.new()
+    for x in make(io).all() { io.println(f"{x}") }
+    io.println("after")
+    for x in make(io).all() { io.println(f"{x}")
+        break }
+    io.println("end")
+}
+=== tmp_once | a,b,1
+type Names { l: List[String], calls: AtomicI64 }
+impl Names { fn get(self) -> let List[String] { let _ = self.calls.fetch_add(1, Ordering.SeqCst)
+    self.l } }
+fn main() {
+    let io = BlockingIo.new()
+    var l = List[String].new()
+    l.push("a".to_string())
+    l.push("b".to_string())
+    let names = Names(l: move l, calls: AtomicI64.new(0))
+    for x in names.get().iter() { io.println(x.as_str()) }
+    io.println(f"{names.calls.load(Ordering.SeqCst)}")
+}
+=== tmp_changed | E0041
+fn main() {
+    let io = BlockingIo.new()
+    var xs = [1, 2]
+    for x in xs[..] { xs[0] = 3
+        io.println(f"{x}") }
+}
+=== tmp_grown | E0041
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[i64].filled(2usize, 1)
+    for x in xs.iter().map(fn(x: i64) => x + 1) { xs.push(x) }
+}
+=== tmp_kept | E0041
+fn main() {
+    let io = BlockingIo.new()
+    var last = "none"
+    for w in "x y".to_string().as_str().split(" ") { last = w }
+    io.println(last)
 }
 "##,
     );
