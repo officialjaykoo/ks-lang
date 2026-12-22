@@ -444,16 +444,16 @@ impl[K: Show, V: Show] Show for Map[K, V] {
         var first = true
         var i: usize = 0usize
         while i < self.cap {
-            if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
+            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
                 if !first {
                     buf.push_str(", ")
                 }
                 first = false
-                let k = __mem_read[K](self.keys, i)
+                let k = __ptr_read[K](self.keys, i)
                 k.show(&buf)
                 __mem_forget[K](move k)
                 buf.push_str(": ")
-                let v = __mem_read[V](self.vals, i)
+                let v = __ptr_read[V](self.vals, i)
                 v.show(&buf)
                 __mem_forget[V](move v)
             }
@@ -468,16 +468,16 @@ impl[K: Debug, V: Debug] Debug for Map[K, V] {
         var first = true
         var i: usize = 0usize
         while i < self.cap {
-            if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
+            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
                 if !first {
                     buf.push_str(", ")
                 }
                 first = false
-                let k = __mem_read[K](self.keys, i)
+                let k = __ptr_read[K](self.keys, i)
                 k.debug(&buf)
                 __mem_forget[K](move k)
                 buf.push_str(": ")
-                let v = __mem_read[V](self.vals, i)
+                let v = __ptr_read[V](self.vals, i)
                 v.debug(&buf)
                 __mem_forget[V](move v)
             }
@@ -493,12 +493,12 @@ impl[T: Show] Show for Set[T] {
         var first = true
         var i: usize = 0usize
         while i < self.inner.cap {
-            if __mem_read[u8](self.inner.ctrl, i) >= 0x80u8 {
+            if __ptr_read[u8](self.inner.ctrl, i) >= 0x80u8 {
                 if !first {
                     buf.push_str(", ")
                 }
                 first = false
-                let k = __mem_read[T](self.inner.keys, i)
+                let k = __ptr_read[T](self.inner.keys, i)
                 k.show(&buf)
                 __mem_forget[T](move k)
             }
@@ -513,12 +513,12 @@ impl[T: Debug] Debug for Set[T] {
         var first = true
         var i: usize = 0usize
         while i < self.inner.cap {
-            if __mem_read[u8](self.inner.ctrl, i) >= 0x80u8 {
+            if __ptr_read[u8](self.inner.ctrl, i) >= 0x80u8 {
                 if !first {
                     buf.push_str(", ")
                 }
                 first = false
-                let k = __mem_read[T](self.inner.keys, i)
+                let k = __ptr_read[T](self.inner.keys, i)
                 k.debug(&buf)
                 __mem_forget[T](move k)
             }

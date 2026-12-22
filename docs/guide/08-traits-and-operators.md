@@ -112,14 +112,14 @@ KS-Lang supports Rust-style bitwise operators (`&`, `|`, `^`, `<<`, `>>`, unary 
 - Compound assignments (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) also work on user types implementing the corresponding operator trait (`a op= b` desugars to `a = a op b`).
 
 ```ks
-type Mask { bits: u32 }
+type BitSet { bits: u32 }
 
-impl BitXor for Mask {
-    fn bitxor(self, rhs: Self) -> Self { Mask(bits: self.bits ^ rhs.bits) }
+impl BitXor for BitSet {
+    fn bitxor(self, rhs: Self) -> Self { BitSet(bits: self.bits ^ rhs.bits) }
 }
 
-impl Not for Mask {
-    fn not(self) -> Self { Mask(bits: !self.bits) }
+impl Not for BitSet {
+    fn not(self) -> Self { BitSet(bits: !self.bits) }
 }
 
 @test
@@ -139,10 +139,10 @@ fn test_bitwise_operators() {
     flags %= 100u32
     assert(flags == 60u32)
 
-    var m = Mask(bits: 0b1100u32)
-    m ^= Mask(bits: 0b1010u32)
+    var m = BitSet(bits: 0b1100u32)
+    m ^= BitSet(bits: 0b1010u32)
     assert(m.bits == 0b0110u32)
-    let inv = !Mask(bits: 0u32)
+    let inv = !BitSet(bits: 0u32)
     assert(inv.bits == 4294967295u32)
 }
 ```
