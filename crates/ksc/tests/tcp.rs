@@ -1,0 +1,154 @@
+//! `SocketAddr`, and TCP through `Io` on the loopback address.
+
+use std::process::Command;
+
+fn run_ks(name: &str, src: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("ks_test_tcp_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.ks");
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("run").arg(&file).output().expect("run ksc");
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(out.status.success(), "{name} failed:\n{stdout}{}", String::from_utf8_lossy(&out.stderr));
+    stdout
+}
+
+#[test]
+fn socket_addresses_parse_and_show() {
+    let out = run_ks(
+        "addr",
+        r#"
+fn main() {
+    let io = BlockingIo.new()
+    let cases = ["0.0.0.0:0", "127.0.0.1:8080", "255.255.255.255:65535", "10.0.200.1:80"]
+    for s in cases[..] {
+        let addr = SocketAddr.try_parse(s).unwrap()
+        assert(f"{addr}".to_string().as_str() == s)
+    }
+    assert(SocketAddr.try_parse("1.2.3.4:5").unwrap() == SocketAddr.v4(1u8, 2u8, 3u8, 4u8, 5u16))
+    assert(SocketAddr.v4(1u8, 2u8, 3u8, 4u8, 5u16) != SocketAddr.v4(1u8, 2u8, 3u8, 4u8, 6u16))
+    assert(SocketAddr.v4(1u8, 2u8, 3u8, 4u8, 40000u16).port() == 40000u16)
+    let cases = ["", "1.2.3.4", "1.2.3.4:", "1.2.3:5", "1.2.3.4.5:6", "256.2.3.4:5", "1.2.3.4:65536",
+              "01.2.3.4:5", "1.2.3.4:05", "1..3.4:5", " 1.2.3.4:5", "1.2.3.4:5 ", "1.2.3.4:-5", "localhost:80",
+              "99999999999999999999.2.3.4:5"]
+    for s in cases[..] {
+        assert(SocketAddr.try_parse(s).is_none())
+    }
+    io.println("ok")
+}
+"#,
+    );
+    assert_eq!(out, "ok\n");
+}
+
+/// The program's own `accept`, `send` and `recv` stay apart from the functions of the system library.
+#[cfg(windows)]
+#[test]
+fn echo_over_loopback() {
+    let out = run_ks(
+        "echo",
+        r#"
+fn accept(x: i64) -> i64 { x + 1 }
+fn send(x: i64) -> i64 { x * 2 }
+fn recv(x: i64) -> i64 { x * 3 }
+
+fn echo(io: Io, listener: TcpListener) -> Result[usize, IoError] {
+    let stream = io.tcp_accept(listener)?
+    io.tcp_set_nodelay(stream, true)?
+    var buf = List[u8].filled(1000usize, 0u8)
+    var total = 0usize
+    loop {
+        let n = io.tcp_read(stream, buf.as_slice_mut())?
+        if n == 0usize {
+            return Ok(total)
+        }
+        io.tcp_write_all(stream, buf[..n])?
+        total += n
+    }
+}
+
+/// Sends blocks of growing size and reads each back.
+fn client(io: Io, addr: SocketAddr) -> Result[usize, IoError] {
+    let stream = io.tcp_connect(addr)?
+    var data = List[u8].filled(20000usize, 0u8)
+    for i in 0..data.len() {
+        data[i] = (i % 251usize).wrapping_to_u8()
+    }
+    var back = List[u8].filled(20000usize, 0u8)
+    var total = 0usize
+    let cases = [1usize, 2usize, 999usize, 1000usize, 1001usize, 20000usize]
+    for size in cases[..] {
+        io.tcp_write_all(stream, data[..size])?
+        var have = 0usize
+        while have < size {
+            let n = io.tcp_read(stream, back.as_slice_mut()[have..size])?
+            if n == 0usize { return Err(IoError.Failed) }
+            have += n
+        }
+        for i in 0..size {
+            assert(back[i] == data[i])
+        }
+        total += size
+    }
+    io.tcp_close(move stream)?
+    Ok(total)
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    let listener = io.tcp_listen(SocketAddr.v4(127u8, 0u8, 0u8, 1u8, 0u16), 16u32).unwrap()
+    let addr = io.tcp_local_addr(listener).unwrap()
+    assert(addr.port() != 0u16)
+    let c = thread_spawn(fn[move io, move addr]() => client(io, addr).unwrap())
+    let n = echo(io, listener).unwrap()
+    assert(n == c.join())
+    io.println(f"{n} {accept(1)} {send(4)} {recv(2)}")
+}
+"#,
+    );
+    assert_eq!(out, "23003 2 8 6\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn errors_and_drops() {
+    let out = run_ks(
+        "errors",
+        r#"
+fn main() {
+    let io = BlockingIo.new()
+    let any = SocketAddr.v4(127u8, 0u8, 0u8, 1u8, 0u16)
+    let addr = {
+        let listener = io.tcp_listen(any, 1u32).unwrap()
+        let addr = io.tcp_local_addr(listener).unwrap()
+        match io.tcp_listen(addr, 1u32) {
+            Err(IoError.AddrInUse) => io.println("in use"),
+            _ => assert(false),
+        }
+        // Dropping a stream closes it: the other side reads the end.
+        let a = io.tcp_connect(addr).unwrap()
+        {
+            let b = io.tcp_accept(listener).unwrap()
+            io.tcp_write_all(b, "bye".as_bytes()).unwrap()
+        }
+        var buf = List[u8].filled(8usize, 0u8)
+        var have = 0usize
+        loop {
+            let n = io.tcp_read(a, buf.as_slice_mut()[have..]).unwrap()
+            if n == 0usize { break }
+            have += n
+        }
+        assert(have == 3usize)
+        addr
+    }
+    match io.tcp_connect(addr) {
+        Err(IoError.ConnectionRefused) => io.println("refused"),
+        _ => assert(false),
+    }
+}
+"#,
+    );
+    assert_eq!(out, "in use\nrefused\n");
+}

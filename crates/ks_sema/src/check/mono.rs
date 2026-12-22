@@ -130,6 +130,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) fn_is_prelude: Vec<bool>,
     /// Instances of std `clear` methods.
     pub(super) std_clear_fns: HashSet<usize>,
+    /// Methods declared `unsafe fn`.
+    pub(super) unsafe_methods: HashSet<usize>,
     /// Instances of std methods that only read the length of their receiver.
     pub(super) std_len_fns: HashSet<usize>,
     /// Instances of `len` on `List`, `Slice` and `SliceMut`.
@@ -258,6 +260,7 @@ impl<'a> MonoContext<'a> {
             functions: Vec::new(),
             fn_is_prelude: Vec::new(),
             std_clear_fns: HashSet::new(),
+            unsafe_methods: HashSet::new(),
             std_len_fns: HashSet::new(),
             len_fns: HashSet::new(),
             noinline_fns: HashSet::new(),
@@ -1386,6 +1389,9 @@ impl<'a> MonoContext<'a> {
 
         let mangled_name = self.mangle_name(&inst_key_name, &all_args);
         let fn_id = self.fn_sigs.len();
+        if m.def.is_unsafe {
+            self.unsafe_methods.insert(fn_id);
+        }
         if impl_mod == PRELUDE_MOD {
             match method_name {
                 "clear" => self.std_clear_fns.insert(fn_id),

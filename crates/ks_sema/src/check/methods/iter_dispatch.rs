@@ -144,6 +144,9 @@ impl<'a> MonoContext<'a> {
         let ret_ty = place_ret_ty(ret_ty, m.def.ret_place);
         let mangled_name = self.mangle_name(&inst_key_name, &all_args);
         let fn_id = self.fn_sigs.len();
+        if m.def.is_unsafe {
+            self.unsafe_methods.insert(fn_id);
+        }
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);

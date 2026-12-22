@@ -2259,3 +2259,243 @@ fn main() {
 "##,
     );
 }
+
+/// An `unsafe fn` method needs `unsafe` like any other `unsafe fn`.
+#[test]
+fn unsafe_methods_need_unsafe() {
+    check_cases(
+        r##"
+=== um_ok | 1,2,3,ok
+type P { n: i64 }
+impl P {
+    unsafe fn make(n: i64) -> P { P(n: n) }
+    unsafe fn get(self) -> i64 { self.n }
+    unsafe fn twice(self) -> i64 { self.get() * 2 }
+    fn safe(self) -> i64 { unsafe { self.get() } }
+}
+type G[T] { v: T }
+impl[T: Copyable] G[T] { unsafe fn get(self) -> T { self.v.copy() } }
+fn main() {
+    let io = BlockingIo.new()
+    let p = unsafe { P.make(1) }
+    io.println(f"{p.safe()}")
+    io.println(f"{unsafe { p.twice() }}")
+    let g = G(v: 3)
+    io.println(f"{unsafe { g.get() }}")
+    io.println(unsafe { Str.from_utf8_unchecked("ok".as_bytes()) })
+}
+=== um_static | E0031
+type P { n: i64 }
+impl P { unsafe fn make(n: i64) -> P { P(n: n) } }
+fn main() { let p = P.make(1) }
+=== um_instance | E0031
+type P { n: i64 }
+impl P { unsafe fn get(self) -> i64 { self.n } }
+fn main() { let n = P(n: 1).get() }
+=== um_generic | E0031
+type G[T] { v: T }
+impl[T: Copyable] G[T] { unsafe fn get(self) -> T { self.v.copy() } }
+fn main() { let n = G(v: 3).get() }
+=== um_std | E0031
+fn main() { let s = Str.from_utf8_unchecked("ok".as_bytes()) }
+=== um_closure | E0031
+type P { n: i64 }
+impl P { unsafe fn get(self) -> i64 { self.n } }
+fn main() { let p = P(n: 1)
+    let f = fn() => p.get()
+    f() }
+=== um_trait | E0031
+trait T { fn get(self) -> i64 }
+type P { n: i64 }
+impl T for P { unsafe fn get(self) -> i64 { self.n } }
+fn main() { let n = P(n: 1).get() }
+"##,
+    );
+}
+
+/// No `Mutex` stays locked during a call that gets an `Io` (E0043).
+#[test]
+fn no_mutex_is_locked_during_an_io_call() {
+    check_cases(
+        r##"
+=== mx_ok | 2,3,4,free,5,w,6,7
+type Log[I: Io] { io: I }
+fn say(io: Io, n: i64) { io.println(f"{n}") }
+fn add(m: Mutex[i64], n: i64) -> i64 { let g = m.lock()
+    g.value() + n }
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    let n = {
+        var g = m.lock()
+        g.value_mut() += 1
+        g.value()
+    }
+    say(io, n)
+    let a = m.lock().value() + 1
+    io.println(f"{a}")
+    io.println(f"{add(m, 2)}")
+    match m.try_lock() {
+        Some(_) => {},
+        None => io.println("busy"),
+    }
+    io.println("free")
+    let five = {
+        let g = m.lock()
+        g.value() + 3
+    }
+    io.println(f"{five}")
+    while m.lock().value() == 2 {
+        io.println("w")
+        var w = m.lock()
+        w.value_mut() = 3
+    }
+    let f = {
+        let h = m.lock()
+        fn[move io]() => io.println("6")
+    }
+    f()
+    let log = Log(io: io)
+    log.io.println("7")
+}
+=== mx_named | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    let g = m.lock()
+    io.println("x")
+    let n = g.value()
+}
+=== mx_unused | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    let g = m.lock()
+    io.println("x")
+}
+=== mx_temp | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    io.println(f"{m.lock().value()}")
+}
+=== mx_helper | E0043
+fn say(io: Io, n: i64) { io.println(f"{n}") }
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    let g = m.lock()
+    say(io, g.value())
+}
+=== mx_field | E0043
+type Log[I: Io] { io: I }
+impl[I: Io] Log[I] { fn say(self) { self.io.println("x") } }
+fn main() {
+    let log = Log(io: BlockingIo.new())
+    let m = Mutex.new(1)
+    let g = m.lock()
+    log.say()
+}
+=== mx_try | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    match m.try_lock() {
+        Some(g) => io.println("x"),
+        None => {},
+    }
+}
+=== mx_if | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    if m.lock().value() == 1 { io.println("x") }
+}
+=== mx_closure | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    let f = fn() { let g = m.lock()
+        io.println("x") }
+    f()
+}
+=== mx_called | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    let f = fn() => io.println("x")
+    let g = m.lock()
+    f()
+}
+=== mx_param | E0043
+fn say(io: Io, g: MutexGuard[i64]) { io.println("x") }
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    say(io, m.lock())
+}
+=== mx_tuple | E0043
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(1)
+    let t = (m.lock(), 1)
+    io.println("x")
+}
+"##,
+    );
+}
+
+/// A number at the start of a range takes the type of the end.
+#[test]
+fn range_bounds_agree_on_a_type() {
+    check_cases(
+        r##"
+=== rng_ok | 6,3,9,3,4
+fn len() -> usize { 3usize }
+fn small() -> u8 { 3u8 }
+fn total(s: Slice[i64]) -> i64 { var t = 0
+    for x in s { t += x }
+    t }
+fn main() {
+    let io = BlockingIo.new()
+    let xs = [1, 2, 3]
+    var a = 0usize
+    for k in 0..xs[..].len() { a += k + 1usize }
+    io.println(f"{a}")
+    var b = 0
+    for k in 0..len() + 1usize { b += total(xs[..k]) - total(xs[..k]) }
+    for k in 0..small() { b += 1
+        let t: u8 = k }
+    io.println(f"{b}")
+    let c = par for k in 0..len() + 0usize reduce(+: 0usize) { k * 3usize }
+    io.println(f"{c}")
+    var d = List[f64].filled(3usize, 0.0)
+    vector for k in 0..d.len() { d[k] = 1.0 }
+    io.println(f"{d[0] + d[1] + d[2]}")
+    var e = 0
+    for k in 0..4 { e += 1 }
+    io.println(f"{e}")
+}
+=== rng_mixed | E0006
+fn main() { let n = 3
+    for k in 0usize..n { } }
+=== rng_float | E0006
+fn end() -> f64 { 3.0 }
+fn main() { for k in 0..end() { } }
+"##,
+    );
+}
+
+#[test]
+fn trailing_zeros_counts_up_to_64() {
+    check_cases(
+        r##"
+=== tz | 0,3,31,32,63,64
+fn main() {
+    let io = BlockingIo.new()
+    let xs = [1u64, 8u64, 1u64 << 31u64, 1u64 << 32u64, 1u64 << 63u64, 0u64]
+    for x in xs[..] { io.println(f"{x.trailing_zeros()}") }
+}
+"##,
+    );
+}

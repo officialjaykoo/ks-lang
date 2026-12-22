@@ -130,6 +130,17 @@ impl Hash for u8 {
 }
 
 impl u64 {
+    /// The number of zero bits below the lowest one; 64 for 0. For a `Mask.to_bitmask()`, that is
+    /// the first lane that is set.
+    pub fn trailing_zeros(self) -> u32 {
+        let low = self.wrapping_to_u32()
+        if low != 0u32 {
+            return __ctz_u32(low)
+        }
+        let high = (self >> 32u64).wrapping_to_u32()
+        if high != 0u32 { 32u32 + __ctz_u32(high) } else { 64u32 }
+    }
+
     pub fn bit_and(self, rhs: u64) -> u64 { __bit_and_u64(self, rhs) }
     pub fn bit_or(self, rhs: u64) -> u64 { __bit_or_u64(self, rhs) }
     pub fn bit_xor(self, rhs: u64) -> u64 { __bit_xor_u64(self, rhs) }
@@ -182,6 +193,13 @@ impl Hash for bool {
     NotFound,
     PermissionDenied,
     Failed,
+    AddrInUse,
+    ConnectionRefused,
+    // The other side, or the network, ended the connection.
+    ConnectionReset,
+    TimedOut,
+    // This `Io` cannot do it on this platform.
+    Unsupported,
 }
 
 pub trait Io {
@@ -196,6 +214,35 @@ pub trait Io {
     fn read_line(self) -> Result[String, IoError]
     fn write_bytes(self, data: Slice[u8])
     fn args(self) -> List[String]
+
+    /// Starts to listen on `addr`. The system keeps up to `backlog` connections until they are
+    /// accepted.
+    fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError]
+    /// The address `listener` got, with the port the system chose for port 0.
+    fn tcp_local_addr(self, listener: TcpListener) -> Result[SocketAddr, IoError]
+    /// Waits for the next connection. `ConnectionReset` is about that connection only: call again.
+    fn tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError]
+    fn tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError]
+    /// Waits for data and reads what is there, at most `buf.len()` bytes. `Ok(0)`: the other side
+    /// sends no more, or `buf` is empty.
+    fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError]
+    /// Writes the start of `data` and returns how many bytes that was.
+    fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError]
+    /// With `on`, small writes go out at once instead of waiting for the last one to arrive.
+    fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError]
+    fn tcp_close(self, move stream: TcpStream) -> Result[(), IoError]
+
+    fn tcp_write_all(self, stream: TcpStream, data: Slice[u8]) -> Result[(), IoError] {
+        var at = 0usize
+        while at < data.len() {
+            let n = self.tcp_write(stream, data[at..])?
+            if n == 0usize {
+                return Err(IoError.Failed)
+            }
+            at += n
+        }
+        Ok(())
+    }
 }
 
 fn __collect_args() -> List[String] {
@@ -287,6 +334,26 @@ impl Io for BlockingIo {
             Ok(raw) => Ok(Bytes(data: __take_io_buf(raw, __str_len(raw) + 1usize))),
             Err(e) => Err(e),
         }
+    }
+
+    fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { __net_listen(addr, backlog) }
+
+    fn tcp_local_addr(self, listener: TcpListener) -> Result[SocketAddr, IoError] { __net_local_addr(listener) }
+
+    fn tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError] { __net_accept(listener) }
+
+    fn tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError] { __net_connect(addr) }
+
+    fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] { __net_read(stream, buf) }
+
+    fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] { __net_write(stream, data) }
+
+    fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError] { __net_set_nodelay(stream, on) }
+
+    fn tcp_close(self, move stream: TcpStream) -> Result[(), IoError] {
+        let socket = stream.socket
+        __mem_forget[TcpStream](move stream)
+        __net_close(socket)
     }
 }
 

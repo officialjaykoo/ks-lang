@@ -535,6 +535,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         mut prechecked: HashMap<usize, HirExpr>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        if let HirCallee::Fn(fid) = hir_callee {
+            self.check_unsafe_method(callee_name, fid, span)?;
+        }
         if args.len() != param_sigs.len() {
             return Err(err(
                 format!(
@@ -1281,6 +1284,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.check_instance_method_prechecked(base, recv_ty, method, fid, args, HashMap::new(), span)
     }
 
+    fn check_unsafe_method(&self, method: &str, fid: usize, span: Span) -> Result<(), SemaError> {
+        if self.in_unsafe || !self.mono.unsafe_methods.contains(&fid) {
+            return Ok(());
+        }
+        Err(err(
+            format!("unsafe operation: calling the `unsafe fn` method `{method}` requires an `unsafe` block or `unsafe fn`"),
+            span,
+        ))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn check_instance_method_prechecked(
         &mut self,
@@ -1292,6 +1305,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         prechecked: HashMap<usize, HirExpr>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        self.check_unsafe_method(method, fid, span)?;
         let sig = &self.mono.fn_sigs[fid];
         let recv_conv = sig.params[0].0;
         let rest_params = sig.params[1..].to_vec();

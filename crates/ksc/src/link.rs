@@ -73,7 +73,7 @@ pub(crate) fn link(obj: &Path, exe: &Path, link_opts: &LinkOpts) -> Result<(), S
     }
     #[cfg(windows)]
     {
-        cmd.arg("-lsynchronization");
+        cmd.args(["-lsynchronization", "-lws2_32"]);
     }
     #[cfg(not(windows))]
     {

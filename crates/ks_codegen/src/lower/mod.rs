@@ -347,10 +347,15 @@ pub fn build_module<'ctx>(
                 .fn_type(&param_tys, false)
         };
 
+        let renamed;
         let (llvm_name, linkage) = if let Some(ref exp) = f.export_name {
             (exp.as_str(), Linkage::External)
         } else if f.name == "main" {
             ("__ks_main", Linkage::Private)
+        } else if hir.extern_fns.iter().any(|e| e.name == f.name) {
+            // Calls of the C function must not end up here.
+            renamed = format!("{}.ks", f.name);
+            (renamed.as_str(), Linkage::Private)
         } else {
             (f.name.as_str(), Linkage::Private)
         };

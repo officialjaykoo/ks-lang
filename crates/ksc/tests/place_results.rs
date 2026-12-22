@@ -150,11 +150,14 @@ fn main() {
     let m = Mutex[i64].new(3)
     let t = m.lock().value()
     say(BlockingIo.new(), f"{t} {tail(m)}".to_string())
-    var g = m.lock()
-    g.value_mut() += 4
-    let gv = g.value()
-    set(&g.value_mut(), gv * 2)
-    say(BlockingIo.new(), f"{g.value()} {m.try_lock().is_none()}".to_string())
+    let locked = {
+        var g = m.lock()
+        g.value_mut() += 4
+        let gv = g.value()
+        set(&g.value_mut(), gv * 2)
+        f"{g.value()} {m.try_lock().is_none()}".to_string()
+    }
+    say(BlockingIo.new(), locked)
     var i = 0
     while c.m() > 990 { c.m() -= 1
  i += 1 }

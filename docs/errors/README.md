@@ -46,3 +46,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0040](E0040.md) | Value used by a call and by a closure it can run |
 | [E0041](E0041.md) | View used after the value it borrows from changed |
 | [E0042](E0042.md) | `BlockingIo.new()` outside `main` and tests |
+| [E0043](E0043.md) | `Mutex` locked during an `Io` call |

@@ -48,6 +48,14 @@ impl<'a> MonoContext<'a> {
             ));
         }
 
+        // Callers that only know the trait could not see it.
+        if let Some(m) = imp.methods.iter().find(|m| m.def.is_unsafe) {
+            return Err(err(
+                format!("unsafe operation: `{}` implements a trait method, which is safe to call, so it cannot be `unsafe fn`", m.def.name),
+                m.def.span,
+            ));
+        }
+
         // Coherence: at most one impl per (trait, type) pair globally.
         let coh_key = (trait_key.clone(), target_key.clone());
         if self.trait_impls.contains_key(&coh_key) {

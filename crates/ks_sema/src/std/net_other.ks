@@ -1,0 +1,17 @@
+// `BlockingIo` has no sockets on this platform yet: every call says so.
+
+fn __net_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { Err(IoError.Unsupported) }
+
+fn __net_accept(listener: TcpListener) -> Result[TcpStream, IoError] { Err(IoError.Unsupported) }
+
+fn __net_connect(addr: SocketAddr) -> Result[TcpStream, IoError] { Err(IoError.Unsupported) }
+
+fn __net_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] { Err(IoError.Unsupported) }
+
+fn __net_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] { Err(IoError.Unsupported) }
+
+fn __net_set_nodelay(stream: TcpStream, on: bool) -> Result[(), IoError] { Err(IoError.Unsupported) }
+
+fn __net_local_addr(listener: TcpListener) -> Result[SocketAddr, IoError] { Err(IoError.Unsupported) }
+
+fn __net_close(socket: usize) -> Result[(), IoError] { Err(IoError.Unsupported) }

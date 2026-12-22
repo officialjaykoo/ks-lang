@@ -235,7 +235,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     None
                 }
             });
-        let loop_ty = end_hint.unwrap_or(Ty::I64);
+        let (s, e) = self.check_range_bounds(start, end, end_hint)?;
+        let loop_ty = s.ty.clone();
         if !matches!(loop_ty, Ty::Usize | Ty::I64) {
             return Err(vec_err(
                 format!(
@@ -245,9 +246,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
-        let s = self.check_expr(start, Some(&loop_ty))?;
-        let e = self.check_expr(end, Some(&loop_ty))?;
-        if s.ty != loop_ty || e.ty != loop_ty {
+        if e.ty != loop_ty {
             return Err(vec_err(
                 format!(
                     "`vector for` range bounds must both have type `{}`",

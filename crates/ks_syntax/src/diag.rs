@@ -137,6 +137,7 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0040", "Value used by a call and by a closure it can run"),
     error_entry!("E0041", "View used after the value it borrows from changed"),
     error_entry!("E0042", "`BlockingIo.new()` outside `main` and tests"),
+    error_entry!("E0043", "`Mutex` locked during an `Io` call"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

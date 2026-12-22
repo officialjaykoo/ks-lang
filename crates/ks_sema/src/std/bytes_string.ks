@@ -271,6 +271,11 @@ impl Str {
         Ok(__str_from_parts(p, n))
     }
 
+    /// `s` as text without a check. It must be valid UTF-8.
+    pub unsafe fn from_utf8_unchecked(s: Slice[u8]) -> Str {
+        __str_from_parts(__slice_ptr[u8](s), s.len())
+    }
+
     pub fn byte_len(self) -> usize {
         __str_len(self)
     }

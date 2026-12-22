@@ -208,8 +208,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 } else {
                     None
                 };
-                let hs = self.check_expr(start, idx_hint.as_ref())?;
-                let he = self.check_expr(end, Some(&hs.ty))?;
+                let (hs, he) = self.check_range_bounds(start, end, idx_hint)?;
                 if !matches!(hs.ty, Ty::I64 | Ty::Usize) || hs.ty != he.ty {
                     return Err(err(
                         "par for error: range bounds must both be `i64` or both be `usize`",

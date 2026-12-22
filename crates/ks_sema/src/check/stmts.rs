@@ -494,10 +494,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             None
                         }
                     });
-                let loop_ty = end_hint.unwrap_or(Ty::I64);
-                let s = self.check_expr(start, Some(&loop_ty))?;
-                let e = self.check_expr(end, Some(&loop_ty))?;
-                if s.ty != loop_ty || e.ty != loop_ty {
+                let (s, e) = self.check_range_bounds(start, end, end_hint)?;
+                let loop_ty = s.ty.clone();
+                if !loop_ty.is_int() || e.ty != loop_ty {
                     return Err(err(
                         format!(
                             "`for` range bounds must both have type `{}`",
@@ -593,6 +592,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             StmtKind::Expr(e) => out.push(HirStmt::Expr(self.check_expr(e, None)?)),
         }
         Ok(())
+    }
+
+    /// The two ends of a range. A plain number at the start takes the type of the end.
+    pub(super) fn check_range_bounds(
+        &mut self,
+        start: &Expr,
+        end: &Expr,
+        hint: Option<Ty>,
+    ) -> Result<(HirExpr, HirExpr), SemaError> {
+        let mut s = self.check_expr(start, Some(&hint.unwrap_or(Ty::I64)))?;
+        let e = self.check_expr(end, Some(&s.ty))?;
+        if s.ty != e.ty && e.ty.is_int() && matches!(start.kind, ExprKind::IntLit(_, None)) {
+            s = self.check_expr(start, Some(&e.ty))?;
+        }
+        Ok((s, e))
     }
 
     pub(super) fn infer_int_hint(&self, expr: &Expr) -> Option<Ty> {
