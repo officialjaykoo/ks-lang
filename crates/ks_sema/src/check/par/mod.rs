@@ -1,6 +1,7 @@
-mod analyze;
 mod chunks;
-use std::collections::{HashMap, HashSet};
+mod races;
+
+use std::collections::HashMap;
 
 use ks_syntax::{
     AssignOp, BinOp, Block, Expr, ExprKind, ParamConv, ParIter, ParReduce, ParReduceOp, Span,
@@ -9,7 +10,7 @@ use ks_syntax::{
 use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
-use self::analyze::DisjointWriteInfo;
+use super::closures::free_vars;
 use super::{err, FnChecker, FnSig, SemaError, PAR_KERNEL_BODY};
 
 struct ParDomain {
@@ -25,11 +26,27 @@ struct ParDomain {
 struct ParEnvPlan {
     par_id: usize,
     env_struct_id: usize,
-    env_init_exprs: Vec<HirExpr>,
-    /// `(name, ty, is_disjoint_mut, is_ptr_in_env)`
-    cap_meta: Vec<(String, Ty, bool, bool)>,
+    captures: Vec<ParCapture>,
     slice_src_cap_idx: Option<usize>,
     chunk_cap_indices: Option<(usize, usize, Ty, bool)>,
+}
+
+/// A value the kernel receives: a variable the body uses, or part of the iteration domain.
+struct ParCapture {
+    name: String,
+    ty: Ty,
+    /// The captured variable, if the body can name it.
+    outer: Option<usize>,
+    /// The value, or for an aggregate the place it is passed by pointer from.
+    init: HirExpr,
+    /// Whether the body may write to it. Until the body is checked: whether the variable allows it.
+    written: bool,
+}
+
+impl ParCapture {
+    fn conv(&self) -> ParamConv {
+        if self.written && self.ty.is_aggregate() { ParamConv::Inout } else { ParamConv::Let }
+    }
 }
 
 struct ParReducePlan {
@@ -103,23 +120,28 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // 1–2. Resolve iteration domain and optional grain size.
         let mut domain = self.resolve_par_domain(idx_var, var, iter, grain_ast, body, span)?;
 
-        // 3–4. Run disjointness/race analysis, validate captures, and build `__ParEnv_N`.
-        let env = self.check_par_captures(idx_var, var, body, &mut domain, span)?;
+        // 3–4. Collect the values the body uses and reserve `__ParEnv_N`.
+        let mut env = self.check_par_captures(idx_var, var, body, &mut domain, span)?;
 
         // 5. Handle optional reduction (`reduce(op: init)`) and `__par_combine_N`.
         let reduce = self.check_par_reduce(env.par_id, reduce_ast, expected)?;
 
-        // 6. Build `__par_kernel_N(lo, hi, caps..., [init, inout out_acc])` and lower to HIR.
-        let kernel_fn_id = self.build_par_kernel(
+        // 6. Build `__par_kernel_N(lo, hi, caps..., [init, inout out_acc])`, check it for races, and
+        // lower to HIR.
+        let (kernel_fn_id, strides) = self.build_par_kernel(
             idx_var,
             var,
             body,
             &domain,
-            &env,
+            &mut env,
             reduce_ast,
             &reduce,
             span,
         )?;
+
+        let (env_fields, env_written) = self.finish_par_env(&env, span)?;
+        let mut pre_stmts = domain.chunk_plan.take().map_or(Vec::new(), |plan| plan.pre_stmts);
+        self.check_par_strides(&mut domain, &strides, &mut pre_stmts, span);
 
         let expr_ty = reduce.acc_ty_opt.clone().unwrap_or(Ty::Unit);
         let par_expr = HirExpr {
@@ -128,7 +150,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 end: Box::new(domain.end_i64),
                 grain: domain.grain_hir,
                 env_struct_id: env.env_struct_id,
-                env_fields: env.env_init_exprs,
+                env_fields,
+                env_written,
                 kernel_fn_id,
                 reduce_init: reduce.reduce_init_hir,
                 combine_fn_id: reduce.combine_fn_id,
@@ -137,10 +160,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: expr_ty.clone(),
             span,
         };
-        if let Some(plan) = domain.chunk_plan {
+        if !pre_stmts.is_empty() {
             Ok(HirExpr {
                 kind: HirExprKind::Block(HirBlock {
-                    stmts: plan.pre_stmts,
+                    stmts: pre_stmts,
                     tail: Some(Box::new(par_expr)),
                     ty: expr_ty.clone(),
                     partial_drops: Vec::new(),
@@ -381,216 +404,74 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         domain: &mut ParDomain,
         span: Span,
     ) -> Result<ParEnvPlan, SemaError> {
-        let mut outer_locals: HashMap<String, (usize, Ty, bool)> = HashMap::new();
-        for scope in &self.scopes {
-            for (n, &lid) in scope {
-                let loc = &self.locals[lid];
-                outer_locals.insert(n.clone(), (lid, loc.ty.clone(), loc.mutable));
-            }
-        }
-        let mut local_bound: HashSet<String> = HashSet::new();
-        local_bound.insert(var.to_string());
-        if let Some(iv) = idx_var {
-            local_bound.insert(iv.to_string());
-        }
-        let mut inner_bounds: HashMap<String, Expr> = HashMap::new();
-        let mut written_outer: HashMap<String, DisjointWriteInfo> = HashMap::new();
-        let mut read_outer: HashSet<String> = HashSet::new();
+        let mut bound = vec![var];
+        bound.extend(idx_var);
+        let mut names = free_vars(body, &bound);
+        names.sort();
 
-        let loop_var_for_disjoint = if domain.chunk_plan.is_some() || domain.elem_ty_opt.is_some() {
-            idx_var
-        } else {
-            Some(var)
+        let value = |lid: usize, ty: &Ty| HirExpr {
+            kind: HirExprKind::Place(HirPlace {
+                kind: HirPlaceKind::Local(lid),
+                ty: ty.clone(),
+                span,
+            }),
+            ty: ty.clone(),
+            span,
         };
-        self.analyze_par_block(
-            body,
-            loop_var_for_disjoint,
-            0,
-            &outer_locals,
-            &mut local_bound,
-            &mut inner_bounds,
-            &mut written_outer,
-            &mut read_outer,
-        )?;
-
-        if let Some(ref plan) = domain.chunk_plan {
-            if read_outer.contains(&plan.src_name) || written_outer.contains_key(&plan.src_name) {
+        let mut captures: Vec<ParCapture> = Vec::new();
+        for name in names {
+            let Some(lid) = self.lookup_local(&name) else {
+                continue;
+            };
+            if domain.chunk_plan.as_ref().is_some_and(|plan| plan.src_name == name) {
                 return Err(err(
                     format!(
-                        "par for error: cannot access `{}` directly inside `par for` while iterating its mutable chunks (use `{var}` instead)",
-                        plan.src_name
+                        "par for error: cannot access `{name}` directly inside `par for` while iterating its mutable chunks (use `{var}` instead)"
                     ),
                     span,
                 ));
             }
-        }
-
-        // Second pass: ensure no `written_outer` container is read at a non-disjoint index!
-        if !written_outer.is_empty() {
-            let mut local_bound2: HashSet<String> = HashSet::new();
-            local_bound2.insert(var.to_string());
-            if let Some(iv) = idx_var {
-                local_bound2.insert(iv.to_string());
-            }
-            let mut inner_bounds2: HashMap<String, Expr> = HashMap::new();
-            self.verify_written_reads_block(
-                body,
-                loop_var_for_disjoint,
-                &written_outer,
-                &mut local_bound2,
-                &mut inner_bounds2,
-            )?;
-        }
-
-        // Validate captured outer variables and build capture list.
-        let mut cap_names: Vec<String> = Vec::new();
-        for n in written_outer.keys() {
-            cap_names.push(n.clone());
-        }
-        for n in &read_outer {
-            if !written_outer.contains_key(n) {
-                cap_names.push(n.clone());
-            }
-        }
-        cap_names.sort();
-
-        let mut env_fields_ty: Vec<(String, Ty)> = Vec::new();
-        let mut env_init_exprs: Vec<HirExpr> = Vec::new();
-        let mut cap_meta: Vec<(String, Ty, bool, bool)> = Vec::new();
-
-        for cname in &cap_names {
-            let (lid, cty, _) = outer_locals[cname].clone();
             self.check_not_moved(lid, span)?;
-            let is_w = written_outer.contains_key(cname);
-            if is_w {
-                let elem_ok = match &cty {
-                    Ty::SliceMut(et) | Ty::Array { elem: et, .. } => self.mono.ty_is_sendable(et),
-                    Ty::Struct(sid)
-                        if self.mono.struct_origin[*sid].0 == PRELUDE_MOD
-                            && self.mono.struct_origin[*sid].1 == "List" =>
-                    {
-                        self.mono.ty_is_sendable(&self.mono.struct_origin[*sid].2[0])
-                    }
-                    _ => false,
-                };
-                if !elem_ok {
-                    return Err(err(
-                        format!(
-                            "par for error: cannot write disjointly to `{cname}` of type `{}`",
-                            cty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        span,
-                    ));
-                }
-                if cty.is_aggregate() {
-                    let ptr_ty = Ty::CapturePtr {
-                        ty: Box::new(cty.clone()),
-                        mutable: true,
-                    };
-                    env_fields_ty.push((cname.clone(), ptr_ty.clone()));
-                    env_init_exprs.push(HirExpr {
-                        kind: HirExprKind::AddrOfLocal(lid),
-                        ty: ptr_ty,
-                        span,
-                    });
-                    cap_meta.push((cname.clone(), cty, true, true));
-                } else {
-                    // `SliceMut[T]` fat pointer passed by value into env
-                    env_fields_ty.push((cname.clone(), cty.clone()));
-                    env_init_exprs.push(HirExpr {
-                        kind: HirExprKind::Place(HirPlace {
-                            kind: HirPlaceKind::Local(lid),
-                            ty: cty.clone(),
-                            span,
-                        }),
-                        ty: cty.clone(),
-                        span,
-                    });
-                    cap_meta.push((cname.clone(), cty, true, false));
-                }
-            } else {
-                let shareable = match &cty {
-                    Ty::Slice(et) | Ty::SliceMut(et) => self.mono.ty_is_sync(et),
-                    other => self.mono.ty_is_sync(other),
-                };
-                if !shareable {
-                    return Err(err(
-                        format!(
-                            "par for error: captured variable `{cname}` of type `{}` is not `Sync` and cannot be shared across `par for` iterations",
-                            cty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        span,
-                    ));
-                }
-                if cty.is_aggregate() {
-                    let ptr_ty = Ty::CapturePtr {
-                        ty: Box::new(cty.clone()),
-                        mutable: false,
-                    };
-                    env_fields_ty.push((cname.clone(), ptr_ty.clone()));
-                    env_init_exprs.push(HirExpr {
-                        kind: HirExprKind::AddrOfLocal(lid),
-                        ty: ptr_ty,
-                        span,
-                    });
-                    cap_meta.push((cname.clone(), cty, false, true));
-                } else {
-                    env_fields_ty.push((cname.clone(), cty.clone()));
-                    env_init_exprs.push(HirExpr {
-                        kind: HirExprKind::Place(HirPlace {
-                            kind: HirPlaceKind::Local(lid),
-                            ty: cty.clone(),
-                            span,
-                        }),
-                        ty: cty.clone(),
-                        span,
-                    });
-                    cap_meta.push((cname.clone(), cty, false, false));
-                }
-            }
+            let local = &self.locals[lid];
+            captures.push(ParCapture {
+                name,
+                ty: local.ty.clone(),
+                outer: Some(lid),
+                init: value(lid, &local.ty),
+                written: local.mutable,
+            });
         }
 
-        // If iterating a slice/array/list, add `__par_src` to env.
-        let slice_src_cap_idx = if let Some((hsrc, _)) = domain.slice_src_info.take() {
-            let idx = cap_meta.len();
-            let st = hsrc.ty.clone();
-            if st.is_aggregate() {
-                if let HirExprKind::Place(HirPlace {
-                    kind: HirPlaceKind::Local(lid),
-                    ..
-                }) = &hsrc.kind
-                {
-                    let ptr_ty = Ty::CapturePtr {
-                        ty: Box::new(st.clone()),
-                        mutable: false,
-                    };
-                    env_fields_ty.push(("__par_src".into(), ptr_ty.clone()));
-                    env_init_exprs.push(HirExpr {
-                        kind: HirExprKind::AddrOfLocal(*lid),
-                        ty: ptr_ty,
-                        span,
-                    });
-                    cap_meta.push(("__par_src".into(), st, false, true));
-                } else {
+        // The slice, array or list that is iterated: `__par_src`, unless the body uses it too.
+        let slice_src_cap_idx = if let Some((src, _)) = domain.slice_src_info.take() {
+            let lid = match &src.kind {
+                HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(lid), .. }) => Some(*lid),
+                _ if src.ty.is_aggregate() => {
                     return Err(err(
                         "par for error: bind the array/list to a `let` variable before iterating it with `par for`",
                         span,
                     ));
                 }
-            } else {
-                env_fields_ty.push(("__par_src".into(), st.clone()));
-                env_init_exprs.push(hsrc);
-                cap_meta.push(("__par_src".into(), st, false, false));
-            }
-            Some(idx)
+                _ => None,
+            };
+            let shared = captures.iter().position(|c| lid.is_some() && c.outer == lid);
+            Some(shared.unwrap_or_else(|| {
+                captures.push(ParCapture {
+                    name: "__par_src".into(),
+                    ty: src.ty.clone(),
+                    outer: None,
+                    init: src,
+                    written: false,
+                });
+                captures.len() - 1
+            }))
         } else {
             None
         };
 
-        // If iterating mutable chunks, add `__par_cbase` + (`__par_csize` or `__par_offs`) to env.
+        // Mutable chunks: `__par_cbase` and `__par_csize` or `__par_offs`.
         let mut chunk_cap_indices: Option<(usize, usize, Ty, bool)> = None;
         if let Some(ref plan) = domain.chunk_plan {
-            let base_idx = cap_meta.len();
             let sm_ty = Ty::SliceMut(Box::new(plan.elem_ty.clone()));
             let (base_lid, extra_lid, extra_ty, extra_name, is_offsets) = match &plan.kind {
                 self::chunks::ParChunkKind::Even {
@@ -614,48 +495,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     true,
                 ),
             };
-            env_fields_ty.push(("__par_cbase".into(), sm_ty.clone()));
-            env_init_exprs.push(HirExpr {
-                kind: HirExprKind::Place(HirPlace {
-                    kind: HirPlaceKind::Local(base_lid),
-                    ty: sm_ty.clone(),
-                    span,
-                }),
-                ty: sm_ty.clone(),
-                span,
-            });
-            cap_meta.push(("__par_cbase".into(), sm_ty, false, false));
-
-            let extra_idx = cap_meta.len();
-            env_fields_ty.push((extra_name.into(), extra_ty.clone()));
-            env_init_exprs.push(HirExpr {
-                kind: HirExprKind::Place(HirPlace {
-                    kind: HirPlaceKind::Local(extra_lid),
-                    ty: extra_ty.clone(),
-                    span,
-                }),
-                ty: extra_ty.clone(),
-                span,
-            });
-            cap_meta.push((extra_name.into(), extra_ty, false, false));
-            chunk_cap_indices = Some((base_idx, extra_idx, plan.elem_ty.clone(), is_offsets));
+            let base_idx = captures.len();
+            for (name, lid, ty) in [("__par_cbase", base_lid, sm_ty), (extra_name, extra_lid, extra_ty)] {
+                captures.push(ParCapture {
+                    name: name.into(),
+                    init: value(lid, &ty),
+                    ty,
+                    outer: None,
+                    written: false,
+                });
+            }
+            chunk_cap_indices = Some((base_idx, base_idx + 1, plan.elem_ty.clone(), is_offsets));
         }
 
-        if env_fields_ty.is_empty() {
-            env_fields_ty.push(("_dummy".into(), Ty::U8));
-            env_init_exprs.push(HirExpr {
-                kind: HirExprKind::U8Lit(0),
-                ty: Ty::U8,
-                span,
-            });
-        }
-
+        // The fields are filled in once the body is checked (`finish_par_env`).
         let par_id = self.mono.structs.len();
-        let env_struct_id = self.mono.structs.len();
         let env_name = format!("__ParEnv_{par_id}");
         self.mono.structs.push(HirStruct {
             name: env_name.clone(),
-            fields: env_fields_ty,
+            fields: Vec::new(),
             is_repr_c: false,
             is_soa: false,
             soa_elem: None,
@@ -667,12 +525,102 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         Ok(ParEnvPlan {
             par_id,
-            env_struct_id,
-            env_init_exprs,
-            cap_meta,
+            env_struct_id: par_id,
+            captures,
             slice_src_cap_idx,
             chunk_cap_indices,
         })
+    }
+
+    /// Fills in the environment struct. Returns the value of each field and whether the body
+    /// writes through it.
+    fn finish_par_env(
+        &mut self,
+        env: &ParEnvPlan,
+        span: Span,
+    ) -> Result<(Vec<HirExpr>, Vec<bool>), SemaError> {
+        let mut fields: Vec<(String, Ty)> = Vec::new();
+        let mut inits: Vec<HirExpr> = Vec::new();
+        let mut written: Vec<bool> = Vec::new();
+        for (i, c) in env.captures.iter().enumerate() {
+            if c.outer.is_some() {
+                self.check_par_shareable(c, span)?;
+            }
+            let init = match &c.init.kind {
+                HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(lid), .. })
+                    if c.ty.is_aggregate() =>
+                {
+                    let ty = Ty::CapturePtr { ty: Box::new(c.ty.clone()), mutable: c.written };
+                    HirExpr { kind: HirExprKind::AddrOfLocal(*lid), ty, span }
+                }
+                _ => c.init.clone(),
+            };
+            fields.push((c.name.clone(), init.ty.clone()));
+            inits.push(init);
+            let is_chunk_base = env.chunk_cap_indices.as_ref().is_some_and(|(base, ..)| *base == i);
+            written.push(c.written || is_chunk_base);
+        }
+        if fields.is_empty() {
+            fields.push(("_dummy".into(), Ty::U8));
+            inits.push(HirExpr { kind: HirExprKind::U8Lit(0), ty: Ty::U8, span });
+            written.push(false);
+        }
+        self.mono.structs[env.env_struct_id].fields = fields;
+        Ok((inits, written))
+    }
+
+    fn check_par_shareable(&self, c: &ParCapture, span: Span) -> Result<(), SemaError> {
+        let elem = match &c.ty {
+            Ty::Slice(et) | Ty::SliceMut(et) => Some((**et).clone()),
+            Ty::Array { elem, .. } if c.written => Some((**elem).clone()),
+            Ty::Struct(sid)
+                if c.written
+                    && self.mono.struct_origin[*sid].0 == PRELUDE_MOD
+                    && self.mono.struct_origin[*sid].1 == "List" =>
+            {
+                Some(self.mono.struct_origin[*sid].2[0].clone())
+            }
+            _ => None,
+        };
+        if self.mono.ty_is_sync(elem.as_ref().unwrap_or(&c.ty)) {
+            return Ok(());
+        }
+        let (name, ty) = (&c.name, c.ty.display(&self.mono.structs, &self.mono.enums));
+        Err(err(
+            if c.written {
+                format!("par for error: cannot write disjointly to `{name}` of type `{ty}`")
+            } else {
+                format!("par for error: captured variable `{name}` of type `{ty}` is not `Sync` and cannot be shared across `par for` iterations")
+            },
+            span,
+        ))
+    }
+
+    /// Makes the loop check once, before it starts, that no index `i * stride` wraps.
+    fn check_par_strides(
+        &mut self,
+        domain: &mut ParDomain,
+        strides: &[HirExpr],
+        stmts: &mut Vec<HirStmt>,
+        span: Span,
+    ) {
+        if strides.is_empty() {
+            return;
+        }
+        let known = crate::iter_index::literal(&domain.start_i64).is_some();
+        let may_be_negative = domain.idx_ty == Ty::I64 && !known;
+        let mut locals = Vec::new();
+        for (name, bound) in
+            [("__par_start", &mut domain.start_i64), ("__par_end", &mut domain.end_i64)]
+        {
+            let id = self.add_local_with_drop(name.into(), Ty::I64, false, false, false);
+            let value = std::mem::replace(bound, self::chunks::local_expr(id, &Ty::I64, span));
+            stmts.push(HirStmt::Let { local_id: id, value });
+            locals.push(id);
+        }
+        for k in strides {
+            stmts.push(races::stride_check(locals[0], locals[1], may_be_negative, k, span));
+        }
     }
 
     fn check_par_reduce(
@@ -786,24 +734,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         var: &str,
         body: &Block,
         domain: &ParDomain,
-        env: &ParEnvPlan,
+        env: &mut ParEnvPlan,
         reduce_ast: Option<&ParReduce>,
         reduce: &ParReducePlan,
         span: Span,
-    ) -> Result<usize, SemaError> {
+    ) -> Result<(usize, Vec<HirExpr>), SemaError> {
         let kernel_fn_id = self.mono.fn_sigs.len();
         let kernel_name = format!("__par_kernel_{}", env.par_id);
         let mut sig_params: Vec<(ParamConv, Ty)> = Vec::new();
         sig_params.push((ParamConv::Let, Ty::I64));
         sig_params.push((ParamConv::Let, Ty::I64));
-        for (_, cty, is_w, _) in &env.cap_meta {
-            let conv = if *is_w && cty.is_aggregate() {
-                ParamConv::Inout
-            } else {
-                ParamConv::Let
-            };
-            sig_params.push((conv, cty.clone()));
-        }
+        // Conventions of the captures are set once the body is checked.
+        let first_cap = sig_params.len();
+        sig_params.extend(env.captures.iter().map(|c| (c.conv(), c.ty.clone())));
         if let Some(ref aty) = reduce.acc_ty_opt {
             sig_params.push((ParamConv::Let, aty.clone()));
             sig_params.push((ParamConv::Inout, aty.clone()));
@@ -859,21 +802,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         });
         let mut src_local_id = None;
         let mut chunk_param_ids: Option<(usize, usize)> = None;
-        for (i, (cname, cty, is_w, _)) in env.cap_meta.iter().enumerate() {
-            let conv = if *is_w && cty.is_aggregate() {
-                ParamConv::Inout
-            } else {
-                ParamConv::Let
-            };
-            let is_param_ptr = matches!(conv, ParamConv::Inout) || cty.is_aggregate();
-            let lid =
-                child.add_local_with_drop(cname.clone(), cty.clone(), *is_w, is_param_ptr, false);
-            hir_params.push(HirParam {
-                conv,
-                name: cname.clone(),
-                ty: cty.clone(),
-                local_id: lid,
-            });
+        let mut cap_locals = Vec::with_capacity(env.captures.len());
+        for (i, c) in env.captures.iter().enumerate() {
+            let (name, ty) = (c.name.clone(), c.ty.clone());
+            let by_ptr = ty.is_aggregate();
+            let lid = child.add_local_with_drop(name.clone(), ty.clone(), c.written, by_ptr, false);
+            cap_locals.push(lid);
+            hir_params.push(HirParam { conv: c.conv(), name, ty, local_id: lid });
             if env.slice_src_cap_idx == Some(i) {
                 src_local_id = Some(lid);
             }
@@ -1000,7 +935,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             };
             let src_ty = child.locals[src_lid].ty.clone();
-            let elem_expr = if matches!(src_ty, Ty::Slice(_) | Ty::SliceMut(_) | Ty::Array { .. }) {
+            // If the body also uses the list, this must read as one element of it.
+            let is_captured = env.captures.iter().all(|c| c.name != "__par_src");
+            let in_place = matches!(src_ty, Ty::Slice(_) | Ty::SliceMut(_) | Ty::Array { .. })
+                || is_captured && child.mono.ty_is_copy(et);
+            let elem_expr = if in_place {
                 HirExpr {
                     kind: HirExprKind::Place(HirPlace {
                         kind: HirPlaceKind::Index {
@@ -1174,8 +1113,31 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             partial_drops: Vec::new(),
         };
         child.check_stale_views(&kernel_body)?;
-        child.check_loans(&hir_params, &kernel_body, span)?;
-        let kernel_locals = child.locals;
+        let outer = (env.captures.iter().zip(&cap_locals))
+            .filter(|(c, _)| c.outer.is_some())
+            .map(|(_, id)| *id)
+            .collect();
+        let log = child.check_par_loans(&hir_params, &kernel_body, span, raw_idx_local, outer)?;
+        let has_index = domain.chunk_plan.is_none() && domain.elem_ty_opt.is_none();
+        let index = if has_index { Some(var) } else { idx_var };
+        let written = races::check_races(&env.captures, &cap_locals, &log, index)?;
+        let strides = races::strides_to_check(&log)
+            .iter()
+            .map(|k| {
+                races::in_caller(k, &|id| {
+                    let at = cap_locals.iter().position(|c| *c == id).expect("stride of a capture");
+                    env.captures[at].outer.expect("stride of a variable")
+                })
+            })
+            .collect();
+        let mut kernel_locals = child.locals;
+        for (i, (c, written)) in env.captures.iter_mut().zip(written).enumerate() {
+            c.written = written;
+            kernel_locals[cap_locals[i]].mutable = written;
+            let param = &mut hir_params[first_cap + i];
+            param.conv = c.conv();
+            self.mono.fn_sigs[kernel_fn_id].params[first_cap + i].0 = param.conv;
+        }
         self.mono.functions[kernel_fn_id] = Some(HirFn {
             name: kernel_name,
             is_test: false,
@@ -1191,7 +1153,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             locals: kernel_locals,
             body: kernel_body,
         });
-        Ok(kernel_fn_id)
+        Ok((kernel_fn_id, strides))
     }
 
     fn build_par_combine_fn(

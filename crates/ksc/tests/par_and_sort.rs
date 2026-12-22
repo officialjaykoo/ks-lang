@@ -1092,3 +1092,281 @@ fn main() {
     );
     assert_eq!(String::from_utf8_lossy(&out_nodisp.stdout).trim(), "dispatch-ok");
 }
+
+const RACE_PRELUDE: &str = r#"
+type Pair { w: usize, a: List[i64], b: List[i64] }
+type Count { n: i64 }
+fn list() -> List[i64] { List[i64].filled(64usize, 1) }
+fn pair() -> Pair { Pair(w: 4usize, a: list(), b: list()) }
+fn total(xs: Slice[i64]) -> i64 { xs.iter().sum() }
+fn put(xs: SliceMut[i64], i: usize) { xs[i] = 1 }
+fn step(inout c: Count) { c.n += 1 }
+"#;
+
+/// `(what, rejected body of main, accepted twin)`. Rejections must be E0034.
+fn check_races(cases: &[(&str, &str, &str)]) {
+    let check = |body: &str| {
+        let src = format!("{RACE_PRELUDE}fn main() {{\n{body}\n}}\n");
+        let ast = ks_syntax::parse(&src).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
+        ks_sema::check_module(&ast).map(|_| ()).map_err(|e| (e.code.to_string(), e.message))
+    };
+    let mut wrong = Vec::new();
+    for (what, reject, accept) in cases {
+        match check(reject) {
+            Err((code, _)) if code == "E0034" => {}
+            other => wrong.push(format!("{what}: expected E0034, got {other:?}")),
+        }
+        if let Err(e) = check(accept) {
+            wrong.push(format!("{what}: the accepted twin must compile, got {e:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn par_for_reads_of_the_written_list() {
+    check_races(&[
+        (
+            "a view made before the loop",
+            "var xs = list()\nlet s = xs[0usize..64usize]\npar for i in 0usize..63usize { xs[i] = s[i + 1usize] }",
+            "var xs = list()\nlet c = xs.copy()\nlet s = c[0usize..64usize]\npar for i in 0usize..63usize { xs[i] = s[i + 1usize] }",
+        ),
+        (
+            "a view iterated by the loop",
+            "var xs = list()\npar for (i, x) in xs.as_slice() { xs[i] = x * 2 }",
+            "var xs = list()\npar for (i, x) in xs { xs[i] = x * 2 }",
+        ),
+        (
+            "match",
+            "var xs = list()\npar for i in 0usize..63usize { xs[i] = match xs[i + 1usize] { 0 => 1, v => v } }",
+            "var xs = list()\npar for i in 0usize..63usize { xs[i] = match xs[i] { 0 => 1, v => v } }",
+        ),
+        (
+            "tuple literal",
+            "var xs = list()\npar for i in 0usize..63usize {\nlet t = (xs[i + 1usize], 1)\nxs[i] = t.0\n}",
+            "var xs = list()\npar for i in 0usize..63usize {\nlet t = (xs[i], 1)\nxs[i] = t.0\n}",
+        ),
+        (
+            "closure",
+            "var xs = list()\npar for i in 0usize..63usize {\nlet f = fn(k: usize) -> i64 { xs[k] }\nxs[i] = f(i + 1usize)\n}",
+            "var xs = list()\nlet ys = list()\npar for i in 0usize..63usize {\nlet f = fn(k: usize) -> i64 { ys[k] }\nxs[i] = f(i + 1usize)\n}",
+        ),
+        (
+            "iterator",
+            "var xs = list()\npar for i in 0usize..64usize { xs[i] = xs.iter().sum() }",
+            "var xs = list()\nlet t = xs.iter().sum()\npar for i in 0usize..64usize { xs[i] = t }",
+        ),
+        (
+            "argument",
+            "var xs = list()\npar for i in 0usize..64usize { xs[i] = total(xs.as_slice()) }",
+            "var xs = list()\npar for i in 0usize..64usize { xs[i] = xs[i] + xs.len().to_i64() }",
+        ),
+        (
+            "a slice made in the body",
+            "var xs = list()\npar for i in 0usize..63usize {\nlet s = xs[i..64usize]\nxs[i] = s[1usize]\n}",
+            "var rows = List[List[i64]].new()\nrows.push(list())\npar for i in 0usize..1usize {\nlet r = rows[i].as_slice_mut()\nfor j in 0usize..63usize { r[j] = r[j + 1usize] }\n}",
+        ),
+        (
+            "fields",
+            "var s = pair()\npar for i in 0usize..63usize { s.a[i] = s.a[i + 1usize] }",
+            "var s = pair()\npar for i in 0usize..63usize { s.a[i] = s.b[i + 1usize] }",
+        ),
+        (
+            "two lists that read each other",
+            "var xs = list()\nvar ys = list()\npar for i in 0usize..63usize {\nxs[i] = ys[i + 1usize]\nys[i] = 2\n}",
+            "var xs = list()\nvar ys = list()\npar for i in 0usize..63usize {\nxs[i] = ys[i]\nys[i] = 2\n}",
+        ),
+    ]);
+}
+
+#[test]
+fn par_for_strides() {
+    check_races(&[
+        (
+            "two strides on one list",
+            "var xs = list()\npar for i in 0usize..5usize {\nxs[i * 2usize + 1usize] = 1\nxs[i * 3usize + 1usize] = 2\n}",
+            "var xs = list()\npar for i in 0usize..5usize {\nxs[i * 3usize] = 1\nxs[i * 3usize + 1usize] = xs[i * 3usize + 2usize]\n}",
+        ),
+        (
+            "a stride that differs per iteration",
+            "var xs = list()\npar for i in 0usize..5usize {\nlet k = 8usize - i\nfor j in 0usize..k { xs[i * k + j] = 1 }\n}",
+            "var xs = list()\nlet w = 4usize\npar for i in 0usize..5usize {\nlet k = w * 2usize\nfor j in 0usize..k { xs[i * k + j] = 1 }\n}",
+        ),
+        (
+            "a stride changed inside the loop",
+            "var xs = list()\npar for i in 0usize..5usize {\nvar k = 2usize\nk += i\nfor j in 0usize..k { xs[i * k + j] = 1 }\n}",
+            "var s = pair()\npar for y in 0usize..16usize { for x in 0usize..s.w { s.a[y * s.w + x] = 1 } }",
+        ),
+        (
+            "an offset past the stride",
+            "var xs = list()\nlet w = 4usize\nlet h = 5usize\npar for i in 0usize..4usize { for j in 0usize..h { xs[i * w + j] = 1 } }",
+            "var xs = list()\nlet w = 4usize\npar for i in 0usize..4usize { for j in 0usize..w { xs[i * w + j] = 1 } }",
+        ),
+        (
+            "a stride that may be zero",
+            "var xs = list()\nlet w = 0usize\npar for i in 0usize..4usize { xs[i * w] = 1 }",
+            "var xs = list()\npar for i in 0usize..4usize {\nlet at = i * 8usize\nxs[at] = 1\n}",
+        ),
+        (
+            "rows and columns of one grid",
+            "var g = List[List[i64]].new()\npar for y in 0usize..4usize { for x in 0usize..4usize { g[x][y] = g[y][x] } }",
+            "var g = List[List[i64]].new()\npar for y in 0usize..4usize { for x in 0usize..4usize { g[x][y] = 1 } }",
+        ),
+    ]);
+}
+
+#[test]
+fn par_for_changes_outside_its_own_elements() {
+    check_races(&[
+        (
+            "a copy of an outer mutable view",
+            "var xs = list()\nlet m = xs.as_slice_mut()\npar for i in 0usize..5usize {\nlet t = m\nt[0usize] = 1\n}",
+            "var xs = list()\nlet m = xs.as_slice_mut()\npar for i in 0usize..5usize { m[i] = m[i] + 1 }",
+        ),
+        (
+            "a mutable view passed on",
+            "var xs = list()\nlet m = xs.as_slice_mut()\npar for i in 0usize..5usize { put(m, i) }",
+            "var rows = List[List[i64]].new()\nrows.push(list())\npar for i in 0usize..1usize { put(rows[i].as_slice_mut(), 0usize) }",
+        ),
+        (
+            "a method that changes its receiver",
+            "var m = Map[i64, i64].new()\npar for i in 0..8 { m.insert(i, i) }",
+            "var rows = List[List[i64]].new()\nrows.push(list())\npar for i in 0usize..1usize { rows[i].push(1) }",
+        ),
+        (
+            "an `inout` argument",
+            "var c = Count(n: 0)\npar for i in 0..8 { step(&c) }",
+            "var cs = List[Count].new()\ncs.push(Count(n: 0))\npar for i in 0usize..1usize { step(&cs[i]) }",
+        ),
+        (
+            "moving a captured value",
+            "var xs = list()\npar for i in 0..8 { let y = move xs }",
+            "var xs = list()\npar for i in 0..8 { let y = xs.copy() }",
+        ),
+        (
+            "iter_mut",
+            "var xs = list()\npar for i in 0..8 { for x in xs.iter_mut() { x.set(1) } }",
+            "var xs = list()\npar for i in 0..8 { for x in xs { let _ = x } }",
+        ),
+        (
+            "a region",
+            "region r { par for i in 0..8 { let b = r.alloc(1) } }",
+            "par for i in 0..8 { region r { let b = r.alloc(1) } }",
+        ),
+        (
+            "the offsets that split the chunks",
+            "var xs = list()\nvar offs: Array[usize, 3] = [0usize, 4usize, 64usize]\npar for (b, c) in xs.split_at_offsets_mut(offs) { offs[b] = 0usize }",
+            "var xs = list()\nvar offs: Array[usize, 3] = [0usize, 4usize, 64usize]\npar for (b, c) in xs.split_at_offsets_mut(offs) { c[0usize] = offs[b + 1usize].to_i64() }",
+        ),
+        (
+            "a nested loop over the same list",
+            "var xs = list()\npar for i in 0..8 { par for j in 0usize..8usize { xs[j] = 1 } }",
+            "var xs = list()\nlet ys = list()\npar for i in 0usize..8usize {\nxs[i] = par for j in 0usize..8usize reduce(+: 0) { ys[j] }\n}",
+        ),
+    ]);
+}
+
+/// Every loop shape the checker accepts must give the serial result, whatever the thread count.
+#[test]
+fn accepted_par_loops_match_a_serial_run() {
+    let src = r#"
+type Pair { a: List[i64], b: List[i64] }
+type Grid { w: usize, cells: List[i64] }
+
+fn seed(n: usize) -> List[i64] {
+    var xs = List[i64].with_capacity(n)
+    for i in 0usize..n { xs.push((i.to_i64() * 7919) % 1009) }
+    xs
+}
+
+fn main() {
+    let n = 4096usize
+    let w = 16usize
+    for threads in 1usize..9usize {
+        par_set_threads(threads)
+        for _ in 0..20 {
+            // Different fields of one value.
+            var p = Pair(a: seed(n), b: seed(n + 1usize))
+            var q = Pair(a: seed(n), b: seed(n + 1usize))
+            par for(grain: 1) i in 0usize..n { p.a[i] = p.a[i] * 3 + p.b[i + 1usize] }
+            for i in 0usize..n { q.a[i] = q.a[i] * 3 + q.b[i + 1usize] }
+
+            // A stride read from a field, and one computed in the body.
+            var g = Grid(w: w, cells: seed(n))
+            var h = Grid(w: w, cells: seed(n))
+            par for(grain: 1) y in 0usize..(n / w) {
+                for x in 0usize..g.w { g.cells[y * g.w + x] += (y * x).to_i64() }
+            }
+            for y in 0usize..(n / w) {
+                for x in 0usize..h.w { h.cells[y * h.w + x] += (y * x).to_i64() }
+            }
+            var s = seed(n)
+            var t = seed(n)
+            par for(grain: 1) i in 0usize..(n / 4usize) {
+                let k = 4usize
+                let at = i * k
+                s[at] = s[at + 1usize] + s[at + 3usize]
+                s[at + 2usize] = s[at]
+            }
+            for i in 0usize..(n / 4usize) {
+                t[i * 4usize] = t[i * 4usize + 1usize] + t[i * 4usize + 3usize]
+                t[i * 4usize + 2usize] = t[i * 4usize]
+            }
+
+            // The iterated list is also the written one.
+            var u = seed(n)
+            var v = seed(n)
+            par for(grain: 1) (i, x) in u { u[i] = x * x }
+            for i in 0usize..n { v[i] = v[i] * v[i] }
+
+            for i in 0usize..n {
+                assert(p.a[i] == q.a[i])
+                assert(g.cells[i] == h.cells[i])
+                assert(s[i] == t[i])
+                assert(u[i] == v[i])
+            }
+        }
+    }
+    BlockingIo.new().println("same")
+}
+"#;
+    assert_eq!(run_ks("par_vs_serial", src).trim(), "same");
+}
+
+/// `i * stride` must not wrap: with a stride of 2^63, iterations 0 and 2 would write one element.
+#[test]
+fn par_for_checks_that_the_stride_cannot_wrap() {
+    let program = |stride: &str, end: &str| {
+        format!(
+            r#"
+fn main() {{
+    var xs = List[i64].filled(4usize, 0)
+    let k: usize = "{stride}".try_parse_usize().unwrap_or(0usize)
+    let n: usize = "{end}".try_parse_usize().unwrap_or(0usize)
+    par for i in 0usize..n {{
+        if i % 2usize == 0usize {{
+            for j in 0usize..k {{
+                if j > 0usize {{ break }}
+                if i == 0usize {{ xs[i * k + j] = 1 }}
+            }}
+        }}
+    }}
+    BlockingIo.new().println("done")
+}}
+"#
+        )
+    };
+    assert_eq!(run_ks("stride_fits", &program("2", "2")).trim(), "done");
+    // No iterations, so nothing can wrap.
+    assert_eq!(run_ks("stride_unused", &program("9223372036854775807", "0")).trim(), "done");
+
+    let dir = std::env::temp_dir().join(format!("ks_s2_par_wrap_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.ks");
+    std::fs::write(&path, program("9223372036854775807", "3")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["run", path.to_str().unwrap()]).output();
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = out.unwrap();
+    assert!(!out.status.success(), "a stride that wraps must stop the program");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("done"));
+}

@@ -850,6 +850,8 @@ pub enum HirExprKind {
         grain: Option<Box<HirExpr>>,
         env_struct_id: usize,
         env_fields: Vec<HirExpr>,
+        /// Which of `env_fields` the kernel writes through.
+        env_written: Vec<bool>,
         kernel_fn_id: usize,
         reduce_init: Option<Box<HirExpr>>,
         combine_fn_id: Option<usize>,

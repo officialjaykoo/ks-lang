@@ -8,6 +8,8 @@ KS-Lang includes a lazily started, Chase-Lev work-stealing thread pool shared by
 
 - Reading `Sync` outer variables is allowed.
 - Writing to an outer `Array[T, N]`, `SliceMut[T]`, or `List[T]` is allowed only when the compiler proves the index is disjoint across iterations: `out[i]` or `out[i * stride + j]` (where `j` is bounded by an inner `for j in 0..stride` loop).
+- `stride` is a literal or a value made outside the loop, and every access to that list uses the same one. If it is not a small literal, the loop checks once, before it starts, that `i * stride` cannot overflow.
+- The body may read the list it writes only at the iteration's own elements, also through a view. Different fields are separate: `s.a[i] = s.b[i + 1usize]` is allowed.
 - Synchronized shared writes may go through `Atomic*`, `Mutex[T]`, or `RwLock[T]`.
 - Optional grain size can be specified with `par for(grain: 64) i in 0..n { ... }`.
 
@@ -91,6 +93,8 @@ fn main() {
 `task_group g { ... }` runs tasks started via `g.start(fn() { ... })` on the same work-stealing pool and waits for every task to finish before leaving the block. The waiting thread help-steals tasks, so nested `task_group` blocks never deadlock.
 
 `TaskGroup` is second-class (`E0024`) and enforces the same `Sendable`/`Sync` rules as `thread_scope` (`E0033`): `let` captures must be `Sync`, `move` captures must be `Sendable`, and `&` mutable captures are rejected.
+
+A task may run until its block ends, so changing, moving or dropping what it captured before then is rejected too (`E0033`).
 
 ```ks
 fn main() {

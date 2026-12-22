@@ -867,6 +867,14 @@ fn captures_by_field(map: &HashMap<String, CaptureBinding>) -> Vec<(String, Capt
     bindings.into_iter().map(|(name, cb)| (name.clone(), cb.root)).collect()
 }
 
+/// The names `block` uses but does not bind itself, given the names in `bound`.
+pub(super) fn free_vars(block: &Block, bound: &[&str]) -> Vec<String> {
+    let mut bound = bound.iter().map(|n| n.to_string()).collect();
+    let mut out = Vec::new();
+    collect_free_vars_block(block, &mut bound, &mut out);
+    out
+}
+
 fn collect_free_vars_block(block: &Block, bound: &mut HashSet<String>, out: &mut Vec<String>) {
     let mut local_bound = bound.clone();
     for s in &block.stmts {

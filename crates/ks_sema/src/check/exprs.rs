@@ -6,7 +6,7 @@ use super::modules::{ResolvedTypeTarget, PRELUDE_MOD};
 use super::moves::try_expr_root_local;
 use super::prelude::prelude_variant;
 use super::traits::binop_operator_trait;
-use super::{err, FnChecker, SemaError};
+use super::{err, FnChecker, SemaError, PAR_KERNEL_BODY};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn check_expr(
@@ -315,6 +315,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ExprKind::Region { name, body } => self.check_region(name, body, expected, span),
             ExprKind::Return(val) => self.check_return(val.as_deref(), span),
             ExprKind::Break => {
+                if self.body_id == PAR_KERNEL_BODY && self.loop_entry_partial.is_empty() {
+                    return Err(err(
+                        "par for error: `break` is not allowed to exit a `par for` loop",
+                        span,
+                    ));
+                }
                 if self.in_defer {
                     return Err(err(
                         "`break` is not allowed inside `defer` or `errdefer`",
@@ -441,6 +447,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     fn check_try_expr(&mut self, inner: &Expr, span: Span) -> Result<HirExpr, SemaError> {
+        if self.body_id == PAR_KERNEL_BODY {
+            return Err(err("par for error: `?` is not allowed inside `par for`", span));
+        }
         if self.in_defer {
             return Err(err(
                 "`?` is not allowed inside `defer` or `errdefer`",
@@ -1122,6 +1131,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     fn check_return(&mut self, val: Option<&Expr>, span: Span) -> Result<HirExpr, SemaError> {
+        if self.body_id == PAR_KERNEL_BODY {
+            return Err(err("par for error: `return` is not allowed inside `par for`", span));
+        }
         if self.in_defer {
             return Err(err(
                 "`return` is not allowed inside `defer` or `errdefer`",

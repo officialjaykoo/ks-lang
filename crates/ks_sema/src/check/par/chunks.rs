@@ -319,95 +319,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let off_slice_ty = Ty::Slice(Box::new(Ty::Usize));
             let off_slice_expr = match &hoff.ty {
                 Ty::Slice(et) if **et == Ty::Usize => hoff,
-                Ty::SliceMut(et) if **et == Ty::Usize => {
-                    let o_tmp = self.add_local_with_drop(
-                        "__par_off_tmp".into(),
-                        hoff.ty.clone(),
-                        false,
-                        false,
-                        false,
-                    );
-                    pre_stmts.push(HirStmt::Let {
-                        local_id: o_tmp,
-                        value: hoff,
-                    });
-                    let op = HirExpr {
-                        kind: HirExprKind::Call {
-                            callee: HirCallee::Builtin(Builtin::SliceMutPtr(Ty::Usize)),
-                            args: vec![HirArg::Value(local_expr(
-                                o_tmp,
-                                &Ty::SliceMut(Box::new(Ty::Usize)),
-                                args[0].span,
-                            ))],
-                        },
-                        ty: Ty::Usize,
-                        span: args[0].span,
-                    };
-                    let ol = HirExpr {
-                        kind: HirExprKind::Call {
-                            callee: HirCallee::Builtin(Builtin::SliceMutLen(Ty::Usize)),
-                            args: vec![HirArg::Value(local_expr(
-                                o_tmp,
-                                &Ty::SliceMut(Box::new(Ty::Usize)),
-                                args[0].span,
-                            ))],
-                        },
-                        ty: Ty::Usize,
-                        span: args[0].span,
-                    };
-                    HirExpr {
-                        kind: HirExprKind::Call {
-                            callee: HirCallee::Builtin(Builtin::SliceFromParts(Ty::Usize)),
-                            args: vec![HirArg::Value(op), HirArg::Value(ol)],
-                        },
-                        ty: off_slice_ty.clone(),
-                        span: args[0].span,
-                    }
-                }
-                Ty::Array { elem, len } if **elem == Ty::Usize => {
-                    let HirExprKind::Place(HirPlace {
-                        kind: HirPlaceKind::Local(olid),
-                        ..
-                    }) = &hoff.kind
+                // `offsets[..]`, so that the loan check sees what the loop reads.
+                Ty::SliceMut(et) if **et == Ty::Usize => whole_slice(hoff, off_slice_ty.clone()),
+                Ty::Array { elem, .. } if **elem == Ty::Usize => {
+                    let HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(_), .. }) = &hoff.kind
                     else {
                         return Err(err(
                             "par for error: bind the offsets array to a local variable before calling `.split_at_offsets_mut()`",
                             args[0].span,
                         ));
                     };
-                    let olid = *olid;
-                    let arr_ty = hoff.ty.clone();
-                    let arr_ptr = HirExpr {
-                        kind: HirExprKind::Call {
-                            callee: HirCallee::Builtin(Builtin::PtrOf(arr_ty.clone())),
-                            args: vec![HirArg::Inout(HirPlace {
-                                kind: HirPlaceKind::Local(olid),
-                                ty: arr_ty.clone(),
-                                span: args[0].span,
-                            })],
-                        },
-                        ty: Ty::Ptr(Box::new(arr_ty.clone())),
-                        span: args[0].span,
-                    };
-                    let addr = HirExpr {
-                        kind: HirExprKind::Call {
-                            callee: HirCallee::Builtin(Builtin::PtrAddr(arr_ty)),
-                            args: vec![HirArg::Value(arr_ptr)],
-                        },
-                        ty: Ty::Usize,
-                        span: args[0].span,
-                    };
-                    HirExpr {
-                        kind: HirExprKind::Call {
-                            callee: HirCallee::Builtin(Builtin::SliceFromParts(Ty::Usize)),
-                            args: vec![
-                                HirArg::Value(addr),
-                                HirArg::Value(usize_lit(*len as u64, args[0].span)),
-                            ],
-                        },
-                        ty: off_slice_ty.clone(),
-                        span: args[0].span,
-                    }
+                    whole_slice(hoff, off_slice_ty.clone())
                 }
                 Ty::Struct(sid)
                     if self.mono.struct_origin[*sid].0 == PRELUDE_MOD
@@ -829,7 +751,12 @@ pub(in crate::check) fn build_chunk_loop_prefix(
     stmts
 }
 
-fn local_expr(lid: usize, ty: &Ty, span: Span) -> HirExpr {
+fn whole_slice(base: HirExpr, ty: Ty) -> HirExpr {
+    let span = base.span;
+    HirExpr { kind: HirExprKind::Slice { base: Box::new(base), start: None, end: None }, ty, span }
+}
+
+pub(super) fn local_expr(lid: usize, ty: &Ty, span: Span) -> HirExpr {
     HirExpr {
         kind: HirExprKind::Place(HirPlace {
             kind: HirPlaceKind::Local(lid),
@@ -841,7 +768,7 @@ fn local_expr(lid: usize, ty: &Ty, span: Span) -> HirExpr {
     }
 }
 
-fn usize_lit(v: u64, span: Span) -> HirExpr {
+pub(super) fn usize_lit(v: u64, span: Span) -> HirExpr {
     HirExpr {
         kind: HirExprKind::UsizeLit(v),
         ty: Ty::Usize,
@@ -849,7 +776,7 @@ fn usize_lit(v: u64, span: Span) -> HirExpr {
     }
 }
 
-fn bin_expr(op: BinOp, lhs: HirExpr, rhs: HirExpr, ty: Ty, span: Span) -> HirExpr {
+pub(super) fn bin_expr(op: BinOp, lhs: HirExpr, rhs: HirExpr, ty: Ty, span: Span) -> HirExpr {
     HirExpr {
         kind: HirExprKind::Binary {
             op,

@@ -881,6 +881,7 @@ impl<'a> MirBuilder<'a> {
                 reduce_init,
                 combine_fn_id,
                 acc_ty,
+                ..
             } => {
                 let Some(start_op) = self.lower_expr(start)? else {
                     return Ok(None);

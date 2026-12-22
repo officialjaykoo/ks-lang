@@ -428,3 +428,55 @@ fn moves_inside_one_call() {
         },
     ]);
 }
+
+/// A task may still be running until its scope or group ends, so what it uses must not change.
+#[test]
+fn running_tasks_hold_what_they_capture() {
+    const HELPERS: &str = r#"
+fn go(s: ThreadScope, v: Slice[i64]) { s.spawn(fn() { assert(v[0usize] == 1) }) }
+fn start(g: TaskGroup, v: Slice[i64]) { g.start(fn() { assert(v[0usize] == 1) }) }
+fn with(s: ThreadScope, f: fn(ThreadScope)) { f(s) }
+"#;
+    let program = |body: &str| format!("{HELPERS}fn main() {{\n{body}\n}}");
+    let cases = [
+        (
+            "a list used by a scoped thread",
+            "var xs = list()\nthread_scope(fn[&xs](s: ThreadScope) {\ns.spawn(fn() { assert(xs[0usize] == 1) })\nxs.push(1)\n})",
+            "var xs = list()\nthread_scope(fn[&xs](s: ThreadScope) {\nxs.push(1)\ns.spawn(fn() { assert(xs[0usize] == 1) })\n})\nxs.push(1)",
+        ),
+        (
+            "a view handed to a thread by a helper",
+            "var xs = list()\nthread_scope(fn[&xs](s: ThreadScope) {\ngo(s, xs.as_slice())\nxs.push(1)\n})",
+            "var xs = list()\nvar ys = list()\nthread_scope(fn[&ys](s: ThreadScope) {\ngo(s, xs.as_slice())\ngo(s, xs.as_slice())\nys.push(1)\n})",
+        ),
+        (
+            "a thread started by a closure given the scope",
+            "var xs = list()\nthread_scope(fn[&xs](s: ThreadScope) {\nwith(s, fn(t: ThreadScope) { t.spawn(fn() { assert(xs[0usize] == 1) }) })\nxs.push(1)\n})",
+            "var xs = list()\nthread_scope(fn(s: ThreadScope) {\nwith(s, fn(t: ThreadScope) { t.spawn(fn() { assert(xs[0usize] == 1) }) })\n})\nxs.push(1)",
+        ),
+        (
+            "a list that dies before the thread is joined",
+            "thread_scope(fn(s: ThreadScope) { { let xs = list()\ngo(s, xs.as_slice()) } })",
+            "let xs = list()\nthread_scope(fn(s: ThreadScope) { { go(s, xs.as_slice()) } })",
+        ),
+        (
+            "an element used by a task",
+            "var xs = list()\ntask_group g {\ng.start(fn() { assert(xs[0usize] == 1) })\nxs[0usize] = 2\n}",
+            "var xs = list()\ntask_group g { g.start(fn() { assert(xs[0usize] == 1) }) }\nxs[0usize] = 2",
+        ),
+        (
+            "a view handed to a task by a helper",
+            "var xs = list()\ntask_group g {\nstart(g, xs.as_slice())\nxs.push(1)\n}",
+            "var xs = list()\ntask_group g { start(g, xs.as_slice()) }\nxs.push(1)",
+        ),
+    ];
+    for (name, reject, accept) in cases {
+        match check(&program(reject)) {
+            Err((code, _)) if code == "E0033" => {}
+            other => panic!("{name}: expected E0033, got {other:?}"),
+        }
+        if let Err(e) = check(&program(accept)) {
+            panic!("{name}: the accepted twin must compile, got {e:?}");
+        }
+    }
+}

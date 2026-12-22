@@ -5,6 +5,7 @@ pub mod check;
 pub mod comptime;
 pub mod derive;
 pub mod hir;
+mod iter_index;
 pub mod loader;
 
 pub use check::{

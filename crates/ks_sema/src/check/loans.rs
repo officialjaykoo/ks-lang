@@ -13,10 +13,14 @@
 //! exclusive loans on it; changing it ends all of them. A view made from a view `v` also borrows
 //! from `v`, written `*v`: using an exclusive `v` again ends it.
 //!
+//! A thread scope or task group holds the views its tasks captured until the tasks are joined.
+//!
 //! In-place accesses (`with_mut`, `with_ref`, ...) hold their container until the closure returns,
 //! so the closure may not reach it another way (E0040).
 //!
-//! Not checked here yet: `par for`.
+//! A `par for` is a call that runs its body on the values it captures, so they may not overlap if
+//! the body writes one of them. Checking the body itself also logs what it does to those values;
+//! `par::races` compares the log across iterations (E0034).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -25,13 +29,14 @@ use std::rc::Rc;
 use ks_syntax::{ParamConv, Span};
 
 use crate::access::{
-    access_list, AccessArg, AccessCx, AccessKind, AccessOp, Base, CaptureSource, Path, Step, Val,
+    access_list, par_access_list, AccessArg, AccessCx, AccessKind, AccessOp, Base, CaptureSource,
+    Elem, Path, Step, Val,
 };
 use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
 use super::moves::CaptureRoot;
-use super::{FnChecker, SemaError};
+use super::{err, FnChecker, SemaError, PAR_KERNEL_BODY};
 
 /// Longer paths are cut here, so recursive types cannot grow them forever. A cut path covers
 /// more storage, never less.
@@ -109,6 +114,7 @@ impl How {
 struct Ended {
     source: Rc<str>,
     how: How,
+    span: Span,
 }
 
 type Loans = BTreeMap<Loan, Option<Ended>>;
@@ -154,6 +160,12 @@ fn with_kind(loans: Loans, from: LoanKind, to: LoanKind) -> Loans {
     out
 }
 
+/// Unlike a closure called later, a running task must not see its captures change.
+fn seen_by_tasks(loans: Loans) -> Loans {
+    let loans = with_kind(loans, LoanKind::Capture { mutable: false }, LoanKind::Shared);
+    with_kind(loans, LoanKind::Capture { mutable: true }, LoanKind::Shared)
+}
+
 fn join_loans(into: &mut Loans, from: &Loans) -> bool {
     let mut grew = false;
     for (loan, ended) in from {
@@ -186,7 +198,7 @@ impl Target {
             return false;
         }
         let (a, b) = (&loan.place.steps, &self.place.steps);
-        let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        let same = a.iter().zip(b).take_while(|(x, y)| x.may_equal(**y)).count();
         match (&a[same..], &b[same..]) {
             // What a view points at does not change with the variable holding the view.
             (inside, []) => !inside.contains(&Step::Deref),
@@ -230,6 +242,8 @@ struct Frame {
     body: usize,
     /// `inout` parameters whose stored views the caller sees after the return.
     inout_params: Vec<usize>,
+    /// Parameters whose tasks may still run after the return.
+    task_params: Vec<usize>,
     exits: State,
     ret: Loans,
 }
@@ -257,6 +271,29 @@ struct LoanCheck<'c, 'a, 'm> {
     /// Closures created by this function, by the id of their call function.
     closures: HashMap<usize, usize>,
     kinds: RefCell<HashMap<Ty, Rc<Kinds>>>,
+    /// Uses of captured values, while checking the body of a `par for`.
+    log: Option<Vec<ParAccess>>,
+    /// The latest access.
+    at: Span,
+    /// The call being checked is a `par for`.
+    par_call: bool,
+}
+
+/// One use of a captured value by a `par for` body.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ParAccess {
+    /// The kernel local that holds the captured value.
+    pub(super) local: usize,
+    pub(super) steps: Vec<Step>,
+    pub(super) write: bool,
+    pub(super) span: Span,
+}
+
+/// What a `par for` body does to the values it captures.
+pub(super) struct ParLog {
+    pub(super) accesses: Vec<ParAccess>,
+    /// The strides that `Elem::Own` steps refer to.
+    pub(super) strides: Vec<HirExpr>,
 }
 
 /// What the parameters of a closure call receive.
@@ -273,9 +310,36 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<(), SemaError> {
         let ops = self.accesses(&self.locals, params, body, span);
-        if !self.needs_loan_check(&ops) {
-            return Ok(());
+        if self.needs_loan_check(&ops) {
+            self.run_loan_check(params, ops, None)?;
         }
+        Ok(())
+    }
+
+    /// Checks the kernel of a `par for` and lists what it does to the captured values, which are
+    /// the locals in `outer`. `iter` counts the iterations.
+    pub(super) fn check_par_loans(
+        &self,
+        params: &[HirParam],
+        body: &HirBlock,
+        span: Span,
+        iter: usize,
+        outer: HashSet<usize>,
+    ) -> Result<ParLog, SemaError> {
+        let (ops, strides) = self.with_access_cx(|cx| {
+            par_access_list(cx, &self.locals, params, body, span, iter, outer.clone())
+        });
+        let mut accesses = self.run_loan_check(params, ops, Some(Vec::new()))?.unwrap_or_default();
+        accesses.retain(|a| outer.contains(&a.local));
+        Ok(ParLog { accesses, strides })
+    }
+
+    fn run_loan_check(
+        &self,
+        params: &[HirParam],
+        ops: Vec<AccessOp>,
+        log: Option<Vec<ParAccess>>,
+    ) -> Result<Option<Vec<ParAccess>>, SemaError> {
         let mut check = LoanCheck {
             ck: self,
             st: State { live: true, held: BTreeMap::new() },
@@ -286,10 +350,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             scopes: Vec::new(),
             closures: HashMap::new(),
             kinds: RefCell::new(HashMap::new()),
+            log,
+            at: Span::new(0, 0),
+            par_call: false,
         };
         check.bodies.insert(self.body_id, Body { locals: &self.locals, ops: Rc::new(ops) });
         check.run_body(self.body_id, params)?;
-        Ok(())
+        Ok(check.log)
     }
 
     fn accesses(
@@ -299,7 +366,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         body: &HirBlock,
         span: Span,
     ) -> Vec<AccessOp> {
-        let cx = AccessCx {
+        self.with_access_cx(|cx| access_list(cx, locals, params, body, span))
+    }
+
+    fn with_access_cx<T>(&self, f: impl FnOnce(&AccessCx<'_>) -> T) -> T {
+        f(&AccessCx {
             enums: &self.mono.enums,
             is_copy: &|t| self.mono.ty_is_copy(t),
             param_conv: &|f, i| self.mono.fn_sigs[f].params[i].0,
@@ -310,8 +381,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             },
             is_std: &|f| self.mono.fn_in_prelude(f),
             clears: &|f| self.mono.std_clear_fns.contains(&f),
-        };
-        access_list(&cx, locals, params, body, span)
+            reads_len: &|f| self.mono.std_len_fns.contains(&f),
+        })
     }
 
     fn std_struct(&self, ty: &Ty) -> Option<&str> {
@@ -362,7 +433,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     fn makes_views(&self, ops: &[AccessOp]) -> bool {
         ops.iter().any(|op| match op {
-            AccessOp::InPlace { .. } => true,
+            AccessOp::InPlace { .. } | AccessOp::ParFor { .. } | AccessOp::Closure { .. } => true,
             AccessOp::Call { ret: ty, .. } | AccessOp::Derive { ty: Some(ty), .. } => {
                 self.mono.ty_holds_view(ty)
             }
@@ -612,7 +683,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
     }
 
     fn stale(&self, user: Option<CaptureRoot>, ended: &Ended, span: Span) -> SemaError {
-        let Ended { source, how } = ended;
+        let Ended { source, how, .. } = ended;
         let what = how.text();
         let name = user.and_then(|r| self.var_name(r));
         let message = match name {
@@ -706,11 +777,18 @@ impl<'c> LoanCheck<'c, '_, '_> {
     fn reach(&self, path: &Path, follow: impl Fn(&Loan) -> bool) -> Vec<Target> {
         let (root, steps) = self.root(path);
         let through = |loans: &Loans, first: Option<Step>, rest: &[Step], weak: bool| {
+            let mut rest = rest.to_vec();
+            if weak {
+                // Element `i` of a view need not be element `i` of what it points into.
+                for step in rest.iter_mut().filter(|s| matches!(s, Step::Index(_))) {
+                    *step = Step::Index(Elem::Any);
+                }
+            }
             loans
                 .iter()
                 .filter(|(l, _)| l.is_view() && (!weak || first.is_some() || follow(l)))
                 .map(|(l, ended)| Target {
-                    place: l.place.join(first.as_slice()).join(rest),
+                    place: l.place.join(first.as_slice()).join(&rest),
                     weak,
                     ended: ended.clone(),
                 })
@@ -731,7 +809,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
         match self.alias.get(&root) {
             Some(Alias::Held) => through(&self.loans_of(root), None, steps, true),
             Some(Alias::Exact(to)) => through(to, None, steps, false),
-            Some(Alias::Element(to)) => through(to, Some(Step::Index), steps, true),
+            Some(Alias::Element(to)) => through(to, Some(Step::Index(Elem::Any)), steps, true),
             Some(Alias::Contents(_)) | None => own(),
         }
     }
@@ -754,8 +832,11 @@ impl<'c> LoanCheck<'c, '_, '_> {
     fn forget_behind(&mut self, root: Root, steps: &[Step]) {
         for loans in self.st.held.values_mut() {
             loans.retain(|l, ended| {
+                let at = &l.place.steps;
                 let behind = l.place.root == root
-                    && l.place.steps.strip_prefix(steps).is_some_and(|r| r.contains(&Step::Deref));
+                    && at.len() >= steps.len()
+                    && at.iter().zip(steps).all(|(a, b)| a.may_equal(*b))
+                    && at[steps.len()..].contains(&Step::Deref);
                 !behind || ended.is_some()
             });
         }
@@ -764,6 +845,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
     /// Makes `val` the only usable copy of the exclusive view in `path`.
     fn lend(&mut self, path: &Path, val: Val) {
         let places = self.behind(path);
+        self.log(&places, true, self.at);
         for place in &places {
             self.end(&Target { place: place.clone(), weak: false, ended: None }, How::Used);
         }
@@ -802,6 +884,29 @@ impl<'c> LoanCheck<'c, '_, '_> {
         ))
     }
 
+    /// Notes a use of captured values by the body of a `par for`.
+    fn log<'p>(&mut self, places: impl IntoIterator<Item = &'p Place>, write: bool, span: Span) {
+        let Some(log) = &mut self.log else {
+            return;
+        };
+        for place in places {
+            if let Root::Var(CaptureRoot::Local { body: PAR_KERNEL_BODY, id: local }) = place.root {
+                let access = ParAccess { local, steps: place.steps.clone(), write, span };
+                if !log.contains(&access) {
+                    log.push(access);
+                }
+            }
+        }
+    }
+
+    fn log_path(&mut self, path: &Path, write: bool, span: Span) {
+        self.at = span;
+        if self.log.is_some() {
+            let targets = self.targets(path);
+            self.log(targets.iter().map(|t| &t.place), write, span);
+        }
+    }
+
     /// Ends every loan that `target` conflicts with.
     fn end(&mut self, target: &Target, how: How) {
         let source = self.source_name(target.place.root);
@@ -810,7 +915,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 // A captured reference sees changes; it only needs the value to stay in place.
                 let affected = loan.is_view() || matches!(how, How::Moved | How::Dropped);
                 if ended.is_none() && affected && target.conflicts(loan) {
-                    *ended = Some(Ended { source: source.clone(), how });
+                    *ended = Some(Ended { source: source.clone(), how, span: self.at });
                 }
             }
         }
@@ -822,7 +927,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
             let source = self.source_name(t.place.root);
             for (loan, ended) in self.st.held.values_mut().flatten() {
                 if ended.is_none() && loan.kind == LoanKind::Exclusive && t.conflicts(loan) {
-                    *ended = Some(Ended { source: source.clone(), how: How::Used });
+                    *ended = Some(Ended { source: source.clone(), how: How::Used, span: self.at });
                 }
             }
         }
@@ -866,7 +971,10 @@ impl<'c> LoanCheck<'c, '_, '_> {
             .filter(|p| p.conv == ParamConv::Inout && body == self.ck.body_id)
             .map(|p| p.local_id)
             .collect();
-        self.frames.push(Frame { body, inout_params, exits: State::default(), ret: Loans::new() });
+        let task_params =
+            params.iter().filter(|p| self.runs_tasks(&p.ty)).map(|p| p.local_id).collect();
+        let (exits, ret) = (State::default(), Loans::new());
+        self.frames.push(Frame { body, inout_params, task_params, exits, ret });
         let result = self.run(&ops);
         let frame = self.frames.pop().unwrap();
         result?;
@@ -944,6 +1052,19 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 let loans = self.call(*callee, args, ret, *span)?;
                 self.set_val(*out, loans);
             }
+            AccessOp::Spawn { scope, task } => {
+                let loans = seen_by_tasks(self.val(*task));
+                self.store_into(scope, &loans);
+            }
+            AccessOp::ParFor { captures, span } => {
+                for a in captures {
+                    self.check_live(None, &self.val(a.val), *span)?;
+                }
+                self.par_call = true;
+                let result = self.call(None, captures, &Ty::Unit, *span);
+                self.par_call = false;
+                result?;
+            }
             AccessOp::InPlace { container, base, base_ty, closure, closure_id, out, span, .. } => {
                 let held = self.val(*base);
                 self.check_live(None, &held, *span)?;
@@ -952,10 +1073,11 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 let mutable = param.conv == ParamConv::Inout;
                 let param = Root::Var(CaptureRoot::Local { body: closure_id + 1, id: param.local_id });
                 self.check_scopes(container, mutable, *span)?;
+                self.log_path(container, mutable, *span);
 
                 let mut storage = container.clone();
                 let exclusive = self.ck.is_exclusive(base_ty);
-                storage.steps.push(if exclusive { Step::Deref } else { Step::Index });
+                storage.steps.push(if exclusive { Step::Deref } else { Step::Index(Elem::Any) });
                 let targets = self.targets(&storage);
                 if mutable {
                     targets.iter().for_each(|t| self.end(t, How::Changed));
@@ -1003,6 +1125,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 };
             }
             AccessOp::End { local, span } => {
+                self.at = *span;
                 let var = CaptureRoot::Local { body: self.body(), id: *local };
                 let local = &self.bodies[&self.body()].locals[*local];
                 if local.needs_drop && self.drop_uses_view(&local.ty, &mut HashSet::new()) {
@@ -1025,7 +1148,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                         if !dead || ended.is_some() {
                             return true;
                         }
-                        *ended = Some(Ended { source: source.clone(), how: How::Dropped });
+                        *ended = Some(Ended { source: source.clone(), how: How::Dropped, span: self.at });
                         !loan.place.steps.contains(&Step::Deref)
                     });
                 }
@@ -1052,6 +1175,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
         let indirect = path.through_view()
             || matches!(self.alias.get(&root), Some(Alias::Held | Alias::Contents(_)));
         self.check_scopes(path, kind != AccessKind::Read, span)?;
+        self.log_path(path, kind != AccessKind::Read, span);
         let reads_view = kind != AccessKind::Modify && self.tracks(ty);
         let mut out = Loans::new();
         if indirect || reads_view {
@@ -1060,6 +1184,9 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 Root::Var(v) => Some(v),
                 Root::Temp(..) => None,
             };
+            if self.runs_tasks(ty) {
+                self.check_tasks(&loans, span)?;
+            }
             self.check_live(user, &loans, span)?;
             if reads_view {
                 out = loans;
@@ -1100,9 +1227,32 @@ impl<'c> LoanCheck<'c, '_, '_> {
         Ok(out)
     }
 
+    /// A thread scope or a task group.
+    fn runs_tasks(&self, ty: &Ty) -> bool {
+        matches!(self.std_name(ty), Some("ThreadScope" | "TaskGroup"))
+    }
+
+    /// Nothing that the running tasks can see, `loans`, may have changed since they started.
+    fn check_tasks(&self, loans: &Loans, span: Span) -> Result<(), SemaError> {
+        let Some(Ended { source, how, span: at }) = loans.values().flatten().next() else {
+            return Ok(());
+        };
+        let what = how.text();
+        let span = if at.end > 0 { *at } else { span };
+        Err(err(
+            format!("data-race error: {source} {what} while a task started earlier may still be using it"),
+            span,
+        ))
+    }
+
     /// The value in `root` is dropped, and its `drop` looks through the views it holds.
     fn check_dropped(&self, root: Root, span: Span) -> Result<(), SemaError> {
         let loans = self.loans_of(root);
+        if let Root::Var(CaptureRoot::Local { body, id }) = root
+            && self.runs_tasks(&self.bodies[&body].locals[id].ty)
+        {
+            return self.check_tasks(&loans, span);
+        }
         let Some(ended) = loans.values().flatten().next() else {
             return Ok(());
         };
@@ -1126,6 +1276,9 @@ impl<'c> LoanCheck<'c, '_, '_> {
             self.check_returned(None, &returned, span)?;
         }
         let body = self.body();
+        for id in self.frames.last().unwrap().task_params.clone() {
+            self.check_tasks(&self.loans_of(Root::Var(CaptureRoot::Local { body, id })), span)?;
+        }
         for id in self.frames.last().unwrap().inout_params.clone() {
             let var = CaptureRoot::Local { body, id };
             self.check_returned(Some(var), &self.loans_of(Root::Var(var)), span)?;
@@ -1353,11 +1506,13 @@ impl<'c> LoanCheck<'c, '_, '_> {
         for a in passed {
             if let Some(place) = &a.place {
                 self.check_scopes(place, true, a.span)?;
+                self.log_path(place, true, a.span);
                 for t in self.targets(place) {
                     self.end(&t, How::Changed);
                 }
             }
             if let Some(path) = &a.lend {
+                self.at = a.span;
                 self.lend(path, a.val);
             }
         }
@@ -1393,6 +1548,18 @@ impl<'c> LoanCheck<'c, '_, '_> {
         }
 
         for (i, a) in args.iter().enumerate() {
+            if self.runs_tasks(&a.ty) {
+                // The callee may start tasks that use its other arguments.
+                let others = args.iter().enumerate().filter(|(j, _)| *j != i);
+                let lent = seen_by_tasks(self.lent_by(others, &self.kinds(&a.ty), false));
+                let scopes = a.ptr.map_or(Loans::new(), |p| self.val(p));
+                for loan in scopes.into_keys() {
+                    if let Root::Var(v) = loan.place.root {
+                        join_loans(self.st.held.entry(Holder::Var(v)).or_default(), &lent);
+                    }
+                }
+                continue;
+            }
             if let Some(place) = &a.place
                 && self.holds_view(&a.ty)
                 // Views allocated in a region are only reachable through the box or id returned.
@@ -1521,6 +1688,12 @@ impl<'c> LoanCheck<'c, '_, '_> {
 
     fn exclusivity_error(&self, root: Root, by_closure: bool, span: Span) -> SemaError {
         let source = self.source_name(root);
+        if self.par_call {
+            return err(
+                format!("par for error: the loop body writes {source}, and also uses a view of it that other iterations may be writing to"),
+                span,
+            );
+        }
         if by_closure {
             return Self::error(
                 "E0040",
@@ -1559,11 +1732,16 @@ impl<'c> LoanCheck<'c, '_, '_> {
             .iter()
             .map(|p| ParamLoans {
                 alias: (!reachable.is_empty()).then(|| Alias::Element(reachable.clone())),
-                held: self.lent_by(
-                    args.iter().enumerate(),
-                    &self.kinds(&p.ty),
-                    self.ck.is_exclusive(&p.ty),
-                ),
+                held: if self.runs_tasks(&p.ty) {
+                    // Only what tasks capture is held, not what the closure itself does.
+                    Loans::new()
+                } else {
+                    self.lent_by(
+                        args.iter().enumerate(),
+                        &self.kinds(&p.ty),
+                        self.ck.is_exclusive(&p.ty),
+                    )
+                },
             })
             .collect();
         loop {

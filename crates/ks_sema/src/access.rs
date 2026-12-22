@@ -7,19 +7,32 @@
 //! A place is a [`Path`]. Values that may hold views are numbered ([`Val`]) so a reader can
 //! follow a view from where it is made to where it is used.
 
+use std::collections::HashSet;
+
 use ks_syntax::{AssignOp, BinOp, ParamConv, Span};
 
 use crate::hir::*;
+use crate::iter_index::IterIndex;
 
 /// The result of one expression.
 pub type Val = usize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Elem {
+    /// Some element.
+    Any,
+    /// An element that only this iteration of the enclosing `par for` selects, if every access
+    /// uses the same stride. The number names the stride.
+    Own(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Step {
     Field(usize),
     Tuple(usize),
-    /// Some element. Elements are not told apart.
-    Index,
+    Index(Elem),
+    /// The length of a container, which no write to an element changes.
+    Len,
     /// Through the view stored at the path so far, into the storage it points at.
     Deref,
 }
@@ -35,6 +48,14 @@ pub enum Base {
 pub struct Path {
     pub base: Base,
     pub steps: Vec<Step>,
+}
+
+impl Step {
+    /// False if the two steps lead to different storage. Elements are not told apart: whether two
+    /// iterations of a `par for` pick different ones is decided by the race check.
+    pub fn may_equal(self, other: Step) -> bool {
+        matches!((self, other), (Step::Index(_), Step::Index(_))) || self == other
+    }
 }
 
 impl Path {
@@ -106,6 +127,10 @@ pub enum AccessOp {
         out: Val,
         span: Span,
     },
+    /// The closure in `task` runs from now until the thread scope or task group in `scope` ends.
+    Spawn { scope: Path, task: Val },
+    /// Runs a `par for` kernel on the values it captures, all iterations at the same time.
+    ParFor { captures: Vec<AccessArg>, span: Span },
     /// Runs exactly one of the lists.
     Branch(Vec<Vec<AccessOp>>),
     /// Repeats until a `Break`.
@@ -134,6 +159,8 @@ pub struct AccessCx<'a> {
     pub is_std: &'a dyn Fn(usize) -> bool,
     /// True for `clear` methods, which forget the views their receiver holds.
     pub clears: &'a dyn Fn(usize) -> bool,
+    /// True for std methods that read the length of their receiver and nothing else.
+    pub reads_len: &'a dyn Fn(usize) -> bool,
 }
 
 /// Lists the accesses of `body`. Every path through the list ends in [`AccessOp::Exit`].
@@ -144,9 +171,35 @@ pub fn access_list(
     body: &HirBlock,
     span: Span,
 ) -> Vec<AccessOp> {
+    build(cx, locals, params, body, span, None).0
+}
+
+/// The accesses of a `par for` kernel, whose iterations are counted by the local `iter`, and the
+/// strides that its [`Elem::Own`] steps refer to. `outer`: the locals that hold captured values.
+pub fn par_access_list(
+    cx: &AccessCx<'_>,
+    locals: &[HirLocal],
+    params: &[HirParam],
+    body: &HirBlock,
+    span: Span,
+    iter: usize,
+    outer: HashSet<usize>,
+) -> (Vec<AccessOp>, Vec<HirExpr>) {
+    build(cx, locals, params, body, span, Some(IterIndex::new(iter, outer)))
+}
+
+fn build<'h>(
+    cx: &AccessCx<'_>,
+    locals: &[HirLocal],
+    params: &[HirParam],
+    body: &'h HirBlock,
+    span: Span,
+    par: Option<IterIndex<'h>>,
+) -> (Vec<AccessOp>, Vec<HirExpr>) {
     let mut b = Builder {
         cx,
         locals,
+        par,
         ops: Vec::new(),
         next_val: 0,
         cleanups: Vec::new(),
@@ -158,7 +211,7 @@ pub fn access_list(
     b.cleanup(0, Some(val), ErrDefers::Maybe, span);
     let span = body.tail.as_ref().map_or(span, |t| t.span);
     b.ops.push(AccessOp::Exit { val: Some(val), ty: body.ty.clone(), span });
-    b.ops
+    (b.ops, b.par.map(IterIndex::into_strides).unwrap_or_default())
 }
 
 pub fn is_fat_view(ty: &Ty) -> bool {
@@ -184,6 +237,8 @@ enum ErrDefers {
 struct Builder<'c, 'h> {
     cx: &'c AccessCx<'c>,
     locals: &'c [HirLocal],
+    /// Set while listing a `par for` kernel.
+    par: Option<IterIndex<'h>>,
     ops: Vec<AccessOp>,
     next_val: Val,
     cleanups: Vec<Cleanup<'h>>,
@@ -256,7 +311,10 @@ impl<'h> Builder<'_, 'h> {
             HirPlaceKind::Local(id) => return Path::local(*id),
             HirPlaceKind::Field { base, field_idx } => (base, Some(Step::Field(*field_idx))),
             HirPlaceKind::TupleIndex { base, index } => (base, Some(Step::Tuple(*index))),
-            HirPlaceKind::Index { base, .. } => (base, Some(Step::Index)),
+            HirPlaceKind::Index { base, index } => {
+                let elem = self.par.as_ref().map_or(Elem::Any, |p| p.classify(index));
+                (base, Some(Step::Index(elem)))
+            }
             HirPlaceKind::DerefCapture(base) => (base, None),
         };
         let mut path = self.contents(base);
@@ -344,6 +402,11 @@ impl<'h> Builder<'_, 'h> {
         match s {
             HirStmt::Let { local_id, value } => {
                 let local = &self.locals[*local_id];
+                if let Some(par) = &mut self.par
+                    && !local.mutable
+                {
+                    par.record_let(*local_id, value);
+                }
                 let by_ref = local.is_param_ptr
                     && matches!(value.ty, Ty::Ptr(_))
                     && !matches!(local.ty, Ty::Ptr(_));
@@ -373,7 +436,9 @@ impl<'h> Builder<'_, 'h> {
                     s.ops.push(AccessOp::Store { path, val });
                 }
             }),
-            HirStmt::For { start, end, body, .. } => self.range_loop(start, end, body),
+            HirStmt::For { var_local, start, end, body } => {
+                self.range_loop(*var_local, start, end, body);
+            }
             HirStmt::While { cond, body } => {
                 let ops = self.list(|s| {
                     s.statement(|s| s.expr(cond));
@@ -414,7 +479,18 @@ impl<'h> Builder<'_, 'h> {
         self.loops.pop();
     }
 
-    fn range_loop(&mut self, start: &'h HirExpr, end: &'h HirExpr, body: &'h HirBlock) {
+    fn range_loop(
+        &mut self,
+        var: usize,
+        start: &'h HirExpr,
+        end: &'h HirExpr,
+        body: &'h HirBlock,
+    ) {
+        if let Some(par) = &mut self.par
+            && !self.locals[var].mutable
+        {
+            par.record_range(var, start, end);
+        }
         self.statement(|s| {
             s.expr(start);
             s.expr(end);
@@ -476,7 +552,25 @@ impl<'h> Builder<'_, 'h> {
         AccessArg { conv, ty: e.ty.clone(), place: None, lend, val, ptr, span: e.span }
     }
 
+    /// `xs.len()` while listing a `par for` kernel, where other iterations may be writing the
+    /// elements of `xs`.
+    fn len_call(&mut self, args: &'h [HirArg], ret: &Ty, span: Span) -> Option<Val> {
+        self.par.as_ref()?;
+        let [HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. })] = args else {
+            return None;
+        };
+        self.indices(p);
+        let mut path = self.path(p);
+        path.steps.push(Step::Len);
+        Some(self.access(AccessKind::Read, path, ret, span))
+    }
+
     fn call(&mut self, callee: Option<usize>, args: &'h [HirArg], ret: &Ty, span: Span) -> Val {
+        if callee.is_some_and(|f| (self.cx.reads_len)(f))
+            && let Some(val) = self.len_call(args, ret, span)
+        {
+            return val;
+        }
         let mut list: Vec<AccessArg> = Vec::with_capacity(args.len());
         let is_std = callee.is_none_or(|f| (self.cx.is_std)(f));
         // Std functions that take an exclusive view by value and return data only read it.
@@ -492,7 +586,7 @@ impl<'h> Builder<'_, 'h> {
                     self.indices(p);
                     let path = self.path(p);
                     // The address of an element is taken here, before the later arguments run.
-                    let ptr = path.steps.contains(&Step::Index).then(|| self.borrow(path.clone()));
+                    let ptr = path.steps.iter().any(|s| matches!(s, Step::Index(_))).then(|| self.borrow(path.clone()));
                     // Std iterators hand out each element once, so `next` leaves earlier ones alone.
                     let advances = is_std && !(self.cx.is_direct)(&p.ty);
                     let lend = (!advances && (self.cx.is_exclusive)(&p.ty)).then(|| path.clone());
@@ -629,38 +723,33 @@ impl<'h> Builder<'_, 'h> {
             | HirExprKind::TaskGroupSpawn { group_expr: x, closure_expr, .. } => {
                 self.expr(x);
                 let closure = self.value_arg(closure_expr, ParamConv::Sink, false);
-                self.finish_call(None, vec![closure], &e.ty, e.span)
+                let task = closure.val;
+                let out = self.finish_call(None, vec![closure], &e.ty, e.span);
+                if let HirExprKind::Place(p) = &x.kind {
+                    self.ops.push(AccessOp::Spawn { scope: self.path(p), task });
+                }
+                out
             }
             HirExprKind::GuardWithMut { guard_expr: x, closure_id, closure_expr }
             | HirExprKind::RcAccess { rc_expr: x, closure_id, closure_expr, .. }
             | HirExprKind::AddrAccess { addr_expr: x, closure_id, closure_expr, .. } => {
                 self.in_place(x, *closure_id, closure_expr, e)
             }
-            HirExprKind::ParFor { start, end, grain, env_fields, reduce_init, .. } => {
+            HirExprKind::ParFor { start, end, grain, env_fields, env_written, reduce_init, .. } => {
                 self.expr(start);
                 self.expr(end);
                 for x in [grain, reduce_init].into_iter().flatten() {
                     self.expr(x);
                 }
-                let mut written = Vec::new();
-                for f in env_fields {
-                    let HirExprKind::AddrOfLocal(id) = &f.kind else {
-                        self.expr(f);
-                        continue;
-                    };
-                    let ty = &self.locals[*id].ty;
-                    self.access(AccessKind::Read, Path::local(*id), ty, e.span);
-                    if matches!(f.ty, Ty::CapturePtr { mutable: true, .. }) {
-                        written.push((*id, ty));
-                    }
+                let mut captures = Vec::with_capacity(env_fields.len());
+                for (f, written) in env_fields.iter().zip(env_written) {
+                    captures.push(self.par_capture(f, *written, e.span));
                 }
-                for (id, ty) in written {
-                    self.modify(Path::local(id), ty, e.span);
-                }
+                self.ops.push(AccessOp::ParFor { captures, span: e.span });
                 self.new_val()
             }
-            HirExprKind::VectorFor { start, end, body, .. } => {
-                self.range_loop(start, end, body);
+            HirExprKind::VectorFor { var_local, start, end, body, .. } => {
+                self.range_loop(*var_local, start, end, body);
                 self.new_val()
             }
             HirExprKind::Slice { base, start, end } => {
@@ -722,6 +811,9 @@ impl<'h> Builder<'_, 'h> {
                     }
                     self.derive(vec![val], &e.ty)
                 }
+                HirCallee::Builtin(Builtin::SliceLen(_) | Builtin::SliceMutLen(_)) => self
+                    .len_call(args, &e.ty, e.span)
+                    .unwrap_or_else(|| self.call(None, args, &e.ty, e.span)),
                 _ => self.call(None, args, &e.ty, e.span),
             },
             HirExprKind::Binary { op, lhs, rhs } => {
@@ -799,10 +891,36 @@ impl<'h> Builder<'_, 'h> {
                 self.indices(dst_place);
                 self.expr(idx);
                 let mut path = self.contents(dst_place);
-                path.steps.push(Step::Index);
+                path.steps.push(Step::Index(Elem::Any));
                 self.modify(path, elem, e.span);
                 self.new_val()
             }
+        }
+    }
+
+    /// A value captured by a `par for` body, passed like an argument: `inout` if the body writes
+    /// its elements.
+    fn par_capture(&mut self, f: &'h HirExpr, written: bool, span: Span) -> AccessArg {
+        let HirExprKind::AddrOfLocal(id) = &f.kind else {
+            return self.value_arg(f, ParamConv::Let, !written);
+        };
+        let ty = self.locals[*id].ty.clone();
+        let path = Path::local(*id);
+        let val = self.access(AccessKind::Read, path.clone(), &ty, span);
+        let exclusive = (self.cx.is_exclusive)(&ty);
+        if exclusive && !written {
+            let mut path = path.clone();
+            path.steps.push(Step::Deref);
+            self.access(AccessKind::Read, path, &Ty::Unit, span);
+        }
+        AccessArg {
+            conv: if written { ParamConv::Inout } else { ParamConv::Let },
+            ty,
+            place: written.then(|| path.clone()),
+            lend: (written && exclusive).then(|| path.clone()),
+            val,
+            ptr: Some(self.borrow(path)),
+            span,
         }
     }
 
