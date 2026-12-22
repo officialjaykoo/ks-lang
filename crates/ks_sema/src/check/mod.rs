@@ -17,6 +17,7 @@ mod soa;
 mod stmts;
 mod traits;
 mod vec_for;
+mod views;
 
 use std::collections::{HashMap, HashSet};
 
@@ -92,6 +93,8 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0009", Some("remove `&` from this argument".into()))
     } else if msg.contains("exclusivity violation") && msg.contains("a closure this call can run") {
         ("E0040", Some("use the value through the closure or through the argument, not both: drop it from the closure and pass it in as a parameter, copy it first with `.copy()`, or make two separate calls".into()))
+    } else if msg.contains(": it borrows from `") || msg.contains("this loop iterates over a view of") {
+        ("E0041", Some("make the view again after the change, finish using it before the change, or copy the data out first".into()))
     } else if msg.contains("exclusivity violation") {
         ("E0010", Some("pass distinct variables or copy one argument first with `.copy()`".into()))
     } else if msg.contains("implements `Drop`") {

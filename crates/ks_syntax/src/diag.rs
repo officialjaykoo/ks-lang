@@ -135,6 +135,7 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0038", "Conflicting extern declaration"),
     error_entry!("E0039", "Rust syntax habit in KS-Lang"),
     error_entry!("E0040", "Value used by a call and by a closure it can run"),
+    error_entry!("E0041", "View used after the value it borrows from changed"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

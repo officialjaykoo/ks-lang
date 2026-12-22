@@ -103,6 +103,9 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
                 ),
             ));
         }
+        checker
+            .check_stale_views(&body)
+            .map_err(|e| to_mod_err(task_mod, e))?;
         let is_c_abi = task.export_name.is_some();
         let is_relaxed = task.body.is_relaxed();
         let is_cold = task.body.is_cold();

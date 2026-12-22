@@ -598,6 +598,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: actual_ret.clone(),
             partial_drops: child.snapshot_partial_drops(),
         };
+        child.check_stale_views(&body_block)?;
         let child_locals = child.locals;
         self.mono.fn_sigs[call_fn_id].ret_ty = actual_ret.clone();
         self.mono.closures[closure_id].ret_ty = actual_ret;

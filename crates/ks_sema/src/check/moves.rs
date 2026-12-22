@@ -466,6 +466,28 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(())
     }
 
+    /// Rejects an in-place access (`rc.get_mut(f)`, `pool.with_mut(h, f)`, ...) whose closure can
+    /// replace or mutate the container while it holds a pointer into it.
+    pub(super) fn check_container_access(
+        &self,
+        container: Option<&HirPlace>,
+        closure_ty: &Ty,
+        is_mut_op: bool,
+        span: Span,
+    ) -> Result<(), SemaError> {
+        let Some(place) = container else {
+            return Ok(());
+        };
+        let root = self.capture_root(place);
+        let mut captured = Vec::new();
+        self.collect_ty_ref_captures(closure_ty, &mut HashSet::new(), &mut captured);
+        let how = if is_mut_op { "mutated (`&`)" } else { "read" };
+        match captured.iter().find(|cap| cap.mutable && cap.root == root) {
+            Some(cap) => Err(self.closure_exclusivity_err(&cap.name, how, true, span)),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn closure_exclusivity_err(
         &self,
         name: &str,
@@ -690,7 +712,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
     /// Collects the by-reference captures of every closure stored in a value of type `ty`, including
     /// closures held by structs, tuples, iterator adapters, or captured by other closures.
-    fn collect_ty_ref_captures<'c>(
+    pub(super) fn collect_ty_ref_captures<'c>(
         &'c self,
         ty: &Ty,
         visited: &mut HashSet<Ty>,
@@ -739,7 +761,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 /// A value a closure can capture, named the same way in every nested closure body: a local of
 /// the function or closure at nesting depth `level`, or a value that closure owns in its own
 /// environment (a copied or moved capture).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum CaptureRoot {
     Local { level: usize, id: usize },
     EnvField { level: usize, field: usize },

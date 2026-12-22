@@ -4,6 +4,7 @@ use crate::hir::*;
 
 use crate::check::modules::{TargetKey, PRELUDE_MOD};
 use crate::check::moves::{place_root_local, try_expr_root_local};
+use crate::check::views::container_place;
 use crate::check::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
@@ -106,6 +107,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let Ty::Closure(cid) = c_expr.ty else {
             unreachable!()
         };
+        self.check_container_access(container_place(&rc_expr), &c_expr.ty, is_mut_op, span)?;
         let call_fid = self.mono.closures[cid].call_fn_id;
         let ret_t = self.mono.closures[cid].ret_ty.clone();
         let tk = TargetKey::Named(PRELUDE_MOD, type_name);
@@ -463,6 +465,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let Ty::Closure(cid) = c_expr.ty else {
             unreachable!()
         };
+        self.check_container_access(container_place(&addr_expr), &c_expr.ty, is_mut_op, span)?;
         let ret_t = self.mono.closures[cid].ret_ty.clone();
         let opt_eid = self
             .mono
@@ -579,6 +582,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let Ty::Closure(cid) = c_expr.ty else {
             unreachable!()
         };
+        self.check_container_access(container_place(&addr_expr), &c_expr.ty, is_mut_op, span)?;
         let call_fid = self.mono.closures[cid].call_fn_id;
         let ret_t = self.mono.closures[cid].ret_ty.clone();
         if !is_mut_op {

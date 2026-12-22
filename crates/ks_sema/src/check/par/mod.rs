@@ -1167,6 +1167,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             });
         }
 
+        let kernel_body = HirBlock {
+            stmts: kernel_stmts,
+            tail: None,
+            ty: Ty::Unit,
+            partial_drops: Vec::new(),
+        };
+        child.check_stale_views(&kernel_body)?;
         let kernel_locals = child.locals;
         self.mono.functions[kernel_fn_id] = Some(HirFn {
             name: kernel_name,
@@ -1181,12 +1188,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             params: hir_params,
             ret_ty: Ty::Unit,
             locals: kernel_locals,
-            body: HirBlock {
-                stmts: kernel_stmts,
-                tail: None,
-                ty: Ty::Unit,
-                partial_drops: Vec::new(),
-            },
+            body: kernel_body,
         });
         Ok(kernel_fn_id)
     }
