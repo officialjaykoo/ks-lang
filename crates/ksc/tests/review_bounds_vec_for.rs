@@ -365,3 +365,161 @@ fn main() {
 "#;
     run_expect_abort("bce_and_mut_oob", oob_src);
 }
+
+/// Closures with a `&` capture may shrink the container (or change the index) on any call,
+/// so no bounds fact on a `&`-captured local may survive one.
+#[test]
+fn bounds_check_not_eliminated_when_closure_mutates_captured_local() {
+    let cases = [
+        (
+            "straight_line",
+            r#"
+fn main() {
+    var xs = List[i64].new()
+    xs.push(123)
+    let args = BlockingIo.new().args()
+    let i = args.len() - args.len()
+    let shrink = fn[&xs]() { let _ = xs.pop() }
+    if i < xs.len() {
+        shrink()
+        BlockingIo.new().println(f"{xs[i]}".to_string().as_str())
+    }
+}
+"#,
+        ),
+        (
+            "for_loop",
+            r#"
+fn main() {
+    var xs = List[i64].new()
+    xs.push(123)
+    let shrink = fn[&xs]() { let _ = xs.pop() }
+    var acc = 0
+    for i in 0usize..xs.len() {
+        shrink()
+        acc += xs[i]
+    }
+    BlockingIo.new().println(f"{acc}".to_string().as_str())
+}
+"#,
+        ),
+        (
+            "nest_versioning",
+            r#"
+fn main() {
+    var xs = List[i64].new()
+    xs.push(123)
+    let args = BlockingIo.new().args()
+    let n = args.len() - args.len() + 1usize
+    let shrink = fn[&xs]() { let _ = xs.pop() }
+    var acc = 0
+    for i in 0usize..n {
+        shrink()
+        acc += xs[i]
+    }
+    BlockingIo.new().println(f"{acc}".to_string().as_str())
+}
+"#,
+        ),
+        (
+            "higher_order",
+            r#"
+fn call(f: fn()) { f() }
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(123)
+    let args = BlockingIo.new().args()
+    let i = args.len() - args.len()
+    let shrink = fn[&xs]() { let _ = xs.pop() }
+    if i < xs.len() {
+        call(shrink)
+        BlockingIo.new().println(f"{xs[i]}".to_string().as_str())
+    }
+}
+"#,
+        ),
+        (
+            "captured_index",
+            r#"
+fn main() {
+    var xs = List[i64].new()
+    xs.push(123)
+    xs.push(456)
+    let _ = xs.pop()
+    let args = BlockingIo.new().args()
+    var i = args.len() - args.len()
+    let bump = fn[&i]() { i += 1usize }
+    if i < xs.len() {
+        bump()
+        BlockingIo.new().println(f"{xs[i]}".to_string().as_str())
+    }
+}
+"#,
+        ),
+        (
+            "borrowed_row",
+            r#"
+fn main() {
+    var m = List[List[i64]].new()
+    var row0 = List[i64].new()
+    row0.push(123)
+    m.push(move row0)
+    let args = BlockingIo.new().args()
+    let i = args.len() - args.len()
+    let shrink = fn[&m]() { let _ = m[0usize].pop() }
+    for row in m {
+        if i < row.len() {
+            shrink()
+            BlockingIo.new().println(f"{row[i]}".to_string().as_str())
+        }
+    }
+}
+"#,
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (name, src) in cases {
+        let exe = compile_binary(&format!("bce_closure_{name}"), src);
+        let out = Command::new(&exe).output().expect("run binary");
+        if out.status.success() {
+            failed.push(name);
+        }
+    }
+    assert!(failed.is_empty(), "read out of bounds instead of aborting: {failed:?}");
+}
+
+/// A `usize` bound by a match pattern inside the loop has no value before the loop, so the
+/// nest-versioning guard must not read it as an invariant.
+#[test]
+fn nest_versioning_does_not_treat_pattern_binding_as_invariant() {
+    let src = r#"
+fn pick(xs: List[i64], ks: List[i64]) -> i64 {
+    var acc = 0
+    var r = 0usize
+    while r < ks.len() {
+        // The guard before this loop sees `k` from the previous `while` iteration.
+        for i in r..r + 1usize {
+            let o: Option[usize] = if ks[i] >= 0 { Some(ks[i].to_usize()) } else { None }
+            match o {
+                Some(k) => { acc += xs[k] }
+                None => {}
+            }
+        }
+        r += 1usize
+    }
+    acc
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(123)
+    var ks = List[i64].new()
+    ks.push(0)
+    ks.push(0)
+    ks.push(5)
+    BlockingIo.new().println(f"{pick(xs, ks)}".to_string().as_str())
+}
+"#;
+    run_expect_abort("nest_version_pattern_bind", src);
+}

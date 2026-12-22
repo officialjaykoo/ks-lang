@@ -11,8 +11,8 @@
 use std::collections::{HashMap, HashSet};
 
 use ks_sema::{
-    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirModule, HirPlace, HirPlaceKind,
-    HirStmt, Ty,
+    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirModule, HirPattern, HirPlace,
+    HirPlaceKind, HirStmt, Ty,
 };
 use ks_syntax::{BinOp, UnaryOp};
 
@@ -124,6 +124,10 @@ pub(crate) struct Invalidations {
     pub(crate) mutated_locals: HashSet<usize>,
     pub(crate) assigned_locals: HashSet<usize>,
     pub(crate) resized_containers: HashSet<ContainerKey>,
+    /// Locals whose address a closure captures by `&`, plus borrow bindings into them.
+    ref_captured: HashSet<usize>,
+    /// `(local, root of the borrowed place)` for each `BindBorrow`, in source order.
+    borrow_roots: Vec<(usize, usize)>,
 }
 
 impl Invalidations {
@@ -140,6 +144,8 @@ impl Invalidations {
         self.mutated_locals.extend(other.mutated_locals);
         self.assigned_locals.extend(other.assigned_locals);
         self.resized_containers.extend(other.resized_containers);
+        self.ref_captured.extend(other.ref_captured);
+        self.borrow_roots.extend(other.borrow_roots);
     }
 
     fn record_place_mutation(&mut self, place: &HirPlace) {
@@ -166,6 +172,49 @@ fn place_contains_index(place: &HirPlace) -> bool {
     }
 }
 
+fn place_root_local(place: &HirPlace) -> usize {
+    match &place.kind {
+        HirPlaceKind::Local(id) => *id,
+        HirPlaceKind::Field { base, .. }
+        | HirPlaceKind::TupleIndex { base, .. }
+        | HirPlaceKind::Index { base, .. }
+        | HirPlaceKind::DerefCapture(base) => place_root_local(base),
+    }
+}
+
+/// Locals of a function that a closure may mutate through a `&` capture. The closure can be
+/// stored, passed on or boxed, so any later call may run it: no fact about these locals is
+/// ever recorded.
+fn collect_untracked_locals(body: &HirBlock) -> HashSet<usize> {
+    let inv = collect_block_invalidations(body);
+    let mut out = inv.ref_captured;
+    // A borrow binding is declared after the local it borrows, so one pass in order suffices.
+    for (local, root) in inv.borrow_roots {
+        if out.contains(&root) {
+            out.insert(local);
+        }
+    }
+    out
+}
+
+fn collect_pattern_locals(pat: &HirPattern, out: &mut HashSet<usize>) {
+    match pat {
+        HirPattern::Bind(id) => {
+            out.insert(*id);
+        }
+        HirPattern::Variant { bindings, .. } => out.extend(bindings.iter().flatten()),
+        HirPattern::Tuple(subs) => {
+            for sub in subs {
+                collect_pattern_locals(sub, out);
+            }
+        }
+        HirPattern::Wildcard
+        | HirPattern::BoolLit(_)
+        | HirPattern::IntLit(_)
+        | HirPattern::CharLit(_) => {}
+    }
+}
+
 /// Flow-sensitive set of proven bounds at the current lowering point.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct BoundsEnv {
@@ -174,14 +223,26 @@ pub(crate) struct BoundsEnv {
     len_lt: HashSet<(usize, ContainerKey)>,
     len_le: HashSet<(usize, ContainerKey)>,
     versioned_exprs: HashSet<(ContainerKey, usize)>,
+    /// See [`collect_untracked_locals`].
+    untracked: HashSet<usize>,
 }
 
 impl BoundsEnv {
+    pub(crate) fn for_fn_body(body: &HirBlock) -> Self {
+        Self {
+            untracked: collect_untracked_locals(body),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn add_versioned_expr(&mut self, container: ContainerKey, expr_ptr: usize) {
         self.versioned_exprs.insert((container, expr_ptr));
     }
 
     pub(crate) fn add_const_lt(&mut self, local_id: usize, bound: u64) {
+        if self.untracked.contains(&local_id) {
+            return;
+        }
         self.const_lt
             .entry(local_id)
             .and_modify(|cur| {
@@ -193,6 +254,9 @@ impl BoundsEnv {
     }
 
     pub(crate) fn add_const_le(&mut self, local_id: usize, bound: u64) {
+        if self.untracked.contains(&local_id) {
+            return;
+        }
         self.const_le
             .entry(local_id)
             .and_modify(|cur| {
@@ -204,11 +268,17 @@ impl BoundsEnv {
     }
 
     pub(crate) fn add_len_lt(&mut self, local_id: usize, container: ContainerKey) {
+        if self.untracked.contains(&local_id) || self.untracked.contains(&container.root_local()) {
+            return;
+        }
         self.len_lt.insert((local_id, container.clone()));
         self.len_le.insert((local_id, container));
     }
 
     pub(crate) fn add_len_le(&mut self, local_id: usize, container: ContainerKey) {
+        if self.untracked.contains(&local_id) || self.untracked.contains(&container.root_local()) {
+            return;
+        }
         self.len_le.insert((local_id, container));
     }
 
@@ -591,6 +661,7 @@ fn collect_stmt_invalidations(stmt: &HirStmt, inv: &mut Invalidations) {
             collect_place_expr_invalidations(place, inv);
             inv.mutated_locals.insert(*local_id);
             inv.assigned_locals.insert(*local_id);
+            inv.borrow_roots.push((*local_id, place_root_local(place)));
         }
         HirStmt::Assign { target, value, .. } => {
             collect_place_expr_invalidations(target, inv);
@@ -655,8 +726,24 @@ pub(crate) fn collect_expr_invalidations(expr: &HirExpr, inv: &mut Invalidations
             inv.assigned_locals.insert(*id);
             inv.resized_containers.insert(ContainerKey::Local(*id));
         }
-        HirExprKind::ClosureLit { fields, .. }
-        | HirExprKind::ArrayLit(fields)
+        HirExprKind::ClosureLit { fields, .. } => {
+            for f in fields {
+                if let Ty::CapturePtr { mutable: true, .. } = f.ty {
+                    match &f.kind {
+                        HirExprKind::AddrOfLocal(id) => {
+                            inv.ref_captured.insert(*id);
+                        }
+                        // Re-capture of an enclosing closure's own `&` capture.
+                        HirExprKind::Place(p) => {
+                            inv.ref_captured.insert(place_root_local(p));
+                        }
+                        _ => {}
+                    }
+                }
+                collect_expr_invalidations(f, inv);
+            }
+        }
+        HirExprKind::ArrayLit(fields)
         | HirExprKind::TupleLit(fields)
         | HirExprKind::StructLit { fields, .. }
         | HirExprKind::EnumLit { fields, .. } => {
@@ -790,6 +877,7 @@ pub(crate) fn collect_expr_invalidations(expr: &HirExpr, inv: &mut Invalidations
         HirExprKind::Match { scrutinee, arms } => {
             collect_expr_invalidations(scrutinee, inv);
             for arm in arms {
+                collect_pattern_locals(&arm.pattern, &mut inv.mutated_locals);
                 collect_expr_invalidations(&arm.body, inv);
             }
         }
@@ -1007,6 +1095,7 @@ impl<'a, 'b> NestCollector<'a, 'b> {
                         && !self.seen_inner_vars.contains(var_local)
                         && !self.active_loop_vars.contains(var_local)
                         && !inner_inv.mutated_locals.contains(var_local)
+                        && !env.untracked.contains(var_local)
                         && let Some(end_expr) = parse_index_expr(
                             end,
                             &self.active_loop_vars,
@@ -1216,6 +1305,11 @@ pub(crate) fn collect_nest_version_plan<'a>(
     root_inv: &Invalidations,
     hir: &HirModule,
 ) -> Option<NestVersionPlan<'a>> {
+    // Locals a closure may mutate are never invariant, whether or not the nest names them.
+    let mut root_inv = root_inv.clone();
+    root_inv.mutated_locals.extend(&root_env.untracked);
+    root_inv.assigned_locals.extend(&root_env.untracked);
+    let root_inv = &root_inv;
     if root_inv.mutated_locals.contains(&root_var) {
         return None;
     }

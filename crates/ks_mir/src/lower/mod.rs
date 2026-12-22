@@ -181,7 +181,7 @@ impl<'a> MirBuilder<'a> {
             loop_stack: Vec::new(),
             scope_stack: Vec::new(),
             vf_counter: 0,
-            bounds_env: BoundsEnv::default(),
+            bounds_env: BoundsEnv::for_fn_body(&f.body),
             usize_for_depth: 0,
         }
     }
