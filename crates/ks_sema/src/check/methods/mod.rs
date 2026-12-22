@@ -518,6 +518,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             arg.span,
                         ));
                     }
+                    self.check_captured_mutable(&place, arg.span)?;
                     self.check_not_borrow_locked(root, arg.span)?;
                     if &place.ty != pty {
                         return Err(err(
@@ -1254,6 +1255,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         base.span,
                     ));
                 }
+                self.check_captured_mutable(&place, base.span)?;
                 self.check_not_borrow_locked(root, base.span)?;
                 recv_inout_root = Some(root);
                 all_args.push(HirArg::Inout(place));

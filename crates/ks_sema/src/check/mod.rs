@@ -90,8 +90,8 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0009", Some("prefix the argument with `move` (or pass `x.copy()`)".into()))
     } else if msg.contains("unexpected `&`") {
         ("E0009", Some("remove `&` from this argument".into()))
-    } else if msg.contains("exclusivity violation") && msg.contains("captured by `&`") {
-        ("E0040", Some("do the mutation through the closure or through the argument, not both: drop the `&` capture and pass the value to the closure as an `inout` parameter, or make two separate calls".into()))
+    } else if msg.contains("exclusivity violation") && msg.contains("a closure this call can run") {
+        ("E0040", Some("use the value through the closure or through the argument, not both: drop it from the closure and pass it in as a parameter, copy it first with `.copy()`, or make two separate calls".into()))
     } else if msg.contains("exclusivity violation") {
         ("E0010", Some("pass distinct variables or copy one argument first with `.copy()`".into()))
     } else if msg.contains("implements `Drop`") {
@@ -183,9 +183,13 @@ struct FnChecker<'a, 'm> {
     local_region_taint: Vec<usize>,
     scopes: Vec<HashMap<String, usize>>,
     capture_map: HashMap<String, closures::CaptureBinding>,
-    /// `closure_id -> values it captures by `&``, for closures visible in this function.
+    /// `closure_id -> values it captures by reference`, for closures visible in this function.
     /// Closure types are unique per literal, so the type alone identifies the captures.
-    closure_ref_captures: HashMap<usize, Vec<moves::CaptureRoot>>,
+    closure_ref_captures: HashMap<usize, Vec<moves::RefCapture>>,
+    /// Values that a local holding a view (slice, iterator, `Str`) borrows from.
+    view_roots: HashMap<moves::CaptureRoot, Vec<moves::CaptureRoot>>,
+    /// Closure nesting depth, which keeps local ids of nested bodies apart in `CaptureRoot`.
+    fn_level: usize,
     /// Virtual SoA element bindings from `for p in ps` / `ps.iter()` / `m.with_mut`:
     /// maps `local_id -> (list_place, idx_local, is_mut)`.
     soa_elem_bindings: HashMap<usize, (HirPlace, usize, bool)>,

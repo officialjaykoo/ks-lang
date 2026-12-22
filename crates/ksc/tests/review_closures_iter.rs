@@ -185,8 +185,8 @@ fn main() {
     run_ok("closure_par_for_free_vars", src, &[]);
 }
 
-/// Rejected programs must report E0040; `foo` is the callee whose bounds check a closure
-/// could invalidate.
+/// Rejected programs must report E0040 (or the listed code); `foo` is the callee whose bounds
+/// check a closure could invalidate.
 #[test]
 fn call_rejects_argument_also_captured_by_ref_in_closure() {
     const FOO: &str = r#"
@@ -202,6 +202,12 @@ impl S {
     fn run(inout self, g: fn()) { g() }
     fn look(self, g: fn()) { g() }
 }
+fn first(xs: Slice[i64], g: fn()) -> i64 {
+    g()
+    xs[0usize]
+}
+fn show(s: Str, g: fn()) { g() }
+fn shrink_list(inout xs: List[i64]) { let _ = xs.pop() }
 @soa
 type P { a: i64, b: i64 }
 "#;
@@ -287,6 +293,87 @@ fn main() {
     })
 }
 "#),
+        ("read-only capture of an inout argument", r#"
+fn main() {
+    var xs = List[i64].new()
+    let look = fn() { let _ = xs.len() }
+    let _ = foo(&xs, 0usize, look)
+}
+"#),
+        ("slice of the captured value", r#"
+fn main() {
+    var xs = List[i64].filled(4usize, 1)
+    let grow = fn[&xs]() { xs = List[i64].filled(1usize, 9) }
+    let _ = first(xs[0usize..1usize], grow)
+}
+"#),
+        ("slice held in a local", r#"
+fn main() {
+    var xs = List[i64].filled(4usize, 1)
+    let grow = fn[&xs]() { xs = List[i64].filled(1usize, 9) }
+    let s = xs[0usize..3usize]
+    let _ = first(s[0usize..1usize], grow)
+}
+"#),
+        ("slice and closure both captured", r#"
+fn main() {
+    var xs = List[i64].filled(4usize, 1)
+    let grow = fn[&xs]() { xs = List[i64].filled(1usize, 9) }
+    let s = xs[0usize..3usize]
+    let run = fn() { let _ = first(s, grow) }
+    run()
+}
+"#),
+        ("Str of the captured String", r#"
+fn main() {
+    var n = "abc".to_string()
+    show(n.as_str(), fn[&n]() { n = "xyz".to_string() })
+}
+"#),
+        ("iterator consumer", r#"
+fn main() {
+    var xs = List[i64].filled(4usize, 1)
+    let _ = xs.iter().fold(0, fn[&xs](a: i64, v: i64) -> i64 {
+        xs = List[i64].filled(4usize, 1)
+        a + v
+    })
+}
+"#),
+        ("iterator adapter", r#"
+fn main() {
+    var xs = List[i64].filled(4usize, 1)
+    let _ = xs.iter().map(fn[&xs](v: i64) -> i64 {
+        xs = List[i64].filled(4usize, 1)
+        v
+    }).sum()
+}
+"#),
+        ("closure called while a loop borrows the list", r#"
+fn main() {
+    var xs = List[i64].filled(4usize, 1)
+    let grow = fn[&xs]() { xs = List[i64].filled(4usize, 1) }
+    for v in xs { grow() }
+}
+"#),
+        ("row borrowed by a loop", r#"
+fn main() {
+    var m = List[List[i64]].new()
+    let shrink = fn[&m]() { let _ = m[0usize].pop() }
+    for row in m {
+        if 0usize < row.len() { shrink() }
+    }
+}
+"#),
+        ("@soa sort key calls a closure that captured the list", r#"
+fn main() {
+    var ps = List[P].new()
+    let shrink = fn[&ps]() { let _ = ps.pop() }
+    ps.sort_by_key(fn(v: P) -> i64 {
+        shrink()
+        v.a
+    })
+}
+"#),
     ];
     for (name, main) in bad {
         let ast = ks_syntax::parse(&format!("{FOO}{main}")).expect("parse");
@@ -296,12 +383,83 @@ fn main() {
         assert!(err.hint.is_some(), "{name}: E0040 must carry a hint");
     }
 
-    let ok = [
-        ("read-only capture", r#"
+    // Mutation without a capture list has its own errors.
+    let bad_uncaptured = [
+        ("@soa sort key mutates the list", "E0006", r#"
+fn main() {
+    var ps = List[P].new()
+    ps.sort_by_key(fn(v: P) -> i64 {
+        let _ = ps.pop()
+        v.a
+    })
+}
+"#),
+        ("mutating method on a read-only capture", "E0026", r#"
 fn main() {
     var xs = List[i64].new()
-    let look = fn() { let _ = xs.len() }
-    let _ = foo(&xs, 0usize, look)
+    let f = fn() { let _ = xs.pop() }
+    f()
+}
+"#),
+        ("read-only capture passed as inout", "E0026", r#"
+fn main() {
+    var xs = List[i64].new()
+    let f = fn() { shrink_list(&xs) }
+    f()
+}
+"#),
+    ];
+    for (name, code, main) in bad_uncaptured {
+        let ast = ks_syntax::parse(&format!("{FOO}{main}")).expect("parse");
+        let err = ks_sema::check_module(&ast)
+            .expect_err(&format!("`{name}` must be rejected with {code}"));
+        assert_eq!(err.code, code, "{name}: {}", err.message);
+    }
+
+    let ok = [
+        ("read-only capture of a read argument", r#"
+fn main() {
+    var s = S(a: List[i64].new())
+    let look = fn() { let _ = s.a.len() }
+    s.look(look)
+    let xs = List[i64].filled(4usize, 1)
+    let _ = first(xs[0usize..1usize], fn() { let _ = xs.len() })
+    let _ = xs.iter().map(fn(v: i64) -> i64 => v + xs[0usize]).sum()
+}
+"#),
+        ("mutating method and inout through a `&` capture", r#"
+fn main() {
+    var xs = List[i64].new()
+    let f = fn[&xs]() {
+        xs.push(1)
+        shrink_list(&xs)
+        let g = fn[&xs]() { xs.push(2) }
+        g()
+    }
+    f()
+}
+"#),
+        ("iteration with closures that change something else", r#"
+fn main() {
+    var xs = List[i64].filled(4usize, 1)
+    var ys = List[i64].new()
+    let keep = fn[&ys](v: i64) { ys.push(v) }
+    for v in xs { keep(v) }
+    let _ = xs.iter().fold(0, fn[&ys](a: i64, v: i64) -> i64 {
+        ys.push(v)
+        a + v
+    })
+    let _ = first(xs[0usize..1usize], fn[&ys]() { ys.push(1) })
+}
+"#),
+        ("@soa sort key counts its calls", r#"
+fn main() {
+    var ps = List[P].new()
+    var n = 0
+    ps.sort_by_key(fn[&n](v: P) -> i64 {
+        n += 1
+        v.a
+    })
 }
 "#),
         ("`&` capture of another value", r#"

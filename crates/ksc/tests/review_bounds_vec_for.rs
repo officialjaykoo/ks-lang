@@ -457,26 +457,6 @@ fn main() {
 }
 "#,
         ),
-        (
-            "borrowed_row",
-            r#"
-fn main() {
-    var m = List[List[i64]].new()
-    var row0 = List[i64].new()
-    row0.push(123)
-    m.push(move row0)
-    let args = BlockingIo.new().args()
-    let i = args.len() - args.len()
-    let shrink = fn[&m]() { let _ = m[0usize].pop() }
-    for row in m {
-        if i < row.len() {
-            shrink()
-            BlockingIo.new().println(f"{row[i]}".to_string().as_str())
-        }
-    }
-}
-"#,
-        ),
     ];
     let mut failed = Vec::new();
     for (name, src) in cases {

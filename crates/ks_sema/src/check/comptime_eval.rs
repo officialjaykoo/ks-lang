@@ -50,6 +50,8 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
             closure_ref_captures: HashMap::new(),
+            view_roots: HashMap::new(),
+            fn_level: 0,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };
@@ -166,6 +168,8 @@ pub(super) fn eval_comptime_expr(
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
             closure_ref_captures: HashMap::new(),
+            view_roots: HashMap::new(),
+            fn_level: 0,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };
@@ -215,6 +219,8 @@ pub(super) fn eval_comptime_block(
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
             closure_ref_captures: HashMap::new(),
+            view_roots: HashMap::new(),
+            fn_level: 0,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };

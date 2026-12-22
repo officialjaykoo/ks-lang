@@ -307,7 +307,42 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     /// Dispatches `Iter` adapter and consumer methods (`map`, `filter`, `enumerate`, `zip`,
     /// `take`, `skip`, `chain`, `fold`, `sum`, `count`, `any`, `all`, `find`, `collect`).
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::check) fn try_check_iter_method(
+        &mut self,
+        base: &Expr,
+        recv_ty: &Ty,
+        method: &str,
+        type_args: &[TypeArg],
+        args: &[CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<Option<HirExpr>, SemaError> {
+        let res =
+            self.check_iter_method_inner(base, recv_ty, method, type_args, args, expected, span)?;
+        match res {
+            Some(HirExpr {
+                kind: HirExprKind::Call { ref args, .. },
+                ..
+            }) => {
+                self.check_closure_exclusivity(args)?;
+                Ok(res)
+            }
+            // An adapter holds the iterator and the closure in one value.
+            Some(e) => {
+                let arg = [HirArg::Value(e)];
+                self.check_closure_exclusivity(&arg)?;
+                let [HirArg::Value(e)] = arg else {
+                    unreachable!()
+                };
+                Ok(Some(e))
+            }
+            None => Ok(None),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_iter_method_inner(
         &mut self,
         base: &Expr,
         recv_ty: &Ty,

@@ -264,6 +264,44 @@ impl<'a> MonoContext<'a> {
     }
 
     /// Returns true if `ty` is a second-class view, non-escaping closure, or borrowing iterator.
+    /// True if a value of type `ty` can point into storage owned by another value.
+    pub(super) fn ty_holds_view(&self, ty: &Ty) -> bool {
+        self.ty_is_second_class(ty) || self.ty_contains_str(ty, &mut Vec::new())
+    }
+
+    fn ty_contains_str(&self, ty: &Ty, visited: &mut Vec<Ty>) -> bool {
+        match ty {
+            Ty::Str => true,
+            Ty::Struct(_) | Ty::Enum(_) => {
+                if visited.contains(ty) {
+                    return false;
+                }
+                visited.push(ty.clone());
+                match ty {
+                    Ty::Struct(id) => {
+                        self.struct_origin[*id]
+                            .2
+                            .iter()
+                            .any(|t| self.ty_contains_str(t, visited))
+                            || self.structs[*id]
+                                .fields
+                                .iter()
+                                .any(|(_, t)| self.ty_contains_str(t, visited))
+                    }
+                    Ty::Enum(id) => self.enums[*id]
+                        .variants
+                        .iter()
+                        .flat_map(|v| &v.fields)
+                        .any(|(_, t)| self.ty_contains_str(t, visited)),
+                    _ => false,
+                }
+            }
+            Ty::Tuple(es) => es.iter().any(|t| self.ty_contains_str(t, visited)),
+            Ty::Array { elem, .. } => self.ty_contains_str(elem, visited),
+            _ => false,
+        }
+    }
+
     pub(super) fn ty_is_second_class(&self, ty: &Ty) -> bool {
         let mut visited_s = Vec::new();
         let mut visited_e = Vec::new();

@@ -89,7 +89,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<HirExpr, SemaError> {
         use ks_syntax::{AssignOp, BinOp};
         use crate::check::modules::PRELUDE_MOD;
-        use crate::check::moves::{place_root_local, CaptureRoot};
+        use crate::check::moves::place_root_local;
 
         if args.len() != 1 {
             return Err(err(
@@ -174,16 +174,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let list_root = self.capture_root(&list_place);
             for cap in captures {
                 let cap_root = match self.lookup_local(&cap.name) {
-                    Some(id) => Some(CaptureRoot::Local(id)),
-                    None => self
-                        .capture_map
-                        .get(&cap.name)
-                        .map(|cb| CaptureRoot::EnvField(cb.field_idx)),
+                    Some(id) => Some(self.local_root(id)),
+                    None => self.capture_map.get(&cap.name).map(|cb| cb.root),
                 };
                 if cap.mode == ks_syntax::CaptureMode::Inout && cap_root == Some(list_root) {
                     return Err(self.closure_exclusivity_err(
-                        list_root,
+                        &cap.name,
                         "mutated (`&`)",
+                        true,
                         base.span.merge(args[0].span),
                     ));
                 }
@@ -199,7 +197,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.borrowed[param_local] = true;
             self.soa_elem_bindings
                 .insert(param_local, (list_place.clone(), i_local, false));
+            // The key body may not change the list, directly or through another closure.
+            self.borrow_locked[root] += 1;
             let res = self.check_expr(body, None);
+            self.borrow_locked[root] -= 1;
             self.soa_elem_bindings.remove(&param_local);
             self.scopes.pop();
             self.consume_if_non_copy(res?)?

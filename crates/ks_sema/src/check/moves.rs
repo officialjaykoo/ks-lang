@@ -41,6 +41,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.local_decl_region.push(self.region_depth);
         self.local_decl_scope.push(self.scopes.len());
         self.local_region_taint.push(0);
+        // Ids are reused after a rolled-back `match`: drop roots left by the old local.
+        let root = self.local_root(id);
+        self.view_roots.remove(&root);
         if name != "_" {
             self.scopes.last_mut().unwrap().insert(name, id);
         }
@@ -399,11 +402,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(())
     }
 
-    /// Rejects a call where one argument reaches a value by pointer (`&x`, `move x`, or a
-    /// by-reference read) and another argument holds a closure that captured the same value
-    /// by `&`: the callee could mutate it through the closure behind the argument's back.
+    /// Rejects a call that reaches the same value both through an argument and through a
+    /// closure held by an argument (or by the called closure itself):
+    /// - an `inout` or moved value may not be captured by reference at all;
+    /// - a value read by pointer, or borrowed by a view (slice, iterator, `Str`), may not be
+    ///   captured by `&`, since the closure could change or free it under the callee;
+    /// - a value locked by an enclosing loop or `match` may not be captured by `&` either.
     pub(super) fn check_closure_exclusivity(&self, args: &[HirArg]) -> Result<(), SemaError> {
-        if self.closure_ref_captures.values().all(|roots| roots.is_empty()) {
+        if self.closure_ref_captures.values().all(|caps| caps.is_empty()) {
             return Ok(());
         }
         for (ci, carg) in args.iter().enumerate() {
@@ -416,24 +422,44 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if captured.is_empty() {
                 continue;
             }
+            if let Some(cap) = captured
+                .iter()
+                .find(|cap| cap.mutable && self.is_root_locked(cap.root))
+            {
+                return Err(err(
+                    format!(
+                        "exclusivity violation: `{}` is borrowed here and also captured by `&` in a closure this call can run",
+                        cap.name
+                    ),
+                    cspan,
+                ));
+            }
             for (ai, arg) in args.iter().enumerate() {
-                if ai == ci {
-                    continue;
-                }
-                let (root, aspan, how) = match arg {
-                    HirArg::Inout(p) => (self.capture_root(p), p.span, "mutated (`&`)"),
-                    HirArg::Value(e) => match &e.kind {
-                        HirExprKind::MoveLocal(id) => (CaptureRoot::Local(*id), e.span, "moved"),
-                        HirExprKind::MoveField(p) => (self.capture_root(p), e.span, "moved"),
-                        // Scalars are passed by value, so the callee cannot see the mutation.
-                        HirExprKind::Place(p) if p.ty.is_aggregate() => {
-                            (self.capture_root(p), e.span, "read")
-                        }
-                        _ => continue,
-                    },
-                };
-                if captured.contains(&root) {
-                    return Err(self.closure_exclusivity_err(root, how, aspan.merge(cspan)));
+                let (uses, aspan) = self.arg_uses(arg);
+                for (root, access) in uses {
+                    // The closure's own environment is not a second access, but a view stored
+                    // next to it (an iterator adapter) is.
+                    if ai == ci && access != ArgAccess::Borrow {
+                        continue;
+                    }
+                    let exclusive = matches!(access, ArgAccess::Mutate | ArgAccess::Move);
+                    if let Some(cap) = captured
+                        .iter()
+                        .find(|cap| cap.root == root && (cap.mutable || exclusive))
+                    {
+                        let how = match access {
+                            ArgAccess::Mutate => "mutated (`&`)",
+                            ArgAccess::Move => "moved",
+                            ArgAccess::Read => "read",
+                            ArgAccess::Borrow => "borrowed by a view used",
+                        };
+                        return Err(self.closure_exclusivity_err(
+                            &cap.name,
+                            how,
+                            cap.mutable,
+                            aspan.merge(cspan),
+                        ));
+                    }
                 }
             }
         }
@@ -442,52 +468,233 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn closure_exclusivity_err(
         &self,
-        root: CaptureRoot,
+        name: &str,
         how: &str,
+        mutable: bool,
         span: Span,
     ) -> SemaError {
+        let capture = if mutable { "captured by `&`" } else { "read" };
         err(
             format!(
-                "exclusivity violation: `{}` is {how} by this call and also captured by `&` in a closure passed to the same call",
-                self.capture_root_name(root)
+                "exclusivity violation: `{name}` is {how} by this call and also {capture} in a closure this call can run"
             ),
             span,
         )
     }
 
+    /// Every value `arg` lets the callee reach by pointer.
+    fn arg_uses(&self, arg: &HirArg) -> (Vec<(CaptureRoot, ArgAccess)>, Span) {
+        let mut uses = Vec::new();
+        let span = match arg {
+            HirArg::Inout(p) => {
+                uses.push((self.capture_root(p), ArgAccess::Mutate));
+                // `&view[i]` mutates the viewed value; `&view` only advances or replaces the view.
+                let access = if self.mono.ty_holds_view(&p.ty) {
+                    ArgAccess::Borrow
+                } else {
+                    ArgAccess::Mutate
+                };
+                uses.extend(self.place_view_roots(p).iter().map(|r| (*r, access)));
+                p.span
+            }
+            HirArg::Value(e) => {
+                match &e.kind {
+                    HirExprKind::MoveLocal(id) => uses.push((self.local_root(*id), ArgAccess::Move)),
+                    HirExprKind::MoveField(p) => uses.push((self.capture_root(p), ArgAccess::Move)),
+                    // Scalars are passed by value, so the callee cannot see the mutation.
+                    HirExprKind::Place(p) if p.ty.is_aggregate() => {
+                        uses.push((self.capture_root(p), ArgAccess::Read));
+                        uses.extend(self.place_view_roots(p).iter().map(|r| (*r, ArgAccess::Borrow)));
+                    }
+                    _ => {}
+                }
+                uses.extend(self.expr_view_roots(e).into_iter().map(|r| (r, ArgAccess::Borrow)));
+                e.span
+            }
+        };
+        (uses, span)
+    }
+
+    /// Rejects `inout` use of a value the enclosing closure captured without `&`.
+    pub(super) fn check_captured_mutable(
+        &self,
+        place: &HirPlace,
+        span: Span,
+    ) -> Result<(), SemaError> {
+        if self.capture_map.is_empty()
+            || place_root_local(place) != 0
+            || self.place_is_mutable(place)
+        {
+            return Ok(());
+        }
+        let root = self.capture_root(place);
+        let name = self
+            .capture_map
+            .iter()
+            .find(|(_, cb)| cb.root == root)
+            .map_or("_", |(name, _)| name);
+        let mut e = err(
+            format!("cannot mutate `{name}` in a closure that captured it read-only"),
+            span,
+        );
+        e.hint = Some(format!("capture it by `&`: `fn[&{name}](...)`"));
+        Err(e)
+    }
+
+    pub(super) fn local_root(&self, id: usize) -> CaptureRoot {
+        CaptureRoot::Local {
+            level: self.fn_level,
+            id,
+        }
+    }
+
     pub(super) fn capture_root(&self, place: &HirPlace) -> CaptureRoot {
         match &place.kind {
-            HirPlaceKind::Local(id) => CaptureRoot::Local(*id),
-            HirPlaceKind::Field { base, field_idx }
-                if matches!(base.kind, HirPlaceKind::Local(0)) && !self.capture_map.is_empty() =>
-            {
-                CaptureRoot::EnvField(*field_idx)
+            HirPlaceKind::Local(id) => self.local_root(*id),
+            HirPlaceKind::Field { base, field_idx } => {
+                if matches!(base.kind, HirPlaceKind::Local(0))
+                    && let Some(cb) = self
+                        .capture_map
+                        .values()
+                        .find(|cb| cb.field_idx == *field_idx)
+                {
+                    return cb.root;
+                }
+                self.capture_root(base)
             }
-            HirPlaceKind::Field { base, .. }
-            | HirPlaceKind::TupleIndex { base, .. }
+            HirPlaceKind::TupleIndex { base, .. }
             | HirPlaceKind::Index { base, .. }
             | HirPlaceKind::DerefCapture(base) => self.capture_root(base),
         }
     }
 
-    fn capture_root_name(&self, root: CaptureRoot) -> &str {
+    fn is_root_locked(&self, root: CaptureRoot) -> bool {
         match root {
-            CaptureRoot::Local(id) => &self.locals[id].name,
-            CaptureRoot::EnvField(fi) => self
-                .capture_map
-                .iter()
-                .find(|(_, cb)| cb.field_idx == fi)
-                .map_or("_", |(name, _)| name),
+            CaptureRoot::Local { level, id } if level == self.fn_level => self.borrow_locked[id] > 0,
+            // Borrowing any captured value locks the whole environment (local 0).
+            _ => {
+                self.borrow_locked.first().is_some_and(|n| *n > 0)
+                    && self.capture_map.values().any(|cb| cb.root == root)
+            }
         }
     }
 
-    /// Collects the `&` captures of every closure stored in a value of type `ty`, including
+    pub(super) fn add_view_roots(&mut self, local_id: usize, roots: Vec<CaptureRoot>) {
+        if !roots.is_empty() {
+            let key = self.local_root(local_id);
+            self.view_roots.entry(key).or_default().extend(roots);
+        }
+    }
+
+    fn place_view_roots(&self, place: &HirPlace) -> &[CaptureRoot] {
+        self.view_roots
+            .get(&self.capture_root(place))
+            .map_or(&[], |v| v.as_slice())
+    }
+
+    /// Values whose storage a view into `place` would point at.
+    fn place_storage_roots(&self, place: &HirPlace, out: &mut Vec<CaptureRoot>) {
+        out.extend(self.place_view_roots(place));
+        let mut cur = place;
+        loop {
+            // Past a slice, the storage belongs to the values the slice borrows from.
+            if matches!(cur.ty, Ty::Slice(_) | Ty::SliceMut(_) | Ty::Str) {
+                return;
+            }
+            match &cur.kind {
+                HirPlaceKind::Local(_) => break,
+                HirPlaceKind::Field { base, .. }
+                | HirPlaceKind::TupleIndex { base, .. }
+                | HirPlaceKind::Index { base, .. }
+                | HirPlaceKind::DerefCapture(base) => cur = base,
+            }
+        }
+        out.push(self.capture_root(place));
+    }
+
+    /// Values that the views held by `expr` borrow from.
+    pub(super) fn expr_view_roots(&self, expr: &HirExpr) -> Vec<CaptureRoot> {
+        let mut out = Vec::new();
+        self.collect_view_roots(expr, &mut out);
+        out
+    }
+
+    fn collect_view_roots(&self, expr: &HirExpr, out: &mut Vec<CaptureRoot>) {
+        if !self.mono.ty_holds_view(&expr.ty) {
+            return;
+        }
+        match &expr.kind {
+            HirExprKind::Place(p) | HirExprKind::MoveField(p) => out.extend(self.place_view_roots(p)),
+            HirExprKind::MoveLocal(id) | HirExprKind::AddrOfLocal(id) => {
+                out.extend(self.view_roots.get(&self.local_root(*id)).into_iter().flatten());
+            }
+            HirExprKind::Slice { base, .. } => self.collect_borrowed_operand(base, out),
+            HirExprKind::Call { args, .. } => {
+                for a in args {
+                    match a {
+                        HirArg::Value(e) => self.collect_borrowed_operand(e, out),
+                        HirArg::Inout(p) => self.place_storage_roots(p, out),
+                    }
+                }
+            }
+            HirExprKind::CallBoxedFn { args, .. } => {
+                for a in args {
+                    self.collect_borrowed_operand(a, out);
+                }
+            }
+            HirExprKind::ClosureLit { fields, .. }
+            | HirExprKind::StructLit { fields, .. }
+            | HirExprKind::EnumLit { fields, .. }
+            | HirExprKind::TupleLit(fields)
+            | HirExprKind::ArrayLit(fields) => {
+                for f in fields {
+                    self.collect_view_roots(f, out);
+                }
+            }
+            HirExprKind::TupleIndex { base, .. }
+            | HirExprKind::Try { expr: base, .. }
+            | HirExprKind::ArrayFilled { value: base, .. }
+            | HirExprKind::Cast { expr: base, .. } => self.collect_view_roots(base, out),
+            HirExprKind::Block(b) | HirExprKind::Relaxed(b) => {
+                if let Some(tail) = &b.tail {
+                    self.collect_view_roots(tail, out);
+                }
+            }
+            HirExprKind::If {
+                then_block,
+                else_branch,
+                ..
+            } => {
+                if let Some(tail) = &then_block.tail {
+                    self.collect_view_roots(tail, out);
+                }
+                if let Some(eb) = else_branch {
+                    self.collect_view_roots(eb, out);
+                }
+            }
+            HirExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    self.collect_view_roots(&arm.body, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `expr` is an operand a view is made from: owned places lend their own storage.
+    fn collect_borrowed_operand(&self, expr: &HirExpr, out: &mut Vec<CaptureRoot>) {
+        match &expr.kind {
+            HirExprKind::Place(p) if p.ty.is_aggregate() => self.place_storage_roots(p, out),
+            _ => self.collect_view_roots(expr, out),
+        }
+    }
+    /// Collects the by-reference captures of every closure stored in a value of type `ty`, including
     /// closures held by structs, tuples, iterator adapters, or captured by other closures.
-    fn collect_ty_ref_captures(
-        &self,
+    fn collect_ty_ref_captures<'c>(
+        &'c self,
         ty: &Ty,
         visited: &mut HashSet<Ty>,
-        out: &mut Vec<CaptureRoot>,
+        out: &mut Vec<&'c RefCapture>,
     ) {
         match ty {
             Ty::Closure(cid) => {
@@ -529,14 +736,30 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 }
 
-/// A value a closure can capture: a local of the current function or, inside a closure body,
-/// a field of that closure's own environment.
+/// A value a closure can capture, named the same way in every nested closure body: a local of
+/// the function or closure at nesting depth `level`, or a value that closure owns in its own
+/// environment (a copied or moved capture).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum CaptureRoot {
-    Local(usize),
-    EnvField(usize),
+    Local { level: usize, id: usize },
+    EnvField { level: usize, field: usize },
 }
 
+/// One by-reference capture of a closure.
+#[derive(Debug, Clone)]
+pub(super) struct RefCapture {
+    pub(super) root: CaptureRoot,
+    pub(super) name: String,
+    pub(super) mutable: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArgAccess {
+    Mutate,
+    Move,
+    Read,
+    Borrow,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PlaceStep {
     Field(String),

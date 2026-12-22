@@ -8,7 +8,7 @@ use ks_syntax::{
 use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
-use super::moves::{place_root_local, CaptureRoot};
+use super::moves::{place_root_local, CaptureRoot, RefCapture};
 use super::{err, FnChecker, FnSig, SemaError};
 
 #[derive(Debug, Clone)]
@@ -19,6 +19,8 @@ pub(super) struct CaptureBinding {
     pub(super) mutable: bool,
     pub(super) decl_region: usize,
     pub(super) region_taint: usize,
+    /// The outer value for a by-reference capture, or this closure's own field for a copy/move.
+    pub(super) root: CaptureRoot,
 }
 
 enum CaptureKind {
@@ -224,21 +226,38 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut init_exprs: Vec<HirExpr> = Vec::new();
         let mut capture_map: HashMap<String, CaptureBinding> = HashMap::new();
         let mut is_non_escaping = false;
-        let mut ref_captures: Vec<CaptureRoot> = Vec::new();
-        let mut field_of_root: HashMap<CaptureRoot, usize> = HashMap::new();
+        let mut ref_captures: Vec<RefCapture> = Vec::new();
+        let mut child_view_roots = self.view_roots.clone();
 
         for (field_idx, (name, src, var_ty, kind, cspan)) in cap_specs.into_iter().enumerate() {
             if self.mono.ty_is_second_class(&var_ty) {
                 is_non_escaping = true;
             }
-            let cap_root = match &src {
-                CapSource::Local(outer_id) => CaptureRoot::Local(*outer_id),
-                CapSource::Parent(pcb) => CaptureRoot::EnvField(pcb.field_idx),
+            let src_root = match &src {
+                CapSource::Local(outer_id) => self.local_root(*outer_id),
+                CapSource::Parent(pcb) => pcb.root,
             };
-            field_of_root.insert(cap_root, field_idx);
-            if matches!(kind, CaptureKind::Inout) {
-                ref_captures.push(cap_root);
-            }
+            let root = match kind {
+                CaptureKind::Inout | CaptureKind::LetRef => {
+                    ref_captures.push(RefCapture {
+                        root: src_root,
+                        name: name.clone(),
+                        mutable: matches!(kind, CaptureKind::Inout),
+                    });
+                    src_root
+                }
+                CaptureKind::LetCopy | CaptureKind::Move => {
+                    let own = CaptureRoot::EnvField {
+                        level: self.fn_level + 1,
+                        field: field_idx,
+                    };
+                    match self.view_roots.get(&src_root) {
+                        Some(views) => child_view_roots.insert(own, views.clone()),
+                        None => child_view_roots.remove(&own),
+                    };
+                    own
+                }
+            };
             match (src, kind) {
                 (CapSource::Local(outer_id), CaptureKind::Inout) => {
                     is_non_escaping = true;
@@ -261,6 +280,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: true,
                             decl_region: self.local_decl_region[outer_id],
                             region_taint: self.local_region_taint[outer_id],
+                            root,
                         },
                     );
                 }
@@ -297,6 +317,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: true,
                             decl_region: pcb.decl_region,
                             region_taint: pcb.region_taint,
+                            root,
                         },
                     );
                 }
@@ -321,6 +342,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: false,
                             decl_region: self.local_decl_region[outer_id],
                             region_taint: self.local_region_taint[outer_id],
+                            root,
                         },
                     );
                 }
@@ -357,6 +379,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: false,
                             decl_region: pcb.decl_region,
                             region_taint: pcb.region_taint,
+                            root,
                         },
                     );
                 }
@@ -382,6 +405,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: false,
                             decl_region: self.local_decl_region[outer_id],
                             region_taint: self.local_region_taint[outer_id],
+                            root,
                         },
                     );
                 }
@@ -414,6 +438,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: false,
                             decl_region: pcb.decl_region,
                             region_taint: pcb.region_taint,
+                            root,
                         },
                     );
                 }
@@ -434,6 +459,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: true,
                             decl_region: self.local_decl_region[outer_id],
                             region_taint: self.local_region_taint[outer_id],
+                            root,
                         },
                     );
                 }
@@ -488,19 +514,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             is_non_escaping,
         });
 
-        // Inside the body, an outer value is named by its environment field: translate the
-        // `&` captures of the closures already in scope, since the body may capture those too.
-        let child_ref_captures = self
-            .closure_ref_captures
-            .iter()
-            .map(|(cid, roots)| {
-                let fields = roots
-                    .iter()
-                    .filter_map(|r| field_of_root.get(r).map(|fi| CaptureRoot::EnvField(*fi)))
-                    .collect();
-                (*cid, fields)
-            })
-            .collect();
+        // The body may call closures already in scope, so it needs their captures too.
+        let child_ref_captures = self.closure_ref_captures.clone();
         self.closure_ref_captures.insert(closure_id, ref_captures);
 
         // 5. Type-check the closure body in a child FnChecker.
@@ -526,6 +541,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             scopes: vec![HashMap::new()],
             capture_map,
             closure_ref_captures: child_ref_captures,
+            view_roots: child_view_roots,
+            fn_level: self.fn_level + 1,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };
