@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ks_syntax::{CallArg, Expr, FnDef, Span, TypeArg, TypeExprKind};
+use ks_syntax::{CallArg, Expr, ExprKind, FnDef, GenericParam, Span, TypeArg, TypeExpr, TypeExprKind};
 
 use crate::hir::*;
 
@@ -88,25 +88,11 @@ impl<'a> MonoContext<'a> {
         target_ty: &Ty,
         target_args: Vec<Ty>,
         method_name: &str,
+        method_args: Vec<Ty>,
         param_overrides: Vec<(usize, Ty)>,
         span: Span,
     ) -> Result<Option<(usize, bool)>, SemaError> {
-        let Some(impls) = self.impl_defs.get(target_key).cloned() else {
-            return Ok(None);
-        };
-        let mut found = None;
-        for (impl_mod, imp) in impls {
-            if let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name) {
-                let visible = is_visible(from_mod, impl_mod, m.is_pub);
-                if visible || found.is_none() {
-                    found = Some((impl_mod, imp, m));
-                }
-                if visible {
-                    break;
-                }
-            }
-        }
-        let Some((impl_mod, imp, m)) = found else {
+        let Some((impl_mod, imp, m)) = self.inherent_method(from_mod, target_key, method_name) else {
             return Ok(None);
         };
         if !is_visible(from_mod, impl_mod, m.is_pub) {
@@ -121,6 +107,7 @@ impl<'a> MonoContext<'a> {
         }
         let has_self = m.def.params.first().is_some_and(|p| p.is_self);
         let mut all_args = target_args.clone();
+        all_args.extend(method_args.iter().cloned());
         for (_, ty) in &param_overrides {
             all_args.push(ty.clone());
         }
@@ -139,41 +126,8 @@ impl<'a> MonoContext<'a> {
         for (gp, ty) in imp.generics.iter().zip(target_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
-        // Infer method-level generic parameters (e.g. `R` in `fn read_with[R](self, f: fn(T) -> R) -> R`)
-        // from concrete closure/fn-item return types in `param_overrides`.
-        if !m.def.generics.is_empty() {
-            for (idx, ov_ty) in &param_overrides {
-                if let Some(p) = m.def.params.get(*idx)
-                    && let ks_syntax::TypeExprKind::Fn { ret, .. } = &p.ty.kind
-                    && let ks_syntax::TypeExprKind::Named {
-                        qualifier: None,
-                        name: gname,
-                        args,
-                    } = &ret.kind
-                    && args.is_empty()
-                    && m.def.generics.iter().any(|gp| gp.name == *gname)
-                {
-                    let concrete_ret = match ov_ty {
-                        Ty::Closure(cid) => Some(self.closures[*cid].ret_ty.clone()),
-                        Ty::FnItem(fid) => Some(self.fn_sigs[*fid].ret_ty.clone()),
-                        Ty::BoxedFn { ret, .. } => Some((**ret).clone()),
-                        _ => None,
-                    };
-                    if let Some(rt) = concrete_ret {
-                        subst.insert(gname.clone(), rt);
-                    }
-                }
-            }
-            let mut m_args = Vec::with_capacity(m.def.generics.len());
-            for gp in &m.def.generics {
-                if let Some(ty) = subst.get(&gp.name) {
-                    m_args.push(ty.clone());
-                }
-            }
-            if m_args.len() == m.def.generics.len() {
-                self.check_trait_bounds(impl_mod, &m.def.generics, &m_args, span)?;
-            }
-        }
+        self.check_trait_bounds(impl_mod, &m.def.generics, &method_args, span)?;
+        subst.extend(m.def.generics.iter().map(|g| g.name.clone()).zip(method_args));
         let mut params = Vec::with_capacity(m.def.params.len());
         for (i, p) in m.def.params.iter().enumerate() {
             let ty = if let Some((_, ov)) = param_overrides.iter().find(|(idx, _)| *idx == i) {
@@ -213,31 +167,80 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         &mut self,
         def_mod: usize,
         def: &FnDef,
-        def_subst: &HashMap<String, Ty>,
+        def_subst: &mut HashMap<String, Ty>,
         args: &[CallArg],
         param_offset: usize,
     ) -> Result<(Vec<(usize, Ty)>, HashMap<usize, HirExpr>), SemaError> {
         let mut overrides = Vec::new();
         let mut prechecked = HashMap::new();
         for (arg_i, p) in def.params[param_offset..].iter().enumerate() {
-            if matches!(p.ty.kind, TypeExprKind::Fn { .. }) {
-                let expected_sig = if def.generics.is_empty() {
-                    Some(self.mono.resolve_type(def_mod, &p.ty, def_subst)?)
-                } else {
-                    self.mono.resolve_type(def_mod, &p.ty, def_subst).ok()
-                };
-                if let Some(arg) = args.get(arg_i) {
-                    let checked = self.check_expr(&arg.expr, expected_sig.as_ref())?;
-                    let checked = self.consume_if_non_copy(checked)?;
-                    if let Some(ref exp) = expected_sig {
-                        self.verify_callable_matches(&checked.ty, exp, arg.span)?;
-                    }
-                    overrides.push((param_offset + arg_i, checked.ty.clone()));
-                    prechecked.insert(arg_i, checked);
-                }
+            let TypeExprKind::Fn { params, ret } = &p.ty.kind else {
+                continue;
+            };
+            let Some(arg) = args.get(arg_i) else {
+                continue;
+            };
+            let checked = self.check_callable_arg(def_mod, params, ret, &arg.expr, def_subst)?;
+            let checked = self.consume_if_non_copy(checked)?;
+            self.infer_from_callable(&def.generics, params, ret, &checked.ty, def_subst);
+            // A type still unknown here is reported by the caller.
+            if let Ok(expected) = self.mono.resolve_type(def_mod, &p.ty, def_subst) {
+                self.verify_callable_matches(&checked.ty, &expected, arg.span)?;
             }
+            overrides.push((param_offset + arg_i, checked.ty.clone()));
+            prechecked.insert(arg_i, checked);
         }
         Ok((overrides, prechecked))
+    }
+
+    /// Checks an argument for a parameter `fn(params) -> ret`. A closure takes the types it does not
+    /// write from there, as far as `subst` knows them.
+    pub(in crate::check) fn check_callable_arg(
+        &mut self,
+        def_mod: usize,
+        params: &[TypeExpr],
+        ret: &TypeExpr,
+        arg: &Expr,
+        subst: &HashMap<String, Ty>,
+    ) -> Result<HirExpr, SemaError> {
+        let hints: Result<Vec<Ty>, _> = params.iter().map(|p| self.mono.resolve_type(def_mod, p, subst)).collect();
+        let ret = self.mono.resolve_type(def_mod, ret, subst).ok();
+        match (hints, ret, &arg.kind) {
+            (Ok(params), Some(ret), _) => {
+                self.check_expr(arg, Some(&Ty::FnSig { params, ret: Box::new(ret) }))
+            }
+            (Ok(hints), None, ExprKind::Closure { captures, params, ret_ty, body }) => self
+                .check_closure_with_param_hints(captures, params, ret_ty.as_ref(), body, &hints, None, arg.span),
+            _ => self.check_expr(arg, None),
+        }
+    }
+
+    /// Adds to `known` the type parameters that a callable of type `actual`, passed for
+    /// `fn(params) -> ret`, settles.
+    pub(in crate::check) fn infer_from_callable(
+        &self,
+        generics: &[GenericParam],
+        params: &[TypeExpr],
+        ret: &TypeExpr,
+        actual: &Ty,
+        known: &mut HashMap<String, Ty>,
+    ) {
+        let (act_params, act_ret) = match actual {
+            Ty::Closure(id) => {
+                let c = &self.mono.closures[*id];
+                (c.params.clone(), c.ret_ty.clone())
+            }
+            Ty::FnItem(id) => {
+                let sig = &self.mono.fn_sigs[*id];
+                (sig.params.iter().map(|(_, ty)| ty.clone()).collect(), sig.ret_ty.clone())
+            }
+            Ty::BoxedFn { params, ret } | Ty::FnSig { params, ret } => (params.clone(), (**ret).clone()),
+            _ => return,
+        };
+        let names: Vec<String> = generics.iter().map(|g| g.name.clone()).collect();
+        for (pat, ty) in params.iter().zip(&act_params).chain([(ret, &act_ret)]) {
+            self.mono.unify_type_expr(pat, ty, &names, known);
+        }
     }
 
     pub(in crate::check) fn verify_callable_matches(

@@ -223,7 +223,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let is_soa_mut_write = matches!(soa_root_mut, Some((_, true)));
                 let is_plain_assign = !is_soa_mut_write && *op == AssignOp::Assign;
                 let is_direct_reinit = is_plain_assign && matches!(target.kind, ExprKind::Ident(_));
-                let is_field_reinit = is_plain_assign && matches!(target.kind, ExprKind::Field { .. });
+                let is_field_reinit =
+                    is_plain_assign && matches!(target.kind, ExprKind::Field { .. } | ExprKind::TupleIndex { .. });
                 let place = self.check_place_inner(target, !(is_direct_reinit || is_field_reinit))?;
                 self.check_place_writable(&place, target.span)?;
                 let root = place_root_local(&place);

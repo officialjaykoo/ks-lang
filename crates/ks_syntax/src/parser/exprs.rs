@@ -992,7 +992,7 @@ impl Parser {
                     match self.parse_type_arg_list() {
                         Ok((parsed_args, rbracket_span)) => {
                             let followed_by_call = matches!(self.peek().kind, TokenKind::LParen);
-                            if is_pascal || followed_by_call {
+                            if (is_pascal && !self.is_table_index(&name, &parsed_args)) || followed_by_call {
                                 type_args = parsed_args;
                                 end = rbracket_span;
                             } else {
@@ -1136,7 +1136,11 @@ impl Parser {
             _ => Err(ParseError {
                 code: "E0002",
                 message: format!("expected expression, found `{:?}`", tok.kind),
-                hint: None,
+                hint: matches!(
+                    tok.kind,
+                    TokenKind::Plus | TokenKind::Slash | TokenKind::Percent | TokenKind::AndAnd | TokenKind::EqEq
+                )
+                .then(|| "to go on with an expression on the next line, end the line before it with the operator".into()),
                 span: tok.span,
                 fixes: Vec::new(),
             }),

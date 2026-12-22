@@ -98,13 +98,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut out = self.locals[local_id].name.clone();
         let mut cur_ty = &self.locals[local_id].ty;
         for &fi in path {
-            if let Ty::Struct(sid) = cur_ty {
-                let (fname, fty) = &self.mono.structs[*sid].fields[fi];
-                out.push('.');
-                out.push_str(fname);
-                cur_ty = fty;
-            } else {
-                break;
+            out.push('.');
+            match cur_ty {
+                Ty::Struct(sid) => {
+                    let (fname, fty) = &self.mono.structs[*sid].fields[fi];
+                    out.push_str(fname);
+                    cur_ty = fty;
+                }
+                Ty::Tuple(elems) => {
+                    out.push_str(&fi.to_string());
+                    cur_ty = &elems[fi];
+                }
+                _ => unreachable!("a path goes through structs and tuples"),
             }
         }
         out
@@ -117,7 +122,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<(), SemaError> {
         let mut cur = match &place.kind {
-            HirPlaceKind::Field { base, .. } => base.as_ref(),
+            HirPlaceKind::Field { base, .. } | HirPlaceKind::TupleIndex { base, .. } => base.as_ref(),
             _ => return Ok(()),
         };
         loop {
@@ -133,7 +138,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ));
             }
             match &cur.kind {
-                HirPlaceKind::Field { base, .. } => cur = base.as_ref(),
+                HirPlaceKind::Field { base, .. } | HirPlaceKind::TupleIndex { base, .. } => cur = base.as_ref(),
                 _ => return Ok(()),
             }
         }
@@ -481,8 +486,8 @@ pub(super) fn place_root_local(place: &HirPlace) -> usize {
     place.root_local()
 }
 
-/// If `place` is a non-empty chain of struct `Field` projections rooted at `Local(root)`
-/// (with no `Index`, `TupleIndex`, or `DerefCapture`), returns `Some((root, field_indices))`.
+/// If `place` is a non-empty chain of struct and tuple fields of `Local(root)`
+/// (with no `Index` or `DerefCapture`), returns `Some((root, field_indices))`.
 pub(super) fn extract_field_path(place: &HirPlace) -> Option<(usize, Vec<usize>)> {
     let mut path = Vec::new();
     let mut cur = place;
@@ -495,12 +500,11 @@ pub(super) fn extract_field_path(place: &HirPlace) -> Option<(usize, Vec<usize>)
                 path.reverse();
                 return Some((*id, path));
             }
-            HirPlaceKind::Field { base, field_idx } => {
-                path.push(*field_idx);
+            HirPlaceKind::Field { base, field_idx: index } | HirPlaceKind::TupleIndex { base, index } => {
+                path.push(*index);
                 cur = base;
             }
-            HirPlaceKind::TupleIndex { .. }
-            | HirPlaceKind::Index { .. }
+            HirPlaceKind::Index { .. }
             | HirPlaceKind::DerefCapture(_)
             | HirPlaceKind::Call { .. } => return None,
         }
@@ -508,7 +512,7 @@ pub(super) fn extract_field_path(place: &HirPlace) -> Option<(usize, Vec<usize>)
 }
 
 /// Walks `place` down to its root `Local(root)` (returning `None` for captured places) and
-/// returns the leading chain of struct `Field` indices from `root` before any `Index`/`TupleIndex`.
+/// returns the leading chain of struct and tuple field indices from `root` before any `Index`.
 pub(super) fn extract_place_field_prefix(place: &HirPlace) -> Option<(usize, Vec<usize>)> {
     enum Step {
         Field(usize),
@@ -519,11 +523,11 @@ pub(super) fn extract_place_field_prefix(place: &HirPlace) -> Option<(usize, Vec
     let root = loop {
         match &cur.kind {
             HirPlaceKind::Local(id) => break *id,
-            HirPlaceKind::Field { base, field_idx } => {
-                rev_steps.push(Step::Field(*field_idx));
+            HirPlaceKind::Field { base, field_idx: index } | HirPlaceKind::TupleIndex { base, index } => {
+                rev_steps.push(Step::Field(*index));
                 cur = base;
             }
-            HirPlaceKind::TupleIndex { base, .. } | HirPlaceKind::Index { base, .. } => {
+            HirPlaceKind::Index { base, .. } => {
                 rev_steps.push(Step::Other);
                 cur = base;
             }

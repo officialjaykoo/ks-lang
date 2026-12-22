@@ -5,6 +5,7 @@ use ks_syntax::{CallArg, Expr, FieldInit, Span, TypeArg};
 use crate::hir::*;
 
 use super::modules::{ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
+use super::methods::type_args_in_order;
 use super::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
@@ -436,31 +437,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         } else if imp.generics.is_empty() {
             Vec::new()
         } else {
-            let gnames: Vec<String> = imp.generics.iter().map(|g| g.name.clone()).collect();
-            let mut inferred = HashMap::new();
-            if let (Some(exp), Some(ret_pat)) = (expected, &m.def.ret_ty) {
-                self.mono
-                    .unify_type_expr(ret_pat, exp, &gnames, &mut inferred);
-            }
-            for (arg, param) in args.iter().zip(m.def.params.iter()) {
-                let hint = self.mono.resolve_type(impl_mod, &param.ty, &inferred).ok();
-                let aty = self.peek_expr_type_with_hint(&arg.expr, hint.as_ref())?;
-                self.mono
-                    .unify_type_expr(&param.ty, &aty, &gnames, &mut inferred);
-            }
-            let mut out = Vec::with_capacity(gnames.len());
-            for gp in &gnames {
-                let ty = inferred.remove(gp).ok_or_else(|| {
+            let inferred =
+                self.infer_type_args(impl_mod, &imp.generics, HashMap::new(), &m.def.params, &m.def.ret_ty, args, expected)?;
+            let find = |g: &ks_syntax::GenericParam| {
+                inferred.get(&g.name).cloned().ok_or_else(|| {
+                    let g = &g.name;
                     err(
-                        format!(
-                            "cannot infer type parameter `{gp}` for `{tname}.{method}`; specify `{tname}[T].{method}(...)`"
-                        ),
+                        format!("cannot infer type parameter `{g}` for `{tname}.{method}`; specify `{tname}[T].{method}(...)`"),
                         span,
                     )
-                })?;
-                out.push(ty);
-            }
-            out
+                })
+            };
+            imp.generics.iter().map(find).collect::<Result<Vec<_>, _>>()?
         };
         let target_ty = if self.mono.type_defs.contains_key(&(tmod, tname.to_string())) {
             Ty::Struct(
@@ -473,13 +461,22 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     .instantiate_enum(tmod, tname, target_args.clone(), span)?,
             )
         };
+        let method_args = if m.def.generics.is_empty() {
+            Vec::new()
+        } else {
+            let mut known = HashMap::from([("Self".to_string(), target_ty.clone())]);
+            known.extend(imp.generics.iter().map(|g| g.name.clone()).zip(target_args.iter().cloned()));
+            let inferred =
+                self.infer_type_args(impl_mod, &m.def.generics, known, &m.def.params, &m.def.ret_ty, args, expected)?;
+            type_args_in_order(&m.def.generics, &inferred, method, &format!("{tname}.{method}"), span)?
+        };
         let Some((fid, false)) = self.mono.instantiate_inherent_method(
             self.mod_id,
             &tk,
             &target_ty,
             target_args,
             method,
-            Vec::new(),
+            method_args,
             span,
         )?
         else {

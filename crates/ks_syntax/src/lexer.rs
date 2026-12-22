@@ -462,6 +462,20 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             continue;
         }
 
+        // `t.1.0` is two tuple fields, not the float `1.0`.
+        if let RawToken::FloatLit(text) = &raw
+            && out.last().is_some_and(|t| t.kind == TokenKind::Dot)
+            && let Some((first, second)) = text.split_once('.')
+            && text.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        {
+            let dot = range.start + first.len();
+            let (left, right) = (Span::new(range.start, dot), Span::new(dot + 1, range.end));
+            out.push(Token { kind: parse_int_lit(first, left)?, span: left });
+            out.push(Token { kind: TokenKind::Dot, span: Span::new(dot, dot + 1) });
+            out.push(Token { kind: parse_int_lit(second, right)?, span: right });
+            continue;
+        }
+
         let kind = match raw {
             RawToken::Newline => unreachable!(),
             RawToken::Fn => TokenKind::Fn,

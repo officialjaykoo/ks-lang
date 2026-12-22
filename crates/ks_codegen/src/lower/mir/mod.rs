@@ -589,6 +589,7 @@ fn mir_operand_ty(op: &Operand) -> &Ty {
             MirConst::Bool(_) => &Ty::Bool,
             MirConst::Char(_) => &Ty::Char,
             MirConst::Str(_) => &Ty::Str,
+            MirConst::Aggregate { ty, .. } => ty,
             MirConst::Unit => &Ty::Unit,
             MirConst::FnItem(_) | MirConst::CFnPtr(_) => &Ty::Unit,
         },

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ks_syntax::{Applicability, BinOp, Fix, GenericParam, ImplDef, Span, TypeArg, TypeExprKind};
+use ks_syntax::{Applicability, BinOp, Fix, GenericParam, ImplDef, Param, Span, TypeArg, TypeExpr, TypeExprKind};
 
 use crate::hir::{LangItem, Ty};
 
@@ -848,24 +848,10 @@ impl<'a> MonoContext<'a> {
         &mut self,
         recv_ty: &Ty,
         method_name: &str,
+        method_args: Vec<Ty>,
         span: Span,
     ) -> Result<Option<(usize, bool)>, SemaError> {
-        let Some(tk) = TargetKey::from_ty(recv_ty, self) else {
-            return Ok(None);
-        };
-        let mut matches: Vec<(usize, String)> = self
-            .trait_impls
-            .keys()
-            .filter_map(|(tkey, target_k)| {
-                if *target_k == tk {
-                    let (_, tdef) = self.trait_defs[tkey];
-                    if tdef.methods.iter().any(|m| m.name == method_name) {
-                        return Some(tkey.clone());
-                    }
-                }
-                None
-            })
-            .collect();
+        let mut matches = self.traits_with_method(recv_ty, method_name);
         if matches.is_empty() {
             return Ok(None);
         }
@@ -881,7 +867,48 @@ impl<'a> MonoContext<'a> {
                 span,
             ));
         }
-        self.instantiate_trait_method(&matches[0], recv_ty, method_name, Vec::new(), span)
+        self.instantiate_trait_method(&matches[0], recv_ty, method_name, method_args, span)
+    }
+
+    /// The traits that `ty` implements and that have the method.
+    fn traits_with_method(&self, ty: &Ty, method_name: &str) -> Vec<(usize, String)> {
+        let Some(tk) = TargetKey::from_ty(ty, self) else {
+            return Vec::new();
+        };
+        let has_it = |key: &(usize, String)| self.trait_defs[key].1.methods.iter().any(|m| m.name == method_name);
+        (self.trait_impls.keys())
+            .filter(|(key, target)| *target == tk && has_it(key))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// Module, type parameters, parameters and return type of the method that `x.method_name()`
+    /// calls on an `x` of type `ty`, and the types of the names from around it.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn method_signature(
+        &self,
+        from_mod: usize,
+        ty: &Ty,
+        method_name: &str,
+    ) -> Option<(usize, &'a [GenericParam], &'a [Param], &'a Option<TypeExpr>, HashMap<String, Ty>)> {
+        let tk = TargetKey::from_ty(ty, self)?;
+        let known = |imp: &ImplDef| {
+            let mut known = HashMap::from([("Self".to_string(), ty.clone())]);
+            known.extend(imp.generics.iter().map(|g| g.name.clone()).zip(self.target_type_args(ty)));
+            known
+        };
+        if let Some((module, imp, m)) = self.inherent_method(from_mod, &tk, method_name) {
+            return Some((module, &m.def.generics, &m.def.params, &m.def.ret_ty, known(imp)));
+        }
+        let [key] = &self.traits_with_method(ty, method_name)[..] else {
+            return None;
+        };
+        let &(module, imp) = self.trait_impls.get(&(key.clone(), tk))?;
+        if let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name) {
+            return Some((module, &m.def.generics, &m.def.params, &m.def.ret_ty, known(imp)));
+        }
+        let tm = self.trait_defs[key].1.methods.iter().find(|m| m.name == method_name)?;
+        Some((key.0, &tm.generics, &tm.params, &tm.ret_ty, known(imp)))
     }
 }
 

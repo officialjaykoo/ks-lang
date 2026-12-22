@@ -6,7 +6,9 @@ mod soa;
 mod sync;
 use std::collections::HashMap;
 
-use ks_syntax::{ArgMark, CallArg, Expr, ExprKind, FieldInit, ParamConv, Span, TypeArg};
+use ks_syntax::{
+    ArgMark, CallArg, Expr, ExprKind, FieldInit, GenericParam, Param, ParamConv, Span, TypeArg, TypeExpr, TypeExprKind,
+};
 
 use crate::hir::*;
 
@@ -388,7 +390,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 def_subst.insert(gp.name.clone(), ty.clone());
             }
             let (overrides, pc) =
-                self.resolve_fn_param_overrides(fn_mod, def, &def_subst, args, 0)?;
+                self.resolve_fn_param_overrides(fn_mod, def, &mut def_subst, args, 0)?;
             let fid = self.mono.instantiate_fn_with_overrides(
                 fn_mod,
                 &fn_name,
@@ -423,31 +425,66 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<Vec<Ty>, SemaError> {
-        let gnames: Vec<String> = def.generics.iter().map(|g| g.name.clone()).collect();
-        let mut inferred = HashMap::new();
-        if let (Some(exp), Some(ret_pat)) = (expected, &def.ret_ty) {
-            self.mono
-                .unify_type_expr(ret_pat, exp, &gnames, &mut inferred);
+        let mut inferred =
+            self.infer_type_args(fn_mod, &def.generics, HashMap::new(), &def.params, &def.ret_ty, args, expected)?;
+        for (arg, param) in args.iter().zip(&def.params) {
+            if let TypeExprKind::Fn { params, ret } = &param.ty.kind
+                && !def.generics.iter().all(|g| inferred.contains_key(&g.name))
+            {
+                let ty = self.peek_type(|c| c.check_callable_arg(fn_mod, params, ret, &arg.expr, &inferred))?;
+                self.infer_from_callable(&def.generics, params, ret, &ty, &mut inferred);
+            }
         }
-        for (arg, param) in args.iter().zip(def.params.iter()) {
-            let hint = self.mono.resolve_type(fn_mod, &param.ty, &inferred).ok();
+        type_args_in_order(&def.generics, &inferred, name, name, span)
+    }
+
+    /// Finds type arguments for `generics` from the expected result and the arguments, which belong
+    /// to `params`. `known` holds the types of the names around the function, such as `Self`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn infer_type_args(
+        &mut self,
+        def_mod: usize,
+        generics: &[GenericParam],
+        mut known: HashMap<String, Ty>,
+        params: &[Param],
+        ret: &Option<TypeExpr>,
+        args: &[CallArg],
+        expected: Option<&Ty>,
+    ) -> Result<HashMap<String, Ty>, SemaError> {
+        let gnames: Vec<String> = generics.iter().map(|g| g.name.clone()).collect();
+        known.retain(|name, _| !gnames.contains(name));
+        if let (Some(exp), Some(ret_pat)) = (expected, ret) {
+            self.mono.unify_type_expr(ret_pat, exp, &gnames, &mut known);
+        }
+        for (arg, param) in args.iter().zip(params) {
+            if matches!(param.ty.kind, TypeExprKind::Fn { .. }) {
+                continue;
+            }
+            let hint = self.mono.resolve_type(def_mod, &param.ty, &known).ok();
             let aty = self.peek_expr_type_with_hint(&arg.expr, hint.as_ref())?;
-            self.mono
-                .unify_type_expr(&param.ty, &aty, &gnames, &mut inferred);
+            self.mono.unify_type_expr(&param.ty, &aty, &gnames, &mut known);
         }
-        let mut out = Vec::with_capacity(gnames.len());
-        for gp in &gnames {
-            let ty = inferred.remove(gp).ok_or_else(|| {
-                err(
-                    format!(
-                        "cannot infer type parameter `{gp}` for `{name}`; specify it explicitly (e.g. `{name}[T](...)`)"
-                    ),
-                    span,
-                )
-            })?;
-            out.push(ty);
+        Ok(known)
+    }
+
+    /// The type arguments of the call `recv.method(args)` that the caller left out. `None` if the
+    /// method takes none.
+    fn infer_method_type_args(
+        &mut self,
+        recv_ty: &Ty,
+        method: &str,
+        args: &[CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<Option<Vec<Ty>>, SemaError> {
+        let Some((def_mod, generics, params, ret, known)) = self.mono.method_signature(self.mod_id, recv_ty, method) else {
+            return Ok(None);
+        };
+        if generics.is_empty() || !params.first().is_some_and(|p| p.is_self) {
+            return Ok(None);
         }
-        Ok(out)
+        let inferred = self.infer_type_args(def_mod, generics, known, &params[1..], ret, args, expected)?;
+        type_args_in_order(generics, &inferred, method, &format!("x.{method}"), span).map(Some)
     }
 
     pub(super) fn check_call_with_sig(
@@ -1084,14 +1121,31 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         for (gp, ty) in imp.generics.iter().zip(target_args.iter()) {
                             def_subst.insert(gp.name.clone(), ty.clone());
                         }
+                        let generics = &m.def.generics;
+                        if type_args.is_empty() {
+                            let (params, ret) = (&m.def.params[1..], &m.def.ret_ty);
+                            def_subst = self
+                                .infer_type_args(impl_mod, generics, def_subst, params, ret, args, expected)?;
+                        } else {
+                            let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
+                            if given.len() != generics.len() {
+                                let (want, got) = (generics.len(), given.len());
+                                let msg = format!("method `{method}` expects {want} type argument(s), got {got}");
+                                return Err(err(msg, span));
+                            }
+                            def_subst.extend(generics.iter().map(|g| g.name.clone()).zip(given));
+                        }
                         let (overrides, pc) =
-                            self.resolve_fn_param_overrides(impl_mod, &m.def, &def_subst, args, 1)?;
+                            self.resolve_fn_param_overrides(impl_mod, &m.def, &mut def_subst, args, 1)?;
+                        let method_args =
+                            type_args_in_order(generics, &def_subst, method, &format!("x.{method}"), span)?;
                         if let Some((fid, true)) = self.mono.instantiate_inherent_method_with_overrides(
                             self.mod_id,
                             &tk,
                             &recv_ty,
                             target_args.clone(),
                             method,
+                            method_args,
                             overrides,
                             span,
                         )? {
@@ -1104,7 +1158,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
             let method_type_args = if type_args.is_empty() {
-                Vec::new()
+                self.infer_method_type_args(&recv_ty, method, args, expected, span)?.unwrap_or_default()
             } else {
                 self.mono
                     .resolve_type_args(self.mod_id, type_args, self.subst)?
@@ -1115,7 +1169,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 &recv_ty,
                 target_args,
                 method,
-                method_type_args,
+                method_type_args.clone(),
                 span,
             )? {
                 return self.check_instance_method(base, &recv_ty, method, fid, args, span);
@@ -1127,7 +1181,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             if let Some((fid, true)) = self
                 .mono
-                .find_trait_method_for_ty(&recv_ty, method, span)?
+                .find_trait_method_for_ty(&recv_ty, method, method_type_args, span)?
             {
                 return self.check_instance_method(base, &recv_ty, method, fid, args, span);
             }
@@ -1318,13 +1372,41 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expr: &Expr,
         hint: Option<&Ty>,
     ) -> Result<Ty, SemaError> {
+        self.peek_type(|c| c.check_expr(expr, hint))
+    }
+
+    /// The type `check` finds, without the moves it records.
+    fn peek_type(
+        &mut self,
+        check: impl FnOnce(&mut Self) -> Result<HirExpr, SemaError>,
+    ) -> Result<Ty, SemaError> {
         let saved_moved = self.moved.clone();
         let saved_partial = self.partial_moved.clone();
-        let res = self.check_expr(expr, hint).map(|e| e.ty);
+        let res = check(self).map(|e| e.ty);
         self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
         for i in 0..saved_partial.len() {
             self.partial_moved[i] = saved_partial[i].clone();
         }
         res
     }
+}
+
+/// The inferred types of `generics`; `call` is how the function is called in the hint.
+pub(super) fn type_args_in_order(
+    generics: &[GenericParam],
+    inferred: &HashMap<String, Ty>,
+    name: &str,
+    call: &str,
+    span: Span,
+) -> Result<Vec<Ty>, SemaError> {
+    let find = |g: &GenericParam| {
+        inferred.get(&g.name).cloned().ok_or_else(|| {
+            let g = &g.name;
+            err(
+                format!("cannot infer type parameter `{g}` for `{name}`; specify it explicitly (e.g. `{call}[T](...)`)"),
+                span,
+            )
+        })
+    };
+    generics.iter().map(find).collect()
 }

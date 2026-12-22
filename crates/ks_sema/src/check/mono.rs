@@ -1256,6 +1256,25 @@ impl<'a> MonoContext<'a> {
         Ok(fn_id)
     }
 
+    /// The method of an `impl Type` block; one that `from_mod` may call if there is one.
+    pub(super) fn inherent_method(
+        &self,
+        from_mod: usize,
+        target_key: &TargetKey,
+        method_name: &str,
+    ) -> Option<(usize, &'a ImplDef, &'a ks_syntax::ImplMethod)> {
+        let mut found = None;
+        for &(impl_mod, imp) in self.impl_defs.get(target_key)? {
+            if let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name) {
+                if is_visible(from_mod, impl_mod, m.is_pub) {
+                    return Some((impl_mod, imp, m));
+                }
+                found = found.or(Some((impl_mod, imp, m)));
+            }
+        }
+        found
+    }
+
     pub(super) fn instantiate_inherent_method(
         &mut self,
         from_mod: usize,
@@ -1275,22 +1294,7 @@ impl<'a> MonoContext<'a> {
                 return Ok(Some(res));
             }
         }
-        let Some(impls) = self.impl_defs.get(target_key).cloned() else {
-            return Ok(None);
-        };
-        let mut found = None;
-        for (impl_mod, imp) in impls {
-            if let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name) {
-                let visible = is_visible(from_mod, impl_mod, m.is_pub);
-                if visible || found.is_none() {
-                    found = Some((impl_mod, imp, m));
-                }
-                if visible {
-                    break;
-                }
-            }
-        }
-        let Some((impl_mod, imp, m)) = found else {
+        let Some((impl_mod, imp, m)) = self.inherent_method(from_mod, target_key, method_name) else {
             return Ok(None);
         };
         if !is_visible(from_mod, impl_mod, m.is_pub) {

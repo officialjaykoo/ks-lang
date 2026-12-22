@@ -44,13 +44,13 @@ macro_rules! lang_items {
 lang_items! {
     Struct {
         UnsafeCell
-        Box List Bytes String CString Map Set Pool Handle
+        Box List Deque Bytes String CString Map Set Pool Handle
         Region RegionBox RegionId
         Rc RcWeak Arc ArcWeak
         Mutex MutexGuard RwLock RwLockReadGuard RwLockWriteGuard Condvar
         AtomicI64 AtomicU64 AtomicUsize AtomicBool AtomicPtr
         JoinHandle ThreadScope TaskGroup Sender Receiver
-        MutElem SliceIter SliceRevIter SliceMutIter
+        MutElem DequeIter SliceIter SliceRevIter SliceMutIter
         Chars Lines Split
         MapIter MapIterMut MapKeys MapValues MapIntoIter
         SetIter SetIntoIter UnionIter IntersectionIter DifferenceIter

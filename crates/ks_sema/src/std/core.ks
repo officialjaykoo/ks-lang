@@ -325,6 +325,20 @@ impl[T] Option[T] {
             None => default,
         }
     }
+
+    // Moves the value out and leaves `None`.
+    pub fn take(inout self) -> Option[T] {
+        var old: Option[T] = None
+        swap(&self, &old)
+        old
+    }
+
+    // Puts `val` in and returns what was there.
+    pub fn replace(inout self, move val: T) -> Option[T] {
+        var old = Some(val)
+        swap(&self, &old)
+        old
+    }
 }
 
 impl[T, E] Result[T, E] {

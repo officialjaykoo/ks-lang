@@ -1,7 +1,7 @@
-use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, PointerValue};
+use inkwell::values::{ArrayValue, BasicValue, BasicValueEnum, FunctionValue, PointerValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
-use ks_mir::{MirBody, MirConst, MirSliceBase, Operand, Rvalue};
+use ks_mir::{AggregateKind, MirBody, MirConst, MirSliceBase, Operand, Rvalue};
 use ks_sema::Ty;
 use ks_syntax::{BinOp, UnaryOp};
 
@@ -117,6 +117,28 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 let len = self.ctx.i64_type().const_int(s.len() as u64, false);
                 self.build_fat_ptr(g.as_pointer_value(), len)
+            }
+            MirConst::Aggregate { kind, parts, ty } => {
+                let llvm_ty = self.lower_ty(ty);
+                let vals = parts.iter().map(|p| self.lower_mir_const(p)).collect::<Result<Vec<_>, _>>()?;
+                match kind {
+                    AggregateKind::Array(elem) => {
+                        let elem_ty = self.lower_ty(elem);
+                        Ok(unsafe { ArrayValue::new_const_array(&elem_ty, &vals) }.into())
+                    }
+                    AggregateKind::Struct(sid) => {
+                        let sty = llvm_ty.into_struct_type();
+                        let mut fields: Vec<_> = sty.get_field_types().iter().map(|t| t.const_zero()).collect();
+                        for (fi, v) in vals.into_iter().enumerate() {
+                            fields[self.struct_field_indices[*sid][fi] as usize] = v;
+                        }
+                        Ok(sty.const_named_struct(&fields).into())
+                    }
+                    AggregateKind::Tuple => Ok(llvm_ty.into_struct_type().const_named_struct(&vals).into()),
+                    AggregateKind::Enum { .. } | AggregateKind::Closure(_) => {
+                        Err(CodegenError("MIR constant of an enum or closure".into()))
+                    }
+                }
             }
             MirConst::Unit | MirConst::FnItem(_) => Ok(self.ctx.i8_type().const_zero().into()),
             MirConst::CFnPtr(fid) => {

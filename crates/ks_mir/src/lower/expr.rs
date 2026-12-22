@@ -98,46 +98,15 @@ impl<'a> MirBuilder<'a> {
 
     pub(super) fn lower_expr(&mut self, expr: &'a HirExpr) -> Result<Option<Operand>, MirLowerError> {
         match &expr.kind {
-            HirExprKind::IntLit(v) => Ok(Some(Operand::Const(MirConst::Int {
-                val: *v as i128,
-                ty: expr.ty.clone(),
-            }))),
-            HirExprKind::U8Lit(v) => Ok(Some(Operand::Const(MirConst::UInt {
-                val: *v as u128,
-                ty: Ty::U8,
-            }))),
-            HirExprKind::UsizeLit(v) => Ok(Some(Operand::Const(MirConst::UInt {
-                val: *v as u128,
-                ty: Ty::Usize,
-            }))),
-            HirExprKind::IntVal(v) => {
-                if expr.ty.is_signed_int() {
-                    Ok(Some(Operand::Const(MirConst::Int {
-                        val: *v as i128,
-                        ty: expr.ty.clone(),
-                    })))
-                } else {
-                    Ok(Some(Operand::Const(MirConst::UInt {
-                        val: *v,
-                        ty: expr.ty.clone(),
-                    })))
-                }
-            }
-            HirExprKind::FloatLit(f) => {
-                let bits = if expr.ty == Ty::F32 {
-                    (*f as f32).to_bits() as u64
-                } else {
-                    f.to_bits()
-                };
-                Ok(Some(Operand::Const(MirConst::Float {
-                    bits,
-                    ty: expr.ty.clone(),
-                })))
-            }
-            HirExprKind::BoolLit(b) => Ok(Some(Operand::Const(MirConst::Bool(*b)))),
-            HirExprKind::CharLit(c) => Ok(Some(Operand::Const(MirConst::Char(*c)))),
-            HirExprKind::StrLit(s) => Ok(Some(Operand::Const(MirConst::Str(s.clone())))),
-            HirExprKind::UnitLit => Ok(Some(Operand::Const(MirConst::Unit))),
+            HirExprKind::IntLit(_)
+            | HirExprKind::U8Lit(_)
+            | HirExprKind::UsizeLit(_)
+            | HirExprKind::IntVal(_)
+            | HirExprKind::FloatLit(_)
+            | HirExprKind::BoolLit(_)
+            | HirExprKind::CharLit(_)
+            | HirExprKind::StrLit(_)
+            | HirExprKind::UnitLit => Ok(constant(expr).map(Operand::Const)),
             HirExprKind::FnItemLit(id) => Ok(Some(Operand::Const(MirConst::FnItem(*id)))),
             HirExprKind::CFnPtr(id) => Ok(Some(Operand::Const(MirConst::CFnPtr(*id)))),
             HirExprKind::Place(p) => {
@@ -437,7 +406,11 @@ impl<'a> MirBuilder<'a> {
                 let Ty::Array { elem, .. } = &expr.ty else {
                     return Err(self.unsupported("non-Array ArrayLit"));
                 };
-                let Some(ops) = self.lower_owned_operands(elems, &[])? else {
+                let ops = if let Some(MirConst::Aggregate { parts, .. }) = table_constant(expr) {
+                    parts.into_iter().map(Operand::Const).collect()
+                } else if let Some(ops) = self.lower_owned_operands(elems, &[])? {
+                    ops
+                } else {
                     return Ok(None);
                 };
                 let tmp = self.new_temp(expr.ty.clone(), expr.span);
@@ -1362,4 +1335,41 @@ fn is_scalar_lit(e: &HirExpr) -> bool {
             | HirExprKind::BoolLit(_)
             | HirExprKind::CharLit(_)
     )
+}
+
+/// The value of a literal, or of a struct, tuple or array made only of literals.
+fn constant(e: &HirExpr) -> Option<MirConst> {
+    let ty = e.ty.clone();
+    let parts = |of: &[HirExpr]| of.iter().map(constant).collect::<Option<Vec<_>>>();
+    Some(match &e.kind {
+        HirExprKind::IntLit(v) => MirConst::Int { val: *v as i128, ty },
+        HirExprKind::U8Lit(v) => MirConst::UInt { val: *v as u128, ty: Ty::U8 },
+        HirExprKind::UsizeLit(v) => MirConst::UInt { val: *v as u128, ty: Ty::Usize },
+        HirExprKind::IntVal(v) if ty.is_signed_int() => MirConst::Int { val: *v as i128, ty },
+        HirExprKind::IntVal(v) => MirConst::UInt { val: *v, ty },
+        HirExprKind::FloatLit(f) => {
+            let bits = if ty == Ty::F32 { (*f as f32).to_bits() as u64 } else { f.to_bits() };
+            MirConst::Float { bits, ty }
+        }
+        HirExprKind::BoolLit(b) => MirConst::Bool(*b),
+        HirExprKind::CharLit(c) => MirConst::Char(*c),
+        HirExprKind::StrLit(s) => MirConst::Str(s.clone()),
+        HirExprKind::UnitLit => MirConst::Unit,
+        HirExprKind::StructLit { struct_id, fields, .. } => {
+            MirConst::Aggregate { kind: AggregateKind::Struct(*struct_id), parts: parts(fields)?, ty }
+        }
+        HirExprKind::TupleLit(elems) => MirConst::Aggregate { kind: AggregateKind::Tuple, parts: parts(elems)?, ty },
+        HirExprKind::ArrayLit(elems) => {
+            let Ty::Array { elem, .. } = &e.ty else {
+                return None;
+            };
+            MirConst::Aggregate { kind: AggregateKind::Array((**elem).clone()), parts: parts(elems)?, ty }
+        }
+        _ => return None,
+    })
+}
+
+/// `constant`, for arrays that are large enough to live in static memory.
+fn table_constant(e: &HirExpr) -> Option<MirConst> {
+    constant(e).filter(|c| c.leaves() >= MirConst::STATIC_LEAVES)
 }

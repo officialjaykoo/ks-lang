@@ -7,6 +7,8 @@ Method receivers mirror parameter conventions:
 - `inout self` — mutates in place; called as `p.translate(1, 2)` with **no `&`** (the receiver must still be a `var` or `inout` parameter)
 - `move self` — consumes the receiver
 
+Type parameters of a method, of a trait method and of an associated function are inferred from the arguments and the expected type, as for functions; `x.m[i64](v)` writes them out.
+
 ```ks
 type Point {
     x: i64,

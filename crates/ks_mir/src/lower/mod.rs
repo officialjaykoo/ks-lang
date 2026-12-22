@@ -467,13 +467,16 @@ impl<'a> MirBuilder<'a> {
         if !self.hir.ty_needs_drop(&place.ty) {
             return;
         }
-        if let Ty::Struct(sid) = place.ty {
-            let fields: Vec<Ty> = self.hir.structs[sid]
-                .fields
-                .iter()
-                .map(|(_, t)| t.clone())
-                .collect();
-            for (fi, fty) in fields.into_iter().enumerate() {
+        let fields: Option<(Vec<Ty>, fn(usize) -> PlaceElem)> = match &place.ty {
+            Ty::Struct(sid) => {
+                let types = self.hir.structs[*sid].fields.iter().map(|(_, t)| t.clone());
+                Some((types.collect(), PlaceElem::Field))
+            }
+            Ty::Tuple(types) => Some((types.clone(), PlaceElem::TupleIndex)),
+            _ => None,
+        };
+        if let Some((types, elem)) = fields {
+            for (fi, fty) in types.into_iter().enumerate() {
                 let sub_moved: Vec<&[usize]> = moved_paths
                     .iter()
                     .filter(|p| p[0] == fi)
@@ -483,7 +486,7 @@ impl<'a> MirBuilder<'a> {
                     continue;
                 }
                 let mut fplace = place.clone();
-                fplace.projection.push(PlaceElem::Field(fi));
+                fplace.projection.push(elem(fi));
                 fplace.ty = fty;
                 if sub_moved.is_empty() {
                     self.emit_drop_place_uncond(fplace, span);

@@ -144,6 +144,14 @@ fn format_const(out: &mut String, c: &MirConst, hir: &HirModule) {
             let _ = write!(out, "const {s:?}");
         }
         MirConst::Unit => out.push_str("const ()"),
+        MirConst::Aggregate { parts, .. } => {
+            out.push_str("const {");
+            for (i, part) in parts.iter().enumerate() {
+                out.push_str(if i == 0 { " " } else { ", " });
+                format_const(out, part, hir);
+            }
+            out.push_str(" }");
+        }
         MirConst::FnItem(id) => {
             let _ = write!(out, "const fn#{id}");
         }

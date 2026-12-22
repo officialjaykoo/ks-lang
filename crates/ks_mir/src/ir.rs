@@ -136,6 +136,22 @@ pub enum MirConst {
     Unit,
     FnItem(usize),
     CFnPtr(usize),
+    /// A struct, tuple or array inside a constant table.
+    Aggregate { kind: AggregateKind, parts: Vec<MirConst>, ty: Ty },
+}
+
+impl MirConst {
+    /// An array of constants with at least this many scalars is copied from static memory; below
+    /// it, single stores let LLVM keep the values in registers.
+    pub const STATIC_LEAVES: usize = 5;
+
+    /// The number of scalars in the value.
+    pub fn leaves(&self) -> usize {
+        match self {
+            MirConst::Aggregate { parts, .. } => parts.iter().map(MirConst::leaves).sum(),
+            _ => 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -33,6 +33,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
     ) -> Result<HirExpr, SemaError> {
         let span = expr.span;
+        if matches!(expr.kind, ExprKind::Index { .. } | ExprKind::Field { .. } | ExprKind::TupleIndex { .. })
+            && let Some(block) = self.table_element(expr)?
+        {
+            return self.check_expr(&block, expected);
+        }
         match &expr.kind {
             ExprKind::IntLit(v, suffix) => {
                 self.check_int_lit(*v, suffix.as_deref(), expected, span)
@@ -589,6 +594,87 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(HirExpr { kind, ty, span })
     }
 
+    /// The element of the array constant `name`, if `index` is known at compile time.
+    fn known_table_element(
+        &mut self,
+        name: &str,
+        index: &Expr,
+        span: Span,
+    ) -> Result<Option<HirExpr>, SemaError> {
+        if self.lookup_local(name).is_some() || self.capture_map.contains_key(name) {
+            return Ok(None);
+        }
+        let Some((Ty::Array { elem, len }, crate::comptime::ComptimeVal::Array(elems))) =
+            self.mono.lookup_comptime_const(self.mod_id, None, name, span)?
+        else {
+            return Ok(None);
+        };
+        let known = super::comptime_eval::eval_comptime_expr(self.mono, self.mod_id, self.subst, index, Some(&Ty::Usize));
+        let Some(idx) = known.ok().and_then(|(_, v)| v.as_usize()) else {
+            return Ok(None);
+        };
+        match elems.get(idx) {
+            Some(val) => Ok(Some(val.to_hir_expr(&elem, span))),
+            None => Err(err(
+                format!("comptime error: array index {idx} out of bounds for `{name}` (len {len})"),
+                span,
+            )),
+        }
+    }
+
+    /// `{ let __table = NAME; __table[i].f }` for a part of the array constant `NAME`, or the same
+    /// with `NAME[3]` for `NAME`. Codegen keeps large constants in static memory.
+    fn table_element(&mut self, expr: &Expr) -> Result<Option<Expr>, SemaError> {
+        let mut root = expr;
+        let mut depth = 0;
+        while let ExprKind::Index { base, .. } | ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. } =
+            &root.kind
+        {
+            if let (ExprKind::Index { index, .. }, ExprKind::Ident(name)) = (&root.kind, &base.kind)
+                && self.known_table_element(name, index, root.span)?.is_some()
+            {
+                break;
+            }
+            root = base;
+            depth += 1;
+        }
+        if let ExprKind::Ident(name) = &root.kind {
+            let is_table = self.lookup_local(name).is_none()
+                && !self.capture_map.contains_key(name)
+                && matches!(
+                    self.mono.lookup_comptime_const(self.mod_id, None, name, root.span)?,
+                    Some((Ty::Array { .. }, _))
+                );
+            if !is_table {
+                return Ok(None);
+            }
+        } else if !matches!(root.kind, ExprKind::Index { .. }) {
+            return Ok(None);
+        }
+        if depth == 0 {
+            return Ok(None);
+        }
+        let local = "__table".to_string();
+        let mut place = expr.clone();
+        let mut node = &mut place;
+        for _ in 0..depth {
+            let (ExprKind::Index { base, .. } | ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. }) =
+                &mut node.kind
+            else {
+                unreachable!("walked down above");
+            };
+            node = base;
+        }
+        node.kind = ExprKind::Ident(local.clone());
+        let binding = ks_syntax::StmtKind::Binding { mutable: false, name: local, ty: None, value: root.clone() };
+        let block = Block {
+            stmts: vec![ks_syntax::Stmt { kind: binding, span: root.span }],
+            tail: Some(Box::new(place)),
+            span: expr.span,
+        };
+        Ok(Some(Expr { kind: ExprKind::Block(block), span: expr.span }))
+    }
+
     fn check_index_expr(
         &mut self,
         expr: &Expr,
@@ -596,6 +682,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         index: &Expr,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        if let ExprKind::Ident(name) = &base.kind
+            && let Some(known) = self.known_table_element(name, index, span)?
+        {
+            return Ok(known);
+        }
         let base_ty = self.peek_expr_type(base)?;
         if matches!(
             base_ty,

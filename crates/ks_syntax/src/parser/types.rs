@@ -302,4 +302,32 @@ impl Parser {
             span,
         })
     }
+
+    /// After `NAME[args]`, whether this is an element of a constant table and not a type with
+    /// arguments. Types other than the primitives start with a capital letter.
+    pub(super) fn is_table_index(&self, name: &str, args: &[TypeArg]) -> bool {
+        let [arg] = args else {
+            return false;
+        };
+        match arg {
+            TypeArg::Type(t) => match &t.kind {
+                TypeExprKind::Named { name, .. } => {
+                    name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_') && !is_primitive_type_name(name)
+                }
+                _ => false,
+            },
+            TypeArg::ConstInt(..) | TypeArg::ConstExpr(_) => {
+                let is_constant = name.len() > 1 && !name.contains(|c: char| c.is_ascii_lowercase());
+                is_constant || self.peek().kind != TokenKind::Dot
+            }
+        }
+    }
+}
+
+fn is_primitive_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "bool" | "char" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128"
+            | "usize" | "f32" | "f64"
+    )
 }

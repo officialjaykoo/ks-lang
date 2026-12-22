@@ -1,14 +1,42 @@
-use inkwell::values::{BasicValue, FunctionValue, PointerValue};
+use inkwell::module::Linkage;
+use inkwell::values::{BasicValue, FunctionValue, GlobalValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_mir::{AggregateKind, MirBody, Place, PlaceElem, Rvalue};
+use ks_mir::{AggregateKind, MirBody, MirConst, Operand, Place, PlaceElem, Rvalue};
 use ks_sema::Ty;
 
 use crate::CodegenError;
 
+use super::super::types::ty_abi_size_align;
 use super::{b_err, mir_operand_ty, Lowerer};
 
+/// Arrays up to this many bytes are copied by element, which keeps them in registers.
+const MAX_ARRAY_BY_ELEMENT: u32 = 32;
+
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
+    /// Static memory that holds the array made of `operands`, if they are constants and many.
+    fn static_table(&self, elem_ty: &Ty, operands: &[Operand]) -> Result<Option<GlobalValue<'ctx>>, CodegenError> {
+        let parts: Option<Vec<MirConst>> = (operands.iter())
+            .map(|op| if let Operand::Const(c) = op { Some(c.clone()) } else { None })
+            .collect();
+        let ty = Ty::Array { elem: Box::new(elem_ty.clone()), len: operands.len() };
+        let Some(parts) = parts else {
+            return Ok(None);
+        };
+        let table = MirConst::Aggregate { kind: AggregateKind::Array(elem_ty.clone()), parts, ty: ty.clone() };
+        if table.leaves() < MirConst::STATIC_LEAVES {
+            return Ok(None);
+        }
+        let init = self.lower_mir_const(&table)?;
+        let g = self.module.add_global(self.lower_ty(&ty), None, "mir.table");
+        g.set_linkage(Linkage::Private);
+        g.set_constant(true);
+        g.set_unnamed_addr(true);
+        g.set_alignment(self.ty_align(&ty) as u32);
+        g.set_initializer(&init);
+        Ok(Some(g))
+    }
+
     /// Resolves a MIR `Place` to `(ptr, optional_max_align)` where `Some(8)` indicates an enum
     /// payload pointer whose ABI alignment is capped at 8 bytes.
     pub(super) fn mir_place_ptr(
@@ -245,6 +273,19 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), CodegenError> {
         match rv {
+            // One copy instead of a load and a store for each element.
+            Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
+                if matches!(src.ty, Ty::Array { .. }) && ty_abi_size_align(&src.ty, self.hir).0 > MAX_ARRAY_BY_ELEMENT =>
+            {
+                let (src_ptr, src_align_cap) = self.mir_place_ptr(src, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                let align = self.ty_align(dst_ty) as u32;
+                let capped = |cap: Option<u32>| cap.map_or(align, |c| c.min(align));
+                let size = self.ty_size_i64(dst_ty);
+                self.builder
+                    .build_memcpy(dst_ptr, capped(dst_align_cap), src_ptr, capped(src_align_cap), size)
+                    .map_err(b_err)?;
+                Ok(())
+            }
             Rvalue::Aggregate { kind, operands } => match kind {
                 AggregateKind::Struct(sid) => {
                     let sty = self.struct_types[*sid];
@@ -278,6 +319,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Ok(())
                 }
                 AggregateKind::Array(elem_ty) => {
+                    if let Some(table) = self.static_table(elem_ty, operands)? {
+                        let align = self.ty_align(dst_ty) as u32;
+                        let size = self.ty_size_i64(dst_ty);
+                        let dst_align = dst_align_cap.map_or(align, |cap| cap.min(align));
+                        self.builder
+                            .build_memcpy(dst_ptr, dst_align, table.as_pointer_value(), align, size)
+                            .map_err(b_err)?;
+                        return Ok(());
+                    }
                     let llvm_elem = self.lower_ty(elem_ty);
                     let i64_t = self.ctx.i64_type();
                     for (i, op) in operands.iter().enumerate() {

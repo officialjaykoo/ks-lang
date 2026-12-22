@@ -4,6 +4,8 @@ KS-Lang has no `null` and no exceptions. Absence is `Option[T]` and recoverable 
 
 ## Methods and postfix `?`
 
+`o.take()` moves the value out of an `Option` you may change and leaves `None`; `o.replace(x)` puts `x` in and returns what was there.
+
 Use postfix `?` to propagate `None` (inside a function returning `Option`) or `Err(e)` (inside a function returning `Result` with the same error type `E`).
 
 ```ks

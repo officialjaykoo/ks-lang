@@ -97,6 +97,7 @@ All names follow SPEC naming rules: noun = O(1) and no allocation, verb = change
 | `ok()`, `err()` | Result to Option |
 | `ok_or(e)` | Option to Result |
 | `take()` (verb, inout) | moves the value out, leaves `None` |
+| `replace(x)` (verb, inout) | puts `x` in, returns what was there |
 
 ### List[T]
 | Name | Meaning | Cost |
@@ -115,6 +116,16 @@ All names follow SPEC naming rules: noun = O(1) and no allocation, verb = change
 | `contains(x)`, `index_of(x)`, `binary_search(x)` | search | O(n) / O(log n) |
 | `iter()`, `iter_mut()`, `into_iter()` | iterate read / change / consume | O(1) |
 | `copy()` | deep copy | O(n) |
+
+### Deque[T]
+| Name | Meaning | Cost |
+| --- | --- | --- |
+| `Deque.new()`, `Deque.with_capacity(n)` | create | - |
+| `len()`, `capacity()`, `is_empty()` | size | O(1) |
+| `push_back(x)`, `push_front(x)`, `pop_back()`, `pop_front()` | change at an end | amortized O(1) |
+| `front()`, `back()`, `get(i)` | `Option` copy | O(1) |
+| `deque[i]`, `value(i)`, `value_mut(i)` | element: copy, read in place, change in place; aborts out of range | O(1) |
+| `reserve(n)`, `clear()`, `iter()`, `copy()` | as `List` | - |
 
 ### Map[K, V] and Set[T]
 | Name | Meaning |
