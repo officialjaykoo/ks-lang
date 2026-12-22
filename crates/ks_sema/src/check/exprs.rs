@@ -347,6 +347,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 if let Some(entry) = self.loop_entry_partial.last() {
                     self.check_loop_partial_moves(entry, span)?;
                 }
+                if let Some(breaks) = self.loop_breaks.last_mut() {
+                    *breaks = true;
+                }
                 let partial_drops = self.snapshot_partial_drops();
                 Ok(HirExpr {
                     kind: HirExprKind::Break { partial_drops },

@@ -893,7 +893,7 @@ impl<'a, 'b> NestCollector<'a, 'b> {
                     env.apply_changes(&self.cx.block_changes(body));
                     env.apply_changes(&self.cx.expr_changes(cond));
                 }
-                HirStmt::Loop { body } => {
+                HirStmt::Loop { body, .. } => {
                     env.apply_changes(&self.cx.block_changes(body));
                 }
             }
@@ -1143,7 +1143,7 @@ pub(crate) fn count_block_nodes(block: &HirBlock) -> usize {
                 n += count_expr_nodes(start) + count_expr_nodes(end) + count_block_nodes(body);
             }
             HirStmt::While { cond, body } => n += count_expr_nodes(cond) + count_block_nodes(body),
-            HirStmt::Loop { body } => n += count_block_nodes(body),
+            HirStmt::Loop { body, .. } => n += count_block_nodes(body),
         }
     }
     if let Some(tail) = &block.tail {

@@ -43,6 +43,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let group_expr = self.check_expr(base, None)?;
+        self.starts_once = true;
         let c_expr = self.check_expr(&args[0].expr, None)?;
         let Ty::Closure(cid) = c_expr.ty else {
             return Err(err(
@@ -299,6 +300,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             )?
             .ok_or_else(|| err("internal error: missing ThreadScope.__push_handle", span))?;
+        self.starts_once = true;
         let c_expr = self.check_expr(&args[0].expr, None)?;
         let Ty::Closure(cid) = c_expr.ty else {
             return Err(err(

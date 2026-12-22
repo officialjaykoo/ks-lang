@@ -139,6 +139,29 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
+    /// A closure may run more than once, so only one that is started once as a thread or a task may
+    /// move a captured value out.
+    fn check_capture_move(&mut self, root: usize, path: &[usize], span: Span) -> Result<(), SemaError> {
+        let Some(closure) = self.body_id.checked_sub(1).and_then(|id| self.mono.closures.get(id)) else {
+            return Ok(());
+        };
+        let env = closure.env_struct_id;
+        if root != 0 || self.locals[0].ty != Ty::Struct(env) {
+            return Ok(());
+        }
+        self.moved_captures = true;
+        if self.may_move_captures {
+            return Ok(());
+        }
+        let name = &self.mono.structs[env].fields[path[0]].0;
+        let mut e = err(
+            format!("cannot move out of borrowed value `{name}`: the closure captured it and may run more than once"),
+            span,
+        );
+        e.hint = Some("call `.copy()`, or move it inside a closure given directly to `thread_spawn`, `s.spawn` or `g.start`".into());
+        Err(e)
+    }
+
     /// Attempts to partially move a non-Copy field out of an owned struct local.
     /// Returns `Ok(Some(MoveField))` when the place is an owned struct field chain,
     /// `Ok(None)` when the place is not an owned struct field chain (unless `explicit_move`
@@ -154,6 +177,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if self.is_owned_local(root) {
                 self.check_not_borrow_locked(self.capture_root(place), span)?;
                 self.check_no_drop_along_path(place, span)?;
+                self.check_capture_move(root, &path, span)?;
                 self.mark_field_moved(root, path);
                 return Ok(Some(HirExpr {
                     kind: HirExprKind::MoveField(place.clone()),

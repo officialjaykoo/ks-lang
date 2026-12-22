@@ -158,6 +158,6 @@ fn stmt_may_exit(s: &HirStmt) -> bool {
         HirStmt::Hold(_) | HirStmt::Defer(_) | HirStmt::ErrDefer(_) => false,
         HirStmt::For { start, end, body, .. } => may_exit(start) || may_exit(end) || block_may_exit(body),
         HirStmt::While { cond, body } => may_exit(cond) || block_may_exit(body),
-        HirStmt::Loop { body } => block_may_exit(body),
+        HirStmt::Loop { body, .. } => block_may_exit(body),
     }
 }

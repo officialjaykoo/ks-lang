@@ -1136,7 +1136,7 @@ fn collect_reassigned_roots(
                 collect_reassigned_in_expr(cond, out);
                 collect_reassigned_roots(body, out);
             }
-            ks_sema::HirStmt::Loop { body }
+            ks_sema::HirStmt::Loop { body, .. }
             | ks_sema::HirStmt::Defer(body)
             | ks_sema::HirStmt::ErrDefer(body) => collect_reassigned_roots(body, out),
         }

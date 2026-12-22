@@ -402,7 +402,7 @@ impl<'a> ComptimeEval<'a> {
                 }
                 Ok(Flow::Val(ComptimeVal::Unit))
             }
-            HirStmt::Loop { body } => {
+            HirStmt::Loop { body, .. } => {
                 loop {
                     self.tick(Span { start: 0, end: 0 })?;
                     match self.eval_block_flow(body, locals)? {

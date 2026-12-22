@@ -345,7 +345,7 @@ impl<'a> MirBuilder<'a> {
                 self.bounds_env.apply_changes(&changes);
                 Ok(())
             }
-            HirStmt::Loop { body } => {
+            HirStmt::Loop { body, breaks } => {
                 let changes = self.body_cx().block_changes(body);
                 let pre_env = self.bounds_env.clone();
                 self.bounds_env.apply_changes(&changes);
@@ -367,6 +367,9 @@ impl<'a> MirBuilder<'a> {
                 self.cur_bb = exit_bb;
                 self.bounds_env = pre_env;
                 self.bounds_env.apply_changes(&changes);
+                if !breaks {
+                    self.terminate(TerminatorKind::Unreachable, self.fn_span);
+                }
                 Ok(())
             }
             HirStmt::For {

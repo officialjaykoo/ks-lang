@@ -68,6 +68,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         exp_ret: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        let starts_once = std::mem::take(&mut self.starts_once);
         // 1. Resolve closure parameter types (explicit annotation or inferred from expected fn type).
         let mut param_tys = Vec::with_capacity(params.len());
         for (i, p) in params.iter().enumerate() {
@@ -498,6 +499,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             params: param_tys.clone(),
             ret_ty: provisional_ret,
             is_non_escaping,
+            once: false,
         });
         self.mono.closure_captures.push(captures_by_field(&capture_map));
 
@@ -515,6 +517,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             moved: Vec::new(),
             partial_moved: Vec::new(),
             loop_entry_partial: Vec::new(),
+            starts_once: false,
+            may_move_captures: starts_once,
+            moved_captures: false,
+            loop_breaks: Vec::new(),
             borrowed: Vec::new(),
             borrow_locked: HashMap::new(),
             region_depth: self.region_depth,
@@ -573,6 +579,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
 
+        let once = child.moved_captures;
+        if once {
+            child.locals[env_local].needs_drop =
+                child.mono.ty_needs_drop(&Ty::Struct(env_struct_id));
+            hir_params[0].conv = ParamConv::Sink;
+        }
         let body_block = HirBlock {
             stmts: Vec::new(),
             tail: Some(Box::new(checked_body)),
@@ -582,6 +594,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let child_locals = child.locals;
         self.mono.fn_sigs[call_fn_id].ret_ty = actual_ret.clone();
         self.mono.closures[closure_id].ret_ty = actual_ret;
+        self.mono.closures[closure_id].once = once;
+        self.mono.fn_sigs[call_fn_id].params[0].0 = hir_params[0].conv;
         self.mono.functions[call_fn_id] = Some(HirFn {
             name: fn_name,
             is_test: false,

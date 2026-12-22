@@ -257,6 +257,9 @@ pub struct HirClosure {
     pub params: Vec<Ty>,
     pub ret_ty: Ty,
     pub is_non_escaping: bool,
+    /// The body moves captured values out, so it can run only once. The call function then owns the
+    /// environment and drops what is left in it.
+    pub once: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -518,6 +521,8 @@ pub enum HirStmt {
     },
     Loop {
         body: HirBlock,
+        /// False if no `break` leaves the loop, so nothing after it runs.
+        breaks: bool,
     },
     Defer(HirBlock),
     ErrDefer(HirBlock),

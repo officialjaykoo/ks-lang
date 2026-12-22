@@ -496,7 +496,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                 });
                 self.ops.push(AccessOp::Loop(ops));
             }
-            HirStmt::Loop { body } => {
+            HirStmt::Loop { body, .. } => {
                 let ops = self.list(|s| s.loop_body(body));
                 self.ops.push(AccessOp::Loop(ops));
             }

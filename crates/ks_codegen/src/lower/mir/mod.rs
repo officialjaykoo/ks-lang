@@ -530,7 +530,7 @@ fn find_vector_for_nth<'a>(
                         return Some(found);
                     }
                 }
-                ks_sema::HirStmt::Loop { body }
+                ks_sema::HirStmt::Loop { body, .. }
                 | ks_sema::HirStmt::Defer(body)
                 | ks_sema::HirStmt::ErrDefer(body) => {
                     if let Some(found) = walk_block(body, cur, target) {

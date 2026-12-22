@@ -100,6 +100,9 @@ pub type ListIntoIter[T] {
     reversed: bool,
 }
 
+unsafe impl[T: Sendable] Sendable for ListIntoIter[T] {}
+unsafe impl[T: Sync] Sync for ListIntoIter[T] {}
+
 impl[T] ListIntoIter[T] {
     pub fn rev(move self) -> ListIntoIter[T] {
         let out = ListIntoIter[T](

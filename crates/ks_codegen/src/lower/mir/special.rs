@@ -771,7 +771,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     self.builder
                         .build_call(call_fn, &[arg.into()], "")
                         .map_err(b_err)?;
-                    if self.hir.ty_needs_drop(&env_ty) {
+                    if !cls.once && self.hir.ty_needs_drop(&env_ty) {
                         self.emit_drop_in_place(arg, &env_ty)?;
                     }
                     self.builder

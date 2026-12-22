@@ -379,3 +379,30 @@ fn main() {}
         );
     }
 }
+
+/// An error inside a placeholder points at the placeholder, also after escapes and non-ASCII text.
+#[test]
+fn fstring_errors_point_into_the_placeholder() {
+    let dir = std::env::temp_dir().join(format!("ks_fstr_span_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("t.ks");
+    for (literal, at) in [
+        (r#"f"a\t\"{1 + 2}\" {nope(\"é\", 1)} é""#, r#"nope(\"é\", 1)"#),
+        (r#"f"é {n + } é""#, " } é"),
+        (r#"f"é {n:.2} { n:Q}""#, "{ n:Q}"),
+        (r#"f"é } é""#, "} é"),
+        (r#"f"é {n""#, "{n"),
+    ] {
+        let src = format!("fn main() {{\n    let n = 1.5\n    let s = {literal}.to_string()\n}}\n");
+        std::fs::write(&file, &src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+            .args(["check", "--error-format=json"])
+            .arg(&file)
+            .output()
+            .expect("run ksc check");
+        let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
+        let want = format!("\"start\":{},", src.find(at).unwrap());
+        assert!(!out.status.success() && text.contains(&want), "{literal}: wants {want}\n{text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

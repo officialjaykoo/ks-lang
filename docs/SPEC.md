@@ -327,6 +327,7 @@ Closures are non-escaping by default. They live on the stack, are inlined, and d
 
 1. **Syntax.** A single-expression closure is `fn(x) => x * 2`, and a multi-line one is `fn(x) { … }`. Parameter types are inferred; written out, it is `fn(x: i32) => x * 2`.
 2. **Types.** A function type is written `fn(i32) -> i32`. Each closure has its own unique type, and functions that take closures are monomorphized. A call costs the same as an ordinary function call and is usually inlined.
+   A closure may run more than once, so its body may not move a captured value out (`E0011`). Only the body given directly to `thread_spawn`, `s.spawn` or `g.start` may, because it runs once.
 3. **Default capture.** Outer variables are borrowed read-only. References are second-class, so such a closure also cannot be stored as a value or returned.
 4. **Capture list.** Mutation and moves are written with the same marks as call sites: `fn[&count](x) { count += x }` mutates, and `fn[move buf]() { … }` moves ownership. Exclusivity applies as usual.
 5. **Escaping.** A closure that is stored, returned or passed to another task is built as `Box[fn(i32) -> i32]`. All of its captures must then be `move`; borrowing is a compile error.

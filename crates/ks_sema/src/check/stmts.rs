@@ -27,7 +27,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let ty = e.ty.clone();
             (Some(Box::new(e)), ty)
         } else {
-            (None, Ty::Unit)
+            // A block that never reaches its end has whatever type is asked for.
+            let ty = match expected {
+                Some(t) if stmts.iter().any(hir_stmt_diverges) => t.clone(),
+                _ => Ty::Unit,
+            };
+            (None, ty)
         };
         self.scopes.pop();
         let partial_drops = self.snapshot_partial_drops();
@@ -44,13 +49,24 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         body: &Block,
         expected: Option<&Ty>,
     ) -> Result<HirBlock, SemaError> {
+        Ok(self.check_loop_body(body, expected)?.0)
+    }
+
+    /// The body of a loop, and whether a `break` in it leaves the loop.
+    fn check_loop_body(
+        &mut self,
+        body: &Block,
+        expected: Option<&Ty>,
+    ) -> Result<(HirBlock, bool), SemaError> {
         let entry = self.partial_moved.clone();
         self.loop_entry_partial.push(entry);
+        self.loop_breaks.push(false);
         let res = self.check_block(body, expected);
         let entry = self.loop_entry_partial.pop().unwrap();
+        let breaks = self.loop_breaks.pop().unwrap();
         let hb = res?;
         self.check_loop_partial_moves(&entry, body.span)?;
-        Ok(hb)
+        Ok((hb, breaks))
     }
 
     pub(super) fn check_stmt(
@@ -515,8 +531,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 out.push(HirStmt::While { cond: c, body: b });
             }
             StmtKind::Loop { body } => {
-                let b = self.check_loop_block(body, Some(&Ty::Unit))?;
-                out.push(HirStmt::Loop { body: b });
+                let (body, breaks) = self.check_loop_body(body, Some(&Ty::Unit))?;
+                out.push(HirStmt::Loop { body, breaks });
             }
             StmtKind::Defer(body) => {
                 let saved_partial = self.partial_moved.clone();
@@ -1485,6 +1501,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ty: Ty::Unit,
                 partial_drops: Vec::new(),
             },
+            breaks: true,
         });
         Ok(())
     }
@@ -1607,10 +1624,15 @@ pub(super) fn hir_block_diverges(b: &HirBlock) -> bool {
     {
         return true;
     }
-    b.stmts.iter().any(|s| match s {
+    b.stmts.iter().any(hir_stmt_diverges)
+}
+
+fn hir_stmt_diverges(s: &HirStmt) -> bool {
+    match s {
         HirStmt::Expr(e) => hir_expr_diverges(e),
+        HirStmt::Loop { breaks, .. } => !breaks,
         _ => false,
-    })
+    }
 }
 
 pub(super) fn hir_expr_diverges(e: &HirExpr) -> bool {

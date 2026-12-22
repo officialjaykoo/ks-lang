@@ -378,28 +378,31 @@ fn parse_char_lit(raw: &str, span: Span) -> Result<char, LexError> {
 }
 
 fn unescape_str(raw: &str) -> String {
-    let inner = &raw[1..raw.len() - 1];
+    unescape_mapped(&raw[1..raw.len() - 1]).0
+}
+
+/// The text `inner` stands for, and for each byte of it (and its end) the offset in `inner`.
+pub(crate) fn unescape_mapped(inner: &str) -> (String, Vec<usize>) {
     let mut out = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some('r') => out.push('\r'),
-                Some('\\') => out.push('\\'),
-                Some('"') => out.push('"'),
-                Some(other) => {
-                    out.push('\\');
-                    out.push(other);
-                }
-                None => out.push('\\'),
-            }
-        } else {
-            out.push(c);
+    let mut at = Vec::with_capacity(inner.len() + 1);
+    let mut chars = inner.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let escaped = match (c, chars.peek()) {
+            ('\\', Some((_, 'n'))) => Some('\n'),
+            ('\\', Some((_, 't'))) => Some('\t'),
+            ('\\', Some((_, 'r'))) => Some('\r'),
+            ('\\', Some((_, '\\'))) => Some('\\'),
+            ('\\', Some((_, '"'))) => Some('"'),
+            _ => None,
+        };
+        if escaped.is_some() {
+            chars.next();
         }
+        out.push(escaped.unwrap_or(c));
+        at.resize(out.len(), i);
     }
-    out
+    at.push(inner.len());
+    (out, at)
 }
 
 fn parse_int_lit(raw: &str, span: Span) -> Result<TokenKind, LexError> {
@@ -510,7 +513,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             }
             RawToken::IntLit(s) => parse_int_lit(&s, span)?,
             RawToken::StrLit(s) => TokenKind::StrLit(unescape_str(&s)),
-            RawToken::FStrLit(s) => TokenKind::FStrLit(unescape_str(&s[1..])),
+            RawToken::FStrLit(s) => TokenKind::FStrLit(s[2..s.len() - 1].to_string()),
             RawToken::CharLit(s) => TokenKind::CharLit(parse_char_lit(&s, span)?),
             RawToken::Ident(s) => TokenKind::Ident(s),
             RawToken::Arrow => TokenKind::Arrow,

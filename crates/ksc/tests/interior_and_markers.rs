@@ -168,6 +168,8 @@ fn markers_follow_from_the_fields() {
         ("List[String].new()", true, true),
         ("Map[String, i64].new()", true, true),
         ("Map[i64, i64].new().into_iter()", true, true),
+        ("List[i64].new().into_iter()", true, true),
+        ("List[Rc[i64]].new().into_iter()", false, false),
         ("Pool[String].new()", true, true),
         ("String.new()", true, true),
         ("Ptr[u8].null()", false, false),

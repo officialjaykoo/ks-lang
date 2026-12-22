@@ -181,6 +181,13 @@ struct FnChecker<'a, 'm> {
     partial_moved: Vec<HashSet<Vec<usize>>>,
     /// Stack of `partial_moved` snapshots taken at entry to enclosing loops.
     loop_entry_partial: Vec<Vec<HashSet<Vec<usize>>>>,
+    /// The closure literal checked next is started exactly once, as a thread or a task.
+    starts_once: bool,
+    /// This is the body of such a closure, so it may move captured values out.
+    may_move_captures: bool,
+    moved_captures: bool,
+    /// For each loop around the current statement: whether a `break` leaves it.
+    loop_breaks: Vec<bool>,
     borrowed: Vec<bool>,
     /// How many enclosing loops, matches and in-place accesses borrow each value.
     borrow_locked: HashMap<moves::CaptureRoot, usize>,

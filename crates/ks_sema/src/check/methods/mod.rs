@@ -68,6 +68,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 args[0].span,
                             ));
                         }
+                        self.starts_once = true;
                         let c_expr = self.check_expr(&args[0].expr, None)?;
                         let Ty::Closure(cid) = c_expr.ty else {
                             return Err(err(
@@ -587,12 +588,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 | Ty::Simd { .. }
                                 | Ty::Mask { .. }
                         );
-                    if is_place.is_some() && !is_prim_copy && mark != ArgMark::Move {
+                    let unmarked = || {
                         let insert_span = Span {
                             start: arg.expr.span.start,
                             end: arg.expr.span.start,
                         };
-                        return Err(super::err_with_fix(
+                        super::err_with_fix(
                             "parameter is `move`; call site must mark moved variable with `move`",
                             arg.span,
                             ks_syntax::Fix::single(
@@ -601,7 +602,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 insert_span,
                                 "move ",
                             ),
-                        ));
+                        )
+                    };
+                    if is_place.is_some() && !is_prim_copy && mark != ArgMark::Move {
+                        return Err(unmarked());
                     }
                     let mut val = self.check_expr(&arg.expr, Some(pty))?;
                     if &val.ty != pty {
@@ -616,6 +620,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                     if let HirExprKind::Place(ref place) = val.kind {
                         self.check_call_place_move(place, arg.span)?;
+                        // A captured value: it has no local of its own here.
+                        if is_place.is_none() && !self.mono.ty_is_copy(&val.ty) {
+                            if mark != ArgMark::Move {
+                                return Err(unmarked());
+                            }
+                            val = self
+                                .try_move_field_place(place, &val.ty, arg.span, true)?
+                                .ok_or_else(|| {
+                                    err("cannot move out of indexed or captured place; call `.copy()`", arg.span)
+                                })?;
+                        }
                     }
                     if is_place.is_some() && (!is_prim_copy || mark == ArgMark::Move)
                         && let HirExprKind::Place(ref place) = val.kind

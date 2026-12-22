@@ -1,9 +1,15 @@
 use crate::ast::{Expr, FStrPart, FmtAlign, FmtSpec};
-use crate::lexer::{lex, Span, TokenKind};
+use crate::lexer::{lex, unescape_mapped, Span, TokenKind};
 
 use super::{ParseError, Parser};
 
-pub(super) fn parse_fstr_parts(raw: &str, span: Span) -> Result<Vec<FStrPart>, ParseError> {
+/// `inner` is the text between the quotes, as written in the source; `span` is the whole literal.
+pub(super) fn parse_fstr_parts(inner: &str, span: Span) -> Result<Vec<FStrPart>, ParseError> {
+    let (raw, at) = unescape_mapped(inner);
+    let raw = raw.as_str();
+    // Source position of the bytes `from..to` of `raw`; the literal starts with `f"`.
+    let src_span =
+        |from: usize, to: usize| Span::new(span.start + 2 + at[from], span.start + 2 + at[to]);
     let mut parts = Vec::new();
     let mut lit = String::new();
     let bytes = raw.as_bytes();
@@ -20,6 +26,7 @@ pub(super) fn parse_fstr_parts(raw: &str, span: Span) -> Result<Vec<FStrPart>, P
                 if !lit.is_empty() {
                     parts.push(FStrPart::Literal(std::mem::take(&mut lit)));
                 }
+                let open = i;
                 i += 1;
                 let expr_start = i;
                 let mut depth = 1usize;
@@ -78,12 +85,13 @@ pub(super) fn parse_fstr_parts(raw: &str, span: Span) -> Result<Vec<FStrPart>, P
                         code: "E0027",
                         message: "unclosed `{` in f-string".into(),
                         hint: Some("close the placeholder with `}` or escape a literal brace as `{{`".into()),
-                        span,
+                        span: src_span(open, open + 1),
                         fixes: Vec::new(),
                     });
                 }
                 let expr_end = colon_pos.unwrap_or(i);
                 let expr_src = raw[expr_start..expr_end].trim();
+                let span = src_span(open, i + 1);
                 if expr_src.is_empty() {
                     return Err(ParseError {
                         code: "E0027",
@@ -93,7 +101,10 @@ pub(super) fn parse_fstr_parts(raw: &str, span: Span) -> Result<Vec<FStrPart>, P
                         fixes: Vec::new(),
                     });
                 }
-                let expr = parse_embedded_expr(expr_src, span)?;
+                let expr = {
+                    let from = expr_end - raw[expr_start..expr_end].trim_start().len();
+                    parse_embedded_expr(expr_src, |s| src_span(from + s.start, from + s.end))?
+                };
                 let spec = if let Some(cp) = colon_pos {
                     parse_fmt_spec(&raw[(cp + 1)..i], span)?
                 } else {
@@ -112,7 +123,7 @@ pub(super) fn parse_fstr_parts(raw: &str, span: Span) -> Result<Vec<FStrPart>, P
                     code: "E0027",
                     message: "unmatched `}` in f-string".into(),
                     hint: Some("escape a literal closing brace as `}}`".into()),
-                    span,
+                    span: src_span(i, i + 1),
                     fixes: Vec::new(),
                 });
             }
@@ -130,20 +141,24 @@ pub(super) fn parse_fstr_parts(raw: &str, span: Span) -> Result<Vec<FStrPart>, P
     Ok(parts)
 }
 
-fn parse_embedded_expr(src: &str, outer_span: Span) -> Result<Expr, ParseError> {
-    let tokens = lex(src).map_err(|e| ParseError {
+/// `at` gives the source position of a part of `src`.
+fn parse_embedded_expr(src: &str, at: impl Fn(Span) -> Span) -> Result<Expr, ParseError> {
+    let mut tokens = lex(src).map_err(|e| ParseError {
         code: "E0027",
         message: format!("invalid expression in f-string placeholder: {}", e.message),
         hint: None,
-        span: outer_span,
+        span: at(e.span),
         fixes: Vec::new(),
     })?;
+    for t in &mut tokens {
+        t.span = at(t.span);
+    }
     let mut parser = Parser { tokens, pos: 0 };
     let expr = parser.parse_expr().map_err(|e| ParseError {
         code: "E0027",
         message: format!("invalid expression in f-string placeholder: {}", e.message),
         hint: e.hint,
-        span: outer_span,
+        span: e.span,
         fixes: Vec::new(),
     })?;
     parser.skip_newlines();
@@ -155,7 +170,7 @@ fn parse_embedded_expr(src: &str, outer_span: Span) -> Result<Expr, ParseError> 
                 parser.peek().kind
             ),
             hint: None,
-            span: outer_span,
+            span: parser.peek().span,
             fixes: Vec::new(),
         });
     }

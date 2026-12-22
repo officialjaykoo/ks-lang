@@ -156,7 +156,7 @@ fn block_uses_any_local(block: &HirBlock, set: &HashSet<usize>) -> bool {
         HirStmt::While { cond, body } => {
             expr_uses_any_local(cond, set) || block_uses_any_local(body, set)
         }
-        HirStmt::Loop { body } | HirStmt::Defer(body) | HirStmt::ErrDefer(body) => {
+        HirStmt::Loop { body, .. } | HirStmt::Defer(body) | HirStmt::ErrDefer(body) => {
             block_uses_any_local(body, set)
         }
         HirStmt::BindBorrow { place, .. } => place_uses_any_local(place, set),
