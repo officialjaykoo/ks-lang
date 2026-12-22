@@ -1133,6 +1133,11 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 self.set_val(*out, loans);
             }
             AccessOp::Use { val, span } => self.check_live(None, &self.val(*val), *span)?,
+            AccessOp::Drop { val, ty, span } => {
+                if self.drop_uses_view(ty, &mut HashSet::new()) {
+                    self.check_live(None, &self.val(*val), *span)?;
+                }
+            }
             AccessOp::Spawn { scope, task } => {
                 let loans = seen_by_tasks(self.val(*task));
                 self.store_into(scope, &loans);

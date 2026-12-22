@@ -14,7 +14,7 @@ pub use check::{
     check_module, check_modules, check_modules_timed, prelude_files, prelude_source, ModuleError,
     SemaError, SemaTimings, SourceModule,
 };
-pub use effects::{arg_may_write, may_write, place_may_write};
+pub use effects::{arg_may_exit, arg_may_write, may_exit, may_write, place_may_exit, place_may_write};
 pub use hir::*;
 pub use loader::{
     into_source_modules, load_program, load_program_with_overrides, LoadError, LoadedFile,

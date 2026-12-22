@@ -1,5 +1,5 @@
 use ks_sema::{
-    arg_may_write, may_write, place_may_write, Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind,
+    arg_may_exit, arg_may_write, may_write, place_may_write, Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind,
     RcAccessKind, Ty,
 };
 use ks_syntax::{BinOp, ParamConv, Span};
@@ -323,6 +323,8 @@ impl<'a> MirBuilder<'a> {
                     HirCallee::Builtin(b) => MirCallee::Builtin(b.clone()),
                 };
                 let last_write = args.iter().rposition(arg_may_write);
+                let last_exit = args.iter().rposition(arg_may_exit);
+                let mut pending = Vec::new();
                 let mut mir_args = Vec::with_capacity(args.len());
                 for (i, a) in args.iter().enumerate() {
                     let later = last_write.is_some_and(|w| i < w);
@@ -340,7 +342,8 @@ impl<'a> MirBuilder<'a> {
                                         | (HirCallee::Builtin(Builtin::PtrWriteAt(_)), 2)
                                 );
                             let final_op = if is_sink {
-                                self.consume_operand(op, e.span)
+                                let exits = last_exit.is_some_and(|x| i < x);
+                                self.take_operand(op, exits, &mut pending, e.span)
                             } else {
                                 op
                             };
@@ -354,6 +357,7 @@ impl<'a> MirBuilder<'a> {
                         }
                     }
                 }
+                self.release(pending);
                 let next_bb = self.new_block(false);
                 let (dest, ret_tmp_opt) = if expr.ty == Ty::Unit {
                     (None, None)

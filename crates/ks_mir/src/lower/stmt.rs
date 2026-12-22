@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ks_sema::{may_write, place_may_write, AssignDrop, HirBlock, HirStmt, Ty};
+use ks_sema::{may_write, place_may_exit, place_may_write, AssignDrop, HirBlock, HirStmt, Ty};
 use ks_syntax::{AssignOp, BinOp, Span, UnaryOp};
 
 use crate::ir::*;
@@ -188,9 +188,16 @@ impl<'a> MirBuilder<'a> {
                 let rhs = self
                     .lower_expr(value)?
                     .unwrap_or(Operand::Const(MirConst::Unit));
+                let mut pending = Vec::new();
+                let rhs = if place_may_exit(target) {
+                    self.take_operand(rhs, true, &mut pending, value.span)
+                } else {
+                    rhs
+                };
                 let rhs = self.hold(rhs, value, place_may_write(target), false);
                 if !self.is_terminated() {
                     let dst = self.lower_place(target)?;
+                    self.release(pending);
                     if *op == AssignOp::Assign {
                         match drop_old {
                             AssignDrop::Skip => {}

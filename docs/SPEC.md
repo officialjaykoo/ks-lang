@@ -191,6 +191,7 @@ Prohibitions:
 Evaluation is strictly left to right, and a value is read when its operand is evaluated, not when the operation runs. In `c.v + c.bump()` the first operand is the value before the call. The order is the same at compile time.
 
 - **Operands, arguments, literals.** Operands, call arguments (the receiver first), tuple and array elements, slice bounds, range bounds and f-string placeholders run in the order they are written. So do the fields of a struct or enum literal, also when that is not their declaration order.
+- **Early exits.** If an operand leaves the expression (`?`, `return`, `break`, `continue`), the operands before it that were already moved are dropped, last one first.
 - **Places.** The indices of a place run left to right, then the place is located. For an `inout` element, its address is computed and its bounds are checked before the next argument runs. A `let` argument passed by pointer is not copied: changing it in a later argument is a compile error (`E0041`).
 - **Assignment.** `a = b` and `a += b` on built-in types evaluate `b` first, then the place `a`. `a += b` on a type with an operator trait is the call `a.add(b)`: `a` is evaluated first, and once.
 - **Blocks.** The value of a block is read before its locals are dropped and its `defer`s run.

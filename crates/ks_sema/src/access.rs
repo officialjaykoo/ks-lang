@@ -129,6 +129,8 @@ pub enum AccessOp {
     },
     /// `val` must still be good.
     Use { val: Val, span: Span },
+    /// Runs the `drop` of `val`, a temporary of type `ty`.
+    Drop { val: Val, ty: Ty, span: Span },
     /// The closure in `task` runs from now until the thread scope or task group in `scope` ends.
     Spawn { scope: Path, task: Val },
     /// Runs a `par for` kernel on the values it captures, all iterations at the same time.
@@ -232,6 +234,8 @@ enum Cleanup<'h> {
     Temps(Val),
     /// A view that must still be good when its scope ends.
     Held(Val, Span),
+    /// An operand that no call or literal owns yet.
+    Pending(Val, &'h Ty, Span),
     Defer(&'h HirBlock),
     ErrDefer(&'h HirBlock),
 }
@@ -386,6 +390,7 @@ impl<'c, 'h> Builder<'c, 'h> {
             match *c {
                 Cleanup::Local(local) => self.ops.push(AccessOp::End { local, span }),
                 Cleanup::Temps(from) => self.ops.push(AccessOp::EndTemps { from, keep }),
+                Cleanup::Pending(val, ty, span) => self.ops.push(AccessOp::Drop { val, ty: ty.clone(), span }),
                 Cleanup::Held(val, span) => self.ops.push(AccessOp::Use { val, span }),
                 Cleanup::Defer(b) => self.deferred(b, &leaving[..i]),
                 Cleanup::ErrDefer(b) => match err {
@@ -466,8 +471,11 @@ impl<'c, 'h> Builder<'c, 'h> {
                 self.cleanups.push(Cleanup::Held(held, place.span));
             }
             HirStmt::Assign { target, op, value, .. } => self.statement(|s| {
+                let depth = s.cleanups.len();
                 let val = s.expr(value);
+                s.pend(val, value);
                 s.indices(target);
+                s.cleanups.truncate(depth);
                 let path = s.path(target);
                 if *op != AssignOp::Assign {
                     s.access(AccessKind::Read, path.clone(), &target.ty, target.span);
@@ -619,11 +627,16 @@ impl<'c, 'h> Builder<'c, 'h> {
         // Std functions that take an exclusive view by value and return data only read it.
         let only_reads = is_std && *ret != Ty::Unit && !(self.cx.is_exclusive)(ret);
         let clears = callee.is_some_and(|f| (self.cx.clears)(f));
+        let depth = self.cleanups.len();
         for (i, a) in args.iter().enumerate() {
             let arg = match a {
                 HirArg::Value(e) => {
                     let conv = callee.map_or(ParamConv::Let, |f| (self.cx.param_conv)(f, i));
-                    self.value_arg(e, conv, only_reads)
+                    let arg = self.value_arg(e, conv, only_reads);
+                    if conv == ParamConv::Sink {
+                        self.pend(arg.val, e);
+                    }
+                    arg
                 }
                 HirArg::Inout(p) => {
                     self.indices(p);
@@ -646,6 +659,7 @@ impl<'c, 'h> Builder<'c, 'h> {
             };
             list.push(arg);
         }
+        self.cleanups.truncate(depth);
         for arg in &mut list {
             if let Some(path) = &arg.place {
                 arg.val = if clears {
@@ -707,8 +721,28 @@ impl<'c, 'h> Builder<'c, 'h> {
     }
 
     fn all(&mut self, es: &'h [HirExpr], ty: &Ty) -> Val {
-        let vals = es.iter().map(|e| self.expr(e)).collect();
+        self.owned(in_order(es, &[]), ty)
+    }
+
+    /// Builds a value of type `ty` that takes ownership of `es`. If a later one leaves the
+    /// expression, the earlier ones are dropped on the way out.
+    fn owned(&mut self, es: Vec<(usize, &'h HirExpr)>, ty: &Ty) -> Val {
+        let depth = self.cleanups.len();
+        let mut vals = Vec::with_capacity(es.len());
+        for (_, e) in es {
+            let val = self.expr(e);
+            self.pend(val, e);
+            vals.push(val);
+        }
+        self.cleanups.truncate(depth);
         self.derive(vals, ty)
+    }
+
+    /// `val`, the result of `e`, waits for the operands after it.
+    fn pend(&mut self, val: Val, e: &'h HirExpr) {
+        if !(self.cx.is_copy)(&e.ty) {
+            self.cleanups.push(Cleanup::Pending(val, &e.ty, e.span));
+        }
     }
 
     fn expr(&mut self, e: &'h HirExpr) -> Val {
@@ -764,8 +798,7 @@ impl<'c, 'h> Builder<'c, 'h> {
             | HirExprKind::TupleLit(fields)
             | HirExprKind::SimdOp { args: fields, .. } => self.all(fields, &e.ty),
             HirExprKind::StructLit { fields, order, .. } | HirExprKind::EnumLit { fields, order, .. } => {
-                let vals = in_order(fields, order).into_iter().map(|(_, f)| self.expr(f)).collect();
-                self.derive(vals, &e.ty)
+                self.owned(in_order(fields, order), &e.ty)
             }
             HirExprKind::BoxClosure { closure_expr: x, .. }
             | HirExprKind::ThreadSpawn { closure_expr: x, .. }

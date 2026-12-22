@@ -4,7 +4,7 @@
 //! the statement that uses it runs. If an operand to its right can write memory, that is too
 //! late: `hold` reads the value, or takes the address, at the point where it is evaluated.
 
-use ks_sema::{in_order, may_write, HirExpr, HirExprKind, HirPlace, HirPlaceKind, Ty};
+use ks_sema::{in_order, may_exit, may_write, HirExpr, HirExprKind, HirPlace, HirPlaceKind, Ty};
 use ks_syntax::{ParamConv, Span};
 
 use crate::ir::*;
@@ -124,6 +124,49 @@ impl<'a> MirBuilder<'a> {
         if moved { Operand::Move(dst) } else { Operand::Copy(dst) }
     }
 
+    /// `consume_operand` for an operand with others after it. If one of those can leave the
+    /// expression (`exits`), the value stays in a temporary that is dropped on the way out, until
+    /// `release` hands it over.
+    pub(super) fn take_operand(
+        &mut self,
+        op: Operand,
+        exits: bool,
+        pending: &mut Vec<(LocalId, Span)>,
+        span: Span,
+    ) -> Operand {
+        let op = match op {
+            Operand::Move(p) if exits && !self.is_terminated() && self.hir.ty_needs_drop(&p.ty) => p,
+            op => return self.consume_operand(op, span),
+        };
+        let is_owned_temp = op.projection.is_empty()
+            && self.locals[op.local.0 as usize].name.is_none()
+            && self.drop_flags.contains_key(&op.local);
+        let held = if is_owned_temp {
+            op
+        } else {
+            let op = self.consume_operand(Operand::Move(op.clone()), span);
+            let (Operand::Move(p) | Operand::Copy(p)) = &op else { unreachable!("a moved place") };
+            let ty = p.ty.clone();
+            let tmp = self.new_temp(ty.clone(), span);
+            let dst = Place::from_local(tmp, ty);
+            self.push_stmt(StatementKind::Assign(dst.clone(), Rvalue::Use(op)), span);
+            self.mark_temp_live(tmp, span);
+            dst
+        };
+        pending.push((held.local, span));
+        Operand::Move(held)
+    }
+
+    /// The values in `pending` now belong to the call or literal that was being built.
+    pub(super) fn release(&mut self, pending: Vec<(LocalId, Span)>) {
+        if self.is_terminated() {
+            return;
+        }
+        for (tmp, span) in pending {
+            self.set_drop_flag(tmp, false, span);
+        }
+    }
+
     /// Operands of a literal, which takes ownership of them. `order`: see `FieldOrder`.
     pub(super) fn lower_owned_operands(
         &mut self,
@@ -132,14 +175,17 @@ impl<'a> MirBuilder<'a> {
     ) -> Result<Option<Vec<Operand>>, MirLowerError> {
         let es = in_order(es, order);
         let last_write = es.iter().rposition(|(_, e)| may_write(e));
+        let last_exit = es.iter().rposition(|(_, e)| may_exit(e));
+        let mut pending = Vec::new();
         let mut ops = vec![Operand::Const(MirConst::Unit); es.len()];
         for (n, (i, e)) in es.into_iter().enumerate() {
             let Some(op) = self.lower_expr(e)? else {
                 return Ok(None);
             };
-            let op = self.consume_operand(op, e.span);
+            let op = self.take_operand(op, last_exit.is_some_and(|x| n < x), &mut pending, e.span);
             ops[i] = self.hold(op, e, last_write.is_some_and(|w| n < w), false);
         }
+        self.release(pending);
         Ok(Some(ops))
     }
 
