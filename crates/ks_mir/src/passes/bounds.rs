@@ -15,7 +15,7 @@ use ks_sema::access::{
     Step, Val,
 };
 use ks_sema::{
-    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirLocal, HirModule, HirPlace,
+    in_order, Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirLocal, HirModule, HirPlace,
     HirPlaceKind, HirStmt, Ty,
 };
 use ks_syntax::{BinOp, ParamConv, UnaryOp};
@@ -930,10 +930,14 @@ impl<'a, 'b> NestCollector<'a, 'b> {
             }
             HirExprKind::ClosureLit { fields, .. }
             | HirExprKind::ArrayLit(fields)
-            | HirExprKind::TupleLit(fields)
-            | HirExprKind::StructLit { fields, .. }
-            | HirExprKind::EnumLit { fields, .. } => {
+            | HirExprKind::TupleLit(fields) => {
                 for f in fields {
+                    self.visit_expr(f, env, let_aliases);
+                }
+            }
+            HirExprKind::StructLit { fields, order, .. }
+            | HirExprKind::EnumLit { fields, order, .. } => {
+                for (_, f) in in_order(fields, order) {
                     self.visit_expr(f, env, let_aliases);
                 }
             }

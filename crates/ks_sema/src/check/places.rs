@@ -7,6 +7,7 @@
 
 use ks_syntax::{Expr, ExprKind, RetPlace, Span};
 
+use crate::effects::may_write;
 use crate::hir::*;
 
 use super::moves::{place_root_local, try_expr_root_local};
@@ -14,6 +15,9 @@ use super::{err, FnChecker, SemaError};
 
 /// Prefix of the hidden locals; the name of the called function follows.
 pub(super) const PLACE_LOCAL: &str = "__place:";
+
+/// Name of the hidden locals that keep an index for a second use.
+const INDEX_LOCAL: &str = "__index:";
 
 /// The type a function returns at run time.
 pub(super) fn place_ret_ty(ty: Ty, place: Option<RetPlace>) -> Ty {
@@ -88,6 +92,63 @@ impl FnChecker<'_, '_> {
         let kind = HirPlaceKind::DerefCapture(Box::new(ptr));
         let place = HirPlace { kind, ty: ty.clone(), span };
         HirExpr { kind: HirExprKind::Place(place), ty, span }
+    }
+
+    /// The place `place` names once it was evaluated. Indices that run code, or that could change
+    /// before the second use (`changes`), are stored in hidden locals the first time.
+    pub(super) fn evaluate_once(&mut self, place: &mut HirPlace, changes: bool) -> HirPlace {
+        self.keep_indices(place, changes);
+        let mut again = place.evaluated();
+        let mut at = &mut again;
+        loop {
+            at = match &mut at.kind {
+                HirPlaceKind::Local(_) | HirPlaceKind::Call { .. } => break,
+                HirPlaceKind::Field { base, .. }
+                | HirPlaceKind::TupleIndex { base, .. }
+                | HirPlaceKind::DerefCapture(base) => base,
+                HirPlaceKind::Index { base, index } => {
+                    if let HirExprKind::Block(HirBlock { tail: Some(tail), stmts, .. }) = &index.kind
+                        && let [HirStmt::Let { local_id, .. }] = stmts[..]
+                        && self.locals[local_id].name == INDEX_LOCAL
+                    {
+                        *index = tail.clone();
+                    }
+                    base
+                }
+            };
+        }
+        again
+    }
+
+    fn keep_indices(&mut self, place: &mut HirPlace, changes: bool) {
+        match &mut place.kind {
+            HirPlaceKind::Local(_) | HirPlaceKind::Call { .. } => {}
+            HirPlaceKind::Field { base, .. }
+            | HirPlaceKind::TupleIndex { base, .. }
+            | HirPlaceKind::DerefCapture(base) => self.keep_indices(base, changes),
+            HirPlaceKind::Index { base, index } => {
+                self.keep_indices(base, changes || may_write(index));
+                if !changes && !may_write(index) {
+                    return;
+                }
+                let (ty, span) = (index.ty.clone(), index.span);
+                let local_id = self.add_local(INDEX_LOCAL.into(), ty.clone(), false, false);
+                let kept = HirPlace { kind: HirPlaceKind::Local(local_id), ty: ty.clone(), span };
+                let tail = HirExpr { kind: HirExprKind::Place(kept), ty: ty.clone(), span };
+                let empty = HirExpr { kind: HirExprKind::UnitLit, ty: Ty::Unit, span };
+                let value = std::mem::replace(&mut **index, empty);
+                **index = HirExpr {
+                    kind: HirExprKind::Block(HirBlock {
+                        stmts: vec![HirStmt::Let { local_id, value }],
+                        tail: Some(Box::new(tail)),
+                        ty: ty.clone(),
+                        partial_drops: Vec::new(),
+                    }),
+                    ty,
+                    span,
+                };
+            }
+        }
     }
 
     fn add_hidden_place_local(&mut self, name: &str, ty: Ty, mutable: bool) -> usize {

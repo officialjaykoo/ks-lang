@@ -152,6 +152,7 @@ impl ComptimeVal {
                             v.to_hir_expr(&ft, span)
                         })
                         .collect(),
+                    order: Vec::new(),
                 }
             }
             ComptimeVal::Enum {
@@ -168,6 +169,7 @@ impl ComptimeVal {
                         v.to_hir_expr(&ft, span)
                     })
                     .collect(),
+                order: Vec::new(),
             },
         };
         HirExpr {
@@ -506,11 +508,11 @@ impl<'a> ComptimeEval<'a> {
                 };
                 Ok(Flow::Val(es[*index].clone()))
             }
-            HirExprKind::StructLit { struct_id, fields } => {
-                let mut out = Vec::with_capacity(fields.len());
-                for f in fields {
+            HirExprKind::StructLit { struct_id, fields, order } => {
+                let mut out = vec![ComptimeVal::Unit; fields.len()];
+                for (i, f) in in_order(fields, order) {
                     match self.eval_expr_flow(f, locals)? {
-                        Flow::Val(v) => out.push(v),
+                        Flow::Val(v) => out[i] = v,
                         other => return Ok(other),
                     }
                 }
@@ -523,11 +525,12 @@ impl<'a> ComptimeEval<'a> {
                 enum_id,
                 variant_idx,
                 fields,
+                order,
             } => {
-                let mut out = Vec::with_capacity(fields.len());
-                for f in fields {
+                let mut out = vec![ComptimeVal::Unit; fields.len()];
+                for (i, f) in in_order(fields, order) {
                     match self.eval_expr_flow(f, locals)? {
-                        Flow::Val(v) => out.push(v),
+                        Flow::Val(v) => out[i] = v,
                         other => return Ok(other),
                     }
                 }

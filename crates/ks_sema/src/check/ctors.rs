@@ -50,6 +50,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 enum_id: eid,
                 variant_idx: vidx,
                 fields: Vec::new(),
+                order: Vec::new(),
             },
             ty: Ty::Enum(eid),
             span,
@@ -112,11 +113,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.check_field_visible(sid, &f.name, span)?;
             }
             let expected_fields = self.mono.structs[sid].fields.clone();
-            let ordered = self.check_named_fields(&sname, &expected_fields, fields, span)?;
+            let (ordered, order) = self.check_named_fields(&sname, &expected_fields, fields, span)?;
             return Ok(HirExpr {
                 kind: HirExprKind::StructLit {
                     struct_id: sid,
                     fields: ordered,
+                    order,
                 },
                 ty: Ty::Struct(sid),
                 span,
@@ -227,7 +229,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected_fields: &[(String, Ty)],
         inits: &[FieldInit],
         span: Span,
-    ) -> Result<Vec<HirExpr>, SemaError> {
+    ) -> Result<(Vec<HirExpr>, FieldOrder), SemaError> {
         if inits.len() != expected_fields.len() {
             return Err(err(
                 format!(
@@ -239,6 +241,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let mut ordered: Vec<Option<HirExpr>> = vec![None; expected_fields.len()];
+        let mut order = Vec::with_capacity(inits.len());
         for f in inits {
             let (idx, (_, fty)) = expected_fields
                 .iter()
@@ -262,8 +265,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ));
             }
             ordered[idx] = Some(val);
+            order.push(idx);
         }
-        Ok(ordered.into_iter().map(Option::unwrap).collect())
+        Ok((ordered.into_iter().map(Option::unwrap).collect(), order))
     }
 
     pub(super) fn check_variant_call(
@@ -288,6 +292,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let mut ordered: Vec<Option<HirExpr>> = vec![None; vfields.len()];
+        let mut order = Vec::with_capacity(args.len());
         for (pos, arg) in args.iter().enumerate() {
             let (idx, fty) = if let Some(name) = &arg.name {
                 let (i, (_, t)) = vfields
@@ -314,12 +319,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ));
             }
             ordered[idx] = Some(val);
+            order.push(idx);
         }
         Ok(HirExpr {
             kind: HirExprKind::EnumLit {
                 enum_id: eid,
                 variant_idx: vidx,
                 fields: ordered.into_iter().map(Option::unwrap).collect(),
+                order,
             },
             ty: Ty::Enum(eid),
             span,

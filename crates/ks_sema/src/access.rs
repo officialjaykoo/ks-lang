@@ -762,9 +762,11 @@ impl<'c, 'h> Builder<'c, 'h> {
             }
             HirExprKind::ArrayLit(fields)
             | HirExprKind::TupleLit(fields)
-            | HirExprKind::StructLit { fields, .. }
-            | HirExprKind::EnumLit { fields, .. }
             | HirExprKind::SimdOp { args: fields, .. } => self.all(fields, &e.ty),
+            HirExprKind::StructLit { fields, order, .. } | HirExprKind::EnumLit { fields, order, .. } => {
+                let vals = in_order(fields, order).into_iter().map(|(_, f)| self.expr(f)).collect();
+                self.derive(vals, &e.ty)
+            }
             HirExprKind::BoxClosure { closure_expr: x, .. }
             | HirExprKind::ThreadSpawn { closure_expr: x, .. }
             | HirExprKind::TupleIndex { base: x, .. }

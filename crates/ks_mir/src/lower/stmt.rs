@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ks_sema::{AssignDrop, HirBlock, HirStmt, Ty};
+use ks_sema::{may_write, place_may_write, AssignDrop, HirBlock, HirStmt, Ty};
 use ks_syntax::{AssignOp, BinOp, Span, UnaryOp};
 
 use crate::ir::*;
@@ -57,6 +57,10 @@ impl<'a> MirBuilder<'a> {
         } else {
             None
         };
+
+        if !is_fn_body && !self.is_terminated() {
+            val = self.hold_block_value(val, depth, block.tail.as_ref().map_or(self.fn_span, |t| t.span));
+        }
 
         // If a non-fn block returns a moved temporary or local (e.g. `move __fstr_buf` from an
         // f-string block) that needs drop, hoist its drop ownership to the parent scope so this
@@ -184,6 +188,7 @@ impl<'a> MirBuilder<'a> {
                 let rhs = self
                     .lower_expr(value)?
                     .unwrap_or(Operand::Const(MirConst::Unit));
+                let rhs = self.hold(rhs, value, place_may_write(target), false);
                 if !self.is_terminated() {
                     let dst = self.lower_place(target)?;
                     if *op == AssignOp::Assign {
@@ -296,10 +301,12 @@ impl<'a> MirBuilder<'a> {
                     is_loop_body: false,
                     cleanups: Vec::new(),
                 });
-                let cond_op = self
+                let mut cond_op = self
                     .lower_expr(cond)?
                     .unwrap_or(Operand::Const(MirConst::Bool(false)));
                 if !self.is_terminated() {
+                    let has_cleanups = !self.scope_stack[cond_depth].cleanups.is_empty();
+                    cond_op = self.hold(cond_op, cond, has_cleanups, false);
                     self.emit_cleanups_from(cond_depth, None, &[], cond.span)?;
                 }
                 self.scope_stack.pop();
@@ -367,6 +374,7 @@ impl<'a> MirBuilder<'a> {
                 let start_op = self
                     .lower_expr(start)?
                     .ok_or_else(|| self.unsupported("diverging `for` start expression"))?;
+                let start_op = self.hold(start_op, start, may_write(end), false);
                 let end_op = self
                     .lower_expr(end)?
                     .ok_or_else(|| self.unsupported("diverging `for` end expression"))?;

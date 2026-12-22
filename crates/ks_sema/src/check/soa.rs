@@ -151,6 +151,7 @@ impl<'a> MonoContext<'a> {
                             kind: HirExprKind::StructLit {
                                 struct_id: list_sid,
                                 fields: f_exprs,
+                                order: Vec::new(),
                             },
                             ty: list_ty.clone(),
                             span,
@@ -195,6 +196,7 @@ impl<'a> MonoContext<'a> {
                                     kind: HirExprKind::StructLit {
                                         struct_id: list_sid,
                                         fields: null_fields,
+                                        order: Vec::new(),
                                     },
                                     ty: list_ty.clone(),
                                     span,
@@ -259,6 +261,7 @@ impl<'a> MonoContext<'a> {
                             kind: HirExprKind::StructLit {
                                 struct_id: list_sid,
                                 fields: alloc_fields,
+                                order: Vec::new(),
                             },
                             ty: list_ty.clone(),
                             span,
@@ -721,6 +724,7 @@ impl<'a> MonoContext<'a> {
                                             enum_id: opt_eid,
                                             variant_idx: 1, // None
                                             fields: vec![],
+                                            order: Vec::new(),
                                         },
                                         ty: opt_ty.clone(),
                                         span,
@@ -750,10 +754,12 @@ impl<'a> MonoContext<'a> {
                             kind: HirExprKind::StructLit {
                                 struct_id: elem_sid,
                                 fields: f_reads,
+                                order: Vec::new(),
                             },
                             ty: elem_ty.clone(),
                             span,
                         }],
+                        order: Vec::new(),
                     },
                     ty: opt_ty.clone(),
                     span,

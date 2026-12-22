@@ -386,6 +386,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     kind: HirExprKind::StructLit {
                         struct_id: sid,
                         fields: vec![recv_hir, f_hir],
+                        order: Vec::new(),
                     },
                     ty: Ty::Struct(sid),
                     span,
@@ -405,6 +406,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     kind: HirExprKind::StructLit {
                         struct_id: sid,
                         fields: vec![recv_hir, f_hir],
+                        order: Vec::new(),
                     },
                     ty: Ty::Struct(sid),
                     span,
@@ -428,6 +430,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 span,
                             },
                         ],
+                        order: Vec::new(),
                     },
                     ty: Ty::Struct(sid),
                     span,
@@ -456,6 +459,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     kind: HirExprKind::StructLit {
                         struct_id: sid,
                         fields: vec![recv_hir, other],
+                        order: Vec::new(),
                     },
                     ty: Ty::Struct(sid),
                     span,
@@ -482,6 +486,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     kind: HirExprKind::StructLit {
                         struct_id: sid,
                         fields: vec![recv_hir, n],
+                        order: Vec::new(),
                     },
                     ty: Ty::Struct(sid),
                     span,
@@ -508,6 +513,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     kind: HirExprKind::StructLit {
                         struct_id: sid,
                         fields: vec![recv_hir, n],
+                        order: Vec::new(),
                     },
                     ty: Ty::Struct(sid),
                     span,
@@ -555,6 +561,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 span,
                             },
                         ],
+                        order: Vec::new(),
                     },
                     ty: Ty::Struct(sid),
                     span,

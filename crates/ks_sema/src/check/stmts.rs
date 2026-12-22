@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use ks_syntax::{AssignOp, BinOp, Block, Expr, ExprKind, Stmt, StmtKind};
 
+use crate::effects::may_write;
 use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
@@ -324,7 +325,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                     let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
                     // The operand is evaluated first.
-                    let target_place = place.evaluated();
+                    let mut place = place;
+                    let target_place = self.evaluate_once(&mut place, may_write(&val));
                     let call_expr = HirExpr {
                         kind: HirExprKind::Call {
                             callee: HirCallee::Fn(fid),

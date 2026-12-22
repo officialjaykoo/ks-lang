@@ -1,5 +1,5 @@
 use ks_sema::{
-    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind,
+    arg_may_write, may_write, place_may_write, Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind,
     RcAccessKind, Ty,
 };
 use ks_syntax::{BinOp, ParamConv, Span};
@@ -27,6 +27,9 @@ impl<'a> MirBuilder<'a> {
                     && self.hir.structs[list_sid].soa_elem.is_some()
                 {
                     let mut p = self.lower_place(list_place)?;
+                    if may_write(index) {
+                        self.hold_indices(&mut p, place.span);
+                    }
                     let (idx_local, unchecked) = self.lower_index_local(list_place, index)?;
                     p.projection.push(if unchecked {
                         PlaceElem::IndexUnchecked(idx_local)
@@ -61,6 +64,9 @@ impl<'a> MirBuilder<'a> {
                     return Err(self.unsupported("unsupported indexing base"));
                 }
                 let mut p = self.lower_place(base)?;
+                if may_write(index) {
+                    self.hold_indices(&mut p, place.span);
+                }
                 let (idx_local, unchecked) = self.lower_index_local(base, index)?;
                 p.projection.push(if unchecked {
                     PlaceElem::IndexUnchecked(idx_local)
@@ -185,6 +191,7 @@ impl<'a> MirBuilder<'a> {
                 let Some(l) = self.lower_expr(lhs)? else {
                     return Ok(None);
                 };
+                let l = self.hold(l, lhs, may_write(rhs), false);
                 let Some(r) = self.lower_expr(rhs)? else {
                     return Ok(None);
                 };
@@ -315,8 +322,10 @@ impl<'a> MirBuilder<'a> {
                     HirCallee::ExternFn(id) => MirCallee::ExternFn(*id),
                     HirCallee::Builtin(b) => MirCallee::Builtin(b.clone()),
                 };
+                let last_write = args.iter().rposition(arg_may_write);
                 let mut mir_args = Vec::with_capacity(args.len());
                 for (i, a) in args.iter().enumerate() {
+                    let later = last_write.is_some_and(|w| i < w);
                     match a {
                         HirArg::Value(e) => {
                             let Some(op) = self.lower_expr(e)? else {
@@ -335,10 +344,12 @@ impl<'a> MirBuilder<'a> {
                             } else {
                                 op
                             };
-                            mir_args.push(MirArg::Operand(final_op));
+                            let by_ptr = !is_sink && e.ty.is_aggregate();
+                            mir_args.push(MirArg::Operand(self.hold(final_op, e, later, by_ptr)));
                         }
                         HirArg::Inout(p) => {
-                            mir_args.push(MirArg::Inout(self.lower_place(p)?));
+                            let place = self.lower_place(p)?;
+                            mir_args.push(MirArg::Inout(self.hold_place(place, p, later, true)));
                             self.bounds_env.invalidate_place_mutation(p);
                         }
                     }
@@ -374,14 +385,10 @@ impl<'a> MirBuilder<'a> {
                     Ok(Some(Operand::Const(MirConst::Unit)))
                 }
             }
-            HirExprKind::StructLit { struct_id, fields } => {
-                let mut ops = Vec::with_capacity(fields.len());
-                for f in fields {
-                    let Some(op) = self.lower_expr(f)? else {
-                        return Ok(None);
-                    };
-                    ops.push(self.consume_operand(op, f.span));
-                }
+            HirExprKind::StructLit { struct_id, fields, order } => {
+                let Some(ops) = self.lower_owned_operands(fields, order)? else {
+                    return Ok(None);
+                };
                 let tmp = self.new_temp(expr.ty.clone(), expr.span);
                 let dst = Place::from_local(tmp, expr.ty.clone());
                 self.push_stmt(
@@ -398,13 +405,9 @@ impl<'a> MirBuilder<'a> {
                 Ok(Some(self.operand_for_temp(dst)))
             }
             HirExprKind::TupleLit(elems) => {
-                let mut ops = Vec::with_capacity(elems.len());
-                for e in elems {
-                    let Some(op) = self.lower_expr(e)? else {
-                        return Ok(None);
-                    };
-                    ops.push(self.consume_operand(op, e.span));
-                }
+                let Some(ops) = self.lower_owned_operands(elems, &[])? else {
+                    return Ok(None);
+                };
                 let tmp = self.new_temp(expr.ty.clone(), expr.span);
                 let dst = Place::from_local(tmp, expr.ty.clone());
                 self.push_stmt(
@@ -430,13 +433,9 @@ impl<'a> MirBuilder<'a> {
                 let Ty::Array { elem, .. } = &expr.ty else {
                     return Err(self.unsupported("non-Array ArrayLit"));
                 };
-                let mut ops = Vec::with_capacity(elems.len());
-                for e in elems {
-                    let Some(op) = self.lower_expr(e)? else {
-                        return Ok(None);
-                    };
-                    ops.push(self.consume_operand(op, e.span));
-                }
+                let Some(ops) = self.lower_owned_operands(elems, &[])? else {
+                    return Ok(None);
+                };
                 let tmp = self.new_temp(expr.ty.clone(), expr.span);
                 let dst = Place::from_local(tmp, expr.ty.clone());
                 self.push_stmt(
@@ -469,14 +468,11 @@ impl<'a> MirBuilder<'a> {
                 enum_id,
                 variant_idx,
                 fields,
+                order,
             } => {
-                let mut ops = Vec::with_capacity(fields.len());
-                for f in fields {
-                    let Some(op) = self.lower_expr(f)? else {
-                        return Ok(None);
-                    };
-                    ops.push(self.consume_operand(op, f.span));
-                }
+                let Some(ops) = self.lower_owned_operands(fields, order)? else {
+                    return Ok(None);
+                };
                 let tmp = self.new_temp(expr.ty.clone(), expr.span);
                 let dst = Place::from_local(tmp, expr.ty.clone());
                 self.push_stmt(
@@ -519,19 +515,22 @@ impl<'a> MirBuilder<'a> {
                 Ok(Some(Operand::Copy(dst)))
             }
             HirExprKind::Slice { base, start, end } => {
+                let end_writes = end.as_deref().is_some_and(may_write);
+                let later = end_writes || start.as_deref().is_some_and(may_write);
                 let mir_base = if matches!(base.ty, Ty::Array { .. }) {
-                    MirSliceBase::Place(self.materialize_place(base)?)
+                    let place = self.materialize_place(base)?;
+                    MirSliceBase::Place(self.hold_operand_place(place, base, later, false))
                 } else if matches!(base.ty, Ty::Slice(_) | Ty::SliceMut(_) | Ty::Str) {
                     let Some(op) = self.lower_expr(base)? else {
                         return Ok(None);
                     };
-                    MirSliceBase::Operand(op)
+                    MirSliceBase::Operand(self.hold(op, base, later, false))
                 } else {
                     return Err(self.unsupported("container slice base (scheduled for MIR Chunk 4+)"));
                 };
                 let s_op = match start {
                     Some(se) => match self.lower_expr(se)? {
-                        Some(op) => Some(op),
+                        Some(op) => Some(self.hold(op, se, end_writes, false)),
                         None => return Ok(None),
                     },
                     None => None,
@@ -608,13 +607,9 @@ impl<'a> MirBuilder<'a> {
                 Ok(Some(Operand::Copy(dst)))
             }
             HirExprKind::ClosureLit { closure_id, fields } => {
-                let mut ops = Vec::with_capacity(fields.len());
-                for f in fields {
-                    let Some(op) = self.lower_expr(f)? else {
-                        return Ok(None);
-                    };
-                    ops.push(self.consume_operand(op, f.span));
-                }
+                let Some(ops) = self.lower_owned_operands(fields, &[])? else {
+                    return Ok(None);
+                };
                 let tmp = self.new_temp(expr.ty.clone(), expr.span);
                 let dst = Place::from_local(tmp, expr.ty.clone());
                 self.push_stmt(
@@ -657,12 +652,15 @@ impl<'a> MirBuilder<'a> {
                 let Some(callee_op) = self.lower_expr(callee)? else {
                     return Ok(None);
                 };
+                let last_write = args.iter().rposition(may_write);
+                let callee_op = self.hold(callee_op, callee, last_write.is_some(), callee.ty.is_aggregate());
                 let mut mir_args = Vec::with_capacity(args.len());
-                for a in args {
+                for (i, a) in args.iter().enumerate() {
                     let Some(op) = self.lower_expr(a)? else {
                         return Ok(None);
                     };
-                    mir_args.push(MirArg::Operand(op));
+                    let later = last_write.is_some_and(|w| i < w);
+                    mir_args.push(MirArg::Operand(self.hold(op, a, later, a.ty.is_aggregate())));
                 }
                 self.emit_special_call(MirCallee::BoxedFn(callee_op), mir_args, &expr.ty, expr.span)
             }
@@ -674,6 +672,7 @@ impl<'a> MirBuilder<'a> {
                 let Some(guard) = self.lower_expr(guard_expr)? else {
                     return Ok(None);
                 };
+                let guard = self.hold(guard, guard_expr, may_write(closure_expr), guard_expr.ty.is_aggregate());
                 let Some(env) = self.lower_expr(closure_expr)? else {
                     return Ok(None);
                 };
@@ -700,10 +699,12 @@ impl<'a> MirBuilder<'a> {
                         let Some(op) = self.lower_expr(rc_expr)? else {
                             return Ok(None);
                         };
-                        MirRcTarget::Operand(op)
+                        let by_ptr = rc_expr.ty.is_aggregate();
+                        MirRcTarget::Operand(self.hold(op, rc_expr, may_write(closure_expr), by_ptr))
                     }
                     RcAccessKind::GetMut { .. } | RcAccessKind::MakeMut { .. } => {
-                        MirRcTarget::Place(self.materialize_place(rc_expr)?)
+                        let place = self.materialize_place(rc_expr)?;
+                        MirRcTarget::Place(self.hold_operand_place(place, rc_expr, may_write(closure_expr), true))
                     }
                 };
                 let Some(env) = self.lower_expr(closure_expr)? else {
@@ -732,6 +733,7 @@ impl<'a> MirBuilder<'a> {
                 let Some(addr) = self.lower_expr(addr_expr)? else {
                     return Ok(None);
                 };
+                let addr = self.hold(addr, addr_expr, may_write(closure_expr), false);
                 let Some(env) = self.lower_expr(closure_expr)? else {
                     return Ok(None);
                 };
@@ -777,6 +779,7 @@ impl<'a> MirBuilder<'a> {
                 closure_expr,
             } => {
                 let scope = self.materialize_place(scope_expr)?;
+                let scope = self.hold_operand_place(scope, scope_expr, may_write(closure_expr), true);
                 let Some(env_op) = self.lower_expr(closure_expr)? else {
                     return Ok(None);
                 };
@@ -801,6 +804,7 @@ impl<'a> MirBuilder<'a> {
                 let Some(group) = self.lower_expr(group_expr)? else {
                     return Ok(None);
                 };
+                let group = self.hold(group, group_expr, may_write(closure_expr), group_expr.ty.is_aggregate());
                 let Some(env_op) = self.lower_expr(closure_expr)? else {
                     return Ok(None);
                 };
@@ -817,12 +821,13 @@ impl<'a> MirBuilder<'a> {
                 )
             }
             HirExprKind::SimdOp { op, args } => {
+                let last_write = args.iter().rposition(may_write);
                 let mut mir_args = Vec::with_capacity(args.len());
-                for a in args {
+                for (i, a) in args.iter().enumerate() {
                     let Some(v) = self.lower_expr(a)? else {
                         return Ok(None);
                     };
-                    mir_args.push(v);
+                    mir_args.push(self.hold(v, a, last_write.is_some_and(|w| i < w), false));
                 }
                 let tmp = self.new_raw_temp(expr.ty.clone(), expr.span);
                 let dst = Place::from_local(tmp, expr.ty.clone());
@@ -850,9 +855,10 @@ impl<'a> MirBuilder<'a> {
                     let Some(op) = self.lower_expr(src)? else {
                         return Ok(None);
                     };
-                    MirSliceBase::Operand(op)
+                    MirSliceBase::Operand(self.hold(op, src, may_write(idx), false))
                 } else {
-                    MirSliceBase::Place(self.materialize_place(src)?)
+                    let place = self.materialize_place(src)?;
+                    MirSliceBase::Place(self.hold_operand_place(place, src, may_write(idx), false))
                 };
                 let Some(idx_op) = self.lower_expr(idx)? else {
                     return Ok(None);
@@ -885,7 +891,9 @@ impl<'a> MirBuilder<'a> {
                 let Some(vec_op) = self.lower_expr(vec)? else {
                     return Ok(None);
                 };
+                let vec_op = self.hold(vec_op, vec, place_may_write(dst_place) || may_write(idx), false);
                 let dst = self.lower_place(dst_place)?;
+                let dst = self.hold_place(dst, dst_place, may_write(idx), true);
                 let Some(idx_op) = self.lower_expr(idx)? else {
                     return Ok(None);
                 };
@@ -914,25 +922,29 @@ impl<'a> MirBuilder<'a> {
                 acc_ty,
                 ..
             } => {
+                let init_writes = reduce_init.as_deref().is_some_and(may_write);
+                let fields_write = init_writes || env_fields.iter().any(may_write);
+                let grain_writes = fields_write || grain.as_deref().is_some_and(may_write);
                 let Some(start_op) = self.lower_expr(start)? else {
                     return Ok(None);
                 };
+                let start_op = self.hold(start_op, start, grain_writes || may_write(end), false);
                 let Some(end_op) = self.lower_expr(end)? else {
                     return Ok(None);
                 };
+                let end_op = self.hold(end_op, end, grain_writes, false);
                 let grain_op = match grain {
                     Some(g) => match self.lower_expr(g)? {
-                        Some(op) => Some(op),
+                        Some(op) => Some(self.hold(op, g, fields_write, false)),
                         None => return Ok(None),
                     },
                     None => None,
                 };
-                let mut mir_fields = Vec::with_capacity(env_fields.len());
-                for f in env_fields {
-                    let Some(op) = self.lower_expr(f)? else {
-                        return Ok(None);
-                    };
-                    mir_fields.push(self.consume_operand(op, f.span));
+                let Some(mut mir_fields) = self.lower_owned_operands(env_fields, &[])? else {
+                    return Ok(None);
+                };
+                for (op, f) in mir_fields.iter_mut().zip(env_fields) {
+                    *op = self.hold(op.clone(), f, init_writes, false);
                 }
                 let init_op = match reduce_init {
                     Some(ri) => match self.lower_expr(ri)? {
@@ -970,9 +982,12 @@ impl<'a> MirBuilder<'a> {
                 let Some(start_op) = self.lower_expr(start)? else {
                     return Ok(None);
                 };
+                let start_op = self.hold(start_op, start, may_write(end), false);
                 let Some(end_op) = self.lower_expr(end)? else {
                     return Ok(None);
                 };
+                // The scalar tail loop reads it again.
+                let end_op = self.hold(end_op, end, true, false);
                 let var_mid = self.mir_local(*var_local);
                 let Some(vec_end_op) = self.emit_special_call(
                     MirCallee::VectorFor {

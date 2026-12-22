@@ -605,6 +605,18 @@ impl HirPlace {
     }
 }
 
+/// The order in which the fields of a literal are evaluated: their indices, as written in the
+/// source. Empty: declaration order.
+pub type FieldOrder = Vec<usize>;
+
+/// `fields` with their indices, in evaluation order.
+pub fn in_order<'a>(fields: &'a [HirExpr], order: &[usize]) -> Vec<(usize, &'a HirExpr)> {
+    if order.is_empty() {
+        return fields.iter().enumerate().collect();
+    }
+    order.iter().map(|&i| (i, &fields[i])).collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CastKind {
     Normal,
@@ -982,11 +994,13 @@ pub enum HirExprKind {
     StructLit {
         struct_id: usize,
         fields: Vec<HirExpr>,
+        order: FieldOrder,
     },
     EnumLit {
         enum_id: usize,
         variant_idx: usize,
         fields: Vec<HirExpr>,
+        order: FieldOrder,
     },
     Call {
         callee: HirCallee,
