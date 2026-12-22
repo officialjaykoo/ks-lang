@@ -109,6 +109,60 @@ try {
         }
     }
 
+    function Get-Summary([double[]]$values) {
+        $sorted = @($values | Sort-Object)
+        $n = $sorted.Count
+        $mean = ($sorted | Measure-Object -Sum).Sum / $n
+        $sq = 0.0
+        foreach ($x in $sorted) { $sq += ($x - $mean) * ($x - $mean) }
+        $mid = [int][math]::Floor($n / 2)
+        $median = if ($n % 2) { $sorted[$mid] } else { ($sorted[$mid - 1] + $sorted[$mid]) / 2.0 }
+        return [ordered]@{
+            unit = "second"; count = $n; mean = $mean; stddev = [math]::Sqrt($sq / ($n - 1))
+            median = $median; min = $sorted[0]; max = $sorted[$n - 1]
+        }
+    }
+
+    # Runs every command once per round, rotating the start position each round, so drift hits all
+    # commands equally (hyperfine itself runs each command as one block). Every run is its own
+    # `hyperfine -N --runs 1` process: the first command of a hyperfine call measures slower than
+    # later ones, and no shell means no per-call shell-time correction.
+    # Writes the measured rounds to $jsonPath in hyperfine's export shape.
+    function Invoke-RotatingRuns([string]$label, [string[]]$cmds, [int]$warmup, [int]$runs, [string]$jsonPath) {
+        $n = $cmds.Count
+        $measurements = @(foreach ($c in $cmds) { , [System.Collections.Generic.List[object]]::new() })
+        $metadata = $null
+        $onePath = [System.IO.Path]::GetTempFileName()
+        Write-Host "Running ${label}: $n commands x ($warmup warmup + $runs measured) rounds, rotating order"
+        try {
+            for ($round = 0; $round -lt ($warmup + $runs); $round++) {
+                $order = @(for ($k = 0; $k -lt $n; $k++) { ($round + $k) % $n })
+                foreach ($i in $order) {
+                    $log = & hyperfine -N --style none --warmup 0 --runs 1 --export-json $onePath $cmds[$i] 2>&1
+                    if ($LASTEXITCODE -ne 0) { throw "hyperfine failed for $label (round $round): $($cmds[$i])`n$($log -join "`n")" }
+                    if ($round -ge $warmup) {
+                        $one = Get-Content -Raw $onePath | ConvertFrom-Json
+                        if (-not $metadata) { $metadata = $one.metadata }
+                        $measurements[$i].Add($one.results[0].measurements[0])
+                    }
+                }
+                $kind = if ($round -lt $warmup) { "warmup $($round + 1)" } else { "run $($round - $warmup + 1)" }
+                Write-Verbose "$label ${kind}: order $($order -join ' ')"
+            }
+        } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $onePath
+        }
+        $results = @(for ($i = 0; $i -lt $n; $i++) {
+            $summary = [ordered]@{}
+            foreach ($metric in @("time_cpu", "time_system", "time_user", "time_wall_clock")) {
+                $summary[$metric] = Get-Summary @($measurements[$i] | ForEach-Object { [double]$_.$metric.value })
+            }
+            [ordered]@{ command = $cmds[$i]; measurements = $measurements[$i].ToArray(); summary = $summary }
+        })
+        [ordered]@{ schema_version = 2; metadata = $metadata; primary_metric = "time_wall_clock"; results = $results } |
+            ConvertTo-Json -Depth 8 | Set-Content -Path $jsonPath -Encoding UTF8
+    }
+
     function Invoke-InterleavedBench([string]$label, [string]$rustSafeCmd, [string]$ksCmd, [string]$rustBestCmd, [int]$numThreads, [string]$parMode, [int]$affinityMask = 0) {
         $prevRayon = $env:RAYON_NUM_THREADS
         $prevKs = $env:KS_THREADS
@@ -146,8 +200,7 @@ try {
                 $cmds += $ksCmd
             }
 
-            & hyperfine --warmup 3 --runs $Runs --export-json $jsonPath @cmds
-            if ($LASTEXITCODE -ne 0) { throw "hyperfine failed for $label" }
+            Invoke-RotatingRuns $label $cmds 3 $Runs $jsonPath
 
             $data = Get-Content -Raw $jsonPath | ConvertFrom-Json
             $bestMed = if ($bestIdx -ge 0) { [double]$data.results[$bestIdx].summary.time_wall_clock.median } else { $null }

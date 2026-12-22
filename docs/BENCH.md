@@ -4,7 +4,7 @@ Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14,
 
 ## 1. How we measure
 
-- **Same machine, same run.** KS-Lang and Rust builds of a problem run interleaved in one hyperfine invocation (`--warmup 3`, at least 10 runs). Never compare numbers from different runs or machines.
+- **Same machine, same run.** KS-Lang and Rust builds of a problem run in the same `bench/run.ps1` session, interleaved: each round runs every command once in rotating order (3 warmup rounds, then at least 10 measured rounds), and every run is its own `hyperfine -N --runs 1` process. Never compare numbers from different runs or machines.
 - **Result = x-times Rust** for each problem: `rust_safe_time / ks_time` (above 1.0 means KS-Lang is faster). The suite score is the geometric mean.
 - **Two Rust baselines per problem:**
   - **Rust-safe:** the fastest Rust program with no `unsafe` and no intrinsics (use a published program when it is already safe; otherwise write one with the same algorithm).
