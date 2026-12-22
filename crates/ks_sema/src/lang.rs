@@ -50,7 +50,7 @@ lang_items! {
         Mutex MutexGuard RwLock RwLockReadGuard RwLockWriteGuard Condvar
         AtomicI64 AtomicU64 AtomicUsize AtomicBool AtomicPtr
         JoinHandle ThreadScope TaskGroup Sender Receiver
-        MutElem DequeIter SliceIter SliceRevIter SliceMutIter
+        MutElem DequeIter SliceIter SliceRevIter SliceMutIter SoaIter SoaRevIter
         Chars Lines Split
         MapIter MapIterMut MapKeys MapValues MapIntoIter
         SetIter SetIntoIter UnionIter IntersectionIter DifferenceIter

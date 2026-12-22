@@ -104,12 +104,33 @@ impl<'a> MonoContext<'a> {
             ));
         }
 
-        if matches!(method_name, "get" | "first" | "last") {
+        if matches!(method_name, "iter" | "get" | "first" | "last") {
+            let elem_ty = Ty::Struct(elem_sid);
+            if self.ty_is_copy(&elem_ty) {
+                let fid = self.instantiate_fn(PRELUDE_MOD, &format!("__soa_{method_name}"), vec![elem_ty], span)?;
+                return Ok(Some((fid, true)));
+            }
             let mut e = err(
-                format!("`@soa` `List[{elem_name}]` stores each field in a separate array and cannot lend a whole element via `.{method_name}()`"),
+                format!("`@soa` `List[{elem_name}]` stores each field in a separate array, so `.{method_name}()` cannot lend a whole element, and `{elem_name}` is not `Copy`"),
                 span,
             );
-            e.hint = Some("compare the index with `.len()` and read the fields in place: `ps[i].field`".into());
+            e.hint = Some(if method_name == "iter" {
+                "loop over the list itself, which reads only the fields it uses: `for p in ps { ... p.field ... }`".into()
+            } else {
+                "compare the index with `.len()` and read the fields in place: `ps[i].field`".into()
+            });
+            return Err(e);
+        }
+        if matches!(
+            method_name,
+            "iter_mut" | "into_iter" | "retain" | "insert" | "remove" | "swap_remove" | "shrink" | "filled"
+        ) {
+            let mut e = err(format!("`@soa` `List[{elem_name}]` does not support `.{method_name}()` here"), span);
+            e.hint = Some(if method_name == "iter_mut" {
+                "loop over it directly: `for m in ps.iter_mut() { m.with_mut(fn(inout p) { ... }) }`".into()
+            } else {
+                "use `push`, `pop`, `set`, `swap`, `truncate` or an index loop over `ps[i].field`".into()
+            });
             return Err(e);
         }
 

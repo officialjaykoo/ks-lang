@@ -1716,7 +1716,7 @@ fn main() { let xs = mk()
 === idx_deque_own | E0011
 fn q() -> Deque[String] { Deque[String].new() }
 fn main() { let s = q()[0] }
-=== soa_get2 | E00
+=== soa_get2 | 4,1,true
 @soa type P { a: i64, b: i64 }
 fn main() {
     var ps = List[P].new()
@@ -2145,6 +2145,116 @@ fn main() {
     io.println(f"{f(1usize)}")
     let g = Box.new(fn[move xs]() -> String => xs[1].copy())
     io.println(g().as_str())
+}
+"##,
+    );
+}
+
+/// `iter`, `get`, `first` and `last` of an `@soa` list put `Copy` elements together from their columns. Other
+/// elements cannot be lent, which is an error at the call.
+#[test]
+fn soa_lists_have_iterators() {
+    check_cases(
+        r##"
+=== soa_iter_map | 6,(1, 4),4,5,3.1.,1,true,4,3,0
+@soa type P { a: i64, b: i64 }
+fn total(ps: List[P]) -> i64 { ps.iter().map(fn(p: P) => p.b).sum() }
+fn main() {
+    let io = BlockingIo.new()
+    var ps = List[P].new()
+    ps.push(P(a: 1, b: 2))
+    ps.push(P(a: 3, b: 4))
+    let n = alloc_count()
+    io.println(f"{total(ps)}")
+    for (i, p) in ps.iter().enumerate().skip(1usize) { io.println(f"({i}, {p.b})") }
+    io.println(f"{ps.iter().filter(fn(p) => p.a > 1).map(fn(p) => p.b).sum()}")
+    io.println(f"{ps.iter().zip(ps.iter()).fold(3, fn(acc, q) => acc + q.0.b * q.1.a - q.0.a * q.1.a + 1 - 1 - q.0.b + q.0.a)}")
+    for p in ps.iter().rev() { io.print(f"{p.a}.") }
+    io.println("")
+    io.println(f"{ps.first().unwrap().a}")
+    io.println(f"{ps.get(2usize).is_none()}")
+    io.println(f"{ps.last().unwrap().b}")
+    match ps.iter().find(fn(p) => p.a == 3) { Some(p) => io.println(f"{p.a}"), None => {} }
+    io.println(f"{alloc_count() - n}")
+}
+=== soa_iter_stale | E0041
+@soa type P { a: i64, b: i64 }
+fn main() {
+    var ps = List[P].new()
+    let it = ps.iter()
+    ps.push(P(a: 1, b: 2))
+    let n = it.count()
+}
+=== soa_iter_moved | E0041
+@soa type P { a: i64, b: i64 }
+fn main() {
+    let ps = List[P].new()
+    let it = ps.iter()
+    let qs = ps
+    let n = it.count()
+}
+=== soa_iter_temp | 3
+@soa type P { a: i64, b: i64 }
+fn mk() -> List[P] {
+    var ps = List[P].new()
+    ps.push(P(a: 3, b: 4))
+    ps
+}
+fn main() { BlockingIo.new().println(f"{mk().iter().map(fn(p) => p.a).sum()}") }
+=== soa_iter_temp_stale | E0041
+@soa type P { a: i64, b: i64 }
+fn mk() -> List[P] { List[P].new() }
+fn main() {
+    let it = mk().iter()
+    let n = it.count()
+}
+=== soa_iter_str | E0041
+@soa type P { a: Str, b: i64 }
+fn main() {
+    let io = BlockingIo.new()
+    var ps = List[P].new()
+    let o = { let s = "x".to_string()
+        ps.push(P(a: s.as_str(), b: 1))
+        ps.iter().find(fn(p) => true) }
+    match o { Some(p) => io.println(p.a), None => {} }
+}
+=== soa_iter_capture | 7
+@soa type P { a: i64, b: i64 }
+type W { ps: List[P] }
+fn main() {
+    let io = BlockingIo.new()
+    var w = W(ps: List[P].new())
+    w.ps.push(P(a: 3, b: 4))
+    let f = fn() => w.ps.iter().map(fn(p) => p.a + p.b).sum()
+    io.println(f"{f()}")
+}
+=== soa_iter_owned | E0037
+@soa type P { a: String, b: i64 }
+fn main() {
+    let ps = List[P].new()
+    let n = ps.iter().map(fn(p) => p.b).sum()
+}
+=== soa_iter_owned_loop | 5
+@soa type P { a: String, b: i64 }
+fn main() {
+    let io = BlockingIo.new()
+    var ps = List[P].new()
+    ps.push(P(a: "x".to_string(), b: 5))
+    var n = 0
+    for p in ps.iter() { n += p.b }
+    io.println(f"{n}")
+}
+=== soa_get_owned | E0037
+@soa type P { a: String, b: i64 }
+fn main() {
+    let ps = List[P].new()
+    let n = ps.get(0usize).is_none()
+}
+=== soa_remove | E0037
+@soa type P { a: i64, b: i64 }
+fn main() {
+    var ps = List[P].new()
+    let p = ps.remove(0usize)
 }
 "##,
     );

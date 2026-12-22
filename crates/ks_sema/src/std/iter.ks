@@ -65,6 +65,62 @@ impl[T] Iter for SliceRevIter[T] {
     }
 }
 
+// Iterators of an `@soa` list of `Copy` elements. An element has no address of its own, so each is
+// put together from its columns; columns that are not used cost nothing once this is inlined.
+@lang(SoaIter, second_class) pub type SoaIter[T] {
+    list: *List[T],
+    idx: usize,
+}
+
+impl[T] SoaIter[T] {
+    pub fn rev(move self) -> SoaRevIter[T] {
+        SoaRevIter[T](list: self.list, start: self.idx, end: __place_at[List[T]](self.list, 0usize).len())
+    }
+}
+
+impl[T] Iter for SoaIter[T] {
+    type Item = T
+    fn next(inout self) -> Option[T] {
+        let x = __soa_get[T](__place_at[List[T]](self.list, 0usize), self.idx)
+        self.idx += 1usize
+        x
+    }
+}
+
+@lang(SoaRevIter, second_class) pub type SoaRevIter[T] {
+    list: *List[T],
+    start: usize,
+    end: usize,
+}
+
+impl[T] Iter for SoaRevIter[T] {
+    type Item = T
+    fn next(inout self) -> Option[T] {
+        if self.end <= self.start {
+            return None
+        }
+        self.end -= 1usize
+        __soa_get[T](__place_at[List[T]](self.list, 0usize), self.end)
+    }
+}
+
+// `iter`, `get`, `first` and `last` of an `@soa` list.
+fn __soa_iter[T](xs: List[T]) -> SoaIter[T] {
+    SoaIter[T](list: Ptr[List[T]].from_addr(__sync_addr_of[List[T]](xs)), idx: 0usize)
+}
+
+fn __soa_get[T](xs: List[T], i: usize) -> Option[T] {
+    if i < xs.len() { Some(xs[i]) } else { None }
+}
+
+fn __soa_first[T](xs: List[T]) -> Option[T] {
+    __soa_get[T](xs, 0usize)
+}
+
+fn __soa_last[T](xs: List[T]) -> Option[T] {
+    if xs.len() == 0usize { None } else { Some(xs[xs.len() - 1usize]) }
+}
+
 // Second-class mutable slice iterator yielding `MutElem[T]`.
 @lang(SliceMutIter, second_class) pub type SliceMutIter[T] {
     ptr: *T,
