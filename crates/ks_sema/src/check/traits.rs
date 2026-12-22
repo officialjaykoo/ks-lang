@@ -210,7 +210,7 @@ impl<'a> MonoContext<'a> {
         visited: &mut Vec<((usize, String), Ty)>,
     ) -> bool {
         if let Some(item) = self.trait_lang(trait_key) {
-            if item == LangItem::Copyable && self.ty_is_copy(ty) {
+            if item == LangItem::Copyable && self.ty_is_copy(ty) && !self.is_stand_in(ty) {
                 return true;
             }
             if matches!(item, LangItem::Show | LangItem::Debug)
@@ -541,6 +541,9 @@ impl<'a> MonoContext<'a> {
                 visited.push(visit_key);
                 if let Some(ok) = self.impl_applies(trait_key, ty, visited) {
                     return ok;
+                }
+                if self.is_stand_in(ty) {
+                    return false;
                 }
                 match ty {
                     // The region may be gone, or in use, on the other thread.

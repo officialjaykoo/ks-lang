@@ -187,8 +187,12 @@ impl Hash for bool {
 pub trait Io {
     fn print(self, s: Str)
     fn println(self, s: Str)
+    fn eprint(self, s: Str)
+    fn eprintln(self, s: Str)
     fn write_file(self, path: Str, content: Str) -> Result[(), IoError]
+    fn write_file_bytes(self, path: Str, data: Slice[u8]) -> Result[(), IoError]
     fn read_file(self, path: Str) -> Result[String, IoError]
+    fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError]
     fn read_line(self) -> Result[String, IoError]
     fn write_bytes(self, data: Slice[u8])
     fn args(self) -> List[String]
@@ -218,12 +222,6 @@ impl BlockingIo {
     pub fn new() -> BlockingIo {
         BlockingIo(_tag: 0u8)
     }
-
-    pub fn eprintln(self, s: Str) {
-        __io_write_stderr_bytes(__str_ptr(s), __str_len(s))
-        let nl = "\n"
-        __io_write_stderr_bytes(__str_ptr(nl), 1usize)
-    }
 }
 
 impl Io for BlockingIo {
@@ -233,6 +231,16 @@ impl Io for BlockingIo {
 
     fn println(self, s: Str) {
         __io_println(s)
+    }
+
+    fn eprint(self, s: Str) {
+        __io_write_stderr_bytes(__str_ptr(s), __str_len(s))
+    }
+
+    fn eprintln(self, s: Str) {
+        __io_write_stderr_bytes(__str_ptr(s), __str_len(s))
+        let nl = "\n"
+        __io_write_stderr_bytes(__str_ptr(nl), 1usize)
     }
 
     fn write_bytes(self, data: Slice[u8]) {
@@ -264,10 +272,8 @@ impl Io for BlockingIo {
     fn args(self) -> List[String] {
         __collect_args()
     }
-}
 
-impl BlockingIo {
-    pub fn write_file_bytes(self, path: Str, data: Slice[u8]) -> Result[(), IoError] {
+    fn write_file_bytes(self, path: Str, data: Slice[u8]) -> Result[(), IoError] {
         let raw = __str_from_parts(__slice_ptr[u8](data), data.len())
         if __io_write_file(path, raw) {
             Ok(())
@@ -276,7 +282,7 @@ impl BlockingIo {
         }
     }
 
-    pub fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError] {
+    fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError] {
         match __io_read_file(path) {
             Ok(raw) => Ok(Bytes(data: __take_io_buf(raw, __str_len(raw) + 1usize))),
             Err(e) => Err(e),

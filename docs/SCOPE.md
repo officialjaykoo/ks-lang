@@ -197,10 +197,10 @@ Parallel: `par_iter()` on `List`/`Slice` gives the same adapters, split across c
 `Clone` does not exist: deep copy is `.copy()` from the `Copyable` trait. (`Copy` = implicit bit copy for small types, `Copyable` = explicit `.copy()`.)
 
 ### Io
-See SPEC §9 (`Io` trait and `BlockingIo`, including `print`, `println`, `write_bytes`, `write_file`, `read_file`, `read_line`, `args`, plus `BlockingIo.eprintln`, `read_file_bytes`, and `write_file_bytes`).
+See SPEC §9 (`Io` trait: `print`, `println`, `eprint`, `eprintln`, `write_bytes`, `write_file`, `write_file_bytes`, `read_file`, `read_file_bytes`, `read_line`, `args`; `BlockingIo` implements it).
 
 ### Process and environment
-`env.args()` / `io.args()` return `List[String]`; `BlockingIo` provides `print`, `println`, `eprintln`, `write_bytes`, `read_line`, `read_file`/`write_file`, and `read_file_bytes`/`write_file_bytes`.
+`env.args()` / `io.args()` return `List[String]`; `Io` provides `print`, `println`, `eprint`, `eprintln`, `write_bytes`, `read_line`, `read_file`/`write_file`, and `read_file_bytes`/`write_file_bytes`.
 
 ## 4. Decided / remaining implementation choices
 - **Hash function for `Map`:** decided — per-process seeded foldhash-style 128-bit folded multiply (`DECISIONS.md`, 2026-12-18).

@@ -640,7 +640,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 | Ty::CFn { .. }
                                 | Ty::Simd { .. }
                                 | Ty::Mask { .. }
-                        );
+                        )
+                        || self.mono.is_stand_in(pty);
                     let unmarked = || {
                         let insert_span = Span {
                             start: arg.expr.span.start,
@@ -969,7 +970,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             )? {
                 return self.check_instance_method(base, &recv_ty, "copy", fid, args, span);
             }
-            if self.mono.ty_is_copy(&recv_ty) {
+            if self.mono.ty_is_copy(&recv_ty) && !self.mono.is_stand_in(&recv_ty) {
                 return self.check_expr(base, expected);
             }
             return Err(err(

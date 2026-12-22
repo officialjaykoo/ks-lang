@@ -1,4 +1,4 @@
-//! Correct programs that were once rejected, each group with the unsafe programs next to them.
+//! Correct programs that were once rejected, each group with the wrong programs next to them.
 //!
 //! A case is `=== name | expected`: lines of output joined by `,`, an error code, or `trap`.
 
@@ -682,6 +682,314 @@ fn main() {
     io.println(f"{b:x}".to_string().as_str())
     io.println(f"{123i32:x}")
 }
+"##,
+    );
+}
+
+/// An element of a temporary list moves out; every other non-`Copy` element is rejected.
+#[test]
+fn indexing_a_temporary_never_copies() {
+    check_cases(
+        r##"
+=== t_move | b,drop a,drop c,1,drop b
+type D { n: String }
+impl Drop for D { fn drop(inout self) { show("drop ")
+ show(self.n.as_str())
+ show("\n") } }
+extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn mk() -> List[String] { var xs = List[String].new()
+ xs.push("a".to_string())
+ xs.push("b".to_string())
+ xs }
+fn ds() -> List[D] { var xs = List[D].new()
+ xs.push(D(n: "a".to_string()))
+ xs.push(D(n: "b".to_string()))
+ xs.push(D(n: "c".to_string()))
+ xs }
+fn main() { let io = BlockingIo.new()
+ let s = mk()[1]
+ io.println(s.as_str())
+ let d = ds()[1]
+ io.println(f"{mk()[0].byte_len()}")
+}
+=== t_oob | trap
+fn mk() -> List[String] { List[String].new() }
+fn main() { let s = mk()[0] }
+=== t_copy | 5,x
+fn mk() -> List[i64] { var l = List[i64].new()
+ l.push(5)
+ l }
+fn ms() -> List[Str] { var l = List[Str].new()
+ l.push("x")
+ l }
+fn main() { let io = BlockingIo.new()
+ io.println(f"{mk()[0]}")
+ io.println(ms()[0]) }
+=== t_nocopy | 7
+type N { b: Box[i64] }
+fn mk() -> List[N] { var l = List[N].new()
+ l.push(N(b: Box.new(7)))
+ l }
+fn main() { let x = mk()[0]
+ BlockingIo.new().println(f"{x.b.get()}") }
+=== t_nested | bb,a
+fn mk() -> List[List[String]] { var l = List[List[String]].new()
+ var r = List[String].new()
+ r.push("a".to_string())
+ r.push("bb".to_string())
+ l.push(move r)
+ l }
+fn ix() -> List[usize] { var l = List[usize].new()
+ l.push(1usize)
+ l }
+fn main() { let io = BlockingIo.new()
+ let s = mk()[0][ix()[0]]
+ io.println(s.as_str())
+ match Some(mk()[0][0]) { Some(q) => io.println(q.as_str()), None => {} } }
+=== t_view | E0011
+fn t(xs: Slice[String]) -> Slice[String] { xs }
+fn main() { var xs = List[String].new()
+ xs.push("a".to_string())
+ let s = t(xs.as_slice())[0] }
+=== t_view2 | E0011
+fn eat(move s: String) {}
+fn main() { var xs = List[String].new()
+ xs.push("a".to_string())
+ eat(xs[0..1][0]) }
+=== t_view_ok | 1,a
+fn t(xs: Slice[String]) -> Slice[String] { xs }
+fn main() { let io = BlockingIo.new()
+ var xs = List[String].new()
+ xs.push("a".to_string())
+ io.println(f"{t(xs.as_slice())[0].byte_len()}")
+ let s = t(xs.as_slice())[0].copy()
+ io.println(s.as_str()) }
+=== t_deque | E0011
+fn mk() -> Deque[String] { var xs = Deque[String].new()
+ xs.push_back("a".to_string())
+ xs }
+fn main() { let s = mk()[0] }
+=== t_arr | E0006
+fn mk() -> Array[String, 1] { ["a".to_string()] }
+fn main() { let s = mk()[0] }
+=== t_soa | E0011
+@soa type P { n: i64, s: String }
+fn mk() -> List[P] { var l = List[P].new()
+ l.push(P(n: 1, s: "x".to_string()))
+ l.push(P(n: 2, s: "y".to_string()))
+ l }
+fn main() { let io = BlockingIo.new()
+ let p = mk()[1]
+ io.println(p.s.as_str())
+ io.println(f"{p.n}") }
+=== t_order | 1,2
+fn mk(io: Io) -> List[String] { io.println("1")
+ var l = List[String].new()
+ l.push("a".to_string())
+ l }
+fn i(io: Io) -> usize { io.println("2")
+ 0usize }
+fn main() { let io = BlockingIo.new()
+ let s = mk(io)[i(io)] }
+=== t_field | E0006
+type W { xs: List[String] }
+fn mk() -> W { W(xs: List[String].new()) }
+fn main() { let s = mk().xs[0] }
+=== t_strview | E0041
+fn mk() -> List[String] { var l = List[String].new()
+ l.push("a".to_string())
+ l }
+fn main() { let s = mk()[0].as_str()
+ assert(s == "a") }
+=== t_index | k
+type W { s: String }
+impl Index for W { type Idx = usize
+ type Output = String
+ fn index(self, i: usize) -> String { self.s.copy() } }
+fn mk() -> W { W(s: "k".to_string()) }
+fn main() { let s = mk()[0]
+ BlockingIo.new().println(s.as_str()) }
+"##,
+    );
+    let src = "fn mk() -> List[String] {\n var xs = List[String].new()\n xs.push(\"a\".to_string())\n xs }\nfn main() {\n let a = alloc_count()\n let l = mk()\n let b = alloc_count()\n let s = mk()[0]\n assert(alloc_count() - b == b - a) }\n";
+    let file = std::env::temp_dir().join(format!("ks_accepted_no_copy_{}.ks", std::process::id()));
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["run", "--count-allocs"]).arg(&file).output().expect("run ksc");
+    let _ = std::fs::remove_file(&file);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// A generic body may use only what its bounds promise, whatever types it is used with.
+#[test]
+fn generic_bodies_are_checked_against_their_bounds() {
+    check_cases(
+        r##"
+=== g_io_lacks | E0004
+trait Extra { fn more(self) -> i64 }
+impl Extra for BlockingIo { fn more(self) -> i64 { 1 } }
+fn f(io: Io) -> i64 { io.more() }
+fn main() { let n = f(BlockingIo.new()) }
+=== g_io_all | out,3,bytes true
+fn f(io: Io, p: Str) -> Result[i64, IoError] {
+    io.println("out")
+    io.eprint("e")
+    io.eprintln("rr")
+    io.eprint(f"a {1}")
+    io.eprintln(f"b {2}")
+    io.write_file_bytes(p, "abc".as_bytes())?
+    let b = io.read_file_bytes(p)?
+    io.println(f"{b.len()}")
+    io.println(f"bytes {b[0] == 97u8}")
+    Ok(1)
+}
+fn main() { let r = f(BlockingIo.new(), "ks_probe_tmp.bin")
+ assert(r.is_ok()) }
+=== g_unused | E0004
+fn f[T](x: T) -> i64 { x.foo() }
+fn main() { }
+=== g_op | E0022
+fn add[T](a: T, b: T) -> T { a + b }
+fn main() { let n = add(1, 2) }
+=== g_op_ok | 3,true,7
+fn add[T: Add](a: T, b: T) -> T { a + b }
+fn max_val[T: Ord](a: T, b: T) -> T { if a < b { b } else { a } }
+fn same[T: Eq + Copyable](a: T, b: T) -> bool { let c = a.copy()
+ c == b && a != b == false }
+fn main() { let io = BlockingIo.new()
+ io.println(f"{add(1, 2)}")
+ io.println(f"{same(2, 2)}")
+ io.println(f"{max_val(7, 2)}") }
+=== g_ord | E0022
+fn m[T: Eq](a: T, b: T) -> bool { a < b }
+fn main() { let n = m(1, 2) }
+=== g_copy | E0015
+fn dup[T](x: T) -> T { x.copy() }
+fn main() { let n = dup(1) }
+=== g_listcopy | E0015
+fn dup[T](x: List[T]) -> List[T] { x.copy() }
+fn main() { let n = dup(List[i64].new()) }
+=== g_pass | E0015
+fn need[T: Show](x: T) -> i64 { 1 }
+fn f[T](x: T) -> i64 { need(x) }
+fn main() { let n = f(1) }
+=== g_int | E0006
+fn f[T](x: T) -> i64 { x }
+fn main() { let n = f(1) }
+=== g_conv | E0022
+fn f[T](x: T) -> i64 { x.to_i64() }
+fn main() { let n = f(1i32) }
+=== g_show | 5,true
+fn p[T: Show](io: Io, x: T) { io.println(f"{x}") }
+fn d[T: Debug](io: Io, x: T) { io.println(f"{x:?}".to_string().as_str()) }
+fn main() { let io = BlockingIo.new()
+ p(io, 5)
+ d(io, true) }
+=== g_show_bad | E0015
+fn p[T](io: Io, x: T) { io.println(f"{x}") }
+fn main() { p(BlockingIo.new(), 5) }
+=== g_field | E0004
+type S[I: Io] { io: I, n: i64 }
+impl[I: Io] S[I] { fn go(self) -> i64 { self.io.more() } }
+trait Extra { fn more(self) -> i64 }
+impl Extra for BlockingIo { fn more(self) -> i64 { 1 } }
+fn main() { let s = S(io: BlockingIo.new(), n: 1)
+ let k = s.go() }
+=== g_field_ok | hi,4
+type S[I: Io] { io: I, n: i64 }
+impl[I: Io] S[I] { fn go(self) { self.io.println("hi") }
+ fn put[T: Show](self, x: T) { self.io.println(f"{x}") } }
+fn main() { let s = S(io: BlockingIo.new(), n: 1)
+ s.go()
+ s.put(4) }
+=== g_default | E0004
+trait A { fn n(self) -> i64
+ fn twice(self) -> i64 { self.m() * 2 } }
+type T1 { k: i64 }
+impl A for T1 { fn n(self) -> i64 { 1 } }
+impl T1 { fn m(self) -> i64 { 3 } }
+fn main() { let t = T1(k: 1).twice() }
+=== g_default_ok | 2
+trait A { fn n(self) -> i64
+ fn twice(self) -> i64 { self.n() * 2 } }
+type T1 { k: i64 }
+impl A for T1 { fn n(self) -> i64 { 1 } }
+fn main() { BlockingIo.new().println(f"{T1(k: 1).twice()}") }
+=== g_fnparam | 9
+fn ap[T, R](x: T, f: fn(T) -> R) -> R { f(x) }
+fn each[T: Copyable](xs: List[T], f: fn(T) -> i64) -> i64 { var s = 0
+ for x in xs { s += f(x) }
+ xs.iter().map(fn(x: T) -> i64 => f(x)).sum() + s }
+fn main() { let io = BlockingIo.new()
+ var l = List[i64].new()
+ l.push(2)
+ l.push(1)
+ io.println(f"{each(l, fn(x) => x) + ap(2, fn(x) => x + 1)}") }
+=== g_fnparam_bad | E0022
+fn each[T](xs: List[T], f: fn(T) -> i64) -> f64 { xs[0].to_f64() }
+fn main() { let io = BlockingIo.new()
+ var l = List[i64].new()
+ l.push(2)
+ let k = each(l, fn(x) => x) }
+=== g_spawn | E0033
+fn s[T](move x: T) { let h = thread_spawn(fn[move x]() -> i64 => 1) }
+fn main() { s(1) }
+=== g_spawn_ok | 1
+fn s[T: Sendable](move x: T) -> i64 { let h = thread_spawn(fn[move x]() -> i64 => 1)
+ h.join() }
+fn main() { BlockingIo.new().println(f"{s(1)}") }
+=== g_iter | 6,3
+fn total[I: Iter](inout it: I) -> i64 { var n = 0
+ loop { match it.next() { Some(_) => { n += 1 }, None => { break } } }
+ n }
+fn sum2[I: Iter](inout it: I) -> i64 { var n = 0
+ loop { match it.next() { Some(x) => { n += x }, None => { break } } }
+ n }
+fn main() { let io = BlockingIo.new()
+ var l = List[i64].new()
+ l.push(1)
+ l.push(2)
+ l.push(3)
+ var a = l.iter()
+ var b = l.iter()
+ io.println(f"{sum2(&a)}")
+ io.println(f"{total(&b)}") }
+=== g_comptime | 3
+fn f[T, comptime N: usize](a: Array[T, N]) -> usize { N }
+fn dbl[T, comptime N: usize](v: Simd[T, N]) -> Simd[T, N] { v + v }
+fn main() { let q = dbl(Simd[i64, 4].splat(2))
+ BlockingIo.new().println(f"{f([1, 2, 3])}") }
+=== g_comptime_bad | E0022
+fn f[T, comptime N: usize](a: Array[T, N]) -> f64 { a[0].to_f64() }
+fn main() { let n = f([1, 2, 3]) }
+=== g_cont | 2,b
+fn put[K: Hash + Eq, V](inout m: Map[K, V], k: K, move v: V) { let _ = m.insert(k, move v) }
+type St[T] { xs: List[T] }
+impl[T] St[T] { fn push(inout self, move x: T) { self.xs.push(move x) }
+ fn pop(inout self) -> Option[T] { self.xs.pop() }
+ fn len(self) -> usize { self.xs.len() } }
+impl[T] Drop for St[T] { fn drop(inout self) { self.xs.clear() } }
+fn main() { let io = BlockingIo.new()
+ var m = Map[i64, String].new()
+ put(&m, 1, "a".to_string())
+ put(&m, 2, "b".to_string())
+ io.println(f"{m.len()}")
+ var s = St[String](xs: List[String].new())
+ s.push("b".to_string())
+ io.println(f"{s.pop().unwrap()}") }
+=== g_key | E0015
+fn put[K, V](inout m: Map[K, V], k: K, move v: V) { let _ = m.insert(k, move v) }
+fn main() { var m = Map[i64, i64].new()
+ put(&m, 1, 2) }
+=== g_derive | true,P(a: 1)
+@derive(Show, Debug, Eq, Ord, Hash, Copyable)
+type P[T] { a: T }
+@derive(Show, Eq, Copyable)
+enum E[T] { A(x: T), B }
+fn main() { let io = BlockingIo.new()
+ let p = P(a: 1)
+ io.println(f"{p == p.copy()}")
+ io.println(f"{p}".to_string().as_str()) }
 "##,
     );
 }

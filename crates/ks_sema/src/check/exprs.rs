@@ -182,7 +182,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ExprKind::TupleIndex { base, index } => {
                 self.check_tuple_index_expr(expr, base, *index, span)
             }
-            ExprKind::Index { base, index } => self.check_index_expr(expr, base, index, span),
+            ExprKind::Index { base, index } => self.check_index_expr(expr, base, index, expected, span),
             ExprKind::Slice { base, start, end } => {
                 self.check_slice_expr(base, start.as_deref(), end.as_deref(), span)
             }
@@ -681,6 +681,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expr: &Expr,
         base: &Expr,
         index: &Expr,
+        expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         if let ExprKind::Ident(name) = &base.kind
@@ -702,6 +703,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ty,
                 span,
             });
+        }
+        if let Some(taken) = self.take_from_temporary(base, index, &base_ty, span)? {
+            return self.check_expr(&taken, expected);
         }
         if matches!(base_ty, Ty::Struct(_) | Ty::Enum(_)) {
             let trait_key = self.mono.lang_key(LangItem::Index);

@@ -121,19 +121,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         })
     }
 
-    /// True if `io.method(f"...")` prints: `print` and `println` of a type with `Io`, and
-    /// `BlockingIo.eprintln`.
+    /// True if `io.method(f"...")` prints: a printing method of a type with `Io`.
     pub(super) fn is_print_call(&self, recv_ty: &Ty, method: &str) -> bool {
         let Some(target) = TargetKey::from_ty(recv_ty, self.mono) else {
             return false;
         };
-        let std_name = |name: &str| (PRELUDE_MOD, name.to_string());
-        match method {
-            "print" | "println" => self.mono.trait_impls.contains_key(&(std_name("Io"), target)),
-            "eprintln" => matches!(recv_ty, Ty::Struct(id)
-                if self.mono.struct_origin[*id].0 == PRELUDE_MOD && self.mono.struct_origin[*id].1 == "BlockingIo"),
-            _ => false,
-        }
+        matches!(method, "print" | "println" | "eprint" | "eprintln")
+            && self.mono.trait_impls.contains_key(&((PRELUDE_MOD, "Io".to_string()), target))
     }
 
     /// Lowers `io.println(f"...")` to writes into a line on the stack, so nothing is allocated.
@@ -154,7 +148,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let value = |kind, ty| HirExpr { kind, ty, span };
         let new_fid = self.mono.instantiate_fn(PRELUDE_MOD, "__line_new", Vec::new(), span)?;
         let line_ty = self.mono.fn_sigs[new_fid].ret_ty.clone();
-        let is_err = HirArg::Value(value(HirExprKind::BoolLit(method == "eprintln"), Ty::Bool));
+        let is_err = HirArg::Value(value(HirExprKind::BoolLit(method.starts_with('e')), Ty::Bool));
         let new_line = HirExprKind::Call { callee: HirCallee::Fn(new_fid), args: vec![is_err] };
         let line_place = self.fmt_local("__fmt_line", value(new_line, line_ty), &mut stmts);
         let line = PrintLine { io: io_place, io_ty: io_ty.clone(), line: line_place };
@@ -167,7 +161,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
         }
-        let newline = value(HirExprKind::BoolLit(method != "print"), Ty::Bool);
+        let newline = value(HirExprKind::BoolLit(method.ends_with("ln")), Ty::Bool);
         self.emit_line_call(&line, "__line_end", None, vec![newline], span, &mut stmts)?;
         Ok(HirExpr {
             kind: HirExprKind::Block(HirBlock { stmts, tail: None, ty: Ty::Unit, partial_drops: Vec::new() }),
@@ -287,6 +281,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             (_, true) if is_string => ("__line_quoted_string", None),
             (Ty::Bool | Ty::Char, debug) => (if debug { "__line_debug" } else { "__line_show" }, Some(ty.clone())),
             (t, debug) if t.is_numeric() => (if debug { "__line_debug" } else { "__line_show" }, Some(ty.clone())),
+            // Each use of the generic function is checked with its own type.
+            (_, debug) if self.mono.is_stand_in(&ty) => {
+                let item = if debug { LangItem::Debug } else { LangItem::Show };
+                let key = self.mono.lang_key(item);
+                if self.mono.implements_trait(&key, &ty) {
+                    return Ok(());
+                }
+                return Err(err(format!("format placeholder of type `{}` does not implement trait `{}`", shown(self), item.text()), span));
+            }
             _ => {
                 let mut e = err(
                     format!("format placeholder of type `{}` cannot be printed without allocating its text", shown(self)),

@@ -2,6 +2,8 @@
 
 Generics use square brackets (`[T]`) rather than angle brackets (`<T>`), so type arguments never collide with `<` comparisons. All generics are monomorphized at compile time with zero runtime cost.
 
+The body of a generic function may use only what its bounds promise: `a < b` needs `[T: Ord]`, `x.copy()` needs `[T: Copyable]`. This is checked when the function is defined, whatever types it is used with.
+
 ## Generic functions, structs, enums, and `impl` blocks
 
 Type arguments are inferred when possible and can always be written explicitly (`id[i64](42)`, `Boxed[i64].new(10)`, `Either[i64, bool].Right(true)`).

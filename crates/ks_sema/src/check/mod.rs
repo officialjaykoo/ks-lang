@@ -4,6 +4,7 @@ mod comptime_eval;
 mod ctors;
 mod exprs;
 mod fmt;
+mod generic_bodies;
 mod intrinsics;
 mod io_params;
 mod items;
@@ -256,6 +257,7 @@ fn check_modules_inner(
     let prelude_src = prelude::prelude_source();
     let prelude_mod = ks_syntax::parse(&prelude_src)
         .expect("internal error: failed to parse builtin prelude");
+    let stubs = std::cell::OnceCell::new();
     let mut mono = MonoContext::new();
 
     let to_mod_err = |mod_id: usize, e: SemaError| ModuleError {
@@ -370,6 +372,8 @@ fn check_modules_inner(
             break;
         }
     }
+
+    generic_bodies::check_generic_bodies(&mut mono, modules, &stubs)?;
 
     let mut functions: Vec<HirFn> = mono
         .functions

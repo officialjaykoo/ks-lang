@@ -150,6 +150,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) worklist: VecDeque<MonoTask<'a>>,
     pub(super) reference_specs: Vec<ReferenceSpec<'a>>,
     pub(super) multiversion_fns: Vec<HirMultiversion>,
+    /// Structs that stand for type parameters while generic bodies are checked.
+    pub(super) stand_ins: HashSet<usize>,
 }
 
 /// A std item marked `@lang`.
@@ -269,6 +271,7 @@ impl<'a> MonoContext<'a> {
             worklist: VecDeque::new(),
             reference_specs: Vec::new(),
             multiversion_fns: Vec::new(),
+            stand_ins: HashSet::new(),
         }
     }
 

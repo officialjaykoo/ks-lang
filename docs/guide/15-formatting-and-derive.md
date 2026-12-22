@@ -15,7 +15,7 @@ Built-in implementations cover all primitives, `Str`, `String`, `Option[T]`, `Re
 
 Format strings are parsed and lowered at compile time—there is no runtime format-string parser. Call `.to_string()` to allocate a single `String`, or pass the f-string directly to `buf.write_format(f"...")` to append into an existing buffer with zero extra allocations.
 
-`io.println(f"x = {x}")` (also `print` and `eprintln`) prints without allocating. Its placeholders are numbers, `bool`, `char`, `Str`, `String` and tuples of these. For other types write the allocation out: `io.println(f"{point}".to_string().as_str())`.
+`io.println(f"x = {x}")` (also `print`, `eprint` and `eprintln`) prints without allocating. Its placeholders are numbers, `bool`, `char`, `Str`, `String` and tuples of these. For other types write the allocation out: `io.println(f"{point}".to_string().as_str())`.
 
 Supported format specifiers after `:`:
 

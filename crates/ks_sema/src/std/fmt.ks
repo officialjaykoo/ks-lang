@@ -205,7 +205,7 @@ fn __line_new(err: bool) -> __Line {
 }
 
 fn __line_send[I: Io](io: I, err: bool, s: Str) {
-    if err { __io_write_stderr_bytes(__str_ptr(s), __str_len(s)) } else { io.print(s) }
+    if err { io.eprint(s) } else { io.print(s) }
 }
 
 fn __line_flush[I: Io](io: I, inout line: __Line) {

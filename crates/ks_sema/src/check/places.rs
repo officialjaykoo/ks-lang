@@ -5,11 +5,12 @@
 //! the holder of a view, so a result is checked like a `Slice` or a `SliceMut`. No variable or
 //! field can have the pointer type, so a place never outlives the expression it appears in.
 
-use ks_syntax::{Expr, ExprKind, RetPlace, Span};
+use ks_syntax::{ArgMark, Block, CallArg, Expr, ExprKind, RetPlace, Span, Stmt, StmtKind};
 
 use crate::effects::may_write;
 use crate::hir::*;
 
+use super::modules::PRELUDE_MOD;
 use super::moves::{place_root_local, try_expr_root_local};
 use super::{err, FnChecker, SemaError};
 
@@ -123,6 +124,47 @@ impl FnChecker<'_, '_> {
         self.local_region_taint[local] = taint;
         self.local_decl_region[local] = 0;
         Ok(HirPlace { kind: HirPlaceKind::Call { local, call: Box::new(e) }, ty, span })
+    }
+
+    /// `{ var t = base; t.swap_remove(index) }` for `base[index]`, if `base` is a new `List` whose
+    /// elements are not `Copy`: nobody else can use the list, so the element moves out of it.
+    pub(super) fn take_from_temporary(
+        &mut self,
+        base: &Expr,
+        index: &Expr,
+        ty: &Ty,
+        span: Span,
+    ) -> Result<Option<Expr>, SemaError> {
+        let Ty::Struct(sid) = ty else {
+            return Ok(None);
+        };
+        let (owner, name, args) = &self.mono.struct_origin[*sid];
+        let holds_owned = args.first().is_some_and(|t| !self.mono.ty_is_copy(t));
+        if *owner != PRELUDE_MOD || !holds_owned || !matches!(name.as_str(), "List" | "Deque") {
+            return Ok(None);
+        }
+        let name = name.clone();
+        if self.is_place_expr(base)? {
+            return Ok(None);
+        }
+        if self.mono.structs[*sid].lang != Some(LangItem::List) || self.mono.structs[*sid].soa_elem.is_some() {
+            let mut e = err(format!("cannot move an element out of a temporary `{name}` by index"), span);
+            e.code = "E0011";
+            e.hint = Some("put it in a variable first, then take the element out with a method or copy it with `.copy()`".into());
+            return Err(e);
+        }
+        let expr = |kind| Expr { kind, span };
+        let local = "__taken_from".to_string();
+        let value = base.clone();
+        let list = Box::new(expr(ExprKind::Ident(local.clone())));
+        let arg = CallArg { name: None, mark: ArgMark::None, expr: index.clone(), span: index.span };
+        let take = ExprKind::MethodCall { base: list, method: "swap_remove".into(), type_args: Vec::new(), args: vec![arg] };
+        let binding = StmtKind::Binding { mutable: true, name: local, ty: None, value };
+        Ok(Some(expr(ExprKind::Block(Block {
+            stmts: vec![Stmt { kind: binding, span: base.span }],
+            tail: Some(Box::new(expr(take))),
+            span,
+        }))))
     }
 
     /// The place `place` names once it was evaluated. Indices that run code, or that could change
@@ -241,9 +283,14 @@ impl FnChecker<'_, '_> {
             return Ok(());
         }
         let local = &self.locals[place_root_local(place)];
-        // Holds no owned value, so this is an element of a view, as in `xs[i]`.
+        // Holds no owned value, so this is an element of a view.
         if local.name == TEMP_LOCAL {
-            return Ok(());
+            let mut e = err(
+                format!("cannot move out of borrowed place: `{}` is not `Copy`, and this view only borrows it", self.show(&place.ty)),
+                span,
+            );
+            e.hint = Some("use the place directly, or copy it with `.copy()`".into());
+            return Err(e);
         }
         let name = local.name.trim_start_matches(PLACE_LOCAL);
         let mut e = err(
