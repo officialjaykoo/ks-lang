@@ -9,6 +9,7 @@ use ks_syntax::{
 use crate::hir::*;
 
 use super::modules::{is_visible, ModScope, ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
+use super::places::place_ret_ty;
 use super::{err, FnSig, SemaError};
 
 pub(super) enum MonoBody<'a> {
@@ -914,6 +915,7 @@ impl<'a> MonoContext<'a> {
                 def.span,
             ));
         }
+        let ret_ty = place_ret_ty(ret_ty, def.ret_place);
         if is_test && (!params.is_empty() || ret_ty != Ty::Unit || !def.generics.is_empty()) {
             return Err(err(
                 "`@test` functions must take no parameters, no generics, and return `()`",
@@ -1209,6 +1211,7 @@ impl<'a> MonoContext<'a> {
                 def.span,
             ));
         }
+        let ret_ty = place_ret_ty(ret_ty, def.ret_place);
         if is_test && (!params.is_empty() || ret_ty != Ty::Unit || !def.generics.is_empty()) {
             return Err(err(
                 "`@test` functions must take no parameters, no generics, and return `()`",
@@ -1346,6 +1349,7 @@ impl<'a> MonoContext<'a> {
                 m.def.span,
             ));
         }
+        let ret_ty = place_ret_ty(ret_ty, m.def.ret_place);
 
         let mangled_name = self.mangle_name(&inst_key_name, &all_args);
         let fn_id = self.fn_sigs.len();

@@ -70,6 +70,17 @@ impl<'a> MirBuilder<'a> {
                 p.ty = place.ty.clone();
                 Ok(p)
             }
+            HirPlaceKind::Call { local, call } => {
+                // A copy of the place would run the call twice.
+                let at: *const HirExpr = &**call;
+                if *self.place_calls.entry(*local).or_insert(at) != at {
+                    return Err(self.unsupported("a place result that is evaluated twice"));
+                }
+                let ptr = self.lower_expr(call)?.expect("a place call returns a pointer");
+                let dst = Place::from_local(self.mir_local(*local), place.ty.clone());
+                self.push_stmt(StatementKind::Assign(dst.clone(), Rvalue::Use(ptr)), call.span);
+                Ok(dst)
+            }
             HirPlaceKind::DerefCapture(base) => {
                 let mut p = self.lower_place(base)?;
                 p.projection.push(PlaceElem::DerefCapture);
@@ -125,6 +136,18 @@ impl<'a> MirBuilder<'a> {
             HirExprKind::CFnPtr(id) => Ok(Some(Operand::Const(MirConst::CFnPtr(*id)))),
             HirExprKind::Place(p) => {
                 let mp = self.lower_place(p)?;
+                // Loaded now: a later operand may free what the pointer points at. The loan check
+                // only protects values that are passed by pointer.
+                if p.root_call().is_some()
+                    && !expr.ty.is_aggregate()
+                    && !self.hir.ty_needs_drop(&expr.ty)
+                {
+                    let tmp = self.new_raw_temp(expr.ty.clone(), expr.span);
+                    let dst = Place::from_local(tmp, expr.ty.clone());
+                    let load = Rvalue::Use(Operand::Copy(mp));
+                    self.push_stmt(StatementKind::Assign(dst.clone(), load), expr.span);
+                    return Ok(Some(Operand::Copy(dst)));
+                }
                 Ok(Some(Operand::Copy(mp)))
             }
             HirExprKind::MoveLocal(id) => {
@@ -569,6 +592,17 @@ impl<'a> MirBuilder<'a> {
                             mutable,
                         },
                     ),
+                    expr.span,
+                );
+                Ok(Some(Operand::Copy(dst)))
+            }
+            HirExprKind::AddrOf(p) => {
+                let place = self.lower_place(p)?;
+                let tmp = self.new_raw_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                let mutable = matches!(expr.ty, Ty::CapturePtr { mutable: true, .. });
+                self.push_stmt(
+                    StatementKind::Assign(dst.clone(), Rvalue::Ref { place, mutable }),
                     expr.span,
                 );
                 Ok(Some(Operand::Copy(dst)))

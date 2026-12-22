@@ -511,6 +511,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             arg.span,
                         ));
                     }
+                    self.check_place_writable(&place, arg.span)?;
                     let root = place_root_local(&place);
                     if !self.locals[root].mutable {
                         return Err(err(
@@ -612,6 +613,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ),
                             arg.span,
                         ));
+                    }
+                    if let HirExprKind::Place(ref place) = val.kind {
+                        self.check_call_place_move(place, arg.span)?;
                     }
                     if is_place.is_some() && (!is_prim_copy || mark == ArgMark::Move)
                         && let HirExprKind::Place(ref place) = val.kind
@@ -1200,6 +1204,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         base.span,
                     ));
                 }
+                self.check_place_writable(&place, base.span)?;
                 let root = place_root_local(&place);
                 if !self.locals[root].mutable {
                     return Err(err(

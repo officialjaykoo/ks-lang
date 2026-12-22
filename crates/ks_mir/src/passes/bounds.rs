@@ -99,7 +99,8 @@ impl ContainerKey {
             }
             HirPlaceKind::TupleIndex { .. }
             | HirPlaceKind::Index { .. }
-            | HirPlaceKind::DerefCapture(_) => None,
+            | HirPlaceKind::DerefCapture(_)
+            | HirPlaceKind::Call { .. } => None,
         }
     }
 
@@ -260,7 +261,7 @@ fn place_contains_index(place: &HirPlace) -> bool {
         HirPlaceKind::Field { base, .. }
         | HirPlaceKind::TupleIndex { base, .. }
         | HirPlaceKind::DerefCapture(base) => place_contains_index(base),
-        HirPlaceKind::Local(_) => false,
+        HirPlaceKind::Local(_) | HirPlaceKind::Call { .. } => false,
     }
 }
 
@@ -767,6 +768,7 @@ impl<'a, 'b> NestCollector<'a, 'b> {
     ) {
         match &place.kind {
             HirPlaceKind::Local(_) => {}
+            HirPlaceKind::Call { call, .. } => self.visit_expr(call, env, let_aliases),
             HirPlaceKind::Field { base, .. }
             | HirPlaceKind::TupleIndex { base, .. }
             | HirPlaceKind::DerefCapture(base) => {
@@ -923,7 +925,7 @@ impl<'a, 'b> NestCollector<'a, 'b> {
             | HirExprKind::AddrOfLocal(_)
             | HirExprKind::Break { .. }
             | HirExprKind::Continue { .. } => {}
-            HirExprKind::Place(p) | HirExprKind::MoveField(p) => {
+            HirExprKind::Place(p) | HirExprKind::MoveField(p) | HirExprKind::AddrOf(p) => {
                 self.visit_place(p, env, let_aliases);
             }
             HirExprKind::ClosureLit { fields, .. }
@@ -1149,6 +1151,7 @@ pub(crate) fn count_block_nodes(block: &HirBlock) -> usize {
 fn count_place_nodes(place: &HirPlace) -> usize {
     match &place.kind {
         HirPlaceKind::Local(_) => 1,
+        HirPlaceKind::Call { call, .. } => 1 + count_expr_nodes(call),
         HirPlaceKind::Field { base, .. }
         | HirPlaceKind::TupleIndex { base, .. }
         | HirPlaceKind::DerefCapture(base) => 1 + count_place_nodes(base),

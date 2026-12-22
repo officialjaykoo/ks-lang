@@ -180,6 +180,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if let HirExprKind::Place(ref place) = expr.kind
             && !self.mono.ty_is_copy(&expr.ty)
         {
+            self.check_call_place_move(place, expr.span)?;
             if let HirPlaceKind::Local(id) = place.kind {
                 self.check_can_move(id, expr.span)?;
                 self.mark_moved(id);
@@ -419,7 +420,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn capture_root(&self, place: &HirPlace) -> CaptureRoot {
         match &place.kind {
-            HirPlaceKind::Local(id) => self.local_root(*id),
+            HirPlaceKind::Local(id) | HirPlaceKind::Call { local: id, .. } => self.local_root(*id),
             HirPlaceKind::Field { base, field_idx } => {
                 if matches!(base.kind, HirPlaceKind::Local(0))
                     && let Some(cb) = self
@@ -453,13 +454,7 @@ pub(super) enum CaptureRoot {
 }
 
 pub(super) fn place_root_local(place: &HirPlace) -> usize {
-    match &place.kind {
-        HirPlaceKind::Local(id) => *id,
-        HirPlaceKind::Field { base, .. }
-        | HirPlaceKind::TupleIndex { base, .. }
-        | HirPlaceKind::Index { base, .. }
-        | HirPlaceKind::DerefCapture(base) => place_root_local(base),
-    }
+    place.root_local()
 }
 
 /// If `place` is a non-empty chain of struct `Field` projections rooted at `Local(root)`
@@ -482,7 +477,8 @@ pub(super) fn extract_field_path(place: &HirPlace) -> Option<(usize, Vec<usize>)
             }
             HirPlaceKind::TupleIndex { .. }
             | HirPlaceKind::Index { .. }
-            | HirPlaceKind::DerefCapture(_) => return None,
+            | HirPlaceKind::DerefCapture(_)
+            | HirPlaceKind::Call { .. } => return None,
         }
     }
 }
@@ -507,7 +503,7 @@ pub(super) fn extract_place_field_prefix(place: &HirPlace) -> Option<(usize, Vec
                 rev_steps.push(Step::Other);
                 cur = base;
             }
-            HirPlaceKind::DerefCapture(_) => return None,
+            HirPlaceKind::DerefCapture(_) | HirPlaceKind::Call { .. } => return None,
         }
     };
     let mut prefix = Vec::new();

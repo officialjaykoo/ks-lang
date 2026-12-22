@@ -1087,6 +1087,27 @@ fn place_to_alias_root(place: &ks_sema::HirPlace) -> Option<AliasRoot> {
     }
 }
 
+/// A list that a call returns as a place can be replaced through it, so every `inout` argument of
+/// the call counts as reassigned.
+fn collect_reassigned_by_place(
+    place: &ks_sema::HirPlace,
+    out: &mut std::collections::HashSet<AliasRoot>,
+) {
+    let Some(call) = place.root_call() else {
+        return;
+    };
+    collect_reassigned_in_expr(call, out);
+    let ks_sema::HirExprKind::Call { args, .. } = &call.kind else {
+        return;
+    };
+    for a in args {
+        if let ks_sema::HirArg::Inout(p) = a {
+            collect_reassigned_by_place(p, out);
+            out.insert(AliasRoot::Param(p.root_local()));
+        }
+    }
+}
+
 fn collect_reassigned_roots(
     block: &ks_sema::HirBlock,
     out: &mut std::collections::HashSet<AliasRoot>,
@@ -1097,6 +1118,7 @@ fn collect_reassigned_roots(
                 if let Some(r) = place_to_alias_root(target) {
                     out.insert(r);
                 }
+                collect_reassigned_by_place(target, out);
                 collect_reassigned_in_expr(value, out);
             }
             ks_sema::HirStmt::Let { value, .. } | ks_sema::HirStmt::Expr(value) => {
@@ -1129,6 +1151,9 @@ fn collect_reassigned_in_expr(
     out: &mut std::collections::HashSet<AliasRoot>,
 ) {
     match &expr.kind {
+        ks_sema::HirExprKind::Place(p) | ks_sema::HirExprKind::AddrOf(p) => {
+            collect_reassigned_by_place(p, out);
+        }
         ks_sema::HirExprKind::VectorFor {
             start, end, body, ..
         } => {
@@ -1165,6 +1190,7 @@ fn collect_reassigned_in_expr(
             for a in args {
                 match a {
                     ks_sema::HirArg::Inout(p) => {
+                        collect_reassigned_by_place(p, out);
                         if let Some(r) = place_to_alias_root(p) {
                             inout_roots.push(r);
                         }

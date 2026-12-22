@@ -137,8 +137,19 @@ pub struct FnDef {
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret_ty: Option<TypeExpr>,
+    /// Set for `-> let T` and `-> inout T`: the function returns a place, not a value.
+    pub ret_place: Option<RetPlace>,
     pub body: Block,
     pub span: Span,
+}
+
+/// The access a function that returns a place gives to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetPlace {
+    /// `-> let T`: read-only.
+    Let,
+    /// `-> inout T`: the caller may change it.
+    Inout,
 }
 
 #[derive(Debug, Clone)]

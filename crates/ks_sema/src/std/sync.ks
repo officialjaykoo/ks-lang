@@ -161,6 +161,14 @@ impl[T] Drop for Mutex[T] {
 }
 
 impl[T] MutexGuard[T] {
+    pub fn value(self) -> let T {
+        __place_at[T](self.data, 0usize)
+    }
+
+    pub fn value_mut(inout self) -> inout T {
+        __place_at[T](self.data, 0usize)
+    }
+
     pub fn set(inout self, move val: T) {
         __ptr_drop_in_place[T](self.data, 0usize)
         __ptr_write[T](self.data, 0usize, move val)

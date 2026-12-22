@@ -38,6 +38,15 @@ impl<'a> MonoContext<'a> {
         }
 
         self.check_marker_impl(&trait_key, &target_key, imp)?;
+        if let Some(m) = imp.methods.iter().find(|m| m.def.ret_place.is_some()) {
+            return Err(err(
+                format!(
+                    "`{}` implements a trait method and cannot return a second-class place",
+                    m.def.name
+                ),
+                m.def.span,
+            ));
+        }
 
         // Coherence: at most one impl per (trait, type) pair globally.
         let coh_key = (trait_key.clone(), target_key.clone());

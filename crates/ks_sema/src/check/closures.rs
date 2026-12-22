@@ -784,7 +784,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             HirPlaceKind::Index { base, .. } => {
                 matches!(base.ty, Ty::SliceMut(_)) || self.place_is_mutable(base)
             }
-            HirPlaceKind::Local(_) => {
+            HirPlaceKind::Local(_) | HirPlaceKind::Call { .. } => {
                 let root = place_root_local(place);
                 self.locals[root].mutable
             }

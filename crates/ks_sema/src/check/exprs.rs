@@ -3,13 +3,28 @@ use ks_syntax::{BinOp, Block, Expr, ExprKind, Span, TypeArg, UnaryOp};
 use crate::hir::*;
 
 use super::modules::{ResolvedTypeTarget, PRELUDE_MOD};
-use super::moves::try_expr_root_local;
+use super::places::is_control_flow;
 use super::prelude::prelude_variant;
 use super::traits::binop_operator_trait;
 use super::{err, FnChecker, SemaError, PAR_KERNEL_BODY};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn check_expr(
+        &mut self,
+        expr: &Expr,
+        expected: Option<&Ty>,
+    ) -> Result<HirExpr, SemaError> {
+        // Only the result of a function that returns a place is expected to have this type.
+        if let Some(Ty::CapturePtr { ty, mutable }) = expected
+            && !is_control_flow(&expr.kind)
+        {
+            return self.check_returned_place(expr, ty, *mutable);
+        }
+        let e = self.check_expr_value(expr, expected)?;
+        Ok(self.call_place(expr, e))
+    }
+
+    fn check_expr_value(
         &mut self,
         expr: &Expr,
         expected: Option<&Ty>,
@@ -75,6 +90,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             span,
                         });
                     }
+                    self.check_call_place_move(place, span)?;
                     if !self.mono.ty_is_copy(&val.ty) {
                         if let Some(moved_field) =
                             self.try_move_field_place(place, &val.ty, span, true)?
@@ -579,7 +595,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             base_ty,
             Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_)
         ) || (self.mono.list_elem_ty(&base_ty).is_some()
-            && try_expr_root_local(base, self).is_some())
+            && self.is_place_expr(base)?)
         {
             let place = self.check_place(expr)?;
             let ty = place.ty.clone();
@@ -721,6 +737,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
+                if let ty @ Ty::CapturePtr { .. } = &self.mono.fn_sigs[fid].ret_ty {
+                    let ty = ty.display(&self.mono.structs, &self.mono.enums);
+                    return Err(err(
+                        format!("`{fn_name}` returns a second-class place (`{ty}`) and cannot be used as a function value"),
+                        span,
+                    ));
+                }
                 return Ok(HirExpr {
                     kind: HirExprKind::FnItemLit(fid),
                     ty: Ty::FnItem(fid),
@@ -816,7 +839,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         index: usize,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        if try_expr_root_local(base, self).is_some() {
+        if self.is_place_expr(base)? {
             let place = self.check_place(expr)?;
             let ty = place.ty.clone();
             return Ok(HirExpr {
@@ -1253,7 +1276,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn place_region_taint(&self, place: &HirPlace) -> usize {
         match &place.kind {
-            HirPlaceKind::Local(id) => self.local_region_taint.get(*id).copied().unwrap_or(0),
+            HirPlaceKind::Local(id) | HirPlaceKind::Call { local: id, .. } => {
+                self.local_region_taint.get(*id).copied().unwrap_or(0)
+            }
             HirPlaceKind::DerefCapture(inner) => {
                 if let HirPlaceKind::Field { field_idx, .. } = &inner.kind {
                     self.capture_map
@@ -1273,7 +1298,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn place_decl_region(&self, place: &HirPlace) -> usize {
         match &place.kind {
-            HirPlaceKind::Local(id) => self.local_decl_region.get(*id).copied().unwrap_or(0),
+            HirPlaceKind::Local(id) | HirPlaceKind::Call { local: id, .. } => {
+                self.local_decl_region.get(*id).copied().unwrap_or(0)
+            }
             HirPlaceKind::DerefCapture(inner) => {
                 if let HirPlaceKind::Field { field_idx, .. } = &inner.kind {
                     self.capture_map

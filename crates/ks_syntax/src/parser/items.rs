@@ -388,7 +388,13 @@ impl Parser {
             }
         }
         self.expect(TokenKind::RParen, "`)`")?;
+        let mut ret_place = None;
         let ret_ty = if self.eat(&TokenKind::Arrow) {
+            if self.eat(&TokenKind::Let) {
+                ret_place = Some(RetPlace::Let);
+            } else if self.eat(&TokenKind::Inout) {
+                ret_place = Some(RetPlace::Inout);
+            }
             Some(self.parse_type_expr()?)
         } else {
             None
@@ -403,6 +409,7 @@ impl Parser {
             generics,
             params,
             ret_ty,
+            ret_place,
             body,
             span,
         })

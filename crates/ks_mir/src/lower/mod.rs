@@ -100,6 +100,8 @@ struct MirBuilder<'a> {
     vf_counter: usize,
     /// Flow-sensitive proven bounds environment (SPEC §7) and outermost `usize` `for` nest depth.
     bounds_env: BoundsEnv,
+    /// The call each hidden place local gets its pointer from.
+    place_calls: std::collections::HashMap<usize, *const HirExpr>,
     usize_for_depth: usize,
 }
 
@@ -183,6 +185,7 @@ impl<'a> MirBuilder<'a> {
             loop_stack: Vec::new(),
             scope_stack: Vec::new(),
             vf_counter: 0,
+            place_calls: std::collections::HashMap::new(),
             bounds_env: BoundsEnv::for_fn_body(BodyCx { hir, locals: &f.locals }, &f.body),
             usize_for_depth: 0,
         }

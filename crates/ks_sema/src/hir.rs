@@ -226,7 +226,10 @@ impl Ty {
                     ret.display(structs, enums)
                 )
             }
-            Ty::CapturePtr { ty, .. } => format!("&{}", ty.display(structs, enums)),
+            Ty::CapturePtr { ty, mutable } => {
+                let conv = if *mutable { "inout" } else { "let" };
+                format!("{conv} {}", ty.display(structs, enums))
+            }
             Ty::Closure(id) => format!("closure#{id}"),
             Ty::FnItem(id) => format!("fn#{id}"),
             Ty::FnSig { params, ret } => {
@@ -543,8 +546,63 @@ pub enum HirPlaceKind {
         base: Box<HirPlace>,
         index: Box<HirExpr>,
     },
-    /// Dereferences a `Ty::CapturePtr` stored inside a closure environment struct.
+    /// Dereferences a `Ty::CapturePtr`: one stored inside a closure environment struct, or the
+    /// result of a `-> let T` or `-> inout T` call.
     DerefCapture(Box<HirPlace>),
+    /// Runs `call`, which returns a place, and stores the pointer in `local`. Only appears as the
+    /// base of a `DerefCapture`. The call runs each time the place is evaluated, so a place that
+    /// is needed twice names `local` the second time (`HirPlace::evaluated`).
+    Call {
+        local: usize,
+        call: Box<HirExpr>,
+    },
+}
+
+impl HirPlace {
+    /// The call this place starts at, if a function returned it.
+    pub fn root_call(&self) -> Option<&HirExpr> {
+        match &self.kind {
+            HirPlaceKind::Local(_) => None,
+            HirPlaceKind::Field { base, .. }
+            | HirPlaceKind::TupleIndex { base, .. }
+            | HirPlaceKind::Index { base, .. }
+            | HirPlaceKind::DerefCapture(base) => base.root_call(),
+            HirPlaceKind::Call { call, .. } => Some(call),
+        }
+    }
+
+    /// The local this place starts at. For a place that a call returned, the hidden local that
+    /// holds the pointer.
+    pub fn root_local(&self) -> usize {
+        match &self.kind {
+            HirPlaceKind::Local(id) | HirPlaceKind::Call { local: id, .. } => *id,
+            HirPlaceKind::Field { base, .. }
+            | HirPlaceKind::TupleIndex { base, .. }
+            | HirPlaceKind::Index { base, .. }
+            | HirPlaceKind::DerefCapture(base) => base.root_local(),
+        }
+    }
+
+    /// The same place, for use after `self` was evaluated: the call does not run again.
+    pub fn evaluated(&self) -> HirPlace {
+        let inner = |base: &HirPlace| Box::new(base.evaluated());
+        let kind = match &self.kind {
+            HirPlaceKind::Local(id) | HirPlaceKind::Call { local: id, .. } => {
+                HirPlaceKind::Local(*id)
+            }
+            HirPlaceKind::Field { base, field_idx } => {
+                HirPlaceKind::Field { base: inner(base), field_idx: *field_idx }
+            }
+            HirPlaceKind::TupleIndex { base, index } => {
+                HirPlaceKind::TupleIndex { base: inner(base), index: *index }
+            }
+            HirPlaceKind::Index { base, index } => {
+                HirPlaceKind::Index { base: inner(base), index: index.clone() }
+            }
+            HirPlaceKind::DerefCapture(base) => HirPlaceKind::DerefCapture(inner(base)),
+        };
+        HirPlace { kind, ty: self.ty.clone(), span: self.span }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -800,6 +858,9 @@ pub enum HirExprKind {
     MoveField(HirPlace),
     /// Compiler-internal: takes the address of a local variable for closure capture.
     AddrOfLocal(usize),
+    /// Compiler-internal: the address of a place, as returned by a `-> let T` or `-> inout T`
+    /// function. The type is a `Ty::CapturePtr`.
+    AddrOf(HirPlace),
     /// Constructs a closure environment struct value of type `Ty::Closure(cid)`.
     ClosureLit {
         closure_id: usize,

@@ -208,6 +208,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let is_direct_reinit = is_plain_assign && matches!(target.kind, ExprKind::Ident(_));
                 let is_field_reinit = is_plain_assign && matches!(target.kind, ExprKind::Field { .. });
                 let place = self.check_place_inner(target, !(is_direct_reinit || is_field_reinit))?;
+                self.check_place_writable(&place, target.span)?;
                 let root = place_root_local(&place);
                 if is_field_reinit {
                     if let Some((froot, fpath)) = super::moves::extract_field_path(&place) {
@@ -240,16 +241,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     &place.kind,
                     HirPlaceKind::Index { base, .. } if matches!(base.ty, Ty::SliceMut(_))
                 );
-                let is_slice_ro_write = matches!(
-                    &place.kind,
-                    HirPlaceKind::Index { base, .. } if matches!(base.ty, Ty::Slice(_))
-                );
-                if is_slice_ro_write {
-                    return Err(err(
-                        "cannot mutate through read-only `Slice[T]`; use `SliceMut[T]`",
-                        target.span,
-                    ));
-                }
                 if !is_slice_mut_write && !is_soa_mut_write && !self.place_is_mutable(&place) {
                     return Err(err(
                         format!(
@@ -332,13 +323,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             self.local_region_taint[root].max(val_taint);
                     }
                     let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
+                    // The operand is evaluated first.
+                    let target_place = place.evaluated();
                     let call_expr = HirExpr {
                         kind: HirExprKind::Call {
                             callee: HirCallee::Fn(fid),
                             args: vec![
                                 HirArg::Value(HirExpr {
-                                    kind: HirExprKind::Place(place.clone()),
-                                    ty: place.ty.clone(),
+                                    kind: HirExprKind::Place(place),
+                                    ty: target_place.ty.clone(),
                                     span: target.span,
                                 }),
                                 HirArg::Value(val),
@@ -348,7 +341,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span: stmt.span,
                     };
                     out.push(HirStmt::Assign {
-                        target: place,
+                        target: target_place,
                         op: AssignOp::Assign,
                         value: call_expr,
                         drop_old: AssignDrop::Full,
@@ -764,6 +757,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span: expr.span,
                 })
             }
+            ExprKind::Call { .. } | ExprKind::MethodCall { .. } if self.is_call_place(expr)? => {
+                match self.check_expr(expr, None)?.kind {
+                    HirExprKind::Place(p) => Ok(p),
+                    _ => unreachable!("checked above"),
+                }
+            }
             _ => Err(err("expression is not a mutable place", expr.span)),
         }
     }
@@ -789,6 +788,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     | ExprKind::TupleIndex { .. }
             )
             && let Ok(base_place) = self.check_place_inner(iter_expr, true)
+            // The loop would run the call again in every iteration.
+            && base_place.root_call().is_none()
             && let Ty::Struct(list_sid) = base_place.ty
             && self.mono.structs[list_sid].lang == Some(LangItem::List)
         {
@@ -888,6 +889,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     | ExprKind::TupleIndex { .. }
             )
             && let Ok(base_place) = self.check_place_inner(base, true)
+            && base_place.root_call().is_none()
             && let Ty::Struct(list_sid) = base_place.ty
             && let Some(elem_sid) = self.mono.structs[list_sid].soa_elem
         {

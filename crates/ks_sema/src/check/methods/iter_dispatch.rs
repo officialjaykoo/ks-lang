@@ -6,6 +6,7 @@ use crate::hir::*;
 
 use crate::check::modules::{is_visible, TargetKey, PRELUDE_MOD};
 use crate::check::mono::{MonoBody, MonoContext, MonoTask};
+use crate::check::places::place_ret_ty;
 use crate::check::{err, FnChecker, FnSig, SemaError};
 
 impl<'a> MonoContext<'a> {
@@ -58,6 +59,7 @@ impl<'a> MonoContext<'a> {
                 def.span,
             ));
         }
+        let ret_ty = place_ret_ty(ret_ty, def.ret_place);
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled_name = self.mangle_name(&base, &cache_args);
         let fn_id = self.fn_sigs.len();
@@ -185,6 +187,7 @@ impl<'a> MonoContext<'a> {
             Some(t) => self.resolve_type(impl_mod, t, &subst)?,
             None => Ty::Unit,
         };
+        let ret_ty = place_ret_ty(ret_ty, m.def.ret_place);
         let mangled_name = self.mangle_name(&inst_key_name, &all_args);
         let fn_id = self.fn_sigs.len();
         self.fn_sigs.push(FnSig { params, ret_ty });

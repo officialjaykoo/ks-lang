@@ -337,6 +337,13 @@ impl<'c, 'h> Builder<'c, 'h> {
                 let elem = self.par.as_ref().map_or(Elem::Any, |p| p.classify(index));
                 (base, Some(Step::Index(elem)))
             }
+            HirPlaceKind::Call { local, .. } => return Path::local(*local),
+            // A place that a call returned: what the hidden local holding the pointer views.
+            HirPlaceKind::DerefCapture(base)
+                if matches!(base.kind, HirPlaceKind::Call { .. } | HirPlaceKind::Local(_)) =>
+            {
+                (base, Some(Step::Deref))
+            }
             HirPlaceKind::DerefCapture(base) => (base, None),
         };
         let mut path = self.contents(base);
@@ -353,9 +360,14 @@ impl<'c, 'h> Builder<'c, 'h> {
         path
     }
 
-    /// Evaluates the index expressions inside `place`.
+    /// Evaluates the index expressions and the call inside `place`.
     fn indices(&mut self, place: &'h HirPlace) {
         match &place.kind {
+            HirPlaceKind::Call { local, call } => {
+                let val = self.expr(call);
+                self.ops.push(AccessOp::End { local: *local, span: call.span });
+                self.bind(*local, val, false);
+            }
             HirPlaceKind::Local(_) => {}
             HirPlaceKind::Field { base, .. }
             | HirPlaceKind::TupleIndex { base, .. }
@@ -729,6 +741,18 @@ impl<'c, 'h> Builder<'c, 'h> {
                 self.access(AccessKind::Consume, self.path(p), &e.ty, e.span)
             }
             HirExprKind::AddrOfLocal(id) => self.borrow(Path::local(*id)),
+            HirExprKind::AddrOf(p) => {
+                self.indices(p);
+                let val = self.reference(p, e.span);
+                if !matches!(e.ty, Ty::CapturePtr { mutable: true, .. }) {
+                    return val;
+                }
+                let path = self.path(p);
+                self.modify(path.clone(), &Ty::Unit, e.span);
+                let out = self.new_val();
+                self.ops.push(AccessOp::Borrow { path, exclusive: true, out });
+                out
+            }
             HirExprKind::ClosureLit { closure_id, fields } => {
                 let captures = fields.iter().map(|f| self.capture(f)).collect();
                 let out = self.new_val();

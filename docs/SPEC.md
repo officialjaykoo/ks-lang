@@ -79,7 +79,7 @@ file        = { item NL } ;
 item        = [ "pub" ] ( fn_def | type_def | enum_def | trait_def | impl_def | use_decl ) | attr item ;
 attr        = "@" ident [ "(" args ")" ] ;
 use_decl    = "use" path ;
-fn_def      = "fn" ident [ generics ] "(" [ params ] ")" [ "->" type ] block ;
+fn_def      = "fn" ident [ generics ] "(" [ params ] ")" [ "->" [ "let" | "inout" ] type ] block ;
 generics    = "[" generic { "," generic } "]" ;
 generic     = [ "comptime" ] ident [ ":" bounds ] ;
 params      = param { "," param } ;
@@ -198,6 +198,12 @@ The default is value semantics. There is no GC and no default reference counting
    - **Paths.** Different fields are different sources, so changing `v.n` does not end a view of `v.items`. The elements of a container are not told apart.
    - **Storing.** Views can be kept in locals and tuples, and `Str` also in structs, enums and containers. The value that holds a view counts as that view. Struct fields and enum payloads cannot be a `Slice[T]` or `SliceMut[T]`.
    - **Returning.** A function may return `Str`, `Slice[T]`, a tuple of them, or a value that holds a `Str`, if everything it borrows from is a `let` or `inout` parameter (`E0024` otherwise). The same holds for a view stored through an `inout` or `SliceMut[T]` parameter. For the caller, the result borrows from every argument whose type can supply such a view. Functions cannot return `SliceMut[T]`, iterators, guards or closures.
+   - **Returning a place.** `-> let T` and `-> inout T` return a place instead of a value: read-only, or one the caller may change.
+     - The body ends in a variable, field, element or other place result inside a parameter: `let` or `inout` for `-> let T`, `inout` or `SliceMut[T]` for `-> inout T`. Locals, `move` parameters and values passed in registers are rejected (`E0024`), and so is a whole element of an `@soa` list (`E0037`).
+     - The call is used like a variable: read it, assign to it, call methods on it, take a field or element of it, pass it with `&`. The function runs once each time the call is evaluated, also for `f() += x`.
+     - The result borrows from the arguments like a view, shared or exclusive. `-> inout T` borrows only from the arguments the function may change.
+     - It lasts for the expression it appears in and cannot be stored. `let x = g.value()` copies a `Copy` value; anything else needs `.copy()` (`E0011`). Views made from it follow the rules above.
+     - Closures, trait methods, `extern` and `@export` functions cannot return a place, and a function that does cannot be used as a function value, at compile time or inside `vector for`.
 5. **Exclusivity.** What one argument of a call can change (an `inout` argument, a `SliceMut[T]`, or a `&` capture of a closure) may not be reached through any other argument of that call (`E0010`, `E0040`). `SliceMut[T]` and other mutable views are exclusive: reading or viewing the source ends the view, and `let b = m` lends `m` to `b` until `b` is last used. While a closure passed to `with_mut`, `with_ref` or a similar method runs, it may not reach the container another way. The compiler proves all of this at compile time; if it cannot, that is a compile error. Two elements of the same array are handled by methods such as `swap(i, j)`, and two parts of it by `split_at_mut(mid)`.
 6. **Heap containers and destructors.** `Box[T]`, `List[T]` and `Map[K, V]` each have a single owner and are freed at the end of their scope, in reverse order of declaration. Custom destructors implement the `Drop` trait:
    ```

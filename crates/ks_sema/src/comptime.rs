@@ -911,6 +911,12 @@ impl<'a> ComptimeEval<'a> {
                     )
                 })
             }
+            HirPlaceKind::Call { .. } => {
+                Err(err("comptime error: place results are not supported at comptime", place.span))
+            }
+            HirPlaceKind::DerefCapture(base) if base.root_call().is_some() => {
+                self.read_place(base, locals)
+            }
             HirPlaceKind::DerefCapture(_) => Err(err(
                 "comptime error: closure capture dereference is not supported at comptime",
                 place.span,
@@ -946,9 +952,9 @@ impl<'a> ComptimeEval<'a> {
                     steps.push(PlaceStep::Index(idx));
                     cur = base;
                 }
-                HirPlaceKind::DerefCapture(_) => {
+                HirPlaceKind::DerefCapture(_) | HirPlaceKind::Call { .. } => {
                     return Err(err(
-                        "comptime error: cannot write closure capture at comptime",
+                        "comptime error: cannot write through a place result or closure capture at comptime",
                         cur.span,
                     ))
                 }

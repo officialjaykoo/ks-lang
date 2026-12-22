@@ -7,6 +7,13 @@ impl Parser {
     pub(super) fn parse_type_expr(&mut self) -> Result<TypeExpr, ParseError> {
         let tok = self.peek().clone();
         match tok.kind {
+            TokenKind::Let | TokenKind::Inout => Err(ParseError {
+                code: "E0002",
+                message: "`let T` and `inout T` are not types: they are only allowed after `->` of a named function or method, which then returns a place".into(),
+                hint: Some("write the type alone; closures, trait methods, fields and variables cannot hold a place".into()),
+                span: tok.span,
+                fixes: Vec::new(),
+            }),
             TokenKind::LParen => {
                 self.bump();
                 if let TokenKind::RParen = self.peek().kind {

@@ -12,6 +12,7 @@ mod mono;
 mod moves;
 mod par;
 mod patterns;
+mod places;
 mod prelude;
 mod reference;
 mod soa;

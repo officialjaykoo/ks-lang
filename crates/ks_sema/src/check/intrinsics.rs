@@ -20,6 +20,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__ptr_copy_nonoverlapping"
             | "__ptr_copy"
             | "__ptr_offset"
+            | "__place_at"
             | "__str_raw_ptr"
             | "__str_from_raw"
             | "__slice_from_raw"
@@ -270,6 +271,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         (ParamConv::Let, Ty::Usize),
                     ],
                     Ty::Unit,
+                )
+            }
+            // The storage of element `i` as a place, for functions that return `let T` or `inout T`.
+            "__place_at" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                (
+                    HirCallee::Builtin(Builtin::PtrOffsetUsize(t.clone())),
+                    vec![(ParamConv::Let, pt), (ParamConv::Let, Ty::Usize)],
+                    Ty::CapturePtr { ty: Box::new(t), mutable: true },
                 )
             }
             "__ptr_offset" => {

@@ -5,6 +5,7 @@ use ks_syntax::{AssignOp, Block, Expr, Span};
 use crate::hir::*;
 
 use super::moves::place_root_local;
+use super::places::PLACE_LOCAL;
 use super::{FnChecker, SemaError};
 
 fn vec_err(msg: impl Into<String>, span: Span) -> SemaError {
@@ -129,6 +130,7 @@ fn expr_uses_any_local(expr: &HirExpr, set: &HashSet<usize>) -> bool {
 fn place_uses_any_local(place: &HirPlace, set: &HashSet<usize>) -> bool {
     match &place.kind {
         HirPlaceKind::Local(id) => set.contains(id),
+        HirPlaceKind::Call { call, .. } => expr_uses_any_local(call, set),
         HirPlaceKind::Field { base, .. }
         | HirPlaceKind::TupleIndex { base, .. }
         | HirPlaceKind::DerefCapture(base) => place_uses_any_local(base, set),
@@ -260,6 +262,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let var_local = self.add_local(var.to_string(), loop_ty, false, false);
         let hir_body = self.check_loop_block(body, Some(&Ty::Unit))?;
         self.scopes.pop();
+
+        let is_place = |l: &&HirLocal| l.name.starts_with(PLACE_LOCAL);
+        if let Some(l) = self.locals[locals_before..].iter().find(is_place) {
+            return Err(vec_err(
+                format!(
+                    "`vector for` does not support place results (`{}` returns `{}`); read the value before the loop",
+                    l.name.trim_start_matches(PLACE_LOCAL),
+                    l.ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                body.span,
+            ));
+        }
 
         // Collect all locals declared inside the `vector for` body.
         let mut inner_locals: HashSet<usize> = HashSet::new();

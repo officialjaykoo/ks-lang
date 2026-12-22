@@ -591,6 +591,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     out.push(*id);
                 }
             }
+            HirPlaceKind::Call { call, .. } => Self::collect_read_locals_expr(call, out),
             HirPlaceKind::Index { base, index } => {
                 Self::collect_read_locals_place(base, out);
                 Self::collect_read_locals_expr(index, out);
@@ -1963,6 +1964,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder
                     .build_struct_gep(tty, bp, *index as u32, "vf.tup")
                     .map_err(b_err)
+            }
+            HirPlaceKind::Call { .. } => {
+                Err(CodegenError("place result in a vector loop".into()))
             }
             HirPlaceKind::DerefCapture(base) => {
                 let bp = self.lower_vec_uniform_place_ptr(base, vctx)?;

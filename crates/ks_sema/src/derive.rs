@@ -311,6 +311,7 @@ fn derive_struct_eq(tdef: &TypeDef, span: Span) -> FnDef {
         generics: Vec::new(),
         params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
         ret_ty: Some(ty_named("bool", span)),
+        ret_place: None,
         body: Block {
             stmts: Vec::new(),
             tail: Some(Box::new(tail)),
@@ -351,6 +352,7 @@ fn derive_struct_ord(tdef: &TypeDef, span: Span) -> FnDef {
         generics: Vec::new(),
         params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
         ret_ty: Some(ty_named("bool", span)),
+        ret_place: None,
         body: Block {
             stmts,
             tail: Some(Box::new(e_bool(false, span))),
@@ -394,6 +396,7 @@ fn derive_struct_hash(tdef: &TypeDef, span: Span) -> FnDef {
         generics: Vec::new(),
         params: vec![self_param(span)],
         ret_ty: Some(ty_named("u64", span)),
+        ret_place: None,
         body: Block {
             stmts,
             tail: Some(Box::new(e_ident("__h", span))),
@@ -447,6 +450,7 @@ fn derive_struct_fmt(tdef: &TypeDef, debug: bool, span: Span) -> FnDef {
             param(ParamConv::Inout, "buf", "String", span),
         ],
         ret_ty: None,
+        ret_place: None,
         body: Block {
             stmts,
             tail: None,
@@ -487,6 +491,7 @@ fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
         generics: Vec::new(),
         params: vec![self_param(span)],
         ret_ty: Some(ty_named("Self", span)),
+        ret_place: None,
         body: Block {
             stmts: Vec::new(),
             tail: Some(Box::new(tail)),
@@ -584,6 +589,7 @@ fn derive_enum_eq(edef: &EnumDef, span: Span) -> FnDef {
         generics: Vec::new(),
         params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
         ret_ty: Some(ty_named("bool", span)),
+        ret_place: None,
         body: Block {
             stmts: Vec::new(),
             tail: Some(Box::new(Expr {
@@ -748,6 +754,7 @@ fn derive_enum_ord(edef: &EnumDef, span: Span) -> FnDef {
         generics: Vec::new(),
         params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
         ret_ty: Some(ty_named("bool", span)),
+        ret_place: None,
         body: Block {
             stmts,
             tail: Some(Box::new(tail)),
@@ -814,6 +821,7 @@ fn derive_enum_hash(edef: &EnumDef, span: Span) -> FnDef {
         generics: Vec::new(),
         params: vec![self_param(span)],
         ret_ty: Some(ty_named("u64", span)),
+        ret_place: None,
         body: Block {
             stmts: Vec::new(),
             tail: Some(Box::new(Expr {
@@ -875,6 +883,7 @@ fn derive_enum_fmt(edef: &EnumDef, debug: bool, span: Span) -> FnDef {
             param(ParamConv::Inout, "buf", "String", span),
         ],
         ret_ty: None,
+        ret_place: None,
         body: Block {
             stmts: vec![stmt_expr(Expr {
                 kind: ExprKind::Match {
@@ -917,6 +926,7 @@ fn derive_enum_copyable(edef: &EnumDef, span: Span) -> FnDef {
         generics: Vec::new(),
         params: vec![self_param(span)],
         ret_ty: Some(ty_named("Self", span)),
+        ret_place: None,
         body: Block {
             stmts: Vec::new(),
             tail: Some(Box::new(Expr {

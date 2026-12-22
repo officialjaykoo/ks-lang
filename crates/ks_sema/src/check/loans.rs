@@ -36,6 +36,7 @@ use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
 use super::moves::CaptureRoot;
+use super::places::PLACE_LOCAL;
 use super::{err, FnChecker, SemaError, PAR_KERNEL_BODY};
 
 /// Longer paths are cut here, so recursive types cannot grow them forever. A cut path covers
@@ -259,6 +260,8 @@ struct LoopExits {
 #[derive(Default)]
 struct Kinds {
     any: bool,
+    /// The result of a `-> let T` or `-> inout T` call, which may point at any argument itself.
+    place: bool,
     elems: Vec<Ty>,
 }
 
@@ -394,6 +397,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     /// True if a value of type `ty` holds a view that can be written through.
     fn is_exclusive(&self, ty: &Ty) -> bool {
+        // Only as the result of a `-> inout T` call: captures by reference have their own loans.
+        if let Ty::CapturePtr { mutable, .. } = ty {
+            return *mutable;
+        }
         self.mono.ty_is_second_class(ty) && self.holds_exclusive(ty, &mut HashSet::new())
     }
 
@@ -446,7 +453,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
         if let Some(k) = self.kinds.borrow().get(ty) {
             return k.clone();
         }
-        let mut k = Kinds::default();
+        let mut k = Kinds { place: matches!(ty, Ty::CapturePtr { .. }), ..Kinds::default() };
         if self.ck.mono.ty_holds_view(ty) {
             self.collect_kinds(ty, &mut k, &mut HashSet::new());
             // A view type with no visible element type, e.g. a guard.
@@ -555,6 +562,9 @@ impl<'c> LoanCheck<'c, '_, '_> {
 
     /// True if a value of type `ty` owns storage that a view of one of `kinds` could point into.
     fn owns(&self, ty: &Ty, kinds: &Kinds) -> bool {
+        if kinds.place {
+            return true;
+        }
         if kinds.any {
             return match self.std_item(ty) {
                 // Allocating more never moves what a region holds, and its views cannot leave the
@@ -683,6 +693,9 @@ impl<'c> LoanCheck<'c, '_, '_> {
         match root {
             Root::Temp(..) => "a temporary value".into(),
             Root::Var(v) => match self.var_name(v) {
+                Some(n) if n.starts_with(PLACE_LOCAL) => {
+                    format!("the place that `{}` returned", &n[PLACE_LOCAL.len()..]).into()
+                }
                 Some(n) if n.starts_with("__") => "a temporary value".into(),
                 Some(n) => format!("`{n}`").into(),
                 None => "a captured value".into(),
@@ -710,6 +723,10 @@ impl<'c> LoanCheck<'c, '_, '_> {
         let what = how.text();
         let name = user.and_then(|r| self.var_name(r));
         let message = match name {
+            Some(n) if n.starts_with(PLACE_LOCAL) => {
+                let n = &n[PLACE_LOCAL.len()..];
+                format!("use of the place that `{n}` returned after {source} {what}: it borrows from {source}")
+            }
             Some(n) if n.starts_with("__") => {
                 format!("this loop iterates over a view of {source}, but {source} {what} during the loop")
             }
@@ -794,7 +811,24 @@ impl<'c> LoanCheck<'c, '_, '_> {
     /// step point into. Storage behind an exclusive view needs no second name, as nothing else
     /// may use it.
     fn targets(&self, path: &Path) -> Vec<Target> {
-        self.reach(path, |l| l.kind == LoanKind::Shared)
+        let mut out = self.reach(path, |l| l.kind == LoanKind::Shared);
+        // The same holds for an `inout` place result. Its shared loans are what its container
+        // borrows from, such as the mutex of a guard, and it never writes through those.
+        if self.is_inout_place(self.root(path).0) {
+            out.retain(|t| !t.weak);
+        }
+        out
+    }
+
+    /// True for the hidden local that holds the result of a `-> inout T` call.
+    fn is_inout_place(&self, root: Root) -> bool {
+        let Root::Var(CaptureRoot::Local { body, id }) = root else {
+            return false;
+        };
+        self.bodies.get(&body).is_some_and(|b| {
+            let local = &b.locals[id];
+            local.mutable && local.name.starts_with(PLACE_LOCAL)
+        })
     }
 
     fn reach(&self, path: &Path, follow: impl Fn(&Loan) -> bool) -> Vec<Target> {
@@ -977,7 +1011,8 @@ impl<'c> LoanCheck<'c, '_, '_> {
             return;
         }
         let mut roots = vec![self.root(path).0];
-        roots.extend(self.targets(path).iter().map(|t| t.place.root));
+        let reached = self.reach(path, |l| l.kind == LoanKind::Shared);
+        roots.extend(reached.iter().map(|t| t.place.root));
         for root in roots {
             if let Root::Var(v) = root {
                 join_loans(self.st.held.entry(Holder::Var(v)).or_default(), loans);
@@ -1657,7 +1692,13 @@ impl<'c> LoanCheck<'c, '_, '_> {
             return Ok(Loans::new());
         }
         let kinds = self.kinds(ret);
-        let mut out = self.lent_by(args.iter().enumerate(), &kinds, self.ck.is_exclusive(ret));
+        let exclusive = self.ck.is_exclusive(ret);
+        // A place that can be changed never lies in an argument that is read-only.
+        let lends = |a: &AccessArg| {
+            !(kinds.place && exclusive) || a.place.is_some() || self.ck.is_exclusive(&a.ty)
+        };
+        let lenders = args.iter().enumerate().filter(|(_, a)| lends(a));
+        let mut out = self.lent_by(lenders, &kinds, exclusive);
         join_loans(&mut out, &returned);
         self.check_live(None, &out, span)?;
         Ok(out)
