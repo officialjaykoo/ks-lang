@@ -134,6 +134,7 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0037", "Invalid `@soa` attribute or contiguous view"),
     error_entry!("E0038", "Conflicting extern declaration"),
     error_entry!("E0039", "Rust syntax habit in KS-Lang"),
+    error_entry!("E0040", "Call argument also captured by `&` in a closure"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

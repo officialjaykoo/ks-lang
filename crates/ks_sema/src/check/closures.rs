@@ -8,7 +8,7 @@ use ks_syntax::{
 use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
-use super::moves::place_root_local;
+use super::moves::{place_root_local, CaptureRoot};
 use super::{err, FnChecker, FnSig, SemaError};
 
 #[derive(Debug, Clone)]
@@ -224,10 +224,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut init_exprs: Vec<HirExpr> = Vec::new();
         let mut capture_map: HashMap<String, CaptureBinding> = HashMap::new();
         let mut is_non_escaping = false;
+        let mut ref_captures: Vec<CaptureRoot> = Vec::new();
+        let mut field_of_root: HashMap<CaptureRoot, usize> = HashMap::new();
 
         for (field_idx, (name, src, var_ty, kind, cspan)) in cap_specs.into_iter().enumerate() {
             if self.mono.ty_is_second_class(&var_ty) {
                 is_non_escaping = true;
+            }
+            let cap_root = match &src {
+                CapSource::Local(outer_id) => CaptureRoot::Local(*outer_id),
+                CapSource::Parent(pcb) => CaptureRoot::EnvField(pcb.field_idx),
+            };
+            field_of_root.insert(cap_root, field_idx);
+            if matches!(kind, CaptureKind::Inout) {
+                ref_captures.push(cap_root);
             }
             match (src, kind) {
                 (CapSource::Local(outer_id), CaptureKind::Inout) => {
@@ -478,6 +488,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             is_non_escaping,
         });
 
+        // Inside the body, an outer value is named by its environment field: translate the
+        // `&` captures of the closures already in scope, since the body may capture those too.
+        let child_ref_captures = self
+            .closure_ref_captures
+            .iter()
+            .map(|(cid, roots)| {
+                let fields = roots
+                    .iter()
+                    .filter_map(|r| field_of_root.get(r).map(|fi| CaptureRoot::EnvField(*fi)))
+                    .collect();
+                (*cid, fields)
+            })
+            .collect();
+        self.closure_ref_captures.insert(closure_id, ref_captures);
+
         // 5. Type-check the closure body in a child FnChecker.
         let mut child = FnChecker {
             mono: self.mono,
@@ -500,6 +525,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map,
+            closure_ref_captures: child_ref_captures,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };
@@ -640,6 +666,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 {
                     all_args.append(&mut rest_hir);
                 }
+                self.check_closure_exclusivity(&all_args)?;
                 Ok(Some(HirExpr {
                     kind: HirExprKind::Call {
                         callee: HirCallee::Fn(call_fid),

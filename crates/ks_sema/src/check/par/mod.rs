@@ -835,6 +835,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
+            closure_ref_captures: HashMap::new(),
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };

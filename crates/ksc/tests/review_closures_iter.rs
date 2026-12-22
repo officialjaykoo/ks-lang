@@ -184,3 +184,156 @@ fn main() {
 "#;
     run_ok("closure_par_for_free_vars", src, &[]);
 }
+
+/// Rejected programs must report E0040; `foo` is the callee whose bounds check a closure
+/// could invalidate.
+#[test]
+fn call_rejects_argument_also_captured_by_ref_in_closure() {
+    const FOO: &str = r#"
+fn foo(inout xs: List[i64], i: usize, g: fn()) -> i64 {
+    if i < xs.len() {
+        g()
+        return xs[i]
+    }
+    0
+}
+type S { a: List[i64] }
+impl S {
+    fn run(inout self, g: fn()) { g() }
+    fn look(self, g: fn()) { g() }
+}
+@soa
+type P { a: i64, b: i64 }
+"#;
+    let bad = [
+        ("closure in a local", r#"
+fn main() {
+    var xs = List[i64].new()
+    xs.push(123)
+    let args = BlockingIo.new().args()
+    let i = args.len() - args.len()
+    let shrink = fn[&xs]() { let _ = xs.pop() }
+    BlockingIo.new().println(f"{foo(&xs, i, shrink)}".to_string().as_str())
+}
+"#),
+        ("closure literal", r#"
+fn main() {
+    var xs = List[i64].new()
+    let _ = foo(&xs, 0usize, fn[&xs]() { let _ = xs.pop() })
+}
+"#),
+        ("field of the captured value", r#"
+fn main() {
+    var s = S(a: List[i64].new())
+    let shrink = fn[&s]() { let _ = s.a.pop() }
+    let _ = foo(&s.a, 0usize, shrink)
+}
+"#),
+        ("inout receiver", r#"
+fn main() {
+    var s = S(a: List[i64].new())
+    let shrink = fn[&s]() { let _ = s.a.pop() }
+    s.run(shrink)
+}
+"#),
+        ("read receiver", r#"
+fn main() {
+    var s = S(a: List[i64].new())
+    let shrink = fn[&s]() { let _ = s.a.pop() }
+    s.look(shrink)
+}
+"#),
+        ("closure captured by another closure", r#"
+fn main() {
+    var xs = List[i64].new()
+    let shrink = fn[&xs]() { let _ = xs.pop() }
+    let outer = fn() { shrink() }
+    let _ = foo(&xs, 0usize, outer)
+}
+"#),
+        ("the called closure itself", r#"
+fn main() {
+    var xs = List[i64].new()
+    let f = fn[&xs](inout ys: List[i64]) {
+        let _ = xs.pop()
+        ys.push(1)
+    }
+    f(&xs)
+}
+"#),
+        ("inside a closure body", r#"
+fn main() {
+    var xs = List[i64].new()
+    let shrink = fn[&xs]() { let _ = xs.pop() }
+    let run = fn[&xs]() { let _ = foo(&xs, 0usize, shrink) }
+    run()
+}
+"#),
+        ("List.sort_by_key", r#"
+fn main() {
+    var xs = List[i64].new()
+    xs.sort_by_key(fn[&xs](v: i64) -> i64 {
+        let _ = xs.pop()
+        v
+    })
+}
+"#),
+        ("@soa List.sort_by_key", r#"
+fn main() {
+    var ps = List[P].new()
+    ps.sort_by_key(fn[&ps](v: P) -> i64 {
+        let _ = ps.pop()
+        v.a
+    })
+}
+"#),
+    ];
+    for (name, main) in bad {
+        let ast = ks_syntax::parse(&format!("{FOO}{main}")).expect("parse");
+        let err = ks_sema::check_module(&ast)
+            .expect_err(&format!("`{name}` must be rejected with E0040"));
+        assert_eq!(err.code, "E0040", "{name}: {}", err.message);
+        assert!(err.hint.is_some(), "{name}: E0040 must carry a hint");
+    }
+
+    let ok = [
+        ("read-only capture", r#"
+fn main() {
+    var xs = List[i64].new()
+    let look = fn() { let _ = xs.len() }
+    let _ = foo(&xs, 0usize, look)
+}
+"#),
+        ("`&` capture of another value", r#"
+fn main() {
+    var xs = List[i64].new()
+    var n = 0
+    let bump = fn[&n]() { n += 1 }
+    let _ = foo(&xs, 0usize, bump)
+}
+"#),
+        ("scalar passed by value", r#"
+fn twice(n: usize, g: fn()) { g() }
+fn main() {
+    var xs = List[i64].new()
+    var n = 0usize
+    twice(n, fn[&n]() { n += 1usize })
+    twice(xs.len(), fn[&xs]() { let _ = xs.pop() })
+}
+"#),
+        ("separate calls", r#"
+fn main() {
+    var xs = List[i64].new()
+    let shrink = fn[&xs]() { let _ = xs.pop() }
+    shrink()
+    let _ = foo(&xs, 0usize, fn() {})
+}
+"#),
+    ];
+    for (name, main) in ok {
+        let ast = ks_syntax::parse(&format!("{FOO}{main}")).expect("parse");
+        if let Err(e) = ks_sema::check_module(&ast) {
+            panic!("`{name}` must compile, got {}: {}", e.code, e.message);
+        }
+    }
+}

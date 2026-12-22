@@ -688,6 +688,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         self.check_exclusivity(&inout_paths, &read_paths)?;
+        self.check_closure_exclusivity(&hir_args)?;
         for root in to_move {
             self.mark_moved(root);
         }
@@ -1337,6 +1338,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             all_args.append(&mut rest_hir);
         }
+        self.check_closure_exclusivity(&all_args)?;
 
         if let Some(r) = move_recv {
             self.mark_moved(r);

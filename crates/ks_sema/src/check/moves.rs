@@ -398,6 +398,143 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         Ok(())
     }
+
+    /// Rejects a call where one argument reaches a value by pointer (`&x`, `move x`, or a
+    /// by-reference read) and another argument holds a closure that captured the same value
+    /// by `&`: the callee could mutate it through the closure behind the argument's back.
+    pub(super) fn check_closure_exclusivity(&self, args: &[HirArg]) -> Result<(), SemaError> {
+        if self.closure_ref_captures.values().all(|roots| roots.is_empty()) {
+            return Ok(());
+        }
+        for (ci, carg) in args.iter().enumerate() {
+            let (cty, cspan) = match carg {
+                HirArg::Value(e) => (&e.ty, e.span),
+                HirArg::Inout(p) => (&p.ty, p.span),
+            };
+            let mut captured = Vec::new();
+            self.collect_ty_ref_captures(cty, &mut HashSet::new(), &mut captured);
+            if captured.is_empty() {
+                continue;
+            }
+            for (ai, arg) in args.iter().enumerate() {
+                if ai == ci {
+                    continue;
+                }
+                let (root, aspan, how) = match arg {
+                    HirArg::Inout(p) => (self.capture_root(p), p.span, "mutated (`&`)"),
+                    HirArg::Value(e) => match &e.kind {
+                        HirExprKind::MoveLocal(id) => (CaptureRoot::Local(*id), e.span, "moved"),
+                        HirExprKind::MoveField(p) => (self.capture_root(p), e.span, "moved"),
+                        // Scalars are passed by value, so the callee cannot see the mutation.
+                        HirExprKind::Place(p) if p.ty.is_aggregate() => {
+                            (self.capture_root(p), e.span, "read")
+                        }
+                        _ => continue,
+                    },
+                };
+                if captured.contains(&root) {
+                    return Err(self.closure_exclusivity_err(root, how, aspan.merge(cspan)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn closure_exclusivity_err(
+        &self,
+        root: CaptureRoot,
+        how: &str,
+        span: Span,
+    ) -> SemaError {
+        err(
+            format!(
+                "exclusivity violation: `{}` is {how} by this call and also captured by `&` in a closure passed to the same call",
+                self.capture_root_name(root)
+            ),
+            span,
+        )
+    }
+
+    pub(super) fn capture_root(&self, place: &HirPlace) -> CaptureRoot {
+        match &place.kind {
+            HirPlaceKind::Local(id) => CaptureRoot::Local(*id),
+            HirPlaceKind::Field { base, field_idx }
+                if matches!(base.kind, HirPlaceKind::Local(0)) && !self.capture_map.is_empty() =>
+            {
+                CaptureRoot::EnvField(*field_idx)
+            }
+            HirPlaceKind::Field { base, .. }
+            | HirPlaceKind::TupleIndex { base, .. }
+            | HirPlaceKind::Index { base, .. }
+            | HirPlaceKind::DerefCapture(base) => self.capture_root(base),
+        }
+    }
+
+    fn capture_root_name(&self, root: CaptureRoot) -> &str {
+        match root {
+            CaptureRoot::Local(id) => &self.locals[id].name,
+            CaptureRoot::EnvField(fi) => self
+                .capture_map
+                .iter()
+                .find(|(_, cb)| cb.field_idx == fi)
+                .map_or("_", |(name, _)| name),
+        }
+    }
+
+    /// Collects the `&` captures of every closure stored in a value of type `ty`, including
+    /// closures held by structs, tuples, iterator adapters, or captured by other closures.
+    fn collect_ty_ref_captures(
+        &self,
+        ty: &Ty,
+        visited: &mut HashSet<Ty>,
+        out: &mut Vec<CaptureRoot>,
+    ) {
+        match ty {
+            Ty::Closure(cid) => {
+                if !visited.insert(ty.clone()) {
+                    return;
+                }
+                if let Some(roots) = self.closure_ref_captures.get(cid) {
+                    out.extend(roots);
+                }
+                let env = Ty::Struct(self.mono.closures[*cid].env_struct_id);
+                self.collect_ty_ref_captures(&env, visited, out);
+            }
+            Ty::Struct(sid) => {
+                if visited.insert(ty.clone()) {
+                    for (_, fty) in &self.mono.structs[*sid].fields {
+                        self.collect_ty_ref_captures(fty, visited, out);
+                    }
+                }
+            }
+            Ty::Enum(eid) => {
+                if visited.insert(ty.clone()) {
+                    for (_, fty) in self.mono.enums[*eid].variants.iter().flat_map(|v| &v.fields) {
+                        self.collect_ty_ref_captures(fty, visited, out);
+                    }
+                }
+            }
+            Ty::Tuple(elems) => {
+                for t in elems {
+                    self.collect_ty_ref_captures(t, visited, out);
+                }
+            }
+            Ty::CapturePtr { ty: inner, .. }
+            | Ty::Ptr(inner)
+            | Ty::Slice(inner)
+            | Ty::SliceMut(inner)
+            | Ty::Array { elem: inner, .. } => self.collect_ty_ref_captures(inner, visited, out),
+            _ => {}
+        }
+    }
+}
+
+/// A value a closure can capture: a local of the current function or, inside a closure body,
+/// a field of that closure's own environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum CaptureRoot {
+    Local(usize),
+    EnvField(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

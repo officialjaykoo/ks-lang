@@ -89,7 +89,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<HirExpr, SemaError> {
         use ks_syntax::{AssignOp, BinOp};
         use crate::check::modules::PRELUDE_MOD;
-        use crate::check::moves::place_root_local;
+        use crate::check::moves::{place_root_local, CaptureRoot};
 
         if args.len() != 1 {
             return Err(err(
@@ -157,12 +157,36 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // Check the key expression once per element.
         // If `args[0]` is a closure literal, inline-check its body with `soa_elem_bindings`
         // so only the column(s) accessed by the key closure are loaded.
-        let key_expr = if let ExprKind::Closure { params, body, .. } = &args[0].expr.kind {
+        let key_expr = if let ExprKind::Closure {
+            captures,
+            params,
+            body,
+            ..
+        } = &args[0].expr.kind
+        {
             if params.len() != 1 || params[0].is_inout {
                 return Err(err(
                     "`sort_by_key` expects a 1-parameter `let` closure, e.g. `fn(x) => x.key`",
                     args[0].span,
                 ));
+            }
+            // The body is checked inline, so its captures never reach `check_closure_exclusivity`.
+            let list_root = self.capture_root(&list_place);
+            for cap in captures {
+                let cap_root = match self.lookup_local(&cap.name) {
+                    Some(id) => Some(CaptureRoot::Local(id)),
+                    None => self
+                        .capture_map
+                        .get(&cap.name)
+                        .map(|cb| CaptureRoot::EnvField(cb.field_idx)),
+                };
+                if cap.mode == ks_syntax::CaptureMode::Inout && cap_root == Some(list_root) {
+                    return Err(self.closure_exclusivity_err(
+                        list_root,
+                        "mutated (`&`)",
+                        base.span.merge(args[0].span),
+                    ));
+                }
             }
             self.scopes.push(HashMap::new());
             let param_local = self.add_local_with_drop(

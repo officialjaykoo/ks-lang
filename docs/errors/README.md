@@ -43,3 +43,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0037](E0037.md) | Invalid `@soa` attribute or contiguous view |
 | [E0038](E0038.md) | Conflicting extern declaration |
 | [E0039](E0039.md) | Rust syntax habit in KS-Lang |
+| [E0040](E0040.md) | Call argument also captured by `&` in a closure |
