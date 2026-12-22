@@ -192,6 +192,147 @@ fn __fmt_pad_in_place(inout buf: String, start: usize, width: usize, align: u8, 
     }
 }
 
+// --- `io.print(f"...")`, `io.println(f"...")` and `io.eprintln(f"...")` ---
+// The text is collected in `mem` and never on the heap. A text longer than `mem` goes out in parts.
+type __Line {
+    mem: Array[u8, 1024],
+    len: usize,
+    err: bool,
+}
+
+fn __line_new(err: bool) -> __Line {
+    __Line(mem: Array.filled(0u8), len: 0usize, err: err)
+}
+
+fn __line_send[I: Io](io: I, err: bool, s: Str) {
+    if err { __io_write_stderr_bytes(__str_ptr(s), __str_len(s)) } else { io.print(s) }
+}
+
+fn __line_flush[I: Io](io: I, inout line: __Line) {
+    if line.len > 0usize {
+        __line_send[I](io, line.err, __str_from_raw(ptr_of(&line.mem).cast[u8](), line.len))
+        line.len = 0usize
+    }
+}
+
+fn __line_str[I: Io](io: I, inout line: __Line, s: Str) {
+    let n = __str_len(s)
+    if n > 1024usize - line.len {
+        __line_flush[I](io, &line)
+        if n > 1024usize {
+            __line_send[I](io, line.err, s)
+            return
+        }
+    }
+    __ptr_copy_nonoverlapping[u8](__str_raw_ptr(s), __ptr_offset[u8](ptr_of(&line.mem).cast[u8](), line.len), n)
+    line.len += n
+}
+
+// Memory for the text of one number or character, the longest being 128 binary digits. A `String`
+// over it has room to spare, so it does not grow; it must be forgotten, not dropped.
+fn __line_part(inout mem: Array[u8, 192]) -> String {
+    String(buf: List[u8](ptr: ptr_of(&mem).cast[u8](), len: 0usize, cap: 192usize))
+}
+
+fn __line_fill[I: Io](io: I, inout line: __Line, count: usize, fill: char) {
+    var mem: Array[u8, 192] = Array.filled(0u8)
+    var part = __line_part(&mem)
+    part.push(fill)
+    var i: usize = 0usize
+    while i < count {
+        __line_str[I](io, &line, part.as_str())
+        i += 1usize
+    }
+    __mem_forget[String](move part)
+}
+
+// align: 0 = left, 1 = right, 2 = center.
+fn __line_padded[I: Io](io: I, inout line: __Line, s: Str, width: usize, align: u8, fill: char) {
+    let chars = if width == 0usize { 0usize } else { s.chars().count() }
+    let pad = if chars < width { width - chars } else { 0usize }
+    let before = if align == 0u8 { 0usize } else if align == 1u8 { pad } else { pad / 2usize }
+    if pad > 0usize { __line_fill[I](io, &line, before, fill) }
+    __line_str[I](io, &line, s)
+    if pad > 0usize { __line_fill[I](io, &line, pad - before, fill) }
+}
+
+fn __line_string[I: Io](io: I, inout line: __Line, s: String, width: usize, align: u8, fill: char) {
+    __line_padded[I](io, &line, s.as_str(), width, align, fill)
+}
+
+fn __line_quoted[I: Io](io: I, inout line: __Line, s: Str, width: usize, align: u8, fill: char) {
+    var mem: Array[u8, 192] = Array.filled(0u8)
+    var part = __line_part(&mem)
+    var chars: usize = 2usize
+    if width > 0usize {
+        for c in s.chars() {
+            part.clear()
+            __fmt_escaped_char_inner(c, true, &part)
+            chars += part.as_str().chars().count()
+        }
+    }
+    let pad = if chars < width { width - chars } else { 0usize }
+    let before = if align == 0u8 { 0usize } else if align == 1u8 { pad } else { pad / 2usize }
+    __line_fill[I](io, &line, before, fill)
+    __line_str[I](io, &line, "\"")
+    for c in s.chars() {
+        part.clear()
+        __fmt_escaped_char_inner(c, true, &part)
+        __line_str[I](io, &line, part.as_str())
+    }
+    __line_str[I](io, &line, "\"")
+    __line_fill[I](io, &line, pad - before, fill)
+    __mem_forget[String](move part)
+}
+
+fn __line_quoted_string[I: Io](io: I, inout line: __Line, s: String, width: usize, align: u8, fill: char) {
+    __line_quoted[I](io, &line, s.as_str(), width, align, fill)
+}
+
+// The compiler passes only numbers, `bool` and `char` to the two below.
+fn __line_show[I: Io, T: Show](io: I, inout line: __Line, v: T, width: usize, align: u8, fill: char) {
+    var mem: Array[u8, 192] = Array.filled(0u8)
+    var part = __line_part(&mem)
+    v.show(&part)
+    __line_padded[I](io, &line, part.as_str(), width, align, fill)
+    __mem_forget[String](move part)
+}
+
+fn __line_debug[I: Io, T: Debug](io: I, inout line: __Line, v: T, width: usize, align: u8, fill: char) {
+    var mem: Array[u8, 192] = Array.filled(0u8)
+    var part = __line_part(&mem)
+    v.debug(&part)
+    __line_padded[I](io, &line, part.as_str(), width, align, fill)
+    __mem_forget[String](move part)
+}
+
+fn __line_base[I: Io](io: I, inout line: __Line, v: u128, base: u128, upper: bool, width: usize, align: u8, fill: char) {
+    var mem: Array[u8, 192] = Array.filled(0u8)
+    var part = __line_part(&mem)
+    __fmt_u128_base(v, base, upper, &part)
+    __line_padded[I](io, &line, part.as_str(), width, align, fill)
+    __mem_forget[String](move part)
+}
+
+fn __line_float[I: Io](io: I, inout line: __Line, v: f64, prec: i32, width: usize, align: u8, fill: char) {
+    var mem: Array[u8, 192] = Array.filled(0u8)
+    var part = __line_part(&mem)
+    __fmt_f64(v, prec, &part)
+    __line_padded[I](io, &line, part.as_str(), width, align, fill)
+    __mem_forget[String](move part)
+}
+
+fn __line_end[I: Io](io: I, inout line: __Line, newline: bool) {
+    if !newline {
+        __line_flush[I](io, &line)
+    } else if line.err {
+        __line_str[I](io, &line, "\n")
+        __line_flush[I](io, &line)
+    } else {
+        io.println(__str_from_raw(ptr_of(&line.mem).cast[u8](), line.len))
+    }
+}
+
 // --- Primitive Show & Debug impls ---
 
 impl Show for bool {

@@ -383,7 +383,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 })
             }
             ExprKind::FStr(_) => Err(err(
-                "format string cannot be used directly as a value; call `.to_string()` or pass to `buf.write_format(f\"...\")`",
+                "format string cannot be used directly as a value; call `.to_string()`, print it with `io.println(f\"...\")`, or pass to `buf.write_format(f\"...\")`",
                 span,
             )),
         }

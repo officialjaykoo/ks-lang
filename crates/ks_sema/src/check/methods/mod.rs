@@ -1063,6 +1063,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ));
             }
         }
+        if let [CallArg { expr: Expr { kind: ExprKind::FStr(parts), .. }, .. }] = args
+            && self.is_print_call(&recv_ty, method)
+        {
+            return self.check_print_format(base, &recv_ty, method, parts, span);
+        }
         if matches!(recv_ty, Ty::Tuple(_)) && matches!(method, "show" | "debug") {
             return self.check_tuple_fmt_method(base, method == "debug", args, span);
         }

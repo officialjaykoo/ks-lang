@@ -279,3 +279,59 @@ fn a_line_that_ends_in_an_operator_goes_on() {
  + 2 }
 "##, "E0002", "end the line before it with the operator");
 }
+
+/// Printing an f-string gives the same text as printing `f"...".to_string()`, and allocates nothing.
+#[test]
+fn printing_an_f_string_allocates_nothing() {
+    prints("print", r##"@derive(Show)
+type P { x: i64 }
+type Log { n: i64 }
+fn say[I: Io](io: I, n: i64) { io.println(f"gen {n}") }
+fn main() {
+    let io = BlockingIo.new()
+    let s = "héy".to_string()
+    let t = (1, 'c', "q\"")
+    io.println(f"{s} {s:?} {s:>6}|{s:*^7}|{\"ab\":<4}|{\"a\nb\":?}|{\"a\nb\":>8?}")
+    io.print(f"")
+    io.println(f"{-5} {255u8:x} {255:X} {5:08b} {-1i32:x} {3.14159:.2} {2.5} {1.5f32:>8.1}|{'x'} {'\n':?} {true:>6} {340282366920938463463374607431768211455u128:b}")
+    io.println(f"{t} {t:?} {(7,)}")
+    io.print(f"a{1}")
+    io.println(f"")
+    BlockingIo.new().println(f"tmp {s.byte_len()}")
+    say(io, 9)
+}
+"##, r##"héy "héy"    héy|**héy**|ab  |"a\nb"|  "a\nb"
+-5 ff FF 00000101 ffffffffffffffff 3.14 2.5      1.5|x '\n'   true 11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
+(1, c, q") (1, 'c', "q\"") (7,)
+a1
+tmp 4
+gen 9
+"##);
+    let src = r##"fn show[I: Io](io: I, s: String) {
+    io.println(f"{s} {s:?} {s:>9} {1} {-2.5} {3.14159:.2} {255:x} {'c':?} {(1, true)}")
+    io.print(f"{s:*<3000}")
+    io.println(f"")
+    io.println(f"{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}")
+    BlockingIo.new().eprintln(f"to stderr {s}")
+}
+fn main() {
+    let io = BlockingIo.new()
+    let s = "x".to_string()
+    let long = "abcdefghij".to_string()
+    let before = alloc_count()
+    show(io, s)
+    show(io, long)
+    let after = alloc_count()
+    io.println(f"{after - before}")
+}
+"##;
+    let (ok, text, _) = ksc("print_allocs", &["run", "--count-allocs"], src);
+    assert!(ok, "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.iter().filter(|l| **l == "0").count(), 1, "{text}");
+    assert!(lines.contains(&format!("abcdefghij{}", "*".repeat(2990)).as_str()), "{text}");
+    assert!(lines.contains(&"abcdefghij".repeat(20).as_str()), "{text}");
+    assert!(lines.contains(&"to stderr x"), "{text}");
+    rejects("print_struct", "@derive(Show)\ntype P { x: i64 }\nfn main() { BlockingIo.new().println(f\"{P(x: 1)}\") }\n", "E0027", "cannot be printed without allocating its text");
+    rejects("bare", "fn main() { let s = f\"a\" }\n", "E0027", "cannot be used directly as a value");
+}

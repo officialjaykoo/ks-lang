@@ -322,7 +322,7 @@ Strings are always UTF-8 bytes. Length and slicing are in bytes, and character-l
 4. **Slicing.** `s[a..b]` is a byte range and aborts (panic=abort) if a bound is not on a character boundary. The unchecked `s.slice_unchecked(a..b)` is allowed only inside `unsafe`.
 5. **Validation.** `String.try_from_utf8(bytes)` uses SIMD validation (simdutf8, Lemire's method). Unvalidated data stays `Bytes`.
 6. **Small strings.** Storing short strings inside the value without a heap allocation (SSO) remains a benchmark-gated candidate (added only if a benchmark proves a win; for comparison: compact_str 24 bytes, Swift 15 bytes).
-7. **Formatting.** `f"x = {x}"` is a non-allocating `Format` value. Allocation happens only when `.to_string()` is called. To write into an existing buffer, use `buf.write_format(f"…")`.
+7. **Formatting.** `f"x = {x}"` is a non-allocating `Format` value. Allocation happens only when `.to_string()` is called. To write into an existing buffer, use `buf.write_format(f"…")`. `io.print(f"…")`, `io.println(f"…")` and `BlockingIo.eprintln(f"…")` print without allocating: the text is collected on the stack and written at once, or in parts of at most 1024 bytes and whole strings if it is longer (*proposal*: the size). Placeholders there are numbers, `bool`, `char`, `Str`, `String` and tuples of these; any other type is a compile error (`E0027`), because its `show` writes into a `String`.
 8. **Conversion names.** A function that returns a new value is a past participle (`s.uppercased()`), and one that changes the string in place is a verb (`s.uppercase()`), the same as the naming rules.
 
 ## 11. Closures

@@ -1,10 +1,17 @@
-use ks_syntax::{ArgMark, CallArg, Expr, FStrPart, FmtAlign, Span};
+use ks_syntax::{ArgMark, CallArg, Expr, FStrPart, FmtAlign, FmtSpec, Span};
 
 use crate::hir::*;
 
-use super::modules::PRELUDE_MOD;
+use super::modules::{TargetKey, PRELUDE_MOD};
 use super::moves::place_root_local;
 use super::{err, FnChecker, SemaError};
+
+/// Where `io.println(f"...")` writes its parts.
+struct PrintLine {
+    io: HirPlace,
+    io_ty: Ty,
+    line: HirPlace,
+}
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     /// Lowers `f"...".to_string()` into a single `String.with_capacity(est)` buffer
@@ -112,6 +119,190 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: Ty::Unit,
             span,
         })
+    }
+
+    /// True if `io.method(f"...")` prints: `print` and `println` of a type with `Io`, and
+    /// `BlockingIo.eprintln`.
+    pub(super) fn is_print_call(&self, recv_ty: &Ty, method: &str) -> bool {
+        let Some(target) = TargetKey::from_ty(recv_ty, self.mono) else {
+            return false;
+        };
+        let std_name = |name: &str| (PRELUDE_MOD, name.to_string());
+        match method {
+            "print" | "println" => self.mono.trait_impls.contains_key(&(std_name("Io"), target)),
+            "eprintln" => matches!(recv_ty, Ty::Struct(id)
+                if self.mono.struct_origin[*id].0 == PRELUDE_MOD && self.mono.struct_origin[*id].1 == "BlockingIo"),
+            _ => false,
+        }
+    }
+
+    /// Lowers `io.println(f"...")` to writes into a line on the stack, so nothing is allocated.
+    pub(super) fn check_print_format(
+        &mut self,
+        io: &Expr,
+        io_ty: &Ty,
+        method: &str,
+        parts: &[FStrPart],
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        let mut stmts = Vec::new();
+        let io_val = self.check_expr(io, None)?;
+        let io_place = match io_val.kind {
+            HirExprKind::Place(p) => p,
+            _ => self.fmt_local("__fmt_io", io_val, &mut stmts),
+        };
+        let value = |kind, ty| HirExpr { kind, ty, span };
+        let new_fid = self.mono.instantiate_fn(PRELUDE_MOD, "__line_new", Vec::new(), span)?;
+        let line_ty = self.mono.fn_sigs[new_fid].ret_ty.clone();
+        let is_err = HirArg::Value(value(HirExprKind::BoolLit(method == "eprintln"), Ty::Bool));
+        let new_line = HirExprKind::Call { callee: HirCallee::Fn(new_fid), args: vec![is_err] };
+        let line_place = self.fmt_local("__fmt_line", value(new_line, line_ty), &mut stmts);
+        let line = PrintLine { io: io_place, io_ty: io_ty.clone(), line: line_place };
+        for part in parts {
+            match part {
+                FStrPart::Literal(s) => self.emit_line_str(&line, s, span, &mut stmts)?,
+                FStrPart::Placeholder { expr, spec, span } => {
+                    let val = self.check_expr(expr, None)?;
+                    self.emit_line_value(&line, val, spec, *span, &mut stmts)?;
+                }
+            }
+        }
+        let newline = value(HirExprKind::BoolLit(method != "print"), Ty::Bool);
+        self.emit_line_call(&line, "__line_end", None, vec![newline], span, &mut stmts)?;
+        Ok(HirExpr {
+            kind: HirExprKind::Block(HirBlock { stmts, tail: None, ty: Ty::Unit, partial_drops: Vec::new() }),
+            ty: Ty::Unit,
+            span,
+        })
+    }
+
+    /// Keeps `value` in a new local.
+    fn fmt_local(&mut self, name: &str, value: HirExpr, out: &mut Vec<HirStmt>) -> HirPlace {
+        let (ty, span) = (value.ty.clone(), value.span);
+        let local_id = self.add_local(name.into(), ty.clone(), true, false);
+        out.push(HirStmt::Let { local_id, value });
+        HirPlace { kind: HirPlaceKind::Local(local_id), ty, span }
+    }
+
+    fn emit_line_str(&mut self, line: &PrintLine, s: &str, span: Span, out: &mut Vec<HirStmt>) -> Result<(), SemaError> {
+        if s.is_empty() {
+            return Ok(());
+        }
+        let text = HirExpr { kind: HirExprKind::StrLit(s.to_string()), ty: Ty::Str, span };
+        self.emit_line_call(line, "__line_str", None, vec![text], span, out)
+    }
+
+    /// Calls the std function `name(io, &line, args...)`.
+    fn emit_line_call(
+        &mut self,
+        line: &PrintLine,
+        name: &str,
+        value_ty: Option<Ty>,
+        args: Vec<HirExpr>,
+        span: Span,
+        out: &mut Vec<HirStmt>,
+    ) -> Result<(), SemaError> {
+        let type_args = std::iter::once(line.io_ty.clone()).chain(value_ty).collect();
+        let fid = self.mono.instantiate_fn(PRELUDE_MOD, name, type_args, span)?;
+        let io = HirExpr { kind: HirExprKind::Place(line.io.clone()), ty: line.io_ty.clone(), span };
+        let mut all = vec![HirArg::Value(io), HirArg::Inout(line.line.clone())];
+        all.extend(args.into_iter().map(HirArg::Value));
+        out.push(HirStmt::Expr(HirExpr {
+            kind: HirExprKind::Call { callee: HirCallee::Fn(fid), args: all },
+            ty: Ty::Unit,
+            span,
+        }));
+        Ok(())
+    }
+
+    fn emit_line_value(
+        &mut self,
+        line: &PrintLine,
+        val: HirExpr,
+        spec: &FmtSpec,
+        span: Span,
+        out: &mut Vec<HirStmt>,
+    ) -> Result<(), SemaError> {
+        let ty = val.ty.clone();
+        let shown = |c: &Self| ty.display(&c.mono.structs, &c.mono.enums);
+        let value = |kind, ty| HirExpr { kind, ty, span };
+        let align = match spec.align {
+            FmtAlign::Left => 0,
+            FmtAlign::Right => 1,
+            FmtAlign::Center => 2,
+            FmtAlign::Default => ty.is_numeric() as u8,
+        };
+        let pad = [
+            value(HirExprKind::UsizeLit(spec.width.unwrap_or(0) as u64), Ty::Usize),
+            value(HirExprKind::U8Lit(align), Ty::U8),
+            value(HirExprKind::CharLit(spec.fill as u32), Ty::Char),
+        ];
+        let cast = |e: HirExpr, to: Ty, kind| match e.ty == to {
+            true => e,
+            false => value(HirExprKind::Cast { expr: Box::new(e), to: to.clone(), kind }, to),
+        };
+        if spec.lower_hex || spec.upper_hex || spec.binary {
+            if !ty.is_int() {
+                let kind = if spec.binary { "b" } else if spec.upper_hex { "X" } else { "x" };
+                let found = shown(self);
+                return Err(err(format!("format specifier `:{kind}` requires an integer type, found `{found}`"), span));
+            }
+            // A negative number shows its 64 bits, or 128 for `i128`.
+            let bits = match ty {
+                Ty::I128 | Ty::U128 => val,
+                _ => cast(val, Ty::U64, CastKind::Wrapping),
+            };
+            let base = value(HirExprKind::IntVal(if spec.binary { 2 } else { 16 }), Ty::U128);
+            let upper = value(HirExprKind::BoolLit(spec.upper_hex), Ty::Bool);
+            let args = [cast(bits, Ty::U128, CastKind::Wrapping), base, upper].into_iter().chain(pad).collect();
+            return self.emit_line_call(line, "__line_base", None, args, span, out);
+        }
+        if let Some(prec) = spec.precision {
+            if !ty.is_float() {
+                let found = shown(self);
+                let what = "requires a floating-point type (`f32` or `f64`)";
+                return Err(err(format!("format precision `.{prec}` {what}, found `{found}`"), span));
+            }
+            let prec = value(HirExprKind::IntVal(prec as u128), Ty::I32);
+            let args = [cast(val, Ty::F64, CastKind::Normal), prec].into_iter().chain(pad).collect();
+            return self.emit_line_call(line, "__line_float", None, args, span, out);
+        }
+        if let (Ty::Tuple(elems), None) = (&ty, spec.width) {
+            let place = match val.kind {
+                HirExprKind::Place(p) => p,
+                _ => self.fmt_local("__fmt_tup", val, out),
+            };
+            self.emit_line_str(line, "(", span, out)?;
+            for (index, elem) in elems.iter().enumerate() {
+                if index > 0 {
+                    self.emit_line_str(line, ", ", span, out)?;
+                }
+                let kind = HirPlaceKind::TupleIndex { base: Box::new(place.clone()), index };
+                let part = HirPlace { kind, ty: elem.clone(), span };
+                self.emit_line_value(line, value(HirExprKind::Place(part), elem.clone()), spec, span, out)?;
+            }
+            return self.emit_line_str(line, if elems.len() == 1 { ",)" } else { ")" }, span, out);
+        }
+        let is_string = matches!(ty, Ty::Struct(id) if self.mono.structs[id].lang == Some(LangItem::String));
+        let (name, value_ty) = match (&ty, spec.debug) {
+            (Ty::Str, false) => ("__line_padded", None),
+            (Ty::Str, true) => ("__line_quoted", None),
+            (_, false) if is_string => ("__line_string", None),
+            (_, true) if is_string => ("__line_quoted_string", None),
+            (Ty::Bool | Ty::Char, debug) => (if debug { "__line_debug" } else { "__line_show" }, Some(ty.clone())),
+            (t, debug) if t.is_numeric() => (if debug { "__line_debug" } else { "__line_show" }, Some(ty.clone())),
+            _ => {
+                let mut e = err(
+                    format!("format placeholder of type `{}` cannot be printed without allocating its text", shown(self)),
+                    span,
+                );
+                e.hint = Some(
+                    "make the allocation visible: `io.println(f\"...\".to_string().as_str())`, or print its fields".into(),
+                );
+                return Err(e);
+            }
+        };
+        self.emit_line_call(line, name, value_ty, std::iter::once(val).chain(pad).collect(), span, out)
     }
 
     /// Handles `tup.show(&buf)` / `tup.debug(&buf)` directly on a tuple value.
