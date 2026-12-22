@@ -835,7 +835,7 @@ impl<'a, 'b> NestCollector<'a, 'b> {
                     }
                     env.record_let_binding(*local_id, value, self.cx);
                 }
-                HirStmt::Hold(_) => {}
+                HirStmt::Hold { .. } => {}
                 HirStmt::BindBorrow { local_id, place } => {
                     self.visit_place(place, &env, &let_aliases);
                     let_aliases.remove(local_id);
@@ -1131,7 +1131,7 @@ pub(crate) fn count_block_nodes(block: &HirBlock) -> usize {
         match stmt {
             HirStmt::Let { value, .. } | HirStmt::Expr(value) => n += count_expr_nodes(value),
             // Generates no code.
-            HirStmt::Hold(_) => n -= 1,
+            HirStmt::Hold { .. } => n -= 1,
             HirStmt::BindBorrow { place, .. } => n += count_place_nodes(place),
             HirStmt::Assign { target, value, .. } => {
                 n += count_place_nodes(target) + count_expr_nodes(value);

@@ -159,12 +159,12 @@ fn main() { let w = W(n: 4)
 
 #[test]
 fn a_field_moves_out_of_a_tuple() {
-    prints("tuple", r##"type D { name: String }
-impl Drop for D { fn drop(inout self) { let io = BlockingIo.new()
- io.println(f"drop {self.name}".to_string().as_str()) } }
+    prints("tuple", r##"extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+type D { name: String }
+impl Drop for D { fn drop(inout self) { show(f"drop {self.name}\n".to_string().as_str()) } }
 fn d(s: Str) -> D { D(name: s.to_string()) }
-fn eat(move x: D) { let io = BlockingIo.new()
- io.println(f"eat {x.name}".to_string().as_str()) }
+fn eat(move x: D) { show(f"eat {x.name}\n".to_string().as_str()) }
 type H { p: (D, (D, i64)), z: D }
 fn cond(b: bool) {
     let t = (d("c0"), d("c1"))
@@ -216,9 +216,10 @@ drop b"##);
 
 #[test]
 fn deque_and_option_take() {
-    prints("deque", r##"type D { n: i64 }
-impl Drop for D { fn drop(inout self) { let io = BlockingIo.new()
- io.println(f"drop {self.n}".to_string().as_str()) } }
+    prints("deque", r##"extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+type D { n: i64 }
+impl Drop for D { fn drop(inout self) { show(f"drop {self.n}\n".to_string().as_str()) } }
 type Node { next: Option[Box[i64]], tag: Option[String] }
 fn main() {
     let io = BlockingIo.new()
@@ -261,7 +262,7 @@ drop 22"##);
     rejects("iter_push", r##"fn main() { var q: Deque[i64] = Deque.new()
   q.push_back(1)
   for x in q.iter() { q.push_back(x) } }
-"##, "E0006", "while it is borrowed");
+"##, "E0041", "but `q` changed");
 }
 
 #[test]
@@ -301,7 +302,7 @@ fn main() {
     say(io, 9)
 }
 "##, r##"héy "héy"    héy|**héy**|ab  |"a\nb"|  "a\nb"
--5 ff FF 00000101 ffffffffffffffff 3.14 2.5      1.5|x '\n'   true 11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
+-5 ff FF 00000101 ffffffff 3.14 2.5      1.5|x '\n'   true 11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
 (1, c, q") (1, 'c', "q\"") (7,)
 a1
 tmp 4
@@ -312,7 +313,7 @@ gen 9
     io.print(f"{s:*<3000}")
     io.println(f"")
     io.println(f"{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}")
-    BlockingIo.new().eprintln(f"to stderr {s}")
+    io.eprintln(f"to stderr {s}")
 }
 fn main() {
     let io = BlockingIo.new()

@@ -160,7 +160,7 @@ fn block_uses_any_local(block: &HirBlock, set: &HashSet<usize>) -> bool {
             block_uses_any_local(body, set)
         }
         HirStmt::BindBorrow { place, .. } => place_uses_any_local(place, set),
-        HirStmt::Hold(_) => false,
+        HirStmt::Hold { .. } => false,
     }) || block
         .tail
         .as_ref()
@@ -569,7 +569,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 "`vector for` does not support `defer`/`errdefer`",
                 Span::new(0, 0),
             )),
-            HirStmt::Hold(_) => Ok(()),
+            HirStmt::Hold { .. } => Ok(()),
             HirStmt::BindBorrow { .. } => Err(vec_err(
                 "`vector for` does not support iterator loops inside vector body",
                 Span::new(0, 0),

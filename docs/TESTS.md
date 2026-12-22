@@ -18,7 +18,7 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `fmt_and_derive.rs` — `Show`/`Debug` traits, compile-time `f"..."` format strings (`E0027`), `@derive(...)` (`E0028`), and `env.args()` / `io.args()`.
 - `generics_option_result.rs` — Monomorphized generics (`type`, `enum`, `fn`, `impl`), `Option[T]`/`Result[T, E]`, postfix `?`, and tuples.
 - `heap_and_alias.rs` — `Drop`/drop flags/`defer`/`errdefer`, `Box`/`List`/`Bytes`/`String`/`Map`/`Set`/`Slice`, short-circuit `&&`/`||`, zero-copy nested `List` indexing, pointer provenance, and scoped `!alias.scope`/`!noalias` IR.
-- `hidden_copy_audit.rs` — 26-pattern IR audit for zero-copy `iter()`/`with_mut`/`match`/`swap` and exact-once copies, plus `borrow_locked` and `PlacePath` exclusivity safety tests.
+- `hidden_copy_audit.rs` — 26-pattern IR audit for zero-copy `iter()`/`with_mut`/`match`/`swap` and exact-once copies, plus loan and `PlacePath` exclusivity safety tests.
 - `light_equivalence.rs` — `@reference(plain_fn[, tol = x])` and `@reference_case(...)` deterministic equivalence testing in `ksc test`.
 - `mir_stage1.rs` — `ks_mir` Stage 1 (`--emit-mir`, scalars, loops, `inout`, short-circuit `&&`/`||`, `@fast_math`, `cold_path()`).
 - `mir_stage2.rs` — `ks_mir` Stage 2 (aggregates, `match`, `?`, `try_to_*`, slicing, `BindBorrow`, `sret` vs 16 B register returns).
@@ -43,6 +43,7 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `captured_moves.rs` — Moving captured values out of thread and task bodies (each value dropped once), rejection in any other closure, and functions that end in an endless `loop`.
 - `guard_places.rs` — `value`/`value_mut` on `RwLock` guards, `Box` and `RegionBox`: nested places, replaced values dropped once, rejected misuse; MPMC channels (unbounded, 1 and 3 slots) deliver or drop each value once; threads asleep on a full or empty channel wake for a value, a free slot and a close; unbounded channels across block borders and with a racing close.
 - `nested_patterns.rs` — patterns inside variants, tuples and structs (also `@soa` elements and comptime): binding, exhaustiveness with the missing pattern, each part dropped once, rejected misuse.
+- `accepted_programs.rs` — Correct programs that were once rejected, next to unsafe ones: loops and matches over fields, indexed temporaries, literal `Str` in `Box[fn]`, `fs[i](x)`, copies after `[move x]`, `io: Io` and E0042, addresses across threads (E0033/E0034), hex of negative integers.
 - `usability.rs` — runtime index into `comptime let` tables, type arguments of methods inferred, fields moved out of tuples, `Option.take`/`replace`, `Deque[T]`, lines ending in an operator, `println(f"...")` without allocations.
 - `never_type.rs` — `Never` functions and `assert(false)` where a value is expected; functions whose end can be reached and other uses of `Never` are rejected.
 - `place_results.rs` — Functions that return a place (`-> let T`, `-> inout T`): reading, assigning, `&`, nested and generic calls, single evaluation, drops, closures, loops and `par for`; every rejected body and use; writes through a read-only `Slice[T]` in a field or `&` argument; IR check that `g.value()` is loaded again after `Condvar.wait`.

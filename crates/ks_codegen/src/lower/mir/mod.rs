@@ -537,7 +537,7 @@ fn find_vector_for_nth<'a>(
                         return Some(found);
                     }
                 }
-                ks_sema::HirStmt::BindBorrow { .. } | ks_sema::HirStmt::Hold(_) => {}
+                ks_sema::HirStmt::BindBorrow { .. } | ks_sema::HirStmt::Hold { .. } => {}
             }
         }
         block.tail.as_deref().and_then(|e| walk_expr(e, cur, target))

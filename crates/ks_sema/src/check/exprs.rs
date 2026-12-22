@@ -242,6 +242,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 type_args,
                 args,
             } => self.check_method_call(base, method, type_args, args, expected, span),
+            ExprKind::CallValue { callee, args } => self.check_call_value(callee, args, span),
             ExprKind::Unary { op, expr: inner } => self.check_unary(*op, inner, expected, span),
             ExprKind::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, expected, span),
             ExprKind::If {

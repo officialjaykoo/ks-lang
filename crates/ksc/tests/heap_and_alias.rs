@@ -8,22 +8,24 @@ fn ksc_run_drop_order_drop_flags_defer_and_errdefer() {
     std::fs::write(
         &ks_file,
         r#"
+extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+
 type Tracked {
     id: i64,
 }
 
 impl Drop for Tracked {
     fn drop(inout self) {
-        BlockingIo.new().print(f"D{self.id} ".to_string().as_str())
+        show(f"D{self.id} ".to_string().as_str())
     }
 }
 
 fn consume(move t: Tracked) {
-    BlockingIo.new().print(f"C{t.id} ".to_string().as_str())
+    show(f"C{t.id} ".to_string().as_str())
 }
 
-fn test_reverse_and_defer() {
-    let io = BlockingIo.new()
+fn test_reverse_and_defer(io: Io) {
     let a = Tracked(id: 1)
     defer { io.print("F1 ") }
     let b = Tracked(id: 2)
@@ -37,7 +39,7 @@ fn test_drop_flag(do_move: bool) {
     if do_move {
         consume(move t)
     }
-    BlockingIo.new().print("END ")
+    show("END ")
 }
 
 fn test_reinit_and_overwrite() {
@@ -45,15 +47,14 @@ fn test_reinit_and_overwrite() {
     consume(move x)
     x = Tracked(id: 21)
     x = Tracked(id: 22)
-    BlockingIo.new().print("DONE ")
+    show("DONE ")
 }
 
 fn may_fail(fail: bool) -> Result[i64, i64] {
     if fail { Err(99) } else { Ok(7) }
 }
 
-fn test_errdefer(fail: bool) -> Result[i64, i64] {
-    let io = BlockingIo.new()
+fn test_errdefer(io: Io, fail: bool) -> Result[i64, i64] {
     let r = Tracked(id: 30)
     defer { io.print("DF ") }
     errdefer { io.print("EF ") }
@@ -62,8 +63,7 @@ fn test_errdefer(fail: bool) -> Result[i64, i64] {
     Ok(v + r.id)
 }
 
-fn test_loop_break_defer() {
-    let io = BlockingIo.new()
+fn test_loop_break_defer(io: Io) {
     for i in 0..3 {
         let t = Tracked(id: 40 + i)
         defer { io.print("LD ") }
@@ -75,7 +75,7 @@ fn test_loop_break_defer() {
 
 fn main() {
     let io = BlockingIo.new()
-    test_reverse_and_defer()
+    test_reverse_and_defer(io)
     io.print("| ")
     test_drop_flag(true)
     io.print("| ")
@@ -83,13 +83,13 @@ fn main() {
     io.print("| ")
     test_reinit_and_overwrite()
     io.print("| ")
-    let r1 = test_errdefer(false)
+    let r1 = test_errdefer(io, false)
     assert(r1.is_ok())
     io.print("| ")
-    let r2 = test_errdefer(true)
+    let r2 = test_errdefer(io, true)
     assert(r2.is_err())
     io.print("| ")
-    test_loop_break_defer()
+    test_loop_break_defer(io)
 }
 "#,
     )

@@ -6,7 +6,7 @@ KS-Lang closures are **non-escaping and monomorphized by default** (zero allocat
 
 - Single-expression closure: `fn(x) => x * 2`
 - Block closure: `fn(x) { ... }`
-- Default capture is read-only (`let`). Use `[&x]` to capture by `inout` mutation and `[move x]` to transfer ownership.
+- Default capture is read-only (`let`). Use `[&x]` to capture by `inout` mutation and `[move x]` to transfer ownership; a `Copy` value such as an `i64` is copied and stays usable.
 - Functions taking `fn(A) -> R` are monomorphized per concrete closure at compile time.
 
 ```ks

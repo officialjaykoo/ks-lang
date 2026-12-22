@@ -110,7 +110,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let list_root = self.capture_root(&list_place);
-        self.check_not_borrow_locked(list_root, base.span)?;
 
         let elem_fields = self.mono.structs[elem_sid].fields.clone();
         let num_fields = elem_fields.len();
@@ -198,11 +197,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.borrowed[param_local] = true;
             self.soa_elem_bindings
                 .insert(param_local, (list_place.clone(), i_local, false));
-            // The key body may not change the list. `HirStmt::Hold` covers changes made through
-            // another closure.
-            self.lock_root(list_root);
+            // `HirStmt::Hold` below keeps the key body from changing the list.
             let res = self.check_expr(body, None);
-            self.unlock_root(list_root);
             self.soa_elem_bindings.remove(&param_local);
             self.scopes.pop();
             self.consume_if_non_copy(res?)?
@@ -302,7 +298,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             },
             body: HirBlock {
                 stmts: vec![
-                    HirStmt::Hold(list_place.clone()),
+                    HirStmt::Hold { place: list_place.clone(), part: HoldPart::Elements },
                     HirStmt::Expr(HirExpr {
                         kind: HirExprKind::Call {
                             callee: HirCallee::Builtin(Builtin::MemWrite(key_ty.clone())),

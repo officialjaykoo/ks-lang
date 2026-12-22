@@ -204,8 +204,8 @@ fn main() {
 /// The address of an `inout` element is computed, and checked, before the next argument runs.
 #[test]
 fn bounds_check_comes_before_later_arguments() {
-    let src = r#"fn say() -> i64 {
-    BlockingIo.new().println("late")
+    let src = r#"fn say(io: Io) -> i64 {
+    io.println("late")
     1
 }
 fn set(inout a: i64, v: i64) { a = v }
@@ -213,7 +213,7 @@ fn main() {
     var a = [1, 2, 3]
     var i = 1usize
     while i < 3usize { i += 5usize }
-    set(&a[i], say())
+    set(&a[i], say(BlockingIo.new()))
 }
 "#;
     assert_eq!(run("bounds", src), (false, String::new()));

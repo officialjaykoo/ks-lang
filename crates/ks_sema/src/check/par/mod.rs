@@ -579,6 +579,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     fn check_par_shareable(&self, c: &ParCapture, span: Span) -> Result<(), SemaError> {
+        self.check_no_address(&c.name, &c.init, LangItem::Sync, span).map_err(|mut e| {
+            e.message = e.message.replace("data-race error", "par for error");
+            e.code = "E0034";
+            e
+        })?;
         let elem = match &c.ty {
             Ty::Slice(et) | Ty::SliceMut(et) => Some((**et).clone()),
             Ty::Array { elem, .. } if c.written => Some((**elem).clone()),
@@ -781,13 +786,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             starts_once: false,
             may_move_captures: false,
             moved_captures: false,
+            may_make_io: self.may_make_io,
             loop_breaks: Vec::new(),
             borrowed: Vec::new(),
-            borrow_locked: HashMap::new(),
             region_depth: self.region_depth,
             local_decl_region: Vec::new(),
             local_decl_scope: Vec::new(),
             local_region_taint: Vec::new(),
+            address_locals: Default::default(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
             body_id: PAR_KERNEL_BODY,

@@ -38,10 +38,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             })
         ) && !is_projected_or_borrowed_place;
 
-        let scr_root = match &raw_scr.kind {
-            HirExprKind::Place(p) => Some(self.capture_root(p)),
-            _ => None,
-        };
         let is_temp_drop_scr = !matches!(raw_scr.kind, HirExprKind::Place(_))
             && self.mono.ty_needs_drop(&scr_ty);
         let (scr, hir_arms, result_ty) = if (!any_arm_binds && !is_temp_drop_scr)
@@ -49,7 +45,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             || is_projected_or_borrowed_place
         {
             let (hir_arms, result_ty) =
-                self.check_match_arms(arms, &scr_ty, expected, false, scr_root)?;
+                self.check_match_arms(arms, &scr_ty, expected, false)?;
             (raw_scr, hir_arms, result_ty)
         } else if is_owned_local_place {
             // Try borrowing the local scrutinee in place first (Hylo projection semantics):
@@ -60,26 +56,24 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let saved_moved = self.moved.clone();
             let saved_partial = self.partial_moved.clone();
             let saved_borrowed = self.borrowed.clone();
-            let saved_borrow_locked = self.borrow_locked.clone();
             let saved_decl_reg = self.local_decl_region.clone();
             let saved_decl_scope = self.local_decl_scope.clone();
             let saved_taint = self.local_region_taint.clone();
             let saved_scopes_len = self.scopes.len();
-            match self.check_match_arms(arms, &scr_ty, expected, false, scr_root) {
+            match self.check_match_arms(arms, &scr_ty, expected, false) {
                 Ok((hir_arms, result_ty)) => (raw_scr, hir_arms, result_ty),
                 Err(e) if e.message.contains("cannot move out of borrowed value") => {
                     self.locals.truncate(saved_locals_len);
                     self.moved = saved_moved;
                     self.partial_moved = saved_partial;
                     self.borrowed = saved_borrowed;
-                    self.borrow_locked = saved_borrow_locked;
                     self.local_decl_region = saved_decl_reg;
                     self.local_decl_scope = saved_decl_scope;
                     self.local_region_taint = saved_taint;
                     self.scopes.truncate(saved_scopes_len);
                     let scr = self.consume_if_non_copy(raw_scr)?;
                     let (hir_arms, result_ty) =
-                        self.check_match_arms(arms, &scr_ty, expected, true, None)?;
+                        self.check_match_arms(arms, &scr_ty, expected, true)?;
                     (scr, hir_arms, result_ty)
                 }
                 Err(e) => return Err(e),
@@ -87,7 +81,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         } else {
             let scr = self.consume_if_non_copy(raw_scr)?;
             let (hir_arms, result_ty) =
-                self.check_match_arms(arms, &scr_ty, expected, true, None)?;
+                self.check_match_arms(arms, &scr_ty, expected, true)?;
             (scr, hir_arms, result_ty)
         };
 
@@ -109,13 +103,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         scr_ty: &Ty,
         expected: Option<&Ty>,
         pattern_owns: bool,
-        borrow_lock_root: Option<super::moves::CaptureRoot>,
     ) -> Result<(Vec<HirMatchArm>, Option<Ty>), SemaError> {
         let saved_moved = self.moved.clone();
         let saved_partial = self.partial_moved.clone();
         let mut merged_moved = saved_moved.clone();
         let mut merged_partial: Option<Vec<HashSet<Vec<usize>>>> = None;
-        let lock_if_binds = !pattern_owns && !self.mono.ty_is_copy(scr_ty);
 
         let mut hir_arms = Vec::with_capacity(arms.len());
         let mut result_ty: Option<Ty> = expected.cloned();
@@ -130,21 +122,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             self.scopes.push(HashMap::new());
             let hir_pat = self.check_pattern(&arm.pattern, scr_ty, pattern_owns)?;
-            let arm_lock = if lock_if_binds && pattern_has_bindings(&arm.pattern) {
-                borrow_lock_root
-            } else {
-                None
-            };
-            if let Some(lr) = arm_lock {
-                self.lock_root(lr);
-            }
-            let body_res = self
-                .check_expr(&arm.body, result_ty.as_ref())
-                .and_then(|b| self.consume_if_non_copy(b));
-            if let Some(lr) = arm_lock {
-                self.unlock_root(lr);
-            }
-            let body = body_res?;
+            let body = self.check_expr(&arm.body, result_ty.as_ref())?;
+            let body = self.consume_if_non_copy(body)?;
             self.scopes.pop();
             let arm_partial_drops = self.snapshot_partial_drops();
 

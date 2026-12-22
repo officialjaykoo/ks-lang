@@ -413,7 +413,7 @@ impl<'a> ComptimeEval<'a> {
                 }
                 Ok(Flow::Val(ComptimeVal::Unit))
             }
-            HirStmt::Hold(_) => Ok(Flow::Val(ComptimeVal::Unit)),
+            HirStmt::Hold { .. } => Ok(Flow::Val(ComptimeVal::Unit)),
             HirStmt::BindBorrow { .. } => Err(err(
                 "comptime error: borrowed iteration is not supported in `comptime`",
                 Span::new(0, 0),
@@ -913,6 +913,9 @@ impl<'a> ComptimeEval<'a> {
                         place.span,
                     )
                 })
+            }
+            HirPlaceKind::Call { call, .. } if !matches!(place.ty, Ty::CapturePtr { .. }) => {
+                self.eval_expr(call, locals)
             }
             HirPlaceKind::Call { .. } => {
                 Err(err("comptime error: place results are not supported at comptime", place.span))

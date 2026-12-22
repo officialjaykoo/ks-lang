@@ -593,8 +593,7 @@ fn loop_versioning_guard_failure_traps_at_exact_element() {
     // write j = 3 to unbuffered stderr (`eprintln` -> raw OS `write(fd=2)` which survives
     // `llvm.trap`, unlike block-buffered C `printf` stdout on a pipe), and trap on `xs[5]`.
     let src = r#"
-fn run_guarded(s: Slice[i64], k: usize, n: usize) -> i64 {
-    let io = BlockingIo.new()
+fn run_guarded(io: BlockingIo, s: Slice[i64], k: usize, n: usize) -> i64 {
     var acc: i64 = 0
     for j in 0usize..n {
         io.eprintln(f"{j}".to_string().as_str())
@@ -615,7 +614,7 @@ fn main() {
     let args = io.args()
     let k = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(2usize) } else { 2usize }
     let n = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(5usize) } else { 5usize }
-    let acc = run_guarded(xs.as_slice(), k, n)
+    let acc = run_guarded(io, xs.as_slice(), k, n)
     io.println(f"done {acc}".to_string().as_str())
 }
 "#;
@@ -723,8 +722,7 @@ fn main() {
 #[test]
 fn println_output_flushed_on_bounds_trap_without_flushing_normal_println() {
     let src = r#"
-fn normal_println_only(s: Str) {
-    let io = BlockingIo.new()
+fn normal_println_only(io: Io, s: Str) {
     io.println(s)
 }
 
@@ -746,12 +744,12 @@ fn main() {
         io.println(f"{j}".to_string().as_str())
         acc += s[k + j]
     }
-    normal_println_only(f"done {acc}".to_string().as_str())
+    normal_println_only(io, f"done {acc}".to_string().as_str())
 }
 "#;
     // 1. Normal `println` path must NOT call `fflush`.
     let unopt_ir = emit_unopt_ir("bce_trap_flush_ir", src);
-    let normal_ir = extract_fn_ir(&unopt_ir, "normal_println_only");
+    let normal_ir = extract_fn_ir(&unopt_ir, "normal_println_only__BlockingIo");
     assert!(
         !normal_ir.contains("@fflush("),
         "normal `println` path must not call `fflush`:\n{normal_ir}"
@@ -924,8 +922,7 @@ fn main() {
 #[test]
 fn loop_nest_versioning_slow_path_traps_at_exact_element() {
     let src = r#"
-fn nested_sum(s: Slice[i64], rows: usize, cols: usize) -> i64 {
-    let io = BlockingIo.new()
+fn nested_sum(io: Io, s: Slice[i64], rows: usize, cols: usize) -> i64 {
     var acc: i64 = 0
     for i in 0usize..rows {
         let row = i * cols
@@ -949,13 +946,13 @@ fn main() {
     let args = io.args()
     let rows = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(3usize) } else { 3usize }
     let cols = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(2usize) } else { 2usize }
-    let acc = nested_sum(xs.as_slice(), rows, cols)
+    let acc = nested_sum(io, xs.as_slice(), rows, cols)
     io.println(f"done {acc}".to_string().as_str())
 }
 "#;
     // Confirm `nested_sum` actually gets outermost-nest versioning.
     let unopt_ir = emit_unopt_ir("bce_nest_exact_trap_ir", src);
-    let fn_ir = extract_fn_ir(&unopt_ir, "nested_sum");
+    let fn_ir = extract_fn_ir(&unopt_ir, "nested_sum__BlockingIo");
     assert_eq!(
         fn_ir.matches("for.fast:").count(),
         1,

@@ -388,7 +388,7 @@ fn main() {
 
     // Mutation without a capture list has its own errors.
     let bad_uncaptured = [
-        ("@soa sort key mutates the list", "E0006", r#"
+        ("@soa sort key mutates the list", "E0041", r#"
 fn main() {
     var ps = List[P].new()
     ps.sort_by_key(fn(v: P) -> i64 {

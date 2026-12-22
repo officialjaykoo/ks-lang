@@ -3,7 +3,6 @@ use ks_syntax::{CallArg, Expr, ExprKind, Span};
 use crate::hir::*;
 
 use crate::check::modules::PRELUDE_MOD;
-use crate::check::moves::try_expr_root_local;
 use crate::check::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
@@ -88,6 +87,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         for (idx, (fname, fty)) in env_fields.iter().enumerate() {
             if let Some(init_e) = env_inits.get(idx) {
+                let shared = matches!(fty, Ty::CapturePtr { .. });
+                let marker = if shared { LangItem::Sync } else { LangItem::Sendable };
+                self.check_no_address(fname, init_e, marker, args[0].span)?;
                 if let HirExprKind::AddrOfLocal(lid) = &init_e.kind {
                     let cap_scope = self.local_decl_scope.get(*lid).copied().unwrap_or(0);
                     if cap_scope > group_decl_scope {
@@ -184,7 +186,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
-        let lock_root = try_expr_root_local(base, self);
         let elem_expr = self.check_expr(base, None)?;
         if method == "with_mut"
             && let HirExprKind::Place(p) = &elem_expr.kind
@@ -220,10 +221,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 args[0].span,
             ));
         }
-        if let Some(lr) = lock_root {
-            self.lock_root(self.local_root(lr));
-        }
-        let c_res = self.check_closure_with_param_hints(
+        let c_expr = self.check_closure_with_param_hints(
             captures,
             params,
             ret_ty.as_ref(),
@@ -231,11 +229,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             &[inner_ty],
             expected,
             args[0].span,
-        );
-        if let Some(lr) = lock_root {
-            self.unlock_root(self.local_root(lr));
-        }
-        let c_expr = c_res?;
+        )?;
         let Ty::Closure(cid) = c_expr.ty else {
             unreachable!()
         };
@@ -345,6 +339,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         for (idx, (fname, fty)) in env_fields.iter().enumerate() {
             if let Some(init_e) = env_inits.get(idx) {
+                let shared = matches!(fty, Ty::CapturePtr { .. });
+                let marker = if shared { LangItem::Sync } else { LangItem::Sendable };
+                self.check_no_address(fname, init_e, marker, args[0].span)?;
                 if let HirExprKind::AddrOfLocal(lid) = &init_e.kind {
                     let cap_scope = self.local_decl_scope.get(*lid).copied().unwrap_or(0);
                     if cap_scope > scope_decl_scope {

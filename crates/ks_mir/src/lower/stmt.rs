@@ -504,7 +504,7 @@ impl<'a> MirBuilder<'a> {
                 self.bounds_env.invalidate_local(*var_local);
                 res
             }
-            HirStmt::Hold(_) => Ok(()),
+            HirStmt::Hold { .. } => Ok(()),
             HirStmt::BindBorrow { local_id, place } => {
                 let local = self.mir_local(*local_id);
                 let mp = self.lower_place(place)?;

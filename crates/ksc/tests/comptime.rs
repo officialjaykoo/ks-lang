@@ -229,7 +229,7 @@ fn main() {
     }
 }
 "#,
-            "E0029",
+            "E0042",
         ),
         (
             "heap_forbidden_in_comptime.ks",

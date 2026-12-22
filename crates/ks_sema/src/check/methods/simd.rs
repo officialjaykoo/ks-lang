@@ -319,7 +319,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         args[0].span,
                     ));
                 }
-                self.check_not_borrow_locked(self.capture_root(&dst_place), args[0].span)?;
                 let dst_elem = match &dst_place.ty {
                     Ty::SliceMut(e) | Ty::Array { elem: e, .. } => Some((**e).clone()),
                     Ty::Struct(_) => self.mono.list_elem_ty(&dst_place.ty),

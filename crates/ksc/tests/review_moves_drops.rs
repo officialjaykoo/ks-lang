@@ -244,7 +244,7 @@ fn main() {
     }
 }
 "#,
-        "while it is borrowed",
+        "changed during the loop",
     );
 
     expect_check_err(
@@ -259,7 +259,7 @@ fn main() {
     }
 }
 "#,
-        "while it is borrowed",
+        "changed during the loop",
     );
 
     expect_check_err(
@@ -279,7 +279,7 @@ fn main() {
     }
 }
 "#,
-        "while it is borrowed",
+        "changed during the loop",
     );
 }
 

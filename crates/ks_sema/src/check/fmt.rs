@@ -247,11 +247,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let found = shown(self);
                 return Err(err(format!("format specifier `:{kind}` requires an integer type, found `{found}`"), span));
             }
-            // A negative number shows its 64 bits, or 128 for `i128`.
-            let bits = match ty {
-                Ty::I128 | Ty::U128 => val,
-                _ => cast(val, Ty::U64, CastKind::Wrapping),
-            };
+            let bits = type_bits(val);
             let base = value(HirExprKind::IntVal(if spec.binary { 2 } else { 16 }), Ty::U128);
             let upper = value(HirExprKind::BoolLit(spec.upper_hex), Ty::Bool);
             let args = [cast(bits, Ty::U128, CastKind::Wrapping), base, upper].into_iter().chain(pad).collect();
@@ -498,6 +494,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ));
                         }
                         let base_val: u128 = if spec.binary { 2 } else { 16 };
+                        let val = type_bits(val);
+                        let val_ty = val.ty.clone();
                         if matches!(val_ty, Ty::I128 | Ty::U128) {
                             let v_u128 = if val_ty == Ty::U128 {
                                 val
@@ -774,4 +772,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }));
         Ok(())
     }
+}
+
+/// `val` as the unsigned type of the same width, so that a negative number written in hexadecimal or
+/// binary shows the bits of its own type.
+fn type_bits(val: HirExpr) -> HirExpr {
+    let to = match val.ty {
+        Ty::I8 => Ty::U8,
+        Ty::I16 => Ty::U16,
+        Ty::I32 => Ty::U32,
+        Ty::I64 => Ty::U64,
+        Ty::I128 => Ty::U128,
+        _ => return val,
+    };
+    let span = val.span;
+    let kind = HirExprKind::Cast { expr: Box::new(val), to: to.clone(), kind: CastKind::Wrapping };
+    HirExpr { kind, ty: to, span }
 }

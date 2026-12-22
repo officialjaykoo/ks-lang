@@ -88,21 +88,20 @@ fn test_nested_patterns() {
 A function with the return type `Never` does not come back; the compiler checks that its end cannot be reached. A call to it, like `assert(false)`, fits where any type is expected.
 
 ```ks
-fn fail(code: i64) -> Never {
-    let io = BlockingIo.new()
+fn fail(io: Io, code: i64) -> Never {
     io.println(f"error {code}".to_string().as_str())
     assert(false)
 }
 
-fn first(v: Option[i64]) -> i64 {
+fn first(io: Io, v: Option[i64]) -> i64 {
     match v {
         Some(x) => x,
-        None => fail(1),
+        None => fail(io, 1),
     }
 }
 
 @test
 fn test_never() {
-    assert(first(Some(3)) == 3)
+    assert(first(BlockingIo.new(), Some(3)) == 3)
 }
 ```

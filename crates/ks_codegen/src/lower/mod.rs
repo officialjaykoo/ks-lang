@@ -1124,7 +1124,7 @@ fn collect_reassigned_roots(
             ks_sema::HirStmt::Let { value, .. } | ks_sema::HirStmt::Expr(value) => {
                 collect_reassigned_in_expr(value, out);
             }
-            ks_sema::HirStmt::BindBorrow { .. } | ks_sema::HirStmt::Hold(_) => {}
+            ks_sema::HirStmt::BindBorrow { .. } | ks_sema::HirStmt::Hold { .. } => {}
             ks_sema::HirStmt::For {
                 start, end, body, ..
             } => {

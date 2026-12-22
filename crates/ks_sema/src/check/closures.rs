@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use ks_syntax::{
     Block, CallArg, CaptureMode, ClosureCapture, ClosureParam, Expr, ExprKind, ParamConv, Pattern,
-    PatternKind, Span, Stmt, StmtKind, TypeExpr,
+    PatternKind, Span, Stmt, StmtKind, TypeArg, TypeExpr,
 };
 
 use crate::hir::*;
@@ -19,13 +19,15 @@ pub(super) struct CaptureBinding {
     pub(super) mutable: bool,
     pub(super) decl_region: usize,
     pub(super) region_taint: usize,
+    pub(super) holds_address: bool,
     /// The outer value for a by-reference capture, or this closure's own field for a copy/move.
     pub(super) root: CaptureRoot,
 }
 
 enum CaptureKind {
     Inout,
-    Move,
+    /// Taken into the closure: moved, or copied if `copies`.
+    Move { copies: bool },
     LetRef,
     LetCopy,
 }
@@ -122,7 +124,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         for cap in captures {
             if let Some(outer_id) = self.lookup_local(&cap.name) {
                 self.check_not_moved(outer_id, cap.span)?;
-                self.check_not_borrow_locked(self.local_root(outer_id), cap.span)?;
                 let var_ty = self.locals[outer_id].ty.clone();
                 let kind = match cap.mode {
                     CaptureMode::Inout => {
@@ -139,7 +140,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                     CaptureMode::Move => {
                         self.check_can_move(outer_id, cap.span)?;
-                        CaptureKind::Move
+                        // `move` is also how a closure gets its own copy of a `Copy` value.
+                        CaptureKind::Move { copies: self.mono.ty_is_copy(&var_ty) && !self.is_exclusive(&var_ty) }
                     }
                 };
                 seen_caps.insert(cap.name.clone());
@@ -228,10 +230,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut init_exprs: Vec<HirExpr> = Vec::new();
         let mut capture_map: HashMap<String, CaptureBinding> = HashMap::new();
         let mut is_non_escaping = false;
+        let mut holds_str = false;
 
         for (field_idx, (name, src, var_ty, kind, cspan)) in cap_specs.into_iter().enumerate() {
             if self.mono.ty_holds_view(&var_ty) {
-                is_non_escaping = true;
+                holds_str = true;
+                is_non_escaping |= !self.mono.ty_owns_only_strs(&var_ty) || self.mod_id == PRELUDE_MOD;
             }
             let src_root = match &src {
                 CapSource::Local(outer_id) => self.local_root(*outer_id),
@@ -239,7 +243,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             };
             let root = match kind {
                 CaptureKind::Inout | CaptureKind::LetRef => src_root,
-                CaptureKind::LetCopy | CaptureKind::Move => CaptureRoot::EnvField {
+                CaptureKind::LetCopy | CaptureKind::Move { .. } => CaptureRoot::EnvField {
                     body: closure_id + 1,
                     field: field_idx,
                 },
@@ -266,6 +270,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: true,
                             decl_region: self.local_decl_region[outer_id],
                             region_taint: self.local_region_taint[outer_id],
+                            holds_address: self.address_locals.contains(&outer_id),
                             root,
                         },
                     );
@@ -303,6 +308,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: true,
                             decl_region: pcb.decl_region,
                             region_taint: pcb.region_taint,
+                            holds_address: pcb.holds_address,
                             root,
                         },
                     );
@@ -328,6 +334,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: false,
                             decl_region: self.local_decl_region[outer_id],
                             region_taint: self.local_region_taint[outer_id],
+                            holds_address: self.address_locals.contains(&outer_id),
                             root,
                         },
                     );
@@ -365,6 +372,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: false,
                             decl_region: pcb.decl_region,
                             region_taint: pcb.region_taint,
+                            holds_address: pcb.holds_address,
                             root,
                         },
                     );
@@ -391,6 +399,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: false,
                             decl_region: self.local_decl_region[outer_id],
                             region_taint: self.local_region_taint[outer_id],
+                            holds_address: self.address_locals.contains(&outer_id),
                             root,
                         },
                     );
@@ -424,15 +433,22 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: false,
                             decl_region: pcb.decl_region,
                             region_taint: pcb.region_taint,
+                            holds_address: pcb.holds_address,
                             root,
                         },
                     );
                 }
-                (CapSource::Local(outer_id), CaptureKind::Move) => {
-                    self.mark_moved(outer_id);
+                (CapSource::Local(outer_id), CaptureKind::Move { copies }) => {
+                    let source = if copies {
+                        let kind = HirPlaceKind::Local(outer_id);
+                        HirExprKind::Place(HirPlace { kind, ty: var_ty.clone(), span: cspan })
+                    } else {
+                        self.mark_moved(outer_id);
+                        HirExprKind::MoveLocal(outer_id)
+                    };
                     env_fields.push((name.clone(), var_ty.clone()));
                     init_exprs.push(HirExpr {
-                        kind: HirExprKind::MoveLocal(outer_id),
+                        kind: source,
                         ty: var_ty.clone(),
                         span: cspan,
                     });
@@ -445,11 +461,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             mutable: true,
                             decl_region: self.local_decl_region[outer_id],
                             region_taint: self.local_region_taint[outer_id],
+                            holds_address: self.address_locals.contains(&outer_id),
                             root,
                         },
                     );
                 }
-                (CapSource::Parent(_), CaptureKind::Move) => unreachable!(),
+                (CapSource::Parent(_), CaptureKind::Move { .. }) => unreachable!(),
             }
         }
 
@@ -499,6 +516,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             params: param_tys.clone(),
             ret_ty: provisional_ret,
             is_non_escaping,
+            holds_str,
             once: false,
         });
         self.mono.closure_captures.push(captures_by_field(&capture_map));
@@ -520,13 +538,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             starts_once: false,
             may_move_captures: starts_once,
             moved_captures: false,
+            may_make_io: self.may_make_io,
             loop_breaks: Vec::new(),
             borrowed: Vec::new(),
-            borrow_locked: HashMap::new(),
             region_depth: self.region_depth,
             local_decl_region: Vec::new(),
             local_decl_scope: Vec::new(),
             local_region_taint: Vec::new(),
+            address_locals: Default::default(),
             scopes: vec![HashMap::new()],
             capture_map,
             body_id: closure_id + 1,
@@ -647,6 +666,56 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Ok(None);
         };
         self.try_call_place(callee, place, args, span)
+    }
+
+    /// `place[i]`, if the call `place[i](..)` calls an element: a list, array or slice takes no type
+    /// arguments.
+    pub(super) fn called_element(&mut self, place: Expr, type_args: &[TypeArg]) -> Result<Option<Expr>, SemaError> {
+        let [arg] = type_args else {
+            return Ok(None);
+        };
+        if let ExprKind::Ident(name) = &place.kind
+            && self.lookup_local(name).is_none()
+            && !self.capture_map.contains_key(name)
+        {
+            return Ok(None);
+        }
+        let ty = self.peek_expr_type(&place)?;
+        let has_elements = matches!(ty, Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_)) || self.mono.list_elem_ty(&ty).is_some();
+        let index = arg.as_index().filter(|_| has_elements);
+        let span = place.span;
+        Ok(index.map(|i| Expr { kind: ExprKind::Index { base: Box::new(place), index: Box::new(i) }, span }))
+    }
+
+    /// Calls the value of `callee`, which must be a place: `fs[i](x)`.
+    pub(super) fn check_call_value(&mut self, callee: &Expr, args: &[CallArg], span: Span) -> Result<HirExpr, SemaError> {
+        let is_place = !matches!(callee.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::CallValue { .. })
+            || self.is_call_place(callee)?;
+        if !is_place {
+            let mut e = err("cannot call the result of a call directly", span);
+            e.hint = Some("put it in a variable first: `let f = ...`, then `f(...)`".into());
+            return Err(e);
+        }
+        let place = self.check_place(callee)?;
+        let (ty, element) = (place.ty.clone(), place.clone());
+        let Some(call) = self.try_call_place("fn value", place, args, span)? else {
+            let ty = ty.display(&self.mono.structs, &self.mono.enums);
+            return Err(err(format!("cannot call a value of type `{ty}`"), span));
+        };
+        // A plain function is known from its type, but the index must still be checked.
+        if matches!(ty, Ty::FnItem(_)) {
+            let local_id = self.add_local("__fn".into(), ty.clone(), false, false);
+            let read = HirExpr { kind: HirExprKind::Place(element), ty, span: callee.span };
+            let ty = call.ty.clone();
+            let block = HirBlock {
+                stmts: vec![HirStmt::Let { local_id, value: read }],
+                tail: Some(Box::new(call)),
+                ty: ty.clone(),
+                partial_drops: Vec::new(),
+            };
+            return Ok(HirExpr { kind: HirExprKind::Block(block), ty, span });
+        }
+        Ok(call)
     }
 
     /// Calls a place (local, capture, or struct field like `self.f`) if its type is callable.
@@ -948,6 +1017,13 @@ fn collect_pattern_names(pat: &Pattern, bound: &mut HashSet<String>) {
     }
 }
 
+/// `fs[i](x)` uses `i`.
+fn collect_free_vars_type_args(args: &[TypeArg], bound: &mut HashSet<String>, out: &mut Vec<String>) {
+    for index in args.iter().filter_map(TypeArg::as_index) {
+        collect_free_vars_expr(&index, bound, out);
+    }
+}
+
 fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Vec<String>) {
     match &expr.kind {
         ExprKind::Ident(n) => {
@@ -985,16 +1061,24 @@ fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Ve
                 collect_free_vars_expr(&f.value, bound, out);
             }
         }
-        ExprKind::Call { callee, args, .. } => {
+        ExprKind::Call { callee, args, type_args } => {
             if !bound.contains(callee) && !out.contains(callee) {
                 out.push(callee.clone());
             }
+            collect_free_vars_type_args(type_args, bound, out);
             for a in args {
                 collect_free_vars_expr(&a.expr, bound, out);
             }
         }
-        ExprKind::MethodCall { base, args, .. } => {
+        ExprKind::MethodCall { base, args, type_args, .. } => {
             collect_free_vars_expr(base, bound, out);
+            collect_free_vars_type_args(type_args, bound, out);
+            for a in args {
+                collect_free_vars_expr(&a.expr, bound, out);
+            }
+        }
+        ExprKind::CallValue { callee, args } => {
+            collect_free_vars_expr(callee, bound, out);
             for a in args {
                 collect_free_vars_expr(&a.expr, bound, out);
             }

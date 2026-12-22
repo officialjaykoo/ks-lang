@@ -200,6 +200,33 @@ pub enum TypeArg {
     ConstExpr(Expr),
 }
 
+impl TypeArg {
+    /// The same source text read as an index: `fs[i](x)` calls an element if `fs` is a variable.
+    pub fn as_index(&self) -> Option<Expr> {
+        match self {
+            TypeArg::ConstInt(v, span) => Some(Expr { kind: ExprKind::IntLit((*v).into(), None), span: *span }),
+            TypeArg::ConstExpr(e) => Some(e.clone()),
+            TypeArg::Type(TypeExpr { kind: TypeExprKind::Named { qualifier, name, args }, span }) => {
+                let span = *span;
+                let kind = match qualifier {
+                    Some(q) => {
+                        let base = Expr { kind: ExprKind::Ident(q.clone()), span };
+                        ExprKind::Field { base: Box::new(base), field: name.clone() }
+                    }
+                    None => ExprKind::Ident(name.clone()),
+                };
+                let base = Expr { kind, span };
+                match args.as_slice() {
+                    [] => Some(base),
+                    [i] => Some(Expr { kind: ExprKind::Index { base: Box::new(base), index: Box::new(i.as_index()?) }, span }),
+                    _ => None,
+                }
+            }
+            TypeArg::Type(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Block {
     pub stmts: Vec<Stmt>,
@@ -506,6 +533,12 @@ pub enum ExprKind {
     Call {
         callee: String,
         type_args: Vec<TypeArg>,
+        args: Vec<CallArg>,
+    },
+    /// A call of a value that has no name of its own, as in `rows[0][i](x)`. `fs[i](x)` parses as
+    /// `Call` with a type argument.
+    CallValue {
+        callee: Box<Expr>,
         args: Vec<CallArg>,
     },
     Unary {

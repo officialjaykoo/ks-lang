@@ -84,7 +84,7 @@ fn main() {
     })
 }
 "#,
-        "borrowed",
+        "exclusivity violation",
     );
 
     expect_compile_err(
@@ -99,7 +99,7 @@ fn main() {
     })
 }
 "#,
-        "borrowed",
+        "exclusivity violation",
     );
 
     expect_compile_err(
@@ -115,7 +115,7 @@ fn main() {
     }
 }
 "#,
-        "borrowed",
+        "exclusivity violation",
     );
 }
 

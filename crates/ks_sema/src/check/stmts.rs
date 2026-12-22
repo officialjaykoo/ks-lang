@@ -102,6 +102,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let val_taint = self.expr_region_taint(&val);
                 let local_id = self.add_local(name.clone(), val.ty.clone(), *mutable, false);
                 self.local_region_taint[local_id] = val_taint;
+                self.note_address(local_id, &val);
                 out.push(HirStmt::Let {
                     local_id,
                     value: val,
@@ -156,6 +157,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let tmp_id =
                     self.add_local_with_drop("_".into(), val.ty.clone(), false, false, false);
                 self.local_region_taint[tmp_id] = val_taint;
+                self.note_address(tmp_id, &val);
                 out.push(HirStmt::Let {
                     local_id: tmp_id,
                     value: val,
@@ -166,6 +168,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         continue;
                     }
                     let elem_local = self.add_local(bname.clone(), ety.clone(), *mutable, false);
+                    if self.address_locals.contains(&tmp_id) {
+                        self.address_locals.insert(elem_local);
+                    }
                     if !is_wild && self.mono.ty_can_carry_region_ref(&ety) {
                         self.local_region_taint[elem_local] = val_taint;
                     }
@@ -268,9 +273,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         target.span,
                     ));
                 }
-                if !is_soa_mut_write {
-                    self.check_not_borrow_locked(self.capture_root(&place), target.span)?;
-                }
                 let is_shift_assign = matches!(op, AssignOp::ShlAssign | AssignOp::ShrAssign);
                 let is_user_compound = *op != AssignOp::Assign
                     && matches!(place.ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Str);
@@ -336,6 +338,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             value.span,
                         ));
                     }
+                    self.note_address(root, &val);
                     if val_taint > 0 && !matches!(place.kind, HirPlaceKind::DerefCapture(_)) {
                         self.local_region_taint[root] =
                             self.local_region_taint[root].max(val_taint);
@@ -449,6 +452,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             value.span,
                         ));
                     }
+                    self.note_address(root, &val);
                     if val_taint > 0 && !matches!(place.kind, HirPlaceKind::DerefCapture(_)) {
                         self.local_region_taint[root] =
                             self.local_region_taint[root].max(val_taint);
@@ -628,6 +632,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(place)
     }
 
+    fn check_place_base(&mut self, expr: &Expr) -> Result<HirPlace, SemaError> {
+        if self.is_storage(expr)? {
+            self.check_place_build(expr)
+        } else {
+            self.temp_place(expr)
+        }
+    }
+
     fn check_place_build(&mut self, expr: &Expr) -> Result<HirPlace, SemaError> {
         match &expr.kind {
             ExprKind::Ident(name) => {
@@ -663,7 +675,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
             ExprKind::Field { base, field } => {
-                let b = self.check_place_build(base)?;
+                let b = self.check_place_base(base)?;
                 let Ty::Struct(sid) = b.ty else {
                     return Err(err(
                         format!(
@@ -738,7 +750,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 })
             }
             ExprKind::Index { base, index } => {
-                let b = self.check_place_build(base)?;
+                let b = self.check_place_base(base)?;
                 let elem_ty = match &b.ty {
                     Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::SliceMut(elem) => {
                         (**elem).clone()
@@ -832,8 +844,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 false,
             );
             self.borrowed[elem_local] = true;
-            let lock_root = self.capture_root(&base_place);
-            self.lock_root(lock_root);
             if is_soa_list {
                 self.soa_elem_bindings
                     .insert(elem_local, (base_place.clone(), idx_local, false));
@@ -842,11 +852,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if is_soa_list {
                 self.soa_elem_bindings.remove(&elem_local);
             }
-            self.unlock_root(lock_root);
             let hb = hb_res?;
             self.scopes.pop();
             let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 2);
-            loop_stmts.push(HirStmt::Hold(base_place.clone()));
+            let part = if is_soa_list { HoldPart::Elements } else { HoldPart::Len };
+            loop_stmts.push(HirStmt::Hold { place: base_place.clone(), part });
             if !is_soa_list {
                 let elem_place = HirPlace {
                     kind: HirPlaceKind::Index {
@@ -913,7 +923,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && let Some(elem_sid) = self.mono.structs[list_sid].soa_elem
         {
             let elem_ty = Ty::Struct(elem_sid);
-                let lock_root = self.capture_root(&base_place);
                 if method == "iter_mut" {
                     if !self.place_is_mutable(&base_place) {
                         return Err(err(
@@ -924,7 +933,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             base.span,
                         ));
                     }
-                    self.check_not_borrow_locked(lock_root, base.span)?;
                 }
                 let len_expr = self.check_method_call(
                     base,
@@ -954,8 +962,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     false,
                 );
                 self.borrowed[elem_local] = true;
-                self.lock_root(lock_root);
-                let hold = HirStmt::Hold(base_place.clone());
+                let part = match method.as_str() {
+                    "iter_mut" => HoldPart::OtherElements(idx_local),
+                    _ => HoldPart::Elements,
+                };
+                let hold = HirStmt::Hold { place: base_place.clone(), part };
                 if method == "iter_mut" {
                     self.soa_mut_iter_bindings
                         .insert(elem_local, (base_place, idx_local));
@@ -969,7 +980,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 } else {
                     self.soa_elem_bindings.remove(&elem_local);
                 }
-                self.unlock_root(lock_root);
                 let mut hb = hb_res?;
                 hb.stmts.insert(0, hold);
                 self.scopes.pop();
@@ -1032,7 +1042,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     false,
                 );
                 self.borrowed[elem_local] = true;
-                let hold = HirStmt::Hold(base_place.clone());
+                let hold = HirStmt::Hold { place: base_place.clone(), part: HoldPart::Len };
                 let elem_place = HirPlace {
                     kind: HirPlaceKind::Index {
                         base: Box::new(base_place),
@@ -1049,11 +1059,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ty: elem_ty,
                     span: iter_expr.span,
                 };
-                let lock_root = self.capture_root(&elem_place);
-                self.lock_root(lock_root);
-                let hb_res = self.check_loop_block(body, Some(&Ty::Unit));
-                self.unlock_root(lock_root);
-                let hb = hb_res?;
+                let hb = self.check_loop_block(body, Some(&Ty::Unit))?;
                 self.scopes.pop();
                 let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 2);
                 loop_stmts.push(hold);
@@ -1142,24 +1148,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 },
             });
 
-            // If slicing or viewing a local (`for x in xs[a..b]`, `xs.as_slice()`, `s.as_bytes()`),
-            // lock its root local against mutation for the duration of the loop body.
-            let lock_root = match &iter_expr.kind {
-                ExprKind::Slice { base, .. } => super::moves::try_expr_root_local(base, self),
-                ExprKind::MethodCall { base, method, .. }
-                    if matches!(
-                        method.as_str(),
-                        "as_slice" | "as_slice_mut" | "as_bytes" | "as_str"
-                    ) =>
-                {
-                    super::moves::try_expr_root_local(base, self)
-                }
-                _ => None,
-            };
-            if let Some(root) = lock_root {
-                self.lock_root(self.local_root(root));
-            }
-
             let idx_local = self.add_local("__for_idx".into(), Ty::Usize, false, false);
             let is_copy = self.mono.ty_is_copy(&elem_ty);
             self.scopes.push(HashMap::new());
@@ -1225,9 +1213,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
             if is_tuple {
                 let Ty::Tuple(elem_tys) = &elem_ty else {
-                    if let Some(root) = lock_root {
-                        self.unlock_root(self.local_root(root));
-                    }
                     self.scopes.pop();
                     return Err(err(
                         format!(
@@ -1238,9 +1223,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 };
                 if bindings.len() != elem_tys.len() {
-                    if let Some(root) = lock_root {
-                        self.unlock_root(self.local_root(root));
-                    }
                     self.scopes.pop();
                     return Err(err(
                         format!(
@@ -1296,11 +1278,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
 
-            let hb_res = self.check_loop_block(body, Some(&Ty::Unit));
-            if let Some(root) = lock_root {
-                self.unlock_root(self.local_root(root));
-            }
-            let hb = hb_res?;
+            let hb = self.check_loop_block(body, Some(&Ty::Unit))?;
             self.scopes.pop();
             loop_stmts.extend(hb.stmts);
             out.push(HirStmt::For {
@@ -1438,19 +1416,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 });
             }
         }
-        let lock_iter_root = if self.mono.ty_is_second_class(&iter_ty) {
-            borrowing_iter_root(iter_expr, self)
-        } else {
-            None
-        };
-        if let Some(lr) = lock_iter_root {
-            self.lock_root(self.local_root(lr));
-        }
-        let hir_body_res = self.check_loop_block(body, Some(&Ty::Unit));
-        if let Some(lr) = lock_iter_root {
-            self.unlock_root(self.local_root(lr));
-        }
-        let mut hir_body = hir_body_res?;
+        let mut hir_body = self.check_loop_block(body, Some(&Ty::Unit))?;
         self.scopes.pop();
         if !arm_stmts.is_empty() {
             arm_stmts.append(&mut hir_body.stmts);
@@ -1575,6 +1541,9 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
                 || args.iter().any(|a| expr_uses_var_as_index(&a.expr, var))
         }
         ExprKind::Call { args, .. } => args.iter().any(|a| expr_uses_var_as_index(&a.expr, var)),
+        ExprKind::CallValue { callee, args } => {
+            expr_uses_var_as_index(callee, var) || args.iter().any(|a| expr_uses_var_as_index(&a.expr, var))
+        }
         ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) => {
             elems.iter().any(|e| expr_uses_var_as_index(e, var))
         }
@@ -1652,20 +1621,5 @@ pub(super) fn hir_expr_diverges(e: &HirExpr) -> bool {
             ..
         } => hir_block_diverges(then_block) && hir_expr_diverges(eb),
         _ => false,
-    }
-}
-
-fn borrowing_iter_root(expr: &Expr, checker: &FnChecker<'_, '_>) -> Option<usize> {
-    let mut cur = expr;
-    loop {
-        match &cur.kind {
-            ExprKind::MethodCall { base, method, .. } => {
-                if matches!(method.as_str(), "iter" | "iter_mut" | "as_slice" | "as_slice_mut") {
-                    return super::moves::try_expr_root_local(base, checker);
-                }
-                cur = base;
-            }
-            _ => return None,
-        }
     }
 }

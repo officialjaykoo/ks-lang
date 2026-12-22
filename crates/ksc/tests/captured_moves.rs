@@ -19,8 +19,10 @@ fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
     (out.status.success(), text.replace("\r\n", "\n"))
 }
 
-const HEAD: &str = r#"type D { n: i64 }
-impl Drop for D { fn drop(inout self) { BlockingIo.new().println(f"drop {self.n}".to_string().as_str()) } }
+const HEAD: &str = r#"extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+type D { n: i64 }
+impl Drop for D { fn drop(inout self) { show(f"drop {self.n}\n".to_string().as_str()) } }
 impl D { fn done(move self) -> i64 { self.n } }
 fn eat(move d: D) -> i64 { d.n }
 type B { a: D, b: D }

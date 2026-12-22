@@ -16,6 +16,9 @@ use super::{err, FnChecker, SemaError};
 /// Prefix of the hidden locals; the name of the called function follows.
 pub(super) const PLACE_LOCAL: &str = "__place:";
 
+/// Name of the hidden locals that hold a value while a part of it is used, as in `f(a)[0]`.
+const TEMP_LOCAL: &str = "__temp";
+
 /// Name of the hidden locals that keep an index for a second use.
 const INDEX_LOCAL: &str = "__index:";
 
@@ -40,6 +43,17 @@ pub(super) fn is_control_flow(kind: &ExprKind) -> bool {
             | ExprKind::Break
             | ExprKind::Continue
     )
+}
+
+/// `a` for `a.b[i].0`.
+fn root_expr(expr: &Expr) -> &Expr {
+    let mut root = expr;
+    while let ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. } | ExprKind::Index { base, .. } =
+        &root.kind
+    {
+        root = base;
+    }
+    root
 }
 
 /// True if `place` is reached through a `Slice`, which only reads.
@@ -92,6 +106,23 @@ impl FnChecker<'_, '_> {
         let kind = HirPlaceKind::DerefCapture(Box::new(ptr));
         let place = HirPlace { kind, ty: ty.clone(), span };
         HirExpr { kind: HirExprKind::Place(place), ty, span }
+    }
+
+    /// The value of `expr`, which is no place, as the base of a place: `f(a)[0]`, `a[0..4][1]`, `f(a).n`.
+    pub(super) fn temp_place(&mut self, expr: &Expr) -> Result<HirPlace, SemaError> {
+        let e = self.check_expr(expr, None)?;
+        let (ty, span) = (e.ty.clone(), e.span);
+        if self.mono.ty_needs_drop(&ty) {
+            let mut e = err(format!("cannot take a part of a temporary `{}`: it must be dropped, but no variable owns it", self.show(&ty)), span);
+            e.hint = Some("put it in a variable first: `let x = ...`".into());
+            return Err(e);
+        }
+        let taint = self.expr_region_taint(&e);
+        let mutable = matches!(ty, Ty::SliceMut(_));
+        let local = self.add_local_with_drop(TEMP_LOCAL.into(), ty.clone(), mutable, false, false);
+        self.local_region_taint[local] = taint;
+        self.local_decl_region[local] = 0;
+        Ok(HirPlace { kind: HirPlaceKind::Call { local, call: Box::new(e) }, ty, span })
     }
 
     /// The place `place` names once it was evaluated. Indices that run code, or that could change
@@ -157,13 +188,7 @@ impl FnChecker<'_, '_> {
 
     /// True if `expr` is a place that a call returned, or a part of one.
     pub(super) fn is_call_place(&mut self, expr: &Expr) -> Result<bool, SemaError> {
-        let mut root = expr;
-        while let ExprKind::Field { base, .. }
-        | ExprKind::TupleIndex { base, .. }
-        | ExprKind::Index { base, .. } = &root.kind
-        {
-            root = base;
-        }
+        let root = root_expr(expr);
         if !matches!(root.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. }) {
             return Ok(false);
         }
@@ -173,6 +198,11 @@ impl FnChecker<'_, '_> {
         self.moved[..moved.len()].copy_from_slice(&moved);
         self.partial_moved[..partial.len()].clone_from_slice(&partial);
         Ok(matches!(e?.kind, HirExprKind::Place(_)))
+    }
+
+    /// True if `expr` starts at a name or at a place that a call returned, not at a new value.
+    pub(super) fn is_storage(&mut self, expr: &Expr) -> Result<bool, SemaError> {
+        Ok(matches!(root_expr(expr).kind, ExprKind::Ident(_)) || self.is_call_place(expr)?)
     }
 
     /// True if `expr` names storage: a variable, a place that a call returned, or a part of one.
@@ -193,6 +223,9 @@ impl FnChecker<'_, '_> {
         if local.mutable {
             return Ok(());
         }
+        if local.name == TEMP_LOCAL {
+            return Err(err("cannot mutate a temporary value; put it in a `var` first", span));
+        }
         let name = local.name.trim_start_matches(PLACE_LOCAL);
         let mut e = err(
             format!("cannot mutate immutable place: `{name}` returns `{}`", self.show(&local.ty)),
@@ -208,6 +241,10 @@ impl FnChecker<'_, '_> {
             return Ok(());
         }
         let local = &self.locals[place_root_local(place)];
+        // Holds no owned value, so this is an element of a view, as in `xs[i]`.
+        if local.name == TEMP_LOCAL {
+            return Ok(());
+        }
         let name = local.name.trim_start_matches(PLACE_LOCAL);
         let mut e = err(
             format!(

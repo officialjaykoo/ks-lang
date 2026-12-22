@@ -1,9 +1,11 @@
+mod addresses;
 mod closures;
 mod comptime_eval;
 mod ctors;
 mod exprs;
 mod fmt;
 mod intrinsics;
+mod io_params;
 mod items;
 mod loans;
 mod methods;
@@ -186,15 +188,17 @@ struct FnChecker<'a, 'm> {
     /// This is the body of such a closure, so it may move captured values out.
     may_move_captures: bool,
     moved_captures: bool,
+    /// This is `main`, a test, or a closure in one.
+    may_make_io: bool,
     /// For each loop around the current statement: whether a `break` leaves it.
     loop_breaks: Vec<bool>,
     borrowed: Vec<bool>,
-    /// How many enclosing loops, matches and in-place accesses borrow each value.
-    borrow_locked: HashMap<moves::CaptureRoot, usize>,
     region_depth: usize,
     local_decl_region: Vec<usize>,
     local_decl_scope: Vec<usize>,
     local_region_taint: Vec<usize>,
+    /// Locals that hold a value made with `.addr()`.
+    address_locals: HashSet<usize>,
     scopes: Vec<HashMap<String, usize>>,
     capture_map: HashMap<String, closures::CaptureBinding>,
     /// Keeps local ids of nested bodies apart in `CaptureRoot`: 0 for a function,
@@ -271,8 +275,9 @@ fn check_modules_inner(
     let mut expanded_mods: Vec<SourceModule> = Vec::with_capacity(modules.len());
     for (idx, sm) in modules.iter().enumerate() {
         let mid = idx + 1;
-        let expanded_ast =
+        let mut expanded_ast =
             crate::derive::expand_derives(&sm.ast).map_err(|e| to_mod_err(mid, e))?;
+        io_params::expand_io_params(&mut expanded_ast);
         expanded_mods.push(SourceModule {
             name: sm.name.clone(),
             ast: expanded_ast,

@@ -771,7 +771,7 @@ fn main() {
     }
 }
 "#,
-            "cannot mutate or move `opt` while it is borrowed",
+            "use of `v` after `opt` changed",
         ),
         (
             "mutate_matched_field_while_borrowed",
@@ -788,7 +788,7 @@ fn main() {
     }
 }
 "#,
-            "cannot mutate or move `h` while it is borrowed",
+            "use of `v` after `h` changed",
         ),
         (
             "mutate_list_while_match_borrow_live",
@@ -805,7 +805,7 @@ fn main() {
     }
 }
 "#,
-            "cannot mutate or move `opts` while it is borrowed",
+            "use of `v` after `opts` changed",
         ),
         (
             "mutate_list_while_for_iter_noncopy_live",
@@ -819,7 +819,7 @@ fn main() {
     }
 }
 "#,
-            "cannot mutate or move `xs` while it is borrowed",
+            "`xs` changed",
         ),
         (
             "mutate_list_while_for_iter_copy_live",
@@ -832,7 +832,7 @@ fn main() {
     }
 }
 "#,
-            "cannot mutate or move `xs` while it is borrowed",
+            "`xs` changed",
         ),
         (
             "mutate_list_while_iter_mut_live",
@@ -846,7 +846,7 @@ fn main() {
     }
 }
 "#,
-            "cannot mutate or move `xs` while it is borrowed",
+            "`xs` changed",
         ),
         (
             "overlapping_nested_field_paths",

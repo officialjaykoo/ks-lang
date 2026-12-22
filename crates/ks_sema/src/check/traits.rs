@@ -358,6 +358,31 @@ impl<'a> MonoContext<'a> {
         self.ty_is_second_class(ty) || self.ty_contains_str(ty, &mut Vec::new())
     }
 
+    /// True if the only views in a `ty` are `Str`s that nothing outside the value can replace. An
+    /// `Arc[Mutex[Str]]` can be reached through another handle.
+    pub(super) fn ty_owns_only_strs(&self, ty: &Ty) -> bool {
+        let shared = |id: &usize| self.struct_origin[*id].0 == PRELUDE_MOD && self.structs[*id].lang != Some(LangItem::List);
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![ty.clone()];
+        while let Some(t) = todo.pop() {
+            if !self.ty_holds_view(&t) || !seen.insert(t.clone()) {
+                continue;
+            }
+            match &t {
+                Ty::Str => {}
+                _ if self.list_elem_ty(&t).is_some() => todo.extend(self.list_elem_ty(&t)),
+                Ty::Struct(id) if !shared(id) => todo.extend(self.structs[*id].fields.iter().map(|(_, t)| t.clone())),
+                Ty::Enum(id) => {
+                    todo.extend(self.enums[*id].variants.iter().flat_map(|v| &v.fields).map(|(_, t)| t.clone()));
+                }
+                Ty::Tuple(ts) => todo.extend(ts.iter().cloned()),
+                Ty::Array { elem, .. } => todo.push((**elem).clone()),
+                _ => return false,
+            }
+        }
+        true
+    }
+
     fn ty_contains_str(&self, ty: &Ty, visited: &mut Vec<Ty>) -> bool {
         match ty {
             Ty::Str => true,
@@ -451,6 +476,11 @@ impl<'a> MonoContext<'a> {
     /// True if several threads may read a value of type `ty` at the same time (`Sync`).
     pub(super) fn ty_is_sync(&self, ty: &Ty) -> bool {
         self.implements_trait(&self.lang_key(LangItem::Sync), ty)
+    }
+
+    /// True if an `unsafe impl` gives `ty` the marker trait `item`, whatever is in it.
+    pub(super) fn vouches(&self, item: LangItem, ty: &Ty) -> bool {
+        self.impl_applies(&self.lang_key(item), ty, &mut Vec::new()) == Some(true)
     }
 
     /// Whether `ty` has the marker trait `item`: from its `unsafe impl` if there is one, or else

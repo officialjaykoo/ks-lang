@@ -92,8 +92,10 @@ fn main() {
     ("evaluated_once", r#"type V { a: i64 }
 impl Add for V {
  fn add(self, rhs: V) -> V { V(a: self.a + rhs.a) } }
+extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
 type D { id: i64 }
-impl Drop for D { fn drop(inout self) { BlockingIo.new().println(f"drop {self.id}".to_string().as_str()) } }
+impl Drop for D { fn drop(inout self) { show(f"drop {self.id}\n".to_string().as_str()) } }
 type C { n: i64, v: i64, vs: V, o: Option[String], d: D, ls: List[V], tup: (i64, V) }
 impl C {
     fn m(inout self) -> inout i64 { self.n += 1
@@ -115,51 +117,51 @@ fn gen[T](inout x: T) -> inout T { x }
 fn big(inout c: C) -> i64 { c.v = 1000
  1 }
 fn tail(m: Mutex[i64]) -> i64 { m.lock().value() }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn set(inout x: i64, v: i64) { x = v }
 fn main() {
     let l = List[V].new()
     var c = C(n: 0, v: 1, vs: V(a: 1), o: Some("hey".to_string()), d: D(id: 1), ls: move l, tup: (1, V(a: 2)))
     c.m() = 5
-    say(f"{c.n} {c.v}".to_string())
+    say(BlockingIo.new(), f"{c.n} {c.v}".to_string())
     c.m() += 5
-    say(f"{c.n} {c.v}".to_string())
+    say(BlockingIo.new(), f"{c.n} {c.v}".to_string())
     c.vv() += V(a: 4)
-    say(f"{c.n} {c.vs.a}".to_string())
+    say(BlockingIo.new(), f"{c.n} {c.vs.a}".to_string())
     c.vv().a += 4
-    say(f"{c.n} {c.vs.a}".to_string())
-    match c.oo() { Some(s) => say(s.copy()), None => {} }
-    say(f"{c.n}".to_string())
-    if c.oo().is_some() { say(f"some {c.n}".to_string()) }
+    say(BlockingIo.new(), f"{c.n} {c.vs.a}".to_string())
+    match c.oo() { Some(s) => say(BlockingIo.new(), s.copy()), None => {} }
+    say(BlockingIo.new(), f"{c.n}".to_string())
+    if c.oo().is_some() { say(BlockingIo.new(), f"some {c.n}".to_string()) }
     c.dd() = D(id: 2)
-    say(f"{c.n} {c.d.id}".to_string())
+    say(BlockingIo.new(), f"{c.n} {c.d.id}".to_string())
     c.lss().push(V(a: 7))
     c.lss()[0usize].a += 1
-    for x in c.lss().iter() { say(f"it {x.a}".to_string()) }
+    for x in c.lss().iter() { say(BlockingIo.new(), f"it {x.a}".to_string()) }
     for x in c.lss().iter_mut() { x.with_mut(fn(inout e) { e.a = 50 }) }
-    say(f"{c.n} {c.ls[0usize].a}".to_string())
+    say(BlockingIo.new(), f"{c.n} {c.ls[0usize].a}".to_string())
     c.tt().1.a = 9
-    say(f"{c.n} {c.tup.1.a} {c.tt().0}".to_string())
+    say(BlockingIo.new(), f"{c.n} {c.tup.1.a} {c.tt().0}".to_string())
     let r1 = c.bump()
     let r2 = c.m() + c.bump()
-    say(f"{r1} {r2} {c.v}".to_string())
+    say(BlockingIo.new(), f"{r1} {r2} {c.v}".to_string())
     let r3 = gen[i64](&c.v) + big(&c)
-    say(f"{r3}".to_string())
+    say(BlockingIo.new(), f"{r3}".to_string())
     let m = Mutex[i64].new(3)
     let t = m.lock().value()
-    say(f"{t} {tail(m)}".to_string())
+    say(BlockingIo.new(), f"{t} {tail(m)}".to_string())
     var g = m.lock()
     g.value_mut() += 4
     let gv = g.value()
     set(&g.value_mut(), gv * 2)
-    say(f"{g.value()} {m.try_lock().is_none()}".to_string())
+    say(BlockingIo.new(), f"{g.value()} {m.try_lock().is_none()}".to_string())
     var i = 0
     while c.m() > 990 { c.m() -= 1
  i += 1 }
-    say(f"{i} {c.v}".to_string())
+    say(BlockingIo.new(), f"{i} {c.v}".to_string())
     let f = fn[&c]() { c.m() = 1 }
     f()
-    say(f"{c.v}".to_string())
+    say(BlockingIo.new(), f"{c.v}".to_string())
 }
 "#, "1 5\n2 10\n3 5\n4 9\nhey\n5\nsome 6\ndrop 1\n7 2\nit 8\n11 50\n12 9 1\n1 21 30\n31\n3 3\n14 true\n10 990\n1\ndrop 2\n"),
     ("value_read_before_later_operands", r#"type H { xs: List[i64] }
@@ -193,7 +195,7 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 type B[T] { v: T, w: T }
 impl[T] B[T] { fn g(self) -> let T { self.v }
  fn m(inout self, first: bool) -> inout T { if first { self.v } else { self.w } } }
@@ -201,10 +203,10 @@ fn id[T](x: B[T]) -> let T { x.g() }
 fn main() { var b = B[String](v: "a".to_string(), w: "b".to_string())
  b.m(false).push_str("zz")
  b.m(true) = "q".to_string()
- say(f"{b.g().as_str()} {id(b)} {b.w}".to_string())
+ say(BlockingIo.new(), f"{b.g().as_str()} {id(b)} {b.w}".to_string())
  var c = B(v: 1, w: 2)
  c.m(true) += id(c)
- say(f"{c.v} {id(c)}".to_string()) }
+ say(BlockingIo.new(), f"{c.v} {id(c)}".to_string()) }
 "#, "q q bzz\n2 2\n"),
     ("clos", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
@@ -218,7 +220,7 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn run(f: fn() -> i64) -> i64 { f() }
 fn main() { var h = mk()
  let a = run(fn() -> i64 { h.n_ref() + h.l()[2usize] })
@@ -226,7 +228,7 @@ fn main() { var h = mk()
   h.at(1usize) = k }
  g(4)
  g(5)
- say(f"{a} {h.n} {h.xs[1usize]}".to_string()) }
+ say(BlockingIo.new(), f"{a} {h.n} {h.xs[1usize]}".to_string()) }
 "#, "5 12 5\n"),
     ("defer", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
@@ -240,9 +242,9 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn main() { var h = mk()
- defer { say(f"{h.n}".to_string()) }
+ defer { say(BlockingIo.new(), f"{h.n}".to_string()) }
  for i in 0..3 { defer { h.n_mut() += 1 }
   if i == 1 { continue }
   h.n_mut() += 10 } }
@@ -259,14 +261,14 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn f(inout h: H, c: bool) -> Option[i64] { defer { h.n_mut() += 1 }
  if c { return Some(h.n_ref()) }
  None }
 fn main() { var h = mk()
  let a = f(&h, true).unwrap()
  let b = f(&h, false).is_none()
- say(f"{a} {b} {h.n}".to_string()) }
+ say(BlockingIo.new(), f"{a} {b} {h.n}".to_string()) }
 "#, "3 true 5\n"),
     ("loopit", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
@@ -280,14 +282,14 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 type O { h: H }
 impl O { fn hr(self) -> let H { self.h } }
 fn main() { let o = O(h: mk())
  var t = 0
  for x in o.hr().xs.iter() { t += x }
  for x in o.hr().xs[2usize..] { t += x }
- say(f"{t}".to_string()) }
+ say(BlockingIo.new(), f"{t}".to_string()) }
 "#, "55\n"),
     ("slices", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
@@ -301,7 +303,7 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn sum(s: Slice[i64]) -> i64 { var t = 0
  for x in s { t += x }
  t }
@@ -310,9 +312,9 @@ fn main() { var h = mk()
  let b = sum(h.l().as_slice())
  h.lm()[0usize] = 100
  let v = h.sr().as_str()
- say(f"{a} {b} {h.xs[0usize]} {v}".to_string())
+ say(BlockingIo.new(), f"{a} {b} {h.xs[0usize]} {v}".to_string())
  for i in 0usize..h.l().len() { h.lm()[i] = 1 }
- say(f"{sum(h.l()[..])}".to_string()) }
+ say(BlockingIo.new(), f"{sum(h.l()[..])}".to_string()) }
 "#, "6 28 100 abc\n8\n"),
     ("soa", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
@@ -326,7 +328,7 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 @soa type Q { a: i64, b: f64 }
 type S { q: List[Q] }
 impl S { fn a(inout self, i: usize) -> inout i64 { self.q[i].a } }
@@ -335,7 +337,7 @@ fn main() { var l = List[Q].new()
  var s = S(q: move l)
  s.a(0usize) = 9
  s.a(0usize) += 1
- say(f"{s.q[0usize].a} {s.a(0usize)}".to_string()) }
+ say(BlockingIo.new(), f"{s.q[0usize].a} {s.a(0usize)}".to_string()) }
 "#, "10 10\n"),
     ("swap", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
@@ -349,7 +351,7 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn sw(inout a: List[i64], inout b: List[i64], i: usize) -> i64 { let old = a[i] + b[i]
  two(&a, &b)
  old + a[i] * 10 + b[i] * 100 }
@@ -362,7 +364,7 @@ fn main() { var a = List[i64].new()
  a.push(1)
  var b = List[i64].new()
  b.push(2)
- say(f"{sw(&a, &b, 0usize)}".to_string()) }
+ say(BlockingIo.new(), f"{sw(&a, &b, 0usize)}".to_string()) }
 "#, "373\n"),
     ("matchlet", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
@@ -376,12 +378,12 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn pickm(m: Option[i64], inout d: i64) -> inout i64 { match m { Some(v) => { d = v
    d } , None => d } }
 fn main() { var d = 1
  pickm(Some(4), &d) += 1
- say(f"{d}".to_string()) }
+ say(BlockingIo.new(), f"{d}".to_string()) }
 "#, "5\n"),
     ("unwrapm", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
@@ -395,7 +397,7 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 type O { o: Option[String], r: (String, i64) }
 impl O { fn oo(self) -> let Option[String] { self.o }
  fn rr(inout self) -> inout (String, i64) { self.r } }
@@ -403,7 +405,7 @@ fn main() { var o = O(o: Some("hi".to_string()), r: ("t".to_string(), 1))
  let n = match o.oo() { Some(s) => s.byte_len(), None => 0usize }
  o.rr().0.push_str("u")
  o.rr().1 = 5
- say(f"{n} {o.r.0} {o.rr().1}".to_string()) }
+ say(BlockingIo.new(), f"{n} {o.r.0} {o.rr().1}".to_string()) }
 "#, "2 tu 5\n"),
     ("parr", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
@@ -417,11 +419,11 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn main() { let h = mk()
  var out = [0, 0, 0, 0]
  par for i in 0usize..4usize { out[i] = h.n_ref() + h.l()[i] }
- say(f"{out[3usize]}".to_string()) }
+ say(BlockingIo.new(), f"{out[3usize]}".to_string()) }
 "#, "6\n"),
     ("region", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
@@ -435,14 +437,14 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 type N { v: i64 }
 type HB { x: i64 }
 fn main() { var h = mk()
  region r { var b = r.alloc(N(v: 4))
   h.n_mut() = b.with_ref(fn(x) -> i64 { x.v })
   h.n_mut() += pick(b) }
- say(f"{h.n}".to_string()) }
+ say(BlockingIo.new(), f"{h.n}".to_string()) }
 fn pick(b: RegionBox[N]) -> i64 { b.with_ref(fn(x) -> i64 { x.v }) }
 "#, "8\n"),
     ("eqs", r#"type H { xs: List[i64], n: i64, s: String }
@@ -457,14 +459,14 @@ impl H {
 fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
-fn say(s: String) { BlockingIo.new().println(s.as_str()) }
+fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn main() { let h = mk()
  let a = h.sr() == h.sr()
  let b = -h.n_ref()
  let c = h.n_ref().to_f64()
  let t = (h.n_ref(), h.n_ref())
  let r = [h.n_ref(), 2]
- say(f"{a} {b} {c} {t.1} {r[0usize]}".to_string()) }
+ say(BlockingIo.new(), f"{a} {b} {c} {t.1} {r[0usize]}".to_string()) }
 "#, "true -3 3 3 3\n"),
 ];
 

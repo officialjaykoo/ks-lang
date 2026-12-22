@@ -174,13 +174,16 @@ fn partial_move_drops_only_live_fields_and_supports_reinit_and_nested() {
     let stdout = run_ks_count_allocs(
         "drops_and_reinit",
         r#"
+extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+
 type Tracked {
     id: i64,
 }
 
 impl Drop for Tracked {
     fn drop(inout self) {
-        BlockingIo.new().print(f"D{self.id} ".to_string().as_str())
+        show(f"D{self.id} ".to_string().as_str())
     }
 }
 
@@ -195,11 +198,11 @@ type Outer {
 }
 
 fn consume_tracked(move t: Tracked) {
-    BlockingIo.new().print(f"C{t.id} ".to_string().as_str())
+    show(f"C{t.id} ".to_string().as_str())
 }
 
 fn consume_pair(move p: Pair) {
-    BlockingIo.new().print(f"P{p.a.id},{p.b.id} ".to_string().as_str())
+    show(f"P{p.a.id},{p.b.id} ".to_string().as_str())
 }
 
 fn test_move_one() {
@@ -207,7 +210,7 @@ fn test_move_one() {
     let x = p.a
     assert(p.b.id == 2)
     consume_tracked(move x)
-    BlockingIo.new().print("END1 ")
+    show("END1 ")
 }
 
 fn test_move_both() {
@@ -216,7 +219,7 @@ fn test_move_both() {
     let y = p.b
     consume_tracked(move x)
     consume_tracked(move y)
-    BlockingIo.new().print("END2 ")
+    show("END2 ")
 }
 
 fn test_move_nested() {
@@ -228,7 +231,7 @@ fn test_move_nested() {
     assert(o.inner.b.id == 6)
     assert(o.extra.id == 7)
     consume_tracked(move x)
-    BlockingIo.new().print("END3 ")
+    show("END3 ")
 }
 
 fn test_reinit_and_whole_use() {
@@ -237,7 +240,7 @@ fn test_reinit_and_whole_use() {
     consume_tracked(move x)
     p.a = Tracked(id: 10)
     consume_pair(move p)
-    BlockingIo.new().print("END4 ")
+    show("END4 ")
 }
 
 fn test_overwrite_partial_struct() {
@@ -245,7 +248,7 @@ fn test_overwrite_partial_struct() {
     let x = p.a
     consume_tracked(move x)
     p = Pair(a: Tracked(id: 13), b: Tracked(id: 14))
-    BlockingIo.new().print("END5 ")
+    show("END5 ")
 }
 
 fn may_fail(fail: bool) -> Result[i64, i64] {

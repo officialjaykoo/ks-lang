@@ -88,13 +88,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 args[0].span,
                             ));
                         }
-                        if cls.is_non_escaping {
+                        if cls.is_non_escaping || cls.holds_str {
                             return Err(err(
                                 "data-race error: `thread_spawn` closure cannot borrow outer variables; capture with `move` or use `thread_scope`",
                                 args[0].span,
                             ));
                         }
                         let env_fields = self.mono.structs[cls.env_struct_id].fields.clone();
+                        if let HirExprKind::ClosureLit { fields, .. } = &c_expr.kind {
+                            for ((fname, _), init) in env_fields.iter().zip(fields) {
+                                self.check_no_address(fname, init, LangItem::Sendable, args[0].span)?;
+                            }
+                        }
                         for (fname, fty) in &env_fields {
                             if !self.mono.ty_is_sendable(fty) {
                                 return Err(err(
@@ -222,6 +227,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         {
                             return Ok(called);
                         }
+                        let place = Expr { kind: ExprKind::Ident(callee.into()), span };
+                        if let Some(element) = self.called_element(place, type_args)? {
+                            return self.check_call_value(&element, args, span);
+                        }
                         let (c, ps, rt, pc, rt_args) =
                             self.resolve_user_fn_call(None, callee, type_args, args, expected, span)?;
                         prechecked = pc;
@@ -311,8 +320,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let concrete_args = if !type_args.is_empty() {
-            self.mono
-                .resolve_type_args(self.mod_id, type_args, self.subst)?
+            let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
+            self.add_io_type_args(fn_mod, &def.generics, HashMap::new(), &def.params, args, given)?
         } else if def.generics.is_empty() {
             Vec::new()
         } else {
@@ -425,6 +434,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<Vec<Ty>, SemaError> {
+        if args.len() != def.params.len() {
+            let (want, got) = (def.params.len(), args.len());
+            return Err(err(format!("`{name}` expects {want} arguments, got {got}"), span));
+        }
         let mut inferred =
             self.infer_type_args(fn_mod, &def.generics, HashMap::new(), &def.params, &def.ret_ty, args, expected)?;
         for (arg, param) in args.iter().zip(&def.params) {
@@ -482,6 +495,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         if generics.is_empty() || !params.first().is_some_and(|p| p.is_self) {
             return Ok(None);
+        }
+        if args.len() != params.len() - 1 {
+            let (want, got) = (params.len() - 1, args.len());
+            return Err(err(format!("`{method}` expects {want} arguments, got {got}"), span));
         }
         let inferred = self.infer_type_args(def_mod, generics, known, &params[1..], ret, args, expected)?;
         type_args_in_order(generics, &inferred, method, &format!("x.{method}"), span).map(Some)
@@ -561,7 +578,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ));
                     }
                     self.check_captured_mutable(&place, arg.span)?;
-                    self.check_not_borrow_locked(self.capture_root(&place), arg.span)?;
                     if &place.ty != pty {
                         return Err(err(
                             format!(
@@ -1094,6 +1110,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 return Ok(called);
             }
         }
+        if let (Ty::Struct(sid), [_]) = (&recv_ty, type_args)
+            && self.mono.structs[*sid].fields.iter().any(|(n, _)| n == method)
+        {
+            let field = ExprKind::Field { base: Box::new(base.clone()), field: method.into() };
+            if let Some(element) = self.called_element(Expr { kind: field, span }, type_args)? {
+                return self.check_call_value(&element, args, span);
+            }
+        }
         if let Ty::Struct(list_sid) = recv_ty
             && let Some(elem_sid) = self.mono.structs[list_sid].soa_elem
         {
@@ -1133,6 +1157,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 .infer_type_args(impl_mod, generics, def_subst, params, ret, args, expected)?;
                         } else {
                             let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
+                            let known = def_subst.clone();
+                            let given = self.add_io_type_args(impl_mod, generics, known, &m.def.params[1..], args, given)?;
                             if given.len() != generics.len() {
                                 let (want, got) = (generics.len(), given.len());
                                 let msg = format!("method `{method}` expects {want} type argument(s), got {got}");
@@ -1165,8 +1191,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let method_type_args = if type_args.is_empty() {
                 self.infer_method_type_args(&recv_ty, method, args, expected, span)?.unwrap_or_default()
             } else {
-                self.mono
-                    .resolve_type_args(self.mod_id, type_args, self.subst)?
+                let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
+                match self.mono.method_signature(self.mod_id, &recv_ty, method) {
+                    Some((def_mod, generics, params, _, known)) if params.first().is_some_and(|p| p.is_self) => {
+                        self.add_io_type_args(def_mod, generics, known, &params[1..], args, given)?
+                    }
+                    _ => given,
+                }
             };
             if let Some((fid, true)) = self.mono.instantiate_inherent_method(
                 self.mod_id,
@@ -1301,14 +1332,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
                 self.check_captured_mutable(&place, base.span)?;
-                self.check_not_borrow_locked(self.capture_root(&place), base.span)?;
                 all_args.push(HirArg::Inout(place));
             }
             ParamConv::Sink => {
-                let root = try_expr_root_local(base, self);
-                if let Some(r) = root {
-                    self.check_not_borrow_locked(self.local_root(r), base.span)?;
-                }
                 let is_prelude_copy_enum = matches!(recv_ty, Ty::Enum(eid) if self.mono.enum_origin[*eid].0 == PRELUDE_MOD)
                     && self.mono.ty_is_copy(recv_ty);
                 let mut val = self.check_expr(base, Some(recv_ty))?;

@@ -24,6 +24,11 @@ pub enum Elem {
     /// An element that only this iteration of the enclosing `par for` selects, if every access
     /// uses the same stride. The number names the stride.
     Own(usize),
+    /// The current element of the `iter_mut()` loop over an `@soa` list that starts at this source
+    /// position.
+    Current(usize),
+    /// Every element of that list but the current one.
+    NotCurrent(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -54,7 +59,12 @@ impl Step {
     /// False if the two steps lead to different storage. Elements are not told apart: whether two
     /// iterations of a `par for` pick different ones is decided by the race check.
     pub fn may_equal(self, other: Step) -> bool {
-        matches!((self, other), (Step::Index(_), Step::Index(_))) || self == other
+        match (self, other) {
+            (Step::Index(Elem::Current(a)), Step::Index(Elem::NotCurrent(b)))
+            | (Step::Index(Elem::NotCurrent(a)), Step::Index(Elem::Current(b))) => a != b,
+            (Step::Index(_), Step::Index(_)) => true,
+            _ => self == other,
+        }
     }
 }
 
@@ -113,6 +123,8 @@ pub enum AccessOp {
     Bind { local: usize, val: Val, by_ref: bool },
     /// Writes `val` into `path`, whose `Modify` access precedes this.
     Store { path: Path, val: Val },
+    /// `Box[fn(..)]` takes closure `id`, held by `val`, out of reach of its loans.
+    Box { id: usize, val: Val, span: Span },
     Closure { id: usize, captures: Vec<CaptureSource>, out: Val, span: Span },
     /// `callee` is `None` for builtins, C functions, boxed closures and task spawns.
     Call { callee: Option<usize>, args: Vec<AccessArg>, ret: Ty, out: Val, span: Span },
@@ -127,8 +139,8 @@ pub enum AccessOp {
         out: Val,
         span: Span,
     },
-    /// `val` must still be good.
-    Use { val: Val, span: Span },
+    /// `val`, a view that a loop goes over, must still be good.
+    Held { val: Val, span: Span },
     /// Runs the `drop` of `val`, a temporary of type `ty`.
     Drop { val: Val, ty: Ty, span: Span },
     /// The closure in `task` runs from now until the thread scope or task group in `scope` ends.
@@ -258,6 +270,8 @@ struct Builder<'c, 'h> {
     cleanups: Vec<Cleanup<'h>>,
     /// Cleanup depth outside each enclosing loop body.
     loops: Vec<usize>,
+    /// Index local and source position of each `iter_mut()` loop over an `@soa` list so far.
+    soa_loops: Vec<(usize, usize)>,
 }
 
 impl<'c, 'h> Builder<'c, 'h> {
@@ -270,6 +284,7 @@ impl<'c, 'h> Builder<'c, 'h> {
             next_val: 0,
             cleanups: Vec::new(),
             loops: Vec::new(),
+            soa_loops: Vec::new(),
         }
     }
 
@@ -338,7 +353,10 @@ impl<'c, 'h> Builder<'c, 'h> {
             HirPlaceKind::Field { base, field_idx } => (base, Some(Step::Field(*field_idx))),
             HirPlaceKind::TupleIndex { base, index } => (base, Some(Step::Tuple(*index))),
             HirPlaceKind::Index { base, index } => {
-                let elem = self.par.as_ref().map_or(Elem::Any, |p| p.classify(index));
+                let elem = match self.soa_loop(index) {
+                    Some(at) => Elem::Current(at),
+                    None => self.par.as_ref().map_or(Elem::Any, |p| p.classify(index)),
+                };
                 (base, Some(Step::Index(elem)))
             }
             HirPlaceKind::Call { local, .. } => return Path::local(*local),
@@ -353,6 +371,13 @@ impl<'c, 'h> Builder<'c, 'h> {
         let mut path = self.contents(base);
         path.steps.extend(step);
         path
+    }
+
+    fn soa_loop(&self, index: &HirExpr) -> Option<usize> {
+        let HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(id), .. }) = &index.kind else {
+            return None;
+        };
+        self.soa_loops.iter().find(|(local, _)| local == id).map(|(_, at)| *at)
     }
 
     /// The storage `place` gives access to: what it points at if it is a view, else itself.
@@ -391,7 +416,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                 Cleanup::Local(local) => self.ops.push(AccessOp::End { local, span }),
                 Cleanup::Temps(from) => self.ops.push(AccessOp::EndTemps { from, keep }),
                 Cleanup::Pending(val, ty, span) => self.ops.push(AccessOp::Drop { val, ty: ty.clone(), span }),
-                Cleanup::Held(val, span) => self.ops.push(AccessOp::Use { val, span }),
+                Cleanup::Held(val, span) => self.ops.push(AccessOp::Held { val, span }),
                 Cleanup::Defer(b) => self.deferred(b, &leaving[..i]),
                 Cleanup::ErrDefer(b) => match err {
                     ErrDefers::Never => {}
@@ -464,9 +489,16 @@ impl<'c, 'h> Builder<'c, 'h> {
                 });
                 self.cleanups.push(Cleanup::Local(*local_id));
             }
-            HirStmt::Hold(place) => {
+            HirStmt::Hold { place, part } => {
                 let mut path = self.contents(place);
-                path.steps.push(Step::Len);
+                path.steps.push(match part {
+                    HoldPart::Len => Step::Len,
+                    HoldPart::Elements => Step::Index(Elem::Any),
+                    HoldPart::OtherElements(index) => {
+                        self.soa_loops.push((*index, place.span.start));
+                        Step::Index(Elem::NotCurrent(place.span.start))
+                    }
+                });
                 let held = self.borrow(path);
                 self.cleanups.push(Cleanup::Held(held, place.span));
             }
@@ -800,8 +832,12 @@ impl<'c, 'h> Builder<'c, 'h> {
             HirExprKind::StructLit { fields, order, .. } | HirExprKind::EnumLit { fields, order, .. } => {
                 self.owned(in_order(fields, order), &e.ty)
             }
-            HirExprKind::BoxClosure { closure_expr: x, .. }
-            | HirExprKind::ThreadSpawn { closure_expr: x, .. }
+            HirExprKind::BoxClosure { closure_id, closure_expr: x } => {
+                let val = self.expr(x);
+                self.ops.push(AccessOp::Box { id: *closure_id, val, span: x.span });
+                self.derive(vec![val], &e.ty)
+            }
+            HirExprKind::ThreadSpawn { closure_expr: x, .. }
             | HirExprKind::TupleIndex { base: x, .. }
             | HirExprKind::ArrayFilled { value: x, .. }
             | HirExprKind::Cast { expr: x, .. }

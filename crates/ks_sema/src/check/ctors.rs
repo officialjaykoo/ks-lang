@@ -431,6 +431,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if m.def.params.first().is_some_and(|p| p.is_self) {
             return Ok(None);
         }
+        self.check_makes_io(tmod, tname, method, span)?;
         let target_args = if !type_args.is_empty() {
             self.mono
                 .resolve_type_args(self.mod_id, type_args, self.subst)?

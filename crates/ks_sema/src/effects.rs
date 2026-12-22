@@ -155,7 +155,7 @@ fn stmt_may_exit(s: &HirStmt) -> bool {
         HirStmt::Let { value, .. } | HirStmt::Expr(value) => may_exit(value),
         HirStmt::Assign { target, value, .. } => may_exit(value) || place_may_exit(target),
         HirStmt::BindBorrow { place, .. } => place_may_exit(place),
-        HirStmt::Hold(_) | HirStmt::Defer(_) | HirStmt::ErrDefer(_) => false,
+        HirStmt::Hold { .. } | HirStmt::Defer(_) | HirStmt::ErrDefer(_) => false,
         HirStmt::For { start, end, body, .. } => may_exit(start) || may_exit(end) || block_may_exit(body),
         HirStmt::While { cond, body } => may_exit(cond) || block_may_exit(body),
         HirStmt::Loop { body, .. } => block_may_exit(body),

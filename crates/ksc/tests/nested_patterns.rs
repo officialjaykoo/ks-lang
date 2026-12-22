@@ -20,16 +20,18 @@ fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
 }
 
 const HEAD: &str = r#"type P { x: i64, y: i64 }
+extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
 type D { n: i64 }
-impl Drop for D { fn drop(inout self) { BlockingIo.new().println(f"drop {self.n}".to_string().as_str()) } }
+impl Drop for D { fn drop(inout self) { show(f"drop {self.n}\n".to_string().as_str()) } }
 @soa type Q { x: i64, name: String, y: i64 }
 type Pair { a: D, b: D }
 enum Shape { Dot(at: P), Line(from: P, to: P), Tagged(name: String, inner: Option[i64]), Empty }
 enum Tree { Leaf(n: i64), Node(kids: Option[(i64, bool)]) }
 enum Loud { One(d: i64, s: String), Two }
-impl Drop for Loud { fn drop(inout self) { BlockingIo.new().println("loud") } }
+impl Drop for Loud { fn drop(inout self) { show("loud\n") } }
 fn eat(move d: D) -> i64 { d.n }
-fn say(n: i64) { BlockingIo.new().println(f"{n}".to_string().as_str()) }
+fn say(io: Io, n: i64) { io.println(f"{n}".to_string().as_str()) }
 "#;
 
 #[test]
@@ -63,26 +65,26 @@ fn pick(v: Option[(i64, P)]) -> i64 {
 }
 fn main() {
     let p = P(x: 0, y: 5)
-    say(area(Shape.Dot(at: p)))
-    say(area(Shape.Dot(at: P(x: 3, y: 5))))
-    say(area(Shape.Line(from: P(x: 4, y: 1), to: P(x: 2, y: 9))))
-    say(area(Shape.Line(from: P(x: 4, y: 0), to: P(x: 6, y: 9))))
-    say(area(Shape.Tagged(name: "abc".to_string(), inner: Some(7))))
-    say(area(Shape.Tagged(name: "abc".to_string(), inner: Some(8))))
-    say(area(Shape.Tagged(name: "abc".to_string(), inner: None)))
-    say(area(Shape.Empty))
-    say(tree(Tree.Leaf(n: -3)) + tree(Tree.Leaf(n: 10)))
-    say(tree(Tree.Node(kids: Some((10, true)))) + tree(Tree.Node(kids: Some((100, false)))) + tree(Tree.Node(kids: None)))
-    say(flat(Some(Ok(50))) + flat(Some(Err(Some('x')))) * 1000 + flat(Some(Err(None))) * 100 + flat(None))
+    say(BlockingIo.new(), area(Shape.Dot(at: p)))
+    say(BlockingIo.new(), area(Shape.Dot(at: P(x: 3, y: 5))))
+    say(BlockingIo.new(), area(Shape.Line(from: P(x: 4, y: 1), to: P(x: 2, y: 9))))
+    say(BlockingIo.new(), area(Shape.Line(from: P(x: 4, y: 0), to: P(x: 6, y: 9))))
+    say(BlockingIo.new(), area(Shape.Tagged(name: "abc".to_string(), inner: Some(7))))
+    say(BlockingIo.new(), area(Shape.Tagged(name: "abc".to_string(), inner: Some(8))))
+    say(BlockingIo.new(), area(Shape.Tagged(name: "abc".to_string(), inner: None)))
+    say(BlockingIo.new(), area(Shape.Empty))
+    say(BlockingIo.new(), tree(Tree.Leaf(n: -3)) + tree(Tree.Leaf(n: 10)))
+    say(BlockingIo.new(), tree(Tree.Node(kids: Some((10, true)))) + tree(Tree.Node(kids: Some((100, false)))) + tree(Tree.Node(kids: None)))
+    say(BlockingIo.new(), flat(Some(Ok(50))) + flat(Some(Err(Some('x')))) * 1000 + flat(Some(Err(None))) * 100 + flat(None))
     let c = comptime { pick(Some((1, P(x: 8, y: 9)))) }
     let d = comptime { pick(Some((2, P(x: 8, y: 9)))) }
-    say(c * 100 + d)
+    say(BlockingIo.new(), c * 100 + d)
     var qs = List[Q].new()
     for i in 0..3 { qs.push(Q(x: i, name: "abc".to_string(), y: i * 10)) }
     for i in 0usize..3usize {
-        say(match qs[i] { Q(x: 1, y, ..) => y, Q(x, name, y) => x * 100 + y + name.byte_len().to_i64() })
+        say(BlockingIo.new(), match qs[i] { Q(x: 1, y, ..) => y, Q(x, name, y) => x * 100 + y + name.byte_len().to_i64() })
     }
-    say(match p { P(x: 1, ..) => 1, P(x: _, y) => y })
+    say(BlockingIo.new(), match p { P(x: 1, ..) => 1, P(x: _, y) => y })
 }
 "#);
     let want = "5\n103\n42\n6\n3\n8\n-3\n-1\n11\n324\n1253\n811\n3\n10\n223\n5\n";
@@ -93,15 +95,15 @@ fn main() {
 #[test]
 fn nested_patterns_drop_each_part_once() {
     for (tag, body, want) in [
-        ("take", "match Some(Pair(a: D(n: 1), b: D(n: 2))) { Some(Pair(a, ..)) => say(eat(move a)), None => {} }", "drop 1\n1\ndrop 2\n"),
-        ("local", "let v = Some((D(n: 1), Some(D(n: 2))))\nmatch v { Some((a, Some(b))) => say(eat(move b)), Some((a, None)) => say(0), None => {} }\nsay(9)", "drop 2\n2\ndrop 1\n9\n"),
-        ("read", "let v = Some(Pair(a: D(n: 1), b: D(n: 2)))\nmatch v { Some(Pair(a, b)) => say(a.n + b.n), None => {} }\nsay(9)", "3\n9\ndrop 1\ndrop 2\n"),
-        ("halfway", "match (D(n: 1), Some(5), D(n: 2)) { (a, Some(4), _) => say(eat(move a)), (_, None, b) => say(b.n), (_, _, c) => say(eat(move c)) }", "drop 2\n2\ndrop 1\n"),
-        ("nothing_taken", "match (Some(D(n: 1)), 5) { (Some(_), 4) => say(4), (None, _) => say(0), (_, n) => say(n) }", "5\ndrop 1\n"),
-        ("copy_only", "match Some((D(n: 1), 5)) { Some((_, n)) => say(n), None => {} }", "5\ndrop 1\n"),
-        ("whole_loud", "match (Loud.One(d: 1, s: \"a\".to_string()), D(n: 3)) { (Loud.One(1, _), d) => say(eat(move d)), (_, d) => say(d.n) }", "loud\ndrop 3\n3\n"),
-        ("loud_local", "let l = Loud.One(d: 6, s: \"a\".to_string())\nmatch l { Loud.One(n, _) => say(n), Loud.Two => {} }", "6\nloud\n"),
-        ("loop", "for i in 0..3 { match Some(Pair(a: D(n: i), b: D(n: 7))) { Some(Pair(a: D(n: 1), ..)) => continue, Some(Pair(b, ..)) => say(eat(move b)), None => {} } }", "drop 7\n7\ndrop 0\ndrop 1\ndrop 7\ndrop 7\n7\ndrop 2\n"),
+        ("take", "match Some(Pair(a: D(n: 1), b: D(n: 2))) { Some(Pair(a, ..)) => say(BlockingIo.new(), eat(move a)), None => {} }", "drop 1\n1\ndrop 2\n"),
+        ("local", "let v = Some((D(n: 1), Some(D(n: 2))))\nmatch v { Some((a, Some(b))) => say(BlockingIo.new(), eat(move b)), Some((a, None)) => say(BlockingIo.new(), 0), None => {} }\nsay(BlockingIo.new(), 9)", "drop 2\n2\ndrop 1\n9\n"),
+        ("read", "let v = Some(Pair(a: D(n: 1), b: D(n: 2)))\nmatch v { Some(Pair(a, b)) => say(BlockingIo.new(), a.n + b.n), None => {} }\nsay(BlockingIo.new(), 9)", "3\n9\ndrop 1\ndrop 2\n"),
+        ("halfway", "match (D(n: 1), Some(5), D(n: 2)) { (a, Some(4), _) => say(BlockingIo.new(), eat(move a)), (_, None, b) => say(BlockingIo.new(), b.n), (_, _, c) => say(BlockingIo.new(), eat(move c)) }", "drop 2\n2\ndrop 1\n"),
+        ("nothing_taken", "match (Some(D(n: 1)), 5) { (Some(_), 4) => say(BlockingIo.new(), 4), (None, _) => say(BlockingIo.new(), 0), (_, n) => say(BlockingIo.new(), n) }", "5\ndrop 1\n"),
+        ("copy_only", "match Some((D(n: 1), 5)) { Some((_, n)) => say(BlockingIo.new(), n), None => {} }", "5\ndrop 1\n"),
+        ("whole_loud", "match (Loud.One(d: 1, s: \"a\".to_string()), D(n: 3)) { (Loud.One(1, _), d) => say(BlockingIo.new(), eat(move d)), (_, d) => say(BlockingIo.new(), d.n) }", "loud\ndrop 3\n3\n"),
+        ("loud_local", "let l = Loud.One(d: 6, s: \"a\".to_string())\nmatch l { Loud.One(n, _) => say(BlockingIo.new(), n), Loud.Two => {} }", "6\nloud\n"),
+        ("loop", "for i in 0..3 { match Some(Pair(a: D(n: i), b: D(n: 7))) { Some(Pair(a: D(n: 1), ..)) => continue, Some(Pair(b, ..)) => say(BlockingIo.new(), eat(move b)), None => {} } }", "drop 7\n7\ndrop 0\ndrop 1\ndrop 7\ndrop 7\n7\ndrop 2\n"),
     ] {
         assert_eq!(ksc(tag, "run", &format!("{HEAD}fn main() {{\n{body}\n}}\n")), (true, want.to_string()), "`{tag}`");
     }
@@ -127,7 +129,7 @@ fn wrong_nested_patterns_are_rejected() {
         ("loud_inside", "E0011", "because it implements `Drop`", "match Some(D(n: 1)) { Some(D(n)) => n, None => 2 }"),
         ("moved", "E0011", "use of moved", "let v = Some(Pair(a: D(n: 1), b: D(n: 2)))\nlet n = match v { Some(Pair(a, ..)) => eat(move a), None => 0 }\nmatch v { Some(_) => n, None => 2 }"),
     ] {
-        let (ok, out) = ksc(tag, "check", &format!("{HEAD}fn f() -> i64 {{\n{body}\n}}\nfn main() {{ say(f()) }}\n"));
+        let (ok, out) = ksc(tag, "check", &format!("{HEAD}fn f() -> i64 {{\n{body}\n}}\nfn main() {{ say(BlockingIo.new(), f()) }}\n"));
         assert!(!ok && out.contains(code) && out.contains(text), "`{tag}` wants {code} {text}:\n{out}");
     }
 }

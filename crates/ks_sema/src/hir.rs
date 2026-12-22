@@ -261,6 +261,8 @@ pub struct HirClosure {
     pub params: Vec<Ty>,
     pub ret_ty: Ty,
     pub is_non_escaping: bool,
+    /// The environment owns values that hold a `Str`. The loan check tells what it points at.
+    pub holds_str: bool,
     /// The body moves captured values out, so it can run only once. The call function then owns the
     /// environment and drops what is left in it.
     pub once: bool,
@@ -494,6 +496,16 @@ pub struct HirBlock {
     pub partial_drops: PartialDrops,
 }
 
+/// What a loop needs to stay the same in the container it goes over. Replacing or resizing the
+/// container always changes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldPart {
+    Len,
+    Elements,
+    /// The elements but the one at the index in this local, which the loop may write.
+    OtherElements(usize),
+}
+
 #[derive(Debug, Clone)]
 pub enum HirStmt {
     Let {
@@ -504,9 +516,12 @@ pub enum HirStmt {
         local_id: usize,
         place: HirPlace,
     },
-    /// Until the enclosing block ends, nothing may replace or resize the container in this place.
+    /// Until the enclosing block ends, nothing may change `part` of the container in this place.
     /// Only the loan check reads this; it generates no code.
-    Hold(HirPlace),
+    Hold {
+        place: HirPlace,
+        part: HoldPart,
+    },
     Assign {
         target: HirPlace,
         op: AssignOp,

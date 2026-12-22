@@ -392,13 +392,13 @@ fn one_lock_per_capture() {
     check_pairs(&[
         Pair {
             name: "loop",
-            code: "E0006",
+            code: "E0041",
             reject: "var xs = list()\nlet run = fn[&xs]() {\n    for x in xs { xs.push(x) }\n}\nrun()",
             accept: "let xs = list()\nvar total = 0\nlet run = fn[&total]() {\n    for x in xs { total += x }\n}\nrun()",
         },
         Pair {
             name: "match",
-            code: "E0006",
+            code: "E0041",
             reject: "var o = Some(text())\nlet run = fn[&o]() {\n    match o {\n        Some(s) => {\n            o = None\n            let _ = s.is_empty()\n        },\n        None => {},\n    }\n}\nrun()",
             accept: "let o = Some(text())\nvar n = 0\nlet run = fn[&n]() {\n    match o {\n        Some(s) => { if s.is_empty() { n += 1 } },\n        None => {},\n    }\n}\nrun()",
         },

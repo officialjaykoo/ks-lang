@@ -40,6 +40,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.local_decl_region.push(self.region_depth);
         self.local_decl_scope.push(self.scopes.len());
         self.local_region_taint.push(0);
+        self.address_locals.remove(&id);
         if name != "_" {
             self.scopes.last_mut().unwrap().insert(name, id);
         }
@@ -50,30 +51,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let id = self.add_local_with_drop(name, ty, false, false, false);
         self.borrowed[id] = true;
         id
-    }
-
-    pub(super) fn check_not_borrow_locked(&self, root: CaptureRoot, span: Span) -> Result<(), SemaError> {
-        if !self.is_root_locked(root) {
-            return Ok(());
-        }
-        let name = match root {
-            CaptureRoot::Local { body, id } if body == self.body_id => &self.locals[id].name,
-            _ => self
-                .capture_map
-                .iter()
-                .find(|(_, cb)| cb.root == root)
-                .map_or("_", |(name, _)| name),
-        };
-        Err(err(format!("cannot mutate or move `{name}` while it is borrowed"), span))
-    }
-
-    /// Keeps `root` from being changed or moved until the matching `unlock_root`.
-    pub(super) fn lock_root(&mut self, root: CaptureRoot) {
-        *self.borrow_locked.entry(root).or_default() += 1;
-    }
-
-    pub(super) fn unlock_root(&mut self, root: CaptureRoot) {
-        *self.borrow_locked.get_mut(&root).expect("unlock without a lock") -= 1;
     }
 
     pub(super) fn is_owned_local(&self, local_id: usize) -> bool {
@@ -90,7 +67,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
-        self.check_not_borrow_locked(self.local_root(local_id), span)?;
         Ok(())
     }
 
@@ -180,7 +156,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<Option<HirExpr>, SemaError> {
         if let Some((root, path)) = extract_field_path(place) {
             if self.is_owned_local(root) {
-                self.check_not_borrow_locked(self.capture_root(place), span)?;
                 self.check_no_drop_along_path(place, span)?;
                 self.check_capture_move(root, &path, span)?;
                 self.mark_field_moved(root, path);
@@ -465,10 +440,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             | HirPlaceKind::Index { base, .. }
             | HirPlaceKind::DerefCapture(base) => self.capture_root(base),
         }
-    }
-
-    fn is_root_locked(&self, root: CaptureRoot) -> bool {
-        self.borrow_locked.get(&root).is_some_and(|n| *n > 0)
     }
 
 }

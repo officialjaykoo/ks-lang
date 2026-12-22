@@ -48,6 +48,9 @@ enum Root {
     Var(CaptureRoot),
     /// A temporary of body `.0` holding value `.1`.
     Temp(usize, Val),
+    /// Whatever a parameter points at when the function is called. Nothing in the function ends
+    /// it, so this only marks a view as not made here.
+    Caller,
 }
 
 /// Storage named the same way in every closure body.
@@ -106,6 +109,14 @@ impl How {
             How::Changed => "changed",
             How::Moved => "was moved",
             How::Dropped => "was dropped",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            How::Used => "a mutable view is exclusive: finish using it before using what it borrows from, or make it again afterwards",
+            How::Dropped => "keep the value it borrows from in a variable that lives longer, or copy the data out",
+            _ => "make the view again after the change, finish using it before the change, or copy the data out first",
         }
     }
 }
@@ -195,7 +206,7 @@ struct Target {
 
 impl Target {
     fn conflicts(&self, loan: &Loan) -> bool {
-        if loan.place.root != self.place.root {
+        if loan.place.root != self.place.root || loan.place.root == Root::Caller {
             return false;
         }
         let (a, b) = (&loan.place.steps, &self.place.steps);
@@ -275,6 +286,8 @@ struct LoanCheck<'c, 'a, 'm> {
     scopes: Vec<Scope>,
     /// Closures created by this function, by the id of their call function.
     closures: HashMap<usize, usize>,
+    /// Closures whose body stores a view from elsewhere into their environment.
+    keeps_views: HashSet<usize>,
     kinds: RefCell<HashMap<Ty, Rc<Kinds>>>,
     /// Uses of captured values, while checking the body of a `par for`.
     log: Option<Vec<ParAccess>>,
@@ -352,12 +365,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             alias: HashMap::new(),
             scopes: Vec::new(),
             closures: HashMap::new(),
+            keeps_views: HashSet::new(),
             kinds: RefCell::new(HashMap::new()),
             log,
             at: Span::new(0, 0),
             par_call: false,
         };
         check.bodies.insert(self.body_id, Body { locals: &self.locals, ops: Rc::new(ops) });
+        check.mark_params(self.body_id, params);
         check.run_body(self.body_id, params)?;
         Ok(check.log)
     }
@@ -396,7 +411,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     /// True if a value of type `ty` holds a view that can be written through.
-    fn is_exclusive(&self, ty: &Ty) -> bool {
+    pub(super) fn is_exclusive(&self, ty: &Ty) -> bool {
         // Only as the result of a `-> inout T` call: captures by reference have their own loans.
         if let Ty::CapturePtr { mutable, .. } = ty {
             return *mutable;
@@ -692,6 +707,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
     fn source_name(&self, root: Root) -> Rc<str> {
         match root {
             Root::Temp(..) => "a temporary value".into(),
+            Root::Caller => "a parameter".into(),
             Root::Var(v) => match self.var_name(v) {
                 Some(n) if n.starts_with(PLACE_LOCAL) => {
                     format!("the place that `{}` returned", &n[PLACE_LOCAL.len()..]).into()
@@ -727,18 +743,18 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 let n = &n[PLACE_LOCAL.len()..];
                 format!("use of the place that `{n}` returned after {source} {what}: it borrows from {source}")
             }
-            Some(n) if n.starts_with("__") => {
-                format!("this loop iterates over a view of {source}, but {source} {what} during the loop")
-            }
+            Some(n) if n.starts_with("__") => return self.changed_in_loop(ended, span),
             Some(n) => format!("use of `{n}` after {source} {what}: it borrows from {source}"),
             None => format!("use of a view after {source} {what}: it borrows from {source}"),
         };
-        let hint = match how {
-            How::Used => "a mutable view is exclusive: finish using it before using what it borrows from, or make it again afterwards",
-            How::Dropped => "keep the value it borrows from in a variable that lives longer, or copy the data out",
-            _ => "make the view again after the change, finish using it before the change, or copy the data out first",
-        };
-        Self::error("E0041", message, hint, span)
+        Self::error("E0041", message, how.hint(), span)
+    }
+
+    fn changed_in_loop(&self, ended: &Ended, span: Span) -> SemaError {
+        let Ended { source, how, .. } = ended;
+        let what = how.text();
+        let message = format!("this loop iterates over a view of {source}, but {source} {what} during the loop");
+        Self::error("E0041", message, how.hint(), span)
     }
 
     fn check_live(
@@ -1125,6 +1141,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                     _ => self.store_into(path, &loans),
                 }
             }
+            AccessOp::Box { id, val, span } => self.box_closure(*id, *val, *span)?,
             AccessOp::Closure { id, captures, out, span } => {
                 self.closure(*id, captures, *out, *span)?;
             }
@@ -1132,7 +1149,11 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 let loans = self.call(*callee, args, ret, *span)?;
                 self.set_val(*out, loans);
             }
-            AccessOp::Use { val, span } => self.check_live(None, &self.val(*val), *span)?,
+            AccessOp::Held { val, span } => {
+                if let Some(ended) = self.val(*val).values().flatten().next() {
+                    return Err(self.changed_in_loop(ended, *span));
+                }
+            }
             AccessOp::Drop { val, ty, span } => {
                 if self.drop_uses_view(ty, &mut HashSet::new()) {
                     self.check_live(None, &self.val(*val), *span)?;
@@ -1268,7 +1289,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
             let loans = self.loans_of(root);
             let user = match root {
                 Root::Var(v) => Some(v),
-                Root::Temp(..) => None,
+                Root::Temp(..) | Root::Caller => None,
             };
             if self.runs_tasks(ty) {
                 self.check_tasks(&loans, span)?;
@@ -1495,9 +1516,53 @@ impl<'c> LoanCheck<'c, '_, '_> {
         }
         // Check the body once on its own, so a closure that never runs is checked too.
         let saved = self.st.clone();
+        self.mark_params(body, &f.params[1..]);
         self.run_body(body, &f.params)?;
+        if self.ck.mono.closures[id].holds_str {
+            let field = |h: &Holder| matches!(h, Holder::Var(CaptureRoot::EnvField { body: b, .. }) if *b == body);
+            if self.st.held.iter().any(|(h, loans)| field(h) && !loans.is_empty()) {
+                self.keeps_views.insert(id);
+            }
+        }
         self.st = saved;
         Ok(())
+    }
+
+    /// Gives the views in `params` a loan, so that a view with none is known to be of static data.
+    fn mark_params(&mut self, body: usize, params: &[HirParam]) {
+        if !self.ck.mono.closures.iter().any(|c| c.holds_str) {
+            return;
+        }
+        for p in params {
+            if !self.holds_view(&p.ty) {
+                continue;
+            }
+            let loan = Loan { place: Place { root: Root::Caller, steps: Vec::new() }, kind: LoanKind::Shared };
+            let var = CaptureRoot::Local { body, id: p.local_id };
+            self.set(Holder::Var(var), Loans::from([(loan, None)]));
+        }
+    }
+
+    /// The type of a boxed closure does not show the `Str`s in it, so they must be literals.
+    fn box_closure(&self, id: usize, val: Val, span: Span) -> Result<(), SemaError> {
+        if !self.ck.mono.closures[id].holds_str {
+            return Ok(());
+        }
+        let loans = self.val(val);
+        self.check_live(None, &loans, span)?;
+        let source = match loans.keys().next() {
+            Some(loan) => self.source_name(loan.place.root),
+            None if self.keeps_views.contains(&id) => "a view that its body stores in a captured value".into(),
+            // The values a kernel captures come without their loans.
+            None if self.ck.body_id == PAR_KERNEL_BODY => "a captured value of the `par for`".into(),
+            None => return Ok(()),
+        };
+        Err(Self::error(
+            "E0026",
+            format!("escaping `Box[fn(..)]` closure cannot borrow outer variables: it captured a `Str` that borrows from {source}"),
+            "capture owned values with `move`, such as `s.to_string()`, or a string literal",
+            span,
+        ))
     }
 
     /// True if closure `id` may write through the view it holds in environment field `field`.

@@ -783,6 +783,14 @@ impl Parser {
                         };
                     }
                 }
+            } else if matches!(
+                expr.kind,
+                ExprKind::Index { .. } | ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::CallValue { .. }
+            ) && self.eat(&TokenKind::LParen)
+            {
+                let (args, end) = self.parse_call_args(false)?;
+                let span = expr.span.merge(end);
+                expr = Expr { kind: ExprKind::CallValue { callee: Box::new(expr), args }, span };
             } else if self.eat(&TokenKind::Question) {
                 let q_span = self.tokens[self.pos - 1].span;
                 let span = expr.span.merge(q_span);
