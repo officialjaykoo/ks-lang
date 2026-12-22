@@ -36,6 +36,7 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `relaxed_float.rs` — `@fast_math` blocks and functions, LLVM `reassoc contract` fast-math flags (including `sqrt`), strict-mode NaN/Inf preservation, and SIMD accumulator reduction IR.
 - `review_bounds_vec_for.rs` — Pre-MIR review regressions for bounds-check elimination and `vector for` lowering/validation.
 - `review_closures_iter.rs` — Pre-MIR review regressions for `Box[fn]` temp-arg drops, `inout` callable rejections, `Iter` adapter type checks, and `par for` header captures.
+- `access_model.rs` — The access and loan model: call arguments, views that outlive their source, views stored in containers, closures, returned views, drops that use a view, and owned file contents. Each rejected program has an accepted twin.
 - `review_stale_views.rs` — Views used after their source changed (E0041) across branches, loops, `defer`, and closures; `get_mut`/`with_mut`/`with_ref` closures that can change their container (E0040).
 - `review_containers_sort.rs` — Pre-MIR review regressions for `List`/`Map`/`Set`/`String`/`Bytes` and sorting edge cases.
 - `review_debug_ref_remarks.rs` — Pre-MIR review regressions for `@reference_case` integer literal range and suffix validation.

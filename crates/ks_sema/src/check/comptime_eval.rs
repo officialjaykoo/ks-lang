@@ -51,7 +51,7 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
             capture_map: HashMap::new(),
             closure_ref_captures: HashMap::new(),
             view_roots: HashMap::new(),
-            fn_level: 0,
+            body_id: 0,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };
@@ -106,6 +106,11 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
         checker
             .check_stale_views(&body)
             .map_err(|e| to_mod_err(task_mod, e))?;
+        if task_mod != super::modules::PRELUDE_MOD {
+            checker
+                .check_loans(&hir_params, &body, task.body.span())
+                .map_err(|e| to_mod_err(task_mod, e))?;
+        }
         let is_c_abi = task.export_name.is_some();
         let is_relaxed = task.body.is_relaxed();
         let is_cold = task.body.is_cold();
@@ -172,7 +177,7 @@ pub(super) fn eval_comptime_expr(
             capture_map: HashMap::new(),
             closure_ref_captures: HashMap::new(),
             view_roots: HashMap::new(),
-            fn_level: 0,
+            body_id: 0,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };
@@ -223,7 +228,7 @@ pub(super) fn eval_comptime_block(
             capture_map: HashMap::new(),
             closure_ref_captures: HashMap::new(),
             view_roots: HashMap::new(),
-            fn_level: 0,
+            body_id: 0,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };

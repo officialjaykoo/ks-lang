@@ -513,7 +513,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
         let buf = self
             .builder
-            .build_call(self.malloc, &[alloc_sz.into()], "buf")
+            .build_call(self.alloc_fns.alloc, &[alloc_sz.into(), i64_t.const_int(1, false).into()], "buf")
             .map_err(b_err)?
             .try_as_basic_value()
             .basic()
@@ -562,7 +562,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let i64_t = self.ctx.i64_type();
         let buf = self
             .builder
-            .build_call(self.malloc, &[i64_t.const_int(4096, false).into()], "lbuf")
+            .build_call(
+                self.alloc_fns.alloc,
+                &[i64_t.const_int(4096, false).into(), i64_t.const_int(1, false).into()],
+                "lbuf",
+            )
             .map_err(b_err)?
             .try_as_basic_value()
             .basic()

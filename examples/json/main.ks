@@ -15,7 +15,7 @@ fn main() {
             return
         }
     }
-    match json.parse_json_str(content) {
+    match json.parse_json_str(content.as_str()) {
         Ok(doc) => {
             let nodes = doc.node_count().to_i64()
             let root_len = doc.len(doc.root()).to_i64()

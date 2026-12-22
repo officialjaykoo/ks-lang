@@ -34,7 +34,7 @@ impl Index for Vec3 {{
     }}
 }}
 
-fn roundtrip_io[I: Io](io: I, path: Str) -> Result[Str, IoError] {{
+fn roundtrip_io[I: Io](io: I, path: Str) -> Result[String, IoError] {{
     io.write_file(path, "hello_ks_io")?
     let got = io.read_file(path)?
     Ok(got)
@@ -113,6 +113,25 @@ fn test_index_operator_trait() {{
 }}
 
 @test
+fn test_file_buffers_are_freed() {{
+    let io = BlockingIo.new()
+    let a0 = alloc_count()
+    let d0 = dealloc_count()
+    if true {{
+        io.write_file("{data_path_str}", "0123456789").unwrap()
+        var s = io.read_file("{data_path_str}").unwrap()
+        s.push_str("abc")
+        assert(s.as_str() == "0123456789abc")
+        let b = io.read_file_bytes("{data_path_str}").unwrap()
+        assert(b.len() == 10usize)
+        io.write_file("{data_path_str}", "").unwrap()
+        assert(io.read_file("{data_path_str}").unwrap().as_str().is_empty())
+    }}
+    assert(alloc_count() - a0 >= 3usize)
+    assert(alloc_count() - a0 == dealloc_count() - d0)
+}}
+
+@test
 fn test_blocking_io_files() {{
     let io = BlockingIo.new()
     let res = roundtrip_io(io, "{data_path_str}")
@@ -140,7 +159,8 @@ fn test_blocking_io_files() {{
     assert!(stdout.contains("test test_numeric_conversions ... ok"));
     assert!(stdout.contains("test test_index_operator_trait ... ok"));
     assert!(stdout.contains("test test_blocking_io_files ... ok"));
-    assert!(stdout.contains("4 passed; 0 failed"));
+    assert!(stdout.contains("test test_file_buffers_are_freed ... ok"));
+    assert!(stdout.contains("5 passed; 0 failed"));
 
     let written = std::fs::read_to_string(&data_file).unwrap();
     assert_eq!(written, "hello_ks_io");
@@ -157,7 +177,7 @@ fn ksc_run_blocking_io_stdin_and_println() {
 fn main() {
     let io = BlockingIo.new()
     let line = io.read_line().unwrap()
-    io.println(line)
+    io.println(line.as_str())
 }
 "#,
     )

@@ -127,12 +127,19 @@ pub(super) struct MonoContext<'a> {
     pub(super) functions: Vec<Option<HirFn>>,
     pub(super) fn_is_prelude: Vec<bool>,
     pub(super) closures: Vec<HirClosure>,
+    /// For each closure, the name and root of the value behind each environment field.
+    pub(super) closure_captures: Vec<Vec<(String, super::moves::CaptureRoot)>>,
     pub(super) worklist: VecDeque<MonoTask<'a>>,
     pub(super) reference_specs: Vec<ReferenceSpec<'a>>,
     pub(super) multiversion_fns: Vec<HirMultiversion>,
 }
 
 impl<'a> MonoContext<'a> {
+    pub(super) fn fn_in_prelude(&self, fn_id: usize) -> bool {
+        self.fn_is_prelude.get(fn_id) == Some(&true)
+            || self.worklist.iter().any(|t| t.fn_id == fn_id && t.mod_id == PRELUDE_MOD)
+    }
+
     pub(super) fn new() -> Self {
         Self {
             mod_scopes: Vec::new(),
@@ -168,6 +175,7 @@ impl<'a> MonoContext<'a> {
             functions: Vec::new(),
             fn_is_prelude: Vec::new(),
             closures: Vec::new(),
+            closure_captures: Vec::new(),
             worklist: VecDeque::new(),
             reference_specs: Vec::new(),
             multiversion_fns: Vec::new(),

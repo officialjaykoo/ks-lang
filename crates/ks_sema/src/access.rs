@@ -1,0 +1,765 @@
+//! The access list of a function body: every use of a place, in evaluation order.
+//!
+//! This is the one place that knows how HIR evaluates (argument order, temporaries, scope ends,
+//! `defer`, in-place bindings). Checks that reason about memory read this list instead of
+//! walking HIR themselves, so they cannot disagree about what a program touches.
+//!
+//! A place is a [`Path`]. Values that may hold views are numbered ([`Val`]) so a reader can
+//! follow a view from where it is made to where it is used.
+
+use ks_syntax::{AssignOp, BinOp, ParamConv, Span};
+
+use crate::hir::*;
+
+/// The result of one expression.
+pub type Val = usize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Step {
+    Field(usize),
+    Tuple(usize),
+    /// Some element. Elements are not told apart.
+    Index,
+    /// Through the view stored at the path so far, into the storage it points at.
+    Deref,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Base {
+    Local(usize),
+    /// A temporary holding this value. It dies at the end of its statement.
+    Temp(Val),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Path {
+    pub base: Base,
+    pub steps: Vec<Step>,
+}
+
+impl Path {
+    fn local(id: usize) -> Self {
+        Path { base: Base::Local(id), steps: Vec::new() }
+    }
+
+    pub fn through_view(&self) -> bool {
+        self.steps.contains(&Step::Deref)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessKind {
+    Read,
+    Modify,
+    Consume,
+}
+
+#[derive(Debug, Clone)]
+pub struct AccessArg {
+    pub conv: ParamConv,
+    pub ty: Ty,
+    /// The argument place, for `inout`.
+    pub place: Option<Path>,
+    /// The argument's value: carries the views it holds.
+    pub val: Val,
+    /// A view of the argument itself, if the callee receives a pointer to it.
+    pub ptr: Option<Val>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum CaptureSource {
+    /// Captured by reference.
+    Ref { path: Path, mutable: bool },
+    /// Copied or moved into the closure.
+    Value(Val),
+}
+
+#[derive(Debug, Clone)]
+pub enum AccessOp {
+    /// An instant access. `out` receives the value read or moved out.
+    Access { kind: AccessKind, path: Path, ty: Ty, out: Option<Val>, span: Span },
+    /// `out` is a view of `path`.
+    Borrow { path: Path, out: Val },
+    /// `out` is built from `from`. With `ty`, it keeps their views only if `ty` can hold one.
+    Derive { out: Val, from: Vec<Val>, ty: Option<Ty> },
+    /// Initializes a local. `by_ref`: the local is a pointer to what `val` views.
+    Bind { local: usize, val: Val, by_ref: bool },
+    /// Writes `val` into `path`, whose `Modify` access precedes this.
+    Store { path: Path, val: Val },
+    Closure { id: usize, captures: Vec<CaptureSource>, out: Val, span: Span },
+    /// `callee` is `None` for builtins, C functions, boxed closures and task spawns.
+    Call { callee: Option<usize>, args: Vec<AccessArg>, ret: Ty, out: Val, span: Span },
+    /// `guard.with_mut(f)`, `rc.with_ref(f)`, ...: runs `closure` on the contents of `container`.
+    InPlace {
+        container: Option<Path>,
+        base: Val,
+        base_ty: Ty,
+        closure: Val,
+        closure_id: usize,
+        ret: Ty,
+        out: Val,
+        span: Span,
+    },
+    /// Runs exactly one of the lists.
+    Branch(Vec<Vec<AccessOp>>),
+    /// Repeats until a `Break`.
+    Loop(Vec<AccessOp>),
+    Break,
+    Continue,
+    /// The scope of a local ends: its value is dropped and its storage dies.
+    End { local: usize, span: Span },
+    /// Temporaries numbered `from` and up die. `keep` is the value that leaves the scope.
+    EndTemps { from: Val, keep: Option<Val> },
+    /// The function returns.
+    Exit { val: Option<Val>, ty: Ty, span: Span },
+}
+
+/// What the builder must know beyond the body itself.
+pub struct AccessCx<'a> {
+    pub enums: &'a [HirEnum],
+    pub is_copy: &'a dyn Fn(&Ty) -> bool,
+    /// Convention of parameter `.1` of function `.0`.
+    pub param_conv: &'a dyn Fn(usize, usize) -> ParamConv,
+}
+
+/// Lists the accesses of `body`. Every path through the list ends in [`AccessOp::Exit`].
+pub fn access_list(
+    cx: &AccessCx<'_>,
+    locals: &[HirLocal],
+    params: &[HirParam],
+    body: &HirBlock,
+    span: Span,
+) -> Vec<AccessOp> {
+    let mut b = Builder {
+        cx,
+        locals,
+        ops: Vec::new(),
+        next_val: 0,
+        cleanups: Vec::new(),
+        loops: Vec::new(),
+    };
+    let owned = params.iter().filter(|p| p.conv == ParamConv::Sink);
+    b.cleanups.extend(owned.map(|p| Cleanup::Local(p.local_id)));
+    let val = b.block(body);
+    b.cleanup(0, Some(val), ErrDefers::Maybe, span);
+    let span = body.tail.as_ref().map_or(span, |t| t.span);
+    b.ops.push(AccessOp::Exit { val: Some(val), ty: body.ty.clone(), span });
+    b.ops
+}
+
+pub fn is_fat_view(ty: &Ty) -> bool {
+    matches!(ty, Ty::Slice(_) | Ty::SliceMut(_) | Ty::Str)
+}
+
+#[derive(Clone, Copy)]
+enum Cleanup<'h> {
+    Local(usize),
+    Temps(Val),
+    Defer(&'h HirBlock),
+    ErrDefer(&'h HirBlock),
+}
+
+/// Whether an exit runs the `errdefer` blocks it leaves.
+#[derive(Clone, Copy, PartialEq)]
+enum ErrDefers {
+    Never,
+    Maybe,
+    Always,
+}
+
+struct Builder<'c, 'h> {
+    cx: &'c AccessCx<'c>,
+    locals: &'c [HirLocal],
+    ops: Vec<AccessOp>,
+    next_val: Val,
+    cleanups: Vec<Cleanup<'h>>,
+    /// Cleanup depth outside each enclosing loop body.
+    loops: Vec<usize>,
+}
+
+impl<'h> Builder<'_, 'h> {
+    fn new_val(&mut self) -> Val {
+        self.next_val += 1;
+        self.next_val - 1
+    }
+
+    fn derive(&mut self, from: Vec<Val>, ty: &Ty) -> Val {
+        let out = self.new_val();
+        self.ops.push(AccessOp::Derive { out, from, ty: Some(ty.clone()) });
+        out
+    }
+
+    fn borrow(&mut self, path: Path) -> Val {
+        let out = self.new_val();
+        self.ops.push(AccessOp::Borrow { path, out });
+        out
+    }
+
+    fn access(&mut self, kind: AccessKind, path: Path, ty: &Ty, span: Span) -> Val {
+        let out = self.new_val();
+        self.ops.push(AccessOp::Access { kind, path, ty: ty.clone(), out: Some(out), span });
+        out
+    }
+
+    fn modify(&mut self, path: Path, ty: &Ty, span: Span) {
+        let kind = AccessKind::Modify;
+        self.ops.push(AccessOp::Access { kind, path, ty: ty.clone(), out: None, span });
+    }
+
+    /// Collects the operations `f` emits instead of appending them.
+    fn list(&mut self, f: impl FnOnce(&mut Self)) -> Vec<AccessOp> {
+        let outer = std::mem::take(&mut self.ops);
+        f(self);
+        std::mem::replace(&mut self.ops, outer)
+    }
+
+    fn path(&self, place: &HirPlace) -> Path {
+        let (base, step) = match &place.kind {
+            HirPlaceKind::Local(id) => return Path::local(*id),
+            HirPlaceKind::Field { base, field_idx } => (base, Some(Step::Field(*field_idx))),
+            HirPlaceKind::TupleIndex { base, index } => (base, Some(Step::Tuple(*index))),
+            HirPlaceKind::Index { base, .. } => (base, Some(Step::Index)),
+            HirPlaceKind::DerefCapture(base) => (base, None),
+        };
+        let mut path = self.contents(base);
+        path.steps.extend(step);
+        path
+    }
+
+    /// The storage `place` gives access to: what it points at if it is a view, else itself.
+    fn contents(&self, place: &HirPlace) -> Path {
+        let mut path = self.path(place);
+        if is_fat_view(&place.ty) {
+            path.steps.push(Step::Deref);
+        }
+        path
+    }
+
+    /// Evaluates the index expressions inside `place`.
+    fn indices(&mut self, place: &'h HirPlace) {
+        match &place.kind {
+            HirPlaceKind::Local(_) => {}
+            HirPlaceKind::Field { base, .. }
+            | HirPlaceKind::TupleIndex { base, .. }
+            | HirPlaceKind::DerefCapture(base) => self.indices(base),
+            HirPlaceKind::Index { base, index } => {
+                self.indices(base);
+                self.expr(index);
+            }
+        }
+    }
+
+    /// Emits everything that runs when control leaves the scopes above `depth`.
+    fn cleanup(&mut self, depth: usize, keep: Option<Val>, err: ErrDefers, span: Span) {
+        let leaving = self.cleanups.split_off(depth);
+        for (i, c) in leaving.iter().enumerate().rev() {
+            match *c {
+                Cleanup::Local(local) => self.ops.push(AccessOp::End { local, span }),
+                Cleanup::Temps(from) => self.ops.push(AccessOp::EndTemps { from, keep }),
+                Cleanup::Defer(b) => self.deferred(b, &leaving[..i]),
+                Cleanup::ErrDefer(b) => match err {
+                    ErrDefers::Never => {}
+                    ErrDefers::Always => self.deferred(b, &leaving[..i]),
+                    ErrDefers::Maybe => {
+                        let ops = self.list(|s| s.deferred(b, &leaving[..i]));
+                        self.ops.push(AccessOp::Branch(vec![ops, Vec::new()]));
+                    }
+                },
+            }
+        }
+        self.cleanups.extend(leaving);
+    }
+
+    fn deferred(&mut self, b: &'h HirBlock, outer: &[Cleanup<'h>]) {
+        let depth = self.cleanups.len();
+        self.cleanups.extend(outer);
+        self.block(b);
+        self.cleanups.truncate(depth);
+    }
+
+    /// Runs `f`, then ends the temporaries it made.
+    fn statement<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let from = self.next_val;
+        self.cleanups.push(Cleanup::Temps(from));
+        let out = f(self);
+        self.cleanups.pop();
+        self.ops.push(AccessOp::EndTemps { from, keep: None });
+        out
+    }
+
+    fn block(&mut self, b: &'h HirBlock) -> Val {
+        let depth = self.cleanups.len();
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+        self.cleanups.push(Cleanup::Temps(self.next_val));
+        let (val, span) = match &b.tail {
+            Some(t) => (self.expr(t), t.span),
+            None => (self.new_val(), Span::new(0, 0)),
+        };
+        self.cleanup(depth, Some(val), ErrDefers::Never, span);
+        self.cleanups.truncate(depth);
+        val
+    }
+
+    fn stmt(&mut self, s: &'h HirStmt) {
+        match s {
+            HirStmt::Let { local_id, value } => {
+                let local = &self.locals[*local_id];
+                let by_ref = local.is_param_ptr
+                    && matches!(value.ty, Ty::Ptr(_))
+                    && !matches!(local.ty, Ty::Ptr(_));
+                self.statement(|s| {
+                    let val = s.expr(value);
+                    s.bind(*local_id, val, by_ref);
+                });
+                self.cleanups.push(Cleanup::Local(*local_id));
+            }
+            HirStmt::BindBorrow { local_id, place } => {
+                self.statement(|s| {
+                    s.indices(place);
+                    let val = s.reference(place, place.span);
+                    s.bind(*local_id, val, true);
+                });
+                self.cleanups.push(Cleanup::Local(*local_id));
+            }
+            HirStmt::Assign { target, op, value, .. } => self.statement(|s| {
+                let val = s.expr(value);
+                s.indices(target);
+                let path = s.path(target);
+                if *op != AssignOp::Assign {
+                    s.access(AccessKind::Read, path.clone(), &target.ty, target.span);
+                }
+                s.modify(path.clone(), &target.ty, target.span);
+                if *op == AssignOp::Assign {
+                    s.ops.push(AccessOp::Store { path, val });
+                }
+            }),
+            HirStmt::For { start, end, body, .. } => self.range_loop(start, end, body),
+            HirStmt::While { cond, body } => {
+                let ops = self.list(|s| {
+                    s.statement(|s| s.expr(cond));
+                    s.ops.push(AccessOp::Branch(vec![vec![AccessOp::Break], Vec::new()]));
+                    s.loop_body(body);
+                });
+                self.ops.push(AccessOp::Loop(ops));
+            }
+            HirStmt::Loop { body } => {
+                let ops = self.list(|s| s.loop_body(body));
+                self.ops.push(AccessOp::Loop(ops));
+            }
+            HirStmt::Defer(b) => self.cleanups.push(Cleanup::Defer(b)),
+            HirStmt::ErrDefer(b) => self.cleanups.push(Cleanup::ErrDefer(b)),
+            HirStmt::Expr(e) => {
+                self.statement(|s| s.expr(e));
+            }
+        }
+    }
+
+    fn bind(&mut self, local: usize, val: Val, by_ref: bool) {
+        self.ops.push(AccessOp::Bind { local, val, by_ref });
+    }
+
+    /// A pointer to `place`, which also reaches the views stored there.
+    fn reference(&mut self, place: &HirPlace, span: Span) -> Val {
+        let path = self.path(place);
+        let held = self.access(AccessKind::Read, path.clone(), &place.ty, span);
+        let ptr = self.borrow(path);
+        let out = self.new_val();
+        self.ops.push(AccessOp::Derive { out, from: vec![held, ptr], ty: None });
+        out
+    }
+
+    fn loop_body(&mut self, body: &'h HirBlock) {
+        self.loops.push(self.cleanups.len());
+        self.block(body);
+        self.loops.pop();
+    }
+
+    fn range_loop(&mut self, start: &'h HirExpr, end: &'h HirExpr, body: &'h HirBlock) {
+        self.statement(|s| {
+            s.expr(start);
+            s.expr(end);
+        });
+        let ops = self.list(|s| {
+            s.ops.push(AccessOp::Branch(vec![vec![AccessOp::Break], Vec::new()]));
+            s.loop_body(body);
+        });
+        self.ops.push(AccessOp::Loop(ops));
+    }
+
+    /// One arm of a branch whose result is `out`.
+    fn arm(&mut self, out: Val, f: impl FnOnce(&mut Self) -> Val) -> Vec<AccessOp> {
+        self.list(|s| {
+            let val = f(s);
+            s.ops.push(AccessOp::Derive { out, from: vec![val], ty: None });
+        })
+    }
+
+    fn bind_pattern(&mut self, pat: &HirPattern, value: Val, pointer: Option<Val>) {
+        let mut ids: Vec<usize> = Vec::new();
+        collect_bindings(pat, &mut ids);
+        for id in ids {
+            let ty = &self.locals[id].ty;
+            // A place is matched in place: non-`Copy` payloads are bound as pointers into it.
+            match pointer {
+                Some(ptr) if !(self.cx.is_copy)(ty) => self.bind(id, ptr, true),
+                _ => {
+                    let val = self.derive(vec![value], ty);
+                    self.bind(id, val, false);
+                }
+            }
+            self.cleanups.push(Cleanup::Local(id));
+        }
+    }
+
+    fn value_arg(&mut self, e: &'h HirExpr, conv: ParamConv) -> AccessArg {
+        let val = self.expr(e);
+        let by_pointer = conv == ParamConv::Let && e.ty.is_aggregate();
+        let ptr = by_pointer.then(|| {
+            let path = match &e.kind {
+                HirExprKind::Place(p) => self.path(p),
+                _ => Path { base: Base::Temp(val), steps: Vec::new() },
+            };
+            self.borrow(path)
+        });
+        AccessArg { conv, ty: e.ty.clone(), place: None, val, ptr, span: e.span }
+    }
+
+    fn call(&mut self, callee: Option<usize>, args: &'h [HirArg], ret: &Ty, span: Span) -> Val {
+        let mut list: Vec<AccessArg> = Vec::with_capacity(args.len());
+        for (i, a) in args.iter().enumerate() {
+            let arg = match a {
+                HirArg::Value(e) => {
+                    let conv = callee.map_or(ParamConv::Let, |f| (self.cx.param_conv)(f, i));
+                    self.value_arg(e, conv)
+                }
+                HirArg::Inout(p) => {
+                    self.indices(p);
+                    let path = self.path(p);
+                    // The address of an element is taken here, before the later arguments run.
+                    let ptr = path.steps.contains(&Step::Index).then(|| self.borrow(path.clone()));
+                    AccessArg {
+                        conv: ParamConv::Inout,
+                        ty: p.ty.clone(),
+                        place: Some(path),
+                        val: 0,
+                        ptr,
+                        span: p.span,
+                    }
+                }
+            };
+            list.push(arg);
+        }
+        for arg in &mut list {
+            if let Some(path) = &arg.place {
+                arg.val = self.access(AccessKind::Read, path.clone(), &arg.ty, arg.span);
+                if arg.ptr.is_none() {
+                    arg.ptr = Some(self.borrow(path.clone()));
+                }
+            }
+        }
+        self.finish_call(callee, list, ret, span)
+    }
+
+    fn finish_call(
+        &mut self,
+        callee: Option<usize>,
+        args: Vec<AccessArg>,
+        ret: &Ty,
+        span: Span,
+    ) -> Val {
+        let out = self.new_val();
+        self.ops.push(AccessOp::Call { callee, args, ret: ret.clone(), out, span });
+        out
+    }
+
+    fn in_place(
+        &mut self,
+        base: &'h HirExpr,
+        closure_id: usize,
+        closure: &'h HirExpr,
+        e: &HirExpr,
+    ) -> Val {
+        let base_val = self.expr(base);
+        let closure_val = self.expr(closure);
+        let out = self.new_val();
+        let container = container_place(base);
+        self.ops.push(AccessOp::InPlace {
+            container: container.map(|p| self.path(p)),
+            base: base_val,
+            base_ty: container.map_or(&base.ty, |p| &p.ty).clone(),
+            closure: closure_val,
+            closure_id,
+            ret: e.ty.clone(),
+            out,
+            span: e.span,
+        });
+        out
+    }
+
+    fn all(&mut self, es: &'h [HirExpr], ty: &Ty) -> Val {
+        let vals = es.iter().map(|e| self.expr(e)).collect();
+        self.derive(vals, ty)
+    }
+
+    fn expr(&mut self, e: &'h HirExpr) -> Val {
+        match &e.kind {
+            HirExprKind::IntLit(_)
+            | HirExprKind::U8Lit(_)
+            | HirExprKind::UsizeLit(_)
+            | HirExprKind::IntVal(_)
+            | HirExprKind::FloatLit(_)
+            | HirExprKind::BoolLit(_)
+            | HirExprKind::CharLit(_)
+            | HirExprKind::StrLit(_)
+            | HirExprKind::UnitLit
+            | HirExprKind::FnItemLit(_)
+            | HirExprKind::CFnPtr(_) => self.new_val(),
+            HirExprKind::Place(p) => {
+                self.indices(p);
+                self.access(AccessKind::Read, self.path(p), &e.ty, e.span)
+            }
+            HirExprKind::MoveLocal(id) => {
+                self.access(AccessKind::Consume, Path::local(*id), &e.ty, e.span)
+            }
+            HirExprKind::MoveField(p) => {
+                self.indices(p);
+                self.access(AccessKind::Consume, self.path(p), &e.ty, e.span)
+            }
+            HirExprKind::AddrOfLocal(id) => self.borrow(Path::local(*id)),
+            HirExprKind::ClosureLit { closure_id, fields } => {
+                let captures = fields.iter().map(|f| self.capture(f)).collect();
+                let out = self.new_val();
+                let id = *closure_id;
+                self.ops.push(AccessOp::Closure { id, captures, out, span: e.span });
+                out
+            }
+            HirExprKind::ArrayLit(fields)
+            | HirExprKind::TupleLit(fields)
+            | HirExprKind::StructLit { fields, .. }
+            | HirExprKind::EnumLit { fields, .. }
+            | HirExprKind::SimdOp { args: fields, .. } => self.all(fields, &e.ty),
+            HirExprKind::BoxClosure { closure_expr: x, .. }
+            | HirExprKind::ThreadSpawn { closure_expr: x, .. }
+            | HirExprKind::TupleIndex { base: x, .. }
+            | HirExprKind::ArrayFilled { value: x, .. }
+            | HirExprKind::Cast { expr: x, .. }
+            | HirExprKind::TryCast { expr: x, .. }
+            | HirExprKind::Unary { expr: x, .. } => {
+                let val = self.expr(x);
+                self.derive(vec![val], &e.ty)
+            }
+            HirExprKind::CallBoxedFn { callee, args } => {
+                let mut list = vec![self.value_arg(callee, ParamConv::Let)];
+                list.extend(args.iter().map(|a| self.value_arg(a, ParamConv::Let)));
+                self.finish_call(None, list, &e.ty, e.span)
+            }
+            HirExprKind::ScopeSpawn { scope_expr: x, closure_expr, .. }
+            | HirExprKind::TaskGroupSpawn { group_expr: x, closure_expr, .. } => {
+                self.expr(x);
+                let closure = self.value_arg(closure_expr, ParamConv::Sink);
+                self.finish_call(None, vec![closure], &e.ty, e.span)
+            }
+            HirExprKind::GuardWithMut { guard_expr: x, closure_id, closure_expr }
+            | HirExprKind::RcAccess { rc_expr: x, closure_id, closure_expr, .. }
+            | HirExprKind::AddrAccess { addr_expr: x, closure_id, closure_expr, .. } => {
+                self.in_place(x, *closure_id, closure_expr, e)
+            }
+            HirExprKind::ParFor { start, end, grain, env_fields, reduce_init, .. } => {
+                self.expr(start);
+                self.expr(end);
+                for x in [grain, reduce_init].into_iter().flatten() {
+                    self.expr(x);
+                }
+                let mut written = Vec::new();
+                for f in env_fields {
+                    let HirExprKind::AddrOfLocal(id) = &f.kind else {
+                        self.expr(f);
+                        continue;
+                    };
+                    let ty = &self.locals[*id].ty;
+                    self.access(AccessKind::Read, Path::local(*id), ty, e.span);
+                    if matches!(f.ty, Ty::CapturePtr { mutable: true, .. }) {
+                        written.push((*id, ty));
+                    }
+                }
+                for (id, ty) in written {
+                    self.modify(Path::local(id), ty, e.span);
+                }
+                self.new_val()
+            }
+            HirExprKind::VectorFor { start, end, body, .. } => {
+                self.range_loop(start, end, body);
+                self.new_val()
+            }
+            HirExprKind::Slice { base, start, end } => {
+                let held = self.expr(base);
+                let storage = match &base.kind {
+                    HirExprKind::Place(p) => Some(self.contents(p)),
+                    _ if is_fat_view(&base.ty) => None,
+                    _ => Some(Path { base: Base::Temp(held), steps: Vec::new() }),
+                };
+                let mut from = vec![held];
+                from.extend(storage.map(|p| self.borrow(p)));
+                let out = self.derive(from, &e.ty);
+                for bound in [start, end].into_iter().flatten() {
+                    self.expr(bound);
+                }
+                out
+            }
+            HirExprKind::Try { expr, err_variant, is_result, .. } => {
+                let val = self.expr(expr);
+                let on_err = self.list(|s| {
+                    let err_ty = match &expr.ty {
+                        Ty::Enum(id) if *is_result => {
+                            s.cx.enums[*id].variants[*err_variant].fields[0].1.clone()
+                        }
+                        _ => Ty::Unit,
+                    };
+                    let err = s.derive(vec![val], &err_ty);
+                    s.cleanup(0, Some(err), ErrDefers::Always, e.span);
+                    s.ops.push(AccessOp::Exit { val: Some(err), ty: err_ty, span: e.span });
+                });
+                self.ops.push(AccessOp::Branch(vec![on_err, Vec::new()]));
+                self.derive(vec![val], &e.ty)
+            }
+            HirExprKind::Call { callee, args } => match callee {
+                HirCallee::Fn(id) => self.call(Some(*id), args, &e.ty, e.span),
+                // Element pointers of `for x in slice`: they view what the slice views.
+                HirCallee::Builtin(
+                    Builtin::SliceRawPtr(_)
+                    | Builtin::SliceMutRawPtr(_)
+                    | Builtin::PtrOffsetUsize(_)
+                    | Builtin::PtrReadAt(_),
+                ) if let [HirArg::Value(ptr), rest @ ..] = args.as_slice() => {
+                    let val = self.expr(ptr);
+                    for a in rest {
+                        if let HirArg::Value(x) = a {
+                            self.expr(x);
+                        }
+                    }
+                    self.derive(vec![val], &e.ty)
+                }
+                _ => self.call(None, args, &e.ty, e.span),
+            },
+            HirExprKind::Binary { op, lhs, rhs } => {
+                let l = self.expr(lhs);
+                let r = if matches!(op, BinOp::And | BinOp::Or) {
+                    let out = self.new_val();
+                    let ops = self.arm(out, |s| s.expr(rhs));
+                    self.ops.push(AccessOp::Branch(vec![ops, Vec::new()]));
+                    out
+                } else {
+                    self.expr(rhs)
+                };
+                self.derive(vec![l, r], &e.ty)
+            }
+            HirExprKind::If { cond, then_block, else_branch } => {
+                self.expr(cond);
+                let out = self.new_val();
+                let then_ops = self.arm(out, |s| s.block(then_block));
+                let else_ops = match else_branch {
+                    Some(eb) => self.arm(out, |s| s.expr(eb)),
+                    None => Vec::new(),
+                };
+                self.ops.push(AccessOp::Branch(vec![then_ops, else_ops]));
+                out
+            }
+            HirExprKind::Match { scrutinee, arms } => {
+                let value = self.expr(scrutinee);
+                let pointer = match &scrutinee.kind {
+                    HirExprKind::Place(p) => Some(self.reference(p, scrutinee.span)),
+                    _ => None,
+                };
+                let out = self.new_val();
+                let mut lists = Vec::with_capacity(arms.len());
+                for a in arms {
+                    lists.push(self.arm(out, |s| {
+                        let depth = s.cleanups.len();
+                        s.bind_pattern(&a.pattern, value, pointer);
+                        let val = s.expr(&a.body);
+                        s.cleanup(depth, Some(val), ErrDefers::Never, a.body.span);
+                        s.cleanups.truncate(depth);
+                        val
+                    }));
+                }
+                self.ops.push(AccessOp::Branch(lists));
+                out
+            }
+            HirExprKind::Block(b) | HirExprKind::Relaxed(b) => self.block(b),
+            HirExprKind::Return { value, .. } => {
+                let (val, ty) = match value {
+                    Some(v) => (self.expr(v), v.ty.clone()),
+                    None => (self.new_val(), Ty::Unit),
+                };
+                self.cleanup(0, Some(val), ErrDefers::Maybe, e.span);
+                self.ops.push(AccessOp::Exit { val: Some(val), ty, span: e.span });
+                self.new_val()
+            }
+            HirExprKind::Break { .. } | HirExprKind::Continue { .. } => {
+                if let Some(&depth) = self.loops.last() {
+                    self.cleanup(depth, None, ErrDefers::Never, e.span);
+                    self.ops.push(match e.kind {
+                        HirExprKind::Break { .. } => AccessOp::Break,
+                        _ => AccessOp::Continue,
+                    });
+                }
+                self.new_val()
+            }
+            HirExprKind::SimdLoad { src, idx, .. } => {
+                self.expr(src);
+                self.expr(idx);
+                self.new_val()
+            }
+            HirExprKind::SimdStore { vec, dst_place, idx, elem, .. } => {
+                self.expr(vec);
+                self.indices(dst_place);
+                self.expr(idx);
+                let mut path = self.contents(dst_place);
+                path.steps.push(Step::Index);
+                self.modify(path, elem, e.span);
+                self.new_val()
+            }
+        }
+    }
+
+    fn capture(&mut self, f: &'h HirExpr) -> CaptureSource {
+        let Ty::CapturePtr { mutable, .. } = f.ty else {
+            return CaptureSource::Value(self.expr(f));
+        };
+        let path = match &f.kind {
+            HirExprKind::AddrOfLocal(id) => Path::local(*id),
+            // Passes on a pointer the enclosing closure captured.
+            HirExprKind::Place(p) => self.path(p),
+            _ => return CaptureSource::Value(self.expr(f)),
+        };
+        CaptureSource::Ref { path, mutable }
+    }
+}
+
+fn collect_bindings(pat: &HirPattern, out: &mut Vec<usize>) {
+    match pat {
+        HirPattern::Bind(id) => out.push(*id),
+        HirPattern::Variant { bindings, .. } => out.extend(bindings.iter().flatten()),
+        HirPattern::Tuple(pats) => pats.iter().for_each(|p| collect_bindings(p, out)),
+        HirPattern::Wildcard
+        | HirPattern::IntLit(_)
+        | HirPattern::BoolLit(_)
+        | HirPattern::CharLit(_) => {}
+    }
+}
+
+/// The container an in-place access reads its address from: the place itself, the pool passed to
+/// `__slot_addr`, or the `RegionBox` whose pointer field is read.
+pub fn container_place(base: &HirExpr) -> Option<&HirPlace> {
+    match &base.kind {
+        HirExprKind::Place(p) => Some(p),
+        HirExprKind::Call { args, .. } => match args.first()? {
+            HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. }) => Some(p),
+            _ => None,
+        },
+        _ => None,
+    }
+}

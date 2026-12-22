@@ -1,5 +1,6 @@
 //! Semantic analysis and typed HIR for KS-Lang.
 
+pub mod access;
 pub mod check;
 pub mod comptime;
 pub mod derive;

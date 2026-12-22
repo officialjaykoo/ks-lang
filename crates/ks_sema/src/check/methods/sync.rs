@@ -4,7 +4,7 @@ use crate::hir::*;
 
 use crate::check::modules::{TargetKey, PRELUDE_MOD};
 use crate::check::moves::try_expr_root_local;
-use crate::check::views::container_place;
+use crate::access::container_place;
 use crate::check::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {

@@ -5,6 +5,7 @@ mod exprs;
 mod fmt;
 mod intrinsics;
 mod items;
+mod loans;
 mod methods;
 mod modules;
 mod mono;
@@ -162,6 +163,8 @@ struct FnSig {
     ret_ty: Ty,
 }
 
+const PAR_KERNEL_BODY: usize = usize::MAX;
+
 struct FnChecker<'a, 'm> {
     mono: &'m mut MonoContext<'a>,
     mod_id: usize,
@@ -191,8 +194,9 @@ struct FnChecker<'a, 'm> {
     closure_ref_captures: HashMap<usize, Vec<moves::RefCapture>>,
     /// Values that a local holding a view (slice, iterator, `Str`) borrows from.
     view_roots: HashMap<moves::CaptureRoot, Vec<moves::CaptureRoot>>,
-    /// Closure nesting depth, which keeps local ids of nested bodies apart in `CaptureRoot`.
-    fn_level: usize,
+    /// Keeps local ids of nested bodies apart in `CaptureRoot`: 0 for a function,
+    /// `PAR_KERNEL_BODY` for a `par for` kernel, `closure_id + 1` for a closure.
+    body_id: usize,
     /// Virtual SoA element bindings from `for p in ps` / `ps.iter()` / `m.with_mut`:
     /// maps `local_id -> (list_place, idx_local, is_mut)`.
     soa_elem_bindings: HashMap<usize, (HirPlace, usize, bool)>,

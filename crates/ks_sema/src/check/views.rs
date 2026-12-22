@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ks_syntax::{AssignOp, BinOp, ParamConv, Span};
 
+use crate::access::{container_place, is_fat_view};
 use crate::hir::*;
 
 use super::moves::{CaptureRoot, RefCapture};
@@ -130,7 +131,7 @@ impl<'h> ViewFlow<'_, '_, '_, 'h> {
             return name.clone();
         }
         match root {
-            CaptureRoot::Local { level, id } if level == self.ck.fn_level => {
+            CaptureRoot::Local { body, id } if body == self.ck.body_id => {
                 self.ck.locals[id].name.clone()
             }
             _ => "_".into(),
@@ -192,8 +193,8 @@ impl<'h> ViewFlow<'_, '_, '_, 'h> {
     }
 
     fn is_by_ref(&self, root: CaptureRoot) -> bool {
-        matches!(root, CaptureRoot::Local { level, id }
-            if level == self.ck.fn_level && self.by_ref.contains(&id))
+        matches!(root, CaptureRoot::Local { body, id }
+            if body == self.ck.body_id && self.by_ref.contains(&id))
     }
 
     fn touches_view(&self, place: &HirPlace) -> bool {
@@ -789,22 +790,5 @@ fn has_index(place: &HirPlace) -> bool {
         HirPlaceKind::Field { base, .. }
         | HirPlaceKind::TupleIndex { base, .. }
         | HirPlaceKind::DerefCapture(base) => has_index(base),
-    }
-}
-
-fn is_fat_view(ty: &Ty) -> bool {
-    matches!(ty, Ty::Slice(_) | Ty::SliceMut(_) | Ty::Str)
-}
-
-/// The container an in-place access reads its address from: the place itself, the pool passed to
-/// `__slot_addr`, or the `RegionBox` whose pointer field is read.
-pub(super) fn container_place(base: &HirExpr) -> Option<&HirPlace> {
-    match &base.kind {
-        HirExprKind::Place(p) => Some(p),
-        HirExprKind::Call { args, .. } => match args.first()? {
-            HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. }) => Some(p),
-            _ => None,
-        },
-        _ => None,
     }
 }

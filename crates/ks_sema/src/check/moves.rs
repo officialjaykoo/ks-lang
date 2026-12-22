@@ -565,7 +565,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn local_root(&self, id: usize) -> CaptureRoot {
         CaptureRoot::Local {
-            level: self.fn_level,
+            body: self.body_id,
             id,
         }
     }
@@ -592,7 +592,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     fn is_root_locked(&self, root: CaptureRoot) -> bool {
         match root {
-            CaptureRoot::Local { level, id } if level == self.fn_level => self.borrow_locked[id] > 0,
+            CaptureRoot::Local { body, id } if body == self.body_id => self.borrow_locked[id] > 0,
             // Borrowing any captured value locks the whole environment (local 0).
             _ => {
                 self.borrow_locked.first().is_some_and(|n| *n > 0)
@@ -759,12 +759,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 }
 
 /// A value a closure can capture, named the same way in every nested closure body: a local of
-/// the function or closure at nesting depth `level`, or a value that closure owns in its own
+/// the function or closure body `body` (see `FnChecker::body_id`), or a value that closure owns in its own
 /// environment (a copied or moved capture).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum CaptureRoot {
-    Local { level: usize, id: usize },
-    EnvField { level: usize, field: usize },
+    Local { body: usize, id: usize },
+    EnvField { body: usize, field: usize },
 }
 
 /// One by-reference capture of a closure.

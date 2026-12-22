@@ -222,6 +222,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         // 4. Build the anonymous environment struct and field initializer expressions.
+        let closure_id = self.mono.closures.len();
         let mut env_fields: Vec<(String, Ty)> = Vec::new();
         let mut init_exprs: Vec<HirExpr> = Vec::new();
         let mut capture_map: HashMap<String, CaptureBinding> = HashMap::new();
@@ -248,7 +249,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 CaptureKind::LetCopy | CaptureKind::Move => {
                     let own = CaptureRoot::EnvField {
-                        level: self.fn_level + 1,
+                        body: closure_id + 1,
                         field: field_idx,
                     };
                     match self.view_roots.get(&src_root) {
@@ -477,7 +478,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             });
         }
 
-        let closure_id = self.mono.closures.len();
         let env_struct_id = self.mono.structs.len();
         let env_name = format!("__ClosureEnv_{closure_id}");
         self.mono.structs.push(HirStruct {
@@ -513,6 +513,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ret_ty: provisional_ret,
             is_non_escaping,
         });
+        self.mono.closure_captures.push(captures_by_field(&capture_map));
 
         // The body may call closures already in scope, so it needs their captures too.
         let child_ref_captures = self.closure_ref_captures.clone();
@@ -542,7 +543,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             capture_map,
             closure_ref_captures: child_ref_captures,
             view_roots: child_view_roots,
-            fn_level: self.fn_level + 1,
+            body_id: closure_id + 1,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };
@@ -858,6 +859,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             span,
         })
     }
+}
+
+fn captures_by_field(map: &HashMap<String, CaptureBinding>) -> Vec<(String, CaptureRoot)> {
+    let mut bindings: Vec<_> = map.iter().collect();
+    bindings.sort_by_key(|(_, cb)| cb.field_idx);
+    bindings.into_iter().map(|(name, cb)| (name.clone(), cb.root)).collect()
 }
 
 fn collect_free_vars_block(block: &Block, bound: &mut HashSet<String>, out: &mut Vec<String>) {

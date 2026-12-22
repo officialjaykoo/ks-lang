@@ -188,8 +188,8 @@ pub trait Io {
     fn print(self, s: Str)
     fn println(self, s: Str)
     fn write_file(self, path: Str, content: Str) -> Result[(), IoError]
-    fn read_file(self, path: Str) -> Result[Str, IoError]
-    fn read_line(self) -> Result[Str, IoError]
+    fn read_file(self, path: Str) -> Result[String, IoError]
+    fn read_line(self) -> Result[String, IoError]
     fn write_bytes(self, data: Slice[u8])
     fn args(self) -> List[String]
 }
@@ -203,6 +203,11 @@ fn __collect_args() -> List[String] {
         i += 1usize
     }
     out
+}
+
+// Takes over the buffer the read intrinsics allocate. `cap` is the size they allocated.
+fn __take_io_buf(raw: Str, cap: usize) -> List[u8] {
+    List[u8](ptr: __str_raw_ptr(raw), len: __str_len(raw), cap: cap)
 }
 
 pub type BlockingIo {
@@ -242,12 +247,18 @@ impl Io for BlockingIo {
         }
     }
 
-    fn read_file(self, path: Str) -> Result[Str, IoError] {
-        __io_read_file(path)
+    fn read_file(self, path: Str) -> Result[String, IoError] {
+        match __io_read_file(path) {
+            Ok(raw) => Ok(String(buf: __take_io_buf(raw, __str_len(raw) + 1usize))),
+            Err(e) => Err(e),
+        }
     }
 
-    fn read_line(self) -> Result[Str, IoError] {
-        __io_read_line()
+    fn read_line(self) -> Result[String, IoError] {
+        match __io_read_line() {
+            Ok(raw) => Ok(String(buf: __take_io_buf(raw, 4096usize))),
+            Err(e) => Err(e),
+        }
     }
 
     fn args(self) -> List[String] {
@@ -267,7 +278,7 @@ impl BlockingIo {
 
     pub fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError] {
         match __io_read_file(path) {
-            Ok(raw) => Ok(Bytes.from_slice(__slice_from_parts[u8](__str_ptr(raw), __str_len(raw)))),
+            Ok(raw) => Ok(Bytes(data: __take_io_buf(raw, __str_len(raw) + 1usize))),
             Err(e) => Err(e),
         }
     }

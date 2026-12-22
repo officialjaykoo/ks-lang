@@ -10,7 +10,7 @@ use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
 use self::analyze::DisjointWriteInfo;
-use super::{err, FnChecker, FnSig, SemaError};
+use super::{err, FnChecker, FnSig, SemaError, PAR_KERNEL_BODY};
 
 struct ParDomain {
     start_i64: HirExpr,
@@ -837,7 +837,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             capture_map: HashMap::new(),
             closure_ref_captures: HashMap::new(),
             view_roots: HashMap::new(),
-            fn_level: 0,
+            body_id: PAR_KERNEL_BODY,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
         };
@@ -1174,6 +1174,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             partial_drops: Vec::new(),
         };
         child.check_stale_views(&kernel_body)?;
+        child.check_loans(&hir_params, &kernel_body, span)?;
         let kernel_locals = child.locals;
         self.mono.functions[kernel_fn_id] = Some(HirFn {
             name: kernel_name,
