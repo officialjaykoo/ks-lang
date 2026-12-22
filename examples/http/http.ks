@@ -15,7 +15,7 @@
 //     }
 //
 // The design follows picohttpparser (Kazuho Oku and others, MIT or Perl licence): scan with SIMD for
-// the byte that ends a target or value, and look only for the end of the head when a request arrives
+// the byte that ends a name, target or value, and look only for the end of the head when a request arrives
 // in pieces. The accepted bytes are those of Rust's httparse (Sean McArthur and others, MIT). No code
 // is copied from either.
 //
@@ -34,6 +34,9 @@ pub type Request {
     minor_version: u8,
     /// The client wants to send another request on this connection.
     keep_alive: bool,
+    /// HTTP/1.1 requires exactly one `Host`; HTTP/1.0 may leave it out. A server has to answer 400
+    /// if this is false.
+    has_one_host: bool,
     /// Bytes up to the body.
     head_len: usize,
     content_length: usize,
@@ -81,17 +84,6 @@ pub fn find_header(headers: List[Header], name: Str) -> Option[Str] {
     None
 }
 
-/// HTTP/1.1 requires exactly one `Host`; HTTP/1.0 may leave it out.
-pub fn has_one_host(headers: List[Header], minor_version: u8) -> bool {
-    var hosts = 0usize
-    for h in headers.iter() {
-        if h.name.byte_len() == 4usize && is_same_name(h.name, "host") {
-            hosts += 1usize
-        }
-    }
-    hosts == 1usize || (hosts == 0usize && minor_version == 0u8)
-}
-
 /// Parses the request at the start of `buf`. `seen` is the length of `buf` at the last call that
 /// returned `Partial` for this request, and 0 at the first call. `headers` keeps its capacity: a
 /// request with more headers is an error.
@@ -129,9 +121,13 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
     if target_end == target_start || buf[target_end] != 32u8 {
         return Err(HttpError.BadTarget)
     }
-    let target = match text(buf[target_start..target_end], target_ascii) {
-        Some(s) => s,
-        None => return Err(HttpError.BadTarget),
+    let target = if target_ascii {
+        ascii(buf[target_start..target_end])
+    } else {
+        match text(buf[target_start..target_end]) {
+            Some(s) => s,
+            None => return Err(HttpError.BadTarget),
+        }
     }
     i = target_end + 1usize
 
@@ -158,6 +154,7 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
     }
 
     var length: Option[usize] = None
+    var hosts = 0usize
     var wants_close = false
     var wants_keep_alive = false
     loop {
@@ -175,7 +172,10 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
         // A line that starts with a space would continue the value before it. That is obsolete, and
         // servers that disagree about it can be tricked, so it fails here as a name.
         let name_start = i
-        i = skip_token(buf, i)
+        // The bytes that end a value cannot be in a name, so the search for the end of the line starts
+        // here as well: it does not have to wait for the end of the name.
+        let (line_stop, line_ascii) = skip_text(buf, name_start, 0x20u8, 9u8)
+        i = skip_token(buf, name_start)
         if i == n {
             return Ok(Parsed.Partial)
         }
@@ -189,7 +189,6 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
             i += 1usize
         }
         let value_start = i
-        let (line_stop, value_ascii) = skip_text(buf, i, 0x20u8, 9u8)
         i = line_stop
         if i == n {
             return Ok(Parsed.Partial)
@@ -201,9 +200,13 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
         while value_end > value_start && is_blank(buf[value_end - 1usize]) {
             value_end -= 1usize
         }
-        let value = match text(buf[value_start..value_end], value_ascii) {
-            Some(s) => s,
-            None => return Err(HttpError.BadHeaderValue),
+        let value = if line_ascii {
+            ascii(buf[value_start..value_end])
+        } else {
+            match text(buf[value_start..value_end]) {
+                Some(s) => s,
+                None => return Err(HttpError.BadHeaderValue),
+            }
         }
         match line_end(buf, i)? {
             Some(next) => { i = next },
@@ -216,10 +219,22 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
         headers.push(Header(name: name, value: value))
 
         match name.byte_len() {
+            4usize => {
+                if is_same_name(name, "host") {
+                    hosts += 1usize
+                }
+            },
             10usize => {
                 if is_same_name(name, "connection") {
-                    wants_close = wants_close || has_token(value, "close")
-                    wants_keep_alive = wants_keep_alive || has_token(value, "keep-alive")
+                    // Nearly always one of the two alone.
+                    if is_same_name(value, "keep-alive") {
+                        wants_keep_alive = true
+                    } else if is_same_name(value, "close") {
+                        wants_close = true
+                    } else {
+                        wants_close = wants_close || has_token(value, "close")
+                        wants_keep_alive = wants_keep_alive || has_token(value, "keep-alive")
+                    }
                 }
             },
             14usize => {
@@ -252,6 +267,7 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
         target: target,
         minor_version: minor_version,
         keep_alive: !wants_close && (minor_version == 1u8 || wants_keep_alive),
+        has_one_host: hosts == 1usize || (hosts == 0usize && minor_version == 0u8),
         head_len: i,
         content_length: match length { Some(len) => len, None => 0usize },
     )))
@@ -295,7 +311,27 @@ fn line_end(buf: Slice[u8], i: usize) -> Result[Option[usize], HttpError] {
 /// The first position from `start` on whose byte cannot be in a method or a header name: anything
 /// but letters, digits and ``!#$%&'*+-.^_`|~``.
 fn skip_token(buf: Slice[u8], start: usize) -> usize {
+    // A byte is allowed if the entry for its low four bits has the bit for its high four bits.
+    let by_low = Simd[u8, 16].from(
+        0xE8u8, 0xFCu8, 0xF8u8, 0xFCu8, 0xFCu8, 0xFCu8, 0xFCu8, 0xFCu8,
+        0xF8u8, 0xF8u8, 0xF4u8, 0x54u8, 0xD0u8, 0x54u8, 0xF4u8, 0x70u8,
+    )
+    let bit_of_high = Simd[u8, 16].from(
+        0x01u8, 0x02u8, 0x04u8, 0x08u8, 0x10u8, 0x20u8, 0x40u8, 0x80u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    )
+    let low_bits = Simd[u8, 16].splat(0x0Fu8)
+    let none = Simd[u8, 16].splat(0u8)
     var i = start
+    while i < buf.len() && buf.len() - i >= 16usize {
+        let v = Simd[u8, 16].load(buf, i)
+        let allowed = by_low.table_lookup_16(v & low_bits) & bit_of_high.table_lookup_16(v >> 4u8)
+        let stops = (allowed == none).to_bitmask()
+        if stops != 0u64 {
+            return i + stops.trailing_zeros().to_usize()
+        }
+        i += 16usize
+    }
     while i < buf.len() {
         let b = buf[i].to_u64()
         // One bit for each allowed byte below 64, and below 128.
@@ -311,30 +347,33 @@ fn skip_token(buf: Slice[u8], start: usize) -> usize {
 /// The first position from `start` on whose byte is not in `low..=0x7E`, not `extra` and below 0x80,
 /// and whether all bytes before it are ASCII.
 fn skip_text(buf: Slice[u8], start: usize, low: u8, extra: u8) -> (usize, bool) {
-    let lows = Simd[u8, 16].splat(low)
-    let span = Simd[u8, 16].splat(0x7Eu8 - low)
-    let extras = Simd[u8, 16].splat(extra)
-    var is_ascii = true
+    let lows = Simd[u8, 32].splat(low)
+    let deletes = Simd[u8, 32].splat(0x7Fu8)
+    let extras = Simd[u8, 32].splat(extra)
     var i = start
-    while i < buf.len() {
-        if i + 16usize <= buf.len() {
-            let v = unsafe { Simd[u8, 16].load_unchecked(buf, i) }
-            let stops = !(((v - lows) <= span) | (v == extras))
-            if !stops.any() {
-                i += 16usize
-                continue
-            }
-            i += stops.to_bitmask().trailing_zeros().to_usize()
+    // The bytes from 0x80 on, in any of the vectors.
+    var others = 0u64
+    while i < buf.len() && buf.len() - i >= 32usize {
+        let v = Simd[u8, 32].load(buf, i)
+        let stops = (((v < lows) & (v != extras)) | (v == deletes)).to_bitmask()
+        let high = (v > deletes).to_bitmask()
+        if stops != 0u64 {
+            others |= high & (stops - 1u64) & !stops
+            return (i + stops.trailing_zeros().to_usize(), others == 0u64)
         }
+        others |= high
+        i += 32usize
+    }
+    while i < buf.len() {
         let b = buf[i]
         if b >= 0x80u8 {
-            is_ascii = false
-        } else if (b < low || b > 0x7Eu8) && b != extra {
+            others = 1u64
+        } else if (b < low || b == 0x7Fu8) && b != extra {
             break
         }
         i += 1usize
     }
-    (i, is_ascii)
+    (i, others == 0u64)
 }
 
 fn ascii(bytes: Slice[u8]) -> Str {
@@ -343,10 +382,7 @@ fn ascii(bytes: Slice[u8]) -> Str {
 }
 
 /// `bytes` as text; `None` if they are not UTF-8.
-fn text(bytes: Slice[u8], is_ascii: bool) -> Option[Str] {
-    if is_ascii {
-        return Some(ascii(bytes))
-    }
+fn text(bytes: Slice[u8]) -> Option[Str] {
     match Str.try_from_utf8(bytes) {
         Ok(s) => Some(s),
         Err(_) => None,

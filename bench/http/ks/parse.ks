@@ -19,7 +19,7 @@ fn main() {
             match http.parse_request(input[at..], 0usize, &headers) {
                 Ok(http.Parsed.Head(req)) => {
                     let alive = if req.keep_alive { 1usize } else { 0usize }
-                    let host = if http.has_one_host(headers, req.minor_version) { 1usize } else { 0usize }
+                    let host = if req.has_one_host { 1usize } else { 0usize }
                     sum += req.total_len() + req.method.byte_len() + req.target.byte_len() + req.minor_version.to_usize() + alive + host
                     at += req.total_len()
                 },

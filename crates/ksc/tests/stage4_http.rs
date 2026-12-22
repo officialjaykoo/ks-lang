@@ -187,6 +187,66 @@ fn main() {
     ksc(&["run", "--count-allocs"], &file);
 }
 
+/// The scans read blocks of 16 and 32 bytes, and single bytes at the end of the buffer. Both must stop
+/// where a plain loop over the rules does, for every byte at every place in a block.
+#[test]
+fn scans_agree_with_the_rules_for_every_byte() {
+    let main = r#"
+fn is_token(b: u8) -> bool {
+    for t in "!#$%&'*+-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ^_`abcdefghijklmnopqrstuvwxyz|~".as_bytes() {
+        if b == t {
+            return true
+        }
+    }
+    false
+}
+
+fn check_scans(buf: Slice[u8], start: usize) {
+    var i = start
+    while i < buf.len() && is_token(buf[i]) {
+        i += 1usize
+    }
+    assert(skip_token(buf, start) == i)
+    let lows = [0x21u8, 0x20u8]
+    let extras = [0x21u8, 9u8]
+    for k in 0usize..2usize {
+        var ascii = true
+        i = start
+        while i < buf.len() && (buf[i] >= lows[k] || buf[i] == extras[k]) && buf[i] != 0x7Fu8 {
+            ascii = ascii && buf[i] < 0x80u8
+            i += 1usize
+        }
+        let (stop, is_ascii) = skip_text(buf, start, lows[k], extras[k])
+        assert(stop == i && is_ascii == ascii)
+    }
+}
+
+fn main() {
+    var buf = List[u8].filled(80usize, 97u8)
+    for b in 0usize..256usize {
+        for at in 0usize..70usize {
+            buf[at] = b.wrapping_to_u8()
+            check_scans(buf[..], 0usize)
+            check_scans(buf[..], 3usize)
+            check_scans(buf[..at + 1usize], 0usize)
+            check_scans(buf[..at], 0usize)
+            // Not ASCII, before the byte and after it.
+            let others = [at / 2usize, at + 5usize]
+            for other in others[..] {
+                let old = buf[other]
+                buf[other] = 0xC3u8
+                check_scans(buf[..], 0usize)
+                buf[other] = old
+            }
+            buf[at] = 97u8
+        }
+    }
+}
+"#;
+    let file = write_program("scans", main);
+    ksc(&["run"], &file);
+}
+
 #[test]
 fn malformed_requests_are_errors() {
     let tests = r#"
@@ -211,6 +271,8 @@ fn request_lines() {
 fn header_lines() {
     check("GET / HTTP/1.1\r\n: b\r\n\r\n", "BadHeaderName")
     check("GET / HTTP/1.1\r\nA : b\r\n\r\n", "BadHeaderName")
+    // The first fault counts, also when the end of the line is known before the name.
+    check("GET / HTTP/1.1\r\nA\u{1}: b\u{1}\r\n\r\n", "BadHeaderName")
     check("GET / HTTP/1.1\r\nA\r\n\r\n", "BadHeaderName")
     check("GET / HTTP/1.1\r\nA: b\r\n c\r\n\r\n", "BadHeaderName")
     check("GET / HTTP/1.1\r\nA: b\rc\r\n\r\n", "BadLineEnd")

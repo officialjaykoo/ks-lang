@@ -1,7 +1,7 @@
 # Parser benchmark, one thread on a P-core: `examples/http/http.ks` against `httparse`.
 # "rust" is httparse and the header loop of the Rust server, which does the same work as the KS side;
 # "raw" is httparse alone, which does less. Each round runs every command once, in rotating order.
-param([int]$Runs = 10, [int]$Warmup = 3, [int]$Mask = 0x03, [int]$ShortRounds = 500000, [int]$LongRounds = 50000)
+param([int]$Runs = 10, [int]$Warmup = 3, [int]$Mask = 0x03, [int]$ShortRounds = 500000, [int]$LongRounds = 100000)
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)

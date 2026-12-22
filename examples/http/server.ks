@@ -123,7 +123,7 @@ fn serve_connection(
                 },
                 Ok(http.Parsed.Head(req)) => {
                     needed = req.total_len()
-                    if !http.has_one_host(headers, req.minor_version) {
+                    if !req.has_one_host {
                         error = 400u16
                     } else if needed > buf.len() {
                         error = 413u16
