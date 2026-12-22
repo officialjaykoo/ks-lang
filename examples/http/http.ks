@@ -81,6 +81,17 @@ pub fn find_header(headers: List[Header], name: Str) -> Option[Str] {
     None
 }
 
+/// HTTP/1.1 requires exactly one `Host`; HTTP/1.0 may leave it out.
+pub fn has_one_host(headers: List[Header], minor_version: u8) -> bool {
+    var hosts = 0usize
+    for h in headers.iter() {
+        if h.name.byte_len() == 4usize && is_same_name(h.name, "host") {
+            hosts += 1usize
+        }
+    }
+    hosts == 1usize || (hosts == 0usize && minor_version == 0u8)
+}
+
 /// Parses the request at the start of `buf`. `seen` is the length of `buf` at the last call that
 /// returned `Partial` for this request, and 0 at the first call. `headers` keeps its capacity: a
 /// request with more headers is an error.

@@ -415,7 +415,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         })
     }
 
-    fn std_item(&self, ty: &Ty) -> Option<LangItem> {
+    pub(super) fn std_item(&self, ty: &Ty) -> Option<LangItem> {
         match ty {
             Ty::Struct(id) => self.mono.structs[*id].lang,
             _ => None,

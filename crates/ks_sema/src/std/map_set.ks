@@ -389,6 +389,65 @@ impl[K: Hash + Eq, V] Map[K, V] {
     }
 }
 
+// `get`, `has_key` and `remove` on a `Map[String, V]` take a `Str` as well, and `contains` and
+// `remove` on a `Set[String]`: the compiler then calls these. Only for `K = String`.
+impl[K, V] Map[K, V] {
+    /// The slot of `key`, or `cap` if there is none.
+    fn find_str(self, key: Str) -> usize {
+        if self.len == 0usize {
+            return self.cap
+        }
+        let keys = self.keys.cast[String]()
+        let h = key.hash()
+        let tag = __map_ctrl_tag(h)
+        let mask = (self.cap - 1usize).to_u64()
+        var pos = __bit_and_u64(h, mask).to_usize()
+        loop {
+            var m = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), tag)
+            while m != 0u32 {
+                let bit = __ctz_u32(m).to_usize()
+                let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
+                let slot_k = __ptr_read[String](keys, idx)
+                let eq = slot_k.as_str() == key
+                __mem_forget[String](move slot_k)
+                if eq {
+                    return idx
+                }
+                m = __bit_and_u64(m.to_u64(), (m - 1u32).to_u64()).wrapping_to_u32()
+            }
+            if __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0u8) != 0u32 {
+                return self.cap
+            }
+            pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
+        }
+        self.cap
+    }
+
+    fn get_str(self, key: Str) -> Option[__Lent[V]] {
+        let idx = self.find_str(key)
+        if idx == self.cap { None } else { Some(__lend[V](self.vals, idx)) }
+    }
+
+    fn has_key_str(self, key: Str) -> bool {
+        self.find_str(key) != self.cap
+    }
+
+    fn remove_str(inout self, key: Str) -> Option[V] {
+        let idx = self.find_str(key)
+        if idx == self.cap {
+            return None
+        }
+        __ptr_drop_in_place[K](self.keys, idx)
+        let old_v = __ptr_read[V](self.vals, idx)
+        __ptr_write[u8](self.ctrl, idx, 0x7Fu8)
+        if idx < 16usize {
+            __ptr_write[u8](self.ctrl, idx + self.cap, 0x7Fu8)
+        }
+        self.len -= 1usize
+        Some(old_v)
+    }
+}
+
 impl[K, V] Drop for Map[K, V] {
     fn drop(inout self) {
         if self.cap > 0usize {
@@ -476,6 +535,16 @@ impl[T: Hash + Eq] Set[T] {
 
     pub fn reserve(inout self, additional: usize) {
         self.inner.reserve(additional)
+    }
+}
+
+impl[T] Set[T] {
+    fn contains_str(self, val: Str) -> bool {
+        self.inner.has_key_str(val)
+    }
+
+    fn remove_str(inout self, val: Str) -> bool {
+        self.inner.remove_str(val).is_some()
     }
 }
 

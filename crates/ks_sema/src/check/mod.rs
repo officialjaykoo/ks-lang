@@ -150,6 +150,9 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0032", Some("use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`".into()))
     } else if msg.contains("requires a type annotation in KS-Lang") {
         ("E0039", Some("KS-Lang does not infer closure parameter types without an expected function type; write `fn(x: T) -> R => ...`".into()))
+    } else if msg.contains("type mismatch: expected") {
+        // Before the next line: the types of a mismatch can be `Box[fn(..)]`.
+        ("E0006", None)
     } else if msg.contains("closure") || msg.contains("Box[fn") {
         ("E0026", Some("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations".into()))
     } else if msg.contains("format string") || msg.contains("format placeholder") || msg.contains("format specifier") || msg.contains("format precision") || msg.contains("format argument") {

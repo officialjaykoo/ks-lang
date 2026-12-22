@@ -14,22 +14,43 @@ pub type Reply {
     len: usize,
 }
 
-/// Handlers by method and path. Filled once; then all workers read it at the same time, which is
-/// why a handler has to be `Sync`.
+type Route {
+    method: String,
+    handler: Box[fn(http.Request, SliceMut[u8]) -> Reply + Sync],
+}
+
+/// Handlers by path, and by method for each path. Filled once; then all workers read it at the same
+/// time, which is why a handler has to be `Sync`.
 pub type Router {
-    // The key is the start of the request line: `GET /path`.
-    routes: Map[String, Box[fn(http.Request, SliceMut[u8]) -> Reply + Sync]],
+    paths: Map[String, List[Route]],
 }
 
 impl Router {
     pub fn new() -> Router {
-        Router(routes: Map[String, Box[fn(http.Request, SliceMut[u8]) -> Reply + Sync]].new())
+        Router(paths: Map[String, List[Route]].new())
     }
 
     /// `handler` gets the request and the buffer for the body of its reply. The path has no `?`:
     /// the query is left out when a request is looked up.
     pub fn add(inout self, method: Str, path: Str, move handler: Box[fn(http.Request, SliceMut[u8]) -> Reply + Sync]) {
-        let _ = self.routes.insert(f"{method} {path}".to_string(), move handler)
+        var routes = match self.paths.remove(path) { Some(routes) => routes, None => List[Route].new() }
+        routes.push(Route(method: method.to_string(), handler: move handler))
+        let _ = self.paths.insert(path.to_string(), move routes)
+    }
+
+    /// The reply to `req`, with its body in `out`.
+    fn reply(self, req: http.Request, out: SliceMut[u8]) -> Reply {
+        match self.paths.get(without_query(req.target)) {
+            Some(routes) => {
+                for i in 0..routes.len() {
+                    if routes[i].method.as_str() == req.method {
+                        return routes[i].handler(req, out)
+                    }
+                }
+            },
+            None => {},
+        }
+        text(404u16, reason(404u16), out)
     }
 }
 
@@ -56,13 +77,12 @@ fn work(io: Io, listener: TcpListener, router: Router) -> Result[(), IoError] {
     var buf = List[u8].filled(buffer_len(), 0u8)
     var body = List[u8].filled(buffer_len(), 0u8)
     var headers = List[http.Header].with_capacity(max_headers())
-    var key = String.with_capacity(buffer_len())
     var out = Bytes.with_capacity(buffer_len() + 256usize)
     loop {
         match io.tcp_accept(listener) {
             Ok(stream) => {
                 // An error or a timeout ends this connection only.
-                let _ = serve_connection(io, stream, router, &buf, &body, &headers, &key, &out)
+                let _ = serve_connection(io, stream, router, &buf, &body, &headers, &out)
                 headers.clear()
             },
             Err(IoError.ConnectionReset) => {},
@@ -78,7 +98,6 @@ fn serve_connection(
     inout buf: List[u8],
     inout body: List[u8],
     inout headers: List[http.Header],
-    inout key: String,
     inout out: Bytes,
 ) -> Result[(), IoError] {
     io.tcp_set_nodelay(stream, true)?
@@ -104,19 +123,12 @@ fn serve_connection(
                 },
                 Ok(http.Parsed.Head(req)) => {
                     needed = req.total_len()
-                    if !has_one_host(headers, req.minor_version) {
+                    if !http.has_one_host(headers, req.minor_version) {
                         error = 400u16
                     } else if needed > buf.len() {
                         error = 413u16
                     } else if have - start >= needed {
-                        key.clear()
-                        key.push_str(req.method)
-                        key.push(' ')
-                        key.push_str(without_query(req.target))
-                        let reply = match router.routes.get(key) {
-                            Some(handler) => handler(req, body.as_slice_mut()),
-                            None => text(404u16, reason(404u16), body.as_slice_mut()),
-                        }
+                        let reply = router.reply(req, body.as_slice_mut())
                         keep_alive = req.keep_alive
                         write_head(&out, reply, req.minor_version, keep_alive)
                         if req.method != "HEAD" {
@@ -189,17 +201,6 @@ fn refuse(
         }
     }
     Ok(())
-}
-
-/// HTTP/1.1 requires exactly one `Host`; HTTP/1.0 may leave it out.
-fn has_one_host(headers: List[http.Header], minor_version: u8) -> bool {
-    var hosts = 0usize
-    for h in headers.iter() {
-        if h.name.byte_len() == 4usize && http.is_same_name(h.name, "host") {
-            hosts += 1usize
-        }
-    }
-    hosts == 1usize || (hosts == 0usize && minor_version == 0u8)
 }
 
 fn without_query(target: Str) -> Str {

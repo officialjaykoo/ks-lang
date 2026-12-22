@@ -2618,3 +2618,133 @@ fn main() {
 "##,
     );
 }
+
+/// A box that promises more goes where less is asked for, but not behind an `inout`.
+#[test]
+fn boxed_functions_may_promise_more() {
+    check_cases(
+        r##"
+=== bm_ok | 2,3,4,5,6,7,8,1
+type W { f: Box[fn(i64) -> i64] }
+fn mk() -> Box[fn(i64) -> i64 + Sendable + Sync] { Box.new(fn(x: i64) -> i64 => x + 1) }
+fn lose() -> Box[fn(i64) -> i64] { mk() }
+fn call(f: Box[fn(i64) -> i64], x: i64) -> i64 { f(x) }
+fn take(move f: Box[fn(i64) -> i64 + Sync], x: i64) -> i64 { f(x) }
+fn main() {
+    let io = BlockingIo.new()
+    let s = mk()
+    io.println(f"{call(s, 1)}")
+    io.println(f"{call(s, 2)}")
+    io.println(f"{take(mk(), 3)}")
+    let p: Box[fn(i64) -> i64] = s
+    io.println(f"{p(4)}")
+    var fs = List[Box[fn(i64) -> i64]].new()
+    fs.push(mk())
+    io.println(f"{fs[0usize](5)}")
+    let w = W(f: mk())
+    io.println(f"{w.f(6)}")
+    var g = lose()
+    g = mk()
+    io.println(f"{g(7)}")
+    let n = "text".to_string()
+    let h: Box[fn() -> usize + Sync] = Box.new(fn[move n]() -> usize => n.byte_len())
+    let q: Box[fn() -> usize] = if g(1) == 2 { h } else { Box.new(fn() -> usize => 0usize) }
+    assert(q() == 4usize)
+    io.println("1")
+}
+=== bm_moved | E0011
+fn main() {
+    let s: Box[fn() -> i64 + Sync] = Box.new(fn() -> i64 => 1)
+    let p: Box[fn() -> i64] = s
+    let n = s()
+}
+=== bm_more | E0006
+fn main() {
+    let s: Box[fn() -> i64] = Box.new(fn() -> i64 => 1)
+    let p: Box[fn() -> i64 + Sync] = s
+}
+=== bm_other | E0006
+fn main() {
+    let s: Box[fn() -> i64 + Sync] = Box.new(fn() -> i64 => 1)
+    let p: Box[fn() -> i64 + Sendable] = s
+}
+=== bm_inout | E0006
+fn set(inout f: Box[fn() -> i64]) { f = Box.new(fn() -> i64 => 2) }
+fn main() {
+    var s: Box[fn() -> i64 + Sync] = Box.new(fn() -> i64 => 1)
+    set(&s)
+}
+"##,
+    );
+}
+
+/// A `Map` or `Set` with `String` keys is searched by `Str`, without an allocation.
+#[test]
+fn string_keys_are_found_by_str() {
+    check_cases(
+        r##"
+=== ks_ok | 0,ok
+fn main() {
+    let io = BlockingIo.new()
+    var m = Map[String, i64].new()
+    var set = Set[String].new()
+    assert(m.get("a").is_none() && !m.has_key("a") && m.remove("a").is_none())
+    for i in 0..500 {
+        let _ = m.insert(f"key {i}".to_string(), i)
+        let _ = set.insert(f"key {i}".to_string())
+    }
+    let line = "GET key 77 key 499 key 500".to_string()
+    let owned = "key 5".to_string()
+    let n = alloc_count()
+    assert(m.get(line.as_str()[4..10]).unwrap() == 77)
+    assert(m.has_key(line.as_str()[11..18]) && !m.has_key(line.as_str()[19..26]))
+    assert(m.get(owned).unwrap() == 5 && m.has_key(owned) && m.get("").is_none())
+    assert(set.contains("key 1") && !set.contains("key"))
+    for i in 0..200 {
+        let s = line.as_str()[4..10]
+        assert(m.has_key(s) == (i == 0))
+        assert(m.remove(s).is_some() == (i == 0))
+        assert(set.remove(s) == (i == 0))
+    }
+    io.println(f"{alloc_count() - n}")
+    assert(m.len() == 499usize && set.len() == 499usize)
+    for i in 0..500 {
+        let k = f"key {i}".to_string()
+        assert(m.has_key(k.as_str()) == (i != 77))
+        assert(m.remove(k.as_str()).is_some() == (i != 77))
+    }
+    assert(m.is_empty())
+    let _ = m.insert("key 77".to_string(), 1)
+    var b = Map[String, String].new()
+    let _ = b.insert("k".to_string(), "ok".to_string())
+    var u = Map[String, u8].new()
+    let _ = u.insert("k".to_string(), 1u8)
+    assert(u.get("k").unwrap() == 1u8 && m.get("key 77").unwrap() == 1)
+    match b.get("k") { Some(v) => io.println(v.as_str()), None => {} }
+}
+=== ks_remove_view | E0010
+fn main() {
+    var m = Map[String, i64].new()
+    let _ = m.insert("a".to_string(), 1)
+    for k in m.keys() { let _ = m.remove(k.as_str()) }
+}
+=== ks_held | E0041
+fn main() {
+    var m = Map[String, String].new()
+    let v = m.get("a")
+    let _ = m.remove("a")
+    assert(v.is_none())
+}
+=== ks_other_key | E0006
+fn main() {
+    var m = Map[i64, i64].new()
+    let v = m.get("a")
+}
+=== ks_private | E0021
+fn main() {
+    var m = Map[i64, i64].new()
+    let v = m.get_str("a")
+}
+"##,
+    );
+}

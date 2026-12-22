@@ -1198,6 +1198,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                 }
             }
+            if let Some(by_str) = self.str_lookup(&recv_ty, &target_args, method, args)
+                && let Some((fid, true)) = self.mono.instantiate_inherent_method(
+                    PRELUDE_MOD,
+                    &tk,
+                    &recv_ty,
+                    target_args.clone(),
+                    by_str,
+                    Vec::new(),
+                    span,
+                )?
+            {
+                return self.check_instance_method(base, &recv_ty, method, fid, args, span);
+            }
             let method_type_args = if type_args.is_empty() {
                 self.infer_method_type_args(&recv_ty, method, args, expected, span)?.unwrap_or_default()
             } else {
@@ -1287,6 +1300,24 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         self.check_instance_method_prechecked(base, recv_ty, method, fid, args, HashMap::new(), span)
+    }
+
+    /// The std method that looks up a `String` key by the `Str` in `args`, if this is such a call.
+    /// Without it, the caller would have to allocate a `String` just to compare it.
+    fn str_lookup(&mut self, recv_ty: &Ty, target_args: &[Ty], method: &str, args: &[CallArg]) -> Option<&'static str> {
+        let by_str = match (self.std_item(recv_ty)?, method) {
+            (LangItem::Map, "get") => "get_str",
+            (LangItem::Map, "has_key") => "has_key_str",
+            (LangItem::Map | LangItem::Set, "remove") => "remove_str",
+            (LangItem::Set, "contains") => "contains_str",
+            _ => return None,
+        };
+        let ([arg], Some(key)) = (args, target_args.first()) else {
+            return None;
+        };
+        let finds = self.std_item(key) == Some(LangItem::String)
+            && self.peek_expr_type(&arg.expr).is_ok_and(|t| t == Ty::Str);
+        finds.then_some(by_str)
     }
 
     fn check_unsafe_method(&self, method: &str, fid: usize, span: Span) -> Result<(), SemaError> {

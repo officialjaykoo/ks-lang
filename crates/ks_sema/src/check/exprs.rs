@@ -27,7 +27,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if ends_here(&e) {
             return Ok(never_as(e, expected.cloned().unwrap_or(Ty::Unit)));
         }
-        Ok(self.call_place(expr, e))
+        let mut e = self.call_place(expr, e);
+        if let Some(want) = expected
+            && drops_marks(&e.ty, want)
+        {
+            // The same value; it only promises less.
+            e.ty = want.clone();
+        }
+        Ok(e)
     }
 
     fn check_expr_value(
@@ -1553,4 +1560,21 @@ fn never_as(mut call: HirExpr, ty: Ty) -> HirExpr {
     }
     let block = HirBlock { stmts, tail: None, ty: ty.clone(), partial_drops: Vec::new() };
     HirExpr { kind: HirExprKind::Block(block), ty, span }
+}
+
+/// True if `ty` is `want` with more marker traits, as `Box[fn() + Sync]` is for `Box[fn()]`.
+fn drops_marks(ty: &Ty, want: &Ty) -> bool {
+    match (ty, want) {
+        (
+            Ty::BoxedFn { params, ret, marks: has },
+            Ty::BoxedFn { params: want_params, ret: want_ret, marks },
+        ) => {
+            has != marks
+                && params == want_params
+                && ret == want_ret
+                && (has.sync || !marks.sync)
+                && (has.sendable || !marks.sendable)
+        }
+        _ => false,
+    }
 }
