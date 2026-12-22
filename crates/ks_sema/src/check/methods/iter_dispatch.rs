@@ -789,6 +789,24 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 ));
             }
+            if params.len() != param_tys.len() {
+                let mut e = err(format!("callable signature mismatch: this closure has {} parameter(s), but gets {}", params.len(), param_tys.len()), span);
+                e.code = "E0006";
+                e.hint = None;
+                return Err(e);
+            }
+            for (p, want) in params.iter().zip(param_tys) {
+                let Some(t) = &p.ty else { continue };
+                let (found, want) = (self.mono.resolve_type(self.mod_id, t, self.subst)?, self.mono.written_ty(want));
+                if found != want {
+                    let shown = |t: &Ty| t.display(&self.mono.structs, &self.mono.enums);
+                    let (found, want) = (shown(&found), shown(&want));
+                    let mut e = err(format!("type mismatch: closure parameter `{}` gets a `{want}`, not a `{found}`", p.name), p.span);
+                    e.code = "E0006";
+                    e.hint = Some(format!("write `{}: {want}`, or leave the type out", p.name));
+                    return Err(e);
+                }
+            }
             let exp = Ty::FnSig {
                 params: param_tys.to_vec(),
                 ret: Box::new(ret_ty.cloned().unwrap_or(Ty::Unit)),
@@ -805,7 +823,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 );
             }
-            return self.check_closure(captures, params, ret_ast.as_ref(), body, Some(&exp), span);
+            let e = self.check_closure(captures, params, ret_ast.as_ref(), body, Some(&exp), span)?;
+            self.verify_callable_matches(&e.ty, &exp, span)?;
+            return Ok(e);
         }
         let e = self.check_expr(expr, None)?;
         let e = self.consume_if_non_copy(e)?;
@@ -815,7 +835,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.callable_ret_ty(&e.ty, span).unwrap_or(Ty::Unit)
             })),
         };
-        self.verify_callable_matches(&e.ty, &exp, span)?;
+        self.verify_callable_matches(&e.ty, &exp, span).map_err(|mut e| {
+            if param_tys.iter().any(|t| self.mono.lent_part(t).is_some()) {
+                e.hint = Some("a part of this tuple stays in its container; pass a closure that hands over the parts, as in `fn(p) => f(p.0, p.1)`".into());
+            }
+            e
+        })?;
         Ok(e)
     }
 

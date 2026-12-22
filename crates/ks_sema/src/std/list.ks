@@ -216,6 +216,27 @@ impl[T] List[T] {
     }
 }
 
+// The element stays in the list: see `__Lent` in `iter.ks`.
+impl[T] List[T] {
+    pub fn get(self, idx: usize) -> Option[__Lent[T]] {
+        if idx >= self.len {
+            return None
+        }
+        Some(__lend[T](self.ptr, idx))
+    }
+
+    pub fn first(self) -> Option[__Lent[T]] {
+        self.get(0usize)
+    }
+
+    pub fn last(self) -> Option[__Lent[T]] {
+        if self.len == 0usize {
+            return None
+        }
+        self.get(self.len - 1usize)
+    }
+}
+
 impl[T: Copyable] List[T] {
     pub fn filled(len: usize, val: T) -> List[T] {
         if len == 0usize {
@@ -228,27 +249,6 @@ impl[T: Copyable] List[T] {
             i += 1usize
         }
         List[T](ptr: p, len: len, cap: len)
-    }
-
-    pub fn get(self, idx: usize) -> Option[T] {
-        if idx >= self.len {
-            return None
-        }
-        let v = __ptr_read[T](self.ptr, idx)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
-        Some(cloned)
-    }
-
-    pub fn first(self) -> Option[T] {
-        self.get(0usize)
-    }
-
-    pub fn last(self) -> Option[T] {
-        if self.len == 0usize {
-            return None
-        }
-        self.get(self.len - 1usize)
     }
 
     pub fn extend_from_slice(inout self, other: Slice[T]) {
@@ -275,17 +275,14 @@ impl[T: Copyable] List[T] {
     }
 }
 
-impl[T: Copyable] Index for List[T] {
+impl[T] Index for List[T] {
     type Idx = usize
-    type Output = T
-    fn index(self, idx: usize) -> T {
+    type Output = __Lent[T]
+    fn index(self, idx: usize) -> __Lent[T] {
         if idx >= self.len {
             __abort()
         }
-        let v = __ptr_read[T](self.ptr, idx)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
-        cloned
+        __lend[T](self.ptr, idx)
     }
 }
 

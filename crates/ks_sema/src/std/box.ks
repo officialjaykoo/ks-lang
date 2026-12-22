@@ -33,9 +33,9 @@ impl[T] Box[T] {
     }
 }
 
-impl[T: Copyable] Box[T] {
-    pub fn get(self) -> T {
-        self.value().copy()
+impl[T] Box[T] {
+    pub fn get(self) -> __Lent[T] {
+        __lend[T](self.ptr, 0usize)
     }
 }
 

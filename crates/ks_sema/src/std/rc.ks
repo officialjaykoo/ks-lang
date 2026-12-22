@@ -88,14 +88,13 @@ impl[T] Rc[T] {
     }
 }
 
-impl[T: Copyable] Rc[T] {
-    pub fn get(self) -> T {
-        let v = __ptr_read[T](__rc_val[T](self.ptr), 0usize)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
-        cloned
+impl[T] Rc[T] {
+    pub fn get(self) -> __Lent[T] {
+        __lend[T](__rc_val[T](self.ptr), 0usize)
     }
+}
 
+impl[T: Copyable] Rc[T] {
     fn __make_unique(inout self) {
         if __ptr_read[usize](self.ptr, 0usize) == 1usize && __ptr_read[usize](self.ptr, 1usize) == 1usize {
             return
@@ -314,14 +313,13 @@ impl[T] Arc[T] {
     }
 }
 
-impl[T: Copyable] Arc[T] {
-    pub fn get(self) -> T {
-        let v = __ptr_read[T](__rc_val[T](self.ptr), 0usize)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
-        cloned
+impl[T] Arc[T] {
+    pub fn get(self) -> __Lent[T] {
+        __lend[T](__rc_val[T](self.ptr), 0usize)
     }
+}
 
+impl[T: Copyable] Arc[T] {
     fn __make_unique(inout self) {
         if self.__is_unique() {
             return

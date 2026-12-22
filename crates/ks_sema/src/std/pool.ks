@@ -192,16 +192,12 @@ impl[T] Pool[T] {
     }
 }
 
-impl[T: Copyable] Pool[T] {
-    pub fn get(self, h: Handle[T]) -> Option[T] {
+impl[T] Pool[T] {
+    pub fn get(self, h: Handle[T]) -> Option[__Lent[T]] {
         if !self.is_alive(h) {
             return None
         }
-        let i = h.idx.to_usize()
-        let v = __ptr_read[T](self.data_ptr, i)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
-        Some(cloned)
+        Some(__lend[T](self.data_ptr, h.idx.to_usize()))
     }
 }
 

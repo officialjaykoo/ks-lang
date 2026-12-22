@@ -133,6 +133,8 @@ impl Region {
         RegionId[T](addr: p.addr())
     }
 
+    // A copy, not a place: `id` may belong to another region, whose `set` would change the place
+    // behind a view of this one. What a region holds has no `Drop`, so the copy allocates nothing.
     pub fn get[T: Copyable](self, id: RegionId[T]) -> T {
         if id.addr == 0usize {
             __abort()
@@ -205,8 +207,8 @@ impl[T] RegionBox[T] {
     }
 }
 
-impl[T: Copyable] RegionBox[T] {
-    pub fn get(self) -> T {
-        self.value().copy()
+impl[T] RegionBox[T] {
+    pub fn get(self) -> __Lent[T] {
+        __lend[T](self.ptr, 0usize)
     }
 }

@@ -358,8 +358,8 @@ impl[K: Hash + Eq, V] Map[K, V] {
     }
 }
 
-impl[K: Hash + Eq, V: Copyable] Map[K, V] {
-    pub fn get(self, key: K) -> Option[V] {
+impl[K: Hash + Eq, V] Map[K, V] {
+    pub fn get(self, key: K) -> Option[__Lent[V]] {
         if self.len == 0usize {
             return None
         }
@@ -376,10 +376,7 @@ impl[K: Hash + Eq, V: Copyable] Map[K, V] {
                 let eq = slot_k == key
                 __mem_forget[K](move slot_k)
                 if eq {
-                    let slot_v = __ptr_read[V](self.vals, idx)
-                    let cloned = slot_v.copy()
-                    __mem_forget[V](move slot_v)
-                    return Some(cloned)
+                    return Some(__lend[V](self.vals, idx))
                 }
                 m = __bit_and_u64(m.to_u64(), (m - 1u32).to_u64()).wrapping_to_u32()
             }

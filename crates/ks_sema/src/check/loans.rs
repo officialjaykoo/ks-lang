@@ -288,6 +288,8 @@ struct LoanCheck<'c, 'a, 'm> {
     closures: HashMap<usize, usize>,
     /// Closures whose body stores a view from elsewhere into their environment.
     keeps_views: HashSet<usize>,
+    /// Closures whose result can be a view of a value they own.
+    lends_captures: HashSet<usize>,
     kinds: RefCell<HashMap<Ty, Rc<Kinds>>>,
     /// Uses of captured values, while checking the body of a `par for`.
     log: Option<Vec<ParAccess>>,
@@ -366,6 +368,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             scopes: Vec::new(),
             closures: HashMap::new(),
             keeps_views: HashSet::new(),
+            lends_captures: HashSet::new(),
             kinds: RefCell::new(HashMap::new()),
             log,
             at: Span::new(0, 0),
@@ -1517,7 +1520,11 @@ impl<'c> LoanCheck<'c, '_, '_> {
         // Check the body once on its own, so a closure that never runs is checked too.
         let saved = self.st.clone();
         self.mark_params(body, &f.params[1..]);
-        self.run_body(body, &f.params)?;
+        let ret = self.run_body(body, &f.params)?;
+        let own = |l: &Loan| matches!(l.place.root, Root::Var(CaptureRoot::EnvField { body: b, .. }) if b == body);
+        if ret.keys().any(|l| own(l) && !l.place.steps.contains(&Step::Deref)) {
+            self.lends_captures.insert(id);
+        }
         if self.ck.mono.closures[id].holds_str {
             let field = |h: &Holder| matches!(h, Holder::Var(CaptureRoot::EnvField { body: b, .. }) if *b == body);
             if self.st.held.iter().any(|(h, loans)| field(h) && !loans.is_empty()) {
@@ -1545,6 +1552,15 @@ impl<'c> LoanCheck<'c, '_, '_> {
 
     /// The type of a boxed closure does not show the `Str`s in it, so they must be literals.
     fn box_closure(&self, id: usize, val: Val, span: Span) -> Result<(), SemaError> {
+        if self.lends_captures.contains(&id) {
+            // Nothing in the type of the box says that the result dies with it.
+            return Err(Self::error(
+                "E0026",
+                "escaping `Box[fn(..)]` closure cannot return a view of a value it captured with `move`".into(),
+                "return an owned value (`.copy()`), or call the closure without boxing it",
+                span,
+            ));
+        }
         if !self.ck.mono.closures[id].holds_str {
             return Ok(());
         }
@@ -1771,12 +1787,31 @@ impl<'c> LoanCheck<'c, '_, '_> {
         let kinds = self.kinds(ret);
         let exclusive = self.ck.is_exclusive(ret);
         // A place that can be changed never lies in an argument that is read-only.
-        let lends = |a: &AccessArg| {
-            !(kinds.place && exclusive) || a.place.is_some() || self.ck.is_exclusive(&a.ty)
+        // The std lends elements of the receiver only, never of a key or an index.
+        let from_receiver = self.ck.mono.holds_lent(ret) && callee.is_some_and(|f| self.ck.mono.fn_in_prelude(f));
+        let lends = |i: usize, a: &AccessArg| {
+            (!(kinds.place && exclusive) || a.place.is_some() || self.ck.is_exclusive(&a.ty))
+                && (!from_receiver || i == 0 || self.ck.mono.holds_lent(&a.ty))
         };
-        let lenders = args.iter().enumerate().filter(|(_, a)| lends(a));
+        let lenders = args.iter().enumerate().filter(|(i, a)| lends(*i, a));
         let mut out = self.lent_by(lenders, &kinds, exclusive);
         join_loans(&mut out, &returned);
+        // A closure that the callee takes and does not give back is dropped, with what it captured.
+        let (mut taken, mut kept) = (Vec::new(), Vec::new());
+        for a in args.iter().filter(|a| a.conv == ParamConv::Sink) {
+            self.closures_in(&a.ty, &mut HashSet::new(), &mut taken);
+        }
+        self.closures_in(ret, &mut HashSet::new(), &mut kept);
+        taken.retain(|id| !kept.contains(id));
+        for (loan, ended) in out.iter_mut().filter(|(_, ended)| ended.is_none()) {
+            if let Root::Var(CaptureRoot::EnvField { body, .. }) = loan.place.root
+                && taken.iter().any(|id| id + 1 == body)
+                && !loan.place.steps.contains(&Step::Deref)
+            {
+                let source = self.source_name(loan.place.root).into();
+                *ended = Some(Ended { source, how: How::Dropped, span });
+            }
+        }
         self.check_live(None, &out, span)?;
         Ok(out)
     }

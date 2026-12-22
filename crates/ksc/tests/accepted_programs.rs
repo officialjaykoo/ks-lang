@@ -1288,3 +1288,864 @@ fn main() {
 "##,
     );
 }
+
+/// `get`, `first`, `last`, `front`, `back` and `index` lend elements that are not `Copy`: no allocation, and
+/// the container stays borrowed.
+#[test]
+fn accessors_lend_their_elements() {
+    check_cases(
+        r##"
+=== get_free | a,bb,2,0
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    var m = Map[i64, String].new()
+    m.insert(1, "bb".to_string())
+    let n = alloc_count()
+    match xs.get(0usize) { Some(x) => io.println(x.as_str()), None => {} }
+    match m.get(1) { Some(x) => io.println(x.as_str()), None => {} }
+    let t = xs.last().unwrap().byte_len()
+    let u = xs.first().is_some()
+    let v = xs.get(9usize).is_none()
+    let k = alloc_count() - n
+    io.println(f"{t}")
+    io.println(f"{k}")
+}
+=== get_deque | a,bb,a,bb,0
+fn main() {
+    let io = BlockingIo.new()
+    var q = Deque[String].new()
+    q.push_back("bb".to_string())
+    q.push_front("a".to_string())
+    let n = alloc_count()
+    io.println(q.get(0usize).unwrap().as_str())
+    io.println(q.get(1usize).unwrap().as_str())
+    io.println(f"{q.front().unwrap()}")
+    io.println(f"{q.back().unwrap()}")
+    io.println(f"{alloc_count() - n}")
+}
+=== get_mutelem | 3,x,0
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    var xs = mk()
+    let n = alloc_count()
+    var t = 0usize
+    for e in xs.iter_mut() { t += e.get().byte_len() }
+    io.println(f"{t}")
+    let k = alloc_count() - n
+    for e in xs.iter_mut() { e.set("x".to_string()) }
+    io.println(xs[0].as_str())
+    io.println(f"{k}")
+}
+=== get_handles | 12345,0
+fn main() {
+    let io = BlockingIo.new()
+    let b = Box.new("1".to_string())
+    let r = Rc.new("2".to_string())
+    let a = Arc.new("3".to_string())
+    var p = Pool[String].new()
+    let h = p.insert("4".to_string())
+    region g {
+        let rb = g.alloc(5)
+        let n = alloc_count()
+        io.print(b.get().as_str())
+        io.print(r.get().as_str())
+        io.print(a.get().as_str())
+        io.print(p.get(h).unwrap().as_str())
+        io.println(f"{rb.get()}")
+        io.println(f"{alloc_count() - n}")
+    }
+}
+=== get_bind | bb
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let o = xs.get(1usize)
+    match o { Some(s) => io.println(s.as_str()), None => {} }
+}
+=== get_own | E0011
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let xs = mk()
+    let s = xs.get(1usize).unwrap()
+}
+=== get_own2 | E0011
+fn main() {
+    var m = Map[i64, String].new()
+    let s = match m.get(1) { Some(x) => x, None => String.new() }
+}
+=== get_own3 | E0011
+fn main() {
+    let b = Box.new("1".to_string())
+    let s = b.get()
+}
+=== get_own4 | E0011
+fn f(xs: List[String]) -> String { xs.first().unwrap() }
+fn main() { }
+=== get_or | E0006
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let xs = mk()
+    let s = xs.get(1usize).unwrap_or(String.new())
+}
+=== get_anno | E0006
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let xs = mk()
+    let s: Option[String] = xs.get(1usize)
+}
+=== get_ret | E0006
+fn f(xs: List[String]) -> Option[String] { xs.get(0usize) }
+fn main() { }
+=== get_copy | bb,1
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let n = alloc_count()
+    let s = xs.get(1usize).unwrap().copy()
+    let k = alloc_count() - n
+    io.println(s.as_str())
+    io.println(f"{k}")
+}
+=== get_stale | E0041
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    var xs = mk()
+    let o = xs.get(0usize)
+    xs.push("b".to_string())
+    match o { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== get_stale_map | E0041
+fn main() {
+    let io = BlockingIo.new()
+    var m = Map[i64, String].new()
+    let o = m.get(1)
+    m.insert(2, "b".to_string())
+    match o { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== get_stale_drop | E0041
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    var xs = mk()
+    let o = xs.get(0usize)
+    let ys = xs
+    match o { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== get_stale_mutelem | E0041
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    var xs = mk()
+    for e in xs.iter_mut() {
+        let s = e.get().as_str()
+        e.set("x".to_string())
+        io.println(s)
+    }
+}
+=== get_stale_rc | E0041
+fn main() {
+    let io = BlockingIo.new()
+    var r = Rc.new("2".to_string())
+    let s = r.get().as_str()
+    r = Rc.new("3".to_string())
+    io.println(s)
+}
+=== get_stale_pool | E0041
+fn main() {
+    let io = BlockingIo.new()
+    var p = Pool[String].new()
+    let h = p.insert("4".to_string())
+    let o = p.get(h)
+    let _ = p.remove(h)
+    match o { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== get_stale_region | E0041
+type Q { a: Array[i64, 4], k: i64 }
+fn main() {
+    let io = BlockingIo.new()
+    region g {
+        var b = g.alloc(Q(a: [1, 2, 3, 4], k: 1))
+        var c = b
+        let s = b.get().a[0..2]
+        c.set(Q(a: [5, 2, 3, 4], k: 1))
+        io.println(f"{s[0]}")
+    }
+}
+=== get_region_two | 1
+@derive(Copyable)
+type Q { a: Array[i64, 4], k: i64 }
+fn main() {
+    let io = BlockingIo.new()
+    region g {
+        region h {
+            let id = h.alloc_id(Q(a: [1, 2, 3, 4], k: 1))
+            let q = g.get(id)
+            let s = q.a[0..2]
+            h.set(id, Q(a: [5, 2, 3, 4], k: 1))
+            io.println(f"{s[0]}")
+        }
+    }
+}
+=== get_stale_temp | E0041
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let s = mk().get(0usize)
+    match s { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== get_temp | 1
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    io.println(f"{mk().get(0usize).unwrap().byte_len()}")
+}
+=== get_try | 1,true
+type W { name: String, n: i64 }
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn f(xs: List[String]) -> Option[usize] { Some(xs.get(0usize)?.byte_len()) }
+fn g(xs: List[W]) -> Option[i64] { Some(xs.get(0usize)?.n) }
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    io.println(f"{f(xs).unwrap()}")
+    io.println(f"{g(List[W].new()).is_none()}")
+}
+=== get_try_own | E0011
+fn f(xs: List[String]) -> Option[usize] {
+    let s = xs.get(0usize)?
+    Some(s.byte_len())
+}
+fn main() { }
+=== get_dbg | Some("a"),Some(a),None
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    io.println(f"{xs.get(0usize):?}".to_string().as_str())
+    io.println(f"{xs.get(0usize)}".to_string().as_str())
+    io.println(f"{xs.get(5usize)}".to_string().as_str())
+}
+=== get_field | a,3
+type W { name: String, n: i64 }
+fn main() {
+    let io = BlockingIo.new()
+    var ws = List[W].new()
+    ws.push(W(name: "a".to_string(), n: 3))
+    io.println(ws.get(0usize).unwrap().name.as_str())
+    io.println(f"{ws.first().unwrap().n}")
+}
+=== get_gen | a
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn first_of[T: Show](xs: List[T]) -> String { f"{xs.get(0usize).unwrap()}".to_string() }
+fn main() {
+    let io = BlockingIo.new()
+    io.println(first_of(mk()).as_str())
+}
+=== get_gen_own | E0011
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn first_of[T: Copyable](xs: List[T]) -> T { xs.get(0usize).unwrap() }
+fn main() { let s = first_of(mk()) }
+=== get_nested | 7
+fn main() {
+    let io = BlockingIo.new()
+    var m = Map[i64, List[i64]].new()
+    var l = List[i64].new()
+    l.push(7)
+    m.insert(1, move l)
+    io.println(f"{m.get(1).unwrap()[0]}")
+}
+=== key_view | v,v
+fn main() {
+    let io = BlockingIo.new()
+    var m = Map[Str, String].new()
+    m.insert("k", "v".to_string())
+    var o = m.get("k")
+    { let t = "k".to_string()
+      o = m.get(t.as_str()) }
+    match o { Some(x) => io.println(x.as_str()), None => {} }
+    let e = "z".to_string()
+    let f = "q".to_string()
+    var m2 = Map[String, String].new()
+    m2.insert("k".to_string(), "v".to_string())
+    io.println(m2.get("k".to_string()).unwrap().as_str())
+}
+=== or_lent | a
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    match xs.first() { Some(d) => io.println(xs.get(9usize).unwrap_or(d).as_str()), None => {} }
+}
+=== or_lent_stale | E0041
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    var ys = mk()
+    let d = ys.first()
+    let e = match d { Some(x) => Some(xs.get(9usize).unwrap_or(x).as_str()), None => None }
+    ys.clear()
+    io.println(e.unwrap())
+}
+=== idx_deque_temp | a,0
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn q() -> Deque[String] {
+    var q = Deque[String].new()
+    q.push_back("a".to_string())
+    q
+}
+fn main() {
+    let io = BlockingIo.new()
+    io.println(q()[0].as_str())
+    let r = q()
+    let xs = mk()
+    let n = alloc_count()
+    let t = xs.index(0usize).byte_len() + r.index(0usize).byte_len()
+    io.println(f"{alloc_count() - n}")
+}
+=== idx_own | E0011
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() { let xs = mk()
+    let s = xs.index(0usize) }
+=== idx_deque_own | E0011
+fn q() -> Deque[String] { Deque[String].new() }
+fn main() { let s = q()[0] }
+=== soa_get2 | E00
+@soa type P { a: i64, b: i64 }
+fn main() {
+    var ps = List[P].new()
+    ps.push(P(a: 1, b: 2))
+    ps.push(P(a: 3, b: 4))
+    let io = BlockingIo.new()
+    io.println(f"{ps.get(1usize).unwrap().b}")
+    io.println(f"{ps.first().unwrap().a}")
+    io.println(f"{ps.get(9usize).is_none()}")
+}
+"##,
+    );
+}
+
+/// A closure over a tuple with a lent element may name the type of the tuple; a wrong type is an error at
+/// the closure.
+#[test]
+fn closure_parameters_over_lent_elements_can_be_annotated() {
+    check_cases(
+        r##"
+=== cl_tuple | 1,1,0,2
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let n = alloc_count()
+    let a = xs.iter().enumerate().filter(fn(p: (usize, String)) => p.0 == 1usize && p.1.byte_len() == 2usize).count()
+    let b = xs.iter().enumerate().map(fn(p: (usize, String)) -> usize => p.0 * p.1.byte_len()).any(fn(x: usize) => x == 2usize)
+    let k = alloc_count() - n
+    io.println(f"{a}")
+    io.println(f"{if b { 1 } else { 0 }}")
+    io.println(f"{k}")
+    let c = xs.iter().zip(xs.iter()).fold(0, fn(acc: i64, p: (String, String)) => { if p.0 == p.1 { acc + 1 } else { acc } })
+    io.println(f"{c}")
+}
+=== cl_wrong | E0006
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let xs = mk()
+    let a = xs.iter().enumerate().filter(fn(p: (i64, String)) => true).count()
+}
+=== cl_wrong2 | E0006
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let xs = mk()
+    let a = xs.iter().filter(fn(p: i64) => true).count()
+}
+=== cl_wrong3 | E0006
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let xs = mk()
+    let a = xs.iter().filter(fn(p) -> i64 => 1).count()
+}
+=== cl_wrong4 | E00
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let xs = mk()
+    let a = xs.iter().filter(fn(p: String, q: i64) => true).count()
+}
+=== cl_fn | E0006
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn long(p: (usize, String)) -> bool { true }
+fn main() {
+    let xs = mk()
+    let a = xs.iter().enumerate().filter(long).count()
+}
+=== cl_own | E0011
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let xs = mk()
+    let a = xs.iter().enumerate().map(fn(p: (usize, String)) -> String => p.1).count()
+}
+"##,
+    );
+}
+
+/// A tuple with a lent element prints whole, without allocating.
+#[test]
+fn tuples_with_lent_elements_print() {
+    check_cases(
+        r##"
+=== pr_tuple | (0, a),(1, bb),(0, "a"),(1, "bb"),0
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let n = alloc_count()
+    for p in xs.iter().enumerate() { io.println(f"{p}") }
+    for p in xs.iter().enumerate() { io.println(f"{p:?}") }
+    io.println(f"{alloc_count() - n}")
+}
+=== pr_nested | (a, (0, a)),(a: 1),(0, a)      |
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    for p in xs.iter().zip(xs.iter().enumerate()).take(1usize) { io.println(f"{p}") }
+    var m = Map[String, i64].new()
+    m.insert("a".to_string(), 1)
+    for (k, v) in m.iter() { io.println(f"({k}: {v})") }
+    for p in xs.iter().enumerate().take(1usize) { io.println(f"{p:<12}|".to_string().as_str()) }
+}
+=== pr_string | (0, a),(0, a)
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    for p in xs.iter().enumerate().take(1usize) {
+        io.println(f"{p}".to_string().as_str())
+        var b = String.new()
+        p.show(&b)
+        io.println(b.as_str())
+    }
+}
+=== pr_struct | E00
+type W { name: String, n: i64 }
+fn main() {
+    let io = BlockingIo.new()
+    let ws = List[W].new()
+    for p in ws.iter().enumerate() { io.println(f"{p}") }
+}
+=== pr_find | (1, bb)
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    io.println(f"{xs.iter().enumerate().find(fn(p) => p.0 == 1usize).unwrap()}")
+}
+"##,
+    );
+}
+
+/// Lent elements in closures, threads and calls that change the container.
+#[test]
+fn lent_elements_follow_the_borrow_rules() {
+    check_cases(
+        r##"
+=== acc_stale | E0041
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    var xs = mk()
+    let f = fn(i: usize) => xs.get(i)
+    let o = f(0usize)
+    xs.clear()
+    match o { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== acc_ok | a
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let f = fn(i: usize) => xs.get(i)
+    match f(0usize) { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== acc_mapmut | kv,0
+fn main() {
+    let io = BlockingIo.new()
+    var m = Map[String, String].new()
+    m.insert("k".to_string(), "v".to_string())
+    let n = alloc_count()
+    for (k, v) in m.iter_mut() { io.println(f"{k}{v.get()}") }
+    io.println(f"{alloc_count() - n}")
+}
+=== acc_twice | a,1
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let o = xs.get(0usize)
+    match o { Some(x) => io.println(x.as_str()), None => {} }
+    match o { Some(x) => io.println(f"{x.byte_len()}"), None => {} }
+}
+=== acc_mutarg | E0010
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn app(inout xs: List[String], s: String) { xs.push(s.copy()) }
+fn main() {
+    var xs = mk()
+    app(&xs, xs.get(0usize).unwrap())
+}
+=== acc_mutate | E0008
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    var xs = mk()
+    xs.get(0usize).unwrap().push('c')
+}
+=== acc_scope | 1
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    thread_scope(fn(s) {
+        s.spawn(fn() { io.println(f"{xs.get(0usize).unwrap().byte_len()}") })
+    })
+}
+=== acc_print | a,a,0
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let b = Rc.new("a".to_string())
+    let n = alloc_count()
+    io.println(f"{b.get()}")
+    match xs.get(0usize) { Some(x) => { let p = fn() { io.println(f"{x}") }
+        p() } None => {} }
+    io.println(f"{alloc_count() - n}")
+}
+"##,
+    );
+}
+
+/// A view of a value that a closure owns dies with the closure, also when the closure is boxed or given away.
+#[test]
+fn closures_do_not_leak_views_of_their_captures() {
+    check_cases(
+        r##"
+=== own_view1 | E0026
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    var f = Box.new(fn[move xs](i: usize) => xs.get(i))
+    let o = f(0usize)
+    let g = f
+    match o { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== own_view3 | E0026
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let o = { let f = Box.new(fn[move xs]() => xs[0].as_str())
+        f() }
+    io.println(o)
+}
+=== own_view5 | E0041
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let o = { let f = fn[move xs](i: usize) => xs.get(i)
+        f(0usize) }
+    match o { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== own_view6 | E0041
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let ys = mk()
+    let o = xs.iter().map(fn[move ys](x) => ys[0].as_str()).find(fn(x) => true)
+    match o { Some(x) => io.println(x), None => {} }
+}
+=== own_view7 | E0026
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let ys = mk()
+    let b = Box.new(fn[move ys](x: String) => ys[0].as_str())
+    let o = xs.iter().map(b).find(fn(x) => true)
+    match o { Some(x) => io.println(x), None => {} }
+}
+=== own_view8 | hi,a
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    var fs = List[Box[fn() -> Str]].new()
+    fs.push(Box.new(fn() -> Str => "hi"))
+    let s = fs[0usize]()
+    io.println(s)
+    let xs = mk()
+    let g = fn[move xs](i: usize) => xs.get(i)
+    match g(0usize) { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== own_view9 | E0026
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    var fs = List[Box[fn() -> Str]].new()
+    fs.push(Box.new(fn[move xs]() -> Str => xs[0].as_str()))
+    let s = fs[0usize]()
+    fs.clear()
+    io.println(s)
+}
+=== own_view10 | a,2,bb
+fn mk() -> List[String] {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = mk()
+    let ys = mk()
+    match xs.iter().filter(fn[move ys](x) => ys.len() > 1usize).find(fn(x) => true) { Some(x) => io.println(x.as_str()), None => {} }
+    let zs = mk()
+    let f = Box.new(fn[move zs](i: usize) -> usize => zs.get(i).unwrap().byte_len())
+    io.println(f"{f(1usize)}")
+    let g = Box.new(fn[move xs]() -> String => xs[1].copy())
+    io.println(g().as_str())
+}
+"##,
+    );
+}

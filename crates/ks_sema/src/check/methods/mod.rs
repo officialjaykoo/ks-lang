@@ -638,6 +638,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 | Ty::Unit
                                 | Ty::Ptr(_)
                                 | Ty::CFn { .. }
+                                | Ty::CapturePtr { .. }
                                 | Ty::Simd { .. }
                                 | Ty::Mask { .. }
                         )

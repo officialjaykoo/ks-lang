@@ -217,6 +217,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
         out: &mut Vec<HirStmt>,
     ) -> Result<(), SemaError> {
+        let val = lent_value(val);
         let ty = val.ty.clone();
         let shown = |c: &Self| ty.display(&c.mono.structs, &c.mono.enums);
         let value = |kind, ty| HirExpr { kind, ty, span };
@@ -699,6 +700,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
         out: &mut Vec<HirStmt>,
     ) -> Result<(), SemaError> {
+        let val = lent_value(val);
         let val_ty = val.ty.clone();
         if let Ty::Tuple(elems) = val_ty {
             let tmp_place = match val.kind {
@@ -774,6 +776,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             span,
         }));
         Ok(())
+    }
+}
+
+/// The element itself for a part of a tuple that points at a lent element.
+fn lent_value(val: HirExpr) -> HirExpr {
+    match (val.kind, val.ty) {
+        (HirExprKind::Place(ptr), Ty::CapturePtr { ty, .. }) => {
+            let place = HirPlace { kind: HirPlaceKind::DerefCapture(Box::new(ptr)), ty: (*ty).clone(), span: val.span };
+            HirExpr { kind: HirExprKind::Place(place), ty: *ty, span: val.span }
+        }
+        (kind, ty) => HirExpr { kind, ty, span: val.span },
     }
 }
 

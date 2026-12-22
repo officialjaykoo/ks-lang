@@ -75,7 +75,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut param_tys = Vec::with_capacity(params.len());
         for (i, p) in params.iter().enumerate() {
             let pty = if let Some(t) = &p.ty {
-                self.mono.resolve_type(self.mod_id, t, self.subst)?
+                let written = self.mono.resolve_type(self.mod_id, t, self.subst)?;
+                match exp_params.get(i) {
+                    Some(ep) if self.mono.written_ty(ep) == written => ep.clone(),
+                    _ => written,
+                }
             } else if let Some(ep) = exp_params.get(i) {
                 ep.clone()
             } else {

@@ -104,6 +104,15 @@ impl<'a> MonoContext<'a> {
             ));
         }
 
+        if matches!(method_name, "get" | "first" | "last") {
+            let mut e = err(
+                format!("`@soa` `List[{elem_name}]` stores each field in a separate array and cannot lend a whole element via `.{method_name}()`"),
+                span,
+            );
+            e.hint = Some("compare the index with `.len()` and read the fields in place: `ps[i].field`".into());
+            return Err(e);
+        }
+
         let has_self = !matches!(method_name, "new" | "with_capacity");
         let inst_key_name = format!("__soa_List__{method_name}");
         let key = (PRELUDE_MOD, inst_key_name.clone(), vec![Ty::Struct(elem_sid)]);

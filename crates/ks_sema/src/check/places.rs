@@ -96,7 +96,9 @@ impl FnChecker<'_, '_> {
         };
         let name = match (&expr.kind, &e.kind) {
             (ExprKind::Call { callee: name, .. }, HirExprKind::Call { .. })
-            | (ExprKind::MethodCall { method: name, .. }, HirExprKind::Call { .. }) => name,
+            | (ExprKind::MethodCall { method: name, .. }, HirExprKind::Call { .. }) => name.as_str(),
+            (ExprKind::Index { .. }, HirExprKind::Call { .. }) => "index",
+            (ExprKind::Try(_), HirExprKind::Try { .. }) => "?",
             _ => return e,
         };
         let ty = *ty;
@@ -161,12 +163,12 @@ impl FnChecker<'_, '_> {
         if *owner != PRELUDE_MOD || !holds_owned || !matches!(name.as_str(), "List" | "Deque") {
             return Ok(None);
         }
-        let name = name.clone();
-        if self.is_place_expr(base)? {
+        // An element of a temporary `Deque` is read in place, through `Index`.
+        if name == "Deque" || self.is_place_expr(base)? {
             return Ok(None);
         }
-        if self.mono.structs[*sid].lang != Some(LangItem::List) || self.mono.structs[*sid].soa_elem.is_some() {
-            let mut e = err(format!("cannot move an element out of a temporary `{name}` by index"), span);
+        if self.mono.structs[*sid].soa_elem.is_some() {
+            let mut e = err("cannot move an element out of a temporary `List` by index", span);
             e.code = "E0011";
             e.hint = Some("put it in a variable first, then take the element out with a method or copy it with `.copy()`".into());
             return Err(e);
@@ -249,7 +251,7 @@ impl FnChecker<'_, '_> {
     /// True if `expr` is a place that a call returned, or a part of one.
     pub(super) fn is_call_place(&mut self, expr: &Expr) -> Result<bool, SemaError> {
         let root = root_expr(expr);
-        if !matches!(root.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. }) {
+        if !matches!(root.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::Try(_)) {
             return Ok(false);
         }
         let moved = self.moved.clone();
@@ -345,7 +347,7 @@ impl FnChecker<'_, '_> {
             }
             _ => {
                 let mut err = err(format!("type mismatch: expected `{}`, found `{}`", self.show(want), self.show(&e.ty)), e.span);
-                err.hint = Some("only an element that an iterator lends out fits here".into());
+                err.hint = Some("this needs an element that stays in its container; to get a value of your own, use `match` and copy the element: `Some(x) => x.copy()`".into());
                 Err(err)
             }
         }

@@ -803,7 +803,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span: expr.span,
                 })
             }
-            ExprKind::Call { .. } | ExprKind::MethodCall { .. } if self.is_call_place(expr)? => {
+            ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::Try(_) if self.is_call_place(expr)? => {
                 match self.check_expr(expr, None)?.kind {
                     HirExprKind::Place(p) => Ok(p),
                     _ => unreachable!("checked above"),

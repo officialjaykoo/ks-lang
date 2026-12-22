@@ -131,19 +131,19 @@ impl[T] Deque[T] {
     }
 }
 
-impl[T: Copyable] Deque[T] {
-    pub fn get(self, i: usize) -> Option[T] {
+impl[T] Deque[T] {
+    pub fn get(self, i: usize) -> Option[__Lent[T]] {
         if i >= self.len {
             return None
         }
-        Some(self.value(i).copy())
+        Some(__lend[T](self.ptr, self.slot(i)))
     }
 
-    pub fn front(self) -> Option[T] {
+    pub fn front(self) -> Option[__Lent[T]] {
         self.get(0usize)
     }
 
-    pub fn back(self) -> Option[T] {
+    pub fn back(self) -> Option[__Lent[T]] {
         if self.len == 0usize {
             return None
         }
@@ -151,11 +151,14 @@ impl[T: Copyable] Deque[T] {
     }
 }
 
-impl[T: Copyable] Index for Deque[T] {
+impl[T] Index for Deque[T] {
     type Idx = usize
-    type Output = T
-    fn index(self, idx: usize) -> T {
-        self.value(idx).copy()
+    type Output = __Lent[T]
+    fn index(self, idx: usize) -> __Lent[T] {
+        if idx >= self.len {
+            __abort()
+        }
+        __lend[T](self.ptr, self.slot(idx))
     }
 }
 

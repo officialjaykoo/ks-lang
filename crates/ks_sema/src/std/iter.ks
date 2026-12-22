@@ -15,12 +15,9 @@ impl[T] MutElem[T] {
     }
 }
 
-impl[T: Copyable] MutElem[T] {
-    pub fn get(self) -> T {
-        let v = __ptr_read[T](self.ptr, 0usize)
-        let c = v.copy()
-        __mem_forget[T](move v)
-        c
+impl[T] MutElem[T] {
+    pub fn get(self) -> __Lent[T] {
+        __lend[T](self.ptr, 0usize)
     }
 }
 

@@ -223,6 +223,12 @@ impl<'a> MonoContext<'a> {
             if primitive_implements_prelude_trait(item, ty) {
                 return true;
             }
+            // A lent element is read in place, so it has the traits that only read.
+            if matches!(item, LangItem::Show | LangItem::Debug | LangItem::Eq | LangItem::Ord)
+                && let Ty::CapturePtr { ty, .. } = ty
+            {
+                return self.implements_trait_inner(trait_key, ty, visited);
+            }
             if item.is_marker() {
                 return self.has_marker(item, trait_key, ty, visited);
             }
@@ -366,6 +372,26 @@ impl<'a> MonoContext<'a> {
     /// pointer to it.
     pub(super) fn lent_elem(&self, elem: Ty) -> Ty {
         if self.ty_is_copy(&elem) { elem } else { Ty::CapturePtr { ty: Box::new(elem), mutable: false } }
+    }
+
+    /// True if `ty` is a lent element, or a tuple or generic type with one in it.
+    pub(super) fn holds_lent(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::CapturePtr { .. } => true,
+            Ty::Tuple(ts) => ts.iter().any(|t| self.holds_lent(t)),
+            Ty::Enum(id) => self.enum_origin[*id].2.iter().any(|t| self.holds_lent(t)),
+            Ty::Struct(id) => self.struct_origin[*id].2.iter().any(|t| self.holds_lent(t)),
+            _ => false,
+        }
+    }
+
+    /// `ty` as a program writes it: a lent element, alone or in a tuple, has the type of the element.
+    pub(super) fn written_ty(&self, ty: &Ty) -> Ty {
+        match ty {
+            Ty::CapturePtr { ty, .. } => (**ty).clone(),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.written_ty(t)).collect()),
+            _ => ty.clone(),
+        }
     }
 
     /// The type of an element inside `ty` that an iterator lends out.
