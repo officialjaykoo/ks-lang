@@ -63,8 +63,10 @@ enum MirCleanup<'a> {
     DropLocal(usize, LocalId),
     /// Compiler temporary dropped via its drop flag if not moved out.
     DropTemp(LocalId),
-    Defer(&'a HirBlock),
-    ErrDefer(&'a HirBlock),
+    /// `bool`: whether the `defer` was written inside `@fast_math` (its body keeps that mode,
+    /// whichever exit runs it).
+    Defer(&'a HirBlock, bool),
+    ErrDefer(&'a HirBlock, bool),
 }
 
 struct MirScopeFrame<'a> {
@@ -557,13 +559,13 @@ impl<'a> MirBuilder<'a> {
                 MirCleanup::DropTemp(tmp_id) => {
                     self.emit_drop_local_if_live(tmp_id, &[], span);
                 }
-                MirCleanup::Defer(block) => {
-                    let _ = self.lower_block_inner(block, false, false)?;
+                MirCleanup::Defer(block, relaxed) => {
+                    self.lower_deferred_block(block, relaxed)?;
                 }
-                MirCleanup::ErrDefer(block) => {
+                MirCleanup::ErrDefer(block, relaxed) => {
                     if let Some(ref cond) = err_cond {
                         if matches!(cond, Operand::Const(MirConst::Bool(true))) {
-                            let _ = self.lower_block_inner(block, false, false)?;
+                            self.lower_deferred_block(block, relaxed)?;
                         } else {
                             let run_bb = self.new_block(true);
                             let skip_bb = self.new_block(false);
@@ -577,7 +579,7 @@ impl<'a> MirBuilder<'a> {
                                 span,
                             );
                             self.cur_bb = run_bb;
-                            let _ = self.lower_block_inner(block, false, false)?;
+                            self.lower_deferred_block(block, relaxed)?;
                             if !self.is_terminated() {
                                 self.terminate(TerminatorKind::Goto { target: skip_bb }, span);
                             }
@@ -588,6 +590,17 @@ impl<'a> MirBuilder<'a> {
             }
         }
         Ok(())
+    }
+
+    fn lower_deferred_block(
+        &mut self,
+        block: &'a HirBlock,
+        relaxed: bool,
+    ) -> Result<(), MirLowerError> {
+        let prev = std::mem::replace(&mut self.in_relaxed, relaxed);
+        let res = self.lower_block_inner(block, false, false);
+        self.in_relaxed = prev;
+        res.map(|_| ())
     }
 
     fn nearest_loop_scope_depth(&self) -> usize {

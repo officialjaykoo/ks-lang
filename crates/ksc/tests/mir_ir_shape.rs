@@ -230,3 +230,84 @@ fn main() {
 "#;
     build_ir("shortcircuit", src);
 }
+
+/// A `defer` runs with the float mode of the place it was written, not of the exit that runs it.
+#[test]
+fn defer_keeps_the_float_mode_of_its_own_scope() {
+    let src = r#"
+@cold
+fn strict_defer(inout out: f64, a: f64, b: f64, early: bool) {
+    defer {
+        out = out + a * b
+    }
+    @fast_math {
+        if early {
+            return
+        }
+    }
+    out = 1.0
+}
+
+@cold
+fn fast_defer(inout out: f64, a: f64, b: f64, early: bool) {
+    @fast_math {
+        defer {
+            out = out + a * b
+        }
+        if early {
+            return
+        }
+    }
+    out = out * 2.0
+}
+
+@cold
+fn strict_errdefer(inout out: f64, a: f64, b: f64, fail: bool) -> Result[i64, i64] {
+    errdefer {
+        out = out + a * b
+    }
+    @fast_math {
+        if fail {
+            return Err(1)
+        }
+    }
+    Ok(0)
+}
+
+fn main() {
+    var x = 5.0
+    strict_defer(&x, 2.0, 3.0, true)
+    assert(x == 11.0)
+    strict_defer(&x, 2.0, 3.0, false)
+    assert(x == 7.0)
+    fast_defer(&x, 2.0, 3.0, true)
+    assert(x == 13.0)
+    fast_defer(&x, 2.0, 3.0, false)
+    assert(x == 38.0)
+    assert(strict_errdefer(&x, 2.0, 3.0, true).is_err())
+    assert(x == 44.0)
+    assert(strict_errdefer(&x, 2.0, 3.0, false).is_ok())
+    assert(x == 44.0)
+}
+"#;
+    let ir = build_ir("defer", src);
+    let fp = |name: &str| -> Vec<String> {
+        ir_fn(&ir, name)
+            .lines()
+            .filter(|l| l.contains(" = fmul ") || l.contains(" = fadd "))
+            .map(str::to_string)
+            .collect()
+    };
+    for name in ["strict_defer", "strict_errdefer"] {
+        let ops = fp(name);
+        assert!(!ops.is_empty(), "no FP ops in `{name}`:\n{ir}");
+        assert!(
+            ops.iter().all(|l| !l.contains("reassoc")),
+            "`{name}`: `@fast_math` leaked into an outer `defer`:\n{ops:#?}"
+        );
+    }
+    assert!(
+        fp("fast_defer").iter().any(|l| l.contains("reassoc contract")),
+        "`defer` inside `@fast_math` lost its flags:\n{ir}"
+    );
+}

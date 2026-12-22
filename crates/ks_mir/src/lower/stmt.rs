@@ -494,14 +494,16 @@ impl<'a> MirBuilder<'a> {
                 Ok(())
             }
             HirStmt::Defer(block) => {
+                let relaxed = self.in_relaxed;
                 if let Some(frame) = self.scope_stack.last_mut() {
-                    frame.cleanups.push(MirCleanup::Defer(block));
+                    frame.cleanups.push(MirCleanup::Defer(block, relaxed));
                 }
                 Ok(())
             }
             HirStmt::ErrDefer(block) => {
+                let relaxed = self.in_relaxed;
                 if let Some(frame) = self.scope_stack.last_mut() {
-                    frame.cleanups.push(MirCleanup::ErrDefer(block));
+                    frame.cleanups.push(MirCleanup::ErrDefer(block, relaxed));
                 }
                 Ok(())
             }
