@@ -152,3 +152,43 @@ fn main() {
     );
     assert_eq!(out, "in use\nrefused\n");
 }
+
+#[cfg(windows)]
+#[test]
+fn timeouts_and_shutdown() {
+    let out = run_ks(
+        "timeouts",
+        r#"
+fn main() {
+    let io = BlockingIo.new()
+    let listener = io.tcp_listen(SocketAddr.v4(127u8, 0u8, 0u8, 1u8, 0u16), 1u32).unwrap()
+    let a = io.tcp_connect(io.tcp_local_addr(listener).unwrap()).unwrap()
+    let b = io.tcp_accept(listener).unwrap()
+    var buf = List[u8].filled(65536usize, 0u8)
+    // The other side gets no more data, and can still send some.
+    io.tcp_shutdown_write(a).unwrap()
+    assert(io.tcp_read(b, buf.as_slice_mut()).unwrap() == 0usize)
+    io.tcp_write_all(b, "late".as_bytes()).unwrap()
+    assert(io.tcp_read(a, buf.as_slice_mut()).unwrap() == 4usize)
+    io.tcp_set_read_timeout(a, 50u32).unwrap()
+    match io.tcp_read(a, buf.as_slice_mut()) {
+        Err(IoError.TimedOut) => io.println("read"),
+        _ => assert(false),
+    }
+    // Nobody reads: the buffers of the system fill up.
+    io.tcp_set_write_timeout(b, 50u32).unwrap()
+    loop {
+        match io.tcp_write(b, buf[..]) {
+            Ok(_) => {},
+            Err(IoError.TimedOut) => {
+                io.println("write")
+                break
+            },
+            Err(_) => assert(false),
+        }
+    }
+}
+"#,
+    );
+    assert_eq!(out, "read\nwrite\n");
+}

@@ -414,6 +414,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .iter()
             .find(|(_, cb)| cb.root == root)
             .map_or("_", |(name, _)| name);
+        if self.capture_map.get(name).is_some_and(|cb| !cb.is_ptr) && self.mono.closures[self.body_id - 1].is_frozen {
+            return Err(self.frozen_capture_error(name, span));
+        }
         let mut e = err(
             format!("cannot mutate `{name}` in a closure that captured it read-only"),
             span,

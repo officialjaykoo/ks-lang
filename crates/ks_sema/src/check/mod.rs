@@ -191,6 +191,8 @@ struct FnChecker<'a, 'm> {
     loop_entry_partial: Vec<Vec<HashSet<Vec<usize>>>>,
     /// The closure literal checked next is started exactly once, as a thread or a task.
     starts_once: bool,
+    /// The closure literal checked next must not change its captured values.
+    freezes_captures: bool,
     /// This is the body of such a closure, so it may move captured values out.
     may_move_captures: bool,
     moved_captures: bool,

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ks_syntax::{
+    FnMarks,
     Block, CallArg, CaptureMode, ClosureCapture, ClosureParam, Expr, ExprKind, ParamConv, Pattern,
     PatternKind, Span, Stmt, StmtKind, TypeArg, TypeExpr,
 };
@@ -42,8 +43,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        // Several threads may call it at the same time.
+        self.freezes_captures = matches!(expected, Some(Ty::BoxedFn { marks, .. }) if marks.sync);
         let (exp_params, exp_ret): (Option<&[Ty]>, Option<&Ty>) = match expected {
-            Some(Ty::FnSig { params, ret }) | Some(Ty::BoxedFn { params, ret }) => {
+            Some(Ty::FnSig { params, ret }) | Some(Ty::BoxedFn { params, ret, .. }) => {
                 (Some(params.as_slice()), Some(ret.as_ref()))
             }
             _ => (None, None),
@@ -71,6 +74,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         let starts_once = std::mem::take(&mut self.starts_once);
+        let is_frozen = std::mem::take(&mut self.freezes_captures);
         // 1. Resolve closure parameter types (explicit annotation or inferred from expected fn type).
         let mut param_tys = Vec::with_capacity(params.len());
         for (i, p) in params.iter().enumerate() {
@@ -154,6 +158,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let var_ty = parent_cb.ty.clone();
                 let kind = match cap.mode {
                     CaptureMode::Inout => {
+                        if !parent_cb.mutable && !parent_cb.is_ptr && self.mono.closures[self.body_id - 1].is_frozen {
+                            return Err(self.frozen_capture_error(&cap.name, cap.span));
+                        }
                         if !parent_cb.mutable {
                             return Err(err(
                                 format!(
@@ -462,7 +469,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             field_idx,
                             ty: var_ty,
                             is_ptr: false,
-                            mutable: true,
+                            mutable: !is_frozen,
                             decl_region: self.local_decl_region[outer_id],
                             region_taint: self.local_region_taint[outer_id],
                             holds_address: self.address_locals.contains(&outer_id),
@@ -520,6 +527,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             params: param_tys.clone(),
             ret_ty: provisional_ret,
             is_non_escaping,
+            is_frozen,
             holds_str,
             once: false,
         });
@@ -540,6 +548,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             partial_moved: Vec::new(),
             loop_entry_partial: Vec::new(),
             starts_once: false,
+            freezes_captures: false,
             may_move_captures: starts_once,
             moved_captures: false,
             may_make_io: self.may_make_io,
@@ -666,9 +675,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         } else {
             self.lookup_capture_place(callee, span)
         };
-        let Some(place) = place_opt else {
+        let Some(mut place) = place_opt else {
             return Ok(None);
         };
+        // The element that a container lends is the function itself, not the pointer to it.
+        if let Ty::CapturePtr { ty, .. } = place.ty.clone() {
+            place = HirPlace { kind: HirPlaceKind::DerefCapture(Box::new(place)), ty: *ty, span };
+        }
         self.try_call_place(callee, place, args, span)
     }
 
@@ -771,7 +784,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 )?))
             }
-            Ty::BoxedFn { params, ret } => {
+            Ty::BoxedFn { params, ret, .. } => {
                 if args.len() != params.len() {
                     return Err(err(
                         format!(
@@ -911,10 +924,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 arg_expr.span,
             ));
         }
+        let marks = match expected {
+            Some(Ty::BoxedFn { marks, .. }) => *marks,
+            _ => FnMarks::default(),
+        };
         let boxed_ty = Ty::BoxedFn {
             params: c.params.clone(),
             ret: Box::new(c.ret_ty.clone()),
+            marks,
         };
+        self.check_fn_marks(marks, cid, &checked, arg_expr.span)?;
         Ok(HirExpr {
             kind: HirExprKind::BoxClosure {
                 closure_id: cid,
@@ -923,6 +942,55 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: boxed_ty,
             span,
         })
+    }
+
+    /// For a change to the captured value `name` in a closure that has to be `Sync`.
+    pub(super) fn frozen_capture_error(&self, name: &str, span: Span) -> SemaError {
+        let mut e = err(
+            format!("data-race error: a closure in a `Box[fn(..) + Sync]` cannot change its captured `{name}`: several threads may call it at once"),
+            span,
+        );
+        e.hint = Some("use an `Atomic*` or a `Mutex[T]` for it, or leave out `+ Sync`".into());
+        e
+    }
+
+    /// Fails if the closure `cid`, made by `closure`, does not keep what its box promises.
+    fn check_fn_marks(&self, marks: FnMarks, cid: usize, closure: &HirExpr, span: Span) -> Result<(), SemaError> {
+        let c = &self.mono.closures[cid];
+        let fields = &self.mono.structs[c.env_struct_id].fields;
+        let captures_nothing = self.mono.closure_captures[cid].is_empty();
+        if marks.sync && !c.is_frozen && !captures_nothing {
+            let mut e = err("data-race error: this closure may change its captured values, so it is not `Sync`", span);
+            e.hint = Some("write the closure directly in `Box.new(...)`, where the type `Box[fn(..) + Sync]` is known".into());
+            return Err(e);
+        }
+        for (item, name) in [(LangItem::Sendable, "Sendable"), (LangItem::Sync, "Sync")] {
+            if !(if item == LangItem::Sync { marks.sync } else { marks.sendable }) {
+                continue;
+            }
+            for (i, (field, ty)) in fields.iter().enumerate() {
+                match &closure.kind {
+                    HirExprKind::ClosureLit { fields, .. } => self.check_no_address(field, &fields[i], item, span)?,
+                    // Only a closure literal shows where its captured numbers come from.
+                    _ if !captures_nothing => {
+                        let mut e = err(format!("data-race error: cannot tell if this closure is `{name}`"), span);
+                        e.hint = Some("write the closure directly in `Box.new(...)`".into());
+                        return Err(e);
+                    }
+                    _ => {}
+                }
+                if !self.mono.implements_trait(&self.mono.lang_key(item), ty) {
+                    return Err(err(
+                        format!(
+                            "data-race error: captured variable `{field}` of type `{}` is not `{name}`, so the boxed closure is not either",
+                            ty.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        span,
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 

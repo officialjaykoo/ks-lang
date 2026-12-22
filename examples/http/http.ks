@@ -350,7 +350,8 @@ fn lowercase(b: u8) -> u8 {
     if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
 }
 
-fn is_same_name(a: Str, b: Str) -> bool {
+/// True if the names are equal in any case.
+pub fn is_same_name(a: Str, b: Str) -> bool {
     let x = a.as_bytes()
     let y = b.as_bytes()
     if x.len() != y.len() {

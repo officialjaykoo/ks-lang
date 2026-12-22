@@ -2499,3 +2499,122 @@ fn main() {
 "##,
     );
 }
+
+/// `Box[fn(..) + Sendable + Sync]`: the box keeps what its type promises.
+#[test]
+fn boxed_functions_can_be_shared_between_threads() {
+    check_cases(
+        r##"
+=== bs_ok | 4000,7,9,a,5
+type R { fs: List[Box[fn(i64) -> i64 + Sync]] }
+fn add(k: i64) -> Box[fn(i64) -> i64 + Sendable + Sync] { Box.new(fn[move k](x: i64) -> i64 => x + k) }
+fn main() {
+    let io = BlockingIo.new()
+    var m = Map[String, Box[fn(i64) -> i64 + Sync]].new()
+    let names = ["one".to_string()]
+    let _ = m.insert("a".to_string(), Box.new(fn[move names](x: i64) -> i64 => x + names[..].len().to_i64()))
+    let n = AtomicI64.new(0)
+    thread_scope(fn(s: ThreadScope) {
+        for _ in 0..4 {
+            s.spawn(fn() {
+                let key = "a".to_string()
+                for i in 0..1000 {
+                    match m.get(key) {
+                        Some(f) => { let _ = n.fetch_add(f(i) - i, Ordering.Relaxed) },
+                        None => {},
+                    }
+                }
+            })
+        }
+    })
+    io.println(f"{n.load(Ordering.SeqCst)}")
+    let f = add(3)
+    let h = thread_spawn(fn[move f]() -> i64 => f(4))
+    io.println(f"{h.join()}")
+    var r = R(fs: List[Box[fn(i64) -> i64 + Sync]].new())
+    let hits = AtomicI64.new(0)
+    r.fs.push(Box.new(fn[move hits](x: i64) -> i64 => x + hits.fetch_add(1, Ordering.Relaxed)))
+    assert(r.fs[0usize](1) == 1)
+    let t = Box[fn(i64) -> i64 + Sync].new(fn(x: i64) -> i64 => x)
+    io.println(f"{r.fs[0usize](8) + t(0)}")
+    let plain = fn(x: i64) -> i64 => x
+    let boxed: Box[fn(i64) -> i64 + Sync] = Box.new(plain)
+    assert(boxed(1) == 1)
+    let list = ["a".to_string()]
+    for s in list[..] { io.println(s.as_str()) }
+    var own = 4
+    let g: Box[fn() -> i64 + Sendable] = Box.new(fn[move own]() -> i64 { own += 1
+        own })
+    io.println(f"{g()}")
+}
+=== bs_unmarked | E0033
+fn main() {
+    let f: Box[fn() -> i64] = Box.new(fn() -> i64 => 1)
+    thread_scope(fn(s: ThreadScope) { s.spawn(fn() { let _ = f() }) })
+}
+=== bs_send_is_not_sync | E0033
+fn main() {
+    let f: Box[fn() -> i64 + Sendable] = Box.new(fn() -> i64 => 1)
+    thread_scope(fn(s: ThreadScope) { s.spawn(fn() { let _ = f() }) })
+}
+=== bs_sync_is_not_send | E0033
+fn main() {
+    let f: Box[fn() -> i64 + Sync] = Box.new(fn() -> i64 => 1)
+    let h = thread_spawn(fn[move f]() -> i64 => f())
+}
+=== bs_writes | E0033
+fn main() {
+    var n = 0
+    let f: Box[fn() -> i64 + Sync] = Box.new(fn[move n]() -> i64 { n += 1
+        n })
+}
+=== bs_writes_list | E0033
+fn main() {
+    var xs = List[i64].new()
+    let f: Box[fn() + Sync] = Box.new(fn[move xs]() { xs.push(1) })
+}
+=== bs_writes_inner | E0033
+fn main() {
+    var n = 0
+    let f: Box[fn() + Sync] = Box.new(fn[move n]() { let g = fn[&n]() { n += 1 }
+        g() })
+}
+=== bs_writes_before | E0033
+fn main() {
+    var n = 0
+    let c = fn[move n]() -> i64 { n += 1
+        n }
+    let f: Box[fn() -> i64 + Sync] = Box.new(c)
+}
+=== bs_rc | E0033
+fn main() {
+    let r = Rc.new(1)
+    let f: Box[fn() + Sync] = Box.new(fn[move r]() { let _ = r.clone() })
+}
+=== bs_rc_send | E0033
+fn main() {
+    let r = Rc.new(1)
+    let f: Box[fn() + Sendable] = Box.new(fn[move r]() { let _ = r.clone() })
+}
+=== bs_inner_box | E0033
+fn main() {
+    let g: Box[fn() -> i64] = Box.new(fn() -> i64 => 1)
+    let f: Box[fn() -> i64 + Sync] = Box.new(fn[move g]() -> i64 => g())
+}
+=== bs_other_mark | E0002
+fn f(g: Box[fn() + Eq]) { }
+fn main() { }
+=== bs_not_a_box | E0033
+fn f(g: List[fn() + Sync]) { }
+fn main() { }
+=== bs_lent | 3,5
+fn main() {
+    let io = BlockingIo.new()
+    var fs = List[Box[fn(i64) -> i64]].new()
+    fs.push(Box.new(fn(x: i64) -> i64 => x + 1))
+    match fs.get(0usize) { Some(f) => io.println(f"{f(2)}"), None => {} }
+    for f in fs.iter() { io.println(f"{f(4)}") }
+}
+"##,
+    );
+}

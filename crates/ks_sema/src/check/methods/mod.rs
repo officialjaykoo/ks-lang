@@ -441,7 +441,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut inferred =
             self.infer_type_args(fn_mod, &def.generics, HashMap::new(), &def.params, &def.ret_ty, args, expected)?;
         for (arg, param) in args.iter().zip(&def.params) {
-            if let TypeExprKind::Fn { params, ret } = &param.ty.kind
+            if let TypeExprKind::Fn { params, ret, .. } = &param.ty.kind
                 && !def.generics.iter().all(|g| inferred.contains_key(&g.name))
             {
                 let ty = self.peek_type(|c| c.check_callable_arg(fn_mod, params, ret, &arg.expr, &inferred))?;
@@ -877,7 +877,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let fn_exp = match &base.kind {
                     ExprKind::TypeApp { type_args: ta, .. } => {
                         if let TypeArg::Type(t) = &ta[0] {
-                            Some(self.mono.resolve_type(self.mod_id, t, self.subst)?)
+                            match self.mono.resolve_type(self.mod_id, t, self.subst)? {
+                                Ty::FnSig { params, ret } => {
+                                    Some(Ty::BoxedFn { params, ret, marks: super::mono::fn_marks(&ta[0]) })
+                                }
+                                other => Some(other),
+                            }
                         } else {
                             expected.cloned()
                         }

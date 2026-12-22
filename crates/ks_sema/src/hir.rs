@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use ks_syntax::{AssignOp, BinOp, ParamConv, Span, UnaryOp};
+use ks_syntax::{AssignOp, BinOp, FnMarks, ParamConv, Span, UnaryOp};
 
 pub use crate::lang::{BuiltinType, LangItem, LangKind, TypeFlags};
 
@@ -54,6 +54,7 @@ pub enum Ty {
     BoxedFn {
         params: Vec<Ty>,
         ret: Box<Ty>,
+        marks: FnMarks,
     },
     Struct(usize),
     Enum(usize),
@@ -245,12 +246,13 @@ impl Ty {
                 let ps: Vec<String> = params.iter().map(|p| p.display(structs, enums)).collect();
                 format!("fn({}) -> {}", ps.join(", "), ret.display(structs, enums))
             }
-            Ty::BoxedFn { params, ret } => {
+            Ty::BoxedFn { params, ret, marks } => {
                 let ps: Vec<String> = params.iter().map(|p| p.display(structs, enums)).collect();
                 format!(
-                    "Box[fn({}) -> {}]",
+                    "Box[fn({}) -> {}{}]",
                     ps.join(", "),
-                    ret.display(structs, enums)
+                    ret.display(structs, enums),
+                    marks.text()
                 )
             }
             Ty::Comptime(v) => format!("comptime({})", v.mangle_suffix()),
@@ -266,6 +268,8 @@ pub struct HirClosure {
     pub params: Vec<Ty>,
     pub ret_ty: Ty,
     pub is_non_escaping: bool,
+    /// The body cannot change the captured values.
+    pub is_frozen: bool,
     /// The environment owns values that hold a `Str`. The loan check tells what it points at.
     pub holds_str: bool,
     /// The body moves captured values out, so it can run only once. The call function then owns the

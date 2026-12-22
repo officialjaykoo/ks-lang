@@ -173,6 +173,21 @@ pub struct TypeExpr {
     pub span: Span,
 }
 
+/// The marker traits that a `Box[fn() + Sendable + Sync]` promises for the closure in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct FnMarks {
+    pub sendable: bool,
+    pub sync: bool,
+}
+
+impl FnMarks {
+    /// As written in the type: ` + Sendable + Sync`.
+    pub fn text(self) -> String {
+        let marks = [(self.sendable, " + Sendable"), (self.sync, " + Sync")];
+        marks.iter().filter(|(on, _)| *on).map(|(_, s)| *s).collect()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum TypeExprKind {
     Unit,
@@ -186,6 +201,7 @@ pub enum TypeExprKind {
     Fn {
         params: Vec<TypeExpr>,
         ret: Box<TypeExpr>,
+        marks: FnMarks,
     },
     CFn {
         params: Vec<TypeExpr>,

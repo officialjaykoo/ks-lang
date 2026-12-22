@@ -177,7 +177,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut overrides = Vec::new();
         let mut prechecked = HashMap::new();
         for (arg_i, p) in def.params[param_offset..].iter().enumerate() {
-            let TypeExprKind::Fn { params, ret } = &p.ty.kind else {
+            let TypeExprKind::Fn { params, ret, .. } = &p.ty.kind else {
                 continue;
             };
             let Some(arg) = args.get(arg_i) else {
@@ -237,7 +237,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let sig = &self.mono.fn_sigs[*id];
                 (sig.params.iter().map(|(_, ty)| ty.clone()).collect(), sig.ret_ty.clone())
             }
-            Ty::BoxedFn { params, ret } | Ty::FnSig { params, ret } => (params.clone(), (**ret).clone()),
+            Ty::BoxedFn { params, ret, .. } | Ty::FnSig { params, ret } => (params.clone(), (**ret).clone()),
             _ => return,
         };
         let names: Vec<String> = generics.iter().map(|g| g.name.clone()).collect();
@@ -290,7 +290,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     sig.ret_ty.clone(),
                 )
             }
-            Ty::BoxedFn { params, ret } => (params.clone(), (**ret).clone()),
+            Ty::BoxedFn { params, ret, .. } => (params.clone(), (**ret).clone()),
             _ => {
                 return Err(err(
                     format!(

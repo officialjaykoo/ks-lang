@@ -265,6 +265,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     HirPlaceKind::Index { base, .. } if matches!(base.ty, Ty::SliceMut(_))
                 );
                 if !is_slice_mut_write && !is_soa_mut_write && !self.place_is_mutable(&place) {
+                    self.check_captured_mutable(&place, target.span)?;
                     return Err(err(
                         format!(
                             "cannot mutate immutable binding `{}` (declare it with `var`)",

@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use ks_syntax::{
+    FnMarks,
     Block, EnumDef, ExternFnDef, FnDef, ImplDef, Param, Span, TraitDef, TraitMethod, TypeArg,
     TypeDef, TypeExpr, TypeExprKind,
 };
@@ -11,6 +12,14 @@ use crate::hir::*;
 use super::modules::{is_visible, ModScope, ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::places::place_ret_ty;
 use super::{err, FnSig, SemaError};
+
+/// The marker traits after a function type in a list of type arguments.
+pub(super) fn fn_marks(arg: &TypeArg) -> FnMarks {
+    match arg {
+        TypeArg::Type(TypeExpr { kind: TypeExprKind::Fn { marks, .. }, .. }) => *marks,
+        _ => FnMarks::default(),
+    }
+}
 
 pub(super) enum MonoBody<'a> {
     Fn(&'a FnDef),
@@ -308,9 +317,10 @@ impl<'a> MonoContext<'a> {
                 let ps: Vec<String> = params.iter().map(|p| self.mangle_ty(p)).collect();
                 format!("fn_{}_r_{}", ps.join("_"), self.mangle_ty(ret))
             }
-            Ty::BoxedFn { params, ret } => {
+            Ty::BoxedFn { params, ret, marks } => {
                 let ps: Vec<String> = params.iter().map(|p| p.display(&self.structs, &self.enums)).collect();
-                format!("boxfn_{}_r_{}", ps.join("_"), self.mangle_ty(ret))
+                let marks = marks.text().replace(" + ", "_");
+                format!("boxfn_{}_r_{}{marks}", ps.join("_"), self.mangle_ty(ret))
             }
             Ty::Comptime(v) => v.mangle_suffix(),
             _ => unreachable!(),
@@ -384,7 +394,7 @@ impl<'a> MonoContext<'a> {
                     ret: Box::new(r),
                 })
             }
-            TypeExprKind::Fn { params, ret } => {
+            TypeExprKind::Fn { params, ret, .. } => {
                 let mut ps = Vec::with_capacity(params.len());
                 for p in params {
                     ps.push(self.resolve_type(from_mod, p, subst)?);
@@ -536,6 +546,7 @@ impl<'a> MonoContext<'a> {
                 let resolved_args = self.resolve_type_args(from_mod, args, subst)?;
                 let target =
                     self.resolve_type_target(from_mod, qualifier.as_deref(), name, ty.span)?;
+                let marks = args.iter().map(fn_marks).find(|m| *m != FnMarks::default()).unwrap_or_default();
                 if let Some(ResolvedTypeTarget::Struct(m, n)) = &target
                     && self.lang_of(*m, n) == Some(LangItem::Box)
                     && let [Ty::FnSig { params, ret }] = resolved_args.as_slice()
@@ -543,7 +554,14 @@ impl<'a> MonoContext<'a> {
                     return Ok(Ty::BoxedFn {
                         params: params.clone(),
                         ret: ret.clone(),
+                        marks,
                     });
+                }
+                if marks != FnMarks::default() {
+                    return Err(err(
+                        format!("data-race error: only a `Box[fn(..)]` can promise `{}`", marks.text().trim_start_matches(" + ")),
+                        ty.span,
+                    ));
                 }
                 match target {
                     Some(ResolvedTypeTarget::Struct(m, n)) => {

@@ -207,6 +207,9 @@ pub trait Io {
     fn println(self, s: Str)
     fn eprint(self, s: Str)
     fn eprintln(self, s: Str)
+    /// Writes out what `print` and `println` have kept back. If the output is a file or a pipe, that
+    /// may be everything since the start; it is written at the end of the program at the latest.
+    fn flush(self)
     fn write_file(self, path: Str, content: Str) -> Result[(), IoError]
     fn write_file_bytes(self, path: Str, data: Slice[u8]) -> Result[(), IoError]
     fn read_file(self, path: Str) -> Result[String, IoError]
@@ -230,6 +233,13 @@ pub trait Io {
     fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError]
     /// With `on`, small writes go out at once instead of waiting for the last one to arrive.
     fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError]
+    /// A `tcp_read` that has waited for `millis` fails with `TimedOut`. 0, as at the start: no limit.
+    /// After a timeout the only safe thing to do with a stream is to close it.
+    fn tcp_set_read_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError]
+    /// The same for a `tcp_write` that waits because the other side does not read.
+    fn tcp_set_write_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError]
+    /// Tells the other side that no more data comes. Reading still works.
+    fn tcp_shutdown_write(self, stream: TcpStream) -> Result[(), IoError]
     fn tcp_close(self, move stream: TcpStream) -> Result[(), IoError]
 
     fn tcp_write_all(self, stream: TcpStream, data: Slice[u8]) -> Result[(), IoError] {
@@ -261,6 +271,8 @@ fn __take_io_buf(raw: Str, cap: usize) -> List[u8] {
     List[u8](ptr: __str_raw_ptr(raw), len: __str_len(raw), cap: cap)
 }
 
+extern "C" fn fflush(file: *u8) -> i32
+
 pub type BlockingIo {
     _tag: u8,
 }
@@ -288,6 +300,10 @@ impl Io for BlockingIo {
         __io_write_stderr_bytes(__str_ptr(s), __str_len(s))
         let nl = "\n"
         __io_write_stderr_bytes(__str_ptr(nl), 1usize)
+    }
+
+    fn flush(self) {
+        let _ = unsafe { fflush(Ptr[u8].null()) }
     }
 
     fn write_bytes(self, data: Slice[u8]) {
@@ -350,6 +366,15 @@ impl Io for BlockingIo {
 
     fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError] { __net_set_nodelay(stream, on) }
 
+    fn tcp_set_read_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError] {
+        __net_set_read_timeout(stream, millis)
+    }
+    fn tcp_set_write_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError] {
+        __net_set_write_timeout(stream, millis)
+    }
+    fn tcp_shutdown_write(self, stream: TcpStream) -> Result[(), IoError] {
+        __net_shutdown_write(stream)
+    }
     fn tcp_close(self, move stream: TcpStream) -> Result[(), IoError] {
         let socket = stream.socket
         __mem_forget[TcpStream](move stream)

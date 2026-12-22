@@ -114,6 +114,7 @@ impl Parser {
                     kind: TypeExprKind::Fn {
                         params,
                         ret: Box::new(ret),
+                        marks: FnMarks::default(),
                     },
                     span: tok.span.merge(end),
                 })
@@ -210,7 +211,28 @@ impl Parser {
                     args.push(TypeArg::ConstExpr(self.parse_expr()?));
                 }
                 _ => {
-                    args.push(TypeArg::Type(self.parse_type_expr()?));
+                    let mut ty = self.parse_type_expr()?;
+                    if let TypeExprKind::Fn { marks, .. } = &mut ty.kind {
+                        while self.eat(&TokenKind::Plus) {
+                            let (name, span) = self.expect_ident()?;
+                            let mark = match name.as_str() {
+                                "Sendable" => &mut marks.sendable,
+                                "Sync" => &mut marks.sync,
+                                _ => {
+                                    return Err(ParseError {
+                                        code: "E0002",
+                                        message: format!("expected `Sendable` or `Sync`, found `{name}`"),
+                                        hint: None,
+                                        span,
+                                        fixes: Vec::new(),
+                                    });
+                                }
+                            };
+                            *mark = true;
+                            ty.span = ty.span.merge(span);
+                        }
+                    }
+                    args.push(TypeArg::Type(ty));
                 }
             }
             if !self.eat(&TokenKind::Comma) {

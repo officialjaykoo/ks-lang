@@ -783,6 +783,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             partial_moved: Vec::new(),
             loop_entry_partial: Vec::new(),
             starts_once: false,
+            freezes_captures: false,
             may_move_captures: false,
             moved_captures: false,
             may_make_io: self.may_make_io,

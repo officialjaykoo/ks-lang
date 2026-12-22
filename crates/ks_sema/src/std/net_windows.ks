@@ -10,6 +10,7 @@ extern "C" fn connect(socket: usize, addr: *u8, addr_len: i32) -> i32
 extern "C" fn recv(socket: usize, buf: *u8, len: i32, flags: i32) -> i32
 extern "C" fn send(socket: usize, buf: *u8, len: i32, flags: i32) -> i32
 extern "C" fn setsockopt(socket: usize, level: i32, name: i32, val: *u8, len: i32) -> i32
+extern "C" fn shutdown(socket: usize, how: i32) -> i32
 extern "C" fn getsockname(socket: usize, addr: *u8, addr_len: *i32) -> i32
 extern "C" fn closesocket(socket: usize) -> i32
 
@@ -83,9 +84,25 @@ fn __net_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
     __net_count(unsafe { send(stream.socket, data.as_ptr(), __net_len(data.len()), 0i32) })
 }
 
+fn __net_set_option(stream: TcpStream, level: i32, name: i32, val: u32) -> Result[(), IoError] {
+    var raw = val
+    __net_check(unsafe { setsockopt(stream.socket, level, name, ptr_of(&raw).cast[u8](), 4i32) })
+}
+
 fn __net_set_nodelay(stream: TcpStream, on: bool) -> Result[(), IoError] {
-    var val: i32 = if on { 1i32 } else { 0i32 }
-    __net_check(unsafe { setsockopt(stream.socket, 6i32, 1i32, ptr_of(&val).cast[u8](), 4i32) })
+    __net_set_option(stream, 6i32, 1i32, if on { 1u32 } else { 0u32 })
+}
+
+fn __net_set_read_timeout(stream: TcpStream, millis: u32) -> Result[(), IoError] {
+    __net_set_option(stream, 0xFFFFi32, 0x1006i32, millis)
+}
+
+fn __net_set_write_timeout(stream: TcpStream, millis: u32) -> Result[(), IoError] {
+    __net_set_option(stream, 0xFFFFi32, 0x1005i32, millis)
+}
+
+fn __net_shutdown_write(stream: TcpStream) -> Result[(), IoError] {
+    __net_check(unsafe { shutdown(stream.socket, 1i32) })
 }
 
 fn __net_local_addr(listener: TcpListener) -> Result[SocketAddr, IoError] {

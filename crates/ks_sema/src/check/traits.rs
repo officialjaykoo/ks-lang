@@ -590,8 +590,8 @@ impl<'a> MonoContext<'a> {
             | Ty::CapturePtr { .. }
             | Ty::FnSig { .. }
             | Ty::Closure(_)
-            | Ty::BoxedFn { .. }
             | Ty::Comptime(_) => false,
+            Ty::BoxedFn { marks, .. } => if item == LangItem::Sync { marks.sync } else { marks.sendable },
             Ty::Tuple(es) => es.iter().all(|t| self.has_marker(item, trait_key, t, visited)),
             Ty::Array { elem, .. } => self.has_marker(item, trait_key, elem, visited),
             Ty::Struct(_) | Ty::Enum(_) => {
