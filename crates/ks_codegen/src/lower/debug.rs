@@ -33,12 +33,12 @@ const DW_ATE_SIGNED: u32 = 5;
 const DW_ATE_UNSIGNED: u32 = 7;
 const DW_ATE_UTF: u32 = 16;
 
-struct LineTable {
+pub(super) struct LineTable {
     line_starts: Vec<usize>,
 }
 
 impl LineTable {
-    fn new(src: &str) -> Self {
+    pub(super) fn new(src: &str) -> Self {
         let mut line_starts = vec![0usize];
         for (i, &b) in src.as_bytes().iter().enumerate() {
             if b == b'\n' {
@@ -48,7 +48,7 @@ impl LineTable {
         Self { line_starts }
     }
 
-    fn line_col(&self, byte_offset: usize) -> (u32, u32) {
+    pub(super) fn line_col(&self, byte_offset: usize) -> (u32, u32) {
         let idx = self
             .line_starts
             .partition_point(|&s| s <= byte_offset)

@@ -10,6 +10,7 @@
 
 use ks_syntax::{ArgMark, Block, CallArg, Expr, ExprKind, RetPlace, Span, Stmt, StmtKind};
 
+use crate::access::RECEIVER_LOCAL;
 use crate::effects::may_write;
 use crate::hir::*;
 
@@ -129,6 +130,24 @@ impl FnChecker<'_, '_> {
         let taint = self.expr_region_taint(&e);
         let mutable = matches!(ty, Ty::SliceMut(_));
         let local = self.add_local_with_drop(TEMP_LOCAL.into(), ty.clone(), mutable, false, false);
+        self.local_region_taint[local] = taint;
+        self.local_decl_region[local] = 0;
+        Ok(HirPlace { kind: HirPlaceKind::Call { local, call: Box::new(e) }, ty, span })
+    }
+
+    /// The receiver of a method that takes `inout self`.
+    pub(super) fn receiver_place(&mut self, base: &Expr) -> Result<HirPlace, SemaError> {
+        let is_call = matches!(
+            base.kind,
+            ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::CallValue { .. } | ExprKind::Try(_)
+        );
+        if !is_call || self.is_call_place(base)? {
+            return self.check_place(base);
+        }
+        let e = self.check_expr(base, None)?;
+        let (ty, span) = (e.ty.clone(), e.span);
+        let taint = self.expr_region_taint(&e);
+        let local = self.add_local_with_drop(RECEIVER_LOCAL.into(), ty.clone(), true, false, false);
         self.local_region_taint[local] = taint;
         self.local_decl_region[local] = 0;
         Ok(HirPlace { kind: HirPlaceKind::Call { local, call: Box::new(e) }, ty, span })

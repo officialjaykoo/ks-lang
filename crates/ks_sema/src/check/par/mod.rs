@@ -519,6 +519,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let env_name = format!("__ParEnv_{par_id}");
         self.mono.structs.push(HirStruct {
             name: env_name.clone(),
+            shown: env_name.clone(),
             fields: Vec::new(),
             is_repr_c: false,
             is_soa: false,

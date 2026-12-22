@@ -82,6 +82,12 @@ impl<'a> MirBuilder<'a> {
                 if *self.place_calls.entry(*local).or_insert(at) != at {
                     return Err(self.unsupported("a place result that is evaluated twice"));
                 }
+                // The value stays where it is, and is dropped when the statement ends.
+                if self.hir.ty_needs_drop(&place.ty) && place.ty == call.ty {
+                    let held = self.materialize_place(call)?;
+                    self.hir_to_mir_local[*local] = held.local;
+                    return Ok(held);
+                }
                 let ptr = self.lower_expr(call)?.expect("a place call returns a pointer");
                 let dst = Place::from_local(self.mir_local(*local), place.ty.clone());
                 self.push_stmt(StatementKind::Assign(dst.clone(), Rvalue::Use(ptr)), call.span);

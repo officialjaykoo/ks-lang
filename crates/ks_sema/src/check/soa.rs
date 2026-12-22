@@ -91,7 +91,7 @@ impl<'a> MonoContext<'a> {
         method_name: &str,
         span: Span,
     ) -> Result<Option<(usize, bool)>, SemaError> {
-        let elem_name = self.structs[elem_sid].name.clone();
+        let elem_name = Ty::Struct(elem_sid).display(&self.structs, &self.enums);
         if matches!(
             method_name,
             "as_ptr" | "as_slice" | "as_slice_mut" | "chunks_mut" | "split_at_offsets_mut"
@@ -102,6 +102,15 @@ impl<'a> MonoContext<'a> {
                 ),
                 span,
             ));
+        }
+
+        if method_name == "index" {
+            let mut e = err(
+                format!("`@soa` `List[{elem_name}]` stores each field in a separate array, so `.index()` cannot lend a whole element"),
+                span,
+            );
+            e.hint = Some("read the fields in place: `ps[i].field`".into());
+            return Err(e);
         }
 
         if matches!(method_name, "iter" | "get" | "first" | "last") {

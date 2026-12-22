@@ -14,6 +14,10 @@ use ks_syntax::{AssignOp, BinOp, ParamConv, Span};
 use crate::hir::*;
 use crate::iter_index::IterIndex;
 
+/// Name of the hidden locals that hold a new value while a method changes it, as in
+/// `m.lock().value_mut()`. The value dies when the statement ends.
+pub(crate) const RECEIVER_LOCAL: &str = "__temp:self";
+
 /// The result of one expression.
 pub type Val = usize;
 
@@ -123,8 +127,9 @@ pub enum AccessOp {
     Bind { local: usize, val: Val, by_ref: bool },
     /// Writes `val` into `path`, whose `Modify` access precedes this.
     Store { path: Path, val: Val },
-    /// `Box[fn(..)]` takes closure `id`, held by `val`, out of reach of its loans.
-    Box { id: usize, val: Val, span: Span },
+    /// `Box[fn(..)]`, or a new thread if `thread`, takes closure `id`, held by `val`, out of reach
+    /// of its loans.
+    Escape { id: usize, val: Val, thread: bool, span: Span },
     Closure { id: usize, captures: Vec<CaptureSource>, out: Val, span: Span },
     /// `callee` is `None` for builtins, C functions, boxed closures and task spawns.
     Call { callee: Option<usize>, args: Vec<AccessArg>, ret: Ty, out: Val, span: Span },
@@ -270,6 +275,8 @@ struct Builder<'c, 'h> {
     cleanups: Vec<Cleanup<'h>>,
     /// Cleanup depth outside each enclosing loop body.
     loops: Vec<usize>,
+    /// Hidden locals that hold the receiver of a method until the statement ends.
+    receivers: Vec<(usize, Val, &'h Ty, Span)>,
     /// Index local and source position of each `iter_mut()` loop over an `@soa` list so far.
     soa_loops: Vec<(usize, usize)>,
 }
@@ -284,6 +291,7 @@ impl<'c, 'h> Builder<'c, 'h> {
             next_val: 0,
             cleanups: Vec::new(),
             loops: Vec::new(),
+            receivers: Vec::new(),
             soa_loops: Vec::new(),
         }
     }
@@ -396,6 +404,9 @@ impl<'c, 'h> Builder<'c, 'h> {
                 let val = self.expr(call);
                 self.ops.push(AccessOp::End { local: *local, span: call.span });
                 self.bind(*local, val, false);
+                if self.locals[*local].name == RECEIVER_LOCAL {
+                    self.receivers.push((*local, val, &call.ty, call.span));
+                }
             }
             HirPlaceKind::Local(_) => {}
             HirPlaceKind::Field { base, .. }
@@ -414,7 +425,7 @@ impl<'c, 'h> Builder<'c, 'h> {
         for (i, c) in leaving.iter().enumerate().rev() {
             match *c {
                 Cleanup::Local(local) => self.ops.push(AccessOp::End { local, span }),
-                Cleanup::Temps(from) => self.ops.push(AccessOp::EndTemps { from, keep }),
+                Cleanup::Temps(from) => self.end_temps(from, keep),
                 Cleanup::Pending(val, ty, span) => self.ops.push(AccessOp::Drop { val, ty: ty.clone(), span }),
                 Cleanup::Held(val, span) => self.ops.push(AccessOp::Held { val, span }),
                 Cleanup::Defer(b) => self.deferred(b, &leaving[..i]),
@@ -444,8 +455,18 @@ impl<'c, 'h> Builder<'c, 'h> {
         self.cleanups.push(Cleanup::Temps(from));
         let out = f(self);
         self.cleanups.pop();
-        self.ops.push(AccessOp::EndTemps { from, keep: None });
+        self.end_temps(from, None);
+        self.receivers.retain(|r| r.1 < from);
         out
+    }
+
+    /// The temporaries made since `from` die, all but `keep`.
+    fn end_temps(&mut self, from: Val, keep: Option<Val>) {
+        for &(local, val, ty, span) in self.receivers.iter().rev().filter(|r| r.1 >= from) {
+            self.ops.push(AccessOp::Drop { val, ty: ty.clone(), span });
+            self.ops.push(AccessOp::End { local, span });
+        }
+        self.ops.push(AccessOp::EndTemps { from, keep });
     }
 
     fn block(&mut self, b: &'h HirBlock) -> Val {
@@ -453,13 +474,15 @@ impl<'c, 'h> Builder<'c, 'h> {
         for s in &b.stmts {
             self.stmt(s);
         }
-        self.cleanups.push(Cleanup::Temps(self.next_val));
+        let from = self.next_val;
+        self.cleanups.push(Cleanup::Temps(from));
         let (val, span) = match &b.tail {
             Some(t) => (self.expr(t), t.span),
             None => (self.new_val(), Span::new(0, 0)),
         };
         self.cleanup(depth, Some(val), ErrDefers::Never, span);
         self.cleanups.truncate(depth);
+        self.receivers.retain(|r| r.1 < from);
         val
     }
 
@@ -834,11 +857,15 @@ impl<'c, 'h> Builder<'c, 'h> {
             }
             HirExprKind::BoxClosure { closure_id, closure_expr: x } => {
                 let val = self.expr(x);
-                self.ops.push(AccessOp::Box { id: *closure_id, val, span: x.span });
+                self.ops.push(AccessOp::Escape { id: *closure_id, val, thread: false, span: x.span });
                 self.derive(vec![val], &e.ty)
             }
-            HirExprKind::ThreadSpawn { closure_expr: x, .. }
-            | HirExprKind::TupleIndex { base: x, .. }
+            HirExprKind::ThreadSpawn { closure_id, closure_expr: x, .. } => {
+                let val = self.expr(x);
+                self.ops.push(AccessOp::Escape { id: *closure_id, val, thread: true, span: x.span });
+                self.derive(vec![val], &e.ty)
+            }
+            HirExprKind::TupleIndex { base: x, .. }
             | HirExprKind::ArrayFilled { value: x, .. }
             | HirExprKind::Cast { expr: x, .. }
             | HirExprKind::TryCast { expr: x, .. }

@@ -38,6 +38,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         name_override: Option<&str>,
         indirect_vec: bool,
     ) -> Result<(), CodegenError> {
+        self.code_fn = Some(hir_fn);
+        self.code_at.set(hir_fn.span);
         let entry = self.ctx.append_basic_block(fn_val, "entry");
         self.builder.position_at_end(entry);
         let llvm_name = if let Some(ov) = name_override {

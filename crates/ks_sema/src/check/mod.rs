@@ -57,7 +57,7 @@ pub struct ModuleError {
 pub(super) fn err(message: impl Into<String>, span: Span) -> SemaError {
     let message = message.into();
     let (code, mut hint) = classify_sema_error(&message);
-    if code == "E0006" && message.contains("__let ") {
+    if code == "E0006" && message.contains("[let ") {
         hint = Some("`let T` is an element that stays in its container; to get a value of your own, take it out with `match` and copy it: `Some(x) => Some(x.copy())`".into());
     } else if code == "E0006" && (message.contains("(let ") || message.contains(", let ")) {
         hint = Some("`let T` is an element that stays in its container; use the parts of the tuple, or make a new tuple with a copy: `(p.0, p.1.copy())`".into());

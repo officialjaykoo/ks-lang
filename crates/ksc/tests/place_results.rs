@@ -557,8 +557,6 @@ fn place_results_are_checked() {
  let q = P(x: 1, name: p.nr()) }"##),
         ("E0011", r##"fn main() { let o = O(o: None)
  let s = o.oo().unwrap() }"##),
-        ("E0011", r##"fn main() { let l = L(xs: List[i64].new())
- for x in l.l() {} }"##),
         ("E0002", r##"type S { a: let i64 }"##),
         ("E0002", r##"fn main() { let a: let i64 = 1 }"##),
         ("E0002", r##"fn f(a: Option[let i64]) {}"##),

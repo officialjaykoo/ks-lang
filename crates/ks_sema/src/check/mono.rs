@@ -318,13 +318,33 @@ impl<'a> MonoContext<'a> {
                 format!("fn_{}_r_{}", ps.join("_"), self.mangle_ty(ret))
             }
             Ty::BoxedFn { params, ret, marks } => {
-                let ps: Vec<String> = params.iter().map(|p| p.display(&self.structs, &self.enums)).collect();
+                let ps: Vec<String> = params.iter().map(|p| self.mangle_ty(p)).collect();
                 let marks = marks.text().replace(" + ", "_");
                 format!("boxfn_{}_r_{}{marks}", ps.join("_"), self.mangle_ty(ret))
             }
             Ty::Comptime(v) => v.mangle_suffix(),
             _ => unreachable!(),
         }
+    }
+
+    /// The name of a type in messages, as the user writes it: `Option[geo.Point]`.
+    fn shown_name(&self, mod_id: usize, name: &str, args: &[Ty]) -> String {
+        let mut out = match mod_id {
+            0 | 1 => String::new(),
+            _ => format!("{}.", self.mod_scopes[mod_id].name),
+        };
+        out.push_str(name);
+        if !args.is_empty() {
+            let args: Vec<String> = args
+                .iter()
+                .map(|t| match t {
+                    Ty::Comptime(v) => v.mangle_suffix(),
+                    _ => t.display(&self.structs, &self.enums),
+                })
+                .collect();
+            out.push_str(&format!("[{}]", args.join(", ")));
+        }
+        out
     }
 
     pub(super) fn mangle_name(&self, base: &str, args: &[Ty]) -> String {
@@ -787,9 +807,11 @@ impl<'a> MonoContext<'a> {
         let flags = lang.map_or_else(TypeFlags::default, |item| self.lang_items[&item].flags);
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled = self.mangle_name(&base, &type_args);
+        let shown = self.shown_name(mod_id, name, &type_args);
         let id = self.structs.len();
         self.structs.push(HirStruct {
             name: mangled,
+            shown,
             fields: Vec::new(),
             is_repr_c,
             is_soa,
@@ -817,14 +839,21 @@ impl<'a> MonoContext<'a> {
         for f in &def.fields {
             let ty = self.resolve_type(mod_id, &f.ty, &subst)?;
             if ty.is_slice_view() || (mod_id != PRELUDE_MOD && self.ty_is_second_class(&ty)) {
-                return Err(err(
+                let mut e = err(
                     format!(
                         "`{}` is second-class and cannot be stored in struct `{name}` field `{}`",
                         ty.display(&self.structs, &self.enums),
                         f.name
                     ),
                     f.span,
-                ));
+                );
+                if let Ty::Struct(sid) = ty
+                    && let Some(LangItem::MutexGuard | LangItem::RwLockReadGuard | LangItem::RwLockWriteGuard) =
+                        self.structs[sid].lang
+                {
+                    e.hint = Some("a guard borrows its lock, and a struct could outlive that lock; store the lock itself (or an `Arc` of it), and call `.lock()`, `.read()` or `.write()` where you need the value".into());
+                }
+                return Err(e);
             }
             if is_repr_c {
                 self.check_c_abi_type(&ty, false, true, &format!("`@c` struct `{name}` field `{}`", f.name), f.span)?;
@@ -882,9 +911,11 @@ impl<'a> MonoContext<'a> {
         }
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled = self.mangle_name(&base, &type_args);
+        let shown = self.shown_name(mod_id, name, &type_args);
         let id = self.enums.len();
         self.enums.push(HirEnum {
             name: mangled,
+            shown,
             lang: self.lang_of(mod_id, name),
             variants: Vec::new(),
         });

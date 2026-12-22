@@ -68,11 +68,6 @@ pub enum Ty {
     Comptime(Box<crate::comptime::ComptimeVal>),
 }
 
-/// A type name in messages: an argument that is a lent element is shown as `let T`.
-fn written_name(mangled: &str) -> String {
-    mangled.replace("__cptr_", "__let ")
-}
-
 impl Ty {
     pub fn from_primitive_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -210,8 +205,8 @@ impl Ty {
         match self {
             Ty::Unit => "()".into(),
             Ty::Never => "Never".into(),
-            Ty::Struct(id) => written_name(&structs[*id].name),
-            Ty::Enum(id) => written_name(&enums[*id].name),
+            Ty::Struct(id) => structs[*id].shown.clone(),
+            Ty::Enum(id) => enums[*id].shown.clone(),
             Ty::Tuple(elems) => {
                 let parts: Vec<String> = elems.iter().map(|e| e.display(structs, enums)).collect();
                 format!("({})", parts.join(", "))
@@ -423,6 +418,8 @@ impl HirModule {
 #[derive(Debug, Clone)]
 pub struct HirStruct {
     pub name: String,
+    /// The name in messages.
+    pub shown: String,
     pub fields: Vec<(String, Ty)>,
     pub is_repr_c: bool,
     pub is_soa: bool,
@@ -444,6 +441,8 @@ pub struct HirVariant {
 #[derive(Debug, Clone)]
 pub struct HirEnum {
     pub name: String,
+    /// The name in messages.
+    pub shown: String,
     pub lang: Option<LangItem>,
     pub variants: Vec<HirVariant>,
 }

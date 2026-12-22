@@ -733,7 +733,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         err(
                             format!(
                                 "no field `{field}` on type `{}`",
-                                self.mono.structs[sid].name
+                                b.ty.display(&self.mono.structs, &self.mono.enums)
                             ),
                             expr.span,
                         )
@@ -1120,6 +1120,22 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         let iter_hir = self.check_expr(iter_expr, None)?;
+        // A list that a call lent, as in `for x in w.get()`. The loops above evaluate the place in
+        // every iteration, a view only once.
+        if let HirExprKind::Place(place) = &iter_hir.kind
+            && place.root_call().is_some()
+            && let Some(elem) = self.mono.list_elem_ty(&place.ty)
+            && (self.mono.ty_is_copy(&elem) || !matches!(elem, Ty::Struct(id) if self.mono.structs[id].is_soa))
+        {
+            let kind = ExprKind::MethodCall {
+                base: Box::new(iter_expr.clone()),
+                method: "iter".into(),
+                type_args: Vec::new(),
+                args: Vec::new(),
+            };
+            let view = Expr { kind, span: iter_expr.span };
+            return self.check_for_iter(bindings, is_tuple, &view, body, span, out);
+        }
         let iter_hir = self.consume_if_non_copy(iter_hir)?;
         let iter_ty = iter_hir.ty.clone();
 

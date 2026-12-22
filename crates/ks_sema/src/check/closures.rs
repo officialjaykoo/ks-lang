@@ -188,7 +188,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 cap.span,
                             ));
                         }
-                        CaptureKind::LetCopy
+                        CaptureKind::Move { copies: true }
                     }
                 };
                 seen_caps.insert(cap.name.clone());
@@ -259,6 +259,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     field: field_idx,
                 },
             };
+            let moved = matches!(kind, CaptureKind::Move { .. });
             match (src, kind) {
                 (CapSource::Local(outer_id), CaptureKind::Inout) => {
                     is_non_escaping = true;
@@ -415,8 +416,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         },
                     );
                 }
-                (CapSource::Parent(pcb), CaptureKind::LetCopy) => {
-                    is_non_escaping = true;
+                (CapSource::Parent(pcb), CaptureKind::LetCopy | CaptureKind::Move { .. }) => {
+                    is_non_escaping |= !moved;
                     let env_local_ty = self.locals[0].ty.clone();
                     env_fields.push((name.clone(), var_ty.clone()));
                     init_exprs.push(HirExpr {
@@ -441,7 +442,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             field_idx,
                             ty: var_ty,
                             is_ptr: false,
-                            mutable: false,
+                            mutable: moved && !is_frozen,
                             decl_region: pcb.decl_region,
                             region_taint: pcb.region_taint,
                             holds_address: pcb.holds_address,
@@ -477,7 +478,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         },
                     );
                 }
-                (CapSource::Parent(_), CaptureKind::Move { .. }) => unreachable!(),
             }
         }
 
@@ -495,6 +495,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let env_name = format!("__ClosureEnv_{closure_id}");
         self.mono.structs.push(HirStruct {
             name: env_name.clone(),
+            shown: env_name.clone(),
             fields: env_fields,
             is_repr_c: false,
             is_soa: false,
@@ -704,14 +705,22 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(index.map(|i| Expr { kind: ExprKind::Index { base: Box::new(place), index: Box::new(i) }, span }))
     }
 
-    /// Calls the value of `callee`, which must be a place: `fs[i](x)`.
+    /// Calls the value of `callee`: `fs[i](x)`. A new value, as in `make()(x)`, gets a variable of
+    /// its own for the call: `{ var f = make(); f(x) }`.
     pub(super) fn check_call_value(&mut self, callee: &Expr, args: &[CallArg], span: Span) -> Result<HirExpr, SemaError> {
         let is_place = !matches!(callee.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::CallValue { .. })
             || self.is_call_place(callee)?;
         if !is_place {
-            let mut e = err("cannot call the result of a call directly", span);
-            e.hint = Some("put it in a variable first: `let f = ...`, then `f(...)`".into());
-            return Err(e);
+            let expr = |kind| Expr { kind, span };
+            let name = "__callee".to_string();
+            let call = ExprKind::CallValue { callee: Box::new(expr(ExprKind::Ident(name.clone()))), args: args.to_vec() };
+            let binding = StmtKind::Binding { mutable: true, name, ty: None, value: callee.clone() };
+            let block = Block {
+                stmts: vec![Stmt { kind: binding, span: callee.span }],
+                tail: Some(Box::new(expr(call))),
+                span,
+            };
+            return self.check_expr(&expr(ExprKind::Block(block)), None);
         }
         let place = self.check_place(callee)?;
         let (ty, element) = (place.ty.clone(), place.clone());
@@ -979,7 +988,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                     _ => {}
                 }
-                if !self.mono.implements_trait(&self.mono.lang_key(item), ty) {
+                // The loan check lets only literals into a box.
+                if *ty != Ty::Str && !self.mono.implements_trait(&self.mono.lang_key(item), ty) {
                     return Err(err(
                         format!(
                             "data-race error: captured variable `{field}` of type `{}` is not `{name}`, so the boxed closure is not either",

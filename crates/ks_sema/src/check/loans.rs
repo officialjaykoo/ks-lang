@@ -32,7 +32,7 @@ use ks_syntax::{ParamConv, Span};
 
 use crate::access::{
     access_list, par_access_list, AccessArg, AccessCx, AccessKind, AccessOp, Base, CaptureSource,
-    Elem, Path, Step, Val,
+    Elem, Path, Step, Val, RECEIVER_LOCAL,
 };
 use crate::hir::*;
 
@@ -755,6 +755,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 let n = &n[PLACE_LOCAL.len()..];
                 format!("use of the place that `{n}` returned after {source} {what}: it borrows from {source}")
             }
+            Some(RECEIVER_LOCAL) => format!("use of a temporary value after {source} {what}: it borrows from {source}"),
             Some(n) if n.starts_with("__") => return self.changed_in_loop(ended, span),
             Some(n) => format!("use of `{n}` after {source} {what}: it borrows from {source}"),
             None => format!("use of a view after {source} {what}: it borrows from {source}"),
@@ -1153,7 +1154,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                     _ => self.store_into(path, &loans),
                 }
             }
-            AccessOp::Box { id, val, span } => self.box_closure(*id, *val, *span)?,
+            AccessOp::Escape { id, val, thread, span } => self.escape_closure(*id, *val, *thread, *span)?,
             AccessOp::Closure { id, captures, out, span } => {
                 self.closure(*id, captures, *out, *span)?;
             }
@@ -1655,9 +1656,18 @@ impl<'c> LoanCheck<'c, '_, '_> {
         }
     }
 
-    /// The type of a boxed closure does not show the `Str`s in it, so they must be literals.
-    fn box_closure(&self, id: usize, val: Val, span: Span) -> Result<(), SemaError> {
+    /// Neither the type of a boxed closure nor a thread shows the `Str`s in it, so they must be
+    /// literals.
+    fn escape_closure(&self, id: usize, val: Val, thread: bool, span: Span) -> Result<(), SemaError> {
         if self.lends_captures.contains(&id) {
+            if thread {
+                return Err(Self::error(
+                    "E0033",
+                    "data-race error: `thread_spawn` closure cannot return a view of a value it captured with `move`: the value dies with the thread".into(),
+                    "return an owned value (`.copy()`)",
+                    span,
+                ));
+            }
             // Nothing in the type of the box says that the result dies with it.
             return Err(Self::error(
                 "E0026",
@@ -1678,6 +1688,14 @@ impl<'c> LoanCheck<'c, '_, '_> {
             None if self.ck.body_id == PAR_KERNEL_BODY => "a captured value of the `par for`".into(),
             None => return Ok(()),
         };
+        if thread {
+            return Err(Self::error(
+                "E0033",
+                format!("data-race error: `thread_spawn` closure cannot borrow outer variables: it captured a `Str` that borrows from {source}"),
+                "capture owned values with `move`, such as `s.to_string()`, or a string literal, or use `thread_scope`",
+                span,
+            ));
+        }
         Err(Self::error(
             "E0026",
             format!("escaping `Box[fn(..)]` closure cannot borrow outer variables: it captured a `Str` that borrows from {source}"),

@@ -108,7 +108,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 return Err(err(
                     format!(
                         "cannot move out of field of type `{}` because it implements `Drop`",
-                        self.mono.structs[sid].name
+                        cur.ty.display(&self.mono.structs, &self.mono.enums)
                     ),
                     span,
                 ));

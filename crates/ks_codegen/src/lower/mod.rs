@@ -7,6 +7,7 @@ mod runtime;
 mod simd;
 mod types;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use inkwell::attributes::{Attribute, AttributeLoc};
@@ -495,6 +496,13 @@ pub fn build_module<'ctx>(
         mir,
         debug: (debug_level != crate::DebugInfoLevel::None)
             .then(|| debug::DebugContext::new(ctx, &module, printf, debug_level, source_files)),
+        test_failure: if test_mode {
+            Some(harness::TestFailure::new(ctx, &module, &builder, printf, source_files)?)
+        } else {
+            None
+        },
+        code_fn: None,
+        code_at: Cell::new(ks_syntax::Span::new(0, 0)),
     };
 
     let is_x86_64 = cfg!(target_arch = "x86_64");
@@ -564,7 +572,7 @@ pub fn build_module<'ctx>(
         g_argc,
         g_argv,
         g_hash_seed,
-        test_mode,
+        lowerer.test_failure.as_ref(),
         &ref_runners,
     )?;
 
@@ -652,6 +660,10 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) pending_mv_helpers: Vec<(usize, FunctionValue<'ctx>, simd::MvCloneCtx)>,
     pub(super) mir: &'a ks_mir::MirModule,
     pub(super) debug: Option<debug::DebugContext<'ctx>>,
+    pub(super) test_failure: Option<harness::TestFailure<'ctx>>,
+    /// The function and the statement that code is made for.
+    pub(super) code_fn: Option<&'a HirFn>,
+    pub(super) code_at: Cell<ks_syntax::Span>,
 }
 
 /// Flushes all open C stdio streams via outlined cold `@__ks_flush_before_trap()` before
@@ -674,12 +686,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Flushes all open C stdio streams via `@__ks_flush_before_trap()` before `llvm.trap`
     /// + `unreachable` in cold failure blocks (bounds checks, asserts, OOM, aborts).
     pub(super) fn emit_flush_and_trap(&self) -> Result<(), CodegenError> {
+        self.report_test_failure()?;
         emit_flush_and_trap_with(self.builder, self.flush_before_trap, self.llvm_trap)
     }
 
     /// Flushes all open C stdio streams via `@__ks_flush_before_trap()` before `llvm.trap`
     /// without terminating the current block (for inline trap sites that return a dummy value).
     pub(super) fn emit_flush_and_trap_no_unreachable(&self) -> Result<(), CodegenError> {
+        self.report_test_failure()?;
         self.builder
             .build_call(self.flush_before_trap, &[], "")
             .map_err(b_err)?;
@@ -687,6 +701,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .build_call(self.llvm_trap, &[], "")
             .map_err(b_err)?;
         Ok(())
+    }
+
+    /// Under `ksc test`, prints which test fails and where, before a trap.
+    fn report_test_failure(&self) -> Result<(), CodegenError> {
+        match (&self.test_failure, self.code_fn) {
+            (Some(t), Some(f)) => t.report(self.builder, f, self.code_at.get()),
+            _ => Ok(()),
+        }
     }
 
     /// Attaches `!prof !{!"branch_weights", i32 true_w, i32 false_w}` to a conditional branch.
@@ -706,6 +728,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     pub(super) fn set_debug_loc(&self, span: ks_syntax::Span) {
+        self.code_at.set(span);
         if let Some(ref dbg) = self.debug
             && let Some(loc) = dbg.location_for_span(self.ctx, span)
         {

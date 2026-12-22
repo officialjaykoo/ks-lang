@@ -88,7 +88,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 args[0].span,
                             ));
                         }
-                        if cls.is_non_escaping || cls.holds_str {
+                        if cls.is_non_escaping {
                             return Err(err(
                                 "data-race error: `thread_spawn` closure cannot borrow outer variables; capture with `move` or use `thread_scope`",
                                 args[0].span,
@@ -101,7 +101,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             }
                         }
                         for (fname, fty) in &env_fields {
-                            if !self.mono.ty_is_sendable(fty) {
+                            // The loan check lets only literals through.
+                            if *fty != Ty::Str && !self.mono.ty_is_sendable(fty) {
                                 return Err(err(
                                     format!(
                                         "data-race error: captured variable `{fname}` of type `{}` is not `Sendable` and cannot be moved to another thread",
@@ -1138,7 +1139,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 method,
                 "sort" | "sort_unstable" | "sort_by" | "sort_unstable_by"
             ) {
-                let elem_name = &self.mono.structs[elem_sid].name;
+                let elem_name = Ty::Struct(elem_sid).display(&self.mono.structs, &self.mono.enums);
                 return Err(err(
                     format!(
                         "`@soa` `List[{elem_name}]` does not support `.{method}()` directly (comparing whole structs would gather all columns on every comparison); use `.sort_by_key(fn(x) => x.field)` to sort by column key and permute each column once"
@@ -1246,6 +1247,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
 
+        if let Ty::Array { len, .. } = recv_ty
+            && matches!(method, "len" | "is_empty")
+            && args.is_empty()
+            && type_args.is_empty()
+        {
+            return self.array_len(base, len, method, span);
+        }
+
         let is_string_or_str = matches!(recv_ty, Ty::Str)
             || matches!(
                 recv_ty,
@@ -1288,6 +1297,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             };
         }
         Err(e)
+    }
+
+    /// `a.len()` or `a.is_empty()` for a fixed array: a constant, unless `a` has code to run.
+    fn array_len(&mut self, base: &Expr, len: usize, method: &str, span: Span) -> Result<HirExpr, SemaError> {
+        let mut root = base;
+        while let ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. } = &root.kind {
+            root = base;
+        }
+        if !matches!(root.kind, ExprKind::Ident(_)) {
+            let kind = ExprKind::Slice { base: Box::new(base.clone()), start: None, end: None };
+            let view = Expr { kind, span: base.span };
+            return self.check_method_call(&view, method, &[], &[], None, span);
+        }
+        self.check_place(base)?;
+        let (kind, ty) = match method {
+            "len" => (HirExprKind::UsizeLit(len as u64), Ty::Usize),
+            _ => (HirExprKind::BoolLit(len == 0), Ty::Bool),
+        };
+        Ok(HirExpr { kind, ty, span })
     }
 
     pub(super) fn check_instance_method(
@@ -1362,7 +1390,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         match recv_conv {
             ParamConv::Inout => {
-                let place = self.check_place(base)?;
+                let place = self.receiver_place(base)?;
                 if matches!(
                     &place.kind,
                     HirPlaceKind::Index { base: list_base, .. }

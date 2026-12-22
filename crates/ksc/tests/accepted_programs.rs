@@ -24,7 +24,7 @@ fn check_cases(cases: &str) {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         let ok = if rejected {
-            !out.status.success() && (stdout.contains(want) || stderr.contains(want))
+            !out.status.success() && want.split(" & ").all(|w| stdout.contains(w) || stderr.contains(w))
         } else if want == "trap" {
             !out.status.success() && !stdout.contains("\"code\"") && !stderr.contains("\"code\"")
         } else {
@@ -452,7 +452,8 @@ fn main() {
 }
 === spawn_str | E0033
 fn main() {
-    let v = "x"
+    let o = "x".to_string()
+    let v = o.as_str()
     let h = thread_spawn(fn[move v]() -> i64 => 1)
 }
 "##,
@@ -499,9 +500,6 @@ fn main() {
     let t = [1, 2]
     let n = t[0](4)
 }
-=== call_result | E0006
-fn mk() -> Box[fn(i64) -> i64] { Box.new(fn(x: i64) -> i64 => x) }
-fn main() { let n = mk()(4) }
 === movecopy | 5,6,7,5
 fn main() {
     let io = BlockingIo.new()
@@ -2892,4 +2890,370 @@ fn main() {
 }
 "##,
     );
+}
+
+/// `for x in w.get()`, where `get` lends the list.
+#[test]
+fn a_loop_over_a_list_that_a_call_lends() {
+    check_cases(
+        r##"
+=== lent_for | get,a,bb,get,3,7,4
+type P { x: i64, y: i64 }
+type W { l: List[String], n: List[i64], ps: List[P] }
+impl W {
+    fn get(self, io: BlockingIo) -> let List[String] { io.println("get") self.l }
+    fn nums(self) -> let List[i64] { self.n }
+    fn all(self) -> let W { self }
+}
+fn main() {
+    let io = BlockingIo.new()
+    var w = W(l: List[String].new(), n: List[i64].new(), ps: List[P].new())
+    w.l.push("a".to_string())
+    w.l.push("bb".to_string())
+    w.n.push(3)
+    w.n.push(4)
+    w.ps.push(P(x: 4, y: 5))
+    for x in w.get(io) { io.println(x.as_str()) }
+    var b = 0usize
+    for x in w.get(io) { b += x.byte_len() }
+    io.println(f"{b}")
+    var n = 0
+    for x in w.nums() { n += x }
+    io.println(f"{n}")
+    for p in w.all().ps { io.println(f"{p.x}") }
+}
+=== lent_for_lock | 6
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(List[i64].new())
+    m.lock().value_mut().push(2)
+    m.lock().value_mut().push(4)
+    var n = 0
+    for x in m.lock().value() { n += x }
+    io.println(f"{n}")
+}
+=== lent_for_change | E0041
+type W { l: List[String] }
+impl W { fn get(self) -> let List[String] { self.l } }
+fn main() {
+    var w = W(l: List[String].new())
+    for x in w.get() { w.l.push(x.copy()) }
+}
+=== lent_for_move | E0011
+type W { l: List[String] }
+impl W { fn get(self) -> let List[String] { self.l } }
+fn main() {
+    var w = W(l: List[String].new())
+    var o = List[String].new()
+    for x in w.get() { o.push(move x) }
+}
+"##,
+    );
+}
+
+/// A new value can be the receiver of a method that changes it. It dies when the statement ends.
+#[test]
+fn methods_that_change_a_new_value() {
+    check_cases(
+        r##"
+=== recv_guards | 10,6,abc,2
+fn main() {
+    let io = BlockingIo.new()
+    let l = RwLock.new(1)
+    l.write().value_mut() = 4
+    l.write().value_mut() += 6
+    let m = Mutex.new(List[i64].new())
+    for i in 1..4 { m.lock().value_mut().push(i) }
+    let s = Mutex.new("a".to_string())
+    s.lock().value_mut().push_str("bc")
+    var n = 0
+    while m.lock().value().len() > 1usize {
+        match m.lock().value_mut().pop() { Some(x) => { n += x }, None => {} }
+    }
+    m.lock().value_mut()[0usize] += 1
+    let ten = l.read().value()
+    let text = s.lock().value().copy()
+    io.println(f"{ten}")
+    io.println(f"{n + 1}")
+    io.println(text.as_str())
+    let last = m.lock().value()[0usize]
+    io.println(f"{last}")
+}
+=== recv_drops | drop 1,1,drop 2,2,1,drop 1,drop 5,none,end
+type D { n: i64, io: BlockingIo }
+impl Drop for D { fn drop(inout self) { let n = self.n  self.io.println(f"drop {n}") } }
+impl D {
+    fn bump(inout self) -> i64 { self.n += 1  self.n }
+    fn add(inout self, by: i64) { self.n += by }
+}
+fn mk(n: i64, io: BlockingIo) -> D { D(n: n, io: io) }
+fn none() -> Option[i64] { None }
+fn early(io: BlockingIo) -> Option[i64] {
+    mk(5, io).add(none()?)
+    Some(1)
+}
+fn main() {
+    let io = BlockingIo.new()
+    for i in 0..2 {
+        let n = mk(i, io).bump()
+        io.println(f"{n}")
+    }
+    if mk(0, io).bump() == 1 { io.println("1") }
+    if early(io).is_none() { io.println("none") }
+    io.println("end")
+}
+=== recv_view | E0041
+type B { xs: List[i64] }
+impl B { fn list(inout self) -> inout List[i64] { self.xs } }
+fn mk() -> B {
+    var b = B(xs: List[i64].new())
+    b.xs.push(1)
+    b
+}
+fn main() {
+    let v = mk().list().as_slice_mut()
+    v[0usize] = 3
+}
+=== recv_tail | E00
+type B { xs: List[i64] }
+impl B { fn list(inout self) -> inout List[i64] { self.xs } }
+fn mk() -> B {
+    var b = B(xs: List[i64].new())
+    b.xs.push(1)
+    b
+}
+fn main() {
+    let v = { mk().list().as_slice_mut() }
+    v[0usize] = 3
+}
+=== recv_iter | E0041
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    let x = xs.iter().next()
+    xs.push("b".to_string())
+    match x { Some(s) => io.println(s.as_str()), None => {} }
+}
+=== recv_arg | E0041 & use of a temporary value after `o` changed
+type W { s: Str }
+impl Drop for W { fn drop(inout self) { assert(self.s.byte_len() > 0usize) } }
+impl W { fn touch(inout self, n: i64) -> i64 { n } }
+fn mk(s: Str) -> W { W(s: s) }
+fn change(inout s: String) -> i64 {
+    s.push_str("z")
+    1
+}
+fn main() {
+    var o = "abc".to_string()
+    let n = mk(o.as_str()).touch(change(&o))
+}
+=== recv_io | E0043
+fn put(inout xs: List[i64], io: BlockingIo) { io.println("x") }
+type L { xs: List[i64] }
+impl L { fn put(inout self, io: BlockingIo) { io.println("x") } }
+fn main() {
+    let io = BlockingIo.new()
+    let m = Mutex.new(L(xs: List[i64].new()))
+    m.lock().value_mut().put(io)
+}
+=== recv_read_guard | E0004
+fn main() {
+    let l = RwLock.new(1)
+    l.read().value_mut() = 4
+}
+"##,
+    );
+}
+
+/// `make()(x)`, a nested `[move x]`, a literal in a thread, and the length of a fixed array.
+#[test]
+fn small_programs_that_were_rejected() {
+    check_cases(
+        r##"
+=== call_result | 5,3,made,9,2
+type D { io: BlockingIo }
+fn mk(n: i64) -> Box[fn(i64) -> i64] { Box.new(fn[move n](x: i64) -> i64 => x + n) }
+fn mk2(n: i64) -> Box[fn(i64) -> Box[fn(i64) -> i64]] {
+    Box.new(fn[move n](a: i64) -> Box[fn(i64) -> i64] => mk(a + n))
+}
+fn log(io: BlockingIo) -> Box[fn(i64) -> i64] {
+    io.println("made")
+    mk(0)
+}
+fn main() {
+    let io = BlockingIo.new()
+    let a = mk(2)(3)
+    io.println(f"{a}")
+    let b = mk2(1)(1)(1)
+    io.println(f"{b}")
+    let c = log(io)(9)
+    io.println(f"{c}")
+    let d = mk(mk(0)(1))(1)
+    io.println(f"{d}")
+}
+=== call_result_no_fn | E00
+fn mk() -> i64 { 1 }
+fn main() { let x = mk()(2) }
+=== nested_move | 11,12,11,1
+fn main() {
+    let io = BlockingIo.new()
+    var x = 1
+    let f = fn[move x]() -> i64 {
+        let g = fn[move x]() -> i64 { x += 10  x }
+        let a = g()
+        x += a
+        x
+    }
+    let h = fn[move x]() -> Box[fn() -> i64] { Box.new(fn[move x]() -> i64 { x += 10  x }) }
+    let b = h()
+    let first = b()
+    io.println(f"{first}")
+    let second = f()
+    io.println(f"{second}")
+    let third = h()()
+    io.println(f"{third}")
+    io.println(f"{x}")
+}
+=== nested_move_plain | E0026
+fn main() {
+    let x = 1
+    let f = fn[move x]() -> i64 { let g = fn() -> i64 { x += 1  x }  g() }
+    let a = f()
+}
+=== thread_literal | 3,2
+fn main() {
+    let io = BlockingIo.new()
+    let s = "abc"
+    let t = thread_spawn(fn[move s]() -> usize => s.byte_len())
+    let n = t.join()
+    io.println(f"{n}")
+    let f: Box[fn() -> usize + Sendable + Sync] = Box.new(fn[move s]() -> usize => s.byte_len() - 1usize)
+    let u = thread_spawn(fn[move f]() -> usize => f())
+    let k = u.join()
+    io.println(f"{k}")
+}
+=== thread_borrowed | E0033
+fn main() {
+    let o = "abc".to_string()
+    let s = o.as_str()
+    let t = thread_spawn(fn[move s]() -> usize => s.byte_len())
+    let n = t.join()
+}
+=== thread_param | E0033
+fn go(s: Str) { let t = thread_spawn(fn[move s]() -> usize => s.byte_len())  let n = t.join() }
+fn main() { go("a") }
+=== box_borrowed | E0026
+fn main() {
+    let o = "abc".to_string()
+    let s = o.as_str()
+    let f: Box[fn() -> usize + Sendable] = Box.new(fn[move s]() -> usize => s.byte_len())
+}
+=== array_len | 3,6,2,2,false,made,2
+type A { v: Array[i64, 2] }
+fn mk(io: BlockingIo) -> Array[i64, 2] {
+    io.println("made")
+    [1, 2]
+}
+fn main() {
+    let io = BlockingIo.new()
+    let a = [1, 2, 3]
+    io.println(f"{a.len()}")
+    var n = 0
+    for i in 0usize..a.len() { n += a[i] }
+    io.println(f"{n}")
+    let w = A(v: [1, 2])
+    io.println(f"{w.v.len()}")
+    let rows = [[1, 2], [3, 4], [5, 6]]
+    io.println(f"{rows[1usize].len()}")
+    io.println(f"{a.is_empty()}")
+    let m = mk(io).len()
+    io.println(f"{m}")
+}
+=== array_len_bounds | trap
+fn main() {
+    let rows = [[1, 2], [3, 4]]
+    var i = 1usize
+    i += 1usize
+    let n = rows[i].len()
+}
+=== array_len_moved | E0011
+fn main() {
+    let a = ["x".to_string()]
+    let b = a
+    let n = a.len()
+}
+"##,
+    );
+}
+
+/// Messages show types as they are written, and point at the code of the user.
+#[test]
+fn messages_show_types_as_written() {
+    check_cases(
+        r##"
+=== shown_option | E0006 & found `Option[let String]` & copy it
+fn main() {
+    let l = List[String].new()
+    let x: i64 = l.get(0usize)
+}
+=== shown_nested | E0006 & found `Map[String, List[Option[i64]]]`
+fn main() { let x: i64 = Map[String, List[Option[i64]]].new() }
+=== shown_guard | E0024 & a guard borrows its lock & `RwLockReadGuard[i64]`
+type H { g: RwLockReadGuard[i64] }
+fn main() {}
+=== shown_soa | E0037 & `@soa` `List[P]` & ps[i].field & "file":"t.ks"
+@soa
+type P { x: i64, y: i64 }
+fn main() {
+    let ps = List[P].new()
+    let p = ps.index(0usize)
+}
+=== soa_in_place | 3
+@soa
+type P { x: i64, y: i64 }
+fn main() {
+    let io = BlockingIo.new()
+    var ps = List[P].new()
+    ps.push(P(x: 3, y: 4))
+    io.println(f"{ps[0usize].x}")
+}
+"##,
+    );
+}
+
+/// `ksc test` names the test that failed and the line, also for a failure in another function.
+#[test]
+fn ksc_test_shows_the_failing_line() {
+    let dir = std::env::temp_dir().join(format!("ks_test_line_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |src: &str| {
+        std::fs::write(dir.join("t.ks"), src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["test", "t.ks"]).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let good = "@test\nfn good() { assert(true) }\n";
+    let (ok, out) = run(good);
+    assert!(ok && out.contains("test good ... ok") && !out.contains("FAILED"), "{out}");
+
+    let cases = [
+        ("@test\nfn bad() {\n    let x = 1\n    assert(x == 2)\n}\n", "test bad ... FAILED at t.ks:6:5"),
+        (
+            "fn get(xs: List[i64], i: usize) -> i64 {\n    xs[i]\n}\n@test\nfn bad() { let n = get(List[i64].new(), 3usize) }\n",
+            "test bad ... FAILED at t.ks:4:5",
+        ),
+        (
+            "@test\nfn bad() {\n    let t = thread_spawn(fn() {\n        assert(false)\n    })\n    t.join()\n}\n",
+            "test bad ... FAILED at t.ks:6:9",
+        ),
+        (
+            "@test\nfn bad() {\n    let o: Option[i64] = None\n    let n = o.unwrap()\n}\n",
+            "test bad ... FAILED in the standard library, in `Option",
+        ),
+    ];
+    for (src, want) in cases {
+        let (ok, out) = run(&format!("{good}{src}"));
+        assert!(!ok && out.contains("test good ... ok") && out.contains(want), "wants {want}:\n{out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
