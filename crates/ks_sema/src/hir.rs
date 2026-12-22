@@ -776,6 +776,10 @@ pub enum Builtin {
     MutexUnlock,
     FutexWait,
     FutexWakeOne,
+    /// Tells the CPU that this is a spin loop.
+    SpinHint,
+    /// Lets the OS run another thread.
+    ThreadYield,
     FutexWakeAll,
     RwLockNew,
     RwLockRead,

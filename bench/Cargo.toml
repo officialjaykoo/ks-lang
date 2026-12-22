@@ -21,6 +21,8 @@ members = [
     "graph-bfs/rust_safe",
     "thread-contention/rust_safe",
     "arc-contention/rust_safe",
+    "channel/rust_safe",
+    "channel/rust_best",
     "struct-buffers/rust_safe",
     "struct-buffers/rust_best",
     "float-reduce/rust_safe",

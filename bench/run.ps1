@@ -55,6 +55,7 @@ try {
         "aliasing-kernel"       = @{ BenchArg = "125"; CheckArg = "5"; Expected = $null; ParallelMode = "env"; HasBest = $true; KsDir = "aliasing-kernel"; RustPkg = "aliasing-kernel-rust-safe"; RustMain = "aliasing-kernel\rust_safe\src\main.rs" }
         "thread-contention"     = @{ BenchArg = "15000000"; CheckArg = "200000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "thread-contention"; RustPkg = "thread-contention-rust-safe"; RustMain = "thread-contention\rust_safe\src\main.rs" }
         "arc-contention"        = @{ BenchArg = "150000000"; CheckArg = "500000"; Expected = $null; ParallelMode = "arg"; HasBest = $false; KsDir = "arc-contention"; RustPkg = "arc-contention-rust-safe"; RustMain = "arc-contention\rust_safe\src\main.rs" }
+        "channel"               = @{ BenchArg = "60000000"; BenchArgMT = "6000000"; CheckArg = "200000"; Expected = $null; ParallelMode = "arg"; HasBest = $true; KsDir = "channel"; RustPkg = "channel-rust-safe"; RustMain = "channel\rust_safe\src\main.rs" }
         "struct-buffers"        = @{ BenchArg = "16384 900"; CheckArg = "512 100"; Expected = $null; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "struct-buffers"; RustPkg = "struct-buffers-rust-safe"; RustMain = "struct-buffers\rust_safe\src\main.rs" }
         "float-reduce"          = @{ BenchArg = "131072 16000"; CheckArg = "4096 20"; Expected = $null; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "float-reduce"; RustPkg = "float-reduce-rust-safe"; RustMain = "float-reduce\rust_safe\src\main.rs" }
         "particles"             = @{ BenchArg = "2000000 250"; CheckArg = "4096 10"; Expected = $null; ParallelMode = "none"; HasBest = $true; KsDir = "particles"; RustPkg = "particles-rust-safe"; RustMain = "particles\rust_safe\src\main.rs" }
@@ -365,7 +366,9 @@ try {
             }
 
             # Multi-threaded interleaved run ($Threads)
-            $bArgM = if ($s.ParallelMode -eq "arg") { "$($s.BenchArg) $Threads" } else { $s.BenchArg }
+            # `BenchArgMT`: a separate input for problems whose 1t and multi-thread costs per item differ too much for one size.
+            $inM = if ($s.BenchArgMT) { $s.BenchArgMT } else { $s.BenchArg }
+            $bArgM = if ($s.ParallelMode -eq "arg") { "$inM $Threads" } else { $inM }
             $resM = Invoke-InterleavedBench "$name-${Threads}t" "$safeExe $bArgM" $(if ($ksExe) { "$ksExe $bArgM" } else { $null }) $(if ($bestExe) { "$bestExe $bArgM" } else { $null }) $Threads $s.ParallelMode
             $ksMStr = if ($null -ne $resM.KsMed) { $resM.KsMed.ToString("F6", $inv) } else { "" }
             $bestMStr = if ($null -ne $resM.BestMed) { $resM.BestMed.ToString("F6", $inv) } else { "" }

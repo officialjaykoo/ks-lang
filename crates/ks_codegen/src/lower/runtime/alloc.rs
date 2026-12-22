@@ -1417,6 +1417,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Builtin::MutexUnlock
             | Builtin::FutexWait
             | Builtin::FutexWakeOne
+            | Builtin::SpinHint
+            | Builtin::ThreadYield
             | Builtin::FutexWakeAll
             | Builtin::RwLockNew
             | Builtin::RwLockRead

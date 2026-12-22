@@ -626,7 +626,6 @@ type ChannelInner[T] {
     head: usize,
     len: usize,
     cap: usize,
-    max_cap: usize,
     closed: bool,
     senders: usize,
     receivers: usize,
@@ -638,17 +637,7 @@ unsafe impl[T] Sendable for ChannelInner[T] {}
 impl[T] ChannelInner[T] {
     fn push_ring(inout self, move val: T) {
         if self.len == self.cap {
-            var new_cap: usize = 8usize
-            if self.cap == 0usize {
-                if self.max_cap > 0usize && self.max_cap < 8usize {
-                    new_cap = self.max_cap
-                }
-            } else {
-                new_cap = self.cap * 2usize
-                if self.max_cap > 0usize && new_cap > self.max_cap {
-                    new_cap = self.max_cap
-                }
-            }
+            let new_cap = if self.cap == 0usize { 8usize } else { self.cap * 2usize }
             let new_ptr = __ptr_alloc[T](new_cap)
             var i: usize = 0usize
             while i < self.len {
@@ -695,10 +684,300 @@ impl[T] Drop for ChannelInner[T] {
     }
 }
 
+// Bounded channels: the array queue of crossbeam-channel (after Dmitry Vyukov's bounded MPMC
+// queue). `head` and `tail` hold a slot index in the bits below `mark` and a lap count in the bits
+// above it. A slot's stamp tells whose turn it is: the tail position for the next writer, that
+// plus one for the next reader. The `mark` bit of `tail` says that the channel is closed.
+@align(64)
+type ChannelPos {
+    at: UnsafeCell[usize],
+}
+
+// Threads that sleep until the channel changes. A sleeper adds itself to `count`, reads `seq`,
+// tries again, and only then sleeps while `seq` is unchanged. The other side changes the channel
+// first and reads `count` second. All four are `SeqCst`, so one of the two sees the other.
+@align(64)
+type ChannelSleepers {
+    count: UnsafeCell[u32],
+    seq: UnsafeCell[u32],
+}
+
+impl ChannelSleepers {
+    fn new() -> ChannelSleepers {
+        ChannelSleepers(count: UnsafeCell[u32].new(0u32), seq: UnsafeCell[u32].new(0u32))
+    }
+
+    fn enter(self) -> u32 {
+        let _ = __atomic_fetch_add[u32](self.count.get().addr(), 1u32, 4i32)
+        __atomic_load[u32](self.seq.get().addr(), 4i32)
+    }
+
+    fn leave(self) {
+        let _ = __atomic_fetch_sub[u32](self.count.get().addr(), 1u32, 4i32)
+    }
+
+    fn sleep(self, seen: u32) {
+        __futex_wait(self.seq.get().addr(), seen)
+    }
+
+    fn wake_one(self) {
+        if __atomic_load[u32](self.count.get().addr(), 4i32) != 0u32 {
+            let p = self.seq.get().addr()
+            let _ = __atomic_fetch_add[u32](p, 1u32, 4i32)
+            __futex_wake_one(p)
+        }
+    }
+
+    fn wake_all(self) {
+        let p = self.seq.get().addr()
+        let _ = __atomic_fetch_add[u32](p, 1u32, 4i32)
+        __futex_wake_all(p)
+    }
+}
+
+// Waits a little longer each time: first in place, then by letting other threads run.
+fn __channel_pause(step: u32) {
+    if step > 6u32 {
+        __thread_yield()
+        return
+    }
+    for _ in 0u32..step * step {
+        __spin_hint()
+    }
+}
+
+type ChannelSlot[T] {
+    stamp: UnsafeCell[usize],
+    val: UnsafeCell[T],
+}
+
+enum ChannelTry {
+    Done,
+    Blocked,
+    Closed,
+}
+
+impl ChannelTry {
+    fn is_done(self) -> bool {
+        match self { ChannelTry.Done => true, _ => false }
+    }
+
+    fn is_blocked(self) -> bool {
+        match self { ChannelTry.Blocked => true, _ => false }
+    }
+}
+
+type ChannelRing[T] {
+    head: ChannelPos,
+    tail: ChannelPos,
+    recv_sleep: ChannelSleepers,
+    send_sleep: ChannelSleepers,
+    slots: *ChannelSlot[T],
+    cap: usize,
+    mark: usize,
+    senders: UnsafeCell[usize],
+    receivers: UnsafeCell[usize],
+}
+
+impl[T] ChannelRing[T] {
+    fn new(cap: usize) -> ChannelRing[T] {
+        var mark = 1usize
+        while mark <= cap {
+            mark *= 2usize
+        }
+        var slots = Ptr[ChannelSlot[T]].null()
+        if cap > 0usize {
+            slots = __ptr_alloc[ChannelSlot[T]](cap)
+        }
+        let ring = ChannelRing[T](
+            head: ChannelPos(at: UnsafeCell[usize].new(0usize)),
+            tail: ChannelPos(at: UnsafeCell[usize].new(0usize)),
+            recv_sleep: ChannelSleepers.new(),
+            send_sleep: ChannelSleepers.new(),
+            slots: slots,
+            cap: cap,
+            mark: mark,
+            senders: UnsafeCell[usize].new(1usize),
+            receivers: UnsafeCell[usize].new(1usize),
+        )
+        for i in 0usize..cap {
+            __ptr_write[usize](ring.slot(i).stamp.get(), 0usize, i)
+        }
+        ring
+    }
+
+    fn slot(self, i: usize) -> let ChannelSlot[T] {
+        __place_at[ChannelSlot[T]](self.slots, i)
+    }
+
+    /// The position after `pos`: the next slot, or the first one of the next lap.
+    fn after(self, pos: usize) -> usize {
+        if (pos & (self.mark - 1usize)) + 1usize < self.cap {
+            return pos + 1usize
+        }
+        (pos & !(self.mark * 2usize - 1usize)) + self.mark * 2usize
+    }
+
+    /// `Done`: `at` is now the slot to write, and its stamp to publish is `next`.
+    fn claim_send(self, inout at: usize, inout next: usize) -> ChannelTry {
+        let tail_p = self.tail.at.get().addr()
+        let head_p = self.head.at.get().addr()
+        let lap = self.mark * 2usize
+        var step = 0u32
+        var tail = __atomic_load[usize](tail_p, 0i32)
+        loop {
+            if (tail & self.mark) != 0usize {
+                return ChannelTry.Closed
+            }
+            let i = tail & (self.mark - 1usize)
+            let stamp = __atomic_load[usize](self.slot(i).stamp.get().addr(), 1i32)
+            if stamp == tail {
+                let (ok, seen) = __atomic_cmpxchg[usize](tail_p, tail, self.after(tail), 4i32, 0i32)
+                if ok {
+                    at = i
+                    next = tail + 1usize
+                    return ChannelTry.Done
+                }
+                tail = seen
+            } else {
+                if stamp + lap == tail + 1usize && __atomic_load[usize](head_p, 4i32) + lap == tail {
+                    break
+                }
+                tail = __atomic_load[usize](tail_p, 4i32)
+            }
+            step += 1u32
+            __channel_pause(step)
+        }
+        ChannelTry.Blocked
+    }
+
+    /// `Done`: `at` is now the slot to read, and its stamp to publish is `next`.
+    fn claim_recv(self, inout at: usize, inout next: usize) -> ChannelTry {
+        let tail_p = self.tail.at.get().addr()
+        let head_p = self.head.at.get().addr()
+        let lap = self.mark * 2usize
+        var step = 0u32
+        var head = __atomic_load[usize](head_p, 0i32)
+        loop {
+            let i = head & (self.mark - 1usize)
+            let stamp = __atomic_load[usize](self.slot(i).stamp.get().addr(), 1i32)
+            if stamp == head + 1usize {
+                let (ok, seen) = __atomic_cmpxchg[usize](head_p, head, self.after(head), 4i32, 0i32)
+                if ok {
+                    at = i
+                    next = head + lap
+                    return ChannelTry.Done
+                }
+                head = seen
+            } else {
+                if stamp == head {
+                    let tail = __atomic_load[usize](tail_p, 4i32)
+                    if (tail & !self.mark) == head {
+                        if tail == head {
+                            break
+                        }
+                        return ChannelTry.Closed
+                    }
+                }
+                head = __atomic_load[usize](head_p, 4i32)
+            }
+            step += 1u32
+            __channel_pause(step)
+        }
+        ChannelTry.Blocked
+    }
+
+    /// `claim_send`, but sleeps while the channel is full. False if it is closed.
+    fn wait_send(self, inout at: usize, inout next: usize) -> bool {
+        var got = self.claim_send(&at, &next)
+        var step = 0u32
+        while got.is_blocked() {
+            step += 1u32
+            if step <= 10u32 {
+                __channel_pause(step)
+                got = self.claim_send(&at, &next)
+                continue
+            }
+            let seen = self.send_sleep.enter()
+            got = self.claim_send(&at, &next)
+            if got.is_blocked() {
+                self.send_sleep.sleep(seen)
+            }
+            self.send_sleep.leave()
+        }
+        got.is_done()
+    }
+
+    /// `claim_recv`, but sleeps while the channel is empty. False if it is also closed.
+    fn wait_recv(self, inout at: usize, inout next: usize) -> bool {
+        var got = self.claim_recv(&at, &next)
+        var step = 0u32
+        while got.is_blocked() {
+            step += 1u32
+            if step <= 10u32 {
+                __channel_pause(step)
+                got = self.claim_recv(&at, &next)
+                continue
+            }
+            let seen = self.recv_sleep.enter()
+            got = self.claim_recv(&at, &next)
+            if got.is_blocked() {
+                self.recv_sleep.sleep(seen)
+            }
+            self.recv_sleep.leave()
+        }
+        got.is_done()
+    }
+
+    fn put(self, at: usize, next: usize, move val: T) {
+        __ptr_write[T](self.slot(at).val.get(), 0usize, move val)
+        __atomic_store[usize](self.slot(at).stamp.get().addr(), next, 2i32)
+        self.recv_sleep.wake_one()
+    }
+
+    fn take(self, at: usize, next: usize) -> T {
+        let val = __ptr_read[T](self.slot(at).val.get(), 0usize)
+        __atomic_store[usize](self.slot(at).stamp.get().addr(), next, 2i32)
+        self.send_sleep.wake_one()
+        val
+    }
+
+    fn close(self) {
+        let tail_p = self.tail.at.get().addr()
+        var tail = __atomic_load[usize](tail_p, 4i32)
+        while (tail & self.mark) == 0usize {
+            let (ok, seen) = __atomic_cmpxchg[usize](tail_p, tail, tail | self.mark, 4i32, 4i32)
+            if ok {
+                break
+            }
+            tail = seen
+        }
+        self.recv_sleep.wake_all()
+        self.send_sleep.wake_all()
+    }
+}
+
+impl[T] Drop for ChannelRing[T] {
+    // The last handle is gone: no other thread is here, and every claimed slot is finished.
+    fn drop(inout self) {
+        if self.cap == 0usize {
+            return
+        }
+        let tail = __atomic_load[usize](self.tail.at.get().addr(), 0i32) & !self.mark
+        var head = __atomic_load[usize](self.head.at.get().addr(), 0i32)
+        while head != tail {
+            __ptr_drop_in_place[T](self.slot(head & (self.mark - 1usize)).val.get(), 0usize)
+            head = self.after(head)
+        }
+        __ptr_dealloc[ChannelSlot[T]](self.slots, self.cap)
+    }
+}
+
+// A bounded channel uses only `ring`; an unbounded one (`ring.cap == 0`) only `mu` and `not_empty`.
 type ChannelShared[T] {
+    ring: ChannelRing[T],
     mu: Mutex[ChannelInner[T]],
     not_empty: Condvar,
-    not_full: Condvar,
 }
 
 @lang(Sender) pub type Sender[T] {
@@ -722,15 +1001,14 @@ pub fn channel[T](cap: usize) -> (Sender[T], Receiver[T]) {
         head: 0usize,
         len: 0usize,
         cap: 0usize,
-        max_cap: cap,
         closed: false,
         senders: 1usize,
         receivers: 1usize,
     )
     let shared = ChannelShared[T](
+        ring: ChannelRing[T].new(cap),
         mu: Mutex[ChannelInner[T]].new(move inner),
         not_empty: Condvar.new(),
-        not_full: Condvar.new(),
     )
     let arc1 = Arc[ChannelShared[T]].new(move shared)
     let arc2 = arc1.clone()
@@ -739,21 +1017,29 @@ pub fn channel[T](cap: usize) -> (Sender[T], Receiver[T]) {
 
 impl[T] Sender[T] {
     pub fn clone(self) -> Sender[T] {
-        var g = self.shared.__value().mu.lock()
-        g.value_mut().senders += 1usize
+        if self.shared.__value().ring.cap > 0usize {
+            let p = self.shared.__value().ring.senders.get().addr()
+            let _ = __atomic_fetch_add[usize](p, 1usize, 0i32)
+        } else {
+            var g = self.shared.__value().mu.lock()
+            g.value_mut().senders += 1usize
+        }
         Sender[T](shared: self.shared.clone(), active: true)
     }
 
     pub fn send(self, move val: T) -> Result[(), SendError] {
-        var g = self.shared.__value().mu.lock()
-        loop {
-            if g.value().closed || g.value().receivers == 0usize {
+        if self.shared.__value().ring.cap > 0usize {
+            var at = 0usize
+            var next = 0usize
+            if !self.shared.__value().ring.wait_send(&at, &next) {
                 return Err(SendError.Disconnected)
             }
-            if g.value().max_cap == 0usize || g.value().len < g.value().max_cap {
-                break
-            }
-            self.shared.__value().not_full.wait[ChannelInner[T]](&g)
+            self.shared.__value().ring.put(at, next, move val)
+            return Ok(())
+        }
+        var g = self.shared.__value().mu.lock()
+        if g.value().closed || g.value().receivers == 0usize {
+            return Err(SendError.Disconnected)
         }
         g.value_mut().push_ring(move val)
         self.shared.__value().not_empty.notify_one()
@@ -765,10 +1051,13 @@ impl[T] Sender[T] {
             return
         }
         self.active = false
+        if self.shared.__value().ring.cap > 0usize {
+            self.shared.__value().ring.close()
+            return
+        }
         var g = self.shared.__value().mu.lock()
         g.value_mut().closed = true
         self.shared.__value().not_empty.notify_all()
-        self.shared.__value().not_full.notify_all()
     }
 }
 
@@ -776,6 +1065,13 @@ impl[T] Drop for Sender[T] {
     fn drop(inout self) {
         if self.active {
             self.active = false
+            if self.shared.__value().ring.cap > 0usize {
+                let p = self.shared.__value().ring.senders.get().addr()
+                if __atomic_fetch_sub[usize](p, 1usize, 3i32) == 1usize {
+                    self.shared.__value().ring.close()
+                }
+                return
+            }
             var g = self.shared.__value().mu.lock()
             if g.value().senders > 0usize {
                 g.value_mut().senders -= 1usize
@@ -792,12 +1088,25 @@ impl[T] Drop for Sender[T] {
 
 impl[T] Receiver[T] {
     pub fn clone(self) -> Receiver[T] {
-        var g = self.shared.__value().mu.lock()
-        g.value_mut().receivers += 1usize
+        if self.shared.__value().ring.cap > 0usize {
+            let p = self.shared.__value().ring.receivers.get().addr()
+            let _ = __atomic_fetch_add[usize](p, 1usize, 0i32)
+        } else {
+            var g = self.shared.__value().mu.lock()
+            g.value_mut().receivers += 1usize
+        }
         Receiver[T](shared: self.shared.clone(), active: true)
     }
 
     pub fn recv(self) -> Result[T, RecvError] {
+        if self.shared.__value().ring.cap > 0usize {
+            var at = 0usize
+            var next = 0usize
+            if !self.shared.__value().ring.wait_recv(&at, &next) {
+                return Err(RecvError.Disconnected)
+            }
+            return Ok(self.shared.__value().ring.take(at, next))
+        }
         var g = self.shared.__value().mu.lock()
         while g.value().len == 0usize {
             if g.value().closed || g.value().senders == 0usize {
@@ -805,24 +1114,25 @@ impl[T] Receiver[T] {
             }
             self.shared.__value().not_empty.wait[ChannelInner[T]](&g)
         }
-        let elem = g.value_mut().pop_ring()
-        if g.value().max_cap > 0usize {
-            self.shared.__value().not_full.notify_one()
-        }
-        Ok(elem)
+        Ok(g.value_mut().pop_ring())
     }
 
     pub fn try_recv(self) -> Result[T, TryRecvError] {
+        if self.shared.__value().ring.cap > 0usize {
+            var at = 0usize
+            var next = 0usize
+            return match self.shared.__value().ring.claim_recv(&at, &next) {
+                ChannelTry.Done => Ok(self.shared.__value().ring.take(at, next)),
+                ChannelTry.Blocked => Err(TryRecvError.Empty),
+                ChannelTry.Closed => Err(TryRecvError.Disconnected),
+            }
+        }
         var g = self.shared.__value().mu.lock()
         if g.value().len == 0usize {
             let is_closed = g.value().closed || g.value().senders == 0usize
             return if is_closed { Err(TryRecvError.Disconnected) } else { Err(TryRecvError.Empty) }
         }
-        let elem = g.value_mut().pop_ring()
-        if g.value().max_cap > 0usize {
-            self.shared.__value().not_full.notify_one()
-        }
-        Ok(elem)
+        Ok(g.value_mut().pop_ring())
     }
 }
 
@@ -830,15 +1140,19 @@ impl[T] Drop for Receiver[T] {
     fn drop(inout self) {
         if self.active {
             self.active = false
+            if self.shared.__value().ring.cap > 0usize {
+                let p = self.shared.__value().ring.receivers.get().addr()
+                if __atomic_fetch_sub[usize](p, 1usize, 3i32) == 1usize {
+                    self.shared.__value().ring.close()
+                }
+                return
+            }
             var g = self.shared.__value().mu.lock()
             if g.value().receivers > 0usize {
                 g.value_mut().receivers -= 1usize
             }
             if g.value().receivers == 0usize {
                 g.value_mut().closed = true
-            }
-            if g.value().closed {
-                self.shared.__value().not_full.notify_all()
             }
         }
     }

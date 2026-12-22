@@ -130,6 +130,8 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__mutex_unlock"
             | "__futex_wait"
             | "__futex_wake_one"
+            | "__spin_hint"
+            | "__thread_yield"
             | "__futex_wake_all"
             | "__rwlock_new"
             | "__rwlock_read"
@@ -945,6 +947,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 vec![(ParamConv::Let, Ty::Usize)],
                 Ty::Unit,
             ),
+            "__spin_hint" => (HirCallee::Builtin(Builtin::SpinHint), vec![], Ty::Unit),
+            "__thread_yield" => (HirCallee::Builtin(Builtin::ThreadYield), vec![], Ty::Unit),
             "__rwlock_new" => (HirCallee::Builtin(Builtin::RwLockNew), vec![], Ty::Usize),
             "__rwlock_read" => (
                 HirCallee::Builtin(Builtin::RwLockRead),

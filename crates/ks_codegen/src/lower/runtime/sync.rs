@@ -1040,6 +1040,26 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 Ok(None)
             }
+            Builtin::SpinHint => {
+                if cfg!(target_arch = "x86_64") {
+                    let name = "llvm.x86.sse2.pause";
+                    let pause = self.module.get_function(name).unwrap_or_else(|| {
+                        let ty = self.ctx.void_type().fn_type(&[], false);
+                        self.module.add_function(name, ty, None)
+                    });
+                    self.builder.build_call(pause, &[], "").map_err(b_err)?;
+                }
+                Ok(None)
+            }
+            Builtin::ThreadYield => {
+                let name = if cfg!(windows) { "SwitchToThread" } else { "sched_yield" };
+                let f = self.module.get_function(name).unwrap_or_else(|| {
+                    let ty = self.ctx.i32_type().fn_type(&[], false);
+                    self.module.add_function(name, ty, None)
+                });
+                self.builder.build_call(f, &[], "").map_err(b_err)?;
+                Ok(None)
+            }
             Builtin::FutexWakeAll => {
                 let addr = self.eval_builtin_val(args, 0)?.into_int_value();
                 self.builder

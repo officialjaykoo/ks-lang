@@ -164,3 +164,98 @@ fn channels_deliver_each_value_once() {
     let want = "5700\n5700\n5700\nclosed\ntrue\n1218000\n";
     assert_eq!(ksc("channels", "run", &src), (true, want.to_string()));
 }
+
+/// Threads that sleep on a full or empty channel wake up for a value, a free slot and a close.
+/// Values that are never received are dropped once.
+#[test]
+fn blocked_channel_threads_wake_up() {
+    let src = format!("{DROPPER}{}", r#"fn pause() {
+    var x = AtomicI64.new(0)
+    for i in 0..3000000 { let _ = x.fetch_add(1, Ordering.SeqCst) }
+}
+fn main() {
+    let io = BlockingIo.new()
+    // Ping-pong: each side sleeps until the other answers.
+    {
+        let (atx, arx) = channel[i64](1usize)
+        let (btx, brx) = channel[i64](1usize)
+        let last = AtomicI64.new(0)
+        thread_scope(fn(s) {
+            s.spawn(fn() {
+                for i in 0..20000 {
+                    let _ = atx.send(i)
+                    last.store(brx.recv().unwrap(), Ordering.SeqCst)
+                }
+            })
+            s.spawn(fn() {
+                for i in 0..20000 {
+                    let v = arx.recv().unwrap()
+                    let _ = btx.send(v * 2)
+                }
+            })
+        })
+        io.println(f"{last.load(Ordering.SeqCst)}".to_string().as_str())
+    }
+    let hits = Arc.new(AtomicI64.new(0))
+    let ends = AtomicI64.new(0)
+    // Receivers sleep on an empty channel until the last sender is dropped.
+    {
+        let (tx, rx) = channel[D](5usize)
+        thread_scope(fn(s) {
+            for i in 0..3 {
+                let r = rx.clone()
+                s.spawn(fn[move r]() {
+                    match r.recv() { Ok(_) => {}, Err(_) => { let _ = ends.fetch_add(1, Ordering.SeqCst) } }
+                })
+            }
+            let t = tx.clone()
+            s.spawn(fn[move t]() {
+                pause()
+                var t2 = t.clone()
+                t2.close()
+            })
+        })
+    }
+    // Senders sleep on a full channel until it is closed; their values and the queued ones drop.
+    {
+        let (tx, rx) = channel[D](5usize)
+        for i in 0..5 { let _ = tx.send(D(n: 1, hits: hits.clone())) }
+        thread_scope(fn(s) {
+            for i in 0..3 {
+                let h = hits.clone()
+                let t = tx.clone()
+                s.spawn(fn[move t, move h]() {
+                    match t.send(D(n: 100, hits: h.clone())) {
+                        Ok(_) => {}
+                        Err(_) => { let _ = ends.fetch_add(10, Ordering.SeqCst) }
+                    }
+                })
+            }
+            let t = tx.clone()
+            s.spawn(fn[move t]() {
+                pause()
+                var t2 = t.clone()
+                t2.close()
+            })
+        })
+        // Closed, but what was queued can still be received.
+        assert(rx.recv().is_ok())
+        assert(rx.try_recv().is_ok())
+    }
+    // Several laps of a ring whose size is no power of two, then a drop in the middle of a lap.
+    {
+        let (tx, rx) = channel[D](6usize)
+        for i in 0..10 {
+            for k in 0..4 { let _ = tx.send(D(n: 10000, hits: hits.clone())) }
+            for k in 0..4 { let _ = rx.recv() }
+        }
+        for k in 0..6 { let _ = tx.send(D(n: 10000, hits: hits.clone())) }
+    }
+    let total = hits.with_ref(fn(h) => h.load(Ordering.SeqCst))
+    io.println(f"{ends.load(Ordering.SeqCst)} {total}".to_string().as_str())
+}
+"#);
+    for _ in 0..5 {
+        assert_eq!(ksc("wake", "run", &src), (true, "39998\n33 460305\n".to_string()));
+    }
+}
