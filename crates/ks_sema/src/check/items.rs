@@ -24,7 +24,7 @@ pub(super) fn register_module_items<'a>(
         if mod_id != PRELUDE_MOD {
             check_declared_names(&item.kind, item.span)?;
         }
-        let is_pub = item.is_pub || mod_id == PRELUDE_MOD;
+        let is_pub = item.is_pub;
         let mut is_repr_c = false;
         let mut is_soa = false;
         let mut explicit_align: Option<u32> = None;
@@ -635,7 +635,7 @@ pub(super) fn eval_module_comptimes<'a>(
 ) -> Result<(), SemaError> {
     let empty_subst = HashMap::new();
     for item in &module.items {
-        let is_pub = item.is_pub || mod_id == PRELUDE_MOD;
+        let is_pub = item.is_pub;
         match &item.kind {
             ItemKind::ComptimeConst { name, ty, value } => {
                 let expected = match ty {

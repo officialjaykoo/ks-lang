@@ -67,7 +67,7 @@ impl[T] Drop for JoinHandle[T] {
 }
 
 impl ThreadScope {
-    pub fn __push_handle(self, h: usize) {
+    fn __push_handle(self, h: usize) {
         var xs = __ptr_read[List[usize]](self.handles_ptr, 0usize)
         xs.push(h)
         __ptr_write[List[usize]](self.handles_ptr, 0usize, move xs)

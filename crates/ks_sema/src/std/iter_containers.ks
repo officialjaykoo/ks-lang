@@ -271,9 +271,7 @@ impl String {
     }
 
     pub fn into_iter(move self) -> ListIntoIter[u8] {
-        let data = self.buf
-        __mem_forget[String](move self)
-        data.into_iter()
+        self.buf.into_iter()
     }
 }
 
@@ -631,9 +629,7 @@ impl[T] Set[T] {
     }
 
     pub fn into_iter(move self) -> SetIntoIter[T] {
-        let inner = self.inner
-        __mem_forget[Set[T]](move self)
-        SetIntoIter[T](inner: inner.into_iter())
+        SetIntoIter[T](inner: self.inner.into_iter())
     }
 
     pub fn union(self, other: Set[T]) -> UnionIter[T] {

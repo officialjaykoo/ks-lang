@@ -4,7 +4,7 @@ use ks_syntax::{CallArg, Expr, FnDef, Span, TypeArg, TypeExprKind};
 
 use crate::hir::*;
 
-use crate::check::modules::{TargetKey, PRELUDE_MOD};
+use crate::check::modules::{is_visible, TargetKey, PRELUDE_MOD};
 use crate::check::mono::{MonoBody, MonoContext, MonoTask};
 use crate::check::{err, FnChecker, FnSig, SemaError};
 
@@ -95,14 +95,19 @@ impl<'a> MonoContext<'a> {
         let mut found = None;
         for (impl_mod, imp) in impls {
             if let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name) {
-                found = Some((impl_mod, imp, m));
-                break;
+                let visible = is_visible(from_mod, impl_mod, m.is_pub);
+                if visible || found.is_none() {
+                    found = Some((impl_mod, imp, m));
+                }
+                if visible {
+                    break;
+                }
             }
         }
         let Some((impl_mod, imp, m)) = found else {
             return Ok(None);
         };
-        if impl_mod != from_mod && impl_mod != PRELUDE_MOD && !m.is_pub {
+        if !is_visible(from_mod, impl_mod, m.is_pub) {
             let mod_name = &self.mod_scopes[impl_mod].name;
             return Err(err(
                 format!(

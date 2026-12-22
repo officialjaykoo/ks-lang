@@ -448,7 +448,7 @@ impl[T: Ord] List[T] {
 // into `perm_ptr[0..len]`. Consumes/drops all `K` elements in `keys_ptr` (caller only
 // frees `keys_ptr` raw memory).
 // Returns: `0` = already sorted, `1` = strictly reversed, `2` = permutation written to `perm_ptr`.
-pub fn __soa_sort_key_perm[K: Ord](keys_ptr: usize, perm_ptr: usize, len: usize) -> i32 {
+fn __soa_sort_key_perm[K: Ord](keys_ptr: usize, perm_ptr: usize, len: usize) -> i32 {
     if len < 2usize {
         return 0i32
     }
@@ -565,7 +565,7 @@ pub fn __soa_sort_key_perm[K: Ord](keys_ptr: usize, perm_ptr: usize, len: usize)
 
 // Applies a permutation `perm_ptr[0..len]` to a single `@soa` column `col_ptr[0..len]`
 // using one per-column scratch buffer (sequential writes, Drop-safe).
-pub fn __soa_gather_col[F](col_ptr: usize, perm_ptr: usize, len: usize) {
+fn __soa_gather_col[F](col_ptr: usize, perm_ptr: usize, len: usize) {
     let scratch = __mem_alloc[F](len)
     var i: usize = 0usize
     while i < len {
@@ -579,6 +579,6 @@ pub fn __soa_gather_col[F](col_ptr: usize, perm_ptr: usize, len: usize) {
 }
 
 // Reverses a single `@soa` column in place (zero scratch allocation).
-pub fn __soa_reverse_col[F](col_ptr: usize, len: usize) {
+fn __soa_reverse_col[F](col_ptr: usize, len: usize) {
     __sort_reverse[F](col_ptr, 0usize, len)
 }

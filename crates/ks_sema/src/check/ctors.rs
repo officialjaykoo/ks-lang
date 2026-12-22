@@ -4,7 +4,7 @@ use ks_syntax::{CallArg, Expr, FieldInit, Span, TypeArg};
 
 use crate::hir::*;
 
-use super::modules::{ResolvedTypeTarget, TargetKey};
+use super::modules::{ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
@@ -108,6 +108,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let sid = self
                 .mono
                 .instantiate_struct(smod, &sname, resolved_args, span)?;
+            if let Some(f) = fields.first() {
+                self.check_field_visible(sid, &f.name, span)?;
+            }
             let expected_fields = self.mono.structs[sid].fields.clone();
             let ordered = self.check_named_fields(&sname, &expected_fields, fields, span)?;
             return Ok(HirExpr {
@@ -202,6 +205,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .mono
             .instantiate_enum(enum_mod, ename, resolved_args, span)?;
         self.check_variant_call(eid, vidx, args, span)
+    }
+
+    /// Fields of std types are private to std: they hold addresses and lengths that its `unsafe`
+    /// code trusts.
+    pub(super) fn check_field_visible(&self, sid: usize, field: &str, span: Span) -> Result<(), SemaError> {
+        let s = &self.mono.structs[sid];
+        let owner = self.mono.struct_origin[sid].0;
+        if self.mod_id == PRELUDE_MOD || owner != PRELUDE_MOD || !s.fields.iter().any(|(n, _)| n == field) {
+            return Ok(());
+        }
+        let name = self.mono.struct_origin[sid].1.clone();
+        let mut e = err(format!("field `{field}` of the std type `{name}` is private"), span);
+        e.hint = Some(format!("create and use `{name}` only through its functions and methods"));
+        Err(e)
     }
 
     pub(super) fn check_named_fields(

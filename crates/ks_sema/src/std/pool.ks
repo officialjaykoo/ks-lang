@@ -184,7 +184,7 @@ impl[T] Pool[T] {
     }
 
     // Internal helper for compiler-lowered `with_ref` / `with_mut`: returns a pointer to the element, or null.
-    pub fn __slot_addr(self, h: Handle[T]) -> *T {
+    fn __slot_addr(self, h: Handle[T]) -> *T {
         if !self.is_alive(h) {
             return Ptr[T].null()
         }

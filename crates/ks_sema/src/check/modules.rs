@@ -84,6 +84,12 @@ pub(super) enum ResolvedTypeTarget {
     Enum(usize, String),
 }
 
+/// Whether code in `from_mod` may name an item of `owner_mod`. The standard library follows the same
+/// rule as user modules.
+pub(super) fn is_visible(from_mod: usize, owner_mod: usize, is_pub: bool) -> bool {
+    is_pub || owner_mod == from_mod
+}
+
 impl<'a> MonoContext<'a> {
     pub(super) fn check_visibility(
         &self,
@@ -94,7 +100,7 @@ impl<'a> MonoContext<'a> {
         name: &str,
         span: Span,
     ) -> Result<(), SemaError> {
-        if owner_mod != from_mod && owner_mod != PRELUDE_MOD && !is_pub {
+        if !is_visible(from_mod, owner_mod, is_pub) {
             let mod_name = &self.mod_scopes[owner_mod].name;
             return Err(err(
                 format!("{kind} `{name}` in module `{mod_name}` is private"),
@@ -153,10 +159,11 @@ impl<'a> MonoContext<'a> {
         }
 
         // 3. Prelude
-        if self.type_defs.contains_key(&(PRELUDE_MOD, name.to_string())) {
+        let visible = |is_pub: bool| is_visible(from_mod, PRELUDE_MOD, is_pub);
+        if self.type_defs.get(&(PRELUDE_MOD, name.to_string())).is_some_and(|d| visible(d.0)) {
             return Ok(Some(ResolvedTypeTarget::Struct(PRELUDE_MOD, name.to_string())));
         }
-        if self.enum_defs.contains_key(&(PRELUDE_MOD, name.to_string())) {
+        if self.enum_defs.get(&(PRELUDE_MOD, name.to_string())).is_some_and(|d| visible(d.0)) {
             return Ok(Some(ResolvedTypeTarget::Enum(PRELUDE_MOD, name.to_string())));
         }
 
@@ -193,7 +200,11 @@ impl<'a> MonoContext<'a> {
         {
             return Ok(Some((*owner_mod, orig_name.clone())));
         }
-        if self.fn_defs.contains_key(&(PRELUDE_MOD, name.to_string())) {
+        if self
+            .fn_defs
+            .get(&(PRELUDE_MOD, name.to_string()))
+            .is_some_and(|d| is_visible(from_mod, PRELUDE_MOD, d.0))
+        {
             return Ok(Some((PRELUDE_MOD, name.to_string())));
         }
         Ok(None)
@@ -224,7 +235,11 @@ impl<'a> MonoContext<'a> {
         {
             return Ok(Some((*owner_mod, orig_name.clone())));
         }
-        if self.extern_fn_defs.contains_key(&(PRELUDE_MOD, name.to_string())) {
+        if self
+            .extern_fn_defs
+            .get(&(PRELUDE_MOD, name.to_string()))
+            .is_some_and(|d| is_visible(from_mod, PRELUDE_MOD, d.0))
+        {
             return Ok(Some((PRELUDE_MOD, name.to_string())));
         }
         Ok(None)
@@ -260,7 +275,11 @@ impl<'a> MonoContext<'a> {
         {
             return Ok((*owner_mod, orig_name.clone()));
         }
-        if self.trait_defs.contains_key(&(PRELUDE_MOD, name.to_string())) {
+        if self
+            .trait_defs
+            .get(&(PRELUDE_MOD, name.to_string()))
+            .is_some_and(|d| is_visible(from_mod, PRELUDE_MOD, d.0))
+        {
             return Ok((PRELUDE_MOD, name.to_string()));
         }
         Err(err(format!("unknown trait `{name}`"), span))

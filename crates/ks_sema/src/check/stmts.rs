@@ -671,6 +671,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     e.hint = Some("use the pointer that `.get()` returns, inside an `unsafe` block".into());
                     return Err(e);
                 }
+                self.check_field_visible(sid, field, expr.span)?;
                 let (idx, fty) = self.mono.structs[sid]
                     .fields
                     .iter()

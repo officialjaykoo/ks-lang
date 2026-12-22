@@ -54,7 +54,7 @@ impl[T] Eq for RegionId[T] {
 }
 
 impl Region {
-    pub fn __new() -> Region {
+    fn __new() -> Region {
         Region(
             cur_ptr: Ptr[u8].null(),
             cur_off: 0usize,

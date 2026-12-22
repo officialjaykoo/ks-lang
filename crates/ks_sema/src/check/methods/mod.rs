@@ -1023,6 +1023,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 .map(|(i, (_, t))| (i, t.clone()))
             && matches!(fty, Ty::Closure(_) | Ty::FnItem(_) | Ty::BoxedFn { .. })
         {
+            self.check_field_visible(sid, method, span)?;
             let base_place = self.check_place(base)?;
             let field_place = HirPlace {
                 kind: HirPlaceKind::Field {

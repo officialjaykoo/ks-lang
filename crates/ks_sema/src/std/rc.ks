@@ -83,7 +83,7 @@ impl[T] Rc[T] {
         RcWeak[T](ptr: self.ptr)
     }
 
-    pub fn __is_unique(self) -> bool {
+    fn __is_unique(self) -> bool {
         !self.ptr.is_null() && __ptr_read[usize](self.ptr, 0usize) == 1usize && __ptr_read[usize](self.ptr, 1usize) == 1usize
     }
 }
@@ -96,7 +96,7 @@ impl[T: Copyable] Rc[T] {
         cloned
     }
 
-    pub fn __make_unique(inout self) {
+    fn __make_unique(inout self) {
         if __ptr_read[usize](self.ptr, 0usize) == 1usize && __ptr_read[usize](self.ptr, 1usize) == 1usize {
             return
         }
@@ -290,7 +290,7 @@ impl[T] Arc[T] {
         ArcWeak[T](ptr: self.ptr)
     }
 
-    pub fn __is_unique(self) -> bool {
+    fn __is_unique(self) -> bool {
         if self.ptr.is_null() {
             return false
         }
@@ -318,7 +318,7 @@ impl[T: Copyable] Arc[T] {
         cloned
     }
 
-    pub fn __make_unique(inout self) {
+    fn __make_unique(inout self) {
         if self.__is_unique() {
             return
         }

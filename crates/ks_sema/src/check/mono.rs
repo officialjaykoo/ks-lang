@@ -8,7 +8,7 @@ use ks_syntax::{
 
 use crate::hir::*;
 
-use super::modules::{ModScope, ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
+use super::modules::{is_visible, ModScope, ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::{err, FnSig, SemaError};
 
 pub(super) enum MonoBody<'a> {
@@ -1259,14 +1259,19 @@ impl<'a> MonoContext<'a> {
         let mut found = None;
         for (impl_mod, imp) in impls {
             if let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name) {
-                found = Some((impl_mod, imp, m));
-                break;
+                let visible = is_visible(from_mod, impl_mod, m.is_pub);
+                if visible || found.is_none() {
+                    found = Some((impl_mod, imp, m));
+                }
+                if visible {
+                    break;
+                }
             }
         }
         let Some((impl_mod, imp, m)) = found else {
             return Ok(None);
         };
-        if impl_mod != from_mod && impl_mod != PRELUDE_MOD && !m.is_pub {
+        if !is_visible(from_mod, impl_mod, m.is_pub) {
             let mod_name = &self.mod_scopes[impl_mod].name;
             return Err(err(
                 format!(
