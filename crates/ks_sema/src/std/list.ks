@@ -4,6 +4,9 @@
     cap: usize,
 }
 
+unsafe impl[T: Sendable] Sendable for List[T] {}
+unsafe impl[T: Sync] Sync for List[T] {}
+
 impl[T] List[T] {
     pub fn new() -> List[T] {
         List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)

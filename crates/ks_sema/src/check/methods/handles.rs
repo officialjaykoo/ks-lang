@@ -401,7 +401,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 callee: HirCallee::Fn(slot_addr_fid),
                 args: vec![HirArg::Value(pool_expr), HirArg::Value(h_expr)],
             },
-            ty: Ty::Usize,
+            ty: Ty::Ptr(Box::new(inner_ty.clone())),
             span,
         };
         let ExprKind::Closure {
@@ -514,16 +514,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.check_not_borrow_locked(rb_lock, base.span)?;
         }
         let inner_ty = self.mono.struct_origin[sid].2[0].clone();
+        let ptr_ty = Ty::Ptr(Box::new(inner_ty.clone()));
         let addr_expr = HirExpr {
             kind: HirExprKind::Place(HirPlace {
                 kind: HirPlaceKind::Field {
                     base: Box::new(rb_place),
                     field_idx: 0,
                 },
-                ty: Ty::Usize,
+                ty: ptr_ty.clone(),
                 span: base.span,
             }),
-            ty: Ty::Usize,
+            ty: ptr_ty,
             span: base.span,
         };
         let ExprKind::Closure {

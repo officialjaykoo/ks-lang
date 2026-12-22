@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
-use ks_syntax::{BinOp, GenericParam, ImplDef, Span};
+use ks_syntax::{Applicability, BinOp, Fix, GenericParam, ImplDef, Span, TypeArg, TypeExprKind};
 
 use crate::hir::{LangItem, Ty};
 
 use super::modules::{TargetKey, PRELUDE_MOD};
 use super::mono::{MonoBody, MonoContext, MonoTask};
 use super::prelude::primitive_implements_prelude_trait;
-use super::{err, FnSig, SemaError};
+use super::{err, err_with_fix, FnSig, SemaError};
 
 impl<'a> MonoContext<'a> {
     pub(super) fn register_trait_impl(
@@ -36,6 +36,8 @@ impl<'a> MonoContext<'a> {
                 imp.span,
             ));
         }
+
+        self.check_marker_impl(&trait_key, &target_key, imp)?;
 
         // Coherence: at most one impl per (trait, type) pair globally.
         let coh_key = (trait_key.clone(), target_key.clone());
@@ -125,6 +127,68 @@ impl<'a> MonoContext<'a> {
         Ok(())
     }
 
+    /// `Sendable` and `Sync` are implemented with `unsafe impl`, for every instance of the type,
+    /// and no other trait is.
+    fn check_marker_impl(
+        &self,
+        trait_key: &(usize, String),
+        target_key: &TargetKey,
+        imp: &ImplDef,
+    ) -> Result<(), SemaError> {
+        let name = &trait_key.1;
+        let target = target_key.display_name();
+        if !self.trait_lang(trait_key).is_some_and(LangItem::is_marker) {
+            if imp.is_unsafe {
+                return Err(misplaced_unsafe_impl(imp));
+            }
+            return Ok(());
+        }
+        if !imp.is_unsafe {
+            let title = "write `unsafe impl`";
+            let at = Span::new(imp.span.start, imp.span.start);
+            let mut e = err_with_fix(
+                format!("unsafe operation: the compiler cannot check `impl {name} for {target}`"),
+                imp.span,
+                Fix::single(title, Applicability::MaybeIncorrect, at, "unsafe "),
+            );
+            e.hint = Some(format!(
+                "remove it if the fields of `{target}` already have the trait; write `unsafe impl` only if `{target}` synchronizes every access that threads can make at the same time"
+            ));
+            return Err(e);
+        }
+        let declared = match target_key {
+            TargetKey::Named(m, n) => {
+                let key = (*m, n.clone());
+                self.type_defs
+                    .get(&key)
+                    .map(|(_, t)| t.generics.len())
+                    .or_else(|| self.enum_defs.get(&key).map(|(_, e)| e.generics.len()))
+            }
+            _ => None,
+        };
+        let same = |(arg, gp): (&TypeArg, &GenericParam)| {
+            matches!(arg, TypeArg::Type(t) if matches!(
+                &t.kind,
+                TypeExprKind::Named { qualifier: None, name, args } if *name == gp.name && args.is_empty()
+            ))
+        };
+        let covers_all = declared == Some(imp.generics.len())
+            && imp.target_args.len() == imp.generics.len()
+            && imp.target_args.iter().zip(&imp.generics).all(same);
+        if !covers_all {
+            let mut e = err(
+                format!("`unsafe impl {name} for {target}` must name the type parameters of `{target}` in order"),
+                imp.span,
+            );
+            e.code = "E0016";
+            e.hint = Some(format!(
+                "write `unsafe impl[T: {name}] {name} for {target}[T] {{}}`, with one parameter for each of the type"
+            ));
+            return Err(e);
+        }
+        Ok(())
+    }
+
     pub(super) fn implements_trait(&self, trait_key: &(usize, String), ty: &Ty) -> bool {
         let mut visited = Vec::new();
         self.implements_trait_inner(trait_key, ty, &mut visited)
@@ -150,21 +214,30 @@ impl<'a> MonoContext<'a> {
             if primitive_implements_prelude_trait(item, ty) {
                 return true;
             }
-        }
-        let Some(tk) = TargetKey::from_ty(ty, self) else {
-            return false;
-        };
-        let Some(&(impl_mod, imp)) = self.trait_impls.get(&(trait_key.clone(), tk)) else {
-            return false;
-        };
-        if imp.generics.is_empty() {
-            return true;
+            if item.is_marker() {
+                return self.has_marker(item, trait_key, ty, visited);
+            }
         }
         let visit_key = (trait_key.clone(), ty.clone());
         if visited.contains(&visit_key) {
             return true;
         }
         visited.push(visit_key);
+        self.impl_applies(trait_key, ty, visited) == Some(true)
+    }
+
+    /// Whether the bounds of the `impl` of the trait for `ty` hold, or `None` without an `impl`.
+    fn impl_applies(
+        &self,
+        trait_key: &(usize, String),
+        ty: &Ty,
+        visited: &mut Vec<((usize, String), Ty)>,
+    ) -> Option<bool> {
+        let tk = TargetKey::from_ty(ty, self)?;
+        let &(impl_mod, imp) = self.trait_impls.get(&(trait_key.clone(), tk))?;
+        if imp.generics.is_empty() {
+            return Some(true);
+        }
         let target_args = self.target_type_args(ty);
         let ok = imp.generics.iter().zip(target_args.iter()).all(|(gp, cty)| {
             if gp.is_comptime {
@@ -175,8 +248,7 @@ impl<'a> MonoContext<'a> {
                     .is_ok_and(|bk| self.implements_trait_inner(&bk, cty, visited))
             })
         });
-        visited.pop();
-        ok
+        Some(ok)
     }
 
     pub(super) fn ty_has_own_drop(&self, ty: &Ty) -> bool {
@@ -362,18 +434,24 @@ impl<'a> MonoContext<'a> {
         }
     }
 
-    /// Returns true if a value of type `ty` may safely be moved across thread boundaries (`Sendable`).
+    /// True if a value of type `ty` may move to another thread (`Sendable`).
     pub(super) fn ty_is_sendable(&self, ty: &Ty) -> bool {
-        let mut visited_s = Vec::new();
-        let mut visited_e = Vec::new();
-        self.ty_is_sendable_inner(ty, &mut visited_s, &mut visited_e)
+        self.implements_trait(&self.lang_key(LangItem::Sendable), ty)
     }
 
-    fn ty_is_sendable_inner(
+    /// True if several threads may read a value of type `ty` at the same time (`Sync`).
+    pub(super) fn ty_is_sync(&self, ty: &Ty) -> bool {
+        self.implements_trait(&self.lang_key(LangItem::Sync), ty)
+    }
+
+    /// Whether `ty` has the marker trait `item`: from its `unsafe impl` if there is one, or else
+    /// if everything in it has the trait. A type that contains itself is assumed to have it.
+    fn has_marker(
         &self,
+        item: LangItem,
+        trait_key: &(usize, String),
         ty: &Ty,
-        visited_s: &mut Vec<usize>,
-        visited_e: &mut Vec<usize>,
+        visited: &mut Vec<((usize, String), Ty)>,
     ) -> bool {
         match ty {
             Ty::Unit
@@ -406,83 +484,40 @@ impl<'a> MonoContext<'a> {
             | Ty::Closure(_)
             | Ty::BoxedFn { .. }
             | Ty::Comptime(_) => false,
-            Ty::Struct(id) => {
-                let targs = &self.struct_origin[*id].2;
-                if self.structs[*id].flags.second_class {
-                    return false;
-                }
-                if let Some(item) = self.structs[*id].lang {
-                    match item {
-                        LangItem::RegionId | LangItem::Rc | LangItem::RcWeak => return false,
-                        LangItem::AtomicI64 | LangItem::AtomicU64 | LangItem::AtomicUsize | LangItem::AtomicBool | LangItem::AtomicPtr
-                        | LangItem::Handle => {
-                            return true;
-                        }
-                        LangItem::Arc | LangItem::ArcWeak => {
-                            if visited_s.contains(id) {
-                                return true;
-                            }
-                            visited_s.push(*id);
-                            return targs.iter().all(|t| {
-                                self.ty_is_sendable_inner(t, visited_s, visited_e)
-                                    && self.ty_is_sync_inner(t, visited_s, visited_e)
-                            });
-                        }
-                        LangItem::Mutex | LangItem::RwLock | LangItem::JoinHandle | LangItem::Box | LangItem::List | LangItem::Map | LangItem::Set
-                        | LangItem::Pool | LangItem::MapIntoIter | LangItem::SetIntoIter | LangItem::Sender | LangItem::Receiver => {
-                            if visited_s.contains(id) {
-                                return true;
-                            }
-                            visited_s.push(*id);
-                            return targs
-                                .iter()
-                                .all(|t| self.ty_is_sendable_inner(t, visited_s, visited_e));
-                        }
-                        LangItem::String | LangItem::Bytes | LangItem::CString => return true,
-                        _ => {}
+            Ty::Tuple(es) => es.iter().all(|t| self.has_marker(item, trait_key, t, visited)),
+            Ty::Array { elem, .. } => self.has_marker(item, trait_key, elem, visited),
+            Ty::Struct(_) | Ty::Enum(_) => {
+                if let Ty::Struct(id) = ty {
+                    let def = &self.structs[*id];
+                    let shared_cell = item == LangItem::Sync && def.lang == Some(LangItem::UnsafeCell);
+                    if def.flags.second_class || shared_cell {
+                        return false;
                     }
                 }
-                if visited_s.contains(id) {
+                let visit_key = (trait_key.clone(), ty.clone());
+                if visited.contains(&visit_key) {
                     return true;
                 }
-                visited_s.push(*id);
-                self.structs[*id]
-                    .fields
-                    .iter()
-                    .all(|(_, ft)| self.ty_is_sendable_inner(ft, visited_s, visited_e))
-            }
-            Ty::Enum(id) => {
-                if visited_e.contains(id) {
-                    return true;
+                visited.push(visit_key);
+                if let Some(ok) = self.impl_applies(trait_key, ty, visited) {
+                    return ok;
                 }
-                visited_e.push(*id);
-                self.enums[*id].variants.iter().all(|v| {
-                    v.fields
+                match ty {
+                    // The region may be gone, or in use, on the other thread.
+                    Ty::Struct(id) if self.structs[*id].flags.region_ref => false,
+                    Ty::Struct(id) => self.structs[*id]
+                        .fields
                         .iter()
-                        .all(|(_, ft)| self.ty_is_sendable_inner(ft, visited_s, visited_e))
-                })
+                        .all(|(_, t)| self.has_marker(item, trait_key, t, visited)),
+                    Ty::Enum(id) => self.enums[*id]
+                        .variants
+                        .iter()
+                        .flat_map(|v| &v.fields)
+                        .all(|(_, t)| self.has_marker(item, trait_key, t, visited)),
+                    _ => unreachable!(),
+                }
             }
-            Ty::Tuple(es) => es
-                .iter()
-                .all(|t| self.ty_is_sendable_inner(t, visited_s, visited_e)),
-            Ty::Array { elem, .. } => self.ty_is_sendable_inner(elem, visited_s, visited_e),
         }
-    }
-
-    /// Returns true if a value of type `ty` may safely be shared read-only (`let`) across scoped threads (`Sync`).
-    /// Under KS-Lang's mutable value semantics, immutable sharing of any `Sendable` value is data-race-free,
-    /// and `Mutex[T]`, `RwLock[T]`, and `Atomic*` provide synchronized interior mutability.
-    pub(super) fn ty_is_sync(&self, ty: &Ty) -> bool {
-        self.ty_is_sendable(ty)
-    }
-
-    fn ty_is_sync_inner(
-        &self,
-        ty: &Ty,
-        visited_s: &mut Vec<usize>,
-        visited_e: &mut Vec<usize>,
-    ) -> bool {
-        self.ty_is_sendable_inner(ty, visited_s, visited_e)
     }
 
     /// Returns true if a value of type `ty` can hold a pointer/view into a `Region`.
@@ -507,13 +542,21 @@ impl<'a> MonoContext<'a> {
             | Ty::CapturePtr { .. }
             | Ty::Closure(_) => true,
             Ty::Struct(id) => {
-                if self.structs[*id].flags.region_ref {
+                let flags = self.structs[*id].flags;
+                if flags.region_ref {
                     return true;
                 }
                 if visited_s.contains(id) {
                     return false;
                 }
                 visited_s.push(*id);
+                // The pointers of a std type that is not a view name memory it allocated itself.
+                if self.struct_origin[*id].0 == PRELUDE_MOD && !flags.second_class {
+                    return self.struct_origin[*id]
+                        .2
+                        .iter()
+                        .any(|t| self.ty_can_carry_region_ref_inner(t, visited_s, visited_e));
+                }
                 self.structs[*id]
                     .fields
                     .iter()
@@ -563,7 +606,10 @@ impl<'a> MonoContext<'a> {
             }
             for bound in &gp.bounds {
                 let trait_key = self.resolve_trait_target(from_mod, None, bound, gp.span)?;
-                if !self.implements_trait(&trait_key, cty) {
+                if let Some(item) = self.trait_lang(&trait_key).filter(|i| i.is_marker()) {
+                    let place = format!("cannot be used for `{}: {bound}`", gp.name);
+                    self.require_marker(item, cty, &place, span)?;
+                } else if !self.implements_trait(&trait_key, cty) {
                     return Err(err(
                         format!(
                             "type `{}` does not implement trait `{bound}` (required by bound on `{}`)",
@@ -576,6 +622,40 @@ impl<'a> MonoContext<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Rejects `ty` without the marker trait `item`. If a type is still being declared, its fields
+    /// may be unknown, so the check runs again when it is complete.
+    pub(super) fn require_marker(
+        &self,
+        item: LangItem,
+        ty: &Ty,
+        place: &str,
+        span: Span,
+    ) -> Result<(), SemaError> {
+        if !self.implements_trait(&self.lang_key(item), ty) {
+            return Err(err(
+                format!(
+                    "data-race error: `{}` is not `{}` and {place}",
+                    ty.display(&self.structs, &self.enums),
+                    item.text()
+                ),
+                span,
+            ));
+        }
+        if self.open_types > 0 {
+            self.marker_checks.borrow_mut().push((item, ty.clone(), place.to_string(), span));
+        }
+        Ok(())
+    }
+
+    /// Runs the checks that waited for the types being declared.
+    pub(super) fn finish_marker_checks(&self) -> Result<(), SemaError> {
+        if self.open_types > 0 {
+            return Ok(());
+        }
+        let checks = self.marker_checks.take();
+        checks.iter().try_for_each(|(item, ty, place, span)| self.require_marker(*item, ty, place, *span))
     }
 
     pub(super) fn target_type_args(&self, ty: &Ty) -> Vec<Ty> {
@@ -793,6 +873,14 @@ impl<'a> MonoContext<'a> {
         }
         self.instantiate_trait_method(&matches[0], recv_ty, method_name, Vec::new(), span)
     }
+}
+
+/// `unsafe impl` where a plain `impl` is meant.
+pub(super) fn misplaced_unsafe_impl(imp: &ImplDef) -> SemaError {
+    let mut e = err("`unsafe impl` is only for `Sendable` and `Sync`", imp.span);
+    e.code = "E0016";
+    e.hint = Some("remove `unsafe`; mark the methods that need it `unsafe fn`".into());
+    e
 }
 
 /// Maps binary operators on user types to `(prelude_trait, method, swap_args, negate_result)`.

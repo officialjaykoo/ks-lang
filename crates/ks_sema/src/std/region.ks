@@ -8,13 +8,13 @@
 // and any region-allocated value/view escaping `r` is statically rejected (`E0035`).
 
 type RegionChunk {
-    ptr: usize,
+    ptr: *u8,
     cap: usize,
     align: usize,
 }
 
 @lang(Region, second_class, region_ref) pub type Region {
-    cur_ptr: usize,
+    cur_ptr: *u8,
     cur_off: usize,
     cur_cap: usize,
     cur_align: usize,
@@ -22,39 +22,41 @@ type RegionChunk {
 }
 
 @lang(RegionBox, second_class, region_ref) pub type RegionBox[T] {
-    ptr: usize,
+    ptr: *T,
 }
 
+// The address is a `usize`, not a `*T`: LLVM's argument promotion skips pointers in recursive
+// functions, so a tree walk would pass every id through the stack (binary-trees: 7% slower).
 @lang(RegionId, region_ref) pub type RegionId[T] {
-    ptr: usize,
+    addr: usize,
 }
 
 impl[T] RegionId[T] {
     pub fn invalid() -> RegionId[T] {
-        RegionId[T](ptr: 0usize)
+        RegionId[T](addr: 0usize)
     }
 
     pub fn is_valid(self) -> bool {
-        self.ptr != 0usize
+        self.addr != 0usize
     }
 }
 
 impl[T] Copyable for RegionId[T] {
     fn copy(self) -> RegionId[T] {
-        RegionId[T](ptr: self.ptr)
+        RegionId[T](addr: self.addr)
     }
 }
 
 impl[T] Eq for RegionId[T] {
     fn eq(self, other: RegionId[T]) -> bool {
-        self.ptr == other.ptr
+        self.addr == other.addr
     }
 }
 
 impl Region {
     pub fn __new() -> Region {
         Region(
-            cur_ptr: 0usize,
+            cur_ptr: Ptr[u8].null(),
             cur_off: 0usize,
             cur_cap: 0usize,
             cur_align: 16usize,
@@ -78,7 +80,7 @@ impl Region {
     }
 
     @cold
-    fn bump_alloc_slow(inout self, size: usize, align: usize) -> usize {
+    fn bump_alloc_slow(inout self, size: usize, align: usize) -> *u8 {
         let a = if align < 1usize { 1usize } else { align }
         // Save previous chunk if active.
         if self.cur_cap > 0usize {
@@ -101,7 +103,7 @@ impl Region {
         p
     }
 
-    fn bump_alloc(inout self, size: usize, align: usize) -> usize {
+    fn bump_alloc(inout self, size: usize, align: usize) -> *u8 {
         let a = if align < 1usize { 1usize } else { align }
         let mask = (a - 1usize).to_u64()
         let start = __bit_and_u64(
@@ -110,7 +112,7 @@ impl Region {
         ).to_usize()
         if self.cur_cap > 0usize && start >= self.cur_off && start <= self.cur_cap && size <= self.cur_cap - start && (a <= 16usize || a <= self.cur_align) {
             self.cur_off = start + size
-            return self.cur_ptr + start
+            return __ptr_offset[u8](self.cur_ptr, start)
         }
         self.bump_alloc_slow(size, a)
     }
@@ -118,39 +120,39 @@ impl Region {
     pub fn alloc[T](inout self, move val: T) -> RegionBox[T] {
         let sz = __mem_size_of[T]()
         let al = __mem_align_of[T]()
-        let p = self.bump_alloc(sz, al)
-        __mem_write[T](p, 0usize, move val)
+        let p = self.bump_alloc(sz, al).cast[T]()
+        __ptr_write[T](p, 0usize, move val)
         RegionBox[T](ptr: p)
     }
 
     pub fn alloc_id[T](inout self, move val: T) -> RegionId[T] {
         let sz = __mem_size_of[T]()
         let al = __mem_align_of[T]()
-        let p = self.bump_alloc(sz, al)
-        __mem_write[T](p, 0usize, move val)
-        RegionId[T](ptr: p)
+        let p = self.bump_alloc(sz, al).cast[T]()
+        __ptr_write[T](p, 0usize, move val)
+        RegionId[T](addr: p.addr())
     }
 
     pub fn get[T: Copyable](self, id: RegionId[T]) -> T {
-        if id.ptr == 0usize {
+        if id.addr == 0usize {
             __abort()
         }
-        let v = __mem_read[T](id.ptr, 0usize)
+        let v = __ptr_read[T](Ptr[T].from_addr(id.addr), 0usize)
         let cloned = v.copy()
         __mem_forget[T](move v)
         cloned
     }
 
     pub fn set[T](inout self, id: RegionId[T], move val: T) {
-        if id.ptr == 0usize {
+        if id.addr == 0usize {
             __abort()
         }
-        __mem_write[T](id.ptr, 0usize, move val)
+        __ptr_write[T](Ptr[T].from_addr(id.addr), 0usize, move val)
     }
 
     pub fn alloc_slice[T: Copyable](inout self, len: usize, fill: T) -> SliceMut[T] {
         if len == 0usize {
-            return __slice_mut_from_parts[T](__mem_align_of[T](), 0usize)
+            return __slice_mut_from_raw[T](Ptr[T].from_addr(__mem_align_of[T]()), 0usize)
         }
         let elem_sz = __mem_size_of[T]()
         if elem_sz > 0usize && len > (0usize - 1usize) / elem_sz {
@@ -158,13 +160,13 @@ impl Region {
         }
         let sz = elem_sz * len
         let al = __mem_align_of[T]()
-        let p = self.bump_alloc(sz, al)
+        let p = self.bump_alloc(sz, al).cast[T]()
         var i: usize = 0usize
         while i < len {
-            __mem_write[T](p, i, fill.copy())
+            __ptr_write[T](p, i, fill.copy())
             i += 1usize
         }
-        __slice_mut_from_parts[T](p, len)
+        __slice_mut_from_raw[T](p, len)
     }
 }
 
@@ -172,7 +174,7 @@ impl Drop for Region {
     fn drop(inout self) {
         if self.cur_cap > 0usize {
             __mem_dealloc_raw(self.cur_ptr, self.cur_cap, self.cur_align)
-            self.cur_ptr = 0usize
+            self.cur_ptr = Ptr[u8].null()
             self.cur_off = 0usize
             self.cur_cap = 0usize
         }
@@ -187,17 +189,17 @@ impl Drop for Region {
 
 impl[T] RegionBox[T] {
     pub fn as_ptr(self) -> *T {
-        Ptr[T].from_addr(self.ptr)
+        self.ptr
     }
 
     pub fn set(inout self, move val: T) {
-        __mem_write[T](self.ptr, 0usize, move val)
+        __ptr_write[T](self.ptr, 0usize, move val)
     }
 }
 
 impl[T: Copyable] RegionBox[T] {
     pub fn get(self) -> T {
-        let v = __mem_read[T](self.ptr, 0usize)
+        let v = __ptr_read[T](self.ptr, 0usize)
         let cloned = v.copy()
         __mem_forget[T](move v)
         cloned

@@ -18,6 +18,7 @@ The syntax follows no existing language. It is held to four tests:
 - **No semicolons.** A newline ends a statement when the last token on the line can end an expression: an identifier, a literal, `)`, `]`, `}`, `?`, or one of `return`, `break`, `continue`. Newlines are ignored inside `( )` and `[ ]`. A line starting with `.` continues the previous line (so method chains can be split across lines). A line cannot continue the previous expression by starting with a binary operator; put the operator at the end of the line instead (Go-style).
 - An opening `{` must be on the same line as the construct it belongs to (`fn`, `if`, `for`, `match`, `type`, ...).
 - **Keywords** (minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer self Self true false`. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
+- **Reserved type names.** A program cannot declare a type, enum, trait, associated type, function, comptime constant or type parameter with the name of a built-in type (`i64`, `Str`, `Slice`, `Array`, `Simd`, `Ptr`, ...) or `Self` (`E0007`). Std types that are not built in, such as `List`, can be shadowed.
 - **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`) — integer literals take their type from context (as in Rust, e.g. `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal; floats `1.0`, `2.5e-3`, with an optional `f32`/`f64` suffix (`0.0f32`, `0.1_f32`, `1.0e-4f64`) — unsuffixed float literals infer from context and default to `f64`; `char` literals `'a'` (one Unicode scalar, 4 bytes); `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
 
 ## 3. Syntax
@@ -41,7 +42,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Absence | `Option[T]` | No null |
 | Compile time | `comptime n: usize`, `comptime { ... }` | Replaces most macros |
 | Regions | `region r { let t = r.alloc(Tree.new()) }` | Freed in bulk at block end |
-| Low level | `unsafe { ... }`, `*T`, `extern "C" fn` | Raw pointers and FFI only inside `unsafe` (FFI in stage 2) |
+| Low level | `unsafe { ... }`, `unsafe impl`, `*T`, `extern "C" fn` | Raw pointers and FFI only inside `unsafe` (FFI in stage 2) |
 | Attributes | `@inline`, `@soa`, `@fast_math`, `@c`, `@export("name")` | All optimization and ABI directives start with `@` |
 | Modules | file = module, `use std.io`, `pub` | Paths use `.` |
 
@@ -86,7 +87,7 @@ type_def    = "type" ident [ generics ] "{" [ field { "," field } ] "}" ;
 enum_def    = "enum" ident [ generics ] "{" variant { "," variant } "}" ;
 variant     = ident [ "(" field { "," field } ")" ] ;
 trait_def   = "trait" ident [ generics ] "{" { fn_sig NL } "}" ;
-impl_def    = "impl" [ generics ] path [ "for" type ] "{" { fn_def NL } "}" ;
+impl_def    = [ "unsafe" ] "impl" [ generics ] path [ "for" type ] "{" { fn_def NL } "}" ;
 block       = "{" { stmt NL } [ expr ] "}" ;
 stmt        = ( "let" | "var" ) pattern [ ":" type ] "=" expr
             | ( [ "vector" | "par" ] "for" ) pattern "in" expr block
@@ -209,6 +210,8 @@ The default is value semantics. There is no GC and no default reference counting
 9. **Graphs and cycles.** Use indices instead of pointers. The standard library provides `Pool[T]`, a typed generational slab allocator (SoA metadata + data slabs via `__ks_alloc`, starting at 64 slots and doubling) with $O(1)$ `insert`/`remove`/`get`/`set`/`with_ref`/`with_mut`, $O(1)$ intrusive free-list slot reuse, exact-once `Drop` on removal and pool drop, and 32-bit generation counters on `Copyable` `Handle[T]` (`idx: u32, gen: u32`) so stale handles are safely detected (`is_alive` returns `false`, lookups return `None`). Global `__ks_alloc` / `__ks_dealloc` call counts are exposed via `alloc_count()` and `dealloc_count()`.
 10. **No hidden allocation.** Language features never allocate on their own. Closures live on the stack by default and are inlined; an escaping closure is written explicitly as `Box[fn]`.
 11. **Threads and shared ownership.** Values cross to another thread only by `move`. A `par for` reads shared values, and the compiler splits any array it writes into disjoint pieces. Shared mutation uses `Atomic*`, `Mutex[T]`, `RwLock[T]`, `Condvar`, and MPMC channels (`channel[T](cap)` returning `(Sender[T], Receiver[T])`, both `Sendable + Sync` iff `T: Sendable`). `Rc[T]`/`RcWeak[T]` provide single-threaded reference counting (non-`Sendable`, non-`Sync`); `Arc[T]`/`ArcWeak[T]` provide atomic thread-safe reference counting (`Sendable + Sync` iff `T` is `Sendable + Sync`). Both support `with_ref` (shared, no `noalias`/`readonly`), `get_mut` (unique only), and copy-on-write `make_mut`. Strong cycles leak.
+    - **Marker traits.** `Sendable` (may move to another thread) and `Sync` (may be shared by several threads) are traits without methods, usable as bounds. A type has them if all its fields do. `*T`, views, closures and references into a region have neither. `unsafe impl[T: Sendable] Sendable for X[T] {}` replaces that answer for `X`; it must name all of the type's parameters in order, and its bounds are checked at each use. A plain `impl` of a marker trait is `E0031`; `unsafe impl` of any other trait is `E0016`.
+    - **Interior mutability.** `UnsafeCell[T]` is the only type whose contents may change behind a shared reference. `c.get()` returns a `*T`; reading or writing through it is `unsafe`. It is move-only and never `Sync`. A type with an `UnsafeCell` inside, not behind a pointer, gets no `noalias` or `readonly`.
 12. **Structured concurrency.** A task lives only inside the scope that created it. A `task_group { ... }` block waits for all of its tasks when it ends, and no task outlives its scope: there are no detached background tasks. Because of this, a task may safely borrow outer variables, and tasks need no heap allocation or reference counting. Async code follows the same rule.
 13. **Regions and parallelism.** `par for` and `task_group` only read the outer region, and each task has its own region. The scope rule above guarantees the outer region is not freed before the tasks finish. These rules follow Elsman and Henriksen's work on regions with fork-join parallelism (PLDI 2023), but region inference is not adopted.
 14. **Layout.** The compiler reorders struct fields. With `@soa`, a `List` of that type is stored as one array per field, and the code does not change.

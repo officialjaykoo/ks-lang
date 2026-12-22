@@ -1,7 +1,7 @@
 use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
 use inkwell::values::{BasicMetadataValueEnum, FunctionValue, PointerValue};
-use inkwell::{AddressSpace, IntPredicate};
+use inkwell::AddressSpace;
 
 use ks_mir::{MirBody, MirCallee, MirRcTarget, Place};
 use ks_sema::{HirFn, LangItem, RcAccessKind, Ty};
@@ -31,7 +31,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 closure_id,
                 env,
             } => {
-                let ptr_t = self.ctx.ptr_type(AddressSpace::default());
                 let guard_ty = mir_operand_ty(guard).clone();
                 let g_val = self
                     .lower_mir_operand(guard, mir, mir_locals, borrow_ptr_slots, fn_val)?
@@ -40,21 +39,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     guard_ty,
                     Ty::Struct(sid) if self.hir.structs[sid].lang == Some(LangItem::MutElem)
                 );
-                let data_ptr = if is_mut_elem {
-                    self.builder
-                        .build_extract_value(g_val, 0, "me.p")
-                        .map_err(b_err)?
-                        .into_pointer_value()
-                } else {
-                    let data_addr = self
-                        .builder
-                        .build_extract_value(g_val, 1, "gm.addr")
-                        .map_err(b_err)?
-                        .into_int_value();
-                    self.builder
-                        .build_int_to_ptr(data_addr, ptr_t, "gm.p")
-                        .map_err(b_err)?
-                };
+                let data_field = if is_mut_elem { 0 } else { 1 };
+                let data_ptr = self
+                    .builder
+                    .build_extract_value(g_val, data_field, "gm.p")
+                    .map_err(b_err)?
+                    .into_pointer_value();
 
                 let cls = &self.hir.closures[*closure_id];
                 let env_alloca =
@@ -133,19 +123,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         let rc_val = self
                             .lower_mir_operand(rc_op, mir, mir_locals, borrow_ptr_slots, fn_val)?
                             .into_struct_value();
-                        let base_addr = self
+                        let base_ptr = self
                             .builder
-                            .build_extract_value(rc_val, 0, "rc.addr")
+                            .build_extract_value(rc_val, 0, "rc.p")
                             .map_err(b_err)?
-                            .into_int_value();
-                        let data_addr = self
-                            .builder
-                            .build_int_add(base_addr, i64_t.const_int(val_offset, false), "rc.daddr")
-                            .map_err(b_err)?;
-                        let data_ptr = self
-                            .builder
-                            .build_int_to_ptr(data_addr, ptr_t, "rc.dp")
-                            .map_err(b_err)?;
+                            .into_pointer_value();
+                        let data_ptr = unsafe {
+                            self.builder
+                                .build_in_bounds_gep(
+                                    self.ctx.i8_type(),
+                                    base_ptr,
+                                    &[i64_t.const_int(val_offset, false)],
+                                    "rc.dp",
+                                )
+                                .map_err(b_err)?
+                        };
 
                         let env_alloca =
                             self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "rc.env")?;
@@ -237,19 +229,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_struct_gep(rc_struct_ty, rc_ptr, 0, "rc.pf")
                             .map_err(b_err)?;
-                        let base_addr = self
+                        let base_ptr = self
                             .builder
-                            .build_load(i64_t, ptr_field, "rc.addr")
+                            .build_load(ptr_t, ptr_field, "rc.p")
                             .map_err(b_err)?
-                            .into_int_value();
-                        let data_addr = self
-                            .builder
-                            .build_int_add(base_addr, i64_t.const_int(val_offset, false), "rc.daddr")
-                            .map_err(b_err)?;
-                        let data_ptr = self
-                            .builder
-                            .build_int_to_ptr(data_addr, ptr_t, "rc.dp")
-                            .map_err(b_err)?;
+                            .into_pointer_value();
+                        let data_ptr = unsafe {
+                            self.builder
+                                .build_in_bounds_gep(
+                                    self.ctx.i8_type(),
+                                    base_ptr,
+                                    &[i64_t.const_int(val_offset, false)],
+                                    "rc.dp",
+                                )
+                                .map_err(b_err)?
+                        };
 
                         let env_alloca =
                             self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "rc.env")?;
@@ -340,19 +334,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_struct_gep(rc_struct_ty, rc_ptr, 0, "rc.pf")
                             .map_err(b_err)?;
-                        let base_addr = self
+                        let base_ptr = self
                             .builder
-                            .build_load(i64_t, ptr_field, "rc.addr")
+                            .build_load(ptr_t, ptr_field, "rc.p")
                             .map_err(b_err)?
-                            .into_int_value();
-                        let data_addr = self
-                            .builder
-                            .build_int_add(base_addr, i64_t.const_int(val_offset, false), "rc.daddr")
-                            .map_err(b_err)?;
-                        let data_ptr = self
-                            .builder
-                            .build_int_to_ptr(data_addr, ptr_t, "rc.dp")
-                            .map_err(b_err)?;
+                            .into_pointer_value();
+                        let data_ptr = unsafe {
+                            self.builder
+                                .build_in_bounds_gep(
+                                    self.ctx.i8_type(),
+                                    base_ptr,
+                                    &[i64_t.const_int(val_offset, false)],
+                                    "rc.dp",
+                                )
+                                .map_err(b_err)?
+                        };
 
                         let env_alloca =
                             self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "rc.env")?;
@@ -411,15 +407,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 inner_ty,
                 option_enum_id,
             } => {
-                let ptr_t = self.ctx.ptr_type(AddressSpace::default());
-                let i64_t = self.ctx.i64_type();
                 let cls = &self.hir.closures[*closure_id];
                 let call_fn = self.resolve_mv_helper(cls.call_fn_id);
                 let c_ret_ty = &cls.ret_ty;
                 let is_inout = self.hir.functions[cls.call_fn_id].params[1].conv == ParamConv::Inout;
-                let addr_val = self
+                let data_ptr = self
                     .lower_mir_operand(addr, mir, mir_locals, borrow_ptr_slots, fn_val)?
-                    .into_int_value();
+                    .into_pointer_value();
 
                 if let Some(opt_eid) = option_enum_id {
                     let ety = self.enum_types[*opt_eid];
@@ -430,7 +424,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     };
                     let is_nonnull = self
                         .builder
-                        .build_int_compare(IntPredicate::NE, addr_val, i64_t.const_zero(), "addr.nn")
+                        .build_is_not_null(data_ptr, "addr.nn")
                         .map_err(b_err)?;
                     let some_bb = self.ctx.append_basic_block(fn_val, "addr.some");
                     let none_bb = self.ctx.append_basic_block(fn_val, "addr.none");
@@ -440,10 +434,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .map_err(b_err)?;
 
                     self.builder.position_at_end(some_bb);
-                    let data_ptr = self
-                        .builder
-                        .build_int_to_ptr(addr_val, ptr_t, "addr.dp")
-                        .map_err(b_err)?;
                     let env_alloca =
                         self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "addr.env")?;
                     let env_val =
@@ -516,10 +506,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                     self.builder.position_at_end(merge_bb);
                 } else {
-                    let data_ptr = self
-                        .builder
-                        .build_int_to_ptr(addr_val, ptr_t, "addr.dp")
-                        .map_err(b_err)?;
                     let env_alloca =
                         self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "addr.env")?;
                     let env_val =
@@ -658,10 +644,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .unwrap()
                     .into_int_value();
 
-                let res_addr = self
-                    .builder
-                    .build_ptr_to_int(res_ptr, i64_t, "res.a")
-                    .map_err(b_err)?;
                 let h_ty = self.struct_types[*handle_struct_id];
                 let mut val = h_ty.get_undef();
                 val = self
@@ -671,7 +653,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_struct_value();
                 val = self
                     .builder
-                    .build_insert_value(val, res_addr, 1, "jh.r")
+                    .build_insert_value(val, res_ptr, 1, "jh.r")
                     .map_err(b_err)?
                     .into_struct_value();
                 if let Some(dst) = destination {
@@ -812,9 +794,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let tg_val = self
                     .lower_mir_operand(group, mir, mir_locals, borrow_ptr_slots, fn_val)?
                     .into_struct_value();
+                let tg_ptr = self
+                    .builder
+                    .build_extract_value(tg_val, 0, "tg.p")
+                    .map_err(b_err)?
+                    .into_pointer_value();
                 let tg_addr = self
                     .builder
-                    .build_extract_value(tg_val, 0, "tg.a")
+                    .build_ptr_to_int(tg_ptr, i64_t, "tg.a")
                     .map_err(b_err)?;
                 let tramp_ptr = tramp.as_global_value().as_pointer_value();
                 self.builder

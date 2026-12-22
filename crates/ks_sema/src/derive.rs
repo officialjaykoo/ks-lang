@@ -248,6 +248,7 @@ fn wrap_impl(
         attrs: Vec::new(),
         is_pub: false,
         kind: ItemKind::Impl(ImplDef {
+            is_unsafe: false,
             generics,
             trait_mod: None,
             trait_name: Some(trait_name.to_string()),

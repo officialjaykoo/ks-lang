@@ -998,7 +998,7 @@ pub fn container_place(base: &HirExpr) -> Option<&HirPlace> {
         // The address stored in a `RegionBox`.
         HirExprKind::Place(HirPlace {
             kind: HirPlaceKind::Field { base, field_idx: 0 },
-            ty: Ty::Usize,
+            ty: Ty::Ptr(_),
             ..
         }) => Some(base),
         HirExprKind::Place(p) => Some(p),

@@ -2,6 +2,9 @@
     ptr: *T,
 }
 
+unsafe impl[T: Sendable] Sendable for Box[T] {}
+unsafe impl[T: Sync] Sync for Box[T] {}
+
 impl[T] Box[T] {
     pub fn new(move val: T) -> Box[T] {
         let p = __ptr_alloc[T](1usize)

@@ -90,6 +90,7 @@ pub struct ImplMethod {
 
 #[derive(Debug, Clone)]
 pub struct ImplDef {
+    pub is_unsafe: bool,
     pub generics: Vec<GenericParam>,
     pub trait_mod: Option<String>,
     pub trait_name: Option<String>,

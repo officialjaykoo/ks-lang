@@ -111,12 +111,20 @@ impl Parser {
             }
             TokenKind::Unsafe => {
                 let u_start = self.bump().span;
-                let mut f = self.parse_fn(false, true)?;
-                f.is_relaxed = is_relaxed;
-                f.is_cold = is_cold;
-                f.span = u_start.merge(f.span);
-                let end = f.span;
-                (ItemKind::Fn(f), end)
+                if self.peek().kind == TokenKind::Impl {
+                    let mut i = self.parse_impl_def()?;
+                    i.is_unsafe = true;
+                    i.span = u_start.merge(i.span);
+                    let end = i.span;
+                    (ItemKind::Impl(i), end)
+                } else {
+                    let mut f = self.parse_fn(false, true)?;
+                    f.is_relaxed = is_relaxed;
+                    f.is_cold = is_cold;
+                    f.span = u_start.merge(f.span);
+                    let end = f.span;
+                    (ItemKind::Fn(f), end)
+                }
             }
             TokenKind::Extern => {
                 let ef = self.parse_extern_fn()?;
@@ -665,6 +673,7 @@ impl Parser {
         }
         let end = self.expect(TokenKind::RBrace, "`}`")?;
         Ok(ImplDef {
+            is_unsafe: false,
             generics,
             trait_mod,
             trait_name,

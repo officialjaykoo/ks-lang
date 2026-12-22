@@ -437,7 +437,7 @@ fn main() {
     let unopt_ir =
         ks_codegen::emit_unoptimized_ir(&hir, "mutex_align64_test").expect("emit unopt IR");
     assert!(
-        unopt_ir.contains("%Mutex__i64 = type { i32, i64, [48 x i8] }"),
+        unopt_ir.contains("%Mutex__i64 = type { %UnsafeCell__u32, %UnsafeCell__i64, [48 x i8] }"),
         "expected Mutex[i64] to keep state and data together with tail padding to 64 B"
     );
     assert!(

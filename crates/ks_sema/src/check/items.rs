@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use ks_syntax::{Attr, ItemKind, Module, ParamConv};
+use ks_syntax::{Attr, GenericParam, ItemKind, Module, ParamConv, Span};
 
-use crate::hir::{LangItem, LangKind, MvTarget, Ty, TypeFlags};
+use crate::hir::{BuiltinType, LangItem, LangKind, MvTarget, Ty, TypeFlags};
 
 use super::modules::{ModScope, TargetKey, PRELUDE_MOD};
 use super::mono::{LangDef, MonoContext};
@@ -21,6 +21,9 @@ pub(super) fn register_module_items<'a>(
     mono.mod_scopes[mod_id].name = mod_name;
 
     for item in &module.items {
+        if mod_id != PRELUDE_MOD {
+            check_declared_names(&item.kind, item.span)?;
+        }
         let is_pub = item.is_pub || mod_id == PRELUDE_MOD;
         let mut is_repr_c = false;
         let mut is_soa = false;
@@ -352,6 +355,47 @@ pub(super) fn register_module_items<'a>(
     Ok(())
 }
 
+/// Rejects items and type parameters that take the name of a built-in type: the built-in would win
+/// in some places and the declaration in others.
+fn check_declared_names(item: &ItemKind, span: Span) -> Result<(), SemaError> {
+    let check = |name: &str, span: Span| {
+        if BuiltinType::parse(name).is_none() && Ty::from_primitive_name(name).is_none() && name != "Self" {
+            return Ok(());
+        }
+        let mut e = err(format!("duplicate definition of the built-in type `{name}`"), span);
+        e.hint = Some("choose another name; built-in types cannot be declared again".into());
+        Err(e)
+    };
+    let check_generics =
+        |generics: &[GenericParam]| generics.iter().try_for_each(|g| check(&g.name, g.span));
+    match item {
+        ItemKind::Type(t) => {
+            check(&t.name, t.span)?;
+            check_generics(&t.generics)
+        }
+        ItemKind::Enum(e) => {
+            check(&e.name, e.span)?;
+            check_generics(&e.generics)
+        }
+        ItemKind::Trait(t) => {
+            check(&t.name, t.span)?;
+            check_generics(&t.generics)?;
+            t.assoc_types.iter().try_for_each(|a| check(a, t.span))?;
+            t.methods.iter().try_for_each(|m| check_generics(&m.generics))
+        }
+        ItemKind::Impl(i) => {
+            check_generics(&i.generics)?;
+            i.methods.iter().try_for_each(|m| check_generics(&m.def.generics))
+        }
+        ItemKind::Fn(f) => {
+            check(&f.name, f.span)?;
+            check_generics(&f.generics)
+        }
+        ItemKind::ComptimeConst { name, .. } => check(name, span),
+        ItemKind::ExternFn(_) | ItemKind::Use(_) | ItemKind::ComptimeBlock(_) => Ok(()),
+    }
+}
+
 /// Registers the std item marked with `@lang(Item, flag, ...)`.
 fn register_lang_item(
     mono: &mut MonoContext<'_>,
@@ -477,6 +521,9 @@ pub(super) fn register_module_impls<'a>(
         if imp.trait_name.is_some() {
             mono.register_trait_impl(mod_id, imp)?;
         } else {
+            if imp.is_unsafe {
+                return Err(super::traits::misplaced_unsafe_impl(imp));
+            }
             let target_key = mono.resolve_target_key(
                 mod_id,
                 imp.target_mod.as_deref(),

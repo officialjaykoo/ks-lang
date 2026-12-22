@@ -10,6 +10,7 @@ Only operations that can cause undefined behavior require an `unsafe { ... }` bl
 1. Dereferencing or offsetting a raw pointer: `.read()`, `.write(val)`, `.offset(n)`.
 2. Calling an `unsafe fn`.
 3. Calling an `extern "C" fn`.
+4. Declaring that a type is `Sendable` or `Sync`: `unsafe impl` (see [Chapter 18](18-threads-and-sync.md)).
 
 ```ks
 unsafe fn swap_raw(a: *i64, b: *i64) {

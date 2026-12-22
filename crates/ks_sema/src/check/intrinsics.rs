@@ -452,12 +452,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             "__mem_alloc_raw" => (
                 HirCallee::Builtin(Builtin::MemAllocRaw),
                 vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
-                Ty::Usize,
+                Ty::Ptr(Box::new(Ty::U8)),
             ),
             "__mem_dealloc_raw" => (
                 HirCallee::Builtin(Builtin::MemDeallocRaw),
                 vec![
-                    (ParamConv::Let, Ty::Usize),
+                    (ParamConv::Let, Ty::Ptr(Box::new(Ty::U8))),
                     (ParamConv::Let, Ty::Usize),
                     (ParamConv::Let, Ty::Usize),
                 ],
@@ -617,7 +617,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ),
             "__simd_match_u8x16" => (
                 HirCallee::Builtin(Builtin::SimdMatchU8x16),
-                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::U8)],
+                vec![(ParamConv::Let, Ty::Ptr(Box::new(Ty::U8))), (ParamConv::Let, Ty::U8)],
                 Ty::U32,
             ),
             "__ctz_u32" => (

@@ -4,13 +4,16 @@
 //   0x80 | h2   = FULL, where h2 = top 7 bits of 64-bit hash
 // Load factor: max 7/8 (87.5%), power-of-two capacity (minimum 8).
 @lang(Map, owns_memory) pub type Map[K, V] {
-    ctrl: usize,
-    keys: usize,
-    vals: usize,
+    ctrl: *u8,
+    keys: *K,
+    vals: *V,
     len: usize,
     used: usize,
     cap: usize,
 }
+
+unsafe impl[K: Sendable, V: Sendable] Sendable for Map[K, V] {}
+unsafe impl[K: Sync, V: Sync] Sync for Map[K, V] {}
 
 fn __map_ctrl_tag(h: u64) -> u8 {
     let h2 = __bit_shr_u64(h, 57u64).wrapping_to_u8()
@@ -30,7 +33,7 @@ fn __map_next_pow2(n: usize) -> usize {
 
 impl[K: Hash + Eq, V] Map[K, V] {
     pub fn new() -> Map[K, V] {
-        Map[K, V](ctrl: 0usize, keys: 0usize, vals: 0usize, len: 0usize, used: 0usize, cap: 0usize)
+        Map[K, V](ctrl: Ptr[u8].null(), keys: Ptr[K].null(), vals: Ptr[V].null(), len: 0usize, used: 0usize, cap: 0usize)
     }
 
     pub fn with_capacity(min_cap: usize) -> Map[K, V] {
@@ -43,10 +46,10 @@ impl[K: Hash + Eq, V] Map[K, V] {
         }
         let target = (min_cap * 8usize) / 7usize + 1usize
         let cap = __map_next_pow2(target)
-        let ctrl = __mem_alloc[u8](cap + 16usize)
-        __mem_zero[u8](ctrl, cap + 16usize)
-        let keys = __mem_alloc[K](cap)
-        let vals = __mem_alloc[V](cap)
+        let ctrl = __ptr_alloc[u8](cap + 16usize)
+        __mem_zero[u8](ctrl.addr(), cap + 16usize)
+        let keys = __ptr_alloc[K](cap)
+        let vals = __ptr_alloc[V](cap)
         Map[K, V](ctrl: ctrl, keys: keys, vals: vals, len: 0usize, used: 0usize, cap: cap)
     }
 
@@ -63,50 +66,50 @@ impl[K: Hash + Eq, V] Map[K, V] {
     }
 
     fn set_ctrl(inout self, idx: usize, tag: u8) {
-        __mem_write[u8](self.ctrl, idx, tag)
+        __ptr_write[u8](self.ctrl, idx, tag)
         if idx < 16usize {
-            __mem_write[u8](self.ctrl, idx + self.cap, tag)
+            __ptr_write[u8](self.ctrl, idx + self.cap, tag)
         }
     }
 
     @cold
     fn rehash(inout self, new_cap: usize) {
-        let new_ctrl = __mem_alloc[u8](new_cap + 16usize)
-        __mem_zero[u8](new_ctrl, new_cap + 16usize)
-        let new_keys = __mem_alloc[K](new_cap)
-        let new_vals = __mem_alloc[V](new_cap)
+        let new_ctrl = __ptr_alloc[u8](new_cap + 16usize)
+        __mem_zero[u8](new_ctrl.addr(), new_cap + 16usize)
+        let new_keys = __ptr_alloc[K](new_cap)
+        let new_vals = __ptr_alloc[V](new_cap)
         let mask = (new_cap - 1usize).to_u64()
 
         var i: usize = 0usize
         while i < self.cap {
-            let c = __mem_read[u8](self.ctrl, i)
+            let c = __ptr_read[u8](self.ctrl, i)
             if c >= 0x80u8 {
-                let k = __mem_read[K](self.keys, i)
-                let v = __mem_read[V](self.vals, i)
+                let k = __ptr_read[K](self.keys, i)
+                let v = __ptr_read[V](self.vals, i)
                 let h = k.hash()
                 let tag = __map_ctrl_tag(h)
                 var pos = __bit_and_u64(h, mask).to_usize()
-                var empty_m = __simd_match_u8x16(new_ctrl + pos, 0u8)
+                var empty_m = __simd_match_u8x16(__ptr_offset[u8](new_ctrl, pos), 0u8)
                 while empty_m == 0u32 {
                     pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
-                    empty_m = __simd_match_u8x16(new_ctrl + pos, 0u8)
+                    empty_m = __simd_match_u8x16(__ptr_offset[u8](new_ctrl, pos), 0u8)
                 }
                 let bit = __ctz_u32(empty_m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                __mem_write[u8](new_ctrl, idx, tag)
+                __ptr_write[u8](new_ctrl, idx, tag)
                 if idx < 16usize {
-                    __mem_write[u8](new_ctrl, idx + new_cap, tag)
+                    __ptr_write[u8](new_ctrl, idx + new_cap, tag)
                 }
-                __mem_write[K](new_keys, idx, move k)
-                __mem_write[V](new_vals, idx, move v)
+                __ptr_write[K](new_keys, idx, move k)
+                __ptr_write[V](new_vals, idx, move v)
             }
             i += 1usize
         }
 
         if self.cap > 0usize {
-            __mem_dealloc[u8](self.ctrl, self.cap + 16usize)
-            __mem_dealloc[K](self.keys, self.cap)
-            __mem_dealloc[V](self.vals, self.cap)
+            __ptr_dealloc[u8](self.ctrl, self.cap + 16usize)
+            __ptr_dealloc[K](self.keys, self.cap)
+            __ptr_dealloc[V](self.vals, self.cap)
         }
         self.ctrl = new_ctrl
         self.keys = new_keys
@@ -143,11 +146,11 @@ impl[K: Hash + Eq, V] Map[K, V] {
         let mask = (self.cap - 1usize).to_u64()
         var pos = __bit_and_u64(h, mask).to_usize()
         loop {
-            var m = __simd_match_u8x16(self.ctrl + pos, tag)
+            var m = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), tag)
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __mem_read[K](self.keys, idx)
+                let slot_k = __ptr_read[K](self.keys, idx)
                 let eq = slot_k == key
                 __mem_forget[K](move slot_k)
                 if eq {
@@ -155,7 +158,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
                 }
                 m = __bit_and_u64(m.to_u64(), (m - 1u32).to_u64()).wrapping_to_u32()
             }
-            if __simd_match_u8x16(self.ctrl + pos, 0u8) != 0u32 {
+            if __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0u8) != 0u32 {
                 return false
             }
             pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
@@ -171,10 +174,10 @@ impl[K: Hash + Eq, V] Map[K, V] {
     fn find_empty_slot(self, h: u64) -> usize {
         let mask = (self.cap - 1usize).to_u64()
         var pos = __bit_and_u64(h, mask).to_usize()
-        var em = __simd_match_u8x16(self.ctrl + pos, 0u8)
+        var em = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0u8)
         while em == 0u32 {
             pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
-            em = __simd_match_u8x16(self.ctrl + pos, 0u8)
+            em = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0u8)
         }
         let bit = __ctz_u32(em).to_usize()
         __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
@@ -189,8 +192,8 @@ impl[K: Hash + Eq, V] Map[K, V] {
             self.used += 1usize
             let new_v = f(default)
             self.set_ctrl(target, tag)
-            __mem_write[K](self.keys, target, move key)
-            __mem_write[V](self.vals, target, move new_v)
+            __ptr_write[K](self.keys, target, move key)
+            __ptr_write[V](self.vals, target, move new_v)
             self.len += 1usize
             return
         }
@@ -198,29 +201,29 @@ impl[K: Hash + Eq, V] Map[K, V] {
         var pos = __bit_and_u64(h, mask).to_usize()
         var first_tombstone = self.cap
         loop {
-            var m = __simd_match_u8x16(self.ctrl + pos, tag)
+            var m = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), tag)
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __mem_read[K](self.keys, idx)
+                let slot_k = __ptr_read[K](self.keys, idx)
                 let eq = slot_k == key
                 __mem_forget[K](move slot_k)
                 if eq {
-                    let old_v = __mem_read[V](self.vals, idx)
+                    let old_v = __ptr_read[V](self.vals, idx)
                     let new_v = f(old_v)
-                    __mem_write[V](self.vals, idx, move new_v)
+                    __ptr_write[V](self.vals, idx, move new_v)
                     return
                 }
                 m = __bit_and_u64(m.to_u64(), (m - 1u32).to_u64()).wrapping_to_u32()
             }
             if first_tombstone == self.cap {
-                let tm = __simd_match_u8x16(self.ctrl + pos, 0x7Fu8)
+                let tm = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0x7Fu8)
                 if tm != 0u32 {
                     let tbit = __ctz_u32(tm).to_usize()
                     first_tombstone = __bit_and_u64((pos + tbit).to_u64(), mask).to_usize()
                 }
             }
-            let em = __simd_match_u8x16(self.ctrl + pos, 0u8)
+            let em = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0u8)
             if em != 0u32 {
                 let ebit = __ctz_u32(em).to_usize()
                 let eidx = __bit_and_u64((pos + ebit).to_u64(), mask).to_usize()
@@ -234,8 +237,8 @@ impl[K: Hash + Eq, V] Map[K, V] {
                 }
                 let new_v = f(default)
                 self.set_ctrl(target, tag)
-                __mem_write[K](self.keys, target, move key)
-                __mem_write[V](self.vals, target, move new_v)
+                __ptr_write[K](self.keys, target, move key)
+                __ptr_write[V](self.vals, target, move new_v)
                 self.len += 1usize
                 return
             }
@@ -251,8 +254,8 @@ impl[K: Hash + Eq, V] Map[K, V] {
             let target = __bit_and_u64(h, (self.cap - 1usize).to_u64()).to_usize()
             self.used += 1usize
             self.set_ctrl(target, tag)
-            __mem_write[K](self.keys, target, move key)
-            __mem_write[V](self.vals, target, move val)
+            __ptr_write[K](self.keys, target, move key)
+            __ptr_write[V](self.vals, target, move val)
             self.len += 1usize
             return None
         }
@@ -260,28 +263,28 @@ impl[K: Hash + Eq, V] Map[K, V] {
         var pos = __bit_and_u64(h, mask).to_usize()
         var first_tombstone = self.cap
         loop {
-            var m = __simd_match_u8x16(self.ctrl + pos, tag)
+            var m = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), tag)
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __mem_read[K](self.keys, idx)
+                let slot_k = __ptr_read[K](self.keys, idx)
                 let eq = slot_k == key
                 __mem_forget[K](move slot_k)
                 if eq {
-                    let old_v = __mem_read[V](self.vals, idx)
-                    __mem_write[V](self.vals, idx, move val)
+                    let old_v = __ptr_read[V](self.vals, idx)
+                    __ptr_write[V](self.vals, idx, move val)
                     return Some(old_v)
                 }
                 m = __bit_and_u64(m.to_u64(), (m - 1u32).to_u64()).wrapping_to_u32()
             }
             if first_tombstone == self.cap {
-                let tm = __simd_match_u8x16(self.ctrl + pos, 0x7Fu8)
+                let tm = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0x7Fu8)
                 if tm != 0u32 {
                     let tbit = __ctz_u32(tm).to_usize()
                     first_tombstone = __bit_and_u64((pos + tbit).to_u64(), mask).to_usize()
                 }
             }
-            let em = __simd_match_u8x16(self.ctrl + pos, 0u8)
+            let em = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0u8)
             if em != 0u32 {
                 let ebit = __ctz_u32(em).to_usize()
                 let eidx = __bit_and_u64((pos + ebit).to_u64(), mask).to_usize()
@@ -294,8 +297,8 @@ impl[K: Hash + Eq, V] Map[K, V] {
                     self.used += 1usize
                 }
                 self.set_ctrl(target, tag)
-                __mem_write[K](self.keys, target, move key)
-                __mem_write[V](self.vals, target, move val)
+                __ptr_write[K](self.keys, target, move key)
+                __ptr_write[V](self.vals, target, move val)
                 self.len += 1usize
                 return None
             }
@@ -313,23 +316,23 @@ impl[K: Hash + Eq, V] Map[K, V] {
         let mask = (self.cap - 1usize).to_u64()
         var pos = __bit_and_u64(h, mask).to_usize()
         loop {
-            var m = __simd_match_u8x16(self.ctrl + pos, tag)
+            var m = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), tag)
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __mem_read[K](self.keys, idx)
+                let slot_k = __ptr_read[K](self.keys, idx)
                 let eq = slot_k == key
                 __mem_forget[K](move slot_k)
                 if eq {
-                    __mem_drop_in_place[K](self.keys, idx)
-                    let old_v = __mem_read[V](self.vals, idx)
+                    __ptr_drop_in_place[K](self.keys, idx)
+                    let old_v = __ptr_read[V](self.vals, idx)
                     self.set_ctrl(idx, 0x7Fu8)
                     self.len -= 1usize
                     return Some(old_v)
                 }
                 m = __bit_and_u64(m.to_u64(), (m - 1u32).to_u64()).wrapping_to_u32()
             }
-            if __simd_match_u8x16(self.ctrl + pos, 0u8) != 0u32 {
+            if __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0u8) != 0u32 {
                 return None
             }
             pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
@@ -343,13 +346,13 @@ impl[K: Hash + Eq, V] Map[K, V] {
         }
         var i: usize = 0usize
         while i < self.cap {
-            if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
-                __mem_drop_in_place[K](self.keys, i)
-                __mem_drop_in_place[V](self.vals, i)
+            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
+                __ptr_drop_in_place[K](self.keys, i)
+                __ptr_drop_in_place[V](self.vals, i)
             }
             i += 1usize
         }
-        __mem_zero[u8](self.ctrl, self.cap + 16usize)
+        __mem_zero[u8](self.ctrl.addr(), self.cap + 16usize)
         self.len = 0usize
         self.used = 0usize
     }
@@ -365,22 +368,22 @@ impl[K: Hash + Eq, V: Copyable] Map[K, V] {
         let mask = (self.cap - 1usize).to_u64()
         var pos = __bit_and_u64(h, mask).to_usize()
         loop {
-            var m = __simd_match_u8x16(self.ctrl + pos, tag)
+            var m = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), tag)
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __mem_read[K](self.keys, idx)
+                let slot_k = __ptr_read[K](self.keys, idx)
                 let eq = slot_k == key
                 __mem_forget[K](move slot_k)
                 if eq {
-                    let slot_v = __mem_read[V](self.vals, idx)
+                    let slot_v = __ptr_read[V](self.vals, idx)
                     let cloned = slot_v.copy()
                     __mem_forget[V](move slot_v)
                     return Some(cloned)
                 }
                 m = __bit_and_u64(m.to_u64(), (m - 1u32).to_u64()).wrapping_to_u32()
             }
-            if __simd_match_u8x16(self.ctrl + pos, 0u8) != 0u32 {
+            if __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0u8) != 0u32 {
                 return None
             }
             pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
@@ -394,18 +397,18 @@ impl[K, V] Drop for Map[K, V] {
         if self.cap > 0usize {
             var i: usize = 0usize
             while i < self.cap {
-                if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
-                    __mem_drop_in_place[K](self.keys, i)
-                    __mem_drop_in_place[V](self.vals, i)
+                if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
+                    __ptr_drop_in_place[K](self.keys, i)
+                    __ptr_drop_in_place[V](self.vals, i)
                 }
                 i += 1usize
             }
-            __mem_dealloc[u8](self.ctrl, self.cap + 16usize)
-            __mem_dealloc[K](self.keys, self.cap)
-            __mem_dealloc[V](self.vals, self.cap)
-            self.ctrl = 0usize
-            self.keys = 0usize
-            self.vals = 0usize
+            __ptr_dealloc[u8](self.ctrl, self.cap + 16usize)
+            __ptr_dealloc[K](self.keys, self.cap)
+            __ptr_dealloc[V](self.vals, self.cap)
+            self.ctrl = Ptr[u8].null()
+            self.keys = Ptr[K].null()
+            self.vals = Ptr[V].null()
             self.len = 0usize
             self.used = 0usize
             self.cap = 0usize
@@ -418,11 +421,11 @@ impl[K: Hash + Eq + Copyable, V: Copyable] Copyable for Map[K, V] {
         var out = Map[K, V].with_capacity(self.len)
         var i: usize = 0usize
         while i < self.cap {
-            if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __mem_read[K](self.keys, i)
+            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
+                let k = __ptr_read[K](self.keys, i)
                 let kc = k.copy()
                 __mem_forget[K](move k)
-                let v = __mem_read[V](self.vals, i)
+                let v = __ptr_read[V](self.vals, i)
                 let vc = v.copy()
                 __mem_forget[V](move v)
                 let _ = out.insert(move kc, move vc)

@@ -507,22 +507,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?
                     .try_as_basic_value()
                     .basic()
-                    .unwrap()
-                    .into_pointer_value();
-                let addr = self
-                    .builder
-                    .build_ptr_to_int(ptr, i64_t, "raddr")
-                    .map_err(b_err)?;
-                Ok(Some(addr.into()))
+                    .unwrap();
+                Ok(Some(ptr))
             }
             Builtin::MemDeallocRaw => {
-                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
                 let sz = self.eval_builtin_val(args, 1)?.into_int_value();
                 let al = self.eval_builtin_val(args, 2)?.into_int_value();
-                let ptr = self
-                    .builder
-                    .build_int_to_ptr(addr, ptr_t, "rfree.p")
-                    .map_err(b_err)?;
                 self.builder
                     .build_call(self.alloc_fns.dealloc, &[ptr.into(), sz.into(), al.into()], "")
                     .map_err(b_err)?;
@@ -1142,12 +1133,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(self.build_fat_ptr(cstr, len)?))
             }
             Builtin::SimdMatchU8x16 => {
-                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
                 let byte = self.eval_builtin_val(args, 1)?.into_int_value();
-                let ptr = self
-                    .builder
-                    .build_int_to_ptr(addr, ptr_t, "simd.p")
-                    .map_err(b_err)?;
                 let v16i8 = self.ctx.i8_type().vec_type(16);
                 let load_inst = self
                     .builder

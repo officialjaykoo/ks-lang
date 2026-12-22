@@ -4,6 +4,7 @@ use ks_syntax::{AssignOp, BinOp, Block, Expr, ExprKind, Stmt, StmtKind};
 
 use crate::hir::*;
 
+use super::modules::PRELUDE_MOD;
 use super::moves::place_root_local;
 use super::traits::binop_operator_trait;
 use super::{err, FnChecker, SemaError};
@@ -660,6 +661,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         expr.span,
                     ));
                 };
+                if self.mod_id != PRELUDE_MOD
+                    && self.mono.structs[sid].lang == Some(LangItem::UnsafeCell)
+                {
+                    let mut e = err(
+                        format!("unsafe operation: field `{field}` of `UnsafeCell` is not checked for races"),
+                        expr.span,
+                    );
+                    e.hint = Some("use the pointer that `.get()` returns, inside an `unsafe` block".into());
+                    return Err(e);
+                }
                 let (idx, fty) = self.mono.structs[sid]
                     .fields
                     .iter()

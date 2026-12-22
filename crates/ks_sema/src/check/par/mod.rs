@@ -77,10 +77,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 struct_id: tg_sid,
                 fields: vec![HirExpr {
                     kind: HirExprKind::Call {
-                        callee: HirCallee::Builtin(Builtin::TaskGroupNew),
-                        args: Vec::new(),
+                        callee: HirCallee::Builtin(Builtin::PtrFromAddr(Ty::U8)),
+                        args: vec![HirArg::Value(HirExpr {
+                            kind: HirExprKind::Call {
+                                callee: HirCallee::Builtin(Builtin::TaskGroupNew),
+                                args: Vec::new(),
+                            },
+                            ty: Ty::Usize,
+                            span,
+                        })],
                     },
-                    ty: Ty::Usize,
+                    ty: Ty::Ptr(Box::new(Ty::U8)),
                     span,
                 }],
             },

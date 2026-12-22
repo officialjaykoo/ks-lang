@@ -49,19 +49,22 @@ type PoolMeta {
 }
 
 @lang(Pool, owns_memory) pub type Pool[T] {
-    meta_ptr: usize,
-    data_ptr: usize,
+    meta_ptr: *PoolMeta,
+    data_ptr: *T,
     len: usize,
     cap: usize,
     live: usize,
     free_head: u32,
 }
 
+unsafe impl[T: Sendable] Sendable for Pool[T] {}
+unsafe impl[T: Sync] Sync for Pool[T] {}
+
 impl[T] Pool[T] {
     pub fn new() -> Pool[T] {
         Pool[T](
-            meta_ptr: 0usize,
-            data_ptr: 0usize,
+            meta_ptr: Ptr[PoolMeta].null(),
+            data_ptr: Ptr[T].null(),
             len: 0usize,
             cap: 0usize,
             live: 0usize,
@@ -73,8 +76,8 @@ impl[T] Pool[T] {
         if cap == 0usize {
             return Pool[T].new()
         }
-        let mp = __mem_alloc[PoolMeta](cap)
-        let dp = __mem_alloc[T](cap)
+        let mp = __ptr_alloc[PoolMeta](cap)
+        let dp = __ptr_alloc[T](cap)
         Pool[T](
             meta_ptr: mp,
             data_ptr: dp,
@@ -105,11 +108,11 @@ impl[T] Pool[T] {
         }
         let new_cap = if self.cap == 0usize { 64usize } else { self.cap * 2usize }
         if self.cap == 0usize {
-            self.meta_ptr = __mem_alloc[PoolMeta](new_cap)
-            self.data_ptr = __mem_alloc[T](new_cap)
+            self.meta_ptr = __ptr_alloc[PoolMeta](new_cap)
+            self.data_ptr = __ptr_alloc[T](new_cap)
         } else {
-            self.meta_ptr = __mem_realloc[PoolMeta](self.meta_ptr, self.cap, new_cap)
-            self.data_ptr = __mem_realloc[T](self.data_ptr, self.cap, new_cap)
+            self.meta_ptr = __ptr_realloc[PoolMeta](self.meta_ptr, self.cap, new_cap)
+            self.data_ptr = __ptr_realloc[T](self.data_ptr, self.cap, new_cap)
         }
         self.cap = new_cap
     }
@@ -117,11 +120,11 @@ impl[T] Pool[T] {
     pub fn insert(inout self, move val: T) -> Handle[T] {
         if self.free_head != 4294967295u32 {
             let slot_idx = self.free_head.to_usize()
-            let meta = __mem_read[PoolMeta](self.meta_ptr, slot_idx)
+            let meta = __ptr_read[PoolMeta](self.meta_ptr, slot_idx)
             self.free_head = meta.next_free
             let new_meta = PoolMeta(gen: meta.gen, occupied: 1u8, next_free: 4294967295u32)
-            __mem_write[PoolMeta](self.meta_ptr, slot_idx, move new_meta)
-            __mem_write[T](self.data_ptr, slot_idx, move val)
+            __ptr_write[PoolMeta](self.meta_ptr, slot_idx, move new_meta)
+            __ptr_write[T](self.data_ptr, slot_idx, move val)
             self.live += 1usize
             return Handle[T](idx: slot_idx.wrapping_to_u32(), gen: meta.gen)
         }
@@ -134,8 +137,8 @@ impl[T] Pool[T] {
         let slot_idx = self.len
         self.len += 1usize
         let m = PoolMeta(gen: 1u32, occupied: 1u8, next_free: 4294967295u32)
-        __mem_write[PoolMeta](self.meta_ptr, slot_idx, move m)
-        __mem_write[T](self.data_ptr, slot_idx, move val)
+        __ptr_write[PoolMeta](self.meta_ptr, slot_idx, move m)
+        __ptr_write[T](self.data_ptr, slot_idx, move val)
         self.live += 1usize
         Handle[T](idx: slot_idx.wrapping_to_u32(), gen: 1u32)
     }
@@ -148,7 +151,7 @@ impl[T] Pool[T] {
         if i >= self.len {
             return false
         }
-        let m = __mem_read[PoolMeta](self.meta_ptr, i)
+        let m = __ptr_read[PoolMeta](self.meta_ptr, i)
         m.occupied != 0u8 && m.gen == h.gen
     }
 
@@ -157,14 +160,14 @@ impl[T] Pool[T] {
             return None
         }
         let i = h.idx.to_usize()
-        let m = __mem_read[PoolMeta](self.meta_ptr, i)
-        let val = __mem_read[T](self.data_ptr, i)
+        let m = __ptr_read[PoolMeta](self.meta_ptr, i)
+        let val = __ptr_read[T](self.data_ptr, i)
         var next_gen = m.gen + 1u32
         if next_gen == 0u32 {
             next_gen = 1u32
         }
         let updated = PoolMeta(gen: next_gen, occupied: 0u8, next_free: self.free_head)
-        __mem_write[PoolMeta](self.meta_ptr, i, move updated)
+        __ptr_write[PoolMeta](self.meta_ptr, i, move updated)
         self.free_head = h.idx
         self.live -= 1usize
         Some(val)
@@ -175,17 +178,17 @@ impl[T] Pool[T] {
             return false
         }
         let i = h.idx.to_usize()
-        __mem_drop_in_place[T](self.data_ptr, i)
-        __mem_write[T](self.data_ptr, i, move val)
+        __ptr_drop_in_place[T](self.data_ptr, i)
+        __ptr_write[T](self.data_ptr, i, move val)
         true
     }
 
-    // Internal helper for compiler-lowered `with_ref` / `with_mut`: returns data element address or 0.
-    pub fn __slot_addr(self, h: Handle[T]) -> usize {
+    // Internal helper for compiler-lowered `with_ref` / `with_mut`: returns a pointer to the element, or null.
+    pub fn __slot_addr(self, h: Handle[T]) -> *T {
         if !self.is_alive(h) {
-            return 0usize
+            return Ptr[T].null()
         }
-        self.data_ptr + h.idx.to_usize() * __mem_size_of[T]()
+        __ptr_offset[T](self.data_ptr, h.idx.to_usize())
     }
 }
 
@@ -195,7 +198,7 @@ impl[T: Copyable] Pool[T] {
             return None
         }
         let i = h.idx.to_usize()
-        let v = __mem_read[T](self.data_ptr, i)
+        let v = __ptr_read[T](self.data_ptr, i)
         let cloned = v.copy()
         __mem_forget[T](move v)
         Some(cloned)
@@ -207,16 +210,16 @@ impl[T] Drop for Pool[T] {
         if self.cap > 0usize {
             var i: usize = 0usize
             while i < self.len {
-                let m = __mem_read[PoolMeta](self.meta_ptr, i)
+                let m = __ptr_read[PoolMeta](self.meta_ptr, i)
                 if m.occupied != 0u8 {
-                    __mem_drop_in_place[T](self.data_ptr, i)
+                    __ptr_drop_in_place[T](self.data_ptr, i)
                 }
                 i += 1usize
             }
-            __mem_dealloc[PoolMeta](self.meta_ptr, self.cap)
-            __mem_dealloc[T](self.data_ptr, self.cap)
-            self.meta_ptr = 0usize
-            self.data_ptr = 0usize
+            __ptr_dealloc[PoolMeta](self.meta_ptr, self.cap)
+            __ptr_dealloc[T](self.data_ptr, self.cap)
+            self.meta_ptr = Ptr[PoolMeta].null()
+            self.data_ptr = Ptr[T].null()
             self.len = 0usize
             self.cap = 0usize
             self.live = 0usize

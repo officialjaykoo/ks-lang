@@ -854,7 +854,7 @@ pub enum HirExprKind {
         inner_ty: Ty,
     },
     /// Address-based closure access used by `Pool[T].{with_ref,with_mut}` (returns `Option[R]` when
-    /// `option_enum_id` is `Some`, returning `None` if `addr_expr == 0`) and
+    /// `option_enum_id` is `Some`, returning `None` if `addr_expr` is null) and
     /// `RegionBox[T].{with_ref,with_mut}` (`option_enum_id: None`, non-null pointer).
     AddrAccess {
         addr_expr: Box<HirExpr>,

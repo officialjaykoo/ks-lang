@@ -24,23 +24,26 @@ fn __ord_code(ord: Ordering) -> i32 {
 // Threads: JoinHandle[T] and ThreadScope
 // ---------------------------------------------------------------------------
 
-@lang(JoinHandle) pub type JoinHandle[T] {
+@lang(JoinHandle, owns_memory) pub type JoinHandle[T] {
     handle: usize,
-    result_ptr: usize,
+    result_ptr: *T,
 }
+
+unsafe impl[T: Sendable] Sendable for JoinHandle[T] {}
+unsafe impl[T: Sendable] Sync for JoinHandle[T] {}
 
 impl[T] JoinHandle[T] {
     pub fn join(move self) -> T {
         let h = self.handle
         let rp = self.result_ptr
         self.handle = 0usize
-        self.result_ptr = 0usize
+        self.result_ptr = Ptr[T].null()
         __mem_forget[JoinHandle[T]](move self)
         if h != 0usize {
             __thread_join(h)
         }
-        let val = __mem_read[T](rp, 0usize)
-        __mem_dealloc[T](rp, 1usize)
+        let val = __ptr_read[T](rp, 0usize)
+        __ptr_dealloc[T](rp, 1usize)
         val
     }
 }
@@ -51,57 +54,57 @@ impl[T] Drop for JoinHandle[T] {
             __thread_join(self.handle)
             self.handle = 0usize
         }
-        if self.result_ptr != 0usize {
-            __mem_drop_in_place[T](self.result_ptr, 0usize)
-            __mem_dealloc[T](self.result_ptr, 1usize)
-            self.result_ptr = 0usize
+        if !self.result_ptr.is_null() {
+            __ptr_drop_in_place[T](self.result_ptr, 0usize)
+            __ptr_dealloc[T](self.result_ptr, 1usize)
+            self.result_ptr = Ptr[T].null()
         }
     }
 }
 
-@lang(ThreadScope, interior, second_class) pub type ThreadScope {
-    handles_ptr: usize,
+@lang(ThreadScope, second_class) pub type ThreadScope {
+    handles_ptr: *List[usize],
 }
 
 impl ThreadScope {
     pub fn __push_handle(self, h: usize) {
-        var xs = __mem_read[List[usize]](self.handles_ptr, 0usize)
+        var xs = __ptr_read[List[usize]](self.handles_ptr, 0usize)
         xs.push(h)
-        __mem_write[List[usize]](self.handles_ptr, 0usize, move xs)
+        __ptr_write[List[usize]](self.handles_ptr, 0usize, move xs)
     }
 }
 
 impl Drop for ThreadScope {
     fn drop(inout self) {
-        if self.handles_ptr != 0usize {
-            let xs = __mem_read[List[usize]](self.handles_ptr, 0usize)
+        if !self.handles_ptr.is_null() {
+            let xs = __ptr_read[List[usize]](self.handles_ptr, 0usize)
             var i: usize = 0usize
             while i < xs.len() {
                 __thread_join(xs[i])
                 i += 1usize
             }
-            __mem_dealloc[List[usize]](self.handles_ptr, 1usize)
-            self.handles_ptr = 0usize
+            __ptr_dealloc[List[usize]](self.handles_ptr, 1usize)
+            self.handles_ptr = Ptr[List[usize]].null()
         }
     }
 }
 
 pub fn thread_scope(f: fn(ThreadScope)) {
-    let ptr = __mem_alloc[List[usize]](1usize)
-    __mem_write[List[usize]](ptr, 0usize, List[usize].new())
+    let ptr = __ptr_alloc[List[usize]](1usize)
+    __ptr_write[List[usize]](ptr, 0usize, List[usize].new())
     let s = ThreadScope(handles_ptr: ptr)
     f(s)
 }
 
-@lang(TaskGroup, interior, second_class) pub type TaskGroup {
-    ptr: usize,
+@lang(TaskGroup, second_class) pub type TaskGroup {
+    ptr: *u8,
 }
 
 impl Drop for TaskGroup {
     fn drop(inout self) {
-        if self.ptr != 0usize {
-            __tg_wait(self.ptr)
-            self.ptr = 0usize
+        if !self.ptr.is_null() {
+            __tg_wait(self.ptr.addr())
+            self.ptr = Ptr[u8].null()
         }
     }
 }
@@ -111,32 +114,34 @@ impl Drop for TaskGroup {
 // ---------------------------------------------------------------------------
 
 @align(64)
-@lang(Mutex, interior) pub type Mutex[T] {
-    state: u32,
-    data: T,
+@lang(Mutex) pub type Mutex[T] {
+    state: UnsafeCell[u32],
+    data: UnsafeCell[T],
 }
 
-@lang(MutexGuard, interior, second_class) pub type MutexGuard[T] {
-    lock: usize,
-    data: usize,
+unsafe impl[T: Sendable] Sync for Mutex[T] {}
+
+@lang(MutexGuard, second_class) pub type MutexGuard[T] {
+    lock: *u32,
+    data: *T,
 }
 
 impl[T] Mutex[T] {
     pub fn new(move val: T) -> Mutex[T] {
-        Mutex[T](state: 0u32, data: val)
+        Mutex[T](state: UnsafeCell[u32].new(0u32), data: UnsafeCell[T].new(move val))
     }
 
     pub fn lock(self) -> MutexGuard[T] {
-        let lk = __sync_addr_of[u32](self.state)
-        let dp = __sync_addr_of[T](self.data)
-        __mutex_lock(lk)
+        let lk = self.state.get()
+        let dp = self.data.get()
+        __mutex_lock(lk.addr())
         MutexGuard[T](lock: lk, data: dp)
     }
 
     pub fn try_lock(self) -> Option[MutexGuard[T]] {
-        let lk = __sync_addr_of[u32](self.state)
-        if __mutex_trylock(lk) {
-            let dp = __sync_addr_of[T](self.data)
+        let lk = self.state.get()
+        if __mutex_trylock(lk.addr()) {
+            let dp = self.data.get()
             Some(MutexGuard[T](lock: lk, data: dp))
         } else {
             None
@@ -144,8 +149,8 @@ impl[T] Mutex[T] {
     }
 
     pub fn into_inner(move self) -> T {
-        let dp = __sync_addr_of[T](self.data)
-        let val = __mem_read[T](dp, 0usize)
+        let dp = self.data.get()
+        let val = __ptr_read[T](dp, 0usize)
         __mem_forget[Mutex[T]](move self)
         val
     }
@@ -157,18 +162,18 @@ impl[T] Drop for Mutex[T] {
 
 impl[T] MutexGuard[T] {
     pub fn set(inout self, move val: T) {
-        __mem_drop_in_place[T](self.data, 0usize)
-        __mem_write[T](self.data, 0usize, move val)
+        __ptr_drop_in_place[T](self.data, 0usize)
+        __ptr_write[T](self.data, 0usize, move val)
     }
 
     pub fn swap(inout self, move val: T) -> T {
-        let old = __mem_read[T](self.data, 0usize)
-        __mem_write[T](self.data, 0usize, move val)
+        let old = __ptr_read[T](self.data, 0usize)
+        __ptr_write[T](self.data, 0usize, move val)
         old
     }
 
     pub fn read_with[R](self, f: fn(T) -> R) -> R {
-        let val = __mem_read[T](self.data, 0usize)
+        let val = __ptr_read[T](self.data, 0usize)
         let res = f(val)
         __mem_forget[T](move val)
         res
@@ -177,7 +182,7 @@ impl[T] MutexGuard[T] {
 
 impl[T: Copyable] MutexGuard[T] {
     pub fn get(self) -> T {
-        let val = __mem_read[T](self.data, 0usize)
+        let val = __ptr_read[T](self.data, 0usize)
         let out = val.copy()
         __mem_forget[T](move val)
         out
@@ -186,9 +191,9 @@ impl[T: Copyable] MutexGuard[T] {
 
 impl[T] Drop for MutexGuard[T] {
     fn drop(inout self) {
-        if self.lock != 0usize {
-            __mutex_unlock(self.lock)
-            self.lock = 0usize
+        if !self.lock.is_null() {
+            __mutex_unlock(self.lock.addr())
+            self.lock = Ptr[u32].null()
         }
     }
 }
@@ -197,69 +202,72 @@ impl[T] Drop for MutexGuard[T] {
 // RwLock[T], RwLockReadGuard[T], and RwLockWriteGuard[T]
 // ---------------------------------------------------------------------------
 
-@lang(RwLock, interior) pub type RwLock[T] {
-    lock: usize,
-    data: usize,
+@lang(RwLock) pub type RwLock[T] {
+    lock: *u8,
+    data: *T,
 }
 
-@lang(RwLockReadGuard, interior, second_class) pub type RwLockReadGuard[T] {
-    lock: usize,
-    data: usize,
+@lang(RwLockReadGuard, second_class) pub type RwLockReadGuard[T] {
+    lock: *u8,
+    data: *T,
 }
 
-@lang(RwLockWriteGuard, interior, second_class) pub type RwLockWriteGuard[T] {
-    lock: usize,
-    data: usize,
+@lang(RwLockWriteGuard, second_class) pub type RwLockWriteGuard[T] {
+    lock: *u8,
+    data: *T,
 }
+
+unsafe impl[T: Sendable] Sendable for RwLock[T] {}
+unsafe impl[T: Sendable + Sync] Sync for RwLock[T] {}
 
 impl[T] RwLock[T] {
     pub fn new(move val: T) -> RwLock[T] {
-        let lk = __rwlock_new()
-        let dp = __mem_alloc[T](1usize)
-        __mem_write[T](dp, 0usize, move val)
+        let lk = Ptr[u8].from_addr(__rwlock_new())
+        let dp = __ptr_alloc[T](1usize)
+        __ptr_write[T](dp, 0usize, move val)
         RwLock[T](lock: lk, data: dp)
     }
 
     pub fn read(self) -> RwLockReadGuard[T] {
-        __rwlock_read(self.lock)
+        __rwlock_read(self.lock.addr())
         RwLockReadGuard[T](lock: self.lock, data: self.data)
     }
 
     pub fn write(self) -> RwLockWriteGuard[T] {
-        __rwlock_write(self.lock)
+        __rwlock_write(self.lock.addr())
         RwLockWriteGuard[T](lock: self.lock, data: self.data)
     }
 
     pub fn into_inner(move self) -> T {
         let lk = self.lock
         let dp = self.data
-        self.lock = 0usize
-        self.data = 0usize
+        self.lock = Ptr[u8].null()
+        self.data = Ptr[T].null()
         __mem_forget[RwLock[T]](move self)
-        let val = __mem_read[T](dp, 0usize)
-        __mem_dealloc[T](dp, 1usize)
-        __rwlock_free(lk)
+        let val = __ptr_read[T](dp, 0usize)
+        __ptr_dealloc[T](dp, 1usize)
+        __rwlock_free(lk.addr())
         val
     }
 }
 
 impl[T] Drop for RwLock[T] {
     fn drop(inout self) {
-        if self.data != 0usize {
-            __mem_drop_in_place[T](self.data, 0usize)
-            __mem_dealloc[T](self.data, 1usize)
-            self.data = 0usize
+        if !self.data.is_null() {
+            __ptr_drop_in_place[T](self.data, 0usize)
+            __ptr_dealloc[T](self.data, 1usize)
+            self.data = Ptr[T].null()
         }
-        if self.lock != 0usize {
-            __rwlock_free(self.lock)
-            self.lock = 0usize
+        if !self.lock.is_null() {
+            __rwlock_free(self.lock.addr())
+            self.lock = Ptr[u8].null()
         }
     }
 }
 
 impl[T] RwLockReadGuard[T] {
     pub fn read_with[R](self, f: fn(T) -> R) -> R {
-        let val = __mem_read[T](self.data, 0usize)
+        let val = __ptr_read[T](self.data, 0usize)
         let res = f(val)
         __mem_forget[T](move val)
         res
@@ -268,7 +276,7 @@ impl[T] RwLockReadGuard[T] {
 
 impl[T: Copyable] RwLockReadGuard[T] {
     pub fn get(self) -> T {
-        let val = __mem_read[T](self.data, 0usize)
+        let val = __ptr_read[T](self.data, 0usize)
         let out = val.copy()
         __mem_forget[T](move val)
         out
@@ -277,27 +285,27 @@ impl[T: Copyable] RwLockReadGuard[T] {
 
 impl[T] Drop for RwLockReadGuard[T] {
     fn drop(inout self) {
-        if self.lock != 0usize {
-            __rwlock_unlock_read(self.lock)
-            self.lock = 0usize
+        if !self.lock.is_null() {
+            __rwlock_unlock_read(self.lock.addr())
+            self.lock = Ptr[u8].null()
         }
     }
 }
 
 impl[T] RwLockWriteGuard[T] {
     pub fn set(inout self, move val: T) {
-        __mem_drop_in_place[T](self.data, 0usize)
-        __mem_write[T](self.data, 0usize, move val)
+        __ptr_drop_in_place[T](self.data, 0usize)
+        __ptr_write[T](self.data, 0usize, move val)
     }
 
     pub fn swap(inout self, move val: T) -> T {
-        let old = __mem_read[T](self.data, 0usize)
-        __mem_write[T](self.data, 0usize, move val)
+        let old = __ptr_read[T](self.data, 0usize)
+        __ptr_write[T](self.data, 0usize, move val)
         old
     }
 
     pub fn read_with[R](self, f: fn(T) -> R) -> R {
-        let val = __mem_read[T](self.data, 0usize)
+        let val = __ptr_read[T](self.data, 0usize)
         let res = f(val)
         __mem_forget[T](move val)
         res
@@ -306,7 +314,7 @@ impl[T] RwLockWriteGuard[T] {
 
 impl[T: Copyable] RwLockWriteGuard[T] {
     pub fn get(self) -> T {
-        let val = __mem_read[T](self.data, 0usize)
+        let val = __ptr_read[T](self.data, 0usize)
         let out = val.copy()
         __mem_forget[T](move val)
         out
@@ -315,9 +323,9 @@ impl[T: Copyable] RwLockWriteGuard[T] {
 
 impl[T] Drop for RwLockWriteGuard[T] {
     fn drop(inout self) {
-        if self.lock != 0usize {
-            __rwlock_unlock_write(self.lock)
-            self.lock = 0usize
+        if !self.lock.is_null() {
+            __rwlock_unlock_write(self.lock.addr())
+            self.lock = Ptr[u8].null()
         }
     }
 }
@@ -327,9 +335,11 @@ impl[T] Drop for RwLockWriteGuard[T] {
 // Inline storage (zero heap allocation); non-Copy via Drop; interior-mutable.
 // ---------------------------------------------------------------------------
 
-@lang(AtomicI64, interior) pub type AtomicI64 {
-    val: i64,
+@lang(AtomicI64) pub type AtomicI64 {
+    val: UnsafeCell[i64],
 }
+
+unsafe impl Sync for AtomicI64 {}
 
 impl Drop for AtomicI64 {
     fn drop(inout self) {}
@@ -337,7 +347,7 @@ impl Drop for AtomicI64 {
 
 impl AtomicI64 {
     pub fn new(v: i64) -> AtomicI64 {
-        AtomicI64(val: v)
+        AtomicI64(val: UnsafeCell[i64].new(v))
     }
 
     pub fn load(self, ord: Ordering) -> i64 {
@@ -372,9 +382,11 @@ impl AtomicI64 {
     }
 }
 
-@lang(AtomicU64, interior) pub type AtomicU64 {
-    val: u64,
+@lang(AtomicU64) pub type AtomicU64 {
+    val: UnsafeCell[u64],
 }
+
+unsafe impl Sync for AtomicU64 {}
 
 impl Drop for AtomicU64 {
     fn drop(inout self) {}
@@ -382,7 +394,7 @@ impl Drop for AtomicU64 {
 
 impl AtomicU64 {
     pub fn new(v: u64) -> AtomicU64 {
-        AtomicU64(val: v)
+        AtomicU64(val: UnsafeCell[u64].new(v))
     }
 
     pub fn load(self, ord: Ordering) -> u64 {
@@ -417,9 +429,11 @@ impl AtomicU64 {
     }
 }
 
-@lang(AtomicUsize, interior) pub type AtomicUsize {
-    val: usize,
+@lang(AtomicUsize) pub type AtomicUsize {
+    val: UnsafeCell[usize],
 }
+
+unsafe impl Sync for AtomicUsize {}
 
 impl Drop for AtomicUsize {
     fn drop(inout self) {}
@@ -427,7 +441,7 @@ impl Drop for AtomicUsize {
 
 impl AtomicUsize {
     pub fn new(v: usize) -> AtomicUsize {
-        AtomicUsize(val: v)
+        AtomicUsize(val: UnsafeCell[usize].new(v))
     }
 
     pub fn load(self, ord: Ordering) -> usize {
@@ -462,9 +476,11 @@ impl AtomicUsize {
     }
 }
 
-@lang(AtomicBool, interior) pub type AtomicBool {
-    val: u8,
+@lang(AtomicBool) pub type AtomicBool {
+    val: UnsafeCell[u8],
 }
+
+unsafe impl Sync for AtomicBool {}
 
 impl Drop for AtomicBool {
     fn drop(inout self) {}
@@ -472,7 +488,7 @@ impl Drop for AtomicBool {
 
 impl AtomicBool {
     pub fn new(v: bool) -> AtomicBool {
-        AtomicBool(val: if v { 1u8 } else { 0u8 })
+        AtomicBool(val: UnsafeCell[u8].new(if v { 1u8 } else { 0u8 }))
     }
 
     pub fn load(self, ord: Ordering) -> bool {
@@ -504,9 +520,12 @@ impl AtomicBool {
     }
 }
 
-@lang(AtomicPtr, interior) pub type AtomicPtr[T] {
-    val: usize,
+@lang(AtomicPtr, region_ref) pub type AtomicPtr[T] {
+    val: UnsafeCell[*T],
 }
+
+unsafe impl[T] Sendable for AtomicPtr[T] {}
+unsafe impl[T] Sync for AtomicPtr[T] {}
 
 impl[T] Drop for AtomicPtr[T] {
     fn drop(inout self) {}
@@ -514,7 +533,7 @@ impl[T] Drop for AtomicPtr[T] {
 
 impl[T] AtomicPtr[T] {
     pub fn new(p: *T) -> AtomicPtr[T] {
-        AtomicPtr[T](val: p.addr())
+        AtomicPtr[T](val: UnsafeCell[*T].new(p))
     }
 
     pub fn load(self, ord: Ordering) -> *T {
@@ -547,9 +566,11 @@ impl[T] AtomicPtr[T] {
 // ---------------------------------------------------------------------------
 
 @align(64)
-@lang(Condvar, interior) pub type Condvar {
-    seq: u32,
+@lang(Condvar) pub type Condvar {
+    seq: UnsafeCell[u32],
 }
+
+unsafe impl Sync for Condvar {}
 
 impl Drop for Condvar {
     fn drop(inout self) {}
@@ -557,24 +578,24 @@ impl Drop for Condvar {
 
 impl Condvar {
     pub fn new() -> Condvar {
-        Condvar(seq: 0u32)
+        Condvar(seq: UnsafeCell[u32].new(0u32))
     }
 
     pub fn notify_one(self) {
-        let p = __sync_addr_of[u32](self.seq)
+        let p = self.seq.get().addr()
         let _ = __atomic_fetch_add[u32](p, 1u32, 4i32)
         __futex_wake_one(p)
     }
 
     pub fn notify_all(self) {
-        let p = __sync_addr_of[u32](self.seq)
+        let p = self.seq.get().addr()
         let _ = __atomic_fetch_add[u32](p, 1u32, 4i32)
         __futex_wake_all(p)
     }
 
     pub fn wait[T](self, inout guard: MutexGuard[T]) {
-        let p = __sync_addr_of[u32](self.seq)
-        let lk = guard.lock
+        let p = self.seq.get().addr()
+        let lk = guard.lock.addr()
         let observed = __atomic_load[u32](p, 4i32)
         __mutex_unlock(lk)
         __futex_wait(p, observed)
@@ -601,7 +622,7 @@ pub enum TryRecvError {
 }
 
 type ChannelInner[T] {
-    buf_ptr: usize,
+    buf_ptr: *T,
     head: usize,
     len: usize,
     cap: usize,
@@ -610,6 +631,9 @@ type ChannelInner[T] {
     senders: usize,
     receivers: usize,
 }
+
+// `Sender` and `Receiver`, the only ways to reach this, ask for `T: Sendable`.
+unsafe impl[T] Sendable for ChannelInner[T] {}
 
 impl[T] ChannelInner[T] {
     fn push_ring(inout self, move val: T) {
@@ -625,29 +649,29 @@ impl[T] ChannelInner[T] {
                     new_cap = self.max_cap
                 }
             }
-            let new_ptr = __mem_alloc[T](new_cap)
+            let new_ptr = __ptr_alloc[T](new_cap)
             var i: usize = 0usize
             while i < self.len {
                 let old_idx = (self.head + i) % self.cap
-                let moved = __mem_read[T](self.buf_ptr, old_idx)
-                __mem_write[T](new_ptr, i, move moved)
+                let moved = __ptr_read[T](self.buf_ptr, old_idx)
+                __ptr_write[T](new_ptr, i, move moved)
                 i += 1usize
             }
-            if self.buf_ptr != 0usize {
-                __mem_dealloc[T](self.buf_ptr, self.cap)
+            if !self.buf_ptr.is_null() {
+                __ptr_dealloc[T](self.buf_ptr, self.cap)
             }
             self.buf_ptr = new_ptr
             self.head = 0usize
             self.cap = new_cap
         }
         let tail = (self.head + self.len) % self.cap
-        __mem_write[T](self.buf_ptr, tail, move val)
+        __ptr_write[T](self.buf_ptr, tail, move val)
         self.len += 1usize
     }
 
     fn pop_ring(inout self) -> T {
         let idx = self.head
-        let item = __mem_read[T](self.buf_ptr, idx)
+        let item = __ptr_read[T](self.buf_ptr, idx)
         self.head = (idx + 1usize) % self.cap
         self.len -= 1usize
         item
@@ -656,15 +680,15 @@ impl[T] ChannelInner[T] {
 
 impl[T] Drop for ChannelInner[T] {
     fn drop(inout self) {
-        if self.buf_ptr != 0usize {
+        if !self.buf_ptr.is_null() {
             var i: usize = 0usize
             while i < self.len {
                 let idx = (self.head + i) % self.cap
-                __mem_drop_in_place[T](self.buf_ptr, idx)
+                __ptr_drop_in_place[T](self.buf_ptr, idx)
                 i += 1usize
             }
-            __mem_dealloc[T](self.buf_ptr, self.cap)
-            self.buf_ptr = 0usize
+            __ptr_dealloc[T](self.buf_ptr, self.cap)
+            self.buf_ptr = Ptr[T].null()
             self.len = 0usize
             self.cap = 0usize
         }
@@ -687,9 +711,14 @@ type ChannelShared[T] {
     active: bool,
 }
 
+unsafe impl[T: Sendable] Sendable for Sender[T] {}
+unsafe impl[T: Sendable] Sync for Sender[T] {}
+unsafe impl[T: Sendable] Sendable for Receiver[T] {}
+unsafe impl[T: Sendable] Sync for Receiver[T] {}
+
 pub fn channel[T](cap: usize) -> (Sender[T], Receiver[T]) {
     let inner = ChannelInner[T](
-        buf_ptr: 0usize,
+        buf_ptr: Ptr[T].null(),
         head: 0usize,
         len: 0usize,
         cap: 0usize,
@@ -713,33 +742,33 @@ impl[T] Sender[T] {
         let s = self.shared.clone()
         s.with_ref(fn(sh) {
             var g = sh.mu.lock()
-            var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+            var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
             inner.senders += 1usize
-            __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+            __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
         })
         Sender[T](shared: s, active: true)
     }
 
     pub fn send(self, move val: T) -> Result[(), SendError] {
-        let vp = __sync_addr_of[T](val)
+        let vp = Ptr[T].from_addr(__sync_addr_of[T](val))
         let res = self.shared.with_ref(fn(sh) -> Result[(), SendError] {
             var g = sh.mu.lock()
             var disconnected = false
             loop {
-                var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+                var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
                 if inner.closed || inner.receivers == 0usize {
                     disconnected = true
-                    __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                    __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
                     break
                 }
                 if inner.max_cap > 0usize && inner.len >= inner.max_cap {
-                    __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                    __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
                     sh.not_full.wait[ChannelInner[T]](&g)
                     continue
                 }
-                let item = __mem_read[T](vp, 0usize)
+                let item = __ptr_read[T](vp, 0usize)
                 inner.push_ring(move item)
-                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
                 sh.not_empty.notify_one()
                 break
             }
@@ -761,9 +790,9 @@ impl[T] Sender[T] {
         self.active = false
         self.shared.with_ref(fn(sh) {
             var g = sh.mu.lock()
-            var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+            var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
             inner.closed = true
-            __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+            __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
             sh.not_empty.notify_all()
             sh.not_full.notify_all()
         })
@@ -776,7 +805,7 @@ impl[T] Drop for Sender[T] {
             self.active = false
             self.shared.with_ref(fn(sh) {
                 var g = sh.mu.lock()
-                var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+                var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
                 if inner.senders > 0usize {
                     inner.senders -= 1usize
                 }
@@ -784,7 +813,7 @@ impl[T] Drop for Sender[T] {
                     inner.closed = true
                 }
                 let should_wake = inner.closed
-                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
                 if should_wake {
                     sh.not_empty.notify_all()
                 }
@@ -798,9 +827,9 @@ impl[T] Receiver[T] {
         let s = self.shared.clone()
         s.with_ref(fn(sh) {
             var g = sh.mu.lock()
-            var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+            var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
             inner.receivers += 1usize
-            __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+            __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
         })
         Receiver[T](shared: s, active: true)
     }
@@ -810,11 +839,11 @@ impl[T] Receiver[T] {
             var g = sh.mu.lock()
             var out: Option[T] = None
             loop {
-                var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+                var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
                 if inner.len > 0usize {
                     let elem = inner.pop_ring()
                     let wake_sender = inner.max_cap > 0usize
-                    __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                    __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
                     if wake_sender {
                         sh.not_full.notify_one()
                     }
@@ -822,10 +851,10 @@ impl[T] Receiver[T] {
                     break
                 }
                 if inner.closed || inner.senders == 0usize {
-                    __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                    __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
                     break
                 }
-                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
                 sh.not_empty.wait[ChannelInner[T]](&g)
             }
             match out {
@@ -838,18 +867,18 @@ impl[T] Receiver[T] {
     pub fn try_recv(self) -> Result[T, TryRecvError] {
         self.shared.with_ref(fn(sh) -> Result[T, TryRecvError] {
             var g = sh.mu.lock()
-            var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+            var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
             if inner.len > 0usize {
                 let elem = inner.pop_ring()
                 let wake_sender = inner.max_cap > 0usize
-                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
                 if wake_sender {
                     sh.not_full.notify_one()
                 }
                 Ok(elem)
             } else {
                 let is_closed = inner.closed || inner.senders == 0usize
-                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
                 if is_closed { Err(TryRecvError.Disconnected) } else { Err(TryRecvError.Empty) }
             }
         })
@@ -862,7 +891,7 @@ impl[T] Drop for Receiver[T] {
             self.active = false
             self.shared.with_ref(fn(sh) {
                 var g = sh.mu.lock()
-                var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+                var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
                 if inner.receivers > 0usize {
                     inner.receivers -= 1usize
                 }
@@ -870,7 +899,7 @@ impl[T] Drop for Receiver[T] {
                     inner.closed = true
                 }
                 let should_wake = inner.closed
-                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
                 if should_wake {
                     sh.not_full.notify_all()
                 }

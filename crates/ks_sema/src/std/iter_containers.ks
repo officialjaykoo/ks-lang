@@ -105,7 +105,7 @@ impl Bytes {
 // --- Str / String iterators (`Chars`, `Lines`, `Split`) ---
 
 @lang(Chars, second_class) pub type Chars {
-    ptr: usize,
+    ptr: *u8,
     idx: usize,
     len: usize,
 }
@@ -116,13 +116,13 @@ impl Iter for Chars {
         if self.idx >= self.len {
             return None
         }
-        let b0 = __mem_read[u8](self.ptr, self.idx)
+        let b0 = __ptr_read[u8](self.ptr, self.idx)
         if b0 < 0x80u8 {
             self.idx += 1usize
             return Some(b0.to_u32().try_to_char().unwrap())
         }
         if b0 < 0xE0u8 {
-            let b1 = __mem_read[u8](self.ptr, self.idx + 1usize)
+            let b1 = __ptr_read[u8](self.ptr, self.idx + 1usize)
             self.idx += 2usize
             let cp = __bit_or_u64(
                 __bit_shl_u64(__bit_and_u8(b0, 0x1Fu8).to_u64(), 6u64),
@@ -131,8 +131,8 @@ impl Iter for Chars {
             return Some(cp.wrapping_to_u32().try_to_char().unwrap())
         }
         if b0 < 0xF0u8 {
-            let b1 = __mem_read[u8](self.ptr, self.idx + 1usize)
-            let b2 = __mem_read[u8](self.ptr, self.idx + 2usize)
+            let b1 = __ptr_read[u8](self.ptr, self.idx + 1usize)
+            let b2 = __ptr_read[u8](self.ptr, self.idx + 2usize)
             self.idx += 3usize
             let cp = __bit_or_u64(
                 __bit_or_u64(
@@ -143,9 +143,9 @@ impl Iter for Chars {
             )
             return Some(cp.wrapping_to_u32().try_to_char().unwrap())
         }
-        let b1 = __mem_read[u8](self.ptr, self.idx + 1usize)
-        let b2 = __mem_read[u8](self.ptr, self.idx + 2usize)
-        let b3 = __mem_read[u8](self.ptr, self.idx + 3usize)
+        let b1 = __ptr_read[u8](self.ptr, self.idx + 1usize)
+        let b2 = __ptr_read[u8](self.ptr, self.idx + 2usize)
+        let b3 = __ptr_read[u8](self.ptr, self.idx + 3usize)
         self.idx += 4usize
         let cp = __bit_or_u64(
             __bit_or_u64(
@@ -162,7 +162,7 @@ impl Iter for Chars {
 }
 
 @lang(Lines, second_class) pub type Lines {
-    ptr: usize,
+    ptr: *u8,
     idx: usize,
     len: usize,
 }
@@ -175,24 +175,24 @@ impl Iter for Lines {
         }
         let start = self.idx
         var end = start
-        while end < self.len && __mem_read[u8](self.ptr, end) != 10u8 {
+        while end < self.len && __ptr_read[u8](self.ptr, end) != 10u8 {
             end += 1usize
         }
         let next_idx = if end < self.len { end + 1usize } else { end }
         var line_end = end
-        if line_end > start && __mem_read[u8](self.ptr, line_end - 1usize) == 13u8 {
+        if line_end > start && __ptr_read[u8](self.ptr, line_end - 1usize) == 13u8 {
             line_end -= 1usize
         }
         self.idx = next_idx
-        Some(__str_from_parts(self.ptr + start, line_end - start))
+        Some(__str_from_raw(__ptr_offset[u8](self.ptr, start), line_end - start))
     }
 }
 
 @lang(Split, second_class) pub type Split {
-    ptr: usize,
+    ptr: *u8,
     idx: usize,
     len: usize,
-    sep_ptr: usize,
+    sep_ptr: *u8,
     sep_len: usize,
     done: bool,
 }
@@ -205,20 +205,20 @@ impl Iter for Split {
         }
         if self.sep_len == 0usize {
             self.done = true
-            return Some(__str_from_parts(self.ptr + self.idx, self.len - self.idx))
+            return Some(__str_from_raw(__ptr_offset[u8](self.ptr, self.idx), self.len - self.idx))
         }
         let start = self.idx
-        let rem = __str_from_parts(self.ptr + start, self.len - start)
-        let sep = __str_from_parts(self.sep_ptr, self.sep_len)
+        let rem = __str_from_raw(__ptr_offset[u8](self.ptr, start), self.len - start)
+        let sep = __str_from_raw(self.sep_ptr, self.sep_len)
         match rem.find(sep) {
             Some(pos) => {
                 self.idx = start + pos + self.sep_len
-                Some(__str_from_parts(self.ptr + start, pos))
+                Some(__str_from_raw(__ptr_offset[u8](self.ptr, start), pos))
             }
             None => {
                 self.done = true
                 self.idx = self.len
-                Some(__str_from_parts(self.ptr + start, self.len - start))
+                Some(__str_from_raw(__ptr_offset[u8](self.ptr, start), self.len - start))
             }
         }
     }
@@ -226,7 +226,7 @@ impl Iter for Split {
 
 impl Str {
     pub fn chars(self) -> Chars {
-        Chars(ptr: __str_ptr(self), idx: 0usize, len: __str_len(self))
+        Chars(ptr: __str_raw_ptr(self), idx: 0usize, len: __str_len(self))
     }
 
     pub fn bytes(self) -> SliceIter[u8] {
@@ -234,15 +234,15 @@ impl Str {
     }
 
     pub fn lines(self) -> Lines {
-        Lines(ptr: __str_ptr(self), idx: 0usize, len: __str_len(self))
+        Lines(ptr: __str_raw_ptr(self), idx: 0usize, len: __str_len(self))
     }
 
     pub fn split(self, sep: Str) -> Split {
         Split(
-            ptr: __str_ptr(self),
+            ptr: __str_raw_ptr(self),
             idx: 0usize,
             len: __str_len(self),
-            sep_ptr: __str_ptr(sep),
+            sep_ptr: __str_raw_ptr(sep),
             sep_len: __str_len(sep),
             done: false,
         )
@@ -280,9 +280,9 @@ impl String {
 // --- Map & Set iterators ---
 
 @lang(MapIter, second_class) pub type MapIter[K, V] {
-    ctrl: usize,
-    keys: usize,
-    vals: usize,
+    ctrl: *u8,
+    keys: *K,
+    vals: *V,
     idx: usize,
     cap: usize,
 }
@@ -293,11 +293,11 @@ impl[K: Copyable, V: Copyable] Iter for MapIter[K, V] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
-            if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __mem_read[K](self.keys, i)
+            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
+                let k = __ptr_read[K](self.keys, i)
                 let kc = k.copy()
                 __mem_forget[K](move k)
-                let v = __mem_read[V](self.vals, i)
+                let v = __ptr_read[V](self.vals, i)
                 let vc = v.copy()
                 __mem_forget[V](move v)
                 return Some((kc, vc))
@@ -308,9 +308,9 @@ impl[K: Copyable, V: Copyable] Iter for MapIter[K, V] {
 }
 
 @lang(MapIterMut, second_class) pub type MapIterMut[K, V] {
-    ctrl: usize,
-    keys: usize,
-    vals: usize,
+    ctrl: *u8,
+    keys: *K,
+    vals: *V,
     idx: usize,
     cap: usize,
 }
@@ -321,13 +321,11 @@ impl[K: Copyable, V] Iter for MapIterMut[K, V] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
-            if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __mem_read[K](self.keys, i)
+            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
+                let k = __ptr_read[K](self.keys, i)
                 let kc = k.copy()
                 __mem_forget[K](move k)
-                let vsz = __mem_size_of[V]()
-                let vp = self.vals + i * vsz
-                return Some((kc, MutElem[V](ptr: Ptr[V].from_addr(vp))))
+                return Some((kc, MutElem[V](ptr: __ptr_offset[V](self.vals, i))))
             }
         }
         None
@@ -335,8 +333,8 @@ impl[K: Copyable, V] Iter for MapIterMut[K, V] {
 }
 
 @lang(MapKeys, second_class) pub type MapKeys[K, V] {
-    ctrl: usize,
-    keys: usize,
+    ctrl: *u8,
+    keys: *K,
     idx: usize,
     cap: usize,
 }
@@ -347,8 +345,8 @@ impl[K: Copyable, V] Iter for MapKeys[K, V] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
-            if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __mem_read[K](self.keys, i)
+            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
+                let k = __ptr_read[K](self.keys, i)
                 let kc = k.copy()
                 __mem_forget[K](move k)
                 return Some(kc)
@@ -359,8 +357,8 @@ impl[K: Copyable, V] Iter for MapKeys[K, V] {
 }
 
 @lang(MapValues, second_class) pub type MapValues[K, V] {
-    ctrl: usize,
-    vals: usize,
+    ctrl: *u8,
+    vals: *V,
     idx: usize,
     cap: usize,
 }
@@ -371,8 +369,8 @@ impl[K, V: Copyable] Iter for MapValues[K, V] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
-            if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
-                let v = __mem_read[V](self.vals, i)
+            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
+                let v = __ptr_read[V](self.vals, i)
                 let vc = v.copy()
                 __mem_forget[V](move v)
                 return Some(vc)
@@ -382,13 +380,16 @@ impl[K, V: Copyable] Iter for MapValues[K, V] {
     }
 }
 
-@lang(MapIntoIter) pub type MapIntoIter[K, V] {
-    ctrl: usize,
-    keys: usize,
-    vals: usize,
+@lang(MapIntoIter, owns_memory) pub type MapIntoIter[K, V] {
+    ctrl: *u8,
+    keys: *K,
+    vals: *V,
     idx: usize,
     cap: usize,
 }
+
+unsafe impl[K: Sendable, V: Sendable] Sendable for MapIntoIter[K, V] {}
+unsafe impl[K: Sync, V: Sync] Sync for MapIntoIter[K, V] {}
 
 impl[K, V] Iter for MapIntoIter[K, V] {
     type Item = (K, V)
@@ -396,10 +397,10 @@ impl[K, V] Iter for MapIntoIter[K, V] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
-            if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __mem_read[K](self.keys, i)
-                let v = __mem_read[V](self.vals, i)
-                __mem_write[u8](self.ctrl, i, 0u8)
+            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
+                let k = __ptr_read[K](self.keys, i)
+                let v = __ptr_read[V](self.vals, i)
+                __ptr_write[u8](self.ctrl, i, 0u8)
                 return Some((k, v))
             }
         }
@@ -412,18 +413,18 @@ impl[K, V] Drop for MapIntoIter[K, V] {
         if self.cap > 0usize {
             var i = self.idx
             while i < self.cap {
-                if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
-                    __mem_drop_in_place[K](self.keys, i)
-                    __mem_drop_in_place[V](self.vals, i)
+                if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
+                    __ptr_drop_in_place[K](self.keys, i)
+                    __ptr_drop_in_place[V](self.vals, i)
                 }
                 i += 1usize
             }
-            __mem_dealloc[u8](self.ctrl, self.cap + 16usize)
-            __mem_dealloc[K](self.keys, self.cap)
-            __mem_dealloc[V](self.vals, self.cap)
-            self.ctrl = 0usize
-            self.keys = 0usize
-            self.vals = 0usize
+            __ptr_dealloc[u8](self.ctrl, self.cap + 16usize)
+            __ptr_dealloc[K](self.keys, self.cap)
+            __ptr_dealloc[V](self.vals, self.cap)
+            self.ctrl = Ptr[u8].null()
+            self.keys = Ptr[K].null()
+            self.vals = Ptr[V].null()
             self.cap = 0usize
         }
     }
@@ -460,8 +461,8 @@ impl[K, V] Map[K, V] {
 }
 
 @lang(SetIter, second_class) pub type SetIter[T] {
-    ctrl: usize,
-    keys: usize,
+    ctrl: *u8,
+    keys: *T,
     idx: usize,
     cap: usize,
 }
@@ -472,8 +473,8 @@ impl[T: Copyable] Iter for SetIter[T] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
-            if __mem_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __mem_read[T](self.keys, i)
+            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
+                let k = __ptr_read[T](self.keys, i)
                 let kc = k.copy()
                 __mem_forget[T](move k)
                 return Some(kc)
@@ -498,12 +499,12 @@ impl[T] Iter for SetIntoIter[T] {
 }
 
 @lang(UnionIter, second_class) pub type UnionIter[T] {
-    a_ctrl: usize,
-    a_keys: usize,
+    a_ctrl: *u8,
+    a_keys: *T,
     a_cap: usize,
     a_idx: usize,
-    b_ctrl: usize,
-    b_keys: usize,
+    b_ctrl: *u8,
+    b_keys: *T,
     b_cap: usize,
     b_idx: usize,
 }
@@ -514,8 +515,8 @@ impl[T: Hash + Eq + Copyable] Iter for UnionIter[T] {
         while self.a_idx < self.a_cap {
             let i = self.a_idx
             self.a_idx += 1usize
-            if __mem_read[u8](self.a_ctrl, i) >= 0x80u8 {
-                let k = __mem_read[T](self.a_keys, i)
+            if __ptr_read[u8](self.a_ctrl, i) >= 0x80u8 {
+                let k = __ptr_read[T](self.a_keys, i)
                 let kc = k.copy()
                 __mem_forget[T](move k)
                 return Some(kc)
@@ -524,8 +525,8 @@ impl[T: Hash + Eq + Copyable] Iter for UnionIter[T] {
         while self.b_idx < self.b_cap {
             let i = self.b_idx
             self.b_idx += 1usize
-            if __mem_read[u8](self.b_ctrl, i) >= 0x80u8 {
-                let k = __mem_read[T](self.b_keys, i)
+            if __ptr_read[u8](self.b_ctrl, i) >= 0x80u8 {
+                let k = __ptr_read[T](self.b_keys, i)
                 let kc = k.copy()
                 __mem_forget[T](move k)
                 if !__raw_table_contains[T](self.a_ctrl, self.a_keys, self.a_cap, kc) {
@@ -538,12 +539,12 @@ impl[T: Hash + Eq + Copyable] Iter for UnionIter[T] {
 }
 
 @lang(IntersectionIter, second_class) pub type IntersectionIter[T] {
-    a_ctrl: usize,
-    a_keys: usize,
+    a_ctrl: *u8,
+    a_keys: *T,
     a_cap: usize,
     a_idx: usize,
-    b_ctrl: usize,
-    b_keys: usize,
+    b_ctrl: *u8,
+    b_keys: *T,
     b_cap: usize,
 }
 
@@ -553,8 +554,8 @@ impl[T: Hash + Eq + Copyable] Iter for IntersectionIter[T] {
         while self.a_idx < self.a_cap {
             let i = self.a_idx
             self.a_idx += 1usize
-            if __mem_read[u8](self.a_ctrl, i) >= 0x80u8 {
-                let k = __mem_read[T](self.a_keys, i)
+            if __ptr_read[u8](self.a_ctrl, i) >= 0x80u8 {
+                let k = __ptr_read[T](self.a_keys, i)
                 let kc = k.copy()
                 __mem_forget[T](move k)
                 if __raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, kc) {
@@ -567,12 +568,12 @@ impl[T: Hash + Eq + Copyable] Iter for IntersectionIter[T] {
 }
 
 @lang(DifferenceIter, second_class) pub type DifferenceIter[T] {
-    a_ctrl: usize,
-    a_keys: usize,
+    a_ctrl: *u8,
+    a_keys: *T,
     a_cap: usize,
     a_idx: usize,
-    b_ctrl: usize,
-    b_keys: usize,
+    b_ctrl: *u8,
+    b_keys: *T,
     b_cap: usize,
 }
 
@@ -582,8 +583,8 @@ impl[T: Hash + Eq + Copyable] Iter for DifferenceIter[T] {
         while self.a_idx < self.a_cap {
             let i = self.a_idx
             self.a_idx += 1usize
-            if __mem_read[u8](self.a_ctrl, i) >= 0x80u8 {
-                let k = __mem_read[T](self.a_keys, i)
+            if __ptr_read[u8](self.a_ctrl, i) >= 0x80u8 {
+                let k = __ptr_read[T](self.a_keys, i)
                 let kc = k.copy()
                 __mem_forget[T](move k)
                 if !__raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, kc) {
@@ -595,7 +596,7 @@ impl[T: Hash + Eq + Copyable] Iter for DifferenceIter[T] {
     }
 }
 
-fn __raw_table_contains[T: Hash + Eq](ctrl: usize, keys: usize, cap: usize, key: T) -> bool {
+fn __raw_table_contains[T: Hash + Eq](ctrl: *u8, keys: *T, cap: usize, key: T) -> bool {
     if cap == 0usize {
         return false
     }
@@ -604,11 +605,11 @@ fn __raw_table_contains[T: Hash + Eq](ctrl: usize, keys: usize, cap: usize, key:
     let mask = (cap - 1usize).to_u64()
     var pos = __bit_and_u64(h, mask).to_usize()
     loop {
-        var m = __simd_match_u8x16(ctrl + pos, tag)
+        var m = __simd_match_u8x16(__ptr_offset[u8](ctrl, pos), tag)
         while m != 0u32 {
             let bit = __ctz_u32(m).to_usize()
             let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-            let slot_k = __mem_read[T](keys, idx)
+            let slot_k = __ptr_read[T](keys, idx)
             let eq = slot_k == key
             __mem_forget[T](move slot_k)
             if eq {
@@ -616,7 +617,7 @@ fn __raw_table_contains[T: Hash + Eq](ctrl: usize, keys: usize, cap: usize, key:
             }
             m = __bit_and_u64(m.to_u64(), (m - 1u32).to_u64()).wrapping_to_u32()
         }
-        if __simd_match_u8x16(ctrl + pos, 0u8) != 0u32 {
+        if __simd_match_u8x16(__ptr_offset[u8](ctrl, pos), 0u8) != 0u32 {
             return false
         }
         pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()

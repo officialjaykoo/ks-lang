@@ -43,6 +43,7 @@ macro_rules! lang_items {
 
 lang_items! {
     Struct {
+        UnsafeCell
         Box List Bytes String CString Map Set Pool Handle
         Region RegionBox RegionId
         Rc RcWeak Arc ArcWeak
@@ -59,19 +60,27 @@ lang_items! {
     Trait {
         Add Sub Mul Div Rem BitAnd BitOr BitXor Shl Shr Neg Not Eq Ord
         Index Iter Copyable Drop Show Debug
+        Sendable Sync
+    }
+}
+
+impl LangItem {
+    /// A trait that a type has because its fields have it, or by `unsafe impl`.
+    pub fn is_marker(self) -> bool {
+        matches!(self, LangItem::Sendable | LangItem::Sync)
     }
 }
 
 /// What the compiler may assume about a struct beyond its fields.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TypeFlags {
-    /// Changes behind a shared reference.
+    /// May change behind a shared reference. Only `UnsafeCell`; other types get it from their fields.
     pub interior: bool,
     /// A view of something else: cannot be stored or returned.
     pub second_class: bool,
     /// The only owner of the memory its pointers name.
     pub owns_memory: bool,
-    /// Holds the address of region memory as an integer.
+    /// May hold the address of region memory, so it is not `Sendable` or `Sync` without an impl.
     pub region_ref: bool,
 }
 

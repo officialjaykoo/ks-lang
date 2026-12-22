@@ -431,3 +431,35 @@ impl[T] SliceMut[T] {
         __ptr_write[T](p, j, move a)
     }
 }
+
+// A value of a `Sendable` type may move to another thread. A value of a `Sync` type may be shared
+// by several threads. Both follow from the fields; `unsafe impl` states what the fields cannot show.
+@lang(Sendable) pub trait Sendable {}
+@lang(Sync) pub trait Sync {}
+
+// Data that may change behind a shared reference. It is not `Sync`: a type that shares one
+// between threads must synchronize the access itself and say so with `unsafe impl Sync`.
+@lang(UnsafeCell, interior) pub type UnsafeCell[T] {
+    value: T,
+}
+
+impl[T] UnsafeCell[T] {
+    pub fn new(move value: T) -> UnsafeCell[T] {
+        UnsafeCell[T](value: value)
+    }
+
+    pub fn get(self) -> *T {
+        Ptr[T].from_addr(__sync_addr_of[T](self.value))
+    }
+
+    pub fn into_inner(move self) -> T {
+        let val = __ptr_read[T](self.get(), 0usize)
+        __mem_forget[UnsafeCell[T]](move self)
+        val
+    }
+}
+
+// Makes the cell move-only: writes through one copy would not reach the others.
+impl[T] Drop for UnsafeCell[T] {
+    fn drop(inout self) {}
+}

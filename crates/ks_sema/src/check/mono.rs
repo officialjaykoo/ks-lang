@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use ks_syntax::{
@@ -138,6 +139,10 @@ pub(super) struct MonoContext<'a> {
     pub(super) lang_items: HashMap<LangItem, LangDef>,
     /// The `@lang` items by the name std gives them.
     pub(super) lang_by_name: HashMap<String, LangItem>,
+    /// How many types are being declared, whose fields may still be missing.
+    pub(super) open_types: usize,
+    /// Marker traits to check again when no type is open: trait, type, use, position.
+    pub(super) marker_checks: RefCell<Vec<(LangItem, Ty, String, Span)>>,
     pub(super) closures: Vec<HirClosure>,
     /// For each closure, the name and root of the value behind each environment field.
     pub(super) closure_captures: Vec<Vec<(String, super::moves::CaptureRoot)>>,
@@ -256,6 +261,8 @@ impl<'a> MonoContext<'a> {
             std_noinline: HashSet::new(),
             lang_items: HashMap::new(),
             lang_by_name: HashMap::new(),
+            open_types: 0,
+            marker_checks: RefCell::new(Vec::new()),
             closures: Vec::new(),
             closure_captures: Vec::new(),
             worklist: VecDeque::new(),
@@ -667,6 +674,21 @@ impl<'a> MonoContext<'a> {
         if let Some(&id) = self.struct_insts.get(&key) {
             return Ok(id);
         }
+        self.open_types += 1;
+        let id = self.declare_struct(mod_id, name, type_args, span);
+        self.open_types -= 1;
+        self.finish_marker_checks()?;
+        id
+    }
+
+    fn declare_struct(
+        &mut self,
+        mod_id: usize,
+        name: &str,
+        type_args: Vec<Ty>,
+        span: Span,
+    ) -> Result<usize, SemaError> {
+        let key = (mod_id, name.to_string(), type_args.clone());
         let (_, def) = *self
             .type_defs
             .get(&(mod_id, name.to_string()))
@@ -682,16 +704,9 @@ impl<'a> MonoContext<'a> {
             ));
         }
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
-        if matches!(self.lang_of(mod_id, name), Some(LangItem::Mutex | LangItem::RwLock))
-            && !self.ty_is_sendable(&type_args[0])
-        {
-            return Err(err(
-                format!(
-                    "data-race error: `{}` is not `Sendable` and cannot be wrapped in `{name}[T]`",
-                    type_args[0].display(&self.structs, &self.enums)
-                ),
-                span,
-            ));
+        if matches!(self.lang_of(mod_id, name), Some(LangItem::Mutex | LangItem::RwLock)) {
+            let place = format!("cannot be wrapped in `{name}[T]`");
+            self.require_marker(LangItem::Sendable, &type_args[0], &place, span)?;
         }
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
@@ -780,6 +795,21 @@ impl<'a> MonoContext<'a> {
         if let Some(&id) = self.enum_insts.get(&key) {
             return Ok(id);
         }
+        self.open_types += 1;
+        let id = self.declare_enum(mod_id, name, type_args, span);
+        self.open_types -= 1;
+        self.finish_marker_checks()?;
+        id
+    }
+
+    fn declare_enum(
+        &mut self,
+        mod_id: usize,
+        name: &str,
+        type_args: Vec<Ty>,
+        span: Span,
+    ) -> Result<usize, SemaError> {
+        let key = (mod_id, name.to_string(), type_args.clone());
         let (_, def) = *self
             .enum_defs
             .get(&(mod_id, name.to_string()))
