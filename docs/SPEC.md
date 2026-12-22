@@ -406,7 +406,7 @@ The three items originally left open are all decided. Only benchmark-gated candi
   - `Condvar.new() -> Condvar`
   - `cv.wait[T](inout guard: MutexGuard[T])` (atomically releases `guard`, sleeps on `seq`, and re-acquires `guard`; always call inside a predicate `while` loop)
   - `cv.notify_one()`, `cv.notify_all()`
-- **MPMC Channels:** `channel[T](cap: usize) -> (Sender[T], Receiver[T])`. `cap > 0` creates a bounded channel with backpressure: a lock-free ring of stamped slots, where a thread that finds it full or empty retries briefly and then sleeps on a futex. `cap == 0` creates an unbounded channel: a growing ring buffer behind a `Mutex` and a `Condvar`.
+- **MPMC Channels:** `channel[T](cap: usize) -> (Sender[T], Receiver[T])`. `cap > 0` creates a bounded channel with backpressure: a lock-free ring of stamped slots, where a thread that finds it full or empty retries briefly and then sleeps on a futex. `cap == 0` creates an unbounded channel: a lock-free list of blocks of 31 values, whose `send` never waits for a receiver.
   - `Sender[T]` (`Sendable + Sync` iff `T: Sendable`): `clone() -> Sender[T]`, `send(move val: T) -> Result[(), SendError]`, `close(inout self)`. Dropping the last active `Sender` automatically closes the channel and wakes waiting receivers.
   - `Receiver[T]` (`Sendable + Sync` iff `T: Sendable`): `clone() -> Receiver[T]`, `recv() -> Result[T, RecvError]`, `try_recv() -> Result[T, TryRecvError]`. Dropping the last active `Receiver` closes the channel and wakes blocked senders.
   - Error enums: `SendError.Disconnected`, `RecvError.Disconnected`, `TryRecvError.Empty`, `TryRecvError.Disconnected`.

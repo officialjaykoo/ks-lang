@@ -134,7 +134,7 @@ fn main() {
 
 ## MPMC Channels (`channel`, `Sender[T]`, `Receiver[T]`)
 
-`channel[T](cap: usize)` returns a `(Sender[T], Receiver[T])` pair backed by a ring buffer, `Mutex`, and two `Condvar`s. Pass `0usize` for an unbounded channel or a positive capacity for a bounded channel with backpressure. Both `Sender[T]` and `Receiver[T]` can be cloned for multi-producer, multi-consumer communication (`Sendable + Sync` iff `T: Sendable`). Dropping the last active `Sender` (or calling `tx.close()`) closes the channel and wakes waiting receivers; `rx.recv()` returns `Err(RecvError.Disconnected)` once drained, and `rx.try_recv()` returns `Err(TryRecvError.Empty)` or `Err(TryRecvError.Disconnected)` without blocking.
+`channel[T](cap: usize)` returns a `(Sender[T], Receiver[T])` pair backed by a lock-free queue; threads that have to wait sleep. Pass `0usize` for an unbounded channel or a positive capacity for a bounded channel with backpressure. Both `Sender[T]` and `Receiver[T]` can be cloned for multi-producer, multi-consumer communication (`Sendable + Sync` iff `T: Sendable`). Dropping the last active `Sender` (or calling `tx.close()`) closes the channel and wakes waiting receivers; `rx.recv()` returns `Err(RecvError.Disconnected)` once drained, and `rx.try_recv()` returns `Err(TryRecvError.Empty)` or `Err(TryRecvError.Disconnected)` without blocking.
 
 ```ks
 fn main() {

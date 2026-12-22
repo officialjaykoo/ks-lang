@@ -261,3 +261,89 @@ fn main() {
         assert_eq!(ksc("wake", "run", &src), (true, "39998\n33 460305\n".to_string()));
     }
 }
+
+/// Unbounded channels link blocks of 31 values: every fill level drops its rest once, sleeping
+/// receivers wake up, and a close that races with senders loses no value.
+#[test]
+fn unbounded_channel_blocks() {
+    let src = format!("{DROPPER}{}", r#"fn main() {
+    let io = BlockingIo.new()
+    let hits = Arc.new(AtomicI64.new(0))
+    var put: i64 = 0
+    let some = [0, 1, 30, 31, 32, 61, 62, 63, 99]
+    for sent in 0..100 {
+        for k in 0usize..9usize {
+            let taken = some[k]
+            if taken <= sent {
+                let (tx, rx) = channel[D](0usize)
+                for i in 0..sent { assert(tx.send(D(n: 1, hits: hits.clone())).is_ok()) }
+                for i in 0..taken { assert(rx.try_recv().is_ok()) }
+                if taken == sent { assert(rx.try_recv().is_err()) }
+                put += sent
+            }
+        }
+    }
+    assert(hits.with_ref(fn(h) => h.load(Ordering.SeqCst)) == put)
+    // Ping-pong: each side sleeps until the other answers.
+    {
+        let (atx, arx) = channel[i64](0usize)
+        let (btx, brx) = channel[i64](0usize)
+        let sum = AtomicI64.new(0)
+        thread_scope(fn(s) {
+            s.spawn(fn() {
+                for i in 0..20000 {
+                    let _ = atx.send(i)
+                    let _ = sum.fetch_add(brx.recv().unwrap(), Ordering.SeqCst)
+                }
+            })
+            s.spawn(fn() {
+                for i in 0..20000 {
+                    let v = arx.recv().unwrap()
+                    let _ = btx.send(v * 2)
+                }
+            })
+        })
+        io.println(f"{sum.load(Ordering.SeqCst)}".to_string().as_str())
+    }
+    // One thread closes while others send and receive.
+    let before = hits.with_ref(fn(h) => h.load(Ordering.SeqCst))
+    let sends = AtomicI64.new(0)
+    let good = AtomicI64.new(0)
+    let got = AtomicI64.new(0)
+    for round in 0..200 {
+        let (tx, rx) = channel[D](0usize)
+        thread_scope(fn(s) {
+            for t in 0..3 {
+                let h = hits.clone()
+                s.spawn(fn[move h]() {
+                    for i in 0..200 {
+                        let _ = sends.fetch_add(1, Ordering.SeqCst)
+                        if tx.send(D(n: 1, hits: h.clone())).is_ok() {
+                            let _ = good.fetch_add(1, Ordering.SeqCst)
+                        }
+                    }
+                })
+                s.spawn(fn() {
+                    while rx.recv().is_ok() {
+                        let _ = got.fetch_add(1, Ordering.SeqCst)
+                    }
+                })
+            }
+            let t1 = tx.clone()
+            s.spawn(fn[move t1, move round]() {
+                var x = AtomicI64.new(0)
+                for i in 0..round * 100 { let _ = x.fetch_add(1, Ordering.SeqCst) }
+                var t2 = t1.clone()
+                t2.close()
+            })
+        })
+    }
+    assert(good.load(Ordering.SeqCst) == got.load(Ordering.SeqCst))
+    assert(hits.with_ref(fn(h) => h.load(Ordering.SeqCst)) - before == sends.load(Ordering.SeqCst))
+    io.println("ok")
+}
+"#);
+    for _ in 0..5 {
+        assert_eq!(ksc("blocks", "run", &src), (true, "399980000\nok\n".to_string()));
+    }
+}
