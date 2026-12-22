@@ -174,7 +174,7 @@ impl[T: Copyable] Copyable for Deque[T] {
     fn copy(self) -> Deque[T] {
         var out = Deque[T].with_capacity(self.len)
         for x in self.iter() {
-            out.push_back(x)
+            out.push_back(x.copy())
         }
         out
     }
@@ -217,17 +217,15 @@ impl[T: Debug] Debug for Deque[T] {
     cap: usize,
 }
 
-impl[T: Copyable] Iter for DequeIter[T] {
-    type Item = T
-    fn next(inout self) -> Option[T] {
+impl[T] Iter for DequeIter[T] {
+    type Item = __Lent[T]
+    fn next(inout self) -> Option[__Lent[T]] {
         if self.len == 0usize {
             return None
         }
-        let v = __ptr_read[T](self.ptr, self.head)
-        let c = v.copy()
-        __mem_forget[T](move v)
+        let x: __Lent[T] = __lend[T](self.ptr, self.head)
         self.head = if self.head + 1usize == self.cap { 0usize } else { self.head + 1usize }
         self.len -= 1usize
-        Some(c)
+        Some(x)
     }
 }

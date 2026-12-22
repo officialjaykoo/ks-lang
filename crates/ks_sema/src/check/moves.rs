@@ -178,8 +178,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     /// Moves a local variable or owned struct field out if its type is non-`Copy`
-    /// (move-by-default semantics), or clones a borrowed/indexed projected place (`a[i]`,
-    /// borrowed `p.f`) via `Copyable.copy` when consuming a non-`Copy` element.
+    /// (move-by-default semantics). A part of something else (`a[i]`, borrowed `p.f`) stays where
+    /// it is: copying it takes a written `.copy()`.
     pub(super) fn consume_if_non_copy(&mut self, expr: HirExpr) -> Result<HirExpr, SemaError> {
         if let HirExprKind::Place(ref place) = expr.kind
             && !self.mono.ty_is_copy(&expr.ty)
@@ -199,34 +199,41 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             {
                 return Ok(moved_field);
             }
-            let copy_trait = self.mono.lang_key(LangItem::Copyable);
-            if let Some((copy_fid, _)) = self.mono.instantiate_trait_method(
-                &copy_trait,
-                &expr.ty,
-                "copy",
-                Vec::new(),
-                expr.span,
-            )? {
-                let ty = expr.ty.clone();
-                let span = expr.span;
-                return Ok(HirExpr {
-                    kind: HirExprKind::Call {
-                        callee: HirCallee::Fn(copy_fid),
-                        args: vec![HirArg::Value(expr)],
-                    },
-                    ty,
-                    span,
-                });
-            }
-            return Err(err(
-                format!(
-                    "cannot move non-Copyable value of type `{}` out of indexed/field place",
-                    expr.ty.display(&self.mono.structs, &self.mono.enums)
-                ),
-                expr.span,
-            ));
+            return Err(self.owned_part_error(place, expr.span));
         }
         Ok(expr)
+    }
+
+    /// The error for a use that needs to own `place`, which belongs to something else.
+    fn owned_part_error(&self, place: &HirPlace, span: Span) -> SemaError {
+        let ty = place.ty.display(&self.mono.structs, &self.mono.enums);
+        let copy = self.mono.lang_key(LangItem::Copyable);
+        let copy = if self.mono.implements_trait(&copy, &place.ty) {
+            "copy it with `.copy()`".to_string()
+        } else {
+            format!("implement `Copyable` for `{ty}` and copy it with `.copy()`")
+        };
+        // `check_match` takes "borrowed value" as a sign to try again with an owned scrutinee.
+        let (what, take) = match (&place.kind, extract_field_path(place)) {
+            (HirPlaceKind::Index { base, .. }, _) if self.mono.list_elem_ty(&base.ty).is_some() => (
+                "cannot move an element out by index".to_string(),
+                ", or take it out of the list with `.swap_remove(i)`, `.remove(i)` or `.pop()`",
+            ),
+            (HirPlaceKind::Index { .. }, _) => ("cannot move an element out by index".to_string(), ""),
+            (_, Some((root, path))) => {
+                let path = self.format_field_path(root, &path);
+                (format!("cannot move out of borrowed value `{path}`"), "")
+            }
+            (HirPlaceKind::DerefCapture(p), _) if matches!(p.kind, HirPlaceKind::Local(_)) => {
+                let name = &self.locals[place_root_local(p)].name;
+                (format!("cannot move out of borrowed value `{name}`"), "")
+            }
+            _ => ("cannot move out of borrowed place".to_string(), ""),
+        };
+        let mut e = err(format!("{what}: `{ty}` is not `Copy`"), span);
+        e.code = "E0011";
+        e.hint = Some(format!("use it in place, {copy}{take}"));
+        e
     }
 
     pub(super) fn lookup_local(&self, name: &str) -> Option<usize> {

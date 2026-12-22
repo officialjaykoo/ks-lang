@@ -274,10 +274,9 @@ fn main() {
     items.sort_by_key(fn(it) => it.k)
 }
 "#;
-    check_fails("soa_sort_non_copyable_key", bad_non_copyable, "cannot move non-Copyable");
+    check_fails("soa_sort_non_copyable_key", bad_non_copyable, "cannot move out of borrowed place: `NoCopyKey` is not `Copy`");
 
-    // Borrowed `String` key (`fn(it) => it.name`) previously caused UAF + double-free;
-    // `consume_if_non_copy` now clones it safely, and `inout` closure capture works.
+    // A borrowed `String` key once caused UAF + double-free. It must be copied, and is dropped once.
     let ok_src = r#"
 @soa
 type Item {
@@ -290,7 +289,7 @@ fn run_sort() {
     items.push(Item(name: String.from_str("beta"), val: 2))
     items.push(Item(name: String.from_str("alpha"), val: 1))
     let do_sort = fn[&items]() {
-        items.sort_by_key(fn(it) => it.name)
+        items.sort_by_key(fn(it) => it.name.copy())
     }
     do_sort()
     assert(items[0usize].val == 1)

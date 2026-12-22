@@ -37,17 +37,16 @@ impl[T] SliceIter[T] {
     }
 }
 
-impl[T: Copyable] Iter for SliceIter[T] {
-    type Item = T
-    fn next(inout self) -> Option[T] {
+// Borrowing iterators yield `__Lent[T]`: a `Copy` element itself, any other element in place.
+impl[T] Iter for SliceIter[T] {
+    type Item = __Lent[T]
+    fn next(inout self) -> Option[__Lent[T]] {
         if self.idx >= self.len {
             return None
         }
-        let v = __ptr_read[T](self.ptr, self.idx)
-        let c = v.copy()
-        __mem_forget[T](move v)
+        let x: __Lent[T] = __lend[T](self.ptr, self.idx)
         self.idx += 1usize
-        Some(c)
+        Some(x)
     }
 }
 
@@ -58,17 +57,14 @@ impl[T: Copyable] Iter for SliceIter[T] {
     end: usize,
 }
 
-impl[T: Copyable] Iter for SliceRevIter[T] {
-    type Item = T
-    fn next(inout self) -> Option[T] {
+impl[T] Iter for SliceRevIter[T] {
+    type Item = __Lent[T]
+    fn next(inout self) -> Option[__Lent[T]] {
         if self.end <= self.start {
             return None
         }
         self.end -= 1usize
-        let v = __ptr_read[T](self.ptr, self.end)
-        let c = v.copy()
-        __mem_forget[T](move v)
-        Some(c)
+        Some(__lend[T](self.ptr, self.end))
     }
 }
 

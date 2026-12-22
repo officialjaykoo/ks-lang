@@ -423,6 +423,13 @@ impl<'a> MonoContext<'a> {
                         e.hint = Some("only a KS function that never returns can have it, as its return type".into());
                         return Err(e);
                     }
+                    if name == "__Lent"
+                        && from_mod == PRELUDE_MOD
+                        && let [TypeArg::Type(t)] = args.as_slice()
+                    {
+                        let elem = self.resolve_type(from_mod, t, subst)?;
+                        return Ok(self.lent_elem(elem));
+                    }
                     let builtin = BuiltinType::parse(name);
                     if matches!(builtin, Some(BuiltinType::Slice | BuiltinType::SliceMut)) {
                         if args.len() != 1 {

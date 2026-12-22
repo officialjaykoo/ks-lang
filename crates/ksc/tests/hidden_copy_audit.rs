@@ -501,7 +501,7 @@ fn pat_required_explicit_copy(xs: List[i64], depth: i64) -> i64 {
 }
 
 fn pat_required_field_owned_copy(p: Pair, depth: i64) -> i64 {
-    let owned = p.a
+    let owned = p.a.copy()
     let acc = owned[0usize]
     if depth > 1 {
         return acc + pat_required_field_owned_copy(p, depth - 1) + pat_required_field_owned_copy(p, depth - 2)

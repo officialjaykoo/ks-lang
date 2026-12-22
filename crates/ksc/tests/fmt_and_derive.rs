@@ -168,8 +168,8 @@ fn test_derive_struct_with_heap_fields() {
     users.push(u3.copy())
     users.push(u1.copy())
     users.sort()
-    let first_u = users[0usize]
-    let second_u = users[1usize]
+    let first_u = users[0usize].copy()
+    let second_u = users[1usize].copy()
     assert(first_u.id == 1)
     assert(second_u.id == 2)
 }

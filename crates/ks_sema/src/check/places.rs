@@ -2,8 +2,11 @@
 //!
 //! Such a function returns a pointer (`Ty::CapturePtr`). A call is a place: the pointer goes into
 //! a hidden local, and the place is what that local points at. The loan check sees the local as
-//! the holder of a view, so a result is checked like a `Slice` or a `SliceMut`. No variable or
-//! field can have the pointer type, so a place never outlives the expression it appears in.
+//! the holder of a view, so a result is checked like a `Slice` or a `SliceMut`. So a place does not
+//! outlive the expression it appears in.
+//!
+//! An iterator that borrows a container of elements that are not `Copy` yields the same pointer.
+//! A variable can have that type, but its name always means the element.
 
 use ks_syntax::{ArgMark, Block, CallArg, Expr, ExprKind, RetPlace, Span, Stmt, StmtKind};
 
@@ -19,6 +22,9 @@ pub(super) const PLACE_LOCAL: &str = "__place:";
 
 /// Name of the hidden locals that hold a value while a part of it is used, as in `f(a)[0]`.
 const TEMP_LOCAL: &str = "__temp";
+
+/// Name of the hidden locals that point at an element of a `Deque`, as in `q[0]`.
+const DEQUE_ELEMENT: &str = "__place:[i]";
 
 /// Name of the hidden locals that keep an index for a second use.
 const INDEX_LOCAL: &str = "__index:";
@@ -124,6 +130,18 @@ impl FnChecker<'_, '_> {
         self.local_region_taint[local] = taint;
         self.local_decl_region[local] = 0;
         Ok(HirPlace { kind: HirPlaceKind::Call { local, call: Box::new(e) }, ty, span })
+    }
+
+    /// `base[index]` for a `Deque`: the place that `base.value(index)` returns.
+    pub(super) fn deque_element(&mut self, base: &Expr, index: &Expr, span: Span) -> Result<HirPlace, SemaError> {
+        let arg = CallArg { name: None, mark: ArgMark::None, expr: index.clone(), span: index.span };
+        let base = Box::new(base.clone());
+        let kind = ExprKind::MethodCall { base, method: "value".into(), type_args: Vec::new(), args: vec![arg] };
+        let HirExprKind::Place(place) = self.check_expr(&Expr { kind, span }, None)?.kind else {
+            unreachable!("`Deque.value` returns a place");
+        };
+        self.locals[place_root_local(&place)].name = DEQUE_ELEMENT.into();
+        Ok(place)
     }
 
     /// `{ var t = base; t.swap_remove(index) }` for `base[index]`, if `base` is a new `List` whose
@@ -249,7 +267,8 @@ impl FnChecker<'_, '_> {
 
     /// True if `expr` names storage: a variable, a place that a call returned, or a part of one.
     pub(super) fn is_place_expr(&mut self, expr: &Expr) -> Result<bool, SemaError> {
-        Ok(try_expr_root_local(expr, self).is_some() || self.is_call_place(expr)?)
+        let captured = matches!(&root_expr(expr).kind, ExprKind::Ident(n) if self.capture_map.contains_key(n));
+        Ok(captured || try_expr_root_local(expr, self).is_some() || self.is_call_place(expr)?)
     }
 
     /// Fails if `place` was returned as `let T` or is reached through a `Slice`: no part of it
@@ -267,6 +286,11 @@ impl FnChecker<'_, '_> {
         }
         if local.name == TEMP_LOCAL {
             return Err(err("cannot mutate a temporary value; put it in a `var` first", span));
+        }
+        if local.name == DEQUE_ELEMENT {
+            let mut e = err("cannot mutate immutable place: `q[i]` only reads an element of a `Deque`", span);
+            e.hint = Some("use `q.value_mut(i)`".into());
+            return Err(e);
         }
         let name = local.name.trim_start_matches(PLACE_LOCAL);
         let mut e = err(
@@ -292,6 +316,12 @@ impl FnChecker<'_, '_> {
             e.hint = Some("use the place directly, or copy it with `.copy()`".into());
             return Err(e);
         }
+        if local.name == DEQUE_ELEMENT {
+            let mut e = err(format!("cannot move an element out by index: `{}` is not `Copy`", self.show(&place.ty)), span);
+            e.code = "E0011";
+            e.hint = Some("use it in place, copy it with `.copy()`, or take it out with `.pop_front()` or `.pop_back()`".into());
+            return Err(e);
+        }
         let name = local.name.trim_start_matches(PLACE_LOCAL);
         let mut e = err(
             format!(
@@ -303,6 +333,22 @@ impl FnChecker<'_, '_> {
         );
         e.hint = Some("use the place directly, or copy it with `.copy()`".into());
         Err(e)
+    }
+
+    /// Checks `expr` where the pointer `want` to a lent element is needed, as in `Some(x)` for an
+    /// `x` that an iterator yielded.
+    pub(super) fn check_lent_element(&mut self, expr: &Expr, want: &Ty) -> Result<HirExpr, SemaError> {
+        let e = self.check_expr(expr, None)?;
+        match e.kind {
+            HirExprKind::Place(HirPlace { kind: HirPlaceKind::DerefCapture(ptr), .. }) if ptr.ty == *want => {
+                Ok(HirExpr { ty: want.clone(), span: e.span, kind: HirExprKind::Place(*ptr) })
+            }
+            _ => {
+                let mut err = err(format!("type mismatch: expected `{}`, found `{}`", self.show(want), self.show(&e.ty)), e.span);
+                err.hint = Some("only an element that an iterator lends out fits here".into());
+                Err(err)
+            }
+        }
     }
 
     /// Checks `expr` as the result of a function that returns a place, and takes its address.

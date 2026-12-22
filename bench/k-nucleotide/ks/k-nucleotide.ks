@@ -99,8 +99,7 @@ fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     assert(args.len() >= 2usize)
-    let path = args[1usize]
-    let data = io.read_file(path.as_str()).unwrap()
+    let data = io.read_file(args[1usize].as_str()).unwrap()
     let raw = data.as_bytes()
 
     // Locate `>THREE` header

@@ -410,9 +410,8 @@ fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     assert(args.len() >= 2usize)
-    let path = args[1usize]
     let iters = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(1usize) } else { 1usize }
-    let raw = io.read_file(path.as_str()).unwrap()
+    let raw = io.read_file(args[1usize].as_str()).unwrap()
     let raw_slice = raw.as_bytes()
 
     var last_stats = Stats(

@@ -41,6 +41,7 @@ fn test_closures() {
 
 - Any type implementing `Iter` (`type Item` + `fn next(inout self) -> Option[Item]`) works with `for x in iter` and `for (a, b) in iter`.
 - Iterators that borrow a container or view (`list.iter()`, `list.iter_mut()`, `s.lines()`, `set.union(other)`, and adapters wrapping them) are **second-class** and cannot be stored in structs or returned.
+- They never copy an element that owns memory: `xs.iter()` over a `List[String]` lends each `String` to the closure or loop. `.collect()` needs owned elements, so copy them where you want that: `xs.iter().map(fn(x) => x.copy()).collect()`.
 - Owning iterators (`list.into_iter()`, `map.into_iter()`, `set.into_iter()`) take ownership and drop any unconsumed elements on `Drop`.
 - Zero-cost adapters: `map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `chain`, `rev`.
 - Consumers: `fold`, `sum`, `count`, `any`, `all`, `find`, `collect` (into `List`, `Set`, `Map`, or `String`).
@@ -76,6 +77,21 @@ fn test_iterators_and_adapters() {
     assert(xs.binary_search(6).unwrap() == 2usize)
     xs.retain(fn(x) => x >= 6)
     assert(xs.len() == 3usize)
+}
+```
+
+Elements that are not `Copy` are lent, so this allocates only for the one written copy:
+
+```ks
+@test
+fn test_lent_elements() {
+    var names = List[String].new()
+    names.push("ada".to_string())
+    names.push("grace".to_string())
+
+    assert(names.iter().map(fn(s) => s.byte_len()).sum() == 8usize)
+    let long: List[String] = names.iter().filter(fn(s) => s.byte_len() > 3usize).map(fn(s) => s.copy()).collect()
+    assert(long[0usize].as_str() == "grace")
 }
 ```
 

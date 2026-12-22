@@ -16,7 +16,8 @@ fn check_cases(cases: &str) {
         let rejected = want.starts_with("E00");
         let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
             .current_dir(&dir)
-            .args([if rejected { "check" } else { "run" }, "--error-format=json", "t.ks"])
+            .args(if rejected { &["check"][..] } else { &["run", "--count-allocs"] })
+            .args(["--error-format=json", "t.ks"])
             .output()
             .expect("run ksc");
         let _ = std::fs::remove_dir_all(&dir);
@@ -990,6 +991,300 @@ fn main() { let io = BlockingIo.new()
  let p = P(a: 1)
  io.println(f"{p == p.copy()}")
  io.println(f"{p}".to_string().as_str()) }
+"##,
+    );
+}
+
+/// Part of another value is used in place. Owning it takes a written `.copy()`.
+#[test]
+fn a_part_of_a_value_is_never_copied_silently() {
+    check_cases(
+        r##"
+=== copy_list | E0011
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    let s = xs[0]
+    io.println(s)
+}
+=== copy_use | 1,a,true,a!
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    io.println(f"{xs[0].byte_len()}")
+    io.println(f"{xs[0]}")
+    io.println(f"{xs[0] == xs[0]}")
+    let s = xs[0].copy()
+    io.println(f"{s}!")
+}
+=== copy_deque_use | a,1,0
+fn main() {
+    let io = BlockingIo.new()
+    var q = Deque[String].new()
+    q.push_back("a".to_string())
+    let n = alloc_count()
+    io.println(q[0].as_str())
+    io.println(f"{q[0].byte_len()}")
+    io.println(f"{alloc_count() - n}")
+}
+=== copy_deque | E0011
+fn main() {
+    var q = Deque[String].new()
+    q.push_back("a".to_string())
+    let s = q[0]
+}
+=== copy_deque_set | E0008
+fn main() {
+    var q = Deque[String].new()
+    q.push_back("a".to_string())
+    q[0] = "b".to_string()
+}
+=== copy_deque_part | b,1
+fn main() {
+    let io = BlockingIo.new()
+    var q = Deque[(String, i64)].new()
+    q.push_back(("b".to_string(), 1))
+    io.println(q[0].0.as_str())
+    for x in q.iter() { io.println(f"{x.1}") }
+}
+=== copy_array | E0011
+fn f(a: Array[String, 1]) -> String { a[0] }
+fn main() { }
+=== copy_field | E0011
+type P { name: String }
+impl P { fn n(self) -> String { self.name } }
+fn main() {
+    let io = BlockingIo.new() io.println(P(name: "a".to_string()).n()) }
+=== copy_match | x,2
+type E { }
+enum T { A(String), B }
+fn main() {
+    let io = BlockingIo.new()
+    var ts = List[T].new()
+    ts.push(T.A("x".to_string()))
+    match ts[0] { T.A(s) => io.println(s.as_str()), T.B => {} }
+    ts.push(T.B)
+    io.println(f"{ts.iter().filter(fn(t) => match t { T.A(s) => s.byte_len() == 1usize, T.B => true }).count()}")
+}
+=== copy_captured | 2,3,0
+fn main() {
+    let io = BlockingIo.new()
+    var m = List[List[i64]].new()
+    var r = List[i64].new()
+    r.push(5)
+    r.push(6)
+    m.push(move r)
+    m.push(List[i64].new())
+    let n = alloc_count()
+    let len = fn(i: usize) -> usize => m[i].len()
+    let a = len(0usize)
+    let d = alloc_count() - n
+    let add = fn[&m](x: i64) { m[0usize].push(x) }
+    add(7)
+    io.println(f"{a}")
+    io.println(f"{m[0].len()}")
+    io.println(f"{d}")
+}
+=== copy_captured_elem | E0011
+fn main() {
+    var m = List[String].new()
+    let get = fn(i: usize) -> String => m[i]
+}
+=== copy_captured_ref | E0011
+fn main() {
+    var m = "a".to_string()
+    let get = fn[&m]() -> String => m
+}
+=== copy_match_part | a,1
+fn main() {
+    let io = BlockingIo.new()
+    var q = Deque[String].new()
+    q.push_back("a".to_string())
+    let show = fn() { io.println(q[0].as_str()) }
+    show()
+    let o: Option[(String, i64)] = Some(("x".to_string(), 1))
+    let n = alloc_count()
+    let s = match o { Some(p) => p.0, None => String.new() }
+    io.println(f"{s.byte_len().to_i64() + (alloc_count() - n).to_i64()}")
+}
+=== copy_match_moved | E0011
+fn main() {
+    let o: Option[(String, i64)] = Some(("x".to_string(), 1))
+    let s = match o { Some(p) => p.0, None => String.new() }
+    let t = match o { Some(p) => p.1, None => 0 }
+}
+=== copy_soa | E0011
+@derive(Copyable)
+@soa type P { a: String, b: i64 }
+fn main() {
+    var ps = List[P].new()
+    ps.push(P(a: "x".to_string(), b: 1))
+    let p = ps[0]
+}
+=== copy_soa_loop | E0011
+@derive(Copyable)
+@soa type P { a: String, b: i64 }
+fn main() {
+    var ps = List[P].new()
+    for p in ps.iter() { let q = p }
+}
+"##,
+    );
+}
+
+/// Iterators over a container lend elements that are not `Copy`.
+#[test]
+fn borrowing_iterators_lend_their_elements() {
+    check_cases(
+        r##"
+=== lent_map | 6,0
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs.push("ccc".to_string())
+    let n = alloc_count()
+    let t = xs.iter().map(fn(x) => x.byte_len()).sum()
+    let m = alloc_count()
+    io.println(f"{t}")
+    io.println(f"{m - n}")
+}
+=== lent_consumers | 2,5,true,1,0
+fn long(s: String) -> bool { s.byte_len() > 1usize }
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs.push("ccc".to_string())
+    let n = alloc_count()
+    let a = xs.iter().filter(long).count()
+    let b = xs.iter().filter(fn(x: String) => x.byte_len() > 1usize).fold(0usize, fn(acc, x) => acc + x.byte_len())
+    let c = xs.iter().any(fn(x) => x.starts_with("c"))
+    let d = match xs.iter().find(fn(x) => x.starts_with("b")) { Some(x) => x.byte_len() - 1usize, None => 9usize }
+    let m = alloc_count()
+    io.println(f"{a}")
+    io.println(f"{b}")
+    io.println(f"{c}")
+    io.println(f"{d}")
+    io.println(f"{m - n}")
+}
+=== lent_adapters | 0a,1bb,a-bb,bb-ccc,3
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    xs.push("bb".to_string())
+    xs.push("ccc".to_string())
+    for (i, x) in xs.iter().enumerate().take(2usize) { io.println(f"{i}{x}") }
+    for (a, b) in xs.iter().zip(xs.iter().skip(1usize)) { io.println(f"{a}-{b}") }
+    let ys: List[String] = xs.iter().map(fn(x) => x.copy()).collect()
+    io.println(f"{ys.len()}")
+}
+=== lent_collect | E0011
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    let ys: List[String] = xs.iter().collect()
+}
+=== lent_map_out | E0011
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    let ys: List[String] = xs.iter().map(fn(x) => x).collect()
+}
+=== lent_tables | k=v,k,v,k,1
+fn main() {
+    let io = BlockingIo.new()
+    var m = Map[String, String].new()
+    m.insert("k".to_string(), "v".to_string())
+    for (k, v) in m.iter() { io.println(f"{k}={v}") }
+    for k in m.keys() { io.println(k.as_str()) }
+    for v in m.values() { io.println(v.as_str()) }
+    var s = Set[String].new()
+    s.insert("k".to_string())
+    for k in s.iter() { io.println(k.as_str()) }
+    io.println(f"{m.iter().filter(fn(p) => p.0 == p.0 && p.1.byte_len() == 1usize).count()}")
+}
+=== lent_stale | E0041
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    let o = xs.iter().find(fn(x) => true)
+    xs.push("b".to_string())
+    match o { Some(x) => io.println(x.as_str()), None => {} }
+}
+=== lent_option | a,1,true
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    let o = xs.iter().find(fn(x) => true)
+    io.println(o.unwrap().as_str())
+    let r = xs.iter().rev().find(fn(x) => true)
+    io.println(f"{r.unwrap().byte_len()}")
+    io.println(f"{xs.iter().find(fn(x) => true).is_some()}")
+}
+=== lent_no_iter | E0015
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    let n = xs.map(fn(x) => x.byte_len()).sum()
+}
+=== lent_capture | a,b
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[String] = List[String].new()
+    xs.push("a".to_string())
+    xs.push("b".to_string())
+    for x in xs.iter().filter(fn(x) => true) {
+        let f = fn() => io.println(x.as_str())
+        f()
+    }
+}
+=== lent_chain | 4,a.b.,3,0
+type W { name: String, n: i64 }
+fn total[I: Iter](move it: I) -> usize { it.count() }
+fn main() {
+    let io = BlockingIo.new()
+    var ws = List[W].new()
+    ws.push(W(name: "a".to_string(), n: 1))
+    ws.push(W(name: "b".to_string(), n: 3))
+    io.println(f"{ws.iter().map(fn(w) => w.n).sum()}")
+    var out = String.new()
+    ws.iter().chain(ws.iter()).take(2usize).fold(0, fn[&out](a, w) { out.push_str(w.name.as_str())
+        out.push('.')
+        a + w.n })
+    io.println(out.as_str())
+    let n = alloc_count()
+    let t = total(ws.iter().skip(1usize)) + total(ws[0..2].iter())
+    let m = alloc_count()
+    io.println(f"{t}")
+    io.println(f"{m - n}")
+}
+=== lent_bound | E0015
+type Foo[T] { v: T }
+impl[T: Hash] Iter for Foo[T] { type Item = i64
+  fn next(inout self) -> Option[i64] { None } }
+type N { x: i64 }
+fn main() {
+    let f = Foo[N](v: N(x: 1))
+    let n = f.map(fn(x) => x).sum()
+}
+=== lent_assign | E0006
+fn main() {
+    let xs = List[String].new()
+    var o = xs.iter().find(fn(x) => true)
+    let s = "a".to_string()
+    o = Some(s)
+}
 "##,
     );
 }

@@ -334,24 +334,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if !self.mono.implements_trait(&iter_trait, recv_ty) {
             return Ok(None);
         }
-        let is_iter_method = matches!(
-            method,
-            "map"
-                | "filter"
-                | "enumerate"
-                | "zip"
-                | "take"
-                | "skip"
-                | "chain"
-                | "fold"
-                | "sum"
-                | "count"
-                | "any"
-                | "all"
-                | "find"
-                | "collect"
-        );
-        if !is_iter_method {
+        if !is_iter_method(method) {
             return Ok(None);
         }
         let item_ty = self.mono.resolve_assoc_type(recv_ty, "Item", span)?;
@@ -693,6 +676,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 };
+                if let Some(elem) = self.mono.lent_part(&item_ty) {
+                    let elem = elem.display(&self.mono.structs, &self.mono.enums);
+                    let mut e = err(format!("`.collect()` needs elements it can own, but this iterator only borrows each `{elem}`"), span);
+                    e.code = "E0011";
+                    e.hint = Some("copy them first with `.map(fn(x) => x.copy())`, or take them out of the container with `.into_iter()`".into());
+                    return Err(e);
+                }
                 let Ty::Struct(sid) = target_ty else {
                     return Err(err("`collect` target must be `List`, `Set`, `Map`, or `String`", span));
                 };
@@ -743,6 +733,34 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
+    /// The error for an `Iter` method on a type that is no iterator, but could be: it has an
+    /// `.iter()`, or an `impl Iter` whose bounds do not hold.
+    pub(super) fn not_an_iterator(&mut self, ty: &Ty, method: &str, span: Span) -> Option<SemaError> {
+        if !is_iter_method(method) {
+            return None;
+        }
+        let trait_key = self.mono.lang_key(LangItem::Iter);
+        let name = ty.display(&self.mono.structs, &self.mono.enums);
+        let unmet = self.mono.unmet_impl_bound(&trait_key, ty);
+        let hint = match &unmet {
+            Some((arg, bound)) => {
+                let arg = arg.display(&self.mono.structs, &self.mono.enums);
+                format!("its `impl Iter` needs `{arg}: {bound}`: implement `{bound}` for `{arg}`, or drop the bound")
+            }
+            None if self.has_iter_method(ty) => format!("call `.iter()` first: `.iter().{method}(...)`"),
+            None => return None,
+        };
+        let mut e = err(format!("type `{name}` does not implement trait `Iter` (required by `.{method}()`)"), span);
+        e.hint = Some(hint);
+        Some(e)
+    }
+
+    fn has_iter_method(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Slice(_) | Ty::SliceMut(_))
+            || matches!(ty, Ty::Struct(id) if self.mono.struct_origin[*id].0 == PRELUDE_MOD
+                && matches!(self.mono.struct_origin[*id].1.as_str(), "List" | "Deque" | "Map" | "Set" | "Bytes" | "String"))
+    }
+
     fn check_iter_closure(
         &mut self,
         expr: &Expr,
@@ -750,6 +768,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         ret_ty: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        // A parameter borrows anyway, so a lent element is passed as what it is.
+        let param_tys: Vec<Ty> = (param_tys.iter())
+            .map(|t| match t {
+                Ty::CapturePtr { ty, .. } => (**ty).clone(),
+                _ => t.clone(),
+            })
+            .collect();
+        let param_tys = param_tys.as_slice();
         if let ks_syntax::ExprKind::Closure {
             captures,
             params,
@@ -807,4 +833,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             )),
         }
     }
+}
+
+fn is_iter_method(method: &str) -> bool {
+    matches!(
+        method,
+        "map" | "filter" | "enumerate" | "zip" | "take" | "skip" | "chain" | "fold" | "sum" | "count" | "any"
+            | "all" | "find" | "collect"
+    )
 }

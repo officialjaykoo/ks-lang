@@ -1247,6 +1247,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Err(e);
         }
 
+        if let Some(e) = self.not_an_iterator(&recv_ty, method, span) {
+            return Err(e);
+        }
         let mut e = err(format!("unknown method `.{method}()`"), span);
         if matches!(method, "get" | "set" | "read_with" | "with_mut")
             && let Ty::Struct(sid) = recv_ty

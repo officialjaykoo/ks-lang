@@ -14,11 +14,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expr: &Expr,
         expected: Option<&Ty>,
     ) -> Result<HirExpr, SemaError> {
-        // Only the result of a function that returns a place is expected to have this type.
-        if let Some(Ty::CapturePtr { ty, mutable }) = expected
+        // The result of a function that returns a place, or an element that an iterator lends out.
+        if let Some(want @ Ty::CapturePtr { ty, mutable }) = expected
             && !is_control_flow(&expr.kind)
         {
-            return self.check_returned_place(expr, ty, *mutable);
+            if self.ret_ty == *want {
+                return self.check_returned_place(expr, ty, *mutable);
+            }
+            return self.check_lent_element(expr, want);
         }
         let e = self.check_expr_value(expr, expected)?;
         if ends_here(&e) {
@@ -690,11 +693,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Ok(known);
         }
         let base_ty = self.peek_expr_type(base)?;
-        if matches!(
-            base_ty,
-            Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_)
-        ) || (self.mono.list_elem_ty(&base_ty).is_some()
-            && self.is_place_expr(base)?)
+        let owns_buffer = self.mono.list_elem_ty(&base_ty).is_some()
+            || (self.mono.is_deque(&base_ty)
+                && matches!(base_ty, Ty::Struct(id) if !self.mono.ty_is_copy(&self.mono.struct_origin[id].2[0])));
+        if matches!(base_ty, Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_))
+            || (owns_buffer && self.is_place_expr(base)?)
         {
             let place = self.check_place(expr)?;
             let ty = place.ty.clone();

@@ -640,7 +640,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
+    /// A name for an element that an iterator lends out is the element, not the pointer to it.
     fn check_place_build(&mut self, expr: &Expr) -> Result<HirPlace, SemaError> {
+        let place = self.check_place_parts(expr)?;
+        Ok(match &place.ty {
+            Ty::CapturePtr { ty, .. } => {
+                let (ty, span) = ((**ty).clone(), place.span);
+                HirPlace { kind: HirPlaceKind::DerefCapture(Box::new(place)), ty, span }
+            }
+            _ => place,
+        })
+    }
+
+    fn check_place_parts(&mut self, expr: &Expr) -> Result<HirPlace, SemaError> {
         match &expr.kind {
             ExprKind::Ident(name) => {
                 if let Some(id) = self.lookup_local(name) {
@@ -751,6 +763,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             ExprKind::Index { base, index } => {
                 let b = self.check_place_base(base)?;
+                if self.mono.is_deque(&b.ty) {
+                    return self.deque_element(base, index, expr.span);
+                }
                 let elem_ty = match &b.ty {
                     Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::SliceMut(elem) => {
                         (**elem).clone()
@@ -997,8 +1012,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         // Zero-copy borrowed projection loop for `for x in xs.iter()` over non-`Copy`
-        // `List[T]`, `Slice[T]`, or `SliceMut[T]` places: avoids `SliceIter.next()` deep-copying
-        // and dropping every element on each iteration.
+        // `List[T]`, `Slice[T]`, or `SliceMut[T]` places: a counted loop instead of
+        // `SliceIter.next()`.
         if !is_tuple
             && let ExprKind::MethodCall {
                 base,

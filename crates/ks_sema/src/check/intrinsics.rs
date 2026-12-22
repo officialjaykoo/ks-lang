@@ -21,6 +21,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__ptr_copy"
             | "__ptr_offset"
             | "__place_at"
+            | "__lend"
             | "__str_raw_ptr"
             | "__str_from_raw"
             | "__slice_from_raw"
@@ -283,6 +284,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     HirCallee::Builtin(Builtin::PtrOffsetUsize(t.clone())),
                     vec![(ParamConv::Let, pt), (ParamConv::Let, Ty::Usize)],
                     Ty::CapturePtr { ty: Box::new(t), mutable: true },
+                )
+            }
+            // Element `i` as an iterator yields it: the value if it is `Copy`, else a pointer to it.
+            "__lend" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                let read = if self.mono.ty_is_copy(&t) { Builtin::PtrReadAt } else { Builtin::PtrOffsetUsize };
+                (
+                    HirCallee::Builtin(read(t.clone())),
+                    vec![(ParamConv::Let, pt), (ParamConv::Let, Ty::Usize)],
+                    self.mono.lent_elem(t),
                 )
             }
             "__ptr_offset" => {

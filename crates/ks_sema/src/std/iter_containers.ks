@@ -285,20 +285,14 @@ impl String {
     cap: usize,
 }
 
-impl[K: Copyable, V: Copyable] Iter for MapIter[K, V] {
-    type Item = (K, V)
-    fn next(inout self) -> Option[(K, V)] {
+impl[K, V] Iter for MapIter[K, V] {
+    type Item = (__Lent[K], __Lent[V])
+    fn next(inout self) -> Option[(__Lent[K], __Lent[V])] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
             if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __ptr_read[K](self.keys, i)
-                let kc = k.copy()
-                __mem_forget[K](move k)
-                let v = __ptr_read[V](self.vals, i)
-                let vc = v.copy()
-                __mem_forget[V](move v)
-                return Some((kc, vc))
+                return Some((__lend[K](self.keys, i), __lend[V](self.vals, i)))
             }
         }
         None
@@ -313,17 +307,14 @@ impl[K: Copyable, V: Copyable] Iter for MapIter[K, V] {
     cap: usize,
 }
 
-impl[K: Copyable, V] Iter for MapIterMut[K, V] {
-    type Item = (K, MutElem[V])
-    fn next(inout self) -> Option[(K, MutElem[V])] {
+impl[K, V] Iter for MapIterMut[K, V] {
+    type Item = (__Lent[K], MutElem[V])
+    fn next(inout self) -> Option[(__Lent[K], MutElem[V])] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
             if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __ptr_read[K](self.keys, i)
-                let kc = k.copy()
-                __mem_forget[K](move k)
-                return Some((kc, MutElem[V](ptr: __ptr_offset[V](self.vals, i))))
+                return Some((__lend[K](self.keys, i), MutElem[V](ptr: __ptr_offset[V](self.vals, i))))
             }
         }
         None
@@ -337,17 +328,14 @@ impl[K: Copyable, V] Iter for MapIterMut[K, V] {
     cap: usize,
 }
 
-impl[K: Copyable, V] Iter for MapKeys[K, V] {
-    type Item = K
-    fn next(inout self) -> Option[K] {
+impl[K, V] Iter for MapKeys[K, V] {
+    type Item = __Lent[K]
+    fn next(inout self) -> Option[__Lent[K]] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
             if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __ptr_read[K](self.keys, i)
-                let kc = k.copy()
-                __mem_forget[K](move k)
-                return Some(kc)
+                return Some(__lend[K](self.keys, i))
             }
         }
         None
@@ -361,17 +349,14 @@ impl[K: Copyable, V] Iter for MapKeys[K, V] {
     cap: usize,
 }
 
-impl[K, V: Copyable] Iter for MapValues[K, V] {
-    type Item = V
-    fn next(inout self) -> Option[V] {
+impl[K, V] Iter for MapValues[K, V] {
+    type Item = __Lent[V]
+    fn next(inout self) -> Option[__Lent[V]] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
             if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                let v = __ptr_read[V](self.vals, i)
-                let vc = v.copy()
-                __mem_forget[V](move v)
-                return Some(vc)
+                return Some(__lend[V](self.vals, i))
             }
         }
         None
@@ -465,17 +450,14 @@ impl[K, V] Map[K, V] {
     cap: usize,
 }
 
-impl[T: Copyable] Iter for SetIter[T] {
-    type Item = T
-    fn next(inout self) -> Option[T] {
+impl[T] Iter for SetIter[T] {
+    type Item = __Lent[T]
+    fn next(inout self) -> Option[__Lent[T]] {
         while self.idx < self.cap {
             let i = self.idx
             self.idx += 1usize
             if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __ptr_read[T](self.keys, i)
-                let kc = k.copy()
-                __mem_forget[T](move k)
-                return Some(kc)
+                return Some(__lend[T](self.keys, i))
             }
         }
         None
@@ -507,28 +489,23 @@ impl[T] Iter for SetIntoIter[T] {
     b_idx: usize,
 }
 
-impl[T: Hash + Eq + Copyable] Iter for UnionIter[T] {
-    type Item = T
-    fn next(inout self) -> Option[T] {
+impl[T: Hash + Eq] Iter for UnionIter[T] {
+    type Item = __Lent[T]
+    fn next(inout self) -> Option[__Lent[T]] {
         while self.a_idx < self.a_cap {
             let i = self.a_idx
             self.a_idx += 1usize
             if __ptr_read[u8](self.a_ctrl, i) >= 0x80u8 {
-                let k = __ptr_read[T](self.a_keys, i)
-                let kc = k.copy()
-                __mem_forget[T](move k)
-                return Some(kc)
+                return Some(__lend[T](self.a_keys, i))
             }
         }
         while self.b_idx < self.b_cap {
             let i = self.b_idx
             self.b_idx += 1usize
             if __ptr_read[u8](self.b_ctrl, i) >= 0x80u8 {
-                let k = __ptr_read[T](self.b_keys, i)
-                let kc = k.copy()
-                __mem_forget[T](move k)
-                if !__raw_table_contains[T](self.a_ctrl, self.a_keys, self.a_cap, kc) {
-                    return Some(kc)
+                let k = __lend[T](self.b_keys, i)
+                if !__raw_table_contains[T](self.a_ctrl, self.a_keys, self.a_cap, k) {
+                    return Some(k)
                 }
             }
         }
@@ -546,18 +523,16 @@ impl[T: Hash + Eq + Copyable] Iter for UnionIter[T] {
     b_cap: usize,
 }
 
-impl[T: Hash + Eq + Copyable] Iter for IntersectionIter[T] {
-    type Item = T
-    fn next(inout self) -> Option[T] {
+impl[T: Hash + Eq] Iter for IntersectionIter[T] {
+    type Item = __Lent[T]
+    fn next(inout self) -> Option[__Lent[T]] {
         while self.a_idx < self.a_cap {
             let i = self.a_idx
             self.a_idx += 1usize
             if __ptr_read[u8](self.a_ctrl, i) >= 0x80u8 {
-                let k = __ptr_read[T](self.a_keys, i)
-                let kc = k.copy()
-                __mem_forget[T](move k)
-                if __raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, kc) {
-                    return Some(kc)
+                let k = __lend[T](self.a_keys, i)
+                if __raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, k) {
+                    return Some(k)
                 }
             }
         }
@@ -575,18 +550,16 @@ impl[T: Hash + Eq + Copyable] Iter for IntersectionIter[T] {
     b_cap: usize,
 }
 
-impl[T: Hash + Eq + Copyable] Iter for DifferenceIter[T] {
-    type Item = T
-    fn next(inout self) -> Option[T] {
+impl[T: Hash + Eq] Iter for DifferenceIter[T] {
+    type Item = __Lent[T]
+    fn next(inout self) -> Option[__Lent[T]] {
         while self.a_idx < self.a_cap {
             let i = self.a_idx
             self.a_idx += 1usize
             if __ptr_read[u8](self.a_ctrl, i) >= 0x80u8 {
-                let k = __ptr_read[T](self.a_keys, i)
-                let kc = k.copy()
-                __mem_forget[T](move k)
-                if !__raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, kc) {
-                    return Some(kc)
+                let k = __lend[T](self.a_keys, i)
+                if !__raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, k) {
+                    return Some(k)
                 }
             }
         }

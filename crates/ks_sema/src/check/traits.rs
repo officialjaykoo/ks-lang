@@ -260,6 +260,21 @@ impl<'a> MonoContext<'a> {
         Some(ok)
     }
 
+    /// The type argument and the bound that keep an existing `impl` of the trait from covering `ty`.
+    pub(super) fn unmet_impl_bound(&self, trait_key: &(usize, String), ty: &Ty) -> Option<(Ty, String)> {
+        let tk = TargetKey::from_ty(ty, self)?;
+        let &(impl_mod, imp) = self.trait_impls.get(&(trait_key.clone(), tk))?;
+        let args = self.target_type_args(ty);
+        imp.generics.iter().zip(args.iter()).filter(|(g, _)| !g.is_comptime).find_map(|(g, arg)| {
+            let unmet = g.bounds.iter().find(|bound| {
+                !self
+                    .resolve_trait_target(impl_mod, None, bound, g.span)
+                    .is_ok_and(|bk| self.implements_trait(&bk, arg))
+            })?;
+            Some((arg.clone(), unmet.to_string()))
+        })
+    }
+
     pub(super) fn ty_has_own_drop(&self, ty: &Ty) -> bool {
         let drop_key = self.lang_key(LangItem::Drop);
         if let Some(tk) = TargetKey::from_ty(ty, self) {
@@ -341,6 +356,25 @@ impl<'a> MonoContext<'a> {
             }
         }
         None
+    }
+
+    pub(super) fn is_deque(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Struct(id) if self.struct_origin[*id].0 == PRELUDE_MOD && self.struct_origin[*id].1 == "Deque")
+    }
+
+    /// What a borrowing iterator over `elem` yields: the element itself if it is `Copy`, else a
+    /// pointer to it.
+    pub(super) fn lent_elem(&self, elem: Ty) -> Ty {
+        if self.ty_is_copy(&elem) { elem } else { Ty::CapturePtr { ty: Box::new(elem), mutable: false } }
+    }
+
+    /// The type of an element inside `ty` that an iterator lends out.
+    pub(super) fn lent_part<'t>(&self, ty: &'t Ty) -> Option<&'t Ty> {
+        match ty {
+            Ty::CapturePtr { ty, .. } => Some(ty),
+            Ty::Tuple(ts) => ts.iter().find_map(|t| self.lent_part(t)),
+            _ => None,
+        }
     }
 
     /// True if a user function may return a `ty`. Read-only views may be returned, alone or in a
