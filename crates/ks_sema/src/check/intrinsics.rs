@@ -127,6 +127,9 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__mutex_lock"
             | "__mutex_trylock"
             | "__mutex_unlock"
+            | "__futex_wait"
+            | "__futex_wake_one"
+            | "__futex_wake_all"
             | "__rwlock_new"
             | "__rwlock_read"
             | "__rwlock_write"
@@ -913,6 +916,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ),
             "__mutex_unlock" => (
                 HirCallee::Builtin(Builtin::MutexUnlock),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__futex_wait" => (
+                HirCallee::Builtin(Builtin::FutexWait),
+                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::U32)],
+                Ty::Unit,
+            ),
+            "__futex_wake_one" => (
+                HirCallee::Builtin(Builtin::FutexWakeOne),
+                vec![(ParamConv::Let, Ty::Usize)],
+                Ty::Unit,
+            ),
+            "__futex_wake_all" => (
+                HirCallee::Builtin(Builtin::FutexWakeAll),
                 vec![(ParamConv::Let, Ty::Usize)],
                 Ty::Unit,
             ),

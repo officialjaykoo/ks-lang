@@ -1128,13 +1128,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                 }
             }
+            let method_type_args = if type_args.is_empty() {
+                Vec::new()
+            } else {
+                self.mono
+                    .resolve_type_args(self.mod_id, type_args, self.subst)?
+            };
             if let Some((fid, true)) = self.mono.instantiate_inherent_method(
                 self.mod_id,
                 &tk,
                 &recv_ty,
                 target_args,
                 method,
-                Vec::new(),
+                method_type_args,
                 span,
             )? {
                 return self.check_instance_method(base, &recv_ty, method, fid, args, span);

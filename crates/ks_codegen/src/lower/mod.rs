@@ -61,7 +61,7 @@ fn ty_has_interior_mutability_inner(
             let name = hir.structs[*sid].name.as_str();
             if matches!(
                 name,
-                "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "ThreadScope" | "TaskGroup"
+                "AtomicI64" | "AtomicU64" | "AtomicUsize" | "AtomicBool" | "Condvar" | "ThreadScope" | "TaskGroup"
             ) || name.starts_with("AtomicPtr__")
                 || name.starts_with("Mutex__")
                 || name.starts_with("RwLock__")

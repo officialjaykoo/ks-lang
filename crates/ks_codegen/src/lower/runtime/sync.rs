@@ -16,6 +16,9 @@ pub(in crate::lower) struct SyncFns<'ctx> {
     pub(in crate::lower) thread_join: FunctionValue<'ctx>,
     pub(in crate::lower) mutex_lock_contended: FunctionValue<'ctx>,
     pub(in crate::lower) mutex_wake: FunctionValue<'ctx>,
+    pub(in crate::lower) futex_wait: FunctionValue<'ctx>,
+    pub(in crate::lower) futex_wake_one: FunctionValue<'ctx>,
+    pub(in crate::lower) futex_wake_all: FunctionValue<'ctx>,
     pub(in crate::lower) rwlock_new: FunctionValue<'ctx>,
     pub(in crate::lower) rwlock_read: FunctionValue<'ctx>,
     pub(in crate::lower) rwlock_write: FunctionValue<'ctx>,
@@ -298,6 +301,11 @@ pub(in crate::lower) fn emit_sync_fns<'ctx>(
             void_t.fn_type(&[ptr_t.into()], false),
             None,
         );
+        let wake_by_address_all = module.add_function(
+            "WakeByAddressAll",
+            void_t.fn_type(&[ptr_t.into()], false),
+            None,
+        );
         let acq_excl = module.add_function(
             "AcquireSRWLockExclusive",
             void_t.fn_type(&[ptr_t.into()], false),
@@ -442,6 +450,35 @@ pub(in crate::lower) fn emit_sync_fns<'ctx>(
             },
         )?;
 
+        let futex_wait = module.add_function(
+            "__ks_futex_wait",
+            void_t.fn_type(&[ptr_t.into(), i32_t.into()], false),
+            Some(Linkage::Private),
+        );
+        {
+            let entry = ctx.append_basic_block(futex_wait, "entry");
+            builder.position_at_end(entry);
+            let p = futex_wait.get_nth_param(0).unwrap().into_pointer_value();
+            let exp = futex_wait.get_nth_param(1).unwrap().into_int_value();
+            let exp_slot = builder.build_alloca(i32_t, "exp").map_err(b_err)?;
+            builder.build_store(exp_slot, exp).map_err(b_err)?;
+            builder
+                .build_call(
+                    wait_on_address,
+                    &[
+                        p.into(),
+                        exp_slot.into(),
+                        i64_t.const_int(4, false).into(),
+                        i32_t.const_int(0xFFFF_FFFFu64, false).into(),
+                    ],
+                    "",
+                )
+                .map_err(b_err)?;
+            builder.build_return(None).map_err(b_err)?;
+        }
+        let futex_wake_one = emit_void_op("__ks_futex_wake_one", wake_by_address_single)?;
+        let futex_wake_all = emit_void_op("__ks_futex_wake_all", wake_by_address_all)?;
+
         let rwlock_new = emit_srw_new("__ks_rwlock_new")?;
         let rwlock_read = emit_void_op("__ks_rwlock_read", acq_shared)?;
         let rwlock_write = emit_void_op("__ks_rwlock_write", acq_excl)?;
@@ -454,6 +491,9 @@ pub(in crate::lower) fn emit_sync_fns<'ctx>(
             thread_join,
             mutex_lock_contended,
             mutex_wake,
+            futex_wait,
+            futex_wake_one,
+            futex_wake_all,
             rwlock_new,
             rwlock_read,
             rwlock_write,
@@ -662,6 +702,60 @@ pub(in crate::lower) fn emit_sync_fns<'ctx>(
             },
         )?;
 
+        let futex_wait = module.add_function(
+            "__ks_futex_wait",
+            void_t.fn_type(&[ptr_t.into(), i32_t.into()], false),
+            Some(Linkage::Private),
+        );
+        {
+            let entry = ctx.append_basic_block(futex_wait, "entry");
+            builder.position_at_end(entry);
+            let p = futex_wait.get_nth_param(0).unwrap().into_pointer_value();
+            let exp = futex_wait.get_nth_param(1).unwrap().into_int_value();
+            let exp64 = builder.build_int_z_extend(exp, i64_t, "exp64").map_err(b_err)?;
+            builder
+                .build_call(
+                    syscall_fn,
+                    &[
+                        i64_t.const_int(SYS_FUTEX, false).into(),
+                        p.into(),
+                        i64_t.const_int(FUTEX_WAIT_PRIVATE, false).into(),
+                        exp64.into(),
+                        ptr_t.const_null().into(),
+                    ],
+                    "",
+                )
+                .map_err(b_err)?;
+            builder.build_return(None).map_err(b_err)?;
+        }
+        let emit_linux_wake = |name: &str, count: u64| -> Result<FunctionValue<'ctx>, CodegenError> {
+            let f = module.add_function(
+                name,
+                void_t.fn_type(&[i64_t.into()], false),
+                Some(Linkage::Private),
+            );
+            let entry = ctx.append_basic_block(f, "entry");
+            builder.position_at_end(entry);
+            let pi = f.get_nth_param(0).unwrap().into_int_value();
+            let p = builder.build_int_to_ptr(pi, ptr_t, "fw.p").map_err(b_err)?;
+            builder
+                .build_call(
+                    syscall_fn,
+                    &[
+                        i64_t.const_int(SYS_FUTEX, false).into(),
+                        p.into(),
+                        i64_t.const_int(FUTEX_WAKE_PRIVATE, false).into(),
+                        i64_t.const_int(count, false).into(),
+                    ],
+                    "",
+                )
+                .map_err(b_err)?;
+            builder.build_return(None).map_err(b_err)?;
+            Ok(f)
+        };
+        let futex_wake_one = emit_linux_wake("__ks_futex_wake_one", 1)?;
+        let futex_wake_all = emit_linux_wake("__ks_futex_wake_all", i32::MAX as u64)?;
+
         let rwlock_new = emit_pthread_new("__ks_rwlock_new", rw_init)?;
         let rwlock_read = emit_pthread_void("__ks_rwlock_read", rw_rdlock)?;
         let rwlock_write = emit_pthread_void("__ks_rwlock_write", rw_wrlock)?;
@@ -674,6 +768,9 @@ pub(in crate::lower) fn emit_sync_fns<'ctx>(
             thread_join,
             mutex_lock_contended,
             mutex_wake,
+            futex_wait,
+            futex_wake_one,
+            futex_wake_all,
             rwlock_new,
             rwlock_read,
             rwlock_write,
@@ -922,6 +1019,32 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_unconditional_branch(done_bb)
                     .map_err(b_err)?;
                 self.builder.position_at_end(done_bb);
+                Ok(None)
+            }
+            Builtin::FutexWait => {
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                let exp = self.eval_builtin_val(args, 1)?.into_int_value();
+                let p = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_t, "fw.p")
+                    .map_err(b_err)?;
+                self.builder
+                    .build_call(self.sync_fns.futex_wait, &[p.into(), exp.into()], "")
+                    .map_err(b_err)?;
+                Ok(None)
+            }
+            Builtin::FutexWakeOne => {
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                self.builder
+                    .build_call(self.sync_fns.futex_wake_one, &[addr.into()], "")
+                    .map_err(b_err)?;
+                Ok(None)
+            }
+            Builtin::FutexWakeAll => {
+                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
+                self.builder
+                    .build_call(self.sync_fns.futex_wake_all, &[addr.into()], "")
+                    .map_err(b_err)?;
                 Ok(None)
             }
             Builtin::RwLockNew => {

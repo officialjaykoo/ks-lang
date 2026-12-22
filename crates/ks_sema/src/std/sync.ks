@@ -541,3 +541,340 @@ impl[T] AtomicPtr[T] {
         if ok { Ok(pv) } else { Err(pv) }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Condvar (sequence-counter futex condition variable)
+// ---------------------------------------------------------------------------
+
+@align(64)
+pub type Condvar {
+    seq: u32,
+}
+
+impl Drop for Condvar {
+    fn drop(inout self) {}
+}
+
+impl Condvar {
+    pub fn new() -> Condvar {
+        Condvar(seq: 0u32)
+    }
+
+    pub fn notify_one(self) {
+        let p = __sync_addr_of[u32](self.seq)
+        let _ = __atomic_fetch_add[u32](p, 1u32, 4i32)
+        __futex_wake_one(p)
+    }
+
+    pub fn notify_all(self) {
+        let p = __sync_addr_of[u32](self.seq)
+        let _ = __atomic_fetch_add[u32](p, 1u32, 4i32)
+        __futex_wake_all(p)
+    }
+
+    pub fn wait[T](self, inout guard: MutexGuard[T]) {
+        let p = __sync_addr_of[u32](self.seq)
+        let lk = guard.lock
+        let observed = __atomic_load[u32](p, 4i32)
+        __mutex_unlock(lk)
+        __futex_wait(p, observed)
+        __mutex_lock(lk)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MPMC Channels: Sender[T], Receiver[T], and channel[T](cap)
+// `cap == 0` creates an unbounded channel; `cap > 0` creates a bounded channel.
+// ---------------------------------------------------------------------------
+
+pub enum SendError {
+    Disconnected,
+}
+
+pub enum RecvError {
+    Disconnected,
+}
+
+pub enum TryRecvError {
+    Empty,
+    Disconnected,
+}
+
+type ChannelInner[T] {
+    buf_ptr: usize,
+    head: usize,
+    len: usize,
+    cap: usize,
+    max_cap: usize,
+    closed: bool,
+    senders: usize,
+    receivers: usize,
+}
+
+impl[T] ChannelInner[T] {
+    fn push_ring(inout self, move val: T) {
+        if self.len == self.cap {
+            var new_cap: usize = 8usize
+            if self.cap == 0usize {
+                if self.max_cap > 0usize && self.max_cap < 8usize {
+                    new_cap = self.max_cap
+                }
+            } else {
+                new_cap = self.cap * 2usize
+                if self.max_cap > 0usize && new_cap > self.max_cap {
+                    new_cap = self.max_cap
+                }
+            }
+            let new_ptr = __mem_alloc[T](new_cap)
+            var i: usize = 0usize
+            while i < self.len {
+                let old_idx = (self.head + i) % self.cap
+                let moved = __mem_read[T](self.buf_ptr, old_idx)
+                __mem_write[T](new_ptr, i, move moved)
+                i += 1usize
+            }
+            if self.buf_ptr != 0usize {
+                __mem_dealloc[T](self.buf_ptr, self.cap)
+            }
+            self.buf_ptr = new_ptr
+            self.head = 0usize
+            self.cap = new_cap
+        }
+        let tail = (self.head + self.len) % self.cap
+        __mem_write[T](self.buf_ptr, tail, move val)
+        self.len += 1usize
+    }
+
+    fn pop_ring(inout self) -> T {
+        let idx = self.head
+        let item = __mem_read[T](self.buf_ptr, idx)
+        self.head = (idx + 1usize) % self.cap
+        self.len -= 1usize
+        item
+    }
+}
+
+impl[T] Drop for ChannelInner[T] {
+    fn drop(inout self) {
+        if self.buf_ptr != 0usize {
+            var i: usize = 0usize
+            while i < self.len {
+                let idx = (self.head + i) % self.cap
+                __mem_drop_in_place[T](self.buf_ptr, idx)
+                i += 1usize
+            }
+            __mem_dealloc[T](self.buf_ptr, self.cap)
+            self.buf_ptr = 0usize
+            self.len = 0usize
+            self.cap = 0usize
+        }
+    }
+}
+
+type ChannelShared[T] {
+    mu: Mutex[ChannelInner[T]],
+    not_empty: Condvar,
+    not_full: Condvar,
+}
+
+pub type Sender[T] {
+    shared: Arc[ChannelShared[T]],
+    active: bool,
+}
+
+pub type Receiver[T] {
+    shared: Arc[ChannelShared[T]],
+    active: bool,
+}
+
+pub fn channel[T](cap: usize) -> (Sender[T], Receiver[T]) {
+    let inner = ChannelInner[T](
+        buf_ptr: 0usize,
+        head: 0usize,
+        len: 0usize,
+        cap: 0usize,
+        max_cap: cap,
+        closed: false,
+        senders: 1usize,
+        receivers: 1usize,
+    )
+    let shared = ChannelShared[T](
+        mu: Mutex[ChannelInner[T]].new(move inner),
+        not_empty: Condvar.new(),
+        not_full: Condvar.new(),
+    )
+    let arc1 = Arc[ChannelShared[T]].new(move shared)
+    let arc2 = arc1.clone()
+    (Sender[T](shared: arc1, active: true), Receiver[T](shared: arc2, active: true))
+}
+
+impl[T] Sender[T] {
+    pub fn clone(self) -> Sender[T] {
+        let s = self.shared.clone()
+        s.with_ref(fn(sh) {
+            var g = sh.mu.lock()
+            var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+            inner.senders += 1usize
+            __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+        })
+        Sender[T](shared: s, active: true)
+    }
+
+    pub fn send(self, move val: T) -> Result[(), SendError] {
+        let vp = __sync_addr_of[T](val)
+        let res = self.shared.with_ref(fn(sh) -> Result[(), SendError] {
+            var g = sh.mu.lock()
+            var disconnected = false
+            loop {
+                var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+                if inner.closed || inner.receivers == 0usize {
+                    disconnected = true
+                    __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                    break
+                }
+                if inner.max_cap > 0usize && inner.len >= inner.max_cap {
+                    __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                    sh.not_full.wait[ChannelInner[T]](&g)
+                    continue
+                }
+                let item = __mem_read[T](vp, 0usize)
+                inner.push_ring(move item)
+                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                sh.not_empty.notify_one()
+                break
+            }
+            if disconnected { Err(SendError.Disconnected) } else { Ok(()) }
+        })
+        match res {
+            Ok(_) => {
+                __mem_forget[T](move val)
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn close(inout self) {
+        if !self.active {
+            return
+        }
+        self.active = false
+        self.shared.with_ref(fn(sh) {
+            var g = sh.mu.lock()
+            var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+            inner.closed = true
+            __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+            sh.not_empty.notify_all()
+            sh.not_full.notify_all()
+        })
+    }
+}
+
+impl[T] Drop for Sender[T] {
+    fn drop(inout self) {
+        if self.active {
+            self.active = false
+            self.shared.with_ref(fn(sh) {
+                var g = sh.mu.lock()
+                var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+                if inner.senders > 0usize {
+                    inner.senders -= 1usize
+                }
+                if inner.senders == 0usize {
+                    inner.closed = true
+                }
+                let should_wake = inner.closed
+                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                if should_wake {
+                    sh.not_empty.notify_all()
+                }
+            })
+        }
+    }
+}
+
+impl[T] Receiver[T] {
+    pub fn clone(self) -> Receiver[T] {
+        let s = self.shared.clone()
+        s.with_ref(fn(sh) {
+            var g = sh.mu.lock()
+            var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+            inner.receivers += 1usize
+            __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+        })
+        Receiver[T](shared: s, active: true)
+    }
+
+    pub fn recv(self) -> Result[T, RecvError] {
+        self.shared.with_ref(fn(sh) -> Result[T, RecvError] {
+            var g = sh.mu.lock()
+            var out: Option[T] = None
+            loop {
+                var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+                if inner.len > 0usize {
+                    let elem = inner.pop_ring()
+                    let wake_sender = inner.max_cap > 0usize
+                    __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                    if wake_sender {
+                        sh.not_full.notify_one()
+                    }
+                    out = Some(elem)
+                    break
+                }
+                if inner.closed || inner.senders == 0usize {
+                    __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                    break
+                }
+                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                sh.not_empty.wait[ChannelInner[T]](&g)
+            }
+            match out {
+                Some(v) => Ok(v),
+                None => Err(RecvError.Disconnected),
+            }
+        })
+    }
+
+    pub fn try_recv(self) -> Result[T, TryRecvError] {
+        self.shared.with_ref(fn(sh) -> Result[T, TryRecvError] {
+            var g = sh.mu.lock()
+            var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+            if inner.len > 0usize {
+                let elem = inner.pop_ring()
+                let wake_sender = inner.max_cap > 0usize
+                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                if wake_sender {
+                    sh.not_full.notify_one()
+                }
+                Ok(elem)
+            } else {
+                let is_closed = inner.closed || inner.senders == 0usize
+                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                if is_closed { Err(TryRecvError.Disconnected) } else { Err(TryRecvError.Empty) }
+            }
+        })
+    }
+}
+
+impl[T] Drop for Receiver[T] {
+    fn drop(inout self) {
+        if self.active {
+            self.active = false
+            self.shared.with_ref(fn(sh) {
+                var g = sh.mu.lock()
+                var inner = __mem_read[ChannelInner[T]](g.data, 0usize)
+                if inner.receivers > 0usize {
+                    inner.receivers -= 1usize
+                }
+                if inner.receivers == 0usize {
+                    inner.closed = true
+                }
+                let should_wake = inner.closed
+                __mem_write[ChannelInner[T]](g.data, 0usize, move inner)
+                if should_wake {
+                    sh.not_full.notify_all()
+                }
+            })
+        }
+    }
+}
