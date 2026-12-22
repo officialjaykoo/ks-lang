@@ -237,6 +237,10 @@ impl[T] Arc[T] {
         Arc[T](ptr: p)
     }
 
+    fn __value(self) -> let T {
+        __place_at[T](__rc_val[T](self.ptr), 0usize)
+    }
+
     pub fn strong_count(self) -> usize {
         if self.ptr.is_null() {
             return 0usize

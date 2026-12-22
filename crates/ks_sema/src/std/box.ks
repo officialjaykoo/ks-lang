@@ -20,18 +20,22 @@ impl[T] Box[T] {
         val
     }
 
+    pub fn value(self) -> let T {
+        __place_at[T](self.ptr, 0usize)
+    }
+
+    pub fn value_mut(inout self) -> inout T {
+        __place_at[T](self.ptr, 0usize)
+    }
+
     pub fn set(inout self, move val: T) {
-        __ptr_drop_in_place[T](self.ptr, 0usize)
-        __ptr_write[T](self.ptr, 0usize, move val)
+        self.value_mut() = move val
     }
 }
 
 impl[T: Copyable] Box[T] {
     pub fn get(self) -> T {
-        let v = __ptr_read[T](self.ptr, 0usize)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
-        cloned
+        self.value().copy()
     }
 }
 
@@ -47,9 +51,6 @@ impl[T] Drop for Box[T] {
 
 impl[T: Copyable] Copyable for Box[T] {
     fn copy(self) -> Box[T] {
-        let v = __ptr_read[T](self.ptr, 0usize)
-        let cloned = v.copy()
-        __mem_forget[T](move v)
-        Box[T].new(move cloned)
+        Box[T].new(self.value().copy())
     }
 }

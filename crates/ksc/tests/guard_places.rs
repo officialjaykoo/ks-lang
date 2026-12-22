@@ -1,0 +1,166 @@
+//! `value` / `value_mut` on lock guards, `Box` and `RegionBox`, and the channels built on them.
+
+use std::process::Command;
+
+fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
+    let dir = std::env::temp_dir().join(format!("ks_guard_places_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("t.ks");
+    std::fs::write(&ks_file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args([cmd, "--error-format=json"])
+        .arg(&ks_file)
+        .output()
+        .expect("run ksc");
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), text.replace("\r\n", "\n"))
+}
+
+const DROPPER: &str = r#"type D { n: i64, hits: Arc[AtomicI64] }
+impl Drop for D { fn drop(inout self) { let _ = self.hits.with_ref(fn(h) => h.fetch_add(self.n, Ordering.SeqCst)) } }
+"#;
+
+#[test]
+fn guards_and_boxes_give_places() {
+    let src = r#"type P { x: i64, xs: List[i64] }
+fn bump(inout x: i64) { x += 100 }
+fn size(p: P) -> usize { p.xs.len() }
+fn main() {
+    let io = BlockingIo.new()
+    let rw = RwLock.new(P(x: 1, xs: List.new()))
+    {
+        var w = rw.write()
+        w.value_mut().x += 1
+        w.value_mut().xs.push(7)
+        bump(&w.value_mut().x)
+        io.println(f"{w.value().x} {size(w.value())}".to_string().as_str())
+        w.set(P(x: 5, xs: List.new()))
+        w.value_mut().xs.push(8)
+    }
+    {
+        let a = rw.read()
+        let b = rw.read()
+        io.println(f"{a.value().x + b.value().x} {a.value().xs[0usize]} {b.read_with(fn(p: P) => p.x)}".to_string().as_str())
+    }
+    var b = Box.new(P(x: 1, xs: List.new()))
+    b.value_mut().xs.push(3)
+    b.value_mut().x = b.value().x + 41
+    var n = Box.new(Box.new(1))
+    n.value_mut().value_mut() += 1
+    io.println(f"{b.value().x} {b.value().xs.len()} {n.value().value()} {n.copy().get().get()}".to_string().as_str())
+    region r {
+        var p = r.alloc((1, 2))
+        p.value_mut().0 += 10
+        p.value_mut().1 = p.value().0 * 2
+        io.println(f"{p.value().0} {p.value().1} {p.get().1}".to_string().as_str())
+        p.set((7, 8))
+        io.println(f"{p.value().0}".to_string().as_str())
+    }
+}
+"#;
+    assert_eq!(ksc("api", "run", src), (true, "102 1\n10 8 5\n42 1 2 2\n11 22 22\n7\n".to_string()));
+}
+
+/// `set`, an overwriting assignment, `swap` and the box itself each drop a value once.
+#[test]
+fn replaced_values_are_dropped_once() {
+    let src = format!("{DROPPER}{}", r#"fn main() {
+    let hits = Arc.new(AtomicI64.new(0))
+    {
+        let mk = fn(n: i64) => D(n: n, hits: hits.clone())
+        var b = Box.new(mk(1))
+        b.set(mk(10))
+        b.value_mut() = mk(100)
+        let rw = RwLock.new(mk(1000))
+        var g = rw.write()
+        g.set(mk(10000))
+        g.value_mut() = mk(100000)
+        let old = g.swap(mk(1000000))
+    }
+    let total = hits.with_ref(fn(h) => h.load(Ordering.SeqCst))
+    BlockingIo.new().println(f"{total}".to_string().as_str())
+}
+"#);
+    assert_eq!(ksc("drops", "run", &src), (true, "1111111\n".to_string()));
+}
+
+#[test]
+fn misuse_is_rejected() {
+    let head = "type P { x: i64, s: String }\nfn main() {\n    let rw = RwLock.new(P(x: 1, s: \"a\".to_string()))\n";
+    for (tag, code, body) in [
+        ("read_guard_write", "E0008", "let g = rw.read()\n    g.value().x = 2"),
+        ("read_guard_mut", "E0004", "var g = rw.read()\n    g.value_mut().x = 2"),
+        ("let_guard_mut", "E0008", "let g = rw.write()\n    g.value_mut().x = 2"),
+        ("move_out", "E0011", "let g = rw.write()\n    let p = g.value()"),
+        ("view_after_unlock", "E0041", "var v = \"\"\n    {\n        let g = rw.read()\n        v = g.value().s.as_str()\n    }\n    let n = v.byte_len()"),
+        ("view_after_set", "E0041", "var b = Box.new(\"a\".to_string())\n    let v = b.value().as_str()\n    b.set(\"b\".to_string())\n    let n = v.byte_len()"),
+    ] {
+        let (ok, out) = ksc(tag, "check", &format!("{head}    {body}\n}}\n"));
+        assert!(!ok && out.contains(code), "`{tag}` wants {code}:\n{out}");
+    }
+}
+
+/// Many senders and receivers on a small buffer: every value arrives or is dropped, once.
+#[test]
+fn channels_deliver_each_value_once() {
+    let src = format!("{DROPPER}{}", r#"fn main() {
+    let io = BlockingIo.new()
+    let hits = Arc.new(AtomicI64.new(0))
+    let caps = [0usize, 1usize, 3usize]
+    for c in 0usize..3usize {
+        let cap = caps[c]
+        let (tx, rx) = channel[D](cap)
+        let got = AtomicI64.new(0)
+        thread_scope(fn(s) {
+            for t in 0..3 {
+                let tx1 = tx.clone()
+                let rx1 = rx.clone()
+                let h = hits.clone()
+                s.spawn(fn[move tx1, move h]() {
+                    for i in 0..2000 {
+                        match tx1.send(D(n: 1, hits: h.clone())) {
+                            Ok(_) => {}
+                            Err(_) => assert(false),
+                        }
+                    }
+                })
+                s.spawn(fn[move rx1]() {
+                    for i in 0..1900 {
+                        match rx1.recv() {
+                            Ok(d) => { let _ = got.fetch_add(d.n, Ordering.SeqCst) }
+                            Err(_) => assert(false),
+                        }
+                    }
+                })
+            }
+            s.spawn(fn() {
+                for i in 0..300 {
+                    match rx.recv() { Ok(d) => {}, Err(_) => assert(false) }
+                }
+            })
+        })
+        io.println(f"{got.load(Ordering.SeqCst)}".to_string().as_str())
+    }
+    {
+        let (tx, rx) = channel[D](0usize)
+        let _ = tx.send(D(n: 100000, hits: hits.clone()))
+        let _ = tx.send(D(n: 100000, hits: hits.clone()))
+        let gone = { let r2 = rx.clone()
+            r2.try_recv().is_ok() }
+        var t2 = tx.clone()
+        t2.close()
+        match tx.send(D(n: 1000000, hits: hits.clone())) {
+            Ok(_) => assert(false),
+            Err(e) => io.println("closed"),
+        }
+        io.println(f"{gone}".to_string().as_str())
+    }
+    let total = hits.with_ref(fn(h) => h.load(Ordering.SeqCst))
+    io.println(f"{total}".to_string().as_str())
+}
+"#);
+    let want = "5700\n5700\n5700\nclosed\ntrue\n1218000\n";
+    assert_eq!(ksc("channels", "run", &src), (true, want.to_string()));
+}

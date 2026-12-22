@@ -174,7 +174,7 @@ Parallel: `par_iter()` on `List`/`Slice` gives the same adapters, split across c
 | `thread_scope(fn(s: ThreadScope) { s.spawn(f) })` | scoped OS threads (may borrow `Sync` outer values) |
 | `task_group g { g.start(f) }` | structured fork-join on the shared work-stealing pool |
 | `Mutex[T]` (`new`, `lock`, `try_lock`, `into_inner`) | mutual exclusion; `MutexGuard[T]` (`value`, `value_mut`, `get`, `set`, `swap`, `read_with`, `with_mut`) |
-| `RwLock[T]` (`new`, `read`, `write`, `into_inner`) | reader-writer lock; `RwLockReadGuard[T]` / `RwLockWriteGuard[T]` |
+| `RwLock[T]` (`new`, `read`, `write`, `into_inner`) | reader-writer lock; `RwLockReadGuard[T]` (`value`, `get`, `read_with`) / `RwLockWriteGuard[T]` (same methods as `MutexGuard[T]`) |
 | `Condvar` (`new`, `wait[T](&guard)`, `notify_one`, `notify_all`) | sequence-counter futex condition variable |
 | `channel[T](cap) -> (Sender[T], Receiver[T])` | MPMC channel (`cap == 0` unbounded, `cap > 0` bounded) |
 | `Sender[T]` (`clone`, `send(move v) -> Result[(), SendError]`, `close`) | MPMC channel sender end |

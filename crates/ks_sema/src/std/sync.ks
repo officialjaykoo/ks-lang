@@ -170,8 +170,7 @@ impl[T] MutexGuard[T] {
     }
 
     pub fn set(inout self, move val: T) {
-        __ptr_drop_in_place[T](self.data, 0usize)
-        __ptr_write[T](self.data, 0usize, move val)
+        self.value_mut() = move val
     }
 
     pub fn swap(inout self, move val: T) -> T {
@@ -181,19 +180,13 @@ impl[T] MutexGuard[T] {
     }
 
     pub fn read_with[R](self, f: fn(T) -> R) -> R {
-        let val = __ptr_read[T](self.data, 0usize)
-        let res = f(val)
-        __mem_forget[T](move val)
-        res
+        f(self.value())
     }
 }
 
 impl[T: Copyable] MutexGuard[T] {
     pub fn get(self) -> T {
-        let val = __ptr_read[T](self.data, 0usize)
-        let out = val.copy()
-        __mem_forget[T](move val)
-        out
+        self.value().copy()
     }
 }
 
@@ -274,20 +267,18 @@ impl[T] Drop for RwLock[T] {
 }
 
 impl[T] RwLockReadGuard[T] {
+    pub fn value(self) -> let T {
+        __place_at[T](self.data, 0usize)
+    }
+
     pub fn read_with[R](self, f: fn(T) -> R) -> R {
-        let val = __ptr_read[T](self.data, 0usize)
-        let res = f(val)
-        __mem_forget[T](move val)
-        res
+        f(self.value())
     }
 }
 
 impl[T: Copyable] RwLockReadGuard[T] {
     pub fn get(self) -> T {
-        let val = __ptr_read[T](self.data, 0usize)
-        let out = val.copy()
-        __mem_forget[T](move val)
-        out
+        self.value().copy()
     }
 }
 
@@ -301,9 +292,16 @@ impl[T] Drop for RwLockReadGuard[T] {
 }
 
 impl[T] RwLockWriteGuard[T] {
+    pub fn value(self) -> let T {
+        __place_at[T](self.data, 0usize)
+    }
+
+    pub fn value_mut(inout self) -> inout T {
+        __place_at[T](self.data, 0usize)
+    }
+
     pub fn set(inout self, move val: T) {
-        __ptr_drop_in_place[T](self.data, 0usize)
-        __ptr_write[T](self.data, 0usize, move val)
+        self.value_mut() = move val
     }
 
     pub fn swap(inout self, move val: T) -> T {
@@ -313,19 +311,13 @@ impl[T] RwLockWriteGuard[T] {
     }
 
     pub fn read_with[R](self, f: fn(T) -> R) -> R {
-        let val = __ptr_read[T](self.data, 0usize)
-        let res = f(val)
-        __mem_forget[T](move val)
-        res
+        f(self.value())
     }
 }
 
 impl[T: Copyable] RwLockWriteGuard[T] {
     pub fn get(self) -> T {
-        let val = __ptr_read[T](self.data, 0usize)
-        let out = val.copy()
-        __mem_forget[T](move val)
-        out
+        self.value().copy()
     }
 }
 
@@ -747,48 +739,25 @@ pub fn channel[T](cap: usize) -> (Sender[T], Receiver[T]) {
 
 impl[T] Sender[T] {
     pub fn clone(self) -> Sender[T] {
-        let s = self.shared.clone()
-        s.with_ref(fn(sh) {
-            var g = sh.mu.lock()
-            var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
-            inner.senders += 1usize
-            __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-        })
-        Sender[T](shared: s, active: true)
+        var g = self.shared.__value().mu.lock()
+        g.value_mut().senders += 1usize
+        Sender[T](shared: self.shared.clone(), active: true)
     }
 
     pub fn send(self, move val: T) -> Result[(), SendError] {
-        let vp = Ptr[T].from_addr(__sync_addr_of[T](val))
-        let res = self.shared.with_ref(fn(sh) -> Result[(), SendError] {
-            var g = sh.mu.lock()
-            var disconnected = false
-            loop {
-                var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
-                if inner.closed || inner.receivers == 0usize {
-                    disconnected = true
-                    __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-                    break
-                }
-                if inner.max_cap > 0usize && inner.len >= inner.max_cap {
-                    __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-                    sh.not_full.wait[ChannelInner[T]](&g)
-                    continue
-                }
-                let item = __ptr_read[T](vp, 0usize)
-                inner.push_ring(move item)
-                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-                sh.not_empty.notify_one()
+        var g = self.shared.__value().mu.lock()
+        loop {
+            if g.value().closed || g.value().receivers == 0usize {
+                return Err(SendError.Disconnected)
+            }
+            if g.value().max_cap == 0usize || g.value().len < g.value().max_cap {
                 break
             }
-            if disconnected { Err(SendError.Disconnected) } else { Ok(()) }
-        })
-        match res {
-            Ok(_) => {
-                __mem_forget[T](move val)
-                Ok(())
-            }
-            Err(e) => Err(e),
+            self.shared.__value().not_full.wait[ChannelInner[T]](&g)
         }
+        g.value_mut().push_ring(move val)
+        self.shared.__value().not_empty.notify_one()
+        Ok(())
     }
 
     pub fn close(inout self) {
@@ -796,14 +765,10 @@ impl[T] Sender[T] {
             return
         }
         self.active = false
-        self.shared.with_ref(fn(sh) {
-            var g = sh.mu.lock()
-            var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
-            inner.closed = true
-            __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-            sh.not_empty.notify_all()
-            sh.not_full.notify_all()
-        })
+        var g = self.shared.__value().mu.lock()
+        g.value_mut().closed = true
+        self.shared.__value().not_empty.notify_all()
+        self.shared.__value().not_full.notify_all()
     }
 }
 
@@ -811,85 +776,53 @@ impl[T] Drop for Sender[T] {
     fn drop(inout self) {
         if self.active {
             self.active = false
-            self.shared.with_ref(fn(sh) {
-                var g = sh.mu.lock()
-                var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
-                if inner.senders > 0usize {
-                    inner.senders -= 1usize
-                }
-                if inner.senders == 0usize {
-                    inner.closed = true
-                }
-                let should_wake = inner.closed
-                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-                if should_wake {
-                    sh.not_empty.notify_all()
-                }
-            })
+            var g = self.shared.__value().mu.lock()
+            if g.value().senders > 0usize {
+                g.value_mut().senders -= 1usize
+            }
+            if g.value().senders == 0usize {
+                g.value_mut().closed = true
+            }
+            if g.value().closed {
+                self.shared.__value().not_empty.notify_all()
+            }
         }
     }
 }
 
 impl[T] Receiver[T] {
     pub fn clone(self) -> Receiver[T] {
-        let s = self.shared.clone()
-        s.with_ref(fn(sh) {
-            var g = sh.mu.lock()
-            var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
-            inner.receivers += 1usize
-            __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-        })
-        Receiver[T](shared: s, active: true)
+        var g = self.shared.__value().mu.lock()
+        g.value_mut().receivers += 1usize
+        Receiver[T](shared: self.shared.clone(), active: true)
     }
 
     pub fn recv(self) -> Result[T, RecvError] {
-        self.shared.with_ref(fn(sh) -> Result[T, RecvError] {
-            var g = sh.mu.lock()
-            var out: Option[T] = None
-            loop {
-                var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
-                if inner.len > 0usize {
-                    let elem = inner.pop_ring()
-                    let wake_sender = inner.max_cap > 0usize
-                    __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-                    if wake_sender {
-                        sh.not_full.notify_one()
-                    }
-                    out = Some(elem)
-                    break
-                }
-                if inner.closed || inner.senders == 0usize {
-                    __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-                    break
-                }
-                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-                sh.not_empty.wait[ChannelInner[T]](&g)
+        var g = self.shared.__value().mu.lock()
+        while g.value().len == 0usize {
+            if g.value().closed || g.value().senders == 0usize {
+                return Err(RecvError.Disconnected)
             }
-            match out {
-                Some(v) => Ok(v),
-                None => Err(RecvError.Disconnected),
-            }
-        })
+            self.shared.__value().not_empty.wait[ChannelInner[T]](&g)
+        }
+        let elem = g.value_mut().pop_ring()
+        if g.value().max_cap > 0usize {
+            self.shared.__value().not_full.notify_one()
+        }
+        Ok(elem)
     }
 
     pub fn try_recv(self) -> Result[T, TryRecvError] {
-        self.shared.with_ref(fn(sh) -> Result[T, TryRecvError] {
-            var g = sh.mu.lock()
-            var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
-            if inner.len > 0usize {
-                let elem = inner.pop_ring()
-                let wake_sender = inner.max_cap > 0usize
-                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-                if wake_sender {
-                    sh.not_full.notify_one()
-                }
-                Ok(elem)
-            } else {
-                let is_closed = inner.closed || inner.senders == 0usize
-                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-                if is_closed { Err(TryRecvError.Disconnected) } else { Err(TryRecvError.Empty) }
-            }
-        })
+        var g = self.shared.__value().mu.lock()
+        if g.value().len == 0usize {
+            let is_closed = g.value().closed || g.value().senders == 0usize
+            return if is_closed { Err(TryRecvError.Disconnected) } else { Err(TryRecvError.Empty) }
+        }
+        let elem = g.value_mut().pop_ring()
+        if g.value().max_cap > 0usize {
+            self.shared.__value().not_full.notify_one()
+        }
+        Ok(elem)
     }
 }
 
@@ -897,21 +830,16 @@ impl[T] Drop for Receiver[T] {
     fn drop(inout self) {
         if self.active {
             self.active = false
-            self.shared.with_ref(fn(sh) {
-                var g = sh.mu.lock()
-                var inner = __ptr_read[ChannelInner[T]](g.data, 0usize)
-                if inner.receivers > 0usize {
-                    inner.receivers -= 1usize
-                }
-                if inner.receivers == 0usize {
-                    inner.closed = true
-                }
-                let should_wake = inner.closed
-                __ptr_write[ChannelInner[T]](g.data, 0usize, move inner)
-                if should_wake {
-                    sh.not_full.notify_all()
-                }
-            })
+            var g = self.shared.__value().mu.lock()
+            if g.value().receivers > 0usize {
+                g.value_mut().receivers -= 1usize
+            }
+            if g.value().receivers == 0usize {
+                g.value_mut().closed = true
+            }
+            if g.value().closed {
+                self.shared.__value().not_full.notify_all()
+            }
         }
     }
 }
