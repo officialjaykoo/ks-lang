@@ -5,9 +5,6 @@ use ks_sema::{
 use ks_syntax::{BinOp, ParamConv, Span};
 
 use crate::ir::*;
-use crate::passes::bounds::{
-    collect_block_invalidations, collect_expr_invalidations, Invalidations,
-};
 
 use super::{
     block_has_cold_path, expr_has_cold_path, MirBuilder, MirCleanup, MirLowerError, MirScopeFrame,
@@ -345,7 +342,7 @@ impl<'a> MirBuilder<'a> {
                 if matches!(callee, HirCallee::Builtin(Builtin::Assert))
                     && let Some(HirArg::Value(cond_e)) = args.first()
                 {
-                    self.bounds_env.apply_cond_facts(cond_e, true, self.hir);
+                    self.bounds_env.apply_cond_facts(cond_e, true, self.body_cx());
                 }
                 if let (Some(dst), Some(tmp)) = (dest, ret_tmp_opt) {
                     self.mark_temp_live(tmp, expr.span);
@@ -1104,7 +1101,7 @@ impl<'a> MirBuilder<'a> {
 
         self.cur_bb = then_bb;
         self.bounds_env = pre_env.clone();
-        self.bounds_env.apply_cond_facts(cond, true, self.hir);
+        self.bounds_env.apply_cond_facts(cond, true, self.body_cx());
         let tv = self.lower_block(then_block)?;
         let then_terminated = self.is_terminated();
         if !then_terminated {
@@ -1122,7 +1119,7 @@ impl<'a> MirBuilder<'a> {
 
         self.cur_bb = else_bb;
         self.bounds_env = pre_env.clone();
-        self.bounds_env.apply_cond_facts(cond, false, self.hir);
+        self.bounds_env.apply_cond_facts(cond, false, self.body_cx());
         let else_terminated = if let Some(eb) = else_branch {
             let ev = self.lower_expr(eb)?;
             let term = self.is_terminated();
@@ -1148,20 +1145,19 @@ impl<'a> MirBuilder<'a> {
         self.cur_bb = merge_bb;
         self.bounds_env = pre_env;
         if !then_terminated {
-            let then_inv = collect_block_invalidations(then_block);
-            self.bounds_env.apply_invalidations(&then_inv);
+            let changes = self.body_cx().block_changes(then_block);
+            self.bounds_env.apply_changes(&changes);
         }
         if !else_terminated
             && let Some(eb) = else_branch
         {
-            let mut else_inv = Invalidations::default();
-            collect_expr_invalidations(eb, &mut else_inv);
-            self.bounds_env.apply_invalidations(&else_inv);
+            let changes = self.body_cx().expr_changes(eb);
+            self.bounds_env.apply_changes(&changes);
         }
         if then_terminated && !else_terminated {
-            self.bounds_env.apply_cond_facts(cond, false, self.hir);
+            self.bounds_env.apply_cond_facts(cond, false, self.body_cx());
         } else if else_terminated && !then_terminated {
-            self.bounds_env.apply_cond_facts(cond, true, self.hir);
+            self.bounds_env.apply_cond_facts(cond, true, self.body_cx());
         }
         if !merge_reachable {
             self.terminate(TerminatorKind::Unreachable, span);

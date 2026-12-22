@@ -339,3 +339,47 @@ fn main() {
         "expected llvm.memcpy in IR for List[u32].extend_from_slice"
     );
 }
+
+#[test]
+fn returned_views_and_split_at_mut_run() {
+    let out = run_ks(
+        "returned_views",
+        r#"
+type Word { text: Str, n: usize }
+fn front(xs: List[i64], n: usize) -> Slice[i64] { xs[0usize..n] }
+fn tail(a: Array[i64, 4]) -> Slice[i64] { a[2usize..4usize] }
+fn halves(xs: Slice[i64], at: usize) -> (Slice[i64], Slice[i64]) { (xs[..at], xs[at..]) }
+fn word(line: String, a: usize, b: usize) -> Word { Word(text: line.as_str()[a..b], n: b - a) }
+
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[i64].new()
+    for i in 0..8 { xs.push(i) }
+    let f = front(xs, 3usize)
+    let arr: Array[i64, 4] = [5, 6, 7, 8]
+    let t = tail(arr)
+    let (l, r) = halves(xs[..], 6usize)
+    let line = "hello world".to_string()
+    var words = List[Word].new()
+    words.push(word(line, 0usize, 5usize))
+    words.push(word(line, 6usize, 11usize))
+    io.println(f"{f.len()} {f[2usize]} {t[0usize]} {t[1usize]} {l.len()} {r[1usize]} {words[1usize].text} {words[0usize].n}".to_string().as_str())
+
+    let (a, b) = xs.as_slice_mut().split_at_mut(4usize)
+    par for i in 0usize..4usize { a[i] = b[i] * 10 }
+    b[0usize] = a[3usize]
+    let (c, d) = b.split_at_mut(4usize)
+    io.println(f"{xs[0usize]} {xs[3usize]} {xs[4usize]} {xs[7usize]}".to_string().as_str())
+}
+"#,
+    );
+    assert_eq!(out, "3 2 7 8 6 7 world 5\n40 70 70 7");
+}
+
+#[test]
+fn split_at_mut_aborts_past_the_end() {
+    build_and_expect_trap(
+        "split_at_mut_abort",
+        "fn main() {\n    var xs = List[i64].filled(2usize, 1)\n    let (a, b) = xs.as_slice_mut().split_at_mut(3usize)\n    a[0usize] = 1\n}\n",
+    );
+}

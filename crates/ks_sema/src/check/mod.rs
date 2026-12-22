@@ -18,7 +18,6 @@ mod soa;
 mod stmts;
 mod traits;
 mod vec_for;
-mod views;
 
 use std::collections::{HashMap, HashSet};
 
@@ -190,11 +189,6 @@ struct FnChecker<'a, 'm> {
     local_region_taint: Vec<usize>,
     scopes: Vec<HashMap<String, usize>>,
     capture_map: HashMap<String, closures::CaptureBinding>,
-    /// `closure_id -> values it captures by reference`, for closures visible in this function.
-    /// Closure types are unique per literal, so the type alone identifies the captures.
-    closure_ref_captures: HashMap<usize, Vec<moves::RefCapture>>,
-    /// Values that a local holding a view (slice, iterator, `Str`) borrows from.
-    view_roots: HashMap<moves::CaptureRoot, Vec<moves::CaptureRoot>>,
     /// Keeps local ids of nested bodies apart in `CaptureRoot`: 0 for a function,
     /// `PAR_KERNEL_BODY` for a `par for` kernel, `closure_id + 1` for a closure.
     body_id: usize,

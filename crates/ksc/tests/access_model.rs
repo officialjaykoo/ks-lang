@@ -480,3 +480,111 @@ fn with(s: ThreadScope, f: fn(ThreadScope)) { f(s) }
         }
     }
 }
+
+/// Views that leave a function, sit in a struct or a tuple, or come out of a guard.
+#[test]
+fn returned_and_stored_views() {
+    const HELPERS: &str = r#"
+type P { name: Str, n: i64 }
+type W { xs: List[i64] }
+impl W {
+    fn all(self) -> Slice[i64] { self.xs[..] }
+    fn merge(inout self, b: W) { self.xs.push(b.xs[0usize]) }
+}
+fn front(xs: List[i64]) -> Slice[i64] { xs[0usize..2usize] }
+fn grow(inout xs: List[i64]) -> Slice[i64] {
+    xs.push(1)
+    xs[..]
+}
+fn parts(xs: List[i64]) -> (Slice[i64], Slice[i64]) { (xs[0usize..1usize], xs[1usize..2usize]) }
+fn person(s: String) -> P { P(name: s.as_str(), n: 1) }
+fn both(a: SliceMut[i64], b: SliceMut[i64]) { a[0usize] = b[0usize] }
+fn reset(inout s: String, g: fn() -> usize) -> usize {
+    s = "x".to_string()
+    g()
+}
+fn take(a: List[i64], move b: List[i64]) {}
+fn put(a: SliceMut[P], s: Str) { a[0usize].name = s }
+fn people() -> List[P] {
+    var ps = List[P].new()
+    ps.push(P(name: "a", n: 1))
+    ps
+}
+"#;
+    let cases = [
+        ("slice of a `let` parameter", "E0041",
+            "var xs = list()\nlet s = front(xs)\nxs.push(1)\nlet _ = sum(s)",
+            "var xs = list()\nlet s = front(xs)\nlet _ = sum(s)\nxs.push(1)"),
+        ("slice of an `inout` parameter", "E0041",
+            "var xs = list()\nlet s = grow(&xs)\nxs.push(1)\nlet _ = sum(s)",
+            "var xs = list()\nlet s = grow(&xs)\nlet _ = sum(s)\nxs.push(1)"),
+        ("slice from a method", "E0041",
+            "var w = W(xs: list())\nlet s = w.all()\nw.xs.push(1)\nlet _ = sum(s)",
+            "var w = W(xs: list())\nlet s = w.all()\nlet _ = sum(s)\nw.xs.push(1)"),
+        ("tuple of slices", "E0041",
+            "var xs = list()\nlet (a, b) = parts(xs)\nxs.push(1)\nlet _ = sum(b)",
+            "var xs = list()\nlet (a, b) = parts(xs)\nlet _ = sum(a) + sum(b)\nxs.push(1)"),
+        ("struct that holds a `Str`", "E0041",
+            "var t = text()\nlet p = person(t)\nt = text()\nassert(p.name.is_empty())",
+            "var t = text()\nlet p = person(t)\nassert(!p.name.is_empty())\nt = text()"),
+        ("view out of a guard", "E0041",
+            "let m = Mutex.new(text())\nvar g = m.lock()\nlet s = g.read_with(fn(t: String) -> Str { t.as_str() })\ng.set(text())\nassert(s.is_empty())",
+            "let m = Mutex.new(text())\nvar g = m.lock()\nlet s = g.read_with(fn(t: String) -> Str { t.as_str() })\nassert(!s.is_empty())\ng.set(text())"),
+        ("halves and their list", "E0041",
+            "var xs = list()\nlet (a, b) = xs.as_slice_mut().split_at_mut(2usize)\nxs.push(1)\na[0usize] = 1",
+            "var xs = list()\nlet (a, b) = xs.as_slice_mut().split_at_mut(2usize)\nboth(a, b)\nb[0usize] = 2\na[0usize] = 1\nxs.push(1)"),
+        ("half and a part of it", "E0041",
+            "var xs = list()\nlet (a, b) = xs.as_slice_mut().split_at_mut(2usize)\nboth(a, a[0usize..1usize])",
+            "var xs = list()\nlet (a, b) = xs.as_slice_mut().split_at_mut(2usize)\nboth(a, b[0usize..1usize])"),
+        ("view stored by an in-place access", "E0041",
+            "var t = text()\nvar rc = Rc.new(P(name: \"a\", n: 1))\nrc.make_mut(fn(inout p) { p.name = t.as_str() })\nt = text()\nassert(rc.with_ref(fn(p) => p.name.is_empty()))",
+            "var t = text()\nvar rc = Rc.new(P(name: \"a\", n: 1))\nrc.make_mut(fn(inout p) { p.name = t.as_str() })\nassert(rc.with_ref(fn(p) => !p.name.is_empty()))\nt = text()"),
+        ("view stored in a region box", "E0041",
+            "var t = text()\nregion r {\n    var b = r.alloc(P(name: \"a\", n: 1))\n    b.with_mut(fn(inout p) { p.name = t.as_str() })\n    t = text()\n    assert(b.with_ref(fn(p) => p.name.is_empty()))\n}",
+            "var t = text()\nregion r {\n    var b = r.alloc(P(name: \"a\", n: 1))\n    b.with_mut(fn(inout p) { p.name = t.as_str() })\n    assert(b.with_ref(fn(p) => !p.name.is_empty()))\n    t = text()\n}"),
+        ("view stored through a `SliceMut`", "E0041",
+            "var t = text()\nvar ps = people()\nlet a = ps.as_slice_mut()\na[0usize].name = t.as_str()\nt = text()\nassert(ps[0usize].name.is_empty())",
+            "var t = text()\nvar ps = people()\nlet a = ps.as_slice_mut()\na[0usize].name = t.as_str()\nassert(!ps[0usize].name.is_empty())\nt = text()"),
+        ("view stored by a callee through a `SliceMut`", "E0041",
+            "var t = text()\nvar ps = people()\nput(ps.as_slice_mut(), t.as_str())\nt = text()\nassert(ps[0usize].name.is_empty())",
+            "var t = text()\nvar ps = people()\nput(ps.as_slice_mut(), t.as_str())\nassert(!ps[0usize].name.is_empty())\nt = text()"),
+        ("closure that captured a struct with a view", "E0010",
+            "var t = text()\nlet p = person(t)\nlet _ = reset(&t, fn() -> usize { p.name.byte_len() })",
+            "var t = text()\nlet u = text()\nlet p = person(u)\nlet _ = reset(&t, fn() -> usize { p.name.byte_len() })"),
+        ("owned values that overlap", "E0010",
+            "var w = W(xs: list())\nw.merge(w)",
+            "var w = W(xs: list())\nlet v = W(xs: list())\nw.merge(v)"),
+        ("owned value read and moved", "E0041",
+            "let xs = list()\ntake(xs, move xs)",
+            "let xs = list()\nlet ys = list()\ntake(xs, move ys)"),
+        ("loop over a list that a closure clears", "E0041",
+            "var ts = List[String].new()\nlet f = fn[&ts]() { ts.clear() }\nfor t in ts { f() }",
+            "var ts = List[String].new()\nvar n = 0usize\nlet f = fn[&n]() { n += ts.len() }\nfor t in ts { f() }"),
+        ("boxed closure that captured a `Str`", "E0026",
+            "let t = text()\nlet s = t.as_str()\nlet f: Box[fn() -> usize] = Box.new(fn[move s]() -> usize { s.byte_len() })",
+            "let t = text()\nlet f: Box[fn() -> usize] = Box.new(fn[move t]() -> usize { t.byte_len() })"),
+    ];
+    let program = |body: &str| format!("{HELPERS}fn main() {{\n{body}\n}}");
+    let mut wrong = Vec::new();
+    for (name, code, reject, accept) in cases {
+        match check(&program(reject)) {
+            Err((c, _)) if c == code => {}
+            other => wrong.push(format!("`{name}`: expected {code}, got {other:?}")),
+        }
+        if let Err(e) = check(&program(accept)) {
+            wrong.push(format!("`{name}`: the accepted twin must compile, got {e:?}"));
+        }
+    }
+    for (name, src) in [
+        ("move parameter", "fn bad(move xs: List[i64]) -> Slice[i64] { xs[..] }"),
+        ("local in a tuple", "fn bad() -> (Slice[i64], i64) { let xs = list()\n(xs[..], 1) }"),
+        ("local in a struct", "type P { s: Str }\nfn bad() -> P { let t = text()\nP(s: t.as_str()) }"),
+        ("mutable view", "fn bad(inout xs: List[i64]) -> SliceMut[i64] { xs.as_slice_mut() }"),
+    ] {
+        match check(&format!("{src}\nfn main() {{}}")) {
+            Err((c, _)) if c == "E0024" => {}
+            other => wrong.push(format!("return of a `{name}`: expected E0024, got {other:?}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

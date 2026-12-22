@@ -10,11 +10,15 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ks_sema::access::{
+    block_access_list, expr_access_list, AccessCx, AccessKind, AccessOp, Base, CaptureSource, Path,
+    Step, Val,
+};
 use ks_sema::{
-    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirModule, HirPattern, HirPlace,
+    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirLocal, HirModule, HirPlace,
     HirPlaceKind, HirStmt, Ty,
 };
-use ks_syntax::{BinOp, UnaryOp};
+use ks_syntax::{BinOp, ParamConv, UnaryOp};
 
 /// Maximum HIR node count (statements + expressions) in an outermost `for` loop nest
 /// eligible for RyuJIT-style loop cloning, capping code growth from fast + slow copies.
@@ -117,48 +121,136 @@ impl ContainerKey {
     }
 }
 
-/// Conservative summary of locals mutated and containers potentially resized/reassigned
-/// inside a block or expression.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct Invalidations {
-    pub(crate) mutated_locals: HashSet<usize>,
-    pub(crate) assigned_locals: HashSet<usize>,
-    pub(crate) resized_containers: HashSet<ContainerKey>,
-    /// Locals whose address a closure captures by `&`, plus borrow bindings into them.
-    ref_captured: HashSet<usize>,
-    /// `(local, root of the borrowed place)` for each `BindBorrow`, in source order.
-    borrow_roots: Vec<(usize, usize)>,
+/// The function a bounds proof is about.
+#[derive(Clone, Copy)]
+pub(crate) struct BodyCx<'a> {
+    pub(crate) hir: &'a HirModule,
+    pub(crate) locals: &'a [HirLocal],
 }
 
-impl Invalidations {
-    pub(crate) fn is_container_invalidated(&self, key: &ContainerKey) -> bool {
-        if self.mutated_locals.contains(&key.root_local()) {
-            return true;
-        }
-        self.resized_containers
-            .iter()
-            .any(|r| key.has_prefix(r) || r.has_prefix(key))
+impl BodyCx<'_> {
+    pub(crate) fn block_changes(self, block: &HirBlock) -> Changes {
+        self.changes(|cx| block_access_list(cx, self.locals, block))
     }
 
-    pub(crate) fn merge(&mut self, other: Invalidations) {
-        self.mutated_locals.extend(other.mutated_locals);
-        self.assigned_locals.extend(other.assigned_locals);
-        self.resized_containers.extend(other.resized_containers);
+    pub(crate) fn expr_changes(self, expr: &HirExpr) -> Changes {
+        self.changes(|cx| expr_access_list(cx, self.locals, expr))
+    }
+
+    fn changes(self, list: impl FnOnce(&AccessCx<'_>) -> Vec<AccessOp>) -> Changes {
+        // Only changes matter here, so what decides how views are lent can stay coarse.
+        let ops = list(&AccessCx {
+            enums: &self.hir.enums,
+            is_copy: &|t| !t.is_aggregate(),
+            param_conv: &|_, _| ParamConv::Let,
+            is_exclusive: &|_| false,
+            is_direct: &|_| false,
+            is_std: &|_| false,
+            clears: &|_| false,
+            reads_len: &|_| false,
+        });
+        let mut changes = Changes::default();
+        changes.collect(&ops);
+        changes
+    }
+}
+
+/// What a block or expression may change, read from its access list.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Changes {
+    /// Locals that get a new value, including locals declared inside.
+    locals: HashSet<usize>,
+    /// The part of `locals` that is written after its declaration.
+    assigned: HashSet<usize>,
+    /// Containers that may be replaced or resized.
+    containers: HashSet<ContainerKey>,
+    /// Locals that a closure may change through a `&` capture, and pointers into them.
+    ref_captured: HashSet<usize>,
+    /// The locals that a pointer value points into.
+    pointers: HashMap<Val, Vec<usize>>,
+}
+
+impl Changes {
+    pub(crate) fn merge(&mut self, other: Changes) {
+        self.locals.extend(other.locals);
+        self.assigned.extend(other.assigned);
+        self.containers.extend(other.containers);
         self.ref_captured.extend(other.ref_captured);
-        self.borrow_roots.extend(other.borrow_roots);
     }
 
-    fn record_place_mutation(&mut self, place: &HirPlace) {
-        if place_contains_index(place) {
+    fn is_empty(&self) -> bool {
+        self.locals.is_empty() && self.containers.is_empty()
+    }
+
+    fn may_resize(&self, key: &ContainerKey) -> bool {
+        self.locals.contains(&key.root_local())
+            || self.containers.iter().any(|r| key.has_prefix(r) || r.has_prefix(key))
+    }
+
+    fn collect(&mut self, ops: &[AccessOp]) {
+        for op in ops {
+            match op {
+                AccessOp::Access { kind, path, .. } if *kind != AccessKind::Read => {
+                    self.change(path);
+                }
+                AccessOp::Borrow { path: Path { base: Base::Local(id), .. }, out, .. } => {
+                    self.pointers.insert(*out, vec![*id]);
+                }
+                AccessOp::Derive { out, from, .. } => {
+                    let into: Vec<usize> =
+                        from.iter().filter_map(|v| self.pointers.get(v)).flatten().copied().collect();
+                    if !into.is_empty() {
+                        self.pointers.entry(*out).or_default().extend(into);
+                    }
+                }
+                AccessOp::Bind { local, val, by_ref } => {
+                    self.locals.insert(*local);
+                    let into = self.pointers.get(val).into_iter().flatten();
+                    if *by_ref && into.into_iter().any(|id| self.ref_captured.contains(id)) {
+                        self.ref_captured.insert(*local);
+                    }
+                }
+                AccessOp::Closure { captures, .. } => {
+                    for c in captures {
+                        if let CaptureSource::Ref { path, mutable: true } = c
+                            && let Base::Local(id) = path.base
+                        {
+                            self.ref_captured.insert(id);
+                            self.change(&Path { base: path.base, steps: Vec::new() });
+                        }
+                    }
+                }
+                AccessOp::Call { args, .. } | AccessOp::ParFor { captures: args, .. } => {
+                    args.iter().filter_map(|a| a.place.as_ref()).for_each(|p| self.change(p));
+                }
+                AccessOp::Branch(arms) => arms.iter().for_each(|a| self.collect(a)),
+                AccessOp::Loop(body) => self.collect(body),
+                _ => {}
+            }
+        }
+    }
+
+    /// `path` is written. Writing an element changes no length that is tracked.
+    fn change(&mut self, path: &Path) {
+        let Base::Local(id) = path.base else {
+            return;
+        };
+        if path.steps.iter().any(|s| matches!(s, Step::Index(_))) {
             return;
         }
-        if let HirPlaceKind::Local(id) = place.kind {
-            self.mutated_locals.insert(id);
-            self.assigned_locals.insert(id);
-            self.resized_containers.insert(ContainerKey::Local(id));
-        } else if let Some(ckey) = ContainerKey::from_place(place) {
-            self.resized_containers.insert(ckey);
+        if path.steps.is_empty() {
+            self.locals.insert(id);
+            self.assigned.insert(id);
         }
+        let mut key = ContainerKey::Local(id);
+        for step in &path.steps {
+            // Other steps are not tracked, so whatever is tracked around them counts as changed.
+            let Step::Field(f) = step else {
+                break;
+            };
+            key = ContainerKey::Field(Box::new(key), *f);
+        }
+        self.containers.insert(key);
     }
 }
 
@@ -172,49 +264,6 @@ fn place_contains_index(place: &HirPlace) -> bool {
     }
 }
 
-fn place_root_local(place: &HirPlace) -> usize {
-    match &place.kind {
-        HirPlaceKind::Local(id) => *id,
-        HirPlaceKind::Field { base, .. }
-        | HirPlaceKind::TupleIndex { base, .. }
-        | HirPlaceKind::Index { base, .. }
-        | HirPlaceKind::DerefCapture(base) => place_root_local(base),
-    }
-}
-
-/// Locals of a function that a closure may mutate through a `&` capture. The closure can be
-/// stored, passed on or boxed, so any later call may run it: no fact about these locals is
-/// ever recorded.
-fn collect_untracked_locals(body: &HirBlock) -> HashSet<usize> {
-    let inv = collect_block_invalidations(body);
-    let mut out = inv.ref_captured;
-    // A borrow binding is declared after the local it borrows, so one pass in order suffices.
-    for (local, root) in inv.borrow_roots {
-        if out.contains(&root) {
-            out.insert(local);
-        }
-    }
-    out
-}
-
-fn collect_pattern_locals(pat: &HirPattern, out: &mut HashSet<usize>) {
-    match pat {
-        HirPattern::Bind(id) => {
-            out.insert(*id);
-        }
-        HirPattern::Variant { bindings, .. } => out.extend(bindings.iter().flatten()),
-        HirPattern::Tuple(subs) => {
-            for sub in subs {
-                collect_pattern_locals(sub, out);
-            }
-        }
-        HirPattern::Wildcard
-        | HirPattern::BoolLit(_)
-        | HirPattern::IntLit(_)
-        | HirPattern::CharLit(_) => {}
-    }
-}
-
 /// Flow-sensitive set of proven bounds at the current lowering point.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct BoundsEnv {
@@ -223,14 +272,15 @@ pub(crate) struct BoundsEnv {
     len_lt: HashSet<(usize, ContainerKey)>,
     len_le: HashSet<(usize, ContainerKey)>,
     versioned_exprs: HashSet<(ContainerKey, usize)>,
-    /// See [`collect_untracked_locals`].
+    /// Locals that a closure may change through a `&` capture. The closure can be stored, passed
+    /// on or boxed, so any later call may run it: nothing is ever recorded about them.
     untracked: HashSet<usize>,
 }
 
 impl BoundsEnv {
-    pub(crate) fn for_fn_body(body: &HirBlock) -> Self {
+    pub(crate) fn for_fn_body(cx: BodyCx<'_>, body: &HirBlock) -> Self {
         Self {
-            untracked: collect_untracked_locals(body),
+            untracked: cx.block_changes(body).ref_captured,
             ..Self::default()
         }
     }
@@ -302,11 +352,11 @@ impl BoundsEnv {
             .retain(|(c, _)| !c.has_prefix(key) && !key.has_prefix(c));
     }
 
-    pub(crate) fn apply_invalidations(&mut self, inv: &Invalidations) {
-        for &id in &inv.mutated_locals {
+    pub(crate) fn apply_changes(&mut self, changes: &Changes) {
+        for &id in &changes.locals {
             self.invalidate_local(id);
         }
-        for c in &inv.resized_containers {
+        for c in &changes.containers {
             self.invalidate_container(c);
         }
     }
@@ -326,13 +376,13 @@ impl BoundsEnv {
         &mut self,
         local_id: usize,
         value: &HirExpr,
-        hir: &HirModule,
+        cx: BodyCx<'_>,
     ) {
         self.invalidate_local(local_id);
         if value.ty != Ty::Usize {
             return;
         }
-        if let Some(ckey) = extract_container_len(value, hir) {
+        if let Some(ckey) = extract_container_len(value, cx.hir) {
             self.add_len_le(local_id, ckey);
             return;
         }
@@ -381,8 +431,8 @@ impl BoundsEnv {
         var_local: usize,
         start: &HirExpr,
         end: &HirExpr,
-        body_inv: &Invalidations,
-        hir: &HirModule,
+        body_changes: &Changes,
+        cx: BodyCx<'_>,
     ) {
         let start_nonneg =
             start.ty == Ty::Usize || matches!(start.kind, HirExprKind::IntLit(n) if n >= 0);
@@ -398,8 +448,8 @@ impl BoundsEnv {
             }
             _ => {}
         }
-        if let Some(ckey) = extract_container_len(end, hir)
-            && !body_inv.is_container_invalidated(&ckey)
+        if let Some(ckey) = extract_container_len(end, cx.hir)
+            && !body_changes.may_resize(&ckey)
         {
             self.add_len_lt(var_local, ckey);
         }
@@ -413,7 +463,7 @@ impl BoundsEnv {
             let bounded_cs: Vec<ContainerKey> = self
                 .len_le
                 .iter()
-                .filter(|(v, c)| *v == b_id && !body_inv.is_container_invalidated(c))
+                .filter(|(v, c)| *v == b_id && !body_changes.may_resize(c))
                 .map(|(_, c)| c.clone())
                 .collect();
             for c in bounded_cs {
@@ -422,38 +472,32 @@ impl BoundsEnv {
         }
     }
 
-    pub(crate) fn apply_cond_facts(&mut self, cond: &HirExpr, truth: bool, hir: &HirModule) {
+    pub(crate) fn apply_cond_facts(&mut self, cond: &HirExpr, truth: bool, cx: BodyCx<'_>) {
         match &cond.kind {
             HirExprKind::Unary {
                 op: UnaryOp::Not,
                 expr,
-            } => self.apply_cond_facts(expr, !truth, hir),
+            } => self.apply_cond_facts(expr, !truth, cx),
             HirExprKind::Binary {
                 op: BinOp::And,
                 lhs,
                 rhs,
             } if truth => {
-                self.apply_cond_facts(lhs, true, hir);
-                let mut rhs_inv = Invalidations::default();
-                collect_expr_invalidations(rhs, &mut rhs_inv);
-                self.apply_invalidations(&rhs_inv);
-                self.apply_cond_facts(rhs, true, hir);
+                self.apply_cond_facts(lhs, true, cx);
+                self.apply_changes(&cx.expr_changes(rhs));
+                self.apply_cond_facts(rhs, true, cx);
             }
             HirExprKind::Binary {
                 op: BinOp::Or,
                 lhs,
                 rhs,
             } if !truth => {
-                self.apply_cond_facts(lhs, false, hir);
-                let mut rhs_inv = Invalidations::default();
-                collect_expr_invalidations(rhs, &mut rhs_inv);
-                self.apply_invalidations(&rhs_inv);
-                self.apply_cond_facts(rhs, false, hir);
+                self.apply_cond_facts(lhs, false, cx);
+                self.apply_changes(&cx.expr_changes(rhs));
+                self.apply_cond_facts(rhs, false, cx);
             }
             HirExprKind::Binary { op, lhs, rhs } => {
-                let mut rhs_inv = Invalidations::default();
-                collect_expr_invalidations(rhs, &mut rhs_inv);
-                if !rhs_inv.mutated_locals.is_empty() || !rhs_inv.resized_containers.is_empty() {
+                if !cx.expr_changes(rhs).is_empty() {
                     return;
                 }
                 let effective_op = if truth {
@@ -470,13 +514,13 @@ impl BoundsEnv {
                     }
                 };
                 match effective_op {
-                    BinOp::Lt => self.record_lt_fact(lhs, rhs, hir),
-                    BinOp::Le => self.record_le_fact(lhs, rhs, hir),
-                    BinOp::Gt => self.record_lt_fact(rhs, lhs, hir),
-                    BinOp::Ge => self.record_le_fact(rhs, lhs, hir),
+                    BinOp::Lt => self.record_lt_fact(lhs, rhs, cx),
+                    BinOp::Le => self.record_le_fact(lhs, rhs, cx),
+                    BinOp::Gt => self.record_lt_fact(rhs, lhs, cx),
+                    BinOp::Ge => self.record_le_fact(rhs, lhs, cx),
                     BinOp::Eq => {
-                        self.record_le_fact(lhs, rhs, hir);
-                        self.record_le_fact(rhs, lhs, hir);
+                        self.record_le_fact(lhs, rhs, cx);
+                        self.record_le_fact(rhs, lhs, cx);
                     }
                     _ => {}
                 }
@@ -485,14 +529,14 @@ impl BoundsEnv {
         }
     }
 
-    fn record_lt_fact(&mut self, lhs: &HirExpr, rhs: &HirExpr, hir: &HirModule) {
+    fn record_lt_fact(&mut self, lhs: &HirExpr, rhs: &HirExpr, cx: BodyCx<'_>) {
         let Some(lhs_id) = extract_usize_local(lhs) else {
             return;
         };
         if let Some(n) = extract_usize_const(rhs) {
             self.add_const_lt(lhs_id, n);
         }
-        if let Some(ckey) = extract_container_len(rhs, hir) {
+        if let Some(ckey) = extract_container_len(rhs, cx.hir) {
             self.add_len_lt(lhs_id, ckey);
         }
         if let Some(rhs_id) = extract_usize_local(rhs) {
@@ -514,14 +558,14 @@ impl BoundsEnv {
         }
     }
 
-    fn record_le_fact(&mut self, lhs: &HirExpr, rhs: &HirExpr, hir: &HirModule) {
+    fn record_le_fact(&mut self, lhs: &HirExpr, rhs: &HirExpr, cx: BodyCx<'_>) {
         let Some(lhs_id) = extract_usize_local(lhs) else {
             return;
         };
         if let Some(n) = extract_usize_const(rhs) {
             self.add_const_le(lhs_id, n);
         }
-        if let Some(ckey) = extract_container_len(rhs, hir) {
+        if let Some(ckey) = extract_container_len(rhs, cx.hir) {
             self.add_len_le(lhs_id, ckey);
         }
         if let Some(rhs_id) = extract_usize_local(rhs) {
@@ -640,275 +684,6 @@ pub(crate) fn extract_container_len(expr: &HirExpr, hir: &HirModule) -> Option<C
     }
 }
 
-pub(crate) fn collect_block_invalidations(block: &HirBlock) -> Invalidations {
-    let mut inv = Invalidations::default();
-    for stmt in &block.stmts {
-        collect_stmt_invalidations(stmt, &mut inv);
-    }
-    if let Some(tail) = &block.tail {
-        collect_expr_invalidations(tail, &mut inv);
-    }
-    inv
-}
-
-fn collect_stmt_invalidations(stmt: &HirStmt, inv: &mut Invalidations) {
-    match stmt {
-        HirStmt::Let { local_id, value } => {
-            collect_expr_invalidations(value, inv);
-            inv.mutated_locals.insert(*local_id);
-        }
-        HirStmt::BindBorrow { local_id, place } => {
-            collect_place_expr_invalidations(place, inv);
-            inv.mutated_locals.insert(*local_id);
-            inv.assigned_locals.insert(*local_id);
-            inv.borrow_roots.push((*local_id, place_root_local(place)));
-        }
-        HirStmt::Assign { target, value, .. } => {
-            collect_place_expr_invalidations(target, inv);
-            collect_expr_invalidations(value, inv);
-            inv.record_place_mutation(target);
-        }
-        HirStmt::For {
-            var_local,
-            start,
-            end,
-            body,
-        } => {
-            collect_expr_invalidations(start, inv);
-            collect_expr_invalidations(end, inv);
-            inv.mutated_locals.insert(*var_local);
-            inv.merge(collect_block_invalidations(body));
-        }
-        HirStmt::While { cond, body } => {
-            collect_expr_invalidations(cond, inv);
-            inv.merge(collect_block_invalidations(body));
-        }
-        HirStmt::Loop { body } | HirStmt::Defer(body) | HirStmt::ErrDefer(body) => {
-            inv.merge(collect_block_invalidations(body));
-        }
-        HirStmt::Expr(e) => collect_expr_invalidations(e, inv),
-    }
-}
-
-fn collect_place_expr_invalidations(place: &HirPlace, inv: &mut Invalidations) {
-    match &place.kind {
-        HirPlaceKind::Local(_) => {}
-        HirPlaceKind::Field { base, .. }
-        | HirPlaceKind::TupleIndex { base, .. }
-        | HirPlaceKind::DerefCapture(base) => collect_place_expr_invalidations(base, inv),
-        HirPlaceKind::Index { base, index } => {
-            collect_place_expr_invalidations(base, inv);
-            collect_expr_invalidations(index, inv);
-        }
-    }
-}
-
-pub(crate) fn collect_expr_invalidations(expr: &HirExpr, inv: &mut Invalidations) {
-    match &expr.kind {
-        HirExprKind::IntLit(_)
-        | HirExprKind::U8Lit(_)
-        | HirExprKind::UsizeLit(_)
-        | HirExprKind::IntVal(_)
-        | HirExprKind::FloatLit(_)
-        | HirExprKind::BoolLit(_)
-        | HirExprKind::CharLit(_)
-        | HirExprKind::StrLit(_)
-        | HirExprKind::UnitLit
-        | HirExprKind::FnItemLit(_)
-        | HirExprKind::CFnPtr(_)
-        | HirExprKind::Break { .. }
-        | HirExprKind::Continue { .. } => {}
-        HirExprKind::Place(p) | HirExprKind::MoveField(p) => {
-            collect_place_expr_invalidations(p, inv)
-        }
-        HirExprKind::MoveLocal(id) | HirExprKind::AddrOfLocal(id) => {
-            inv.mutated_locals.insert(*id);
-            inv.assigned_locals.insert(*id);
-            inv.resized_containers.insert(ContainerKey::Local(*id));
-        }
-        HirExprKind::ClosureLit { fields, .. } => {
-            for f in fields {
-                if let Ty::CapturePtr { mutable: true, .. } = f.ty {
-                    match &f.kind {
-                        HirExprKind::AddrOfLocal(id) => {
-                            inv.ref_captured.insert(*id);
-                        }
-                        // Re-capture of an enclosing closure's own `&` capture.
-                        HirExprKind::Place(p) => {
-                            inv.ref_captured.insert(place_root_local(p));
-                        }
-                        _ => {}
-                    }
-                }
-                collect_expr_invalidations(f, inv);
-            }
-        }
-        HirExprKind::ArrayLit(fields)
-        | HirExprKind::TupleLit(fields)
-        | HirExprKind::StructLit { fields, .. }
-        | HirExprKind::EnumLit { fields, .. } => {
-            for f in fields {
-                collect_expr_invalidations(f, inv);
-            }
-        }
-        HirExprKind::BoxClosure { closure_expr, .. }
-        | HirExprKind::ThreadSpawn { closure_expr, .. } => {
-            collect_expr_invalidations(closure_expr, inv);
-        }
-        HirExprKind::CallBoxedFn { callee, args } => {
-            collect_expr_invalidations(callee, inv);
-            for a in args {
-                collect_expr_invalidations(a, inv);
-            }
-        }
-        HirExprKind::ScopeSpawn {
-            scope_expr,
-            closure_expr,
-            ..
-        } => {
-            collect_expr_invalidations(scope_expr, inv);
-            collect_expr_invalidations(closure_expr, inv);
-        }
-        HirExprKind::TaskGroupSpawn {
-            group_expr,
-            closure_expr,
-            ..
-        } => {
-            collect_expr_invalidations(group_expr, inv);
-            collect_expr_invalidations(closure_expr, inv);
-        }
-        HirExprKind::GuardWithMut {
-            guard_expr,
-            closure_expr,
-            ..
-        } => {
-            collect_expr_invalidations(guard_expr, inv);
-            collect_expr_invalidations(closure_expr, inv);
-        }
-        HirExprKind::RcAccess {
-            rc_expr,
-            closure_expr,
-            ..
-        } => {
-            collect_expr_invalidations(rc_expr, inv);
-            collect_expr_invalidations(closure_expr, inv);
-        }
-        HirExprKind::AddrAccess {
-            addr_expr,
-            closure_expr,
-            ..
-        } => {
-            collect_expr_invalidations(addr_expr, inv);
-            collect_expr_invalidations(closure_expr, inv);
-        }
-        HirExprKind::ParFor {
-            start,
-            end,
-            grain,
-            env_fields,
-            reduce_init,
-            ..
-        } => {
-            collect_expr_invalidations(start, inv);
-            collect_expr_invalidations(end, inv);
-            if let Some(g) = grain {
-                collect_expr_invalidations(g, inv);
-            }
-            for f in env_fields {
-                collect_expr_invalidations(f, inv);
-            }
-            if let Some(r) = reduce_init {
-                collect_expr_invalidations(r, inv);
-            }
-        }
-        HirExprKind::VectorFor {
-            var_local,
-            start,
-            end,
-            body,
-            ..
-        } => {
-            collect_expr_invalidations(start, inv);
-            collect_expr_invalidations(end, inv);
-            inv.mutated_locals.insert(*var_local);
-            inv.merge(collect_block_invalidations(body));
-        }
-        HirExprKind::Slice { base, start, end } => {
-            collect_expr_invalidations(base, inv);
-            if let Some(s) = start {
-                collect_expr_invalidations(s, inv);
-            }
-            if let Some(e) = end {
-                collect_expr_invalidations(e, inv);
-            }
-        }
-        HirExprKind::TupleIndex { base, .. }
-        | HirExprKind::Try { expr: base, .. }
-        | HirExprKind::ArrayFilled { value: base, .. }
-        | HirExprKind::Cast { expr: base, .. }
-        | HirExprKind::TryCast { expr: base, .. }
-        | HirExprKind::Unary { expr: base, .. } => collect_expr_invalidations(base, inv),
-        HirExprKind::Call { args, .. } => {
-            for arg in args {
-                match arg {
-                    HirArg::Value(e) => collect_expr_invalidations(e, inv),
-                    HirArg::Inout(p) => {
-                        collect_place_expr_invalidations(p, inv);
-                        inv.record_place_mutation(p);
-                    }
-                }
-            }
-        }
-        HirExprKind::Binary { lhs, rhs, .. } => {
-            collect_expr_invalidations(lhs, inv);
-            collect_expr_invalidations(rhs, inv);
-        }
-        HirExprKind::If {
-            cond,
-            then_block,
-            else_branch,
-        } => {
-            collect_expr_invalidations(cond, inv);
-            inv.merge(collect_block_invalidations(then_block));
-            if let Some(eb) = else_branch {
-                collect_expr_invalidations(eb, inv);
-            }
-        }
-        HirExprKind::Match { scrutinee, arms } => {
-            collect_expr_invalidations(scrutinee, inv);
-            for arm in arms {
-                collect_pattern_locals(&arm.pattern, &mut inv.mutated_locals);
-                collect_expr_invalidations(&arm.body, inv);
-            }
-        }
-        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => {
-            inv.merge(collect_block_invalidations(b));
-        }
-        HirExprKind::Return { value: opt, .. } => {
-            if let Some(e) = opt {
-                collect_expr_invalidations(e, inv);
-            }
-        }
-        HirExprKind::SimdOp { args, .. } => {
-            for a in args {
-                collect_expr_invalidations(a, inv);
-            }
-        }
-        HirExprKind::SimdLoad { src, idx, .. } => {
-            collect_expr_invalidations(src, inv);
-            collect_expr_invalidations(idx, inv);
-        }
-        HirExprKind::SimdStore {
-            vec, dst_place, idx, ..
-        } => {
-            collect_expr_invalidations(vec, inv);
-            collect_place_expr_invalidations(dst_place, inv);
-            collect_expr_invalidations(idx, inv);
-            inv.record_place_mutation(dst_place);
-        }
-    }
-}
-
 fn is_versionable_container_ty(ty: &Ty, hir: &HirModule) -> bool {
     match ty {
         Ty::Slice(_) | Ty::SliceMut(_) => true,
@@ -923,7 +698,7 @@ fn is_versionable_container_ty(ty: &Ty, hir: &HirModule) -> bool {
 fn parse_index_expr(
     expr: &HirExpr,
     active_loop_vars: &HashSet<usize>,
-    root_inv: &Invalidations,
+    root_changes: &Changes,
     let_aliases: &HashMap<usize, IndexExpr>,
     depth: usize,
 ) -> Option<IndexExpr> {
@@ -940,7 +715,7 @@ fn parse_index_expr(
         if let Some(aliased) = let_aliases.get(&id) {
             return Some(aliased.clone());
         }
-        if !root_inv.mutated_locals.contains(&id) {
+        if !root_changes.locals.contains(&id) {
             return Some(IndexExpr::InvariantLocal(id));
         }
         return None;
@@ -951,8 +726,8 @@ fn parse_index_expr(
             lhs,
             rhs,
         } => {
-            let l = parse_index_expr(lhs, active_loop_vars, root_inv, let_aliases, depth + 1)?;
-            let r = parse_index_expr(rhs, active_loop_vars, root_inv, let_aliases, depth + 1)?;
+            let l = parse_index_expr(lhs, active_loop_vars, root_changes, let_aliases, depth + 1)?;
+            let r = parse_index_expr(rhs, active_loop_vars, root_changes, let_aliases, depth + 1)?;
             match (l, r) {
                 (IndexExpr::Const(0), other) | (other, IndexExpr::Const(0)) => Some(other),
                 (IndexExpr::Const(a), IndexExpr::Const(b)) => {
@@ -966,8 +741,8 @@ fn parse_index_expr(
             lhs,
             rhs,
         } => {
-            let l = parse_index_expr(lhs, active_loop_vars, root_inv, let_aliases, depth + 1)?;
-            let r = parse_index_expr(rhs, active_loop_vars, root_inv, let_aliases, depth + 1)?;
+            let l = parse_index_expr(lhs, active_loop_vars, root_changes, let_aliases, depth + 1)?;
+            let r = parse_index_expr(rhs, active_loop_vars, root_changes, let_aliases, depth + 1)?;
             match (l, r) {
                 (IndexExpr::Const(0), _) | (_, IndexExpr::Const(0)) => Some(IndexExpr::Const(0)),
                 (IndexExpr::Const(1), other) | (other, IndexExpr::Const(1)) => Some(other),
@@ -982,8 +757,8 @@ fn parse_index_expr(
 }
 
 struct NestCollector<'a, 'b> {
-    root_inv: &'b Invalidations,
-    hir: &'b HirModule,
+    root_changes: &'b Changes,
+    cx: BodyCx<'b>,
     active_loop_vars: HashSet<usize>,
     inner_loops: Vec<NestLoopBound>,
     seen_inner_vars: HashSet<usize>,
@@ -1008,14 +783,14 @@ impl<'a, 'b> NestCollector<'a, 'b> {
             HirPlaceKind::Index { base, index } => {
                 self.visit_place(base, env, let_aliases);
                 self.visit_expr(index, env, let_aliases);
-                if is_versionable_container_ty(&base.ty, self.hir)
+                if is_versionable_container_ty(&base.ty, self.cx.hir)
                     && !env.is_container_index_proven(base, index)
                     && let Some(ckey) = ContainerKey::from_place(base)
-                    && !self.root_inv.is_container_invalidated(&ckey)
+                    && !self.root_changes.may_resize(&ckey)
                     && let Some(idx_expr) = parse_index_expr(
                         index,
                         &self.active_loop_vars,
-                        self.root_inv,
+                        self.root_changes,
                         let_aliases,
                         0,
                     )
@@ -1051,11 +826,11 @@ impl<'a, 'b> NestCollector<'a, 'b> {
                 HirStmt::Let { local_id, value } => {
                     self.visit_expr(value, &env, &let_aliases);
                     if value.ty == Ty::Usize
-                        && !self.root_inv.assigned_locals.contains(local_id)
+                        && !self.root_changes.assigned.contains(local_id)
                         && let Some(parsed) = parse_index_expr(
                             value,
                             &self.active_loop_vars,
-                            self.root_inv,
+                            self.root_changes,
                             &let_aliases,
                             0,
                         )
@@ -1064,8 +839,9 @@ impl<'a, 'b> NestCollector<'a, 'b> {
                     } else {
                         let_aliases.remove(local_id);
                     }
-                    env.record_let_binding(*local_id, value, self.hir);
+                    env.record_let_binding(*local_id, value, self.cx);
                 }
+                HirStmt::Hold(_) => {}
                 HirStmt::BindBorrow { local_id, place } => {
                     self.visit_place(place, &env, &let_aliases);
                     let_aliases.remove(local_id);
@@ -1090,16 +866,16 @@ impl<'a, 'b> NestCollector<'a, 'b> {
                 } => {
                     self.visit_expr(start, &env, &let_aliases);
                     self.visit_expr(end, &env, &let_aliases);
-                    let inner_inv = collect_block_invalidations(body);
+                    let inner = self.cx.block_changes(body);
                     if start.ty == Ty::Usize
                         && !self.seen_inner_vars.contains(var_local)
                         && !self.active_loop_vars.contains(var_local)
-                        && !inner_inv.mutated_locals.contains(var_local)
+                        && !inner.locals.contains(var_local)
                         && !env.untracked.contains(var_local)
                         && let Some(end_expr) = parse_index_expr(
                             end,
                             &self.active_loop_vars,
-                            self.root_inv,
+                            self.root_changes,
                             &let_aliases,
                             0,
                         )
@@ -1110,23 +886,21 @@ impl<'a, 'b> NestCollector<'a, 'b> {
                             end_expr,
                         });
                         let mut inner_env = env.clone();
-                        inner_env.apply_invalidations(&inner_inv);
-                        inner_env.record_for_bound(*var_local, start, end, &inner_inv, self.hir);
+                        inner_env.apply_changes(&inner);
+                        inner_env.record_for_bound(*var_local, start, end, &inner, self.cx);
                         self.active_loop_vars.insert(*var_local);
                         self.visit_block(body, &inner_env, &let_aliases);
                         self.active_loop_vars.remove(var_local);
                     }
-                    env.apply_invalidations(&inner_inv);
+                    env.apply_changes(&inner);
                     env.invalidate_local(*var_local);
                 }
                 HirStmt::While { cond, body } => {
-                    let mut w_inv = collect_block_invalidations(body);
-                    collect_expr_invalidations(cond, &mut w_inv);
-                    env.apply_invalidations(&w_inv);
+                    env.apply_changes(&self.cx.block_changes(body));
+                    env.apply_changes(&self.cx.expr_changes(cond));
                 }
                 HirStmt::Loop { body } => {
-                    let l_inv = collect_block_invalidations(body);
-                    env.apply_invalidations(&l_inv);
+                    env.apply_changes(&self.cx.block_changes(body));
                 }
             }
         }
@@ -1256,11 +1030,11 @@ impl<'a, 'b> NestCollector<'a, 'b> {
             } => {
                 self.visit_expr(cond, env, let_aliases);
                 let mut then_env = env.clone();
-                then_env.apply_cond_facts(cond, true, self.hir);
+                then_env.apply_cond_facts(cond, true, self.cx);
                 self.visit_block(then_block, &then_env, let_aliases);
                 if let Some(eb) = else_branch {
                     let mut else_env = env.clone();
-                    else_env.apply_cond_facts(cond, false, self.hir);
+                    else_env.apply_cond_facts(cond, false, self.cx);
                     self.visit_expr(eb, &else_env, let_aliases);
                 }
             }
@@ -1302,22 +1076,22 @@ pub(crate) fn collect_nest_version_plan<'a>(
     body: &'a HirBlock,
     root_var: usize,
     root_env: &BoundsEnv,
-    root_inv: &Invalidations,
-    hir: &HirModule,
+    root_changes: &Changes,
+    cx: BodyCx<'_>,
 ) -> Option<NestVersionPlan<'a>> {
     // Locals a closure may mutate are never invariant, whether or not the nest names them.
-    let mut root_inv = root_inv.clone();
-    root_inv.mutated_locals.extend(&root_env.untracked);
-    root_inv.assigned_locals.extend(&root_env.untracked);
-    let root_inv = &root_inv;
-    if root_inv.mutated_locals.contains(&root_var) {
+    let mut root_changes = root_changes.clone();
+    root_changes.locals.extend(&root_env.untracked);
+    root_changes.assigned.extend(&root_env.untracked);
+    let root_changes = &root_changes;
+    if root_changes.locals.contains(&root_var) {
         return None;
     }
     let mut active_loop_vars = HashSet::new();
     active_loop_vars.insert(root_var);
     let mut collector = NestCollector {
-        root_inv,
-        hir,
+        root_changes,
+        cx,
         active_loop_vars,
         inner_loops: Vec::new(),
         seen_inner_vars: HashSet::new(),
@@ -1358,6 +1132,8 @@ pub(crate) fn count_block_nodes(block: &HirBlock) -> usize {
         n += 1;
         match stmt {
             HirStmt::Let { value, .. } | HirStmt::Expr(value) => n += count_expr_nodes(value),
+            // Generates no code.
+            HirStmt::Hold(_) => n -= 1,
             HirStmt::BindBorrow { place, .. } => n += count_place_nodes(place),
             HirStmt::Assign { target, value, .. } => {
                 n += count_place_nodes(target) + count_expr_nodes(value);

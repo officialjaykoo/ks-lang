@@ -431,6 +431,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     && Self::expr_is_trap_free_for_hoist(end)
                     && Self::block_is_trap_free_for_hoist(body)
             }
+            HirStmt::Hold(_) => true,
             HirStmt::While { cond, body } => {
                 Self::expr_is_trap_free_for_hoist(cond) && Self::block_is_trap_free_for_hoist(body)
             }
@@ -801,6 +802,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 self.builder.position_at_end(exit);
             }
+            HirStmt::Hold(_) => {}
             HirStmt::While { cond, body } => {
                 let w = vctx.width;
                 let bool_vty = self.ctx.bool_type().vec_type(w);

@@ -2,7 +2,7 @@
 
 KS-Lang uses **mutable value semantics** (Hylo-style) instead of Rust's references and lifetimes:
 
-- **No lifetimes, no `&T` / `&mut T` types.** References are second-class and cannot be stored in structs or returned.
+- **No lifetimes, no `&T` / `&mut T` types.** References are second-class: the compiler tracks what each view borrows from. `Str` and `Slice[T]` can be returned if they borrow from a `let` or `inout` parameter.
 - **Three parameter conventions:**
   - `x: T` (default `let`) — read-only
   - `inout x: T` — exclusive in-place mutation; call sites must write `&x`
@@ -52,4 +52,4 @@ fn test_conventions() {
 | Call site for mutation | `f(&mut x)` | `f(&x)` |
 | Call site for move | `f(x)` (implicit) | `f(move x)` (explicit for `move`) |
 | Deep copy | `x.clone()` | `x.copy()` |
-| Lifetimes `'a` | Required for stored/returned refs | None (refs cannot be stored or returned) |
+| Lifetimes `'a` | Required for stored/returned refs | None (the compiler tracks views) |

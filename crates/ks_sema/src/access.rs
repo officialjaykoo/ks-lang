@@ -127,6 +127,8 @@ pub enum AccessOp {
         out: Val,
         span: Span,
     },
+    /// `val` must still be good.
+    Use { val: Val, span: Span },
     /// The closure in `task` runs from now until the thread scope or task group in `scope` ends.
     Spawn { scope: Path, task: Val },
     /// Runs a `par for` kernel on the values it captures, all iterations at the same time.
@@ -188,6 +190,20 @@ pub fn par_access_list(
     build(cx, locals, params, body, span, Some(IterIndex::new(iter, outer)))
 }
 
+/// The accesses of one block of a function, without what runs when the function returns.
+pub fn block_access_list(cx: &AccessCx<'_>, locals: &[HirLocal], block: &HirBlock) -> Vec<AccessOp> {
+    let mut b = Builder::new(cx, locals, None);
+    b.block(block);
+    b.ops
+}
+
+/// The accesses of one expression of a function.
+pub fn expr_access_list(cx: &AccessCx<'_>, locals: &[HirLocal], expr: &HirExpr) -> Vec<AccessOp> {
+    let mut b = Builder::new(cx, locals, None);
+    b.expr(expr);
+    b.ops
+}
+
 fn build<'h>(
     cx: &AccessCx<'_>,
     locals: &[HirLocal],
@@ -196,15 +212,7 @@ fn build<'h>(
     span: Span,
     par: Option<IterIndex<'h>>,
 ) -> (Vec<AccessOp>, Vec<HirExpr>) {
-    let mut b = Builder {
-        cx,
-        locals,
-        par,
-        ops: Vec::new(),
-        next_val: 0,
-        cleanups: Vec::new(),
-        loops: Vec::new(),
-    };
+    let mut b = Builder::new(cx, locals, par);
     let owned = params.iter().filter(|p| p.conv == ParamConv::Sink);
     b.cleanups.extend(owned.map(|p| Cleanup::Local(p.local_id)));
     let val = b.block(body);
@@ -222,6 +230,8 @@ pub fn is_fat_view(ty: &Ty) -> bool {
 enum Cleanup<'h> {
     Local(usize),
     Temps(Val),
+    /// A view that must still be good when its scope ends.
+    Held(Val, Span),
     Defer(&'h HirBlock),
     ErrDefer(&'h HirBlock),
 }
@@ -246,7 +256,19 @@ struct Builder<'c, 'h> {
     loops: Vec<usize>,
 }
 
-impl<'h> Builder<'_, 'h> {
+impl<'c, 'h> Builder<'c, 'h> {
+    fn new(cx: &'c AccessCx<'c>, locals: &'c [HirLocal], par: Option<IterIndex<'h>>) -> Self {
+        Builder {
+            cx,
+            locals,
+            par,
+            ops: Vec::new(),
+            next_val: 0,
+            cleanups: Vec::new(),
+            loops: Vec::new(),
+        }
+    }
+
     fn new_val(&mut self) -> Val {
         self.next_val += 1;
         self.next_val - 1
@@ -352,6 +374,7 @@ impl<'h> Builder<'_, 'h> {
             match *c {
                 Cleanup::Local(local) => self.ops.push(AccessOp::End { local, span }),
                 Cleanup::Temps(from) => self.ops.push(AccessOp::EndTemps { from, keep }),
+                Cleanup::Held(val, span) => self.ops.push(AccessOp::Use { val, span }),
                 Cleanup::Defer(b) => self.deferred(b, &leaving[..i]),
                 Cleanup::ErrDefer(b) => match err {
                     ErrDefers::Never => {}
@@ -423,6 +446,12 @@ impl<'h> Builder<'_, 'h> {
                     s.bind(*local_id, val, true);
                 });
                 self.cleanups.push(Cleanup::Local(*local_id));
+            }
+            HirStmt::Hold(place) => {
+                let mut path = self.contents(place);
+                path.steps.push(Step::Len);
+                let held = self.borrow(path);
+                self.cleanups.push(Cleanup::Held(held, place.span));
             }
             HirStmt::Assign { target, op, value, .. } => self.statement(|s| {
                 let val = s.expr(value);
@@ -497,6 +526,8 @@ impl<'h> Builder<'_, 'h> {
         });
         let ops = self.list(|s| {
             s.ops.push(AccessOp::Branch(vec![vec![AccessOp::Break], Vec::new()]));
+            let val = s.new_val();
+            s.bind(var, val, false);
             s.loop_body(body);
         });
         self.ops.push(AccessOp::Loop(ops));
@@ -637,10 +668,16 @@ impl<'h> Builder<'_, 'h> {
         closure: &'h HirExpr,
         e: &HirExpr,
     ) -> Val {
-        let base_val = self.operand(base);
+        let container = container_place(base);
+        let base_val = match container {
+            // The address in a `RegionBox` carries no loans, so the box is read instead.
+            Some(p) if matches!(base.kind, HirExprKind::Place(_)) && p.ty != base.ty => {
+                self.access(AccessKind::Read, self.path(p), &p.ty, base.span)
+            }
+            _ => self.operand(base),
+        };
         let closure_val = self.expr(closure);
         let out = self.new_val();
-        let container = container_place(base);
         self.ops.push(AccessOp::InPlace {
             container: container.map_or(
                 Path { base: Base::Temp(base_val), steps: Vec::new() },
@@ -772,7 +809,10 @@ impl<'h> Builder<'_, 'h> {
                     self.ops.push(AccessOp::Lend { path, val: held });
                 } else if let Some(path) = storage.filter(|_| exclusive) {
                     let val = self.new_val();
-                    self.modify(path.clone(), &Ty::Unit, e.span);
+                    // The view can write the elements, but not replace or resize the source.
+                    let mut elems = path.clone();
+                    elems.steps.push(Step::Index(Elem::Any));
+                    self.modify(elems, &Ty::Unit, e.span);
                     self.ops.push(AccessOp::Borrow { path, exclusive, out: val });
                     from = vec![val];
                 }

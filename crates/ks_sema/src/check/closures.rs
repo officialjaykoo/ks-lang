@@ -8,7 +8,7 @@ use ks_syntax::{
 use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
-use super::moves::{place_root_local, CaptureRoot, RefCapture};
+use super::moves::{place_root_local, CaptureRoot};
 use super::{err, FnChecker, FnSig, SemaError};
 
 #[derive(Debug, Clone)]
@@ -227,11 +227,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut init_exprs: Vec<HirExpr> = Vec::new();
         let mut capture_map: HashMap<String, CaptureBinding> = HashMap::new();
         let mut is_non_escaping = false;
-        let mut ref_captures: Vec<RefCapture> = Vec::new();
-        let mut child_view_roots = self.view_roots.clone();
 
         for (field_idx, (name, src, var_ty, kind, cspan)) in cap_specs.into_iter().enumerate() {
-            if self.mono.ty_is_second_class(&var_ty) {
+            if self.mono.ty_holds_view(&var_ty) {
                 is_non_escaping = true;
             }
             let src_root = match &src {
@@ -239,25 +237,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 CapSource::Parent(pcb) => pcb.root,
             };
             let root = match kind {
-                CaptureKind::Inout | CaptureKind::LetRef => {
-                    ref_captures.push(RefCapture {
-                        root: src_root,
-                        name: name.clone(),
-                        mutable: matches!(kind, CaptureKind::Inout),
-                    });
-                    src_root
-                }
-                CaptureKind::LetCopy | CaptureKind::Move => {
-                    let own = CaptureRoot::EnvField {
-                        body: closure_id + 1,
-                        field: field_idx,
-                    };
-                    match self.view_roots.get(&src_root) {
-                        Some(views) => child_view_roots.insert(own, views.clone()),
-                        None => child_view_roots.remove(&own),
-                    };
-                    own
-                }
+                CaptureKind::Inout | CaptureKind::LetRef => src_root,
+                CaptureKind::LetCopy | CaptureKind::Move => CaptureRoot::EnvField {
+                    body: closure_id + 1,
+                    field: field_idx,
+                },
             };
             match (src, kind) {
                 (CapSource::Local(outer_id), CaptureKind::Inout) => {
@@ -515,10 +499,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         });
         self.mono.closure_captures.push(captures_by_field(&capture_map));
 
-        // The body may call closures already in scope, so it needs their captures too.
-        let child_ref_captures = self.closure_ref_captures.clone();
-        self.closure_ref_captures.insert(closure_id, ref_captures);
-
         // 5. Type-check the closure body in a child FnChecker.
         let mut child = FnChecker {
             mono: self.mono,
@@ -541,8 +521,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map,
-            closure_ref_captures: child_ref_captures,
-            view_roots: child_view_roots,
             body_id: closure_id + 1,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
@@ -599,7 +577,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: actual_ret.clone(),
             partial_drops: child.snapshot_partial_drops(),
         };
-        child.check_stale_views(&body_block)?;
         let child_locals = child.locals;
         self.mono.fn_sigs[call_fn_id].ret_ty = actual_ret.clone();
         self.mono.closures[closure_id].ret_ty = actual_ret;
@@ -685,7 +662,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 {
                     all_args.append(&mut rest_hir);
                 }
-                self.check_closure_exclusivity(&all_args)?;
                 Ok(Some(HirExpr {
                     kind: HirExprKind::Call {
                         callee: HirCallee::Fn(call_fid),
@@ -833,7 +809,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let c = &self.mono.closures[cid];
         if c.is_non_escaping {
             return Err(err(
-                "escaping `Box[fn(..)]` closure cannot borrow outer variables; capture them with `move`",
+                "escaping `Box[fn(..)]` closure cannot borrow outer variables; capture owned values with `move`, not views",
                 arg_expr.span,
             ));
         }

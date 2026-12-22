@@ -7,7 +7,7 @@ Status: synced 2026-12-22 (all syntax proposals confirmed final by J 2026-12-18)
 The syntax follows no existing language. It is held to four tests:
 
 - **Cost is visible.** Allocation, copying and mutation show in the syntax or in the name. There is no hidden allocation.
-- **No aliasing.** References cannot be stored, and mutation is exclusive, so the compiler may treat every pointer as `noalias`.
+- **No aliasing.** The compiler tracks what every view borrows from, and mutation is exclusive, so the compiler may treat every pointer as `noalias`.
 - **Fast to read.** Keywords are short and have one meaning each. The grammar is LL(1): one token of lookahead decides every parse. No notation has two readings.
 - **No silent degradation.** If the compiler cannot perform an optimization it promised, it reports an error or a warning.
 
@@ -142,7 +142,7 @@ fn main() -> Result[(), Error] {
 - **Compound value types:** `Array[T, N]` (fixed array with `comptime N`, using generic notation to avoid semicolons; `Copy` if `T` is `Copy`; literal syntax `[a, b, c]`, fill syntax `Array.filled(x)` with `N` taken from the type, no `[x; n]` syntax) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
 - **`Copy`, `Copyable`, and `Drop`:** `Copy` is the implicit bit-copy marker for small types (primitives, `Array[T, N]` of `Copy` elements, tuples of `Copy` elements, and small structs with no heap ownership). Everything else moves. Explicit deep copy uses `.copy()` from the `Copyable` trait; there is no `Clone`. A `Drop` type cannot be `Copy`.
 - **Standard containers:** `List[T]` (including `extend_from_slice(Slice[T])` for `Copyable` `T`, which reserves once and bulk-copies via `memcpy` for plain-data `Copy` `T`, and `sort`/`sort_unstable`/`sort_by`/`sort_by_key`, where `sort_by_key` sorts small `Copy` types `<= 16` B directly and caches the key once per element for wider/non-`Copy` types and `@soa List[T]`), `Map[K, V]`, `Box[T]`, `Rc[T]`, `Arc[T]`, `Pool[T]`, `Option[T]`, `Result[T, E]`.
-- **Second-class views:** `Slice[T]` (read) and `SliceMut[T]` (mutate), obtained via `list.as_slice()`, `list.as_slice_mut()`, or Rust-style sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, with a single `a <= b <= len` check that traps on out-of-range). `for x in slice` iterates directly over `Slice[T]` / `SliceMut[T]` as a plain pointer loop with no per-element bounds checks (`Copy` elements by value, non-`Copy` elements by read-only borrow). Slices can be passed as parameters, but cannot be stored or returned. `Str` is also second-class; struct fields use `String`.
+- **Second-class views:** `Slice[T]` (read) and `SliceMut[T]` (mutate), obtained via `list.as_slice()`, `list.as_slice_mut()`, or Rust-style sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, with a single `a <= b <= len` check that traps on out-of-range). `for x in slice` iterates directly over `Slice[T]` / `SliceMut[T]` as a plain pointer loop with no per-element bounds checks (`Copy` elements by value, non-`Copy` elements by read-only borrow). `slice_mut.split_at_mut(mid)` returns the two halves as a tuple of views that can be written at the same time. Views can be passed as parameters and kept in locals and tuples. A function may return a `Slice[T]` or `Str` that borrows from a `let` or `inout` parameter, and a `Str` may be stored in structs and containers; struct fields cannot hold a `Slice[T]` or `SliceMut[T]`. See §6 for what a view may borrow from and how long it stays usable.
 - **SIMD vector types:** portable `Simd[T, N]` and `Mask[T, N]` value types (implemented in Stage 4.0 step 8a; see §14).
 - **Strings:** `String` (owned), `Str` (second-class view), `Bytes` (unvalidated data), `Format` (non-allocating format value); see §10.
 - **Function types:** `fn(i32) -> i32`; escaping closures are `Box[fn(i32) -> i32]`; see §11.
@@ -166,7 +166,7 @@ The words at the front or back of a function name fix its cost and behaviour:
 | noun | O(1), no allocation | `len()`, `capacity()` |
 | verb | mutates `self` in place (`inout`) | `sort()`, `push(x)`, `clear()` |
 | past participle | returns a new value (may allocate) | `sorted()`, `reversed()` |
-| `as_` | zero-copy view, cannot be stored | `as_bytes()` |
+| `as_` | zero-copy view (§6) | `as_bytes()` |
 | `to_` | converts by copying | `to_string()` |
 | `into_` | consumes `self` (`move`) and converts | `into_bytes()` |
 | `from_` | constructs from another value | `from_bytes(b)` |
@@ -191,8 +191,12 @@ The default is value semantics. There is no GC and no default reference counting
 1. **Values.** Every variable holds a value. Assignment moves, and using a variable after it has been moved is a compile error. A moved `var` binding may be re-initialized by direct assignment (`x = ...`), after which it is live again. Only small types with the `Copy` trait copy implicitly: numbers and small structs with no pointers.
 2. **Deep copies are explicit.** A value that owns heap memory is copied only with `x.copy()` (from the `Copyable` trait). There is no implicit deep copy and no `Clone`.
 3. **Three parameter conventions.** `let` (the default, read-only), `inout` (exclusive mutation) and `move` (takes ownership). The compiler chooses whether a value is passed in registers or by pointer.
-4. **References are second-class.** A reference cannot be stored in a struct or returned, so no lifetime annotations are needed. `Slice[T]` (read) and `SliceMut[T]` (mutate) — obtained via `list.as_slice()` or `list[a..b]` — as well as `Str` (§10) and subscript `list[i]` / `as_` views, can be passed as parameters or used in place without copying, but cannot be stored or returned. Struct fields use owned types such as `String` or `List[T]`.
-5. **Exclusivity.** In one call, an `inout` argument may not overlap any other argument. The compiler proves this at compile time; if it cannot, that is a compile error. Two elements of the same array are handled by methods such as `swap(i, j)`.
+4. **References are second-class.** A view (`Slice[T]`, `SliceMut[T]`, `Str`, an iterator, a guard, or a value that holds one) borrows from the value it was made from. There are no lifetime annotations: the compiler tracks what each view borrows from.
+   - **Ends.** After the source changes, moves or is dropped, using the view is a compile error (`E0041`). Changing the source is always allowed if the view is not used again. Running the `drop` of a value that holds a view is a use of it.
+   - **Paths.** Different fields are different sources, so changing `v.n` does not end a view of `v.items`. The elements of a container are not told apart.
+   - **Storing.** Views can be kept in locals and tuples, and `Str` also in structs, enums and containers. The value that holds a view counts as that view. Struct fields and enum payloads cannot be a `Slice[T]` or `SliceMut[T]`.
+   - **Returning.** A function may return `Str`, `Slice[T]`, a tuple of them, or a value that holds a `Str`, if everything it borrows from is a `let` or `inout` parameter (`E0024` otherwise). The same holds for a view stored through an `inout` or `SliceMut[T]` parameter. For the caller, the result borrows from every argument whose type can supply such a view. Functions cannot return `SliceMut[T]`, iterators, guards or closures.
+5. **Exclusivity.** What one argument of a call can change (an `inout` argument, a `SliceMut[T]`, or a `&` capture of a closure) may not be reached through any other argument of that call (`E0010`, `E0040`). `SliceMut[T]` and other mutable views are exclusive: reading or viewing the source ends the view, and `let b = m` lends `m` to `b` until `b` is last used. While a closure passed to `with_mut`, `with_ref` or a similar method runs, it may not reach the container another way. The compiler proves all of this at compile time; if it cannot, that is a compile error. Two elements of the same array are handled by methods such as `swap(i, j)`, and two parts of it by `split_at_mut(mid)`.
 6. **Heap containers and destructors.** `Box[T]`, `List[T]` and `Map[K, V]` each have a single owner and are freed at the end of their scope, in reverse order of declaration. Custom destructors implement the `Drop` trait:
    ```
    impl Drop for File {
@@ -286,7 +290,7 @@ Candidates: Windows IoRing is mostly for file reads and writes, so it is added o
 
 Strings are always UTF-8 bytes. Length and slicing are in bytes, and character-level work happens only through functions whose names show the cost.
 
-1. **Two types.** `String` is an owned UTF-8 value and moves by default. `Str` is a second-class borrowed view, obtained with `s.as_str()`. It can be a parameter, but cannot be stored or returned; struct fields use `String`. String literals are static `Str`, with no allocation.
+1. **Two types.** `String` is an owned UTF-8 value and moves by default. `Str` is a second-class borrowed view, obtained with `s.as_str()`. It can be a parameter, be stored in structs and containers, and be returned if it borrows from a `let` or `inout` parameter (§6). String literals are static `Str`, with no allocation.
 2. **Length.** `s.byte_len()` is O(1). There is no ambiguous `len()`. The character count is `s.count_chars()`, which is O(n).
 3. **Character access.** `s.chars()` yields Unicode scalars in order. There is no operation that indexes the n-th character. Grapheme clusters are handled by a Unicode package outside the standard library.
 4. **Slicing.** `s[a..b]` is a byte range and aborts (panic=abort) if a bound is not on a character boundary. The unchecked `s.slice_unchecked(a..b)` is allowed only inside `unsafe`.

@@ -263,7 +263,16 @@ impl<'a> MonoContext<'a> {
         None
     }
 
-    /// Returns true if `ty` is a second-class view, non-escaping closure, or borrowing iterator.
+    /// True if a user function may return a `ty`. Read-only views may be returned, alone or in a
+    /// tuple; the loan check makes sure that they borrow from a parameter.
+    pub(super) fn ty_is_returnable(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Slice(elem) => self.ty_is_returnable(elem),
+            Ty::Tuple(elems) => elems.iter().all(|t| self.ty_is_returnable(t)),
+            _ => !self.ty_is_second_class(ty),
+        }
+    }
+
     /// True if a value of type `ty` can point into storage owned by another value.
     pub(super) fn ty_holds_view(&self, ty: &Ty) -> bool {
         self.ty_is_second_class(ty) || self.ty_contains_str(ty, &mut Vec::new())
@@ -302,6 +311,7 @@ impl<'a> MonoContext<'a> {
         }
     }
 
+    /// Returns true if `ty` is a second-class view, non-escaping closure, or borrowing iterator.
     pub(super) fn ty_is_second_class(&self, ty: &Ty) -> bool {
         let mut visited_s = Vec::new();
         let mut visited_e = Vec::new();

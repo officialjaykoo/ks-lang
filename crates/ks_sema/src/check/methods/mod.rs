@@ -485,8 +485,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
 
-        let mut inout_paths: Vec<(super::moves::PlacePath, Span)> = Vec::new();
-        let mut read_paths: Vec<(super::moves::PlacePath, Span)> = Vec::new();
         let mut hir_args = Vec::with_capacity(args.len());
 
         for (arg_idx, (arg, (conv, pty))) in args.iter().zip(param_sigs.iter()).enumerate() {
@@ -526,17 +524,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 pty.display(&self.mono.structs, &self.mono.enums),
                                 place.ty.display(&self.mono.structs, &self.mono.enums)
                             ),
-                            arg.span,
-                        ));
-                    }
-                    if let Some(path) = super::moves::try_expr_place_path(&arg.expr, self) {
-                        inout_paths.push((path, arg.span));
-                    } else {
-                        inout_paths.push((
-                            super::moves::PlacePath {
-                                root,
-                                steps: Vec::new(),
-                            },
                             arg.span,
                         ));
                     }
@@ -620,44 +607,24 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             arg.span,
                         ));
                     }
-                    if let Some(root) = is_place {
-                        let arg_path = super::moves::try_expr_place_path(&arg.expr, self)
-                            .unwrap_or_else(|| super::moves::PlacePath {
-                                root,
-                                steps: Vec::new(),
-                            });
-                        let mut moved_non_copy = false;
-                        if !is_prim_copy || mark == ArgMark::Move {
-                            if let HirExprKind::Place(ref place) = val.kind {
-                                if let HirPlaceKind::Local(id) = place.kind {
-                                    self.check_can_move(id, arg.span)?;
-                                    // Now, not after the call: later arguments may not use it.
-                                    self.mark_moved(id);
-                                    moved_non_copy = !self.mono.ty_is_copy(&val.ty);
-                                    val = HirExpr {
-                                        kind: HirExprKind::MoveLocal(id),
-                                        ty: val.ty,
-                                        span: val.span,
-                                    };
-                                } else if !self.mono.ty_is_copy(&val.ty) {
-                                    if let Some(moved_field) = self.try_move_field_place(
-                                        place,
-                                        &val.ty,
-                                        arg.span,
-                                        mark == ArgMark::Move,
-                                    )? {
-                                        moved_non_copy = true;
-                                        val = moved_field;
-                                    } else {
-                                        val = self.consume_if_non_copy(val)?;
-                                    }
-                                }
-                            }
-                        }
-                        if moved_non_copy {
-                            inout_paths.push((arg_path, arg.span));
-                        } else {
-                            read_paths.push((arg_path, arg.span));
+                    if is_place.is_some() && (!is_prim_copy || mark == ArgMark::Move)
+                        && let HirExprKind::Place(ref place) = val.kind
+                    {
+                        if let HirPlaceKind::Local(id) = place.kind {
+                            self.check_can_move(id, arg.span)?;
+                            // Now, not after the call: later arguments may not use it.
+                            self.mark_moved(id);
+                            val = HirExpr {
+                                kind: HirExprKind::MoveLocal(id),
+                                ty: val.ty,
+                                span: val.span,
+                            };
+                        } else if !self.mono.ty_is_copy(&val.ty) {
+                            let explicit = mark == ArgMark::Move;
+                            val = match self.try_move_field_place(place, &val.ty, arg.span, explicit)? {
+                                Some(moved_field) => moved_field,
+                                None => self.consume_if_non_copy(val)?,
+                            };
                         }
                     }
                     hir_args.push(HirArg::Value(val));
@@ -669,9 +636,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
                 (ParamConv::Let, _) => {
-                    if let Some(path) = super::moves::try_expr_place_path(&arg.expr, self) {
-                        read_paths.push((path, arg.span));
-                    }
                     let val = self.check_expr(&arg.expr, Some(pty))?;
                     if &val.ty != pty {
                         return Err(err(
@@ -688,8 +652,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
 
-        self.check_exclusivity(&inout_paths, &read_paths)?;
-        self.check_closure_exclusivity(&hir_args)?;
+        self.check_inout_not_moved(&hir_args)?;
 
         Ok(HirExpr {
             kind: HirExprKind::Call {
@@ -1224,7 +1187,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         let mut all_args = Vec::with_capacity(args.len() + 1);
-        let mut recv_inout_root: Option<usize> = None;
 
         match recv_conv {
             ParamConv::Inout => {
@@ -1253,7 +1215,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 self.check_captured_mutable(&place, base.span)?;
                 self.check_not_borrow_locked(self.capture_root(&place), base.span)?;
-                recv_inout_root = Some(root);
                 all_args.push(HirArg::Inout(place));
             }
             ParamConv::Sink => {
@@ -1306,37 +1267,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             args: mut rest_hir, ..
         } = dummy.kind
         {
-            if let Some(r_self) = recv_inout_root {
-                for a in args {
-                    if try_expr_root_local(&a.expr, self) == Some(r_self) {
-                        return Err(err(
-                            format!(
-                                "exclusivity violation: `{}` is mutated as `inout self` and also passed as an argument",
-                                self.locals[r_self].name
-                            ),
-                            a.span,
-                        ));
-                    }
-                }
-            } else if let Some(base_path) = super::moves::try_expr_place_path(base, self) {
-                for a in args {
-                    if a.mark == ArgMark::Inout
-                        && let Some(arg_path) = super::moves::try_expr_place_path(&a.expr, self)
-                        && super::moves::place_paths_overlap(&base_path, &arg_path)
-                    {
-                        return Err(err(
-                            format!(
-                                "exclusivity violation: `{}` cannot be both read as `self` and mutated (`&`) in the same call",
-                                self.locals[base_path.root].name
-                            ),
-                            a.span,
-                        ));
-                    }
-                }
-            }
             all_args.append(&mut rest_hir);
         }
-        self.check_closure_exclusivity(&all_args)?;
+        self.check_inout_not_moved(&all_args[..1])?;
 
         Ok(HirExpr {
             kind: HirExprKind::Call {

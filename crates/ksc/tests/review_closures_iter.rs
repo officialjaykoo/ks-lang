@@ -360,7 +360,8 @@ fn main() {
     var m = List[List[i64]].new()
     let shrink = fn[&m]() { let _ = m[0usize].pop() }
     for row in m {
-        if 0usize < row.len() { shrink() }
+        shrink()
+        let _ = row.len()
     }
 }
 "#),
@@ -378,9 +379,11 @@ fn main() {
     for (name, main) in bad {
         let ast = ks_syntax::parse(&format!("{FOO}{main}")).expect("parse");
         let err = ks_sema::check_module(&ast)
-            .expect_err(&format!("`{name}` must be rejected with E0040"));
-        assert_eq!(err.code, "E0040", "{name}: {}", err.message);
-        assert!(err.hint.is_some(), "{name}: E0040 must carry a hint");
+            .expect_err(&format!("`{name}` must be rejected"));
+        // Loops hold a view of the list, which the closure ends.
+        let looped = name.contains("loop") || name.contains("sort key");
+        assert_eq!(err.code, if looped { "E0041" } else { "E0040" }, "{name}: {}", err.message);
+        assert!(err.hint.is_some(), "{name}: the error must carry a hint");
     }
 
     // Mutation without a capture list has its own errors.

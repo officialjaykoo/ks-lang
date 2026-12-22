@@ -778,8 +778,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
-            closure_ref_captures: HashMap::new(),
-            view_roots: HashMap::new(),
             body_id: PAR_KERNEL_BODY,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
@@ -1112,7 +1110,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: Ty::Unit,
             partial_drops: Vec::new(),
         };
-        child.check_stale_views(&kernel_body)?;
         let outer = (env.captures.iter().zip(&cap_locals))
             .filter(|(c, _)| c.outer.is_some())
             .map(|(_, id)| *id)

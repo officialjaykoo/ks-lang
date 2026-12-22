@@ -477,6 +477,9 @@ pub enum HirStmt {
         local_id: usize,
         place: HirPlace,
     },
+    /// Until the enclosing block ends, nothing may replace or resize the container in this place.
+    /// Only the loan check reads this; it generates no code.
+    Hold(HirPlace),
     Assign {
         target: HirPlace,
         op: AssignOp,

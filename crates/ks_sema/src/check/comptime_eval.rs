@@ -49,8 +49,6 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
-            closure_ref_captures: HashMap::new(),
-            view_roots: HashMap::new(),
             body_id: 0,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
@@ -103,9 +101,6 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
                 ),
             ));
         }
-        checker
-            .check_stale_views(&body)
-            .map_err(|e| to_mod_err(task_mod, e))?;
         if task_mod != super::modules::PRELUDE_MOD {
             checker
                 .check_loans(&hir_params, &body, task.body.span())
@@ -175,8 +170,6 @@ pub(super) fn eval_comptime_expr(
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
-            closure_ref_captures: HashMap::new(),
-            view_roots: HashMap::new(),
             body_id: 0,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
@@ -226,8 +219,6 @@ pub(super) fn eval_comptime_block(
             local_region_taint: Vec::new(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
-            closure_ref_captures: HashMap::new(),
-            view_roots: HashMap::new(),
             body_id: 0,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),

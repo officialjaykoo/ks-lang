@@ -85,8 +85,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let val_taint = self.expr_region_taint(&val);
                 let local_id = self.add_local(name.clone(), val.ty.clone(), *mutable, false);
                 self.local_region_taint[local_id] = val_taint;
-                let views = self.expr_view_roots(&val);
-                self.add_view_roots(local_id, views);
                 out.push(HirStmt::Let {
                     local_id,
                     value: val,
@@ -141,7 +139,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let tmp_id =
                     self.add_local_with_drop("_".into(), val.ty.clone(), false, false, false);
                 self.local_region_taint[tmp_id] = val_taint;
-                let views = self.expr_view_roots(&val);
                 out.push(HirStmt::Let {
                     local_id: tmp_id,
                     value: val,
@@ -154,9 +151,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     let elem_local = self.add_local(bname.clone(), ety.clone(), *mutable, false);
                     if !is_wild && self.mono.ty_can_carry_region_ref(&ety) {
                         self.local_region_taint[elem_local] = val_taint;
-                    }
-                    if self.mono.ty_holds_view(&ety) {
-                        self.add_view_roots(elem_local, views.clone());
                     }
                     let place = HirPlace {
                         kind: HirPlaceKind::TupleIndex {
@@ -446,8 +440,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         self.local_region_taint[root] =
                             self.local_region_taint[root].max(val_taint);
                     }
-                    let views = self.expr_view_roots(&val);
-                    self.add_view_roots(root, views);
                     let drop_old = if is_plain_assign {
                         self.compute_assign_drop(&place)
                     } else {
@@ -823,7 +815,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.unlock_root(lock_root);
             let hb = hb_res?;
             self.scopes.pop();
-            let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 1);
+            let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 2);
+            loop_stmts.push(HirStmt::Hold(base_place.clone()));
             if !is_soa_list {
                 let elem_place = HirPlace {
                     kind: HirPlaceKind::Index {
@@ -932,6 +925,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 );
                 self.borrowed[elem_local] = true;
                 self.lock_root(lock_root);
+                let hold = HirStmt::Hold(base_place.clone());
                 if method == "iter_mut" {
                     self.soa_mut_iter_bindings
                         .insert(elem_local, (base_place, idx_local));
@@ -946,7 +940,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.soa_elem_bindings.remove(&elem_local);
                 }
                 self.unlock_root(lock_root);
-                let hb = hb_res?;
+                let mut hb = hb_res?;
+                hb.stmts.insert(0, hold);
                 self.scopes.pop();
                 out.push(HirStmt::For {
                     var_local: idx_local,
@@ -1008,6 +1003,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     false,
                 );
                 self.borrowed[elem_local] = true;
+                let hold = HirStmt::Hold(base_place.clone());
                 let elem_place = HirPlace {
                     kind: HirPlaceKind::Index {
                         base: Box::new(base_place),
@@ -1030,7 +1026,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.unlock_root(lock_root);
                 let hb = hb_res?;
                 self.scopes.pop();
-                let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 1);
+                let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 2);
+                loop_stmts.push(hold);
                 loop_stmts.push(HirStmt::BindBorrow {
                     local_id: elem_local,
                     place: elem_place,

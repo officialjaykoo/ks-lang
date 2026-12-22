@@ -2,7 +2,6 @@ use ks_sema::{HirExpr, HirMatchArm, HirPattern, Ty};
 use ks_syntax::Span;
 
 use crate::ir::*;
-use crate::passes::bounds::{collect_expr_invalidations, Invalidations};
 
 use super::{expr_has_cold_path, MirBuilder, MirCleanup, MirLowerError, MirScopeFrame};
 
@@ -73,12 +72,11 @@ impl<'a> MirBuilder<'a> {
         self.terminate(TerminatorKind::Unreachable, span);
 
         self.cur_bb = merge_bb;
-        let mut all_arm_inv = Invalidations::default();
-        for arm in arms {
-            collect_expr_invalidations(&arm.body, &mut all_arm_inv);
-        }
         self.bounds_env = pre_match_env;
-        self.bounds_env.apply_invalidations(&all_arm_inv);
+        for arm in arms {
+            let changes = self.body_cx().expr_changes(&arm.body);
+            self.bounds_env.apply_changes(&changes);
+        }
         if !merge_reachable {
             self.terminate(TerminatorKind::Unreachable, span);
             return Ok(None);

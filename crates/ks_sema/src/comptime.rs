@@ -411,6 +411,7 @@ impl<'a> ComptimeEval<'a> {
                 }
                 Ok(Flow::Val(ComptimeVal::Unit))
             }
+            HirStmt::Hold(_) => Ok(Flow::Val(ComptimeVal::Unit)),
             HirStmt::BindBorrow { .. } => Err(err(
                 "comptime error: borrowed iteration is not supported in `comptime`",
                 Span::new(0, 0),

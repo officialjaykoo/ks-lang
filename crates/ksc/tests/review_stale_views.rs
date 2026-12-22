@@ -126,7 +126,7 @@ fn rejects_element_access_that_can_change_the_list() {
     let r = check(
         "fn main() {\nvar xs = List[Named].new()\nlet f = fn[&xs]() { let _ = xs.pop() }\nfor m in xs.iter_mut() {\n    m.with_mut(fn(inout v) { f()\nv.n += 1 })\n    break\n}\n}",
     );
-    assert!(matches!(&r, Err((c, _)) if c == "E0040"), "{r:?}");
+    assert!(matches!(&r, Err((c, _)) if c == "E0041"), "{r:?}");
 }
 
 #[test]

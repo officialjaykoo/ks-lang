@@ -413,9 +413,12 @@ fn main() {
 #[test]
 fn sema_rejects_second_class_slice_and_str_escapes() {
     let cases = [
-        // Returning Slice[T]
+        // Returning a Slice[T] of a local
         r#"
-fn bad(s: Slice[i64]) -> Slice[i64] { s }
+fn bad() -> Slice[i64] {
+    let xs = List[i64].filled(2usize, 1)
+    xs[..]
+}
 "#,
         // Returning SliceMut[T]
         r#"
@@ -432,10 +435,13 @@ fn bad(s: Slice[i64]) {
     let _: Option[Slice[i64]] = Some(s)
 }
 "#,
-        // Storing Str in struct field
+        // Returning a struct that holds a Str of a local
         r#"
 type Person { name: Str }
-fn main() { let _ = Person(name: "Ada") }
+fn bad() -> Person {
+    let s = "Ada".to_string()
+    Person(name: s.as_str())
+}
 "#,
     ];
     for (idx, src) in cases.iter().enumerate() {

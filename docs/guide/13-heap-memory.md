@@ -42,7 +42,7 @@ fn test_drop_and_defer() {
 
 - `Box.new(val)` allocates a single value on the heap (`get()`, `set()`, `into_inner()`, `.copy()`).
 - `List[T]` is a growable heap array (`push`, `pop`, `get`, `first`, `last`, `set`, `insert`, `remove`, `swap_remove`, `swap`, `reverse`, `truncate`, `clear`, `reserve`, `shrink`, `extend_from_slice`, `copy`). `extend_from_slice(Slice[T])` (for `T: Copyable`) reserves once and bulk-copies (`memcpy` for plain-data `Copy` `T`).
-- `Slice[T]` and `SliceMut[T]` are **second-class views** obtained via `list.as_slice()`, `list.as_slice_mut()`, or sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, checking `a <= b <= len` once). `for x in slice` iterates with no per-element bounds checks. Slices can be passed to functions, but cannot be stored in structs/enums or returned.
+- `Slice[T]` and `SliceMut[T]` are **second-class views** obtained via `list.as_slice()`, `list.as_slice_mut()`, or sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, checking `a <= b <= len` once). `for x in slice` iterates with no per-element bounds checks. Slices can be passed to functions but not stored in structs/enums. A function may return a `Slice[T]` that borrows from a `let` or `inout` parameter.
 
 ```ks
 fn sum_slice(s: Slice[i64]) -> i64 {

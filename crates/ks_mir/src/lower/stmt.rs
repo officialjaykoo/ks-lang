@@ -5,8 +5,8 @@ use ks_syntax::{AssignOp, BinOp, Span, UnaryOp};
 
 use crate::ir::*;
 use crate::passes::bounds::{
-    collect_block_invalidations, collect_expr_invalidations, collect_nest_version_plan,
-    count_block_nodes, IndexExpr, NestVersionPlan, MAX_VERSION_BODY_NODES,
+    collect_nest_version_plan, count_block_nodes, IndexExpr, NestVersionPlan,
+    MAX_VERSION_BODY_NODES,
 };
 
 use super::{LoopTarget, MirBuilder, MirCleanup, MirLowerError, MirScopeFrame};
@@ -167,7 +167,7 @@ impl<'a> MirBuilder<'a> {
                         frame.cleanups.push(MirCleanup::DropLocal(*local_id, dst_id));
                     }
                 }
-                self.bounds_env.record_let_binding(*local_id, value, self.hir);
+                self.bounds_env.record_let_binding(*local_id, value, self.body_cx());
                 Ok(())
             }
             HirStmt::Assign {
@@ -280,10 +280,10 @@ impl<'a> MirBuilder<'a> {
                 Ok(())
             }
             HirStmt::While { cond, body } => {
-                let mut loop_inv = collect_block_invalidations(body);
-                collect_expr_invalidations(cond, &mut loop_inv);
+                let mut changes = self.body_cx().block_changes(body);
+                changes.merge(self.body_cx().expr_changes(cond));
                 let pre_env = self.bounds_env.clone();
-                self.bounds_env.apply_invalidations(&loop_inv);
+                self.bounds_env.apply_changes(&changes);
 
                 let cond_bb = self.new_block(false);
                 let body_bb = self.new_block(false);
@@ -316,7 +316,7 @@ impl<'a> MirBuilder<'a> {
                 }
 
                 self.cur_bb = body_bb;
-                self.bounds_env.apply_cond_facts(cond, true, self.hir);
+                self.bounds_env.apply_cond_facts(cond, true, self.body_cx());
                 self.loop_stack.push(LoopTarget {
                     break_bb: exit_bb,
                     continue_bb: cond_bb,
@@ -328,13 +328,13 @@ impl<'a> MirBuilder<'a> {
                 }
                 self.cur_bb = exit_bb;
                 self.bounds_env = pre_env;
-                self.bounds_env.apply_invalidations(&loop_inv);
+                self.bounds_env.apply_changes(&changes);
                 Ok(())
             }
             HirStmt::Loop { body } => {
-                let body_inv = collect_block_invalidations(body);
+                let changes = self.body_cx().block_changes(body);
                 let pre_env = self.bounds_env.clone();
-                self.bounds_env.apply_invalidations(&body_inv);
+                self.bounds_env.apply_changes(&changes);
 
                 let body_bb = self.new_block(false);
                 let exit_bb = self.new_block(false);
@@ -352,7 +352,7 @@ impl<'a> MirBuilder<'a> {
                 }
                 self.cur_bb = exit_bb;
                 self.bounds_env = pre_env;
-                self.bounds_env.apply_invalidations(&body_inv);
+                self.bounds_env.apply_changes(&changes);
                 Ok(())
             }
             HirStmt::For {
@@ -383,11 +383,11 @@ impl<'a> MirBuilder<'a> {
                     end.span,
                 );
 
-                let body_inv = collect_block_invalidations(body);
+                let changes = self.body_cx().block_changes(body);
                 let pre_env = self.bounds_env.clone();
-                self.bounds_env.apply_invalidations(&body_inv);
+                self.bounds_env.apply_changes(&changes);
                 self.bounds_env
-                    .record_for_bound(*var_local, start, end, &body_inv, self.hir);
+                    .record_for_bound(*var_local, start, end, &changes, self.body_cx());
 
                 let nest_plan = if start.ty == Ty::Usize
                     && self.usize_for_depth == 0
@@ -397,8 +397,8 @@ impl<'a> MirBuilder<'a> {
                         body,
                         *var_local,
                         &self.bounds_env,
-                        &body_inv,
-                        self.hir,
+                        &changes,
+                        self.body_cx(),
                     )
                 } else {
                     None
@@ -482,10 +482,11 @@ impl<'a> MirBuilder<'a> {
                     self.usize_for_depth -= 1;
                 }
                 self.bounds_env = pre_env;
-                self.bounds_env.apply_invalidations(&body_inv);
+                self.bounds_env.apply_changes(&changes);
                 self.bounds_env.invalidate_local(*var_local);
                 res
             }
+            HirStmt::Hold(_) => Ok(()),
             HirStmt::BindBorrow { local_id, place } => {
                 let local = self.mir_local(*local_id);
                 let mp = self.lower_place(place)?;

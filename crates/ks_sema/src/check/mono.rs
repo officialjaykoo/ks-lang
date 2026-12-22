@@ -258,17 +258,7 @@ impl<'a> MonoContext<'a> {
                 }
                 let mut resolved = Vec::with_capacity(elems.len());
                 for e in elems {
-                    let et = self.resolve_type(from_mod, e, subst)?;
-                    if et.is_slice_view() {
-                        return Err(err(
-                            format!(
-                                "`{}` is second-class and cannot be stored in a tuple",
-                                et.display(&self.structs, &self.enums)
-                            ),
-                            e.span,
-                        ));
-                    }
-                    resolved.push(et);
+                    resolved.push(self.resolve_type(from_mod, e, subst)?);
                 }
                 Ok(Ty::Tuple(resolved))
             }
@@ -688,15 +678,6 @@ impl<'a> MonoContext<'a> {
                     f.span,
                 ));
             }
-            if mod_id != PRELUDE_MOD && ty == Ty::Str {
-                return Err(err(
-                    format!(
-                        "`Str` is second-class and cannot be stored in struct `{name}` field `{}`; use `String` instead",
-                        f.name
-                    ),
-                    f.span,
-                ));
-            }
             if is_repr_c {
                 self.check_c_abi_type(&ty, false, true, &format!("`@c` struct `{name}` field `{}`", f.name), f.span)?;
             }
@@ -833,7 +814,7 @@ impl<'a> MonoContext<'a> {
             Some(t) => self.resolve_type(mod_id, t, &subst)?,
             None => Ty::Unit,
         };
-        if mod_id != PRELUDE_MOD && self.ty_is_second_class(&ret_ty) {
+        if mod_id != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {
             return Err(err(
                 format!(
                     "`{}` is second-class and cannot be returned from function `{name}`",
@@ -1138,7 +1119,7 @@ impl<'a> MonoContext<'a> {
             Some(t) => self.resolve_type(mod_id, t, &subst)?,
             None => Ty::Unit,
         };
-        if mod_id != PRELUDE_MOD && self.ty_is_second_class(&ret_ty) {
+        if mod_id != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {
             return Err(err(
                 format!(
                     "`{}` is second-class and cannot be returned from function `{name}`",
@@ -1269,7 +1250,7 @@ impl<'a> MonoContext<'a> {
             Some(t) => self.resolve_type(impl_mod, t, &subst)?,
             None => Ty::Unit,
         };
-        if impl_mod != PRELUDE_MOD && self.ty_is_second_class(&ret_ty) {
+        if impl_mod != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {
             return Err(err(
                 format!(
                     "`{}` is second-class and cannot be returned from method `{method_name}`",

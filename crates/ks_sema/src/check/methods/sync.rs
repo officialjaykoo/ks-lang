@@ -4,7 +4,6 @@ use crate::hir::*;
 
 use crate::check::modules::{TargetKey, PRELUDE_MOD};
 use crate::check::moves::try_expr_root_local;
-use crate::access::container_place;
 use crate::check::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
@@ -248,12 +247,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let Ty::Closure(cid) = c_expr.ty else {
             unreachable!()
         };
-        self.check_container_access(
-            container_place(&guard_expr),
-            &c_expr.ty,
-            method == "with_mut",
-            span,
-        )?;
         let ret_t = self.mono.closures[cid].ret_ty.clone();
         Ok(HirExpr {
             kind: HirExprKind::GuardWithMut {

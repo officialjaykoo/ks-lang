@@ -11,7 +11,7 @@ use ks_sema::{
 use ks_syntax::{BinOp, ParamConv, Span};
 
 use crate::ir::*;
-use crate::passes::bounds::BoundsEnv;
+use crate::passes::bounds::{BodyCx, BoundsEnv};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirLowerError {
@@ -183,9 +183,13 @@ impl<'a> MirBuilder<'a> {
             loop_stack: Vec::new(),
             scope_stack: Vec::new(),
             vf_counter: 0,
-            bounds_env: BoundsEnv::for_fn_body(&f.body),
+            bounds_env: BoundsEnv::for_fn_body(BodyCx { hir, locals: &f.locals }, &f.body),
             usize_for_depth: 0,
         }
+    }
+
+    fn body_cx(&self) -> BodyCx<'a> {
+        BodyCx { hir: self.hir, locals: &self.hir.functions[self.fn_id].locals }
     }
 
     fn finish(self) -> MirBody {

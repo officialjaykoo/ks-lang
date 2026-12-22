@@ -171,17 +171,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     args[0].span,
                 ));
             }
-            // The body is checked inline, so its captures never reach `check_closure_exclusivity`.
+            // The body is checked inline, so the loan check never sees its capture list.
             for cap in captures {
                 let cap_root = match self.lookup_local(&cap.name) {
                     Some(id) => Some(self.local_root(id)),
                     None => self.capture_map.get(&cap.name).map(|cb| cb.root),
                 };
                 if cap.mode == ks_syntax::CaptureMode::Inout && cap_root == Some(list_root) {
-                    return Err(self.closure_exclusivity_err(
-                        &cap.name,
-                        "mutated (`&`)",
-                        true,
+                    return Err(err(
+                        format!(
+                            "exclusivity violation: `{}` is mutated by this call and also captured by `&` in a closure this call can run",
+                            cap.name
+                        ),
                         base.span.merge(args[0].span),
                     ));
                 }
@@ -197,7 +198,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.borrowed[param_local] = true;
             self.soa_elem_bindings
                 .insert(param_local, (list_place.clone(), i_local, false));
-            // The key body may not change the list, directly or through another closure.
+            // The key body may not change the list. `HirStmt::Hold` covers changes made through
+            // another closure.
             self.lock_root(list_root);
             let res = self.check_expr(body, None);
             self.unlock_root(list_root);
@@ -300,6 +302,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             },
             body: HirBlock {
                 stmts: vec![
+                    HirStmt::Hold(list_place.clone()),
                     HirStmt::Expr(HirExpr {
                         kind: HirExprKind::Call {
                             callee: HirCallee::Builtin(Builtin::MemWrite(key_ty.clone())),

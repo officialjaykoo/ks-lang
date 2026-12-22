@@ -38,7 +38,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             })
         ) && !is_projected_or_borrowed_place;
 
-        let scr_views = self.expr_view_roots(&raw_scr);
         let scr_root = match &raw_scr.kind {
             HirExprKind::Place(p) => Some(self.capture_root(p)),
             _ => None,
@@ -50,7 +49,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             || is_projected_or_borrowed_place
         {
             let (hir_arms, result_ty) =
-                self.check_match_arms(arms, &scr_ty, expected, false, scr_root, &scr_views)?;
+                self.check_match_arms(arms, &scr_ty, expected, false, scr_root)?;
             (raw_scr, hir_arms, result_ty)
         } else if is_owned_local_place {
             // Try borrowing the local scrutinee in place first (Hylo projection semantics):
@@ -66,7 +65,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let saved_decl_scope = self.local_decl_scope.clone();
             let saved_taint = self.local_region_taint.clone();
             let saved_scopes_len = self.scopes.len();
-            match self.check_match_arms(arms, &scr_ty, expected, false, scr_root, &scr_views) {
+            match self.check_match_arms(arms, &scr_ty, expected, false, scr_root) {
                 Ok((hir_arms, result_ty)) => (raw_scr, hir_arms, result_ty),
                 Err(e) if e.message.contains("cannot move out of borrowed value") => {
                     self.locals.truncate(saved_locals_len);
@@ -80,7 +79,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.scopes.truncate(saved_scopes_len);
                     let scr = self.consume_if_non_copy(raw_scr)?;
                     let (hir_arms, result_ty) =
-                        self.check_match_arms(arms, &scr_ty, expected, true, None, &scr_views)?;
+                        self.check_match_arms(arms, &scr_ty, expected, true, None)?;
                     (scr, hir_arms, result_ty)
                 }
                 Err(e) => return Err(e),
@@ -88,7 +87,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         } else {
             let scr = self.consume_if_non_copy(raw_scr)?;
             let (hir_arms, result_ty) =
-                self.check_match_arms(arms, &scr_ty, expected, true, None, &scr_views)?;
+                self.check_match_arms(arms, &scr_ty, expected, true, None)?;
             (scr, hir_arms, result_ty)
         };
 
@@ -111,7 +110,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         pattern_owns: bool,
         borrow_lock_root: Option<super::moves::CaptureRoot>,
-        scr_views: &[super::moves::CaptureRoot],
     ) -> Result<(Vec<HirMatchArm>, Option<Ty>), SemaError> {
         let saved_moved = self.moved.clone();
         let saved_partial = self.partial_moved.clone();
@@ -128,15 +126,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.partial_moved[i] = saved_partial[i].clone();
             }
             self.scopes.push(HashMap::new());
-            let first_binding = self.locals.len();
             let hir_pat = self.check_pattern(&arm.pattern, scr_ty, pattern_owns)?;
-            if !scr_views.is_empty() {
-                for id in first_binding..self.locals.len() {
-                    if self.mono.ty_holds_view(&self.locals[id].ty) {
-                        self.add_view_roots(id, scr_views.to_vec());
-                    }
-                }
-            }
             let arm_lock = if lock_if_binds && pattern_has_bindings(&arm.pattern) {
                 borrow_lock_root
             } else {
