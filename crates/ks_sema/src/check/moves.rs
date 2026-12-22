@@ -39,7 +39,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.borrowed.push(false);
         self.local_decl_region.push(self.region_depth);
         self.local_decl_scope.push(self.scopes.len());
-        self.local_region_taint.push(0);
         self.address_locals.remove(&id);
         if name != "_" {
             self.scopes.last_mut().unwrap().insert(name, id);

@@ -91,7 +91,7 @@ fn behind_pointer(place: &HirPlace) -> bool {
 
 impl FnChecker<'_, '_> {
     /// Turns a call of a function that returns a place into that place.
-    pub(super) fn call_place(&mut self, expr: &Expr, mut e: HirExpr) -> HirExpr {
+    pub(super) fn call_place(&mut self, expr: &Expr, e: HirExpr) -> HirExpr {
         let Ty::CapturePtr { ty, mutable } = e.ty.clone() else {
             return e;
         };
@@ -103,13 +103,8 @@ impl FnChecker<'_, '_> {
             _ => return e,
         };
         let ty = *ty;
-        let ptr_ty = std::mem::replace(&mut e.ty, ty.clone());
-        let taint = self.expr_region_taint(&e);
-        e.ty = ptr_ty.clone();
+        let ptr_ty = e.ty.clone();
         let local = self.add_hidden_place_local(name, ptr_ty.clone(), mutable);
-        self.local_region_taint[local] = taint;
-        // What the call points at may be declared outside every region.
-        self.local_decl_region[local] = 0;
         let span = e.span;
         let kind = HirPlaceKind::Call { local, call: Box::new(e) };
         let ptr = HirPlace { kind, ty: ptr_ty, span };
@@ -127,11 +122,8 @@ impl FnChecker<'_, '_> {
             e.hint = Some("put it in a variable first: `let x = ...`".into());
             return Err(e);
         }
-        let taint = self.expr_region_taint(&e);
         let mutable = matches!(ty, Ty::SliceMut(_));
         let local = self.add_local_with_drop(TEMP_LOCAL.into(), ty.clone(), mutable, false, false);
-        self.local_region_taint[local] = taint;
-        self.local_decl_region[local] = 0;
         Ok(HirPlace { kind: HirPlaceKind::Call { local, call: Box::new(e) }, ty, span })
     }
 
@@ -146,10 +138,7 @@ impl FnChecker<'_, '_> {
         }
         let e = self.check_expr(base, None)?;
         let (ty, span) = (e.ty.clone(), e.span);
-        let taint = self.expr_region_taint(&e);
         let local = self.add_local_with_drop(RECEIVER_LOCAL.into(), ty.clone(), true, false, false);
-        self.local_region_taint[local] = taint;
-        self.local_decl_region[local] = 0;
         Ok(HirPlace { kind: HirPlaceKind::Call { local, call: Box::new(e) }, ty, span })
     }
 

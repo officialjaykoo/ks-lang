@@ -2534,22 +2534,22 @@ fn main() {
     io.println(f"{n}")
     io.println(first().as_str())
 }
-=== tmp_drop | made,1,2,dropped,after,made,1,dropped,end
-type Noisy[I: Io] { io: I, l: List[i64] }
-impl[I: Io] Drop for Noisy[I] { fn drop(inout self) { self.io.println("dropped") } }
-impl[I: Io] Noisy[I] { fn all(self) -> Slice[i64] { self.l[..] } }
-fn make[I: Io](io: I) -> Noisy[I] { io.println("made")
-    var l = List[i64].new()
+=== tmp_drop | 1 0,2 0,after 1,1 1,end 2
+type Noisy { drops: Arc[AtomicI64], l: List[i64] }
+impl Drop for Noisy { fn drop(inout self) { let _ = self.drops.get().fetch_add(1, Ordering.SeqCst) } }
+impl Noisy { fn all(self) -> Slice[i64] { self.l[..] } }
+fn make(drops: Arc[AtomicI64]) -> Noisy { var l = List[i64].new()
     l.push(1)
     l.push(2)
-    Noisy(io: io, l: move l) }
+    Noisy(drops: drops.clone(), l: move l) }
 fn main() {
     let io = BlockingIo.new()
-    for x in make(io).all() { io.println(f"{x}") }
-    io.println("after")
-    for x in make(io).all() { io.println(f"{x}")
+    let drops = Arc.new(AtomicI64.new(0))
+    for x in make(drops).all() { io.println(f"{x} {drops.get().load(Ordering.SeqCst)}") }
+    io.println(f"after {drops.get().load(Ordering.SeqCst)}")
+    for x in make(drops).all() { io.println(f"{x} {drops.get().load(Ordering.SeqCst)}")
         break }
-    io.println("end")
+    io.println(f"end {drops.get().load(Ordering.SeqCst)}")
 }
 === tmp_once | a,b,1
 type Names { l: List[String], calls: AtomicI64 }
@@ -2979,28 +2979,29 @@ fn main() {
     let last = m.lock().value()[0usize]
     io.println(f"{last}")
 }
-=== recv_drops | drop 1,1,drop 2,2,1,drop 1,drop 5,none,end
-type D { n: i64, io: BlockingIo }
-impl Drop for D { fn drop(inout self) { let n = self.n  self.io.println(f"drop {n}") } }
+=== recv_drops | 1 1,2 12,1 12,none 1215
+type D { n: i64, log: Arc[AtomicI64] }
+impl Drop for D { fn drop(inout self) { let old = self.log.get().load(Ordering.SeqCst)
+    self.log.get().store(old * 10 + self.n, Ordering.SeqCst) } }
 impl D {
     fn bump(inout self) -> i64 { self.n += 1  self.n }
     fn add(inout self, by: i64) { self.n += by }
 }
-fn mk(n: i64, io: BlockingIo) -> D { D(n: n, io: io) }
+fn mk(n: i64, log: Arc[AtomicI64]) -> D { D(n: n, log: log.clone()) }
 fn none() -> Option[i64] { None }
-fn early(io: BlockingIo) -> Option[i64] {
-    mk(5, io).add(none()?)
+fn early(log: Arc[AtomicI64]) -> Option[i64] {
+    mk(5, log).add(none()?)
     Some(1)
 }
 fn main() {
     let io = BlockingIo.new()
+    let log = Arc.new(AtomicI64.new(0))
     for i in 0..2 {
-        let n = mk(i, io).bump()
-        io.println(f"{n}")
+        let n = mk(i, log).bump()
+        io.println(f"{n} {log.get().load(Ordering.SeqCst)}")
     }
-    if mk(0, io).bump() == 1 { io.println("1") }
-    if early(io).is_none() { io.println("none") }
-    io.println("end")
+    if mk(0, log).bump() == 1 { io.println(f"1 {log.get().load(Ordering.SeqCst)}") }
+    if early(log).is_none() { io.println(f"none {log.get().load(Ordering.SeqCst)}") }
 }
 === recv_view | E0041
 type B { xs: List[i64] }
@@ -3256,4 +3257,293 @@ fn ksc_test_shows_the_failing_line() {
         assert!(!ok && out.contains("test good ... ok") && out.contains(want), "wants {want}:\n{out}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nothing that may point into a `region` leaves it: not through closures, containers, calls or cells.
+#[test]
+fn region_values_do_not_escape() {
+    check_cases(
+        r##"
+=== rg_box_fn | E0035
+fn main() {
+    let f: Box[fn() -> i64] = region r {
+        let p = r.alloc(42i64).as_ptr()
+        Box.new(fn[move p]() -> i64 { unsafe { p.read() } })
+    }
+    BlockingIo.new().println(f"{f()}")
+}
+=== rg_push_ptr | E0035
+fn main() {
+    var ps = List[*i64].new()
+    region r {
+        let b = r.alloc(42i64)
+        ps.push(b.as_ptr())
+    }
+}
+=== rg_push_id | E0035
+fn main() {
+    var ids = List[RegionId[i64]].new()
+    region r {
+        ids.push(r.alloc_id(42i64))
+    }
+    region q {
+        BlockingIo.new().println(f"{q.get(ids[0])}")
+    }
+}
+=== rg_inout_fn | E0035
+fn store(inout out: *i64, v: *i64) { out = v }
+fn main() {
+    var x = 0i64
+    var p = ptr_of(&x)
+    region r {
+        let b = r.alloc(1i64)
+        store(&p, b.as_ptr())
+    }
+}
+=== rg_closure_param | E0035
+fn main() {
+    var x = 0i64
+    var p = ptr_of(&x)
+    region r {
+        let b = r.alloc(1i64)
+        let put = fn(inout q: *i64) { q = b.as_ptr() }
+        put(&p)
+    }
+}
+=== rg_closure_env | E0035
+fn main() {
+    var x = 0i64
+    let p = ptr_of(&x)
+    var save = fn[move p](q: *i64) { p = q }
+    region r {
+        let b = r.alloc(1i64)
+        save(b.as_ptr())
+    }
+}
+=== rg_pattern | E0035
+fn main() {
+    var x = 0i64
+    var p = ptr_of(&x)
+    region r {
+        let b = r.alloc(1i64)
+        match Some(b.as_ptr()) {
+            Some(q) => { p = q },
+            None => {},
+        }
+    }
+}
+=== rg_loop_order | E0035
+fn main() {
+    var x = 0i64
+    var p = ptr_of(&x)
+    region r {
+        let b = r.alloc(1i64)
+        var q = p
+        for i in 0..2 {
+            p = q
+            q = b.as_ptr()
+        }
+    }
+}
+=== rg_slice_mut2 | E0035
+fn main() {
+    var x = 0i64
+    var ps = List[*i64].new()
+    ps.push(ptr_of(&x))
+    region r {
+        let b = r.alloc(1i64)
+        var s = ps.as_slice_mut()
+        s[0] = b.as_ptr()
+    }
+}
+=== rg_atomic | E0035
+fn main() {
+    let a = AtomicPtr[i64].new(Ptr[i64].null())
+    region r {
+        let b = r.alloc(1i64)
+        a.store(b.as_ptr(), Ordering.SeqCst)
+    }
+}
+=== rg_str | E0035
+fn main() {
+    let s = region r {
+        let b = r.alloc_slice(4usize, 97u8)
+        Str.try_from_utf8(b.as_slice()).unwrap()
+    }
+    BlockingIo.new().println(s)
+}
+=== rg_try_op | E0035
+fn f() -> Option[i64] {
+    var x = 0i64
+    var p = ptr_of(&x)
+    region r {
+        let b = r.alloc(1i64)
+        p = Some(b.as_ptr())?
+    }
+    Some(1)
+}
+fn main() { let r = f() }
+=== rg_inner_to_outer | E0035
+type Node { next: RegionId[i64] }
+fn main() {
+    region a {
+        region b {
+            let id = b.alloc_id(1i64)
+            let n = a.alloc(Node(next: id))
+        }
+    }
+}
+=== rg_ok_tree | 26
+type Node { l: RegionId[Node], r: RegionId[Node], v: i64 }
+fn mk(inout r: Region, d: i64) -> RegionId[Node] {
+    if d == 0 { return RegionId[Node].invalid() }
+    let a = mk(&r, d - 1)
+    let b = mk(&r, d - 1)
+    r.alloc_id(Node(l: a, r: b, v: d))
+}
+fn sum(r: Region, id: RegionId[Node]) -> i64 {
+    if id.is_valid() == false { return 0 }
+    let n = r.get(id)
+    n.v + sum(r, n.l) + sum(r, n.r)
+}
+fn main() {
+    let s = region r { let t = mk(&r, 4)
+        sum(r, t) }
+    BlockingIo.new().println(f"{s}")
+}
+=== rg_ok_copy | 6
+fn main() {
+    let io = BlockingIo.new()
+    var out = List[i64].new()
+    region r {
+        var s = r.alloc_slice(4usize, 7i64)
+        s[1] = 9
+        var ids = List[RegionId[i64]].new()
+        ids.push(r.alloc_id(5i64))
+        ids.push(r.alloc_id(6i64))
+        for id in ids { out.push(r.get(id)) }
+        out.extend_from_slice(s.as_slice())
+    }
+    io.println(f"{out.len()}")
+}
+"##,
+    );
+}
+
+/// `drop` runs without a call in the source, so it may not wait: it gets no `Io` and uses none (E0044).
+#[test]
+fn drop_uses_no_io() {
+    check_cases(
+        r##"
+=== dr_drop_param | E0044
+type Log { lines: i64 }
+impl Drop for Log { fn drop(inout self, io: Io) { io.println("x") } }
+fn main() { let l = Log(lines: 1) }
+=== dr_drop_field | E0044
+type Log[I: Io] { io: I, lines: i64 }
+impl[I: Io] Drop for Log[I] { fn drop(inout self) { self.io.println(f"{self.lines}") } }
+fn main() { let l = Log(io: BlockingIo.new(), lines: 1) }
+=== dr_drop_method | E0044
+type Log[I: Io] { io: I, lines: i64 }
+impl[I: Io] Log[I] { fn flush(inout self) { self.io.println(f"{self.lines}") } }
+impl[I: Io] Drop for Log[I] { fn drop(inout self) { self.flush() } }
+fn main() { let l = Log(io: BlockingIo.new(), lines: 1) }
+=== dr_drop_closure | E0044
+type Log[I: Io] { io: I, lines: i64 }
+impl[I: Io] Drop for Log[I] { fn drop(inout self) { let f = fn() { self.io.println("x") }
+ f() } }
+fn main() { let l = Log(io: BlockingIo.new(), lines: 1) }
+=== dr_drop_list | E0044
+type Log[I: Io] { io: List[I], lines: i64 }
+fn use_it[I: Io](xs: List[I]) { for x in xs { x.println("x") } }
+impl[I: Io] Drop for Log[I] { fn drop(inout self) { use_it(self.io) } }
+fn main() {
+    var xs = List[BlockingIo].new()
+    let l = Log(io: move xs, lines: 1) }
+=== dr_ok_drop | 1
+type Log[I: Io] { io: I, lines: i64, gone: Mutex[i64] }
+impl[I: Io] Log[I] { fn close(move self) { self.io.println(f"{self.lines}") } }
+impl[I: Io] Drop for Log[I] { fn drop(inout self) {
+ var g = self.gone.lock()
+ g.value_mut() += self.lines } }
+fn main() { let l = Log(io: BlockingIo.new(), lines: 1, gone: Mutex.new(0))
+ l.close() }
+"##,
+    );
+}
+
+/// An address is followed through calls: into results and into `inout` arguments.
+#[test]
+fn an_address_does_not_cross_threads_through_calls() {
+    check_cases(
+        r##"
+=== ad_call_result | E0033
+fn base(p: *i64) -> usize { p.addr() }
+fn main() {
+    var x = 1
+    let a = base(ptr_of(&x))
+    let h = thread_spawn(fn[move a]() -> usize => a)
+}
+=== ad_call_through | E0033
+fn shift(a: usize) -> usize { a + 8usize }
+fn main() {
+    var x = 1
+    let a = shift(ptr_of(&x).addr())
+    let h = thread_spawn(fn[move a]() -> usize => a)
+}
+=== ad_list_push | E0033
+fn main() {
+    var x = 1
+    var xs = List[usize].new()
+    xs.push(ptr_of(&x).addr())
+    thread_scope(fn(s) { s.spawn(fn() { let b = xs[0] }) })
+}
+=== ad_inout_out | E0033
+fn save(inout to: usize, p: *i64) { to = p.addr() }
+fn main() {
+    var x = 1
+    var a = 0usize
+    save(&a, ptr_of(&x))
+    let h = thread_spawn(fn[move a]() -> usize => a)
+}
+=== ad_option_try | E0033
+fn some(p: *i64) -> Option[usize] { Some(p.addr()) }
+fn go() -> Option[usize] {
+    var x = 1
+    let a = some(ptr_of(&x))?
+    let h = thread_spawn(fn[move a]() -> usize => a)
+    None
+}
+fn main() { let r = go() }
+=== ad_list_par | E0034
+fn main() {
+    var x = 1
+    var xs = List[usize].new()
+    xs.push(ptr_of(&x).addr())
+    par for i in 0..10 { let b = xs[0] }
+}
+=== ad_closure_store | E0033
+fn main() {
+    var x = 1
+    var a = 0usize
+    let p = ptr_of(&x)
+    let f = fn[&a]() { a = p.addr() }
+    f()
+    let h = thread_spawn(fn[move a]() -> usize => a)
+}
+=== ad_ok_len | 2
+fn twice(n: usize) -> usize { n * 2usize }
+fn low(a: usize) -> bool { a % 8usize == 0usize }
+fn main() {
+    let io = BlockingIo.new()
+    var x = 1
+    var xs = List[usize].new()
+    xs.push(ptr_of(&x).addr())
+    let n = twice(xs.len())
+    let ok = low(ptr_of(&x).addr())
+    let h = thread_spawn(fn[move n, move ok]() -> usize { if ok { n } else { 0usize } })
+    io.println(f"{h.join()}")
+}
+"##,
+    );
 }

@@ -337,6 +337,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<(), SemaError> {
         let ops = self.accesses(&self.locals, params, body, span);
+        self.check_regions(&ops)?;
         self.run_loan_check(params, ops, None)?;
         Ok(())
     }
@@ -354,6 +355,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let (ops, strides) = self.with_access_cx(|cx| {
             par_access_list(cx, &self.locals, params, body, span, iter, outer.clone())
         });
+        self.check_regions(&ops)?;
         let mut accesses = self.run_loan_check(params, ops, Some(Vec::new()))?.unwrap_or_default();
         accesses.retain(|a| outer.contains(&a.local));
         Ok(ParLog { accesses, strides })
@@ -389,7 +391,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(check.log)
     }
 
-    fn accesses(
+    pub(super) fn accesses(
         &self,
         locals: &[HirLocal],
         params: &[HirParam],
@@ -1251,7 +1253,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                     _ => exits.continues.join(&st),
                 };
             }
-            AccessOp::End { local, span } => {
+            AccessOp::End { local, span, .. } => {
                 self.at = *span;
                 let var = CaptureRoot::Local { body: self.body(), id: *local };
                 let local = &self.bodies[&self.body()].locals[*local];
@@ -1404,11 +1406,19 @@ impl<'c> LoanCheck<'c, '_, '_> {
         }
         match ty {
             Ty::CapturePtr { ty, .. } => self.holds_io(ty, seen),
-            Ty::Struct(id) => {
+            Ty::Struct(id) if self.is_user_struct(*id) => {
                 seen.insert(ty.clone())
-                    && self.is_user_struct(*id)
                     && self.ck.mono.structs[*id].fields.iter().any(|(_, t)| self.holds_io(t, seen))
             }
+            Ty::Enum(id) if self.ck.mono.enum_origin[*id].0 != PRELUDE_MOD => {
+                seen.insert(ty.clone())
+                    && self.ck.mono.enums[*id].variants.iter().any(|v| v.fields.iter().any(|(_, t)| self.holds_io(t, seen)))
+            }
+            // Std containers keep what they are made of.
+            Ty::Struct(_) | Ty::Enum(_) | Ty::Slice(_) | Ty::SliceMut(_) => {
+                self.ck.mono.target_type_args(ty).iter().any(|t| self.holds_io(t, seen))
+            }
+            Ty::Array { elem, .. } => self.holds_io(elem, seen),
             Ty::Tuple(ts) => ts.iter().any(|t| self.holds_io(t, seen)),
             _ => false,
         }
@@ -1429,9 +1439,10 @@ impl<'c> LoanCheck<'c, '_, '_> {
             }
             _ => None,
         };
-        let Some((holder, lock)) = self.st.held.keys().find_map(|h| Some((h, lock_of(h)?))) else {
+        let locked = self.st.held.keys().find_map(|h| Some((h, lock_of(h)?)));
+        if locked.is_none() && !self.ck.in_drop {
             return Ok(());
-        };
+        }
         // Std containers only store what they get.
         let in_std = callee.is_some_and(|f| self.ck.mono.fn_in_prelude(f));
         let io = (PRELUDE_MOD, "Io".to_string());
@@ -1445,6 +1456,17 @@ impl<'c> LoanCheck<'c, '_, '_> {
         if !args.iter().any(gets_io) {
             return Ok(());
         }
+        if self.ck.in_drop {
+            return Err(Self::error(
+                "E0044",
+                "`drop` calls a function that gets an `Io`, which may wait".into(),
+                super::traits::DROP_IO_HINT,
+                span,
+            ));
+        }
+        let Some((holder, lock)) = locked else {
+            return Ok(());
+        };
         let guard = match holder {
             Holder::Var(v) => self.var_name(*v).filter(|n| !n.starts_with("__")),
             Holder::Val(..) => None,

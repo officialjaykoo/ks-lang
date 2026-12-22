@@ -99,9 +99,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         value.span,
                     ));
                 }
-                let val_taint = self.expr_region_taint(&val);
                 let local_id = self.add_local(name.clone(), val.ty.clone(), *mutable, false);
-                self.local_region_taint[local_id] = val_taint;
                 self.note_address(local_id, &val);
                 out.push(HirStmt::Let {
                     local_id,
@@ -151,12 +149,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         stmt.span,
                     ));
                 }
-                let val_taint = self.expr_region_taint(&val);
                 // Ownership of each element is moved out into `elem_local` below; `tmp_id` itself
                 // must NOT drop the tuple again (otherwise non-Copy elements are double-freed).
                 let tmp_id =
                     self.add_local_with_drop("_".into(), val.ty.clone(), false, false, false);
-                self.local_region_taint[tmp_id] = val_taint;
                 self.note_address(tmp_id, &val);
                 out.push(HirStmt::Let {
                     local_id: tmp_id,
@@ -170,9 +166,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     let elem_local = self.add_local(bname.clone(), ety.clone(), *mutable, false);
                     if self.address_locals.contains(&tmp_id) {
                         self.address_locals.insert(elem_local);
-                    }
-                    if !is_wild && self.mono.ty_can_carry_region_ref(&ety) {
-                        self.local_region_taint[elem_local] = val_taint;
                     }
                     let place = HirPlace {
                         kind: HirPlaceKind::TupleIndex {
@@ -327,23 +320,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             stmt.span,
                         ));
                     };
-                    let val_taint = self.expr_region_taint(&val);
-                    let target_decl_region = self.place_decl_region(&place);
-                    if val_taint > target_decl_region {
-                        return Err(err(
-                            format!(
-                                "region escape: cannot assign value of type `{}` allocated in an inner region to `{}` declared outside that region",
-                                val.ty.display(&self.mono.structs, &self.mono.enums),
-                                self.locals[root].name
-                            ),
-                            value.span,
-                        ));
-                    }
-                    self.note_address(root, &val);
-                    if val_taint > 0 && !matches!(place.kind, HirPlaceKind::DerefCapture(_)) {
-                        self.local_region_taint[root] =
-                            self.local_region_taint[root].max(val_taint);
-                    }
+                    self.note_place_address(&place, &val);
                     let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
                     // The operand is evaluated first.
                     let mut place = place;
@@ -441,23 +418,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             }
                         }
                     }
-                    let val_taint = self.expr_region_taint(&val);
-                    let target_decl_region = self.place_decl_region(&place);
-                    if val_taint > target_decl_region {
-                        return Err(err(
-                            format!(
-                                "region escape: cannot assign value of type `{}` allocated in an inner region to `{}` declared outside that region",
-                                val.ty.display(&self.mono.structs, &self.mono.enums),
-                                self.locals[root].name
-                            ),
-                            value.span,
-                        ));
-                    }
-                    self.note_address(root, &val);
-                    if val_taint > 0 && !matches!(place.kind, HirPlaceKind::DerefCapture(_)) {
-                        self.local_region_taint[root] =
-                            self.local_region_taint[root].max(val_taint);
-                    }
+                    self.note_place_address(&place, &val);
                     let drop_old = if is_plain_assign {
                         self.compute_assign_drop(&place)
                     } else {

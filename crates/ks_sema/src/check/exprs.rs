@@ -24,6 +24,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_lent_element(expr, want);
         }
         let e = self.check_expr_value(expr, expected)?;
+        self.note_stored_address(&e);
         if ends_here(&e) {
             return Ok(never_as(e, expected.cloned().unwrap_or(Ty::Unit)));
         }
@@ -1293,15 +1294,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         e.span,
                     ));
                 }
-                if self.expr_region_taint(&he) > 0 {
-                    return Err(err(
-                        format!(
-                            "region escape: cannot return value of type `{}` allocated in a region",
-                            he.ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        e.span,
-                    ));
-                }
                 Some(Box::new(he))
             }
             None => {
@@ -1348,11 +1340,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .ok_or_else(|| err("missing internal `Region.__new`", span))?;
 
         self.region_depth += 1;
-        let cur_depth = self.region_depth;
+        self.opens_region = true;
         self.scopes.push(std::collections::HashMap::new());
         let reg_local =
             self.add_local_with_drop(name.to_string(), reg_ty.clone(), true, false, true);
-        self.local_region_taint[reg_local] = cur_depth;
 
         let init_expr = HirExpr {
             kind: HirExprKind::Call {
@@ -1372,19 +1363,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.region_depth -= 1;
         let mut hb = res?;
 
-        if let Some(tail) = &hb.tail {
-            let taint = self.expr_region_taint(tail);
-            if taint >= cur_depth {
-                return Err(err(
-                    format!(
-                        "region escape: value of type `{}` allocated in region `{name}` cannot escape the region block",
-                        tail.ty.display(&self.mono.structs, &self.mono.enums)
-                    ),
-                    tail.span,
-                ));
-            }
-        }
-
         let ret_ty = hb.ty.clone();
         hb.stmts.insert(0, let_stmt);
         Ok(HirExpr {
@@ -1392,125 +1370,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: ret_ty,
             span,
         })
-    }
-
-    pub(super) fn place_region_taint(&self, place: &HirPlace) -> usize {
-        match &place.kind {
-            HirPlaceKind::Local(id) | HirPlaceKind::Call { local: id, .. } => {
-                self.local_region_taint.get(*id).copied().unwrap_or(0)
-            }
-            HirPlaceKind::DerefCapture(inner) => {
-                if let HirPlaceKind::Field { field_idx, .. } = &inner.kind {
-                    self.capture_map
-                        .values()
-                        .find(|cb| cb.field_idx == *field_idx)
-                        .map(|cb| cb.region_taint)
-                        .unwrap_or(0)
-                } else {
-                    self.place_region_taint(inner)
-                }
-            }
-            HirPlaceKind::Field { base, .. }
-            | HirPlaceKind::TupleIndex { base, .. }
-            | HirPlaceKind::Index { base, .. } => self.place_region_taint(base),
-        }
-    }
-
-    pub(super) fn place_decl_region(&self, place: &HirPlace) -> usize {
-        match &place.kind {
-            HirPlaceKind::Local(id) | HirPlaceKind::Call { local: id, .. } => {
-                self.local_decl_region.get(*id).copied().unwrap_or(0)
-            }
-            HirPlaceKind::DerefCapture(inner) => {
-                if let HirPlaceKind::Field { field_idx, .. } = &inner.kind {
-                    self.capture_map
-                        .values()
-                        .find(|cb| cb.field_idx == *field_idx)
-                        .map(|cb| cb.decl_region)
-                        .unwrap_or(0)
-                } else {
-                    self.place_decl_region(inner)
-                }
-            }
-            HirPlaceKind::Field { base, .. }
-            | HirPlaceKind::TupleIndex { base, .. }
-            | HirPlaceKind::Index { base, .. } => self.place_decl_region(base),
-        }
-    }
-
-    pub(super) fn expr_region_taint(&self, expr: &HirExpr) -> usize {
-        if !self.mono.ty_can_carry_region_ref(&expr.ty) {
-            return 0;
-        }
-        match &expr.kind {
-            HirExprKind::Place(p) | HirExprKind::MoveField(p) => self.place_region_taint(p),
-            HirExprKind::MoveLocal(id) | HirExprKind::AddrOfLocal(id) => {
-                self.local_region_taint.get(*id).copied().unwrap_or(0)
-            }
-            HirExprKind::Call { args, .. } => args
-                .iter()
-                .map(|a| match a {
-                    HirArg::Value(e) => self.expr_region_taint(e),
-                    HirArg::Inout(p) => self.place_region_taint(p),
-                })
-                .max()
-                .unwrap_or(0),
-            HirExprKind::CallBoxedFn { callee, args } => {
-                let mut t = self.expr_region_taint(callee);
-                for a in args {
-                    t = t.max(self.expr_region_taint(a));
-                }
-                t
-            }
-            HirExprKind::Slice { base, .. } => self.expr_region_taint(base),
-            HirExprKind::Cast { expr: inner, .. } | HirExprKind::Unary { expr: inner, .. } => {
-                self.expr_region_taint(inner)
-            }
-            HirExprKind::StructLit { fields, .. }
-            | HirExprKind::TupleLit(fields)
-            | HirExprKind::ArrayLit(fields)
-            | HirExprKind::EnumLit { fields, .. }
-            | HirExprKind::ClosureLit { fields, .. } => fields
-                .iter()
-                .map(|f| self.expr_region_taint(f))
-                .max()
-                .unwrap_or(0),
-            HirExprKind::ArrayFilled { value, .. } => self.expr_region_taint(value),
-            HirExprKind::Block(b) | HirExprKind::Relaxed(b) => b
-                .tail
-                .as_ref()
-                .map(|t| self.expr_region_taint(t))
-                .unwrap_or(0),
-            HirExprKind::If {
-                then_block,
-                else_branch,
-                ..
-            } => {
-                let t1 = then_block
-                    .tail
-                    .as_ref()
-                    .map(|t| self.expr_region_taint(t))
-                    .unwrap_or(0);
-                let t2 = else_branch
-                    .as_ref()
-                    .map(|eb| self.expr_region_taint(eb))
-                    .unwrap_or(0);
-                t1.max(t2)
-            }
-            HirExprKind::Match { arms, .. } => arms
-                .iter()
-                .map(|a| self.expr_region_taint(&a.body))
-                .max()
-                .unwrap_or(0),
-            HirExprKind::AddrAccess {
-                addr_expr,
-                closure_expr,
-                ..
-            } => self
-                .expr_region_taint(addr_expr)
-                .max(self.expr_region_taint(closure_expr)),
-            _ => 0,
-        }
     }
 }
 

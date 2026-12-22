@@ -158,6 +158,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) closures: Vec<HirClosure>,
     /// For each closure, the name and root of the value behind each environment field.
     pub(super) closure_captures: Vec<Vec<(String, super::moves::CaptureRoot)>>,
+    /// For each closure, how many `region` blocks are around each of its locals.
+    pub(super) closure_regions: Vec<Vec<usize>>,
     pub(super) worklist: VecDeque<MonoTask<'a>>,
     pub(super) reference_specs: Vec<ReferenceSpec<'a>>,
     pub(super) multiversion_fns: Vec<HirMultiversion>,
@@ -178,6 +180,19 @@ impl<'a> MonoContext<'a> {
             return None;
         }
         self.lang_by_name.get(name).copied()
+    }
+
+    /// True for the `drop` of a user's `impl Drop`.
+    pub(super) fn is_drop_body(&self, body: &MonoBody<'_>) -> bool {
+        let MonoBody::Fn(f) = body else {
+            return false;
+        };
+        f.name == "drop"
+            && self.trait_impls.iter().any(|((t, _), (module, imp))| {
+                *module != PRELUDE_MOD
+                    && imp.methods.iter().any(|m| std::ptr::eq(&m.def, *f))
+                    && self.trait_lang(t) == Some(LangItem::Drop)
+            })
     }
 
     pub(super) fn trait_lang(&self, key: &(usize, String)) -> Option<LangItem> {
@@ -280,6 +295,7 @@ impl<'a> MonoContext<'a> {
             marker_checks: RefCell::new(Vec::new()),
             closures: Vec::new(),
             closure_captures: Vec::new(),
+            closure_regions: Vec::new(),
             worklist: VecDeque::new(),
             reference_specs: Vec::new(),
             multiversion_fns: Vec::new(),

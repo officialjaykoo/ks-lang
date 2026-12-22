@@ -159,7 +159,8 @@ pub enum AccessOp {
     Break,
     Continue,
     /// The scope of a local ends: its value is dropped and its storage dies.
-    End { local: usize, span: Span },
+    /// `keep` is the value that leaves the scope.
+    End { local: usize, keep: Option<Val>, span: Span },
     /// Temporaries numbered `from` and up die. `keep` is the value that leaves the scope.
     EndTemps { from: Val, keep: Option<Val> },
     /// The function returns.
@@ -402,7 +403,7 @@ impl<'c, 'h> Builder<'c, 'h> {
         match &place.kind {
             HirPlaceKind::Call { local, call } => {
                 let val = self.expr(call);
-                self.ops.push(AccessOp::End { local: *local, span: call.span });
+                self.ops.push(AccessOp::End { local: *local, keep: None, span: call.span });
                 self.bind(*local, val, false);
                 if self.locals[*local].name == RECEIVER_LOCAL {
                     self.receivers.push((*local, val, &call.ty, call.span));
@@ -424,7 +425,7 @@ impl<'c, 'h> Builder<'c, 'h> {
         let leaving = self.cleanups.split_off(depth);
         for (i, c) in leaving.iter().enumerate().rev() {
             match *c {
-                Cleanup::Local(local) => self.ops.push(AccessOp::End { local, span }),
+                Cleanup::Local(local) => self.ops.push(AccessOp::End { local, keep, span }),
                 Cleanup::Temps(from) => self.end_temps(from, keep),
                 Cleanup::Pending(val, ty, span) => self.ops.push(AccessOp::Drop { val, ty: ty.clone(), span }),
                 Cleanup::Held(val, span) => self.ops.push(AccessOp::Held { val, span }),
@@ -464,7 +465,7 @@ impl<'c, 'h> Builder<'c, 'h> {
     fn end_temps(&mut self, from: Val, keep: Option<Val>) {
         for &(local, val, ty, span) in self.receivers.iter().rev().filter(|r| r.1 >= from) {
             self.ops.push(AccessOp::Drop { val, ty: ty.clone(), span });
-            self.ops.push(AccessOp::End { local, span });
+            self.ops.push(AccessOp::End { local, keep: None, span });
         }
         self.ops.push(AccessOp::EndTemps { from, keep });
     }

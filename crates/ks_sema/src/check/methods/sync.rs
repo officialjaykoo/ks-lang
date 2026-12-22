@@ -69,10 +69,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 args[0].span,
             ));
         }
-        let group_decl_region = match &group_expr.kind {
-            HirExprKind::Place(p) => self.place_decl_region(p),
-            _ => self.region_depth,
-        };
         let group_decl_scope = match &group_expr.kind {
             HirExprKind::Place(p) => {
                 let root = crate::check::moves::place_root_local(p);
@@ -100,20 +96,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             args[0].span,
                         ));
                     }
-                }
-                let cap_taint = match &init_e.kind {
-                    HirExprKind::AddrOfLocal(lid) => {
-                        self.local_region_taint.get(*lid).copied().unwrap_or(0)
-                    }
-                    _ => self.expr_region_taint(init_e),
-                };
-                if cap_taint > group_decl_region {
-                    return Err(err(
-                        format!(
-                            "region escape: `task_group` declared outside a region cannot capture `{fname}` tied to that inner region"
-                        ),
-                        args[0].span,
-                    ));
                 }
             }
             match fty {
@@ -321,10 +303,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 args[0].span,
             ));
         }
-        let scope_decl_region = match &scope_expr.kind {
-            HirExprKind::Place(p) => self.place_decl_region(p),
-            _ => self.region_depth,
-        };
         let scope_decl_scope = match &scope_expr.kind {
             HirExprKind::Place(p) => {
                 let root = crate::check::moves::place_root_local(p);
@@ -352,20 +330,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             args[0].span,
                         ));
                     }
-                }
-                let cap_taint = match &init_e.kind {
-                    HirExprKind::AddrOfLocal(lid) => {
-                        self.local_region_taint.get(*lid).copied().unwrap_or(0)
-                    }
-                    _ => self.expr_region_taint(init_e),
-                };
-                if cap_taint > scope_decl_region {
-                    return Err(err(
-                        format!(
-                            "region escape: `thread_scope` declared outside a region cannot capture `{fname}` tied to that inner region"
-                        ),
-                        args[0].span,
-                    ));
                 }
             }
             match fty {

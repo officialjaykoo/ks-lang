@@ -18,8 +18,6 @@ pub(super) struct CaptureBinding {
     pub(super) ty: Ty,
     pub(super) is_ptr: bool,
     pub(super) mutable: bool,
-    pub(super) decl_region: usize,
-    pub(super) region_taint: usize,
     pub(super) holds_address: bool,
     /// The outer value for a by-reference capture, or this closure's own field for a copy/move.
     pub(super) root: CaptureRoot,
@@ -280,8 +278,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: true,
                             mutable: true,
-                            decl_region: self.local_decl_region[outer_id],
-                            region_taint: self.local_region_taint[outer_id],
                             holds_address: self.address_locals.contains(&outer_id),
                             root,
                         },
@@ -318,8 +314,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: true,
                             mutable: true,
-                            decl_region: pcb.decl_region,
-                            region_taint: pcb.region_taint,
                             holds_address: pcb.holds_address,
                             root,
                         },
@@ -344,8 +338,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: true,
                             mutable: false,
-                            decl_region: self.local_decl_region[outer_id],
-                            region_taint: self.local_region_taint[outer_id],
                             holds_address: self.address_locals.contains(&outer_id),
                             root,
                         },
@@ -382,8 +374,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: true,
                             mutable: false,
-                            decl_region: pcb.decl_region,
-                            region_taint: pcb.region_taint,
                             holds_address: pcb.holds_address,
                             root,
                         },
@@ -409,8 +399,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: false,
                             mutable: false,
-                            decl_region: self.local_decl_region[outer_id],
-                            region_taint: self.local_region_taint[outer_id],
                             holds_address: self.address_locals.contains(&outer_id),
                             root,
                         },
@@ -443,8 +431,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: false,
                             mutable: moved && !is_frozen,
-                            decl_region: pcb.decl_region,
-                            region_taint: pcb.region_taint,
                             holds_address: pcb.holds_address,
                             root,
                         },
@@ -471,8 +457,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: var_ty,
                             is_ptr: false,
                             mutable: !is_frozen,
-                            decl_region: self.local_decl_region[outer_id],
-                            region_taint: self.local_region_taint[outer_id],
                             holds_address: self.address_locals.contains(&outer_id),
                             root,
                         },
@@ -533,6 +517,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             once: false,
         });
         self.mono.closure_captures.push(captures_by_field(&capture_map));
+        self.mono.closure_regions.push(Vec::new());
 
         // 5. Type-check the closure body in a child FnChecker.
         let mut child = FnChecker {
@@ -558,7 +543,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             region_depth: self.region_depth,
             local_decl_region: Vec::new(),
             local_decl_scope: Vec::new(),
-            local_region_taint: Vec::new(),
+            opens_region: false,
+            in_drop: self.in_drop,
             address_locals: Default::default(),
             scopes: vec![HashMap::new()],
             capture_map,
@@ -624,7 +610,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: actual_ret.clone(),
             partial_drops: child.snapshot_partial_drops(),
         };
+        // Captured places that the body may have stored an address in.
+        let stores_address: Vec<usize> =
+            child.capture_map.values().filter(|c| c.is_ptr && c.mutable && c.holds_address).map(|c| c.field_idx).collect();
         let child_locals = child.locals;
+        let child_regions = child.local_decl_region;
+        self.opens_region |= child.opens_region;
+        for field in stores_address {
+            self.mark_captured(&init_exprs[field]);
+        }
+        self.mono.closure_regions[closure_id] = child_regions;
         self.mono.fn_sigs[call_fn_id].ret_ty = actual_ret.clone();
         self.mono.closures[closure_id].ret_ty = actual_ret;
         self.mono.closures[closure_id].once = once;

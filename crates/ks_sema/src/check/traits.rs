@@ -9,6 +9,8 @@ use super::mono::{MonoBody, MonoContext, MonoTask};
 use super::prelude::primitive_implements_prelude_trait;
 use super::{err, err_with_fix, FnSig, SemaError};
 
+pub(super) const DROP_IO_HINT: &str = "do the work that waits in a method like `fn close(move self, io: Io)` and call it; `drop` only gives back what needs no wait";
+
 impl<'a> MonoContext<'a> {
     pub(super) fn register_trait_impl(
         &mut self,
@@ -101,6 +103,18 @@ impl<'a> MonoContext<'a> {
                     im.def.span,
                 ));
             };
+            if im.def.params.len() > tm.params.len()
+                && im.def.generics.iter().any(|g| g.bounds.iter().any(|b| b == "Io"))
+                && self.trait_lang(&trait_key) == Some(LangItem::Drop)
+            {
+                let mut e = err(
+                    "`drop` cannot take an `Io`: it runs without a call in the source, so nobody would see that it may wait".to_string(),
+                    im.def.span,
+                );
+                e.code = "E0044";
+                e.hint = Some(DROP_IO_HINT.into());
+                return Err(e);
+            }
             if im.def.params.len() != tm.params.len() {
                 return Err(err(
                     format!(
@@ -628,69 +642,6 @@ impl<'a> MonoContext<'a> {
                     _ => unreachable!(),
                 }
             }
-        }
-    }
-
-    /// Returns true if a value of type `ty` can hold a pointer/view into a `Region`.
-    /// Plain owned/primitive values (e.g. `i64`, `String`, `List[i64]`, user structs without
-    /// views/pointers) return `false` and may freely leave a `region` block.
-    pub(super) fn ty_can_carry_region_ref(&self, ty: &Ty) -> bool {
-        let mut visited_s = Vec::new();
-        let mut visited_e = Vec::new();
-        self.ty_can_carry_region_ref_inner(ty, &mut visited_s, &mut visited_e)
-    }
-
-    fn ty_can_carry_region_ref_inner(
-        &self,
-        ty: &Ty,
-        visited_s: &mut Vec<usize>,
-        visited_e: &mut Vec<usize>,
-    ) -> bool {
-        match ty {
-            Ty::Ptr(_)
-            | Ty::Slice(_)
-            | Ty::SliceMut(_)
-            | Ty::CapturePtr { .. }
-            | Ty::Closure(_) => true,
-            Ty::Struct(id) => {
-                let flags = self.structs[*id].flags;
-                if flags.region_ref {
-                    return true;
-                }
-                if visited_s.contains(id) {
-                    return false;
-                }
-                visited_s.push(*id);
-                // The pointers of a std type that is not a view name memory it allocated itself.
-                if self.struct_origin[*id].0 == PRELUDE_MOD && !flags.second_class {
-                    return self.struct_origin[*id]
-                        .2
-                        .iter()
-                        .any(|t| self.ty_can_carry_region_ref_inner(t, visited_s, visited_e));
-                }
-                self.structs[*id]
-                    .fields
-                    .iter()
-                    .any(|(_, ft)| self.ty_can_carry_region_ref_inner(ft, visited_s, visited_e))
-            }
-            Ty::Enum(id) => {
-                if visited_e.contains(id) {
-                    return false;
-                }
-                visited_e.push(*id);
-                self.enums[*id].variants.iter().any(|v| {
-                    v.fields
-                        .iter()
-                        .any(|(_, ft)| self.ty_can_carry_region_ref_inner(ft, visited_s, visited_e))
-                })
-            }
-            Ty::Tuple(es) => es
-                .iter()
-                .any(|t| self.ty_can_carry_region_ref_inner(t, visited_s, visited_e)),
-            Ty::Array { elem, .. } => {
-                self.ty_can_carry_region_ref_inner(elem, visited_s, visited_e)
-            }
-            _ => false,
         }
     }
 

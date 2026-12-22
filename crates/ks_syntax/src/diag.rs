@@ -138,6 +138,7 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0041", "View used after the value it borrows from changed"),
     error_entry!("E0042", "`BlockingIo.new()` outside `main` and tests"),
     error_entry!("E0043", "`Mutex` or `RwLock` locked during an `Io` call"),
+    error_entry!("E0044", "`Io` used in `drop`"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

@@ -18,6 +18,7 @@ mod patterns;
 mod places;
 mod prelude;
 mod reference;
+mod regions;
 mod soa;
 mod stmts;
 mod traits;
@@ -204,10 +205,14 @@ struct FnChecker<'a, 'm> {
     /// For each loop around the current statement: whether a `break` leaves it.
     loop_breaks: Vec<bool>,
     borrowed: Vec<bool>,
+    /// How many `region` blocks are around the current statement, and around each local.
     region_depth: usize,
     local_decl_region: Vec<usize>,
     local_decl_scope: Vec<usize>,
-    local_region_taint: Vec<usize>,
+    /// A `region` opens in this body or in a closure in it.
+    opens_region: bool,
+    /// This is the body of a user's `Drop.drop`, or a closure in it: no `Io` may be used.
+    in_drop: bool,
     /// Locals that hold a value made with `.addr()`.
     address_locals: HashSet<usize>,
     scopes: Vec<HashMap<String, usize>>,

@@ -29,6 +29,7 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
         let param_sigs = mono.fn_sigs[task.fn_id].params.clone();
         let task_mod = task.mod_id;
         let may_make_io = super::io_params::starts_program(mono, task_mod, &task.body);
+        let in_drop = mono.is_drop_body(&task.body);
         let mut checker = FnChecker {
             mono,
             mod_id: task_mod,
@@ -52,7 +53,8 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
             region_depth: 0,
             local_decl_region: Vec::new(),
             local_decl_scope: Vec::new(),
-            local_region_taint: Vec::new(),
+            opens_region: false,
+            in_drop,
             address_locals: Default::default(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
@@ -189,7 +191,8 @@ pub(super) fn eval_comptime_expr(
             region_depth: 0,
             local_decl_region: Vec::new(),
             local_decl_scope: Vec::new(),
-            local_region_taint: Vec::new(),
+            opens_region: false,
+            in_drop: false,
             address_locals: Default::default(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),
@@ -244,7 +247,8 @@ pub(super) fn eval_comptime_block(
             region_depth: 0,
             local_decl_region: Vec::new(),
             local_decl_scope: Vec::new(),
-            local_region_taint: Vec::new(),
+            opens_region: false,
+            in_drop: false,
             address_locals: Default::default(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),

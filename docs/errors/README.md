@@ -47,3 +47,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0041](E0041.md) | View used after the value it borrows from changed |
 | [E0042](E0042.md) | `BlockingIo.new()` outside `main` and tests |
 | [E0043](E0043.md) | `Mutex` or `RwLock` locked during an `Io` call |
+| [E0044](E0044.md) | `Io` used in `drop` |
