@@ -157,7 +157,7 @@ pub struct MirBody {
     pub calls: Vec<(BasicBlockId, Vec<Proof>)>,
     /// What the prover knows at the start of each block, so that it does not have to find it again.
     /// `None` after a change to the body. The verifier checks it.
-    pub known: Option<Arc<Vec<Option<State>>>>,
+    pub known: Option<Arc<Vec<Option<Arc<State>>>>>,
     /// For the kernel of a `par for`: what holds around the loop, about the parameters. The
     /// verifier finds it again in the functions that start the loop.
     pub given: Vec<Fact>,
@@ -580,6 +580,14 @@ impl Term {
         match self {
             Term::Local(id) | Term::Signed(id) => Some(*id),
             Term::Len(_) | Term::Field(_) => None,
+        }
+    }
+
+    /// The local that this is the value of, or that it is in.
+    pub fn root(&self) -> LocalId {
+        match self {
+            Term::Local(id) | Term::Signed(id) => *id,
+            Term::Len(c) | Term::Field(c) => c.local,
         }
     }
 }

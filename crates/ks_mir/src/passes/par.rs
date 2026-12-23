@@ -6,7 +6,7 @@
 //! (`look_around`).
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use ks_sema::Ty;
 use ks_syntax::ParamConv;
@@ -164,7 +164,7 @@ pub fn spread_constant_captures(bodies: &mut [MirBody]) {
 }
 
 /// What holds around the loops that start a kernel, one state for each of them.
-pub type Around = HashMap<usize, Vec<Rc<State>>>;
+pub type Around = HashMap<usize, Vec<Arc<State>>>;
 
 /// Adds what `facts` say about the parameters of each kernel that `body` starts and `wanted` picks.
 pub(super) fn look_around<'b>(
@@ -175,7 +175,7 @@ pub(super) fn look_around<'b>(
     out: &mut Around,
 ) {
     for (b, k) in starts(body).filter(|(_, k)| wanted(*k)) {
-        out.entry(k).or_default().extend(facts.around(body, b, kernel(k)).map(Rc::new));
+        out.entry(k).or_default().extend(facts.around(body, b, kernel(k)).map(Arc::new));
     }
 }
 

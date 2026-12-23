@@ -10,7 +10,6 @@
 //! left holds on every path, whatever the shape of the graph.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use ks_sema::{Builtin, HirFact, LenEffect, Ty, TyTables};
@@ -24,9 +23,6 @@ use crate::ir::*;
 
 type Terms = Vec<(Term, i64)>;
 
-/// The start of a loop whose facts still get weaker after this many rounds only keeps those that do
-/// not. Its blocks can then learn them again from its condition.
-const MAX_ROUNDS: usize = 2;
 /// More sums than this are not worth it when a variable changes.
 const MAX_SUMS: usize = 16;
 
@@ -214,21 +210,20 @@ impl State {
     fn keep_live(&mut self, live: &LocalSet) {
         self.known.retain(|flag, _| live.contains(*flag));
         self.when.retain(|(flag, ..), _| live.contains(*flag));
-        let locals = |(t, _): &(Term, i64)| t.as_local();
         let terms = self.facts.keys().chain(self.when.keys().map(|(_, _, terms)| terms));
-        let mut dead: Vec<LocalId> = terms.flatten().filter_map(locals).filter(|id| !live.contains(*id)).collect();
+        let mut dead: Vec<LocalId> = terms.flatten().map(|(t, _)| t.root()).filter(|id| !live.contains(*id)).collect();
         dead.sort_unstable();
         dead.dedup();
         dead.into_iter().for_each(|id| self.forget(&Change::Local(id)));
     }
 
     /// What holds after any one of `states`.
-    pub fn join(states: &[Rc<State>]) -> State {
+    pub fn join(states: &[Arc<State>]) -> Arc<State> {
         let [first, rest @ ..] = states else {
-            return State::default();
+            return Arc::default();
         };
         if rest.is_empty() {
-            return (**first).clone();
+            return first.clone();
         }
         let mut out = State::default();
         for (terms, value) in &first.facts {
@@ -270,7 +265,7 @@ impl State {
                 out.when.insert(key, v);
             }
         }
-        out
+        Arc::new(out)
     }
 
     /// True if everything that `other` says holds here.
@@ -285,15 +280,34 @@ impl State {
             })
     }
 
-    /// Takes away from `self` what `new` does not say. True if anything changed.
+    /// Weakens what a loop with these `steps`, up (`true`) or down, cannot keep: it would only get
+    /// weaker round by round. What still holds then comes back in the last sweep of `Facts::solve`.
+    /// A fact with a number that steps the other way can hold in every round, as `i < len` does when
+    /// each round pushes.
+    fn loosen(&mut self, steps: &[(Term, bool)]) {
+        self.facts.retain(|terms, (max, _)| {
+            let has = |raises: bool| terms.iter().any(|(t, factor)| steps.iter().any(|(u, up)| u == t && ((*factor > 0) == *up) == raises));
+            if !has(true) || has(false) {
+                return true;
+            }
+            if terms.len() > 1 {
+                *max = (*max).max(0);
+            }
+            terms.len() > 1 || (terms[0].1 < 0 && *max >= 0)
+        });
+    }
+
+    /// Takes away from `self` what `new` does not say. True if anything changed. With `strict`, a
+    /// fact that gets weaker goes, unless it still says that something is at most something else.
     fn shrink(&mut self, new: &State, strict: bool) -> bool {
         let before = (self.facts.len(), self.when.len(), self.known.len());
         let mut weaker = false;
         let mut keep = |max: &mut i128, now: Option<i128>| match now {
             Some(now) if now > *max => {
-                *max = now;
+                let limit = [-1, 0].into_iter().find(|m| now <= *m);
+                *max = if strict { limit.unwrap_or(now) } else { now };
                 weaker = true;
-                !strict
+                !strict || limit.is_some()
             }
             now => now.is_some(),
         };
@@ -673,7 +687,7 @@ pub struct Facts<'a> {
     pairs: Vec<(Term, Term)>,
     /// The locals that facts can mention, or that are a container with a length.
     tracked: Vec<bool>,
-    entry: Arc<Vec<Option<State>>>,
+    entry: Arc<Vec<Option<Arc<State>>>>,
     /// What holds when the function starts.
     start: State,
 }
@@ -721,7 +735,7 @@ impl<'a> Facts<'a> {
     }
 
     /// Everything that is known at the start of the blocks, for `MirBody::known`.
-    pub fn known(&self) -> Arc<Vec<Option<State>>> {
+    pub fn known(&self) -> Arc<Vec<Option<Arc<State>>>> {
         self.entry.clone()
     }
 
@@ -1056,7 +1070,7 @@ impl<'a> Facts<'a> {
 
     /// Learns what the facts about one value say about the pairs.
     fn learn_pairs(&self, live: &LocalSet, state: &mut State) {
-        let lives = |t: &Term| t.as_local().is_none_or(|id| live.contains(id));
+        let lives = |t: &Term| live.contains(t.root());
         let bound = |t: &Term, sign: i64| {
             let terms = vec![(t.clone(), sign)];
             let (max, source) = state.facts.get(&terms)?;
@@ -1070,6 +1084,30 @@ impl<'a> Facts<'a> {
             found.push((upper.fact.plus(1, &lower.fact), Source::Sum([upper, lower].into())));
         }
         found.into_iter().for_each(|(fact, source)| state.learn(fact, source));
+    }
+
+    /// For the first block of each loop, the numbers that the loop steps up (`true`) or down.
+    fn steps(&self, body: &MirBody, cfg: &Cfg) -> Vec<Vec<(Term, bool)>> {
+        let mut steps = vec![Vec::new(); body.blocks.len()];
+        for (header, blocks) in cfg.loops() {
+            for block in blocks.into_iter().map(|b| &body.blocks[b]) {
+                for s in &block.statements {
+                    if let StatementKind::Assign(dst, Rvalue::BinaryOp { op: op @ (BinOp::Add | BinOp::Sub), lhs, .. }) = &s.kind
+                        && matches!(lhs, Operand::Copy(p) | Operand::Move(p) if p == dst)
+                        && let Some(t) = self.term(dst)
+                    {
+                        steps[header].push((t, *op == BinOp::Add));
+                    }
+                }
+                if let Some(TerminatorKind::Call { callee, args, .. }) = block.terminator.as_ref().map(|t| &t.kind)
+                    && let (Some(LenEffect::Push), Some(MirArg::Inout(p))) = (self.locals.effect(callee), args.first())
+                    && let Some((Some(len), _)) = self.place_len(p)
+                {
+                    steps[header].push((len, true));
+                }
+            }
+        }
+        steps
     }
 
     /// For each block after a branch, the numbers that got their value on the ways to it.
@@ -1097,7 +1135,7 @@ impl<'a> Facts<'a> {
 
     /// Where `states` meet, only what all of them say stays. If one says something about a number
     /// in `merged` that follows from the facts of another, the other learns it.
-    fn agree(&self, merged: &[Term], states: &mut [Rc<State>]) {
+    fn agree(&self, merged: &[Term], states: &mut [Arc<State>]) {
         let mut said: BTreeMap<Terms, i128> = BTreeMap::new();
         for (terms, max, ..) in merged.iter().flat_map(|t| states.iter().flat_map(move |s| s.about(t))) {
             if terms.len() <= MAX_MERGED_TERMS && !states.iter().all(|s| s.facts.contains_key(terms)) {
@@ -1113,7 +1151,7 @@ impl<'a> Facts<'a> {
                 new.extend(goals.map_while(|goal| Some((self.prove(&goal, state)?, goal))).last());
             }
             if !new.is_empty() {
-                let state = Rc::make_mut(state);
+                let state = Arc::make_mut(state);
                 new.into_iter().for_each(|(steps, goal)| state.learn(goal, Source::Sum(steps.into())));
             }
         }
@@ -1123,7 +1161,7 @@ impl<'a> Facts<'a> {
     fn live(&self, body: &MirBody, cfg: &Cfg) -> Vec<LocalSet> {
         let mut read = vec![LocalSet::new(body); body.blocks.len()];
         let mut set = read.clone();
-        let tracked = |id: LocalId| self.flags[id.0 as usize] || self.used[id.0 as usize];
+        let tracked = |id: LocalId| self.tracked[id.0 as usize];
         // Proofs of a nest rely on these anywhere in it, and names read what they name.
         let nests = body.nests.iter().flat_map(|n| n.largest.iter().map(|(_, m)| *m));
         let names = self.locals.names.iter().flat_map(|(name, of)| [*name, of.local]);
@@ -1175,26 +1213,26 @@ impl<'a> Facts<'a> {
     fn solve(&mut self, body: &MirBody, cfg: &Cfg) {
         let live = self.live(body, cfg);
         let merged = self.merged(body, cfg, &live);
-        let mut out: Vec<Vec<(usize, Rc<State>)>> = vec![Vec::new(); body.blocks.len()];
-        let mut rounds = vec![0; body.blocks.len()];
+        let mut out: Vec<Vec<(usize, Arc<State>)>> = vec![Vec::new(); body.blocks.len()];
+        let steps = self.steps(body, cfg);
         // Every cycle has a block that is entered from one that comes later, or from itself.
         let mut place = vec![0; body.blocks.len()];
         cfg.order.iter().enumerate().for_each(|(i, &b)| place[b] = i);
         let is_start = |b: usize| cfg.preds[b].iter().any(|&p| place[p] >= place[b]);
         let mut todo = vec![false; body.blocks.len()];
         todo[0] = true;
-        let start = self.start.clone();
+        let start = Arc::new(self.start.clone());
         let this = &*self;
-        let mut at_entry: Vec<Option<State>> = vec![None; body.blocks.len()];
-        let entry = |b: usize, out: &[Vec<(usize, Rc<State>)>]| {
+        let mut at_entry: Vec<Option<Arc<State>>> = vec![None; body.blocks.len()];
+        let entry = |b: usize, out: &[Vec<(usize, Arc<State>)>]| {
             if b == 0 {
                 return start.clone();
             }
             let edges = cfg.preds[b].iter().flat_map(|&p| &out[p]).filter(|(t, _)| *t == b);
-            let mut edges: Vec<Rc<State>> = edges.map(|(_, s)| s.clone()).collect();
-            edges.dedup_by(|x, y| Rc::ptr_eq(x, y));
+            let mut edges: Vec<Arc<State>> = edges.map(|(_, s)| s.clone()).collect();
+            edges.dedup_by(|x, y| Arc::ptr_eq(x, y));
             if is_start(b) && !this.pairs.is_empty() {
-                edges.iter_mut().for_each(|s| this.learn_pairs(&live[b], Rc::make_mut(s)));
+                edges.iter_mut().for_each(|s| this.learn_pairs(&live[b], Arc::make_mut(s)));
             }
             if edges.len() > 1 && !is_start(b) && !merged[b].is_empty() {
                 this.agree(&merged[b], &mut edges);
@@ -1205,10 +1243,13 @@ impl<'a> Facts<'a> {
         while let Some(&b) = cfg.order.iter().find(|&&b| todo[b]) {
             todo[b] = false;
             let new = entry(b, &out);
-            rounds[b] += 1;
             let changed = match &mut at_entry[b] {
-                Some(old) => old.shrink(&new, rounds[b] > MAX_ROUNDS && is_start(b)),
+                Some(old) => Arc::make_mut(old).shrink(&new, is_start(b)),
                 old => {
+                    let mut new = new;
+                    if !steps[b].is_empty() {
+                        Arc::make_mut(&mut new).loosen(&steps[b]);
+                    }
                     *old = Some(new);
                     true
                 }
@@ -1235,7 +1276,7 @@ impl<'a> Facts<'a> {
 
     /// True if `entry` holds at the start of each block: it does in the first one, and if it does
     /// in a block, then also in those after it. Looks at each block once.
-    fn holds(&self, body: &MirBody, cfg: &Cfg, entry: &[Option<State>]) -> bool {
+    fn holds(&self, body: &MirBody, cfg: &Cfg, entry: &[Option<Arc<State>>]) -> bool {
         let live = self.live(body, cfg);
         let is_first = matches!(entry.first(), Some(Some(first)) if self.start.implies(first));
         is_first
@@ -1245,12 +1286,12 @@ impl<'a> Facts<'a> {
                 self.leave(body, b, state, &live).into_iter().all(|(next, mut state)| {
                     let Some(said) = &entry[next] else { return false };
                     state.implies(said) || {
-                        self.learn_pairs(&live[next], Rc::make_mut(&mut state));
+                        self.learn_pairs(&live[next], Arc::make_mut(&mut state));
                         // Or it follows, see `agree`.
                         let missing: Vec<Fact> = said.facts().map(|(fact, _)| fact).filter(|fact| !state.has(fact)).collect();
                         for goal in missing {
                             let Some(steps) = self.prove(&goal, &state) else { return false };
-                            Rc::make_mut(&mut state).learn(goal, Source::Sum(steps.into()));
+                            Arc::make_mut(&mut state).learn(goal, Source::Sum(steps.into()));
                         }
                         state.implies(said)
                     }
@@ -1265,7 +1306,7 @@ impl<'a> Facts<'a> {
         b: usize,
         entry: &State,
         live: &[LocalSet],
-    ) -> Vec<(usize, Rc<State>)> {
+    ) -> Vec<(usize, Arc<State>)> {
         let mut state = entry.clone();
         for s in &body.blocks[b].statements {
             self.statement(b, &s.kind, &mut state);
@@ -1276,14 +1317,14 @@ impl<'a> Facts<'a> {
         let mut out = self.terminator(b, &t.kind, state);
         // Before states meet: each of them may know the same thing through another local.
         for (t, state) in &mut out {
-            Rc::make_mut(state).keep_live(&live[*t]);
+            Arc::make_mut(state).keep_live(&live[*t]);
         }
         out
     }
 
     /// What holds at the start of `block`; `None` if it cannot run.
     pub fn at_entry(&self, block: usize) -> Option<&State> {
-        self.entry[block].as_ref()
+        self.entry[block].as_deref()
     }
 
     pub fn number(&self, op: &Operand) -> Option<Sum> {
@@ -1846,7 +1887,7 @@ impl<'a> Facts<'a> {
     }
 
     /// What holds on the way to each block after this one.
-    fn terminator(&self, block: usize, t: &TerminatorKind, mut state: State) -> Vec<(usize, Rc<State>)> {
+    fn terminator(&self, block: usize, t: &TerminatorKind, mut state: State) -> Vec<(usize, Arc<State>)> {
         let at = BasicBlockId(block as u32);
         if let TerminatorKind::SwitchInt { discr, targets, otherwise, .. } = t
             && let [(value, target)] = targets.as_slice()
@@ -1861,7 +1902,7 @@ impl<'a> Facts<'a> {
                     state.when.retain(|(f, ..), _| *f != flag);
                     state.known.remove(&flag);
                 }
-                (target.0 as usize, Rc::new(state))
+                (target.0 as usize, Arc::new(state))
             };
             return vec![way(state.clone(), target, *value != 0), way(state, otherwise, *value == 0)];
         }
@@ -1888,7 +1929,7 @@ impl<'a> Facts<'a> {
                 state.decide(flag, true, Source::Assert(at));
             }
         }
-        let state = Rc::new(state);
+        let state = Arc::new(state);
         t.successors().into_iter().map(|t| (t.0 as usize, state.clone())).collect()
     }
 }
