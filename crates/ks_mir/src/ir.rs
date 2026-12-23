@@ -44,6 +44,8 @@ pub struct MirModule {
     pub len_fns: HashMap<usize, LenFn>,
     /// Other functions of `List` that say something about lengths.
     pub len_effects: HashMap<usize, LenEffect>,
+    /// See `HirModule::bit_ops`.
+    pub bit_ops: HashMap<usize, BinOp>,
     /// What each function asks of its callers.
     pub requires: HashMap<usize, Vec<HirRequires>>,
 }
@@ -584,7 +586,9 @@ pub enum Why {
 /// A number that facts are about.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Term {
-    /// The value of a `usize` local.
+    /// Two `usize` locals multiplied, without overflow. The smaller one is first.
+    Product(LocalId, LocalId),
+    /// The value of a `usize` or `u64` local.
     Local(LocalId),
     Len(Container),
     /// The value of a `usize` field.
@@ -602,15 +606,31 @@ impl Term {
     pub fn as_local(&self) -> Option<LocalId> {
         match self {
             Term::Local(id) | Term::Signed(id) => Some(*id),
-            Term::Len(_) | Term::Field(_) => None,
+            Term::Product(..) | Term::Len(_) | Term::Field(_) => None,
         }
     }
 
-    /// The local that this is the value of, or that it is in.
-    pub fn root(&self) -> LocalId {
+    /// The locals that this is the value of, or that it is in. A single one is there twice.
+    pub fn roots(&self) -> [LocalId; 2] {
         match self {
-            Term::Local(id) | Term::Signed(id) => *id,
-            Term::Len(c) | Term::Field(c) => c.local,
+            Term::Product(a, b) => [*a, *b],
+            Term::Local(id) | Term::Signed(id) => [*id; 2],
+            Term::Len(c) | Term::Field(c) => [c.local; 2],
+        }
+    }
+
+    /// Changes the locals that this is about.
+    pub fn for_each_local(&mut self, f: &mut dyn FnMut(&mut LocalId)) {
+        match self {
+            Term::Product(a, b) => {
+                f(a);
+                f(b);
+                if a > b {
+                    std::mem::swap(a, b);
+                }
+            }
+            Term::Local(id) | Term::Signed(id) => f(id),
+            Term::Len(c) | Term::Field(c) => f(&mut c.local),
         }
     }
 }
@@ -681,6 +701,8 @@ pub enum Source {
     Index(BasicBlockId),
     /// The index never gets smaller as the loops of this nest go on, and this is its last value.
     Nest(usize),
+    /// This fact, which holds, multiplied with the local.
+    Times(LocalId, Box<Fact>),
     /// Added up from these, before a variable in them changed.
     Sum(Arc<[Step]>),
 }

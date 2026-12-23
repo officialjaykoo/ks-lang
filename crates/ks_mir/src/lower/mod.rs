@@ -16,7 +16,7 @@ use crate::ir::*;
 use crate::passes::alias;
 use crate::passes::unproven::UnprovenAccess;
 use crate::passes::versioning::{version_loops, ForLoop};
-use crate::passes::{bounds, par, Cx};
+use crate::passes::{bounds, lengths, par, Cx};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirLowerError {
@@ -68,7 +68,8 @@ fn lower_bodies(hir: &HirModule) -> Result<(Vec<MirBody>, Vec<Vec<ForLoop>>), Mi
 
 pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
     let (mut bodies, loops) = lower_bodies(hir)?;
-    let cx = Cx::new(hir);
+    let kept = lengths::kept(bodies.iter(), Cx::new(hir));
+    let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
     par::visit_in_order(&mut bodies, cx, &mut |body| {
         version_loops(body, &loops[body.fn_id], cx);
         match bounds::drop_checks(body, cx).first() {
@@ -128,6 +129,7 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
         len_fns: hir.len_fns.clone(),
         requires: hir.requires.clone(),
         len_effects: hir.len_effects.clone(),
+        bit_ops: hir.bit_ops.clone(),
     })
 }
 
@@ -156,8 +158,10 @@ fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<(MirBody, Vec<ForLoop>), Mi
 pub fn unproven_accesses(hir: &HirModule) -> Result<Vec<UnprovenAccess>, MirLowerError> {
     let (mut bodies, _) = lower_bodies(hir)?;
     let mut out = Vec::new();
-    par::visit_in_order(&mut bodies, Cx::new(hir), &mut |body| {
-        crate::passes::unproven::unproven_accesses(hir, body, &mut out);
+    let kept = lengths::kept(bodies.iter(), Cx::new(hir));
+    let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
+    par::visit_in_order(&mut bodies, cx, &mut |body| {
+        crate::passes::unproven::unproven_accesses(hir, cx, body, &mut out);
         Ok(())
     })?;
     Ok(out)

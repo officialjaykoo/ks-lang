@@ -353,6 +353,8 @@ pub struct HirModule {
     pub len_fns: HashMap<usize, LenFn>,
     /// Other functions of `List` with a length that follows from the arguments.
     pub len_effects: HashMap<usize, LenEffect>,
+    /// The methods of `u64` in std that are an operator.
+    pub bit_ops: HashMap<usize, BinOp>,
     /// Functions that std keeps out of line.
     pub noinline_fns: HashSet<usize>,
     /// The indices, bounds of ranges and arguments with `checked` in front: the module as in `HirFn::mod_idx`,
@@ -406,6 +408,18 @@ impl LenEffect {
             "set" | "swap" | "reverse" | "sort" | "sort_unstable" | "sort_by" | "sort_unstable_by" | "sort_by_key" => {
                 Some(LenEffect::Keep)
             }
+            "clear" => Some(LenEffect::Clear),
+            _ => None,
+        }
+    }
+
+    /// The same for a `Deque`.
+    pub(crate) fn of_deque(method: &str) -> Option<Self> {
+        match method {
+            "new" | "with_capacity" => Some(LenEffect::Empty),
+            "push_back" | "push_front" => Some(LenEffect::Push),
+            "pop_back" | "pop_front" => Some(LenEffect::Pop),
+            "reserve" => Some(LenEffect::Keep),
             "clear" => Some(LenEffect::Clear),
             _ => None,
         }

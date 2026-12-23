@@ -152,6 +152,7 @@ pub(super) fn check_generic_bodies<'a>(
     mono.requires.retain(|id, _| *id < functions);
     mono.len_fns.retain(|id, _| *id < functions);
     mono.len_effects.retain(|id, _| *id < functions);
+    mono.bit_ops.retain(|id, _| *id < functions);
     Ok(())
 }
 

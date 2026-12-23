@@ -428,5 +428,6 @@ fn check_modules_inner(
         checked: mono.checked,
         requires: mono.requires,
         len_effects: mono.len_effects,
+        bit_ops: mono.bit_ops,
     })
 }

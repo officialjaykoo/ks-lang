@@ -186,8 +186,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .build_unconditional_branch(mir_bbs[0])
             .map_err(b_err)?;
 
+        let meetings = ks_mir::passes::bounds::meeting_loops(mir);
         for (bi, bb_data) in mir.blocks.iter().enumerate() {
             self.builder.position_at_end(mir_bbs[bi]);
+            // This always holds. LLVM takes from it how often the loop runs at most, and it is gone
+            // once the loop is unrolled.
+            for m in meetings.iter().filter(|m| m.body.0 as usize == bi) {
+                let low = self.load_mir_index_i64(m.low, mir, &mir_locals)?;
+                self.emit_index_check(low, self.ctx.i64_type().const_int(m.rounds, false), fn_val)?;
+            }
 
             for stmt in &bb_data.statements {
                 self.set_debug_loc(stmt.span);

@@ -1074,3 +1074,167 @@ fn main() {
     assert!(lines.len() == 3 && lines[0].contains(":5:") && lines[1].contains(":11:"), "{text}");
     assert_eq!(lines[2], "runtime checks left: 2, and 1 with `checked`");
 }
+
+const NONE_LEFT: &str = "runtime checks left: 0\n";
+
+/// What `ksc check --unproven` counts, without the list.
+fn unproven_count(name: &str, src: &str) -> String {
+    let text = check_unproven(name, src, &["--unproven"]);
+    text.lines().last().expect("a count").to_string()
+}
+
+#[test]
+fn products_bound_the_index_of_a_grid() {
+    // Three lists filled by one nest, and read by row and column.
+    let grid = "\
+fn main() {
+    let n = env.args().len() * 8usize
+    var a = List[f64].new()
+    var b = List[f64].new()
+    var c = List[f64].new()
+    for i in 0..n {
+        for j in 0..n {
+            a.push(1.0)
+            b.push(2.0)
+            c.push(3.0)
+        }
+    }
+    var t = 0.0
+    for i in 0..n {
+        t += a[i * n + i] + b[i * n + i]
+        let row = i * n
+        for j in 0..n { t += c[row + j] }
+    }
+    assert(t > 0.0)
+}
+";
+    assert_eq!(check_unproven("grid", grid, &["--unproven"]), NONE_LEFT);
+    // One element too far, a row too long, and another factor.
+    for (name, from, to) in [
+        ("grid_next", "c[row + j]", "c[row + j + 1usize]"),
+        ("grid_row", "for j in 0..n { t", "for j in 0..n + 1usize { t"),
+        ("grid_other", "let row = i * n", "let row = i * (n + 1usize)"),
+        ("grid_gap", "c.push(3.0)", "if j != 5usize { c.push(3.0) }"),
+        ("grid_twice", "let row = i * n", "let row = (i + 1usize) * n"),
+    ] {
+        assert!(grid.contains(from), "{name}");
+        assert_eq!(unproven_count(name, &grid.replace(from, to)), "runtime checks left: 1", "{name}");
+    }
+}
+
+#[test]
+fn products_follow_a_par_for_over_all_tasks() {
+    let src = "\
+fn add(a: i64, b: i64) -> i64 { a + b }
+fn main() {
+    let n = env.args().len() + 3usize
+    let m = n - 1usize
+    var xs = List[i64].new()
+    for i in 0..n {
+        xs.push(0)
+        for _ in 1..m { xs.push(1) }
+    }
+    let total = n * m
+    let s = par for t in 0..total reduce(add: 0) { xs[t] }
+    assert(s > 0)
+}
+";
+    assert_eq!(check_unproven("tasks", src, &["--unproven"]), NONE_LEFT);
+    let more = src.replace("let total = n * m", "let total = n * n");
+    assert_eq!(unproven_count("tasks_more", &more), "runtime checks left: 1");
+}
+
+#[test]
+fn bits_of_a_u64_bound_an_index() {
+    let src = "\
+fn top(k: u64, t: Array[i64, 256]) -> i64 { t[k.shr(56u64).to_usize()] }
+fn low(k: u64, t: Array[i64, 16]) -> i64 { t[k.bit_and(15u64).to_usize()] }
+fn rest(k: u64, xs: List[i64]) -> i64 {
+    let n = xs.len().to_u64()
+    if n == 0u64 { return 0 }
+    xs[(k % n).to_usize()]
+}
+fn main() {}
+";
+    assert_eq!(check_unproven("bits", src, &["--unproven"]), NONE_LEFT);
+    for (name, from, to) in [("bits_top", "56u64", "55u64"), ("bits_low", "15u64", "16u64"), ("bits_rest", "let n = xs.len()", "let n = (xs.len() + 1usize)")] {
+        assert_eq!(unproven_count(name, &src.replace(from, to)), "runtime checks left: 1", "{name}");
+    }
+}
+
+#[test]
+fn a_par_for_and_calls_keep_the_lengths_that_they_do_not_change() {
+    let src = "\
+type Pair { xs: List[i64], n: usize }
+fn fill(inout xs: List[i64], v: i64) { for i in 0..xs.len() { xs[i] = v } }
+fn twice(inout xs: List[i64]) { fill(&xs, 1) xs.sort() }
+fn count(inout p: Pair) { p.n += 1usize p.xs[0usize] = 1 }
+fn main() {
+    let n = env.args().len()
+    var xs = List[i64].filled(n, 0)
+    par for i in 0..n { xs[i] = 1 }
+    twice(&xs)
+    var p = Pair(xs: List[i64].filled(n, 0), n: 0usize)
+    count(&p)
+    var s: i64 = 0
+    for i in 0..n { s += xs[i] + p.xs[i] }
+    assert(s > 0)
+}
+";
+    assert_eq!(unproven_count("kept", src), "runtime checks left: 1"); // `p.xs[0]` in `count`
+    // The change is two calls away.
+    let shorter = src.replace("{ xs[i] = v } }", "{ xs[i] = v } let _ = xs.pop() }");
+    assert_eq!(unproven_count("kept_pop", &shorter), "runtime checks left: 2");
+    let other = src.replace("p.n += 1usize", "p.xs = List[i64].new()");
+    assert_eq!(unproven_count("kept_new", &other), "runtime checks left: 2");
+}
+
+#[test]
+fn a_deque_keeps_its_length_through_push_and_pop() {
+    let src = "\
+fn main() {
+    let n = env.args().len()
+    var q = Deque[i64].new()
+    for i in 0..n { q.push_back(1) }
+    var s: i64 = 0
+    for i in 0..n { s += q[i] }
+    q.push_front(2)
+    s += q[n]
+    let _ = q.pop_back()
+    s += q[n - 1usize]
+    assert(s > 0)
+}
+";
+    // `n` may be zero for the last one.
+    let text = check_unproven("deque", src, &["--unproven"]);
+    assert!(text.contains(":10:"), "{text}");
+    assert!(text.ends_with("runtime checks left: 1\n"), "{text}");
+}
+
+#[test]
+fn a_ring_counter_stays_below_the_length() {
+    let src = "\
+fn main() {
+    let s: Str = \"GGCC\"
+    let b = s.as_bytes()
+    let len = b.len()
+    var pos = 0usize
+    var rem = env.args().len()
+    var sum = 0u8
+    while rem > 0usize {
+        var i = 0usize
+        while i < 3usize {
+            sum += b[pos]
+            pos += 1usize
+            if pos == len { pos = 0usize }
+            i += 1usize
+        }
+        rem -= 1usize
+    }
+    assert(sum > 0u8)
+}
+";
+    assert_eq!(check_unproven("ring", src, &["--unproven"]), NONE_LEFT);
+    assert_eq!(unproven_count("ring_empty", &src.replace("GGCC", "")), "runtime checks left: 1");
+    assert_eq!(unproven_count("ring_late", &src.replace("pos == len {", "pos > len {")), "runtime checks left: 1");
+}

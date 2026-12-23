@@ -199,20 +199,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         }
                     };
                     if !unchecked {
-                        let in_bounds = self
-                            .builder
-                            .build_int_compare(IntPredicate::ULT, idx_val, len_val, "idx.ok")
-                            .map_err(b_err)?;
-                        let ok_bb = self.ctx.append_basic_block(fn_val, "idx.ok");
-                        let oob_bb = self.ctx.append_basic_block(fn_val, "idx.oob");
-                        let br = self
-                            .builder
-                            .build_conditional_branch(in_bounds, ok_bb, oob_bb)
-                            .map_err(b_err)?;
-                        self.attach_branch_weights(br, 2000, 1);
-                        self.builder.position_at_end(oob_bb);
-                        self.emit_flush_and_trap()?;
-                        self.builder.position_at_end(ok_bb);
+                        self.emit_index_check(idx_val, len_val, fn_val)?;
                     }
 
                     let llvm_elem = self.lower_ty(&elem_ty);
@@ -579,6 +566,24 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             };
         }
         Ok(idx_val)
+    }
+
+    /// Goes on if `idx` is less than `len`, and stops the program if not.
+    pub(super) fn emit_index_check(
+        &self,
+        idx: inkwell::values::IntValue<'ctx>,
+        len: inkwell::values::IntValue<'ctx>,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), CodegenError> {
+        let in_bounds = self.builder.build_int_compare(IntPredicate::ULT, idx, len, "idx.ok").map_err(b_err)?;
+        let ok_bb = self.ctx.append_basic_block(fn_val, "idx.ok");
+        let oob_bb = self.ctx.append_basic_block(fn_val, "idx.oob");
+        let br = self.builder.build_conditional_branch(in_bounds, ok_bb, oob_bb).map_err(b_err)?;
+        self.attach_branch_weights(br, 2000, 1);
+        self.builder.position_at_end(oob_bb);
+        self.emit_flush_and_trap()?;
+        self.builder.position_at_end(ok_bb);
+        Ok(())
     }
 
     pub(super) fn emit_mir_soa_bounds_check(

@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use ks_syntax::{
-    FnMarks,
+    BinOp, FnMarks,
     Block, EnumDef, ExternFnDef, FnDef, ImplDef, Param, Span, TraitDef, TraitMethod, TypeArg,
     TypeDef, TypeExpr, TypeExprKind,
 };
@@ -146,6 +146,7 @@ pub(super) struct MonoContext<'a> {
     /// See `HirModule::len_fns`.
     pub(super) len_fns: HashMap<usize, LenFn>,
     pub(super) len_effects: HashMap<usize, LenEffect>,
+    pub(super) bit_ops: HashMap<usize, BinOp>,
     /// See `HirModule::requires`.
     pub(super) requires: HashMap<usize, Vec<HirRequires>>,
     pub(super) noinline_fns: HashSet<usize>,
@@ -297,6 +298,7 @@ impl<'a> MonoContext<'a> {
             std_len_fns: HashSet::new(),
             len_fns: HashMap::new(),
             len_effects: HashMap::new(),
+            bit_ops: HashMap::new(),
             requires: HashMap::new(),
             noinline_fns: HashSet::new(),
             checked: HashSet::new(),
@@ -1376,6 +1378,15 @@ impl<'a> MonoContext<'a> {
         if impl_mod != PRELUDE_MOD {
             return;
         }
+        let bit_op = match method_name {
+            "shl" => Some(BinOp::Shl),
+            "shr" => Some(BinOp::Shr),
+            "bit_and" => Some(BinOp::BitAnd),
+            _ => None,
+        };
+        if let Some(op) = bit_op.filter(|_| *target_ty == Ty::U64) {
+            self.bit_ops.insert(fn_id, op);
+        }
         match method_name {
             "clear" => self.std_clear_fns.insert(fn_id),
             "len" | "is_empty" | "capacity" => self.std_len_fns.insert(fn_id),
@@ -1395,13 +1406,18 @@ impl<'a> MonoContext<'a> {
             _ => target_ty.is_slice_view().then_some(list),
         };
         let has_len = len.as_ref().is_some_and(|len| len.is_len);
+        let is_deque = matches!(target_ty, Ty::Struct(sid) if self.structs[*sid].lang == Some(LangItem::Deque));
         if let Some(len) = len.filter(|_| matches!(method_name, "len" | "is_empty")) {
             self.len_fns.insert(fn_id, len);
         }
-        let effect = LenEffect::of(method_name);
+        // The bytes of a `Str` are as many as it is long.
+        if *target_ty == Ty::Str && method_name == "as_bytes" {
+            self.len_effects.insert(fn_id, LenEffect::View);
+        }
+        let effect = if is_deque { LenEffect::of_deque(method_name) } else { LenEffect::of(method_name) };
         // A method cannot replace the view that it is called on.
         let is_ours = matches!(target_ty, Ty::Struct(_)) || effect == Some(LenEffect::Keep);
-        if let Some(effect) = effect.filter(|_| is_ours && has_len) {
+        if let Some(effect) = effect.filter(|_| is_ours && (has_len || is_deque)) {
             self.len_effects.insert(fn_id, effect);
         }
     }

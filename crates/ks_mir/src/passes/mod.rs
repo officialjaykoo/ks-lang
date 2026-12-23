@@ -1,7 +1,7 @@
 //! MIR analysis and transformation passes.
 //!
 //! Hosts the bounds checks that are not needed (`bounds`), from what is known about indices and
-//! lengths (`facts`) and in copies of loop nests (`versioning`), the list of the others (`unproven`),
+//! lengths (`facts`, `lengths`) and in copies of loop nests (`versioning`), the list of the others (`unproven`),
 //! memory facts for optimizations (`alias`), array accesses of `@soa` elements (`soa`), constant
 //! captures of `par for` (`par`), direct state-machine jump threading (`state_machine`), and serves as the
 //! extension point for future CFG/copy/async passes.
@@ -10,15 +10,17 @@ pub mod alias;
 pub mod bounds;
 mod cfg;
 pub mod facts;
+pub mod lengths;
 pub mod par;
 pub mod soa;
 pub mod state_machine;
 pub mod unproven;
 pub mod versioning;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ks_sema::{HirModule, HirRequires, LenEffect, LenFn, TyTables};
+use ks_syntax::BinOp;
 
 use crate::ir::MirBody;
 
@@ -32,11 +34,22 @@ pub struct Cx<'a> {
     pub len_effects: &'a HashMap<usize, LenEffect>,
     /// See `MirModule::requires`.
     pub requires: &'a HashMap<usize, Vec<HirRequires>>,
+    /// See `MirModule::bit_ops`.
+    pub bit_ops: &'a HashMap<usize, BinOp>,
+    /// See `lengths::kept`. `None` before all functions are there.
+    pub kept: Option<&'a HashSet<(usize, usize)>>,
 }
 
 impl<'a> Cx<'a> {
     pub fn new(hir: &'a HirModule) -> Self {
-        Self { tables: hir.tables(), len_fns: &hir.len_fns, requires: &hir.requires, len_effects: &hir.len_effects }
+        Self {
+            tables: hir.tables(),
+            len_fns: &hir.len_fns,
+            requires: &hir.requires,
+            len_effects: &hir.len_effects,
+            bit_ops: &hir.bit_ops,
+            kept: None,
+        }
     }
 }
 

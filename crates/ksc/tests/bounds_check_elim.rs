@@ -1020,7 +1020,7 @@ fn nest_resized_container(inout xs: List[i64], rows: usize, cols: usize) -> i64 
     var acc: i64 = 0
     for i in 0usize..rows {
         for j in 0usize..cols {
-            xs.push(1)
+            let _ = xs.pop()
             acc += xs[i * cols + j]
         }
     }

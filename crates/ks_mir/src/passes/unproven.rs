@@ -202,8 +202,7 @@ fn base_place(base: &MirSliceBase) -> Option<&Place> {
 }
 
 /// The accesses in `body` that no facts prove.
-pub(crate) fn unproven_accesses(hir: &HirModule, body: &MirBody, out: &mut Vec<UnprovenAccess>) {
-    let cx = Cx::new(hir);
+pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out: &mut Vec<UnprovenAccess>) {
     let is_str = |s: &StatementKind| {
         matches!(s, StatementKind::Assign(_, Rvalue::Slice { base: MirSliceBase::Operand(op), .. }) if *op.ty() == Ty::Str)
     };

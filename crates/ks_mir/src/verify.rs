@@ -6,7 +6,7 @@ use crate::ir::*;
 use crate::passes::facts::State;
 use crate::passes::par::Around;
 use crate::passes::soa::whole_element;
-use crate::passes::{alias, bounds, Cx};
+use crate::passes::{alias, bounds, lengths, Cx};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyError {
@@ -45,7 +45,16 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
     if !errors.is_empty() {
         return Err(errors);
     }
-    let cx = Cx { tables: module.tables(), len_fns: &module.len_fns, requires: &module.requires, len_effects: &module.len_effects };
+    let cx = Cx {
+        tables: module.tables(),
+        len_fns: &module.len_fns,
+        requires: &module.requires,
+        len_effects: &module.len_effects,
+        bit_ops: &module.bit_ops,
+        kept: None,
+    };
+    let kept = lengths::kept(module.functions.iter().map(|f| &f.body), cx);
+    let cx = Cx { kept: Some(&kept), ..cx };
     let lists = alias::exclusive_lists(&module.functions, cx.tables);
     let written = alias::written_params(&module.functions, cx.tables);
     let mut around = Around::new();

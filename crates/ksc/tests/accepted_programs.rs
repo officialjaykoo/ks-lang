@@ -4864,3 +4864,108 @@ fn main() {
 }
 "##);
 }
+
+#[test]
+fn proofs_about_products_and_bits_hold_when_the_program_runs() {
+    check_cases(r##"
+=== two indices meet, in arrays of an even and an odd length | [3, 2, 1, 0, 4] [4, 3, 2, 1, 0] [2, 1, 0]
+fn turn(inout a: Array[i64, 5], k: usize) requires k < 5usize {
+    var lo: usize = 0
+    var hi: usize = k
+    while lo < hi {
+        let t = a[lo]
+        a[lo] = a[hi]
+        a[hi] = t
+        lo += 1
+        hi -= 1
+    }
+}
+fn turn3(inout a: Array[i64, 3], k: usize) requires k < 3usize {
+    var lo: usize = 0
+    var hi: usize = k
+    while lo < hi {
+        let t = a[lo]
+        a[lo] = a[hi]
+        a[hi] = t
+        lo += 1
+        hi -= 1
+    }
+}
+fn main() {
+    var a: Array[i64, 5] = [0, 1, 2, 3, 4]
+    turn(&a, 3)
+    var b: Array[i64, 5] = [0, 1, 2, 3, 4]
+    turn(&b, 4)
+    var c: Array[i64, 3] = [0, 1, 2]
+    turn3(&c, 2)
+    let io = BlockingIo.new()
+    io.println(f"[{a[0]}, {a[1]}, {a[2]}, {a[3]}, {a[4]}] [{b[0]}, {b[1]}, {b[2]}, {b[3]}, {b[4]}] [{c[0]}, {c[1]}, {c[2]}]")
+}
+=== a product that wraps | trap
+fn main() {
+    let n: usize = env.args().len() * 4294967296
+    let xs = List[i64].filled(n * n + 1, 7)
+    var s: i64 = 0
+    for i in 1..3 { s += xs[i * n + 1] }
+    BlockingIo.new().println(f"{s}")
+}
+=== a grid that is one short | trap
+fn main() {
+    let n = env.args().len() + 3
+    var xs = List[i64].new()
+    for i in 0..n {
+        for j in 0..n { if i + j != 6 { xs.push(1) } }
+    }
+    var s: i64 = 0
+    for i in 0..n { for j in 0..n { s += xs[i * n + j] } }
+    BlockingIo.new().println(f"{s}")
+}
+=== the factor changes after the lists are filled | trap
+fn main() {
+    var n = env.args().len() + 3
+    var xs = List[i64].new()
+    for i in 0..n { for j in 0..n { xs.push(1) } }
+    n += 1
+    var s: i64 = 0
+    for i in 0..n { for j in 0..n { s += xs[i * n + j] } }
+    BlockingIo.new().println(f"{s}")
+}
+=== the largest number of the upper bits | 9
+fn main() {
+    var t: Array[i64, 256] = Array.filled(0)
+    t[255] = 9
+    let k: u64 = 0u64 - env.args().len().to_u64()
+    BlockingIo.new().println(f"{t[k.shr(56u64).to_usize()]}")
+}
+=== a call that makes the list shorter | trap
+fn less(inout xs: List[i64]) { let _ = xs.pop() }
+fn same(inout xs: List[i64]) { xs[0] = 5 less(&xs) }
+fn main() {
+    let n = env.args().len() + 3
+    var xs = List[i64].filled(n, 1)
+    same(&xs)
+    var s: i64 = 0
+    for i in 0..n { s += xs[i] }
+    BlockingIo.new().println(f"{s}")
+}
+=== a call that swaps in another list | trap
+type Two { a: List[i64], b: List[i64] }
+fn same(inout t: Two) { t.a = List[i64].filled(1, 5) }
+fn main() {
+    let n = env.args().len() + 3
+    var t = Two(a: List[i64].filled(n, 1), b: List[i64].new())
+    same(&t)
+    var s: i64 = 0
+    for i in 0..n { s += t.a[i] }
+    BlockingIo.new().println(f"{s}")
+}
+=== a deque that lost one | trap
+fn main() {
+    let n = env.args().len() + 3
+    var q = Deque[i64].new()
+    for _ in 0..n { q.push_back(1) }
+    let _ = q.pop_front()
+    BlockingIo.new().println(f"{q[n - 1]}")
+}
+"##);
+}

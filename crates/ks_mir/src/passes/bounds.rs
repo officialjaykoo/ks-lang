@@ -5,11 +5,11 @@
 //! makes sure that each of them holds at the access. It knows nothing about how they were found.
 
 use ks_sema::{HirRequires, Ty, TyTables};
-use ks_syntax::Span;
+use ks_syntax::{BinOp, Span};
 
 use super::cfg::Cfg;
-use super::facts::{at_most, container, whole_local, Change, Facts, State};
-use super::par::{look_around, starts, Around};
+use super::facts::{at_most, container, times as multiply, whole_local, Change, Facts, State};
+use super::par::{look_around, starts, values, Around};
 use super::soa::type_after;
 use super::versioning::View;
 use super::Cx;
@@ -184,11 +184,20 @@ pub(super) struct Prover<'a> {
 
 impl Prover<'_> {
     pub(super) fn prove(&self, goal: &Fact) -> Option<Vec<Step>> {
-        self.search(goal, &mut Vec::new(), &mut FUEL.clone())
+        let first = self.prove_once(goal);
+        // Temporary values come late, and lead to a product that the others are compared with.
+        let again = || self.search(goal, true, &mut Vec::new(), &mut FUEL.clone());
+        first.or_else(|| if self.facts.roots.is_empty() { None } else { again() })
+    }
+
+    /// `prove` with one try, for the many questions that come up on the way.
+    pub(super) fn prove_once(&self, goal: &Fact) -> Option<Vec<Step>> {
+        self.search(goal, false, &mut Vec::new(), &mut FUEL.clone())
     }
 
     /// Steps that add up to `goal`. Takes one term after the other, and uses a fact that has it.
-    fn search(&self, goal: &Fact, seen: &mut Vec<(Term, i64)>, fuel: &mut usize) -> Option<Vec<Step>> {
+    /// With `latest`, products first, and then the locals from the last to the first.
+    fn search(&self, goal: &Fact, latest: bool, seen: &mut Vec<(Term, i64)>, fuel: &mut usize) -> Option<Vec<Step>> {
         if goal.max >= 0 && goal.terms.iter().all(|(t, factor)| *factor < 0 && !t.is_signed()) {
             let below_zero = |(t, factor): &(Term, i64)| Step {
                 times: -factor,
@@ -197,7 +206,8 @@ impl Prover<'_> {
             };
             return Some(goal.terms.iter().map(below_zero).collect());
         }
-        let first = goal.terms.iter().find(|(_, factor)| *factor > 0);
+        let mut above = goal.terms.iter().filter(|(_, factor)| *factor > 0);
+        let first = if latest && !matches!(goal.terms.first(), Some((Term::Product(..), 1..))) { above.next_back() } else { above.next() };
         let (term, factor) = first.or(goal.terms.iter().find(|(t, _)| t.is_signed())).or(goal.terms.first())?;
         let sign = factor.signum();
         let key = (term.clone(), sign);
@@ -220,7 +230,7 @@ impl Prover<'_> {
             Some(Step { times: times(f)?, fact: Fact { terms: terms.clone(), max }, source: source.clone() })
         });
         // What is left of the goal is no use unless it allows for the largest number.
-        let largest = (sign > 0 && goal.max >= i128::from(*factor) * most).then(|| Step {
+        let largest = most.filter(|most| sign > 0 && goal.max >= i128::from(*factor) * most).map(|most| Step {
             times: 1,
             fact: Fact::new([(term.clone(), 1)], most),
             source: Source::Largest,
@@ -229,8 +239,23 @@ impl Prover<'_> {
             let (_, f) = step.fact.terms.iter().find(|(t, _)| t == term)?;
             Some(Step { times: times(*f)?, ..step })
         });
-        let found = given.chain(known).find_map(|step| {
-            let mut rest = self.search(&goal.plus(-step.times, &step.fact), seen, fuel)?;
+        // `i < n` is `i * m + m <= n * m`.
+        let factors: &[(LocalId, LocalId)] = match term {
+            Term::Product(a, b) if a == b => &[(*a, *b)],
+            Term::Product(a, b) => &[(*a, *b), (*b, *a)],
+            _ => &[],
+        };
+        let multiplied = factors.iter().flat_map(|&(x, by)| {
+            let x = Term::Local(x);
+            let all: Vec<Fact> = self.state.about(&x).map(|(terms, max, ..)| Fact { terms: terms.clone(), max }).collect();
+            all.into_iter().filter_map(move |fact| {
+                let product = multiply(&fact, by, &self.facts.roots)?;
+                let (_, f) = product.terms.iter().find(|(t, _)| t == term)?;
+                Some(Step { times: times(*f)?, fact: product, source: Source::Times(by, Box::new(fact)) })
+            })
+        });
+        let found = given.chain(known).chain(multiplied).find_map(|step| {
+            let mut rest = self.search(&goal.plus(-step.times, &step.fact), latest, seen, fuel)?;
             rest.insert(0, step);
             Some(rest)
         });
@@ -493,6 +518,91 @@ pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
     unproven
 }
 
+/// Loops with more rounds than this are not unrolled anyway.
+const MAX_ROUNDS: usize = 16;
+
+/// A loop where `low` counts up from zero and `high` down until they meet, and `high` is an index
+/// that a proof shows to be in an array. So `low` is always less than `rounds`.
+pub struct Meeting {
+    /// The first block of a round.
+    pub body: BasicBlockId,
+    pub low: LocalId,
+    pub rounds: u64,
+}
+
+/// The loops of this kind. LLVM cannot count their rounds. It only saw that there are few from the
+/// checks that a proof takes away.
+pub fn meeting_loops(body: &MirBody) -> Vec<Meeting> {
+    let step = |s: &Statement| match &s.kind {
+        StatementKind::Assign(dst, Rvalue::BinaryOp { op: op @ (BinOp::Add | BinOp::Sub), lhs, rhs, .. })
+            if dst.projection.is_empty() && whole_local(lhs) == Some(dst.local) =>
+        {
+            let one = matches!(rhs, Operand::Const(MirConst::UInt { val: 1, .. } | MirConst::Int { val: 1, .. }));
+            one.then_some((dst.local, *op))
+        }
+        _ => None,
+    };
+    let goes_down = |s: &Statement| matches!(step(s), Some((_, BinOp::Sub)));
+    if body.proofs.is_empty() || !body.blocks.iter().flat_map(|b| &b.statements).any(goes_down) {
+        return Vec::new();
+    }
+    let cfg = Cfg::new(body);
+    let (writes, _) = values(body);
+    let sets = |s: &Statement, id: LocalId| matches!(&s.kind, StatementKind::Assign(p, _) if p.local == id);
+    // Nothing else changes it, such as a call or a pointer.
+    let is_plain = |id: LocalId| {
+        let all = body.blocks.iter().flat_map(|b| &b.statements).filter(|s| sets(s, id)).count();
+        writes[id.0 as usize] == all + usize::from(body.params.contains(&id)) && body.locals[id.0 as usize].ty == Ty::Usize
+    };
+    let find = |(header, blocks): (usize, Vec<usize>)| {
+        let (inside, outside): (Vec<usize>, Vec<usize>) = cfg.preds[header].iter().partition(|p| blocks.contains(p));
+        let (&[back], &[before]) = (inside.as_slice(), outside.as_slice()) else { return None };
+        let (flag, low, high) = body.blocks[header].statements.iter().find_map(|s| match &s.kind {
+            StatementKind::Assign(flag, Rvalue::BinaryOp { op: BinOp::Lt, lhs, rhs, .. }) => {
+                Some((flag.local, whole_local(lhs)?, whole_local(rhs)?))
+            }
+            _ => None,
+        })?;
+        let TerminatorKind::SwitchInt { discr, targets, .. } = &body.blocks[header].terminator.as_ref()?.kind else { return None };
+        let [(1, first)] = targets.as_slice() else { return None };
+        // Where the only change in the loop is.
+        let only = |id: LocalId, op: BinOp| {
+            let mut all = blocks.iter().flat_map(|b| body.blocks[*b].statements.iter().enumerate().map(move |(i, s)| ((*b, i), s)));
+            let (at, s) = all.find(|(_, s)| sets(s, id))?;
+            (step(s) == Some((id, op)) && !all.any(|(_, s)| sets(s, id))).then_some(at)
+        };
+        let (up, down) = (only(low, BinOp::Add)?, only(high, BinOp::Sub)?);
+        let start = body.blocks[before].statements.iter().rfind(|s| sets(s, low))?;
+        let zero = matches!(
+            &start.kind,
+            StatementKind::Assign(_, Rvalue::Use(Operand::Const(MirConst::UInt { val: 0, .. } | MirConst::Int { val: 0, .. })))
+        );
+        let every_round = [first.0 as usize, up.0, down.0].iter().all(|b| cfg.dominates(*b, back));
+        if whole_local(discr) != Some(flag) || !zero || !every_round || !is_plain(low) || !is_plain(high) || low == high {
+            return None;
+        }
+        // An access with `high` before it goes down, in every round.
+        let mut len: Option<usize> = None;
+        for b in blocks.iter().copied().filter(|b| cfg.dominates(*b, down.0)) {
+            let end = if b == down.0 { down.1 } else { body.blocks[b].statements.len() };
+            body.blocks[b].statements[..end].iter().for_each(|s| {
+                s.kind.each_place(&mut |p| {
+                    if let Some(PlaceElem::IndexUnchecked(at, Why::Proof(_))) = p.projection.first()
+                        && *at == high
+                        && let Ty::Array { len: n, .. } = &body.locals[p.local.0 as usize].ty
+                    {
+                        len = Some(len.map_or(*n, |len| len.min(*n)));
+                    }
+                });
+            });
+        }
+        // In round `r` from zero, `r < high - r` and `high < len`.
+        let rounds = len?.div_ceil(2);
+        (rounds <= MAX_ROUNDS).then_some(Meeting { body: *first, low, rounds: rounds as u64 })
+    };
+    cfg.loops().into_iter().filter_map(find).collect()
+}
+
 /// An access that is in bounds from here on: the container, the index, and the number of elements.
 struct Seen {
     container: Place,
@@ -541,12 +651,15 @@ fn wrong(
     let holds = |step: &&Step| match (&step.source, step.fact.terms.as_slice()) {
         (Source::NonNegative, [(t, factor)]) => *factor < 0 && step.fact.max >= 0 && !t.is_signed(),
         (Source::Largest, [(t, factor)]) => {
-            *factor > 0 && step.fact.max >= i128::from(*factor) * facts.largest(t)
+            *factor > 0 && facts.largest(t).is_some_and(|most| step.fact.max >= i128::from(*factor) * most)
         }
         (Source::Constant, [(Term::Local(l) | Term::Signed(l), factor)]) => {
             facts.locals.constant(*l).is_some_and(|c| i128::from(*factor) * c <= step.fact.max)
         }
         (Source::Nest(_), _) => at_nest(step),
+        (Source::Times(by, fact), _) => {
+            facts.locals.is_usize(*by) && state.has(fact) && multiply(fact, *by, &facts.roots).as_ref() == Some(&step.fact)
+        }
         _ => state.has(&step.fact),
     };
     let step = proof.steps.iter().find(|s| !holds(s))?;

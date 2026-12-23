@@ -17,8 +17,8 @@ use super::facts::{Facts, State};
 use super::Cx;
 use crate::ir::*;
 
-/// The constant that each local always holds, if there is one.
-pub(super) fn constants(body: &MirBody) -> Vec<Option<MirConst>> {
+/// How often each local gets a value, and the one from an assignment, if there is one.
+pub(super) fn values(body: &MirBody) -> (Vec<usize>, Vec<Option<Operand>>) {
     let mut writes = vec![0usize; body.locals.len()];
     let mut value: Vec<Option<Operand>> = vec![None; body.locals.len()];
     // What a parameter comes with is a write, unless the body starts with setting it.
@@ -71,6 +71,12 @@ pub(super) fn constants(body: &MirBody) -> Vec<Option<MirConst>> {
             }
         }
     }
+    (writes, value)
+}
+
+/// The constant that each local always holds, if there is one.
+pub(super) fn constants(body: &MirBody) -> Vec<Option<MirConst>> {
+    let (writes, value) = values(body);
     let known = |mut local: LocalId| {
         // No chain of copies is longer than this.
         for _ in 0..body.locals.len() {
