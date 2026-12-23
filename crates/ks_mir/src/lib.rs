@@ -17,7 +17,7 @@ pub use ks_sema::{
     HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, LangItem, MvTarget,
     RcAccessKind, SimdOp, Ty, TyTables,
 };
-pub use lower::{lower_and_verify, lower_fn, lower_module, unproven_accesses, MirError, MirLowerError};
+pub use lower::{lower_and_verify, lower_module, unproven_accesses, MirError, MirLowerError};
 pub use passes::alias::list_elems_reach;
 pub use passes::unproven::UnprovenAccess;
 pub use pretty::{format_mir_body, format_mir_module};
@@ -515,6 +515,78 @@ fn main() {}
             let errors = verify_module(&wrong).expect_err("a call without its proof");
             assert!(errors.iter().all(|e| e.message.contains(message)), "{errors:?}");
         }
+    }
+
+    #[test]
+    fn i64_counters_are_followed_and_may_be_below_zero() {
+        let src = r#"
+fn count(xs: Slice[i64]) -> i64 {
+    var s: i64 = 0
+    var i: i64 = 0
+    while i < xs.len().wrapping_to_i64() {
+        s += xs[i.wrapping_to_usize()]
+        i += 1
+    }
+    s
+}
+fn both(xs: Slice[i64], i: i64) -> i64 {
+    if i >= 0 && i < 4 && xs.len() >= 4 { xs[i.wrapping_to_usize()] } else { 0 }
+}
+fn below_zero(xs: Slice[i64], i: i64) -> i64 {
+    if i < 4 && xs.len() >= 4 { xs[i.wrapping_to_usize()] } else { 0 }
+}
+fn sum_wraps(xs: Slice[i64], i: i64) -> i64 {
+    let j = i + 1
+    if i >= 0 && j < 4 && xs.len() >= 5 { xs[i.wrapping_to_usize()] } else { 0 }
+}
+fn too_large(xs: Slice[i64], n: usize) -> i64 {
+    let i = n.wrapping_to_i64()
+    if i < 4 && xs.len() >= 4 { xs[n] } else { 0 }
+}
+fn main() {}
+"#;
+        let mir = lower_src(src);
+        for (name, dropped) in [("count", 1), ("both", 1), ("below_zero", 0), ("sum_wraps", 0), ("too_large", 0)] {
+            let f = dump(&mir, &format!("{name}("));
+            assert_eq!(f.matches("[unchecked _").count(), dropped, "`{name}`:\n{f}");
+            assert_eq!(f.matches("[_").count(), 1 - dropped, "`{name}`:\n{f}");
+        }
+    }
+
+    #[test]
+    fn kernels_know_what_holds_around_the_loop() {
+        let src = r#"
+fn total(xs: List[i64], ys: List[i64]) -> i64 {
+    if ys.len() < xs.len() { return 0 }
+    par for i in 0..xs.len() reduce(+: 0) { xs[i] + ys[i] }
+}
+fn main() {}
+"#;
+        let mir = lower_src(src);
+        let k = mir.functions.iter().position(|f| f.name.starts_with("__par_kernel")).expect("a kernel");
+        let text = dump(&mir, &mir.functions[k].name);
+        assert_eq!(text.matches("[unchecked _").count(), 2, "{text}");
+        assert!(text.contains("by what holds around the loop"), "{text}");
+        let errors = |change: &dyn Fn(&mut MirModule)| {
+            let mut wrong = mir.clone();
+            change(&mut wrong);
+            let errors = verify_module(&wrong).err().unwrap_or_default();
+            errors.iter().map(|e| e.message.clone()).collect::<Vec<_>>().join("\n")
+        };
+        assert_eq!(errors(&|_| {}), "");
+        let one_less = |m: &mut MirModule| m.functions[k].body.given.iter_mut().for_each(|f| f.max -= 1);
+        assert!(errors(&one_less).contains("does not hold around the loop"));
+        assert!(errors(&|m| m.functions[k].body.given.clear()).contains("does not hold here"));
+        // Nothing compares the lengths any more.
+        let no_branch = |m: &mut MirModule| {
+            let f = m.functions.iter_mut().find(|f| f.name == "total").expect("present");
+            for t in f.body.blocks.iter_mut().filter_map(|b| b.terminator.as_mut()) {
+                if let TerminatorKind::SwitchInt { otherwise, .. } = t.kind {
+                    t.kind = TerminatorKind::Goto { target: otherwise };
+                }
+            }
+        };
+        assert!(errors(&no_branch).contains("does not hold around the loop"));
     }
 
     #[test]

@@ -23,7 +23,9 @@ impl Cfg {
         seen[0] = true;
         let mut stack = vec![(0, 0)];
         while let Some((b, i)) = stack.last_mut() {
-            if let Some(&s) = next[*b].get(*i) {
+            // The last one first: it ends up behind the others, and that is where a loop goes on after its
+            // body.
+            if let Some(&s) = next[*b].iter().rev().nth(*i) {
                 *i += 1;
                 if !std::mem::replace(&mut seen[s], true) {
                     stack.push((s, 0));

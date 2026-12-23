@@ -15,8 +15,8 @@ use ks_syntax::{BinOp, ParamConv, Span};
 use crate::ir::*;
 use crate::passes::alias;
 use crate::passes::unproven::UnprovenAccess;
-use crate::passes::versioning::ForLoop;
-use crate::passes::{bounds, Cx};
+use crate::passes::versioning::{version_loops, ForLoop};
+use crate::passes::{bounds, par, Cx};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirLowerError {
@@ -58,14 +58,24 @@ fn unproven_call(hir: &HirModule, body: &MirBody, call: &bounds::Unproven<'_>) -
     }
 }
 
+/// The bodies of all functions, with the `for` loops over `usize` in each.
+fn lower_bodies(hir: &HirModule) -> Result<(Vec<MirBody>, Vec<Vec<ForLoop>>), MirLowerError> {
+    let lowered = (0..hir.functions.len()).map(|f| lower_fn(hir, f)).collect::<Result<Vec<_>, _>>()?;
+    let (mut bodies, loops): (Vec<_>, Vec<_>) = lowered.into_iter().unzip();
+    par::spread_constant_captures(&mut bodies);
+    Ok((bodies, loops))
+}
+
 pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
-    let mut bodies = (0..hir.functions.len()).map(|f| lower_fn(hir, f)).collect::<Result<Vec<MirBody>, _>>()?;
-    crate::passes::par::spread_constant_captures(&mut bodies);
-    for body in &mut bodies {
-        if let Some(call) = bounds::drop_checks(body, Cx::new(hir)).into_iter().next() {
-            return Err(MirError::Program(unproven_call(hir, body, &call)));
+    let (mut bodies, loops) = lower_bodies(hir)?;
+    let cx = Cx::new(hir);
+    par::visit_in_order(&mut bodies, cx, &mut |body| {
+        version_loops(body, &loops[body.fn_id], cx);
+        match bounds::drop_checks(body, cx).first() {
+            Some(call) => Err(MirError::Program(unproven_call(hir, body, call))),
+            None => Ok(()),
         }
-    }
+    })?;
     let mut functions = Vec::with_capacity(hir.functions.len());
     for ((fn_id, f), body) in hir.functions.iter().enumerate().zip(bodies) {
         let param = |p: &HirParam| MirParam {
@@ -130,34 +140,27 @@ pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, MirError> {
     Ok(mir)
 }
 
-/// Lowers one function. `lower_module` does what needs all of them: `exclusive_lists`, and the
-/// bounds checks, which depend on the constants of `par for` kernels.
-pub fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<MirBody, MirLowerError> {
-    lower_with(hir, fn_id, true)
+/// Lowers one function, with its `for` loops over `usize`. The rest needs all of them.
+fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<(MirBody, Vec<ForLoop>), MirLowerError> {
+    let f = &hir.functions[fn_id];
+    let mut builder = MirBuilder::new(hir, fn_id, f);
+    builder.lower_body(f)?;
+    let loops = std::mem::take(&mut builder.for_loops);
+    let mut body = builder.finish();
+    crate::passes::run_passes(&mut body, Cx::new(hir));
+    Ok((body, loops))
 }
 
 /// The accesses that need a runtime check, before loops are copied to get rid of some. Lowers the
 /// program once more, so that a normal run pays nothing for it.
 pub fn unproven_accesses(hir: &HirModule) -> Result<Vec<UnprovenAccess>, MirLowerError> {
-    let mut bodies = (0..hir.functions.len()).map(|f| lower_with(hir, f, false)).collect::<Result<Vec<MirBody>, _>>()?;
-    crate::passes::par::spread_constant_captures(&mut bodies);
+    let (mut bodies, _) = lower_bodies(hir)?;
     let mut out = Vec::new();
-    bodies.iter().for_each(|b| crate::passes::unproven::unproven_accesses(hir, b, &mut out));
+    par::visit_in_order(&mut bodies, Cx::new(hir), &mut |body| {
+        crate::passes::unproven::unproven_accesses(hir, body, &mut out);
+        Ok(())
+    })?;
     Ok(out)
-}
-
-/// `copy_loops`: whether nests get a copy without checks.
-fn lower_with(hir: &HirModule, fn_id: usize, copy_loops: bool) -> Result<MirBody, MirLowerError> {
-    let f = &hir.functions[fn_id];
-    let mut builder = MirBuilder::new(hir, fn_id, f);
-    builder.lower_body(f)?;
-    let mut loops = std::mem::take(&mut builder.for_loops);
-    if !copy_loops {
-        loops.clear();
-    }
-    let mut body = builder.finish();
-    crate::passes::run_passes(&mut body, &loops, Cx::new(hir));
-    Ok(body)
 }
 
 struct LoopTarget {
@@ -297,6 +300,7 @@ impl<'a> MirBuilder<'a> {
             proofs: Vec::new(),
             calls: Vec::new(),
             known: None,
+            given: Vec::new(),
             nests: Vec::new(),
         }
     }

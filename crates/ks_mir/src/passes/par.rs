@@ -2,11 +2,19 @@
 //!
 //! A kernel is called by the thread pool, so LLVM cannot follow a captured value into it. A
 //! capture that is the same constant at every start of the loop is set to it in the kernel, which
-//! gives inner loops a known number of steps.
+//! gives inner loops a known number of steps. The bounds prover gets what else holds around the loop
+//! (`look_around`).
+
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use ks_sema::Ty;
 use ks_syntax::ParamConv;
 
+use super::bounds::has_goals;
+use super::cfg::Cfg;
+use super::facts::{Facts, State};
+use super::Cx;
 use crate::ir::*;
 
 /// The constant that each local always holds, if there is one.
@@ -138,20 +146,79 @@ fn spread(bodies: &mut [MirBody], f: usize) {
     }
 }
 
+/// The kernels that `body` starts, and the blocks that do.
+pub(super) fn starts(body: &MirBody) -> impl Iterator<Item = (usize, usize)> + '_ {
+    body.blocks.iter().enumerate().filter_map(|(b, block)| match &block.terminator.as_ref()?.kind {
+        TerminatorKind::Call { callee: MirCallee::ParFor { kernel_fn_id, .. }, .. } => Some((b, *kernel_fn_id)),
+        _ => None,
+    })
+}
+
 pub fn spread_constant_captures(bodies: &mut [MirBody]) {
     let mut kernels = vec![false; bodies.len()];
-    for b in &*bodies {
-        for bb in &b.blocks {
-            if let Some(TerminatorKind::Call { callee: MirCallee::ParFor { kernel_fn_id, .. }, .. }) =
-                bb.terminator.as_ref().map(|t| &t.kind)
-            {
-                kernels[*kernel_fn_id] = true;
-            }
-        }
-    }
-    bodies.iter_mut().zip(&kernels).filter(|(_, is_kernel)| **is_kernel).for_each(|(b, _)| b.known = None);
+    bodies.iter().flat_map(starts).for_each(|(_, k)| kernels[k] = true);
     // `spread` goes on to the kernels inside a kernel once its own captures are set.
     for f in (0..bodies.len()).filter(|&f| !kernels[f]) {
         spread(bodies, f);
     }
+}
+
+/// What holds around the loops that start a kernel, one state for each of them.
+pub type Around = HashMap<usize, Vec<Rc<State>>>;
+
+/// Adds what `facts` say about the parameters of each kernel that `body` starts and `wanted` picks.
+pub(super) fn look_around<'b>(
+    body: &MirBody,
+    facts: &Facts<'_>,
+    kernel: &dyn Fn(usize) -> &'b MirBody,
+    wanted: &dyn Fn(usize) -> bool,
+    out: &mut Around,
+) {
+    for (b, k) in starts(body).filter(|(_, k)| wanted(*k)) {
+        out.entry(k).or_default().extend(facts.around(body, b, kernel(k)).map(Rc::new));
+    }
+}
+
+/// Calls `visit` for each body, a kernel after those that start it, with `given` set.
+pub fn visit_in_order<E>(
+    bodies: &mut [MirBody],
+    cx: Cx<'_>,
+    visit: &mut dyn FnMut(&mut MirBody) -> Result<(), E>,
+) -> Result<(), E> {
+    let inside: Vec<Vec<usize>> = bodies.iter().map(|b| starts(b).map(|(_, k)| k).collect()).collect();
+    let mut waits = vec![0usize; bodies.len()];
+    inside.iter().flatten().for_each(|&k| waits[k] += 1);
+    let mut order: Vec<usize> = (0..bodies.len()).filter(|&f| waits[f] == 0).collect();
+    let mut next = 0;
+    while let Some(&f) = order.get(next) {
+        next += 1;
+        for &k in &inside[f] {
+            waits[k] -= 1;
+            if waits[k] == 0 {
+                order.push(k);
+            }
+        }
+    }
+    assert_eq!(order.len(), bodies.len(), "no kernel starts itself");
+    // Kernels that have something to prove, or start one that does.
+    let mut wanted: Vec<bool> = bodies.iter().map(|b| has_goals(b, cx)).collect();
+    for &f in order.iter().rev() {
+        wanted[f] |= inside[f].iter().any(|&k| wanted[k]);
+    }
+    let mut around = Around::new();
+    for f in order {
+        if let Some(states) = around.remove(&f) {
+            bodies[f].given = State::join(&states).facts().map(|(fact, _)| fact).collect();
+        }
+        visit(&mut bodies[f])?;
+        if inside[f].iter().any(|&k| wanted[k]) {
+            let body = &bodies[f];
+            let cfg = Cfg::new(body);
+            let facts = Facts::new(body, &cfg, cx, true);
+            look_around(body, &facts, &|k| &bodies[k], &|k| wanted[k], &mut around);
+            let known = facts.known();
+            bodies[f].known = Some(known);
+        }
+    }
+    Ok(())
 }

@@ -40,10 +40,8 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// Runs the MIR passes that look at one function on a freshly lowered `MirBody`. `loops`: its
-/// `for` loops over `usize`.
-pub fn run_passes(body: &mut MirBody, loops: &[versioning::ForLoop], cx: Cx<'_>) {
+/// Runs the MIR passes that look at one function on a freshly lowered `MirBody`.
+pub fn run_passes(body: &mut MirBody, cx: Cx<'_>) {
     soa::split_elements(body, cx.tables);
     let _ = state_machine::optimize_state_machines(body);
-    versioning::version_loops(body, loops, cx);
 }

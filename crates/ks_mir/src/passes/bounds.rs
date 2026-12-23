@@ -9,6 +9,7 @@ use ks_syntax::Span;
 
 use super::cfg::Cfg;
 use super::facts::{at_most, container, whole_local, Change, Facts, State};
+use super::par::{look_around, starts, Around};
 use super::soa::type_after;
 use super::versioning::View;
 use super::Cx;
@@ -188,7 +189,7 @@ impl Prover<'_> {
 
     /// Steps that add up to `goal`. Takes one term after the other, and uses a fact that has it.
     fn search(&self, goal: &Fact, seen: &mut Vec<(Term, i64)>, fuel: &mut usize) -> Option<Vec<Step>> {
-        if goal.max >= 0 && goal.terms.iter().all(|(_, factor)| *factor < 0) {
+        if goal.max >= 0 && goal.terms.iter().all(|(t, factor)| *factor < 0 && !t.is_signed()) {
             let below_zero = |(t, factor): &(Term, i64)| Step {
                 times: -factor,
                 fact: Fact::new([(t.clone(), -1)], 0),
@@ -196,7 +197,8 @@ impl Prover<'_> {
             };
             return Some(goal.terms.iter().map(below_zero).collect());
         }
-        let (term, factor) = goal.terms.iter().find(|(_, factor)| *factor > 0).or(goal.terms.first())?;
+        let first = goal.terms.iter().find(|(_, factor)| *factor > 0);
+        let (term, factor) = first.or(goal.terms.iter().find(|(t, _)| t.is_signed())).or(goal.terms.first())?;
         let sign = factor.signum();
         let key = (term.clone(), sign);
         let too_large = goal.terms.iter().any(|(_, f)| f.abs() > MAX_FACTOR);
@@ -205,10 +207,7 @@ impl Prover<'_> {
         }
         *fuel -= 1;
         seen.push(key);
-        let constant = match term {
-            Term::Local(id) => self.facts.locals.constant(*id),
-            Term::Len(_) | Term::Field(_) => None,
-        };
+        let constant = term.as_local().and_then(|id| self.facts.locals.constant(id));
         let constant = constant.map(|c| Step {
             times: 1,
             fact: Fact::new([(term.clone(), sign)], i128::from(sign) * c),
@@ -341,6 +340,11 @@ fn prove_calls<'a>(body: &mut MirBody, facts: &Facts<'_>, cx: Cx<'a>) -> Vec<Unp
     unproven
 }
 
+/// True if there is anything in `body` to prove.
+pub(super) fn has_goals(body: &MirBody, cx: Cx<'_>) -> bool {
+    has_required(body, cx) || has_range(body, |why| why.is_none()) || has_index(body, |e| matches!(e, PlaceElem::Index(_)))
+}
+
 /// Drops the checks that facts prove, and records the proofs. Returns the calls that lack what
 /// their callee requires.
 pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
@@ -456,11 +460,11 @@ fn wrong(
         return Some("has steps that do not add up".into());
     }
     let holds = |step: &&Step| match (&step.source, step.fact.terms.as_slice()) {
-        (Source::NonNegative, [(_, factor)]) => *factor < 0 && step.fact.max >= 0,
+        (Source::NonNegative, [(t, factor)]) => *factor < 0 && step.fact.max >= 0 && !t.is_signed(),
         (Source::Largest, [(t, factor)]) => {
             *factor > 0 && step.fact.max >= i128::from(*factor) * facts.largest(t)
         }
-        (Source::Constant, [(Term::Local(l), factor)]) => {
+        (Source::Constant, [(Term::Local(l) | Term::Signed(l), factor)]) => {
             facts.locals.constant(*l).is_some_and(|c| i128::from(*factor) * c <= step.fact.max)
         }
         (Source::Nest(_), _) => at_nest(step),
@@ -471,16 +475,21 @@ fn wrong(
 }
 
 /// Accesses that are not checked although nothing shows that they are in bounds, and calls that
-/// nothing shows to have what the callee requires.
-pub fn check(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
+/// nothing shows to have what the callee requires. Adds to `around` what holds around the kernels
+/// in `functions` that rely on it.
+pub fn check(body: &MirBody, functions: &[MirFn], cx: Cx<'_>, around: &mut Around) -> Vec<(BasicBlockId, String)> {
     let mut errors = check_same_index(body, cx);
     let has_calls = has_required(body, cx);
     let has_ranges = has_range(body, |why| matches!(why, Some(Why::Proof(_))));
-    if !has_calls && !has_ranges && !has_index(body, |e| matches!(e, PlaceElem::IndexUnchecked(_, Why::Proof(_)))) {
+    let relies = |k: usize| !functions[k].body.given.is_empty();
+    let has_kernels = starts(body).any(|(_, k)| relies(k));
+    let has_indices = has_index(body, |e| matches!(e, PlaceElem::IndexUnchecked(_, Why::Proof(_))));
+    if !has_calls && !has_ranges && !has_kernels && !has_indices {
         return errors;
     }
     let cfg = Cfg::new(body);
     let facts = Facts::new(body, &cfg, cx, false);
+    look_around(body, &facts, &|k| &functions[k].body, &relies, around);
     let views = views(body, &cfg, &facts);
     for_each_index(body, &facts, &|_| true, &mut |at, place, i, state| {
         let PlaceElem::IndexUnchecked(index, Why::Proof(id)) = place.projection[i] else {

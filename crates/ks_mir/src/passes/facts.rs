@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use ks_sema::{Builtin, HirFact, LenEffect, Ty};
-use ks_syntax::{BinOp, UnaryOp};
+use ks_sema::{Builtin, HirFact, LenEffect, Ty, TyTables};
+use ks_syntax::{BinOp, ParamConv, UnaryOp};
 
 use super::bounds::{goal, has_len, range_goals, Prover};
 use super::cfg::Cfg;
@@ -31,7 +31,9 @@ const MAX_ROUNDS: usize = 2;
 const MAX_SUMS: usize = 16;
 
 /// How many pairs of values the start of a loop is asked about.
-const MAX_PAIRS: usize = 24;
+const MAX_PAIRS: usize = 96;
+/// Facts with more terms than this are not looked for where ways through the body meet.
+const MAX_MERGED_TERMS: usize = 3;
 /// Facts with larger factors are not kept: nothing indexes with them.
 const MAX_FACTOR: i64 = 1 << 20;
 
@@ -87,7 +89,7 @@ impl State {
 
     fn learn(&mut self, fact: Fact, source: Source) {
         // True of all numbers that are not below zero.
-        if fact.max >= 0 && fact.terms.iter().all(|(_, factor)| *factor < 0) {
+        if fact.max >= 0 && fact.terms.iter().all(|(t, factor)| *factor < 0 && !t.is_signed()) {
             return;
         }
         let old = self.facts.get(&fact.terms);
@@ -103,7 +105,7 @@ impl State {
         let old = Fact::new([(t.clone(), 1)].into_iter().chain(by.0.clone().map(|b| (b, -sign))), 0);
         let not_below_zero = vec![(t.clone(), -1)];
         self.about(t)
-            .chain([(&not_below_zero, 0, &Source::NonNegative, -1)])
+            .chain((!t.is_signed()).then_some((&not_below_zero, 0, &Source::NonNegative, -1)))
             .filter(|(.., factor)| exact || (*factor > 0) != minus)
             .map(|(terms, max, source, factor)| {
                 let fact = Fact { terms: terms.clone(), max };
@@ -131,8 +133,10 @@ impl State {
                 let side = if factor(&terms) > 0 { &mut above } else { &mut below };
                 side.push(Step { times: 1, fact: Fact { terms, max }, source });
             }
-            let fact = Fact::new([(t.clone(), -1)], 0);
-            below.push(Step { times: 1, fact, source: Source::NonNegative });
+            if !t.is_signed() {
+                let fact = Fact::new([(t.clone(), -1)], 0);
+                below.push(Step { times: 1, fact, source: Source::NonNegative });
+            }
             let mut conditional = Vec::new();
             for ((flag, value, terms), (max, from)) in &self.when {
                 let others = match factor(terms) {
@@ -168,11 +172,13 @@ impl State {
                     self.when.insert(key, new);
                 }
             }
-            if above.len() * below.len() > MAX_SUMS {
-                continue;
-            }
+            // With many facts, only sums about two others.
+            let few = above.len() * below.len() <= MAX_SUMS;
             for a in &above {
                 for b in &below {
+                    if !few && a.fact.terms.len() + b.fact.terms.len() > 4 {
+                        continue;
+                    }
                     if let Some((sum, steps)) = cancel(a, factor(&a.fact.terms), b, factor(&b.fact.terms)) {
                         self.learn(sum, Source::Sum(steps.into()));
                     }
@@ -208,10 +214,7 @@ impl State {
     fn keep_live(&mut self, live: &LocalSet) {
         self.known.retain(|flag, _| live.contains(*flag));
         self.when.retain(|(flag, ..), _| live.contains(*flag));
-        let locals = |(t, _): &(Term, i64)| match t {
-            Term::Local(id) => Some(*id),
-            Term::Len(_) | Term::Field(_) => None,
-        };
+        let locals = |(t, _): &(Term, i64)| t.as_local();
         let terms = self.facts.keys().chain(self.when.keys().map(|(_, _, terms)| terms));
         let mut dead: Vec<LocalId> = terms.flatten().filter_map(locals).filter(|id| !live.contains(*id)).collect();
         dead.sort_unstable();
@@ -220,7 +223,7 @@ impl State {
     }
 
     /// What holds after any one of `states`.
-    fn join(states: &[Rc<State>]) -> State {
+    pub fn join(states: &[Rc<State>]) -> State {
         let [first, rest @ ..] = states else {
             return State::default();
         };
@@ -351,7 +354,7 @@ impl Change {
 
     fn affects(&self, term: &Term) -> bool {
         match term {
-            Term::Local(id) => self.is_local(*id),
+            Term::Local(id) | Term::Signed(id) => self.is_local(*id),
             Term::Len(c) => self.resizes(c),
             Term::Field(c) => self.resizes(c) || matches!(self, Change::Scalars(l) if *l == c.local),
         }
@@ -372,6 +375,7 @@ impl Change {
 pub struct Locals<'a> {
     cx: Cx<'a>,
     is_usize: Vec<bool>,
+    is_i64: Vec<bool>,
     is_scalar: Vec<bool>,
     /// Something else may write the local through a pointer at any time, so nothing is known.
     shared: Vec<bool>,
@@ -437,11 +441,13 @@ impl<'a> Locals<'a> {
         let constants = par::constants(body).into_iter().map(|c| match c {
             Some(MirConst::UInt { val, ty: Ty::Usize }) => i128::try_from(val).ok(),
             Some(MirConst::Int { val, ty: Ty::Usize }) if val >= 0 => Some(val),
+            Some(MirConst::Int { val, ty: Ty::I64 }) => Some(val),
             _ => None,
         });
         Self {
             cx,
             is_usize: body.locals.iter().map(|l| l.ty == Ty::Usize).collect(),
+            is_i64: body.locals.iter().map(|l| l.ty == Ty::I64).collect(),
             is_scalar: body.locals.iter().map(|l| is_scalar(&l.ty)).collect(),
             shared,
             names,
@@ -583,6 +589,31 @@ pub fn whole_local(op: &Operand) -> Option<LocalId> {
     }
 }
 
+/// True if a value of this type surely takes memory.
+fn has_size(ty: &Ty, tables: TyTables<'_>) -> bool {
+    match ty {
+        Ty::Struct(id) => tables.structs[*id].fields.iter().any(|(_, ty)| has_size(ty, tables)),
+        Ty::Ptr(_) | Ty::Slice(_) | Ty::SliceMut(_) | Ty::Str => true,
+        ty => is_scalar(ty),
+    }
+}
+
+/// The place that `pointer` points to, if it is always the same one.
+fn reference(body: &MirBody, pointer: LocalId) -> Option<&Place> {
+    let mut found = None;
+    for s in body.blocks.iter().flat_map(|b| &b.statements) {
+        if let StatementKind::Assign(dst, rv) = &s.kind
+            && dst.local == pointer
+        {
+            match rv {
+                Rvalue::Ref { place, .. } if found.is_none() => found = Some(place),
+                _ => return None,
+            }
+        }
+    }
+    found
+}
+
 /// What `op by` multiplies with, or divides by, if facts can have it as a factor.
 fn factor(op: BinOp, by: i128) -> Option<i64> {
     let by = match op {
@@ -676,6 +707,11 @@ impl<'a> Facts<'a> {
         // A loop may come back to the first block.
         if cfg.preds[0].is_empty() {
             facts.start = facts.required(body);
+            for fact in &body.given {
+                if fact.terms.iter().all(|(t, _)| facts.follows(t)) {
+                    facts.start.learn(fact.clone(), Source::Outside);
+                }
+            }
         }
         match &body.known {
             Some(known) if trust || facts.holds(body, cfg, known) => facts.entry = known.clone(),
@@ -700,6 +736,74 @@ impl<'a> Facts<'a> {
             }
         }
         state
+    }
+
+    /// What holds at the end of `block`, which starts `kernel`, about the parameters of the kernel.
+    /// `None` if the block cannot run.
+    pub fn around(&self, body: &MirBody, block: usize, kernel: &MirBody) -> Option<State> {
+        let TerminatorKind::Call { callee: MirCallee::ParFor { start, end, env_fields, .. }, .. } =
+            &body.blocks[block].terminator.as_ref()?.kind
+        else {
+            return None;
+        };
+        let mut state = self.at_entry(block)?.clone();
+        body.blocks[block].statements.iter().for_each(|s| self.statement(block, &s.kind, &mut state));
+        state.when.clear();
+        state.known.clear();
+        // Behind the locals of this body come those of the kernel.
+        let first = body.locals.len() as u32;
+        let inner = |id: LocalId| LocalId(first + id.0);
+        let number = |p: LocalId| match kernel.locals[p.0 as usize].ty {
+            Ty::Usize => Some((Some(Term::Local(inner(p))), 0)),
+            Ty::I64 => Some((Some(Term::Signed(inner(p))), 0)),
+            _ => None,
+        };
+        let [low, high, captures @ ..] = kernel.params.as_slice() else { return None };
+        // The kernel gets a part of the loop.
+        if let (Some(low), Some(start)) = (number(*low), self.number(start)) {
+            state.learn(at_most(&start, &low, 0), Source::Outside);
+        }
+        if let (Some(high), Some(end)) = (number(*high), self.number(end)) {
+            state.learn(at_most(&high, &end, 0), Source::Outside);
+        }
+        for (p, op) in captures.iter().zip(env_fields) {
+            let decl = &kernel.locals[p.0 as usize];
+            if decl.conv != Some(ParamConv::Let) {
+                continue;
+            }
+            if let Some(x) = number(*p) {
+                if let Some(y) = self.number(op) {
+                    self.learn_equal(&x, &y, block, &mut state);
+                }
+                continue;
+            }
+            let (Operand::Copy(place) | Operand::Move(place)) = op else { continue };
+            let place = if matches!(place.ty, Ty::CapturePtr { .. }) { reference(body, place.local) } else { Some(place) };
+            let from = place.and_then(|p| container(p.local, &p.projection)).filter(|c| !self.locals.is_shared(c.local));
+            if let Some(from) = from {
+                let to = Container { local: inner(*p), fields: Vec::new() };
+                self.learn_same_lengths(&to, &from, &decl.ty, block, &mut state);
+            }
+        }
+        let local = |t: &Term| match t {
+            Term::Local(id) | Term::Signed(id) => *id,
+            Term::Len(c) | Term::Field(c) => c.local,
+        };
+        let terms = state.facts.keys().flatten().map(|(t, _)| local(t));
+        let outer: BTreeSet<LocalId> = terms.filter(|id| id.0 < first).collect();
+        outer.into_iter().for_each(|id| state.forget(&Change::Local(id)));
+        let mut out = State::default();
+        for (terms, (max, _)) in state.facts {
+            let own = terms.into_iter().map(|(mut t, factor)| {
+                match &mut t {
+                    Term::Local(id) | Term::Signed(id) => id.0 -= first,
+                    Term::Len(c) | Term::Field(c) => c.local.0 -= first,
+                }
+                (t, factor)
+            });
+            out.learn(Fact::new(own, max), Source::Outside);
+        }
+        Some(out)
     }
 
     /// `fact`, which is about parameters, for a call with `args`. `None` if it is about something
@@ -730,7 +834,7 @@ impl<'a> Facts<'a> {
         for (_, m) in body.nests.iter().flat_map(|n| &n.largest) {
             self.used[m.0 as usize] = true;
         }
-        if self.locals.cx.requires.contains_key(&body.fn_id) {
+        if self.locals.cx.requires.contains_key(&body.fn_id) || !body.given.is_empty() {
             body.params.iter().for_each(|p| self.used[p.0 as usize] = true);
         }
         for b in &body.blocks {
@@ -745,6 +849,17 @@ impl<'a> Facts<'a> {
                         self.used[id.0 as usize] = true;
                     }
                 });
+            }
+            if let Some(TerminatorKind::Call { callee, args, .. }) = b.terminator.as_ref().map(|t| &t.kind) {
+                let ops: Vec<&Operand> = match (callee, args.as_slice()) {
+                    (MirCallee::ParFor { start, end, env_fields, .. }, _) => [start, end].into_iter().chain(env_fields).collect(),
+                    (MirCallee::Builtin(Builtin::SliceFromParts(_) | Builtin::SliceMutFromParts(_)), [_, MirArg::Operand(n)]) => {
+                        vec![n]
+                    }
+                    _ => Vec::new(),
+                };
+                let numbers = ops.into_iter().filter(|op| matches!(op.ty(), Ty::Usize | Ty::I64)).filter_map(whole_local);
+                numbers.for_each(|id| self.used[id.0 as usize] = true);
             }
             let mut index = |p: &Place| {
                 for e in &p.projection {
@@ -826,6 +941,12 @@ impl<'a> Facts<'a> {
                     {
                         mark(&mut self.used, &Operand::Copy(dst.clone()));
                     }
+                    // Loops over `i64` count for an index through a cast.
+                    Rvalue::Cast { operand, .. }
+                        if self.used[d] && matches!((&dst.ty, operand.ty()), (Ty::Usize, Ty::I64) | (Ty::I64, Ty::Usize)) =>
+                    {
+                        mark(&mut self.used, operand);
+                    }
                     // A condition may be about either one.
                     Rvalue::Use(op) if whole_local(op).is_some_and(|l| self.used[l.0 as usize]) => {
                         mark(&mut self.used, &Operand::Copy(dst.clone()));
@@ -883,9 +1004,7 @@ impl<'a> Facts<'a> {
                     _ if self.local(dst.local).is_none() => {}
                     Rvalue::BinaryOp { op: BinOp::Add | BinOp::Sub, lhs, rhs, .. } => {
                         let used = [terms(lhs), terms(rhs)].concat();
-                        if used.contains(&Term::Local(dst.local)) {
-                            counters.push(Term::Local(dst.local));
-                        }
+                        counters.extend(used.iter().find(|t| t.as_local() == Some(dst.local)).cloned());
                         from.insert(dst.local, used);
                     }
                     Rvalue::Use(op) => {
@@ -910,15 +1029,15 @@ impl<'a> Facts<'a> {
         let origins = |terms: Vec<Term>| {
             let mut now = terms;
             for _ in 0..4 {
-                let step = |t: Term| match &t {
-                    Term::Local(id) if !is_var(*id) => from.get(id).cloned().unwrap_or_else(|| vec![t]),
+                let step = |t: Term| match t.as_local() {
+                    Some(id) if !is_var(id) => from.get(&id).cloned().unwrap_or_else(|| vec![t]),
                     _ => vec![t],
                 };
                 now = now.into_iter().flat_map(step).collect();
             }
             now
         };
-        let varies = |t: &Term| matches!(t, Term::Local(id) if self.varies[id.0 as usize]);
+        let varies = |t: &Term| t.as_local().is_some_and(|id| self.varies[id.0 as usize]);
         let mut pairs = Vec::new();
         for (a, b) in compared {
             let (a, b) = (origins(a), origins(b));
@@ -937,7 +1056,7 @@ impl<'a> Facts<'a> {
 
     /// Learns what the facts about one value say about the pairs.
     fn learn_pairs(&self, live: &LocalSet, state: &mut State) {
-        let lives = |t: &Term| !matches!(t, Term::Local(id) if !live.contains(*id));
+        let lives = |t: &Term| t.as_local().is_none_or(|id| live.contains(id));
         let bound = |t: &Term, sign: i64| {
             let terms = vec![(t.clone(), sign)];
             let (max, source) = state.facts.get(&terms)?;
@@ -946,11 +1065,58 @@ impl<'a> Facts<'a> {
         let mut found = Vec::new();
         for (x, y) in self.pairs.iter().filter(|(x, y)| lives(x) && lives(y)) {
             let Some(upper) = bound(x, 1) else { continue };
-            let zero = Step { times: 1, fact: Fact::new([(y.clone(), -1)], 0), source: Source::NonNegative };
-            let lower = bound(y, -1).unwrap_or(zero);
+            let zero = || Step { times: 1, fact: Fact::new([(y.clone(), -1)], 0), source: Source::NonNegative };
+            let Some(lower) = bound(y, -1).or_else(|| (!y.is_signed()).then(zero)) else { continue };
             found.push((upper.fact.plus(1, &lower.fact), Source::Sum([upper, lower].into())));
         }
         found.into_iter().for_each(|(fact, source)| state.learn(fact, source));
+    }
+
+    /// For each block after a branch, the numbers that got their value on the ways to it.
+    fn merged(&self, body: &MirBody, cfg: &Cfg, live: &[LocalSet]) -> Vec<Vec<Term>> {
+        let find = |b: usize| {
+            let mut found = Vec::new();
+            if cfg.preds[b].len() < 2 {
+                return found;
+            }
+            for s in cfg.preds[b].iter().flat_map(|&p| &body.blocks[p].statements) {
+                if let StatementKind::Assign(dst, _) = &s.kind
+                    && dst.projection.is_empty()
+                    && self.varies[dst.local.0 as usize]
+                    && live[b].contains(dst.local)
+                    && let Some(t) = self.local(dst.local)
+                    && !found.contains(&t)
+                {
+                    found.push(t);
+                }
+            }
+            found
+        };
+        (0..body.blocks.len()).map(find).collect()
+    }
+
+    /// Where `states` meet, only what all of them say stays. If one says something about a number
+    /// in `merged` that follows from the facts of another, the other learns it.
+    fn agree(&self, merged: &[Term], states: &mut [Rc<State>]) {
+        let mut said: BTreeMap<Terms, i128> = BTreeMap::new();
+        for (terms, max, ..) in merged.iter().flat_map(|t| states.iter().flat_map(move |s| s.about(t))) {
+            if terms.len() <= MAX_MERGED_TERMS && !states.iter().all(|s| s.facts.contains_key(terms)) {
+                said.entry(terms.clone()).and_modify(|m| *m = max.max(*m)).or_insert(max);
+            }
+        }
+        for state in states {
+            let mut new = Vec::new();
+            for (terms, max) in said.iter().filter(|(terms, _)| !state.facts.contains_key(*terms)).take(MAX_SUMS) {
+                // Often it is only known to be less, or not more. The weakest first: most fail there.
+                let goals = [0, -1].into_iter().filter(|m| m > max).chain([*max]);
+                let goals = goals.map(|max| Fact { terms: terms.clone(), max });
+                new.extend(goals.map_while(|goal| Some((self.prove(&goal, state)?, goal))).last());
+            }
+            if !new.is_empty() {
+                let state = Rc::make_mut(state);
+                new.into_iter().for_each(|(steps, goal)| state.learn(goal, Source::Sum(steps.into())));
+            }
+        }
     }
 
     /// For each block, the locals that may be read before they get a new value.
@@ -1008,6 +1174,7 @@ impl<'a> Facts<'a> {
 
     fn solve(&mut self, body: &MirBody, cfg: &Cfg) {
         let live = self.live(body, cfg);
+        let merged = self.merged(body, cfg, &live);
         let mut out: Vec<Vec<(usize, Rc<State>)>> = vec![Vec::new(); body.blocks.len()];
         let mut rounds = vec![0; body.blocks.len()];
         // Every cycle has a block that is entered from one that comes later, or from itself.
@@ -1029,29 +1196,29 @@ impl<'a> Facts<'a> {
             if is_start(b) && !this.pairs.is_empty() {
                 edges.iter_mut().for_each(|s| this.learn_pairs(&live[b], Rc::make_mut(s)));
             }
+            if edges.len() > 1 && !is_start(b) && !merged[b].is_empty() {
+                this.agree(&merged[b], &mut edges);
+            }
             State::join(&edges)
         };
-        while todo.contains(&true) {
-            for &b in &cfg.order {
-                if !std::mem::take(&mut todo[b]) {
-                    continue;
+        // The first one that is left, so that a loop is done before the blocks after it.
+        while let Some(&b) = cfg.order.iter().find(|&&b| todo[b]) {
+            todo[b] = false;
+            let new = entry(b, &out);
+            rounds[b] += 1;
+            let changed = match &mut at_entry[b] {
+                Some(old) => old.shrink(&new, rounds[b] > MAX_ROUNDS && is_start(b)),
+                old => {
+                    *old = Some(new);
+                    true
                 }
-                let new = entry(b, &out);
-                rounds[b] += 1;
-                let changed = match &mut at_entry[b] {
-                    Some(old) => old.shrink(&new, rounds[b] > MAX_ROUNDS && is_start(b)),
-                    old => {
-                        *old = Some(new);
-                        true
-                    }
-                };
-                if !changed {
-                    continue;
-                }
-                let state = at_entry[b].as_ref().expect("a block that can run");
-                out[b] = this.leave(body, b, state, &live);
-                out[b].iter().for_each(|(t, _)| todo[*t] = true);
+            };
+            if !changed {
+                continue;
             }
+            let state = at_entry[b].as_ref().expect("a block that can run");
+            out[b] = this.leave(body, b, state, &live);
+            out[b].iter().for_each(|(t, _)| todo[*t] = true);
         }
         // What was dropped to get here may follow from what is left. All of that holds, so anything
         // that it says about the next block does too.
@@ -1079,6 +1246,12 @@ impl<'a> Facts<'a> {
                     let Some(said) = &entry[next] else { return false };
                     state.implies(said) || {
                         self.learn_pairs(&live[next], Rc::make_mut(&mut state));
+                        // Or it follows, see `agree`.
+                        let missing: Vec<Fact> = said.facts().map(|(fact, _)| fact).filter(|fact| !state.has(fact)).collect();
+                        for goal in missing {
+                            let Some(steps) = self.prove(&goal, &state) else { return false };
+                            Rc::make_mut(&mut state).learn(goal, Source::Sum(steps.into()));
+                        }
                         state.implies(said)
                     }
                 })
@@ -1117,11 +1290,15 @@ impl<'a> Facts<'a> {
         match op {
             Operand::Const(MirConst::UInt { val, ty: Ty::Usize }) => Some((None, i128::try_from(*val).ok()?)),
             Operand::Const(MirConst::Int { val, ty: Ty::Usize }) if *val >= 0 => Some((None, *val)),
+            Operand::Const(MirConst::Int { val, ty: Ty::I64 }) => Some((None, *val)),
             Operand::Const(_) => None,
-            Operand::Copy(p) | Operand::Move(p) => match self.term(p)? {
-                Term::Local(id) if self.locals.constant(id).is_some() => Some((None, self.locals.constant(id)?)),
-                t => Some((Some(t), 0)),
-            },
+            Operand::Copy(p) | Operand::Move(p) => {
+                let t = self.term(p)?;
+                match t.as_local().and_then(|id| self.locals.constant(id)) {
+                    Some(c) => Some((None, c)),
+                    None => Some((Some(t), 0)),
+                }
+            }
         }
     }
 
@@ -1130,7 +1307,21 @@ impl<'a> Facts<'a> {
     }
 
     fn local(&self, id: LocalId) -> Option<Term> {
-        (self.used[id.0 as usize] && self.locals.is_usize(id) && !self.locals.is_shared(id)).then_some(Term::Local(id))
+        if !self.used[id.0 as usize] || self.locals.is_shared(id) {
+            return None;
+        }
+        match id.0 as usize {
+            i if self.locals.is_usize[i] => Some(Term::Local(id)),
+            i if self.locals.is_i64[i] => Some(Term::Signed(id)),
+            _ => None,
+        }
+    }
+
+    fn follows(&self, t: &Term) -> bool {
+        match t {
+            Term::Local(id) | Term::Signed(id) => self.local(*id).is_some(),
+            Term::Len(c) | Term::Field(c) => !self.locals.is_shared(c.local),
+        }
     }
 
     fn len(&self, c: Container) -> Option<Term> {
@@ -1202,6 +1393,10 @@ impl<'a> Facts<'a> {
                     self.computed(&x, *op, lhs, rhs, block, state);
                     None
                 }
+                Rvalue::Cast { operand, .. } if matches!(operand.ty(), Ty::Usize | Ty::I64) => {
+                    self.converted(&x, operand, block, state);
+                    None
+                }
                 Rvalue::Cast { operand, .. } => {
                     let max = match operand.ty() {
                         Ty::U8 => u32::from(u8::MAX),
@@ -1241,16 +1436,19 @@ impl<'a> Facts<'a> {
 
     /// The lengths and `usize` fields in `to`, which has the type `ty`, are those in `from`.
     fn same_lengths(&self, to: &Container, from: &Container, ty: &Ty, block: usize, state: &mut State) {
-        if to.local == from.local || self.locals.is_shared(to.local) || self.locals.is_shared(from.local) {
-            return;
+        if to.local != from.local && !self.locals.is_shared(to.local) && !self.locals.is_shared(from.local) {
+            self.learn_same_lengths(to, from, ty, block, state);
         }
+    }
+
+    fn learn_same_lengths(&self, to: &Container, from: &Container, ty: &Ty, block: usize, state: &mut State) {
         if has_len(ty, self.locals.cx.tables) {
             let [x, y] = [to, from].map(|c| (Some(Term::Len(c.clone())), 0));
             self.learn_equal(&x, &y, block, state);
         } else if matches!(ty, Ty::Struct(_)) {
             let is_inside = |t: &&Term| match t {
                 Term::Len(c) | Term::Field(c) => c.local == from.local && c.fields.starts_with(&from.fields),
-                Term::Local(_) => false,
+                Term::Local(_) | Term::Signed(_) => false,
             };
             let inside: BTreeSet<Term> =
                 state.facts.keys().flatten().map(|(t, _)| t).filter(is_inside).cloned().collect();
@@ -1262,7 +1460,7 @@ impl<'a> Facts<'a> {
                 let x = match &y {
                     Term::Len(c) => Term::Len(moved(c)),
                     Term::Field(c) => Term::Field(moved(c)),
-                    Term::Local(_) => continue,
+                    Term::Local(_) | Term::Signed(_) => continue,
                 };
                 self.learn_equal(&(Some(x), 0), &(Some(y), 0), block, state);
             }
@@ -1277,7 +1475,7 @@ impl<'a> Facts<'a> {
         };
         // Numbers from before `to` had a new value. If they were in it, they are gone.
         let other = |v: &Sum| match &v.0 {
-            Some(Term::Local(l) | Term::Len(Container { local: l, .. }) | Term::Field(Container { local: l, .. })) => {
+            Some(Term::Local(l) | Term::Signed(l) | Term::Len(Container { local: l, .. }) | Term::Field(Container { local: l, .. })) => {
                 *l != to.local
             }
             None => true,
@@ -1338,7 +1536,11 @@ impl<'a> Facts<'a> {
 
     /// The largest value that `t` can have. No list takes more than half of the address space.
     pub fn largest(&self, t: &Term) -> i128 {
-        let Term::Len(c) = t else { return u64::MAX.into() };
+        let c = match t {
+            Term::Len(c) => c,
+            Term::Signed(_) => return i64::MAX.into(),
+            Term::Local(_) | Term::Field(_) => return u64::MAX.into(),
+        };
         let mut p = Place::from_local(c.local, Ty::Unit);
         p.projection = c.fields.iter().map(|f| PlaceElem::Field(*f)).collect();
         p.projection.push(PlaceElem::Index(RETURN_PLACE));
@@ -1347,6 +1549,7 @@ impl<'a> Facts<'a> {
             Some(Ty::U16 | Ty::I16) => 2,
             Some(Ty::U32 | Ty::I32 | Ty::F32 | Ty::Char) => 4,
             Some(Ty::U64 | Ty::I64 | Ty::F64 | Ty::Usize) => 8,
+            Some(ty) if has_size(ty, self.locals.cx.tables) => 1,
             // It may have no size.
             _ => return u64::MAX.into(),
         };
@@ -1390,7 +1593,11 @@ impl<'a> Facts<'a> {
             return Vec::new();
         }
         let minus = *op == BinOp::Sub;
-        let exact = self.exact(&(Some(x.clone()), 0), &by, minus, state);
+        let exact = self.exact(&(Some(x.clone()), 0), &by, minus, x.is_signed(), state);
+        // It may be anything, and not only smaller or larger.
+        if x.is_signed() && exact.is_none() {
+            return Vec::new();
+        }
         let mut next = state.moved(&x, &by, minus, exact.is_some());
         let at = BasicBlockId(block as u32);
         let steps: Arc<[Step]> = exact.unwrap_or_default().into();
@@ -1402,23 +1609,73 @@ impl<'a> Facts<'a> {
         next
     }
 
-    /// Steps that show that `a + b`, or `a - b` if `minus`, does not wrap.
-    fn exact(&self, a: &Sum, b: &Sum, minus: bool, state: &State) -> Option<Vec<Step>> {
+    fn prove(&self, goal: &Fact, state: &State) -> Option<Vec<Step>> {
+        if goal.terms.is_empty() {
+            return (goal.max >= 0).then(Vec::new);
+        }
+        Prover { facts: self, state, extra: Vec::new() }.prove(goal)
+    }
+
+    /// Steps that show that `a + b`, or `a - b` if `minus`, does not wrap. `signed`: they are `i64`.
+    fn exact(&self, a: &Sum, b: &Sum, minus: bool, signed: bool, state: &State) -> Option<Vec<Step>> {
+        if signed {
+            let zero = (None, 0);
+            let value = at_most(a, &zero, 0).plus(if minus { -1 } else { 1 }, &at_most(b, &zero, 0));
+            // `at_most` has the number on the other side.
+            let change = if minus { -b.1 } else { b.1 };
+            let upper = Fact { max: value.max + i128::from(i64::MAX), ..value.clone() };
+            let below = Fact::new([], 0).plus(-1, &value);
+            let lower = Fact { max: below.max - i128::from(i64::MIN), ..below };
+            // A step up cannot get too small, nor one down too large.
+            let mut steps = Vec::new();
+            if b.0.is_some() || change > 0 {
+                steps = self.prove(&upper, state)?;
+            }
+            if b.0.is_some() || change < 0 {
+                steps.extend(self.prove(&lower, state)?);
+            }
+            return Some(steps);
+        }
         let goal = if minus {
             at_most(b, a, 0)
         } else {
             let terms = a.0.iter().chain(&b.0).map(|t| (t.clone(), 1));
             Fact::new(terms, i128::from(u64::MAX) - a.1 - b.1)
         };
-        if goal.terms.is_empty() {
-            return (goal.max >= 0).then(Vec::new);
+        self.prove(&goal, state)
+    }
+
+    /// What `x = value as T` says about `x`, between `usize` and `i64`.
+    fn converted(&self, x: &Term, value: &Operand, block: usize, state: &mut State) {
+        let Some(y) = self.number(value) else { return };
+        let (zero, x_sum) = ((None, 0), (Some(x.clone()), 0));
+        let from_signed = *value.ty() == Ty::I64;
+        let fits = match (from_signed, x.is_signed()) {
+            (true, false) => at_most(&zero, &y, 0),
+            (false, true) => at_most(&y, &zero, i64::MAX.into()),
+            _ => at_most(&zero, &zero, 0),
+        };
+        let at = BasicBlockId(block as u32);
+        let steps = self.prove(&fits, state);
+        // A number below zero gets a large one, and a large one gets below zero.
+        let (always, exact) = if x.is_signed() {
+            (at_most(&x_sum, &y, 0), at_most(&y, &x_sum, 0))
+        } else {
+            (at_most(&y, &x_sum, 0), at_most(&x_sum, &y, 0))
+        };
+        state.learn(always, Source::Computed(at, Arc::new([])));
+        if let Some(steps) = steps {
+            state.learn(exact, Source::Computed(at, steps.into()));
         }
-        Prover { facts: self, state, extra: Vec::new() }.prove(&goal)
     }
 
     /// What `x = lhs op rhs` says about `x`, which is none of the operands.
     fn computed(&self, x: &Term, op: BinOp, lhs: &Operand, rhs: &Operand, block: usize, state: &mut State) {
         let (a, b) = (self.number(lhs), self.number(rhs));
+        let signed = x.is_signed();
+        if signed && !matches!(op, BinOp::Add | BinOp::Sub) {
+            return;
+        }
         let x = (Some(x.clone()), 0);
         let mut learn = |fact: Fact, steps: Vec<Step>| {
             state.learn(fact, Source::Computed(BasicBlockId(block as u32), steps.into()));
@@ -1437,9 +1694,14 @@ impl<'a> Facts<'a> {
                 upper = upper.plus(1, &Fact::new(b_terms, 0));
                 let lower = Fact::new(upper.terms.iter().map(|(t, factor)| (t.clone(), -factor)), -upper.max);
                 let (always, unwrapped) = if minus { (lower, upper) } else { (upper, lower) };
-                let exact = self.exact(a, b, minus, state);
-                state.learn(always, Source::Computed(BasicBlockId(block as u32), Arc::new([])));
+                let exact = self.exact(a, b, minus, signed, state);
+                if !signed {
+                    state.learn(always.clone(), Source::Computed(BasicBlockId(block as u32), Arc::new([])));
+                }
                 if let Some(steps) = exact {
+                    if signed {
+                        state.learn(always, Source::Computed(BasicBlockId(block as u32), steps.clone().into()));
+                    }
                     state.learn(unwrapped, Source::Computed(BasicBlockId(block as u32), steps.into()));
                 }
             }
@@ -1554,6 +1816,14 @@ impl<'a> Facts<'a> {
 
     /// The lengths that a function of `List` leaves.
     fn call_lengths(&self, callee: &MirCallee, args: &[MirArg], to: Option<&Place>, block: usize, state: &mut State) {
+        if let (MirCallee::Builtin(Builtin::SliceFromParts(_) | Builtin::SliceMutFromParts(_)), [_, MirArg::Operand(n)]) =
+            (callee, args)
+        {
+            if let (Some(len), Some(n)) = (to.and_then(|p| self.place_len(p)), self.number(n)) {
+                self.learn_equal(&len, &n, block, state);
+            }
+            return;
+        }
         let Some(effect) = self.locals.effect(callee) else { return };
         let first = args.first().and_then(|a| match a {
             MirArg::Operand(Operand::Copy(p) | Operand::Move(p)) | MirArg::Inout(p) => self.place_len(p),

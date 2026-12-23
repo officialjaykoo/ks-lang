@@ -158,6 +158,9 @@ pub struct MirBody {
     /// What the prover knows at the start of each block, so that it does not have to find it again.
     /// `None` after a change to the body. The verifier checks it.
     pub known: Option<Arc<Vec<Option<State>>>>,
+    /// For the kernel of a `par for`: what holds around the loop, about the parameters. The
+    /// verifier finds it again in the functions that start the loop.
+    pub given: Vec<Fact>,
     /// The loop nests that check their largest indices before they start.
     pub nests: Vec<Nest>,
 }
@@ -563,6 +566,22 @@ pub enum Term {
     Len(Container),
     /// The value of a `usize` field.
     Field(Container),
+    /// The value of an `i64` local. The only term that may be below zero.
+    Signed(LocalId),
+}
+
+impl Term {
+    pub fn is_signed(&self) -> bool {
+        matches!(self, Term::Signed(_))
+    }
+
+    /// The local that this is the value of.
+    pub fn as_local(&self) -> Option<LocalId> {
+        match self {
+            Term::Local(id) | Term::Signed(id) => Some(*id),
+            Term::Len(_) | Term::Field(_) => None,
+        }
+    }
 }
 
 /// A list or slice with a length that can be followed: a local, or a field inside of one. In
@@ -612,6 +631,8 @@ pub enum Source {
     Branch(BasicBlockId),
     /// The function requires it.
     Requires,
+    /// It holds wherever the `par for` that this kernel belongs to starts.
+    Outside,
     /// The `assert` at the end of this block passed.
     Assert(BasicBlockId),
     /// A value or a length was assigned in this block.
@@ -655,7 +676,7 @@ impl Proof {
     pub fn is_deep(&self) -> bool {
         fn any(steps: &[Step]) -> bool {
             steps.iter().any(|s| match &s.source {
-                Source::Index(_) | Source::Computed(..) | Source::Requires => true,
+                Source::Index(_) | Source::Computed(..) | Source::Requires | Source::Outside => true,
                 Source::Sum(steps) => any(steps),
                 _ => false,
             })

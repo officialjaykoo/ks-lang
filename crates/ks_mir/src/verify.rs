@@ -3,6 +3,8 @@ use std::fmt;
 use ks_sema::{Ty, TyTables};
 
 use crate::ir::*;
+use crate::passes::facts::State;
+use crate::passes::par::Around;
 use crate::passes::soa::whole_element;
 use crate::passes::{alias, bounds, Cx};
 
@@ -46,9 +48,10 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
     let cx = Cx { tables: module.tables(), len_fns: &module.len_fns, requires: &module.requires, len_effects: &module.len_effects };
     let lists = alias::exclusive_lists(&module.functions, cx.tables);
     let written = alias::written_params(&module.functions, cx.tables);
+    let mut around = Around::new();
     for ((f, lists), written) in module.functions.iter().zip(lists).zip(&written) {
         errors.extend(verify_accesses(module, &f.body));
-        let unproven = bounds::check(&f.body, cx).into_iter().map(|(block, m)| (Some(block), m));
+        let unproven = bounds::check(&f.body, &module.functions, cx, &mut around).into_iter().map(|(block, m)| (Some(block), m));
         let params = verify_params(f, written, cx.tables).into_iter().map(|m| (None, m));
         // Some of the lists that stay apart also stay apart from each other.
         let joined = f.body.exclusive_lists.iter().filter(|l| !lists.contains(l));
@@ -57,6 +60,14 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
             fn_name: f.name.clone(),
             block,
             message,
+        }));
+    }
+    for (k, f) in module.functions.iter().enumerate().filter(|(_, f)| !f.body.given.is_empty()) {
+        let found = State::join(around.get(&k).map_or(&[], Vec::as_slice));
+        errors.extend(f.body.given.iter().filter(|fact| !found.has(fact)).map(|fact| VerifyError {
+            fn_name: f.name.clone(),
+            block: None,
+            message: format!("`{fact}` does not hold around the loop"),
         }));
     }
     if errors.is_empty() {

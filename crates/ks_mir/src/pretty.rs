@@ -126,7 +126,7 @@ impl fmt::Display for Fact {
                 write!(f, "{} * ", factor.abs())?;
             }
             match term {
-                Term::Local(id) => write!(f, "_{}", id.0)?,
+                Term::Local(id) | Term::Signed(id) => write!(f, "_{}", id.0)?,
                 Term::Len(c) => write!(f, "len({c})")?,
                 Term::Field(c) => write!(f, "{c}")?,
             }
@@ -147,6 +147,7 @@ impl fmt::Display for Step {
             Source::Assert(b) => write!(f, "assert in bb{}", b.0),
             Source::Assign(b) => write!(f, "assignment in bb{}", b.0),
             Source::Requires => f.write_str("requires"),
+            Source::Outside => f.write_str("what holds around the loop"),
             Source::Constant => f.write_str("constant"),
             Source::NonNegative => f.write_str("usize"),
             Source::Nest(n) => write!(f, "nest {n}"),

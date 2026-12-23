@@ -4415,14 +4415,46 @@ fn main() {
     for i in 0..xs.len() { s += at(xs, i) }
     io.println(f"{s}")
     let get = fn(ys: List[i64], i: usize) { if i < ys.len() { at(ys, i) } else { 0 } }
-    par for i in 0..xs.len() { if i < xs.len() { let _ = at(xs, i) } }
+    par for i in 0..xs.len() { let _ = at(xs, i) }
     io.println(f"{get(xs, 2)}")
 }
-=== a parallel loop does not know what holds around it | E0046
+=== parallel loops know lengths and conditions around them | 12,36,0
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn first(xs: SliceMut[i64]) -> i64 requires xs.len() > 0 { xs[0] }
+fn dot(xs: List[i64], ys: List[i64]) -> i64 {
+    if ys.len() < xs.len() { return 0 }
+    par for i in 0..xs.len() reduce(+: 0) { at(xs, i) * at(ys, i) }
+}
+fn main() {
+    let io = BlockingIo.new()
+    let xs = List[i64].filled(6, 1)
+    let ys = List[i64].filled(6, 2)
+    io.println(f"{dot(xs, ys)}")
+    var s: i64 = 0
+    for _ in 0..3 { s += dot(xs, ys) }
+    io.println(f"{s}")
+    io.println(f"{dot(xs, List[i64].new())}")
+    var cells = List[i64].filled(5, 7)
+    par for (_, slot) in cells.chunks_mut(1) { let _ = first(slot) }
+}
+=== a parallel loop goes past the end of a list | E0046
 fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
 fn main() {
     let xs = List[i64].filled(3, 1)
-    par for i in 0..xs.len() { let _ = at(xs, i) }
+    par for i in 0..xs.len() + 1 { let _ = at(xs, i) }
+}
+=== a parallel loop starts from one place that knows less | E0046
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn all(xs: List[i64], n: usize) {
+    if n <= xs.len() { par for i in 0..n { let _ = at(xs, i) } }
+    par for i in 0..n { let _ = at(xs, i) }
+}
+fn main() { all(List[i64].filled(3, 1), 3) }
+=== a parallel loop may start below zero | E0046
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn main() {
+    let xs = List[i64].filled(3, 1)
+    par for i in -2..3 { let _ = at(xs, i.wrapping_to_usize()) }
 }
 === a call that may be out of range | E0046
 fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
