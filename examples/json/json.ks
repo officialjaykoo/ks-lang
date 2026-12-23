@@ -57,6 +57,7 @@ type ContainerFrame {
     count: u64,
 }
 
+// Indexes into the lists come from the caller or from the nodes, so they are `checked`.
 impl JsonDoc {
     pub fn root(self) -> usize {
         0usize
@@ -67,15 +68,15 @@ impl JsonDoc {
     }
 
     pub fn tag(self, idx: usize) -> u8 {
-        self.nodes[idx].tag
+        self.nodes[checked idx].tag
     }
 
     pub fn is_null(self, idx: usize) -> bool {
-        self.nodes[idx].tag == tag_null()
+        self.nodes[checked idx].tag == tag_null()
     }
 
     pub fn as_bool(self, idx: usize) -> Option[bool] {
-        let n = self.nodes[idx]
+        let n = self.nodes[checked idx]
         if n.tag != tag_bool() {
             return None
         }
@@ -83,42 +84,42 @@ impl JsonDoc {
     }
 
     pub fn as_i64(self, idx: usize) -> Option[i64] {
-        let n = self.nodes[idx]
+        let n = self.nodes[checked idx]
         if n.tag != tag_int() {
             return None
         }
-        Some(self.ints[n.a.to_usize()])
+        Some(self.ints[checked n.a.to_usize()])
     }
 
     pub fn as_f64(self, idx: usize) -> Option[f64] {
-        let n = self.nodes[idx]
+        let n = self.nodes[checked idx]
         if n.tag == tag_float() {
-            return Some(self.floats[n.a.to_usize()])
+            return Some(self.floats[checked n.a.to_usize()])
         }
         if n.tag == tag_int() {
-            return Some(self.ints[n.a.to_usize()].to_f64())
+            return Some(self.ints[checked n.a.to_usize()].to_f64())
         }
         None
     }
 
     pub fn as_str(self, idx: usize, src: Str) -> Option[Str] {
-        let n = self.nodes[idx]
+        let n = self.nodes[checked idx]
         if n.tag == tag_str_raw() {
             let off = n.a.to_usize()
             let len = n.b.to_usize()
-            return Some(src[off..off + len])
+            return Some(src[checked off..off + len])
         }
         if n.tag == tag_str_esc() {
             let off = n.a.to_usize()
             let len = n.b.to_usize()
             let u = self.unescaped.as_str()
-            return Some(u[off..off + len])
+            return Some(u[checked off..off + len])
         }
         None
     }
 
     pub fn len(self, idx: usize) -> usize {
-        let n = self.nodes[idx]
+        let n = self.nodes[checked idx]
         if n.tag == tag_array() || n.tag == tag_object() {
             return n.a.to_usize()
         }
@@ -126,7 +127,7 @@ impl JsonDoc {
     }
 
     pub fn next_sibling(self, idx: usize) -> usize {
-        let n = self.nodes[idx]
+        let n = self.nodes[checked idx]
         if n.tag == tag_array() || n.tag == tag_object() {
             return n.b.to_usize()
         }
@@ -134,7 +135,7 @@ impl JsonDoc {
     }
 
     pub fn at(self, arr_idx: usize, elem_i: usize) -> Option[usize] {
-        let arr = self.nodes[arr_idx]
+        let arr = self.nodes[checked arr_idx]
         if arr.tag != tag_array() || elem_i >= arr.a.to_usize() {
             return None
         }
@@ -148,7 +149,7 @@ impl JsonDoc {
     }
 
     pub fn get(self, obj_idx: usize, src: Str, key: Str) -> Option[usize] {
-        let obj = self.nodes[obj_idx]
+        let obj = self.nodes[checked obj_idx]
         if obj.tag != tag_object() {
             return None
         }
@@ -198,7 +199,7 @@ fn hex_digit(c: u8) -> i64 {
     -1
 }
 
-fn parse_hex4(bytes: Slice[u8], pos: usize) -> i64 {
+fn parse_hex4(bytes: Slice[u8], pos: usize) -> i64 requires pos <= bytes.len() {
     if pos + 4usize > bytes.len() {
         return -1
     }
@@ -593,7 +594,7 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
                     let frame = stack[top_idx]
                     let _ = stack.pop()
                     let end_idx = nodes.len().to_u64()
-                    nodes.set(frame.node_idx, JsonNode(tag: tag_object(), a: 0u64, b: end_idx))
+                    nodes.set(checked frame.node_idx, JsonNode(tag: tag_object(), a: 0u64, b: end_idx))
                     state = ParseState.AfterValue
                 } else {
                     state = ParseState.ObjKey
@@ -637,7 +638,7 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
                     let frame = stack[top_idx]
                     let _ = stack.pop()
                     let end_idx = nodes.len().to_u64()
-                    nodes.set(frame.node_idx, JsonNode(tag: tag_array(), a: 0u64, b: end_idx))
+                    nodes.set(checked frame.node_idx, JsonNode(tag: tag_array(), a: 0u64, b: end_idx))
                     state = ParseState.AfterValue
                 } else {
                     state = ParseState.Value
@@ -665,7 +666,7 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
                             pos += 1usize
                             let _ = stack.pop()
                             let end_idx = nodes.len().to_u64()
-                            nodes.set(frame.node_idx, JsonNode(tag: tag_array(), a: new_count, b: end_idx))
+                            nodes.set(checked frame.node_idx, JsonNode(tag: tag_array(), a: new_count, b: end_idx))
                             state = ParseState.AfterValue
                         } else {
                             return Err(JsonError(pos: pos, code: 9))
@@ -678,7 +679,7 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
                             pos += 1usize
                             let _ = stack.pop()
                             let end_idx = nodes.len().to_u64()
-                            nodes.set(frame.node_idx, JsonNode(tag: tag_object(), a: new_count, b: end_idx))
+                            nodes.set(checked frame.node_idx, JsonNode(tag: tag_object(), a: new_count, b: end_idx))
                             state = ParseState.AfterValue
                         } else {
                             return Err(JsonError(pos: pos, code: 9))
