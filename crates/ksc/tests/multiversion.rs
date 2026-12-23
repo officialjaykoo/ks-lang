@@ -330,7 +330,7 @@ fn find_defined_fn_with_substr(ir: &str, must_contain_a: &str, must_contain_b: &
 #[test]
 fn multiversion_cloning_side_effects_and_outlined_target_features() {
     let src = r#"
-fn id_generic[T](x: T) -> T {
+fn id_generic[T: Copy](x: T) -> T {
     x
 }
 

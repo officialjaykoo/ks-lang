@@ -259,7 +259,7 @@ fn dup_copy[T: Copyable](x: T) -> T {
 }
 
 @cold
-fn double_vec[T, comptime N: usize](v: Simd[T, N]) -> Simd[T, N] {
+fn double_vec[T: SimdElem, comptime N: usize](v: Simd[T, N]) -> Simd[T, N] {
     v + v
 }
 

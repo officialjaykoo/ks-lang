@@ -1397,33 +1397,6 @@ impl<'c> LoanCheck<'c, '_, '_> {
         self.ck.mono.struct_origin[id].0 != PRELUDE_MOD
     }
 
-    /// True if `ty` is an `Io` or a value that keeps one. What a closure does with an `Io` shows
-    /// when its body runs.
-    fn holds_io(&self, ty: &Ty, seen: &mut HashSet<Ty>) -> bool {
-        let io = (PRELUDE_MOD, "Io".to_string());
-        if self.ck.mono.implements_trait(&io, ty) {
-            return true;
-        }
-        match ty {
-            Ty::CapturePtr { ty, .. } => self.holds_io(ty, seen),
-            Ty::Struct(id) if self.is_user_struct(*id) => {
-                seen.insert(ty.clone())
-                    && self.ck.mono.structs[*id].fields.iter().any(|(_, t)| self.holds_io(t, seen))
-            }
-            Ty::Enum(id) if self.ck.mono.enum_origin[*id].0 != PRELUDE_MOD => {
-                seen.insert(ty.clone())
-                    && self.ck.mono.enums[*id].variants.iter().any(|v| v.fields.iter().any(|(_, t)| self.holds_io(t, seen)))
-            }
-            // Std containers keep what they are made of.
-            Ty::Struct(_) | Ty::Enum(_) | Ty::Slice(_) | Ty::SliceMut(_) => {
-                self.ck.mono.target_type_args(ty).iter().any(|t| self.holds_io(t, seen))
-            }
-            Ty::Array { elem, .. } => self.holds_io(elem, seen),
-            Ty::Tuple(ts) => ts.iter().any(|t| self.holds_io(t, seen)),
-            _ => false,
-        }
-    }
-
     /// Fails if the call gets an `Io` while a `Mutex` or `RwLock` is locked: it may wait, and everyone who
     /// wants the lock would wait with it.
     fn check_no_lock(&self, callee: Option<usize>, args: &[AccessArg], span: Span) -> Result<(), SemaError> {
@@ -1450,7 +1423,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
             if in_std {
                 self.ck.mono.implements_trait(&io, &a.ty)
             } else {
-                self.holds_io(&a.ty, &mut HashSet::new())
+                self.ck.mono.uses_io(&a.ty, false, &mut HashSet::new())
             }
         };
         if !args.iter().any(gets_io) {

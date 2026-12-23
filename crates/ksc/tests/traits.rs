@@ -107,7 +107,7 @@ impl Ord for Meter {
     }
 }
 
-fn max_val[T: Ord](a: T, b: T) -> T {
+fn max_val[T: Ord + Copy](a: T, b: T) -> T {
     if a < b { b } else { a }
 }
 
@@ -183,7 +183,7 @@ fn test_operator_traits_and_generic_ord() {
 fn sema_rejects_unsatisfied_trait_bound() {
     let src = r#"
 type Plain { x: i64 }
-fn max_val[T: Ord](a: T, b: T) -> T {
+fn max_val[T: Ord + Copy](a: T, b: T) -> T {
     if a < b { b } else { a }
 }
 fn main() {

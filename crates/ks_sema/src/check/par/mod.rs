@@ -795,6 +795,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             local_decl_scope: Vec::new(),
             opens_region: false,
             in_drop: self.in_drop,
+            makes_io: false,
             address_locals: Default::default(),
             scopes: vec![HashMap::new()],
             capture_map: HashMap::new(),

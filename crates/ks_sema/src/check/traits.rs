@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ks_syntax::{Applicability, BinOp, Fix, GenericParam, ImplDef, Param, Span, TypeArg, TypeExpr, TypeExprKind};
 
@@ -40,6 +40,12 @@ impl<'a> MonoContext<'a> {
         }
 
         self.check_marker_impl(&trait_key, &target_key, imp)?;
+        if let Some(a) = imp.generics.iter().flat_map(|g| &g.assoc).next() {
+            let mut e = err("bounds on associated types cannot decide which types an `impl` of a trait covers".to_string(), a.span);
+            e.code = "E0016";
+            e.hint = Some("put the bound on the functions that need it, or give the type a parameter for the associated type".into());
+            return Err(e);
+        }
         if let Some(m) = imp.methods.iter().find(|m| m.def.ret_place.is_some()) {
             return Err(err(
                 format!(
@@ -160,6 +166,36 @@ impl<'a> MonoContext<'a> {
 
     /// `Sendable` and `Sync` are implemented with `unsafe impl`, for every instance of the type,
     /// and no other trait is.
+    /// True if `ty` is an `Io` or a value that keeps one. What a closure does with an `Io` shows
+    /// when its body runs; with `in_closures`, also a closure that keeps or makes one counts.
+    pub(super) fn uses_io(&self, ty: &Ty, in_closures: bool, seen: &mut HashSet<Ty>) -> bool {
+        let io = (PRELUDE_MOD, "Io".to_string());
+        if self.implements_trait(&io, ty) {
+            return true;
+        }
+        let fields = |id: usize| self.structs[id].fields.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>();
+        let parts = match ty {
+            Ty::CapturePtr { ty, .. } | Ty::Array { elem: ty, .. } => vec![(**ty).clone()],
+            Ty::Tuple(ts) => ts.clone(),
+            Ty::Closure(id) if in_closures => {
+                let c = &self.closures[*id];
+                if c.makes_io {
+                    return true;
+                }
+                fields(c.env_struct_id)
+            }
+            Ty::Struct(_) | Ty::Enum(_) if !seen.insert(ty.clone()) => return false,
+            Ty::Struct(id) if self.struct_origin[*id].0 != PRELUDE_MOD => fields(*id),
+            Ty::Enum(id) if self.enum_origin[*id].0 != PRELUDE_MOD => {
+                self.enums[*id].variants.iter().flat_map(|v| &v.fields).map(|(_, t)| t.clone()).collect()
+            }
+            // Std containers keep what they are made of.
+            Ty::Struct(_) | Ty::Enum(_) | Ty::Slice(_) | Ty::SliceMut(_) => self.target_type_args(ty),
+            _ => return false,
+        };
+        parts.iter().any(|t| self.uses_io(t, in_closures, seen))
+    }
+
     fn check_marker_impl(
         &self,
         trait_key: &(usize, String),
@@ -168,6 +204,12 @@ impl<'a> MonoContext<'a> {
     ) -> Result<(), SemaError> {
         let name = &trait_key.1;
         let target = target_key.display_name();
+        if self.trait_lang(trait_key).is_some_and(LangItem::is_built_in) {
+            let mut e = err(format!("`{name}` cannot be implemented: the compiler knows which types have it"), imp.span);
+            e.code = "E0016";
+            e.hint = Some("remove the `impl`; use the trait only as a bound, as in `[T: Copy]`".into());
+            return Err(e);
+        }
         if !self.trait_lang(trait_key).is_some_and(LangItem::is_marker) {
             if imp.is_unsafe {
                 return Err(misplaced_unsafe_impl(imp));
@@ -232,8 +274,14 @@ impl<'a> MonoContext<'a> {
         visited: &mut Vec<((usize, String), Ty)>,
     ) -> bool {
         if let Some(item) = self.trait_lang(trait_key) {
-            if item == LangItem::Copyable && self.ty_is_copy(ty) && !self.is_stand_in(ty) {
+            if item == LangItem::Copyable && self.ty_is_copy(ty) {
                 return true;
+            }
+            if item == LangItem::Copy {
+                return self.ty_is_copy(ty) && !self.is_exclusive(ty);
+            }
+            if item == LangItem::SimdElem {
+                return ty.is_simd_elem();
             }
             if matches!(item, LangItem::Show | LangItem::Debug)
                 && let Ty::Tuple(elems) = ty
@@ -303,6 +351,22 @@ impl<'a> MonoContext<'a> {
         })
     }
 
+    /// A view that may write, or a lent element: a second one of the same place is no copy.
+    fn is_exclusive(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::SliceMut(_) | Ty::CapturePtr { .. } | Ty::Closure(_) => true,
+            Ty::Struct(id) => {
+                let def = &self.structs[*id];
+                matches!(def.lang, Some(LangItem::MutElem | LangItem::SliceMutIter | LangItem::MapIterMut))
+                    || def.fields.iter().any(|(_, t)| !matches!(t, Ty::Ptr(_)) && self.is_exclusive(t))
+            }
+            Ty::Tuple(ts) => ts.iter().any(|t| self.is_exclusive(t)),
+            Ty::Array { elem, .. } => self.is_exclusive(elem),
+            Ty::Enum(_) => self.target_type_args(ty).iter().any(|t| self.is_exclusive(t)),
+            _ => false,
+        }
+    }
+
     pub(super) fn ty_has_own_drop(&self, ty: &Ty) -> bool {
         let drop_key = self.lang_key(LangItem::Drop);
         if let Some(tk) = TargetKey::from_ty(ty, self) {
@@ -330,6 +394,11 @@ impl<'a> MonoContext<'a> {
             Ty::Closure(cid) => {
                 let sid = self.closures[*cid].env_struct_id;
                 self.ty_needs_drop_inner(&Ty::Struct(sid), visited_s, visited_e)
+            }
+            // It may stand for a type that owns something, unless its bounds say no.
+            Ty::Struct(id) if self.stand_ins.contains(id) => {
+                let copy_key = self.lang_key(LangItem::Copy);
+                !TargetKey::from_ty(ty, self).is_some_and(|tk| self.trait_impls.contains_key(&(copy_key, tk)))
             }
             Ty::Struct(id) => {
                 if let Some(tk) = TargetKey::from_ty(ty, self)
@@ -672,14 +741,57 @@ impl<'a> MonoContext<'a> {
                     let place = format!("cannot be used for `{}: {bound}`", gp.name);
                     self.require_marker(item, cty, &place, span)?;
                 } else if !self.implements_trait(&trait_key, cty) {
-                    return Err(err(
+                    let mut e = err(
                         format!(
                             "type `{}` does not implement trait `{bound}` (required by bound on `{}`)",
                             cty.display(&self.structs, &self.enums),
                             gp.name
                         ),
                         span,
-                    ));
+                    );
+                    e.hint = built_in_hint(self.trait_lang(&trait_key));
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks what `generics` asks of associated types, with `subst` for all parameters in scope.
+    pub(super) fn check_assoc_bounds(
+        &mut self,
+        from_mod: usize,
+        generics: &[GenericParam],
+        subst: &HashMap<String, Ty>,
+        span: Span,
+    ) -> Result<(), SemaError> {
+        for gp in generics {
+            for a in &gp.assoc {
+                let Some(owner) = subst.get(&gp.name).cloned() else {
+                    continue;
+                };
+                let found = self.resolve_assoc_type(&owner, &a.name, span)?;
+                let shown = |mono: &Self, t: &Ty| t.display(&mono.structs, &mono.enums);
+                if let Some(want) = &a.equals {
+                    let want = self.resolve_type(from_mod, want, subst)?;
+                    if found != want {
+                        let message = format!(
+                            "`{}.{}` is `{}` for `{}`, but the bound `{}.{} = {}` asks for `{}`",
+                            gp.name, a.name, shown(self, &found), shown(self, &owner), gp.name, a.name, shown(self, &want), shown(self, &want)
+                        );
+                        return Err(SemaError { code: "E0015", message, hint: None, span, fixes: Vec::new() });
+                    }
+                }
+                for bound in &a.bounds {
+                    let key = self.resolve_trait_target(from_mod, None, bound, a.span)?;
+                    if !self.implements_trait(&key, &found) {
+                        let message = format!(
+                            "type `{}` does not implement trait `{bound}` (required by bound on `{}.{}`)",
+                            shown(self, &found), gp.name, a.name
+                        );
+                        let hint = built_in_hint(self.trait_lang(&key));
+                        return Err(SemaError { code: "E0015", message, hint, span, fixes: Vec::new() });
+                    }
                 }
             }
         }
@@ -735,6 +847,9 @@ impl<'a> MonoContext<'a> {
         assoc_name: &str,
         span: Span,
     ) -> Result<Ty, SemaError> {
+        if let Some(t) = self.stand_in_assoc.get(&(ty.clone(), assoc_name.to_string())) {
+            return Ok(t.clone());
+        }
         let Some(tk) = TargetKey::from_ty(ty, self) else {
             return Err(err(
                 format!(
@@ -829,7 +944,10 @@ impl<'a> MonoContext<'a> {
             subst.insert(gp.name.clone(), cty.clone());
         }
         for (aname, aty_expr, _) in &imp.assoc_types {
-            let concrete_assoc = self.resolve_type(impl_mod, aty_expr, &subst)?;
+            let concrete_assoc = match self.stand_in_assoc.get(&(target_ty.clone(), aname.clone())) {
+                Some(t) => t.clone(),
+                None => self.resolve_type(impl_mod, aty_expr, &subst)?,
+            };
             subst.insert(aname.clone(), concrete_assoc);
         }
 
@@ -868,6 +986,7 @@ impl<'a> MonoContext<'a> {
         for (gp, cty) in m_generics.iter().zip(method_args.iter()) {
             subst.insert(gp.name.clone(), cty.clone());
         }
+        self.check_assoc_bounds(body_mod, m_generics, &subst, span)?;
 
         let mut params = Vec::with_capacity(params_ast.len());
         for p in params_ast {
@@ -965,6 +1084,16 @@ impl<'a> MonoContext<'a> {
 }
 
 /// `unsafe impl` where a plain `impl` is meant.
+/// What to do about a type without a trait that only the compiler gives.
+fn built_in_hint(item: Option<LangItem>) -> Option<String> {
+    let text = match item? {
+        LangItem::Copy => "a type is `Copy` if nothing in it needs a `drop` and it is not a view that writes; pass a `Copy` value, or let the function take it by `move`",
+        LangItem::SimdElem => "only `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` and `f64` are `SimdElem`",
+        _ => return None,
+    };
+    Some(text.into())
+}
+
 pub(super) fn misplaced_unsafe_impl(imp: &ImplDef) -> SemaError {
     let mut e = err("`unsafe impl` is only for `Sendable` and `Sync`", imp.span);
     e.code = "E0016";

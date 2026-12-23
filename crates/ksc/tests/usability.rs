@@ -78,15 +78,15 @@ fn main() { let x = SQ[2usize] }
 fn type_arguments_of_methods_are_inferred() {
     prints("methods", r##"type Pair[A] { a: A, n: i64 }
 trait Pick {
-    fn pick[T: Copyable](self, x: T, y: T) -> T
+    fn pick[T: Copy](self, x: T, y: T) -> T
 }
 impl[A] Pair[A] {
     fn second[T](self, move x: T) -> T { x }
-    fn both[T: Copyable, U: Copyable](self, x: T, y: U) -> (T, U) { (x, y) }
-    fn make[T: Copyable](move a: A, x: T) -> (Pair[A], T) { (Pair(a: a, n: 1), x) }
+    fn both[T: Copy, U: Copy](self, x: T, y: U) -> (T, U) { (x, y) }
+    fn make[T: Copy](move a: A, x: T) -> (Pair[A], T) { (Pair(a: a, n: 1), x) }
 }
 impl[A] Pick for Pair[A] {
-    fn pick[T: Copyable](self, x: T, y: T) -> T { if self.n > 0 { x } else { y } }
+    fn pick[T: Copy](self, x: T, y: T) -> T { if self.n > 0 { x } else { y } }
 }
 fn main() {
     let io = BlockingIo.new()

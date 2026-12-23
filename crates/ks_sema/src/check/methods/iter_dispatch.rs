@@ -37,6 +37,7 @@ impl<'a> MonoContext<'a> {
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
+        self.check_assoc_bounds(mod_id, &def.generics, &subst, span)?;
         let mut params = Vec::with_capacity(def.params.len());
         for (i, p) in def.params.iter().enumerate() {
             let ty = if let Some((_, ov)) = param_overrides.iter().find(|(idx, _)| *idx == i) {
@@ -128,6 +129,8 @@ impl<'a> MonoContext<'a> {
         }
         self.check_trait_bounds(impl_mod, &m.def.generics, &method_args, span)?;
         subst.extend(m.def.generics.iter().map(|g| g.name.clone()).zip(method_args));
+        self.check_assoc_bounds(impl_mod, &imp.generics, &subst, span)?;
+        self.check_assoc_bounds(impl_mod, &m.def.generics, &subst, span)?;
         let mut params = Vec::with_capacity(m.def.params.len());
         for (i, p) in m.def.params.iter().enumerate() {
             let ty = if let Some((_, ov)) = param_overrides.iter().find(|(idx, _)| *idx == i) {

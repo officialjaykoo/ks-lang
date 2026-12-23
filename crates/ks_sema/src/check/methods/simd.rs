@@ -15,13 +15,17 @@ pub(in crate::check) fn validate_simd_params(
     span: Span,
 ) -> Result<(), SemaError> {
     if !elem.is_simd_elem() {
-        return Err(err(
+        let shown = elem.display(&mono.structs, &mono.enums);
+        let mut e = err(
             format!(
-                "`{kind_name}` element type `{}` is not supported; use `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, or `f64`",
-                elem.display(&mono.structs, &mono.enums)
+                "`{kind_name}` element type `{shown}` is not supported; use `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, or `f64`"
             ),
             span,
-        ));
+        );
+        if mono.is_stand_in(elem) {
+            e.hint = Some("only types with the bound `SimdElem` can be in a `Simd`: write `[T: SimdElem]`".into());
+        }
+        return Err(e);
     }
     if !(2..=64).contains(&len) || !len.is_power_of_two() {
         return Err(err(

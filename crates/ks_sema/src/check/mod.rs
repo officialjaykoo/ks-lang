@@ -213,6 +213,8 @@ struct FnChecker<'a, 'm> {
     opens_region: bool,
     /// This is the body of a user's `Drop.drop`, or a closure in it: no `Io` may be used.
     in_drop: bool,
+    /// `BlockingIo.new()` is called in this body or in a closure in it.
+    makes_io: bool,
     /// Locals that hold a value made with `.addr()`.
     address_locals: HashSet<usize>,
     scopes: Vec<HashMap<String, usize>>,

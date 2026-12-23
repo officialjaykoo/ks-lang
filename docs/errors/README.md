@@ -48,3 +48,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0042](E0042.md) | `BlockingIo.new()` outside `main` and tests |
 | [E0043](E0043.md) | `Mutex` or `RwLock` locked during an `Io` call |
 | [E0044](E0044.md) | `Io` used in `drop` |
+| [E0045](E0045.md) | `Io` kept in a `Box[fn]` |

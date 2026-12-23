@@ -165,6 +165,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) multiversion_fns: Vec<HirMultiversion>,
     /// Structs that stand for type parameters while generic bodies are checked.
     pub(super) stand_ins: HashSet<usize>,
+    /// The associated types of stand-ins that a bound like `I.Item = i64` fixes.
+    pub(super) stand_in_assoc: HashMap<(Ty, String), Ty>,
 }
 
 /// A std item marked `@lang`.
@@ -300,6 +302,7 @@ impl<'a> MonoContext<'a> {
             reference_specs: Vec::new(),
             multiversion_fns: Vec::new(),
             stand_ins: HashSet::new(),
+            stand_in_assoc: HashMap::new(),
         }
     }
 
@@ -799,6 +802,7 @@ impl<'a> MonoContext<'a> {
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
+        self.check_assoc_bounds(mod_id, &def.generics, &subst, span)?;
         let is_repr_c = self.type_is_repr_c.contains(&(mod_id, name.to_string()));
         let is_soa = self.type_is_soa.contains(&(mod_id, name.to_string()));
         if is_soa && def.fields.is_empty() {
@@ -925,6 +929,7 @@ impl<'a> MonoContext<'a> {
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
+        self.check_assoc_bounds(mod_id, &def.generics, &subst, span)?;
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled = self.mangle_name(&base, &type_args);
         let shown = self.shown_name(mod_id, name, &type_args);
@@ -994,6 +999,7 @@ impl<'a> MonoContext<'a> {
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
+        self.check_assoc_bounds(mod_id, &def.generics, &subst, span)?;
         let mut params = Vec::with_capacity(def.params.len());
         for p in &def.params {
             let ty = self.resolve_type(mod_id, &p.ty, &subst)?;
@@ -1284,6 +1290,7 @@ impl<'a> MonoContext<'a> {
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
+        self.check_assoc_bounds(mod_id, &def.generics, &subst, span)?;
         for (pname, val) in &comptime_param_vals {
             subst.insert(pname.clone(), Ty::Comptime(Box::new(val.clone())));
         }
@@ -1431,6 +1438,8 @@ impl<'a> MonoContext<'a> {
         for (gp, ty) in m.def.generics.iter().zip(method_args.iter()) {
             subst.insert(gp.name.clone(), ty.clone());
         }
+        self.check_assoc_bounds(impl_mod, &imp.generics, &subst, span)?;
+        self.check_assoc_bounds(impl_mod, &m.def.generics, &subst, span)?;
 
         let mut params = Vec::with_capacity(m.def.params.len());
         for p in &m.def.params {

@@ -507,6 +507,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         });
         self.mono.functions.push(None);
         self.mono.closures.push(HirClosure {
+            makes_io: false,
             env_struct_id,
             call_fn_id,
             params: param_tys.clone(),
@@ -545,6 +546,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             local_decl_scope: Vec::new(),
             opens_region: false,
             in_drop: self.in_drop,
+            makes_io: false,
             address_locals: Default::default(),
             scopes: vec![HashMap::new()],
             capture_map,
@@ -610,12 +612,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty: actual_ret.clone(),
             partial_drops: child.snapshot_partial_drops(),
         };
+        let makes_io = child.makes_io;
         // Captured places that the body may have stored an address in.
         let stores_address: Vec<usize> =
             child.capture_map.values().filter(|c| c.is_ptr && c.mutable && c.holds_address).map(|c| c.field_idx).collect();
         let child_locals = child.locals;
         let child_regions = child.local_decl_region;
         self.opens_region |= child.opens_region;
+        self.makes_io |= makes_io;
+        self.mono.closures[closure_id].makes_io = makes_io;
         for field in stores_address {
             self.mark_captured(&init_exprs[field]);
         }
@@ -927,6 +932,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 "escaping `Box[fn(..)]` closure cannot have `inout` parameters",
                 arg_expr.span,
             ));
+        }
+        if self.mod_id != PRELUDE_MOD && self.mono.uses_io(&checked.ty, true, &mut Default::default()) {
+            let mut e = err(
+                "a closure in a `Box[fn(..)]` keeps an `Io`: a call of the box may wait, and its type does not say so".to_string(),
+                arg_expr.span,
+            );
+            e.code = "E0045";
+            e.hint = Some("give the closure an `Io` parameter, as in `Box[fn(BlockingIo) -> ()]`, and pass it in each call".into());
+            return Err(e);
         }
         let marks = match expected {
             Some(Ty::BoxedFn { marks, .. }) => *marks,

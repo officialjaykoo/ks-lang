@@ -267,6 +267,8 @@ pub struct HirClosure {
     pub is_frozen: bool,
     /// The environment owns values that hold a `Str`. The loan check tells what it points at.
     pub holds_str: bool,
+    /// The body calls `BlockingIo.new()`.
+    pub makes_io: bool,
     /// The body moves captured values out, so it can run only once. The call function then owns the
     /// environment and drops what is left in it.
     pub once: bool,

@@ -544,7 +544,7 @@ impl Sq {
     fn say(self, io: Io, s: Str) { io.println(s) }
     fn make(io: Io) -> Sq { io.println("m")
         Sq(n: 1) }
-    fn gen[T](self, io: Io, x: T) -> T { x }
+    fn gen[T: Copy](self, io: Io, x: T) -> T { x }
 }
 fn hi(io: Io) { io.println("hi") }
 fn two[T: Show](io: Io, x: T, io2: Io) { io2.println(f"{x}") }
@@ -852,7 +852,7 @@ fn add[T](a: T, b: T) -> T { a + b }
 fn main() { let n = add(1, 2) }
 === g_op_ok | 3,true,7
 fn add[T: Add](a: T, b: T) -> T { a + b }
-fn max_val[T: Ord](a: T, b: T) -> T { if a < b { b } else { a } }
+fn max_val[T: Ord + Copy](a: T, b: T) -> T { if a < b { b } else { a } }
 fn same[T: Eq + Copyable](a: T, b: T) -> bool { let c = a.copy()
  c == b && a != b == false }
 fn main() { let io = BlockingIo.new()
@@ -873,7 +873,7 @@ fn need[T: Show](x: T) -> i64 { 1 }
 fn f[T](x: T) -> i64 { need(x) }
 fn main() { let n = f(1) }
 === g_int | E0006
-fn f[T](x: T) -> i64 { x }
+fn f[T: Copy](x: T) -> i64 { x }
 fn main() { let n = f(1) }
 === g_conv | E0022
 fn f[T](x: T) -> i64 { x.to_i64() }
@@ -941,7 +941,7 @@ fn main() { BlockingIo.new().println(f"{s(1)}") }
 fn total[I: Iter](inout it: I) -> i64 { var n = 0
  loop { match it.next() { Some(_) => { n += 1 }, None => { break } } }
  n }
-fn sum2[I: Iter](inout it: I) -> i64 { var n = 0
+fn sum2[I: Iter, I.Item = i64](inout it: I) -> i64 { var n = 0
  loop { match it.next() { Some(x) => { n += x }, None => { break } } }
  n }
 fn main() { let io = BlockingIo.new()
@@ -955,14 +955,14 @@ fn main() { let io = BlockingIo.new()
  io.println(f"{total(&b)}") }
 === g_comptime | 3
 fn f[T, comptime N: usize](a: Array[T, N]) -> usize { N }
-fn dbl[T, comptime N: usize](v: Simd[T, N]) -> Simd[T, N] { v + v }
+fn dbl[T: SimdElem, comptime N: usize](v: Simd[T, N]) -> Simd[T, N] { v + v }
 fn main() { let q = dbl(Simd[i64, 4].splat(2))
  BlockingIo.new().println(f"{f([1, 2, 3])}") }
 === g_comptime_bad | E0022
 fn f[T, comptime N: usize](a: Array[T, N]) -> f64 { a[0].to_f64() }
 fn main() { let n = f([1, 2, 3]) }
 === g_cont | 2,b
-fn put[K: Hash + Eq, V](inout m: Map[K, V], k: K, move v: V) { let _ = m.insert(k, move v) }
+fn put[K: Hash + Eq, V](inout m: Map[K, V], move k: K, move v: V) { let _ = m.insert(move k, move v) }
 type St[T] { xs: List[T] }
 impl[T] St[T] { fn push(inout self, move x: T) { self.xs.push(move x) }
  fn pop(inout self) -> Option[T] { self.xs.pop() }
@@ -3544,6 +3544,245 @@ fn main() {
     let h = thread_spawn(fn[move n, move ok]() -> usize { if ok { n } else { 0usize } })
     io.println(f"{h.join()}")
 }
+"##,
+    );
+}
+
+/// A type parameter is moved, not copied, unless its bounds say `Copy`.
+#[test]
+fn generic_bodies_copy_only_with_a_copy_bound() {
+    check_cases(
+        r##"
+=== c_dup | E0011
+fn two[T](x: T) -> (T, T) { (x, x) }
+fn main() { let p = two(1) }
+=== c_id | E0011
+fn id[T](x: T) -> T { x }
+fn main() { let p = id(1) }
+=== c_twice | E0011
+fn two[T](move x: T) -> (T, T) { (x, x) }
+fn main() { let p = two(1) }
+=== c_ok | 1,2,a
+fn two[T: Copy](x: T) -> (T, T) { (x, x) }
+fn own[T](move x: T) -> T { x }
+fn main() { let io = BlockingIo.new()
+ let p = two(1)
+ io.println(f"{p.0}")
+ io.println(f"{own(2)}")
+ let s = own("a".to_string())
+ io.println(s.as_str()) }
+=== c_string | E0015
+fn two[T: Copy](x: T) -> (T, T) { (x, x) }
+fn main() { let p = two("a".to_string()) }
+=== c_mutview | E0015
+fn two[T: Copy](x: T) -> i64 { 1 }
+fn main() { var a = [1, 2]
+ var xs = List[i64].new()
+ let p = two(xs.as_slice_mut()) }
+=== c_impl | E0016
+type P { a: String }
+impl Copy for P {}
+fn main() { }
+=== c_struct | 3
+type P { a: i64, b: i64 }
+fn two[T: Copy](x: T) -> (T, T) { (x, x) }
+fn push2[T: Copy](inout xs: List[T], x: T) { xs.push(move x) }
+fn main() { let q = two(P(a: 1, b: 2))
+ var xs = List[P].new()
+ push2(&xs, q.1)
+ var ys = List[i64].new()
+ push2(&ys, 1)
+ BlockingIo.new().println(f"{q.0.a + q.1.b}") }
+=== std_region | E0035
+fn f[T](inout r: Region, move x: T) { let b = r.alloc(move x) }
+fn main() { }
+=== std_region_ok | 5
+fn f[T: Copy](inout r: Region, x: T) -> T { let b = r.alloc(move x)
+ b.with_ref(fn(v) => v) }
+fn main() { region r { let k = f(&r, 5)
+ BlockingIo.new().println(f"{k}") } }
+=== std_mutex | E0033
+fn f[T](move x: T) { let m = Mutex.new(move x) }
+fn main() { }
+"##,
+    );
+}
+
+/// Bounds on associated types: `I.Item: Show` and `I.Item = i64`.
+#[test]
+fn associated_types_have_bounds() {
+    check_cases(
+        r##"
+=== a_plus | E0006
+fn sum2[I: Iter](inout it: I) -> i64 { var n = 0
+ loop { match it.next() { Some(x) => { n += x }, None => { break } } }
+ n }
+fn main() { var l = List[i64].new()
+ var a = l.iter()
+ let b = sum2(&a) }
+=== a_eq | 6
+fn sum2[I: Iter, I.Item = i64](inout it: I) -> i64 { var n = 0
+ loop { match it.next() { Some(x) => { n += x }, None => { break } } }
+ n }
+fn main() { var l = List[i64].new()
+ l.push(2)
+ l.push(4)
+ var a = l.iter()
+ BlockingIo.new().println(f"{sum2(&a)}") }
+=== a_eq_bad | E0015
+fn sum2[I: Iter, I.Item = i64](inout it: I) -> i64 { 1 }
+fn main() { var l = List[i32].new()
+ var a = l.iter()
+ let b = sum2(&a) }
+=== a_show | 2,4,x
+fn all[I: Iter, I.Item: Show](io: Io, inout it: I) {
+ loop { match it.next() { Some(x) => { io.println(f"{x}") }, None => { break } } } }
+fn main() { let io = BlockingIo.new()
+ var l = List[i64].new()
+ l.push(2)
+ l.push(4)
+ var a = l.iter()
+ all(io, &a)
+ var s = List[String].new()
+ s.push("x".to_string())
+ var b = s.iter()
+ all(io, &b) }
+=== a_show_no | E0015
+fn all[I: Iter](io: Io, inout it: I) {
+ loop { match it.next() { Some(x) => { io.println(f"{x}") }, None => { break } } } }
+fn main() { }
+=== a_show_bad | E0015
+type P { a: i64 }
+fn all[I: Iter, I.Item: Show](inout it: I) { }
+fn main() { var l = List[P].new()
+ var a = l.iter()
+ all(&a) }
+=== a_name | E0015
+fn all[I: Iter, I.Itm: Show](inout it: I) { }
+fn main() { }
+=== a_order | E0002
+fn all[I.Item: Show, I: Iter](inout it: I) { }
+fn main() { }
+=== a_param | 3
+fn count[T: Eq + Copy, I: Iter, I.Item = T](inout it: I, want: T) -> i64 { var n = 0
+ loop { match it.next() { Some(x) => { if x == want { n += 1 } }, None => { break } } }
+ n }
+fn main() { var l = List[i64].new()
+ l.push(2)
+ l.push(2)
+ l.push(2)
+ var a = l.iter()
+ BlockingIo.new().println(f"{count(&a, 2)}") }
+=== a_impl | E0016
+trait Z { fn z(self) -> i64 }
+type W[I: Iter] { it: I }
+impl[I: Iter, I.Item: Show] Z for W[I] { fn z(self) -> i64 { 1 } }
+fn main() { }
+=== t_default | E0006
+trait A { type Out
+ fn get(self) -> Self.Out
+ fn dbl(self) -> i64 { self.get() } }
+fn main() { }
+"##,
+    );
+}
+
+/// A `Simd` of a type parameter needs `SimdElem`, and the body has to be right for each of the ten types.
+#[test]
+fn simd_elements_have_a_bound() {
+    check_cases(
+        r##"
+=== s_none | E0006
+fn dbl[T, comptime N: usize](v: Simd[T, N]) -> Simd[T, N] { v + v }
+fn main() { let q = dbl(Simd[i64, 4].splat(2)) }
+=== s_ok | 16
+fn dbl[T: SimdElem, comptime N: usize](v: Simd[T, N]) -> Simd[T, N] { v + v }
+fn main() { let q = dbl(Simd[i64, 4].splat(2))
+ BlockingIo.new().println(f"{q.sum()}") }
+=== s_int_only | E0006
+fn sh[T: SimdElem, comptime N: usize](v: Simd[T, N]) -> Simd[T, N] { v & v }
+fn main() { let q = sh(Simd[i64, 4].splat(2)) }
+=== s_str | E0015
+fn f[T: SimdElem](x: T) -> i64 { 1 }
+fn main() { let a = f(true) }
+"##,
+    );
+}
+
+/// Functions with comptime parameters are checked without a use.
+#[test]
+fn comptime_functions_are_checked_without_a_use() {
+    check_cases(
+        r##"
+=== m_never | E0006
+fn f(comptime n: i64) -> i64 { "a" }
+fn main() { }
+=== m_never_gen | E0006
+fn f[comptime N: usize](a: Array[i64, N]) -> i64 { "a" }
+fn main() { }
+=== m_never_method | E0006
+type R[comptime N: usize] { a: Array[i64, N] }
+impl[comptime N: usize] R[N] { fn f(self) -> i64 { "a" } }
+fn main() { }
+=== m_never_simd | ok
+fn f[comptime N: usize](a: Simd[f32, N]) -> Simd[f32, N] { a * a }
+fn g(comptime b: bool, comptime k: usize, x: i64) -> i64 { if b { x } else { x + k.to_i64() } }
+fn main() { BlockingIo.new().println("ok") }
+=== m_both | E0009
+fn f(comptime n: i64, g: fn(i64) -> i64) -> i64 { g(n) }
+fn main() { }
+"##,
+    );
+}
+
+/// A box hides its closure, so the closure keeps no `Io` (E0045), and nothing calls `main`.
+#[test]
+fn a_boxed_closure_keeps_no_io() {
+    check_cases(
+        r##"
+=== b_io | E0045
+fn main() { let io = BlockingIo.new()
+ let f: Box[fn()] = Box.new(fn[move io]() { io.println("x") })
+ f() }
+=== b_new | E0045
+fn main() { let f: Box[fn()] = Box.new(fn() { BlockingIo.new().println("x") })
+ f() }
+=== b_nested | E0045
+type W { io: BlockingIo }
+fn main() { let w = W(io: BlockingIo.new())
+ let f: Box[fn()] = Box.new(fn[move w]() { w.io.println("x") })
+ f() }
+=== b_gen | E0045
+fn mk[I: Io](move io: I) -> Box[fn()] { Box.new(fn[move io]() { io.println("x") }) }
+fn main() { }
+=== b_infer | E0045
+fn main() { let io = BlockingIo.new()
+ let f = Box.new(fn[move io]() { io.println("x") }) }
+=== b_drop | E0044
+type L { f: Box[fn(BlockingIo)], io: BlockingIo }
+impl Drop for L { fn drop(inout self) { let f = 1
+ self.f(self.io) } }
+fn main() { let l = L(io: BlockingIo.new(), f: Box.new(fn(io: BlockingIo) { io.println("x") })) }
+=== b_lock | E0043
+fn main() { let io = BlockingIo.new()
+ let f: Box[fn(BlockingIo)] = Box.new(fn(io: BlockingIo) { io.println("x") })
+ let m = Mutex.new(1)
+ let g = m.lock()
+ f(io) }
+=== b_map | E0043
+fn main() { let io = BlockingIo.new()
+ let m = Mutex.new(1)
+ let g = m.lock()
+ let s = [1, 2][..].iter().map(fn(x: i64) -> i64 { io.println("x")
+  x }).sum() }
+=== b_ok | x
+fn main() { let io = BlockingIo.new()
+ let f: Box[fn(BlockingIo)] = Box.new(fn(io: BlockingIo) { io.println("x") })
+ f(io) }
+=== b_main | E0042
+type L { a: i64 }
+impl Drop for L { fn drop(inout self) { main() } }
+fn main() { let l = L(a: 1) }
 "##,
     );
 }

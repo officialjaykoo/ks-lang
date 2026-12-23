@@ -60,11 +60,16 @@ lang_items! {
     Trait {
         Add Sub Mul Div Rem BitAnd BitOr BitXor Shl Shr Neg Not Eq Ord
         Index Iter Copyable Drop Show Debug
-        Sendable Sync
+        Sendable Sync Copy SimdElem
     }
 }
 
 impl LangItem {
+    /// A trait that the compiler decides alone, so that no `impl` can give it.
+    pub fn is_built_in(self) -> bool {
+        matches!(self, LangItem::Copy | LangItem::SimdElem)
+    }
+
     /// A trait that a type has because its fields have it, or by `unsafe impl`.
     pub fn is_marker(self) -> bool {
         matches!(self, LangItem::Sendable | LangItem::Sync)

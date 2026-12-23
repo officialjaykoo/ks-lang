@@ -108,6 +108,17 @@ pub struct GenericParam {
     pub name: String,
     pub const_ty: Option<TypeExpr>,
     pub bounds: Vec<String>,
+    /// What the rest of the list says about associated types: `I.Item: Show` or `I.Item = i64`.
+    pub assoc: Vec<AssocBound>,
+    pub span: Span,
+}
+
+/// What a generic parameter list asks of an associated type of one of its parameters.
+#[derive(Debug, Clone)]
+pub struct AssocBound {
+    pub name: String,
+    pub bounds: Vec<String>,
+    pub equals: Option<TypeExpr>,
     pub span: Span,
 }
 

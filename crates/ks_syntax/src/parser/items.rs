@@ -1,3 +1,4 @@
+use crate::Span;
 use crate::ast::*;
 use crate::attrs::{repeated_attr, unknown_attr, ITEM_ATTRS, METHOD_ATTRS, STD_ATTRS};
 use crate::lexer::TokenKind;
@@ -230,6 +231,23 @@ impl Parser {
             let start = self.peek().span;
             let is_comptime = self.eat(&TokenKind::Comptime);
             let (name, mut end) = self.expect_ident()?;
+            if !is_comptime && self.eat(&TokenKind::Dot) {
+                let bound = self.parse_assoc_bound(&name, start)?;
+                let Some(owner) = params.iter_mut().find(|p: &&mut GenericParam| !p.is_comptime && p.name == name) else {
+                    return Err(ParseError {
+                        code: "E0002",
+                        message: format!("`{name}.{}` needs a type parameter `{name}` before it in the same list", bound.name),
+                        hint: Some(format!("write `[{name}: Trait, {name}.{}: Bound]`", bound.name)),
+                        span: bound.span,
+                        fixes: Vec::new(),
+                    });
+                };
+                owner.assoc.push(bound);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+                continue;
+            }
             let mut const_ty = None;
             let mut bounds = Vec::new();
             if self.eat(&TokenKind::Colon) {
@@ -238,14 +256,7 @@ impl Parser {
                     end = t.span;
                     const_ty = Some(t);
                 } else {
-                    let (b, s) = self.expect_ident()?;
-                    bounds.push(b);
-                    end = s;
-                    while self.eat(&TokenKind::Plus) {
-                        let (b, s) = self.expect_ident()?;
-                        bounds.push(b);
-                        end = s;
-                    }
+                    end = self.parse_bounds(&mut bounds)?;
                 }
             }
             params.push(GenericParam {
@@ -253,6 +264,7 @@ impl Parser {
                 name,
                 const_ty,
                 bounds,
+                assoc: Vec::new(),
                 span: start.merge(end),
             });
             if !self.eat(&TokenKind::Comma) {
@@ -261,6 +273,34 @@ impl Parser {
         }
         self.expect(TokenKind::RBracket, "`]`")?;
         Ok(params)
+    }
+
+    /// `A + B` after the `:` of a type parameter.
+    fn parse_bounds(&mut self, bounds: &mut Vec<String>) -> Result<Span, ParseError> {
+        loop {
+            let (b, end) = self.expect_ident()?;
+            bounds.push(b);
+            if !self.eat(&TokenKind::Plus) {
+                return Ok(end);
+            }
+        }
+    }
+
+    /// The rest of `I.Item: A + B` or `I.Item = T`, after the dot.
+    fn parse_assoc_bound(&mut self, owner: &str, start: Span) -> Result<AssocBound, ParseError> {
+        let (name, _) = self.expect_ident()?;
+        let mut bounds = Vec::new();
+        let mut equals = None;
+        let end = if self.eat(&TokenKind::Eq) {
+            let t = self.parse_type_expr()?;
+            let end = t.span;
+            equals = Some(t);
+            end
+        } else {
+            self.expect(TokenKind::Colon, &format!("`:` or `=` after `{owner}.{name}`"))?;
+            self.parse_bounds(&mut bounds)?
+        };
+        Ok(AssocBound { name, bounds, equals, span: start.merge(end) })
     }
 
     pub(super) fn parse_extern_fn(&mut self) -> Result<ExternFnDef, ParseError> {

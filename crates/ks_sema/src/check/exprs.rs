@@ -813,6 +813,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if let Some((fn_mod, fn_name)) = self.mono.resolve_fn_target(self.mod_id, None, name, span)? {
             let (_, _, def) = self.mono.fn_defs[&(fn_mod, fn_name.clone())];
             if def.generics.is_empty() {
+                self.check_not_program_start(fn_mod, &fn_name, span)?;
                 let fid = self.mono.instantiate_fn(fn_mod, &fn_name, Vec::new(), span)?;
                 if let Some(Ty::CFn {
                     params: exp_params,

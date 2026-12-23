@@ -68,6 +68,7 @@ fn expand(outer: &[GenericParam], generics: &mut Vec<GenericParam>, params: &mut
             name: name.clone(),
             const_ty: None,
             bounds: vec![IO.into()],
+            assoc: Vec::new(),
             span: p.ty.span,
         });
     }
@@ -94,9 +95,25 @@ impl FnChecker<'_, '_> {
         Ok(given)
     }
 
+    /// `main` and tests may make an `Io` without a parameter that says so, so nothing may call them.
+    pub(super) fn check_not_program_start(&self, mod_id: usize, name: &str, span: Span) -> Result<(), SemaError> {
+        let (_, is_test, _) = self.mono.fn_defs[&(mod_id, name.to_string())];
+        if !(is_test || name == "main" && mod_id == 1) {
+            return Ok(());
+        }
+        Err(SemaError {
+            code: "E0042",
+            message: format!("`{name}` starts a program or a test, so other code cannot call it"),
+            hint: Some("move what both need into a function that takes `io: Io`".into()),
+            span,
+            fixes: Vec::new(),
+        })
+    }
+
     /// `BlockingIo.new()` is where a program gets its `Io`, so only `main` and tests may call it.
-    pub(super) fn check_makes_io(&self, type_mod: usize, type_name: &str, method: &str, span: Span) -> Result<(), SemaError> {
+    pub(super) fn check_makes_io(&mut self, type_mod: usize, type_name: &str, method: &str, span: Span) -> Result<(), SemaError> {
         let makes_io = type_mod == PRELUDE_MOD && type_name == "BlockingIo" && method == "new";
+        self.makes_io |= makes_io;
         if !makes_io || self.may_make_io || self.mod_id == PRELUDE_MOD {
             return Ok(());
         }

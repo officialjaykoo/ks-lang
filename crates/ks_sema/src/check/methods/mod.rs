@@ -313,6 +313,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .mono
             .resolve_fn_target(self.mod_id, qualifier, callee, span)?
             .ok_or_else(|| err(format!("undefined function `{callee}`"), span))?;
+        self.check_not_program_start(fn_mod, &fn_name, span)?;
         let (_, _, def) = self.mono.fn_defs[&(fn_mod, fn_name.clone())];
         if def.is_unsafe && !self.in_unsafe {
             return Err(err(
@@ -645,8 +646,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 | Ty::CapturePtr { .. }
                                 | Ty::Simd { .. }
                                 | Ty::Mask { .. }
-                        )
-                        || self.mono.is_stand_in(pty);
+                        );
                     let unmarked = || {
                         let insert_span = Span {
                             start: arg.expr.span.start,
@@ -980,7 +980,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             )? {
                 return self.check_instance_method(base, &recv_ty, "copy", fid, args, span);
             }
-            if self.mono.ty_is_copy(&recv_ty) && !self.mono.is_stand_in(&recv_ty) {
+            if self.mono.ty_is_copy(&recv_ty) {
                 return self.check_expr(base, expected);
             }
             return Err(err(

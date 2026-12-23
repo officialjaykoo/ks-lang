@@ -10,7 +10,7 @@ fn ksc_test_generics_option_result_try_and_tuples() {
         r#"
 type Boxed[T] { val: T }
 
-impl[T] Boxed[T] {
+impl[T: Copy] Boxed[T] {
     fn new(v: T) -> Boxed[T] {
         Boxed(val: v)
     }
@@ -32,11 +32,11 @@ enum Either[L, R] {
     Right(R),
 }
 
-fn id[T](x: T) -> T {
+fn id[T: Copy](x: T) -> T {
     x
 }
 
-fn swap[A, B](p: (A, B)) -> (B, A) {
+fn swap[A: Copy, B: Copy](p: (A, B)) -> (B, A) {
     let (a, b) = p
     (b, a)
 }

@@ -549,6 +549,14 @@ impl[T] SliceMut[T] {
 @lang(Sendable) pub trait Sendable {}
 @lang(Sync) pub trait Sync {}
 
+// A value of a `Copy` type is used again after it was passed on: the type owns nothing that needs a
+// `drop`, and is not the only view that may write to a place. The compiler decides this from the
+// fields, so there is no `impl Copy`.
+@lang(Copy) pub trait Copy {}
+
+// The types a `Simd` can hold: `i8` to `i64`, `u8` to `u64`, `f32` and `f64`.
+@lang(SimdElem) pub trait SimdElem {}
+
 // Data that may change behind a shared reference. It is not `Sync`: a type that shares one
 // between threads must synchronize the access itself and say so with `unsafe impl Sync`.
 @lang(UnsafeCell, interior) pub type UnsafeCell[T] {
