@@ -8,7 +8,7 @@ use ks_syntax::Span;
 
 use super::bounds::{for_each_call_check, for_each_index, for_each_range, goal, why_unchecked, Prover};
 use super::cfg::Cfg;
-use super::facts::{whole_local, Facts};
+use super::facts::{whole_local, Facts, State};
 use super::soa::type_after;
 use super::Cx;
 use crate::ir::*;
@@ -16,6 +16,9 @@ use crate::pretty::binop_str;
 
 /// An expression that is longer than this many steps is cut off.
 const MAX_DEPTH: usize = 6;
+
+/// The note where the prover stopped, so that a fact may be there that it did not find.
+const LIMIT: &str = "the prover gave up: this function takes too much work";
 
 /// An access that is checked when the program runs.
 #[derive(Debug, Clone)]
@@ -26,7 +29,7 @@ pub struct UnprovenAccess {
     pub kind: &'static str,
     /// What no facts prove.
     pub missing: String,
-    /// Why the prover cannot even look for it.
+    /// Why the prover cannot even look for it, or that it stopped. Without this, a fact is missing.
     pub note: Option<&'static str>,
     /// The program says `checked` there.
     pub is_meant: bool,
@@ -218,6 +221,7 @@ pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out
     }
     let cfg = Cfg::new(body);
     let facts = Facts::new(body, &cfg, cx, true);
+    let limit = |state: &State| facts.hit_limit(state).then_some(LIMIT);
     let names = Names::new(hir, body);
     for_each_call_check(body, &facts, &mut |_, check, s, goal, state| {
         if goal.as_ref().is_some_and(|goal| facts.prove(goal, state).is_some()) {
@@ -237,7 +241,7 @@ pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out
         });
         // A length that is not followed is a number that nothing is known about.
         let is_followed = goal.is_some() && measured.is_none_or(|p| facts.place_len(p).is_some());
-        let note = (!is_followed).then(|| why_not(&facts, measured, &numbers));
+        let note = (!is_followed).then(|| why_not(&facts, measured, &numbers)).or_else(|| limit(state));
         out.push(UnprovenAccess { fn_id: body.fn_id, span: s.span, kind: "call", missing, note, is_meant: check.is_meant });
     });
     let mut add = |span: Span, kind: &'static str, missing: String, note: Option<&'static str>, index: Option<LocalId>| {
@@ -258,7 +262,7 @@ pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out
         list.projection.truncate(i);
         let len = names.len(&list, type_after(place, i, &body.locals, cx.tables));
         let index_op = Operand::Copy(Place::from_local(index, Ty::Usize));
-        let note = goal.is_none().then(|| why_not(&facts, Some(&list), &[&index_op]));
+        let note = goal.is_none().then(|| why_not(&facts, Some(&list), &[&index_op])).or_else(|| limit(state));
         let block = &body.blocks[b];
         let span = match block.statements.get(at) {
             Some(s) => s.span,
@@ -305,7 +309,7 @@ pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out
             }
         }
         if !missing.is_empty() {
-            add(s.span, kind, missing.join(" and "), note, None);
+            add(s.span, kind, missing.join(" and "), note.or_else(|| limit(state)), None);
         }
     });
 

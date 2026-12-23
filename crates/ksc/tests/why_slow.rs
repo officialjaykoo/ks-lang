@@ -1393,3 +1393,31 @@ fn main() {}
     let text = check_unproven("wraps", src, &["--unproven"]);
     assert!(text.ends_with("runtime checks left: 4\n"), "{text}");
 }
+
+#[test]
+fn unproven_says_when_the_prover_gave_up() {
+    let program = |numbers: usize| {
+        let names: Vec<String> = (0..numbers).map(|i| format!("p{i}")).collect();
+        let order: String =
+            (0..numbers).flat_map(|i| (0..i).map(move |j| format!("    assert(p{j} <= p{i})\n"))).collect();
+        let reads: String = names.iter().map(|p| format!("    if {p} < xs.len() {{ s = s + xs[{p}] }}\n")).collect();
+        format!(
+            "fn f(xs: List[i64], {}: usize) -> i64 {{\n    var s = 0\n{order}{reads}    s + xs[p0]\n}}
+fn main() {{
+    let n = env.args().len()
+    let xs = List[i64].filled(n, 1)
+    assert(f(xs, {}) >= 0)
+}}
+",
+            names.join(": usize, "),
+            vec!["n"; numbers].join(", ")
+        )
+    };
+    let gave_up = "(the prover gave up: this function takes too much work)";
+    // Only the last read has no condition.
+    let text = check_unproven("few_facts", &program(4), &["--unproven"]);
+    assert!(text.contains("cannot prove `p0 < xs.len()`\n") && !text.contains(gave_up), "{text}");
+    assert_eq!(text.lines().last(), Some("runtime checks left: 1"));
+    let text = check_unproven("many_facts", &program(36), &["--unproven"]);
+    assert!(text.contains(gave_up), "{text}");
+}

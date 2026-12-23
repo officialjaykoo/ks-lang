@@ -14,6 +14,10 @@
 //! that people write. Everything else, such as products and sums of several numbers, is looked for
 //! with a limited search and may be lost when other code changes.
 
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
 use ks_sema::{HirRequires, Ty, TyTables};
 use ks_syntax::{BinOp, Span};
 
@@ -308,7 +312,7 @@ impl Prover<'_> {
             }
         }
         // Temporary values come late, and lead to a product that the others are compared with.
-        let again = || self.search(goal, true, &mut Vec::new(), &mut fuel.clone());
+        let again = || self.search(goal, true, fuel);
         self.look(goal).or_else(|| if self.facts.roots.is_empty() { None } else { again() })
     }
 
@@ -329,94 +333,227 @@ impl Prover<'_> {
     }
 
     fn look(&self, goal: &Fact) -> Option<Vec<Step>> {
-        self.search(goal, false, &mut Vec::new(), &mut FUEL.clone())
+        self.search(goal, false, FUEL)
     }
 
     /// Steps that add up to `goal`. Takes one term after the other, and uses a fact that has it.
     /// With `latest`, products first, and then the locals from the last to the first.
-    fn search(&self, goal: &Fact, latest: bool, seen: &mut Vec<(Term, i64)>, fuel: &mut usize) -> Option<Vec<Step>> {
+    fn search(&self, goal: &Fact, latest: bool, fuel: usize) -> Option<Vec<Step>> {
+        // The passes ask for the same sums again and again.
+        let key = (goal.terms.clone(), goal.max);
+        if let Some(steps) = self.facts.found.borrow().get(&key).filter(|steps| steps.iter().all(|s| holds(s, self.facts, self.state))) {
+            self.facts.spend(steps.len());
+            return Some(steps.clone());
+        }
+        let mut about: Vec<Known<'_>> = (self.state.all())
+            .flat_map(|(terms, max, source)| terms.iter().map(move |(term, factor)| Known { term, factor: *factor, terms, max, source }))
+            .collect();
+        about.sort_by(|a, b| a.term.cmp(b.term));
+        let mut search = Search { prover: self, latest, about, multiplied: BTreeMap::new(), seen: Vec::new(), fuel };
+        let mut steps = search.steps(goal)?;
+        steps.reverse();
+        if self.extra.is_empty() {
+            self.facts.found.borrow_mut().insert(key, steps.clone());
+        }
+        Some(steps)
+    }
+
+    /// The facts about factors of `term`, which is a product, multiplied so that they are about it:
+    /// `i < n` is `i * m + m <= n * m`.
+    fn multiplied(&self, term: &Term, latest: bool, about: &[Known<'_>]) -> Vec<Multiplied> {
+        let factors: &[(LocalId, LocalId)] = match term {
+            Term::Product(a, b) if a == b => &[(*a, *b)],
+            Term::Product(a, b) => &[(*a, *b), (*b, *a)],
+            _ => &[],
+        };
+        let roots = &self.facts.roots;
+        let multiplied = |x: LocalId, by: LocalId| {
+            let of = known(about, &roots.term(x));
+            of.iter().filter_map(move |k| {
+                let fact = Fact { terms: k.terms.clone(), max: k.max };
+                Some((multiply(&fact, by, roots, self.state)?, fact))
+            }).collect::<Vec<_>>()
+        };
+        let mut out = Vec::new();
+        for &(x, by) in factors {
+            for (product, from) in multiplied(x, by) {
+                let Some((_, factor)) = product.terms.iter().find(|(t, _)| t == term) else { continue };
+                let factor = *factor;
+                // The other products in it have to go away too, or lead to one that does, as
+                // `rows <= len / width` does for `rows * width`.
+                let others = product.terms.iter().map(|(t, _)| t).filter(|t| *t != term && matches!(t, Term::Product(..)));
+                let others = others.filter(|t| known(about, t).is_empty());
+                let leads = |t: &Term| {
+                    let mut to = vec![t.clone()];
+                    if latest {
+                        let [a, b] = t.roots();
+                        let next = multiplied(if a == by { b } else { a }, by);
+                        to.extend(next.into_iter().flat_map(|(f, _)| f.terms).map(|(u, _)| u).filter(|u| u != t && matches!(u, Term::Product(..))));
+                    }
+                    to
+                };
+                let others = others.map(leads).filter(|to| to.iter().all(|u| known(about, u).is_empty())).collect();
+                out.push(Multiplied { product, factor, others, from, by });
+            }
+        }
+        out
+    }
+}
+
+/// A fact of a state that has `term` in it.
+struct Known<'s> {
+    term: &'s Term,
+    factor: i64,
+    terms: &'s Vec<(Term, i64)>,
+    max: i128,
+    source: &'s Source,
+}
+
+/// Those about `t`; `about` is sorted by the term.
+fn known<'k, 's>(about: &'k [Known<'s>], t: &Term) -> &'k [Known<'s>] {
+    let first = about.partition_point(|k| k.term < t);
+    let count = about[first..].partition_point(|k| k.term == t);
+    &about[first..first + count]
+}
+
+/// See `Prover::multiplied`.
+struct Multiplied {
+    product: Fact,
+    /// That of the term in it.
+    factor: i64,
+    /// It is only of use for a goal that has one of each of these.
+    others: Vec<Vec<Term>>,
+    from: Fact,
+    by: LocalId,
+}
+
+/// One run of `Prover::search`.
+struct Search<'p, 's> {
+    prover: &'p Prover<'s>,
+    latest: bool,
+    about: Vec<Known<'s>>,
+    multiplied: BTreeMap<Term, Rc<Vec<Multiplied>>>,
+    /// The terms that are being replaced, with their signs.
+    seen: Vec<(Term, i64)>,
+    fuel: usize,
+}
+
+impl Search<'_, '_> {
+    /// The steps to `goal`, the last one first.
+    fn steps(&mut self, goal: &Fact) -> Option<Vec<Step>> {
         if goal.max >= 0 && goal.terms.iter().all(|(t, factor)| *factor < 0 && !t.is_signed()) {
             let below_zero = |(t, factor): &(Term, i64)| Step {
                 times: -factor,
                 fact: Fact::new([(t.clone(), -1)], 0),
                 source: Source::NonNegative,
             };
-            return Some(goal.terms.iter().map(below_zero).collect());
+            return Some(goal.terms.iter().rev().map(below_zero).collect());
         }
+        let (facts, state) = (self.prover.facts, self.prover.state);
         let mut above = goal.terms.iter().filter(|(_, factor)| *factor > 0);
-        let first = if latest && !matches!(goal.terms.first(), Some((Term::Product(..), 1..))) { above.next_back() } else { above.next() };
+        let is_last = self.latest && !matches!(goal.terms.first(), Some((Term::Product(..), 1..)));
+        let first = if is_last { above.next_back() } else { above.next() };
         let (term, factor) = first.or(goal.terms.iter().find(|(t, _)| t.is_signed())).or(goal.terms.first())?;
         let sign = factor.signum();
-        let key = (term.clone(), sign);
         let too_large = goal.terms.iter().any(|(_, f)| f.abs() > MAX_FACTOR);
-        if seen.contains(&key) || *fuel == 0 || too_large || self.facts.is_exhausted() {
+        let is_seen = self.seen.iter().any(|(t, s)| *s == sign && t == term);
+        if is_seen || self.fuel == 0 || too_large || facts.is_exhausted() {
             return None;
         }
-        *fuel -= 1;
-        self.facts.spend(self.state.size());
-        seen.push(key);
-        let constant = term.as_local().and_then(|id| self.facts.locals.constant(id));
-        let constant = constant.map(|c| Step {
-            times: 1,
-            fact: Fact::new([(term.clone(), sign)], i128::from(sign) * c),
-            source: Source::Constant,
-        });
-        // How often a fact takes the term away.
-        let times = |f: i64| (f.signum() == sign && factor % f == 0).then(|| factor / f);
-        let most = self.facts.largest(term);
-        let known = self.state.about(term).filter_map(|(terms, max, source, f)| {
-            Some(Step { times: times(f)?, fact: Fact { terms: terms.clone(), max }, source: source.clone() })
-        });
-        // What is left of the goal is no use unless it allows for the largest number.
-        let largest = most.filter(|most| sign > 0 && goal.max >= i128::from(*factor) * most).map(|most| Step {
-            times: 1,
-            fact: Fact::new([(term.clone(), 1)], most),
-            source: Source::Largest,
-        });
-        let given = constant.into_iter().chain(largest).chain(self.extra.iter().cloned()).filter_map(|step| {
-            let (_, f) = step.fact.terms.iter().find(|(t, _)| t == term)?;
-            Some(Step { times: times(*f)?, ..step })
-        });
-        // `i < n` is `i * m + m <= n * m`.
-        let factors: &[(LocalId, LocalId)] = match term {
-            Term::Product(a, b) if a == b => &[(*a, *b)],
-            Term::Product(a, b) => &[(*a, *b), (*b, *a)],
-            _ => &[],
-        };
-        let multiplied = factors.iter().flat_map(|&(x, by)| {
-            let x = self.facts.roots.term(x);
-            let all: Vec<Fact> = self.state.about(&x).map(|(terms, max, ..)| Fact { terms: terms.clone(), max }).collect();
-            all.into_iter().filter_map(move |fact| {
-                let product = multiply(&fact, by, &self.facts.roots, self.state)?;
-                let (_, f) = product.terms.iter().find(|(t, _)| t == term)?;
-                let times = times(*f)?;
-                // The other products in it have to go away too.
-                let is_near = |t: &Term| goal.terms.iter().any(|(u, _)| u == t) || self.state.about(t).next().is_some();
-                // Or lead to one that does, as `rows <= len / width` does for `rows * width`.
-                let leads = |t: &Term| {
-                    let [a, b] = t.roots();
-                    let other = self.facts.roots.term(if a == by { b } else { a });
-                    self.state.about(&other).any(|(terms, max, ..)| {
-                        let next = multiply(&Fact { terms: terms.clone(), max }, by, &self.facts.roots, self.state);
-                        next.is_some_and(|f| f.terms.iter().any(|(u, _)| u != t && matches!(u, Term::Product(..)) && is_near(u)))
-                    })
-                };
-                let is_known = |t: &Term| is_near(t) || latest && leads(t);
-                let mut others = product.terms.iter().map(|(t, _)| t).filter(|t| *t != term && matches!(t, Term::Product(..)));
-                if !others.all(is_known) {
-                    return None;
-                }
-                Some(Step { times, fact: product, source: Source::Times(by, Box::new(fact)) })
-            })
-        });
-        let found = given.chain(known).chain(multiplied).find_map(|step| {
-            let mut rest = self.search(&goal.plus(-step.times, &step.fact), latest, seen, fuel)?;
-            rest.insert(0, step);
-            Some(rest)
-        });
-        seen.pop();
+        self.fuel -= 1;
+        facts.spend(state.size());
+        self.seen.push((term.clone(), sign));
+        let found = self.step(goal, term, *factor);
+        self.seen.pop();
         found
     }
+
+    /// `steps`, where the first one takes `term` away.
+    fn step(&mut self, goal: &Fact, term: &Term, factor: i64) -> Option<Vec<Step>> {
+        let facts = self.prover.facts;
+        let sign = factor.signum();
+        // How often a fact takes the term away.
+        let times = |f: i64| (f.signum() == sign && factor % f == 0).then(|| factor / f);
+        if let Some(c) = term.as_local().and_then(|id| facts.locals.constant(id)) {
+            let fact = Fact::new([(term.clone(), sign)], i128::from(sign) * c);
+            if let Some(found) = self.with(goal, factor.abs(), &fact, || Source::Constant) {
+                return Some(found);
+            }
+        }
+        // What is left of the goal is no use unless it allows for the largest number.
+        if let Some(most) = facts.largest(term).filter(|most| sign > 0 && goal.max >= i128::from(factor) * most) {
+            let fact = Fact::new([(term.clone(), 1)], most);
+            if let Some(found) = self.with(goal, factor, &fact, || Source::Largest) {
+                return Some(found);
+            }
+        }
+        let prover = self.prover;
+        for step in &prover.extra {
+            let Some((_, f)) = step.fact.terms.iter().find(|(t, _)| t == term) else { continue };
+            let Some(times) = times(*f) else { continue };
+            if let Some(found) = self.with(goal, times, &step.fact, || step.source.clone()) {
+                return Some(found);
+            }
+        }
+        let first = self.about.partition_point(|k| k.term < term);
+        for i in first..self.about.len() {
+            let Known { term: t, factor: f, terms, max, source } = self.about[i];
+            if t != term {
+                break;
+            }
+            let Some(times) = times(f) else { continue };
+            let rest = less(goal, times, terms, max);
+            if let Some(mut found) = self.steps(&rest) {
+                found.push(Step { times, fact: Fact { terms: terms.clone(), max }, source: source.clone() });
+                return Some(found);
+            }
+        }
+        if !matches!(term, Term::Product(..)) {
+            return None;
+        }
+        if !self.multiplied.contains_key(term) {
+            let all = prover.multiplied(term, self.latest, &self.about);
+            self.multiplied.insert(term.clone(), Rc::new(all));
+        }
+        for m in self.multiplied[term].clone().iter() {
+            let Some(times) = times(m.factor) else { continue };
+            if !m.others.iter().all(|to| to.iter().any(|t| goal.terms.iter().any(|(u, _)| u == t))) {
+                continue;
+            }
+            if let Some(found) = self.with(goal, times, &m.product, || Source::Times(m.by, Box::new(m.from.clone()))) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// `steps`, where the first one is `times * fact`.
+    fn with(&mut self, goal: &Fact, times: i64, fact: &Fact, source: impl FnOnce() -> Source) -> Option<Vec<Step>> {
+        let mut found = self.steps(&less(goal, times, &fact.terms, fact.max))?;
+        found.push(Step { times, fact: fact.clone(), source: source() });
+        Some(found)
+    }
+}
+
+/// `goal - times * (terms <= max)`
+fn less(goal: &Fact, times: i64, terms: &[(Term, i64)], max: i128) -> Fact {
+    let mut out = Vec::with_capacity(goal.terms.len() + terms.len());
+    let (mut a, mut b) = (goal.terms.iter().peekable(), terms.iter().peekable());
+    loop {
+        let order = match (a.peek(), b.peek()) {
+            (Some((x, _)), Some((y, _))) => x.cmp(y),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => break,
+        };
+        let x = if order.is_le() { a.next() } else { None };
+        let y = if order.is_ge() { b.next() } else { None };
+        let factor = x.map_or(0, |(_, f)| *f) - times * y.map_or(0, |(_, f)| *f);
+        if factor != 0 {
+            out.push((x.or(y).expect("one of them").0.clone(), factor));
+        }
+    }
+    Fact { terms: out, max: goal.max - i128::from(times) * max }
 }
 
 /// The nests of `body`, as `View`s of their blocks.
@@ -787,6 +924,23 @@ impl Seen {
     }
 }
 
+/// True if `step`, which is not from a nest guard, holds at a point with `state`.
+fn holds(step: &Step, facts: &Facts<'_>, state: &State) -> bool {
+    match (&step.source, step.fact.terms.as_slice()) {
+        (Source::NonNegative, [(t, factor)]) => *factor < 0 && step.fact.max >= 0 && !t.is_signed(),
+        (Source::Largest, [(t, factor)]) => {
+            *factor > 0 && facts.largest(t).is_some_and(|most| step.fact.max >= i128::from(*factor) * most)
+        }
+        (Source::Constant, [(Term::Local(l) | Term::Signed(l), factor)]) => {
+            facts.locals.constant(*l).is_some_and(|c| i128::from(*factor) * c <= step.fact.max)
+        }
+        (Source::Times(by, fact), _) => {
+            state.has(fact) && multiply(fact, *by, &facts.roots, state).as_ref() == Some(&step.fact)
+        }
+        _ => state.has(&step.fact),
+    }
+}
+
 /// Why `proof` does not show `goal` at a point with `state`. `at_nest`: whether a fact of a nest
 /// guard holds there.
 fn wrong(
@@ -803,21 +957,8 @@ fn wrong(
     if sum.terms != proof.goal.terms || sum.max > proof.goal.max || proof.steps.iter().any(|s| s.times < 1) {
         return Some("has steps that do not add up".into());
     }
-    let holds = |step: &&Step| match (&step.source, step.fact.terms.as_slice()) {
-        (Source::NonNegative, [(t, factor)]) => *factor < 0 && step.fact.max >= 0 && !t.is_signed(),
-        (Source::Largest, [(t, factor)]) => {
-            *factor > 0 && facts.largest(t).is_some_and(|most| step.fact.max >= i128::from(*factor) * most)
-        }
-        (Source::Constant, [(Term::Local(l) | Term::Signed(l), factor)]) => {
-            facts.locals.constant(*l).is_some_and(|c| i128::from(*factor) * c <= step.fact.max)
-        }
-        (Source::Nest(_), _) => at_nest(step),
-        (Source::Times(by, fact), _) => {
-            state.has(fact) && multiply(fact, *by, &facts.roots, state).as_ref() == Some(&step.fact)
-        }
-        _ => state.has(&step.fact),
-    };
-    let step = proof.steps.iter().find(|s| !holds(s))?;
+    let is_true = |s: &Step| if matches!(s.source, Source::Nest(_)) { at_nest(s) } else { holds(s, facts, state) };
+    let step = proof.steps.iter().find(|s| !is_true(s))?;
     Some(format!("relies on `{}`, which does not hold here", step.fact))
 }
 

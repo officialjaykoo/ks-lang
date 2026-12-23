@@ -9,7 +9,7 @@
 //! It starts from "everything is known" and takes facts away until nothing changes, so what is
 //! left holds on every path, whatever the shape of the graph.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -122,10 +122,10 @@ enum Because {
 /// What holds at one point.
 #[derive(Debug, Default, Clone)]
 pub struct State {
-    /// The largest value that these terms add up to.
-    facts: BTreeMap<Terms, (i128, Source)>,
+    /// The largest value that these terms add up to. The states of a body share the terms.
+    facts: BTreeMap<Arc<Terms>, (i128, Source)>,
     /// Facts that hold if a `bool` local has a value.
-    when: BTreeMap<(LocalId, bool, Terms), (i128, Because)>,
+    when: BTreeMap<(LocalId, bool, Arc<Terms>), (i128, Because)>,
     /// `bool` locals with a known value.
     known: BTreeMap<LocalId, bool>,
     /// Numbers that are a sum or a difference which may have wrapped.
@@ -158,12 +158,12 @@ impl Open {
 
 impl State {
     pub fn facts(&self) -> impl Iterator<Item = (Fact, &Source)> {
-        self.facts.iter().map(|(terms, (max, source))| (Fact { terms: terms.clone(), max: *max }, source))
+        self.facts.iter().map(|(terms, (max, source))| (Fact { terms: terms.to_vec(), max: *max }, source))
     }
 
     /// The facts that hold if a `bool` local has a value.
     pub fn conditional(&self) -> impl Iterator<Item = (LocalId, bool, Fact)> {
-        self.when.iter().map(|((flag, value, terms), (max, _))| (*flag, *value, Fact { terms: terms.clone(), max: *max }))
+        self.when.iter().map(|((flag, value, terms), (max, _))| (*flag, *value, Fact { terms: terms.to_vec(), max: *max }))
     }
 
     /// True if `fact`, or a stronger one, is known.
@@ -175,8 +175,12 @@ impl State {
         self.facts.get(terms).map(|(max, source)| (*max, source))
     }
 
+    pub(super) fn all(&self) -> impl Iterator<Item = (&Terms, i128, &Source)> {
+        self.facts.iter().map(|(terms, (max, source))| (&**terms, *max, source))
+    }
+
     pub(super) fn simple(&self) -> impl Iterator<Item = (&Terms, i128, &Source)> {
-        self.facts.iter().filter(|(terms, _)| is_simple(terms)).map(|(terms, (max, source))| (terms, *max, source))
+        self.facts.iter().filter(|(terms, _)| is_simple(terms)).map(|(terms, (max, source))| (&**terms, *max, source))
     }
 
     /// True if there are facts other than the simple ones.
@@ -198,7 +202,7 @@ impl State {
     pub(super) fn about<'a>(&'a self, t: &'a Term) -> impl Iterator<Item = (&'a Terms, i128, &'a Source, i64)> + 'a {
         self.facts.iter().filter_map(move |(terms, (max, source))| {
             let (_, factor) = terms.iter().find(|(u, _)| u == t)?;
-            Some((terms, *max, source, *factor))
+            Some((&**terms, *max, source, *factor))
         })
     }
 
@@ -209,7 +213,7 @@ impl State {
         }
         let old = self.facts.get(&fact.terms);
         if old.map_or_else(|| self.has_room(&fact.terms), |(max, _)| fact.max < *max) {
-            self.facts.insert(fact.terms, (fact.max, source));
+            self.facts.insert(Arc::new(fact.terms), (fact.max, source));
         }
     }
 
@@ -260,7 +264,7 @@ impl State {
     /// Learns what the facts about `x` say about its products, before `x` is forgotten.
     fn learn_products(&mut self, x: LocalId, roots: &Roots) {
         let all = self.facts.keys().chain(self.when.keys().map(|(_, _, terms)| terms));
-        let products: BTreeSet<LocalId> = (all.flatten())
+        let products: BTreeSet<LocalId> = (all.flat_map(|terms| terms.iter()))
             .filter_map(|(t, _)| match t {
                 Term::Product(a, b) if *a == x && *b != x => Some(*b),
                 Term::Product(a, b) if *b == x && *a != x => Some(*a),
@@ -283,12 +287,12 @@ impl State {
         }
         let has = |terms: &Terms| terms.len() <= 2 && terms.iter().any(|(t, _)| *t == roots.term(x));
         let maybe: Vec<_> = (self.when.iter().filter(|((.., terms), _)| has(terms)).take(MAX_SUMS))
-            .map(|((flag, value, terms), (max, _))| (*flag, *value, Fact { terms: terms.clone(), max: *max }))
+            .map(|((flag, value, terms), (max, _))| (*flag, *value, Fact { terms: terms.to_vec(), max: *max }))
             .collect();
         for (by, (flag, value, fact)) in products.iter().flat_map(|by| maybe.iter().map(move |m| (*by, m))) {
             let Some(product) = times(fact, by, roots, self) else { continue };
             let step = Step { times: 1, fact: product.clone(), source: Source::Times(by, Box::new(fact.clone())) };
-            let key = (*flag, *value, product.terms);
+            let key = (*flag, *value, Arc::new(product.terms));
             if !key.2.is_empty() && self.when.get(&key).map_or(self.when.len() < MAX_WHEN, |(max, _)| product.max < *max) {
                 self.when.insert(key, (product.max, Because::Known(Source::Sum([step].into()))));
             }
@@ -300,20 +304,20 @@ impl State {
             self.learn_products(*id, roots);
         }
         self.open.retain(|x, open| !change.affects(x) && !open.affected(change));
-        let affected = self.facts.keys().flatten().map(|(t, _)| t).filter(|t| change.affects(t));
+        let affected = self.facts.keys().flat_map(|terms| terms.iter()).map(|(t, _)| t).filter(|t| change.affects(t));
         let mut gone: Vec<Term> = affected.cloned().collect();
         gone.sort_unstable();
         gone.dedup();
         self.when.retain(|(flag, ..), _| !change.is_local(*flag));
         for t in gone {
             let factor = |terms: &Terms| terms.iter().find(|(u, _)| *u == t).map_or(0, |(_, f)| *f);
-            let with: Vec<Terms> = self.facts.keys().filter(|terms| factor(terms) != 0).cloned().collect();
+            let with: Vec<Arc<Terms>> = self.facts.keys().filter(|terms| factor(terms) != 0).cloned().collect();
             // `a <= t` and `t <= b` still say `a <= b`.
             let (mut above, mut below) = (Vec::new(), Vec::new());
             for terms in with {
                 let (max, source) = self.facts.remove(&terms).expect("a fact from the map");
                 let side = if factor(&terms) > 0 { &mut above } else { &mut below };
-                side.push(Step { times: 1, fact: Fact { terms, max }, source });
+                side.push(Step { times: 1, fact: Fact { terms: terms.to_vec(), max }, source });
             }
             if !t.is_signed() {
                 let fact = Fact::new([(t.clone(), -1)], 0);
@@ -333,7 +337,7 @@ impl State {
                     Because::Known(source) => source.clone(),
                     Because::Flag(_) => Source::Constant,
                 };
-                let this = Step { times: 1, fact: Fact { terms: terms.clone(), max: *max }, source };
+                let this = Step { times: 1, fact: Fact { terms: terms.to_vec(), max: *max }, source };
                 for o in others {
                     let Some((sum, [this, o])) = cancel(&this, factor(terms), o, factor(&o.fact.terms)) else {
                         continue;
@@ -345,7 +349,7 @@ impl State {
                         Because::Known(_) => Because::Known(Source::Sum([this, o].into())),
                     };
                     if !sum.terms.is_empty() {
-                        conditional.push(((*flag, *value, sum.terms), (sum.max, from)));
+                        conditional.push(((*flag, *value, Arc::new(sum.terms)), (sum.max, from)));
                     }
                 }
             }
@@ -379,7 +383,7 @@ impl State {
     fn decide(&mut self, flag: LocalId, value: bool, source: Source) {
         let implied: Vec<(Fact, Because)> = (self.when.iter())
             .filter(|((f, v, _), _)| *f == flag && *v == value)
-            .map(|((_, _, terms), (max, from))| (Fact { terms: terms.clone(), max: *max }, from.clone()))
+            .map(|((_, _, terms), (max, from))| (Fact { terms: terms.to_vec(), max: *max }, from.clone()))
             .collect();
         for (fact, from) in implied {
             let source = match from {
@@ -403,7 +407,7 @@ impl State {
         let terms = self.facts.keys().chain(self.when.keys().map(|(_, _, terms)| terms));
         let is_live = |t: &Term| t.roots().iter().all(|id| live.contains(*id));
         self.open.retain(|x, open| is_live(x) && [&open.a.0, &open.b.0].into_iter().flatten().all(is_live));
-        let mut dead: Vec<LocalId> = terms.flatten().flat_map(|(t, _)| t.roots()).filter(|id| !live.contains(*id)).collect();
+        let mut dead: Vec<LocalId> = terms.flat_map(|terms| terms.iter()).flat_map(|(t, _)| t.roots()).filter(|id| !live.contains(*id)).collect();
         dead.sort_unstable();
         dead.dedup();
         dead.into_iter().for_each(|id| self.forget(&Change::Local(id), roots));
@@ -433,7 +437,7 @@ impl State {
         out.open = first.open.clone();
         out.open.retain(|x, open| rest.iter().all(|s| s.open.get(x) == Some(open)));
         // Where the flag has the other value, everything holds "if it has this one".
-        let mut maybe: BTreeSet<(LocalId, bool, Terms)> =
+        let mut maybe: BTreeSet<(LocalId, bool, Arc<Terms>)> =
             states.iter().flat_map(|s| s.when.keys().cloned()).collect();
         for (flag, value) in states.iter().flat_map(|s| &s.known) {
             if let Some(other) = states.iter().find(|o| o.known.get(flag) != Some(value)) {
@@ -1046,6 +1050,10 @@ pub struct Facts<'a> {
     start: State,
     /// What is left of `MAX_WORK`.
     work: Cell<usize>,
+    /// Steps that led to a goal at some point, for `Prover::search`.
+    pub(super) found: RefCell<BTreeMap<(Terms, i128), Vec<Step>>>,
+    /// True if products, or all facts, were given up because of `MAX_WORK`.
+    gave_up: bool,
 }
 
 impl<'a> Facts<'a> {
@@ -1067,6 +1075,8 @@ impl<'a> Facts<'a> {
             start: State::default(),
             // Checking what is known looks at each block once.
             work: Cell::new(if trust { MAX_WORK } else { usize::MAX }),
+            found: RefCell::default(),
+            gave_up: false,
         };
         facts.find_used(body);
         let mut assigned = vec![false; body.locals.len()];
@@ -1098,6 +1108,7 @@ impl<'a> Facts<'a> {
             Some(known) if trust || facts.holds(body, cfg, known) => facts.entry = known.clone(),
             _ => {
                 if !facts.solve(body, cfg) {
+                    facts.gave_up = true;
                     facts.roots = Roots::default();
                     facts.sums.clear();
                     facts.start.facts.retain(|terms, _| is_simple(terms));
@@ -1120,6 +1131,11 @@ impl<'a> Facts<'a> {
     /// True if the body takes more than it may. Nothing more is proven then.
     pub(super) fn is_exhausted(&self) -> bool {
         self.work.get() == 0
+    }
+
+    /// True if something at a point with this state may be unproven only because of the limits.
+    pub(super) fn hit_limit(&self, state: &State) -> bool {
+        self.gave_up || self.is_exhausted() || state.facts.len() >= MAX_FACTS
     }
 
     /// Everything that is known at the start of the blocks, for `MirBody::known`.
@@ -1248,7 +1264,7 @@ impl<'a> Facts<'a> {
             self.enter_kernel(body, block, kernel, &from, &mut state)?;
         }
         let outer = |state: &State| -> BTreeSet<LocalId> {
-            state.facts.keys().flatten().flat_map(|(t, _)| t.roots()).filter(|id| id.0 < first).collect()
+            state.facts.keys().flat_map(|terms| terms.iter()).flat_map(|(t, _)| t.roots()).filter(|id| id.0 < first).collect()
         };
         // A product may come back with the root of a local that is gone.
         for _ in 0..3 {
@@ -1258,7 +1274,7 @@ impl<'a> Facts<'a> {
         // A kernel that does not multiply needs a product only between a bound above and one below.
         while !multiplies(kernel) {
             let has_upper: BTreeSet<Term> =
-                state.facts.keys().flatten().filter(|(_, factor)| *factor > 0).map(|(t, _)| t.clone()).collect();
+                state.facts.keys().flat_map(|terms| terms.iter()).filter(|(_, factor)| *factor > 0).map(|(t, _)| t.clone()).collect();
             let old = state.facts.len();
             state.facts.retain(|terms, _| {
                 !terms.iter().any(|(t, factor)| matches!(t, Term::Product(..)) && *factor < 0 && !has_upper.contains(t))
@@ -1269,7 +1285,7 @@ impl<'a> Facts<'a> {
         }
         let mut out = State::default();
         for (terms, (max, _)) in state.facts {
-            let own = terms.into_iter().map(|(mut t, factor)| {
+            let own = terms.to_vec().into_iter().map(|(mut t, factor)| {
                 t.for_each_local(&mut |id| id.0 -= first);
                 (t, factor)
             });
@@ -2287,7 +2303,7 @@ impl<'a> Facts<'a> {
                 Term::Product(..) | Term::Local(_) | Term::Signed(_) => false,
             };
             let inside: BTreeSet<Term> =
-                state.facts.keys().flatten().map(|(t, _)| t).filter(is_inside).cloned().collect();
+                state.facts.keys().flat_map(|terms| terms.iter()).map(|(t, _)| t).filter(is_inside).cloned().collect();
             for y in inside {
                 let moved = |c: &Container| {
                     let rest = &c.fields[from.fields.len()..];
@@ -2700,7 +2716,7 @@ impl<'a> Facts<'a> {
     fn flag(&self, flag: LocalId, rv: &Rvalue, block: usize, state: &mut State) {
         let learn = |value: bool, fact: Fact, source: Because, state: &mut State| {
             if !fact.terms.is_empty() {
-                state.when.insert((flag, value, fact.terms), (fact.max, source));
+                state.when.insert((flag, value, Arc::new(fact.terms)), (fact.max, source));
             }
         };
         // `flag` is `now` only if `op` is `if_is`.
@@ -2710,7 +2726,7 @@ impl<'a> Facts<'a> {
             };
             let same: Vec<_> = (state.when.iter())
                 .filter(|((f, v, _), _)| *f == from && *v == if_is)
-                .map(|((_, _, terms), (max, source))| (Fact { terms: terms.clone(), max: *max }, source.clone()))
+                .map(|((_, _, terms), (max, source))| (Fact { terms: terms.to_vec(), max: *max }, source.clone()))
                 .collect();
             for (fact, source) in same {
                 learn(now, fact, source, state);
@@ -2887,7 +2903,7 @@ impl<'a> Facts<'a> {
                 && let Some((len, true)) = self.locals.measured(callee, args).filter(|(t, _)| self.follows(t))
             {
                 for (is_empty, fact) in [(true, Fact::new([(len.clone(), 1)], 0)), (false, Fact::new([(len, -1)], -1))] {
-                    state.when.insert((d.local, is_empty, fact.terms), (fact.max, Because::Flag(Vec::new())));
+                    state.when.insert((d.local, is_empty, Arc::new(fact.terms)), (fact.max, Because::Flag(Vec::new())));
                 }
             }
             if let (MirCallee::Builtin(Builtin::Assert), Some(MirArg::Operand(cond))) = (callee, args.first())
