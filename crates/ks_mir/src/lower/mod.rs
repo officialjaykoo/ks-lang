@@ -14,6 +14,7 @@ use ks_syntax::{BinOp, ParamConv, Span};
 
 use crate::ir::*;
 use crate::passes::alias;
+use crate::passes::unproven::UnprovenAccess;
 use crate::passes::versioning::ForLoop;
 use crate::passes::{bounds, Cx};
 
@@ -132,10 +133,28 @@ pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, MirError> {
 /// Lowers one function. `lower_module` does what needs all of them: `exclusive_lists`, and the
 /// bounds checks, which depend on the constants of `par for` kernels.
 pub fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<MirBody, MirLowerError> {
+    lower_with(hir, fn_id, true)
+}
+
+/// The accesses that need a runtime check, before loops are copied to get rid of some. Lowers the
+/// program once more, so that a normal run pays nothing for it.
+pub fn unproven_accesses(hir: &HirModule) -> Result<Vec<UnprovenAccess>, MirLowerError> {
+    let mut bodies = (0..hir.functions.len()).map(|f| lower_with(hir, f, false)).collect::<Result<Vec<MirBody>, _>>()?;
+    crate::passes::par::spread_constant_captures(&mut bodies);
+    let mut out = Vec::new();
+    bodies.iter().for_each(|b| crate::passes::unproven::unproven_accesses(hir, b, &mut out));
+    Ok(out)
+}
+
+/// `copy_loops`: whether nests get a copy without checks.
+fn lower_with(hir: &HirModule, fn_id: usize, copy_loops: bool) -> Result<MirBody, MirLowerError> {
     let f = &hir.functions[fn_id];
     let mut builder = MirBuilder::new(hir, fn_id, f);
     builder.lower_body(f)?;
-    let loops = std::mem::take(&mut builder.for_loops);
+    let mut loops = std::mem::take(&mut builder.for_loops);
+    if !copy_loops {
+        loops.clear();
+    }
     let mut body = builder.finish();
     crate::passes::run_passes(&mut body, &loops, Cx::new(hir));
     Ok(body)

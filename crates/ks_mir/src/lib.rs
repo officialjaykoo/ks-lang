@@ -17,8 +17,9 @@ pub use ks_sema::{
     HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, LangItem, MvTarget,
     RcAccessKind, SimdOp, Ty, TyTables,
 };
-pub use lower::{lower_and_verify, lower_fn, lower_module, MirError, MirLowerError};
+pub use lower::{lower_and_verify, lower_fn, lower_module, unproven_accesses, MirError, MirLowerError};
 pub use passes::alias::list_elems_reach;
+pub use passes::unproven::UnprovenAccess;
 pub use pretty::{format_mir_body, format_mir_module};
 pub use verify::{verify_body, verify_module, VerifyError};
 

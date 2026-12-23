@@ -244,7 +244,7 @@ fn format_operand(out: &mut String, op: &Operand, mir: &MirModule) {
     }
 }
 
-fn binop_str(op: BinOp) -> &'static str {
+pub(crate) fn binop_str(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
         BinOp::Sub => "-",

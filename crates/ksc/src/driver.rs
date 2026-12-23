@@ -4,7 +4,7 @@ use std::process::Command;
 
 use crate::diag::{
     emit_diagnostic, emit_mir_error, emit_module_error, format_diagnostic_json, print_time_report,
-    print_why_slow_report, ErrorFormat,
+    print_unproven, print_why_slow_report, ErrorFormat,
 };
 use crate::link::{link, LinkOpts};
 
@@ -533,6 +533,8 @@ pub(crate) fn test_cmd(args: &[String]) -> Result<(), String> {
 pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut emit_mir = false;
+    // With `Some(true)` the standard library too.
+    let mut unproven = None;
     let mut error_format = ErrorFormat::Human;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -541,6 +543,8 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
                 let _ = it.next().ok_or("`-L` needs a directory")?;
             }
             "--emit-mir" => emit_mir = true,
+            "--unproven" => unproven = Some(false),
+            "--unproven=all" => unproven = Some(true),
             "--error-format" => {
                 let v = it.next().ok_or("`--error-format` needs `human` or `json`")?;
                 error_format = ErrorFormat::parse(v)?;
@@ -603,6 +607,10 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
                 if emit_mir {
                     print!("{}", ks_mir::format_mir_module(&mir));
                 }
+            }
+            if let Some(all) = unproven {
+                let list = ks_mir::unproven_accesses(&hir).map_err(|e| emit_mir_error(error_format, &file_sources, e.into()))?;
+                print_unproven(error_format, &file_sources, &hir, &list, all);
             }
             Ok(())
         }

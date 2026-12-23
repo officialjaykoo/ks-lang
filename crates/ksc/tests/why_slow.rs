@@ -699,3 +699,73 @@ fn main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Runs `ksc check` with `flags` on a program and returns what it prints.
+fn check_unproven(name: &str, src: &str, flags: &[&str]) -> String {
+    let dir = std::env::temp_dir().join(format!("ksc_unproven_{}_{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let file = dir.join("main.ks");
+    std::fs::write(&file, src).expect("write main.ks");
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").args(flags).arg(&file).output().expect("run ksc check");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(out.status.success(), "ksc check failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).expect("UTF-8")
+}
+
+#[test]
+fn unproven_accesses_are_listed_with_what_is_missing() {
+    let src = "\
+fn at(xs: List[i64], i: usize) -> i64 { xs[i] }
+fn sum(xs: List[f64], n: usize, m: usize) -> f64 {
+    var s = 0.0
+    for i in 0..n {
+        for j in 0..m {
+            s += xs[i * m + j]
+        }
+    }
+    s
+}
+fn part(xs: Slice[i64], a: usize) -> usize { xs[a..].len() }
+fn lanes(xs: Slice[f64], i: usize) -> f64 { Simd[f64, 4].load(xs, i).sum() }
+fn deep(rows: List[List[i64]], i: usize) -> i64 { if i < rows.len() { rows[i][0] } else { 0 } }
+fn main() {
+    let _ = at(List[i64].filled(3, 1), 1)
+    let _ = sum(List[f64].filled(6, 1.0), 2, 3)
+    let _ = part(List[i64].filled(3, 1).as_slice(), 1)
+    let _ = lanes(List[f64].filled(4, 1.0).as_slice(), 0)
+    let _ = deep(List[List[i64]].new(), 0)
+}
+";
+    let text = check_unproven("listed", src, &["--unproven"]);
+    let lines: Vec<&str> = text.lines().collect();
+    let expected = [
+        (1, "index: cannot prove `i < xs.len()`"),
+        // A copy of the loop has no check, but only if a guard passes.
+        (6, "index: cannot prove `(i * m) + j < xs.len()`"),
+        (11, "slice: cannot prove `a <= xs.len()`"),
+        (12, "simd: cannot prove `i + 4 <= xs.len()`"),
+        (13, "index: cannot prove `0 < rows[i].len()`  (the lengths of elements are not followed)"),
+    ];
+    for (line, what) in expected {
+        let is_it = |l: &&str| l.contains(&format!("main.ks:{line}:")) && l.ends_with(what);
+        assert!(lines.iter().any(|l| is_it(&l)), "line {line}, {what} is not in:\n{text}");
+    }
+    assert_eq!(lines.len(), expected.len() + 1, "{text}");
+    assert_eq!(lines.last(), Some(&"runtime checks left: 5"));
+
+    let json = check_unproven("json", src, &["--unproven", "--error-format=json"]);
+    assert_eq!(json.lines().count(), 5, "{json}");
+    assert!(json.contains(r#""line":1,"col":"#) && json.contains(r#""kind":"index","missing":"i < xs.len()","note":null}"#), "{json}");
+}
+
+#[test]
+fn proven_accesses_are_not_listed() {
+    let src = "\
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn main() {
+    let xs = List[i64].filled(3, 1)
+    for i in 0..xs.len() { let _ = at(xs, i) + xs[i] }
+}
+";
+    assert_eq!(check_unproven("proven", src, &["--unproven"]), "runtime checks left: 0\n");
+}

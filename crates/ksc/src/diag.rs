@@ -301,3 +301,45 @@ pub(crate) fn print_why_slow_report(input: &Path, remarks: &[ks_codegen::OptRema
         }
     }
 }
+
+/// Lists the accesses that need a runtime check, one per line, on stdout. Without `all` only those
+/// outside of the standard library.
+pub(crate) fn print_unproven(
+    error_format: ErrorFormat,
+    file_sources: &[(String, String)],
+    hir: &ks_sema::HirModule,
+    list: &[ks_mir::UnprovenAccess],
+    all: bool,
+) {
+    use ks_syntax::json_escape;
+    let mut lines = std::collections::BTreeSet::new();
+    for u in list {
+        let f = &hir.functions[u.fn_id];
+        let (path, src, span) = match f.mod_idx.and_then(|i| file_sources.get(i)) {
+            Some((path, src)) => (path.as_str(), src.as_str(), u.span),
+            None => match resolve_prelude_span(u.span) {
+                Some(found) if all => found,
+                _ => continue,
+            },
+        };
+        let (line, col) = offset_to_line_col(src, span.start);
+        // Instances of a generic function have the same accesses.
+        lines.insert((path, line, col, u.kind, u.missing.as_str(), u.note));
+    }
+    for (path, line, col, kind, missing, note) in &lines {
+        if error_format == ErrorFormat::Json {
+            let note = note.map_or("null".into(), json_escape);
+            println!(
+                "{{\"file\":{},\"line\":{line},\"col\":{col},\"kind\":\"{kind}\",\"missing\":{},\"note\":{note}}}",
+                json_escape(path),
+                json_escape(missing)
+            );
+        } else {
+            let note = note.map_or(String::new(), |n| format!("  ({n})"));
+            println!("{path}:{line}:{col}: {kind}: cannot prove `{missing}`{note}");
+        }
+    }
+    if error_format == ErrorFormat::Human {
+        println!("runtime checks left: {}", lines.len());
+    }
+}

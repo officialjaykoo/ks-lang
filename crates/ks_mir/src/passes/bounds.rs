@@ -89,7 +89,7 @@ fn unchecked(s: &mut StatementKind) -> Option<&mut Option<Why>> {
     }
 }
 
-fn why_unchecked(s: &StatementKind) -> Option<Option<Why>> {
+pub(super) fn why_unchecked(s: &StatementKind) -> Option<Option<Why>> {
     match s {
         StatementKind::Assign(_, Rvalue::Slice { unchecked, .. } | Rvalue::SimdLoad { unchecked, .. })
         | StatementKind::SimdStore { unchecked, .. } => Some(*unchecked),
@@ -99,7 +99,7 @@ fn why_unchecked(s: &StatementKind) -> Option<Option<Why>> {
 
 /// Calls `f` for each range and vector access that can run: its block and statement, what has to
 /// hold, and what does.
-fn for_each_range(
+pub(super) fn for_each_range(
     body: &MirBody,
     facts: &Facts<'_>,
     f: &mut dyn FnMut((usize, usize), Vec<Option<Fact>>, &State),

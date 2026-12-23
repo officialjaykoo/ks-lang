@@ -1,7 +1,7 @@
 //! MIR analysis and transformation passes.
 //!
 //! Hosts the bounds checks that are not needed (`bounds`), from what is known about indices and
-//! lengths (`facts`) and in copies of loop nests (`versioning`),
+//! lengths (`facts`) and in copies of loop nests (`versioning`), the list of the others (`unproven`),
 //! memory facts for optimizations (`alias`), array accesses of `@soa` elements (`soa`), constant
 //! captures of `par for` (`par`), direct state-machine jump threading (`state_machine`), and serves as the
 //! extension point for future CFG/copy/async passes.
@@ -13,6 +13,7 @@ pub mod facts;
 pub mod par;
 pub mod soa;
 pub mod state_machine;
+pub mod unproven;
 pub mod versioning;
 
 use std::collections::{HashMap, HashSet};
