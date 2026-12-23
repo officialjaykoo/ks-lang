@@ -135,6 +135,54 @@ pub(super) fn for_each_range(
     }
 }
 
+/// The divisor of an integer division, unless it is a number that is not 0.
+pub(super) fn divisor(s: &StatementKind) -> Option<&Operand> {
+    match s {
+        StatementKind::Assign(_, Rvalue::BinaryOp { op: BinOp::Div | BinOp::Rem, rhs, .. }) if rhs.ty().is_int() => match rhs {
+            Operand::Const(MirConst::Int { val, .. }) if *val != 0 => None,
+            Operand::Const(MirConst::UInt { val, .. }) if *val != 0 => None,
+            _ => Some(rhs),
+        },
+        _ => None,
+    }
+}
+
+/// What a divisor has to be. One below zero is fine too, but has a check.
+pub(super) fn divisor_goal(by: &Operand, facts: &Facts<'_>) -> Option<Fact> {
+    Some(at_most(&(None, 0), &facts.number(by)?, -1))
+}
+
+fn why_nonzero(s: &StatementKind) -> Option<Why> {
+    match s {
+        StatementKind::Assign(_, Rvalue::BinaryOp { nonzero, .. }) => *nonzero,
+        _ => None,
+    }
+}
+
+fn has_divisor(body: &MirBody, proven: bool) -> bool {
+    let mut all = body.blocks.iter().flat_map(|b| &b.statements);
+    all.any(|s| divisor(&s.kind).is_some() && why_nonzero(&s.kind).is_some() == proven)
+}
+
+/// Calls `f` for each integer division that can run: its block and statement, the goal, and what
+/// holds there.
+pub(super) fn for_each_division(
+    body: &MirBody,
+    facts: &Facts<'_>,
+    f: &mut dyn FnMut((usize, usize), Option<Fact>, &State),
+) {
+    for (b, block) in body.blocks.iter().enumerate() {
+        let Some(last) = block.statements.iter().rposition(|s| divisor(&s.kind).is_some()) else { continue };
+        let Some(mut state) = facts.at_entry(b).cloned() else { continue };
+        for (at, s) in block.statements[..=last].iter().enumerate() {
+            if let Some(by) = divisor(&s.kind) {
+                f((b, at), divisor_goal(by, facts), &state);
+            }
+            facts.statement(b, &s.kind, &mut state);
+        }
+    }
+}
+
 fn has_range(body: &MirBody, which: fn(Option<Why>) -> bool) -> bool {
     let mut all = body.blocks.iter().flat_map(|b| &b.statements);
     all.any(|s| why_unchecked(&s.kind).is_some_and(which))
@@ -737,7 +785,7 @@ fn prove_calls<'a>(body: &mut MirBody, facts: &Facts<'_>, cx: Cx<'a>) -> Vec<Unp
 
 /// True if there is anything in `body` to prove.
 pub(super) fn has_goals(body: &MirBody, cx: Cx<'_>) -> bool {
-    has_required(body, cx) || has_range(body, |why| why.is_none()) || has_index(body, |e| matches!(e, PlaceElem::Index(_)))
+    has_required(body, cx) || has_range(body, |why| why.is_none()) || has_divisor(body, false) || has_index(body, |e| matches!(e, PlaceElem::Index(_)))
 }
 
 /// Drops the checks that facts prove, and records the proofs. Returns the calls that lack what
@@ -746,7 +794,8 @@ pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
     drop_call_checks(body, cx);
     let has_calls = has_required(body, cx);
     let has_ranges = has_range(body, |why| why.is_none());
-    if !has_calls && !has_ranges && !has_index(body, |e| matches!(e, PlaceElem::Index(_))) {
+    let has_divisors = has_divisor(body, false);
+    if !has_calls && !has_ranges && !has_divisors && !has_index(body, |e| matches!(e, PlaceElem::Index(_))) {
         return Vec::new();
     }
     let cfg = Cfg::new(body);
@@ -780,6 +829,15 @@ pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
             }
         });
     }
+    let mut divisors = Vec::new();
+    if has_divisors {
+        for_each_division(body, &facts, &mut |at, goal, state| {
+            let Some(goal) = goal else { return };
+            if let Some(steps) = (Prover { facts: &facts, state, extra: Vec::new() }).prove(&goal) {
+                divisors.push((at, Proof { goal, steps }));
+            }
+        });
+    }
     let unproven = if has_calls { prove_calls(body, &facts, cx) } else { Vec::new() };
     let mut proofs = proofs.into_iter();
     for (b, block) in body.blocks.iter_mut().enumerate() {
@@ -804,6 +862,12 @@ pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
         if why.is_none() {
             *why = Some(Why::Proof(body.proofs.len()));
             body.proofs.extend(proofs);
+        }
+    }
+    for ((b, at), proof) in divisors {
+        if let StatementKind::Assign(_, Rvalue::BinaryOp { nonzero: why @ None, .. }) = &mut body.blocks[b].statements[at].kind {
+            *why = Some(Why::Proof(body.proofs.len()));
+            body.proofs.push(proof);
         }
     }
     body.known = Some(facts.known());
@@ -979,7 +1043,8 @@ pub fn check(body: &MirBody, functions: &[MirFn], cx: Cx<'_>, around: &mut Aroun
     let relies = |k: usize| !functions[k].body.given.is_empty();
     let has_kernels = starts(body, cx.tables).any(|(_, k)| relies(k));
     let has_indices = has_index(body, |e| matches!(e, PlaceElem::IndexUnchecked(_, Why::Proof(_))));
-    if !has_calls && !has_ranges && !has_kernels && !has_indices {
+    let has_divisors = has_divisor(body, true);
+    if !has_calls && !has_ranges && !has_kernels && !has_indices && !has_divisors {
         return errors;
     }
     let cfg = Cfg::new(body);
@@ -1010,6 +1075,18 @@ pub fn check(body: &MirBody, functions: &[MirFn], cx: Cx<'_>, around: &mut Aroun
                 if let Some(e) = error {
                     errors.push((BasicBlockId(b as u32), format!("range: proof {id} {e}")));
                 }
+            }
+        });
+    }
+    if has_divisors {
+        for_each_division(body, &facts, &mut |(b, at), goal, state| {
+            let Some(Why::Proof(id)) = why_nonzero(&body.blocks[b].statements[at].kind) else { return };
+            let error = match body.proofs.get(id) {
+                Some(proof) => wrong(proof, goal, &facts, state, &|_| false),
+                None => Some("does not exist".into()),
+            };
+            if let Some(e) = error {
+                errors.push((BasicBlockId(b as u32), format!("divisor: proof {id} {e}")));
             }
         });
     }

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use ks_sema::{Builtin, HirFact, LangItem, LenEffect, Ty, TyTables};
 use ks_syntax::{BinOp, ParamConv, UnaryOp};
 
-use super::bounds::{goal, has_len, range_goals, Prover};
+use super::bounds::{divisor, divisor_goal, goal, has_len, range_goals, Prover};
 use super::cfg::Cfg;
 use super::soa::type_after;
 use super::{par, Cx};
@@ -1373,6 +1373,7 @@ impl<'a> Facts<'a> {
                     StatementKind::Assign(_, Rvalue::SimdLoad { idx, .. }) | StatementKind::SimdStore { idx, .. } => {
                         vec![idx]
                     }
+                    s if divisor(s).is_some_and(|by| matches!(by.ty(), Ty::Usize | Ty::U64 | Ty::I64)) => divisor(s).into_iter().collect(),
                     StatementKind::Assign(_, Rvalue::Aggregate { kind: AggregateKind::Struct(_) | AggregateKind::Closure(_), operands, .. }) => {
                         operands.iter().filter(|op| *op.ty() == Ty::Usize).collect()
                     }
@@ -2206,6 +2207,12 @@ impl<'a> Facts<'a> {
         for goal in range_goals(s, self).into_iter().flatten().flatten().filter(|g| !g.terms.is_empty()) {
             state.learn(goal, Source::Index(BasicBlockId(block as u32)));
             self.settle(block, state);
+        }
+        // A signed divisor may still be below zero.
+        if let Some(goal) = divisor(s).filter(|by| *by.ty() != Ty::I64).and_then(|by| divisor_goal(by, self))
+            && !goal.terms.is_empty()
+        {
+            state.learn(goal, Source::Index(BasicBlockId(block as u32)));
         }
         let next = self.next_value(block, s, state);
         self.locals.statement_changes(s, &mut |c| self.forget(&c, state));

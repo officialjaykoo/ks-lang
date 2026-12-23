@@ -1,13 +1,14 @@
 use inkwell::values::{ArrayValue, BasicValue, BasicValueEnum, FunctionValue, PointerValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
-use ks_mir::{AggregateKind, MirBody, MirConst, MirSliceBase, Operand, PlaceElem, Rvalue};
+use ks_mir::{AggregateKind, MirBody, MirConst, MirSliceBase, Operand, PlaceElem, Rvalue, Why};
 use ks_mir::Ty;
 use ks_syntax::{BinOp, UnaryOp};
 
 use crate::CodegenError;
 
 use super::proofs::Frame;
+use crate::lower::simd::Divisor;
 use super::{b_err, mir_operand_ty, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
@@ -170,6 +171,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 lhs,
                 rhs,
                 relaxed,
+                nonzero,
             } => {
                 let lhs_ty = mir_operand_ty(lhs).clone();
                 let rhs_ty = mir_operand_ty(rhs).clone();
@@ -208,21 +210,36 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     let li = l.into_int_value();
                     let ri = r.into_int_value();
                     let unsigned = lhs_ty.is_unsigned_int() || lhs_ty == Ty::Char;
+                    let mut by = Divisor { val: ri.into(), is_minus_one: None };
+                    if matches!(op, BinOp::Div | BinOp::Rem) {
+                        let is_proven = nonzero.is_some();
+                        if !is_proven || self.checks_proof(*nonzero) {
+                            let claim = nonzero.and_then(|why| match why {
+                                Why::Proof(id) => Some(format!("proof {id}: the divisor is 0")),
+                                _ => None,
+                            });
+                            self.claiming(claim, |l| l.emit_divisor_check(ri.into()))?;
+                            self.check_proofs(*nonzero, 1, Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val })?;
+                        }
+                        // A proven divisor is above zero.
+                        if !unsigned && !is_proven {
+                            by = self.emit_safe_divisor(ri.into())?;
+                        }
+                    }
                     match op {
                         BinOp::Add => self.builder.build_int_add(li, ri, "add").map_err(b_err)?.into(),
                         BinOp::Sub => self.builder.build_int_sub(li, ri, "sub").map_err(b_err)?.into(),
                         BinOp::Mul => self.builder.build_int_mul(li, ri, "mul").map_err(b_err)?.into(),
                         BinOp::Div => if unsigned {
-                            self.builder.build_int_unsigned_div(li, ri, "udiv")
+                            self.builder.build_int_unsigned_div(li, ri, "udiv").map_err(b_err)?.into()
                         } else {
-                            self.builder.build_int_signed_div(li, ri, "sdiv")
-                        }
-                        .map_err(b_err)?
-                        .into(),
+                            let quotient = self.builder.build_int_signed_div(li, by.val.into_int_value(), "sdiv").map_err(b_err)?;
+                            self.emit_quotient(li.into(), quotient.into(), &by)?
+                        },
                         BinOp::Rem => if unsigned {
                             self.builder.build_int_unsigned_rem(li, ri, "urem")
                         } else {
-                            self.builder.build_int_signed_rem(li, ri, "srem")
+                            self.builder.build_int_signed_rem(li, by.val.into_int_value(), "srem")
                         }
                         .map_err(b_err)?
                         .into(),

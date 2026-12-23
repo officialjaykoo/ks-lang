@@ -10,6 +10,13 @@ use crate::CodegenError;
 
 use super::{b_err, Lowerer};
 
+/// What an integer division divides by, so that LLVM defines it.
+pub(in crate::lower) struct Divisor<'ctx> {
+    pub(in crate::lower) val: BasicValueEnum<'ctx>,
+    /// Where the divisor of the program is -1, for one that may be.
+    pub(in crate::lower) is_minus_one: Option<BasicValueEnum<'ctx>>,
+}
+
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(in crate::lower) fn vec_type_for(&self, ty: &Ty, w: u32) -> VectorType<'ctx> {
         match self.lower_ty(ty) {
@@ -182,6 +189,77 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
 
+    /// Stops the program if `by`, a number or a vector, is or has a 0: a division by it is undefined
+    /// in LLVM.
+    pub(in crate::lower) fn emit_divisor_check(&mut self, by: BasicValueEnum<'ctx>) -> Result<(), CodegenError> {
+        let is_zero = match by {
+            BasicValueEnum::VectorValue(v) => {
+                let zero = v.get_type().const_zero();
+                let lanes = self.builder.build_int_compare(IntPredicate::EQ, v, zero, "div.zero").map_err(b_err)?;
+                let lane_count = std::num::NonZero::new(v.get_type().get_size()).expect("a vector has lanes");
+                let bits = self.ctx.custom_width_int_type(lane_count).map_err(|e| CodegenError(e.to_string()))?;
+                let bits = self.builder.build_bit_cast(lanes, bits, "div.zeros").map_err(b_err)?.into_int_value();
+                self.builder.build_int_compare(IntPredicate::NE, bits, bits.get_type().const_zero(), "div.any").map_err(b_err)?
+            }
+            _ => {
+                let v = by.into_int_value();
+                self.builder.build_int_compare(IntPredicate::EQ, v, v.get_type().const_zero(), "div.zero").map_err(b_err)?
+            }
+        };
+        if is_zero.get_zero_extended_constant() == Some(0) {
+            return Ok(());
+        }
+        let fn_val = self.builder.get_insert_block().and_then(|b| b.get_parent()).expect("a block in a function");
+        let ok_bb = self.ctx.append_basic_block(fn_val, "div.ok");
+        let zero_bb = self.ctx.append_basic_block(fn_val, "div.by0");
+        let br = self.builder.build_conditional_branch(is_zero, zero_bb, ok_bb).map_err(b_err)?;
+        self.attach_branch_weights(br, 1, 2000);
+        self.builder.position_at_end(zero_bb);
+        self.emit_flush_and_trap()?;
+        self.builder.position_at_end(ok_bb);
+        Ok(())
+    }
+
+    /// `by` with 1 for -1. The least number divided by -1 is undefined in LLVM, and wraps here, as
+    /// `-x` does.
+    pub(in crate::lower) fn emit_safe_divisor(&mut self, by: BasicValueEnum<'ctx>) -> Result<Divisor<'ctx>, CodegenError> {
+        if let BasicValueEnum::VectorValue(v) = by {
+            let elem = v.get_type().get_element_type().into_int_type();
+            let splat = |n| VectorType::const_vector(&vec![n; v.get_type().get_size() as usize]);
+            let (one, minus_one) = (splat(elem.const_int(1, false)), splat(elem.const_all_ones()));
+            let is = self.builder.build_int_compare(IntPredicate::EQ, v, minus_one, "div.neg1").map_err(b_err)?;
+            let val = self.builder.build_select(is, one, v, "div.by").map_err(b_err)?;
+            return Ok(Divisor { val, is_minus_one: Some(is.into()) });
+        }
+        let v = by.into_int_value();
+        if v.get_sign_extended_constant().is_some_and(|n| n != -1) {
+            return Ok(Divisor { val: by, is_minus_one: None });
+        }
+        let is = self.builder.build_int_compare(IntPredicate::EQ, v, v.get_type().const_all_ones(), "div.neg1").map_err(b_err)?;
+        let val = self.builder.build_select(is, v.get_type().const_int(1, false), v, "div.by").map_err(b_err)?;
+        Ok(Divisor { val, is_minus_one: Some(is.into()) })
+    }
+
+    /// The quotient of `x` and what `by` was made of, where `quotient` is the one with `by`.
+    pub(in crate::lower) fn emit_quotient(
+        &mut self,
+        x: BasicValueEnum<'ctx>,
+        quotient: BasicValueEnum<'ctx>,
+        by: &Divisor<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        match (by.is_minus_one, x) {
+            (None, _) => Ok(quotient),
+            (Some(is), BasicValueEnum::VectorValue(x)) => {
+                let neg = self.builder.build_int_neg(x, "div.neg").map_err(b_err)?;
+                self.builder.build_select(is.into_vector_value(), neg, quotient.into_vector_value(), "div.q").map_err(b_err)
+            }
+            (Some(is), x) => {
+                let neg = self.builder.build_int_neg(x.into_int_value(), "div.neg").map_err(b_err)?;
+                self.builder.build_select(is.into_int_value(), neg, quotient.into_int_value(), "div.q").map_err(b_err)
+            }
+        }
+    }
+
     pub(in crate::lower) fn emit_simd_binary_val(
         &mut self,
         op: BinOp,
@@ -298,6 +376,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         }
                     } else {
                         let unsigned = elem.is_unsigned_int();
+                        let mut by = Divisor { val: rv.into(), is_minus_one: None };
+                        if matches!(op, BinOp::Div | BinOp::Rem) {
+                            self.emit_divisor_check(rv.into())?;
+                            if !unsigned {
+                                by = self.emit_safe_divisor(rv.into())?;
+                            }
+                        }
                         match op {
                             BinOp::Add => self.builder.build_int_add(lv, rv, "simd.add").map_err(b_err)?,
                             BinOp::Sub => self.builder.build_int_sub(lv, rv, "simd.sub").map_err(b_err)?,
@@ -305,11 +390,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             BinOp::Div if unsigned => {
                                 self.builder.build_int_unsigned_div(lv, rv, "simd.udiv").map_err(b_err)?
                             }
-                            BinOp::Div => self.builder.build_int_signed_div(lv, rv, "simd.sdiv").map_err(b_err)?,
+                            BinOp::Div => {
+                                let by_lanes = by.val.into_vector_value();
+                                let quotient = self.builder.build_int_signed_div(lv, by_lanes, "simd.sdiv").map_err(b_err)?;
+                                self.emit_quotient(lv.into(), quotient.into(), &by)?.into_vector_value()
+                            }
                             BinOp::Rem if unsigned => {
                                 self.builder.build_int_unsigned_rem(lv, rv, "simd.urem").map_err(b_err)?
                             }
-                            BinOp::Rem => self.builder.build_int_signed_rem(lv, rv, "simd.srem").map_err(b_err)?,
+                            BinOp::Rem => self.builder.build_int_signed_rem(lv, by.val.into_vector_value(), "simd.srem").map_err(b_err)?,
                             BinOp::BitAnd => self.builder.build_and(lv, rv, "simd.band").map_err(b_err)?,
                             BinOp::BitOr => self.builder.build_or(lv, rv, "simd.bor").map_err(b_err)?,
                             BinOp::BitXor => self.builder.build_xor(lv, rv, "simd.bxor").map_err(b_err)?,

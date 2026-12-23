@@ -355,6 +355,8 @@ pub enum Rvalue {
         lhs: Operand,
         rhs: Operand,
         relaxed: bool,
+        /// Why an integer division has no check that `rhs` is not 0. It is above 0 then.
+        nonzero: Option<Why>,
     },
     UnaryOp {
         op: UnaryOp,

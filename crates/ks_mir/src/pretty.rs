@@ -289,6 +289,7 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
                     lhs,
                     rhs,
                     relaxed,
+                    nonzero,
                 } => {
                     if *relaxed {
                         out.push_str("@fast_math ");
@@ -298,6 +299,9 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
                     out.push_str(", ");
                     format_operand(out, rhs, mir);
                     out.push(')');
+                    if let Some(why) = nonzero {
+                        let _ = write!(out, " unchecked({why})");
+                    }
                 }
                 Rvalue::UnaryOp {
                     op,

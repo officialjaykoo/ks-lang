@@ -558,7 +558,7 @@ impl<'a> MirBuilder<'a> {
 
     fn binary(&mut self, op: BinOp, lhs: Operand, rhs: Operand, ty: Ty, span: Span) -> Operand {
         let relaxed = self.in_relaxed;
-        self.temp(ty, Rvalue::BinaryOp { op, lhs, rhs, relaxed }, span)
+        self.temp(ty, Rvalue::BinaryOp { op, lhs, rhs, relaxed, nonzero: None }, span)
     }
 
     fn select(&mut self, cond: Operand, on_true: Operand, on_false: Operand, span: Span) -> Operand {

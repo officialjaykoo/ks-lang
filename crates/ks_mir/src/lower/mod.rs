@@ -85,7 +85,8 @@ fn unproven_error(hir: &HirModule, u: &UnprovenAccess) -> ModuleError {
 /// The errors for `list`, in the order of the program. Without `accesses`, only for calls that
 /// nothing checks. Instances of a generic function have the same ones.
 pub fn unproven_errors(hir: &HirModule, list: &[UnprovenAccess], accesses: bool) -> Vec<ModuleError> {
-    let wrong = |u: &&UnprovenAccess| !u.is_meant && (accesses || u.kind == "requires");
+    // A division that nothing proves has a check, and is no error yet.
+    let wrong = |u: &&UnprovenAccess| !u.is_meant && u.kind != "divide" && (accesses || u.kind == "requires");
     let mut found: Vec<&UnprovenAccess> = list.iter().filter(wrong).collect();
     let place = |u: &UnprovenAccess| (hir.functions[u.fn_id].mod_idx, u.span.start, u.span.end);
     found.sort_by_key(|u| place(u));
@@ -114,7 +115,7 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
         }
         version_loops(body, &loops[body.fn_id], cx);
         match bounds::drop_checks(body, cx).first() {
-            Some(call) if unproven.len() == before => {
+            Some(call) if unproven[before..].iter().all(|u| u.kind == "divide") => {
                 Err(MirError::Internal(format!("`{}`: nothing proves `{}` for a call", body.name, call.requires.text)))
             }
             _ => Ok(()),
@@ -589,6 +590,7 @@ impl<'a> MirBuilder<'a> {
                     lhs: Operand::Copy(tag_place),
                     rhs: Operand::Const(MirConst::Int { val: 1, ty: Ty::I32 }),
                     relaxed: false,
+                    nonzero: None,
                 },
             ),
             span,

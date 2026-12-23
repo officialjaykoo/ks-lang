@@ -9,7 +9,7 @@ use std::sync::Arc;
 use ks_sema::{HirModule, LangItem, LenEffect, Ty};
 use ks_syntax::{BinOp, Span};
 
-use super::bounds::{for_each_call, for_each_call_check, has_required, for_each_index, for_each_range, goal, why_unchecked, Prover};
+use super::bounds::{divisor, divisor_goal, for_each_division, for_each_call, for_each_call_check, has_required, for_each_index, for_each_range, goal, why_unchecked, Prover};
 use super::cfg::Cfg;
 use super::facts::{whole_local, Facts, State};
 use super::soa::type_after;
@@ -37,7 +37,7 @@ const NO_NAME: &str = "(..)";
 pub struct UnprovenAccess {
     pub fn_id: usize,
     pub span: Span,
-    /// `index`, `slice`, `simd`, `call` for a call that checks, or `requires` for one that does not.
+    /// `index`, `slice`, `simd`, `divide`, `call` for a call that checks, or `requires` for one that does not.
     pub kind: &'static str,
     /// What no facts prove.
     pub missing: String,
@@ -384,7 +384,8 @@ fn find(
         b.terminator.iter().for_each(|t| t.kind.each_place(&mut look));
     }
     let has_range = body.blocks.iter().flat_map(|b| &b.statements).any(|s| why_unchecked(&s.kind).is_some());
-    if !found && !has_range && body.call_checks.is_empty() && !has_required(body, cx) {
+    let has_divisor = body.blocks.iter().flat_map(|b| &b.statements).any(|s| divisor(&s.kind).is_some());
+    if !found && !has_range && !has_divisor && body.call_checks.is_empty() && !has_required(body, cx) {
         return None;
     }
     let cfg = Cfg::new(body);
@@ -495,6 +496,21 @@ fn find(
             let rewrite = if missing.iter().any(|m| m.contains(".len()")) { names.rewrite(&numbers) } else { None };
             add(s.span, kind, missing.join(" and "), note.or_else(|| limit(state)), names.known(&goals, state), rewrite, None);
         }
+    });
+
+    for_each_division(body, &facts, &mut |(b, at), goal, state| {
+        if goal.as_ref().is_some_and(|goal| facts.prove_all(goal, state)) {
+            return;
+        }
+        let s = &body.blocks[b].statements[at];
+        let by = divisor(&s.kind).expect("a division");
+        let note = match divisor_goal(by, &facts) {
+            None if !matches!(by.ty(), Ty::Usize | Ty::U64 | Ty::I64) => Some("numbers of this type are not followed"),
+            None if whole_local(by).is_some_and(|l| facts.locals.is_shared(l)) => Some("the number may change through a pointer"),
+            None => Some("this number is not followed"),
+            Some(_) => limit(state),
+        };
+        add(s.span, "divide", format!("{} != 0", names.operand(by, 0)), note, names.known(&[goal], state), None, None);
     });
 
     for s in body.blocks.iter().enumerate().filter(|(b, _)| facts.at_entry(*b).is_some()).flat_map(|(_, b)| &b.statements) {

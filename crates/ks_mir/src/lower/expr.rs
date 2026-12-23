@@ -170,6 +170,7 @@ impl<'a> MirBuilder<'a> {
                             lhs: l,
                             rhs: r,
                             relaxed: self.in_relaxed,
+                            nonzero: None,
                         },
                     ),
                     expr.span,
@@ -992,6 +993,7 @@ impl<'a> MirBuilder<'a> {
                         lhs: l,
                         rhs: r,
                         relaxed: false,
+                        nonzero: None,
                     },
                 ),
                 span,
@@ -1203,7 +1205,7 @@ impl<'a> MirBuilder<'a> {
             }
             for (fact, f) in r.facts.iter().enumerate() {
                 let number = |n: i128| Operand::Const(MirConst::UInt { val: n as u128, ty: Ty::Usize });
-                let compare = |op, lhs, rhs| Rvalue::BinaryOp { op, lhs, rhs, relaxed: false };
+                let compare = |op, lhs, rhs| Rvalue::BinaryOp { op, lhs, rhs, relaxed: false, nonzero: None };
                 let condition = match f.comparison() {
                     Some((Some(a), Some(b))) => {
                         let op = if f.max < 0 { BinOp::Lt } else { BinOp::Le };

@@ -248,6 +248,7 @@ impl<'a> MirBuilder<'a> {
                             lhs,
                             rhs,
                             relaxed: self.in_relaxed,
+                            nonzero: None,
                         };
                         self.push_stmt(StatementKind::Assign(dst, rv), target.span);
                     }
@@ -474,6 +475,7 @@ impl<'a> MirBuilder<'a> {
                     lhs: Operand::Copy(var_place.clone()),
                     rhs: end_op,
                     relaxed: false,
+                    nonzero: None,
                 },
             ),
             span,
@@ -519,6 +521,7 @@ impl<'a> MirBuilder<'a> {
                     lhs: Operand::Copy(var_place),
                     rhs: Operand::Const(step),
                     relaxed: false,
+                    nonzero: None,
                 },
             ),
             span,

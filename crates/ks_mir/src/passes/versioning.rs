@@ -287,7 +287,7 @@ impl Emit<'_> {
     }
 
     fn binary(&mut self, op: BinOp, lhs: Operand, rhs: Operand) -> Operand {
-        Operand::Copy(self.temp(Ty::Bool, Rvalue::BinaryOp { op, lhs, rhs, relaxed: false }))
+        Operand::Copy(self.temp(Ty::Bool, Rvalue::BinaryOp { op, lhs, rhs, relaxed: false, nonzero: None }))
     }
 
     fn not(&mut self, operand: Operand) -> Operand {
@@ -357,7 +357,7 @@ impl Emit<'_> {
                 let exact = self.not(wraps);
                 fits = self.binary(BinOp::BitAnd, fits, exact);
             }
-            let both = Rvalue::BinaryOp { op: BinOp::BitAnd, lhs: ok, rhs: fits, relaxed: false };
+            let both = Rvalue::BinaryOp { op: BinOp::BitAnd, lhs: ok, rhs: fits, relaxed: false, nonzero: None };
             let place = self.temp(Ty::Bool, both);
             self.locals[place.local.0 as usize].name = Some("lv.guard".into());
             ok = Operand::Copy(place);

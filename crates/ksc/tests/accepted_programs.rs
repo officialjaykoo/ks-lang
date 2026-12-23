@@ -1,6 +1,7 @@
 //! Correct programs that were once rejected, each group with the wrong programs next to them.
 //!
-//! A case is `=== name | expected`: lines of output joined by `,`, an error code, or `trap`.
+//! A case is `=== name | expected`: lines of output joined by `,`, an error code, `trap`, or
+//! `trap after` those lines. A program that crashes in another way does not write them out.
 
 use std::process::Command;
 
@@ -27,6 +28,8 @@ fn check_cases(cases: &str) {
             !out.status.success() && want.split(" & ").all(|w| stdout.contains(w) || stderr.contains(w))
         } else if want == "trap" {
             !out.status.success() && !stdout.contains("\"code\"") && !stderr.contains("\"code\"")
+        } else if let Some(lines) = want.strip_prefix("trap after ") {
+            !out.status.success() && stdout.lines().collect::<Vec<_>>().join(",") == lines
         } else {
             out.status.success() && stdout.lines().collect::<Vec<_>>().join(",") == want
         };
@@ -5677,4 +5680,319 @@ fn main() {
     BlockingIo.new().println(f"{two(f, f)} {copied(f, f)}")
 }
 "##);
+}
+
+/// A size that wraps, or is above `i64::MAX`, stops the program.
+#[test]
+fn too_large_allocations_trap() {
+    check_cases(
+        r##"
+=== list | trap after start
+fn main() {
+    let io = BlockingIo.new()
+    io.println("start")
+    var xs = List[i64].with_capacity(2305843009213693953usize)
+    for i in 0..100000 { xs.push(i) }
+    var s = 0
+    for x in xs { s += x }
+    io.println(f"{s} {xs.capacity()}")
+}
+=== deque | trap after start
+fn main() {
+    let io = BlockingIo.new()
+    io.println("start")
+    var xs = Deque[i64].with_capacity(2305843009213693953usize)
+    for i in 0..100000 { xs.push_back(i) }
+    io.println(f"{xs.len()}")
+}
+=== grown | trap after start
+fn main() {
+    let io = BlockingIo.new()
+    io.println("start")
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.reserve(2305843009213693952usize)
+    io.println(f"{xs.capacity()}")
+}
+=== map | trap after start
+fn main() {
+    let io = BlockingIo.new()
+    io.println("start")
+    let xs = Map[i64, i64].with_capacity(9223372036854775809usize)
+    io.println(f"{xs.len()}")
+}
+=== channel | trap after start
+fn main() {
+    let io = BlockingIo.new()
+    io.println("start")
+    let c = channel[i64](18446744073709551615usize)
+    io.println("no")
+}
+"##);
+}
+
+/// `retain`, the sorts and the lookups lend their elements: a change through a `Mutex` or an atomic
+/// is there afterwards, and nothing is freed twice.
+#[test]
+fn callbacks_get_the_elements_themselves() {
+    check_cases(
+        r##"
+=== retain Mutex | 51
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[Mutex[String]].new()
+    for i in 0..50 { xs.push(Mutex.new(String.from_str("a long string that must live on the heap, yes"))) }
+    xs.retain(fn(m: Mutex[String]) -> bool {
+        var g = m.lock()
+        g.value_mut() = String.from_str("another long string that lives on the heap, yes yes")
+        true })
+    var n = 0usize
+    { let g = xs[checked 3usize].lock()
+      n = g.value().byte_len() }
+    io.println(f"{n}")
+}
+=== sort_by Mutex | 51
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[Mutex[String]].new()
+    for i in 0..50 { xs.push(Mutex.new(String.from_str("a long string that must live on the heap, yes"))) }
+    xs.sort_by(fn(m: Mutex[String], k: Mutex[String]) -> bool {
+        var g = m.lock()
+        g.value_mut() = String.from_str("another long string that lives on the heap, yes yes")
+        false })
+    var n = 0usize
+    { let g = xs[checked 3usize].lock()
+      n = g.value().byte_len() }
+    io.println(f"{n}")
+}
+=== retain atomic | 10
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[AtomicI64].new()
+    for i in 0..10 { xs.push(AtomicI64.new(0)) }
+    xs.retain(fn(a: AtomicI64) -> bool { let _ = a.fetch_add(1, Ordering.Relaxed)
+        true })
+    var s = 0
+    for a in xs { s += a.load(Ordering.Relaxed) }
+    io.println(f"{s}")
+}
+=== retain drops the others | 5 9
+fn main() {
+    var xs = List[String].new()
+    for i in 0..10 { xs.push(f"{i} is a string on the heap, with some more text".to_string()) }
+    var i = 0
+    xs.retain(fn[&i](s: String) -> bool {
+        i += 1
+        i % 2 == 0 })
+    BlockingIo.new().println(f"{xs.len()} {xs[checked 4usize].as_str()[checked 0usize..1usize]}")
+}
+=== all sorts | true 1,true 1,true 1,true 1
+type K { hits: AtomicI64, id: i64 }
+impl Eq for K { fn eq(self, o: K) -> bool { self.id == o.id } }
+impl Ord for K {
+    fn lt(self, o: K) -> bool {
+        let _ = self.hits.fetch_add(1, Ordering.Relaxed)
+        let _ = o.hits.fetch_add(1, Ordering.Relaxed)
+        self.id < o.id }
+}
+fn keys() -> List[K] {
+    var xs = List[K].new()
+    for i in 0..100 { xs.push(K(hits: AtomicI64.new(0), id: (i * 37) % 100)) }
+    xs
+}
+fn show(io: Io, xs: List[K]) {
+    var ok = true
+    var least = 1000
+    for i in 0usize..xs.len() {
+        ok = ok && xs[i].id == i.wrapping_to_i64()
+        let n = xs[i].hits.load(Ordering.Relaxed)
+        if n < least { least = n }
+    }
+    let low = if least > 0 { 1 } else { 0 }
+    io.println(f"{ok} {low}")
+}
+fn main() {
+    let io = BlockingIo.new()
+    var a = keys()
+    a.sort()
+    show(io, a)
+    var b = keys()
+    b.sort_unstable()
+    show(io, b)
+    var c = keys()
+    c.sort_unstable_by(fn(x: K, y: K) => x < y)
+    show(io, c)
+    var d = keys()
+    d.sort_by_key(fn(x: K) -> i64 {
+        let _ = x.hits.fetch_add(1, Ordering.Relaxed)
+        x.id })
+    show(io, d)
+}
+"##);
+}
+
+/// A comparison that is no order may stop a sort, but no element is there twice after it.
+#[test]
+fn a_sort_without_an_order_traps_or_ends() {
+    let src = r##"fn main() {
+    let io = BlockingIo.new()
+    var bad = 0
+    for round in 0..200 {
+        var xs = List[Box[i64]].new()
+        for i in 0..32 { xs.push(Box.new((i * 7919) % 101)) }
+        var seed = round * 7 + 1
+        xs.sort_unstable_by(fn[&seed](a: Box[i64], b: Box[i64]) -> bool {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            (seed / 65536) % 2 == 0 })
+        for i in 0usize..xs.len() { for j in 0usize..i { if xs[i].value() == xs[j].value() && (i.wrapping_to_i64() < 0) { bad += 1 } } }
+    }
+    io.println(f"{bad}")
+}
+"##;
+    let dir = std::env::temp_dir().join(format!("ks_no_order_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.ks"), src.replace("let io = BlockingIo.new()", "let io = BlockingIo.new()\n    io.println(\"start\")")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["run", "t.ks"]).output().expect("run ksc");
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    // A crash in the heap does not write out the first line.
+    assert!(stdout.starts_with("start"), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Only UTF-8 gets into a `String`.
+#[test]
+fn read_file_checks_utf8() {
+    check_cases(
+        r##"
+=== not UTF-8 | rejected,3,ok 4
+fn main() {
+    let io = BlockingIo.new()
+    var bad = List[u8].filled(3usize, 97u8)
+    bad[checked 1usize] = 0xF0u8
+    let _ = io.write_file_bytes("bad.bin", bad[..])
+    match io.read_file("bad.bin") {
+        Ok(s) => io.println(f"{s.byte_len()}"),
+        Err(IoError.InvalidUtf8) => io.println("rejected"),
+        Err(_) => io.println("other"),
+    }
+    match io.read_file_bytes("bad.bin") {
+        Ok(b) => io.println(f"{b.len()}"),
+        Err(_) => io.println("other"),
+    }
+    let _ = io.write_file("good.txt", "a€")
+    match io.read_file("good.txt") {
+        Ok(s) => io.println(f"ok {s.byte_len()}"),
+        Err(_) => io.println("other"),
+    }
+}
+"##);
+}
+
+/// A division by zero stops the program, also where the compiler could use that it is undefined in
+/// LLVM. The least number divided by -1 wraps, as all other operators do.
+#[test]
+fn integer_division_is_defined() {
+    check_cases(
+        r##"
+=== by zero | trap after start
+fn f(xs: Slice[i64], n: i64) -> i64 { var s = 0
+    for i in 0usize..xs.len() { s += xs[i] / n }
+    s }
+fn main() { let io = BlockingIo.new()
+    io.println("start")
+    let xs = List[i64].filled(3usize, 1)
+    let z = io.args().len().wrapping_to_i64() - 1
+    io.println(f"{f(xs[..], z)}") }
+=== remainder that is not used | trap after start
+fn main() {
+    let io = BlockingIo.new()
+    io.println("start")
+    let z = io.args().len() - 1usize
+    let r = 7usize % z
+    io.println("no")
+}
+=== compound | trap after start
+fn main() { let io = BlockingIo.new()
+    io.println("start")
+    let z = io.args().len().wrapping_to_i32() - 1i32
+    var a = 9i32
+    a /= z
+    var b = 9i32
+    b %= z
+    io.println(f"{a} {b}") }
+=== index into an empty list | trap after start
+fn pick(xs: Slice[i64], i: usize) -> i64 { xs[i % xs.len()] }
+fn main() { let io = BlockingIo.new()
+    io.println("start")
+    let xs = List[i64].new()
+    io.println(f"{pick(xs[..], io.args().len() + 4usize)}") }
+=== least number | -9223372036854775808 0
+fn main() { let io = BlockingIo.new()
+    let m = 0 - io.args().len().wrapping_to_i64()
+    let big = (0 - 9223372036854775807) + m
+    let q = big / m
+    let r = big % m
+    io.println(f"{q} {r}") }
+=== least number, small types | -128 0 -2147483648 0
+fn main() {
+    let io = BlockingIo.new()
+    let m = 0 - io.args().len().wrapping_to_i64()
+    let (a, b) = (0i8 - 127i8 - 1i8, 0i32 - 2147483647i32 - 1i32)
+    io.println(f"{a / m.wrapping_to_i8()} {a % m.wrapping_to_i8()} {b / m.wrapping_to_i32()} {b % m.wrapping_to_i32()}")
+}
+=== vector for | trap after -2147483648 -2147483648
+fn f(inout out: List[i32], a: List[i32], b: List[i32]) requires a.len() == out.len() && b.len() == out.len() {
+    vector for i in 0usize..out.len() { out[i] = a[i] / b[i] + a[i] % b[i] }
+}
+fn main() {
+    let io = BlockingIo.new()
+    let a = List[i32].filled(37usize, 0i32 - 2147483647i32 - 1i32)
+    var b = List[i32].filled(37usize, 0i32 - 1i32)
+    var o = List[i32].filled(37usize, 0i32)
+    assert(a.len() == o.len() && b.len() == o.len())
+    f(&o, a, b)
+    io.println(f"{o[checked 0usize]} {o[checked 36usize]}")
+    b[checked 9usize] = 0i32
+    assert(a.len() == o.len() && b.len() == o.len())
+    f(&o, a, b)
+    io.println("no")
+}
+"##);
+}
+
+/// What `check --unproven` says about divisions: these are the ones with a check. They are no error.
+#[test]
+fn a_proven_divisor_has_no_check() {
+    let src = r##"fn plain(a: usize, n: usize) -> usize { a / n }
+fn branch(a: usize, n: usize) -> usize { if n != 0usize { a / n } else { 0usize } }
+fn known(a: i64, n: i64) -> i64 {
+    assert(n > 0)
+    a % n
+}
+fn twice(a: usize, n: usize) -> usize { a / n + a % n }
+fn list(xs: List[i64], i: usize) -> i64 { if xs.is_empty() { 0 } else { xs[i % xs.len()] } }
+fn number(a: i64) -> i64 { a / 7 }
+fn small(a: i32, n: i32) -> i32 { a / n }
+fn main() {
+    var xs = List[i64].filled(3usize, 1)
+    xs[checked 2usize] = 3
+    let s = plain(9usize, 2usize) + branch(9usize, 2usize) + twice(9usize, 2usize)
+    BlockingIo.new().println(f"{s} {known(9, 2)} {list(xs, 5usize)} {number(9)} {small(9i32, 2i32)}")
+}
+"##;
+    let dir = std::env::temp_dir().join(format!("ks_divisors_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.ks"), src).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(args).output().expect("run ksc");
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let list = run(&["check", "--unproven", "t.ks"]);
+    let output = run(&["run", "t.ks"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let lines: Vec<&str> = list.lines().filter(|l| l.contains("divide")).filter_map(|l| l.split(':').nth(1)).collect();
+    // The second division of `twice` is after the check of the first one.
+    assert_eq!(lines, ["1", "7", "10"], "{list}");
+    assert_eq!(output.trim(), "13 1 3 1 4");
 }
