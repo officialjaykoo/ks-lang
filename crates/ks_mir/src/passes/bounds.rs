@@ -4,11 +4,11 @@
 //! records them as a `Proof`. `check` is the other side: it adds up the steps of every proof and
 //! makes sure that each of them holds at the access. It knows nothing about how they were found.
 
-use ks_sema::{HirRequires, Ty};
+use ks_sema::{HirRequires, Ty, TyTables};
 use ks_syntax::Span;
 
 use super::cfg::Cfg;
-use super::facts::{container, whole_local, Change, Facts, State};
+use super::facts::{at_most, container, whole_local, Change, Facts, State};
 use super::soa::type_after;
 use super::versioning::View;
 use super::Cx;
@@ -16,6 +16,20 @@ use crate::ir::*;
 
 /// How many facts are tried for one index.
 const FUEL: usize = 200;
+/// A sum with larger factors is given up, long before they overflow.
+const MAX_FACTOR: i64 = 1 << 40;
+
+/// True for lists and slices.
+pub(super) fn has_len(ty: &Ty, tables: TyTables<'_>) -> bool {
+    match ty {
+        Ty::Slice(_) | Ty::SliceMut(_) => true,
+        Ty::Struct(id) => {
+            let s = &tables.structs[*id];
+            s.lang == Some(ks_sema::LangItem::List) || s.soa_elem.is_some()
+        }
+        _ => false,
+    }
+}
 
 /// `index < len`, for step `i` of the projection of `place`, and the container if it is not an
 /// array. `None` if the index or the length cannot be followed.
@@ -35,21 +49,70 @@ pub(super) fn goal(
     match type_after(place, i, &facts.decls, cx.tables)? {
         Ty::Array { len, .. } => Some((index, Fact::new([term], *len as i128 - 1), None)),
         ty => {
-            let has_len = match ty {
-                Ty::Slice(_) | Ty::SliceMut(_) => true,
-                Ty::Struct(id) => {
-                    let s = &cx.tables.structs[*id];
-                    s.lang == Some(ks_sema::LangItem::List) || s.soa_elem.is_some()
-                }
-                _ => false,
-            };
-            let c = container(place.local, &place.projection[..i]).filter(|_| has_len)?;
+            let c = container(place.local, &place.projection[..i]).filter(|_| has_len(ty, cx.tables))?;
             if facts.locals.is_shared(c.local) {
                 return None;
             }
             Some((index, Fact::new([term, (Term::Len(c.clone()), -1)], -1), Some(c)))
         }
     }
+}
+
+/// What has to hold for the range of a slice or the elements of a vector to be in the container.
+/// `None` for the parts that cannot be followed.
+pub(super) fn range_goals(s: &StatementKind, facts: &Facts<'_>) -> Option<Vec<Option<Fact>>> {
+    let (idx, width, len) = match s {
+        StatementKind::Assign(_, Rvalue::Slice { base, start, end, .. }) => {
+            if matches!(base, MirSliceBase::Operand(op) if *op.ty() == Ty::Str) {
+                return None;
+            }
+            let len = facts.base_len(base);
+            let start = start.as_ref().map_or(Some((None, 0)), |op| facts.number(op));
+            let end = end.as_ref().map_or(len.clone(), |op| facts.number(op));
+            let within = |a: Option<&_>, b: Option<&_>| Some(at_most(a?, b?, 0));
+            return Some(vec![within(start.as_ref(), end.as_ref()), within(end.as_ref(), len.as_ref())]);
+        }
+        StatementKind::Assign(_, Rvalue::SimdLoad { src, idx, len, .. }) => (idx, *len, facts.base_len(src)),
+        StatementKind::SimdStore { dst, idx, len, .. } => (idx, *len, facts.place_len(dst)),
+        _ => return None,
+    };
+    let goal = facts.number(idx).zip(len).map(|(idx, len)| at_most(&idx, &len, -(width as i128)));
+    Some(vec![goal])
+}
+
+/// The reason why the range or the vector in `s` is not checked.
+fn unchecked(s: &mut StatementKind) -> Option<&mut Option<Why>> {
+    match s {
+        StatementKind::Assign(_, Rvalue::Slice { unchecked, .. } | Rvalue::SimdLoad { unchecked, .. })
+        | StatementKind::SimdStore { unchecked, .. } => Some(unchecked),
+        _ => None,
+    }
+}
+
+/// Calls `f` for each range and vector access that can run: its block and statement, what has to
+/// hold, and what does.
+fn for_each_range(
+    body: &MirBody,
+    facts: &Facts<'_>,
+    f: &mut dyn FnMut((usize, usize), Vec<Option<Fact>>, &State),
+) {
+    for (b, block) in body.blocks.iter().enumerate() {
+        let Some(last) = block.statements.iter().rposition(|s| range_goals(&s.kind, facts).is_some()) else {
+            continue;
+        };
+        let Some(mut state) = facts.at_entry(b) else { continue };
+        for (at, s) in block.statements[..=last].iter().enumerate() {
+            if let Some(goals) = range_goals(&s.kind, facts) {
+                f((b, at), goals, &state);
+            }
+            facts.statement(b, &s.kind, &mut state);
+        }
+    }
+}
+
+fn has_range(body: &MirBody, which: fn(Option<Why>) -> bool) -> bool {
+    let mut all = body.blocks.iter().flat_map(|b| &b.statements);
+    all.any(|s| unchecked(&mut s.kind.clone()).is_some_and(|why| which(*why)))
 }
 
 /// Calls `f` for each step of a projection that is an index, with what holds there and where it
@@ -113,7 +176,8 @@ impl Prover<'_> {
         let (term, factor) = goal.terms.iter().find(|(_, factor)| *factor > 0).or(goal.terms.first())?;
         let sign = factor.signum();
         let key = (term.clone(), sign);
-        if seen.contains(&key) || *fuel == 0 {
+        let too_large = goal.terms.iter().any(|(_, f)| f.abs() > MAX_FACTOR);
+        if seen.contains(&key) || *fuel == 0 || too_large {
             return None;
         }
         *fuel -= 1;
@@ -127,20 +191,22 @@ impl Prover<'_> {
             fact: Fact::new([(term.clone(), sign)], i128::from(sign) * c),
             source: Source::Constant,
         });
-        let has = |fact: &Fact| fact.terms.iter().any(|(t, f)| t == term && *f == sign);
+        // How often a fact takes the term away.
+        let times = |fact: &Fact| {
+            let (_, f) = fact.terms.iter().find(|(t, _)| t == term)?;
+            (f.signum() == sign && factor % f == 0).then_some(factor / f)
+        };
+        let most = self.facts.largest(term);
         let known = self.state.facts().map(|(fact, source)| Step { times: 1, fact, source: source.clone() });
         // What is left of the goal is no use unless it allows for the largest number.
-        let largest = (sign > 0 && goal.max >= i128::from(*factor) * i128::from(u64::MAX)).then(|| Step {
+        let largest = (sign > 0 && goal.max >= i128::from(*factor) * most).then(|| Step {
             times: 1,
-            fact: Fact::new([(term.clone(), 1)], i128::from(u64::MAX)),
+            fact: Fact::new([(term.clone(), 1)], most),
             source: Source::Largest,
         });
         let mut steps = constant.into_iter().chain(largest).chain(self.extra.iter().cloned()).chain(known);
         let found = steps.find_map(|mut step| {
-            if !has(&step.fact) {
-                return None;
-            }
-            step.times = factor.abs();
+            step.times = times(&step.fact)?;
             let mut rest = self.search(&goal.plus(-step.times, &step.fact), seen, fuel)?;
             rest.insert(0, step);
             Some(rest)
@@ -255,11 +321,12 @@ fn prove_calls<'a>(body: &mut MirBody, facts: &Facts<'_>, cx: Cx<'a>) -> Vec<Unp
 /// their callee requires.
 pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
     let has_calls = has_required(body, cx);
-    if !has_calls && !has_index(body, |e| matches!(e, PlaceElem::Index(_))) {
+    let has_ranges = has_range(body, |why| why.is_none());
+    if !has_calls && !has_ranges && !has_index(body, |e| matches!(e, PlaceElem::Index(_))) {
         return Vec::new();
     }
     let cfg = Cfg::new(body);
-    let facts = Facts::new(body, &cfg, cx);
+    let facts = Facts::new(body, &cfg, cx, true);
     // One entry for each checked index that can run, in the order of `for_each_index`.
     let mut proofs = Vec::new();
     {
@@ -274,6 +341,19 @@ pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
                 let steps = Prover { facts: &facts, state, extra }.prove(&goal)?;
                 Some(Proof { goal, steps })
             }));
+        });
+    }
+    let mut ranges = Vec::new();
+    if has_ranges {
+        for_each_range(body, &facts, &mut |at, goals, state| {
+            let prover = Prover { facts: &facts, state, extra: Vec::new() };
+            let prove = |goal: Option<Fact>| {
+                let goal = goal?;
+                Some(Proof { steps: prover.prove(&goal)?, goal })
+            };
+            if let Some(proofs) = goals.into_iter().map(prove).collect::<Option<Vec<_>>>() {
+                ranges.push((at, proofs));
+            }
         });
     }
     let unproven = if has_calls { prove_calls(body, &facts, cx) } else { Vec::new() };
@@ -295,6 +375,14 @@ pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
         block.statements.iter_mut().for_each(|s| s.kind.for_each_place(&mut visit));
         block.terminator.iter_mut().for_each(|t| t.kind.for_each_place(&mut visit));
     }
+    for ((b, at), proofs) in ranges {
+        let why = unchecked(&mut body.blocks[b].statements[at].kind).expect("a range or a vector");
+        if why.is_none() {
+            *why = Some(Why::Proof(body.proofs.len()));
+            body.proofs.extend(proofs);
+        }
+    }
+    body.known = Some(facts.known());
     unproven
 }
 
@@ -345,8 +433,8 @@ fn wrong(
     }
     let holds = |step: &&Step| match (&step.source, step.fact.terms.as_slice()) {
         (Source::NonNegative, [(_, factor)]) => *factor < 0 && step.fact.max >= 0,
-        (Source::Largest, [(_, factor)]) => {
-            *factor > 0 && step.fact.max >= i128::from(*factor) * i128::from(u64::MAX)
+        (Source::Largest, [(t, factor)]) => {
+            *factor > 0 && step.fact.max >= i128::from(*factor) * facts.largest(t)
         }
         (Source::Constant, [(Term::Local(l), factor)]) => {
             facts.locals.constant(*l).is_some_and(|c| i128::from(*factor) * c <= step.fact.max)
@@ -363,11 +451,12 @@ fn wrong(
 pub fn check(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
     let mut errors = check_same_index(body, cx);
     let has_calls = has_required(body, cx);
-    if !has_calls && !has_index(body, |e| matches!(e, PlaceElem::IndexUnchecked(_, Why::Proof(_)))) {
+    let has_ranges = has_range(body, |why| matches!(why, Some(Why::Proof(_))));
+    if !has_calls && !has_ranges && !has_index(body, |e| matches!(e, PlaceElem::IndexUnchecked(_, Why::Proof(_)))) {
         return errors;
     }
     let cfg = Cfg::new(body);
-    let facts = Facts::new(body, &cfg, cx);
+    let facts = Facts::new(body, &cfg, cx, false);
     let views = views(body, &cfg, &facts);
     for_each_index(body, &facts, &mut |at, place, i, state| {
         let PlaceElem::IndexUnchecked(index, Why::Proof(id)) = place.projection[i] else {
@@ -382,6 +471,21 @@ pub fn check(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
             errors.push((BasicBlockId(at.0 as u32), format!("index _{}: proof {id} {e}", index.0)));
         }
     });
+    if has_ranges {
+        for_each_range(body, &facts, &mut |(b, at), goals, state| {
+            let mut s = body.blocks[b].statements[at].kind.clone();
+            let Some(Some(Why::Proof(first))) = unchecked(&mut s).copied() else { return };
+            for (id, goal) in (first..).zip(goals) {
+                let error = match body.proofs.get(id) {
+                    Some(proof) => wrong(proof, goal, &facts, state, &|_| false),
+                    None => Some("does not exist".into()),
+                };
+                if let Some(e) = error {
+                    errors.push((BasicBlockId(b as u32), format!("range: proof {id} {e}")));
+                }
+            }
+        });
+    }
     if has_calls {
         let mut used = 0;
         let mut last = None;

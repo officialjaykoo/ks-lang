@@ -515,4 +515,92 @@ fn main() {}
             assert!(errors.iter().all(|e| e.message.contains(message)), "{errors:?}");
         }
     }
+
+    #[test]
+    fn ranges_vectors_and_lengths_are_proven() {
+        let src = r#"
+type Grid { n: usize, cells: List[i64] }
+fn quads(xs: Slice[i64]) -> i64 {
+    var s: i64 = 0
+    for i in 0..xs.len() / 4 { s += xs[4 * i] + xs[4 * i + 3] }
+    s
+}
+fn literal(move xs: List[i64], i: usize) -> i64 {
+    if i >= xs.len() { return 0 }
+    let g = Grid(n: i, cells: move xs)
+    g.cells[g.n]
+}
+fn sliced(xs: Slice[i64], a: usize, b: usize) -> i64 {
+    if a >= b || b > xs.len() { return 0 }
+    xs[a..b][0]
+}
+fn grow(n: usize) -> i64 {
+    var xs = List[i64].new()
+    for i in 0..n { xs.push(1) }
+    if n > 0 { xs[n - 1] } else { 0 }
+}
+fn smaller(xs: Slice[i64], n: usize) -> i64 {
+    let end = if n < xs.len() { n } else { xs.len() }
+    if end > 0 { xs[end - 1] } else { 0 }
+}
+fn vecs(xs: Slice[f64]) -> f64 {
+    var i: usize = 0
+    var s = Simd[f64, 4].splat(0.0)
+    while i + 4 <= xs.len() {
+        s = s + Simd[f64, 4].load(xs, i)
+        i += 4
+    }
+    s.sum()
+}
+fn too_far(xs: Slice[f64], i: usize) -> f64 {
+    if i + 3 > xs.len() { return 0.0 }
+    Simd[f64, 4].load(xs, i).sum()
+}
+fn maybe_backwards(xs: Slice[i64], a: usize, b: usize) -> usize {
+    if a > xs.len() || b > xs.len() { return 0 }
+    xs[a..b].len()
+}
+fn may_wrap(xs: Slice[i64], i: usize) -> i64 {
+    if i * 4 < xs.len() { xs[i] } else { 0 }
+}
+fn main() {}
+"#;
+        let mir = lower_src(src);
+        for (name, indices, ranges, kept) in [
+            ("quads", 2, 0, 0),
+            ("literal", 1, 0, 0),
+            ("sliced", 1, 1, 0),
+            ("grow", 1, 0, 0),
+            ("smaller", 1, 0, 0),
+            ("vecs", 0, 1, 0),
+            ("too_far", 0, 0, 0),
+            ("maybe_backwards", 0, 0, 0),
+            ("may_wrap", 0, 0, 1),
+        ] {
+            let f = dump(&mir, &format!("{name}("));
+            let found = (f.matches("[unchecked _").count(), f.matches("; unchecked: proof").count(), f.matches("[_").count());
+            assert_eq!(found, (indices, ranges, kept), "`{name}`:\n{f}");
+        }
+        // What passes say about the start of a block is not taken for granted, nor is it needed.
+        let vecs = mir.functions.iter().position(|f| f.name == "vecs").expect("present");
+        let mut wider = mir.clone();
+        for s in wider.functions[vecs].body.blocks.iter_mut().flat_map(|b| &mut b.statements) {
+            if let StatementKind::Assign(_, Rvalue::SimdLoad { len, .. }) = &mut s.kind {
+                *len = 8;
+            }
+        }
+        verify_module(&wider).expect_err("a wider vector");
+        let mut stale = mir.clone();
+        let other = mir.functions.iter().find(|f| f.name == "quads").expect("present");
+        stale.functions[vecs].body.known = other.body.known.clone();
+        verify_module(&stale).expect("found again");
+        let body = &mut stale.functions[vecs].body;
+        body.known = mir.functions[vecs].body.known.clone();
+        for s in body.blocks.iter_mut().flat_map(|b| &mut b.statements) {
+            if let StatementKind::Assign(_, Rvalue::BinaryOp { rhs: Operand::Const(c), .. }) = &mut s.kind {
+                *c = MirConst::UInt { val: 3, ty: Ty::Usize };
+            }
+        }
+        verify_module(&stale).expect_err("a loop that goes on for longer");
+    }
 }

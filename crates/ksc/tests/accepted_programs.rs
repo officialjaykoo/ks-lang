@@ -4482,3 +4482,155 @@ fn main() {
 }
 "##);
 }
+
+/// Facts about multiples, about lengths of moved, new, sliced and growing lists, and about ranges.
+#[test]
+fn lengths_and_multiples_are_followed() {
+    check_cases(r##"
+=== everything in bounds | 14 25 5 43 3,6 7 2,5 8 9 2
+type Grid { n: usize, cells: List[i64] }
+type Two { a: Grid, k: usize }
+fn quads(xs: Slice[i64]) -> i64 {
+    var s: i64 = 0
+    for i in 0..xs.len() / 4 { s += xs[4 * i] + xs[4 * i + 3] }
+    s
+}
+fn shifts(xs: Slice[i64]) -> i64 {
+    var s: i64 = 0
+    for i in 0..xs.len() >> 1 { s += xs[(i << 1) + 1] }
+    s
+}
+fn filled(n: usize) -> i64 {
+    let xs = List[i64].filled(n, 1)
+    var s: i64 = 0
+    for i in 0..n { s += xs[i] }
+    s
+}
+fn literal(move xs: List[i64], i: usize) -> i64 {
+    if i >= xs.len() { return 0 }
+    let g = Grid(n: i, cells: move xs)
+    let t = Two(a: move g, k: 1)
+    t.a.cells[t.a.n]
+}
+fn sliced(xs: List[i64], a: usize) -> i64 {
+    if a >= xs.len() { return 0 }
+    let ys = xs[a..]
+    var s = ys[0]
+    for i in 0..ys.len() { s += xs[a + i] }
+    s
+}
+fn view(xs: List[i64], n: usize) -> i64 {
+    if n > xs.len() { return 0 }
+    let ys = xs[..n]
+    var s: i64 = 0
+    for i in 0..n { s += ys[i] }
+    s
+}
+fn smaller(xs: Slice[i64], n: usize) -> i64 {
+    let end = if n < xs.len() { n } else { xs.len() }
+    var s: i64 = 0
+    for i in 0..end { s += xs[i] }
+    s
+}
+fn pushed(inout xs: List[i64]) -> i64 {
+    let at = xs.len()
+    xs.push(3)
+    xs.push(4)
+    xs[at] + xs[at + 1]
+}
+fn vecs(xs: Slice[f64]) -> f64 {
+    var i: usize = 0
+    var s = Simd[f64, 4].splat(0.0)
+    while i + 4 <= xs.len() {
+        s = s + Simd[f64, 4].load(xs, i)
+        i += 4
+    }
+    s.sum()
+}
+fn grow(n: usize) -> i64 {
+    var xs = List[i64].new()
+    for i in 0..n { xs.push(1) }
+    var s: i64 = 0
+    for i in 0..n { s += xs[i] }
+    s
+}
+fn rest(xs: Slice[i64]) -> i64 {
+    var ys = xs[1..]
+    ys = ys[1..]
+    ys[ys.len() - 1]
+}
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[i64].new()
+    for i in 0..10 { xs.push(i) }
+    io.println(f"{quads(xs.as_slice())} {shifts(xs.as_slice())} {filled(5)} {sliced(xs, 4)} {view(xs, 3)}")
+    let last = rest(xs.as_slice())
+    io.println(f"{smaller(xs.as_slice(), 4)} {pushed(&xs)} {literal(move xs, 2)}")
+    io.println(f"{grow(5)} {vecs(List[f64].filled(9, 1.0).as_slice())} {last} {literal(List[i64].filled(3, 2), 2)}")
+}
+=== a multiple that wraps | trap
+fn at(xs: Slice[i64], i: usize) -> i64 {
+    if i * 4 < xs.len() { xs[i] } else { 0 }
+}
+fn main() {
+    let xs = List[i64].filled(3, 1)
+    BlockingIo.new().println(f"{at(xs.as_slice(), 1usize << 62)}")
+}
+=== one more than the multiple | trap
+fn main() {
+    let xs = List[i64].filled(6, 1)
+    var s: i64 = 0
+    for i in 0..xs.len() / 4 + 1 { s += xs[4 * i + 2] }
+    BlockingIo.new().println(f"{s}")
+}
+=== a slice got shorter | trap
+fn at(xs: Slice[i64], i: usize) -> i64 {
+    var ys = xs
+    if i >= ys.len() { return 0 }
+    ys = ys[1..]
+    ys[i]
+}
+fn main() { BlockingIo.new().println(f"{at(List[i64].filled(3, 1).as_slice(), 2)}") }
+=== a list was cleared through a field | trap
+type A { xs: List[i64], n: usize }
+fn main() {
+    var a = A(xs: List[i64].filled(3, 1), n: 2)
+    a.xs.clear()
+    a.xs.push(1)
+    BlockingIo.new().println(f"{a.xs[a.n]}")
+}
+=== only one way has the smaller one | trap
+fn main() {
+    let xs = List[i64].filled(3, 1)
+    let n: usize = 5
+    let end = if n > xs.len() { n } else { xs.len() }
+    var s: i64 = 0
+    for i in 0..end { s += xs[i] }
+    BlockingIo.new().println(f"{s}")
+}
+=== a list that does not grow every time | trap
+fn main() {
+    var xs = List[i64].new()
+    let n: usize = 5
+    for i in 0..n { if i != 3 { xs.push(1) } }
+    BlockingIo.new().println(f"{xs[n - 1]}")
+}
+=== a range that ends before it starts | trap
+fn cut(xs: Slice[i64], a: usize, b: usize) -> usize {
+    if a > xs.len() || b > xs.len() { return 0 }
+    xs[a..b].len()
+}
+fn main() { BlockingIo.new().println(f"{cut(List[i64].filled(3, 1).as_slice(), 2, 1)}") }
+=== a vector over the end | trap
+fn main() {
+    let xs = List[f64].filled(7, 1.0)
+    var i: usize = 0
+    var s = Simd[f64, 4].splat(0.0)
+    while i + 3 <= xs.len() {
+        s = s + Simd[f64, 4].load(xs.as_slice(), i)
+        i += 4
+    }
+    BlockingIo.new().println(f"{s.sum()}")
+}
+"##);
+}

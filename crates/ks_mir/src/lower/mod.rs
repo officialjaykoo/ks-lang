@@ -116,6 +116,7 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
         multiversion_fns: hir.multiversion_fns.clone(),
         len_fns: hir.len_fns.clone(),
         requires: hir.requires.clone(),
+        len_effects: hir.len_effects.clone(),
     })
 }
 
@@ -276,6 +277,7 @@ impl<'a> MirBuilder<'a> {
             exclusive_lists: Vec::new(),
             proofs: Vec::new(),
             calls: Vec::new(),
+            known: None,
             nests: Vec::new(),
         }
     }

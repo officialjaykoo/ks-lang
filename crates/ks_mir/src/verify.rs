@@ -43,7 +43,7 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
     if !errors.is_empty() {
         return Err(errors);
     }
-    let cx = Cx { tables: module.tables(), len_fns: &module.len_fns, requires: &module.requires };
+    let cx = Cx { tables: module.tables(), len_fns: &module.len_fns, requires: &module.requires, len_effects: &module.len_effects };
     let lists = alias::exclusive_lists(&module.functions, cx.tables);
     let written = alias::written_params(&module.functions, cx.tables);
     for ((f, lists), written) in module.functions.iter().zip(lists).zip(&written) {
@@ -235,7 +235,7 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                         | Rvalue::Repeat { operand, .. } => {
                             check_operand(&mut errors, bb, operand);
                         }
-                        Rvalue::Slice { base, start, end } => {
+                        Rvalue::Slice { base, start, end, .. } => {
                             match base {
                                 MirSliceBase::Place(p) => check_place(&mut errors, bb, p),
                                 MirSliceBase::Operand(op) => check_operand(&mut errors, bb, op),

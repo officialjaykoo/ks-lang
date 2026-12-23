@@ -425,5 +425,6 @@ fn check_modules_inner(
         len_fns: mono.len_fns,
         noinline_fns: mono.noinline_fns,
         requires: mono.requires,
+        len_effects: mono.len_effects,
     })
 }

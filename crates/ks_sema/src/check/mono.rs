@@ -145,6 +145,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) std_len_fns: HashSet<usize>,
     /// Instances of `len` on `List`, `Slice` and `SliceMut`.
     pub(super) len_fns: HashSet<usize>,
+    pub(super) len_effects: HashMap<usize, LenEffect>,
     /// See `HirModule::requires`.
     pub(super) requires: HashMap<usize, Vec<HirRequires>>,
     pub(super) noinline_fns: HashSet<usize>,
@@ -291,6 +292,7 @@ impl<'a> MonoContext<'a> {
             unsafe_methods: HashSet::new(),
             std_len_fns: HashSet::new(),
             len_fns: HashSet::new(),
+            len_effects: HashMap::new(),
             requires: HashMap::new(),
             noinline_fns: HashSet::new(),
             std_noinline: HashSet::new(),
@@ -1481,6 +1483,17 @@ impl<'a> MonoContext<'a> {
             };
             if method_name == "len" && has_len {
                 self.len_fns.insert(fn_id);
+            }
+            let effect = match method_name {
+                "as_slice" | "as_slice_mut" => Some(LenEffect::View),
+                "new" | "with_capacity" => Some(LenEffect::Empty),
+                "filled" => Some(LenEffect::Filled),
+                "push" => Some(LenEffect::Push),
+                "clear" => Some(LenEffect::Clear),
+                _ => None,
+            };
+            if let Some(effect) = effect.filter(|_| matches!(target_ty, Ty::Struct(_)) && has_len) {
+                self.len_effects.insert(fn_id, effect);
             }
         }
         self.fn_sigs.push(FnSig { params, ret_ty });

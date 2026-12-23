@@ -302,7 +302,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_load(self.ctx.i32_type(), tag_p, "tag")
                     .map_err(b_err)
             }
-            Rvalue::Slice { base, start, end } => {
+            Rvalue::Slice { base, start, end, unchecked } => {
                 let i64_t = self.ctx.i64_type();
                 let i8_t = self.ctx.i8_type();
                 let (data_ptr, total_len, elem_ty, is_str) = match base {
@@ -355,28 +355,30 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .into_int_value(),
                     None => total_len,
                 };
-                let s_le_e = self
-                    .builder
-                    .build_int_compare(IntPredicate::ULE, s_val, e_val, "s_le_e")
-                    .map_err(b_err)?;
-                let e_le_len = self
-                    .builder
-                    .build_int_compare(IntPredicate::ULE, e_val, total_len, "e_le_len")
-                    .map_err(b_err)?;
-                let in_bounds = self
-                    .builder
-                    .build_and(s_le_e, e_le_len, "slice.ok")
-                    .map_err(b_err)?;
-                let ok_bb = self.ctx.append_basic_block(fn_val, "slice.ok");
-                let oob_bb = self.ctx.append_basic_block(fn_val, "slice.oob");
-                let br = self
-                    .builder
-                    .build_conditional_branch(in_bounds, ok_bb, oob_bb)
-                    .map_err(b_err)?;
-                self.attach_branch_weights(br, 2000, 1);
-                self.builder.position_at_end(oob_bb);
-                self.emit_flush_and_trap()?;
-                self.builder.position_at_end(ok_bb);
+                if unchecked.is_none() {
+                    let s_le_e = self
+                        .builder
+                        .build_int_compare(IntPredicate::ULE, s_val, e_val, "s_le_e")
+                        .map_err(b_err)?;
+                    let e_le_len = self
+                        .builder
+                        .build_int_compare(IntPredicate::ULE, e_val, total_len, "e_le_len")
+                        .map_err(b_err)?;
+                    let in_bounds = self
+                        .builder
+                        .build_and(s_le_e, e_le_len, "slice.ok")
+                        .map_err(b_err)?;
+                    let ok_bb = self.ctx.append_basic_block(fn_val, "slice.ok");
+                    let oob_bb = self.ctx.append_basic_block(fn_val, "slice.oob");
+                    let br = self
+                        .builder
+                        .build_conditional_branch(in_bounds, ok_bb, oob_bb)
+                        .map_err(b_err)?;
+                    self.attach_branch_weights(br, 2000, 1);
+                    self.builder.position_at_end(oob_bb);
+                    self.emit_flush_and_trap()?;
+                    self.builder.position_at_end(ok_bb);
+                }
 
                 if is_str {
                     for bound in [s_val, e_val] {

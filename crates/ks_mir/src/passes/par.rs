@@ -149,6 +149,7 @@ pub fn spread_constant_captures(bodies: &mut [MirBody]) {
             }
         }
     }
+    bodies.iter_mut().zip(&kernels).filter(|(_, is_kernel)| **is_kernel).for_each(|(b, _)| b.known = None);
     // `spread` goes on to the kernels inside a kernel once its own captures are set.
     for f in (0..bodies.len()).filter(|&f| !kernels[f]) {
         spread(bodies, f);

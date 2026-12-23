@@ -13,11 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use ks_sema::{Builtin, HirFact, Ty};
+use ks_sema::{Builtin, HirFact, LenEffect, Ty};
 use ks_syntax::{BinOp, UnaryOp};
 
-use super::bounds::{goal, Prover};
+use super::bounds::{goal, has_len, range_goals, Prover};
 use super::cfg::Cfg;
+use super::soa::type_after;
 use super::{par, Cx};
 use crate::ir::*;
 
@@ -28,6 +29,24 @@ type Terms = Vec<(Term, i64)>;
 const MAX_ROUNDS: usize = 2;
 /// More sums than this are not worth it when a variable changes.
 const MAX_SUMS: usize = 16;
+
+/// How many pairs of values the start of a loop is asked about.
+const MAX_PAIRS: usize = 24;
+/// Facts with larger factors are not kept: nothing indexes with them.
+const MAX_FACTOR: i64 = 1 << 20;
+
+/// The sum of `a` and `b`, each as often as it takes for the term with these factors to go away.
+/// One factor is above zero and the other one below.
+fn cancel(a: &Step, fa: i64, b: &Step, fb: i64) -> Option<(Fact, [Step; 2])> {
+    let (mut gcd, mut rest) = (fa.abs(), fb.abs());
+    while rest != 0 {
+        (gcd, rest) = (rest, gcd % rest);
+    }
+    let times = |s: &Step, by: i64| Step { times: s.times * by, ..s.clone() };
+    let (a, b) = (times(a, fb.abs() / gcd), times(b, fa.abs() / gcd));
+    let sum = Fact::new([], 0).plus(a.times, &a.fact).plus(b.times, &b.fact);
+    sum.terms.iter().all(|(_, f)| f.abs() <= MAX_FACTOR).then_some((sum, [a, b]))
+}
 
 /// Where a fact in `State::when` comes from.
 #[derive(Debug, Clone)]
@@ -101,7 +120,7 @@ impl State {
             self.facts = rest;
             // `a <= t` and `t <= b` still say `a <= b`.
             let steps = |sign: i64| -> Vec<Step> {
-                let some = with.iter().filter(|(terms, _)| factor(terms) == sign);
+                let some = with.iter().filter(|(terms, _)| factor(terms).signum() == sign);
                 some.map(|(terms, (max, source))| Step {
                     times: 1,
                     fact: Fact { terms: terms.clone(), max: *max },
@@ -114,22 +133,28 @@ impl State {
             below.push(Step { times: 1, fact, source: Source::NonNegative });
             let mut conditional = Vec::new();
             for ((flag, value, terms), (max, from)) in &self.when {
-                let (fact, others) = match factor(terms) {
-                    1 => (Fact { terms: terms.clone(), max: *max }, &below),
-                    -1 => (Fact { terms: terms.clone(), max: *max }, &above),
-                    _ => continue,
+                let others = match factor(terms) {
+                    0 => continue,
+                    f if f > 0 => &below,
+                    _ => &above,
                 };
                 if others.len() > MAX_SUMS / 2 {
                     continue;
                 }
+                let source = match from {
+                    Because::Known(source) => source.clone(),
+                    Because::Flag(_) => Source::Constant,
+                };
+                let this = Step { times: 1, fact: Fact { terms: terms.clone(), max: *max }, source };
                 for o in others {
-                    let sum = fact.plus(1, &o.fact);
+                    let Some((sum, [this, o])) = cancel(&this, factor(terms), o, factor(&o.fact.terms)) else {
+                        continue;
+                    };
                     let from = match from {
-                        Because::Flag(steps) => Because::Flag(steps.iter().chain([o]).cloned().collect()),
-                        Because::Known(source) => {
-                            let step = Step { times: 1, fact: fact.clone(), source: source.clone() };
-                            Because::Known(Source::Sum([step, o.clone()].into()))
-                        }
+                        // What the flag says is in the sum once.
+                        Because::Flag(_) if this.times != 1 => continue,
+                        Because::Flag(steps) => Because::Flag(steps.iter().chain([&o]).cloned().collect()),
+                        Because::Known(_) => Because::Known(Source::Sum([this, o].into())),
                     };
                     if !sum.terms.is_empty() {
                         conditional.push(((*flag, *value, sum.terms), (sum.max, from)));
@@ -146,7 +171,9 @@ impl State {
             }
             for a in &above {
                 for b in &below {
-                    self.learn(a.fact.plus(1, &b.fact), Source::Sum([a.clone(), b.clone()].into()));
+                    if let Some((sum, steps)) = cancel(a, factor(&a.fact.terms), b, factor(&b.fact.terms)) {
+                        self.learn(sum, Source::Sum(steps.into()));
+                    }
                 }
             }
         }
@@ -237,6 +264,18 @@ impl State {
             }
         }
         out
+    }
+
+    /// True if everything that `other` says holds here.
+    fn implies(&self, other: &State) -> bool {
+        let known = |terms: &Terms, most: i128| self.facts.get(terms).is_some_and(|(max, _)| *max <= most);
+        other.facts.iter().all(|(terms, (max, _))| known(terms, *max))
+            && other.known.iter().all(|(flag, value)| self.known.get(flag) == Some(value))
+            && other.when.iter().all(|(key, (max, _))| {
+                self.known.get(&key.0) == Some(&!key.1)
+                    || self.when.get(key).is_some_and(|(have, _)| have <= max)
+                    || known(&key.2, *max)
+            })
     }
 
     /// Takes away from `self` what `new` does not say. True if anything changed.
@@ -462,11 +501,19 @@ impl<'a> Locals<'a> {
         }
     }
 
+    fn effect(&self, callee: &MirCallee) -> Option<LenEffect> {
+        match callee {
+            MirCallee::Fn(f) => self.cx.len_effects.get(f).copied(),
+            _ => None,
+        }
+    }
+
     pub fn terminator_changes(&self, t: &TerminatorKind, out: &mut dyn FnMut(Change)) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else {
             return;
         };
-        if self.len_of(callee, args).is_none() {
+        // A view changes neither the list nor its length.
+        if self.len_of(callee, args).is_none() && self.effect(callee) != Some(LenEffect::View) {
             for a in args {
                 if let MirArg::Inout(p) = a {
                     self.write(p, 0, out);
@@ -503,12 +550,22 @@ pub fn whole_local(op: &Operand) -> Option<LocalId> {
     }
 }
 
+/// What `op by` multiplies with, or divides by, if facts can have it as a factor.
+fn factor(op: BinOp, by: i128) -> Option<i64> {
+    let by = match op {
+        BinOp::Shl | BinOp::Shr => 1i64.checked_shl(u32::try_from(by).ok()?)?,
+        _ => i64::try_from(by).ok()?,
+    };
+    (1..=MAX_FACTOR).contains(&by).then_some(by)
+}
+
 fn is_comparison(op: BinOp) -> bool {
     matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne)
 }
 
 fn is_arithmetic(op: BinOp) -> bool {
-    matches!(op, BinOp::Add | BinOp::Sub | BinOp::Div | BinOp::Rem | BinOp::Shr | BinOp::BitAnd)
+    use BinOp::*;
+    matches!(op, Add | Sub | Mul | Div | Rem | Shl | Shr | BitAnd)
 }
 
 /// The places in `rv` whose indices are always checked.
@@ -529,10 +586,10 @@ fn checked_places(rv: &Rvalue) -> Vec<&Place> {
 }
 
 /// A local, a field or a length plus a number, or just a number.
-type Sum = (Option<Term>, i128);
+pub type Sum = (Option<Term>, i128);
 
 /// `a - b <= by`
-fn at_most(a: &Sum, b: &Sum, by: i128) -> Fact {
+pub fn at_most(a: &Sum, b: &Sum, by: i128) -> Fact {
     let terms = a.0.iter().map(|t| (t.clone(), 1)).chain(b.0.iter().map(|t| (t.clone(), -1)));
     Fact::new(terms, by + b.1 - a.1)
 }
@@ -546,34 +603,57 @@ pub struct Facts<'a> {
     /// The `bool` locals that decide a branch or an `assert`.
     flags: Vec<bool>,
     unnamed: Vec<bool>,
+    /// The locals that get a value in more than one place.
+    varies: Vec<bool>,
+    /// See `find_pairs`.
+    pairs: Vec<(Term, Term)>,
     /// The locals that facts can mention, or that are a container with a length.
     tracked: Vec<bool>,
-    entry: Vec<Option<State>>,
+    entry: Arc<Vec<Option<State>>>,
     /// What holds when the function starts.
     start: State,
 }
 
 impl<'a> Facts<'a> {
-    pub fn new(body: &MirBody, cfg: &Cfg, cx: Cx<'a>) -> Self {
+    /// With `trust`, what `body.known` says is not checked.
+    pub fn new(body: &MirBody, cfg: &Cfg, cx: Cx<'a>, trust: bool) -> Self {
         let mut facts = Self {
             locals: Locals::new(body, cx),
             decls: body.locals.clone(),
             used: vec![false; body.locals.len()],
             flags: vec![false; body.locals.len()],
             unnamed: body.locals.iter().map(|l| l.name.is_none()).collect(),
+            varies: vec![false; body.locals.len()],
+            pairs: Vec::new(),
             tracked: Vec::new(),
-            entry: vec![None; body.blocks.len()],
+            entry: Arc::default(),
             start: State::default(),
         };
         facts.find_used(body);
+        let mut assigned = vec![false; body.locals.len()];
+        for s in body.blocks.iter().flat_map(|b| &b.statements) {
+            if let StatementKind::Assign(p, _) = &s.kind {
+                let l = p.local.0 as usize;
+                facts.varies[l] |= std::mem::replace(&mut assigned[l], true);
+            }
+        }
+        facts.find_pairs(body);
         let is_list = |i: usize| !matches!(body.locals[i].ty, Ty::Tuple(_)) && !facts.locals.is_scalar[i];
         facts.tracked = (0..body.locals.len()).map(|i| facts.used[i] || facts.flags[i] || is_list(i)).collect();
         // A loop may come back to the first block.
         if cfg.preds[0].is_empty() {
             facts.start = facts.required(body);
         }
-        facts.solve(body, cfg);
+        match &body.known {
+            Some(known) if trust || facts.holds(body, cfg, known) => facts.entry = known.clone(),
+            _ => facts.solve(body, cfg),
+        }
         facts
+    }
+
+    /// Everything that is known at the start of the blocks, for `MirBody::known`.
+    pub fn known(&self) -> Arc<Vec<Option<State>>> {
+        self.entry.clone()
     }
 
     /// What the function requires of its callers.
@@ -622,7 +702,8 @@ impl<'a> Facts<'a> {
         }
         for b in &body.blocks {
             if let Some(TerminatorKind::Call { callee: MirCallee::Fn(f), args, .. }) = b.terminator.as_ref().map(|t| &t.kind)
-                && self.locals.cx.requires.contains_key(f)
+                && (self.locals.cx.requires.contains_key(f)
+                    || self.locals.cx.len_effects.get(f) == Some(&LenEffect::Filled))
             {
                 args.iter().for_each(|a| {
                     if let MirArg::Operand(op) = a
@@ -642,8 +723,27 @@ impl<'a> Facts<'a> {
             for s in &b.statements {
                 s.kind.clone().for_each_place(&mut index);
             }
+            for s in &b.statements {
+                let ops: Vec<&Operand> = match &s.kind {
+                    StatementKind::Assign(_, Rvalue::Slice { start, end, .. }) => start.iter().chain(end).collect(),
+                    StatementKind::Assign(_, Rvalue::SimdLoad { idx, .. }) | StatementKind::SimdStore { idx, .. } => {
+                        vec![idx]
+                    }
+                    StatementKind::Assign(_, Rvalue::Aggregate { kind: AggregateKind::Struct(_), operands, .. }) => {
+                        operands.iter().filter(|op| *op.ty() == Ty::Usize).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                ops.into_iter().filter_map(whole_local).for_each(|id| self.used[id.0 as usize] = true);
+            }
             let Some(t) = &b.terminator else { continue };
-            t.kind.clone().for_each_place(&mut index);
+            t.kind.clone().for_each_place(&mut |p| {
+                for e in &p.projection {
+                    if let PlaceElem::Index(i) | PlaceElem::IndexUnchecked(i, _) = e {
+                        self.used[i.0 as usize] = true;
+                    }
+                }
+            });
             // Lengths can be compared with each other, so all of them count.
             if let TerminatorKind::Call { callee, args, destination: Some(d), .. } = &t.kind
                 && d.projection.is_empty()
@@ -720,6 +820,106 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// Pairs `x`, `y` where `x - y` may stay below what it is before a loop. The first round of a
+    /// loop often knows it from two facts, `i = 0` and `len >= 0`, and the others only as one. A
+    /// value that a loop changes is paired with those that it is compared with, and the length of
+    /// a list that grows with the counters.
+    fn find_pairs(&mut self, body: &MirBody) {
+        // What gives the locals with one value that value.
+        let mut from: BTreeMap<LocalId, Vec<Term>> = BTreeMap::new();
+        let mut compared = Vec::new();
+        let mut counters = Vec::new();
+        let mut grown = Vec::new();
+        let is_var = |id: LocalId| self.varies[id.0 as usize] || (id.0 as usize) <= body.params.len();
+        let terms = |op: &Operand| -> Vec<Term> {
+            let (Operand::Copy(p) | Operand::Move(p)) = op else { return Vec::new() };
+            self.term(p).filter(|_| self.locals.constant(p.local).is_none()).into_iter().collect()
+        };
+        for b in &body.blocks {
+            for s in &b.statements {
+                let StatementKind::Assign(dst, rv) = &s.kind else { continue };
+                if !dst.projection.is_empty() {
+                    continue;
+                }
+                match rv {
+                    Rvalue::BinaryOp { op, lhs, rhs, .. } if is_comparison(*op) => {
+                        if self.flags[dst.local.0 as usize] {
+                            compared.push((terms(lhs), terms(rhs)));
+                        }
+                    }
+                    _ if self.local(dst.local).is_none() => {}
+                    Rvalue::BinaryOp { op: BinOp::Add | BinOp::Sub, lhs, rhs, .. } => {
+                        let used = [terms(lhs), terms(rhs)].concat();
+                        if used.contains(&Term::Local(dst.local)) {
+                            counters.push(Term::Local(dst.local));
+                        }
+                        from.insert(dst.local, used);
+                    }
+                    Rvalue::Use(op) => {
+                        from.insert(dst.local, terms(op));
+                    }
+                    Rvalue::ContainerLen(p) => {
+                        let len = container(p.local, &p.projection).and_then(|c| self.len(c));
+                        from.insert(dst.local, len.into_iter().collect());
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(TerminatorKind::Call { callee, args, destination, .. }) = b.terminator.as_ref().map(|t| &t.kind) {
+                if let (Some(d), Some(c)) = (destination, self.locals.len_of(callee, args)) {
+                    from.insert(d.local, self.len(c).into_iter().collect());
+                }
+                if let (Some(LenEffect::Push), Some(MirArg::Inout(p))) = (self.locals.effect(callee), args.first()) {
+                    grown.extend(self.place_len(p).and_then(|(len, _)| len));
+                }
+            }
+        }
+        let origins = |terms: Vec<Term>| {
+            let mut now = terms;
+            for _ in 0..4 {
+                let step = |t: Term| match &t {
+                    Term::Local(id) if !is_var(*id) => from.get(id).cloned().unwrap_or_else(|| vec![t]),
+                    _ => vec![t],
+                };
+                now = now.into_iter().flat_map(step).collect();
+            }
+            now
+        };
+        let varies = |t: &Term| matches!(t, Term::Local(id) if self.varies[id.0 as usize]);
+        let mut pairs = Vec::new();
+        for (a, b) in compared {
+            let (a, b) = (origins(a), origins(b));
+            for (x, y) in a.iter().flat_map(|x| b.iter().map(move |y| (x, y))) {
+                pairs.extend([(x, y), (y, x)].into_iter().filter(|(x, _)| varies(x)).map(|(x, y)| (x.clone(), y.clone())));
+            }
+        }
+        for (len, i) in grown.iter().flat_map(|len| counters.iter().map(move |i| (len, i))) {
+            pairs.extend([(len.clone(), i.clone()), (i.clone(), len.clone())]);
+        }
+        let mut seen = BTreeSet::new();
+        pairs.retain(|(x, y)| x != y && seen.insert((x.clone(), y.clone())));
+        pairs.truncate(MAX_PAIRS);
+        self.pairs = pairs;
+    }
+
+    /// Learns what the facts about one value say about the pairs.
+    fn learn_pairs(&self, live: &BTreeSet<LocalId>, state: &mut State) {
+        let lives = |t: &Term| !matches!(t, Term::Local(id) if !live.contains(id));
+        let bound = |t: &Term, sign: i64| {
+            let terms = vec![(t.clone(), sign)];
+            let (max, source) = state.facts.get(&terms)?;
+            Some(Step { times: 1, fact: Fact { terms, max: *max }, source: source.clone() })
+        };
+        let mut found = Vec::new();
+        for (x, y) in self.pairs.iter().filter(|(x, y)| lives(x) && lives(y)) {
+            let Some(upper) = bound(x, 1) else { continue };
+            let zero = Step { times: 1, fact: Fact::new([(y.clone(), -1)], 0), source: Source::NonNegative };
+            let lower = bound(y, -1).unwrap_or(zero);
+            found.push((upper.fact.plus(1, &lower.fact), Source::Sum([upper, lower].into())));
+        }
+        found.into_iter().for_each(|(fact, source)| state.learn(fact, source));
+    }
+
     /// For each block, the locals that may be read before they get a new value.
     fn live(&self, body: &MirBody, cfg: &Cfg) -> Vec<BTreeSet<LocalId>> {
         let mut read = vec![BTreeSet::new(); body.blocks.len()];
@@ -789,6 +989,8 @@ impl<'a> Facts<'a> {
         let mut todo = vec![false; body.blocks.len()];
         todo[0] = true;
         let start = self.start.clone();
+        let this = &*self;
+        let mut at_entry: Vec<Option<State>> = vec![None; body.blocks.len()];
         let entry = |b: usize, out: &[Vec<(usize, Rc<State>)>]| {
             if b == 0 {
                 return start.clone();
@@ -796,6 +998,9 @@ impl<'a> Facts<'a> {
             let edges = cfg.preds[b].iter().flat_map(|&p| &out[p]).filter(|(t, _)| *t == b);
             let mut edges: Vec<Rc<State>> = edges.map(|(_, s)| s.clone()).collect();
             edges.dedup_by(|x, y| Rc::ptr_eq(x, y));
+            if is_start(b) && !this.pairs.is_empty() {
+                edges.iter_mut().for_each(|s| this.learn_pairs(&live[b], Rc::make_mut(s)));
+            }
             State::join(&edges)
         };
         while todo.contains(&true) {
@@ -805,7 +1010,7 @@ impl<'a> Facts<'a> {
                 }
                 let new = entry(b, &out);
                 rounds[b] += 1;
-                let changed = match &mut self.entry[b] {
+                let changed = match &mut at_entry[b] {
                     Some(old) => old.shrink(&new, rounds[b] > MAX_ROUNDS && is_start(b)),
                     old => {
                         *old = Some(new);
@@ -815,23 +1020,50 @@ impl<'a> Facts<'a> {
                 if !changed {
                     continue;
                 }
-                out[b] = self.leave(body, b, &live);
+                let state = at_entry[b].as_ref().expect("a block that can run");
+                out[b] = this.leave(body, b, state, &live);
                 out[b].iter().for_each(|(t, _)| todo[*t] = true);
             }
         }
         // What was dropped to get here may follow from what is left. All of that holds, so anything
         // that it says about the next block does too.
         for &b in &cfg.order {
-            if self.entry[b].is_some() {
-                self.entry[b] = Some(entry(b, &out));
-                out[b] = self.leave(body, b, &live);
+            if let Some(state) = &mut at_entry[b] {
+                *state = entry(b, &out);
+                out[b] = this.leave(body, b, state, &live);
             }
         }
+        self.entry = Arc::new(at_entry);
     }
 
-    /// What holds on the way out of block `b`, to each block after it.
-    fn leave(&self, body: &MirBody, b: usize, live: &[BTreeSet<LocalId>]) -> Vec<(usize, Rc<State>)> {
-        let mut state = self.entry[b].clone().expect("a block that can run");
+    /// True if `entry` holds at the start of each block: it does in the first one, and if it does
+    /// in a block, then also in those after it. Looks at each block once.
+    fn holds(&self, body: &MirBody, cfg: &Cfg, entry: &[Option<State>]) -> bool {
+        let live = self.live(body, cfg);
+        let is_first = matches!(entry.first(), Some(Some(first)) if self.start.implies(first));
+        is_first
+            && entry.len() == body.blocks.len()
+            && cfg.order.iter().all(|&b| {
+                let Some(state) = &entry[b] else { return true };
+                self.leave(body, b, state, &live).into_iter().all(|(next, mut state)| {
+                    let Some(said) = &entry[next] else { return false };
+                    state.implies(said) || {
+                        self.learn_pairs(&live[next], Rc::make_mut(&mut state));
+                        state.implies(said)
+                    }
+                })
+            })
+    }
+
+    /// What holds on the way out of block `b`, which starts with `entry`, to each block after it.
+    fn leave(
+        &self,
+        body: &MirBody,
+        b: usize,
+        entry: &State,
+        live: &[BTreeSet<LocalId>],
+    ) -> Vec<(usize, Rc<State>)> {
+        let mut state = entry.clone();
         for s in &body.blocks[b].statements {
             self.statement(b, &s.kind, &mut state);
         }
@@ -851,7 +1083,7 @@ impl<'a> Facts<'a> {
         self.entry[block].clone()
     }
 
-    fn number(&self, op: &Operand) -> Option<Sum> {
+    pub fn number(&self, op: &Operand) -> Option<Sum> {
         match op {
             Operand::Const(MirConst::UInt { val, ty: Ty::Usize }) => Some((None, i128::try_from(*val).ok()?)),
             Operand::Const(MirConst::Int { val, ty: Ty::Usize }) if *val >= 0 => Some((None, *val)),
@@ -895,23 +1127,43 @@ impl<'a> Facts<'a> {
                 self.passed(block, p, state);
             }
         }
+        for goal in range_goals(s, self).into_iter().flatten().flatten().filter(|g| !g.terms.is_empty()) {
+            state.learn(goal, Source::Index(BasicBlockId(block as u32)));
+        }
         let next = self.next_value(block, s, state);
         self.locals.statement_changes(s, &mut |c| self.forget(&c, state));
         for (fact, source) in next {
             state.learn(fact, source);
         }
-        let StatementKind::Assign(dst, rv) = s else {
-            return;
+        let (dst, rv) = match s {
+            StatementKind::Assign(dst, rv) => (dst, rv),
+            StatementKind::BindBorrow { local, place } => {
+                let to = Container { local: *local, fields: Vec::new() };
+                if let Some(from) = container(place.local, &place.projection) {
+                    self.same_lengths(&to, &from, &place.ty, block, state);
+                }
+                return;
+            }
+            _ => return,
         };
         if self.locals.is_shared(dst.local) {
             return;
+        }
+        if let Some(to) = container(dst.local, &dst.projection) {
+            self.lengths(&to, rv, block, state);
         }
         if let Some(x) = self.term(dst) {
             let same = |op: &Operand| matches!(op, Operand::Copy(p) | Operand::Move(p) if p == dst);
             let value = match rv {
                 // `Source::Constant` says it wherever the local is used.
                 _ if dst.projection.is_empty() && self.locals.constant(dst.local).is_some() => None,
-                Rvalue::Use(op) if !same(op) => self.number(op),
+                Rvalue::Use(op) if !same(op) => {
+                    let value = self.number(op);
+                    if let Some((Some(y), 0)) = &value {
+                        self.copy_facts(dst, &x, y, state);
+                    }
+                    value
+                }
                 Rvalue::ContainerLen(p) => {
                     container(p.local, &p.projection).and_then(|c| self.len(c)).map(|t| (Some(t), 0))
                 }
@@ -939,6 +1191,136 @@ impl<'a> Facts<'a> {
         } else if dst.projection.is_empty() && self.flags[dst.local.0 as usize] {
             self.flag(dst.local, rv, state);
         }
+    }
+
+    /// Says about `x`, which is `y` now, what is known about `y`. Only if `x` may be something else
+    /// on another way: where they meet, both have to say the same.
+    fn copy_facts(&self, dst: &Place, x: &Term, y: &Term, state: &mut State) {
+        if !dst.projection.is_empty() || !self.varies[dst.local.0 as usize] {
+            return;
+        }
+        let about = |(fact, source): (Fact, &Source)| {
+            let factor = fact.terms.iter().find(|(t, _)| t == y)?.1;
+            Some((fact.plus(-factor, &Fact::new([(y.clone(), 1), (x.clone(), -1)], 0)), source.clone()))
+        };
+        let facts: Vec<(Fact, Source)> = state.facts().filter_map(about).collect();
+        if facts.len() <= MAX_SUMS {
+            facts.into_iter().for_each(|(fact, source)| state.learn(fact, source));
+        }
+    }
+
+    /// The lengths and `usize` fields in `to`, which has the type `ty`, are those in `from`.
+    fn same_lengths(&self, to: &Container, from: &Container, ty: &Ty, block: usize, state: &mut State) {
+        if to.local == from.local || self.locals.is_shared(to.local) || self.locals.is_shared(from.local) {
+            return;
+        }
+        if has_len(ty, self.locals.cx.tables) {
+            let [x, y] = [to, from].map(|c| (Some(Term::Len(c.clone())), 0));
+            self.learn_equal(&x, &y, block, state);
+        } else if matches!(ty, Ty::Struct(_)) {
+            let is_inside = |t: &&Term| match t {
+                Term::Len(c) | Term::Field(c) => c.local == from.local && c.fields.starts_with(&from.fields),
+                Term::Local(_) => false,
+            };
+            let inside: BTreeSet<Term> =
+                state.facts.keys().flatten().map(|(t, _)| t).filter(is_inside).cloned().collect();
+            for y in inside {
+                let moved = |c: &Container| {
+                    let rest = &c.fields[from.fields.len()..];
+                    Container { local: to.local, fields: [&to.fields, rest].concat() }
+                };
+                let x = match &y {
+                    Term::Len(c) => Term::Len(moved(c)),
+                    Term::Field(c) => Term::Field(moved(c)),
+                    Term::Local(_) => continue,
+                };
+                self.learn_equal(&(Some(x), 0), &(Some(y), 0), block, state);
+            }
+        }
+    }
+
+    /// The lengths in `to` after it got the value `rv`.
+    fn lengths(&self, to: &Container, rv: &Rvalue, block: usize, state: &mut State) {
+        let from = |op: &Operand| match op {
+            Operand::Copy(p) | Operand::Move(p) => container(p.local, &p.projection),
+            Operand::Const(_) => None,
+        };
+        // Numbers from before `to` had a new value. If they were in it, they are gone.
+        let other = |v: &Sum| match &v.0 {
+            Some(Term::Local(l) | Term::Len(Container { local: l, .. }) | Term::Field(Container { local: l, .. })) => {
+                *l != to.local
+            }
+            None => true,
+        };
+        match rv {
+            Rvalue::Use(op) => {
+                if let Some(from) = from(op) {
+                    self.same_lengths(to, &from, op.ty(), block, state);
+                }
+            }
+            Rvalue::Aggregate { kind: AggregateKind::Struct(_), operands, .. } => {
+                for (i, op) in operands.iter().enumerate() {
+                    let mut to = to.clone();
+                    to.fields.push(i);
+                    if *op.ty() == Ty::Usize {
+                        if let Some(y) = self.number(op).filter(other) {
+                            self.learn_equal(&(Some(Term::Field(to)), 0), &y, block, state);
+                        }
+                    } else if let Some(from) = from(op) {
+                        self.same_lengths(&to, &from, op.ty(), block, state);
+                    }
+                }
+            }
+            // The range is in the container, so nothing here wraps.
+            Rvalue::Slice { base, start, end, .. } => {
+                let start = start.as_ref().map_or(Some((None, 0)), |op| self.number(op)).filter(other);
+                let end = end.as_ref().map_or_else(|| self.base_len(base), |op| self.number(op)).filter(other);
+                if let (Some(start), Some(end)) = (start, end) {
+                    // `len + start - end` is zero.
+                    let len = at_most(&(Some(Term::Len(to.clone())), 0), &end, 0);
+                    let sum = len.plus(1, &at_most(&start, &(None, 0), 0));
+                    let source = Source::Assign(BasicBlockId(block as u32));
+                    state.learn(Fact::new([], 0).plus(-1, &sum), source.clone());
+                    state.learn(sum, source);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The number of elements of what a slice or a vector is taken from.
+    pub fn base_len(&self, base: &MirSliceBase) -> Option<Sum> {
+        match base {
+            MirSliceBase::Place(p) | MirSliceBase::Operand(Operand::Copy(p) | Operand::Move(p)) => self.place_len(p),
+            MirSliceBase::Operand(Operand::Const(_)) => None,
+        }
+    }
+
+    pub fn place_len(&self, p: &Place) -> Option<Sum> {
+        match &p.ty {
+            Ty::Array { len, .. } => Some((None, *len as i128)),
+            ty if has_len(ty, self.locals.cx.tables) => {
+                Some((Some(self.len(container(p.local, &p.projection)?)?), 0))
+            }
+            _ => None,
+        }
+    }
+
+    /// The largest value that `t` can have. No list takes more than half of the address space.
+    pub fn largest(&self, t: &Term) -> i128 {
+        let Term::Len(c) = t else { return u64::MAX.into() };
+        let mut p = Place::from_local(c.local, Ty::Unit);
+        p.projection = c.fields.iter().map(|f| PlaceElem::Field(*f)).collect();
+        p.projection.push(PlaceElem::Index(RETURN_PLACE));
+        let size = match type_after(&p, p.projection.len(), &self.decls, self.locals.cx.tables) {
+            Some(Ty::U8 | Ty::I8 | Ty::Bool) => 1,
+            Some(Ty::U16 | Ty::I16) => 2,
+            Some(Ty::U32 | Ty::I32 | Ty::F32 | Ty::Char) => 4,
+            Some(Ty::U64 | Ty::I64 | Ty::F64 | Ty::Usize) => 8,
+            // It may have no size.
+            _ => return u64::MAX.into(),
+        };
+        i128::from(i64::MAX) / size
     }
 
     /// The program goes on after an access to `p`, so its indices were in bounds.
@@ -1011,6 +1393,11 @@ impl<'a> Facts<'a> {
         let mut learn = |fact: Fact, steps: Vec<Step>| {
             state.learn(fact, Source::Computed(BasicBlockId(block as u32), steps.into()));
         };
+        // The number of bits may have another type.
+        let b = match (op, rhs) {
+            (BinOp::Shl | BinOp::Shr, Operand::Const(MirConst::Int { val, .. })) => Some((None, *val)),
+            _ => b,
+        };
         match (op, &a, &b) {
             (BinOp::Add | BinOp::Sub, Some(a), Some(b)) => {
                 let minus = op == BinOp::Sub;
@@ -1031,7 +1418,31 @@ impl<'a> Facts<'a> {
                 // Zero as the divisor traps.
                 b.iter().for_each(|b| learn(at_most(&x, b, -1), Vec::new()));
             }
-            (BinOp::Div | BinOp::Shr, Some(a), _) => learn(at_most(&x, a, 0), Vec::new()),
+            (BinOp::Mul | BinOp::Shl, Some(a), Some((None, by))) | (BinOp::Mul, Some((None, by)), Some(a)) => {
+                let Some(by) = factor(op, *by) else { return };
+                let zero = (None, 0);
+                // `by * a <= 0`, and then `by * a <= usize::MAX`
+                let times = Fact::new([], 0).plus(by, &at_most(a, &zero, 0));
+                let goal = Fact { max: times.max + i128::from(u64::MAX), terms: times.terms.clone() };
+                if let Some(steps) = (Prover { facts: self, state, extra: Vec::new() }).prove(&goal) {
+                    let steps: Arc<[Step]> = steps.into();
+                    let upper = at_most(&x, &zero, 0).plus(-1, &times);
+                    let lower = Fact::new([], 0).plus(-1, &upper);
+                    for fact in [upper, lower] {
+                        state.learn(fact, Source::Computed(BasicBlockId(block as u32), steps.clone()));
+                    }
+                }
+            }
+            (BinOp::Div | BinOp::Shr, Some(a), b) => {
+                if let Some(by) = b.as_ref().filter(|b| b.0.is_none()).and_then(|b| factor(op, b.1)) {
+                    // `by * x <= a <= by * x + by - 1`
+                    let zero = (None, 0);
+                    let lower = at_most(&zero, a, 0).plus(by, &at_most(&x, &zero, 0));
+                    learn(Fact::new([], i128::from(by) - 1).plus(-1, &lower), Vec::new());
+                    learn(lower, Vec::new());
+                }
+                learn(at_most(&x, a, 0), Vec::new());
+            }
             (BinOp::BitAnd, a, b) => {
                 a.iter().chain(b).for_each(|v| learn(at_most(&x, v, 0), Vec::new()));
             }
@@ -1093,6 +1504,47 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// What holds after a list got one more element.
+    fn pushed(&self, block: usize, t: &TerminatorKind, state: &State) -> Vec<(Fact, Source)> {
+        let TerminatorKind::Call { callee, args, .. } = t else { return Vec::new() };
+        let list = match args.first() {
+            Some(MirArg::Inout(p)) if self.locals.effect(callee) == Some(LenEffect::Push) => self.place_len(p),
+            _ => None,
+        };
+        let Some((Some(len), _)) = list else { return Vec::new() };
+        // No list has as many elements as there are numbers.
+        let mut next = state.moved(&len, &(None, 1), false, true);
+        let source = Source::Assign(BasicBlockId(block as u32));
+        next.iter_mut().for_each(|(_, from)| *from = source.clone());
+        self.locals.terminator_changes(t, &mut |c| {
+            next.retain(|(fact, _)| !fact.terms.iter().any(|(t, _)| *t != len && c.affects(t)));
+        });
+        next
+    }
+
+    /// The lengths that a function of `List` leaves.
+    fn call_lengths(&self, callee: &MirCallee, args: &[MirArg], to: Option<&Place>, block: usize, state: &mut State) {
+        let Some(effect) = self.locals.effect(callee) else { return };
+        let first = args.first().and_then(|a| match a {
+            MirArg::Operand(Operand::Copy(p) | Operand::Move(p)) | MirArg::Inout(p) => self.place_len(p),
+            MirArg::Operand(Operand::Const(_)) => None,
+        });
+        let result = to.and_then(|p| self.place_len(p));
+        let (len, now) = match effect {
+            LenEffect::View => (result, first),
+            LenEffect::Empty => (result, Some((None, 0))),
+            LenEffect::Filled => match args.first() {
+                Some(MirArg::Operand(n)) => (result, self.number(n)),
+                _ => return,
+            },
+            LenEffect::Clear => (first, Some((None, 0))),
+            LenEffect::Push => return,
+        };
+        if let (Some(len), Some(now)) = (len, now) {
+            self.learn_equal(&len, &now, block, state);
+        }
+    }
+
     /// What holds on the way to each block after this one.
     fn terminator(&self, block: usize, t: &TerminatorKind, mut state: State) -> Vec<(usize, Rc<State>)> {
         let at = BasicBlockId(block as u32);
@@ -1120,7 +1572,10 @@ impl<'a> Facts<'a> {
                     self.passed(block, p, &mut state);
                 }
             }
+            let pushed = self.pushed(block, t, &state);
             self.locals.terminator_changes(t, &mut |c| self.forget(&c, &mut state));
+            pushed.into_iter().for_each(|(fact, source)| state.learn(fact, source));
+            self.call_lengths(callee, args, destination.as_ref(), block, &mut state);
             if let Some(d) = destination
                 && d.projection.is_empty()
                 && let Some(x) = self.local(d.local)

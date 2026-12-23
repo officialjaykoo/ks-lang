@@ -3,8 +3,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use ks_sema::{
     Builtin, CastKind, HirClosure, HirEnum, HirExternFn, HirMultiversion,
-    HirReferenceCheck, HirRequires, HirStruct, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
+    HirReferenceCheck, HirRequires, HirStruct, LenEffect, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
 };
+use crate::passes::facts::State;
 use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
 
 /// Index into `MirBody::locals`. `_0` is always the return place.
@@ -41,6 +42,8 @@ pub struct MirModule {
     pub multiversion_fns: Vec<HirMultiversion>,
     /// The functions that return the length of the list they are given.
     pub len_fns: HashSet<usize>,
+    /// Other functions of `List` that say something about lengths.
+    pub len_effects: HashMap<usize, LenEffect>,
     /// What each function asks of its callers.
     pub requires: HashMap<usize, Vec<HirRequires>>,
 }
@@ -152,6 +155,9 @@ pub struct MirBody {
     pub proofs: Vec<Proof>,
     /// Why the call at the end of a block has what its callee requires, one proof for each fact.
     pub calls: Vec<(BasicBlockId, Vec<Proof>)>,
+    /// What the prover knows at the start of each block, so that it does not have to find it again.
+    /// `None` after a change to the body. The verifier checks it.
+    pub known: Option<Arc<Vec<Option<State>>>>,
     /// The loop nests that check their largest indices before they start.
     pub nests: Vec<Nest>,
 }
@@ -349,6 +355,9 @@ pub enum Rvalue {
         base: MirSliceBase,
         start: Option<Operand>,
         end: Option<Operand>,
+        /// The range is not checked, for this reason. That a `Str` starts and ends between
+        /// characters is.
+        unchecked: Option<Why>,
     },
     Discriminant(Place),
     BoxClosure {
@@ -528,7 +537,8 @@ pub enum TerminatorKind {
 /// Why an access has no bounds check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
-    /// It follows from known facts: an index into `MirBody::proofs`.
+    /// It follows from known facts: an index into `MirBody::proofs`. A range has two proofs there,
+    /// one after the other: that it starts before its end, and that it ends in the container.
     Proof(usize),
     /// An access before it, in the same block, is to the same index of the same container.
     SameIndex,
@@ -706,7 +716,7 @@ impl Rvalue {
                 f(rhs);
             }
             Rvalue::Aggregate { operands, .. } | Rvalue::SimdOp { args: operands, .. } => operands.iter_mut().for_each(f),
-            Rvalue::Slice { base, start, end } => {
+            Rvalue::Slice { base, start, end, .. } => {
                 slice_base_operand(base, f);
                 start.iter_mut().chain(end).for_each(f);
             }

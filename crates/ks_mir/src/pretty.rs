@@ -340,7 +340,7 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
                     format_operand(out, operand, mir);
                     let _ = write!(out, "; {len}]");
                 }
-                Rvalue::Slice { base, start, end } => {
+                Rvalue::Slice { base, start, end, unchecked } => {
                     match base {
                         MirSliceBase::Place(p) => format_place(out, p),
                         MirSliceBase::Operand(op) => format_operand(out, op, mir),
@@ -352,6 +352,9 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
                     out.push_str("..");
                     if let Some(e) = end {
                         format_operand(out, e, mir);
+                    }
+                    if let Some(why) = unchecked {
+                        let _ = write!(out, "; unchecked: {why}");
                     }
                     out.push(']');
                 }

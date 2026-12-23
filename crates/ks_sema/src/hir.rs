@@ -351,10 +351,27 @@ pub struct HirModule {
     pub multiversion_fns: Vec<HirMultiversion>,
     /// Instances of `len` on `List`, `Slice` and `SliceMut`.
     pub len_fns: HashSet<usize>,
+    /// Other functions of `List` with a length that follows from the arguments.
+    pub len_effects: HashMap<usize, LenEffect>,
     /// Functions that std keeps out of line.
     pub noinline_fns: HashSet<usize>,
     /// What each function asks of its callers.
     pub requires: HashMap<usize, Vec<HirRequires>>,
+}
+
+/// What a function of `List` says about lengths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LenEffect {
+    /// The result is as long as the list, which stays as it is.
+    View,
+    /// The result is empty.
+    Empty,
+    /// The result is as long as the first argument says.
+    Filled,
+    /// The list gets one more element.
+    Push,
+    /// The list is empty afterwards.
+    Clear,
 }
 
 /// One condition after `requires`. It holds if all of `facts` do.

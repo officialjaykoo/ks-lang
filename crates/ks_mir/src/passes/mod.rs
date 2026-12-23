@@ -17,7 +17,7 @@ pub mod versioning;
 
 use std::collections::{HashMap, HashSet};
 
-use ks_sema::{HirModule, HirRequires, TyTables};
+use ks_sema::{HirModule, HirRequires, LenEffect, TyTables};
 
 use crate::ir::MirBody;
 
@@ -27,13 +27,15 @@ pub struct Cx<'a> {
     pub tables: TyTables<'a>,
     /// See `MirModule::len_fns`.
     pub len_fns: &'a HashSet<usize>,
+    /// See `MirModule::len_effects`.
+    pub len_effects: &'a HashMap<usize, LenEffect>,
     /// See `MirModule::requires`.
     pub requires: &'a HashMap<usize, Vec<HirRequires>>,
 }
 
 impl<'a> Cx<'a> {
     pub fn new(hir: &'a HirModule) -> Self {
-        Self { tables: hir.tables(), len_fns: &hir.len_fns, requires: &hir.requires }
+        Self { tables: hir.tables(), len_fns: &hir.len_fns, requires: &hir.requires, len_effects: &hir.len_effects }
     }
 }
 

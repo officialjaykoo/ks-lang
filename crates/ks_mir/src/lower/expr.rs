@@ -518,6 +518,7 @@ impl<'a> MirBuilder<'a> {
                             base: mir_base,
                             start: s_op,
                             end: e_op,
+                            unchecked: None,
                         },
                     ),
                     expr.span,

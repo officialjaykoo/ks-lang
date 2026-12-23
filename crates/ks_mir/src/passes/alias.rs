@@ -368,7 +368,7 @@ impl Scan<'_> {
                     self.operand(op);
                 }
             }
-            Rvalue::Slice { base, start, end } => {
+            Rvalue::Slice { base, start, end, .. } => {
                 self.slice_base(base);
                 for op in [start, end].into_iter().flatten() {
                     self.operand(op);
