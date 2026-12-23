@@ -415,6 +415,11 @@ pub enum Rvalue {
         rhs: Operand,
     },
     ContainerLen(Place),
+    /// True if the sum of `factor * number` is at most `max`. No step of it wraps.
+    AtMost {
+        terms: Vec<(Operand, i64)>,
+        max: i128,
+    },
     /// `cond ? on_true : on_false`, both already computed. A `Simd[bool, W]` picks in each lane.
     Select {
         cond: Operand,
@@ -784,6 +789,7 @@ macro_rules! walks {
                         f(idx);
                     }
                     Rvalue::Select { cond, on_true, on_false } => [cond, on_true, on_false].into_iter().for_each(f),
+                    Rvalue::AtMost { terms, .. } => terms.into_iter().for_each(|(op, _)| f(op)),
                     Rvalue::Ref { .. } | Rvalue::Discriminant(_) | Rvalue::ContainerLen(_) => {}
                 }
             }

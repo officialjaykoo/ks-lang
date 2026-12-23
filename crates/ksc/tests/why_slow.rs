@@ -1003,3 +1003,74 @@ fn main() {
     let text = check_unproven("masked", src, &["--unproven"]);
     assert!(text.ends_with("runtime checks left: 2\n") && text.lines().take(2).all(|l| l.contains(":5:")), "{text}");
 }
+
+#[test]
+fn lengths_are_followed_through_removals_and_sorts() {
+    let src = "\
+@soa type P { k: u64, v: u64 }
+fn ends(xs: List[i64], b: Bytes, q: Deque[i64]) -> i64 {
+    if xs.is_empty() || b.is_empty() || q.is_empty() { return 0 }
+    xs[0] + xs[xs.len() - 1] + b[0].to_i64() + q[0]
+}
+fn removed(inout xs: List[i64]) -> i64 {
+    if xs.len() < 4 { return 0 }
+    let _ = xs.pop()
+    let _ = xs.remove(0) + xs.swap_remove(1)
+    xs[0]
+}
+fn drain(inout xs: List[i64]) -> i64 {
+    var sum = 0
+    while !xs.is_empty() { sum += xs.swap_remove(0) }
+    sum
+}
+fn sorted(n: usize) -> u64 {
+    var xs = List[u64].new()
+    var ps = List[P].new()
+    for i in 0..n { xs.push(1u64) }
+    for i in 0..n { ps.push(P(k: 1u64, v: 1u64)) }
+    xs.sort_by_key(fn(x: u64) => x)
+    xs.sort_by(fn(a: u64, b: u64) => a < b)
+    ps.sort_by_key(fn(p) => p.k)
+    var sum = 0u64
+    for i in 0..n { sum += xs[i] + ps[i].v }
+    var view = xs.as_slice_mut()
+    let len = view.len()
+    view.sort_unstable()
+    for i in 0..len { sum += view[i] }
+    sum
+}
+fn main() {
+    var xs = List[i64].filled(9, 1)
+    let _ = ends(xs, Bytes.new(), Deque[i64].new()) + removed(&xs) + drain(&xs)
+    let _ = sorted(3)
+}
+";
+    assert_eq!(check_unproven("removed", src, &["--unproven"]), "runtime checks left: 0\n");
+}
+
+#[test]
+fn a_removal_leaves_no_more_than_there_is() {
+    let src = "\
+fn twice(inout xs: List[i64]) -> i64 {
+    if xs.len() < 1 { return 0 }
+    let _ = xs.pop()
+    let _ = xs.pop()
+    if xs.is_empty() { return xs[0] }
+    0
+}
+fn after(inout xs: List[i64], i: usize) -> i64 {
+    if i >= xs.len() { return 0 }
+    let _ = xs.pop()
+    xs[i]
+}
+fn at(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { xs[i] }
+fn main() {
+    var xs = List[i64].new()
+    let _ = twice(&xs) + after(&xs, 0) + at(xs, checked env.args().len())
+}
+";
+    let text = check_unproven("removed_twice", src, &["--unproven"]);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.len() == 3 && lines[0].contains(":5:") && lines[1].contains(":11:"), "{text}");
+    assert_eq!(lines[2], "runtime checks left: 2, and 1 with `checked`");
+}

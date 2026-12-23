@@ -4636,9 +4636,20 @@ fn main() {
     let xs = List[i64].filled(3, 1)
     let _ = xs.get(checked 1)
 }
-=== `checked` on a condition with arithmetic | E0047
-fn at(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { xs[i] }
-fn main() { let _ = at(List[i64].filled(3, 1), checked 1) }
+=== `checked` on a condition with arithmetic | 3 5
+fn next(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { xs[i + 1] }
+fn part(xs: List[i64], a: usize, n: usize) -> i64 requires a + 2 * n <= xs.len() && n > 0 { xs[a + n] + n.wrapping_to_i64() }
+fn main() {
+    var xs = List[i64].filled(3, 3)
+    let n = env.args().len()
+    BlockingIo.new().println(f"{next(xs, checked n)} {part(xs, checked n, checked n) + 1}")
+}
+=== `checked` on a condition with arithmetic that is wrong by one | trap
+fn next(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { xs[i + 1] }
+fn main() { BlockingIo.new().println(f"{next(List[i64].filled(2, 1), checked env.args().len())}") }
+=== `checked` on a condition whose sum does not fit in 64 bits | trap
+fn next(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { xs[i] }
+fn main() { BlockingIo.new().println(f"{next(List[i64].filled(2, 1), checked 0usize - env.args().len())}") }
 === a function value hides it | E0047
 fn f(i: usize) requires i > 0 {}
 fn main() { let g = f }

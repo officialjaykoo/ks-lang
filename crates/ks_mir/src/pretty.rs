@@ -411,6 +411,13 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
                     format_operand(out, on_false, mir);
                     out.push(')');
                 }
+                Rvalue::AtMost { terms, max } => {
+                    for (i, (op, factor)) in terms.iter().enumerate() {
+                        let _ = write!(out, "{}{factor} * ", if i > 0 { " + " } else { "" });
+                        format_operand(out, op, mir);
+                    }
+                    let _ = write!(out, " <= {max}");
+                }
                 Rvalue::ContainerLen(p) => {
                     out.push_str("len(");
                     format_place(out, p);

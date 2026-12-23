@@ -310,6 +310,16 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                                 });
                             }
                         }
+                        Rvalue::AtMost { terms, .. } => {
+                            terms.iter().for_each(|(op, _)| check_operand(&mut errors, bb, op));
+                            if dst.ty != Ty::Bool || terms.iter().any(|(op, _)| *op.ty() != Ty::Usize) {
+                                errors.push(VerifyError {
+                                    fn_name: body.name.clone(),
+                                    block: Some(bb),
+                                    message: "a sum of something that is not `usize`".into(),
+                                });
+                            }
+                        }
                         Rvalue::ContainerLen(place) => {
                             check_place(&mut errors, bb, place);
                         }

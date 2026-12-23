@@ -1371,6 +1371,41 @@ impl<'a> MonoContext<'a> {
         found
     }
 
+    /// Remembers what the compiler knows about the method of a std type.
+    pub(super) fn note_std_method(&mut self, fn_id: usize, impl_mod: usize, target_ty: &Ty, method_name: &str) {
+        if impl_mod != PRELUDE_MOD {
+            return;
+        }
+        match method_name {
+            "clear" => self.std_clear_fns.insert(fn_id),
+            "len" | "is_empty" | "capacity" => self.std_len_fns.insert(fn_id),
+            _ => false,
+        };
+        let list = LenFn { fields: Vec::new(), is_len: true, is_empty: method_name == "is_empty" };
+        let len = match target_ty {
+            Ty::Struct(sid) => match self.structs[*sid].lang {
+                Some(LangItem::List) => Some(list),
+                Some(LangItem::Bytes) => Some(LenFn { fields: vec![0], ..list }),
+                Some(LangItem::Deque) => {
+                    let field = self.structs[*sid].fields.iter().position(|(name, _)| name == "len");
+                    field.map(|f| LenFn { fields: vec![f], is_len: false, ..list })
+                }
+                _ => None,
+            },
+            _ => target_ty.is_slice_view().then_some(list),
+        };
+        let has_len = len.as_ref().is_some_and(|len| len.is_len);
+        if let Some(len) = len.filter(|_| matches!(method_name, "len" | "is_empty")) {
+            self.len_fns.insert(fn_id, len);
+        }
+        let effect = LenEffect::of(method_name);
+        // A method cannot replace the view that it is called on.
+        let is_ours = matches!(target_ty, Ty::Struct(_)) || effect == Some(LenEffect::Keep);
+        if let Some(effect) = effect.filter(|_| is_ours && has_len) {
+            self.len_effects.insert(fn_id, effect);
+        }
+    }
+
     pub(super) fn instantiate_inherent_method(
         &mut self,
         from_mod: usize,
@@ -1477,44 +1512,7 @@ impl<'a> MonoContext<'a> {
         if m.def.is_unsafe {
             self.unsafe_methods.insert(fn_id);
         }
-        if impl_mod == PRELUDE_MOD {
-            match method_name {
-                "clear" => self.std_clear_fns.insert(fn_id),
-                "len" | "is_empty" | "capacity" => self.std_len_fns.insert(fn_id),
-                _ => false,
-            };
-            let list = LenFn { fields: Vec::new(), is_len: true };
-            let len = match target_ty {
-                Ty::Struct(sid) => match self.structs[*sid].lang {
-                    Some(LangItem::List) => Some(list),
-                    Some(LangItem::Bytes) => Some(LenFn { fields: vec![0], is_len: true }),
-                    Some(LangItem::Deque) => {
-                        let field = self.structs[*sid].fields.iter().position(|(name, _)| name == "len");
-                        field.map(|f| LenFn { fields: vec![f], is_len: false })
-                    }
-                    _ => None,
-                },
-                _ => target_ty.is_slice_view().then_some(list),
-            };
-            let has_len = len.as_ref().is_some_and(|len| len.is_len);
-            if let Some(len) = len.filter(|_| method_name == "len") {
-                self.len_fns.insert(fn_id, len);
-            }
-            let effect = match method_name {
-                "as_slice" | "as_slice_mut" => Some(LenEffect::View),
-                "new" | "with_capacity" => Some(LenEffect::Empty),
-                "filled" => Some(LenEffect::Filled),
-                "push" | "insert" => Some(LenEffect::Push),
-                "set" | "swap" | "reverse" | "sort" | "sort_unstable" | "sort_by" | "sort_unstable_by" | "sort_by_key" => {
-                    Some(LenEffect::Keep)
-                }
-                "clear" => Some(LenEffect::Clear),
-                _ => None,
-            };
-            if let Some(effect) = effect.filter(|_| matches!(target_ty, Ty::Struct(_)) && has_len) {
-                self.len_effects.insert(fn_id, effect);
-            }
-        }
+        self.note_std_method(fn_id, impl_mod, target_ty, method_name);
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);

@@ -82,7 +82,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     pub(in crate::check) fn check_soa_sort_by_key(
         &mut self,
         base: &ks_syntax::Expr,
-        _list_sid: usize,
+        list_sid: usize,
         elem_sid: usize,
         args: &[CallArg],
         span: Span,
@@ -113,7 +113,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         let elem_fields = self.mono.structs[elem_sid].fields.clone();
         let num_fields = elem_fields.len();
-        let len_fi = num_fields;
         let elem_ty = Ty::Struct(elem_sid);
 
         let local_expr = |id: usize, ty: Ty| HirExpr {
@@ -138,15 +137,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // Evaluate `let len = list_place.len`
         let len_local = self.add_local_with_drop("__soa_sk_len".into(), Ty::Usize, false, false, false);
-        let len_field_expr = HirExpr {
-            kind: HirExprKind::Place(HirPlace {
-                kind: HirPlaceKind::Field {
-                    base: Box::new(list_place.clone()),
-                    field_idx: len_fi,
-                },
-                ty: Ty::Usize,
-                span,
-            }),
+        let (len_fn, _) = (self.mono.instantiate_soa_list_method(list_sid, elem_sid, "len", span)?).expect("lists have `len`");
+        let len_expr = HirExpr {
+            kind: HirExprKind::Call {
+                callee: HirCallee::Fn(len_fn),
+                args: vec![HirArg::Value(HirExpr {
+                    ty: list_place.ty.clone(),
+                    kind: HirExprKind::Place(list_place.clone()),
+                    span,
+                })],
+            },
             ty: Ty::Usize,
             span,
         };
@@ -470,7 +470,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 stmts: vec![
                     HirStmt::Let {
                         local_id: len_local,
-                        value: len_field_expr,
+                        value: len_expr,
                     },
                     outer_if,
                 ],

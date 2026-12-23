@@ -383,6 +383,7 @@ impl Scan<'_> {
                     self.operand(op);
                 }
             }
+            Rvalue::AtMost { terms, .. } => terms.iter().for_each(|(op, _)| self.operand(op)),
             Rvalue::Discriminant(_) | Rvalue::ContainerLen(_) => {}
         }
     }

@@ -1227,8 +1227,11 @@ impl<'a> MonoContext<'a> {
         });
         self.functions.push(Some(hir_fn));
         self.fn_insts.insert(key, fn_id);
-        if method_name == "len" {
-            self.len_fns.insert(fn_id, LenFn { fields: Vec::new(), is_len: true });
+        if matches!(method_name, "len" | "is_empty") {
+            self.len_fns.insert(fn_id, LenFn { fields: Vec::new(), is_len: true, is_empty: method_name == "is_empty" });
+        }
+        if let Some(effect) = LenEffect::of(method_name) {
+            self.len_effects.insert(fn_id, effect);
         }
         // As the methods of `List` in std say it.
         let indices: &[usize] = match method_name {
@@ -1246,7 +1249,6 @@ impl<'a> MonoContext<'a> {
             };
             let requires = indices.iter().map(below_len).collect();
             self.requires.insert(fn_id, requires);
-            self.len_effects.insert(fn_id, LenEffect::Keep);
         }
         Ok(Some((fn_id, has_self)))
     }

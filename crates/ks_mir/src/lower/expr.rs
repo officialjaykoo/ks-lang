@@ -1202,22 +1202,24 @@ impl<'a> MirBuilder<'a> {
                 continue;
             }
             for (fact, f) in r.facts.iter().enumerate() {
-                let Some((a, b)) = f.comparison() else {
-                    return Err(self.unsupported(format!("a check of `{}`", r.text)));
-                };
                 let number = |n: i128| Operand::Const(MirConst::UInt { val: n as u128, ty: Ty::Usize });
-                let (op, lhs, rhs) = match (a, b) {
-                    (Some(a), Some(b)) => {
+                let compare = |op, lhs, rhs| Rvalue::BinaryOp { op, lhs, rhs, relaxed: false };
+                let condition = match f.comparison() {
+                    Some((Some(a), Some(b))) => {
                         let op = if f.max < 0 { BinOp::Lt } else { BinOp::Le };
-                        (op, self.required_number(a, values, span)?, self.required_number(b, values, span)?)
+                        compare(op, self.required_number(a, values, span)?, self.required_number(b, values, span)?)
                     }
-                    (Some(a), None) => (BinOp::Le, self.required_number(a, values, span)?, number(f.max)),
-                    (None, Some(b)) => (BinOp::Ge, self.required_number(b, values, span)?, number(-f.max)),
-                    (None, None) => unreachable!("a comparison of something"),
+                    Some((Some(a), None)) => compare(BinOp::Le, self.required_number(a, values, span)?, number(f.max)),
+                    Some((None, Some(b))) => compare(BinOp::Ge, self.required_number(b, values, span)?, number(-f.max)),
+                    Some((None, None)) => unreachable!("a comparison of something"),
+                    None => {
+                        let term = |(t, factor): &(HirTerm, i64)| Ok((self.required_number(t, values, span)?, *factor));
+                        Rvalue::AtMost { terms: f.terms.iter().map(term).collect::<Result<_, MirLowerError>>()?, max: f.max }
+                    }
                 };
                 let holds = self.new_raw_temp(Ty::Bool, span);
                 let place = Place::from_local(holds, Ty::Bool);
-                self.push_stmt(StatementKind::Assign(place.clone(), Rvalue::BinaryOp { op, lhs, rhs, relaxed: false }), span);
+                self.push_stmt(StatementKind::Assign(place.clone(), condition), span);
                 self.call_checks.insert(holds, CallCheck { callee, requires, fact, is_meant });
                 let (next, stop) = (self.new_block(false), self.new_block(false));
                 self.terminate(

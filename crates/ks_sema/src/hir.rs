@@ -368,6 +368,8 @@ pub struct LenFn {
     /// The way from the receiver to it.
     pub fields: Vec<usize>,
     pub is_len: bool,
+    /// It only says whether that is zero.
+    pub is_empty: bool,
 }
 
 /// What a function of `List` or `Bytes` says about lengths.
@@ -381,10 +383,33 @@ pub enum LenEffect {
     Filled,
     /// The list gets one more element.
     Push,
+    /// The list, which is not empty, gets one element less.
+    Remove,
+    /// The list gets one element less, if it has any.
+    Pop,
     /// The list stays as long as it is.
     Keep,
     /// The list is empty afterwards.
     Clear,
+}
+
+impl LenEffect {
+    /// That of the method of a list with this name.
+    pub(crate) fn of(method: &str) -> Option<Self> {
+        match method {
+            "as_slice" | "as_slice_mut" => Some(LenEffect::View),
+            "new" | "with_capacity" => Some(LenEffect::Empty),
+            "filled" => Some(LenEffect::Filled),
+            "push" | "insert" => Some(LenEffect::Push),
+            "remove" | "swap_remove" => Some(LenEffect::Remove),
+            "pop" => Some(LenEffect::Pop),
+            "set" | "swap" | "reverse" | "sort" | "sort_unstable" | "sort_by" | "sort_unstable_by" | "sort_by_key" => {
+                Some(LenEffect::Keep)
+            }
+            "clear" => Some(LenEffect::Clear),
+            _ => None,
+        }
+    }
 }
 
 /// One condition after `requires`. It holds if all of `facts` do.

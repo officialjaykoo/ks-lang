@@ -579,6 +579,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .basic()
                     .expect("overflow intrinsic returns { i64, i1 }"))
             }
+            Rvalue::AtMost { terms, max } => {
+                // Factors are small, so no sum leaves 128 bits.
+                let wide = self.ctx.i128_type();
+                let number = |n: i128| wide.const_int_arbitrary_precision(&[n as u64, (n >> 64) as u64]);
+                let mut sum = wide.const_zero();
+                for (op, factor) in terms {
+                    let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?.into_int_value();
+                    let v = self.builder.build_int_z_extend(v, wide, "am.v").map_err(b_err)?;
+                    let v = self.builder.build_int_nsw_mul(v, number((*factor).into()), "am.t").map_err(b_err)?;
+                    sum = self.builder.build_int_nsw_add(sum, v, "am.sum").map_err(b_err)?;
+                }
+                let holds = self.builder.build_int_compare(IntPredicate::SLE, sum, number(*max), "am.le").map_err(b_err)?;
+                Ok(holds.into())
+            }
             Rvalue::ContainerLen(place) => {
                 let base_ptr =
                     self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;

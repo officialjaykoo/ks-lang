@@ -168,6 +168,7 @@ impl<'a> MonoContext<'a> {
         if m.def.is_unsafe {
             self.unsafe_methods.insert(fn_id);
         }
+        self.note_std_method(fn_id, impl_mod, target_ty, method_name);
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);

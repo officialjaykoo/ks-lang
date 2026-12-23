@@ -93,7 +93,7 @@ impl<'a> Names<'a> {
                     MirArg::Inout(p) => self.place(p, depth + 1),
                 });
                 match on {
-                    Some(on) if self.hir.len_fns.contains_key(f) => format!("{on}.len()"),
+                    Some(on) if self.hir.len_fns.get(f).is_some_and(|len| !len.is_empty) => format!("{on}.len()"),
                     // A view of a list has the length of the list.
                     Some(on) if self.hir.len_effects.get(f) == Some(&LenEffect::View) => on,
                     _ => format!("{}(..)", self.hir.functions[*f].name),
@@ -148,6 +148,22 @@ impl<'a> Names<'a> {
             Operand::Const(MirConst::UInt { val, .. }) => val.to_string(),
             Operand::Const(_) => "..".into(),
         }
+    }
+
+    /// The sum of `terms` is at most `max`, without a minus.
+    fn at_most(&self, terms: &[(Operand, i64)], max: i128) -> String {
+        let side = |sign: i64, number: i128| {
+            let one = |(op, factor): &(Operand, i64)| match factor * sign {
+                1 => self.operand(op, 0),
+                n => format!("{n} * {}", self.operand(op, 0)),
+            };
+            let mut all: Vec<String> = terms.iter().filter(|(_, factor)| factor * sign > 0).map(one).collect();
+            if number > 0 || all.is_empty() {
+                all.push(number.to_string());
+            }
+            all.join(" + ")
+        };
+        if max < 0 { format!("{} < {}", side(1, -max - 1), side(-1, 0)) } else { format!("{} <= {}", side(1, 0), side(-1, max)) }
     }
 
     fn len(&self, p: &Place, ty: Option<&Ty>) -> String {
@@ -208,15 +224,21 @@ pub(crate) fn unproven_accesses(hir: &HirModule, body: &MirBody, out: &mut Vec<U
         if goal.as_ref().is_some_and(|goal| facts.prove(goal, state).is_some()) {
             return;
         }
-        let StatementKind::Assign(_, Rvalue::BinaryOp { op, lhs, rhs, .. }) = &s.kind else { return };
-        let missing = format!("{} {} {}", names.operand(lhs, 0), binop_str(*op), names.operand(rhs, 0));
-        let measured = [lhs, rhs].into_iter().find_map(|op| match names.defs[whole_local(op)?.0 as usize] {
+        let StatementKind::Assign(_, rv) = &s.kind else { return };
+        let (missing, numbers): (_, Vec<&Operand>) = match rv {
+            Rvalue::BinaryOp { op, lhs, rhs, .. } => {
+                (format!("{} {} {}", names.operand(lhs, 0), binop_str(*op), names.operand(rhs, 0)), vec![lhs, rhs])
+            }
+            Rvalue::AtMost { terms, max } => (names.at_most(terms, *max), terms.iter().map(|(op, _)| op).collect()),
+            _ => return,
+        };
+        let measured = numbers.iter().find_map(|op| match names.defs[whole_local(op)?.0 as usize] {
             Def::Value(Rvalue::ContainerLen(p)) => Some(p),
             _ => None,
         });
         // A length that is not followed is a number that nothing is known about.
         let is_followed = goal.is_some() && measured.is_none_or(|p| facts.place_len(p).is_some());
-        let note = (!is_followed).then(|| why_not(&facts, measured, &[lhs, rhs]));
+        let note = (!is_followed).then(|| why_not(&facts, measured, &numbers));
         out.push(UnprovenAccess { fn_id: body.fn_id, span: s.span, kind: "call", missing, note, is_meant: check.is_meant });
     });
     let mut add = |span: Span, kind: &'static str, missing: String, note: Option<&'static str>, index: Option<LocalId>| {

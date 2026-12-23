@@ -541,19 +541,24 @@ impl<'a> Locals<'a> {
 
     /// The length, or the field with one, that this call returns.
     fn len_of(&self, callee: &MirCallee, args: &[MirArg]) -> Option<Term> {
-        let (fields, is_len) = match callee {
-            MirCallee::Fn(f) => self.cx.len_fns.get(f).map(|len| (len.fields.as_slice(), len.is_len))?,
-            MirCallee::Builtin(Builtin::SliceLen(_) | Builtin::SliceMutLen(_)) => (&[][..], true),
+        self.measured(callee, args).filter(|(_, is_empty)| !is_empty).map(|(len, _)| len)
+    }
+
+    /// The length that this call looks at, and if it only says whether that is zero.
+    fn measured(&self, callee: &MirCallee, args: &[MirArg]) -> Option<(Term, bool)> {
+        let (fields, is_len, is_empty) = match callee {
+            MirCallee::Fn(f) => self.cx.len_fns.get(f).map(|len| (len.fields.as_slice(), len.is_len, len.is_empty))?,
+            MirCallee::Builtin(Builtin::SliceLen(_) | Builtin::SliceMutLen(_)) => (&[][..], true, false),
             _ => return None,
         };
         let [MirArg::Inout(p) | MirArg::Operand(Operand::Copy(p) | Operand::Move(p))] = args else { return None };
         let mut p = p.clone();
         p.projection.extend(fields.iter().map(|f| PlaceElem::Field(*f)));
         if is_len {
-            return container(p.local, &p.projection).map(Term::Len);
+            return container(p.local, &p.projection).map(|c| (Term::Len(c), is_empty));
         }
         p.ty = Ty::Usize;
-        self.field(&p)
+        self.field(&p).map(|t| (t, is_empty))
     }
 
     fn effect(&self, callee: &MirCallee) -> Option<LenEffect> {
@@ -568,7 +573,7 @@ impl<'a> Locals<'a> {
             return;
         };
         // A view changes neither the list nor its length.
-        if self.len_of(callee, args).is_none() && self.effect(callee) != Some(LenEffect::View) {
+        if self.measured(callee, args).is_none() && self.effect(callee) != Some(LenEffect::View) {
             for (i, a) in args.iter().enumerate() {
                 let MirArg::Inout(p) = a else { continue };
                 if i == 0 && self.effect(callee) == Some(LenEffect::Keep) {
@@ -964,9 +969,8 @@ impl<'a> Facts<'a> {
                     }
                     continue;
                 }
-                if let (true, Rvalue::BinaryOp { lhs, rhs, .. }) = (body.call_checks.contains_key(&dst.local), rv) {
-                    mark(&mut self.used, lhs);
-                    mark(&mut self.used, rhs);
+                if body.call_checks.contains_key(&dst.local) {
+                    rv.each_operand(&mut |op| mark(&mut self.used, op));
                 }
                 let is_used = |op: &Operand, used: &[bool]| whole_local(op).is_some_and(|l| used[l.0 as usize]);
                 match rv {
@@ -1223,10 +1227,11 @@ impl<'a> Facts<'a> {
                     }
                 }
                 if let Some(TerminatorKind::Call { callee, args, .. }) = block.terminator.as_ref().map(|t| &t.kind)
-                    && let (Some(LenEffect::Push), Some(MirArg::Inout(p))) = (self.locals.effect(callee), args.first())
+                    && let (Some(effect @ (LenEffect::Push | LenEffect::Remove | LenEffect::Pop)), Some(MirArg::Inout(p))) =
+                        (self.locals.effect(callee), args.first())
                     && let Some((Some(len), _)) = self.place_len(p)
                 {
-                    steps[header].push((len, true));
+                    steps[header].push((len, effect == LenEffect::Push));
                 }
             }
         }
@@ -1799,7 +1804,11 @@ impl<'a> Facts<'a> {
 
     /// What holds if the condition `s` is true, for the ones that `CallCheck` is about.
     pub fn compared(&self, s: &StatementKind) -> Option<Fact> {
-        let StatementKind::Assign(_, Rvalue::BinaryOp { op, lhs, rhs, .. }) = s else { return None };
+        let (op, lhs, rhs) = match s {
+            StatementKind::Assign(_, Rvalue::BinaryOp { op, lhs, rhs, .. }) => (op, lhs, rhs),
+            StatementKind::Assign(_, Rvalue::AtMost { terms, max }) => return self.sum_at_most(terms, *max),
+            _ => return None,
+        };
         let (a, b) = (self.number(lhs)?, self.number(rhs)?);
         match op {
             BinOp::Lt => Some(at_most(&a, &b, -1)),
@@ -1807,6 +1816,13 @@ impl<'a> Facts<'a> {
             BinOp::Ge => Some(at_most(&b, &a, 0)),
             _ => None,
         }
+    }
+
+    fn sum_at_most(&self, terms: &[(Operand, i64)], max: i128) -> Option<Fact> {
+        terms.iter().try_fold(Fact::new([], max), |sum, (op, factor)| {
+            let (t, number) = self.number(op)?;
+            Some(sum.plus(*factor, &Fact::new(t.map(|t| (t, 1)), -number)))
+        })
     }
 
     pub fn prove(&self, goal: &Fact, state: &State) -> Option<Vec<Step>> {
@@ -1982,6 +1998,12 @@ impl<'a> Facts<'a> {
                 follow(lhs, v, v, state);
                 follow(rhs, v, v, state);
             }
+            Rvalue::AtMost { terms, max } => {
+                let Some(yes) = self.sum_at_most(terms, *max) else { return };
+                let no = Fact::new(yes.terms.iter().map(|(t, factor)| (t.clone(), -factor)), -yes.max - 1);
+                learn(true, yes, Because::Flag(Vec::new()), state);
+                learn(false, no, Because::Flag(Vec::new()), state);
+            }
             Rvalue::BinaryOp { op, lhs, rhs, .. } if is_comparison(*op) => {
                 let (Some(a), Some(b)) = (self.number(lhs), self.number(rhs)) else {
                     return;
@@ -2019,17 +2041,29 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// What holds after a list got one more element.
-    fn pushed(&self, block: usize, t: &TerminatorKind, state: &State) -> Vec<(Fact, Source)> {
+    /// What holds after a list got one element more or less.
+    fn resized(&self, block: usize, t: &TerminatorKind, state: &State) -> Vec<(Fact, Source)> {
         let TerminatorKind::Call { callee, args, .. } = t else { return Vec::new() };
-        let list = match args.first() {
-            Some(MirArg::Inout(p)) if self.locals.effect(callee) == Some(LenEffect::Push) => self.place_len(p),
-            _ => None,
+        let (Some(effect), Some(MirArg::Inout(p))) = (self.locals.effect(callee), args.first()) else { return Vec::new() };
+        if !matches!(effect, LenEffect::Push | LenEffect::Remove | LenEffect::Pop) {
+            return Vec::new();
+        }
+        let Some((Some(len), _)) = self.place_len(p) else { return Vec::new() };
+        let at = BasicBlockId(block as u32);
+        // No list has as many elements as there are numbers, and what gets removed was there.
+        let (exact, source) = match effect {
+            LenEffect::Pop => match self.prove(&Fact::new([(len.clone(), -1)], -1), state) {
+                Some(steps) => (true, Source::Computed(at, steps.into())),
+                None => (false, Source::Assign(at)),
+            },
+            _ => (true, Source::Assign(at)),
         };
-        let Some((Some(len), _)) = list else { return Vec::new() };
-        // No list has as many elements as there are numbers.
-        let mut next = state.moved(&len, &(None, 1), false, true);
-        let source = Source::Assign(BasicBlockId(block as u32));
+        let mut next = state.moved(&len, &(None, 1), effect != LenEffect::Push, exact);
+        if !exact {
+            // An empty list stays empty, and none gets longer.
+            let upper = state.about(&len).filter(|(.., factor)| *factor > 0);
+            next.extend(upper.map(|(terms, max, source, _)| (Fact { terms: terms.clone(), max }, source.clone())));
+        }
         next.iter_mut().for_each(|(_, from)| *from = source.clone());
         self.locals.terminator_changes(t, &mut |c| {
             next.retain(|(fact, _)| !fact.terms.iter().any(|(t, _)| *t != len && c.affects(t)));
@@ -2061,7 +2095,7 @@ impl<'a> Facts<'a> {
                 _ => return,
             },
             LenEffect::Clear => (first, Some((None, 0))),
-            LenEffect::Push | LenEffect::Keep => return,
+            LenEffect::Push | LenEffect::Remove | LenEffect::Pop | LenEffect::Keep => return,
         };
         if let (Some(len), Some(now)) = (len, now) {
             self.learn_equal(&len, &now, block, state);
@@ -2094,9 +2128,9 @@ impl<'a> Facts<'a> {
                     self.passed(block, p, &mut state);
                 }
             }
-            let pushed = self.pushed(block, t, &state);
+            let resized = self.resized(block, t, &state);
             self.locals.terminator_changes(t, &mut |c| self.forget(&c, &mut state));
-            pushed.into_iter().for_each(|(fact, source)| state.learn(fact, source));
+            resized.into_iter().for_each(|(fact, source)| state.learn(fact, source));
             self.call_lengths(callee, args, destination.as_ref(), block, &mut state);
             if let Some(d) = destination
                 && d.projection.is_empty()
@@ -2104,6 +2138,16 @@ impl<'a> Facts<'a> {
                 && let Some(len) = self.locals.len_of(callee, args).filter(|t| self.follows(t))
             {
                 self.learn_equal(&(Some(x), 0), &(Some(len), 0), block, &mut state);
+            }
+            if let Some(d) = destination
+                && d.projection.is_empty()
+                && self.flags[d.local.0 as usize]
+                && !self.locals.is_shared(d.local)
+                && let Some((len, true)) = self.locals.measured(callee, args).filter(|(t, _)| self.follows(t))
+            {
+                for (is_empty, fact) in [(true, Fact::new([(len.clone(), 1)], 0)), (false, Fact::new([(len, -1)], -1))] {
+                    state.when.insert((d.local, is_empty, fact.terms), (fact.max, Because::Flag(Vec::new())));
+                }
             }
             if let (MirCallee::Builtin(Builtin::Assert), Some(MirArg::Operand(cond))) = (callee, args.first())
                 && let Some(flag) = whole_local(cond).filter(|f| !self.locals.is_shared(*f))

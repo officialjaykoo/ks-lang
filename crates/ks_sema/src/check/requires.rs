@@ -87,24 +87,17 @@ fn unreadable(message: impl Into<String>, span: Span) -> SemaError {
 }
 
 /// Every `checked` in front of an argument has to be in front of one that its function requires
-/// something of, in a way that can be checked when the program runs.
+/// something of.
 pub(super) fn check_marked_args(mono: &MonoContext<'_>) -> Result<(), ModuleError> {
     for (callee, param, module, span) in &mono.marked_args {
-        let mut about = mono.requires.get(callee).into_iter().flatten().filter(|r| r.is_about(*param)).peekable();
-        let (message, hint) = if about.peek().is_none() {
-            let message = "`checked` means nothing here: the function requires nothing of this argument".to_string();
-            (message, "remove `checked`")
-        } else if let Some(r) = about.find(|r| r.facts.iter().any(|f| f.comparison().is_none())) {
-            let message = format!("`checked` cannot check `{}`: it only does `a < b` and `a <= b` without arithmetic", r.text);
-            (message, "remove `checked`, and make sure of it before the call with `if` or `assert`")
-        } else {
+        if mono.requires.get(callee).into_iter().flatten().any(|r| r.is_about(*param)) {
             continue;
-        };
+        }
         return Err(ModuleError {
             mod_idx: module.checked_sub(1),
             code: "E0047",
-            message,
-            hint: Some(hint.into()),
+            message: "`checked` means nothing here: the function requires nothing of this argument".into(),
+            hint: Some("remove `checked`".into()),
             span: *span,
             fixes: Vec::new(),
         });
@@ -192,7 +185,7 @@ impl FnChecker<'_, '_> {
                 let len = match callee {
                     HirCallee::Fn(f) => self.mono.len_fns.get(f).cloned(),
                     HirCallee::Builtin(Builtin::SliceLen(_) | Builtin::SliceMutLen(_)) => {
-                        Some(LenFn { fields: Vec::new(), is_len: true })
+                        Some(LenFn { fields: Vec::new(), is_len: true, is_empty: false })
                     }
                     _ => None,
                 };
