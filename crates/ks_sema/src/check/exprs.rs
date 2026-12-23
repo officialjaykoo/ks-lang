@@ -1,4 +1,4 @@
-use ks_syntax::{BinOp, Block, Expr, ExprKind, Span, TypeArg, UnaryOp};
+use ks_syntax::{BinOp, Block, CallArg, Expr, ExprKind, Span, TypeArg, UnaryOp};
 
 use crate::hir::*;
 
@@ -254,7 +254,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 method,
                 type_args,
                 args,
-            } => self.check_method_call(base, method, type_args, args, expected, span),
+            } => match args.iter().position(|a| matches!(a.expr.kind, ExprKind::Checked(_))) {
+                Some(marked) => self.check_marked_call(base, method, type_args, args, marked, expected, span),
+                None => self.check_method_call(base, method, type_args, args, expected, span),
+            },
             ExprKind::CallValue { callee, args } => self.check_call_value(callee, args, span),
             ExprKind::Unary { op, expr: inner } => self.check_unary(*op, inner, expected, span),
             ExprKind::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, expected, span),
@@ -690,6 +693,34 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     /// `checked` where the compiler has no check of its own.
+    /// A call with a `checked` in front of the argument `marked`, which only the index of a `Simd`
+    /// load or store can have. As in `xs[checked i]`, the mark changes nothing else.
+    #[allow(clippy::too_many_arguments)]
+    fn check_marked_call(
+        &mut self,
+        base: &Expr,
+        method: &str,
+        type_args: &[TypeArg],
+        args: &[CallArg],
+        marked: usize,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        let mut args = args.to_vec();
+        let mark = args[marked].span;
+        if let ExprKind::Checked(index) = args[marked].expr.kind.clone() {
+            args[marked].expr = *index;
+        }
+        let call = self.check_method_call(base, method, type_args, &args, expected, span)?;
+        if let HirExprKind::SimdLoad { unchecked: false, .. } | HirExprKind::SimdStore { unchecked: false, .. } = call.kind {
+            return Ok(call);
+        }
+        let mut e = err(format!("`checked` means nothing here: `{method}` does not check an index of this call"), mark);
+        e.code = "E0047";
+        e.hint = Some("remove `checked`; in a call it is for `Simd[T, N].load(xs, checked i)` and `v.store(&xs, checked i)`".into());
+        Err(e)
+    }
+
     pub(super) fn unused_checked(&self, base_ty: &Ty, span: Span) -> SemaError {
         let mut e = err(format!("`checked` means nothing here: `{}` has its own indexing", self.show(base_ty)), span);
         e.code = "E0047";

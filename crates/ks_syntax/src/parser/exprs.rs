@@ -555,11 +555,21 @@ impl Parser {
             return None;
         }
         let next = &self.peek_at(1).kind;
-        let is_name = matches!(next, TokenKind::RBracket | TokenKind::Dot | TokenKind::DotDot | TokenKind::LBracket)
+        let ends = matches!(next, TokenKind::RBracket | TokenKind::RParen | TokenKind::Comma);
+        let is_name = ends
+            || matches!(next, TokenKind::Dot | TokenKind::DotDot | TokenKind::LBracket)
             || Self::binop_prec(next).is_some();
         // `checked ..end` marks the end of a range from the start.
         let open_range = *next == TokenKind::DotDot && self.peek_at(2).kind != TokenKind::RBracket;
         (!is_name || open_range).then(|| self.bump().span)
+    }
+
+    /// `index`, with the `checked` that came in front of it, if any.
+    fn marked(checked: Option<Span>, index: Expr) -> Expr {
+        match checked {
+            Some(span) => Expr { span: span.merge(index.span), kind: ExprKind::Checked(Box::new(index)) },
+            None => index,
+        }
     }
 
     fn binop_prec(kind: &TokenKind) -> Option<(u8, BinOp)> {
@@ -638,7 +648,8 @@ impl Parser {
         }
     }
 
-    fn parse_call_args(&mut self, allow_named: bool) -> Result<(Vec<CallArg>, Span), ParseError> {
+    /// With `has_index`, the second one is an index if this is a load or store of a `Simd`.
+    fn parse_call_args(&mut self, allow_named: bool, has_index: bool) -> Result<(Vec<CallArg>, Span), ParseError> {
         let mut args = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
             let a_start = self.peek().span;
@@ -683,7 +694,9 @@ impl Parser {
             } else {
                 ArgMark::None
             };
-            let a_expr = self.parse_expr()?;
+            let is_index = has_index && args.len() == 1 && arg_name.is_none() && mark == ArgMark::None;
+            let checked = if is_index { self.eat_checked() } else { None };
+            let a_expr = Self::marked(checked, self.parse_expr()?);
             let a_span = a_start.merge(a_expr.span);
             args.push(CallArg {
                 name: arg_name,
@@ -729,7 +742,8 @@ impl Parser {
                     }
                 }
                 if self.eat(&TokenKind::LParen) {
-                    let (args, end) = self.parse_call_args(true)?;
+                    let has_index = matches!(field.as_str(), "load" | "store" | "load_unchecked" | "store_unchecked");
+                    let (args, end) = self.parse_call_args(true, has_index)?;
                     let span = expr.span.merge(end);
                     expr = Expr {
                         kind: ExprKind::MethodCall {
@@ -752,25 +766,18 @@ impl Parser {
                 }
             } else if self.eat(&TokenKind::LBracket) {
                 let checked = self.eat_checked();
-                let mark = |e: Expr| match checked {
-                    Some(span) => {
-                        let span = span.merge(e.span);
-                        Box::new(Expr { kind: ExprKind::Checked(Box::new(e)), span })
-                    }
-                    None => Box::new(e),
-                };
                 let base = Box::new(expr);
                 let start = base.span;
                 let first = match self.peek().kind {
                     TokenKind::DotDot => None,
-                    _ => Some(mark(self.parse_expr()?)),
+                    _ => Some(Box::new(Self::marked(checked, self.parse_expr()?))),
                 };
                 let kind = if self.eat(&TokenKind::DotDot) {
                     let end = match self.peek().kind {
                         TokenKind::RBracket => None,
                         // One mark is enough for both.
                         _ if first.is_some() => Some(Box::new(self.parse_expr()?)),
-                        _ => Some(mark(self.parse_expr()?)),
+                        _ => Some(Box::new(Self::marked(checked, self.parse_expr()?))),
                     };
                     ExprKind::Slice { base, start: first, end }
                 } else {
@@ -784,7 +791,7 @@ impl Parser {
                 ExprKind::Index { .. } | ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::CallValue { .. }
             ) && self.eat(&TokenKind::LParen)
             {
-                let (args, end) = self.parse_call_args(false)?;
+                let (args, end) = self.parse_call_args(false, false)?;
                 let span = expr.span.merge(end);
                 expr = Expr { kind: ExprKind::CallValue { callee: Box::new(expr), args }, span };
             } else if self.eat(&TokenKind::Question) {
@@ -1108,7 +1115,7 @@ impl Parser {
                             span: tok.span.merge(end),
                         })
                     } else {
-                        let (args, end) = self.parse_call_args(false)?;
+                        let (args, end) = self.parse_call_args(false, false)?;
                         Ok(Expr {
                             kind: ExprKind::Call {
                                 callee: name,

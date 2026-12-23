@@ -544,6 +544,46 @@ fn main() {
     });
 }
 
+/// `checked` in front of the index of a load or store: one check for all lanes, and none where the
+/// range is proven.
+#[test]
+fn simd_checked_index_is_one_check_for_all_lanes() {
+    let src = r#"
+@cold
+fn load_at(xs: List[f64], i: usize) -> Simd[f64, 4] { Simd[f64, 4].load(xs, checked i) }
+
+@cold
+fn store_at(inout xs: List[f64], i: usize, v: Simd[f64, 4]) { v.store(&xs, checked i + 1) }
+
+@cold
+fn load_proven(xs: List[f64], i: usize) -> Simd[f64, 4] {
+    if xs.len() < 4 || i > xs.len() - 4 { return Simd[f64, 4].splat(0.0) }
+    Simd[f64, 4].load(xs, checked i)
+}
+
+fn main() {
+    let n = env.args().len()
+    var xs = List[f64].filled(n + 5, 2.0)
+    store_at(&xs, n, load_at(xs, n) + load_proven(xs, n))
+    assert(xs[checked n + 1] == 4.0)
+}
+"#;
+    with_temp_ks("checked_ir", src, |src_path, exe_path| {
+        let out = run_ksc(&["build", "--emit-llvm", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()]);
+        assert!(out.status.success(), "build failed:\n{}", String::from_utf8_lossy(&out.stderr));
+        let ir = std::fs::read_to_string(exe_path.with_extension("ll")).expect("read .ll");
+        for (name, access, traps) in
+            [("load_at", "load <4 x double>", 1), ("store_at", "store <4 x double>", 1), ("load_proven", "load <4 x double>", 0)]
+        {
+            let body = extract_fn_ir(&ir, name);
+            let count = |what: &str| body.matches(what).count();
+            assert_eq!((count(access), count("unreachable")), (1, traps), "one access and {traps} checks in `{name}`:\n{body}");
+        }
+        let run = Command::new(exe_path).output().expect("run exe");
+        assert!(run.status.success(), "exe failed at runtime");
+    });
+}
+
 #[test]
 fn simd_short_load_traps_at_runtime() {
     let src = r#"

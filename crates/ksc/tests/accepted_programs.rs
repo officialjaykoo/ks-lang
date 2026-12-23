@@ -4507,6 +4507,52 @@ fn main() {
     m.insert(1, 2)
     let _ = m[checked 1]
 }
+=== `checked` on `Simd` loads and stores | 10,6,3 7
+type Table { value: i64 }
+impl Table {
+    fn load(self, a: i64, b: i64) -> i64 { self.value + a + b }
+    fn store(inout self, a: i64, b: i64) { self.value = a + b }
+}
+fn sum[T: SimdElem](xs: List[T], i: usize) -> T { Simd[T, 4].load(xs, checked (i + 1) - 1).sum() }
+fn main() {
+    let io = BlockingIo.new()
+    let checked: usize = 1
+    var xs = List[f64].new()
+    for i in 0..8 { xs.push(i.to_f64()) }
+    io.println(f"{Simd[f64, 4].load(xs, checked).sum()}")
+    let at = fn(i: usize) { sum(xs, i) }
+    let v = Simd[f64, 4].splat(at(checked - 1))
+    v.store(&xs, checked checked + 1,)
+    io.println(f"{xs[checked 5]}")
+    var t = Table(value: 0)
+    t.store(1, 2)
+    let ordered = AtomicI64.new(0)
+    ordered.store(7, Ordering.Relaxed)
+    io.println(f"{t.value} {ordered.load(Ordering.Relaxed)}")
+}
+=== `checked` on a load that goes past the end | trap
+fn main() {
+    let xs = List[f64].filled(6, 1.0)
+    let v = Simd[f64, 4].load(xs, checked env.args().len() + 2)
+    BlockingIo.new().println(f"{v.sum()}")
+}
+=== `checked` on a store with an index that wraps | trap
+fn main() {
+    var xs = List[f64].filled(6, 1.0)
+    let far = 18446744073709551615usize - env.args().len()
+    Simd[f64, 4].splat(0.0).store(&xs, checked far)
+}
+=== `checked` on another method called `load` | E0047
+type Table { value: i64 }
+impl Table { fn load(self, a: i64, b: i64) -> i64 { self.value + a + b } }
+fn main() { let _ = Table(value: 0).load(1, checked 2) }
+=== `checked` on an atomic store | E0047
+fn main() { AtomicI64.new(0).store(1, checked Ordering.Relaxed) }
+=== `checked` on a load without a check | E0047
+fn main() {
+    let xs = List[f64].filled(6, 1.0)
+    let _ = unsafe { Simd[f64, 4].load_unchecked(xs, checked 0) }
+}
 === `checked` keeps the check | trap
 fn main() {
     let xs = List[i64].new()
