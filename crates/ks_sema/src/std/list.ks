@@ -250,9 +250,7 @@ impl[T: Copyable] List[T] {
         } else {
             var i: usize = 0usize
             while i < n {
-                let v = __ptr_read[T](src, i)
-                let cloned = v.copy()
-                __mem_forget[T](move v)
+                let cloned = __place_at[T](src, i).copy()
                 __ptr_write[T](dst, i, move cloned)
                 i += 1usize
             }
@@ -290,9 +288,7 @@ impl[T: Copyable] Copyable for List[T] {
         var out = List[T].with_capacity(self.len)
         var i: usize = 0usize
         while i < self.len {
-            let v = __ptr_read[T](self.ptr, i)
-            let cloned = v.copy()
-            __mem_forget[T](move v)
+            let cloned = __place_at[T](self.ptr, i).copy()
             __ptr_write[T](out.ptr, i, move cloned)
             i += 1usize
         }

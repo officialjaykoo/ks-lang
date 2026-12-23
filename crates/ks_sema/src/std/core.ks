@@ -200,6 +200,8 @@ impl Hash for bool {
     TimedOut,
     // This `Io` cannot do it on this platform.
     Unsupported,
+    // The text is not UTF-8. `read_file_bytes` reads it as it is.
+    InvalidUtf8,
 }
 
 pub trait Io {
@@ -255,12 +257,36 @@ pub trait Io {
     }
 }
 
+// What comes from outside is a `String` only if it is UTF-8.
+fn __io_string(move buf: List[u8]) -> Result[String, IoError] {
+    if __is_utf8_valid(buf.ptr.addr(), buf.len) {
+        Ok(String(buf: move buf))
+    } else {
+        Err(IoError.InvalidUtf8)
+    }
+}
+
+// If `raw` is not UTF-8, with U+FFFD for each byte that is not ASCII.
+@cold fn __io_arg(raw: Str) -> String {
+    let n = __str_len(raw)
+    let p = __str_raw_ptr(raw)
+    if __is_utf8_valid(p.addr(), n) {
+        return String.from_str(raw)
+    }
+    var out = String.new()
+    for i in 0usize..n {
+        let b = __ptr_read[u8](p, i)
+        out.push(if b < 0x80u8 { b.to_char() } else { 0xFFFDu32.try_to_char().unwrap() })
+    }
+    out
+}
+
 fn __collect_args() -> List[String] {
     let n = __io_argc()
     var out = List[String].with_capacity(n)
     var i: usize = 0usize
     while i < n {
-        out.push(String.from_str(__io_argv_at(i)))
+        out.push(__io_arg(__io_argv_at(i)))
         i += 1usize
     }
     out
@@ -320,14 +346,14 @@ impl Io for BlockingIo {
 
     fn read_file(self, path: Str) -> Result[String, IoError] {
         match __io_read_file(path) {
-            Ok(raw) => Ok(String(buf: __take_io_buf(raw, __str_len(raw) + 1usize))),
+            Ok(raw) => __io_string(__take_io_buf(raw, __str_len(raw) + 1usize)),
             Err(e) => Err(e),
         }
     }
 
     fn read_line(self) -> Result[String, IoError] {
         match __io_read_line() {
-            Ok(raw) => Ok(String(buf: __take_io_buf(raw, 4096usize))),
+            Ok(raw) => __io_string(__take_io_buf(raw, 4096usize)),
             Err(e) => Err(e),
         }
     }

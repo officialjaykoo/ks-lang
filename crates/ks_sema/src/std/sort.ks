@@ -13,6 +13,81 @@
 // - Counting sort, LSD radix sort, and run probes live in `std/sort_radix.ks`.
 // All inner loops use prelude memory intrinsics so there are zero bounds checks.
 
+// `cmp` and `key` get the elements in place where they may change them through a `Mutex` or an
+// atomic. The sorts below hold copies while they compare, so such elements do not go there.
+fn __sort_slot[T](ptr: usize, i: usize) -> let T {
+    __place_at[T](Ptr[T].from_addr(ptr), i)
+}
+
+fn __sort_key_at[T, K](ptr: usize, i: usize, key: fn(T) -> K) -> K {
+    key(__sort_slot[T](ptr, i))
+}
+
+// Stable merge sort of the indices, and then one move of each element.
+fn __sort_lent[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) {
+    if len < 2usize {
+        return
+    }
+    let order = __mem_alloc[usize](len * 2usize)
+    for i in 0usize..len {
+        __mem_write[usize](order, i, i)
+    }
+    // The order so far is in one half, and goes to the other.
+    var from: usize = 0usize
+    var width: usize = 1usize
+    while width < len {
+        let to = len - from
+        var lo: usize = 0usize
+        while lo < len {
+            let mid = if len - lo < width { len } else { lo + width }
+            let hi = if len - mid < width { len } else { mid + width }
+            var l = lo
+            var r = mid
+            for d in lo..hi {
+                var takes_right = l == mid
+                if l < mid && r < hi {
+                    let a = __mem_read[usize](order, from + r)
+                    let b = __mem_read[usize](order, from + l)
+                    takes_right = cmp(__sort_slot[T](ptr, a), __sort_slot[T](ptr, b))
+                }
+                if takes_right {
+                    __mem_write[usize](order, to + d, __mem_read[usize](order, from + r))
+                    r += 1usize
+                } else {
+                    __mem_write[usize](order, to + d, __mem_read[usize](order, from + l))
+                    l += 1usize
+                }
+            }
+            lo = hi
+        }
+        from = to
+        width *= 2usize
+    }
+    let sorted = __mem_alloc[T](len)
+    for i in 0usize..len {
+        __mem_write[T](sorted, i, __mem_read[T](ptr, __mem_read[usize](order, from + i)))
+    }
+    __mem_copy_nonoverlapping[T](sorted, ptr, len)
+    __mem_dealloc[T](sorted, len)
+    __mem_dealloc[usize](order, len * 2usize)
+}
+
+fn __sort_stable_by[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) {
+    if __ty_is_interior[T]() {
+        __sort_lent[T](ptr, len, cmp)
+    } else {
+        __driftsort_by[T](ptr, len, cmp)
+    }
+}
+
+fn __sort_unstable_by[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) {
+    if __ty_is_interior[T]() {
+        __sort_lent[T](ptr, len, cmp)
+    } else {
+        __ipnsort_by[T](ptr, len, cmp)
+    }
+}
+
 fn __sort_lt[T](ptr: usize, i: usize, j: usize, cmp: fn(T, T) -> bool) -> bool {
     let a = __mem_read[T](ptr, i)
     let b = __mem_read[T](ptr, j)
@@ -152,9 +227,9 @@ fn __sort_dispatch[T: Ord](ptr: usize, len: usize, stable: bool) {
             __ipnsort_by[T](ptr, len, fn(a: T, b: T) => __sort_key_encode[T](a) < __sort_key_encode[T](b))
         }
     } else if stable {
-        __driftsort_by[T](ptr, len, fn(a: T, b: T) => a < b)
+        __sort_stable_by[T](ptr, len, fn(a: T, b: T) => a < b)
     } else {
-        __ipnsort_by[T](ptr, len, fn(a: T, b: T) => a < b)
+        __sort_unstable_by[T](ptr, len, fn(a: T, b: T) => a < b)
     }
 }
 
@@ -183,9 +258,7 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
             var prev_ek: u64 = 0u64
             var i: usize = 0usize
             while i < len {
-                let elem = __mem_read[T](ptr, i)
-                let k = key(elem)
-                __mem_forget[T](move elem)
+                let k = __sort_key_at[T, K](ptr, i, key)
                 let ek = __sort_key_encode[K](k)
                 if i > 0usize {
                     if ek < prev_ek {
@@ -277,9 +350,7 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
         var prev_ek: u64 = 0u64
         var i: usize = 0usize
         while i < len {
-            let elem = __mem_read[T](ptr, i)
-            let k = key(elem)
-            __mem_forget[T](move elem)
+            let k = __sort_key_at[T, K](ptr, i, key)
             let ek = __sort_key_encode[K](k)
             if i > 0usize {
                 if ek < prev_ek {
@@ -362,9 +433,7 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
     var cached = List[(K, usize)].with_capacity(len)
     var i: usize = 0usize
     while i < len {
-        let elem = __mem_read[T](ptr, i)
-        let k = key(elem)
-        __mem_forget[T](move elem)
+        let k = __sort_key_at[T, K](ptr, i, key)
         cached.push((move k, i))
         i += 1usize
     }
@@ -394,11 +463,11 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
 
 impl[T] SliceMut[T] {
     pub fn sort_by(inout self, cmp: fn(T, T) -> bool) {
-        __driftsort_by[T](__slice_mut_ptr[T](self), __slice_mut_len[T](self), cmp)
+        __sort_stable_by[T](__slice_mut_ptr[T](self), __slice_mut_len[T](self), cmp)
     }
 
     pub fn sort_unstable_by(inout self, cmp: fn(T, T) -> bool) {
-        __ipnsort_by[T](__slice_mut_ptr[T](self), __slice_mut_len[T](self), cmp)
+        __sort_unstable_by[T](__slice_mut_ptr[T](self), __slice_mut_len[T](self), cmp)
     }
 
     pub fn sort_by_key[K: Ord](inout self, key: fn(T) -> K) {
@@ -418,11 +487,11 @@ impl[T: Ord] SliceMut[T] {
 
 impl[T] List[T] {
     pub fn sort_by(inout self, cmp: fn(T, T) -> bool) {
-        __driftsort_by[T](self.ptr.addr(), self.len, cmp)
+        __sort_stable_by[T](self.ptr.addr(), self.len, cmp)
     }
 
     pub fn sort_unstable_by(inout self, cmp: fn(T, T) -> bool) {
-        __ipnsort_by[T](self.ptr.addr(), self.len, cmp)
+        __sort_unstable_by[T](self.ptr.addr(), self.len, cmp)
     }
 
     pub fn sort_by_key[K: Ord](inout self, key: fn(T) -> K) {

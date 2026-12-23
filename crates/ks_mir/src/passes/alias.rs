@@ -191,7 +191,7 @@ fn any_part(
 
 /// True if `ty` has synchronized interior mutability (`Atomic*`, `Mutex`, `RwLock`, lock guards or
 /// `ThreadScope`), so a `let` pointer to it is neither `readonly` nor `noalias`.
-fn ty_has_interior_mutability(ty: &Ty, tables: TyTables<'_>) -> bool {
+pub fn ty_has_interior_mutability(ty: &Ty, tables: TyTables<'_>) -> bool {
     any_part(ty, tables, &mut Vec::new(), &mut |t| match t {
         Ty::Struct(sid) if tables.structs[*sid].flags.interior => Some(true),
         _ => None,

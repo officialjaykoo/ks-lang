@@ -520,17 +520,13 @@ impl[T: Debug, E: Debug] Debug for Result[T, E] {
 
 impl[T: Show] Show for Box[T] {
     fn show(self, inout buf: String) {
-        let v = __ptr_read[T](self.ptr, 0usize)
-        v.show(&buf)
-        __mem_forget[T](move v)
+        __place_at[T](self.ptr, 0usize).show(&buf)
     }
 }
 impl[T: Debug] Debug for Box[T] {
     fn debug(self, inout buf: String) {
         buf.push_str("Box(")
-        let v = __ptr_read[T](self.ptr, 0usize)
-        v.debug(&buf)
-        __mem_forget[T](move v)
+        __place_at[T](self.ptr, 0usize).debug(&buf)
         buf.push(')')
     }
 }
@@ -543,9 +539,7 @@ impl[T: Show] Show for List[T] {
             if i > 0usize {
                 buf.push_str(", ")
             }
-            let v = __ptr_read[T](self.ptr, i)
-            v.show(&buf)
-            __mem_forget[T](move v)
+            __place_at[T](self.ptr, i).show(&buf)
             i += 1usize
         }
         buf.push(']')
@@ -559,9 +553,7 @@ impl[T: Debug] Debug for List[T] {
             if i > 0usize {
                 buf.push_str(", ")
             }
-            let v = __ptr_read[T](self.ptr, i)
-            v.debug(&buf)
-            __mem_forget[T](move v)
+            __place_at[T](self.ptr, i).debug(&buf)
             i += 1usize
         }
         buf.push(']')
@@ -590,13 +582,9 @@ impl[K: Show, V: Show] Show for Map[K, V] {
                     buf.push_str(", ")
                 }
                 first = false
-                let k = __ptr_read[K](self.keys, i)
-                k.show(&buf)
-                __mem_forget[K](move k)
+                __place_at[K](self.keys, i).show(&buf)
                 buf.push_str(": ")
-                let v = __ptr_read[V](self.vals, i)
-                v.show(&buf)
-                __mem_forget[V](move v)
+                __place_at[V](self.vals, i).show(&buf)
             }
             i += 1usize
         }
@@ -614,13 +602,9 @@ impl[K: Debug, V: Debug] Debug for Map[K, V] {
                     buf.push_str(", ")
                 }
                 first = false
-                let k = __ptr_read[K](self.keys, i)
-                k.debug(&buf)
-                __mem_forget[K](move k)
+                __place_at[K](self.keys, i).debug(&buf)
                 buf.push_str(": ")
-                let v = __ptr_read[V](self.vals, i)
-                v.debug(&buf)
-                __mem_forget[V](move v)
+                __place_at[V](self.vals, i).debug(&buf)
             }
             i += 1usize
         }
@@ -639,9 +623,7 @@ impl[T: Show] Show for Set[T] {
                     buf.push_str(", ")
                 }
                 first = false
-                let k = __ptr_read[T](self.inner.keys, i)
-                k.show(&buf)
-                __mem_forget[T](move k)
+                __place_at[T](self.inner.keys, i).show(&buf)
             }
             i += 1usize
         }
@@ -659,9 +641,7 @@ impl[T: Debug] Debug for Set[T] {
                     buf.push_str(", ")
                 }
                 first = false
-                let k = __ptr_read[T](self.inner.keys, i)
-                k.debug(&buf)
-                __mem_forget[T](move k)
+                __place_at[T](self.inner.keys, i).debug(&buf)
             }
             i += 1usize
         }

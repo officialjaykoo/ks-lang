@@ -355,6 +355,32 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .unwrap_or_else(|| self.ctx.i64_type().const_int(1, false))
     }
 
+    /// `count * size` for an allocation. Stops the program above `i64::MAX`: such a size wraps, or
+    /// is more than an object can have.
+    fn emit_alloc_bytes(&mut self, count: IntValue<'ctx>, size: IntValue<'ctx>) -> Result<IntValue<'ctx>, CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        let total = self.builder.build_int_mul(count, size, "alloc.bytes").map_err(b_err)?;
+        // A size of 0 allows any count.
+        let one = i64_t.const_int(1, false);
+        let is_zero = self.builder.build_int_compare(IntPredicate::EQ, size, i64_t.const_zero(), "alloc.zst").map_err(b_err)?;
+        let by = self.builder.build_select(is_zero, one, size, "alloc.elem").map_err(b_err)?.into_int_value();
+        let most = self.builder.build_int_unsigned_div(i64_t.const_int(i64::MAX as u64, false), by, "alloc.most").map_err(b_err)?;
+        let most = self.builder.build_select(is_zero, i64_t.const_all_ones(), most, "alloc.max").map_err(b_err)?.into_int_value();
+        let fits = self.builder.build_int_compare(IntPredicate::ULE, count, most, "alloc.fits").map_err(b_err)?;
+        if fits.get_zero_extended_constant() == Some(1) {
+            return Ok(total);
+        }
+        let fn_val = self.current_fn();
+        let ok_bb = self.ctx.append_basic_block(fn_val, "alloc.ok");
+        let big_bb = self.ctx.append_basic_block(fn_val, "alloc.big");
+        let br = self.builder.build_conditional_branch(fits, ok_bb, big_bb).map_err(b_err)?;
+        self.attach_branch_weights(br, 2000, 1);
+        self.builder.position_at_end(big_bb);
+        self.emit_flush_and_trap()?;
+        self.builder.position_at_end(ok_bb);
+        Ok(total)
+    }
+
     pub(in crate::lower) fn lower_stage2_builtin(
         &mut self,
         builtin: &Builtin,
@@ -374,6 +400,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .const_int(u64::from(!self.mir.ty_needs_drop(ty)), false)
                     .into(),
             )),
+            Builtin::TyIsInterior(ty) => {
+                let is = ks_mir::ty_has_interior_mutability(ty, self.mir.tables());
+                Ok(Some(self.ctx.bool_type().const_int(u64::from(is), false).into()))
+            }
             Builtin::TySortKind(ty) => {
                 let kind: u64 = match ty {
                     Ty::Bool => 1,
@@ -500,6 +530,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             Builtin::MemAllocRaw => {
                 let sz = self.eval_builtin_val(args, 0)?.into_int_value();
+                let sz = self.emit_alloc_bytes(sz, i64_t.const_int(1, false))?;
                 let al = self.eval_builtin_val(args, 1)?.into_int_value();
                 let ptr = self
                     .builder
@@ -552,10 +583,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::PtrAlloc(ty) => {
                 let count = self.eval_builtin_val(args, 0)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
-                let total = self
-                    .builder
-                    .build_int_mul(count, elem_sz, "alloc.bytes")
-                    .map_err(b_err)?;
+                let total = self.emit_alloc_bytes(count, elem_sz)?;
                 let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 let ptr = self
                     .builder
@@ -575,10 +603,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_int_mul(old_c, elem_sz, "old.bytes")
                     .map_err(b_err)?;
-                let new_b = self
-                    .builder
-                    .build_int_mul(new_c, elem_sz, "new.bytes")
-                    .map_err(b_err)?;
+                let new_b = self.emit_alloc_bytes(new_c, elem_sz)?;
                 let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 let np = self
                     .builder
@@ -711,10 +736,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::MemAlloc(ty) => {
                 let count = self.eval_builtin_val(args, 0)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
-                let total = self
-                    .builder
-                    .build_int_mul(count, elem_sz, "alloc.bytes")
-                    .map_err(b_err)?;
+                let total = self.emit_alloc_bytes(count, elem_sz)?;
                 let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 let ptr = self
                     .builder
@@ -739,10 +761,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_int_mul(old_c, elem_sz, "old.bytes")
                     .map_err(b_err)?;
-                let new_b = self
-                    .builder
-                    .build_int_mul(new_c, elem_sz, "new.bytes")
-                    .map_err(b_err)?;
+                let new_b = self.emit_alloc_bytes(new_c, elem_sz)?;
                 let ptr = self
                     .builder
                     .build_int_to_ptr(addr, ptr_t, "p")

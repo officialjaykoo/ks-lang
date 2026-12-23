@@ -252,6 +252,10 @@ fn __ipn_bidirectional_merge[T](src: usize, len: usize, dst: usize, cmp: fn(T, T
         let last_val = __mem_read[T](src, last_src)
         __mem_write[T](dst, d, move last_val)
     }
+
+    // If not, `cmp` is no order, and some elements would be there twice. The left half is used up
+    // but for the last element, and then the right one is too: together they gave `len` elements.
+    assert(left_end - left <= __bit_and_u64(len.to_u64(), 1u64).to_usize())
 }
 
 // Network small-sort for small types (`size <= 8`, threshold 32).

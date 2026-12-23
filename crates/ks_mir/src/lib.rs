@@ -18,7 +18,7 @@ pub use ks_sema::{
     RcAccessKind, SimdOp, Ty, TyTables,
 };
 pub use lower::{lower_and_verify, lower_module, unproven_accesses, unproven_errors, MirError, MirLowerError};
-pub use passes::alias::list_elems_reach;
+pub use passes::alias::{list_elems_reach, ty_has_interior_mutability};
 pub use passes::unproven::UnprovenAccess;
 pub use pretty::{format_mir_body, format_mir_module};
 pub use verify::{verify_body, verify_module, VerifyError};

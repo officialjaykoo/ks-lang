@@ -552,21 +552,15 @@ fn __probe_run_key[T, K: Ord](ptr: usize, start: usize, len: usize, min_run: usi
         return false
     }
     let limit = start + min_run
-    let e0 = __mem_read[T](ptr, start)
-    let k0_raw = key(e0)
-    __mem_forget[T](move e0)
+    let k0_raw = __sort_key_at[T, K](ptr, start, key)
     let k0 = __sort_key_encode[K](k0_raw)
-    let e1 = __mem_read[T](ptr, start + 1usize)
-    let k1_raw = key(e1)
-    __mem_forget[T](move e1)
+    let k1_raw = __sort_key_at[T, K](ptr, start + 1usize, key)
     let k1 = __sort_key_encode[K](k1_raw)
     var idx = start + 2usize
     if k1 < k0 {
         var prev = k1
         while idx < limit {
-            let ev = __mem_read[T](ptr, idx)
-            let kv = key(ev)
-            __mem_forget[T](move ev)
+            let kv = __sort_key_at[T, K](ptr, idx, key)
             let cur = __sort_key_encode[K](kv)
             if !(cur < prev) {
                 return false
@@ -578,9 +572,7 @@ fn __probe_run_key[T, K: Ord](ptr: usize, start: usize, len: usize, min_run: usi
     } else {
         var prev = k1
         while idx < limit {
-            let ev = __mem_read[T](ptr, idx)
-            let kv = key(ev)
-            __mem_forget[T](move ev)
+            let kv = __sort_key_at[T, K](ptr, idx, key)
             let cur = __sort_key_encode[K](kv)
             if cur < prev {
                 return false

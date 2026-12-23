@@ -45,15 +45,14 @@ impl[T] List[T] {
         var write: usize = 0usize
         var read: usize = 0usize
         while read < self.len {
-            let v = __ptr_read[T](self.ptr, read)
-            let keep = pred(v)
-            if keep {
+            // Lent in place: a change through a `Mutex` or an atomic has to stay in the element.
+            if pred(__place_at[T](self.ptr, read)) {
                 if write != read {
-                    __ptr_write[T](self.ptr, write, move v)
-                } else {
-                    __mem_forget[T](move v)
+                    __ptr_write[T](self.ptr, write, __ptr_read[T](self.ptr, read))
                 }
                 write += 1usize
+            } else {
+                __ptr_drop_in_place[T](self.ptr, read)
             }
             read += 1usize
         }
@@ -70,10 +69,8 @@ impl[T: Ord] List[T] {
         var hi = self.len
         while lo < hi {
             let mid = lo + (hi - lo) / 2usize
-            let elem = __ptr_read[T](self.ptr, mid)
-            let is_lt = elem < target
-            let is_gt = target < elem
-            __mem_forget[T](move elem)
+            let is_lt = __place_at[T](self.ptr, mid) < target
+            let is_gt = target < __place_at[T](self.ptr, mid)
             if is_lt {
                 lo = mid + 1usize
             } else if is_gt {
@@ -580,9 +577,7 @@ fn __raw_table_contains[T: Hash + Eq](ctrl: *u8, keys: *T, cap: usize, key: T) -
         while m != 0u32 {
             let bit = __ctz_u32(m).to_usize()
             let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-            let slot_k = __ptr_read[T](keys, idx)
-            let eq = slot_k == key
-            __mem_forget[T](move slot_k)
+            let eq = __place_at[T](keys, idx) == key
             if eq {
                 return true
             }

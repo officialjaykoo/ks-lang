@@ -150,9 +150,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __ptr_read[K](self.keys, idx)
-                let eq = slot_k == key
-                __mem_forget[K](move slot_k)
+                let eq = __place_at[K](self.keys, idx) == key
                 if eq {
                     return true
                 }
@@ -205,9 +203,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __ptr_read[K](self.keys, idx)
-                let eq = slot_k == key
-                __mem_forget[K](move slot_k)
+                let eq = __place_at[K](self.keys, idx) == key
                 if eq {
                     let old_v = __ptr_read[V](self.vals, idx)
                     let new_v = f(old_v)
@@ -267,9 +263,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __ptr_read[K](self.keys, idx)
-                let eq = slot_k == key
-                __mem_forget[K](move slot_k)
+                let eq = __place_at[K](self.keys, idx) == key
                 if eq {
                     let old_v = __ptr_read[V](self.vals, idx)
                     __ptr_write[V](self.vals, idx, move val)
@@ -320,9 +314,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __ptr_read[K](self.keys, idx)
-                let eq = slot_k == key
-                __mem_forget[K](move slot_k)
+                let eq = __place_at[K](self.keys, idx) == key
                 if eq {
                     __ptr_drop_in_place[K](self.keys, idx)
                     let old_v = __ptr_read[V](self.vals, idx)
@@ -372,9 +364,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __ptr_read[K](self.keys, idx)
-                let eq = slot_k == key
-                __mem_forget[K](move slot_k)
+                let eq = __place_at[K](self.keys, idx) == key
                 if eq {
                     return Some(__lend[V](self.vals, idx))
                 }
@@ -407,9 +397,7 @@ impl[K, V] Map[K, V] {
             while m != 0u32 {
                 let bit = __ctz_u32(m).to_usize()
                 let idx = __bit_and_u64((pos + bit).to_u64(), mask).to_usize()
-                let slot_k = __ptr_read[String](keys, idx)
-                let eq = slot_k.as_str() == key
-                __mem_forget[String](move slot_k)
+                let eq = __place_at[String](keys, idx).as_str() == key
                 if eq {
                     return idx
                 }
@@ -478,12 +466,8 @@ impl[K: Hash + Eq + Copyable, V: Copyable] Copyable for Map[K, V] {
         var i: usize = 0usize
         while i < self.cap {
             if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __ptr_read[K](self.keys, i)
-                let kc = k.copy()
-                __mem_forget[K](move k)
-                let v = __ptr_read[V](self.vals, i)
-                let vc = v.copy()
-                __mem_forget[V](move v)
+                let kc = __place_at[K](self.keys, i).copy()
+                let vc = __place_at[V](self.vals, i).copy()
                 let _ = out.insert(move kc, move vc)
             }
             i += 1usize

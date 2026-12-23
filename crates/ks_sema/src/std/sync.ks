@@ -706,6 +706,8 @@ type ChannelRing[T] {
 
 impl[T] ChannelRing[T] {
     fn new(cap: usize) -> ChannelRing[T] {
+        // Positions count up to twice the mark, which is above `cap`.
+        assert(cap < 4611686018427387904usize)
         var mark = 1usize
         while mark <= cap {
             mark *= 2usize

@@ -835,6 +835,8 @@ pub enum Builtin {
     MemSizeOf(Ty),
     MemAlignOf(Ty),
     TyIsCopy(Ty),
+    /// A shared value of the type may change: it has a `Mutex`, an atomic or the like in it.
+    TyIsInterior(Ty),
     TySortKind(Ty),
     SortKeyEncode(Ty),
     SortDispatchEnabled,
