@@ -58,7 +58,6 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, mir: &MirModule) -> Llv
     let mut variants: Vec<Vec<StructType<'ctx>>> = Vec::with_capacity(mir.enums.len());
     for (eid, e) in mir.enums.iter().enumerate() {
         let mut v_tys = Vec::with_capacity(e.variants.len());
-        let mut max_words: u32 = 0;
         for v in &e.variants {
             let f_tys: Vec<BasicTypeEnum<'ctx>> = v
                 .fields
@@ -66,19 +65,21 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, mir: &MirModule) -> Llv
                 .map(|(_, ty)| lower_basic_ty(ctx, ty, mir, &structs, &enums))
                 .collect();
             let v_struct = ctx.struct_type(&f_tys, false);
-            let words = estimate_ty_words(&v.fields, mir);
-            if words > max_words {
-                max_words = words;
-            }
             v_tys.push(v_struct);
         }
-        if max_words == 0 {
-            enums[eid].set_body(&[i32_t.into()], false);
-        } else if max_words == 1 {
-            enums[eid].set_body(&[i32_t.into(), i64_t.into()], false);
-        } else {
-            enums[eid].set_body(&[i32_t.into(), i64_t.array_type(max_words).into()], false);
-        }
+        let (words, align) = enum_payload(eid, mir, &mut Vec::new(), &mut Vec::new());
+        let payload: BasicTypeEnum<'ctx> = match (words, align) {
+            (0, _) => {
+                enums[eid].set_body(&[i32_t.into()], false);
+                variants.push(v_tys);
+                continue;
+            }
+            (1, 8) => i64_t.into(),
+            (w, 8) => i64_t.array_type(w).into(),
+            // LLVM aligns a vector to its size, and with it the payload and the enum.
+            (w, a) => i64_t.vec_type(a / 8).array_type(w / (a / 8)).into(),
+        };
+        enums[eid].set_body(&[i32_t.into(), payload], false);
         variants.push(v_tys);
     }
 
@@ -123,20 +124,7 @@ fn estimate_ty_bytes_inner(
             .iter()
             .map(|t| ((estimate_ty_bytes_inner(t, mir, active_s, active_e) + 7) / 8) * 8)
             .sum(),
-        Ty::Enum(id) => {
-            if active_e.contains(id) {
-                return 8;
-            }
-            active_e.push(*id);
-            let max_v = mir.enums[*id]
-                .variants
-                .iter()
-                .map(|v| estimate_ty_words_inner(&v.fields, mir, active_s, active_e) * 8)
-                .max()
-                .unwrap_or(0);
-            active_e.pop();
-            8 + max_v
-        }
+        Ty::Enum(_) => ty_abi_size_align_inner(ty, mir, active_s, active_e).0,
         Ty::Array { elem, len } => {
             let eb = estimate_ty_bytes_inner(elem, mir, active_s, active_e);
             eb * (*len as u32)
@@ -150,10 +138,23 @@ fn estimate_ty_bytes_inner(
     }
 }
 
-pub(super) fn estimate_ty_words(fields: &[(String, Ty)], mir: &MirModule) -> u32 {
-    let mut active_s = Vec::new();
-    let mut active_e = Vec::new();
-    estimate_ty_words_inner(fields, mir, &mut active_s, &mut active_e)
+/// The size of the payload of an enum in 8-byte words and its alignment, which is at least 8. The
+/// payload starts at the first multiple of the alignment after the tag.
+fn enum_payload(id: usize, mir: &MirModule, active_s: &mut Vec<usize>, active_e: &mut Vec<usize>) -> (u32, u32) {
+    if active_e.contains(&id) {
+        return (0, 8);
+    }
+    active_e.push(id);
+    let (mut words, mut align) = (0, 8);
+    for v in &mir.enums[id].variants {
+        words = estimate_ty_words_inner(&v.fields, mir, active_s, active_e).max(words);
+        for (_, t) in &v.fields {
+            let natural = llvm_natural_align_inner(t, mir, active_s, active_e);
+            align = align.max(natural).max(ty_abi_size_align_inner(t, mir, active_s, active_e).1);
+        }
+    }
+    active_e.pop();
+    (align_up(words, align / 8), align)
 }
 
 fn estimate_ty_words_inner(
@@ -215,7 +216,7 @@ pub(super) fn ty_abi_size_align(ty: &Ty, mir: &MirModule) -> (u32, u32) {
     ty_abi_size_align_inner(ty, mir, &mut active_s, &mut active_e)
 }
 
-fn llvm_natural_align(ty: &Ty, mir: &MirModule) -> u32 {
+pub(super) fn llvm_natural_align(ty: &Ty, mir: &MirModule) -> u32 {
     let mut active_s = Vec::new();
     let mut active_e = Vec::new();
     llvm_natural_align_inner(ty, mir, &mut active_s, &mut active_e)
@@ -274,20 +275,10 @@ fn llvm_natural_align_inner(
             .map(|t| llvm_natural_align_inner(t, mir, active_s, active_e))
             .max()
             .unwrap_or(1),
-        Ty::Enum(id) => {
-            if active_e.contains(id) {
-                return 8;
-            }
-            active_e.push(*id);
-            let max_words = mir.enums[*id]
-                .variants
-                .iter()
-                .map(|v| estimate_ty_words_inner(&v.fields, mir, active_s, active_e))
-                .max()
-                .unwrap_or(0);
-            active_e.pop();
-            if max_words == 0 { 4 } else { 8 }
-        }
+        Ty::Enum(id) => match enum_payload(*id, mir, active_s, active_e) {
+            (0, _) if !active_e.contains(id) => 4,
+            (_, align) => align,
+        },
         Ty::Array { elem, .. } => llvm_natural_align_inner(elem, mir, active_s, active_e),
         Ty::Simd { elem, len } => {
             let es = ty_abi_size_align_inner(elem, mir, active_s, active_e).0;
@@ -356,24 +347,12 @@ fn ty_abi_size_align_inner(
             }
             (align_up(offset, max_align), max_align)
         }
-        Ty::Enum(id) => {
-            if active_e.contains(id) {
-                return (8, 8);
-            }
-            active_e.push(*id);
-            let max_words = mir.enums[*id]
-                .variants
-                .iter()
-                .map(|v| estimate_ty_words_inner(&v.fields, mir, active_s, active_e))
-                .max()
-                .unwrap_or(0);
-            active_e.pop();
-            match max_words {
-                0 => (4, 4),                                          // { i32 }
-                1 => (16, 8),                                         // { i32, i64 }
-                w => (8u32.saturating_add(w.saturating_mul(8)), 8),   // { i32, [w x i64] }
-            }
-        }
+        Ty::Enum(id) => match enum_payload(*id, mir, active_s, active_e) {
+            // A recursive enum, which is behind a pointer.
+            _ if active_e.contains(id) => (8, 8),
+            (0, _) => (4, 4),
+            (words, align) => (align.saturating_add(words.saturating_mul(8)), align),
+        },
         Ty::Array { elem, len } => {
             let (es, ea) = ty_abi_size_align_inner(elem, mir, active_s, active_e);
             (es.saturating_mul(*len as u32), ea)

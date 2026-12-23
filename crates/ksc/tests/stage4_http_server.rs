@@ -233,7 +233,7 @@ fn requests_and_connections_allocate_nothing() {
     let route = r#"    router.add("GET", "/allocs", Box.new(fn(req: http.Request, out: SliceMut[u8]) -> server.Reply {
         var n = alloc_count()
         for i in 0usize..20usize {
-            out[19usize - i] = (n % 10).to_u8() + 48u8
+            out[19usize - i] = (n % 10).wrapping_to_u8() + 48u8
             n /= 10
         }
         server.Reply(status: 200u16, content_type: "text/plain", len: 20usize)

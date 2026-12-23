@@ -337,11 +337,11 @@ fn rc_arc_ir_aliasing_noalias_and_overflow_abort() {
 
     let src = r#"
 fn read_rc_param(r: Rc[List[i64]]) -> i64 {
-    r.with_ref(fn(xs) => xs.len().to_i64())
+    r.with_ref(fn(xs) => xs.len().wrapping_to_i64())
 }
 
 fn read_arc_param(a: Arc[List[i64]]) -> i64 {
-    a.with_ref(fn(xs) => xs.len().to_i64())
+    a.with_ref(fn(xs) => xs.len().wrapping_to_i64())
 }
 
 fn main() {

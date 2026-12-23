@@ -120,7 +120,7 @@ fn test_mir5_par_for_and_reduce() {
     par_set_threads(4usize)
     var arr: Array[i64, 256] = Array.filled(0)
     par for(grain: 32) i in 0..256 {
-        arr[i] = i.to_i64() * 3
+        arr[i] = i.wrapping_to_i64() * 3
     }
     assert(arr[0usize] == 0)
     assert(arr[100usize] == 300)

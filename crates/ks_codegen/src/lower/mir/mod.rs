@@ -193,50 +193,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.set_debug_loc(stmt.span);
                 match &stmt.kind {
                     StatementKind::Assign(dst, rv) => {
-                        if let Some((list_place, list_sid, elem_sid, idx_local, unchecked)) =
-                            self.split_soa_whole_elem_place(dst, mir)
-                        {
-                            let val = self.lower_mir_rvalue(
-                                rv,
-                                &dst.ty,
-                                mir,
-                                &mir_locals,
-                                &borrow_ptr_slots,
-                                fn_val,
-                            )?;
-                            let agg = val.into_struct_value();
-                            let (list_ptr, _) = self.mir_place_ptr(
-                                &list_place,
-                                mir,
-                                &mir_locals,
-                                &borrow_ptr_slots,
-                                fn_val,
-                            )?;
-                            let idx_val = self.load_mir_index_i64(
-                                idx_local,
-                                mir,
-                                &mir_locals,
-                            )?;
-                            if !unchecked {
-                                self.emit_mir_soa_bounds_check(list_ptr, idx_val, list_sid, elem_sid, fn_val)?;
-                            }
-                            let nfields = self.mir.structs[elem_sid].fields.len();
-                            for fi in 0..nfields {
-                                let fptr = self.lower_soa_field_ptr(
-                                    list_ptr,
-                                    idx_val,
-                                    list_sid,
-                                    elem_sid,
-                                    fi,
-                                )?;
-                                let llvm_fi = self.struct_field_indices[elem_sid][fi];
-                                let fv = self
-                                    .builder
-                                    .build_extract_value(agg, llvm_fi, "soa.ext")
-                                    .map_err(b_err)?;
-                                self.builder.build_store(fptr, fv).map_err(b_err)?;
-                            }
-                        } else if dst.projection.is_empty()
+                        if dst.projection.is_empty()
                             && borrow_ptr_slots[dst.local.0 as usize]
                             && matches!(dst.ty, Ty::Ptr(_))
                         {
@@ -252,7 +209,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .build_store(mir_locals[dst.local.0 as usize], val)
                                 .map_err(b_err)?;
                         } else {
-                            let (dst_ptr, dst_align_cap) = self.mir_place_ptr(
+                            let dst_ptr = self.mir_place_ptr(
                                 dst,
                                 mir,
                                 &mir_locals,
@@ -263,7 +220,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 dst,
                                 dst_ptr,
                                 &dst.ty,
-                                dst_align_cap,
                                 rv,
                                 mir,
                                 &mir_locals,
@@ -273,7 +229,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         }
                     }
                     StatementKind::BindBorrow { local, place } => {
-                        let (src_ptr, _) =
+                        let src_ptr =
                             self.mir_place_ptr(place, mir, &mir_locals, &borrow_ptr_slots, fn_val)?;
                         self.builder
                             .build_store(mir_locals[local.0 as usize], src_ptr)
@@ -286,6 +242,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         unchecked,
                         elem,
                         len,
+                        align,
                     } => {
                         let v = self
                             .lower_mir_operand(vec, mir, &mir_locals, &borrow_ptr_slots, fn_val)?
@@ -310,14 +267,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .map_err(b_err)?
                         };
                         let st = self.builder.build_store(ep, v).map_err(b_err)?;
-                        let _ = st.set_alignment(Self::elem_align(elem));
+                        let _ = st.set_alignment(*align);
                         self.attach_mir_elem_alias_md(st, dst, mir);
                     }
                     StatementKind::StorageLive(_)
                     | StatementKind::StorageDead(_)
                     | StatementKind::Nop => {}
                     StatementKind::SetDiscriminant { place, variant_idx } => {
-                        let (p, _) =
+                        let p =
                             self.mir_place_ptr(place, mir, &mir_locals, &borrow_ptr_slots, fn_val)?;
                         if let Ty::Enum(eid) = place.ty {
                             let tag_p = self
@@ -429,7 +386,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 TerminatorKind::Drop { place, target } => {
                     if self.mir.ty_needs_drop(&place.ty) {
-                        let (ptr, _) = self.mir_place_ptr(
+                        let ptr = self.mir_place_ptr(
                             place,
                             mir,
                             &mir_locals,

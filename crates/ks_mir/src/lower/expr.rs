@@ -857,6 +857,7 @@ impl<'a> MirBuilder<'a> {
                             unchecked: *unchecked,
                             elem: elem.clone(),
                             len: *len,
+                            align: simd_elem_align(elem),
                         },
                     ),
                     expr.span,
@@ -888,6 +889,7 @@ impl<'a> MirBuilder<'a> {
                         unchecked: *unchecked,
                         elem: elem.clone(),
                         len: *len,
+                        align: simd_elem_align(elem),
                     },
                     expr.span,
                 );
@@ -918,10 +920,10 @@ impl<'a> MirBuilder<'a> {
                 let end_op = self.hold(end_op, end, grain_writes, false);
                 let grain_op = match grain {
                     Some(g) => match self.lower_expr(g)? {
-                        Some(op) => Some(self.hold(op, g, fields_write, false)),
+                        Some(op) => self.hold(op, g, fields_write, false),
                         None => return Ok(None),
                     },
-                    None => None,
+                    None => Operand::Const(MirConst::Int { val: DEFAULT_GRAIN, ty: Ty::I64 }),
                 };
                 let Some(mut mir_fields) = self.lower_owned_operands(env_fields, &[])? else {
                     return Ok(None);
@@ -929,12 +931,20 @@ impl<'a> MirBuilder<'a> {
                 for (op, f) in mir_fields.iter_mut().zip(env_fields) {
                     *op = self.hold(op.clone(), f, init_writes, false);
                 }
-                let init_op = match reduce_init {
-                    Some(ri) => match self.lower_expr(ri)? {
-                        Some(op) => Some(self.consume_operand(op, ri.span)),
+                // An environment without captures has one field that nothing reads.
+                if self.hir.structs[*env_struct_id].fields.iter().all(|(n, _)| n == "_dummy") {
+                    mir_fields.clear();
+                }
+                let reduce = match (reduce_init, combine_fn_id, acc_ty) {
+                    (Some(ri), Some(combine_fn_id), Some(ty)) => match self.lower_expr(ri)? {
+                        Some(op) => Some(ParReduce {
+                            init: self.consume_operand(op, ri.span),
+                            combine_fn_id: *combine_fn_id,
+                            ty: ty.clone(),
+                        }),
                         None => return Ok(None),
                     },
-                    None => None,
+                    _ => None,
                 };
                 self.emit_special_call(
                     MirCallee::ParFor {
@@ -944,9 +954,7 @@ impl<'a> MirBuilder<'a> {
                         env_struct_id: *env_struct_id,
                         env_fields: mir_fields,
                         kernel_fn_id: *kernel_fn_id,
-                        reduce_init: init_op,
-                        combine_fn_id: *combine_fn_id,
-                        acc_ty: acc_ty.clone(),
+                        reduce,
                     },
                     Vec::new(),
                     &expr.ty,

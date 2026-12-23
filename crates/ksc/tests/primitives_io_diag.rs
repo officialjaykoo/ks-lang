@@ -63,11 +63,11 @@ fn test_all_primitives_and_char() {{
     assert(a8.to_i64() + a16.to_i64() == 290)
     assert(a32.to_i64() == -70000)
     assert(a64 + aisz.to_i64() == 999958)
-    assert((a128 + 1).to_i64() == 1000000000001)
+    assert((a128 + 1).wrapping_to_i64() == 1000000000001)
     assert(b8.to_u64() + b16.to_u64() == 50200u64)
     assert(b32.to_u64() + b64 == 12000000u64)
-    assert((b128 - 5).to_u64() == 123456789012340u64)
-    assert(busz.to_i64() == 99)
+    assert((b128 - 5).wrapping_to_u64() == 123456789012340u64)
+    assert(busz.wrapping_to_i64() == 99)
 
     let ch: char = 'A'
     let code = ch.to_u32()

@@ -105,7 +105,7 @@ type Row {
 
 impl Row {
     fn score(self) -> i64 {
-        self.tag + self.data.len().to_i64()
+        self.tag + self.data.len().wrapping_to_i64()
     }
 
     fn bump(inout self, d: i64) {
@@ -216,7 +216,7 @@ fn pat_for_in_copy_struct(xs: List[Point], depth: i64) -> i64 {
 fn pat_for_in_noncopy_struct(xs: List[Row], depth: i64) -> i64 {
     var acc = 0
     for r in xs.iter() {
-        acc += r.tag + r.data.len().to_i64()
+        acc += r.tag + r.data.len().wrapping_to_i64()
     }
     if depth > 1 {
         return acc + pat_for_in_noncopy_struct(xs, depth - 1) + pat_for_in_noncopy_struct(xs, depth - 2)
@@ -231,7 +231,7 @@ fn pat_for_in_iter_mut_with_mut(inout xs: List[Row], depth: i64) -> i64 {
         m.with_mut(fn(inout r) {
             r.tag += 1
         })
-        acc += m.with_ref(fn(r) -> i64 => r.tag + r.data.len().to_i64())
+        acc += m.with_ref(fn(r) -> i64 => r.tag + r.data.len().wrapping_to_i64())
     }
     if depth > 1 {
         return acc + pat_for_in_iter_mut_with_mut(&xs, depth - 1) + pat_for_in_iter_mut_with_mut(&xs, depth - 2)
@@ -243,7 +243,7 @@ fn pat_for_in_iter_mut_with_mut(inout xs: List[Row], depth: i64) -> i64 {
 fn pat_for_in_into_iter(move xs: List[Row], depth: i64) -> i64 {
     var acc = 0
     for r in xs.into_iter() {
-        acc += r.tag + r.data.len().to_i64()
+        acc += r.tag + r.data.len().wrapping_to_i64()
     }
     if depth > 1 {
         return acc + pat_for_in_into_iter(List[Row].new(), depth - 1)
@@ -510,7 +510,7 @@ fn pat_required_field_owned_copy(p: Pair, depth: i64) -> i64 {
 }
 
 fn main() {
-    let depth = env.args().len().to_i64()
+    let depth = env.args().len().wrapping_to_i64()
 
     var xs = List[i64].new()
     xs.push(1)

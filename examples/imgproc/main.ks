@@ -46,8 +46,8 @@ fn main() {
     let encoded = imgproc.encode_ppm(img)
     match io.write_file_bytes(out_path, encoded.as_slice()) {
         Ok(_) => {
-            let w = img.width.to_i64()
-            let h = img.height.to_i64()
+            let w = img.width.wrapping_to_i64()
+            let h = img.height.wrapping_to_i64()
             let msg = f"ok: {filter} {w}x{h}".to_string()
             io.println(msg.as_str())
         }

@@ -18,7 +18,7 @@ fn fib(n: i64) -> i64 {
 fn make_squares() -> Array[i64, 6] {
     var out: Array[i64, 6] = Array.filled(0)
     for i in 0..6 {
-        let k = i.to_i64()
+        let k = i.wrapping_to_i64()
         out[i] = k * k
     }
     out

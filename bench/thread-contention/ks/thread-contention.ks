@@ -14,7 +14,7 @@ fn main() {
     let atomics_per_op: i64 = 16
 
     let counter = AtomicI64.new(0)
-    let map_mu = Mutex.new(Map[i64, i64].with_capacity(num_keys.to_usize()))
+    let map_mu = Mutex.new(Map[i64, i64].with_capacity(num_keys.wrapping_to_usize()))
 
     thread_scope(fn(s: ThreadScope) {
         for t in 0..num_threads {

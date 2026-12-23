@@ -3,7 +3,7 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue};
 use inkwell::AddressSpace;
 
-use ks_mir::{Builtin, Ty};
+use ks_mir::{Builtin, ParReduce};
 use ks_syntax::ParamConv;
 
 use super::{b_err, Lowerer};
@@ -125,18 +125,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::lower) fn emit_par_for_values(
         &mut self,
-        lo_val: BasicValueEnum<'ctx>,
-        hi_val: BasicValueEnum<'ctx>,
-        grain_val: inkwell::values::IntValue<'ctx>,
+        [lo_val, hi_val, grain_val]: [BasicValueEnum<'ctx>; 3],
         env_struct_id: usize,
         env_alloca: inkwell::values::PointerValue<'ctx>,
+        num_caps: usize,
         kernel_fn_id: usize,
-        out_acc: Option<inkwell::values::PointerValue<'ctx>>,
-        combine_fn_id: Option<usize>,
-        acc_ty: Option<&Ty>,
+        reduce: Option<(inkwell::values::PointerValue<'ctx>, &ParReduce)>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
@@ -144,13 +140,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let env_st = self.struct_types[env_struct_id];
 
         let kernel_fn = self.resolve_mv_helper(kernel_fn_id);
-        let comb_fn_opt = combine_fn_id.map(|cid| self.resolve_mv_helper(cid));
         let kernel_hir = &self.mir.functions[kernel_fn_id];
         let env_hir_fields = &self.mir.structs[env_struct_id].fields;
-        let has_dummy = env_hir_fields.len() == 1 && env_hir_fields[0].0 == "_dummy";
-        let num_caps = if has_dummy { 0 } else { env_hir_fields.len() };
 
-        if let (Some(out_acc), Some(comb_fid), Some(aty)) = (out_acc, combine_fn_id, acc_ty) {
+        if let Some((out_acc, ParReduce { combine_fn_id: comb_fid, ty: aty, .. })) = reduce {
+            let comb_fn = self.resolve_mv_helper(*comb_fid);
             let acc_llvm_ty = self.lower_ty(aty);
 
             // Pack `{ env_ptr: ptr, init_ptr: ptr }` on the stack for the chunk trampoline.
@@ -247,7 +241,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder.position_at_end(entry);
                 let p_dst = f.get_nth_param(0).unwrap().into_pointer_value();
                 let p_src = f.get_nth_param(1).unwrap().into_pointer_value();
-                let comb_fn = comb_fn_opt.unwrap();
                 let src_arg: BasicMetadataValueEnum<'ctx> = if aty.is_aggregate() {
                     p_src.into()
                 } else {

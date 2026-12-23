@@ -49,10 +49,10 @@ fn main() {
     var w = W(xs: List[String].new(), n: 0)
     w.xs.push("a".to_string())
     w.xs.push("bb".to_string())
-    for x in w.xs { w.n += x.byte_len().to_i64() }
+    for x in w.xs { w.n += x.byte_len().wrapping_to_i64() }
     io.println(f"{w.n}")
     w.n = 0
-    for x in w.xs.iter() { w.n += x.byte_len().to_i64() }
+    for x in w.xs.iter() { w.n += x.byte_len().wrapping_to_i64() }
     io.println(f"{w.n}")
 }
 === fld_slice | 12
@@ -222,7 +222,7 @@ fn main() {
     let io = BlockingIo.new()
     var w = W(e: E.A("x".to_string()), n: 4)
     match w.e {
-        E.A(s) => { w.n += s.byte_len().to_i64() }
+        E.A(s) => { w.n += s.byte_len().wrapping_to_i64() }
         E.B => {}
     }
     io.println(f"{w.n}")
@@ -369,7 +369,7 @@ fn mk() -> Box[fn(Str) -> i64] {
     let s = "hi "
     Box.new(fn[move s](x: Str) -> i64 {
         let io2 = 3
-        s.byte_len().to_i64() + x.byte_len().to_i64() - io2 + 1 })
+        s.byte_len().wrapping_to_i64() + x.byte_len().wrapping_to_i64() - io2 + 1 })
 }
 fn main() {
     let io = BlockingIo.new()
@@ -385,24 +385,24 @@ fn main() {
 fn main() {
     var s = "x".to_string()
     let v = s.as_str()
-    let f: Box[fn() -> i64] = Box.new(fn[move v]() -> i64 => v.byte_len().to_i64())
+    let f: Box[fn() -> i64] = Box.new(fn[move v]() -> i64 => v.byte_len().wrapping_to_i64())
 }
 === box_param | E0026
 fn mk(v: Str) -> Box[fn() -> i64] {
-    Box.new(fn[move v]() -> i64 => v.byte_len().to_i64())
+    Box.new(fn[move v]() -> i64 => v.byte_len().wrapping_to_i64())
 }
 fn main() { let f = mk("a") }
 === box_param_struct | E0026
 type P { a: Str }
 fn mk(p: P) -> Box[fn() -> i64] {
     let v = p.a
-    Box.new(fn[move v]() -> i64 => v.byte_len().to_i64())
+    Box.new(fn[move v]() -> i64 => v.byte_len().wrapping_to_i64())
 }
 fn main() { let f = mk(P(a: "a")) }
 === box_param_list | E0026
 fn mk(p: List[Str]) -> Box[fn() -> i64] {
     let v = p[0]
-    Box.new(fn[move v]() -> i64 => v.byte_len().to_i64())
+    Box.new(fn[move v]() -> i64 => v.byte_len().wrapping_to_i64())
 }
 fn main() {
     var l = List[Str].new()
@@ -411,7 +411,7 @@ fn main() {
 === box_inout | E0026
 fn mk(inout p: Str) -> Box[fn() -> i64] {
     let v = p
-    Box.new(fn[move v]() -> i64 => v.byte_len().to_i64())
+    Box.new(fn[move v]() -> i64 => v.byte_len().wrapping_to_i64())
 }
 fn main() {
     var s = "a"
@@ -420,20 +420,20 @@ fn main() {
 fn main() {
     var s = "x".to_string()
     let v = if s.byte_len() > 0usize { s.as_str() } else { "lit" }
-    let f: Box[fn() -> i64] = Box.new(fn[move v]() -> i64 => v.byte_len().to_i64())
+    let f: Box[fn() -> i64] = Box.new(fn[move v]() -> i64 => v.byte_len().wrapping_to_i64())
 }
 === box_store | E0026
 fn main() {
     var last = "x"
     let f: Box[fn(Str) -> i64] = Box.new(fn[move last](s: Str) -> i64 {
-        let n = last.byte_len().to_i64()
+        let n = last.byte_len().wrapping_to_i64()
         last = s
         n })
 }
 === box_closure_param | E0026
 fn main() {
     let g = fn(v: Str) -> i64 {
-        let f: Box[fn() -> i64] = Box.new(fn[move v]() -> i64 => v.byte_len().to_i64())
+        let f: Box[fn() -> i64] = Box.new(fn[move v]() -> i64 => v.byte_len().wrapping_to_i64())
         f()
     }
     var s = "x".to_string()
@@ -1105,7 +1105,7 @@ fn main() {
     let o: Option[(String, i64)] = Some(("x".to_string(), 1))
     let n = alloc_count()
     let s = match o { Some(p) => p.0, None => String.new() }
-    io.println(f"{s.byte_len().to_i64() + (alloc_count() - n).to_i64()}")
+    io.println(f"{s.byte_len().wrapping_to_i64() + (alloc_count() - n).wrapping_to_i64()}")
 }
 === copy_match_moved | E0011
 fn main() {
@@ -2655,7 +2655,7 @@ fn main() {
     let io = BlockingIo.new()
     var m = Map[String, Box[fn(i64) -> i64 + Sync]].new()
     let names = ["one".to_string()]
-    let _ = m.insert("a".to_string(), Box.new(fn[move names](x: i64) -> i64 => x + names[..].len().to_i64()))
+    let _ = m.insert("a".to_string(), Box.new(fn[move names](x: i64) -> i64 => x + names[..].len().wrapping_to_i64()))
     let n = AtomicI64.new(0)
     thread_scope(fn(s: ThreadScope) {
         for _ in 0..4 {
@@ -3726,7 +3726,7 @@ impl[comptime N: usize] R[N] { fn f(self) -> i64 { "a" } }
 fn main() { }
 === m_never_simd | ok
 fn f[comptime N: usize](a: Simd[f32, N]) -> Simd[f32, N] { a * a }
-fn g(comptime b: bool, comptime k: usize, x: i64) -> i64 { if b { x } else { x + k.to_i64() } }
+fn g(comptime b: bool, comptime k: usize, x: i64) -> i64 { if b { x } else { x + k.wrapping_to_i64() } }
 fn main() { BlockingIo.new().println("ok") }
 === m_both | E0009
 fn f(comptime n: i64, g: fn(i64) -> i64) -> i64 { g(n) }
@@ -4016,7 +4016,7 @@ fn main() {
 fn main() {
     var out = List[i64].filled(4usize, 0)
     vector for i in 0usize..4usize {
-        var n = i.to_i64()
+        var n = i.wrapping_to_i64()
         var s = 0
         while n > 0 {
             var k = n
@@ -4086,4 +4086,129 @@ fn main() {
 }
 "##,
     );
+}
+
+#[test]
+fn conversions_that_can_lose_the_value_are_named() {
+    check_cases(r##"
+=== lossless | 200,-7,97,3000000000,3.0,x
+fn main() {
+    let io = BlockingIo.new()
+    let a: i64 = 200u8.to_i64()
+    let b: i128 = (-7i64).to_i128()
+    let c: i32 = 'a'.to_i32()
+    let d: usize = 3000000000u32.to_usize()
+    let e: f64 = 3i64.to_f64()
+    let f: char = 120u8.to_char()
+    io.println(f"{a}")
+    io.println(f"{b}")
+    io.println(f"{c}")
+    io.println(f"{d}")
+    io.println(f"{e:.1}")
+    io.println(f"{f}")
+}
+=== lossy by name | 255,44,true,true
+fn main() {
+    let io = BlockingIo.new()
+    let x = 300.7
+    let n: i64 = 300
+    io.println(f"{x.truncated_to_u8()}")
+    io.println(f"{n.wrapping_to_u8()}")
+    io.println(f"{n.try_to_u8().is_none()}")
+    io.println(f"{65u32.try_to_char().is_some()}")
+}
+=== float to integer | E0006
+fn main() { let x = 300.7
+    let y: u8 = x.to_u8() }
+=== float element to integer | E0006
+fn main() { let f: Array[f64, 2] = [1.5, 2.5]
+    let y: i64 = f[1].to_i64() }
+=== wide to narrow | E0006
+fn main() { let n: i64 = 300
+    let y: u8 = n.to_u8() }
+=== signed to unsigned | E0006
+fn main() { let n: i32 = -1
+    let y: u64 = n.to_u64() }
+=== unsigned to signed of the same width | E0006
+fn main() { let n: usize = 1
+    let y: i64 = n.to_i64() }
+=== number that may be no char | E0006
+fn main() { let n: u32 = 55296
+    let y: char = n.to_char() }
+=== char to a type below its range | E0006
+fn main() { let y: u16 = 'a'.to_u16() }
+"##);
+}
+
+#[test]
+fn enum_payloads_are_aligned_to_their_type() {
+    check_cases(r##"
+=== borrowed vector in a payload that owns something | 120
+type P { v: Simd[f64, 4], s: String }
+@cold
+fn sq(p: P) -> f64 { (p.v * p.v).sum() }
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[Option[P]] = List[Option[P]].new()
+    for i in 0..5 { xs.push(Some(P(v: Simd[f64, 4].splat(i.to_f64()), s: "a".to_string()))) }
+    var t = 0.0
+    for x in xs {
+        match x {
+            Some(p) => { t += sq(p) }
+            None => {}
+        }
+    }
+    io.println(f"{t}")
+}
+=== array of vectors after a small field | 44
+enum E { A(u8, Array[Simd[f64, 4], 2], String), B }
+@cold
+fn at(vs: Array[Simd[f64, 4], 2], i: usize) -> f64 { vs[i].sum() }
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[E] = List[E].new()
+    for i in 0..3 { xs.push(E.A(1u8, [Simd[f64, 4].splat(i.to_f64()), Simd[f64, 4].splat(2.0)], "a".to_string())) }
+    xs.push(E.B)
+    var t = 0.0
+    for x in xs {
+        match x {
+            E.A(k, vs, s) => { t += at(vs, 0usize) + at(vs, 1usize) + k.to_f64() + s.byte_len().to_f64() }
+            E.B => { t += 2.0 }
+        }
+    }
+    io.println(f"{t}")
+}
+=== wide integer in an option | 85070591730234615865843651857942052864
+fn main() {
+    let io = BlockingIo.new()
+    var xs: List[Option[i128]] = List[Option[i128]].new()
+    xs.push(None)
+    xs.push(Some(85070591730234615865843651857942052864i128))
+    for x in xs {
+        match x {
+            Some(n) => io.println(f"{n}"),
+            None => {}
+        }
+    }
+}
+"##);
+}
+
+#[test]
+fn kernels_know_constant_captures() {
+    check_cases(r##"
+=== only what never changes is a constant | 2016,496,6
+fn main() {
+    let io = BlockingIo.new()
+    let n: i64 = 64
+    var m: i64 = 8
+    m = 32
+    let a = par for i in 0..n reduce(+: 0) { if n == 64 { i } else { 1000 } }
+    let b = par for i in 0..m reduce(+: 0) { if m == 32 { i } else { 1000 } }
+    let c = par for(grain: 2) i in 0..4 reduce(+: 0) { i }
+    io.println(f"{a}")
+    io.println(f"{b}")
+    io.println(f"{c}")
+}
+"##);
 }

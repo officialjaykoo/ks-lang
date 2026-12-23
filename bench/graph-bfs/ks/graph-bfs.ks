@@ -147,7 +147,7 @@ fn main() {
             if d >= 0 {
                 total_visited += 1
                 total_dist_sum += d
-                total_weighted = total_weighted + i.to_u64() * d.to_u64()
+                total_weighted = total_weighted + i.to_u64() * d.wrapping_to_u64()
             }
             i += 1usize
         }

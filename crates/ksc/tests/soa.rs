@@ -83,7 +83,7 @@ fn main() {
             vy: -0.25,
             vz: 1.0,
             mass: 10.0 + f,
-            flags: i.to_u32(),
+            flags: i.wrapping_to_u32(),
         ))
     }
     assert(ps.len() == 64usize)
@@ -107,7 +107,7 @@ fn main() {
     )
 
     // 2. Mutable iteration via `iter_mut().with_mut`
-    let depth = env.args().len().to_i64()
+    let depth = env.args().len().wrapping_to_i64()
     let _ = update_positions(&ps, 2.0, depth)
     for i in 0usize..64usize {
         let f = i.to_f64()
@@ -115,7 +115,7 @@ fn main() {
         assert(ps[i].y == f * 2.0 - 0.5)
         assert(ps[i].z == f * 3.0 + 2.0)
         assert(ps[i].mass == 10.0 + f)
-        assert(ps[i].flags == i.to_u32())
+        assert(ps[i].flags == i.wrapping_to_u32())
     }
 
     // 3. Direct `for p in ps` and `for p in ps.iter()`

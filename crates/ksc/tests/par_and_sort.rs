@@ -58,7 +58,7 @@ fn main() {
     // 1D disjoint write into Array
     var a: Array[i64, 1024] = Array.filled(0)
     par for(grain: 32) i in 0..1024 {
-        let v = i.to_i64()
+        let v = i.wrapping_to_i64()
         a[i] = v * v
     }
     var sum1: i64 = 0
@@ -71,23 +71,23 @@ fn main() {
     // 2D Mandelbrot-style row write into SliceMut via `y * w + x`
     let h: i64 = 32
     let w: i64 = 32
-    var grid_buf = List[i64].with_capacity((h * w).to_usize())
+    var grid_buf = List[i64].with_capacity((h * w).wrapping_to_usize())
     for _k in 0..(h * w) {
         grid_buf.push(0)
     }
     let grid = grid_buf.as_slice_mut()
     par for y in 0..h {
         for x in 0..w {
-            grid[(y * w + x).to_usize()] = y * 100 + x
+            grid[(y * w + x).wrapping_to_usize()] = y * 100 + x
         }
     }
     assert(grid_buf[0usize] == 0)
-    assert(grid_buf[(5 * w + 7).to_usize()] == 507)
-    assert(grid_buf[(31 * w + 31).to_usize()] == 3131)
+    assert(grid_buf[(5 * w + 7).wrapping_to_usize()] == 507)
+    assert(grid_buf[(31 * w + 31).wrapping_to_usize()] == 3131)
 
     let io = BlockingIo.new()
     io.println(f"{sum1}".to_string().as_str())
-    io.println(f"{grid_buf[(31 * w + 31).to_usize()]}".to_string().as_str())
+    io.println(f"{grid_buf[(31 * w + 31).wrapping_to_usize()]}".to_string().as_str())
 }
 "#,
     );
@@ -221,7 +221,7 @@ fn main() {
     let inp: Array[f64, 4096] = Array.filled(n.to_f64() * 0.01)
     par for y in 0..64 {
         for x in 0..64 {
-            let v0 = inp[(y * 64 + x).to_usize()]
+            let v0 = inp[(y * 64 + x).wrapping_to_usize()]
             var zr = v0
             var zi = 0.25
             for _it in 0..8 {
@@ -230,7 +230,7 @@ fn main() {
                 zr = nr
                 zi = ni
             }
-            out[(y * 64 + x).to_usize()] = zr * zr + zi * zi
+            out[(y * 64 + x).wrapping_to_usize()] = zr * zr + zi * zi
         }
     }
     io.println(f"{out[0]:.4}".to_string().as_str())
@@ -426,7 +426,7 @@ fn main() {
         xs.push(i)
     }
     par for(grain: 1) (bi, chunk) in xs.chunks_mut(4usize) {
-        let base = (bi * 100usize).to_i64()
+        let base = (bi * 100usize).wrapping_to_i64()
         for k in 0..chunk.len() {
             chunk[k] = base + chunk[k]
         }
@@ -495,7 +495,7 @@ fn main() {
         let _ = bands_done.fetch_add(1, Ordering.SeqCst)
         band_lens[bi] = band.len()
         for j in 0usize..band.len() {
-            band[j] = (bi * 1000usize + j).to_i64()
+            band[j] = (bi * 1000usize + j).wrapping_to_i64()
         }
     }
 
@@ -503,7 +503,7 @@ fn main() {
     for bi in 0usize..32usize {
         assert(band_lens[bi] == 64usize)
         for j in 0usize..64usize {
-            assert(buf[bi * 64usize + j] == (bi * 1000usize + j).to_i64())
+            assert(buf[bi * 64usize + j] == (bi * 1000usize + j).wrapping_to_i64())
         }
     }
     BlockingIo.new().println("chunks-32-ok")
@@ -579,7 +579,7 @@ fn main() {
     asc1.sort()
     asc2.sort_unstable()
     for i in 0..1000 {
-        assert(asc1[i] == i.to_i64() && asc2[i] == i.to_i64())
+        assert(asc1[i] == i.wrapping_to_i64() && asc2[i] == i.wrapping_to_i64())
     }
 
     // 4. Strictly reversed (1000 elements)
@@ -592,7 +592,7 @@ fn main() {
     rev1.sort()
     rev2.sort_unstable()
     for i in 0..1000 {
-        assert(rev1[i] == i.to_i64() && rev2[i] == i.to_i64())
+        assert(rev1[i] == i.wrapping_to_i64() && rev2[i] == i.wrapping_to_i64())
     }
 
     // 5. Many duplicates (1500 elements with only 7 distinct values) + all equal
@@ -720,13 +720,13 @@ fn test_size(io: BlockingIo, n: usize, inout rng: u64, do_ref: bool) {
     // Pattern 1: sorted
     io.println(f"case i64 n={n} pattern=sorted".to_string().as_str())
     var p1 = List[i64].with_capacity(n)
-    for i in 0..n { p1.push(i.to_i64()) }
+    for i in 0..n { p1.push(i.wrapping_to_i64()) }
     verify_case(p1, do_ref)
 
     // Pattern 2: reversed
     io.println(f"case i64 n={n} pattern=reversed".to_string().as_str())
     var p2 = List[i64].with_capacity(n)
-    for i in 0..n { p2.push((n - i).to_i64()) }
+    for i in 0..n { p2.push((n - i).wrapping_to_i64()) }
     verify_case(p2, do_ref)
 
     // Pattern 3: all-equal
@@ -744,14 +744,14 @@ fn test_size(io: BlockingIo, n: usize, inout rng: u64, do_ref: bool) {
     // Pattern 5: sawtooth (i % 17)
     io.println(f"case i64 n={n} pattern=sawtooth-17".to_string().as_str())
     var p5 = List[i64].with_capacity(n)
-    for i in 0..n { p5.push((i % 17usize).to_i64()) }
+    for i in 0..n { p5.push((i % 17usize).wrapping_to_i64()) }
     verify_case(p5, do_ref)
 
     // Stability check for `sort_by`
     io.println(f"case Item n={n} pattern=sort_by-stability".to_string().as_str())
     var items = List[Item].with_capacity(n)
     for i in 0..n {
-        items.push(Item(key: (splitmix(&rng) % 7u64).wrapping_to_i64(), orig: i.to_i64()))
+        items.push(Item(key: (splitmix(&rng) % 7u64).wrapping_to_i64(), orig: i.wrapping_to_i64()))
     }
     items.sort_by(fn(x: Item, y: Item) => x.key < y.key)
     var j: usize = 1usize
@@ -1159,7 +1159,7 @@ fn par_for_reads_of_the_written_list() {
         (
             "argument",
             "var xs = list()\npar for i in 0usize..64usize { xs[i] = total(xs.as_slice()) }",
-            "var xs = list()\npar for i in 0usize..64usize { xs[i] = xs[i] + xs.len().to_i64() }",
+            "var xs = list()\npar for i in 0usize..64usize { xs[i] = xs[i] + xs.len().wrapping_to_i64() }",
         ),
         (
             "a slice made in the body",
@@ -1256,7 +1256,7 @@ fn par_for_changes_outside_its_own_elements() {
         (
             "the offsets that split the chunks",
             "var xs = list()\nvar offs: Array[usize, 3] = [0usize, 4usize, 64usize]\npar for (b, c) in xs.split_at_offsets_mut(offs) { offs[b] = 0usize }",
-            "var xs = list()\nvar offs: Array[usize, 3] = [0usize, 4usize, 64usize]\npar for (b, c) in xs.split_at_offsets_mut(offs) { c[0usize] = offs[b + 1usize].to_i64() }",
+            "var xs = list()\nvar offs: Array[usize, 3] = [0usize, 4usize, 64usize]\npar for (b, c) in xs.split_at_offsets_mut(offs) { c[0usize] = offs[b + 1usize].wrapping_to_i64() }",
         ),
         (
             "a nested loop over the same list",
@@ -1275,7 +1275,7 @@ type Grid { w: usize, cells: List[i64] }
 
 fn seed(n: usize) -> List[i64] {
     var xs = List[i64].with_capacity(n)
-    for i in 0usize..n { xs.push((i.to_i64() * 7919) % 1009) }
+    for i in 0usize..n { xs.push((i.wrapping_to_i64() * 7919) % 1009) }
     xs
 }
 
@@ -1295,10 +1295,10 @@ fn main() {
             var g = Grid(w: w, cells: seed(n))
             var h = Grid(w: w, cells: seed(n))
             par for(grain: 1) y in 0usize..(n / w) {
-                for x in 0usize..g.w { g.cells[y * g.w + x] += (y * x).to_i64() }
+                for x in 0usize..g.w { g.cells[y * g.w + x] += (y * x).wrapping_to_i64() }
             }
             for y in 0usize..(n / w) {
-                for x in 0usize..h.w { h.cells[y * h.w + x] += (y * x).to_i64() }
+                for x in 0usize..h.w { h.cells[y * h.w + x] += (y * x).wrapping_to_i64() }
             }
             var s = seed(n)
             var t = seed(n)

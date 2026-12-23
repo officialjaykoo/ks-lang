@@ -73,7 +73,7 @@ fn ct_helper() -> i64 {
 comptime let CT_VAL: i64 = ct_helper()
 
 fn main() {
-    let n = env.args().len().to_i64()
+    let n = env.args().len().wrapping_to_i64()
     // Standalone `cold_path()` with no dominating branch is a no-op.
     cold_path()
     var c = Counter(val: n)

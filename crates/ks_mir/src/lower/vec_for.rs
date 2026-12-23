@@ -199,12 +199,14 @@ impl<'a> MirBuilder<'a> {
                                 unchecked: false,
                                 elem: elem.clone(),
                                 len,
+                                align: simd_elem_align(&elem),
                             };
                             let old = self.temp(v.ty(&elem), load, target.span);
                             (self.lane_binary(op, old, rhs, &elem, &elem, v, target.span), true)
                         }
                     };
-                    self.push_stmt(StatementKind::SimdStore { vec, dst, idx, unchecked, elem, len }, target.span);
+                    let align = simd_elem_align(&elem);
+                    self.push_stmt(StatementKind::SimdStore { vec, dst, idx, unchecked, elem, len, align }, target.span);
                     Ok(())
                 }
                 _ => Err(self.unsupported("assignment target in `vector for`")),
@@ -441,7 +443,8 @@ impl<'a> MirBuilder<'a> {
         let Some(mask) = v.mask.clone() else {
             let (src, idx) = self.lower_stride(base, index, false)?;
             let (src, len) = (MirSliceBase::Place(src), v.width);
-            let load = Rvalue::SimdLoad { src, idx, unchecked: false, elem: elem.clone(), len };
+            let align = simd_elem_align(elem);
+            let load = Rvalue::SimdLoad { src, idx, unchecked: false, elem: elem.clone(), len, align };
             return Ok(self.temp(v.ty(elem), load, span));
         };
         // One lane at a time: the memory of the others may not exist.

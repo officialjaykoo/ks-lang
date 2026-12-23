@@ -280,7 +280,7 @@ fn main() {
     }
     let s = argc
     let e = n - 1usize
-    let total = sum_edges(edges, s, e, argc.to_i64())
+    let total = sum_edges(edges, s, e, argc.wrapping_to_i64())
     var out = List[u32].new()
     join_u32(&out, edges[s..e])
     io.println(f"{total} {out.len()}".to_string().as_str())

@@ -35,7 +35,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if callee_sret {
                     let sret_ptr = if let Some(dst) = destination {
                         self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?
-                            .0
                     } else {
                         self.build_entry_alloca_for_ty(&callee_fn.ret_ty, "mir.sret.discard")?
                     };
@@ -45,7 +44,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 for (param, a) in callee_fn.params.iter().zip(args.iter()) {
                     match a {
                         MirArg::Inout(p) => {
-                            let (ptr, _) =
+                            let ptr =
                                 self.mir_place_ptr(p, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                             llvm_args.push(ptr.into());
                         }
@@ -54,7 +53,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 let ptr = match op {
                                     Operand::Copy(p) | Operand::Move(p)
                                         if matches!(param.conv, ParamConv::Let)
-                                            && self.split_soa_whole_elem_place(p, mir).is_none()
                                             && (!callee_sret
                                                 || destination.is_none_or(|d| d.local != p.local)) =>
                                     {
@@ -65,7 +63,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                             borrow_ptr_slots,
                                             fn_val,
                                         )?
-                                        .0
                                     }
                                     other => {
                                         let slot = self.build_entry_alloca_for_ty(
@@ -114,7 +111,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     && let Some(dst) = destination
                     && let Some(val) = call.try_as_basic_value().basic()
                 {
-                    let (ptr, _) =
+                    let ptr =
                         self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                     if dst.ty.is_aggregate() {
                         self.store_scalarized(val, ptr)?;
@@ -149,7 +146,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             );
                         }
                         MirArg::Inout(p) => {
-                            let (ptr, _) =
+                            let ptr =
                                 self.mir_place_ptr(p, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                             llvm_args.push(ptr.into());
                         }
@@ -162,7 +159,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if let Some(dst) = destination
                     && let Some(val) = call.try_as_basic_value().basic()
                 {
-                    let (ptr, _) =
+                    let ptr =
                         self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                     self.builder.build_store(ptr, val).map_err(b_err)?;
                 }
@@ -201,7 +198,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .unwrap();
                     self.apply_relaxed_fmf(call.into_float_value());
                     if let Some(dst) = destination {
-                        let (ptr, _) =
+                        let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(ptr, call).map_err(b_err)?;
                     }
@@ -242,7 +239,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .build_extract_value(fat, 1, "fat.len")
                         .map_err(b_err)?;
                     if let Some(dst) = destination {
-                        let (ptr, _) =
+                        let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(ptr, len).map_err(b_err)?;
                     }
@@ -274,7 +271,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         i64_t.const_zero().into()
                     };
                     if let Some(dst) = destination {
-                        let (ptr, _) =
+                        let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(ptr, val).map_err(b_err)?;
                     }
@@ -397,7 +394,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .basic()
                         .unwrap();
                     if let Some(dst) = destination {
-                        let (ptr, _) =
+                        let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(ptr, c).map_err(b_err)?;
                     }
@@ -417,7 +414,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .basic()
                         .unwrap();
                     if let Some(dst) = destination {
-                        let (ptr, _) =
+                        let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(ptr, c).map_err(b_err)?;
                     }
@@ -446,7 +443,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Builtin::MemSizeOf(ty) => {
                     let v = self.ty_size_i64(ty);
                     if let Some(dst) = destination {
-                        let (ptr, _) =
+                        let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(ptr, v).map_err(b_err)?;
                     }
@@ -460,7 +457,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Builtin::MemAlignOf(ty) => {
                     let v = self.ctx.i64_type().const_int(self.ty_align(ty), false);
                     if let Some(dst) = destination {
-                        let (ptr, _) =
+                        let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(ptr, v).map_err(b_err)?;
                     }
@@ -477,7 +474,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .bool_type()
                         .const_int(u64::from(!self.mir.ty_needs_drop(ty)), false);
                     if let Some(dst) = destination {
-                        let (ptr, _) =
+                        let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(ptr, v).map_err(b_err)?;
                     }
@@ -502,7 +499,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     for (i, a) in args.iter().enumerate() {
                         match a {
                             MirArg::Inout(p) => {
-                                let (ptr, _) = self.mir_place_ptr(
+                                let ptr = self.mir_place_ptr(
                                     p,
                                     mir,
                                     mir_locals,
@@ -518,7 +515,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                             "MIR SyncAddrOf expects place operand".into(),
                                         ));
                                     };
-                                    let (ptr, _) = self.mir_place_ptr(
+                                    let ptr = self.mir_place_ptr(
                                         p,
                                         mir,
                                         mir_locals,
@@ -548,7 +545,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         _ => self.lower_stage2_builtin(other, bargs)?,
                     };
                     if let (Some(dst), Some(val)) = (destination, res) {
-                        let (ptr, _) = self.mir_place_ptr(
+                        let ptr = self.mir_place_ptr(
                             dst,
                             mir,
                             mir_locals,
@@ -591,7 +588,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Vec::with_capacity(args.len() + 1 + usize::from(has_sret));
                 if has_sret {
                     let sret_ptr = if let Some(dst) = destination {
-                        self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?.0
+                        self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?
                     } else {
                         self.build_entry_alloca_for_ty(&ret_ty, "bf.sret.discard")?
                     };
@@ -605,7 +602,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     match a {
                         MirArg::Inout(p) => {
                             param_tys.push(ptr_t.into());
-                            let (ptr, _) =
+                            let ptr =
                                 self.mir_place_ptr(p, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                             llvm_args.push(ptr.into());
                         }
@@ -625,7 +622,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                             borrow_ptr_slots,
                                             fn_val,
                                         )?
-                                        .0
                                     }
                                     other => {
                                         let slot = self.build_entry_alloca_for_ty(&aty, "bf.arg")?;
@@ -669,7 +665,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     && let Some(dst) = destination
                     && let Some(val) = call.try_as_basic_value().basic()
                 {
-                    let (ptr, _) =
+                    let ptr =
                         self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                     if dst.ty.is_aggregate() {
                         self.store_scalarized(val, ptr)?;

@@ -164,7 +164,7 @@ type Item {
 }
 
 fn inspect_item(it: Item) -> i64 {
-    it.val + it.name.byte_len().to_i64()
+    it.val + it.name.byte_len().wrapping_to_i64()
 }
 
 fn run_test() {

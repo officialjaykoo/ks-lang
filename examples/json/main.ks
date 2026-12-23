@@ -17,13 +17,13 @@ fn main() {
     }
     match json.parse_json_str(content.as_str()) {
         Ok(doc) => {
-            let nodes = doc.node_count().to_i64()
-            let root_len = doc.len(doc.root()).to_i64()
+            let nodes = doc.node_count().wrapping_to_i64()
+            let root_len = doc.len(doc.root()).wrapping_to_i64()
             let msg = f"ok: nodes={nodes} root_len={root_len}".to_string()
             io.println(msg.as_str())
         }
         Err(e) => {
-            let p = e.pos.to_i64()
+            let p = e.pos.wrapping_to_i64()
             let c = e.code
             let msg = f"parse error: code={c} pos={p}".to_string()
             io.println(msg.as_str())

@@ -23,47 +23,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if p.ty == Ty::Unit {
                     return Ok(self.ctx.i8_type().const_zero().into());
                 }
-                // Whole-element gather for `@soa` `List[T]` indexing (`let v = ps[i]`).
-                if let Some((list_place, list_sid, elem_sid, idx_local, unchecked)) =
-                    self.split_soa_whole_elem_place(p, mir)
-                {
-                    let (list_ptr, _) = self.mir_place_ptr(
-                        &list_place,
-                        mir,
-                        mir_locals,
-                        borrow_ptr_slots,
-                        fn_val,
-                    )?;
-                    let idx_val = self.load_mir_index_i64(idx_local, mir, mir_locals)?;
-                    if !unchecked {
-                        self.emit_mir_soa_bounds_check(list_ptr, idx_val, list_sid, elem_sid, fn_val)?;
-                    }
-                    let elem_sty = self.struct_types[elem_sid];
-                    let elem_fields = &self.mir.structs[elem_sid].fields;
-                    let mut agg = elem_sty.get_undef();
-                    for (fi, (_, fty)) in elem_fields.iter().enumerate() {
-                        let fptr = self.lower_soa_field_ptr(list_ptr, idx_val, list_sid, elem_sid, fi)?;
-                        let llvm_fty = self.lower_ty(fty);
-                        let fv = self.builder.build_load(llvm_fty, fptr, "soa.ld").map_err(b_err)?;
-                        let llvm_fi = self.struct_field_indices[elem_sid][fi];
-                        agg = self
-                            .builder
-                            .build_insert_value(agg, fv, llvm_fi, "soa.ins")
-                            .map_err(b_err)?
-                            .into_struct_value();
-                    }
-                    return Ok(agg.into());
-                }
-                let (ptr, align_cap) =
+                let ptr =
                     self.mir_place_ptr(p, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let llvm_ty = self.lower_ty(&p.ty);
                 let ld = self.builder.build_load(llvm_ty, ptr, "v").map_err(b_err)?;
                 if let Some(iv) = ld.as_instruction_value() {
-                    if let Some(cap) = align_cap
-                        && self.ty_align(&p.ty) > u64::from(cap)
-                    {
-                        let _ = iv.set_alignment(cap);
-                    }
                     self.attach_mir_place_alias_md(iv, p, mir);
                 }
                 Ok(ld)
@@ -320,7 +284,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.emit_try_cast_value(v, &from_ty, to, *option_enum_id)
             }
             Rvalue::Ref { place, .. } => {
-                let (ptr, _) =
+                let ptr =
                     self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 Ok(ptr.into())
             }
@@ -328,7 +292,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let Ty::Enum(eid) = place.ty else {
                     return Err(CodegenError("MIR Discriminant on non-Enum".into()));
                 };
-                let (ptr, _) =
+                let ptr =
                     self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let tag_p = self
                     .builder
@@ -346,7 +310,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         let Ty::Array { elem, len } = &p.ty else {
                             return Err(CodegenError("MIR Slice Place must be Array".into()));
                         };
-                        let (arr_ptr, _) =
+                        let arr_ptr =
                             self.mir_place_ptr(p, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         (
                             arr_ptr,
@@ -537,6 +501,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 unchecked,
                 elem,
                 len,
+                align,
             } => {
                 let (buf_ptr, buf_len) = match src {
                     MirSliceBase::Operand(op) => {
@@ -574,7 +539,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let vty = self.vec_type_for(elem, *len as u32);
                 let v = self.builder.build_load(vty, ep, "simd.ld").map_err(b_err)?;
                 if let Some(iv) = v.as_instruction_value() {
-                    let _ = iv.set_alignment(Self::elem_align(elem));
+                    let _ = iv.set_alignment(*align);
                     if let MirSliceBase::Place(p) = src {
                         self.attach_mir_elem_alias_md(iv, p, mir);
                     }
@@ -613,7 +578,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .expect("overflow intrinsic returns { i64, i1 }"))
             }
             Rvalue::ContainerLen(place) => {
-                let (base_ptr, _) =
+                let base_ptr =
                     self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let len_val = match &place.ty {
                     Ty::Slice(_) | Ty::SliceMut(_) => {

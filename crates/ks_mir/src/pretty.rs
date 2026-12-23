@@ -317,7 +317,7 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
                     }
                     out.push(')');
                 }
-                Rvalue::SimdLoad { src, idx, unchecked, len, .. } => {
+                Rvalue::SimdLoad { src, idx, unchecked, len, align, .. } => {
                     let tag = if *unchecked { "simd_load_unchecked" } else { "simd_load" };
                     let _ = write!(out, "{tag}#{len}(");
                     match src {
@@ -326,7 +326,7 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
                     }
                     out.push_str(", ");
                     format_operand(out, idx, mir);
-                    out.push(')');
+                    let _ = write!(out, "; align {align})");
                 }
                 Rvalue::CheckedU64Op { op, lhs, rhs } => {
                     let _ = write!(out, "checked_u64::{op:?}(");
@@ -355,7 +355,7 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
             let _ = write!(out, "_{} = &borrow ", local.0);
             format_place(out, place);
         }
-        StatementKind::SimdStore { vec, dst, idx, unchecked, len, .. } => {
+        StatementKind::SimdStore { vec, dst, idx, unchecked, len, align, .. } => {
             let tag = if *unchecked { "simd_store_unchecked" } else { "simd_store" };
             let _ = write!(out, "{tag}#{len}(");
             format_place(out, dst);
@@ -363,7 +363,7 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
             format_operand(out, idx, mir);
             out.push_str(", ");
             format_operand(out, vec, mir);
-            out.push(')');
+            let _ = write!(out, "; align {align})");
         }
         StatementKind::StorageLive(l) => {
             let _ = write!(out, "StorageLive(_{})", l.0);
@@ -512,12 +512,22 @@ fn format_terminator(out: &mut String, term: &Terminator, mir: &MirModule) {
                     format_operand(out, env, mir);
                     out.push_str("; ");
                 }
-                MirCallee::ParFor { start, end, kernel_fn_id, .. } => {
+                MirCallee::ParFor { start, end, grain, env_fields, kernel_fn_id, reduce, .. } => {
                     let _ = write!(out, "par_for#fn{kernel_fn_id}(");
                     format_operand(out, start, mir);
                     out.push_str("..");
                     format_operand(out, end, mir);
-                    out.push_str("; ");
+                    out.push_str("; grain ");
+                    format_operand(out, grain, mir);
+                    for op in env_fields {
+                        out.push_str(", ");
+                        format_operand(out, op, mir);
+                    }
+                    if let Some(r) = reduce {
+                        out.push_str("; reduce ");
+                        format_operand(out, &r.init, mir);
+                        let _ = write!(out, " with fn{}", r.combine_fn_id);
+                    }
                 }
             }
             for (i, a) in args.iter().enumerate() {

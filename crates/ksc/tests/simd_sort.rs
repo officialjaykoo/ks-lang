@@ -316,14 +316,14 @@ fn main() {
                 vi32 = -42i32
             } else if mode == 2 {
                 // already sorted
-                let ii = i.to_i64()
+                let ii = i.wrapping_to_i64()
                 vu64 = i.to_u64()
                 vi64 = ii - 256i64
                 vu32 = i.wrapping_to_u32()
                 vi32 = (ii - 256i64).wrapping_to_i32()
             } else if mode == 3 {
                 // reversed
-                let rev = (edge_n - 1usize - i).to_i64()
+                let rev = (edge_n - 1usize - i).wrapping_to_i64()
                 vu64 = rev.wrapping_to_u64()
                 vi64 = rev - 256i64
                 vu32 = rev.wrapping_to_u32()

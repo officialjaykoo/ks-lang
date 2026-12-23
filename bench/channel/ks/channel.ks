@@ -11,7 +11,7 @@ fn main() {
     assert(messages > 0 && threads > 0)
 
     let slots: i64 = 1024
-    let (tx, rx) = channel[u64](slots.to_usize())
+    let (tx, rx) = channel[u64](slots.wrapping_to_usize())
     let total = AtomicU64.new(0u64)
 
     if threads == 1 {
@@ -20,7 +20,7 @@ fn main() {
         while sent < messages {
             let batch = if messages - sent < slots { messages - sent } else { slots }
             for i in 0..batch {
-                assert(tx.send((sent + i).to_u64()).is_ok())
+                assert(tx.send((sent + i).wrapping_to_u64()).is_ok())
             }
             for _ in 0..batch {
                 sum += rx.recv().unwrap()
@@ -35,7 +35,7 @@ fn main() {
             for _ in 0..pairs {
                 s.spawn(fn[move each]() {
                     for i in 0..each {
-                        assert(tx.send(i.to_u64()).is_ok())
+                        assert(tx.send(i.wrapping_to_u64()).is_ok())
                     }
                 })
                 s.spawn(fn[move each]() {

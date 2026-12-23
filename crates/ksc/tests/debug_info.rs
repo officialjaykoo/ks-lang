@@ -89,7 +89,7 @@ fn compute(p: Point, c: Choice) -> i64 {
 }
 
 fn main() {
-    let n = env.args().len().to_i64()
+    let n = env.args().len().wrapping_to_i64()
     let pt = Point(x: n + 10, y: n + 20)
     let res = compute(pt, Choice.A(5))
     assert(res == 2 * n + 35)
@@ -175,7 +175,7 @@ fn work(n: i64) -> i64 {
 }
 
 fn main() {
-    let n = env.args().len().to_i64() + 10
+    let n = env.args().len().wrapping_to_i64() + 10
     let r = work(n)
     assert(r > 0)
 }

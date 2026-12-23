@@ -44,7 +44,7 @@ fn test_non_escaping_closures_and_captures() {
     xs.push(10)
     xs.push(20)
     xs.push(30)
-    assert(apply(fn(i) => xs[i.to_usize()], 1) == 20)
+    assert(apply(fn(i) => xs[i.wrapping_to_usize()], 1) == 20)
     assert(xs.len() == 3usize)
 
     // Mutable `&` (`inout`) capture
@@ -132,7 +132,7 @@ fn test_for_in_adapters_and_consumers() {
     // enumerate, take, skip, rev
     var weighted = 0
     for (idx, val) in xs.iter().enumerate() {
-        weighted += idx.to_i64() * val
+        weighted += idx.wrapping_to_i64() * val
     }
     assert(weighted == 40) // 0*1 + 1*2 + 2*3 + 3*4 + 4*5
 
@@ -364,7 +364,7 @@ fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     let n = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(1000) } else { 1000 }
-    var xs = List[i64].with_capacity(n.to_usize())
+    var xs = List[i64].with_capacity(n.wrapping_to_usize())
     for i in 0..n {
         xs.push(i)
     }
@@ -465,12 +465,12 @@ fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     let n = if args.len() > 1usize { args[1usize].try_parse_i64().unwrap_or(100) } else { 100 }
-    let sid = make_small_id(n.to_usize())
+    let sid = make_small_id(n.wrapping_to_usize())
     let p = make_pair(n, n + 10)
     let o1 = maybe_val(n > 0, n).unwrap_or(-1)
     let o2 = maybe_val(n < 0, n).unwrap_or(-1)
     let b = make_big(n)
-    var xs = List[i64].with_capacity(n.to_usize())
+    var xs = List[i64].with_capacity(n.wrapping_to_usize())
     for i in 0..n {
         xs.push(i)
     }

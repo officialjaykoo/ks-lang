@@ -163,4 +163,80 @@ fn main() {}
             assert_eq!(separate_lists(src, name), empty, "in `{name}`");
         }
     }
+
+    fn dump(mir: &MirModule, prefix: &str) -> String {
+        let shown = format_mir_module(mir);
+        let from = shown.find(&format!("fn {prefix}")).expect("function present");
+        let body = &shown[from..];
+        body[..body.find("\n}").expect("end of the function")].to_string()
+    }
+
+    #[test]
+    fn par_for_states_its_grain_and_kernels_their_constants() {
+        let src = r#"
+fn work(xs: List[i64], n: i64) -> i64 {
+    let bs: i64 = 64
+    var step: i64 = 7
+    if n > 9 { step = 8 }
+    par for i in 0..n reduce(+: 0) { i * bs + step }
+}
+fn main() { let _ = work(List[i64].new(), 3) }
+"#;
+        let mir = lower_src(src);
+        let work = dump(&mir, "work");
+        assert!(work.contains("grain const 1"), "no grain:\n{work}");
+        let kernel = dump(&mir, "__par_kernel_");
+        assert!(kernel.contains("= const 64"), "`bs` is not a constant:\n{kernel}");
+        for changed in ["= const 7", "= const 8"] {
+            assert!(!kernel.contains(changed), "`step` changes:\n{kernel}");
+        }
+    }
+
+    const SOA: &str = r#"
+@soa
+type P { x: f64, y: f64 }
+fn keep(inout ps: List[P], i: usize, xs: Slice[f64]) -> f64 {
+    let p = ps[i]
+    ps[0usize] = p
+    Simd[f64, 4].load(xs, i).sum()
+}
+fn main() {}
+"#;
+
+    #[test]
+    fn soa_elements_and_simd_accesses_are_explicit() {
+        let keep = dump(&lower_src(SOA), "keep");
+        assert!(keep.contains("align 8)"), "no alignment:\n{keep}");
+        // One checked access for each element; the other field follows from it.
+        assert_eq!(keep.matches("].@soa.0").count(), 2, "not split:\n{keep}");
+        assert_eq!(keep.matches("[unchecked _").count(), 2, "not split:\n{keep}");
+    }
+
+    #[test]
+    fn verifier_rejects_wrong_access_facts() {
+        let mut mir = lower_src(SOA);
+        let f = mir.functions.iter_mut().find(|f| f.name == "keep").expect("function present");
+        let MirFnBody::Mir(body) = &mut f.body else {
+            panic!("`keep` is not lowered");
+        };
+        let mut changed = 0;
+        for s in body.blocks.iter_mut().flat_map(|b| &mut b.statements) {
+            match &mut s.kind {
+                StatementKind::Assign(_, Rvalue::SimdLoad { align, .. }) => {
+                    *align = 32;
+                    changed += 1;
+                }
+                StatementKind::Assign(dst, _) if matches!(dst.projection.last(), Some(PlaceElem::SoaField(0))) => {
+                    dst.projection.pop();
+                    changed += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(changed, 2);
+        let errors = verify_module(&mir).expect_err("two wrong facts");
+        let text: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
+        assert!(text.iter().any(|m| m.contains("aligned to 32")), "{text:?}");
+        assert!(text.iter().any(|m| m.contains("whole `@soa` element")), "{text:?}");
+    }
 }

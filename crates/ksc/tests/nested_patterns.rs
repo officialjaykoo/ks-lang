@@ -42,9 +42,9 @@ fn nested_patterns_match_and_bind() {
         Shape.Dot(P(x, ..)) => 100 + x,
         Shape.Line(P(x: a, y: 1), P(x: b, ..)) => a * 10 + b,
         Shape.Line(_, to) => to.x,
-        Shape.Tagged(name, Some(7)) => name.byte_len().to_i64(),
+        Shape.Tagged(name, Some(7)) => name.byte_len().wrapping_to_i64(),
         Shape.Tagged(_, Some(n)) => n,
-        Shape.Tagged(name, None) => 0 - name.byte_len().to_i64(),
+        Shape.Tagged(name, None) => 0 - name.byte_len().wrapping_to_i64(),
         Shape.Empty => -1,
     }
 }
@@ -82,7 +82,7 @@ fn main() {
     var qs = List[Q].new()
     for i in 0..3 { qs.push(Q(x: i, name: "abc".to_string(), y: i * 10)) }
     for i in 0usize..3usize {
-        say(BlockingIo.new(), match qs[i] { Q(x: 1, y, ..) => y, Q(x, name, y) => x * 100 + y + name.byte_len().to_i64() })
+        say(BlockingIo.new(), match qs[i] { Q(x: 1, y, ..) => y, Q(x, name, y) => x * 100 + y + name.byte_len().wrapping_to_i64() })
     }
     say(BlockingIo.new(), match p { P(x: 1, ..) => 1, P(x: _, y) => y })
 }

@@ -3,6 +3,7 @@ use std::fmt;
 use ks_sema::Ty;
 
 use crate::ir::*;
+use crate::passes::soa::whole_element;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyError {
@@ -31,12 +32,77 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
         {
             errors.extend(errs);
         }
+        if let MirFnBody::Mir(ref body) = f.body {
+            errors.extend(verify_accesses(module, body));
+        }
     }
     if errors.is_empty() {
         Ok(())
     } else {
         Err(errors)
     }
+}
+
+/// Checks what code generation takes from MIR without a look at the types: every `@soa` access names
+/// one array, SIMD accesses are aligned to elements, and a `par for` fits its kernel.
+fn verify_accesses(module: &MirModule, body: &MirBody) -> Vec<VerifyError> {
+    let mut errors = Vec::new();
+    for (bi, block) in body.blocks.iter().enumerate() {
+        let mut error = |message: String| {
+            errors.push(VerifyError { fn_name: body.name.clone(), block: Some(BasicBlockId(bi as u32)), message });
+        };
+        let mut places: Vec<Place> = Vec::new();
+        let mut aligned = |elem: &Ty, align: u32| {
+            if align != simd_elem_align(elem) {
+                error(format!("SIMD access to `{elem:?}` aligned to {align}"));
+            }
+        };
+        for s in &block.statements {
+            let mut kind = s.kind.clone();
+            kind.for_each_operand(&mut |op| {
+                if let Operand::Copy(p) | Operand::Move(p) = op {
+                    places.push(p.clone());
+                }
+            });
+            match &s.kind {
+                StatementKind::Assign(dst, rv) => {
+                    places.push(dst.clone());
+                    match rv {
+                        Rvalue::Ref { place, .. } => places.push(place.clone()),
+                        Rvalue::SimdLoad { elem, align, .. } => aligned(elem, *align),
+                        _ => {}
+                    }
+                }
+                StatementKind::BindBorrow { place, .. } => places.push(place.clone()),
+                StatementKind::SimdStore { elem, align, .. } => aligned(elem, *align),
+                _ => {}
+            }
+        }
+        match block.terminator.as_ref().map(|t| &t.kind) {
+            Some(TerminatorKind::Call { callee, args, destination, .. }) => {
+                if let MirCallee::ParFor { env_fields, kernel_fn_id, reduce, .. } = callee {
+                    let params = module.functions[*kernel_fn_id].params.len();
+                    let given = 2 + env_fields.len() + if reduce.is_some() { 2 } else { 0 };
+                    if params != given {
+                        error(format!("`par for` gives {given} values to a kernel with {params} parameters"));
+                    }
+                }
+                places.extend(args.iter().filter_map(|a| match a {
+                    MirArg::Inout(p) | MirArg::Operand(Operand::Copy(p) | Operand::Move(p)) => Some(p.clone()),
+                    MirArg::Operand(Operand::Const(_)) => None,
+                }));
+                places.extend(destination.clone());
+            }
+            Some(TerminatorKind::Drop { place, .. }) => places.push(place.clone()),
+            _ => {}
+        }
+        for p in &places {
+            if whole_element(p, &body.locals, module.tables()).is_some() {
+                error(format!("whole `@soa` element `{p:?}` used as one place"));
+            }
+        }
+    }
+    errors
 }
 
 pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
@@ -285,19 +351,17 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                         end,
                         grain,
                         env_fields,
-                        reduce_init,
+                        reduce,
                         ..
                     } => {
                         check_operand(&mut errors, bb, start);
                         check_operand(&mut errors, bb, end);
-                        if let Some(g) = grain {
-                            check_operand(&mut errors, bb, g);
-                        }
+                        check_operand(&mut errors, bb, grain);
                         for f in env_fields {
                             check_operand(&mut errors, bb, f);
                         }
-                        if let Some(ri) = reduce_init {
-                            check_operand(&mut errors, bb, ri);
+                        if let Some(r) = reduce {
+                            check_operand(&mut errors, bb, &r.init);
                         }
                     }
                 }

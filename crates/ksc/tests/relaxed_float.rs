@@ -108,7 +108,7 @@ fn main() {
         a.push(x)
         b.push(x * 0.5 + 1.0)
     }
-    let depth = env.args().len().to_i64()
+    let depth = env.args().len().wrapping_to_i64()
     let s1 = sum_strict(a, depth)
     let s2 = sum_relaxed(a, depth)
     let d1 = dot_strict(a, b, depth)
@@ -236,7 +236,7 @@ fn main() {
     for i in 0usize..n {
         xs.push((i + 1usize).to_f64())
     }
-    let s = sqrt_sum_relaxed(xs, env.args().len().to_i64())
+    let s = sqrt_sum_relaxed(xs, env.args().len().wrapping_to_i64())
     assert(s > 0.0)
 }
 "#,

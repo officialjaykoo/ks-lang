@@ -51,16 +51,16 @@ fn main() {
     region long_r {
         let long_root = make_tree(&long_r, max_depth)
 
-        let num_depths = ((max_depth - min_depth) / 2 + 1).to_usize()
+        let num_depths = ((max_depth - min_depth) / 2 + 1).wrapping_to_usize()
         var results = List[i64].with_capacity(num_depths)
         for _ in 0usize..num_depths {
             results.push(0)
         }
 
         par for (idx, chunk) in results.chunks_mut(1usize) {
-            let depth = min_depth + idx.to_i64() * 2
-            let shift = (max_depth - depth + min_depth).to_u64()
-            let iterations = (1u64.shl(shift)).to_i64()
+            let depth = min_depth + idx.wrapping_to_i64() * 2
+            let shift = (max_depth - depth + min_depth).wrapping_to_u64()
+            let iterations = (1u64.shl(shift)).wrapping_to_i64()
             var sum: i64 = 0
             for _ in 0..iterations {
                 let c = region r {
@@ -73,9 +73,9 @@ fn main() {
         }
 
         for idx in 0usize..num_depths {
-            let depth = min_depth + idx.to_i64() * 2
-            let shift = (max_depth - depth + min_depth).to_u64()
-            let iterations = (1u64.shl(shift)).to_i64()
+            let depth = min_depth + idx.wrapping_to_i64() * 2
+            let shift = (max_depth - depth + min_depth).wrapping_to_u64()
+            let iterations = (1u64.shl(shift)).wrapping_to_i64()
             let sum = results[idx]
             io.println(f"{iterations}\t trees of depth {depth}\t check: {sum}".to_string().as_str())
         }

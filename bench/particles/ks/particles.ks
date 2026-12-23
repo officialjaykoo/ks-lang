@@ -38,7 +38,7 @@ fn main() {
     for i in 0usize..n {
         let fi = (i % 1024usize).to_f64() * 0.001
         let ch: f32 = if (i % 2usize) == 0usize { 1.0 } else { -1.0 }
-        let fl: u32 = (i % 256usize).to_u32()
+        let fl: u32 = (i % 256usize).wrapping_to_u32()
         particles.push(Particle(
             x: fi,
             y: fi * 1.5 - 0.5,

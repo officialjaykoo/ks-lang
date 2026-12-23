@@ -11,15 +11,6 @@ use crate::CodegenError;
 use super::{b_err, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    pub(in crate::lower) fn elem_align(ty: &Ty) -> u32 {
-        match ty {
-            Ty::F64 | Ty::I64 | Ty::U64 | Ty::Usize | Ty::Isize => 8,
-            Ty::F32 | Ty::I32 | Ty::U32 => 4,
-            Ty::I16 | Ty::U16 => 2,
-            _ => 1,
-        }
-    }
-
     pub(in crate::lower) fn vec_type_for(&self, ty: &Ty, w: u32) -> VectorType<'ctx> {
         match self.lower_ty(ty) {
             BasicTypeEnum::FloatType(ft) => ft.vec_type(w),

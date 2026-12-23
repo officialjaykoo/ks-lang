@@ -104,7 +104,7 @@ fn no_vec_loop(inout xs: List[i64]) -> i64 {
     var acc: i64 = 0
     for i in 1usize..xs.len() {
         let prev = xs[i - 1usize]
-        xs[i] = (prev / 2) + i.to_i64() + 1
+        xs[i] = (prev / 2) + i.wrapping_to_i64() + 1
         acc += xs[i]
     }
     acc
@@ -114,7 +114,7 @@ fn main() {
     let n = 64usize + env.args().len()
     var xs = List[i64].with_capacity(n)
     for i in 0usize..n {
-        xs.push(always_inlined(i.to_i64()))
+        xs.push(always_inlined(i.wrapping_to_i64()))
     }
     let s = no_vec_loop(&xs)
     let t = never_inlined(s)
@@ -294,7 +294,7 @@ fn check_alloc(n: usize) -> i64 {
     var outer = List[List[i64]].with_capacity(n)
     for i in 0usize..n {
         var tmp = List[i64].with_capacity(8usize)
-        tmp.push(i.to_i64())
+        tmp.push(i.wrapping_to_i64())
         outer.push(move tmp)
     }
     var sum: i64 = 0
@@ -307,7 +307,7 @@ fn check_alloc(n: usize) -> i64 {
 fn check_call(n: usize, depth: i64) -> i64 {
     var acc: i64 = 0
     for i in 0usize..n {
-        acc += rec_work(depth, i.to_i64())
+        acc += rec_work(depth, i.wrapping_to_i64())
     }
     acc
 }
@@ -316,7 +316,7 @@ fn check_copy(inout dst: List[BigBuf], src: Slice[BigBuf]) -> i64 {
     var acc: i64 = 0
     for i in 0usize..src.len() {
         var tmp = src[i]
-        tmp.data[0usize] += i.to_i64()
+        tmp.data[0usize] += i.wrapping_to_i64()
         dst[i] = tmp
         acc += dst[i].data[0usize]
     }
@@ -328,16 +328,16 @@ fn main() {
     let n = 4usize + argc
     var xs = List[i64].with_capacity(16usize)
     for i in 0usize..16usize {
-        xs.push(i.to_i64())
+        xs.push(i.wrapping_to_i64())
     }
     let a = check_bounds(xs.as_slice(), n)
     let b = check_alloc(n)
-    let c = check_call(n, 3 + argc.to_i64())
+    let c = check_call(n, 3 + argc.wrapping_to_i64())
 
     var src = List[BigBuf].with_capacity(n)
     var dst = List[BigBuf].with_capacity(n)
     for i in 0usize..n {
-        let arr: Array[i64, 16] = Array.filled(i.to_i64() + 1)
+        let arr: Array[i64, 16] = Array.filled(i.wrapping_to_i64() + 1)
         src.push(BigBuf(data: arr))
         let z: Array[i64, 16] = Array.filled(0)
         dst.push(BigBuf(data: z))
@@ -465,7 +465,7 @@ fn main() {
     let n = 64usize + env.args().len()
     var xs = List[i64].with_capacity(n)
     for i in 0usize..n {
-        xs.push(i.to_i64())
+        xs.push(i.wrapping_to_i64())
     }
     let s = clean_sum(xs.as_slice())
     assert(s >= 0)
@@ -533,13 +533,13 @@ fn inlined_std_loop(inout dst: List[i64], n: usize) -> i64 {
         assert(total >= 0)
         var s = String.with_capacity(16usize)
         s.push_str(\"hi\")
-        let v = s.byte_len().to_i64() + i.to_i64()
+        let v = s.byte_len().wrapping_to_i64() + i.wrapping_to_i64()
         kept.push(move s)
         dst.set(i, v)
         total += v
     }
     for i in 0usize..kept.len() {
-        total += kept[i].byte_len().to_i64()
+        total += kept[i].byte_len().wrapping_to_i64()
     }
     total
 }

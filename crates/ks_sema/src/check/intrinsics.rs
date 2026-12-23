@@ -1273,6 +1273,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
+        if matches!(mode, CastMode::Direct(CastKind::Normal))
+            && let Some(prefix) = lossy_cast_prefix(&recv.ty, &to)
+        {
+            let [from, to] = [&recv.ty, &to].map(|t| t.display(&self.mono.structs, &self.mono.enums));
+            let mut e = err(
+                format!("`.{method}()` on `{from}` can change the value: not every `{from}` fits in `{to}`"),
+                span,
+            );
+            e.hint = Some(match prefix {
+                "truncated_to_" => format!("write `.truncated_to_{to}()`, which rounds toward zero and stops at the limits of `{to}`"),
+                "try_to_" => format!("write `.try_to_{to}()`, which is `None` if there is no such `{to}`"),
+                _ => format!("write `.wrapping_to_{to}()` to keep the low bits, or `.try_to_{to}()`, which is `None` if the value does not fit"),
+            });
+            return Err(e);
+        }
         match mode {
             CastMode::Try => {
                 let opt_id =
@@ -1299,6 +1314,27 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }),
         }
     }
+}
+
+/// The conversion to write instead of `to_T` if some value of `from` has no equal in `to`.
+/// Conversions to a float round to nearest and are always allowed.
+fn lossy_cast_prefix(from: &Ty, to: &Ty) -> Option<&'static str> {
+    if from == to || to.is_float() {
+        return None;
+    }
+    if from.is_float() {
+        return Some("truncated_to_");
+    }
+    if *to == Ty::Char {
+        return (*from != Ty::U8).then_some("try_to_");
+    }
+    // The bits that hold a value: a `char` is at most 0x10FFFF.
+    let value_bits = |t: &Ty| match t {
+        Ty::Char => 21,
+        t => t.int_bits().expect("an integer") - u32::from(t.is_signed_int()),
+    };
+    let fits = value_bits(from) <= value_bits(to) && (to.is_signed_int() || !from.is_signed_int());
+    (!fits).then_some("wrapping_to_")
 }
 
 pub(super) enum CastMode {

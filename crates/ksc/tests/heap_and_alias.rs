@@ -673,7 +673,7 @@ fn main() {
     v0.push(7u32)
     rows.push(Row(weight: 100u64, vals: move v0))
 
-    let depth = env.args().len().to_i64()
+    let depth = env.args().len().wrapping_to_i64()
     let total = sum_nested(buckets, rows, depth)
     assert(total == 172u64)
 }
@@ -770,9 +770,9 @@ fn slice_axpy(inout y: SliceMut[f64], x: Slice[f64], a: f64, depth: i64) -> f64 
 fn raw_axpy(y: *f64, x: *f64, n: usize, a: f64) {
     unsafe {
         for i in 0usize..n {
-            let yi = y.offset(i.to_isize()).read()
-            let xi = x.offset(i.to_isize()).read()
-            y.offset(i.to_isize()).write(yi + a * xi)
+            let yi = y.offset(i.wrapping_to_isize()).read()
+            let xi = x.offset(i.wrapping_to_isize()).read()
+            y.offset(i.wrapping_to_isize()).write(yi + a * xi)
         }
     }
 }
@@ -785,7 +785,7 @@ fn main() {
         y.push(i.to_f64())
         x.push(2.0)
     }
-    let depth = env.args().len().to_i64()
+    let depth = env.args().len().wrapping_to_i64()
     let r1 = axpy_lists(&y, x, 3.0, depth)
     var ys = y.as_slice_mut()
     let xs = x.as_slice()
@@ -949,7 +949,7 @@ fn main() {
         ay.push(-0.5)
     }
     var cell = Cell(x: move x, y: move y, vx: move vx, vy: move vy, ax: move ax, ay: move ay)
-    let depth = env.args().len().to_i64()
+    let depth = env.args().len().wrapping_to_i64()
     let out = step_cell(&cell, 0.1, depth)
     assert(out > 0.0)
 }

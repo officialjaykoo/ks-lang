@@ -7,7 +7,7 @@ use ks_mir::{ListPart, ListRoot, Ty};
 
 use crate::CodegenError;
 
-use super::super::types::ty_abi_size_align;
+use super::super::types::{llvm_natural_align, ty_abi_size_align};
 use super::{b_err, mir_operand_ty, Lowerer};
 
 /// Arrays up to this many bytes are copied by element, which keeps them in registers.
@@ -37,8 +37,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(Some(g))
     }
 
-    /// Resolves a MIR `Place` to `(ptr, optional_max_align)` where `Some(8)` indicates an enum
-    /// payload pointer whose ABI alignment is capped at 8 bytes.
+    /// The address of a place, which is aligned to its type.
     pub(super) fn mir_place_ptr(
         &mut self,
         place: &Place,
@@ -46,7 +45,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         mir_locals: &[PointerValue<'ctx>],
         borrow_ptr_slots: &[bool],
         fn_val: FunctionValue<'ctx>,
-    ) -> Result<(PointerValue<'ctx>, Option<u32>), CodegenError> {
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
         let lid = place.local.0 as usize;
         let mut ptr = mir_locals[lid];
         if borrow_ptr_slots[lid] {
@@ -60,7 +59,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let mut cur_ty = mir.locals[lid].ty.clone();
         let mut active_variant: Option<(usize, usize)> = None;
         let mut pending_soa: Option<(usize, usize, inkwell::values::IntValue<'ctx>)> = None;
-        let mut align_cap: Option<u32> = None;
 
         for elem in &place.projection {
             match elem {
@@ -82,7 +80,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .build_struct_gep(vty, pay_ptr, *fi as u32, "vf")
                             .map_err(b_err)?;
                         cur_ty = self.mir.enums[eid].variants[vidx].fields[*fi].1.clone();
-                        align_cap = Some(8);
                     } else if let Ty::Struct(sid) = cur_ty {
                         let llvm_fi = self.struct_field_indices[sid][*fi];
                         ptr = self
@@ -129,7 +126,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         }
                         pending_soa = Some((list_sid, elem_sid, idx_val));
                         cur_ty = Ty::Struct(elem_sid);
-                        align_cap = None;
                         continue;
                     }
                     let (data_ptr, len_val, elem_ty) = match &cur_ty {
@@ -217,7 +213,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .map_err(b_err)?
                     };
                     cur_ty = elem_ty;
-                    align_cap = None;
                 }
                 PlaceElem::SoaField(fi) => {
                     let Some((list_sid, elem_sid, idx_val)) = pending_soa.take() else {
@@ -225,7 +220,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     };
                     ptr = self.lower_soa_field_ptr(ptr, idx_val, list_sid, elem_sid, *fi)?;
                     cur_ty = self.mir.structs[elem_sid].fields[*fi].1.clone();
-                    align_cap = None;
                 }
                 PlaceElem::DerefCapture => {
                     let Ty::CapturePtr { ty: inner, .. } = cur_ty else {
@@ -240,7 +234,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .map_err(b_err)?
                         .into_pointer_value();
                     cur_ty = (*inner).clone();
-                    align_cap = None;
                 }
                 other => {
                     return Err(CodegenError(format!(
@@ -250,7 +243,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
         }
 
-        Ok((ptr, align_cap))
+        Ok(ptr)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -259,7 +252,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         dst_place: &Place,
         dst_ptr: PointerValue<'ctx>,
         dst_ty: &Ty,
-        dst_align_cap: Option<u32>,
         rv: &Rvalue,
         mir: &MirBody,
         mir_locals: &[PointerValue<'ctx>],
@@ -271,12 +263,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
                 if matches!(src.ty, Ty::Array { .. }) && ty_abi_size_align(&src.ty, self.mir).0 > MAX_ARRAY_BY_ELEMENT =>
             {
-                let (src_ptr, src_align_cap) = self.mir_place_ptr(src, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                let align = self.ty_align(dst_ty) as u32;
-                let capped = |cap: Option<u32>| cap.map_or(align, |c| c.min(align));
+                let src_ptr = self.mir_place_ptr(src, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                let align = llvm_natural_align(dst_ty, self.mir);
                 let size = self.ty_size_i64(dst_ty);
                 self.builder
-                    .build_memcpy(dst_ptr, capped(dst_align_cap), src_ptr, capped(src_align_cap), size)
+                    .build_memcpy(dst_ptr, align, src_ptr, align, size)
                     .map_err(b_err)?;
                 Ok(())
             }
@@ -314,11 +305,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 AggregateKind::Array(elem_ty) => {
                     if let Some(table) = self.static_table(elem_ty, operands)? {
-                        let align = self.ty_align(dst_ty) as u32;
+                        let align = llvm_natural_align(dst_ty, self.mir);
                         let size = self.ty_size_i64(dst_ty);
-                        let dst_align = dst_align_cap.map_or(align, |cap| cap.min(align));
                         self.builder
-                            .build_memcpy(dst_ptr, dst_align, table.as_pointer_value(), align, size)
+                            .build_memcpy(dst_ptr, align, table.as_pointer_value(), align, size)
                             .map_err(b_err)?;
                         return Ok(());
                     }
@@ -360,16 +350,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .map_err(b_err)?;
                         let vty = self.variant_types[*enum_id][*variant_idx];
                         for (fi, op) in operands.iter().enumerate() {
-                            let fty = mir_operand_ty(op).clone();
                             let fptr = self
                                 .builder
                                 .build_struct_gep(vty, pay_p, fi as u32, "vf")
                                 .map_err(b_err)?;
                             let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                            let st = self.builder.build_store(fptr, v).map_err(b_err)?;
-                            if self.ty_align(&fty) > 8 {
-                                let _ = st.set_alignment(8);
-                            }
+                            self.builder.build_store(fptr, v).map_err(b_err)?;
                         }
                     }
                     Ok(())
@@ -464,17 +450,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if *dst_ty != Ty::Unit {
                     if dst_ty.is_aggregate()
                         && !super::types::ty_uses_sret(dst_ty, self.mir)
-                        && dst_align_cap.is_none()
                         && dst_place.projection.is_empty()
                     {
                         self.store_scalarized(val, dst_ptr)?;
                     } else {
                         let st = self.builder.build_store(dst_ptr, val).map_err(b_err)?;
-                        if let Some(cap) = dst_align_cap
-                            && self.ty_align(dst_ty) > u64::from(cap)
-                        {
-                            let _ = st.set_alignment(cap);
-                        }
                         self.attach_mir_place_alias_md(st, dst_place, mir);
                     }
                 }
@@ -630,60 +610,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
-    pub(super) fn split_soa_whole_elem_place(
-        &self,
-        place: &Place,
-        mir: &MirBody,
-    ) -> Option<(Place, usize, usize, ks_mir::LocalId, bool)> {
-        let (idx_local, unchecked) = match place.projection.last()? {
-            PlaceElem::Index(id) => (*id, false),
-            PlaceElem::IndexUnchecked(id) => (*id, true),
-            _ => return None,
-        };
-        let mut cur_ty = mir.locals[place.local.0 as usize].ty.clone();
-        let mut active_variant: Option<(usize, usize)> = None;
-        for elem in &place.projection[..place.projection.len() - 1] {
-            match elem {
-                PlaceElem::Downcast(v) => {
-                    if let Ty::Enum(eid) = cur_ty {
-                        active_variant = Some((eid, *v));
-                    }
-                }
-                PlaceElem::Field(fi) => {
-                    if let Some((eid, v)) = active_variant.take() {
-                        cur_ty = self.mir.enums[eid].variants[v].fields[*fi].1.clone();
-                    } else if let Ty::Struct(sid) = cur_ty {
-                        cur_ty = self.mir.structs[sid].fields[*fi].1.clone();
-                    } else if let Ty::Closure(cid) = cur_ty {
-                        let sid = self.mir.closures[cid].env_struct_id;
-                        cur_ty = self.mir.structs[sid].fields[*fi].1.clone();
-                    }
-                }
-                PlaceElem::TupleIndex(ti) => {
-                    if let Ty::Tuple(ref es) = cur_ty {
-                        cur_ty = es[*ti].clone();
-                    }
-                }
-                PlaceElem::DerefCapture => {
-                    if let Ty::CapturePtr { ty, .. } = cur_ty {
-                        cur_ty = (*ty).clone();
-                    }
-                }
-                _ => return None,
-            }
-        }
-        let Ty::Struct(list_sid) = cur_ty else {
-            return None;
-        };
-        let elem_sid = self.mir.structs[list_sid].soa_elem?;
-        let list_place = Place {
-            local: place.local,
-            projection: place.projection[..place.projection.len() - 1].to_vec(),
-            ty: Ty::Struct(list_sid),
-        };
-        Some((list_place, list_sid, elem_sid, idx_local, unchecked))
-    }
-
     pub(super) fn mir_simd_buf_from_place(
         &mut self,
         place: &Place,
@@ -694,7 +620,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), CodegenError> {
         let i64_t = self.ctx.i64_type();
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
-        let (slot, _) = self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+        let slot = self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
         match &place.ty {
             Ty::Slice(_) | Ty::SliceMut(_) => {
                 let sty = self.lower_ty(&place.ty).into_struct_type();

@@ -87,7 +87,7 @@ fn main() {
     var xs = List[f64].new()
     var ys = List[f64].new()
     for i in 0..35 {
-        let f = (i + k.to_i64()).to_f64()
+        let f = (i + k.wrapping_to_i64()).to_f64()
         xs.push(f * 0.5)
         ys.push(f * 0.25 + 1.0)
     }
@@ -337,7 +337,7 @@ fn id_generic[T: Copy](x: T) -> T {
 @multiversion(avx2, avx512)
 fn heavy_mv(a: List[f64], inout vout: List[f64]) -> f64 {
     let tag = "mv_heavy"
-    let tag_len = id_generic(tag.byte_len().to_i64())
+    let tag_len = id_generic(tag.byte_len().wrapping_to_i64())
 
     let direct_scale = fn(v: f64) -> f64 => v * 2.0 + 1.0
     let boxed_add: Box[fn(f64) -> f64] = Box.new(fn(v: f64) -> f64 => v + 0.5)
@@ -364,7 +364,7 @@ fn main() {
     var xs = List[f64].new()
     var vout = List[f64].new()
     for i in 0..64 {
-        xs.push((i + k.to_i64()).to_f64())
+        xs.push((i + k.wrapping_to_i64()).to_f64())
         vout.push(0.0)
     }
     let r1 = heavy_mv(xs, &vout)
@@ -373,7 +373,7 @@ fn main() {
 
     var expected: f64 = 8.0
     for i in 0..64 {
-        let x = (i + k.to_i64()).to_f64()
+        let x = (i + k.wrapping_to_i64()).to_f64()
         expected = expected + (x * 2.0 + 1.0) + (x * 3.0)
     }
     expected = expected + (xs[0usize] * 2.0 + 1.0) + (xs[1usize] + 0.5)
@@ -589,7 +589,7 @@ fn mv_outer(n: i64) -> i64 {
 }
 
 fn main() {
-    let n = 9 + env.args().len().to_i64()
+    let n = 9 + env.args().len().wrapping_to_i64()
     let f = mv_fib(n)
     let o = mv_outer(n)
     assert(f == 55)

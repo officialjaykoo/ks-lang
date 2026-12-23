@@ -262,7 +262,7 @@ fn main() {
     let res = region r {
         var sl = r.alloc_slice(200usize, 0i64)
         for i in 0usize..200usize {
-            sl[i] = i.to_i64() + 1
+            sl[i] = i.wrapping_to_i64() + 1
         }
         let ro = sl.as_slice()
 
@@ -404,7 +404,7 @@ fn main() {
         assert(!p.is_alive(handles[i]))
         assert(p.get(handles[i]).is_none())
         assert(p.is_alive(new_handles[i]))
-        assert(p.get(new_handles[i]).unwrap() == 1000 + i.to_i64())
+        assert(p.get(new_handles[i]).unwrap() == 1000 + i.wrapping_to_i64())
     }
 
     // 2. Drop tracking: removed items drop once immediately, remaining items drop once on Pool drop.
@@ -470,7 +470,7 @@ fn read_rbox_param(b: RegionBox[Pair], depth: i64) -> i64 {
 fn main() {
     var p = Pool[Pair].new()
     let h1 = p.insert(Pair(a: 1, b: 2))
-    let depth = env.args().len().to_i64() + 2
+    let depth = env.args().len().wrapping_to_i64() + 2
     let s1 = update_pool_slot(&p, h1, 5, depth)
 
     let s2 = region r {

@@ -307,9 +307,9 @@ fn safe_axpy(inout y: Array[f64, 64], x: Array[f64, 64], a: f64) {
 unsafe fn raw_axpy(y: *f64, x: *f64, n: usize, a: f64) {
     var i: usize = 0usize
     while i < n {
-        let yi = y.offset(i.to_isize()).read()
-        let xi = x.offset(i.to_isize()).read()
-        y.offset(i.to_isize()).write(yi + a * xi)
+        let yi = y.offset(i.wrapping_to_isize()).read()
+        let xi = x.offset(i.wrapping_to_isize()).read()
+        y.offset(i.wrapping_to_isize()).write(yi + a * xi)
         i += 1usize
     }
 }

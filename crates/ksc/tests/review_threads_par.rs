@@ -170,7 +170,7 @@ type RcKey {
 
 impl Hash for RcKey {
     fn hash(self) -> u64 {
-        self.r.get().to_u64()
+        self.r.get().wrapping_to_u64()
     }
 }
 

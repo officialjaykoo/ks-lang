@@ -214,19 +214,19 @@ fn parse_hex4(bytes: Slice[u8], pos: usize) -> i64 {
 
 fn push_utf8_codepoint(inout out: Bytes, cp: i64) {
     if cp < 0x80 {
-        out.push(cp.to_u8())
+        out.push(cp.wrapping_to_u8())
     } else if cp < 0x800 {
-        out.push((0xC0 | (cp >> 6)).to_u8())
-        out.push((0x80 | (cp & 0x3F)).to_u8())
+        out.push((0xC0 | (cp >> 6)).wrapping_to_u8())
+        out.push((0x80 | (cp & 0x3F)).wrapping_to_u8())
     } else if cp < 0x10000 {
-        out.push((0xE0 | (cp >> 12)).to_u8())
-        out.push((0x80 | ((cp >> 6) & 0x3F)).to_u8())
-        out.push((0x80 | (cp & 0x3F)).to_u8())
+        out.push((0xE0 | (cp >> 12)).wrapping_to_u8())
+        out.push((0x80 | ((cp >> 6) & 0x3F)).wrapping_to_u8())
+        out.push((0x80 | (cp & 0x3F)).wrapping_to_u8())
     } else {
-        out.push((0xF0 | (cp >> 18)).to_u8())
-        out.push((0x80 | ((cp >> 12) & 0x3F)).to_u8())
-        out.push((0x80 | ((cp >> 6) & 0x3F)).to_u8())
-        out.push((0x80 | (cp & 0x3F)).to_u8())
+        out.push((0xF0 | (cp >> 18)).wrapping_to_u8())
+        out.push((0x80 | ((cp >> 12) & 0x3F)).wrapping_to_u8())
+        out.push((0x80 | ((cp >> 6) & 0x3F)).wrapping_to_u8())
+        out.push((0x80 | (cp & 0x3F)).wrapping_to_u8())
     }
 }
 
@@ -464,7 +464,7 @@ fn parse_number(
     }
 
     if !is_float && !overflow_int {
-        let v = if neg { 0 - mant.to_i64() } else { mant.to_i64() }
+        let v = if neg { 0 - mant.wrapping_to_i64() } else { mant.wrapping_to_i64() }
         let idx = ints.len()
         ints.push(v)
         return Ok((i, JsonNode(tag: tag_int(), a: idx.to_u64(), b: 0u64)))

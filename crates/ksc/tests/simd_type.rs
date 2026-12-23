@@ -202,8 +202,8 @@ fn main() {
     // table_lookup_16 on u8x32: per-16-byte-half lookup; indices >= 16 (crossing halves) return 0
     var tbl32_arr: Array[u8, 32] = Array.filled(0u8)
     for i in 0usize..16usize {
-        tbl32_arr[i] = (10u8 + i.to_u8())
-        tbl32_arr[16usize + i] = (100u8 + i.to_u8())
+        tbl32_arr[i] = (10u8 + i.wrapping_to_u8())
+        tbl32_arr[16usize + i] = (100u8 + i.wrapping_to_u8())
     }
     let tbl32 = Simd[u8, 32].load(tbl32_arr, 0usize)
     var idx32_arr: Array[u8, 32] = Array.filled(0u8)
@@ -322,7 +322,7 @@ fn main() {
     let nf = n.to_f64()
     let d_f64 = double_vec(v + Simd[f64, 4].splat(nf))
     assert(d_f64.sum() == 2.0 * (-2.0 + 4.0 * nf))
-    let ni = n.to_i32() + 4i32
+    let ni = n.wrapping_to_i32() + 4i32
     let d_i32 = double_vec(Simd[i32, 8].splat(ni))
     assert(d_i32.sum() == 16i32 * ni)
 }
@@ -471,13 +471,13 @@ fn main() {
     let f = f64x4_fma(fa, fb, fc)
     assert(f.sum() > 0.0)
 
-    let ni = n.to_i32()
+    let ni = n.wrapping_to_i32()
     let ia = Simd[i32, 4].from(ni, ni + 1i32, ni + 2i32, ni + 3i32)
     let ib = Simd[i32, 4].from(ni + 4i32, ni + 5i32, ni + 6i32, ni + 7i32)
     let w = i32x4_wrap(ia, ib)
     assert(w.get(0) == (ni + (ni + 4i32)) * (ni - (ni + 4i32)))
 
-    let nb = n.to_u8()
+    let nb = n.wrapping_to_u8()
     var ba: Array[u8, 32] = Array.filled(nb)
     var bb: Array[u8, 32] = Array.filled(nb)
     ba[0usize] = nb + 1u8

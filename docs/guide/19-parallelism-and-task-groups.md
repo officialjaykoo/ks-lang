@@ -19,7 +19,7 @@ fn main() {
 
     var squares: Array[i64, 256] = Array.filled(0)
     par for(grain: 32) i in 0..256 {
-        let v = i.to_i64()
+        let v = i.wrapping_to_i64()
         squares[i] = v * v
     }
 

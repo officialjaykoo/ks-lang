@@ -63,7 +63,7 @@ fn test_iterators_and_adapters() {
 
     var weighted = 0
     for (i, v) in xs.iter().enumerate() {
-        weighted += i.to_i64() * v
+        weighted += i.wrapping_to_i64() * v
     }
     assert(weighted == 40)
 

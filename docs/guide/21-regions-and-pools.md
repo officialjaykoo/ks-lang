@@ -47,7 +47,7 @@ fn main() {
     let sum = region r {
         var buf = r.alloc_slice(100usize, 0i64)
         for i in 0usize..100usize {
-            buf[i] = i.to_i64() + 1
+            buf[i] = i.wrapping_to_i64() + 1
         }
         let ro = buf.as_slice()
         par for i in 0usize..ro.len() reduce(+: 0i64) {

@@ -36,6 +36,7 @@ pub fn lower_module(hir: &HirModule) -> MirModule {
         Err(e) => MirFnBody::Unlowered { reason: e.reason },
     };
     let mut bodies: Vec<MirFnBody> = (0..hir.functions.len()).map(lower).collect();
+    crate::passes::par::spread_constant_captures(&mut bodies);
     alias::find_exclusive_lists(&hir.functions, &mut bodies, hir.tables());
     let mut functions = Vec::with_capacity(hir.functions.len());
     for ((fn_id, f), body) in hir.functions.iter().enumerate().zip(bodies) {
@@ -97,7 +98,7 @@ pub fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<MirBody, MirLowerError>
     let mut builder = MirBuilder::new(hir, fn_id, f);
     builder.lower_body(f)?;
     let mut body = builder.finish();
-    crate::passes::run_passes(&mut body);
+    crate::passes::run_passes(&mut body, hir.tables());
     Ok(body)
 }
 

@@ -184,6 +184,8 @@ impl BasicBlockData {
     }
 }
 
+/// A location in memory. It is aligned to its type, wherever it is; the exceptions, SIMD accesses
+/// to elements, say so in `align`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub local: LocalId,
@@ -207,6 +209,8 @@ pub enum PlaceElem {
     TupleIndex(usize),
     Index(LocalId),
     IndexUnchecked(LocalId),
+    /// After the index of an `@soa` list: the element of the array of this field. Without it, the
+    /// index is not a place, which `passes::soa` makes sure of.
     SoaField(usize),
     Deref,
     DerefCapture,
@@ -344,6 +348,8 @@ pub enum Rvalue {
         unchecked: bool,
         elem: Ty,
         len: usize,
+        /// The address is a multiple of this many bytes, and no more is known.
+        align: u32,
     },
     CheckedU64Op {
         op: CheckedU64Op,
@@ -382,6 +388,8 @@ pub enum StatementKind {
         unchecked: bool,
         elem: Ty,
         len: usize,
+        /// The address is a multiple of this many bytes, and no more is known.
+        align: u32,
     },
     StorageLive(LocalId),
     StorageDead(LocalId),
@@ -434,14 +442,25 @@ pub enum MirCallee {
     ParFor {
         start: Operand,
         end: Operand,
-        grain: Option<Operand>,
+        /// Idle threads take parts of the range, and a part of this many steps is not split.
+        grain: Operand,
         env_struct_id: usize,
+        /// The captures; the parameters of the kernel are its bounds, these, and those of `reduce`.
         env_fields: Vec<Operand>,
         kernel_fn_id: usize,
-        reduce_init: Option<Operand>,
-        combine_fn_id: Option<usize>,
-        acc_ty: Option<Ty>,
+        reduce: Option<ParReduce>,
     },
+}
+
+/// The grain of a `par for` without `grain:`.
+pub const DEFAULT_GRAIN: i128 = 1;
+
+/// The `reduce(..)` of a `par for`: each part starts from `init`, and `combine_fn_id` joins parts.
+#[derive(Debug, Clone)]
+pub struct ParReduce {
+    pub init: Operand,
+    pub combine_fn_id: usize,
+    pub ty: Ty,
 }
 
 #[derive(Debug, Clone)]
@@ -484,4 +503,112 @@ pub enum TerminatorKind {
     Return,
     Unreachable,
     Abort,
+}
+
+/// The alignment that every element of an array, slice or list of `elem` has.
+pub fn simd_elem_align(elem: &Ty) -> u32 {
+    elem.int_bits().map_or(1, |bits| bits / 8).max(match elem {
+        Ty::F64 => 8,
+        Ty::F32 => 4,
+        _ => 1,
+    })
+}
+
+fn slice_base_operand(base: &mut MirSliceBase, f: &mut impl FnMut(&mut Operand)) {
+    if let MirSliceBase::Operand(op) = base {
+        f(op);
+    }
+}
+
+impl Rvalue {
+    pub fn for_each_operand(&mut self, f: &mut impl FnMut(&mut Operand)) {
+        match self {
+            Rvalue::Use(op)
+            | Rvalue::UnaryOp { operand: op, .. }
+            | Rvalue::Cast { operand: op, .. }
+            | Rvalue::TryCast { operand: op, .. }
+            | Rvalue::Repeat { operand: op, .. }
+            | Rvalue::BoxClosure { env: op, .. } => f(op),
+            Rvalue::BinaryOp { lhs, rhs, .. } | Rvalue::CheckedU64Op { lhs, rhs, .. } => {
+                f(lhs);
+                f(rhs);
+            }
+            Rvalue::Aggregate { operands, .. } | Rvalue::SimdOp { args: operands, .. } => operands.iter_mut().for_each(f),
+            Rvalue::Slice { base, start, end } => {
+                slice_base_operand(base, f);
+                start.iter_mut().chain(end).for_each(f);
+            }
+            Rvalue::SimdLoad { src, idx, .. } => {
+                slice_base_operand(src, f);
+                f(idx);
+            }
+            Rvalue::Select { cond, on_true, on_false } => [cond, on_true, on_false].into_iter().for_each(f),
+            Rvalue::Ref { .. } | Rvalue::Discriminant(_) | Rvalue::ContainerLen(_) => {}
+        }
+    }
+}
+
+impl StatementKind {
+    /// The operands, in the order they are evaluated.
+    pub fn for_each_operand(&mut self, f: &mut impl FnMut(&mut Operand)) {
+        match self {
+            StatementKind::Assign(_, rv) => rv.for_each_operand(f),
+            StatementKind::SimdStore { vec, idx, .. } => {
+                f(vec);
+                f(idx);
+            }
+            StatementKind::BindBorrow { .. }
+            | StatementKind::SetDiscriminant { .. }
+            | StatementKind::StorageLive(_)
+            | StatementKind::StorageDead(_)
+            | StatementKind::Nop => {}
+        }
+    }
+}
+
+impl MirCallee {
+    pub fn for_each_operand(&mut self, f: &mut impl FnMut(&mut Operand)) {
+        match self {
+            MirCallee::Fn(_) | MirCallee::ExternFn(_) | MirCallee::Builtin(_) => {}
+            MirCallee::BoxedFn(op)
+            | MirCallee::ThreadSpawn { env: op, .. }
+            | MirCallee::ScopeSpawn { env: op, .. }
+            | MirCallee::RcAccess { rc: MirRcTarget::Place(_), env: op, .. } => f(op),
+            MirCallee::MutElemAccess { guard: a, env, .. }
+            | MirCallee::RcAccess { rc: MirRcTarget::Operand(a), env, .. }
+            | MirCallee::AddrAccess { addr: a, env, .. }
+            | MirCallee::TaskGroupSpawn { group: a, env, .. } => {
+                f(a);
+                f(env);
+            }
+            MirCallee::ParFor { start, end, grain, env_fields, reduce, .. } => {
+                [start, end, grain].into_iter().chain(env_fields).for_each(&mut *f);
+                if let Some(r) = reduce {
+                    f(&mut r.init);
+                }
+            }
+        }
+    }
+}
+
+impl TerminatorKind {
+    /// The operands, in the order they are evaluated.
+    pub fn for_each_operand(&mut self, f: &mut impl FnMut(&mut Operand)) {
+        match self {
+            TerminatorKind::SwitchInt { discr, .. } => f(discr),
+            TerminatorKind::Call { callee, args, .. } => {
+                callee.for_each_operand(f);
+                for a in args {
+                    if let MirArg::Operand(op) = a {
+                        f(op);
+                    }
+                }
+            }
+            TerminatorKind::Goto { .. }
+            | TerminatorKind::Drop { .. }
+            | TerminatorKind::Return
+            | TerminatorKind::Unreachable
+            | TerminatorKind::Abort => {}
+        }
+    }
 }

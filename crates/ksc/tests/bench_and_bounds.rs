@@ -23,7 +23,7 @@ fn main() {
     var xs: Array[i64, 5] = Array.filled(10)
     var sum = 0
     for i in 0..5 {
-        xs[i] += i.to_i64()
+        xs[i] += i.wrapping_to_i64()
         sum += xs[i]
     }
     BlockingIo.new().println(f\"{sum}\".to_string().as_str())

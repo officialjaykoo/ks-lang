@@ -174,7 +174,7 @@ impl<'h> IterIndex<'h> {
 
 fn strip_cast(mut e: &HirExpr) -> &HirExpr {
     let is_wide = |t: &Ty| matches!(t, Ty::I64 | Ty::Usize | Ty::Isize);
-    while let HirExprKind::Cast { expr, to, kind: CastKind::Normal } = &e.kind
+    while let HirExprKind::Cast { expr, to, kind: CastKind::Normal | CastKind::Wrapping } = &e.kind
         && is_wide(to)
         && is_wide(&expr.ty)
     {

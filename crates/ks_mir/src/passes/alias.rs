@@ -316,8 +316,9 @@ impl Scan<'_> {
                 self.operand(group);
                 self.operand(env);
             }
-            MirCallee::ParFor { start, end, grain, env_fields, reduce_init, .. } => {
-                for op in [start, end].into_iter().chain(grain).chain(env_fields).chain(reduce_init) {
+            MirCallee::ParFor { start, end, grain, env_fields, reduce, .. } => {
+                let init = reduce.as_ref().map(|r| &r.init);
+                for op in [start, end, grain].into_iter().chain(env_fields).chain(init) {
                     self.operand(op);
                 }
             }

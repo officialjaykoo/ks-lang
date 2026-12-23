@@ -23,7 +23,7 @@ fn main() {
                 var local_sum: i64 = 0
                 for op in start..end {
                     let c = shared.clone()
-                    let idx = (op.to_u64().bit_and(15u64)).to_usize()
+                    let idx = (op.wrapping_to_u64().bit_and(15u64)).to_usize()
                     let v = c.with_ref(fn(p) -> i64 { p.data[idx] })
                     local_sum += v
                 }

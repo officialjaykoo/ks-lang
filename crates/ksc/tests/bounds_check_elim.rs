@@ -674,7 +674,7 @@ fn loop_versioning_skips_push_and_already_proven_loops() {
 fn no_version_push(inout xs: List[i64], k: usize, n: usize) -> i64 {
     var acc: i64 = 0
     for j in 0usize..n {
-        xs.push(j.to_i64())
+        xs.push(j.wrapping_to_i64())
         acc += xs[k + j]
     }
     acc

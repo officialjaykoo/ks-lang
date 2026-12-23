@@ -261,7 +261,7 @@ fn main() {
     vector for i in 0usize..8usize {
         var acc = 0.0
         var cnt = 0
-        let limit = (i + 1usize).to_i64()
+        let limit = (i + 1usize).wrapping_to_i64()
         while cnt < limit {
             let _ = if a[i] > 0.0 {
                 acc += 2.0
@@ -469,7 +469,7 @@ fn pick(xs: List[i64], ks: List[i64]) -> i64 {
     while r < ks.len() {
         // The guard before this loop sees `k` from the previous `while` iteration.
         for i in r..r + 1usize {
-            let o: Option[usize] = if ks[i] >= 0 { Some(ks[i].to_usize()) } else { None }
+            let o: Option[usize] = if ks[i] >= 0 { Some(ks[i].wrapping_to_usize()) } else { None }
             match o {
                 Some(k) => { acc += xs[k] }
                 None => {}

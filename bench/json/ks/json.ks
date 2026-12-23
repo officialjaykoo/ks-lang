@@ -300,14 +300,14 @@ impl Parser {
                     fv = fv * 1.0e22
                     total_exp -= 22
                 }
-                fv = fv * pow10[total_exp.to_usize()]
+                fv = fv * pow10[total_exp.wrapping_to_usize()]
             } else {
                 var neg_exp = -total_exp
                 while neg_exp > 22 {
                     fv = fv / 1.0e22
                     neg_exp -= 22
                 }
-                fv = fv / pow10[neg_exp.to_usize()]
+                fv = fv / pow10[neg_exp.wrapping_to_usize()]
             }
             if neg {
                 fv = -fv

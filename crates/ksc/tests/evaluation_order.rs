@@ -44,7 +44,7 @@ fn next(inout i: usize) -> usize { i += 1
 fn add(a: i64, b: i64) -> i64 { a * 1000 + b }
 fn set(inout a: i64, v: i64) -> i64 { a = v
  a }
-fn px(p: P, k: usize) -> i64 { p.x * 10 + k.to_i64() }
+fn px(p: P, k: usize) -> i64 { p.x * 10 + k.wrapping_to_i64() }
 fn show(io: i64, s: i64) -> i64 { io * 100 + s }
 fn sum(s: Slice[i64]) -> i64 { var t = 0
   for i in 0usize..s.len() { t += s[i] }
@@ -93,11 +93,11 @@ fn main() {
     var k = 0usize
     vs[next(&k)] += V(n: 7)
     io.println(f"{vs[0usize].n} {vs[1usize].n} {vs[2usize].n} {k}".to_string().as_str())
-    vs[k] += V(n: next(&k).to_i64())
+    vs[k] += V(n: next(&k).wrapping_to_i64())
     io.println(f"{vs[0usize].n} {vs[1usize].n} {vs[2usize].n} {k}".to_string().as_str())
     var a = [0, 0, 0]
     var m = 0usize
-    a[next(&m)] = m.to_i64()
+    a[next(&m)] = m.wrapping_to_i64()
     x = 1
     x += inc(&x)
     var s = "one".to_string()

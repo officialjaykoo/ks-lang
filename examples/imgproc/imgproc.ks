@@ -45,14 +45,14 @@ fn clamp01_f64(x: f64) -> f64 {
 
 fn to_u8_byte(v: f32) -> u8 {
     let c = clamp01_f32(v)
-    let scaled = (c * 255.0 + 0.5).to_i64()
+    let scaled = (c * 255.0 + 0.5).truncated_to_i64()
     if scaled < 0 {
         return 0u8
     }
     if scaled > 255 {
         return 255u8
     }
-    scaled.to_u8()
+    scaled.wrapping_to_u8()
 }
 
 fn skip_ppm_ws_and_comments(data: Slice[u8], start: usize) -> usize {
@@ -136,8 +136,8 @@ pub fn decode_ppm(data: Slice[u8]) -> Result[Image, ImgError] {
 
 /// Encodes an `@soa` `Image` into a binary PPM (`P6`) `Bytes` buffer.
 pub fn encode_ppm(img: Image) -> Bytes {
-    let w_i64 = img.width.to_i64()
-    let h_i64 = img.height.to_i64()
+    let w_i64 = img.width.wrapping_to_i64()
+    let h_i64 = img.height.wrapping_to_i64()
     let header = f"P6\n{w_i64} {h_i64}\n255\n".to_string()
     let h_bytes = header.as_str().as_bytes()
     let count = img.width * img.height

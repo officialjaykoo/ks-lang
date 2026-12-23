@@ -357,8 +357,8 @@ fn scoped_access() {
         Pair {
             name: "pool",
             code: "E0040",
-            reject: "var p = Pool[i64].new()\nlet h = p.insert(1)\nlet _ = p.with_mut(h, fn(inout v) { v += p.len().to_i64() })",
-            accept: "var p = Pool[i64].new()\nlet h = p.insert(1)\nlet n = p.len().to_i64()\nlet _ = p.with_mut(h, fn(inout v) { v += n })",
+            reject: "var p = Pool[i64].new()\nlet h = p.insert(1)\nlet _ = p.with_mut(h, fn(inout v) { v += p.len().wrapping_to_i64() })",
+            accept: "var p = Pool[i64].new()\nlet h = p.insert(1)\nlet n = p.len().wrapping_to_i64()\nlet _ = p.with_mut(h, fn(inout v) { v += n })",
         },
         Pair {
             name: "region box",

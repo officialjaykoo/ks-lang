@@ -73,7 +73,7 @@ fn __net_len(len: usize) -> i32 {
 }
 
 fn __net_count(n: i32) -> Result[usize, IoError] {
-    if n < 0i32 { Err(__net_error()) } else { Ok(n.to_usize()) }
+    if n < 0i32 { Err(__net_error()) } else { Ok(n.wrapping_to_usize()) }
 }
 
 fn __net_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {

@@ -99,7 +99,7 @@ fn main() {
         out_c.push(0.0)
     }
 
-    let depth = env.args().len().to_i64()
+    let depth = env.args().len().wrapping_to_i64()
     let _ = axpy_vec(a, b, &out_v, 3.5, depth)
     for i in 0usize..n {
         let expected = a[i] * 3.5 + b[i]
