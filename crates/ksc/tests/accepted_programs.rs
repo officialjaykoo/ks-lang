@@ -4526,15 +4526,123 @@ fn f(i: usize) requires i {}
 fn main() { f(1) }
 === no one calls `main` | E0047
 fn main() requires 1 < 2 {}
-=== a trait does not say it | E0047
+=== methods of a trait, also through a type parameter | 3 5 1 9
 trait Get { fn get(self, i: usize) -> i64 }
+type A { cells: List[i64] }
+impl Get for A { fn get(self, i: usize) -> i64 requires i < self.cells.len() { self.cells[i] } }
+impl Index for A {
+    type Idx = usize
+    type Output = i64
+    fn index(self, i: usize) -> i64 requires i < self.cells.len() { self.cells[i] }
+}
+fn first[T: Get](x: T) -> i64 { x.get(checked 0) }
+fn list(a: i64, b: i64, c: i64) -> List[i64] { var xs = List[i64].new() xs.push(a) xs.push(b) xs.push(c) xs }
+fn main() {
+    let a = A(cells: list(3, 4, 5))
+    let s = if a.cells.len() > 2 { a[2] } else { 0 }
+    var q = Deque[i64].new()
+    q.push_back(1)
+    let one = q[checked 0]
+    q.value_mut(checked 0) = 9
+    BlockingIo.new().println(f"{first(a)} {s} {one} {if q.len() > 0 { q[0] } else { 0 }}")
+}
+=== a method of a trait that nothing proves | E0046
+type A { cells: List[i64] }
+impl Index for A {
+    type Idx = usize
+    type Output = i64
+    fn index(self, i: usize) -> i64 requires i < self.cells.len() { self.cells[i] }
+}
+fn at(a: A, i: usize) -> i64 { a[i] }
+fn main() { let _ = at(A(cells: List[i64].filled(3, 1)), 1) }
+=== std would call it too | E0047
 type A { n: i64 }
-impl Get for A { fn get(self, i: usize) -> i64 requires i > 0 { self.n } }
+impl Eq for A { fn eq(self, rhs: A) -> bool requires 1 < 2 { true } }
 fn main() {}
+=== `checked` on an argument | 7 2,7 1 5,8 2 9,1
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn checked(n: i64) -> i64 { n + 1 }
+fn list(a: i64, b: i64, c: i64) -> List[i64] { var xs = List[i64].new() xs.push(a) xs.push(b) xs.push(c) xs }
+fn change(inout xs: List[i64], i: usize) {
+    xs.set(checked i, 7)
+    xs.swap(i, checked i + 1)
+    xs.insert(checked i, 8)
+    let _ = xs.remove(checked i + 2)
+}
+fn main() {
+    let io = BlockingIo.new()
+    var xs = list(2, 2, 5)
+    xs.set(checked 0, 7)
+    io.println(f"{at(xs, checked 0)} {at(xs, checked 1)}")
+    xs = list(1, 7, 5)
+    io.println(f"{xs[checked 1]} {xs[checked 0]} {at(xs, checked 2)}")
+    xs = list(8, 1, 2)
+    change(&xs, 1)
+    io.println(f"{xs[checked 1]} {xs[checked 2]} {checked(8)}")
+    io.println(f"{xs.swap_remove(checked 2) - 1}")
+}
+=== `checked` before a call keeps the check | trap
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn main() {
+    let xs = List[i64].filled(1, 1)
+    BlockingIo.new().println(f"{at(xs, checked env.args().len() + 1)}")
+}
+=== std checks what it requires, here a removal | trap
+fn main() {
+    var xs = List[i64].filled(1, 1)
+    let _ = xs.remove(env.args().len() + 1)
+}
+=== an insertion past the end | trap
+fn main() {
+    var xs = List[i64].filled(1, 1)
+    xs.insert(env.args().len() + 2, 1)
+}
+=== a swap whose second index is too large | trap
+fn main() {
+    var xs = List[i64].filled(1, 1)
+    xs.swap(0, env.args().len() + 1)
+}
+=== an element of `Bytes` | trap
+fn main() {
+    let b = Bytes.new()
+    BlockingIo.new().println(f"{b[env.args().len()]}")
+}
+=== an element of a `@soa` list | trap
+@soa type P { x: f64, y: f64 }
+fn main() {
+    var ps = List[P].new()
+    ps.push(P(x: 1.0, y: 1.0))
+    ps.set(env.args().len() + 1, P(x: 1.0, y: 1.0))
+}
+=== a loop over a part of a `@soa` list that is too long | trap
+@soa type P { x: f64, y: f64 }
+fn sum(ps: List[P], n: usize) -> f64 {
+    var s = 0.0
+    for i in 0..n { s += ps[checked i].x }
+    s
+}
+fn main() {
+    var ps = List[P].new()
+    ps.push(P(x: 1.0, y: 1.0))
+    BlockingIo.new().println(f"{sum(ps, env.args().len() + 200)}")
+}
+=== two parts of a slice | trap
+fn main() {
+    var xs = List[i64].filled(1, 1)
+    let (a, b) = xs.as_slice_mut().split_at_mut(env.args().len() + 2)
+}
+=== `checked` on an argument that nothing is required of | E0047
+fn main() {
+    let xs = List[i64].filled(3, 1)
+    let _ = xs.get(checked 1)
+}
+=== `checked` on a condition with arithmetic | E0047
+fn at(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { xs[i] }
+fn main() { let _ = at(List[i64].filled(3, 1), checked 1) }
 === a function value hides it | E0047
 fn f(i: usize) requires i > 0 {}
 fn main() { let g = f }
-=== `checked` on a map | E0047
+=== `checked` on a map | E0022
 fn main() {
     var m = Map[usize, i64].new()
     m.insert(1, 2)

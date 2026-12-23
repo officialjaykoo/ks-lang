@@ -602,7 +602,8 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
     match ks_sema::check_modules(&source_mods) {
         Ok(hir) => {
             // Only MIR can tell if calls have what their callees require.
-            if emit_mir || !hir.requires.is_empty() {
+            let in_program = |f: &usize| hir.functions[*f].mod_idx.is_some();
+            if emit_mir || hir.requires.keys().any(in_program) {
                 let mir = ks_mir::lower_and_verify(&hir).map_err(|e| emit_mir_error(error_format, &file_sources, e))?;
                 if emit_mir {
                     print!("{}", ks_mir::format_mir_module(&mir));

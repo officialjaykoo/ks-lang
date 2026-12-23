@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use ks_syntax::{BinOp, Expr, Span};
 
 use crate::hir::*;
+use crate::ModuleError;
 
+use super::mono::MonoContext;
 use super::{err, FnChecker, SemaError};
 
 /// Larger factors and numbers are not worth it, and with these no sum can overflow.
@@ -82,6 +84,32 @@ fn unreadable(message: impl Into<String>, span: Span) -> SemaError {
             .into(),
     );
     e
+}
+
+/// Every `checked` in front of an argument has to be in front of one that its function requires
+/// something of, in a way that can be checked when the program runs.
+pub(super) fn check_marked_args(mono: &MonoContext<'_>) -> Result<(), ModuleError> {
+    for (callee, param, module, span) in &mono.marked_args {
+        let mut about = mono.requires.get(callee).into_iter().flatten().filter(|r| r.is_about(*param)).peekable();
+        let (message, hint) = if about.peek().is_none() {
+            let message = "`checked` means nothing here: the function requires nothing of this argument".to_string();
+            (message, "remove `checked`")
+        } else if let Some(r) = about.find(|r| r.facts.iter().any(|f| f.comparison().is_none())) {
+            let message = format!("`checked` cannot check `{}`: it only does `a < b` and `a <= b` without arithmetic", r.text);
+            (message, "remove `checked`, and make sure of it before the call with `if` or `assert`")
+        } else {
+            continue;
+        };
+        return Err(ModuleError {
+            mod_idx: module.checked_sub(1),
+            code: "E0047",
+            message,
+            hint: Some(hint.into()),
+            span: *span,
+            fixes: Vec::new(),
+        });
+    }
+    Ok(())
 }
 
 impl FnChecker<'_, '_> {
@@ -161,14 +189,17 @@ impl FnChecker<'_, '_> {
                 Ok((Linear::term(term), text))
             }
             HirExprKind::Call { callee, args } => {
-                let is_len = match callee {
-                    HirCallee::Fn(f) => self.mono.len_fns.contains(f),
-                    HirCallee::Builtin(b) => matches!(b, Builtin::SliceLen(_) | Builtin::SliceMutLen(_)),
-                    _ => false,
+                let len = match callee {
+                    HirCallee::Fn(f) => self.mono.len_fns.get(f).cloned(),
+                    HirCallee::Builtin(Builtin::SliceLen(_) | Builtin::SliceMutLen(_)) => {
+                        Some(LenFn { fields: Vec::new(), is_len: true })
+                    }
+                    _ => None,
                 };
-                match args.as_slice() {
-                    [HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. }) | HirArg::Inout(p)] if is_len => {
-                        let (term, text) = self.param_place(p, true, params)?;
+                match (args.as_slice(), len) {
+                    ([HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. }) | HirArg::Inout(p)], Some(len)) => {
+                        let (mut term, text) = self.param_place(p, len.is_len, params)?;
+                        term.fields.extend(len.fields);
                         Ok((Linear::term(term), format!("{text}.len()")))
                     }
                     _ => Err(unreadable("only `len()` of a list or slice can be called in `requires`", e.span)),

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use ks_sema::{
     Builtin, CastKind, HirClosure, HirEnum, HirExternFn, HirMultiversion,
-    HirReferenceCheck, HirRequires, HirStruct, LenEffect, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
+    HirReferenceCheck, HirRequires, HirStruct, LenEffect, LenFn, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
 };
 use crate::passes::facts::State;
 use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
@@ -40,8 +40,8 @@ pub struct MirModule {
     pub reference_checks: Vec<HirReferenceCheck>,
     /// `@multiversion(...)` functions.
     pub multiversion_fns: Vec<HirMultiversion>,
-    /// The functions that return the length of the list they are given.
-    pub len_fns: HashSet<usize>,
+    /// The functions that return a length, and which one.
+    pub len_fns: HashMap<usize, LenFn>,
     /// Other functions of `List` that say something about lengths.
     pub len_effects: HashMap<usize, LenEffect>,
     /// What each function asks of its callers.
@@ -167,6 +167,20 @@ pub struct MirBody {
     pub checked_indices: HashSet<LocalId>,
     /// The slices and vector accesses with `checked` in front of their range or index.
     pub checked_ranges: HashSet<Span>,
+    /// The conditions that check, right before a call, what its callee requires. Each is a local
+    /// that only one branch reads.
+    pub call_checks: HashMap<LocalId, CallCheck>,
+}
+
+/// What a condition in `MirBody::call_checks` checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallCheck {
+    pub callee: usize,
+    /// Which one in `MirModule::requires`, and which of its facts.
+    pub requires: usize,
+    pub fact: usize,
+    /// The program says `checked` there.
+    pub is_meant: bool,
 }
 
 impl MirBody {

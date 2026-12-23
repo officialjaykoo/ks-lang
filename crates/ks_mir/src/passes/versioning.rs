@@ -417,6 +417,11 @@ fn split(body: &mut MirBody, nest: &Range<usize>, plan: &Plan) {
             (l, LocalId(body.locals.len() as u32 - 1))
         })
         .collect();
+    for (old, new) in &renamed {
+        if let Some(check) = body.call_checks.get(old).copied() {
+            body.call_checks.insert(*new, check);
+        }
+    }
 
     let mut blocks = std::mem::take(&mut body.blocks);
     let rest = blocks.split_off(nest.end);

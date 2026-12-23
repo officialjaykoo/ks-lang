@@ -146,10 +146,11 @@ pub(super) fn check_generic_bodies<'a>(
     mono.extern_fns.truncate(sizes.3);
     mono.multiversion_fns.truncate(multiversion);
     mono.uses_par_pool = uses_par_pool;
-    for ids in [&mut mono.c_abi_fns, &mut mono.len_fns, &mut mono.noinline_fns] {
+    for ids in [&mut mono.c_abi_fns, &mut mono.noinline_fns] {
         ids.retain(|id| *id < functions);
     }
     mono.requires.retain(|id, _| *id < functions);
+    mono.len_fns.retain(|id, _| *id < functions);
     mono.len_effects.retain(|id, _| *id < functions);
     Ok(())
 }

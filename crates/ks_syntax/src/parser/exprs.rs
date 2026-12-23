@@ -548,8 +548,8 @@ impl Parser {
         })
     }
 
-    /// `checked` in front of an index, which keeps the check at run time. Anywhere else, and where
-    /// nothing that it could mark comes next, it is a name.
+    /// `checked` in front of an index or an argument, which keeps the check at run time. Anywhere
+    /// else, and where nothing that it could mark comes next, it is a name.
     fn eat_checked(&mut self) -> Option<Span> {
         if !matches!(&self.peek().kind, TokenKind::Ident(s) if s == "checked") {
             return None;
@@ -648,8 +648,7 @@ impl Parser {
         }
     }
 
-    /// With `has_index`, the second one is an index if this is a load or store of a `Simd`.
-    fn parse_call_args(&mut self, allow_named: bool, has_index: bool) -> Result<(Vec<CallArg>, Span), ParseError> {
+    fn parse_call_args(&mut self, allow_named: bool) -> Result<(Vec<CallArg>, Span), ParseError> {
         let mut args = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
             let a_start = self.peek().span;
@@ -694,8 +693,10 @@ impl Parser {
             } else {
                 ArgMark::None
             };
-            let is_index = has_index && args.len() == 1 && arg_name.is_none() && mark == ArgMark::None;
-            let checked = if is_index { self.eat_checked() } else { None };
+            // `f(checked(x))` calls a function with that name.
+            let next = self.peek_at(1);
+            let is_call = matches!(next.kind, TokenKind::LParen) && self.peek().span.end == next.span.start;
+            let checked = if mark == ArgMark::None && !is_call { self.eat_checked() } else { None };
             let a_expr = Self::marked(checked, self.parse_expr()?);
             let a_span = a_start.merge(a_expr.span);
             args.push(CallArg {
@@ -742,8 +743,7 @@ impl Parser {
                     }
                 }
                 if self.eat(&TokenKind::LParen) {
-                    let has_index = matches!(field.as_str(), "load" | "store" | "load_unchecked" | "store_unchecked");
-                    let (args, end) = self.parse_call_args(true, has_index)?;
+                    let (args, end) = self.parse_call_args(true)?;
                     let span = expr.span.merge(end);
                     expr = Expr {
                         kind: ExprKind::MethodCall {
@@ -791,7 +791,7 @@ impl Parser {
                 ExprKind::Index { .. } | ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::CallValue { .. }
             ) && self.eat(&TokenKind::LParen)
             {
-                let (args, end) = self.parse_call_args(false, false)?;
+                let (args, end) = self.parse_call_args(false)?;
                 let span = expr.span.merge(end);
                 expr = Expr { kind: ExprKind::CallValue { callee: Box::new(expr), args }, span };
             } else if self.eat(&TokenKind::Question) {
@@ -1115,7 +1115,7 @@ impl Parser {
                             span: tok.span.merge(end),
                         })
                     } else {
-                        let (args, end) = self.parse_call_args(false, false)?;
+                        let (args, end) = self.parse_call_args(false)?;
                         Ok(Expr {
                             kind: ExprKind::Call {
                                 callee: name,

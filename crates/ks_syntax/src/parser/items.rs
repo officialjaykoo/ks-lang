@@ -757,9 +757,6 @@ impl Parser {
             let is_pub = self.eat(&TokenKind::Pub);
             let is_unsafe = self.eat(&TokenKind::Unsafe);
             let mut def = self.parse_fn(true, is_unsafe)?;
-            if let (Some(_), Some(cond)) = (&trait_name, def.requires()) {
-                return Err(no_caller("a method of a trait cannot have `requires`: who calls it through the trait does not see it", cond.span));
-            }
             def.is_relaxed = m_relaxed;
             def.is_cold = m_cold;
             methods.push(ImplMethod { is_pub, def });

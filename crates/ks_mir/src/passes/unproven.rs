@@ -3,10 +3,10 @@
 //! Looks at bodies without copies of loops (`versioning`): those copies drop a check only if a
 //! guard passes, which is not a proof. What is missing is written with the names of the program.
 
-use ks_sema::{HirModule, LenEffect, Ty};
+use ks_sema::{HirModule, LangItem, LenEffect, Ty};
 use ks_syntax::Span;
 
-use super::bounds::{for_each_index, for_each_range, goal, why_unchecked, Prover};
+use super::bounds::{for_each_call_check, for_each_index, for_each_range, goal, why_unchecked, Prover};
 use super::cfg::Cfg;
 use super::facts::{whole_local, Facts};
 use super::soa::type_after;
@@ -22,7 +22,7 @@ const MAX_DEPTH: usize = 6;
 pub struct UnprovenAccess {
     pub fn_id: usize,
     pub span: Span,
-    /// `index`, `slice` or `simd`.
+    /// `index`, `slice`, `simd` or `call`.
     pub kind: &'static str,
     /// What no facts prove.
     pub missing: String,
@@ -93,7 +93,7 @@ impl<'a> Names<'a> {
                     MirArg::Inout(p) => self.place(p, depth + 1),
                 });
                 match on {
-                    Some(on) if self.hir.len_fns.contains(f) => format!("{on}.len()"),
+                    Some(on) if self.hir.len_fns.contains_key(f) => format!("{on}.len()"),
                     // A view of a list has the length of the list.
                     Some(on) if self.hir.len_effects.get(f) == Some(&LenEffect::View) => on,
                     _ => format!("{}(..)", self.hir.functions[*f].name),
@@ -115,6 +115,11 @@ impl<'a> Names<'a> {
             let ty = || type_after(p, i, &self.body.locals, tables);
             match e {
                 PlaceElem::Field(f) => match ty() {
+                    // Std keeps these to itself.
+                    Some(Ty::Struct(id)) if tables.structs[*id].lang == Some(LangItem::Bytes) => {}
+                    Some(Ty::Struct(id)) if tables.structs[*id].lang == Some(LangItem::Deque) => {
+                        out += &format!(".{}()", tables.structs[*id].fields[*f].0);
+                    }
                     Some(Ty::Struct(id)) => out += &format!(".{}", tables.structs[*id].fields[*f].0),
                     _ => out += &format!(".{f}"),
                 },
@@ -193,12 +198,27 @@ pub(crate) fn unproven_accesses(hir: &HirModule, body: &MirBody, out: &mut Vec<U
         b.terminator.iter().for_each(|t| t.kind.each_place(&mut look));
     }
     let has_range = body.blocks.iter().flat_map(|b| &b.statements).any(|s| why_unchecked(&s.kind).is_some());
-    if !found && !has_range {
+    if !found && !has_range && body.call_checks.is_empty() {
         return;
     }
     let cfg = Cfg::new(body);
     let facts = Facts::new(body, &cfg, cx, true);
     let names = Names::new(hir, body);
+    for_each_call_check(body, &facts, &mut |_, check, s, goal, state| {
+        if goal.as_ref().is_some_and(|goal| facts.prove(goal, state).is_some()) {
+            return;
+        }
+        let StatementKind::Assign(_, Rvalue::BinaryOp { op, lhs, rhs, .. }) = &s.kind else { return };
+        let missing = format!("{} {} {}", names.operand(lhs, 0), binop_str(*op), names.operand(rhs, 0));
+        let measured = [lhs, rhs].into_iter().find_map(|op| match names.defs[whole_local(op)?.0 as usize] {
+            Def::Value(Rvalue::ContainerLen(p)) => Some(p),
+            _ => None,
+        });
+        // A length that is not followed is a number that nothing is known about.
+        let is_followed = goal.is_some() && measured.is_none_or(|p| facts.place_len(p).is_some());
+        let note = (!is_followed).then(|| why_not(&facts, measured, &[lhs, rhs]));
+        out.push(UnprovenAccess { fn_id: body.fn_id, span: s.span, kind: "call", missing, note, is_meant: check.is_meant });
+    });
     let mut add = |span: Span, kind: &'static str, missing: String, note: Option<&'static str>, index: Option<LocalId>| {
         let is_meant = match index {
             Some(index) => body.checked_indices.contains(&index),

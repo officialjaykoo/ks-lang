@@ -1,5 +1,5 @@
 use ks_sema::{
-    arg_may_exit, arg_may_write, may_write, place_may_write, Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind,
+    arg_may_exit, arg_may_write, may_write, place_may_write, Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirTerm,
     RcAccessKind, Ty,
 };
 use ks_syntax::{BinOp, ParamConv, Span};
@@ -322,6 +322,9 @@ impl<'a> MirBuilder<'a> {
                     }
                 }
                 self.release(pending);
+                if let HirCallee::Fn(f) = callee {
+                    self.check_required(*f, args, &mir_args, expr.span)?;
+                }
                 let next_bb = self.new_block(false);
                 let (dest, ret_tmp_opt) = if expr.ty == Ty::Unit {
                     (None, None)
@@ -1179,6 +1182,81 @@ impl<'a> MirBuilder<'a> {
         } else {
             Ok(Some(Operand::Const(MirConst::Unit)))
         }
+    }
+
+    /// Checks before a call what the program marks with `checked`, and what the callee requires if
+    /// it is in std. The rest has to be proven. `bounds` drops the checks that can be, too.
+    fn check_required(
+        &mut self,
+        callee: usize,
+        args: &[HirArg],
+        values: &[MirArg],
+        span: Span,
+    ) -> Result<(), MirLowerError> {
+        let hir = self.hir;
+        let in_std = hir.functions[callee].mod_idx.is_none();
+        for (requires, r) in hir.requires.get(&callee).into_iter().flatten().enumerate() {
+            let is_marked = |(i, a): (usize, &HirArg)| matches!(a, HirArg::Value(e) if r.is_about(i) && self.is_checked(e));
+            let is_meant = args.iter().enumerate().any(is_marked);
+            if !in_std && !is_meant {
+                continue;
+            }
+            for (fact, f) in r.facts.iter().enumerate() {
+                let Some((a, b)) = f.comparison() else {
+                    return Err(self.unsupported(format!("a check of `{}`", r.text)));
+                };
+                let number = |n: i128| Operand::Const(MirConst::UInt { val: n as u128, ty: Ty::Usize });
+                let (op, lhs, rhs) = match (a, b) {
+                    (Some(a), Some(b)) => {
+                        let op = if f.max < 0 { BinOp::Lt } else { BinOp::Le };
+                        (op, self.required_number(a, values, span)?, self.required_number(b, values, span)?)
+                    }
+                    (Some(a), None) => (BinOp::Le, self.required_number(a, values, span)?, number(f.max)),
+                    (None, Some(b)) => (BinOp::Ge, self.required_number(b, values, span)?, number(-f.max)),
+                    (None, None) => unreachable!("a comparison of something"),
+                };
+                let holds = self.new_raw_temp(Ty::Bool, span);
+                let place = Place::from_local(holds, Ty::Bool);
+                self.push_stmt(StatementKind::Assign(place.clone(), Rvalue::BinaryOp { op, lhs, rhs, relaxed: false }), span);
+                self.call_checks.insert(holds, CallCheck { callee, requires, fact, is_meant });
+                let (next, stop) = (self.new_block(false), self.new_block(false));
+                self.terminate(
+                    TerminatorKind::SwitchInt {
+                        discr: Operand::Copy(place),
+                        targets: vec![(1, next)],
+                        otherwise: stop,
+                        cold_targets: vec![stop],
+                    },
+                    span,
+                );
+                self.cur_bb = stop;
+                self.terminate(TerminatorKind::Abort, span);
+                self.cur_bb = next;
+            }
+        }
+        Ok(())
+    }
+
+    /// The value of `term`, for a call with `args`.
+    fn required_number(&mut self, term: &HirTerm, args: &[MirArg], span: Span) -> Result<Operand, MirLowerError> {
+        let mut place = match &args[term.param] {
+            MirArg::Operand(op @ Operand::Const(_)) if term.fields.is_empty() && !term.is_len => return Ok(op.clone()),
+            MirArg::Operand(Operand::Copy(p) | Operand::Move(p)) | MirArg::Inout(p) => p.clone(),
+            MirArg::Operand(Operand::Const(_)) => return Err(self.unsupported("a check of something in a constant")),
+        };
+        for f in &term.fields {
+            let Ty::Struct(id) = place.ty else {
+                return Err(self.unsupported("a check of a field of something that has none"));
+            };
+            place.projection.push(PlaceElem::Field(*f));
+            place.ty = self.hir.structs[id].fields[*f].1.clone();
+        }
+        if !term.is_len {
+            return Ok(Operand::Copy(place));
+        }
+        let len = Place::from_local(self.new_raw_temp(Ty::Usize, span), Ty::Usize);
+        self.push_stmt(StatementKind::Assign(len.clone(), Rvalue::ContainerLen(place)), span);
+        Ok(Operand::Copy(len))
     }
 
     fn lower_index_local(&mut self, index: &'a HirExpr) -> Result<LocalId, MirLowerError> {

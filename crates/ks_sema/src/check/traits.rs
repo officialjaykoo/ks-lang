@@ -64,6 +64,17 @@ impl<'a> MonoContext<'a> {
             ));
         }
 
+        // Std calls the methods of its own traits, except for `Index`, and could not prove anything.
+        if trait_key.0 == PRELUDE_MOD
+            && self.trait_lang(&trait_key) != Some(LangItem::Index)
+            && let Some(cond) = imp.methods.iter().find_map(|m| m.def.requires())
+        {
+            let mut e = err(format!("a method of `{}` cannot have `requires`: std calls it too", trait_key.1), cond.span);
+            e.code = "E0047";
+            e.hint = Some("check the condition in the body with `if` or `assert`".into());
+            return Err(e);
+        }
+
         // Coherence: at most one impl per (trait, type) pair globally.
         let coh_key = (trait_key.clone(), target_key.clone());
         if self.trait_impls.contains_key(&coh_key) {

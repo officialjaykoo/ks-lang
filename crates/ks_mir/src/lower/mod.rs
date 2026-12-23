@@ -210,6 +210,7 @@ struct MirBuilder<'a> {
     /// See `MirBody`.
     checked_indices: HashSet<LocalId>,
     checked_ranges: HashSet<Span>,
+    call_checks: HashMap<LocalId, CallCheck>,
 }
 
 impl<'a> MirBuilder<'a> {
@@ -291,6 +292,7 @@ impl<'a> MirBuilder<'a> {
             usize_for_depth: 0,
             checked_indices: HashSet::new(),
             checked_ranges: HashSet::new(),
+            call_checks: HashMap::new(),
         }
     }
 
@@ -309,6 +311,7 @@ impl<'a> MirBuilder<'a> {
             nests: Vec::new(),
             checked_indices: self.checked_indices,
             checked_ranges: self.checked_ranges,
+            call_checks: self.call_checks,
         }
     }
 

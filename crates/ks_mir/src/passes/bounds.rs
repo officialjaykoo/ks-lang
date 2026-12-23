@@ -295,23 +295,101 @@ fn has_required(body: &MirBody, cx: Cx<'_>) -> bool {
     !cx.requires.is_empty() && body.blocks.iter().flat_map(|b| &b.terminator).any(|t| required(&t.kind, cx).is_some())
 }
 
+/// The check at the end of `block`: where its condition is, and the block that it leads to.
+fn check_at(body: &MirBody, block: usize) -> Option<(CallCheck, usize, usize)> {
+    let TerminatorKind::SwitchInt { discr, targets, .. } = &body.blocks[block].terminator.as_ref()?.kind else {
+        return None;
+    };
+    let flag = whole_local(discr)?;
+    let check = *body.call_checks.get(&flag)?;
+    let sets = |s: &Statement| matches!(&s.kind, StatementKind::Assign(p, _) if p.local == flag);
+    let at = body.blocks[block].statements.iter().rposition(sets)?;
+    let [(1, next)] = targets.as_slice() else { return None };
+    Some((check, at, next.0 as usize))
+}
+
+/// Calls `f` for each check before a call that can run: its block, what it checks, the condition,
+/// what has to hold, and what does.
+pub(super) fn for_each_call_check(
+    body: &MirBody,
+    facts: &Facts<'_>,
+    f: &mut dyn FnMut(usize, CallCheck, &Statement, Option<Fact>, &State),
+) {
+    if body.call_checks.is_empty() {
+        return;
+    }
+    for (b, block) in body.blocks.iter().enumerate() {
+        let Some((check, at, _)) = check_at(body, b) else { continue };
+        let Some(mut state) = facts.at_entry(b).cloned() else { continue };
+        block.statements[..at].iter().for_each(|s| facts.statement(b, &s.kind, &mut state));
+        let s = &block.statements[at];
+        f(b, check, s, facts.compared(&s.kind), &state);
+    }
+}
+
+/// Drops the checks before calls whose conditions always hold. The calls have to prove them then.
+fn drop_call_checks(body: &mut MirBody, cx: Cx<'_>) {
+    if body.call_checks.is_empty() {
+        return;
+    }
+    let mut proven = Vec::new();
+    {
+        let cfg = Cfg::new(body);
+        let facts = Facts::new(body, &cfg, cx, true);
+        for_each_call_check(body, &facts, &mut |b, _, _, goal, state| {
+            if goal.is_some_and(|goal| facts.prove(&goal, state).is_some()) {
+                proven.push(b);
+            }
+        });
+        body.known = Some(facts.known());
+    }
+    for b in proven {
+        let (_, _, next) = check_at(body, b).expect("the check that was proven");
+        let t = body.blocks[b].terminator.as_mut().expect("a branch");
+        t.kind = TerminatorKind::Goto { target: BasicBlockId(next as u32) };
+        body.known = None;
+    }
+}
+
+/// The checks that always run right before the call at the end of `block`. No other call is in
+/// between, so all of them are for this one.
+fn checks_before(body: &MirBody, preds: &[Vec<usize>], callee: usize, block: usize) -> Vec<CallCheck> {
+    let mut found = Vec::new();
+    let mut at = block;
+    while let [before] = preds[at].as_slice() {
+        match (check_at(body, *before), body.blocks[*before].terminator.as_ref().map(|t| &t.kind)) {
+            (Some((check, _, next)), _) if check.callee == callee && next == at && !found.contains(&check) => found.push(check),
+            // It was dropped.
+            (None, Some(TerminatorKind::Goto { .. })) if *before != block => {}
+            _ => break,
+        }
+        at = *before;
+    }
+    found
+}
+
 /// Calls `f` for each call that has to prove something, with its goals and what holds there. No
-/// goal if it is about something that cannot be followed.
+/// goal if it is about something that cannot be followed. What a check before the call makes sure
+/// of is not among them.
 fn for_each_call<'a>(
     body: &MirBody,
     facts: &Facts<'_>,
     cx: Cx<'a>,
     f: &mut dyn FnMut(usize, Span, &'a HirRequires, Vec<Option<Fact>>, &State),
 ) {
+    let preds = if body.call_checks.is_empty() { Vec::new() } else { Cfg::new(body).preds };
     for (b, block) in body.blocks.iter().enumerate() {
         let Some(t) = &block.terminator else { continue };
-        let (Some(requires), TerminatorKind::Call { args, .. }) = (required(&t.kind, cx), &t.kind) else {
+        let (Some(requires), TerminatorKind::Call { args, callee: MirCallee::Fn(callee), .. }) = (required(&t.kind, cx), &t.kind) else {
             continue;
         };
         let Some(mut state) = facts.at_entry(b).cloned() else { continue };
         block.statements.iter().for_each(|s| facts.statement(b, &s.kind, &mut state));
-        for r in requires {
-            f(b, t.span, r, r.facts.iter().map(|fact| facts.about(fact, args)).collect(), &state);
+        let checks = if preds.is_empty() { Vec::new() } else { checks_before(body, &preds, *callee, b) };
+        for (i, r) in requires.iter().enumerate() {
+            let is_checked = |k: usize| checks.iter().any(|c| (c.requires, c.fact) == (i, k));
+            let goals = r.facts.iter().enumerate().filter(|(k, _)| !is_checked(*k));
+            f(b, t.span, r, goals.map(|(_, fact)| facts.about(fact, args)).collect(), &state);
         }
     }
 }
@@ -348,6 +426,7 @@ pub(super) fn has_goals(body: &MirBody, cx: Cx<'_>) -> bool {
 /// Drops the checks that facts prove, and records the proofs. Returns the calls that lack what
 /// their callee requires.
 pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
+    drop_call_checks(body, cx);
     let has_calls = has_required(body, cx);
     let has_ranges = has_range(body, |why| why.is_none());
     if !has_calls && !has_ranges && !has_index(body, |e| matches!(e, PlaceElem::Index(_))) {

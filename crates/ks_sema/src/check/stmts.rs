@@ -742,9 +742,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ExprKind::Index { base, index } => {
                 let b = self.check_place_base(base)?;
                 if self.mono.is_deque(&b.ty) {
-                    if let ExprKind::Checked(_) = index.kind {
-                        return Err(self.unused_checked(&b.ty, index.span));
-                    }
                     return self.deque_element(base, index, expr.span);
                 }
                 let elem_ty = match &b.ty {

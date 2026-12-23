@@ -856,26 +856,7 @@ impl<'a> MonoContext<'a> {
                 ];
                 let sp = local_place(0, list_ty.clone(), span);
                 let vp = local_place(2, elem_ty.clone(), span);
-                let mut stmts = vec![HirStmt::Expr(HirExpr {
-                    kind: HirExprKind::If {
-                        cond: Box::new(bin_expr(
-                            BinOp::Ge,
-                            local_expr(1, Ty::Usize, span),
-                            field_expr(sp.clone(), len_fi, Ty::Usize, span),
-                            Ty::Bool,
-                            span,
-                        )),
-                        then_block: unit_block(vec![HirStmt::Expr(builtin_call(
-                            Builtin::Abort,
-                            vec![],
-                            Ty::Unit,
-                            span,
-                        ))]),
-                        else_branch: None,
-                    },
-                    ty: Ty::Unit,
-                    span,
-                })];
+                let mut stmts = Vec::new();
                 for (fi, (_, fty)) in elem_fields.iter().enumerate() {
                     let pty = Ty::Ptr(Box::new(fty.clone()));
                     if self.ty_needs_drop(fty) {
@@ -962,38 +943,6 @@ impl<'a> MonoContext<'a> {
                 ];
                 let sp = local_place(0, list_ty.clone(), span);
                 let mut stmts = vec![
-                    HirStmt::Expr(HirExpr {
-                        kind: HirExprKind::If {
-                            cond: Box::new(bin_expr(
-                                BinOp::Or,
-                                bin_expr(
-                                    BinOp::Ge,
-                                    local_expr(1, Ty::Usize, span),
-                                    field_expr(sp.clone(), len_fi, Ty::Usize, span),
-                                    Ty::Bool,
-                                    span,
-                                ),
-                                bin_expr(
-                                    BinOp::Ge,
-                                    local_expr(2, Ty::Usize, span),
-                                    field_expr(sp.clone(), len_fi, Ty::Usize, span),
-                                    Ty::Bool,
-                                    span,
-                                ),
-                                Ty::Bool,
-                                span,
-                            )),
-                            then_block: unit_block(vec![HirStmt::Expr(builtin_call(
-                                Builtin::Abort,
-                                vec![],
-                                Ty::Unit,
-                                span,
-                            ))]),
-                            else_branch: None,
-                        },
-                        ty: Ty::Unit,
-                        span,
-                    }),
                     HirStmt::Expr(HirExpr {
                         kind: HirExprKind::If {
                             cond: Box::new(bin_expr(
@@ -1279,7 +1228,25 @@ impl<'a> MonoContext<'a> {
         self.functions.push(Some(hir_fn));
         self.fn_insts.insert(key, fn_id);
         if method_name == "len" {
-            self.len_fns.insert(fn_id);
+            self.len_fns.insert(fn_id, LenFn { fields: Vec::new(), is_len: true });
+        }
+        // As the methods of `List` in std say it.
+        let indices: &[usize] = match method_name {
+            "set" => &[1],
+            "swap" => &[1, 2],
+            _ => &[],
+        };
+        if !indices.is_empty() {
+            let params = &self.functions[fn_id].as_ref().expect("made above").params;
+            let below_len = |&param: &usize| {
+                let index = HirTerm { param, fields: Vec::new(), is_len: false };
+                let len = HirTerm { param: 0, fields: Vec::new(), is_len: true };
+                let text = format!("{} < self.len()", params[param].name);
+                HirRequires { text, facts: vec![HirFact { terms: vec![(index, 1), (len, -1)], max: -1 }] }
+            };
+            let requires = indices.iter().map(below_len).collect();
+            self.requires.insert(fn_id, requires);
+            self.len_effects.insert(fn_id, LenEffect::Keep);
         }
         Ok(Some((fn_id, has_self)))
     }

@@ -143,14 +143,16 @@ pub(super) struct MonoContext<'a> {
     pub(super) unsafe_methods: HashSet<usize>,
     /// Instances of std methods that only read the length of their receiver.
     pub(super) std_len_fns: HashSet<usize>,
-    /// Instances of `len` on `List`, `Slice` and `SliceMut`.
-    pub(super) len_fns: HashSet<usize>,
+    /// See `HirModule::len_fns`.
+    pub(super) len_fns: HashMap<usize, LenFn>,
     pub(super) len_effects: HashMap<usize, LenEffect>,
     /// See `HirModule::requires`.
     pub(super) requires: HashMap<usize, Vec<HirRequires>>,
     pub(super) noinline_fns: HashSet<usize>,
     /// See `HirModule::checked`.
     pub(super) checked: HashSet<(Option<usize>, Span)>,
+    /// The arguments with `checked` in front: the callee, which parameter, the module, the mark.
+    pub(super) marked_args: Vec<(usize, usize, usize, Span)>,
     /// Std functions marked `@noinline`.
     pub(super) std_noinline: HashSet<String>,
     pub(super) lang_items: HashMap<LangItem, LangDef>,
@@ -293,11 +295,12 @@ impl<'a> MonoContext<'a> {
             std_clear_fns: HashSet::new(),
             unsafe_methods: HashSet::new(),
             std_len_fns: HashSet::new(),
-            len_fns: HashSet::new(),
+            len_fns: HashMap::new(),
             len_effects: HashMap::new(),
             requires: HashMap::new(),
             noinline_fns: HashSet::new(),
             checked: HashSet::new(),
+            marked_args: Vec::new(),
             std_noinline: HashSet::new(),
             lang_items: HashMap::new(),
             lang_by_name: HashMap::new(),
@@ -1480,18 +1483,31 @@ impl<'a> MonoContext<'a> {
                 "len" | "is_empty" | "capacity" => self.std_len_fns.insert(fn_id),
                 _ => false,
             };
-            let has_len = match target_ty {
-                Ty::Struct(sid) => self.structs[*sid].lang == Some(LangItem::List),
-                _ => target_ty.is_slice_view(),
+            let list = LenFn { fields: Vec::new(), is_len: true };
+            let len = match target_ty {
+                Ty::Struct(sid) => match self.structs[*sid].lang {
+                    Some(LangItem::List) => Some(list),
+                    Some(LangItem::Bytes) => Some(LenFn { fields: vec![0], is_len: true }),
+                    Some(LangItem::Deque) => {
+                        let field = self.structs[*sid].fields.iter().position(|(name, _)| name == "len");
+                        field.map(|f| LenFn { fields: vec![f], is_len: false })
+                    }
+                    _ => None,
+                },
+                _ => target_ty.is_slice_view().then_some(list),
             };
-            if method_name == "len" && has_len {
-                self.len_fns.insert(fn_id);
+            let has_len = len.as_ref().is_some_and(|len| len.is_len);
+            if let Some(len) = len.filter(|_| method_name == "len") {
+                self.len_fns.insert(fn_id, len);
             }
             let effect = match method_name {
                 "as_slice" | "as_slice_mut" => Some(LenEffect::View),
                 "new" | "with_capacity" => Some(LenEffect::Empty),
                 "filled" => Some(LenEffect::Filled),
-                "push" => Some(LenEffect::Push),
+                "push" | "insert" => Some(LenEffect::Push),
+                "set" | "swap" | "reverse" | "sort" | "sort_unstable" | "sort_by" | "sort_unstable_by" | "sort_by_key" => {
+                    Some(LenEffect::Keep)
+                }
                 "clear" => Some(LenEffect::Clear),
                 _ => None,
             };

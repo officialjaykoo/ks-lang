@@ -391,6 +391,7 @@ fn check_modules_inner(
         }
     }
 
+    requires::check_marked_args(&mono)?;
     generic_bodies::check_generic_bodies(&mut mono, modules, &stubs)?;
 
     let mut functions: Vec<HirFn> = mono

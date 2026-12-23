@@ -250,17 +250,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ),
                     ));
                 }
-                self.check_call(None, callee, type_args, args, expected, span)
+                self.check_marked(args, |this, args| this.check_call(None, callee, type_args, args, expected, span))
             }
             ExprKind::MethodCall {
                 base,
                 method,
                 type_args,
                 args,
-            } => match args.iter().position(|a| matches!(a.expr.kind, ExprKind::Checked(_))) {
-                Some(marked) => self.check_marked_call(base, method, type_args, args, marked, expected, span),
-                None => self.check_method_call(base, method, type_args, args, expected, span),
-            },
+            } => self.check_marked(args, |this, args| this.check_method_call(base, method, type_args, args, expected, span)),
             ExprKind::CallValue { callee, args } => self.check_call_value(callee, args, span),
             ExprKind::Unary { op, expr: inner } => self.check_unary(*op, inner, expected, span),
             ExprKind::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, expected, span),
@@ -700,41 +697,43 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.mono.checked.insert((self.mod_id.checked_sub(1), span));
     }
 
-    /// A call with a `checked` in front of the argument `marked`, which only the index of a `Simd`
-    /// load or store can have.
-    #[allow(clippy::too_many_arguments)]
-    fn check_marked_call(
+    /// Checks a call with `args`, of which some may have `checked` in front: the index of a `Simd`
+    /// load or store, and what the callee requires something of.
+    fn check_marked(
         &mut self,
-        base: &Expr,
-        method: &str,
-        type_args: &[TypeArg],
         args: &[CallArg],
-        marked: usize,
-        expected: Option<&Ty>,
-        span: Span,
+        check: impl FnOnce(&mut Self, &[CallArg]) -> Result<HirExpr, SemaError>,
     ) -> Result<HirExpr, SemaError> {
+        if !args.iter().any(|a| matches!(a.expr.kind, ExprKind::Checked(_))) {
+            return check(self, args);
+        }
         let mut args = args.to_vec();
-        let mark = args[marked].span;
-        if let ExprKind::Checked(index) = args[marked].expr.kind.clone() {
-            args[marked].expr = *index;
+        let mut marks = Vec::new();
+        for a in &mut args {
+            if let ExprKind::Checked(value) = a.expr.kind.clone() {
+                marks.push((a.expr.span, value.span));
+                a.expr = *value;
+            }
         }
-        let call = self.check_method_call(base, method, type_args, &args, expected, span)?;
-        if let HirExprKind::SimdLoad { unchecked: false, idx, .. } | HirExprKind::SimdStore { unchecked: false, idx, .. } = &call.kind {
-            self.mark_checked(idx.span);
-            return Ok(call);
+        let call = check(self, &args)?;
+        let made = match &call.kind {
+            HirExprKind::Place(p) => p.root_call().unwrap_or(&call),
+            _ => &call,
+        };
+        for (mark, value) in marks {
+            match &made.kind {
+                HirExprKind::SimdLoad { unchecked: false, idx, .. } | HirExprKind::SimdStore { unchecked: false, idx, .. }
+                    if idx.span == value => {}
+                HirExprKind::Call { callee: HirCallee::Fn(f), args } => {
+                    let param = args.iter().position(|a| matches!(a, HirArg::Value(v) if v.span == value));
+                    let Some(param) = param else { return Err(unused_checked(mark)) };
+                    self.mono.marked_args.push((*f, param, self.mod_id, mark));
+                }
+                _ => return Err(unused_checked(mark)),
+            }
+            self.mark_checked(value);
         }
-        let mut e = err(format!("`checked` means nothing here: `{method}` does not check an index of this call"), mark);
-        e.code = "E0047";
-        e.hint = Some("remove `checked`; in a call it is for `Simd[T, N].load(xs, checked i)` and `v.store(&xs, checked i)`".into());
-        Err(e)
-    }
-
-    /// `checked` where the compiler has no check of its own.
-    pub(super) fn unused_checked(&self, base_ty: &Ty, span: Span) -> SemaError {
-        let mut e = err(format!("`checked` means nothing here: `{}` has its own indexing", self.show(base_ty)), span);
-        e.code = "E0047";
-        e.hint = Some("remove `checked`; it is for lists, arrays and slices".into());
-        e
+        Ok(call)
     }
 
     fn check_index_expr(
@@ -769,9 +768,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_expr(&taken, expected);
         }
         if matches!(base_ty, Ty::Struct(_) | Ty::Enum(_)) {
-            if let ExprKind::Checked(_) = index.kind {
-                return Err(self.unused_checked(&base_ty, index.span));
-            }
             let trait_key = self.mono.lang_key(LangItem::Index);
             if let Some((fid, _)) = self.mono.instantiate_trait_method(
                 &trait_key,
@@ -793,6 +789,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ),
                         index.span,
                     ));
+                }
+                if let ExprKind::Checked(_) = index.kind {
+                    self.mono.marked_args.push((fid, 1, self.mod_id, index.span));
                 }
                 return Ok(HirExpr {
                     kind: HirExprKind::Call {
@@ -1496,4 +1495,15 @@ fn drops_marks(ty: &Ty, want: &Ty) -> bool {
         }
         _ => false,
     }
+}
+
+/// `checked` in front of an argument that no check is about.
+fn unused_checked(span: Span) -> SemaError {
+    let mut e = err("`checked` means nothing here: nothing about this argument is checked", span);
+    e.code = "E0047";
+    e.hint = Some(
+        "remove `checked`; in a call it is for the index of `Simd` loads and stores, and for what a function requires something of"
+            .into(),
+    );
+    e
 }

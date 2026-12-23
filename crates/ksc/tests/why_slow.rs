@@ -879,6 +879,19 @@ fn main() {
     thread_scope(fn(s) { let _ = s.spawn(fn() { }) })
     var a = List[u64].filled(3, 1u64)
     a.sort_unstable()
+    a.reverse()
+    a.set(0, 1u64)
+    a.swap(0, 1)
+    a.insert(0, 1u64)
+    let _ = a.remove(0) + a.swap_remove(0)
+    var bytes = Bytes.new()
+    bytes.push(1u8)
+    bytes.set(0, 2u8)
+    var q = Deque[i64].new()
+    q.push_back(1)
+    q.value_mut(0) = q[0] + 1
+    a.as_slice_mut().swap(0, 1)
+    let _ = a.as_slice_mut().split_at_mut(1)
     __avx2_sort_list_u64(&a)
     let _ = __simd_selftest_avx2()
     var d = List[i64].filled(3, 1)
@@ -896,5 +909,97 @@ fn main() {
     let text = check_unproven("std", src, &["--unproven=all"]);
     let std: Vec<&str> = text.lines().filter(|l| l.starts_with("std/")).collect();
     assert!(std.is_empty(), "{std:#?}");
-    assert!(text.ends_with(", and 4 with `checked`\n"), "{text}");
+    assert!(text.ends_with(", and 3 with `checked`\n"), "{text}");
+}
+
+#[test]
+fn checks_of_calls_are_listed_where_the_call_is() {
+    let src = "\
+type Grid { rows: List[List[i64]] }
+fn change(inout xs: List[i64], b: Bytes, i: usize, j: usize) -> u8 {
+    xs.set(i, 1)
+    xs.swap(i, j)
+    xs.insert(checked i + j, 2)
+    b[i]
+}
+fn deep(inout g: Grid, i: usize) { if i < g.rows.len() { g.rows[i].set(0, 1) } }
+fn proven(inout xs: List[i64], b: Bytes) {
+    for i in 0..xs.len() { xs.set(i, 1) xs.swap(i, 0) }
+    for i in 0..b.len() { let _ = b[i] + b.as_slice()[i] }
+    xs.insert(xs.len(), 2)
+    xs.reverse()
+    if xs.len() > 3 { let _ = xs.remove(3) }
+}
+fn main() {
+    var xs = List[i64].filled(3, 1)
+    var b = Bytes.new()
+    b.push(1u8)
+    let _ = change(&xs, b, 0, 1)
+    proven(&xs, b)
+    var g = Grid(rows: List[List[i64]].new())
+    deep(&g, 0)
+}
+";
+    let text = check_unproven("calls", src, &["--unproven"]);
+    let lines: Vec<&str> = text.lines().collect();
+    let expected = [
+        (3, "call: cannot prove `i < xs.len()`"),
+        (4, "call: cannot prove `j < xs.len()`"),
+        (6, "call: cannot prove `i < b.len()`"),
+        (8, "call: cannot prove `0 < g.rows[i].len()`  (the lengths of elements are not followed)"),
+    ];
+    assert_eq!(lines.len(), expected.len() + 1, "{text}");
+    for ((line, what), l) in expected.iter().zip(&lines) {
+        assert!(l.contains(&format!("main.ks:{line}:")) && l.ends_with(what), "line {line}, {what} is not in:\n{text}");
+    }
+    assert_eq!(lines.last(), Some(&"runtime checks left: 4, and 1 with `checked`"));
+}
+
+#[test]
+fn accesses_that_cannot_run_and_lanes_that_are_off_are_proven() {
+    let src = "\
+fn end(text: Slice[u8]) -> u32 {
+    var at = 0usize
+    for i in 0u32..5u32 {
+        while at < text.len() { at += 1usize }
+        if at == text.len() || text[at] != 46u8 { return 1u32 }
+        at += 1usize
+    }
+    0u32
+}
+fn lanes(xs: List[f64], out: SliceMut[f64]) {
+    if out.len() != xs.len() { return }
+    vector for i in 0..xs.len() {
+        var v = 0.0
+        if xs[i] > 1.0 { v = xs[i] * 3.0 + out[i] }
+        out[i] = v
+    }
+}
+fn main() {
+    let _ = end(List[u8].filled(9, 1u8).as_slice())
+    var out = List[f64].filled(9, 1.0)
+    lanes(List[f64].filled(9, 2.0), out.as_slice_mut())
+}
+";
+    assert_eq!(check_unproven("dead", src, &["--unproven"]), "runtime checks left: 0\n");
+}
+
+#[test]
+fn a_masked_load_does_not_prove_too_much() {
+    let src = "\
+fn lanes(xs: List[f64], out: SliceMut[f64]) {
+    if out.len() != xs.len() { return }
+    vector for i in 0..xs.len() {
+        var v = 0.0
+        if xs[i] > 1.0 { v = xs[i + 1] }
+        out[i] = v
+    }
+}
+fn main() {
+    var out = List[f64].filled(9, 1.0)
+    lanes(List[f64].filled(9, 0.0), out.as_slice_mut())
+}
+";
+    let text = check_unproven("masked", src, &["--unproven"]);
+    assert!(text.ends_with("runtime checks left: 2\n") && text.lines().take(2).all(|l| l.contains(":5:")), "{text}");
 }

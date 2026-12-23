@@ -60,7 +60,7 @@ impl Bytes {
         self.data.get(idx)
     }
 
-    pub fn set(inout self, idx: usize, b: u8) {
+    pub fn set(inout self, idx: usize, b: u8) requires idx < self.len() {
         self.data.set(idx, b)
     }
 
@@ -84,8 +84,8 @@ impl Bytes {
 impl Index for Bytes {
     type Idx = usize
     type Output = u8
-    fn index(self, idx: usize) -> u8 {
-        self.data[checked idx]
+    fn index(self, idx: usize) -> u8 requires idx < self.len() {
+        self.data[idx]
     }
 }
 

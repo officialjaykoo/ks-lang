@@ -349,20 +349,28 @@ pub struct HirModule {
     pub reference_checks: Vec<HirReferenceCheck>,
     /// `@multiversion(...)` functions lowered with runtime CPU dispatch when baseline lacks targets.
     pub multiversion_fns: Vec<HirMultiversion>,
-    /// Instances of `len` on `List`, `Slice` and `SliceMut`.
-    pub len_fns: HashSet<usize>,
+    /// Instances of `len` in std, and what they return.
+    pub len_fns: HashMap<usize, LenFn>,
     /// Other functions of `List` with a length that follows from the arguments.
     pub len_effects: HashMap<usize, LenEffect>,
     /// Functions that std keeps out of line.
     pub noinline_fns: HashSet<usize>,
-    /// The indices and bounds of ranges with `checked` in front: the module as in `HirFn::mod_idx`,
+    /// The indices, bounds of ranges and arguments with `checked` in front: the module as in `HirFn::mod_idx`,
     /// and where the expression behind the mark is.
     pub checked: HashSet<(Option<usize>, Span)>,
     /// What each function asks of its callers.
     pub requires: HashMap<usize, Vec<HirRequires>>,
 }
 
-/// What a function of `List` says about lengths.
+/// The number that a `len` method returns: a `usize` in its receiver, or the length of a list there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LenFn {
+    /// The way from the receiver to it.
+    pub fields: Vec<usize>,
+    pub is_len: bool,
+}
+
+/// What a function of `List` or `Bytes` says about lengths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LenEffect {
     /// The result is as long as the list, which stays as it is.
@@ -373,6 +381,8 @@ pub enum LenEffect {
     Filled,
     /// The list gets one more element.
     Push,
+    /// The list stays as long as it is.
+    Keep,
     /// The list is empty afterwards.
     Clear,
 }
@@ -385,11 +395,42 @@ pub struct HirRequires {
     pub facts: Vec<HirFact>,
 }
 
+impl HirRequires {
+    /// True if it asks something of the parameter itself, not only of something in it.
+    pub fn is_about(&self, param: usize) -> bool {
+        let is_it = |t: &HirTerm| t.param == param && t.fields.is_empty() && !t.is_len;
+        self.facts.iter().any(|f| f.terms.iter().any(|(t, _)| is_it(t)))
+    }
+}
+
 /// The sum of `factor * term` is at most `max`, without overflow. No factor is zero.
 #[derive(Debug, Clone)]
 pub struct HirFact {
     pub terms: Vec<(HirTerm, i64)>,
     pub max: i128,
+}
+
+impl HirFact {
+    /// `a - b <= max` as the terms `a` and `b`, if one comparison without arithmetic can check it.
+    pub fn comparison(&self) -> Option<(Option<&HirTerm>, Option<&HirTerm>)> {
+        let one = |factor: i64| {
+            let mut all = self.terms.iter().filter(move |(_, f)| f.signum() == factor);
+            match (all.next(), all.next()) {
+                (None, _) => Some(None),
+                (Some((t, f)), None) if *f == factor => Some(Some(t)),
+                _ => None,
+            }
+        };
+        let (a, b) = (one(1)?, one(-1)?);
+        let largest = i128::from(u64::MAX);
+        let fits = match (a, b) {
+            (Some(_), Some(_)) => (-1..=0).contains(&self.max),
+            (Some(_), None) => (0..=largest).contains(&self.max),
+            (None, Some(_)) => (-largest..=0).contains(&self.max),
+            (None, None) => false,
+        };
+        fits.then_some((a, b))
+    }
 }
 
 /// A `usize` in a parameter, or the length of a list or slice there.

@@ -101,18 +101,12 @@ impl[T] Deque[T] {
         Some(__ptr_read[T](self.ptr, self.slot(self.len)))
     }
 
-    // Value `i` from the front, in place. Aborts if there is none.
-    pub fn value(self, i: usize) -> let T {
-        if i >= self.len {
-            __abort()
-        }
+    // Value `i` from the front, in place.
+    pub fn value(self, i: usize) -> let T requires i < self.len() {
         __place_at[T](self.ptr, self.slot(i))
     }
 
-    pub fn value_mut(inout self, i: usize) -> inout T {
-        if i >= self.len {
-            __abort()
-        }
+    pub fn value_mut(inout self, i: usize) -> inout T requires i < self.len() {
         __place_at[T](self.ptr, self.slot(i))
     }
 
@@ -154,10 +148,7 @@ impl[T] Deque[T] {
 impl[T] Index for Deque[T] {
     type Idx = usize
     type Output = __Lent[T]
-    fn index(self, idx: usize) -> __Lent[T] {
-        if idx >= self.len {
-            __abort()
-        }
+    fn index(self, idx: usize) -> __Lent[T] requires idx < self.len() {
         __lend[T](self.ptr, self.slot(idx))
     }
 }

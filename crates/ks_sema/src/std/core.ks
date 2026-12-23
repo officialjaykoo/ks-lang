@@ -518,21 +518,13 @@ impl[T] SliceMut[T] {
     }
 
     /// The elements before `mid` and the rest, as two views that can be written at the same time.
-    /// Aborts if `mid` is greater than the length.
-    pub fn split_at_mut(self, mid: usize) -> (SliceMut[T], SliceMut[T]) {
+    pub fn split_at_mut(self, mid: usize) -> (SliceMut[T], SliceMut[T]) requires mid <= self.len() {
         let n = __slice_mut_len[T](self)
-        if mid > n {
-            __abort()
-        }
         let p = __slice_mut_raw_ptr[T](self)
         (__slice_mut_from_raw[T](p, mid), __slice_mut_from_raw[T](__ptr_offset[T](p, mid), n - mid))
     }
 
-    pub fn swap(inout self, i: usize, j: usize) {
-        let n = __slice_mut_len[T](self)
-        if i >= n || j >= n {
-            __abort()
-        }
+    pub fn swap(inout self, i: usize, j: usize) requires i < self.len() && j < self.len() {
         if i == j {
             return
         }

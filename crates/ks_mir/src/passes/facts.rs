@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use ks_sema::{Builtin, HirFact, LenEffect, Ty, TyTables};
+use ks_sema::{Builtin, HirFact, LangItem, LenEffect, Ty, TyTables};
 use ks_syntax::{BinOp, ParamConv, UnaryOp};
 
 use super::bounds::{goal, has_len, range_goals, Prover};
@@ -539,19 +539,21 @@ impl<'a> Locals<'a> {
         }
     }
 
-    /// The list or slice whose length this call returns.
-    fn len_of(&self, callee: &MirCallee, args: &[MirArg]) -> Option<Container> {
-        let is_len = match callee {
-            MirCallee::Fn(f) => self.cx.len_fns.contains(f),
-            MirCallee::Builtin(b) => matches!(b, Builtin::SliceLen(_) | Builtin::SliceMutLen(_)),
-            _ => false,
+    /// The length, or the field with one, that this call returns.
+    fn len_of(&self, callee: &MirCallee, args: &[MirArg]) -> Option<Term> {
+        let (fields, is_len) = match callee {
+            MirCallee::Fn(f) => self.cx.len_fns.get(f).map(|len| (len.fields.as_slice(), len.is_len))?,
+            MirCallee::Builtin(Builtin::SliceLen(_) | Builtin::SliceMutLen(_)) => (&[][..], true),
+            _ => return None,
         };
-        match args {
-            [MirArg::Inout(p) | MirArg::Operand(Operand::Copy(p) | Operand::Move(p))] if is_len => {
-                container(p.local, &p.projection)
-            }
-            _ => None,
+        let [MirArg::Inout(p) | MirArg::Operand(Operand::Copy(p) | Operand::Move(p))] = args else { return None };
+        let mut p = p.clone();
+        p.projection.extend(fields.iter().map(|f| PlaceElem::Field(*f)));
+        if is_len {
+            return container(p.local, &p.projection).map(Term::Len);
         }
+        p.ty = Ty::Usize;
+        self.field(&p)
     }
 
     fn effect(&self, callee: &MirCallee) -> Option<LenEffect> {
@@ -567,8 +569,14 @@ impl<'a> Locals<'a> {
         };
         // A view changes neither the list nor its length.
         if self.len_of(callee, args).is_none() && self.effect(callee) != Some(LenEffect::View) {
-            for a in args {
-                if let MirArg::Inout(p) = a {
+            for (i, a) in args.iter().enumerate() {
+                let MirArg::Inout(p) = a else { continue };
+                if i == 0 && self.effect(callee) == Some(LenEffect::Keep) {
+                    let mut element = p.clone();
+                    element.projection.push(PlaceElem::Index(RETURN_PLACE));
+                    element.ty = Ty::Unit;
+                    self.write(&element, 0, out);
+                } else {
                     self.write(p, 0, out);
                 }
             }
@@ -956,6 +964,10 @@ impl<'a> Facts<'a> {
                     }
                     continue;
                 }
+                if let (true, Rvalue::BinaryOp { lhs, rhs, .. }) = (body.call_checks.contains_key(&dst.local), rv) {
+                    mark(&mut self.used, lhs);
+                    mark(&mut self.used, rhs);
+                }
                 let is_used = |op: &Operand, used: &[bool]| whole_local(op).is_some_and(|l| used[l.0 as usize]);
                 match rv {
                     Rvalue::BinaryOp { op, lhs, rhs, .. } if self.used[d] && is_arithmetic(*op) => {
@@ -971,6 +983,11 @@ impl<'a> Facts<'a> {
                     }
                     Rvalue::UnaryOp { op: UnaryOp::Neg, operand, .. } if self.used[d] && dst.ty == Ty::I64 => {
                         mark(&mut self.used, operand);
+                    }
+                    Rvalue::Select { cond, on_true, on_false } if self.used[d] => {
+                        mark(&mut self.flags, cond);
+                        mark(&mut self.used, on_true);
+                        mark(&mut self.used, on_false);
                     }
                     // Loops over `i64` count for an index through a cast.
                     Rvalue::Cast { operand, .. }
@@ -1049,8 +1066,8 @@ impl<'a> Facts<'a> {
                 }
             }
             if let Some(TerminatorKind::Call { callee, args, destination, .. }) = b.terminator.as_ref().map(|t| &t.kind) {
-                if let (Some(d), Some(c)) = (destination, self.locals.len_of(callee, args)) {
-                    from.insert(d.local, self.len(c).into_iter().collect());
+                if let (Some(d), Some(len)) = (destination, self.locals.len_of(callee, args)) {
+                    from.insert(d.local, Some(len).filter(|t| self.follows(t)).into_iter().collect());
                 }
                 if let (Some(LenEffect::Push), Some(MirArg::Inout(p))) = (self.locals.effect(callee), args.first()) {
                     grown.extend(self.place_len(p).and_then(|(len, _)| len));
@@ -1071,7 +1088,8 @@ impl<'a> Facts<'a> {
         let varies = |t: &Term| t.as_local().is_some_and(|id| self.varies[id.0 as usize]);
         let mut pairs = Vec::new();
         for (a, b) in compared {
-            let (a, b) = (origins(a), origins(b));
+            // Both the names in the condition and what they stand for: the loop may know either.
+            let (a, b) = ([origins(a.clone()), a].concat(), [origins(b.clone()), b].concat());
             for (x, y) in a.iter().flat_map(|x| b.iter().map(move |y| (x, y))) {
                 pairs.extend([(x, y), (y, x)].into_iter().filter(|(x, _)| varies(x)).map(|(x, y)| (x.clone(), y.clone())));
             }
@@ -1290,13 +1308,20 @@ impl<'a> Facts<'a> {
                 dst.into_iter().for_each(|d| set[b].insert(d));
             }
             if let Some(t) = &block.terminator {
+                let dst = match &t.kind {
+                    TerminatorKind::Call { destination: Some(p), .. } if p.projection.is_empty() => Some(p.local),
+                    _ => None,
+                };
+                let mut own = 0;
                 t.kind.each_place(&mut |p| {
                     p.each_local(&mut |id| {
-                        if tracked(id) && !set[b].contains(id) {
+                        own += usize::from(Some(id) == dst);
+                        if (Some(id) != dst || own > 1) && tracked(id) && !set[b].contains(id) {
                             read[b].insert(id);
                         }
                     });
                 });
+                dst.into_iter().for_each(|d| set[b].insert(d));
             }
             always.iter().for_each(|id| read[b].insert(*id));
         }
@@ -1534,6 +1559,12 @@ impl<'a> Facts<'a> {
                 Rvalue::ContainerLen(p) => {
                     container(p.local, &p.projection).and_then(|c| self.len(c)).map(|t| (Some(t), 0))
                 }
+                // If the condition is known, it is one of the two.
+                Rvalue::Select { cond, on_true, on_false } => {
+                    let never = |value: bool| whole_local(cond).is_some_and(|flag| self.never(flag, value, state));
+                    let value = if never(true) { Some(on_false) } else { never(false).then_some(on_true) };
+                    value.filter(|op| !same(op)).and_then(|op| self.number(op))
+                }
                 Rvalue::BinaryOp { lhs, rhs, .. } if same(lhs) || same(rhs) => None,
                 Rvalue::BinaryOp { op, lhs, rhs, .. } => {
                     self.computed(&x, *op, lhs, rhs, block, state);
@@ -1677,6 +1708,12 @@ impl<'a> Facts<'a> {
 
     pub fn place_len(&self, p: &Place) -> Option<Sum> {
         match &p.ty {
+            // The list in it.
+            Ty::Struct(id) if self.locals.cx.tables.structs[*id].lang == Some(LangItem::Bytes) => {
+                let mut list = container(p.local, &p.projection)?;
+                list.fields.push(0);
+                Some((Some(self.len(list)?), 0))
+            }
             Ty::Array { len, .. } => Some((None, *len as i128)),
             ty if has_len(ty, self.locals.cx.tables) => {
                 Some((Some(self.len(container(p.local, &p.projection)?)?), 0))
@@ -1760,7 +1797,19 @@ impl<'a> Facts<'a> {
         next
     }
 
-    fn prove(&self, goal: &Fact, state: &State) -> Option<Vec<Step>> {
+    /// What holds if the condition `s` is true, for the ones that `CallCheck` is about.
+    pub fn compared(&self, s: &StatementKind) -> Option<Fact> {
+        let StatementKind::Assign(_, Rvalue::BinaryOp { op, lhs, rhs, .. }) = s else { return None };
+        let (a, b) = (self.number(lhs)?, self.number(rhs)?);
+        match op {
+            BinOp::Lt => Some(at_most(&a, &b, -1)),
+            BinOp::Le => Some(at_most(&a, &b, 0)),
+            BinOp::Ge => Some(at_most(&b, &a, 0)),
+            _ => None,
+        }
+    }
+
+    pub fn prove(&self, goal: &Fact, state: &State) -> Option<Vec<Step>> {
         if goal.terms.is_empty() {
             return (goal.max >= 0).then(Vec::new);
         }
@@ -1893,6 +1942,13 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// True if `flag` cannot be `value`: that would say something that is known to be wrong.
+    fn never(&self, flag: LocalId, value: bool, state: &State) -> bool {
+        let said = state.when.iter().filter(|((f, v, _), _)| *f == flag && *v == value);
+        let opposite = |(terms, max): (&Terms, i128)| Fact::new(terms.iter().map(|(t, factor)| (t.clone(), -factor)), -max - 1);
+        said.map(|((.., terms), (max, _))| opposite((terms, *max))).any(|fact| self.prove(&fact, state).is_some())
+    }
+
     /// What `flag = rv` says about other values.
     fn flag(&self, flag: LocalId, rv: &Rvalue, block: usize, state: &mut State) {
         let learn = |value: bool, fact: Fact, source: Because, state: &mut State| {
@@ -2005,7 +2061,7 @@ impl<'a> Facts<'a> {
                 _ => return,
             },
             LenEffect::Clear => (first, Some((None, 0))),
-            LenEffect::Push => return,
+            LenEffect::Push | LenEffect::Keep => return,
         };
         if let (Some(len), Some(now)) = (len, now) {
             self.learn_equal(&len, &now, block, state);
@@ -2045,7 +2101,7 @@ impl<'a> Facts<'a> {
             if let Some(d) = destination
                 && d.projection.is_empty()
                 && let Some(x) = self.local(d.local)
-                && let Some(len) = self.locals.len_of(callee, args).and_then(|c| self.len(c))
+                && let Some(len) = self.locals.len_of(callee, args).filter(|t| self.follows(t))
             {
                 self.learn_equal(&(Some(x), 0), &(Some(len), 0), block, &mut state);
             }

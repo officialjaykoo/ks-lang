@@ -103,18 +103,12 @@ impl[T] List[T] {
         Some(__ptr_read[T](self.ptr, self.len))
     }
 
-    pub fn set(inout self, idx: usize, move val: T) {
-        if idx >= self.len {
-            __abort()
-        }
+    pub fn set(inout self, idx: usize, move val: T) requires idx < self.len() {
         __ptr_drop_in_place[T](self.ptr, idx)
         __ptr_write[T](self.ptr, idx, move val)
     }
 
-    pub fn insert(inout self, idx: usize, move val: T) {
-        if idx > self.len {
-            __abort()
-        }
+    pub fn insert(inout self, idx: usize, move val: T) requires idx <= self.len() {
         if self.len == self.cap {
             self.reserve(1usize)
         }
@@ -128,10 +122,7 @@ impl[T] List[T] {
         self.len += 1usize
     }
 
-    pub fn remove(inout self, idx: usize) -> T {
-        if idx >= self.len {
-            __abort()
-        }
+    pub fn remove(inout self, idx: usize) -> T requires idx < self.len() {
         let val = __ptr_read[T](self.ptr, idx)
         let tail_len = self.len - idx - 1usize
         if tail_len > 0usize {
@@ -143,10 +134,7 @@ impl[T] List[T] {
         val
     }
 
-    pub fn swap_remove(inout self, idx: usize) -> T {
-        if idx >= self.len {
-            __abort()
-        }
+    pub fn swap_remove(inout self, idx: usize) -> T requires idx < self.len() {
         let last_idx = self.len - 1usize
         let val = __ptr_read[T](self.ptr, idx)
         if idx != last_idx {
@@ -157,10 +145,7 @@ impl[T] List[T] {
         val
     }
 
-    pub fn swap(inout self, i: usize, j: usize) {
-        if i >= self.len || j >= self.len {
-            __abort()
-        }
+    pub fn swap(inout self, i: usize, j: usize) requires i < self.len() && j < self.len() {
         if i == j {
             return
         }
@@ -203,11 +188,12 @@ impl[T] List[T] {
     }
 
     pub fn reverse(inout self) {
-        if self.len <= 1usize {
+        let n = self.len()
+        if n <= 1usize {
             return
         }
         var lo: usize = 0usize
-        var hi = self.len - 1usize
+        var hi = n - 1usize
         while lo < hi {
             self.swap(lo, hi)
             lo += 1usize
@@ -278,10 +264,7 @@ impl[T: Copyable] List[T] {
 impl[T] Index for List[T] {
     type Idx = usize
     type Output = __Lent[T]
-    fn index(self, idx: usize) -> __Lent[T] {
-        if idx >= self.len {
-            __abort()
-        }
+    fn index(self, idx: usize) -> __Lent[T] requires idx < self.len() {
         __lend[T](self.ptr, idx)
     }
 }
