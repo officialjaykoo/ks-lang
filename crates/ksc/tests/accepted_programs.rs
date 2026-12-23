@@ -4374,3 +4374,111 @@ fn main() {
 }
 "##);
 }
+
+/// `requires` is a fact in the function and a goal at each call; `checked` marks an index.
+#[test]
+fn calls_prove_what_functions_require() {
+    check_cases(r##"
+=== facts in the body, goals at the calls | 3 1,1 1 2,0,3,5
+type Grid { w: usize, h: usize, cells: List[i64] }
+impl Grid {
+    fn at(self, x: usize, y: usize) -> i64
+        requires x < self.w && y < self.h && self.cells.len() >= 1
+    {
+        self.cells[checked y * self.w + x]
+    }
+}
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn two(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { at(xs, i) + at(xs, i + 1) }
+fn first[T: Copyable](xs: List[T]) -> T requires xs.len() != 0 { xs[0].copy() }
+fn main() {
+    let io = BlockingIo.new()
+    let requires = 5
+    let checked: usize = 1
+    var xs = List[i64].new()
+    for i in 0..5 { xs.push(i) }
+    if xs.len() > 2 {
+        io.println(f"{two(xs, 1)} {xs[checked]}")
+        io.println(f"{xs[checked checked]} {xs[checked..][checked 0]} {xs[checked ..2].len()}")
+    }
+    if xs.len() > 0 { io.println(f"{first(xs)}") }
+    let g = Grid(w: 2, h: 2, cells: move xs)
+    if g.w > 1 && g.h > 1 && g.cells.len() > 0 { io.println(f"{g.at(1, 1)}") }
+    io.println(f"{requires}")
+}
+=== in a loop, a closure and a parallel loop | 3,1
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn main() {
+    let io = BlockingIo.new()
+    let xs = List[i64].filled(3, 1)
+    var s: i64 = 0
+    for i in 0..xs.len() { s += at(xs, i) }
+    io.println(f"{s}")
+    let get = fn(ys: List[i64], i: usize) { if i < ys.len() { at(ys, i) } else { 0 } }
+    par for i in 0..xs.len() { if i < xs.len() { let _ = at(xs, i) } }
+    io.println(f"{get(xs, 2)}")
+}
+=== a parallel loop does not know what holds around it | E0046
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn main() {
+    let xs = List[i64].filled(3, 1)
+    par for i in 0..xs.len() { let _ = at(xs, i) }
+}
+=== a call that may be out of range | E0046
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn get(xs: List[i64], i: usize) -> i64 { if i <= xs.len() { at(xs, i) } else { 0 } }
+fn main() { let _ = get(List[i64].filled(3, 1), 1) }
+=== the list changed before the call | E0046
+fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn get(inout xs: List[i64], i: usize) -> i64 {
+    if i >= xs.len() { return 0 }
+    let _ = xs.pop()
+    at(xs, i)
+}
+fn main() {
+    var xs = List[i64].filled(3, 1)
+    let _ = get(&xs, 1)
+}
+=== the sum in a condition does not wrap, the one in a call may | E0046
+fn less(a: usize, b: usize) requires a + 1 <= b {}
+fn test(a: usize, b: usize) { if a + 1 <= b { less(a, b) } }
+fn main() { test(1, 2) }
+=== the caller has to require it too | E0046
+fn half(n: usize) -> usize requires n >= 2 { n / 2 }
+fn quarter(n: usize) -> usize requires n >= 3 { half(half(n)) }
+fn main() { let _ = quarter(8) }
+=== signed numbers | E0047
+fn f(i: i64) requires i > 0 {}
+fn main() { f(1) }
+=== a product of variables | E0047
+fn f(i: usize, j: usize) requires i * j > 0 {}
+fn main() { f(1, 1) }
+=== one of two conditions | E0047
+fn f(i: usize) requires i > 3 || i == 0 {}
+fn main() { f(0) }
+=== not a condition | E0006
+fn f(i: usize) requires i {}
+fn main() { f(1) }
+=== no one calls `main` | E0047
+fn main() requires 1 < 2 {}
+=== a trait does not say it | E0047
+trait Get { fn get(self, i: usize) -> i64 }
+type A { n: i64 }
+impl Get for A { fn get(self, i: usize) -> i64 requires i > 0 { self.n } }
+fn main() {}
+=== a function value hides it | E0047
+fn f(i: usize) requires i > 0 {}
+fn main() { let g = f }
+=== `checked` on a map | E0047
+fn main() {
+    var m = Map[usize, i64].new()
+    m.insert(1, 2)
+    let _ = m[checked 1]
+}
+=== `checked` keeps the check | trap
+fn main() {
+    let xs = List[i64].new()
+    BlockingIo.new().println(f"{xs[checked 0]}")
+}
+"##);
+}

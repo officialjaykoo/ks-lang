@@ -146,6 +146,7 @@ impl fmt::Display for Step {
             Source::Branch(b) => write!(f, "branch in bb{}", b.0),
             Source::Assert(b) => write!(f, "assert in bb{}", b.0),
             Source::Assign(b) => write!(f, "assignment in bb{}", b.0),
+            Source::Requires => f.write_str("requires"),
             Source::Constant => f.write_str("constant"),
             Source::NonNegative => f.write_str("usize"),
             Source::Nest(n) => write!(f, "nest {n}"),

@@ -43,7 +43,7 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
     if !errors.is_empty() {
         return Err(errors);
     }
-    let cx = Cx { tables: module.tables(), len_fns: &module.len_fns };
+    let cx = Cx { tables: module.tables(), len_fns: &module.len_fns, requires: &module.requires };
     let lists = alias::exclusive_lists(&module.functions, cx.tables);
     let written = alias::written_params(&module.functions, cx.tables);
     for ((f, lists), written) in module.functions.iter().zip(lists).zip(&written) {

@@ -49,3 +49,5 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0043](E0043.md) | `Mutex` or `RwLock` locked during an `Io` call |
 | [E0044](E0044.md) | `Io` used in `drop` |
 | [E0045](E0045.md) | `Io` kept in a `Box[fn]` |
+| [E0046](E0046.md) | Condition not proven |
+| [E0047](E0047.md) | Invalid `requires` or `checked` |

@@ -96,6 +96,10 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), ModuleErr
         }
         let never = ret_ty == Ty::Never;
         let ret_ty = if never { Ty::Unit } else { ret_ty };
+        if let Some(cond) = task.body.block().requires() {
+            let requires = checker.check_requires(cond, &hir_params).map_err(|e| to_mod_err(task_mod, e))?;
+            checker.mono.requires.insert(task.fn_id, requires);
+        }
         let body = checker
             .check_block(task.body.block(), Some(&ret_ty))
             .map_err(|e| to_mod_err(task_mod, e))?;

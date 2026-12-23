@@ -5,6 +5,17 @@ use crate::lexer::TokenKind;
 
 use super::{ParseError, Parser};
 
+/// A `requires` that some caller could not know about.
+fn no_caller(message: &str, span: Span) -> ParseError {
+    ParseError {
+        code: "E0047",
+        message: message.into(),
+        hint: Some("check the condition in the body with `if` or `assert`".into()),
+        span,
+        fixes: Vec::new(),
+    }
+}
+
 impl Parser {
     pub(super) fn parse_item(&mut self) -> Result<Item, ParseError> {
         let start = self.peek().span;
@@ -214,6 +225,15 @@ impl Parser {
                 });
             }
         };
+        if let ItemKind::Fn(f) = &kind
+            && let Some(cond) = f.requires()
+        {
+            let caller = ["export", "test", "reference"].into_iter().find(|name| attrs.iter().any(|a| a.name == *name));
+            let caller = caller.map(|name| format!("`@{name}` function")).or((f.name == "main").then(|| "`main`".into()));
+            if let Some(f) = caller {
+                return Err(no_caller(&format!("{f} cannot have `requires`: it is called from outside the program"), cond.span));
+            }
+        }
         Ok(Item {
             attrs,
             is_pub,
@@ -439,8 +459,13 @@ impl Parser {
         } else {
             None
         };
-        let body = self.parse_block()?;
+        let requires = self.parse_requires()?;
+        let mut body = self.parse_block()?;
         let span = start.merge(body.span);
+        if let Some(cond) = requires {
+            let span = cond.span;
+            body.stmts.insert(0, Stmt { kind: StmtKind::Requires(cond), span });
+        }
         Ok(FnDef {
             is_unsafe,
             is_relaxed: false,
@@ -453,6 +478,22 @@ impl Parser {
             body,
             span,
         })
+    }
+
+    /// `requires <condition>` before the body of a function. `requires` is a name anywhere else.
+    fn parse_requires(&mut self) -> Result<Option<Expr>, ParseError> {
+        let mut at = 0;
+        while matches!(self.peek_at(at).kind, TokenKind::Nl) {
+            at += 1;
+        }
+        if !matches!(&self.peek_at(at).kind, TokenKind::Ident(s) if s == "requires") {
+            return Ok(None);
+        }
+        self.skip_newlines();
+        self.bump();
+        let cond = self.parse_expr()?;
+        self.skip_newlines();
+        Ok(Some(cond))
     }
 
     pub(super) fn parse_enum_def(&mut self) -> Result<EnumDef, ParseError> {
@@ -597,6 +638,9 @@ impl Parser {
             } else {
                 None
             };
+            if let Some(cond) = self.parse_requires()? {
+                return Err(no_caller("a trait method cannot have `requires`", cond.span));
+            }
             let default_body = if matches!(self.peek().kind, TokenKind::LBrace) {
                 let b = self.parse_block()?;
                 m_end = b.span;
@@ -713,6 +757,9 @@ impl Parser {
             let is_pub = self.eat(&TokenKind::Pub);
             let is_unsafe = self.eat(&TokenKind::Unsafe);
             let mut def = self.parse_fn(true, is_unsafe)?;
+            if let (Some(_), Some(cond)) = (&trait_name, def.requires()) {
+                return Err(no_caller("a method of a trait cannot have `requires`: who calls it through the trait does not see it", cond.span));
+            }
             def.is_relaxed = m_relaxed;
             def.is_cold = m_cold;
             methods.push(ImplMethod { is_pub, def });

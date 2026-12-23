@@ -140,6 +140,8 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0043", "`Mutex` or `RwLock` locked during an `Io` call"),
     error_entry!("E0044", "`Io` used in `drop`"),
     error_entry!("E0045", "`Io` kept in a `Box[fn]`"),
+    error_entry!("E0046", "Condition not proven"),
+    error_entry!("E0047", "Invalid `requires` or `checked`"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

@@ -64,6 +64,13 @@ pub(super) fn resolve_reference_checks(
                 spec.attr_span,
             )));
         }
+        if let Some((_, _, ref_def)) = mono.fn_defs.get(&(ref_mod, ref_fn_name.clone()))
+            && ref_def.requires().is_some()
+        {
+            let mut e = err(format!("`@reference` target `{}` cannot have `requires`", spec.ref_name), spec.attr_span);
+            e.code = "E0047";
+            return Err(to_mod_err(e));
+        }
         let ref_fn_id = mono
             .instantiate_fn(ref_mod, &ref_fn_name, Vec::new(), spec.attr_span)
             .map_err(to_mod_err)?;

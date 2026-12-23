@@ -1085,7 +1085,7 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
         StmtKind::Loop { body } | StmtKind::Defer(body) | StmtKind::ErrDefer(body) => {
             collect_free_vars_block(body, bound, out);
         }
-        StmtKind::Expr(e) => collect_free_vars_expr(e, bound, out),
+        StmtKind::Expr(e) | StmtKind::Requires(e) => collect_free_vars_expr(e, bound, out),
     }
 }
 
@@ -1122,7 +1122,7 @@ fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Ve
                 out.push(n.clone());
             }
         }
-        ExprKind::Move(e) | ExprKind::Try(e) | ExprKind::Unary { expr: e, .. } => {
+        ExprKind::Move(e) | ExprKind::Try(e) | ExprKind::Unary { expr: e, .. } | ExprKind::Checked(e) => {
             collect_free_vars_expr(e, bound, out);
         }
         ExprKind::Return(Some(e)) => collect_free_vars_expr(e, bound, out),

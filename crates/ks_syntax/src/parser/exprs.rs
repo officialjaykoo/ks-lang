@@ -548,6 +548,20 @@ impl Parser {
         })
     }
 
+    /// `checked` in front of an index, which keeps the check at run time. Anywhere else, and where
+    /// nothing that it could mark comes next, it is a name.
+    fn eat_checked(&mut self) -> Option<Span> {
+        if !matches!(&self.peek().kind, TokenKind::Ident(s) if s == "checked") {
+            return None;
+        }
+        let next = &self.peek_at(1).kind;
+        let is_name = matches!(next, TokenKind::RBracket | TokenKind::Dot | TokenKind::DotDot | TokenKind::LBracket)
+            || Self::binop_prec(next).is_some();
+        // `checked ..end` marks the end of a range from the start.
+        let open_range = *next == TokenKind::DotDot && self.peek_at(2).kind != TokenKind::RBracket;
+        (!is_name || open_range).then(|| self.bump().span)
+    }
+
     fn binop_prec(kind: &TokenKind) -> Option<(u8, BinOp)> {
         Some(match kind {
             TokenKind::OrOr => (1, BinOp::Or),
@@ -737,52 +751,34 @@ impl Parser {
                     };
                 }
             } else if self.eat(&TokenKind::LBracket) {
-                if self.eat(&TokenKind::DotDot) {
-                    let end_expr = if matches!(self.peek().kind, TokenKind::RBracket) {
-                        None
-                    } else {
-                        Some(Box::new(self.parse_expr()?))
-                    };
-                    let end = self.expect(TokenKind::RBracket, "`]`")?;
-                    let span = expr.span.merge(end);
-                    expr = Expr {
-                        kind: ExprKind::Slice {
-                            base: Box::new(expr),
-                            start: None,
-                            end: end_expr,
-                        },
-                        span,
-                    };
-                } else {
-                    let first = self.parse_expr()?;
-                    if self.eat(&TokenKind::DotDot) {
-                        let end_expr = if matches!(self.peek().kind, TokenKind::RBracket) {
-                            None
-                        } else {
-                            Some(Box::new(self.parse_expr()?))
-                        };
-                        let end = self.expect(TokenKind::RBracket, "`]`")?;
-                        let span = expr.span.merge(end);
-                        expr = Expr {
-                            kind: ExprKind::Slice {
-                                base: Box::new(expr),
-                                start: Some(Box::new(first)),
-                                end: end_expr,
-                            },
-                            span,
-                        };
-                    } else {
-                        let end = self.expect(TokenKind::RBracket, "`]`")?;
-                        let span = expr.span.merge(end);
-                        expr = Expr {
-                            kind: ExprKind::Index {
-                                base: Box::new(expr),
-                                index: Box::new(first),
-                            },
-                            span,
-                        };
+                let checked = self.eat_checked();
+                let mark = |e: Expr| match checked {
+                    Some(span) => {
+                        let span = span.merge(e.span);
+                        Box::new(Expr { kind: ExprKind::Checked(Box::new(e)), span })
                     }
-                }
+                    None => Box::new(e),
+                };
+                let base = Box::new(expr);
+                let start = base.span;
+                let first = match self.peek().kind {
+                    TokenKind::DotDot => None,
+                    _ => Some(mark(self.parse_expr()?)),
+                };
+                let kind = if self.eat(&TokenKind::DotDot) {
+                    let end = match self.peek().kind {
+                        TokenKind::RBracket => None,
+                        // One mark is enough for both.
+                        _ if first.is_some() => Some(Box::new(self.parse_expr()?)),
+                        _ => Some(mark(self.parse_expr()?)),
+                    };
+                    ExprKind::Slice { base, start: first, end }
+                } else {
+                    let index = first.expect("no `..`, so an expression came first");
+                    ExprKind::Index { base, index }
+                };
+                let end = self.expect(TokenKind::RBracket, "`]`")?;
+                expr = Expr { kind, span: start.merge(end) };
             } else if matches!(
                 expr.kind,
                 ExprKind::Index { .. } | ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::CallValue { .. }

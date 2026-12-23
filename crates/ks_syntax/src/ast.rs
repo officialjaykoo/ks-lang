@@ -154,6 +154,13 @@ pub struct FnDef {
     pub span: Span,
 }
 
+impl FnDef {
+    /// The condition after `requires`.
+    pub fn requires(&self) -> Option<&Expr> {
+        self.body.requires()
+    }
+}
+
 /// The access a function that returns a place gives to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetPlace {
@@ -261,6 +268,16 @@ pub struct Block {
     pub span: Span,
 }
 
+impl Block {
+    /// The condition after `requires`, if this is the body of a function that has one.
+    pub fn requires(&self) -> Option<&Expr> {
+        match self.stmts.first()?.kind {
+            StmtKind::Requires(ref cond) => Some(cond),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Stmt {
     pub kind: StmtKind,
@@ -322,6 +339,9 @@ pub enum StmtKind {
     },
     Defer(Block),
     ErrDefer(Block),
+    /// What the function asks of its callers. Only the first statement of a function body, where
+    /// the parser puts the `requires` of its head. It never runs.
+    Requires(Expr),
     Expr(Expr),
 }
 
@@ -552,6 +572,8 @@ pub enum ExprKind {
         base: Box<Expr>,
         index: Box<Expr>,
     },
+    /// `checked` in front of an index or a range, only there: the check at run time is meant.
+    Checked(Box<Expr>),
     Slice {
         base: Box<Expr>,
         start: Option<Box<Expr>>,

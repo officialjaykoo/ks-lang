@@ -1,9 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use std::sync::Arc;
 use ks_sema::{
     Builtin, CastKind, HirClosure, HirEnum, HirExternFn, HirMultiversion,
-    HirReferenceCheck, HirStruct, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
+    HirReferenceCheck, HirRequires, HirStruct, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
 };
 use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
 
@@ -41,6 +41,8 @@ pub struct MirModule {
     pub multiversion_fns: Vec<HirMultiversion>,
     /// The functions that return the length of the list they are given.
     pub len_fns: HashSet<usize>,
+    /// What each function asks of its callers.
+    pub requires: HashMap<usize, Vec<HirRequires>>,
 }
 
 impl MirModule {
@@ -148,6 +150,8 @@ pub struct MirBody {
     pub exclusive_lists: Vec<ExclusiveList>,
     /// Why the accesses with `Why::Proof` are in bounds.
     pub proofs: Vec<Proof>,
+    /// Why the call at the end of a block has what its callee requires, one proof for each fact.
+    pub calls: Vec<(BasicBlockId, Vec<Proof>)>,
     /// The loop nests that check their largest indices before they start.
     pub nests: Vec<Nest>,
 }
@@ -587,6 +591,8 @@ impl Fact {
 pub enum Source {
     /// The condition at the end of this block went the way that leads to the access.
     Branch(BasicBlockId),
+    /// The function requires it.
+    Requires,
     /// The `assert` at the end of this block passed.
     Assert(BasicBlockId),
     /// A value or a length was assigned in this block.
@@ -616,21 +622,21 @@ pub struct Step {
     pub source: Source,
 }
 
-/// The steps add up to `goal`, or to more than it says. Each fact holds at the access.
+/// The steps add up to `goal`, or to more than it says. Each fact holds at the access or call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proof {
-    /// `index - len <= -1`
+    /// For an access `index - len <= -1`.
     pub goal: Fact,
     pub steps: Vec<Step>,
 }
 
 impl Proof {
-    /// True if it relies on arithmetic or on an index that passed its check. LLVM sees conditions,
+    /// True if it relies on arithmetic, on `requires` or on an index that passed its check. LLVM sees conditions,
     /// but does not follow these around a loop.
     pub fn is_deep(&self) -> bool {
         fn any(steps: &[Step]) -> bool {
             steps.iter().any(|s| match &s.source {
-                Source::Index(_) | Source::Computed(..) => true,
+                Source::Index(_) | Source::Computed(..) | Source::Requires => true,
                 Source::Sum(steps) => any(steps),
                 _ => false,
             })

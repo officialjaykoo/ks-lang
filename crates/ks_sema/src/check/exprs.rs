@@ -194,6 +194,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.check_tuple_index_expr(expr, base, *index, span)
             }
             ExprKind::Index { base, index } => self.check_index_expr(expr, base, index, expected, span),
+            // It says that a check is meant, and changes nothing else.
+            ExprKind::Checked(e) => self.check_expr(e, expected),
             ExprKind::Slice { base, start, end } => {
                 self.check_slice_expr(base, start.as_deref(), end.as_deref(), span)
             }
@@ -687,6 +689,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(Some(Expr { kind: ExprKind::Block(block), span: expr.span }))
     }
 
+    /// `checked` where the compiler has no check of its own.
+    pub(super) fn unused_checked(&self, base_ty: &Ty, span: Span) -> SemaError {
+        let mut e = err(format!("`checked` means nothing here: `{}` has its own indexing", self.show(base_ty)), span);
+        e.code = "E0047";
+        e.hint = Some("remove `checked`; it is for lists, arrays and slices".into());
+        e
+    }
+
     fn check_index_expr(
         &mut self,
         expr: &Expr,
@@ -719,6 +729,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_expr(&taken, expected);
         }
         if matches!(base_ty, Ty::Struct(_) | Ty::Enum(_)) {
+            if let ExprKind::Checked(_) = index.kind {
+                return Err(self.unused_checked(&base_ty, index.span));
+            }
             let trait_key = self.mono.lang_key(LangItem::Index);
             if let Some((fid, _)) = self.mono.instantiate_trait_method(
                 &trait_key,
@@ -814,6 +827,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let (_, _, def) = self.mono.fn_defs[&(fn_mod, fn_name.clone())];
             if def.generics.is_empty() {
                 self.check_not_program_start(fn_mod, &fn_name, span)?;
+                if def.requires().is_some() {
+                    let mut e = err(format!("`{fn_name}` has `requires`, so it cannot be a function value"), span);
+                    e.code = "E0047";
+                    e.hint = Some("call it in a closure that makes sure of the condition".into());
+                    return Err(e);
+                }
                 let fid = self.mono.instantiate_fn(fn_mod, &fn_name, Vec::new(), span)?;
                 if let Some(Ty::CFn {
                     params: exp_params,

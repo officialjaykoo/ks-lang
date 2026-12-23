@@ -19,6 +19,7 @@ mod places;
 mod prelude;
 mod reference;
 mod regions;
+mod requires;
 mod soa;
 mod stmts;
 mod traits;
@@ -423,5 +424,6 @@ fn check_modules_inner(
         multiversion_fns: mono.multiversion_fns,
         len_fns: mono.len_fns,
         noinline_fns: mono.noinline_fns,
+        requires: mono.requires,
     })
 }

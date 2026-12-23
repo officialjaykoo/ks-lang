@@ -17,7 +17,7 @@ pub use ks_sema::{
     HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, LangItem, MvTarget,
     RcAccessKind, SimdOp, Ty, TyTables,
 };
-pub use lower::{lower_and_verify, lower_fn, lower_module, MirLowerError};
+pub use lower::{lower_and_verify, lower_fn, lower_module, MirError, MirLowerError};
 pub use passes::alias::list_elems_reach;
 pub use pretty::{format_mir_body, format_mir_module};
 pub use verify::{verify_body, verify_module, VerifyError};
@@ -491,5 +491,28 @@ fn main() {}
         }
         let errors = verify_module(&mir).expect_err("a proof without its facts");
         assert!(errors.iter().all(|e| e.message.contains("does not hold here")), "{errors:?}");
+    }
+
+    #[test]
+    fn verifier_checks_what_calls_have_to_prove() {
+        let src = r#"
+fn at(xs: Slice[i64], i: usize) -> i64 requires i < xs.len() && xs.len() < 100 { xs[i] }
+fn get(xs: Slice[i64], i: usize) -> i64 {
+    if i < xs.len() && xs.len() < 50 { at(xs, i) } else { 0 }
+}
+fn main() {}
+"#;
+        let mir = lower_src(src);
+        assert!(dump(&mir, "at(").contains("by requires"), "{}", dump(&mir, "at("));
+        let get = mir.functions.iter().position(|f| f.name == "get").expect("present");
+        assert_eq!(mir.functions[get].body.calls.iter().map(|(_, p)| p.len()).collect::<Vec<_>>(), [2]);
+        let mut without = mir.clone();
+        without.functions[get].body.calls.clear();
+        let mut swapped = mir.clone();
+        swapped.functions[get].body.calls[0].1.reverse();
+        for (wrong, message) in [(without, "does not exist"), (swapped, "is about something else")] {
+            let errors = verify_module(&wrong).expect_err("a call without its proof");
+            assert!(errors.iter().all(|e| e.message.contains(message)), "{errors:?}");
+        }
     }
 }

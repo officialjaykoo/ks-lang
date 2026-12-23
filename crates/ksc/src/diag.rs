@@ -176,6 +176,17 @@ pub(crate) fn resolve_prelude_span(
     None
 }
 
+pub(crate) fn emit_mir_error(
+    error_format: ErrorFormat,
+    file_sources: &[(String, String)],
+    e: ks_mir::MirError,
+) -> String {
+    match e {
+        ks_mir::MirError::Program(e) => emit_module_error(error_format, file_sources, &e),
+        ks_mir::MirError::Internal(e) => e,
+    }
+}
+
 pub(crate) fn emit_module_error(
     error_format: ErrorFormat,
     file_sources: &[(String, String)],

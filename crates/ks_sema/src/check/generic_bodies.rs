@@ -149,6 +149,7 @@ pub(super) fn check_generic_bodies<'a>(
     for ids in [&mut mono.c_abi_fns, &mut mono.len_fns, &mut mono.noinline_fns] {
         ids.retain(|id| *id < functions);
     }
+    mono.requires.retain(|id, _| *id < functions);
     Ok(())
 }
 

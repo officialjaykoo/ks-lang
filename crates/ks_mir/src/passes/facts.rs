@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use ks_sema::{Builtin, Ty};
+use ks_sema::{Builtin, HirFact, Ty};
 use ks_syntax::{BinOp, UnaryOp};
 
 use super::bounds::{goal, Prover};
@@ -549,6 +549,8 @@ pub struct Facts<'a> {
     /// The locals that facts can mention, or that are a container with a length.
     tracked: Vec<bool>,
     entry: Vec<Option<State>>,
+    /// What holds when the function starts.
+    start: State,
 }
 
 impl<'a> Facts<'a> {
@@ -561,19 +563,75 @@ impl<'a> Facts<'a> {
             unnamed: body.locals.iter().map(|l| l.name.is_none()).collect(),
             tracked: Vec::new(),
             entry: vec![None; body.blocks.len()],
+            start: State::default(),
         };
         facts.find_used(body);
         let is_list = |i: usize| !matches!(body.locals[i].ty, Ty::Tuple(_)) && !facts.locals.is_scalar[i];
         facts.tracked = (0..body.locals.len()).map(|i| facts.used[i] || facts.flags[i] || is_list(i)).collect();
+        // A loop may come back to the first block.
+        if cfg.preds[0].is_empty() {
+            facts.start = facts.required(body);
+        }
         facts.solve(body, cfg);
         facts
+    }
+
+    /// What the function requires of its callers.
+    fn required(&self, body: &MirBody) -> State {
+        let param = |id: &LocalId| MirArg::Operand(Operand::Copy(Place::from_local(*id, self.decls[id.0 as usize].ty.clone())));
+        let params: Vec<MirArg> = body.params.iter().map(param).collect();
+        let mut state = State::default();
+        for fact in self.locals.cx.requires.get(&body.fn_id).into_iter().flatten().flat_map(|r| &r.facts) {
+            if let Some(fact) = self.about(fact, &params).filter(|f| !f.terms.is_empty()) {
+                state.learn(fact, Source::Requires);
+            }
+        }
+        state
+    }
+
+    /// `fact`, which is about parameters, for a call with `args`. `None` if it is about something
+    /// that cannot be followed.
+    pub fn about(&self, fact: &HirFact, args: &[MirArg]) -> Option<Fact> {
+        fact.terms.iter().try_fold(Fact::new([], fact.max), |sum, (term, factor)| {
+            let place = match &args[term.param] {
+                MirArg::Operand(op) if term.fields.is_empty() && !term.is_len => {
+                    let (t, number) = self.number(op)?;
+                    return Some(sum.plus(*factor, &Fact::new(t.map(|t| (t, 1)), -number)));
+                }
+                MirArg::Operand(Operand::Copy(p) | Operand::Move(p)) | MirArg::Inout(p) => p,
+                MirArg::Operand(Operand::Const(_)) => return None,
+            };
+            let mut place = place.clone();
+            place.projection.extend(term.fields.iter().map(|f| PlaceElem::Field(*f)));
+            let t = if term.is_len {
+                self.len(container(place.local, &place.projection)?)?
+            } else {
+                place.ty = Ty::Usize;
+                self.term(&place)?
+            };
+            Some(sum.plus(*factor, &Fact::new([(t, 1)], 0)))
+        })
     }
 
     fn find_used(&mut self, body: &MirBody) {
         for (_, m) in body.nests.iter().flat_map(|n| &n.largest) {
             self.used[m.0 as usize] = true;
         }
+        if self.locals.cx.requires.contains_key(&body.fn_id) {
+            body.params.iter().for_each(|p| self.used[p.0 as usize] = true);
+        }
         for b in &body.blocks {
+            if let Some(TerminatorKind::Call { callee: MirCallee::Fn(f), args, .. }) = b.terminator.as_ref().map(|t| &t.kind)
+                && self.locals.cx.requires.contains_key(f)
+            {
+                args.iter().for_each(|a| {
+                    if let MirArg::Operand(op) = a
+                        && let Some(id) = whole_local(op)
+                    {
+                        self.used[id.0 as usize] = true;
+                    }
+                });
+            }
             let mut index = |p: &mut Place| {
                 for e in &p.projection {
                     if let PlaceElem::Index(i) | PlaceElem::IndexUnchecked(i, _) = e {
@@ -730,10 +788,10 @@ impl<'a> Facts<'a> {
         let is_start = |b: usize| cfg.preds[b].iter().any(|&p| place[p] >= place[b]);
         let mut todo = vec![false; body.blocks.len()];
         todo[0] = true;
-        // The function starts in the first block, where nothing is known.
+        let start = self.start.clone();
         let entry = |b: usize, out: &[Vec<(usize, Rc<State>)>]| {
             if b == 0 {
-                return State::default();
+                return start.clone();
             }
             let edges = cfg.preds[b].iter().flat_map(|&p| &out[p]).filter(|(t, _)| *t == b);
             let mut edges: Vec<Rc<State>> = edges.map(|(_, s)| s.clone()).collect();

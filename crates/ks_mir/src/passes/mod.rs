@@ -15,9 +15,9 @@ pub mod soa;
 pub mod state_machine;
 pub mod versioning;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use ks_sema::TyTables;
+use ks_sema::{HirModule, HirRequires, TyTables};
 
 use crate::ir::MirBody;
 
@@ -27,6 +27,14 @@ pub struct Cx<'a> {
     pub tables: TyTables<'a>,
     /// See `MirModule::len_fns`.
     pub len_fns: &'a HashSet<usize>,
+    /// See `MirModule::requires`.
+    pub requires: &'a HashMap<usize, Vec<HirRequires>>,
+}
+
+impl<'a> Cx<'a> {
+    pub fn new(hir: &'a HirModule) -> Self {
+        Self { tables: hir.tables(), len_fns: &hir.len_fns, requires: &hir.requires }
+    }
 }
 
 /// Runs the MIR passes that look at one function on a freshly lowered `MirBody`. `loops`: its

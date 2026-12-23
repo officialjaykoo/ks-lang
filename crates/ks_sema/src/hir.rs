@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ks_syntax::{AssignOp, BinOp, FnMarks, ParamConv, Span, UnaryOp};
 
@@ -353,6 +353,33 @@ pub struct HirModule {
     pub len_fns: HashSet<usize>,
     /// Functions that std keeps out of line.
     pub noinline_fns: HashSet<usize>,
+    /// What each function asks of its callers.
+    pub requires: HashMap<usize, Vec<HirRequires>>,
+}
+
+/// One condition after `requires`. It holds if all of `facts` do.
+#[derive(Debug, Clone)]
+pub struct HirRequires {
+    /// As the program could write it.
+    pub text: String,
+    pub facts: Vec<HirFact>,
+}
+
+/// The sum of `factor * term` is at most `max`, without overflow. No factor is zero.
+#[derive(Debug, Clone)]
+pub struct HirFact {
+    pub terms: Vec<(HirTerm, i64)>,
+    pub max: i128,
+}
+
+/// A `usize` in a parameter, or the length of a list or slice there.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HirTerm {
+    /// Which parameter.
+    pub param: usize,
+    /// The way from the parameter to it.
+    pub fields: Vec<usize>,
+    pub is_len: bool,
 }
 
 impl HirModule {

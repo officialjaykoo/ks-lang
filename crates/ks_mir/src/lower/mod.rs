@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use ks_sema::{
-    Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirParam, HirStmt, LangItem, Ty,
+    Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirParam, HirStmt, LangItem, ModuleError, Ty,
 };
 use ks_syntax::{BinOp, ParamConv, Span};
 
@@ -31,11 +31,39 @@ impl fmt::Display for MirLowerError {
 
 impl std::error::Error for MirLowerError {}
 
-pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirLowerError> {
+/// Why a program has no MIR.
+#[derive(Debug, Clone)]
+pub enum MirError {
+    /// The program is wrong.
+    Program(ModuleError),
+    /// The compiler is.
+    Internal(String),
+}
+
+impl From<MirLowerError> for MirError {
+    fn from(e: MirLowerError) -> Self {
+        MirError::Internal(e.to_string())
+    }
+}
+
+fn unproven_call(hir: &HirModule, body: &MirBody, call: &bounds::Unproven<'_>) -> ModuleError {
+    ModuleError {
+        mod_idx: hir.functions[body.fn_id].mod_idx,
+        code: "E0046",
+        message: format!("cannot prove `{}`, which this call requires", call.requires.text),
+        hint: Some("make sure of it before the call with `if` or `assert`, or let this function require it too".into()),
+        span: call.span,
+        fixes: Vec::new(),
+    }
+}
+
+pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
     let mut bodies = (0..hir.functions.len()).map(|f| lower_fn(hir, f)).collect::<Result<Vec<MirBody>, _>>()?;
     crate::passes::par::spread_constant_captures(&mut bodies);
     for body in &mut bodies {
-        bounds::drop_checks(body, Cx { tables: hir.tables(), len_fns: &hir.len_fns });
+        if let Some(call) = bounds::drop_checks(body, Cx::new(hir)).into_iter().next() {
+            return Err(MirError::Program(unproven_call(hir, body, &call)));
+        }
     }
     let mut functions = Vec::with_capacity(hir.functions.len());
     for ((fn_id, f), body) in hir.functions.iter().enumerate().zip(bodies) {
@@ -87,14 +115,15 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirLowerError> {
         reference_checks: hir.reference_checks.clone(),
         multiversion_fns: hir.multiversion_fns.clone(),
         len_fns: hir.len_fns.clone(),
+        requires: hir.requires.clone(),
     })
 }
 
 /// `lower_module` and `verify_module`; the error lists what the verifier found.
-pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, String> {
-    let mir = lower_module(hir).map_err(|e| e.to_string())?;
+pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, MirError> {
+    let mir = lower_module(hir)?;
     crate::verify::verify_module(&mir).map_err(|errs| {
-        errs.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n")
+        MirError::Internal(errs.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
     })?;
     Ok(mir)
 }
@@ -107,7 +136,7 @@ pub fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<MirBody, MirLowerError>
     builder.lower_body(f)?;
     let loops = std::mem::take(&mut builder.for_loops);
     let mut body = builder.finish();
-    crate::passes::run_passes(&mut body, &loops, Cx { tables: hir.tables(), len_fns: &hir.len_fns });
+    crate::passes::run_passes(&mut body, &loops, Cx::new(hir));
     Ok(body)
 }
 
@@ -246,6 +275,7 @@ impl<'a> MirBuilder<'a> {
             blocks: self.blocks,
             exclusive_lists: Vec::new(),
             proofs: Vec::new(),
+            calls: Vec::new(),
             nests: Vec::new(),
         }
     }

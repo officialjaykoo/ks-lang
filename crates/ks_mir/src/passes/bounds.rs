@@ -4,7 +4,8 @@
 //! records them as a `Proof`. `check` is the other side: it adds up the steps of every proof and
 //! makes sure that each of them holds at the access. It knows nothing about how they were found.
 
-use ks_sema::Ty;
+use ks_sema::{HirRequires, Ty};
+use ks_syntax::Span;
 
 use super::cfg::Cfg;
 use super::facts::{container, whole_local, Change, Facts, State};
@@ -187,10 +188,75 @@ fn has_index(body: &MirBody, which: fn(&PlaceElem) -> bool) -> bool {
     found
 }
 
-/// Drops the checks that facts prove, and records the proofs.
-pub fn drop_checks(body: &mut MirBody, cx: Cx<'_>) {
-    if !has_index(body, |e| matches!(e, PlaceElem::Index(_))) {
-        return;
+/// A call whose callee requires something that no facts prove.
+pub struct Unproven<'a> {
+    pub requires: &'a HirRequires,
+    pub span: Span,
+}
+
+/// What the callee of `t` requires.
+fn required<'a>(t: &TerminatorKind, cx: Cx<'a>) -> Option<&'a [HirRequires]> {
+    match t {
+        TerminatorKind::Call { callee: MirCallee::Fn(f), .. } => Some(cx.requires.get(f)?),
+        _ => None,
+    }
+}
+
+fn has_required(body: &MirBody, cx: Cx<'_>) -> bool {
+    !cx.requires.is_empty() && body.blocks.iter().flat_map(|b| &b.terminator).any(|t| required(&t.kind, cx).is_some())
+}
+
+/// Calls `f` for each call that has to prove something, with its goals and what holds there. No
+/// goal if it is about something that cannot be followed.
+fn for_each_call<'a>(
+    body: &MirBody,
+    facts: &Facts<'_>,
+    cx: Cx<'a>,
+    f: &mut dyn FnMut(usize, Span, &'a HirRequires, Vec<Option<Fact>>, &State),
+) {
+    for (b, block) in body.blocks.iter().enumerate() {
+        let Some(t) = &block.terminator else { continue };
+        let (Some(requires), TerminatorKind::Call { args, .. }) = (required(&t.kind, cx), &t.kind) else {
+            continue;
+        };
+        let Some(mut state) = facts.at_entry(b) else { continue };
+        block.statements.iter().for_each(|s| facts.statement(b, &s.kind, &mut state));
+        for r in requires {
+            f(b, t.span, r, r.facts.iter().map(|fact| facts.about(fact, args)).collect(), &state);
+        }
+    }
+}
+
+/// Proves what the calls in `body` have to, and returns those where it cannot.
+fn prove_calls<'a>(body: &mut MirBody, facts: &Facts<'_>, cx: Cx<'a>) -> Vec<Unproven<'a>> {
+    let mut calls: Vec<(BasicBlockId, Vec<Proof>)> = Vec::new();
+    let mut unproven = Vec::new();
+    for_each_call(body, facts, cx, &mut |b, span, requires, goals, state| {
+        let prover = Prover { facts, state, extra: Vec::new() };
+        let prove = |goal: Option<Fact>| {
+            let goal = goal?;
+            Some(Proof { steps: prover.prove(&goal)?, goal })
+        };
+        let Some(proofs) = goals.into_iter().map(prove).collect::<Option<Vec<Proof>>>() else {
+            unproven.push(Unproven { requires, span });
+            return;
+        };
+        let block = BasicBlockId(b as u32);
+        match calls.last_mut() {
+            Some((last, all)) if *last == block => all.extend(proofs),
+            _ => calls.push((block, proofs)),
+        }
+    });
+    body.calls = calls;
+    unproven
+}
+
+/// Drops the checks that facts prove, and records the proofs. Returns the calls that lack what
+/// their callee requires.
+pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
+    let has_calls = has_required(body, cx);
+    if !has_calls && !has_index(body, |e| matches!(e, PlaceElem::Index(_))) {
+        return Vec::new();
     }
     let cfg = Cfg::new(body);
     let facts = Facts::new(body, &cfg, cx);
@@ -210,6 +276,7 @@ pub fn drop_checks(body: &mut MirBody, cx: Cx<'_>) {
             }));
         });
     }
+    let unproven = if has_calls { prove_calls(body, &facts, cx) } else { Vec::new() };
     let mut proofs = proofs.into_iter();
     for (b, block) in body.blocks.iter_mut().enumerate() {
         if facts.at_entry(b).is_none() {
@@ -228,6 +295,7 @@ pub fn drop_checks(body: &mut MirBody, cx: Cx<'_>) {
         block.statements.iter_mut().for_each(|s| s.kind.for_each_place(&mut visit));
         block.terminator.iter_mut().for_each(|t| t.kind.for_each_place(&mut visit));
     }
+    unproven
 }
 
 /// An access that is in bounds from here on: the container, the index, and the number of elements.
@@ -259,10 +327,43 @@ impl Seen {
     }
 }
 
-/// Accesses that are not checked although nothing shows that they are in bounds.
+/// Why `proof` does not show `goal` at a point with `state`. `at_nest`: whether a fact of a nest
+/// guard holds there.
+fn wrong(
+    proof: &Proof,
+    goal: Option<Fact>,
+    facts: &Facts<'_>,
+    state: &State,
+    at_nest: &dyn Fn(&Step) -> bool,
+) -> Option<String> {
+    if goal.is_none_or(|goal| goal != proof.goal) {
+        return Some("is about something else".into());
+    }
+    let sum = proof.steps.iter().fold(Fact::new([], 0), |sum, s| sum.plus(s.times, &s.fact));
+    if sum.terms != proof.goal.terms || sum.max > proof.goal.max || proof.steps.iter().any(|s| s.times < 1) {
+        return Some("has steps that do not add up".into());
+    }
+    let holds = |step: &&Step| match (&step.source, step.fact.terms.as_slice()) {
+        (Source::NonNegative, [(_, factor)]) => *factor < 0 && step.fact.max >= 0,
+        (Source::Largest, [(_, factor)]) => {
+            *factor > 0 && step.fact.max >= i128::from(*factor) * i128::from(u64::MAX)
+        }
+        (Source::Constant, [(Term::Local(l), factor)]) => {
+            facts.locals.constant(*l).is_some_and(|c| i128::from(*factor) * c <= step.fact.max)
+        }
+        (Source::Nest(_), _) => at_nest(step),
+        _ => state.has(&step.fact),
+    };
+    let step = proof.steps.iter().find(|s| !holds(s))?;
+    Some(format!("relies on `{}`, which does not hold here", step.fact))
+}
+
+/// Accesses that are not checked although nothing shows that they are in bounds, and calls that
+/// nothing shows to have what the callee requires.
 pub fn check(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
     let mut errors = check_same_index(body, cx);
-    if !has_index(body, |e| matches!(e, PlaceElem::IndexUnchecked(_, Why::Proof(_)))) {
+    let has_calls = has_required(body, cx);
+    if !has_calls && !has_index(body, |e| matches!(e, PlaceElem::IndexUnchecked(_, Why::Proof(_)))) {
         return errors;
     }
     let cfg = Cfg::new(body);
@@ -272,34 +373,36 @@ pub fn check(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
         let PlaceElem::IndexUnchecked(index, Why::Proof(id)) = place.projection[i] else {
             return;
         };
-        let mut error = |m: String| errors.push((BasicBlockId(at.0 as u32), format!("index _{}: {m}", index.0)));
-        let Some(proof) = body.proofs.get(id) else {
-            return error(format!("no proof {id}"));
+        let at_nest = |step: &Step| largest(body, &views, index, at).any(|f| f == (step.fact.clone(), step.source.clone()));
+        let error = match body.proofs.get(id) {
+            Some(proof) => wrong(proof, goal(place, i, &facts, cx).map(|g| g.1), &facts, state, &at_nest),
+            None => Some("does not exist".into()),
         };
-        if goal(place, i, &facts, cx).is_none_or(|(_, goal, _)| goal != proof.goal) {
-            return error(format!("proof {id} is about something else"));
-        }
-        let sum = proof.steps.iter().fold(Fact::new([], 0), |sum, s| sum.plus(s.times, &s.fact));
-        if sum.terms != proof.goal.terms || sum.max > proof.goal.max || proof.steps.iter().any(|s| s.times < 1) {
-            return error(format!("the steps of proof {id} do not add up"));
-        }
-        for step in &proof.steps {
-            let holds = match (&step.source, step.fact.terms.as_slice()) {
-                (Source::NonNegative, [(_, factor)]) => *factor < 0 && step.fact.max >= 0,
-                (Source::Largest, [(_, factor)]) => {
-                    *factor > 0 && step.fact.max >= i128::from(*factor) * i128::from(u64::MAX)
-                }
-                (Source::Constant, [(Term::Local(l), factor)]) => {
-                    facts.locals.constant(*l).is_some_and(|c| i128::from(*factor) * c <= step.fact.max)
-                }
-                (Source::Nest(_), _) => largest(body, &views, index, at).any(|f| f == (step.fact.clone(), step.source.clone())),
-                _ => state.has(&step.fact),
-            };
-            if !holds {
-                error(format!("proof {id} relies on `{}`, which does not hold here", step.fact));
-            }
+        if let Some(e) = error {
+            errors.push((BasicBlockId(at.0 as u32), format!("index _{}: proof {id} {e}", index.0)));
         }
     });
+    if has_calls {
+        let mut used = 0;
+        let mut last = None;
+        for_each_call(body, &facts, cx, &mut |b, _, requires, goals, state| {
+            let block = BasicBlockId(b as u32);
+            if last.replace(b) != Some(b) {
+                used = 0;
+            }
+            let proofs = body.calls.iter().find(|(at, _)| *at == block).map_or(&[][..], |(_, p)| p);
+            for goal in goals {
+                let error = match proofs.get(used) {
+                    Some(proof) => wrong(proof, goal, &facts, state, &|_| false),
+                    None => Some("does not exist".into()),
+                };
+                if let Some(e) = error {
+                    errors.push((block, format!("the callee requires `{}`: the proof {e}", requires.text)));
+                }
+                used += 1;
+            }
+        });
+    }
     errors
 }
 

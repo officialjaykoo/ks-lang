@@ -500,6 +500,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let (body, breaks) = self.check_loop_body(body, Some(&Ty::Unit))?;
                 out.push(HirStmt::Loop { body, breaks });
             }
+            // The function was checked with it (`check_requires`).
+            StmtKind::Requires(_) => {}
             StmtKind::Defer(body) => {
                 let saved_partial = self.partial_moved.clone();
                 let prev = self.in_defer;
@@ -587,7 +589,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.infer_int_hint(lhs).or_else(|| self.infer_int_hint(rhs))
                 }
             }
-            ExprKind::Unary { expr, .. } => self.infer_int_hint(expr),
+            ExprKind::Unary { expr, .. } | ExprKind::Checked(expr) => self.infer_int_hint(expr),
             _ => None,
         }
     }
@@ -740,6 +742,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ExprKind::Index { base, index } => {
                 let b = self.check_place_base(base)?;
                 if self.mono.is_deque(&b.ty) {
+                    if let ExprKind::Checked(_) = index.kind {
+                        return Err(self.unused_checked(&b.ty, index.span));
+                    }
                     return self.deque_element(base, index, expr.span);
                 }
                 let elem_ty = match &b.ty {
@@ -1526,7 +1531,7 @@ fn stmt_uses_var_as_index(stmt: &Stmt, var: &str) -> bool {
         StmtKind::Loop { body } | StmtKind::Defer(body) | StmtKind::ErrDefer(body) => {
             block_uses_var_as_index(body, var)
         }
-        StmtKind::Expr(e) => expr_uses_var_as_index(e, var),
+        StmtKind::Expr(e) | StmtKind::Requires(e) => expr_uses_var_as_index(e, var),
     }
 }
 
@@ -1536,7 +1541,7 @@ fn expr_contains_ident(expr: &Expr, var: &str) -> bool {
         ExprKind::Binary { lhs, rhs, .. } => {
             expr_contains_ident(lhs, var) || expr_contains_ident(rhs, var)
         }
-        ExprKind::Unary { expr, .. } => expr_contains_ident(expr, var),
+        ExprKind::Unary { expr, .. } | ExprKind::Checked(expr) => expr_contains_ident(expr, var),
         _ => false,
     }
 }
@@ -1570,7 +1575,7 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
         ExprKind::StructLit { fields, .. } => {
             fields.iter().any(|f| expr_uses_var_as_index(&f.value, var))
         }
-        ExprKind::Unary { expr, .. } | ExprKind::Move(expr) | ExprKind::Try(expr) => {
+        ExprKind::Unary { expr, .. } | ExprKind::Move(expr) | ExprKind::Try(expr) | ExprKind::Checked(expr) => {
             expr_uses_var_as_index(expr, var)
         }
         ExprKind::Binary { lhs, rhs, .. } => {

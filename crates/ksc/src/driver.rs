@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::diag::{
-    emit_diagnostic, emit_module_error, format_diagnostic_json, print_time_report,
+    emit_diagnostic, emit_mir_error, emit_module_error, format_diagnostic_json, print_time_report,
     print_why_slow_report, ErrorFormat,
 };
 use crate::link::{link, LinkOpts};
@@ -90,7 +90,7 @@ fn compile_file(
     } else {
         ks_codegen::WhySlowMode::OFF
     };
-    let mir = ks_mir::lower_and_verify(&hir)?;
+    let mir = ks_mir::lower_and_verify(&hir).map_err(|e| emit_mir_error(error_format, &file_sources, e))?;
     let output = ks_codegen::emit_module(
         &mir,
         mod_name,
@@ -597,9 +597,12 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
     let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
     match ks_sema::check_modules(&source_mods) {
         Ok(hir) => {
-            if emit_mir {
-                let mir = ks_mir::lower_and_verify(&hir)?;
-                print!("{}", ks_mir::format_mir_module(&mir));
+            // Only MIR can tell if calls have what their callees require.
+            if emit_mir || !hir.requires.is_empty() {
+                let mir = ks_mir::lower_and_verify(&hir).map_err(|e| emit_mir_error(error_format, &file_sources, e))?;
+                if emit_mir {
+                    print!("{}", ks_mir::format_mir_module(&mir));
+                }
             }
             Ok(())
         }

@@ -432,7 +432,7 @@ impl FnChecker<'_, '_> {
         Ok(HirExpr { kind: HirExprKind::AddrOf(place), ty: ptr_ty, span })
     }
 
-    fn show(&self, ty: &Ty) -> String {
+    pub(super) fn show(&self, ty: &Ty) -> String {
         ty.display(&self.mono.structs, &self.mono.enums)
     }
 }

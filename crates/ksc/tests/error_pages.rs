@@ -62,13 +62,21 @@ fn split_example_files(src: &str) -> Vec<(String, String)> {
     }
 }
 
+fn check_mir(hir: &ks_sema::HirModule) -> Result<(), (&'static str, String)> {
+    match ks_mir::lower_and_verify(hir) {
+        Ok(_) => Ok(()),
+        Err(ks_mir::MirError::Program(e)) => Err((e.code, e.message)),
+        Err(ks_mir::MirError::Internal(e)) => panic!("MIR: {e}"),
+    }
+}
+
 fn check_source(case_id: &str, src: &str) -> Result<(), (&'static str, String)> {
     let files = split_example_files(src);
     let needs_loader = files.len() > 1 || src.lines().any(|l| l.trim_start().starts_with("use "));
     if !needs_loader {
         let module = ks_syntax::parse(src).map_err(|e| (e.code, e.message))?;
-        ks_sema::check_module(&module).map_err(|e| (e.code, e.message))?;
-        return Ok(());
+        let hir = ks_sema::check_module(&module).map_err(|e| (e.code, e.message))?;
+        return check_mir(&hir);
     }
 
     let tmp_dir = std::env::temp_dir().join(format!(
@@ -92,9 +100,8 @@ fn check_source(case_id: &str, src: &str) -> Result<(), (&'static str, String)> 
         Err(e) => Err((e.code, e.message)),
         Ok(loaded) => {
             let (mods, _) = ks_sema::into_source_modules(loaded);
-            ks_sema::check_modules(&mods)
-                .map(|_| ())
-                .map_err(|e| (e.code, e.message))
+            let hir = ks_sema::check_modules(&mods).map_err(|e| (e.code, e.message));
+            hir.and_then(|hir| check_mir(&hir))
         }
     };
     let _ = std::fs::remove_dir_all(&tmp_dir);

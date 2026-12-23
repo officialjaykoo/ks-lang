@@ -145,6 +145,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) std_len_fns: HashSet<usize>,
     /// Instances of `len` on `List`, `Slice` and `SliceMut`.
     pub(super) len_fns: HashSet<usize>,
+    /// See `HirModule::requires`.
+    pub(super) requires: HashMap<usize, Vec<HirRequires>>,
     pub(super) noinline_fns: HashSet<usize>,
     /// Std functions marked `@noinline`.
     pub(super) std_noinline: HashSet<String>,
@@ -289,6 +291,7 @@ impl<'a> MonoContext<'a> {
             unsafe_methods: HashSet::new(),
             std_len_fns: HashSet::new(),
             len_fns: HashSet::new(),
+            requires: HashMap::new(),
             noinline_fns: HashSet::new(),
             std_noinline: HashSet::new(),
             lang_items: HashMap::new(),
