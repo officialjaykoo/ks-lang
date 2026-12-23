@@ -68,7 +68,7 @@ fn fannkuchredux(n: usize) -> (i64, i64) {
     for outer_rot in 0..n {
         var outer_perm = top_perms[outer_rot]
         sub_perms.push(outer_perm.copy())
-        for _ in 1..inner_n {
+        for _ in 0..inner_n - 1usize {
             rotate_left(&outer_perm, inner_n)
             sub_perms.push(outer_perm.copy())
         }
@@ -77,7 +77,9 @@ fn fannkuchredux(n: usize) -> (i64, i64) {
     par for(grain: 1) task_idx in 0..total_tasks reduce(combine_res: (0, 0)) {
         let outer_rot = task_idx / inner_n
         let inner_rot = task_idx % inner_n
-        var perm = sub_perms[task_idx]
+        // Without this check the loop below is 6% slower, cause unknown. Counting from 0 above keeps the
+        // length unproven, so the check stays. Revisit in the fastest-impl stage.
+        var perm = sub_perms[checked task_idx]
         var count: Array[u8, 16] = Array.filled(0u8)
         count[n - 1usize] = outer_rot.wrapping_to_u8()
         count[n - 2usize] = inner_rot.wrapping_to_u8()
