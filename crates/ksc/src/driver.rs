@@ -604,6 +604,10 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
             if emit_mir {
                 let mir = ks_mir::lower_and_verify(&hir).map_err(|e| emit_mir_error(error_format, &file_sources, e))?;
                 print!("{}", ks_mir::format_mir_module(&mir));
+                // Lowering for a build raises the same errors.
+                if unproven.is_none() {
+                    return Ok(());
+                }
             }
             // Only MIR can tell if accesses are in bounds, and calls have what their callees require.
             let list = ks_mir::unproven_accesses(&hir, unproven == Some(true))

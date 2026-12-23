@@ -300,6 +300,14 @@ impl State {
     }
 
     fn forget(&mut self, change: &Change, roots: &Roots) {
+        // Most locals are in no fact.
+        let is_there = |terms: &Terms| terms.iter().any(|(t, _)| change.affects(t));
+        if !self.facts.keys().chain(self.when.keys().map(|(_, _, terms)| terms)).any(|terms| is_there(terms)) {
+            self.open.retain(|x, open| !change.affects(x) && !open.affected(change));
+            self.when.retain(|(flag, ..), _| !change.is_local(*flag));
+            self.known.retain(|flag, _| !change.is_local(*flag));
+            return;
+        }
         if let Change::Local(id) = change {
             self.learn_products(*id, roots);
         }
@@ -2014,6 +2022,8 @@ impl<'a> Facts<'a> {
         let start = Arc::new(self.start.clone());
         let this = &*self;
         let mut at_entry: Vec<Option<Arc<State>>> = vec![None; body.blocks.len()];
+        // What `entry` found the last time.
+        let mut came = at_entry.clone();
         let entry = |b: usize, out: &[Vec<(usize, Arc<State>)>]| {
             if b == 0 {
                 return start.clone();
@@ -2039,6 +2049,7 @@ impl<'a> Facts<'a> {
             }
             todo[b] = false;
             let new = entry(b, &out);
+            came[b] = Some(new.clone());
             let changed = match &mut at_entry[b] {
                 Some(old) => Arc::make_mut(old).shrink(&new, is_start(b)),
                 old => {
@@ -2059,12 +2070,16 @@ impl<'a> Facts<'a> {
         }
         // What was dropped to get here may follow from what is left. All of that holds, so anything
         // that it says about the next block does too.
+        let mut again = vec![false; body.blocks.len()];
         for &b in &cfg.order {
             let Some(state) = &mut at_entry[b] else { continue };
-            let new = entry(b, &out);
+            // The blocks before it mostly still say the same.
+            let is_new = b != 0 && cfg.preds[b].iter().any(|&p| again[p]);
+            let new = if is_new { entry(b, &out) } else { came[b].take().expect("a block that was entered") };
             if !state.implies(&new) {
                 *state = new;
                 out[b] = this.leave(body, b, state, &live);
+                again[b] = true;
             }
         }
         self.entry = Arc::new(at_entry);
