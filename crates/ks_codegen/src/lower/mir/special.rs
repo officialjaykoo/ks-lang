@@ -891,48 +891,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(())
             }
-            MirCallee::VectorFor {
-                start,
-                end,
-                width,
-                body,
-                ..
-            } => {
-                let start_ty = mir_operand_ty(start).clone();
-                let start_v = self
-                    .lower_mir_operand(start, mir, mir_locals, borrow_ptr_slots, fn_val)?
-                    .into_int_value();
-                let end_v = self
-                    .lower_mir_operand(end, mir, mir_locals, borrow_ptr_slots, fn_val)?
-                    .into_int_value();
-                self.vector_locals = &body.locals;
-                let slots = body.locals.iter().map(|(l, _)| l.0 as usize);
-                let ptrs = slots.clone().map(|l| mir_locals[l]).collect();
-                let borrows = slots.map(|l| borrow_ptr_slots[l]).collect();
-                let tys = body.locals.iter().map(|(_, ty)| ty.clone()).collect();
-                let vec_end = self.lower_vector_for_values(
-                    body.var,
-                    start_v,
-                    end_v,
-                    &start_ty,
-                    *width,
-                    &body.block,
-                    ptrs,
-                    tys,
-                    borrows,
-                )?;
-                if let Some(dst) = destination {
-                    let (dst_ptr, _) =
-                        self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                    self.builder.build_store(dst_ptr, vec_end).map_err(b_err)?;
-                }
-                if let Some(t) = target {
-                    self.builder
-                        .build_unconditional_branch(mir_bbs[t.0 as usize])
-                        .map_err(b_err)?;
-                }
-                Ok(())
-            }
             _ => unreachable!("non-special MirCallee routed to lower_mir_special_call"),
         }
     }

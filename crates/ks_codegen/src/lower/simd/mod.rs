@@ -1,7 +1,6 @@
 mod intrinsics;
 mod multiversion;
 mod values;
-mod vec_for;
 
 use super::{add_param_attrs, b_err, types, BuiltinArgs, Lowerer};
 

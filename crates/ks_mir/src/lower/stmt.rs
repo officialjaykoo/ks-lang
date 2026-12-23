@@ -536,6 +536,23 @@ impl<'a> MirBuilder<'a> {
         body: &'a HirBlock,
         span: Span,
     ) -> Result<(), MirLowerError> {
+        self.emit_counted_loop(var_id, var_ty, start_op, end_op, 1, span, |b| {
+            b.lower_block_inner(body, true, false).map(|_| ())
+        })
+    }
+
+    /// `for var in start..end`, in steps of `step`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_counted_loop(
+        &mut self,
+        var_id: LocalId,
+        var_ty: &Ty,
+        start_op: Operand,
+        end_op: Operand,
+        step: usize,
+        span: Span,
+        body: impl FnOnce(&mut Self) -> Result<(), MirLowerError>,
+    ) -> Result<(), MirLowerError> {
         let var_place = Place::from_local(var_id, var_ty.clone());
         self.push_stmt(
             StatementKind::Assign(var_place.clone(), Rvalue::Use(start_op)),
@@ -579,21 +596,21 @@ impl<'a> MirBuilder<'a> {
             break_bb: exit_bb,
             continue_bb: step_bb,
         });
-        let _ = self.lower_block_inner(body, true, false)?;
+        body(self)?;
         self.loop_stack.pop();
         if !self.is_terminated() {
             self.terminate(TerminatorKind::Goto { target: step_bb }, span);
         }
 
         self.cur_bb = step_bb;
-        let one = if var_ty.is_unsigned_int() {
+        let step = if var_ty.is_unsigned_int() {
             MirConst::UInt {
-                val: 1,
+                val: step as u128,
                 ty: var_ty.clone(),
             }
         } else {
             MirConst::Int {
-                val: 1,
+                val: step as i128,
                 ty: var_ty.clone(),
             }
         };
@@ -603,7 +620,7 @@ impl<'a> MirBuilder<'a> {
                 Rvalue::BinaryOp {
                     op: BinOp::Add,
                     lhs: Operand::Copy(var_place),
-                    rhs: Operand::Const(one),
+                    rhs: Operand::Const(step),
                     relaxed: false,
                 },
             ),

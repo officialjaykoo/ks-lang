@@ -2,6 +2,7 @@ mod expr;
 mod order;
 mod pattern;
 mod stmt;
+mod vec_for;
 
 use std::collections::HashMap;
 use std::fmt;

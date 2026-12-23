@@ -1,7 +1,9 @@
-use inkwell::types::{BasicType, VectorType};
-use inkwell::values::{BasicValueEnum, IntValue, VectorValue};
+use std::cmp::Ordering;
+
+use inkwell::types::{BasicType, BasicTypeEnum, VectorType};
+use inkwell::values::{AsValueRef, BasicValue, BasicValueEnum, IntValue, VectorValue};
 use inkwell::{FloatPredicate, IntPredicate};
-use ks_mir::{SimdOp, Ty};
+use ks_mir::{CastKind, SimdOp, Ty};
 use ks_syntax::{BinOp, UnaryOp};
 
 use crate::CodegenError;
@@ -9,6 +11,63 @@ use crate::CodegenError;
 use super::{b_err, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
+    pub(in crate::lower) fn elem_align(ty: &Ty) -> u32 {
+        match ty {
+            Ty::F64 | Ty::I64 | Ty::U64 | Ty::Usize | Ty::Isize => 8,
+            Ty::F32 | Ty::I32 | Ty::U32 => 4,
+            Ty::I16 | Ty::U16 => 2,
+            _ => 1,
+        }
+    }
+
+    pub(in crate::lower) fn vec_type_for(&self, ty: &Ty, w: u32) -> VectorType<'ctx> {
+        match self.lower_ty(ty) {
+            BasicTypeEnum::FloatType(ft) => ft.vec_type(w),
+            BasicTypeEnum::IntType(it) => it.vec_type(w),
+            _ => unreachable!("non-primitive SIMD element type"),
+        }
+    }
+
+    pub(in crate::lower) fn splat_basic(
+        &self,
+        val: BasicValueEnum<'ctx>,
+        w: u32,
+    ) -> Result<VectorValue<'ctx>, CodegenError> {
+        let i32_t = self.ctx.i32_type();
+        let zero = i32_t.const_zero();
+        let vty = match val.get_type() {
+            BasicTypeEnum::FloatType(ft) => ft.vec_type(w),
+            BasicTypeEnum::IntType(it) => it.vec_type(w),
+            _ => unreachable!(),
+        };
+        let ins = self
+            .builder
+            .build_insert_element(vty.get_poison(), val, zero, "splat.ins")
+            .map_err(b_err)?;
+        let mask_elems: Vec<IntValue<'ctx>> = (0..w).map(|_| zero).collect();
+        let mask = VectorType::const_vector(&mask_elems);
+        self.builder
+            .build_shuffle_vector(ins, vty.get_poison(), mask, "splat")
+            .map_err(b_err)
+    }
+
+    pub(in crate::lower) fn apply_relaxed_fmf_vec(&self, val: VectorValue<'ctx>) {
+        if !self.in_relaxed {
+            return;
+        }
+        if let Some(iv) = val.as_instruction_value() {
+            unsafe {
+                let vref = iv.as_value_ref();
+                if llvm_sys::core::LLVMCanValueUseFastMathFlags(vref) != 0 {
+                    llvm_sys::core::LLVMSetFastMathFlags(
+                        vref,
+                        llvm_sys::LLVMFastMathAllowReassoc | llvm_sys::LLVMFastMathAllowContract,
+                    );
+                }
+            }
+        }
+    }
+
     fn simd_intrinsic_unary(
         &self,
         name: &str,
@@ -137,13 +196,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         op: BinOp,
         lhs_ty: &Ty,
         rhs_ty: &Ty,
+        res_ty: &Ty,
         lv: VectorValue<'ctx>,
         r_raw: BasicValueEnum<'ctx>,
     ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        // `Simd[bool, W]` holds the bits of a comparison as they are, a `Mask` widens them.
+        let flags = |b: &Self, cmp: VectorValue<'ctx>, name: &str| {
+            if res_ty.is_simd() {
+                return Ok(cmp);
+            }
+            let wide = b.ctx.i8_type().vec_type(cmp.get_type().get_size());
+            b.builder.build_int_s_extend(cmp, wide, name).map_err(b_err)
+        };
         let out: VectorValue<'ctx> = match lhs_ty {
-            Ty::Mask { len, .. } => {
+            Ty::Mask { .. } => {
                 let rv = r_raw.into_vector_value();
-                let m_i8_ty = self.ctx.i8_type().vec_type(*len as u32);
                 match op {
                     BinOp::BitAnd => self.builder.build_and(lv, rv, "mask.and").map_err(b_err)?,
                     BinOp::BitOr => self.builder.build_or(lv, rv, "mask.or").map_err(b_err)?,
@@ -153,18 +220,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_int_compare(IntPredicate::EQ, lv, rv, "mask.eq")
                             .map_err(b_err)?;
-                        self.builder
-                            .build_int_s_extend(c, m_i8_ty, "mask.eq8")
-                            .map_err(b_err)?
+                        flags(self, c, "mask.eq8")?
                     }
                     BinOp::Ne => {
                         let c = self
                             .builder
                             .build_int_compare(IntPredicate::NE, lv, rv, "mask.ne")
                             .map_err(b_err)?;
-                        self.builder
-                            .build_int_s_extend(c, m_i8_ty, "mask.ne8")
-                            .map_err(b_err)?
+                        flags(self, c, "mask.ne8")?
                     }
                     _ => unreachable!("unsupported Mask binary op"),
                 }
@@ -209,15 +272,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 } else {
                     let rv = r_raw.into_vector_value();
-                    let m_i8_ty = self.ctx.i8_type().vec_type(w);
                     if elem.is_float() {
                         match op {
-                            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                                 let fv = match op {
                                     BinOp::Add => self.builder.build_float_add(lv, rv, "simd.fadd"),
                                     BinOp::Sub => self.builder.build_float_sub(lv, rv, "simd.fsub"),
                                     BinOp::Mul => self.builder.build_float_mul(lv, rv, "simd.fmul"),
                                     BinOp::Div => self.builder.build_float_div(lv, rv, "simd.fdiv"),
+                                    BinOp::Rem => self.builder.build_float_rem(lv, rv, "simd.frem"),
                                     _ => unreachable!(),
                                 }
                                 .map_err(b_err)?;
@@ -238,9 +301,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     .builder
                                     .build_float_compare(pred, lv, rv, "simd.fcmp")
                                     .map_err(b_err)?;
-                                self.builder
-                                    .build_int_s_extend(cmp, m_i8_ty, "simd.fmask")
-                                    .map_err(b_err)?
+                                flags(self, cmp, "simd.fmask")?
                             }
                             _ => unreachable!(),
                         }
@@ -250,6 +311,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             BinOp::Add => self.builder.build_int_add(lv, rv, "simd.add").map_err(b_err)?,
                             BinOp::Sub => self.builder.build_int_sub(lv, rv, "simd.sub").map_err(b_err)?,
                             BinOp::Mul => self.builder.build_int_mul(lv, rv, "simd.mul").map_err(b_err)?,
+                            BinOp::Div if unsigned => {
+                                self.builder.build_int_unsigned_div(lv, rv, "simd.udiv").map_err(b_err)?
+                            }
+                            BinOp::Div => self.builder.build_int_signed_div(lv, rv, "simd.sdiv").map_err(b_err)?,
+                            BinOp::Rem if unsigned => {
+                                self.builder.build_int_unsigned_rem(lv, rv, "simd.urem").map_err(b_err)?
+                            }
+                            BinOp::Rem => self.builder.build_int_signed_rem(lv, rv, "simd.srem").map_err(b_err)?,
                             BinOp::BitAnd => self.builder.build_and(lv, rv, "simd.band").map_err(b_err)?,
                             BinOp::BitOr => self.builder.build_or(lv, rv, "simd.bor").map_err(b_err)?,
                             BinOp::BitXor => self.builder.build_xor(lv, rv, "simd.bxor").map_err(b_err)?,
@@ -271,9 +340,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     .builder
                                     .build_int_compare(pred, lv, rv, "simd.icmp")
                                     .map_err(b_err)?;
-                                self.builder
-                                    .build_int_s_extend(cmp, m_i8_ty, "simd.imask")
-                                    .map_err(b_err)?
+                                flags(self, cmp, "simd.imask")?
                             }
                             _ => unreachable!(),
                         }
@@ -285,6 +352,61 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(out.into())
     }
 
+
+    /// `emit_cast_value` in each lane.
+    pub(in crate::lower) fn emit_simd_cast(
+        &self,
+        v: VectorValue<'ctx>,
+        from: &Ty,
+        to: &Ty,
+        len: usize,
+        kind: CastKind,
+    ) -> Result<VectorValue<'ctx>, CodegenError> {
+        let b = &self.builder;
+        let dst = self.vec_type_for(to, len as u32);
+        if from.is_int() && to.is_float() {
+            return if from.is_signed_int() {
+                b.build_signed_int_to_float(v, dst, "simd.sitofp")
+            } else {
+                b.build_unsigned_int_to_float(v, dst, "simd.uitofp")
+            }
+            .map_err(b_err);
+        }
+        if from.is_float() && to.is_float() {
+            return if *to == Ty::F64 {
+                b.build_float_ext(v, dst, "simd.fpext")
+            } else {
+                b.build_float_trunc(v, dst, "simd.fptrunc")
+            }
+            .map_err(b_err);
+        }
+        if from.is_float() {
+            let op = if to.is_signed_int() { "fptosi" } else { "fptoui" };
+            if kind == CastKind::Truncated {
+                let bits = to.int_bits().unwrap();
+                let float = if *from == Ty::F32 { "f32" } else { "f64" };
+                let name = format!("llvm.{op}.sat.v{len}i{bits}.v{len}{float}");
+                let f = self.module.get_function(&name).unwrap_or_else(|| {
+                    self.module.add_function(&name, dst.fn_type(&[v.get_type().into()], false), None)
+                });
+                let call = b.build_call(f, &[v.into()], "simd.fp2i").map_err(b_err)?;
+                return Ok(call.try_as_basic_value().basic().unwrap().into_vector_value());
+            }
+            return if to.is_signed_int() {
+                b.build_float_to_signed_int(v, dst, "simd.fptosi")
+            } else {
+                b.build_float_to_unsigned_int(v, dst, "simd.fptoui")
+            }
+            .map_err(b_err);
+        }
+        let width = |t: &Ty| if *t == Ty::Bool { 1 } else { t.int_bits().unwrap() };
+        match width(to).cmp(&width(from)) {
+            Ordering::Less => b.build_int_truncate(v, dst, "simd.trunc").map_err(b_err),
+            Ordering::Greater if from.is_signed_int() => b.build_int_s_extend(v, dst, "simd.sext").map_err(b_err),
+            Ordering::Greater => b.build_int_z_extend(v, dst, "simd.zext").map_err(b_err),
+            Ordering::Equal => Ok(v),
+        }
+    }
 
     pub(in crate::lower) fn emit_simd_op_vals(
         &mut self,
@@ -597,6 +719,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                     Ok(out.into())
                 }
+            }
+            SimdOp::MaskAny if arg_tys[0].is_simd() => {
+                let m = arg_vals[0].into_vector_value();
+                let lanes = std::num::NonZeroU32::new(m.get_type().get_size()).unwrap();
+                let int_t = self.ctx.custom_width_int_type(lanes).map_err(b_err)?;
+                let bits = self.builder.build_bit_cast(m, int_t, "simd.bits").map_err(b_err)?.into_int_value();
+                let any = self.builder.build_int_compare(IntPredicate::NE, bits, int_t.const_zero(), "simd.any");
+                Ok(any.map_err(b_err)?.into())
             }
             SimdOp::MaskAny | SimdOp::MaskAll => {
                 let Ty::Mask { len, .. } = &arg_tys[0] else {

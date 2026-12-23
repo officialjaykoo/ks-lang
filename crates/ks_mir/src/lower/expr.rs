@@ -959,45 +959,7 @@ impl<'a> MirBuilder<'a> {
                 end,
                 width,
                 body,
-            } => {
-                let Some(start_op) = self.lower_expr(start)? else {
-                    return Ok(None);
-                };
-                let start_op = self.hold(start_op, start, may_write(end), false);
-                let Some(end_op) = self.lower_expr(end)? else {
-                    return Ok(None);
-                };
-                // The scalar tail loop reads it again.
-                let end_op = self.hold(end_op, end, true, false);
-                let var_mid = self.mir_local(*var_local);
-                let hir_locals = &self.hir.functions[self.fn_id].locals;
-                let locals = self.hir_to_mir_local.iter().copied();
-                let locals = locals.zip(hir_locals.iter().map(|l| l.ty.clone())).collect();
-                let Some(vec_end_op) = self.emit_special_call(
-                    MirCallee::VectorFor {
-                        var_local: var_mid,
-                        start: start_op,
-                        end: end_op.clone(),
-                        width: *width,
-                        body: Box::new(VectorBody {
-                            var: *var_local,
-                            block: body.clone(),
-                            locals,
-                        }),
-                    },
-                    Vec::new(),
-                    &start.ty,
-                    expr.span,
-                )? else {
-                    return Ok(None);
-                };
-                // Scalar tail loop: `vec_end..end`
-                let var_ty = self.locals[var_mid.0 as usize].ty.clone();
-                self.bounds_env.invalidate_local(*var_local);
-                self.emit_for_loop(var_mid, &var_ty, vec_end_op, end_op, body, expr.span)?;
-                self.bounds_env.invalidate_local(*var_local);
-                Ok(None)
-            }
+            } => self.lower_vector_for(*var_local, start, end, *width, body, expr.span),
         }
     }
 

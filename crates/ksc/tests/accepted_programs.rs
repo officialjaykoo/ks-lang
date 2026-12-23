@@ -3980,3 +3980,110 @@ fn main() {
 "##,
     );
 }
+
+#[test]
+fn a_vector_loop_computes_what_the_plain_loop_does() {
+    check_cases(
+        r##"
+=== read_in_next_round | 2 2 3 4 5 6 7 8
+fn main() {
+    var out = List[f64].filled(8usize, 0.0)
+    vector for i in 0usize..8usize {
+        let lim = i.to_f64()
+        var x = 0.0
+        for _ in 0..2 {
+            x += 1.0
+            while x < lim { x += 1.0 }
+        }
+        out[i] = x
+    }
+    BlockingIo.new().println(f"{out[0]} {out[1]} {out[2]} {out[3]} {out[4]} {out[5]} {out[6]} {out[7]}")
+}
+=== read_after_block | 0 1 2 3
+fn main() {
+    var out = List[f64].filled(4usize, 0.0)
+    vector for i in 0usize..4usize {
+        let lim = i.to_f64()
+        var x = 0.0
+        @fast_math {
+            while x < lim { x += 1.0 }
+        }
+        out[i] = x
+    }
+    BlockingIo.new().println(f"{out[0]} {out[1]} {out[2]} {out[3]}")
+}
+=== nested_while | 0 1 3 6
+fn main() {
+    var out = List[i64].filled(4usize, 0)
+    vector for i in 0usize..4usize {
+        var n = i.to_i64()
+        var s = 0
+        while n > 0 {
+            var k = n
+            while k != 0 {
+                k -= 1
+                s += 1
+            }
+            n -= 1
+        }
+        out[i] = s
+    }
+    BlockingIo.new().println(f"{out[0]} {out[1]} {out[2]} {out[3]}")
+}
+=== write_in_condition | 1 2 3 4
+fn main() {
+    let lim = [1, 2, 3, 4]
+    var out = List[i64].filled(4usize, 0)
+    vector for i in 0usize..4usize {
+        var n = 0
+        while (if n < 100 {
+            n += 1
+            n < lim[i]
+        } else { false }) { }
+        out[i] = n
+    }
+    BlockingIo.new().println(f"{out[0]} {out[1]} {out[2]} {out[3]}")
+}
+=== index_by_inner_loop | 6 6 6
+fn main() {
+    let t = [1.0, 2.0, 3.0]
+    var out = List[f64].filled(5usize, 0.0)
+    vector for i in 0usize..5usize {
+        var x = 0.0
+        for k in 0usize..3usize { x += t[k] }
+        out[i] = x
+    }
+    BlockingIo.new().println(f"{out[0]} {out[3]} {out[4]}")
+}
+=== index_by_inner_loop_out_of_bounds | trap
+fn main() {
+    let t = [1.0, 2.0, 3.0]
+    var out = List[f64].filled(5usize, 0.0)
+    vector for i in 0usize..5usize {
+        var x = 0.0
+        for k in 0usize..t.len() + 1usize { x += t[k] }
+        out[i] = x
+    }
+    BlockingIo.new().println(f"{out[0]}")
+}
+=== index_by_variable_lane | E0036
+fn main() {
+    let t = [1.0, 2.0, 3.0]
+    var out = List[f64].filled(3usize, 0.0)
+    vector for i in 0usize..3usize {
+        let k = 2usize - i
+        out[i] = t[k]
+    }
+}
+=== saturating_cast | 255 0 255 7 255
+fn main() {
+    let f = [300.0, -5.0, 1e30, 7.9, 300.0]
+    var out = List[u8].filled(5usize, 0u8)
+    vector for i in 0usize..5usize {
+        out[i] = f[i].truncated_to_u8()
+    }
+    BlockingIo.new().println(f"{out[0]} {out[1]} {out[2]} {out[3]} {out[4]}")
+}
+"##,
+    );
+}

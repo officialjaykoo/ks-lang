@@ -209,7 +209,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let prev = self.in_relaxed;
                 self.in_relaxed = *relaxed;
                 let res: BasicValueEnum<'ctx> = if lhs_ty.is_simd() || lhs_ty.is_mask() {
-                    self.emit_simd_binary_val(*op, &lhs_ty, &rhs_ty, l.into_vector_value(), r)?
+                    self.emit_simd_binary_val(*op, &lhs_ty, &rhs_ty, dst_ty, l.into_vector_value(), r)?
                 } else if lhs_ty.is_float() {
                     let lf = l.into_float_value();
                     let rf = r.into_float_value();
@@ -305,6 +305,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Rvalue::Cast { kind, operand, to } => {
                 let from_ty = mir_operand_ty(operand).clone();
                 let v = self.lower_mir_operand(operand, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                if let (Ty::Simd { elem: from, len }, Ty::Simd { elem: to, .. }) = (&from_ty, to) {
+                    return Ok(self.emit_simd_cast(v.into_vector_value(), from, to, *len, *kind)?.into());
+                }
                 self.emit_cast_value(v, &from_ty, to, *kind)
             }
             Rvalue::TryCast {
@@ -572,8 +575,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let v = self.builder.build_load(vty, ep, "simd.ld").map_err(b_err)?;
                 if let Some(iv) = v.as_instruction_value() {
                     let _ = iv.set_alignment(Self::elem_align(elem));
+                    if let MirSliceBase::Place(p) = src {
+                        self.attach_mir_elem_alias_md(iv, p, mir);
+                    }
                 }
                 Ok(v)
+            }
+            Rvalue::Select { cond, on_true, on_false } => {
+                let [cond, a, b] = [cond, on_true, on_false]
+                    .map(|op| self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val));
+                let (a, b) = (a?, b?);
+                match cond? {
+                    BasicValueEnum::VectorValue(c) => self.builder.build_select(c, a, b, "sel").map_err(b_err),
+                    c => self.builder.build_select(c.into_int_value(), a, b, "sel").map_err(b_err),
+                }
             }
             Rvalue::CheckedU64Op { op, lhs, rhs } => {
                 let lv = self

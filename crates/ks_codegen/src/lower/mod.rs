@@ -18,8 +18,7 @@ use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
 use inkwell::AddressSpace;
 
-use ks_mir::vector_body::{HirPlace, HirPlaceKind};
-use ks_mir::{ListPart, ListRoot, MirFn, MirModule, Ty};
+use ks_mir::{ListRoot, MirFn, MirModule, Ty};
 use ks_syntax::ParamConv;
 
 use crate::CodegenError;
@@ -319,7 +318,6 @@ pub fn build_module<'ctx>(
         list_param_alias_md: HashMap::new(),
         all_list_elem_scopes_md: None,
         list_scopes: Vec::new(),
-        vector_locals: &[],
         alias_scope_md_kind: ctx.get_kind_id("alias.scope"),
         noalias_md_kind: ctx.get_kind_id("noalias"),
         prof_md_kind: ctx.get_kind_id("prof"),
@@ -487,8 +485,6 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) all_list_elem_scopes_md: Option<inkwell::values::MetadataValue<'ctx>>,
     /// The type and the scope of each of these lists.
     pub(super) list_scopes: Vec<(&'a Ty, inkwell::values::MetadataValue<'ctx>)>,
-    /// The MIR local of each local in the `vector for` body that code is made for.
-    pub(super) vector_locals: &'a [(ks_mir::LocalId, Ty)],
     pub(super) alias_scope_md_kind: u32,
     pub(super) noalias_md_kind: u32,
     pub(super) prof_md_kind: u32,
@@ -885,52 +881,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         if let Some(&(scope_md, noalias_md)) = self.list_param_alias_md.get(&root) {
             let _ = inst.set_metadata(scope_md, self.alias_scope_md_kind);
             let _ = inst.set_metadata(noalias_md, self.noalias_md_kind);
-        }
-    }
-
-    pub(super) fn attach_place_alias_md(
-        &self,
-        inst: inkwell::values::InstructionValue<'ctx>,
-        place: &HirPlace,
-    ) {
-        if self.list_param_alias_md.is_empty() {
-            return;
-        }
-        if let Some(root) = self.vector_place_list(place) {
-            self.attach_list_elem_md(inst, root);
-        }
-    }
-
-    /// The parameter list whose own buffer `place` lies in.
-    fn vector_place_list(&self, place: &HirPlace) -> Option<ListRoot> {
-        let root = |id: usize, part| ListRoot { local: self.vector_locals[id].0, part };
-        match &place.kind {
-            HirPlaceKind::Field { base, field_idx } => {
-                if let HirPlaceKind::Index { base: list, .. } = &base.kind
-                    && let Ty::Struct(sid) = &list.ty
-                    && self.mir.structs[*sid].soa_elem.is_some()
-                {
-                    return match list.kind {
-                        HirPlaceKind::Local(id) => Some(root(id, ListPart::SoaField(*field_idx))),
-                        _ => None,
-                    };
-                }
-                self.vector_place_list(base)
-            }
-            HirPlaceKind::TupleIndex { base, .. } => self.vector_place_list(base),
-            HirPlaceKind::Index { base, .. } => match &base.ty {
-                Ty::Array { .. } => self.vector_place_list(base),
-                Ty::Struct(sid) if self.mir.is_list(*sid) => match &base.kind {
-                    HirPlaceKind::Local(id) => Some(root(*id, ListPart::Whole)),
-                    HirPlaceKind::Field { base, field_idx } => match base.kind {
-                        HirPlaceKind::Local(id) => Some(root(id, ListPart::Field(*field_idx))),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
         }
     }
 

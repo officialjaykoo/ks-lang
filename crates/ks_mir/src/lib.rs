@@ -17,12 +17,6 @@ pub use ks_sema::{
     HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, LangItem, MvTarget,
     RcAccessKind, SimdOp, Ty, TyTables,
 };
-/// The source form of `VectorBody`.
-pub mod vector_body {
-    pub use ks_sema::{
-        HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirStmt,
-    };
-}
 pub use lower::{lower_and_verify, lower_fn, lower_module, MirLowerError};
 pub use passes::alias::list_elems_reach;
 pub use passes::bounds;

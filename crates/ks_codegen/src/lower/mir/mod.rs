@@ -9,7 +9,7 @@ use inkwell::basic_block::BasicBlock;
 use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_mir::{MirBody, MirConst, Operand, StatementKind, TerminatorKind, RETURN_PLACE};
+use ks_mir::{MirBody, Operand, StatementKind, TerminatorKind, RETURN_PLACE};
 use ks_mir::{MirFn, Ty};
 use ks_syntax::ParamConv;
 
@@ -311,6 +311,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         };
                         let st = self.builder.build_store(ep, v).map_err(b_err)?;
                         let _ = st.set_alignment(Self::elem_align(elem));
+                        self.attach_mir_elem_alias_md(st, dst, mir);
                     }
                     StatementKind::StorageLive(_)
                     | StatementKind::StorageDead(_)
@@ -497,16 +498,5 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 }
 
 fn mir_operand_ty(op: &Operand) -> &Ty {
-    match op {
-        Operand::Copy(p) | Operand::Move(p) => &p.ty,
-        Operand::Const(c) => match c {
-            MirConst::Int { ty, .. } | MirConst::UInt { ty, .. } | MirConst::Float { ty, .. } => ty,
-            MirConst::Bool(_) => &Ty::Bool,
-            MirConst::Char(_) => &Ty::Char,
-            MirConst::Str(_) => &Ty::Str,
-            MirConst::Aggregate { ty, .. } => ty,
-            MirConst::Unit => &Ty::Unit,
-            MirConst::FnItem(_) | MirConst::CFnPtr(_) => &Ty::Unit,
-        },
-    }
+    op.ty()
 }

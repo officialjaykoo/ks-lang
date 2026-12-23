@@ -161,6 +161,31 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                             check_operand(&mut errors, bb, lhs);
                             check_operand(&mut errors, bb, rhs);
                         }
+                        Rvalue::Select { cond, on_true, on_false } => {
+                            for op in [cond, on_true, on_false] {
+                                check_operand(&mut errors, bb, op);
+                            }
+                            let picks = match cond.ty() {
+                                Ty::Bool => true,
+                                Ty::Simd { elem, len } => {
+                                    **elem == Ty::Bool && matches!(&dst.ty, Ty::Simd { len: n, .. } if n == len)
+                                }
+                                _ => false,
+                            };
+                            if !picks || *on_true.ty() != dst.ty || *on_false.ty() != dst.ty {
+                                errors.push(VerifyError {
+                                    fn_name: body.name.clone(),
+                                    block: Some(bb),
+                                    message: format!(
+                                        "select by `{:?}` of `{:?}` and `{:?}` into `{:?}`",
+                                        cond.ty(),
+                                        on_true.ty(),
+                                        on_false.ty(),
+                                        dst.ty
+                                    ),
+                                });
+                            }
+                        }
                         Rvalue::ContainerLen(place) => {
                             check_place(&mut errors, bb, place);
                         }
@@ -203,7 +228,7 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                 cold_targets,
             } => {
                 check_operand(&mut errors, bb, discr);
-                let discr_ty = operand_ty(discr);
+                let discr_ty = discr.ty();
                 if !matches!(discr_ty, Ty::Bool | Ty::Char) && !discr_ty.is_int() {
                     errors.push(VerifyError {
                         fn_name: body.name.clone(),
@@ -275,16 +300,6 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                             check_operand(&mut errors, bb, ri);
                         }
                     }
-                    MirCallee::VectorFor {
-                        var_local,
-                        start,
-                        end,
-                        ..
-                    } => {
-                        check_local(&mut errors, bb, *var_local);
-                        check_operand(&mut errors, bb, start);
-                        check_operand(&mut errors, bb, end);
-                    }
                 }
                 for a in args {
                     match a {
@@ -311,21 +326,5 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
         Ok(())
     } else {
         Err(errors)
-    }
-}
-
-fn operand_ty(op: &Operand) -> &Ty {
-    match op {
-        Operand::Copy(p) | Operand::Move(p) => &p.ty,
-        Operand::Const(c) => match c {
-            MirConst::Int { ty, .. } | MirConst::UInt { ty, .. } | MirConst::Float { ty, .. } => ty,
-            MirConst::Bool(_) => &Ty::Bool,
-            MirConst::Char(_) => &Ty::Char,
-            MirConst::Str(_) => &Ty::Str,
-            MirConst::Aggregate { ty, .. } => ty,
-            MirConst::Unit => &Ty::Unit,
-            MirConst::FnItem(_) => &Ty::Unit,
-            MirConst::CFnPtr(_) => &Ty::Unit,
-        },
     }
 }

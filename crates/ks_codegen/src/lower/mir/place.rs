@@ -512,6 +512,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
+    /// `attach_mir_place_alias_md` for an access to elements of `list`.
+    pub(super) fn attach_mir_elem_alias_md(
+        &self,
+        inst: inkwell::values::InstructionValue<'ctx>,
+        list: &Place,
+        mir: &MirBody,
+    ) {
+        if matches!(list.ty, Ty::Slice(_) | Ty::SliceMut(_)) {
+            return;
+        }
+        let mut elem = list.clone();
+        elem.projection.push(PlaceElem::IndexUnchecked(ks_mir::RETURN_PLACE));
+        self.attach_mir_place_alias_md(inst, &elem, mir);
+    }
+
     /// True if `rest`, applied to an element of `list`, does not follow a pointer out of it.
     fn stays_in_buffer(&self, list: &Ty, part: ListPart, rest: &[PlaceElem]) -> bool {
         let structs = &self.mir.structs;

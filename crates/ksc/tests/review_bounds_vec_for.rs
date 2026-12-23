@@ -146,27 +146,16 @@ fn main() {}
     let ir = emit_unopt_ir("rev_vf_unsigned_cmp", src);
 
     let usize_fn = extract_fn_ir(&ir, "vf_usize_loop");
+    // Whether the main loop runs at all, its condition, the inner loop, and the scalar tail.
     assert!(
-        usize_fn.contains("vf.has = icmp ult"),
-        "expected unsigned `ult` for `vf.has` on usize range:\n{usize_fn}"
-    );
-    assert!(
-        usize_fn.contains("vf.cond = icmp ult"),
-        "expected unsigned `ult` for `vf.cond` on usize range:\n{usize_fn}"
-    );
-    assert!(
-        usize_fn.contains("vk.c = icmp ult"),
-        "expected unsigned `ult` for inner `vk.c` on usize range:\n{usize_fn}"
+        usize_fn.matches("icmp ult i64").count() >= 4 && !usize_fn.contains("icmp slt"),
+        "expected only unsigned `ult` on a usize range:\n{usize_fn}"
     );
 
     let i64_fn = extract_fn_ir(&ir, "vf_i64_loop");
     assert!(
-        i64_fn.contains("vf.has = icmp slt"),
-        "expected signed `slt` for `vf.has` on i64 range:\n{i64_fn}"
-    );
-    assert!(
-        i64_fn.contains("vf.cond = icmp slt"),
-        "expected signed `slt` for `vf.cond` on i64 range:\n{i64_fn}"
+        i64_fn.matches("icmp slt i64").count() >= 3 && !i64_fn.contains("icmp ult"),
+        "expected only signed `slt` on an i64 range:\n{i64_fn}"
     );
 }
 

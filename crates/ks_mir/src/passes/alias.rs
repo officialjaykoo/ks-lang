@@ -263,6 +263,11 @@ impl Scan<'_> {
                 self.slice_base(src);
                 self.operand(idx);
             }
+            Rvalue::Select { cond, on_true, on_false } => {
+                for op in [cond, on_true, on_false] {
+                    self.operand(op);
+                }
+            }
             Rvalue::Discriminant(_) | Rvalue::ContainerLen(_) => {}
         }
     }
@@ -315,11 +320,6 @@ impl Scan<'_> {
                 for op in [start, end].into_iter().chain(grain).chain(env_fields).chain(reduce_init) {
                     self.operand(op);
                 }
-            }
-            // The scalar tail loop has the same body.
-            MirCallee::VectorFor { start, end, .. } => {
-                self.operand(start);
-                self.operand(end);
             }
         }
     }

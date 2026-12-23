@@ -1,5 +1,5 @@
 use ks_sema::{
-    Builtin, CastKind, HirBlock, HirClosure, HirEnum, HirExternFn, HirMultiversion,
+    Builtin, CastKind, HirClosure, HirEnum, HirExternFn, HirMultiversion,
     HirReferenceCheck, HirStruct, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
 };
 use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
@@ -220,6 +220,22 @@ pub enum Operand {
     Const(MirConst),
 }
 
+impl Operand {
+    pub fn ty(&self) -> &Ty {
+        match self {
+            Operand::Copy(p) | Operand::Move(p) => &p.ty,
+            Operand::Const(c) => match c {
+                MirConst::Int { ty, .. } | MirConst::UInt { ty, .. } | MirConst::Float { ty, .. } => ty,
+                MirConst::Bool(_) => &Ty::Bool,
+                MirConst::Char(_) => &Ty::Char,
+                MirConst::Str(_) => &Ty::Str,
+                MirConst::Aggregate { ty, .. } => ty,
+                MirConst::Unit | MirConst::FnItem(_) | MirConst::CFnPtr(_) => &Ty::Unit,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MirConst {
     Int { val: i128, ty: Ty },
@@ -335,6 +351,12 @@ pub enum Rvalue {
         rhs: Operand,
     },
     ContainerLen(Place),
+    /// `cond ? on_true : on_false`, both already computed. A `Simd[bool, W]` picks in each lane.
+    Select {
+        cond: Operand,
+        on_true: Operand,
+        on_false: Operand,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -420,23 +442,6 @@ pub enum MirCallee {
         combine_fn_id: Option<usize>,
         acc_ty: Option<Ty>,
     },
-    VectorFor {
-        var_local: LocalId,
-        start: Operand,
-        end: Operand,
-        width: usize,
-        body: Box<VectorBody>,
-    },
-}
-
-/// The body of a `vector for`, which is not lowered to basic blocks yet.
-#[derive(Debug, Clone)]
-pub struct VectorBody {
-    /// The loop variable, as an index into `locals`.
-    pub var: usize,
-    pub block: HirBlock,
-    /// The MIR local and the type of each local that `block` names.
-    pub locals: Vec<(LocalId, Ty)>,
 }
 
 #[derive(Debug, Clone)]
@@ -469,7 +474,7 @@ pub enum TerminatorKind {
         destination: Option<Place>,
         target: Option<BasicBlockId>,
         /// Call sits inside `@fast_math` (function- or block-level): FP work it lowers to
-        /// (`sqrt`, `vector for` bodies, ...) gets `reassoc contract`.
+        /// (`sqrt`, ...) gets `reassoc contract`.
         relaxed: bool,
     },
     Drop {

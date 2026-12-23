@@ -335,6 +335,15 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
                     format_operand(out, rhs, mir);
                     out.push(')');
                 }
+                Rvalue::Select { cond, on_true, on_false } => {
+                    out.push_str("select(");
+                    format_operand(out, cond, mir);
+                    out.push_str(", ");
+                    format_operand(out, on_true, mir);
+                    out.push_str(", ");
+                    format_operand(out, on_false, mir);
+                    out.push(')');
+                }
                 Rvalue::ContainerLen(p) => {
                     out.push_str("len(");
                     format_place(out, p);
@@ -505,13 +514,6 @@ fn format_terminator(out: &mut String, term: &Terminator, mir: &MirModule) {
                 }
                 MirCallee::ParFor { start, end, kernel_fn_id, .. } => {
                     let _ = write!(out, "par_for#fn{kernel_fn_id}(");
-                    format_operand(out, start, mir);
-                    out.push_str("..");
-                    format_operand(out, end, mir);
-                    out.push_str("; ");
-                }
-                MirCallee::VectorFor { var_local, start, end, width, .. } => {
-                    let _ = write!(out, "vector_for[w={width}](_{} in ", var_local.0);
                     format_operand(out, start, mir);
                     out.push_str("..");
                     format_operand(out, end, mir);
