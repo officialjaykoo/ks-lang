@@ -372,6 +372,7 @@ fn main() {}
         let let_param = errors_after("write", &|f| {
             f.params[0].conv = ks_syntax::ParamConv::Let;
             f.params[0].readonly = true;
+            f.params[0].noalias = false;
         });
         assert_eq!(let_param, "`readonly` parameter `t` may change");
         let lists = lower_src(src).functions.iter().find(|f| f.name == "keep").expect("present").body.exclusive_lists.clone();

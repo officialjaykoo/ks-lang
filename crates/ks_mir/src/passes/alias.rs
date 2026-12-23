@@ -14,9 +14,12 @@ use crate::passes::soa::type_after;
 /// `*T`, `Slice[T]`, `SliceMut[T]`, `Str` or an aggregate that holds one of them.
 ///
 /// `written` is the row of `f` in `written_params`: a closure passed by `let` may change the values
-/// that it captured by `move`, and they lie in the parameter itself.
+/// that it captured by `move`, and they lie in the parameter itself. One call may get such a closure
+/// twice, so none of the `let` parameters is exclusive then.
 pub fn param_facts(f: &MirFn, written: &[bool], tables: TyTables<'_>) -> Vec<(bool, bool)> {
     let internal = !f.is_c_abi && f.export_name.is_none();
+    let by_let = |p: &MirParam| matches!(p.conv, ParamConv::Let) && p.ty.is_aggregate();
+    let changes_let = f.params.iter().zip(written).any(|(p, w)| *w && by_let(p));
     f.params
         .iter()
         .enumerate()
@@ -27,7 +30,7 @@ pub fn param_facts(f: &MirFn, written: &[bool], tables: TyTables<'_>) -> Vec<(bo
             }
             let inout = matches!(p.conv, ParamConv::Inout);
             let by_ptr = inout || p.ty.is_aggregate();
-            let noalias = by_ptr && !ty_can_alias(&p.ty, tables);
+            let noalias = by_ptr && !(changes_let && by_let(p)) && !ty_can_alias(&p.ty, tables);
             let readonly = by_ptr
                 && matches!(p.conv, ParamConv::Let)
                 && !written[i]
