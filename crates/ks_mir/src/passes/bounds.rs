@@ -822,8 +822,8 @@ pub struct Meeting {
     pub rounds: u64,
 }
 
-/// The loops of this kind. LLVM cannot count their rounds. It only saw that there are few from the
-/// checks that a proof takes away.
+/// The loops of this kind, where both numbers take their step once in each round. LLVM cannot count
+/// their rounds. It only saw that there are few from the checks that a proof takes away.
 pub fn meeting_loops(body: &MirBody) -> Vec<Meeting> {
     let step = |s: &Statement| match &s.kind {
         StatementKind::Assign(dst, Rvalue::BinaryOp { op: op @ (BinOp::Add | BinOp::Sub), lhs, rhs, .. })
@@ -846,7 +846,9 @@ pub fn meeting_loops(body: &MirBody) -> Vec<Meeting> {
         let all = body.blocks.iter().flat_map(|b| &b.statements).filter(|s| sets(s, id)).count();
         writes[id.0 as usize] == all + usize::from(body.params.contains(&id)) && body.locals[id.0 as usize].ty == Ty::Usize
     };
-    let find = |(header, blocks): (usize, Vec<usize>)| {
+    let loops = cfg.loops();
+    let find = |(header, blocks): &(usize, Vec<usize>)| {
+        let header = *header;
         let (inside, outside): (Vec<usize>, Vec<usize>) = cfg.preds[header].iter().partition(|p| blocks.contains(p));
         let (&[back], &[before]) = (inside.as_slice(), outside.as_slice()) else { return None };
         let (flag, low, high) = body.blocks[header].statements.iter().find_map(|s| match &s.kind {
@@ -873,6 +875,11 @@ pub fn meeting_loops(body: &MirBody) -> Vec<Meeting> {
         if whole_local(discr) != Some(flag) || !zero || !every_round || !is_plain(low) || !is_plain(high) || low == high {
             return None;
         }
+        // A step in a loop inside this one can come many times in a round.
+        let is_inner = |(other, inside): &(usize, Vec<usize>)| *other != header && blocks.contains(other) && [up.0, down.0].iter().any(|b| inside.contains(b));
+        if loops.iter().any(is_inner) {
+            return None;
+        }
         // An access with `high` before it goes down, in every round.
         let mut len: Option<usize> = None;
         for b in blocks.iter().copied().filter(|b| cfg.dominates(*b, down.0)) {
@@ -892,7 +899,7 @@ pub fn meeting_loops(body: &MirBody) -> Vec<Meeting> {
         let rounds = len?.div_ceil(2);
         (rounds <= MAX_ROUNDS).then_some(Meeting { body: *first, low, rounds: rounds as u64 })
     };
-    cfg.loops().into_iter().filter_map(find).collect()
+    loops.iter().filter_map(find).collect()
 }
 
 /// An access that is in bounds from here on: the container, the index, and the number of elements.
