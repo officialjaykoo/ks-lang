@@ -20,7 +20,7 @@ fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
 }
 
 const HEAD: &str = r#"extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 type D { n: i64 }
 impl Drop for D { fn drop(inout self) { show(f"drop {self.n}\n".to_string().as_str()) } }
 impl D { fn done(move self) -> i64 { self.n } }
@@ -66,7 +66,7 @@ fn an_endless_loop_may_end_a_function() {
     let src = r#"fn first(xs: List[i64], n: i64) -> i64 {
     var i = 0usize
     loop {
-        if xs[i] > n { return xs[i] }
+        if xs[checked i] > n { return xs[i] }
         for k in 0..3 { if k == 1 { break } }
         i += 1usize
     }

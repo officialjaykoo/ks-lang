@@ -41,24 +41,24 @@ fn stage3_vector_for_emits_simd_and_matches_scalar() {
 fn axpy_vec(a: List[f64], b: List[f64], inout out: List[f64], scale: f64, depth: i64) -> f64 {
     let n = a.len()
     vector for i in 0usize..n {
-        out[i] = a[i] * scale + b[i]
+        out[checked i] = a[i] * scale + b[checked i]
     }
     if depth > 1 {
-        return out[0usize] + axpy_vec(a, b, &out, scale, depth - 1) + axpy_vec(a, b, &out, scale, depth - 2)
+        return out[checked 0usize] + axpy_vec(a, b, &out, scale, depth - 1) + axpy_vec(a, b, &out, scale, depth - 2)
     }
-    out[0usize]
+    out[checked 0usize]
 }
 
 fn clamp_vec(x: List[f64], inout out: List[f64], depth: i64) -> f64 {
     let n = x.len()
     vector for i in 0usize..n {
         let v = x[i]
-        out[i] = if v > 0.0 { v * 2.0 } else { -v }
+        out[checked i] = if v > 0.0 { v * 2.0 } else { -v }
     }
     if depth > 1 {
-        return out[0usize] + clamp_vec(x, &out, depth - 1) + clamp_vec(x, &out, depth - 2)
+        return out[checked 0usize] + clamp_vec(x, &out, depth - 1) + clamp_vec(x, &out, depth - 2)
     }
-    out[0usize]
+    out[checked 0usize]
 }
 
 fn mandel_row_vec(cr_arr: List[f64], ci: f64, inout bits: List[u8], depth: i64) -> u8 {
@@ -77,12 +77,12 @@ fn mandel_row_vec(cr_arr: List[f64], ci: f64, inout bits: List[u8], depth: i64) 
             ti = zi * zi
             iter += 1
         }
-        bits[i] = if tr + ti <= 4.0 { 1u8 } else { 0u8 }
+        bits[checked i] = if tr + ti <= 4.0 { 1u8 } else { 0u8 }
     }
     if depth > 1 {
         return mandel_row_vec(cr_arr, ci, &bits, depth - 1).bit_or(mandel_row_vec(cr_arr, ci, &bits, depth - 2))
     }
-    bits[0usize]
+    bits[checked 0usize]
 }
 
 fn main() {
@@ -348,7 +348,7 @@ fn stage3_vector_for_unaligned_list_and_odd_slice_release_runs() {
 fn run_slice(a: Slice[f64], inout out: SliceMut[f64]) {
     let n = a.len()
     vector for(width: 8) i in 0usize..n {
-        out[i] = a[i] * 2.0 + 1.0
+        out[checked i] = a[i] * 2.0 + 1.0
     }
 }
 
@@ -431,7 +431,7 @@ fn while_oob_list_index(a: List[f64], inout out: List[f64]) {
         var acc = 0.0
         // For i >= alen, lanes are finished on entry; a[i] is out of range on those lanes.
         while step < 3 && i < alen {
-            acc += a[i]
+            acc += a[checked i]
             step += 1
         }
         out[i] = acc
@@ -446,7 +446,7 @@ fn while_oob_shifted_index(a: List[f64], inout out: List[f64]) {
         for k in 0usize..4usize {
             var active = i + k < alen
             while active {
-                acc += a[k + i]
+                acc += a[checked k + i]
                 active = false
             }
         }
@@ -466,7 +466,7 @@ fn while_div_zero_finished_lanes(vals: List[i64], inout out: List[i64]) {
             acc += q + (100 / x) + (100 % x)
             x -= 1
         }
-        out[i] = acc
+        out[checked i] = acc
     }
 }
 
@@ -485,8 +485,8 @@ fn main() {
     }
     while_oob_list_index(a, &out1)
     for i in 0usize..12usize {
-        let expected = if i < 5usize { a[i] * 3.0 } else { 0.0 }
-        assert(out1[i] == expected)
+        let expected = if i < 5usize { a[checked i] * 3.0 } else { 0.0 }
+        assert(out1[checked i] == expected)
     }
 
     while_oob_shifted_index(a, &out2)
@@ -494,10 +494,10 @@ fn main() {
         var expected = 0.0
         for k in 0usize..4usize {
             if i + k < 5usize {
-                expected += a[k + i]
+                expected += a[checked k + i]
             }
         }
-        assert(out2[i] == expected)
+        assert(out2[checked i] == expected)
     }
 
     // 2. Integer division & remainder by zero on finished lanes
@@ -526,7 +526,7 @@ fn main() {
             expected += q + (100 / x) + (100 % x)
             x -= 1
         }
-        assert(out3[i] == expected)
+        assert(out3[checked i] == expected)
     }
 }
 "#,

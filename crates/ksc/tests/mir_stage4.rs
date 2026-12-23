@@ -76,8 +76,8 @@ fn test_mir4_iterators_and_list_index() {
             xs.push(i)
         }
         // Direct List[T] indexing in MIR.
-        assert(xs[0usize] == 1)
-        assert(xs[5usize] == 6)
+        assert(xs[checked 0usize] == 1)
+        assert(xs[checked 5usize] == 6)
 
         // Iterator adapter chain: evens (2, 4, 6) * 10 => 20 + 40 + 60 = 120.
         var sum: i64 = 0

@@ -110,7 +110,7 @@ fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     let idx = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(4usize) } else { 4usize }
-    io.println(f\"{xs[idx]}\".to_string().as_str())
+    io.println(f\"{xs[checked idx]}\".to_string().as_str())
 }
 ",
     )

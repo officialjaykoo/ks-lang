@@ -64,7 +64,7 @@ fn echo(io: Io, listener: TcpListener) -> Result[usize, IoError] {
         if n == 0usize {
             return Ok(total)
         }
-        io.tcp_write_all(stream, buf[..n])?
+        io.tcp_write_all(stream, buf[checked ..n])?
         total += n
     }
 }
@@ -80,7 +80,7 @@ fn client(io: Io, addr: SocketAddr) -> Result[usize, IoError] {
     var total = 0usize
     let cases = [1usize, 2usize, 999usize, 1000usize, 1001usize, 20000usize]
     for size in cases[..] {
-        io.tcp_write_all(stream, data[..size])?
+        io.tcp_write_all(stream, data[checked ..size])?
         var have = 0usize
         while have < size {
             let n = io.tcp_read(stream, back.as_slice_mut()[have..size])?
@@ -136,7 +136,7 @@ fn main() {
         var buf = List[u8].filled(8usize, 0u8)
         var have = 0usize
         loop {
-            let n = io.tcp_read(a, buf.as_slice_mut()[have..]).unwrap()
+            let n = io.tcp_read(a, buf.as_slice_mut()[checked have..]).unwrap()
             if n == 0usize { break }
             have += n
         }

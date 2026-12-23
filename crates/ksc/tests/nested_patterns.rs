@@ -21,7 +21,7 @@ fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
 
 const HEAD: &str = r#"type P { x: i64, y: i64 }
 extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 type D { n: i64 }
 impl Drop for D { fn drop(inout self) { show(f"drop {self.n}\n".to_string().as_str()) } }
 @soa type Q { x: i64, name: String, y: i64 }
@@ -82,7 +82,7 @@ fn main() {
     var qs = List[Q].new()
     for i in 0..3 { qs.push(Q(x: i, name: "abc".to_string(), y: i * 10)) }
     for i in 0usize..3usize {
-        say(BlockingIo.new(), match qs[i] { Q(x: 1, y, ..) => y, Q(x, name, y) => x * 100 + y + name.byte_len().wrapping_to_i64() })
+        say(BlockingIo.new(), match qs[checked i] { Q(x: 1, y, ..) => y, Q(x, name, y) => x * 100 + y + name.byte_len().wrapping_to_i64() })
     }
     say(BlockingIo.new(), match p { P(x: 1, ..) => 1, P(x: _, y) => y })
 }

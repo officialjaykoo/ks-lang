@@ -53,8 +53,8 @@ type Body { x: f64, hits: i64 }
 type Scene { bodies: List[Body] }
 
 impl Scene {
-    fn body(self, i: usize) -> let Body { self.bodies[i] }
-    fn body_mut(inout self, i: usize) -> inout Body { self.bodies[i] }
+    fn body(self, i: usize) -> let Body { self.bodies[checked i] }
+    fn body_mut(inout self, i: usize) -> inout Body { self.bodies[checked i] }
 }
 
 fn reset(inout b: Body) {

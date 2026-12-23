@@ -265,9 +265,10 @@ pub fn blur_channel_v(src: List[f64], inout dst: List[f64], w: usize, h: usize) 
     assert(h <= src.len() / w && h <= dst.len() / w)
     // Copy top 2 and bottom 2 rows
     for y in 0usize..2usize {
+        assert(y < h)
         let row = y * w
         for x in 0usize..w {
-            dst[checked row + x] = src[checked row + x]
+            dst[row + x] = src[row + x]
         }
     }
     for y in (h - 2usize)..h {

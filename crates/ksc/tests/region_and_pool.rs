@@ -108,6 +108,7 @@ fn main() {
             sum = sum + b.with_ref(fn(x) { x })
         }
         var sl = r.alloc_slice(512usize, 3i64)
+        assert(sl.len() >= 512)
         sl[0] = 10
         sl[511] = 20
         var ssum = 0i64
@@ -140,7 +141,7 @@ fn main() {
         let s1 = r2.alloc_slice(10000usize, 1i64) // 80 KB -> grows
         let s2 = r2.alloc_slice(10000usize, 2i64) // 80 KB -> grows again
         assert(r2.chunk_count() >= 2usize)
-        s1[0] + s2[9999]
+        s1[checked 0] + s2[checked 9999]
     }
     assert(big_sum == 3)
     assert(dealloc_count() - d1 == alloc_count() - a1)
@@ -261,6 +262,7 @@ fn region_parallel_interaction_and_sendable_rules() {
 fn main() {
     let res = region r {
         var sl = r.alloc_slice(200usize, 0i64)
+        assert(sl.len() >= 200)
         for i in 0usize..200usize {
             sl[i] = i.wrapping_to_i64() + 1
         }
@@ -275,14 +277,14 @@ fn main() {
             scope.spawn(fn() {
                 var s = 0i64
                 for i in 0usize..100usize {
-                    s = s + ro[i]
+                    s = s + ro[checked i]
                 }
                 let _ = scope_acc.fetch_add(s, Ordering.Relaxed)
             })
             scope.spawn(fn() {
                 var s = 0i64
                 for i in 100usize..200usize {
-                    s = s + ro[i]
+                    s = s + ro[checked i]
                 }
                 let _ = scope_acc.fetch_add(s, Ordering.Relaxed)
             })
@@ -368,7 +370,7 @@ fn main() {
     assert(alloc_count() == allocs_after_init)
 
     // Mutate in place via `with_mut` and read via `with_ref`.
-    let h5 = handles[5]
+    let h5 = handles[checked 5]
     let updated = p.with_mut(h5, fn(inout x) -> i64 {
         x = x + 7
         x
@@ -377,6 +379,7 @@ fn main() {
     assert(p.with_ref(h5, fn(x) -> i64 { x * 2 }).unwrap() == 114)
 
     // Remove 32 handles.
+    assert(handles.len() >= 32)
     for i in 0usize..32usize {
         let rm = p.remove(handles[i])
         assert(rm.is_some())
@@ -400,6 +403,7 @@ fn main() {
     assert(alloc_count() == allocs_after_init)
 
     // Old handles pointing to reused slots must STILL be detected as stale!
+    assert(new_handles.len() >= 32)
     for i in 0usize..32usize {
         assert(!p.is_alive(handles[i]))
         assert(p.get(handles[i]).is_none())
@@ -558,7 +562,7 @@ fn main() {
         assert(r.chunk_count() == 3usize)
         assert(alloc_count() - a0 == 4usize)
 
-        s1[0usize] + b1.get() + s2[126usize] + b2.get()
+        s1[checked 0usize] + b1.get() + s2[checked 126usize] + b2.get()
     }
 
     // All 3 chunks + old_chunks List bulk-freed on exit.

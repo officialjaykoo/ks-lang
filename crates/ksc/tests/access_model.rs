@@ -10,8 +10,8 @@ fn bump(inout xs: List[i64]) -> i64 {
     xs.push(1)
     1
 }
-fn mix(inout xs: List[i64], s: Slice[i64]) { xs.push(s[0usize]) }
-fn later(s: Slice[i64], n: i64) -> i64 { s[0usize] + n }
+fn mix(inout xs: List[i64], s: Slice[i64]) { xs.push(s[checked 0usize]) }
+fn later(s: Slice[i64], n: i64) -> i64 { s[checked 0usize] + n }
 fn add(inout xs: List[Str], s: Str) { xs.push(move s) }
 fn head(s: Str) -> Str { s }
 fn call(f: fn(i64) -> i64) -> i64 { f(1) }
@@ -292,7 +292,7 @@ fn exclusive_views() {
             name: "a copied region slice",
             code: "E0041",
             reject: "fn muts(a: SliceMut[i64], b: SliceMut[i64]) { a[0usize] = b[0usize] }\nfn main() {\nregion r {\n    let a = r.alloc_slice(4usize, 0)\n    let b = a\n    muts(a, b)\n}\n}",
-            accept: "fn muts(a: SliceMut[i64], b: SliceMut[i64]) { a[0usize] = b[0usize] }\nfn main() {\nregion r {\n    let a = r.alloc_slice(4usize, 0)\n    let b = r.alloc_slice(4usize, 0)\n    muts(a, b)\n    muts(b, a)\n}\n}",
+            accept: "fn muts(a: SliceMut[i64], b: SliceMut[i64]) { a[checked 0usize] = b[checked 0usize] }\nfn main() {\nregion r {\n    let a = r.alloc_slice(4usize, 0)\n    let b = r.alloc_slice(4usize, 0)\n    muts(a, b)\n    muts(b, a)\n}\n}",
         },
         Pair {
             name: "the source is read between writes",
@@ -439,8 +439,8 @@ fn moves_inside_one_call() {
 #[test]
 fn running_tasks_hold_what_they_capture() {
     const HELPERS: &str = r#"
-fn go(s: ThreadScope, v: Slice[i64]) { s.spawn(fn() { assert(v[0usize] == 1) }) }
-fn start(g: TaskGroup, v: Slice[i64]) { g.start(fn() { assert(v[0usize] == 1) }) }
+fn go(s: ThreadScope, v: Slice[i64]) { s.spawn(fn() { assert(v[checked 0usize] == 1) }) }
+fn start(g: TaskGroup, v: Slice[i64]) { g.start(fn() { assert(v[checked 0usize] == 1) }) }
 fn with(s: ThreadScope, f: fn(ThreadScope)) { f(s) }
 "#;
     let program = |body: &str| format!("{HELPERS}fn main() {{\n{body}\n}}");
@@ -495,22 +495,22 @@ type P { name: Str, n: i64 }
 type W { xs: List[i64] }
 impl W {
     fn all(self) -> Slice[i64] { self.xs[..] }
-    fn merge(inout self, b: W) { self.xs.push(b.xs[0usize]) }
+    fn merge(inout self, b: W) { self.xs.push(b.xs[checked 0usize]) }
 }
-fn front(xs: List[i64]) -> Slice[i64] { xs[0usize..2usize] }
+fn front(xs: List[i64]) -> Slice[i64] { xs[checked 0usize..2usize] }
 fn grow(inout xs: List[i64]) -> Slice[i64] {
     xs.push(1)
     xs[..]
 }
-fn parts(xs: List[i64]) -> (Slice[i64], Slice[i64]) { (xs[0usize..1usize], xs[1usize..2usize]) }
+fn parts(xs: List[i64]) -> (Slice[i64], Slice[i64]) { (xs[checked 0usize..1usize], xs[checked 1usize..2usize]) }
 fn person(s: String) -> P { P(name: s.as_str(), n: 1) }
-fn both(a: SliceMut[i64], b: SliceMut[i64]) { a[0usize] = b[0usize] }
+fn both(a: SliceMut[i64], b: SliceMut[i64]) { a[checked 0usize] = b[checked 0usize] }
 fn reset(inout s: String, g: fn() -> usize) -> usize {
     s = "x".to_string()
     g()
 }
 fn take(a: List[i64], move b: List[i64]) {}
-fn put(a: SliceMut[P], s: Str) { a[0usize].name = s }
+fn put(a: SliceMut[P], s: Str) { a[checked 0usize].name = s }
 fn people() -> List[P] {
     var ps = List[P].new()
     ps.push(P(name: "a", n: 1))

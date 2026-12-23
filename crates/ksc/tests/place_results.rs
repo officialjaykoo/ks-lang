@@ -33,7 +33,7 @@ impl P {
     fn x_mut(inout self) -> inout i64 { self.x }
     fn list(self) -> let List[i64] { self.xs }
     fn list_mut(inout self) -> inout List[i64] { self.xs }
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 { self.xs[checked i] }
     fn nm(self) -> let String { self.name }
     fn nm_mut(inout self) -> inout String { self.name }
     fn tt(inout self) -> inout (i64, i64) { self.t }
@@ -50,8 +50,8 @@ impl W {
 fn bump(inout x: i64) { x += 100 }
 fn add(a: i64, b: i64) -> i64 { a + b }
 fn choose(inout a: i64, inout b: i64, f: bool) -> inout i64 { if f { a } else { b } }
-fn first(xs: Slice[i64]) -> let i64 { xs[0usize] }
-fn firstm(xs: SliceMut[i64]) -> inout i64 { xs[0usize] }
+fn first(xs: Slice[i64]) -> let i64 { xs[checked 0usize] }
+fn firstm(xs: SliceMut[i64]) -> inout i64 { xs[checked 0usize] }
 fn main() {
     var io = BlockingIo.new()
     var l = List[i64].new()
@@ -66,8 +66,8 @@ fn main() {
     io.println(f"{w.pr().x_ref()} {w.p.x}".to_string().as_str())
     w.pm().list_mut().push(9)
     w.pm().at(1usize) *= 7
-    w.pm().list_mut()[0usize] = 42
-    io.println(f"{w.pr().list().len()} {w.pr().list()[1usize]} {w.p.xs[0usize]}".to_string().as_str())
+    w.pm().list_mut()[checked 0usize] = 42
+    io.println(f"{w.pr().list().len()} {w.pr().list()[checked 1usize]} {w.p.xs[checked 0usize]}".to_string().as_str())
     w.pm().nm_mut().push_str("cd")
     io.println(w.pr().nm().as_str())
     w.pm().nm_mut() = "new".to_string()
@@ -93,7 +93,7 @@ fn main() {
 impl Add for V {
  fn add(self, rhs: V) -> V { V(a: self.a + rhs.a) } }
 extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 type D { id: i64 }
 impl Drop for D { fn drop(inout self) { show(f"drop {self.id}\n".to_string().as_str()) } }
 type C { n: i64, v: i64, vs: V, o: Option[String], d: D, ls: List[V], tup: (i64, V) }
@@ -136,10 +136,10 @@ fn main() {
     c.dd() = D(id: 2)
     say(BlockingIo.new(), f"{c.n} {c.d.id}".to_string())
     c.lss().push(V(a: 7))
-    c.lss()[0usize].a += 1
+    c.lss()[checked 0usize].a += 1
     for x in c.lss().iter() { say(BlockingIo.new(), f"it {x.a}".to_string()) }
     for x in c.lss().iter_mut() { x.with_mut(fn(inout e) { e.a = 50 }) }
-    say(BlockingIo.new(), f"{c.n} {c.ls[0usize].a}".to_string())
+    say(BlockingIo.new(), f"{c.n} {c.ls[checked 0usize].a}".to_string())
     c.tt().1.a = 9
     say(BlockingIo.new(), f"{c.n} {c.tup.1.a} {c.tt().0}".to_string())
     let r1 = c.bump()
@@ -169,7 +169,7 @@ fn main() {
 "#, "1 5\n2 10\n3 5\n4 9\nhey\n5\nsome 6\ndrop 1\n7 2\nit 8\n11 50\n12 9 1\n1 21 30\n31\n3 3\n14 true\n10 990\n1\ndrop 2\n"),
     ("value_read_before_later_operands", r#"type H { xs: List[i64] }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn wipe(inout self) -> i64 { self.xs = List[i64].new()
         1 }
 }
@@ -188,7 +188,7 @@ fn main() {
 "#, "51 7\n"),
     ("gen", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -213,7 +213,7 @@ fn main() { var b = B[String](v: "a".to_string(), w: "b".to_string())
 "#, "q q bzz\n2 2\n"),
     ("clos", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 { self.xs[checked i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -226,16 +226,16 @@ fn mk() -> H { var l = List[i64].new()
 fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn run(f: fn() -> i64) -> i64 { f() }
 fn main() { var h = mk()
- let a = run(fn() -> i64 { h.n_ref() + h.l()[2usize] })
+ let a = run(fn() -> i64 { h.n_ref() + h.l()[checked 2usize] })
  let g = fn[&h](k: i64) { h.n_mut() += k
   h.at(1usize) = k }
  g(4)
  g(5)
- say(BlockingIo.new(), f"{a} {h.n} {h.xs[1usize]}".to_string()) }
+ say(BlockingIo.new(), f"{a} {h.n} {h.xs[checked 1usize]}".to_string()) }
 "#, "5 12 5\n"),
     ("defer", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -254,7 +254,7 @@ fn main() { var h = mk()
 "#, "26\n"),
     ("early", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -275,7 +275,7 @@ fn main() { var h = mk()
 "#, "3 true 5\n"),
     ("loopit", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -291,12 +291,12 @@ impl O { fn hr(self) -> let H { self.h } }
 fn main() { let o = O(h: mk())
  var t = 0
  for x in o.hr().xs.iter() { t += x }
- for x in o.hr().xs[2usize..] { t += x }
+ for x in o.hr().xs[checked 2usize..] { t += x }
  say(BlockingIo.new(), f"{t}".to_string()) }
 "#, "55\n"),
     ("slices", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -311,17 +311,17 @@ fn sum(s: Slice[i64]) -> i64 { var t = 0
  for x in s { t += x }
  t }
 fn main() { var h = mk()
- let a = sum(h.l()[1usize..4usize])
+ let a = sum(h.l()[checked 1usize..4usize])
  let b = sum(h.l().as_slice())
- h.lm()[0usize] = 100
+ h.lm()[checked 0usize] = 100
  let v = h.sr().as_str()
- say(BlockingIo.new(), f"{a} {b} {h.xs[0usize]} {v}".to_string())
- for i in 0usize..h.l().len() { h.lm()[i] = 1 }
+ say(BlockingIo.new(), f"{a} {b} {h.xs[checked 0usize]} {v}".to_string())
+ for i in 0usize..h.l().len() { h.lm()[checked i] = 1 }
  say(BlockingIo.new(), f"{sum(h.l()[..])}".to_string()) }
 "#, "6 28 100 abc\n8\n"),
     ("soa", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -334,7 +334,7 @@ fn mk() -> H { var l = List[i64].new()
 fn say(io: Io, s: String) { io.println(s.as_str()) }
 @soa type Q { a: i64, b: f64 }
 type S { q: List[Q] }
-impl S { fn a(inout self, i: usize) -> inout i64 { self.q[i].a } }
+impl S { fn a(inout self, i: usize) -> inout i64 requires i < self.q.len() { self.q[i].a } }
 fn main() { var l = List[Q].new()
  l.push(Q(a: 1, b: 2.0))
  var s = S(q: move l)
@@ -344,7 +344,7 @@ fn main() { var l = List[Q].new()
 "#, "10 10\n"),
     ("swap", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -355,11 +355,11 @@ fn mk() -> H { var l = List[i64].new()
  for i in 0..8 { l.push(i) }
  H(xs: move l, n: 3, s: "abc".to_string()) }
 fn say(io: Io, s: String) { io.println(s.as_str()) }
-fn sw(inout a: List[i64], inout b: List[i64], i: usize) -> i64 { let old = a[i] + b[i]
+fn sw(inout a: List[i64], inout b: List[i64], i: usize) -> i64 requires i < a.len() && a.len() <= b.len() { let old = a[i] + b[i]
  two(&a, &b)
- old + a[i] * 10 + b[i] * 100 }
+ old + a[checked i] * 10 + b[checked i] * 100 }
 fn whole(inout a: List[i64]) -> inout List[i64] { a }
-fn two(inout a: List[i64], inout b: List[i64]) { whole(&a)[0usize] = 7
+fn two(inout a: List[i64], inout b: List[i64]) { whole(&a)[checked 0usize] = 7
  var t = List[i64].new()
  t.push(3)
  whole(&b) = move t }
@@ -371,7 +371,7 @@ fn main() { var a = List[i64].new()
 "#, "373\n"),
     ("matchlet", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -390,7 +390,7 @@ fn main() { var d = 1
 "#, "5\n"),
     ("unwrapm", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -412,7 +412,7 @@ fn main() { var o = O(o: Some("hi".to_string()), r: ("t".to_string(), 1))
 "#, "2 tu 5\n"),
     ("parr", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -425,12 +425,12 @@ fn mk() -> H { var l = List[i64].new()
 fn say(io: Io, s: String) { io.println(s.as_str()) }
 fn main() { let h = mk()
  var out = [0, 0, 0, 0]
- par for i in 0usize..4usize { out[i] = h.n_ref() + h.l()[i] }
+ par for i in 0usize..4usize { out[i] = h.n_ref() + h.l()[checked i] }
  say(BlockingIo.new(), f"{out[3usize]}".to_string()) }
 "#, "6\n"),
     ("region", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -452,7 +452,7 @@ fn pick(b: RegionBox[N]) -> i64 { b.with_ref(fn(x) -> i64 { x.v }) }
 "#, "8\n"),
     ("eqs", r#"type H { xs: List[i64], n: i64, s: String }
 impl H {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
     fn n_mut(inout self) -> inout i64 { self.n }
     fn l(self) -> let List[i64] { self.xs }
@@ -491,7 +491,7 @@ impl P {
 type L { xs: List[i64] }
 impl L {
     fn l(self) -> let List[i64] { self.xs }
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
+    fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
 }
 @soa type Q { a: i64, b: f64 }
 trait T { fn t(self) -> i64 }

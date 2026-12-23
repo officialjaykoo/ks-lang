@@ -104,10 +104,10 @@ fn long_texts_cross_the_simd_blocks() {
         var bytes = input.into_bytes()
         let at = bytes.len() - 4usize - n
         for i in 0..n {
-            bytes.set(at + i, 0x7Fu8)
+            bytes.set(checked at + i, 0x7Fu8)
             assert(outcome(bytes.as_slice(), 0usize, &headers).as_str() == "BadHeaderValue")
             headers.clear()
-            bytes.set(at + i, 120u8)
+            bytes.set(checked at + i, 120u8)
         }
     }
 }
@@ -118,6 +118,7 @@ fn text_beyond_ascii_is_utf8() {
         "GET /é 1 keep=true head=61 body=0 [Name=日本語 and some more text, 끝]")
     var headers = List[Header].with_capacity(8usize)
     var bytes = Bytes.from_slice("GET /? HTTP/1.1\r\nA: ?\r\n\r\n".as_bytes())
+    assert(bytes.len() > 20usize)
     bytes.set(5usize, 0xFFu8)
     assert(outcome(bytes.as_slice(), 0usize, &headers).as_str() == "BadTarget")
     headers.clear()
@@ -139,7 +140,7 @@ fn bodies() {
             assert(find_header(headers, "content-length").unwrap() == "5")
             assert(find_header(headers, "content").is_none())
             let rest = r.total_len()
-            assert(outcome(input[rest..], 0usize, &headers).as_str() == "GET / 1 keep=true head=18 body=0")
+            assert(outcome(input[checked rest..], 0usize, &headers).as_str() == "GET / 1 keep=true head=18 body=0")
         },
         _ => assert(false),
     }
@@ -233,6 +234,7 @@ fn main() {
             // Not ASCII, before the byte and after it.
             let others = [at / 2usize, at + 5usize]
             for other in others[..] {
+                assert(other < buf.len())
                 let old = buf[other]
                 buf[other] = 0xC3u8
                 check_scans(buf[..], 0usize)
@@ -277,6 +279,7 @@ fn header_lines() {
     check("GET / HTTP/1.1\r\nA: b\r\n c\r\n\r\n", "BadHeaderName")
     check("GET / HTTP/1.1\r\nA: b\rc\r\n\r\n", "BadLineEnd")
     var bytes = Bytes.from_slice("GET / HTTP/1.1\r\nA: b?c\r\n\r\n".as_bytes())
+    assert(bytes.len() > 20usize)
     bytes.set(20usize, 0u8)
     check_bytes(bytes.as_slice(), "BadHeaderValue")
     check("GET / HTTP/1.1\r\nA: b\r\n\rX\r\n\r\n", "BadLineEnd")
@@ -321,20 +324,21 @@ fn serve(io: Io, stream: TcpStream) -> Result[usize, IoError] {
         headers.clear()
         var used = 0usize
         var open = true
-        match parse_request(buf[..have], seen, &headers) {
+        match parse_request(buf[checked ..have], seen, &headers) {
             Ok(Parsed.Partial) => { seen = have },
             Ok(Parsed.Head(r)) => {
                 if have >= r.total_len() {
                     used = r.total_len()
                     open = r.keep_alive
                     io.tcp_write_all(stream, r.target.as_bytes())?
-                    io.tcp_write_all(stream, r.body(buf[..have]))?
+                    io.tcp_write_all(stream, r.body(buf[checked ..have]))?
                     io.tcp_write_all(stream, "\n".as_bytes())?
                 }
             },
             Err(_) => return Err(IoError.Failed),
         }
         if used > 0usize {
+            assert(have <= buf.len())
             for i in used..have {
                 buf[i - used] = buf[i]
             }
@@ -346,7 +350,7 @@ fn serve(io: Io, stream: TcpStream) -> Result[usize, IoError] {
             }
             continue
         }
-        let n = io.tcp_read(stream, buf.as_slice_mut()[have..])?
+        let n = io.tcp_read(stream, buf.as_slice_mut()[checked have..])?
         if n == 0usize {
             return Ok(served)
         }
@@ -369,7 +373,7 @@ fn client(io: Io, addr: SocketAddr) -> String {
     loop {
         let n = io.tcp_read(stream, buf.as_slice_mut()).unwrap()
         if n == 0usize { break }
-        answer.push_slice(buf[..n])
+        answer.push_slice(buf[checked ..n])
     }
     String.try_from_utf8(move answer).unwrap()
 }

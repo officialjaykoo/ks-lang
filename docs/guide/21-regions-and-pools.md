@@ -25,7 +25,7 @@ fn region_bump_example() {
             sum = sum + b.with_ref(fn(x) { x })
         }
         var buf = r.alloc_slice(64usize, 1i64)
-        buf[0] = 10
+        buf[checked 0] = 10
         assert(r.chunk_count() >= 1usize && r.chunk_count() <= 6usize)
         assert(alloc_count() - a0 <= r.chunk_count() + 2usize)
         sum + buf[0]
@@ -47,7 +47,7 @@ fn main() {
     let sum = region r {
         var buf = r.alloc_slice(100usize, 0i64)
         for i in 0usize..100usize {
-            buf[i] = i.wrapping_to_i64() + 1
+            buf[checked i] = i.wrapping_to_i64() + 1
         }
         let ro = buf.as_slice()
         par for i in 0usize..ro.len() reduce(+: 0i64) {

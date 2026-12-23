@@ -85,6 +85,7 @@ fn main() {
 
     // Direct `for v in xs[a..b]` and `xs[..b]`, `xs[a..]`, `xs[..]`
     var mid_sum: u64 = 0u64
+    assert(xs.len() >= 6)
     for v in xs[1usize..4usize] {
         mid_sum += v.to_u64()
     }
@@ -126,7 +127,7 @@ fn main() {
     for _ in 0usize..4usize {
         atoms.push(AtomicI64.new(0))
     }
-    for a in atoms[1usize..3usize] {
+    for a in atoms[checked 1usize..3usize] {
         a.store(7, Ordering.Relaxed)
     }
     var atom_sum: i64 = 0
@@ -158,7 +159,7 @@ fn main() {
     xs.push(1u32)
     xs.push(2u32)
     xs.push(3u32)
-    let s = xs[2usize..1usize]
+    let s = xs[checked 2usize..1usize]
     io.println(f"{s.len()}".to_string().as_str())
 }
 "#,
@@ -173,7 +174,7 @@ fn main() {
     var xs = List[u32].new()
     xs.push(1u32)
     xs.push(2u32)
-    let s = xs[0usize..3usize]
+    let s = xs[checked 0usize..3usize]
     io.println(f"{s.len()}".to_string().as_str())
 }
 "#,
@@ -189,8 +190,8 @@ fn main() {
     for i in 0usize..5usize {
         xs.push(i.wrapping_to_u32())
     }
-    let outer = xs[1usize..3usize]
-    let bad = outer[0usize..3usize]
+    let outer = xs[checked 1usize..3usize]
+    let bad = outer[checked 0usize..3usize]
     io.println(f"{bad.len()}".to_string().as_str())
 }
 "#,
@@ -212,6 +213,7 @@ fn main() {
     }
     var dst = List[u32].new()
     dst.extend_from_slice(src[0usize..0usize])
+    assert(src.len() >= 8)
     dst.extend_from_slice(src[2usize..5usize])
     dst.extend_from_slice(src[..])
     dst.extend_from_slice(src[8usize..])
@@ -257,7 +259,7 @@ fn subslice_loop_ir_has_single_range_check_and_extend_uses_memcpy() {
         r#"
 fn sum_edges(edges: List[u32], s: usize, e: usize, depth: i64) -> u64 {
     var acc: u64 = 0u64
-    for v32 in edges[s..e] {
+    for v32 in edges[checked s..e] {
         acc += v32.to_u64()
     }
     if depth > 1 {
@@ -282,7 +284,7 @@ fn main() {
     let e = n - 1usize
     let total = sum_edges(edges, s, e, argc.wrapping_to_i64())
     var out = List[u32].new()
-    join_u32(&out, edges[s..e])
+    join_u32(&out, edges[checked s..e])
     io.println(f"{total} {out.len()}".to_string().as_str())
 }
 "#,
@@ -346,10 +348,10 @@ fn returned_views_and_split_at_mut_run() {
         "returned_views",
         r#"
 type Word { text: Str, n: usize }
-fn front(xs: List[i64], n: usize) -> Slice[i64] { xs[0usize..n] }
+fn front(xs: List[i64], n: usize) -> Slice[i64] { xs[checked 0usize..n] }
 fn tail(a: Array[i64, 4]) -> Slice[i64] { a[2usize..4usize] }
-fn halves(xs: Slice[i64], at: usize) -> (Slice[i64], Slice[i64]) { (xs[..at], xs[at..]) }
-fn word(line: String, a: usize, b: usize) -> Word { Word(text: line.as_str()[a..b], n: b - a) }
+fn halves(xs: Slice[i64], at: usize) -> (Slice[i64], Slice[i64]) { (xs[checked ..at], xs[at..]) }
+fn word(line: String, a: usize, b: usize) -> Word { Word(text: line.as_str()[checked a..b], n: b - a) }
 
 fn main() {
     let io = BlockingIo.new()
@@ -363,11 +365,14 @@ fn main() {
     var words = List[Word].new()
     words.push(word(line, 0usize, 5usize))
     words.push(word(line, 6usize, 11usize))
-    io.println(f"{f.len()} {f[2usize]} {t[0usize]} {t[1usize]} {l.len()} {r[1usize]} {words[1usize].text} {words[0usize].n}".to_string().as_str())
+    assert(t.len() >= 2)
+    io.println(f"{f.len()} {f[checked 2usize]} {t[0usize]} {t[1usize]} {l.len()} {r[checked 1usize]} {words[1usize].text} {words[0usize].n}".to_string().as_str())
 
+    assert(xs.len() >= 8)
     let (a, b) = xs.as_slice_mut().split_at_mut(4usize)
-    par for i in 0usize..4usize { a[i] = b[i] * 10 }
-    b[0usize] = a[3usize]
+    par for i in 0usize..4usize { a[checked i] = b[checked i] * 10 }
+    assert(b.len() >= 4)
+    b[0usize] = a[checked 3usize]
     let (c, d) = b.split_at_mut(4usize)
     io.println(f"{xs[0usize]} {xs[3usize]} {xs[4usize]} {xs[7usize]}".to_string().as_str())
 }
@@ -380,6 +385,6 @@ fn main() {
 fn split_at_mut_aborts_past_the_end() {
     build_and_expect_trap(
         "split_at_mut_abort",
-        "fn main() {\n    var xs = List[i64].filled(2usize, 1)\n    let (a, b) = xs.as_slice_mut().split_at_mut(3usize)\n    a[0usize] = 1\n}\n",
+        "fn main() {\n    var xs = List[i64].filled(2usize, 1)\n    let (a, b) = xs.as_slice_mut().split_at_mut(checked 3usize)\n    a[checked 0usize] = 1\n}\n",
     );
 }

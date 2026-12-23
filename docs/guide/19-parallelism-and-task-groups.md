@@ -50,10 +50,11 @@ fn main() {
     par for(grain: 1) (b, bucket) in xs.split_at_offsets_mut(offs) {
         bucket.sort_unstable()
         if b == 0usize {
-            assert(bucket[0usize] == 5)
+            assert(bucket[checked 0usize] == 5)
         }
     }
 
+    assert(xs.len() == 8)
     assert(xs[0usize] == 5 && xs[3usize] == 8)
     assert(xs[4usize] == 1 && xs[7usize] == 4)
 }

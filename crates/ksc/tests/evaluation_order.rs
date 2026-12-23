@@ -68,17 +68,17 @@ fn main() {
     xs.push(30)
     xs.push(40)
     var i = 0usize
-    let el = xs[i] + xs[next(&i)] * 100
-    let r = set(&xs[i], xs[next(&i)])
+    let el = xs[i] + xs[checked next(&i)] * 100
+    let r = set(&xs[checked i], xs[checked next(&i)])
     io.println(f"{el} {r} {xs[1usize]} {i}".to_string().as_str())
     let ps = [P(x: 1, y: 2), P(x: 3, y: 4)]
     var j = 0usize
     let bp = px(ps[j], next(&j))
     let grid = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
     var g = 0usize
-    let gg = grid[g][next(&g)]
+    let gg = grid[g][checked next(&g)]
     var h = 0usize
-    let sl = sum(xs[h..next(&h)])
+    let sl = sum(xs[checked h..next(&h)])
     io.println(f"{bp} {gg} {sl} {x} {inc(&x)} {x}".to_string().as_str())
     let blk = { defer { x = 5 }
         x }
@@ -91,13 +91,13 @@ fn main() {
     io.println(f"{blk} {freed} {x} {cmp} {neg} {cst}".to_string().as_str())
     var vs = [V(n: 1), V(n: 2), V(n: 3)]
     var k = 0usize
-    vs[next(&k)] += V(n: 7)
+    vs[checked next(&k)] += V(n: 7)
     io.println(f"{vs[0usize].n} {vs[1usize].n} {vs[2usize].n} {k}".to_string().as_str())
-    vs[k] += V(n: next(&k).wrapping_to_i64())
+    vs[checked k] += V(n: next(&k).wrapping_to_i64())
     io.println(f"{vs[0usize].n} {vs[1usize].n} {vs[2usize].n} {k}".to_string().as_str())
     var a = [0, 0, 0]
     var m = 0usize
-    a[next(&m)] = m.wrapping_to_i64()
+    a[checked next(&m)] = m.wrapping_to_i64()
     x = 1
     x += inc(&x)
     var s = "one".to_string()
@@ -132,8 +132,8 @@ fn main() {
 fn places_are_read_in_order() {
     let src = r#"type G { p: (i64, i64), xs: List[i64] }
 impl G {
-    fn at(inout self, i: usize) -> inout i64 { self.xs[i] }
-    fn add(inout self, v: i64) -> usize { self.xs[0usize] += v
+    fn at(inout self, i: usize) -> inout i64 { self.xs[checked i] }
+    fn add(inout self, v: i64) -> usize { self.xs[checked 0usize] += v
         1usize }
 }
 type V { n: i64 }
@@ -150,11 +150,11 @@ fn main() {
     var g = G(p: (1, 2), xs: List.new())
     g.xs.push(1)
     g.xs.push(2)
-    let a = g.xs[0usize] * 100 + g.xs[g.add(5)]
+    let a = g.xs[0usize] * 100 + g.xs[checked g.add(5)]
     let b = g.at(0usize) * 100 + g.at(g.add(5))
     var vs = [V(n: 1), V(n: 2)]
     var h = H(i: 1usize, runs: 0)
-    vs[h.idx()] += V(n: 3)
+    vs[checked h.idx()] += V(n: 3)
     var x = 1
     let m = x + (match opt(&x) { Some(v) => v, None => 0 })
     let i = x + (if inc(&x) == 1 { x } else { 0 })
@@ -188,7 +188,7 @@ fn all() -> i64 {
     r = r * 100 + blk
     var a = [1, 2, 3]
     var i = 0usize
-    r = r * 100 + a[i] * 10 + a[next(&i)]
+    r = r * 100 + a[i] * 10 + a[checked next(&i)]
     a[i] += { i = 2usize
         7 }
     r * 100 + a[2usize]
@@ -213,7 +213,7 @@ fn main() {
     var a = [1, 2, 3]
     var i = 1usize
     while i < 3usize { i += 5usize }
-    set(&a[i], say(BlockingIo.new()))
+    set(&a[checked i], say(BlockingIo.new()))
 }
 "#;
     assert_eq!(run("bounds", src), (false, String::new()));

@@ -35,7 +35,7 @@ fn sum_unchecked_loop(xs: Slice[i64]) -> i64 {
 fn saxpy_vec_for(a: Slice[f64], b: Slice[f64], inout out: List[f64]) {
     let n = a.len()
     vector for(width: 4) i in 0usize..n {
-        out[i] = a[i] * 2.0 + b[i]
+        out[checked i] = a[i] * 2.0 + b[checked i]
     }
 }
 
@@ -84,13 +84,13 @@ fn test_mir5_soa_layout_and_field_projection() {
             ps[i].x += 1.0
         }
         // Whole-element gather & scatter.
-        let p0 = ps[0usize]
+        let p0 = ps[checked 0usize]
         assert(p0.x == 1.0)
         assert(p0.y == 0.0)
-        ps[1usize] = Point2(x: 99.0, y: 88.0)
+        ps[checked 1usize] = Point2(x: 99.0, y: 88.0)
         assert(ps[1usize].x == 99.0)
         assert(ps[1usize].y == 88.0)
-        assert(ps[7usize].x == 8.0)
+        assert(ps[checked 7usize].x == 8.0)
         assert(ps[7usize].y == 70.0)
     }
 

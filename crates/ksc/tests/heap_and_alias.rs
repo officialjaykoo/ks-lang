@@ -9,7 +9,7 @@ fn ksc_run_drop_order_drop_flags_defer_and_errdefer() {
         &ks_file,
         r#"
 extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 
 type Tracked {
     id: i64,
@@ -194,7 +194,7 @@ fn test_list_and_slices() {
 
     // Deep copy independence
     var ys = xs.copy()
-    ys.set(0usize, 999)
+    ys.set(checked 0usize, 999)
     assert(xs[0usize] == 0)
     assert(ys[0usize] == 999)
 
@@ -249,7 +249,7 @@ fn test_string_str_and_bytes() {
     assert(s.count_chars() == 8usize)
     assert(s.starts_with("hel"))
     assert(s.ends_with("KS"))
-    assert(s[0usize..5usize] == "hello")
+    assert(s[checked 0usize..5usize] == "hello")
 
     // Multi-byte UTF-8 push & char count
     var u = String.new()
@@ -259,8 +259,8 @@ fn test_string_str_and_bytes() {
     u.push('🦀')
     assert(u.byte_len() == 10usize)
     assert(u.count_chars() == 4usize)
-    assert(u[0usize..1usize] == "A")
-    assert(u[1usize..3usize] == "é")
+    assert(u[checked 0usize..1usize] == "A")
+    assert(u[checked 1usize..3usize] == "é")
 
     // Case & repeat & copy
     let up = s.uppercased()
@@ -504,7 +504,7 @@ fn utf8_mid_char_slice_aborts() {
         r#"
 fn main() {
     let s: Str = "한"
-    let _ = s[0usize..1usize]
+    let _ = s[checked 0usize..1usize]
 }
 "#,
     )
@@ -642,13 +642,13 @@ fn sum_nested(buckets: List[List[u32]], rows: List[Row], depth: i64) -> u64 {
     var acc: u64 = 0u64
     for i in 0usize..buckets.len() {
         for j in 0usize..buckets[i].len() {
-            acc += buckets[i][j].to_u64()
+            acc += buckets[i][checked j].to_u64()
         }
     }
     for i in 0usize..rows.len() {
         acc += rows[i].weight
         for j in 0usize..rows[i].vals.len() {
-            acc += rows[i].vals[j].to_u64()
+            acc += rows[i].vals[checked j].to_u64()
         }
     }
     if depth > 1 {
@@ -746,24 +746,26 @@ fn stage3_alias_provenance_and_scoped_noalias_ir() {
         r#"
 fn axpy_lists(inout y: List[f64], x: List[f64], a: f64, depth: i64) -> f64 {
     let n = y.len()
+    assert(n <= x.len())
     for i in 0usize..n {
         y[i] = y[i] + a * x[i]
     }
     if depth > 1 {
-        return y[0usize] + axpy_lists(&y, x, a, depth - 1) + axpy_lists(&y, x, a, depth - 2)
+        return y[checked 0usize] + axpy_lists(&y, x, a, depth - 1) + axpy_lists(&y, x, a, depth - 2)
     }
-    y[0usize]
+    y[checked 0usize]
 }
 
 fn slice_axpy(inout y: SliceMut[f64], x: Slice[f64], a: f64, depth: i64) -> f64 {
     let n = y.len()
+    assert(n <= x.len())
     for i in 0usize..n {
         y[i] = y[i] + a * x[i]
     }
     if depth > 1 {
-        return y[0usize] + slice_axpy(&y, x, a, depth - 1) + slice_axpy(&y, x, a, depth - 2)
+        return y[checked 0usize] + slice_axpy(&y, x, a, depth - 1) + slice_axpy(&y, x, a, depth - 2)
     }
-    y[0usize]
+    y[checked 0usize]
 }
 
 @export("ks_raw_axpy")

@@ -78,16 +78,16 @@ fn main() {
     let grid = grid_buf.as_slice_mut()
     par for y in 0..h {
         for x in 0..w {
-            grid[(y * w + x).wrapping_to_usize()] = y * 100 + x
+            grid[checked (y * w + x).wrapping_to_usize()] = y * 100 + x
         }
     }
-    assert(grid_buf[0usize] == 0)
-    assert(grid_buf[(5 * w + 7).wrapping_to_usize()] == 507)
-    assert(grid_buf[(31 * w + 31).wrapping_to_usize()] == 3131)
+    assert(grid_buf[checked 0usize] == 0)
+    assert(grid_buf[checked (5 * w + 7).wrapping_to_usize()] == 507)
+    assert(grid_buf[checked (31 * w + 31).wrapping_to_usize()] == 3131)
 
     let io = BlockingIo.new()
     io.println(f"{sum1}".to_string().as_str())
-    io.println(f"{grid_buf[(31 * w + 31).wrapping_to_usize()]}".to_string().as_str())
+    io.println(f"{grid_buf[checked (31 * w + 31).wrapping_to_usize()]}".to_string().as_str())
 }
 "#,
     );
@@ -221,7 +221,7 @@ fn main() {
     let inp: Array[f64, 4096] = Array.filled(n.to_f64() * 0.01)
     par for y in 0..64 {
         for x in 0..64 {
-            let v0 = inp[(y * 64 + x).wrapping_to_usize()]
+            let v0 = inp[checked (y * 64 + x).wrapping_to_usize()]
             var zr = v0
             var zi = 0.25
             for _it in 0..8 {
@@ -230,7 +230,7 @@ fn main() {
                 zr = nr
                 zi = ni
             }
-            out[(y * 64 + x).wrapping_to_usize()] = zr * zr + zi * zi
+            out[checked (y * 64 + x).wrapping_to_usize()] = zr * zr + zi * zi
         }
     }
     io.println(f"{out[0]:.4}".to_string().as_str())
@@ -431,6 +431,7 @@ fn main() {
             chunk[k] = base + chunk[k]
         }
     }
+    assert(xs.len() >= 10)
     assert(xs[0usize] == 0)
     assert(xs[3usize] == 3)
     assert(xs[4usize] == 104)
@@ -493,7 +494,7 @@ fn main() {
 
     par for(grain: 1) (bi, band) in buf.chunks_mut(64usize) {
         let _ = bands_done.fetch_add(1, Ordering.SeqCst)
-        band_lens[bi] = band.len()
+        band_lens[checked bi] = band.len()
         for j in 0usize..band.len() {
             band[j] = (bi * 1000usize + j).wrapping_to_i64()
         }
@@ -565,8 +566,9 @@ fn main() {
     r_unstable.sort_unstable()
     check_sorted(r_stable)
     check_sorted(r_unstable)
+    assert(r_stable.len() >= 2000)
     for i in 0..2000 {
-        assert(r_stable[i] == r_unstable[i])
+        assert(r_stable[i] == r_unstable[checked i])
     }
 
     // 3. Already sorted (1000 elements)
@@ -578,6 +580,8 @@ fn main() {
     }
     asc1.sort()
     asc2.sort_unstable()
+    assert(asc1.len() >= 1000)
+    assert(asc2.len() >= 1000)
     for i in 0..1000 {
         assert(asc1[i] == i.wrapping_to_i64() && asc2[i] == i.wrapping_to_i64())
     }
@@ -591,6 +595,8 @@ fn main() {
     }
     rev1.sort()
     rev2.sort_unstable()
+    assert(rev1.len() >= 1000)
+    assert(rev2.len() >= 1000)
     for i in 0..1000 {
         assert(rev1[i] == i.wrapping_to_i64() && rev2[i] == i.wrapping_to_i64())
     }
@@ -607,6 +613,8 @@ fn main() {
     dup2.sort_unstable()
     check_sorted(dup1)
     check_sorted(dup2)
+    assert(dup1.len() >= 1500)
+    assert(dup2.len() >= 1500)
     for i in 0..1500 {
         assert(dup1[i] == dup2[i])
     }
@@ -615,6 +623,7 @@ fn main() {
     for _ in 0..500 { eq.push(7) }
     eq.sort_unstable()
     eq.sort()
+    assert(eq.len() >= 500)
     assert(eq[0usize] == 7 && eq[499usize] == 7)
 
     // 6. Stability test for `sort_by` on 600 `(key, orig)` pairs with 11 distinct keys
@@ -694,16 +703,18 @@ fn verify_case(base: List[i64], do_ref: bool) {
     b.sort()
     var i: usize = 1usize
     while i < n {
-        assert(a[i - 1usize] <= a[i])
-        assert(b[i - 1usize] <= b[i])
+        assert(a[checked i - 1usize] <= a[checked i])
+        assert(b[checked i - 1usize] <= b[checked i])
         i += 1usize
     }
+    assert(n <= a.len())
     for k in 0..n {
-        assert(a[k] == b[k])
+        assert(a[k] == b[checked k])
     }
     if do_ref {
         var r = base.copy()
         ref_sort(&r)
+        assert(n <= r.len())
         for k in 0..n {
             assert(a[k] == r[k])
         }
@@ -875,6 +886,7 @@ fn main() {
         bs.push(b)
     }
     bs.sort()
+    assert(bs.len() >= 128)
     for i in 0usize..128usize {
         assert(bs[i] == (i >= false_cnt))
     }
@@ -889,9 +901,10 @@ fn main() {
     }
     u8s.sort()
     i8s.sort()
+    assert(u8s.len() >= 300)
     for i in 1usize..300usize {
-        assert(u8s[i - 1usize] <= u8s[i])
-        assert(i8s[i - 1usize] <= i8s[i])
+        assert(u8s[checked i - 1usize] <= u8s[i])
+        assert(i8s[checked i - 1usize] <= i8s[checked i])
     }
 
     // 3. Counting sort: u16 & i16 (n = 4200, above 4096 threshold, negative values)
@@ -904,9 +917,10 @@ fn main() {
     }
     u16s.sort()
     i16s.sort()
+    assert(u16s.len() >= 4200)
     for i in 1usize..4200usize {
-        assert(u16s[i - 1usize] <= u16s[i])
-        assert(i16s[i - 1usize] <= i16s[i])
+        assert(u16s[checked i - 1usize] <= u16s[i])
+        assert(i16s[checked i - 1usize] <= i16s[checked i])
     }
 
     // 4. Radix sort: u32, i32, u64, i64, usize, isize (n = 400, above 256 threshold)
@@ -931,13 +945,14 @@ fn main() {
     i64s.sort()
     uszs.sort()
     iszs.sort()
+    assert(u32s.len() >= 400)
     for i in 1usize..400usize {
-        assert(u32s[i - 1usize] <= u32s[i])
-        assert(i32s[i - 1usize] <= i32s[i])
-        assert(u64s[i - 1usize] <= u64s[i])
-        assert(i64s[i - 1usize] <= i64s[i])
-        assert(uszs[i - 1usize] <= uszs[i])
-        assert(iszs[i - 1usize] <= iszs[i])
+        assert(u32s[checked i - 1usize] <= u32s[i])
+        assert(i32s[checked i - 1usize] <= i32s[checked i])
+        assert(u64s[checked i - 1usize] <= u64s[checked i])
+        assert(i64s[checked i - 1usize] <= i64s[checked i])
+        assert(uszs[checked i - 1usize] <= uszs[checked i])
+        assert(iszs[checked i - 1usize] <= iszs[checked i])
     }
 
     // 5. Float total_cmp order: f32 and f64 (including -NaN payloads, -Inf, -1.0, -0.0, +0.0, +1.0, +Inf, +NaN payloads)
@@ -974,6 +989,7 @@ fn main() {
     assert(f64_bits(fs[0usize]) == f64_bits(neg_nan_big))
     assert(f64_bits(fs[1usize]) == f64_bits(neg_nan_sml))
     assert(f64_bits(fs[2usize]) == f64_bits(neg_inf))
+    assert(fs.len() >= 300)
     assert(f64_bits(fs[297usize]) == f64_bits(pos_inf))
     assert(f64_bits(fs[298usize]) == f64_bits(pos_nan_sml))
     assert(f64_bits(fs[299usize]) == f64_bits(pos_nan_big))
@@ -1061,8 +1077,9 @@ fn main() {
         a > b
     })
     assert(cmp_calls > 400usize)
+    assert(desc.len() >= 400)
     for i in 1usize..400usize {
-        assert(desc[i - 1usize] >= desc[i])
+        assert(desc[checked i - 1usize] >= desc[i])
     }
 
     BlockingIo.new().println("dispatch-ok")
@@ -1099,7 +1116,7 @@ type Count { n: i64 }
 fn list() -> List[i64] { List[i64].filled(64usize, 1) }
 fn pair() -> Pair { Pair(w: 4usize, a: list(), b: list()) }
 fn total(xs: Slice[i64]) -> i64 { xs.iter().sum() }
-fn put(xs: SliceMut[i64], i: usize) { xs[i] = 1 }
+fn put(xs: SliceMut[i64], i: usize) requires i < xs.len() { xs[i] = 1 }
 fn step(inout c: Count) { c.n += 1 }
 "#;
 
@@ -1288,28 +1305,28 @@ fn main() {
             // Different fields of one value.
             var p = Pair(a: seed(n), b: seed(n + 1usize))
             var q = Pair(a: seed(n), b: seed(n + 1usize))
-            par for(grain: 1) i in 0usize..n { p.a[i] = p.a[i] * 3 + p.b[i + 1usize] }
-            for i in 0usize..n { q.a[i] = q.a[i] * 3 + q.b[i + 1usize] }
+            par for(grain: 1) i in 0usize..n { p.a[i] = p.a[checked i] * 3 + p.b[checked i + 1usize] }
+            for i in 0usize..n { q.a[i] = q.a[checked i] * 3 + q.b[checked i + 1usize] }
 
             // A stride read from a field, and one computed in the body.
             var g = Grid(w: w, cells: seed(n))
             var h = Grid(w: w, cells: seed(n))
             par for(grain: 1) y in 0usize..(n / w) {
-                for x in 0usize..g.w { g.cells[y * g.w + x] += (y * x).wrapping_to_i64() }
+                for x in 0usize..g.w { g.cells[checked y * g.w + x] += (y * x).wrapping_to_i64() }
             }
             for y in 0usize..(n / w) {
-                for x in 0usize..h.w { h.cells[y * h.w + x] += (y * x).wrapping_to_i64() }
+                for x in 0usize..h.w { h.cells[checked y * h.w + x] += (y * x).wrapping_to_i64() }
             }
             var s = seed(n)
             var t = seed(n)
             par for(grain: 1) i in 0usize..(n / 4usize) {
                 let k = 4usize
                 let at = i * k
-                s[at] = s[at + 1usize] + s[at + 3usize]
+                s[at] = s[checked at + 1usize] + s[checked at + 3usize]
                 s[at + 2usize] = s[at]
             }
             for i in 0usize..(n / 4usize) {
-                t[i * 4usize] = t[i * 4usize + 1usize] + t[i * 4usize + 3usize]
+                t[i * 4usize] = t[checked i * 4usize + 1usize] + t[checked i * 4usize + 3usize]
                 t[i * 4usize + 2usize] = t[i * 4usize]
             }
 
@@ -1317,13 +1334,15 @@ fn main() {
             var u = seed(n)
             var v = seed(n)
             par for(grain: 1) (i, x) in u { u[i] = x * x }
-            for i in 0usize..n { v[i] = v[i] * v[i] }
+            assert(n <= q.a.len())
+            for i in 0usize..n { v[i] = v[checked i] * v[i] }
 
+            assert(n <= p.a.len())
             for i in 0usize..n {
                 assert(p.a[i] == q.a[i])
-                assert(g.cells[i] == h.cells[i])
-                assert(s[i] == t[i])
-                assert(u[i] == v[i])
+                assert(g.cells[checked i] == h.cells[checked i])
+                assert(s[checked i] == t[checked i])
+                assert(u[checked i] == v[checked i])
             }
         }
     }
@@ -1347,7 +1366,7 @@ fn main() {{
         if i % 2usize == 0usize {{
             for j in 0usize..k {{
                 if j > 0usize {{ break }}
-                if i == 0usize {{ xs[i * k + j] = 1 }}
+                if i == 0usize {{ xs[checked i * k + j] = 1 }}
             }}
         }}
     }}

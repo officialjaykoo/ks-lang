@@ -125,12 +125,12 @@ fn main() {
         out.push(0.0)
     }
     vf_fast(xs, &out, 2.0)
-    assert(out[36usize] == 73.0)
+    assert(out[checked 36usize] == 73.0)
     vf_strict(xs, &out, 3.0)
     assert(out[36usize] == 109.0)
     assert(sqrt_fast(out[1usize]) == 2.0)
     assert(sqrt_strict(out[1usize]) == 2.0)
-    assert(simd_fast(xs[1usize], xs[2usize]) == 6.0)
+    assert(simd_fast(xs[checked 1usize], xs[checked 2usize]) == 6.0)
     assert(simd_strict(xs[1usize], xs[2usize]) == 6.0)
 }
 "#;

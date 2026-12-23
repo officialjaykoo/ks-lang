@@ -44,7 +44,7 @@ fn test_non_escaping_closures_and_captures() {
     xs.push(10)
     xs.push(20)
     xs.push(30)
-    assert(apply(fn(i) => xs[i.wrapping_to_usize()], 1) == 20)
+    assert(apply(fn(i) => xs[checked i.wrapping_to_usize()], 1) == 20)
     assert(xs.len() == 3usize)
 
     // Mutable `&` (`inout`) capture
@@ -141,6 +141,7 @@ fn test_for_in_adapters_and_consumers() {
     assert(sub[0usize] == 2 && sub[2usize] == 4)
 
     let rev_xs = xs.iter().rev().collect[List[i64]]()
+    assert(rev_xs.len() >= 5)
     assert(rev_xs[0usize] == 5 && rev_xs[4usize] == 1)
 
     // zip + chain

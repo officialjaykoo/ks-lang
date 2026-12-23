@@ -277,7 +277,7 @@ fn shrink_list(inout xs: List[i64]) {
 fn keep_unknown_bound(xs: Slice[i64], n: usize) -> i64 {
     var acc: i64 = 0
     for i in 0usize..n {
-        acc += xs[i]
+        acc += xs[checked i]
     }
     acc
 }
@@ -286,7 +286,7 @@ fn keep_resized_pop(inout xs: List[i64]) -> i64 {
     var acc: i64 = 0
     for i in 0usize..xs.len() {
         let _ = xs.pop()
-        acc += xs[i]
+        acc += xs[checked i]
     }
     acc
 }
@@ -296,7 +296,7 @@ fn keep_inout_call(inout xs: List[i64]) -> i64 {
     var acc: i64 = 0
     for i in 0usize..n {
         shrink_list(&xs)
-        acc += xs[i]
+        acc += xs[checked i]
     }
     acc
 }
@@ -306,7 +306,7 @@ fn keep_while_mutated_idx(xs: Slice[i64]) -> i64 {
     var i: usize = 0usize
     while i < xs.len() {
         i += 1usize
-        acc += xs[i]
+        acc += xs[checked i]
     }
     acc
 }
@@ -355,7 +355,7 @@ fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     let idx = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(5usize) } else { 5usize }
-    io.println(f"{xs[idx]}".to_string().as_str())
+    io.println(f"{xs[checked idx]}".to_string().as_str())
 }
 "#,
         ),
@@ -369,7 +369,7 @@ fn main() {
     var acc: i64 = 0
     for i in 0usize..xs.len() {
         let _ = xs.pop()
-        acc += xs[i]
+        acc += xs[checked i]
     }
     BlockingIo.new().println(f"{acc}".to_string().as_str())
 }
@@ -385,7 +385,7 @@ fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     let idx = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(1usize) } else { 1usize }
-    io.println(f"{s[idx]}".to_string().as_str())
+    io.println(f"{s[checked idx]}".to_string().as_str())
 }
 "#,
         ),
@@ -425,12 +425,12 @@ fn main() {
                     let a_row = (ii + li) * n
                     let c_row = li * n
                     for k in kk..(kk + bs) {
-                        let a_ik = a_s[a_row + k]
+                        let a_ik = a_s[checked a_row + k]
                         let b_row = k * n
                         let c_off = c_row + jj
                         let b_off = b_row + jj
                         for j in 0..bs {
-                            c_band[c_off + j] += a_ik * b_s[b_off + j]
+                            c_band[checked c_off + j] += a_ik * b_s[checked b_off + j]
                         }
                     }
                 }
@@ -524,7 +524,7 @@ fn matmul_row_axpy(
     bs: usize,
 ) {
     for j in 0usize..bs {
-        c_band[c_off + j] += a_ik * b_s[b_off + j]
+        c_band[checked c_off + j] += a_ik * b_s[checked b_off + j]
     }
 }
 
@@ -538,7 +538,7 @@ fn main() {
     let b = List[f64].filled(256usize, 2.0)
     var cm = c.as_slice_mut()
     matmul_row_axpy(&cm, b.as_slice(), 3.0, c_off, b_off, bs)
-    io.println(f"{c[c_off]:.1}".to_string().as_str())
+    io.println(f"{c[checked c_off]:.1}".to_string().as_str())
 }
 "#;
     let ast = ks_syntax::parse(src).expect("parse matmul_row_axpy");
@@ -597,7 +597,7 @@ fn run_guarded(io: BlockingIo, s: Slice[i64], k: usize, n: usize) -> i64 {
     var acc: i64 = 0
     for j in 0usize..n {
         io.eprintln(f"{j}".to_string().as_str())
-        acc += s[k + j]
+        acc += s[checked k + j]
     }
     acc
 }
@@ -675,7 +675,7 @@ fn no_version_push(inout xs: List[i64], k: usize, n: usize) -> i64 {
     var acc: i64 = 0
     for j in 0usize..n {
         xs.push(j.wrapping_to_i64())
-        acc += xs[k + j]
+        acc += xs[checked k + j]
     }
     acc
 }
@@ -742,7 +742,7 @@ fn main() {
     var acc: i64 = 0
     for j in 0usize..n {
         io.println(f"{j}".to_string().as_str())
-        acc += s[k + j]
+        acc += s[checked k + j]
     }
     normal_println_only(io, f"done {acc}".to_string().as_str())
 }
@@ -792,10 +792,10 @@ fn main() {
     for k in 0usize..n {
         let b_off = k * n
         for j in 0usize..n {
-            cm[j] += 1.5 * bs_slice[b_off + j]
+            cm[checked j] += 1.5 * bs_slice[checked b_off + j]
         }
     }
-    io.println(f"{c[0usize]:.1}".to_string().as_str())
+    io.println(f"{c[checked 0usize]:.1}".to_string().as_str())
 }
 "#;
     let ast = ks_syntax::parse(src).expect("parse flush_before_trap kernel");
@@ -860,7 +860,7 @@ fn nested_dot(a: Slice[i64], b: Slice[i64], rows: usize, cols: usize) -> i64 {
     for i in 0usize..rows {
         let row = i * cols
         for j in 0usize..cols {
-            acc += a[row + j] * b[row + j]
+            acc += a[checked row + j] * b[checked row + j]
         }
     }
     acc
@@ -928,7 +928,7 @@ fn nested_sum(io: Io, s: Slice[i64], rows: usize, cols: usize) -> i64 {
         let row = i * cols
         for j in 0usize..cols {
             io.println(f"{i},{j}".to_string().as_str())
-            acc += s[row + j]
+            acc += s[checked row + j]
         }
     }
     acc
@@ -1010,7 +1010,7 @@ fn nest_mutated_inner_bound(xs: Slice[i64], n: usize) -> i64 {
     for i in 0usize..n {
         m += 1usize
         for j in 0usize..m {
-            acc += xs[j]
+            acc += xs[checked j]
         }
     }
     acc
@@ -1021,7 +1021,7 @@ fn nest_resized_container(inout xs: List[i64], rows: usize, cols: usize) -> i64 
     for i in 0usize..rows {
         for j in 0usize..cols {
             let _ = xs.pop()
-            acc += xs[i * cols + j]
+            acc += xs[checked i * cols + j]
         }
     }
     acc

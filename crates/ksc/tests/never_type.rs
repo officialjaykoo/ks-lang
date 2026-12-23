@@ -23,7 +23,7 @@ fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
 #[test]
 fn a_call_that_never_returns_fits_every_type() {
     let src = r#"extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 fn fail(code: i64) -> Never {
     show(f"fail {code}\n".to_string().as_str())
     assert(false)

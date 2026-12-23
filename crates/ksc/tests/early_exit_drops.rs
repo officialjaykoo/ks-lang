@@ -24,7 +24,7 @@ fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
 #[test]
 fn moved_operands_are_dropped_on_exit() {
     let src = r#"extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 type D { n: i64 }
 impl Drop for D { fn drop(inout self) { show(f"drop {self.n}\n".to_string().as_str()) } }
 type S { d: D, k: i64 }
@@ -147,7 +147,7 @@ fn main() {
 #[test]
 fn dropped_operand_may_not_use_an_ended_view() {
     let src = r#"extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 type H { s: Str }
 impl Drop for H { fn drop(inout self) { show(f"{self.s}\n".to_string().as_str()) } }
 fn pair(move h: H, n: i64) -> i64 { n }

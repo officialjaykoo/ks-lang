@@ -44,7 +44,7 @@ fn main() {
     let read = {
         let a = rw.read()
         let b = rw.read()
-        f"{a.value().x + b.value().x} {a.value().xs[0usize]} {b.value().x}".to_string()
+        f"{a.value().x + b.value().x} {a.value().xs[checked 0usize]} {b.value().x}".to_string()
     }
     io.println(read.as_str())
     var b = Box.new(P(x: 1, xs: List.new()))

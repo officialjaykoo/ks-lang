@@ -94,7 +94,7 @@ fn main() {
     let z = args.len() - args.len()
     let off = z - 2usize
     vector for i in 0usize..4usize {
-        out[i] = xs[off + i]
+        out[i] = xs[checked off + i]
     }
     BlockingIo.new().println(f"{out[0usize]}".to_string().as_str())
 }
@@ -112,7 +112,7 @@ fn main() {
     vector for i in 0usize..4usize {
         var v = 0.0
         if i == 3usize {
-            v = xs[off + i]
+            v = xs[checked off + i]
         }
         out[i] = v
     }
@@ -129,9 +129,9 @@ fn vf_usize_loop(a: List[f64], inout out: List[f64], n: usize, m: usize) {
     vector for i in 0usize..n {
         var acc = 0.0
         for k in 0usize..m {
-            acc += a[i]
+            acc += a[checked i]
         }
-        out[i] = acc
+        out[checked i] = acc
     }
 }
 
@@ -246,7 +246,7 @@ fn main() {
 
     // `let` inside `if` expression on the RHS of `let` previously panicked in codegen.
     vector for i in 0usize..8usize {
-        let x = if a[i] > 0.0 {
+        let x = if a[checked i] > 0.0 {
             let t = a[i] * 2.0
             t + 1.0
         } else {
@@ -303,7 +303,7 @@ fn shrink_false(inout xs: List[i64]) -> bool {
 
 fn bce_and_mut(inout xs: List[i64], i: usize) -> i64 {
     if i < xs.len() && shrink(&xs) {
-        return xs[i]
+        return xs[checked i]
     }
     0
 }
@@ -311,7 +311,7 @@ fn bce_and_mut(inout xs: List[i64], i: usize) -> i64 {
 fn bce_while_and_mut(inout xs: List[i64], i: usize) -> i64 {
     var acc: i64 = 0
     while i < xs.len() && shrink(&xs) {
-        acc += xs[i]
+        acc += xs[checked i]
     }
     acc
 }
@@ -320,7 +320,7 @@ fn bce_or_mut_early_exit(inout xs: List[i64], i: usize) -> i64 {
     if i >= xs.len() || shrink_false(&xs) {
         return 0
     }
-    xs[i]
+    xs[checked i]
 }
 
 fn main() {}
@@ -348,7 +348,7 @@ fn main() {
     let args = BlockingIo.new().args()
     let i = args.len() - args.len()
     if i < xs.len() && shrink(&xs) {
-        BlockingIo.new().println(f"{xs[i]}".to_string().as_str())
+        BlockingIo.new().println(f"{xs[checked i]}".to_string().as_str())
     }
 }
 "#;
@@ -371,7 +371,7 @@ fn main() {
     let shrink = fn[&xs]() { let _ = xs.pop() }
     if i < xs.len() {
         shrink()
-        BlockingIo.new().println(f"{xs[i]}".to_string().as_str())
+        BlockingIo.new().println(f"{xs[checked i]}".to_string().as_str())
     }
 }
 "#,
@@ -386,7 +386,7 @@ fn main() {
     var acc = 0
     for i in 0usize..xs.len() {
         shrink()
-        acc += xs[i]
+        acc += xs[checked i]
     }
     BlockingIo.new().println(f"{acc}".to_string().as_str())
 }
@@ -404,7 +404,7 @@ fn main() {
     var acc = 0
     for i in 0usize..n {
         shrink()
-        acc += xs[i]
+        acc += xs[checked i]
     }
     BlockingIo.new().println(f"{acc}".to_string().as_str())
 }
@@ -423,7 +423,7 @@ fn main() {
     let shrink = fn[&xs]() { let _ = xs.pop() }
     if i < xs.len() {
         call(shrink)
-        BlockingIo.new().println(f"{xs[i]}".to_string().as_str())
+        BlockingIo.new().println(f"{xs[checked i]}".to_string().as_str())
     }
 }
 "#,
@@ -441,7 +441,7 @@ fn main() {
     let bump = fn[&i]() { i += 1usize }
     if i < xs.len() {
         bump()
-        BlockingIo.new().println(f"{xs[i]}".to_string().as_str())
+        BlockingIo.new().println(f"{xs[checked i]}".to_string().as_str())
     }
 }
 "#,
@@ -471,7 +471,7 @@ fn pick(xs: List[i64], ks: List[i64]) -> i64 {
         for i in r..r + 1usize {
             let o: Option[usize] = if ks[i] >= 0 { Some(ks[i].wrapping_to_usize()) } else { None }
             match o {
-                Some(k) => { acc += xs[k] }
+                Some(k) => { acc += xs[checked k] }
                 None => {}
             }
         }

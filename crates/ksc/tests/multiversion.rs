@@ -344,19 +344,19 @@ fn heavy_mv(a: List[f64], inout vout: List[f64]) -> f64 {
 
     let n = a.len()
     vector for i in 0usize..n {
-        vout[i] = a[i] * 2.0 + 1.0
+        vout[checked i] = a[i] * 2.0 + 1.0
     }
 
     var par_out: Array[f64, 64] = Array.filled(0.0)
     par for(grain: 16) i in 0..64 {
-        par_out[i] = a[i] * 3.0
+        par_out[i] = a[checked i] * 3.0
     }
 
     var total: f64 = id_generic(tag_len.to_f64())
     for i in 0usize..n {
-        total = total + vout[i] + par_out[i]
+        total = total + vout[checked i] + par_out[checked i]
     }
-    total + direct_scale(a[0usize]) + boxed_add(a[1usize])
+    total + direct_scale(a[checked 0usize]) + boxed_add(a[checked 1usize])
 }
 
 fn main() {
@@ -376,7 +376,7 @@ fn main() {
         let x = (i + k.wrapping_to_i64()).to_f64()
         expected = expected + (x * 2.0 + 1.0) + (x * 3.0)
     }
-    expected = expected + (xs[0usize] * 2.0 + 1.0) + (xs[1usize] + 0.5)
+    expected = expected + (xs[checked 0usize] * 2.0 + 1.0) + (xs[checked 1usize] + 0.5)
     let diff = if r1 > expected { r1 - expected } else { expected - r1 }
     assert(diff < 1e-9)
 }

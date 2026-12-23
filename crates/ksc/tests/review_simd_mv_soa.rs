@@ -52,7 +52,7 @@ fn make_vals() -> List[f64] {
 
 fn run_loads() {
     for _ in 0..10 {
-        let v = Simd[f64, 4].load(make_vals(), 2usize)
+        let v = Simd[f64, 4].load(make_vals(), checked 2usize)
         assert(v.sum() == 14.0)
     }
 }
@@ -111,11 +111,11 @@ fn main() {
     var dst = List[f64].filled(4usize, 0.0)
     let f = fn[&dst]() {
         let v = Simd[f64, 4].splat(7.0)
-        v.store(&dst, 0usize)
+        v.store(&dst, checked 0usize)
     }
     f()
-    assert(dst[0usize] == 7.0)
-    assert(dst[3usize] == 7.0)
+    assert(dst[checked 0usize] == 7.0)
+    assert(dst[checked 3usize] == 7.0)
 }
 "#;
     run_ok("simd_store_closure_inout", src, &[]);
@@ -292,10 +292,10 @@ fn run_sort() {
         items.sort_by_key(fn(it) => it.name.copy())
     }
     do_sort()
-    assert(items[0usize].val == 1)
-    assert(items[1usize].val == 2)
-    assert(items[0usize].name.as_str() == "alpha")
-    assert(items[1usize].name.as_str() == "beta")
+    assert(items[checked 0usize].val == 1)
+    assert(items[checked 1usize].val == 2)
+    assert(items[checked 0usize].name.as_str() == "alpha")
+    assert(items[checked 1usize].name.as_str() == "beta")
 }
 
 fn main() {

@@ -42,6 +42,7 @@ impl Router {
     fn reply(self, req: http.Request, out: SliceMut[u8]) -> Reply {
         match self.paths.get(without_query(req.target)) {
             Some(routes) => {
+                let routes = routes.as_slice()
                 for i in 0..routes.len() {
                     if routes[i].method.as_str() == req.method {
                         return routes[i].handler(req, out)
@@ -111,6 +112,7 @@ fn serve_connection(
     var seen = 0usize
     var needed = 1usize
     loop {
+        assert(start <= have && have <= buf.len())
         if have - start >= needed {
             // 0 as long as nothing is wrong.
             var error = 0u16
@@ -132,7 +134,8 @@ fn serve_connection(
                         keep_alive = req.keep_alive
                         write_head(&out, reply, req.minor_version, keep_alive)
                         if req.method != "HEAD" {
-                            out.push_slice(body[..reply.len])
+                            // The handler chose the length.
+                            out.push_slice(body[checked ..reply.len])
                         }
                         io.tcp_write_all(stream, out.as_slice())?
                         used = needed
@@ -170,6 +173,7 @@ fn serve_connection(
             have -= start
             start = 0usize
         }
+        assert(have <= buf.len())
         let n = io.tcp_read(stream, buf.as_slice_mut()[have..])?
         if n == 0usize {
             return Ok(())
@@ -190,7 +194,7 @@ fn refuse(
 ) -> Result[(), IoError] {
     let reply = text(status, reason(status), body.as_slice_mut())
     write_head(&out, reply, 1u8, false)
-    out.push_slice(body[..reply.len])
+    out.push_slice(body[checked ..reply.len])
     io.tcp_write_all(stream, out.as_slice())?
     // Closing with unread data resets the connection, and the client may lose the reply. So read what
     // it still sends, up to a limit.
@@ -207,7 +211,8 @@ fn without_query(target: Str) -> Str {
     let bytes = target.as_bytes()
     for i in 0..bytes.len() {
         if bytes[i] == 63u8 {
-            return target[..i]
+            // Also checks that a character ends there.
+            return target[checked ..i]
         }
     }
     target
@@ -236,7 +241,8 @@ fn push_number(inout out: Bytes, n: usize) {
     var digits: Array[u8, 20] = Array.filled(0u8)
     var at = 20usize
     var rest = n
-    loop {
+    // No `usize` has more digits.
+    while at > 0usize {
         at -= 1usize
         digits[at] = (rest % 10usize).wrapping_to_u8() + 48u8
         rest /= 10usize
@@ -260,8 +266,10 @@ fn reason(status: u16) -> Str {
 /// Writes `s` to `out` at `at` and returns the position after it.
 pub fn put(out: SliceMut[u8], at: usize, s: Str) -> usize {
     let bytes = s.as_bytes()
+    let to = out[checked at..]
+    assert(bytes.len() <= to.len())
     for i in 0..bytes.len() {
-        out[at + i] = bytes[i]
+        to[i] = bytes[i]
     }
     at + bytes.len()
 }

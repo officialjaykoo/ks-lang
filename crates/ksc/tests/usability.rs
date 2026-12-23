@@ -48,23 +48,23 @@ comptime let SQ = [0, 1, 4, 9]
 comptime let LEN: usize = 2usize
 comptime let T = [7u8, 8u8]
 comptime let PAIRS = [(1, 2u8), (3, 4u8)]
-fn get(i: usize) -> u32 { CRC[i] }
+fn get(i: usize) -> u32 requires i < 256 { CRC[i] }
 fn crc(s: Str) -> u32 {
     var c = 0xFFFFFFFFu32
-    for b in s.as_bytes() { c = CRC[((c ^ b.to_u32()) & 0xFFu32).to_usize()] ^ (c >> 8u32) }
+    for b in s.as_bytes() { c = CRC[checked ((c ^ b.to_u32()) & 0xFFu32).to_usize()] ^ (c >> 8u32) }
     c ^ 0xFFFFFFFFu32
 }
 fn main() {
     let io = BlockingIo.new()
     let k = io.args().len()
-    let f = fn(i: usize) => NAMES[i].byte_len()
-    let row = GRID[k]
-    io.println(f"{f(k + 1usize)} {row[k]} {GRID[k][2usize]} {BIG[k].w} {BIG[k + 1usize].name} {SQ[3usize]} {SQ[LEN]} {T[k]} {NAMES[k].byte_len()}".to_string().as_str())
+    let f = fn(i: usize) => NAMES[checked i].byte_len()
+    let row = GRID[checked k]
+    io.println(f"{f(k + 1usize)} {row[k]} {GRID[k][2usize]} {BIG[k].w} {BIG[k + 1usize].name} {SQ[3usize]} {SQ[LEN]} {T[checked k]} {NAMES[k].byte_len()}".to_string().as_str())
     io.println(f"{get(k)} {crc(\"123456789\"):x} {NAMES[k]} {PAIRS[k].0}".to_string().as_str())
 }
 "##, r##"3 5 6 2.5 r 9 4 8 3
 1996959894 cbf43926 one 3"##);
-    let src = "comptime let SQ: Array[i64, 6] = [0, 1, 4, 9, 16, 25]\n@export(\"at\")\npub fn at(i: usize) -> i64 { SQ[i] }\nfn main() { }\n";
+    let src = "comptime let SQ: Array[i64, 6] = [0, 1, 4, 9, 16, 25]\n@export(\"at\")\npub fn at(i: usize) -> i64 { SQ[checked i] }\nfn main() { }\n";
     let (ok, text, ir) = ksc("ir", &["build", "--emit-llvm", "-o", "t.exe"], src);
     assert!(ok, "{text}");
     let body = ir.split("@at(").nth(1).and_then(|b| b.split("\n}").next()).unwrap_or_default();
@@ -160,7 +160,7 @@ fn main() { let w = W(n: 4)
 #[test]
 fn a_field_moves_out_of_a_tuple() {
     prints("tuple", r##"extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 type D { name: String }
 impl Drop for D { fn drop(inout self) { show(f"drop {self.name}\n".to_string().as_str()) } }
 fn d(s: Str) -> D { D(name: s.to_string()) }
@@ -217,7 +217,7 @@ drop b"##);
 #[test]
 fn deque_and_option_take() {
     prints("deque", r##"extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 type D { n: i64 }
 impl Drop for D { fn drop(inout self) { show(f"drop {self.n}\n".to_string().as_str()) } }
 type Node { next: Option[Box[i64]], tag: Option[String] }
@@ -230,17 +230,18 @@ fn main() {
       q.push_front(-i) }
     var s = 0
     for x in q.iter() { s = s * 3 + x }
+    assert(q.len() >= 3)
     io.println(f"{s} {q.len()} {q[0]} {q.front().unwrap()} {q.back().unwrap()} {q.get(99).is_none()}".to_string().as_str())
     q.value_mut(2) = 77
     let c = q.copy()
-    io.println(f"{c[2]} {c.capacity()} {q.capacity()}".to_string().as_str())
+    io.println(f"{c[checked 2]} {c.capacity()} {q.capacity()}".to_string().as_str())
     var ds: Deque[D] = Deque.with_capacity(2)
     ds.push_back(D(n: 1))
     ds.push_front(D(n: 2))
     ds.push_front(D(n: 3))
     ds.value_mut(1).n = 22
     let p = ds.pop_back()
-    io.println(f"{ds.value(0).n} {ds.len()}".to_string().as_str())
+    io.println(f"{ds.value(checked 0).n} {ds.len()}".to_string().as_str())
     var n = Node(next: Some(Box.new(5)), tag: Some("x".to_string()))
     let b = n.next.take()
     let old = n.tag.replace("y".to_string())

@@ -65,6 +65,7 @@ fn sink_str(move s: String) -> usize {
 }
 
 fn sink_list(move xs: List[i64]) -> i64 {
+    assert(xs.len() >= 2)
     xs[0usize] + xs[1usize]
 }
 
@@ -175,7 +176,7 @@ fn partial_move_drops_only_live_fields_and_supports_reinit_and_nested() {
         "drops_and_reinit",
         r#"
 extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 
 type Tracked {
     id: i64,

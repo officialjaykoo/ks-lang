@@ -78,7 +78,7 @@ fn main() {
     for m in w.xs.iter_mut() { m.with_mut(fn[&w](inout v) { v += 1 }) }
     for m in w.xs.iter_mut() { w.n += 1 }
     io.println(f"{w.n}")
-    io.println(f"{w.xs[1]}")
+    io.println(f"{w.xs[checked 1]}")
 }
 === soa_ok | 2,30
 @soa type P { a: i64, b: i64 }
@@ -276,7 +276,7 @@ fn temporaries_can_be_indexed() {
         r##"
 === temps | 2,2,30,1,7,9,2,b
 type H { xs: Array[i64, 2] }
-fn tail(xs: Slice[i64]) -> Slice[i64] { xs[1..3] }
+fn tail(xs: Slice[i64]) -> Slice[i64] { xs[checked 1..3] }
 fn arr() -> Array[i64, 3] { [7, 8, 9] }
 fn mk() -> H { H(xs: [1, 2]) }
 fn lst() -> List[i64] {
@@ -284,23 +284,23 @@ fn lst() -> List[i64] {
     l.push(9)
     l
 }
-fn strs(xs: Slice[String]) -> Slice[String] { xs[1..2] }
+fn strs(xs: Slice[String]) -> Slice[String] { xs[checked 1..2] }
 fn main() {
     let io = BlockingIo.new()
     var a = [1, 2, 3, 4]
-    io.println(f"{tail(a[0..4])[0]}")
+    io.println(f"{tail(a[0..4])[checked 0]}")
     io.println(f"{a[0..4][1]}")
     a[2] = 30
     io.println(f"{a[2]}")
     io.println(f"{mk().xs[0]}")
     io.println(f"{arr()[0]}")
-    io.println(f"{lst()[0]}")
-    let g = fn(i: usize) => a[0..4][i]
+    io.println(f"{lst()[checked 0]}")
+    let g = fn(i: usize) => a[0..4][checked i]
     io.println(f"{g(1)}")
     var s = List[String].new()
     s.push("a".to_string())
     s.push("b".to_string())
-    io.println(strs(s.as_slice())[0].as_str())
+    io.println(strs(s.as_slice())[checked 0].as_str())
 }
 === temp_nested | 4,40,45
 fn main() {
@@ -310,16 +310,16 @@ fn main() {
     r.push(3)
     r.push(4)
     m.push(move r)
-    io.println(f"{m[0][0..2][1]}")
-    m[0].as_slice_mut()[1] = 40
-    io.println(f"{m[0][1]}")
-    m[0].as_slice_mut()[1] += 5
-    io.println(f"{m[0][1]}")
+    io.println(f"{m[0][checked 0..2][1]}")
+    m[0].as_slice_mut()[checked 1] = 40
+    io.println(f"{m[0][checked 1]}")
+    m[0].as_slice_mut()[checked 1] += 5
+    io.println(f"{m[0][checked 1]}")
 }
 === temp_oob | trap
 fn main() {
     var a = [1, 2, 3, 4]
-    assert(a[0..2][3] == 0)
+    assert(a[0..2][checked 3] == 0)
 }
 === temp_ro | E0006
 fn arr() -> Array[i64, 3] { [7, 8, 9] }
@@ -477,14 +477,14 @@ fn main() {
     io.println(f"{fs[i](2)}")
     io.println(f"{fs[1](2)}")
     io.println(f"{fs[i + 1](3)}")
-    let g = fn(k: usize) -> i64 => fs[k](4)
+    let g = fn(k: usize) -> i64 => fs[checked k](4)
     io.println(f"{g(1usize)}")
     var w = W(fs: move fs)
     io.println(f"{w.fs[i](2)}")
     let ps = (1usize, 2)
     var ws = List[W].new()
     ws.push(move w)
-    assert(ws[0].fs[ps.0](5) == 10)
+    assert(ws[0].fs[checked ps.0](5) == 10)
     let t = [inc, inc]
     io.println(f"{t[i](4)}")
 }
@@ -493,7 +493,7 @@ fn inc(x: i64) -> i64 { x + 1 }
 fn main() {
     let t = [inc, inc]
     let i = 5usize
-    let n = t[i](4)
+    let n = t[checked i](4)
 }
 === callidx_bad | E0006
 fn main() {
@@ -696,7 +696,7 @@ impl Drop for D { fn drop(inout self) { show("drop ")
  show(self.n.as_str())
  show("\n") } }
 extern "C" fn putchar(c: i32) -> i32
-fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[i].to_i32()) } } }
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 fn mk() -> List[String] { var xs = List[String].new()
  xs.push("a".to_string())
  xs.push("b".to_string())
@@ -707,14 +707,14 @@ fn ds() -> List[D] { var xs = List[D].new()
  xs.push(D(n: "c".to_string()))
  xs }
 fn main() { let io = BlockingIo.new()
- let s = mk()[1]
+ let s = mk()[checked 1]
  io.println(s.as_str())
- let d = ds()[1]
- io.println(f"{mk()[0].byte_len()}")
+ let d = ds()[checked 1]
+ io.println(f"{mk()[checked 0].byte_len()}")
 }
 === t_oob | trap
 fn mk() -> List[String] { List[String].new() }
-fn main() { let s = mk()[0] }
+fn main() { let s = mk()[checked 0] }
 === t_copy | 5,x
 fn mk() -> List[i64] { var l = List[i64].new()
  l.push(5)
@@ -723,14 +723,14 @@ fn ms() -> List[Str] { var l = List[Str].new()
  l.push("x")
  l }
 fn main() { let io = BlockingIo.new()
- io.println(f"{mk()[0]}")
- io.println(ms()[0]) }
+ io.println(f"{mk()[checked 0]}")
+ io.println(ms()[checked 0]) }
 === t_nocopy | 7
 type N { b: Box[i64] }
 fn mk() -> List[N] { var l = List[N].new()
  l.push(N(b: Box.new(7)))
  l }
-fn main() { let x = mk()[0]
+fn main() { let x = mk()[checked 0]
  BlockingIo.new().println(f"{x.b.get()}") }
 === t_nested | bb,a
 fn mk() -> List[List[String]] { var l = List[List[String]].new()
@@ -743,9 +743,9 @@ fn ix() -> List[usize] { var l = List[usize].new()
  l.push(1usize)
  l }
 fn main() { let io = BlockingIo.new()
- let s = mk()[0][ix()[0]]
+ let s = mk()[checked 0][checked ix()[checked 0]]
  io.println(s.as_str())
- match Some(mk()[0][0]) { Some(q) => io.println(q.as_str()), None => {} } }
+ match Some(mk()[checked 0][checked 0]) { Some(q) => io.println(q.as_str()), None => {} } }
 === t_view | E0011
 fn t(xs: Slice[String]) -> Slice[String] { xs }
 fn main() { var xs = List[String].new()
@@ -761,8 +761,8 @@ fn t(xs: Slice[String]) -> Slice[String] { xs }
 fn main() { let io = BlockingIo.new()
  var xs = List[String].new()
  xs.push("a".to_string())
- io.println(f"{t(xs.as_slice())[0].byte_len()}")
- let s = t(xs.as_slice())[0].copy()
+ io.println(f"{t(xs.as_slice())[checked 0].byte_len()}")
+ let s = t(xs.as_slice())[checked 0].copy()
  io.println(s.as_str()) }
 === t_deque | E0011
 fn mk() -> Deque[String] { var xs = Deque[String].new()
@@ -790,7 +790,7 @@ fn mk(io: Io) -> List[String] { io.println("1")
 fn i(io: Io) -> usize { io.println("2")
  0usize }
 fn main() { let io = BlockingIo.new()
- let s = mk(io)[i(io)] }
+ let s = mk(io)[checked i(io)] }
 === t_field | E0006
 type W { xs: List[String] }
 fn mk() -> W { W(xs: List[String].new()) }
@@ -811,7 +811,7 @@ fn main() { let s = mk()[0]
  BlockingIo.new().println(s.as_str()) }
 "##,
     );
-    let src = "fn mk() -> List[String] {\n var xs = List[String].new()\n xs.push(\"a\".to_string())\n xs }\nfn main() {\n let a = alloc_count()\n let l = mk()\n let b = alloc_count()\n let s = mk()[0]\n assert(alloc_count() - b == b - a) }\n";
+    let src = "fn mk() -> List[String] {\n var xs = List[String].new()\n xs.push(\"a\".to_string())\n xs }\nfn main() {\n let a = alloc_count()\n let l = mk()\n let b = alloc_count()\n let s = mk()[checked 0]\n assert(alloc_count() - b == b - a) }\n";
     let file = std::env::temp_dir().join(format!("ks_accepted_no_copy_{}.ks", std::process::id()));
     std::fs::write(&file, src).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["run", "--count-allocs"]).arg(&file).output().expect("run ksc");
@@ -839,7 +839,7 @@ fn f(io: Io, p: Str) -> Result[i64, IoError] {
     io.write_file_bytes(p, "abc".as_bytes())?
     let b = io.read_file_bytes(p)?
     io.println(f"{b.len()}")
-    io.println(f"bytes {b[0] == 97u8}")
+    io.println(f"bytes {b[checked 0] == 97u8}")
     Ok(1)
 }
 fn main() { let r = f(BlockingIo.new(), "ks_probe_tmp.bin")
@@ -1076,13 +1076,13 @@ fn main() {
     m.push(move r)
     m.push(List[i64].new())
     let n = alloc_count()
-    let len = fn(i: usize) -> usize => m[i].len()
+    let len = fn(i: usize) -> usize => m[checked i].len()
     let a = len(0usize)
     let d = alloc_count() - n
-    let add = fn[&m](x: i64) { m[0usize].push(x) }
+    let add = fn[&m](x: i64) { m[checked 0usize].push(x) }
     add(7)
     io.println(f"{a}")
-    io.println(f"{m[0].len()}")
+    io.println(f"{m[checked 0].len()}")
     io.println(f"{d}")
 }
 === copy_captured_elem | E0011
@@ -1344,7 +1344,7 @@ fn main() {
     io.println(f"{t}")
     let k = alloc_count() - n
     for e in xs.iter_mut() { e.set("x".to_string()) }
-    io.println(xs[0].as_str())
+    io.println(xs[checked 0].as_str())
     io.println(f"{k}")
 }
 === get_handles | 12345,0
@@ -1636,7 +1636,7 @@ fn main() {
     var l = List[i64].new()
     l.push(7)
     m.insert(1, move l)
-    io.println(f"{m.get(1).unwrap()[0]}")
+    io.println(f"{m.get(1).unwrap()[checked 0]}")
 }
 === key_view | v,v
 fn main() {
@@ -1695,11 +1695,11 @@ fn q() -> Deque[String] {
 }
 fn main() {
     let io = BlockingIo.new()
-    io.println(q()[0].as_str())
+    io.println(q()[checked 0].as_str())
     let r = q()
     let xs = mk()
     let n = alloc_count()
-    let t = xs.index(0usize).byte_len() + r.index(0usize).byte_len()
+    let t = xs.index(checked 0usize).byte_len() + r.index(checked 0usize).byte_len()
     io.println(f"{alloc_count() - n}")
 }
 === idx_own | E0011
@@ -2141,7 +2141,7 @@ fn main() {
     let zs = mk()
     let f = Box.new(fn[move zs](i: usize) -> usize => zs.get(i).unwrap().byte_len())
     io.println(f"{f(1usize)}")
-    let g = Box.new(fn[move xs]() -> String => xs[1].copy())
+    let g = Box.new(fn[move xs]() -> String => xs[checked 1].copy())
     io.println(g().as_str())
 }
 "##,
@@ -2530,7 +2530,7 @@ fn main() {
     let m = Mutex.new(names())
     var n = 0usize
     for x in m.lock().value().iter() { n += x.byte_len() }
-    for x in m.lock().value()[1..] { n += x.byte_len() }
+    for x in m.lock().value()[checked 1..] { n += x.byte_len() }
     io.println(f"{n}")
     io.println(first().as_str())
 }
@@ -2606,7 +2606,7 @@ fn main() {
     for k in 0..xs[..].len() { a += k + 1usize }
     io.println(f"{a}")
     var b = 0
-    for k in 0..len() + 1usize { b += total(xs[..k]) - total(xs[..k]) }
+    for k in 0..len() + 1usize { b += total(xs[checked ..k]) - total(xs[..k]) }
     for k in 0..small() { b += 1
         let t: u8 = k }
     io.println(f"{b}")
@@ -2839,12 +2839,12 @@ fn main() {
     let line = "GET key 77 key 499 key 500".to_string()
     let owned = "key 5".to_string()
     let n = alloc_count()
-    assert(m.get(line.as_str()[4..10]).unwrap() == 77)
-    assert(m.has_key(line.as_str()[11..18]) && !m.has_key(line.as_str()[19..26]))
+    assert(m.get(line.as_str()[checked 4..10]).unwrap() == 77)
+    assert(m.has_key(line.as_str()[checked 11..18]) && !m.has_key(line.as_str()[checked 19..26]))
     assert(m.get(owned).unwrap() == 5 && m.has_key(owned) && m.get("").is_none())
     assert(set.contains("key 1") && !set.contains("key"))
     for i in 0..200 {
-        let s = line.as_str()[4..10]
+        let s = line.as_str()[checked 4..10]
         assert(m.has_key(s) == (i == 0))
         assert(m.remove(s).is_some() == (i == 0))
         assert(set.remove(s) == (i == 0))
@@ -2970,13 +2970,13 @@ fn main() {
     while m.lock().value().len() > 1usize {
         match m.lock().value_mut().pop() { Some(x) => { n += x }, None => {} }
     }
-    m.lock().value_mut()[0usize] += 1
+    m.lock().value_mut()[checked 0usize] += 1
     let ten = l.read().value()
     let text = s.lock().value().copy()
     io.println(f"{ten}")
     io.println(f"{n + 1}")
     io.println(text.as_str())
-    let last = m.lock().value()[0usize]
+    let last = m.lock().value()[checked 0usize]
     io.println(f"{last}")
 }
 === recv_drops | 1 1,2 12,1 12,none 1215
@@ -3176,7 +3176,7 @@ fn main() {
     let rows = [[1, 2], [3, 4]]
     var i = 1usize
     i += 1usize
-    let n = rows[i].len()
+    let n = rows[checked i].len()
 }
 === array_len_moved | E0011
 fn main() {
@@ -3240,7 +3240,7 @@ fn ksc_test_shows_the_failing_line() {
     let cases = [
         ("@test\nfn bad() {\n    let x = 1\n    assert(x == 2)\n}\n", "test bad ... FAILED at t.ks:6:5"),
         (
-            "fn get(xs: List[i64], i: usize) -> i64 {\n    xs[i]\n}\n@test\nfn bad() { let n = get(List[i64].new(), 3usize) }\n",
+            "fn get(xs: List[i64], i: usize) -> i64 {\n    xs[checked i]\n}\n@test\nfn bad() { let n = get(List[i64].new(), 3usize) }\n",
             "test bad ... FAILED at t.ks:4:5",
         ),
         (
@@ -3417,7 +3417,7 @@ fn main() {
     var out = List[i64].new()
     region r {
         var s = r.alloc_slice(4usize, 7i64)
-        s[1] = 9
+        s[checked 1] = 9
         var ids = List[RegionId[i64]].new()
         ids.push(r.alloc_id(5i64))
         ids.push(r.alloc_id(6i64))
@@ -3854,32 +3854,32 @@ fn exch(inout a: List[i64], inout b: List[i64]) -> i64 {
     1
 }
 fn viaclosure(inout a: List[i64], inout b: List[i64]) -> i64 {
-    a[0] = 10
+    a[checked 0] = 10
     let f = fn[&a, &b]() { swap(&a, &b) }
     f()
-    b[0]
+    b[checked 0]
 }
 fn viatuple(inout a: List[i64], inout b: List[i64]) -> i64 {
-    a[0] = 20
+    a[checked 0] = 20
     let t = (exch(&a, &b), 2)
-    b[0] + t.0 - 1
+    b[checked 0] + t.0 - 1
 }
 fn viaarray(inout a: List[i64], inout b: List[i64]) -> i64 {
-    a[0] = 30
+    a[checked 0] = 30
     let t = [exch(&a, &b), 2]
-    b[0] + t[0] - 1
+    b[checked 0] + t[0] - 1
 }
 fn flip(inout s: Two) { swap(&s.cur, &s.next) }
 fn viastruct(inout s: Two) -> i64 {
-    s.cur[0] = 40
+    s.cur[checked 0] = 40
     flip(&s)
-    s.next[0]
+    s.next[checked 0]
 }
 fn set(inout a: List[i64], move c: List[i64]) { a = move c }
 fn viamove(inout a: List[i64], move c: List[i64]) -> i64 {
-    c[0] = 50
+    c[checked 0] = 50
     set(&a, move c)
-    a[0]
+    a[checked 0]
 }
 fn take(inout a: List[i64]) -> List[i64] {
     var e = mk(0)
@@ -3887,10 +3887,10 @@ fn take(inout a: List[i64]) -> List[i64] {
     move e
 }
 fn viatake(inout a: List[i64], inout b: List[i64]) -> i64 {
-    a[0] = 60
+    a[checked 0] = 60
     let t = take(&a)
     set(&b, move t)
-    b[0]
+    b[checked 0]
 }
 fn mk(v: i64) -> List[i64] {
     var l = List[i64].new()
@@ -3918,16 +3918,16 @@ fn mk(v: i64) -> List[i64] {
     l
 }
 fn nested(inout xs: List[List[i64]], inout ys: List[i64], move n: List[i64]) -> i64 {
-    let before = xs[0][0]
+    let before = xs[checked 0][checked 0]
     xs[0] = move n
-    let r = xs[0][0]
-    ys[0] = r
+    let r = xs[0][checked 0]
+    ys[checked 0] = r
     before * 1000 + r
 }
 fn lens(inout xs: List[List[i64]], inout ys: List[i64], move n: List[i64]) -> usize {
-    let before = xs[0].len()
+    let before = xs[checked 0].len()
     xs[0] = move n
-    ys[0] = 4
+    ys[checked 0] = 4
     before * 1000usize + xs[0].len()
 }
 fn main() {
@@ -3959,6 +3959,7 @@ fn work(inout a: List[f64], inout b: List[f64], early: bool) -> i64 {
     if early {
         return 1
     }
+    assert(n <= b.len())
     vector for i in 0usize..n {
         b[i] = b[i] + 100.0
     }
@@ -3973,7 +3974,8 @@ fn main() {
         b.push(0.0)
     }
     let x = work(&a, &b, true)
-    io.println(f"{a[0]} {b[0]} {a[8]} {b[8]}")
+    assert(a.len() >= 9)
+    io.println(f"{a[0]} {b[checked 0]} {a[8]} {b[checked 8]}")
     let y = work(&a, &b, false)
     io.println(f"{a[0]} {b[0]} {a[8]} {b[8]}")
 }
@@ -4061,7 +4063,7 @@ fn main() {
     var out = List[f64].filled(5usize, 0.0)
     vector for i in 0usize..5usize {
         var x = 0.0
-        for k in 0usize..t.len() + 1usize { x += t[k] }
+        for k in 0usize..t.len() + 1usize { x += t[checked k] }
         out[i] = x
     }
     BlockingIo.new().println(f"{out[0]}")
@@ -4163,7 +4165,7 @@ fn main() {
 === array of vectors after a small field | 44
 enum E { A(u8, Array[Simd[f64, 4], 2], String), B }
 @cold
-fn at(vs: Array[Simd[f64, 4], 2], i: usize) -> f64 { vs[i].sum() }
+fn at(vs: Array[Simd[f64, 4], 2], i: usize) -> f64 requires i < 2 { vs[i].sum() }
 fn main() {
     let io = BlockingIo.new()
     var xs: List[E] = List[E].new()
@@ -4238,7 +4240,7 @@ fn grid(a: List[i64], n: usize, m: usize) -> i64 {
         let row = i * m
         for j in 0usize..m {
             let at = row + j
-            if a[at] > 100 { return a[at] }
+            if a[checked at] > 100 { return a[at] }
             s += a[at]
         }
     }
@@ -4255,7 +4257,7 @@ fn main() {
     for k in 0..10 { g.push(k) }
     io.println(f"{grid(g, 2usize, 5usize)}")
     var t: i64 = 0
-    for i in 0usize..3usize { for _ in 0usize..2usize { t += xs[i] * 5 } }
+    for i in 0usize..3usize { for _ in 0usize..2usize { t += xs[checked i] * 5 } }
     io.println(f"{t}")
 }
 === a list that got shorter inside the loop | trap
@@ -4265,7 +4267,7 @@ fn main() {
     let n = xs.len()
     var s: i64 = 0
     for i in 0usize..n {
-        s += xs[i]
+        s += xs[checked i]
         let _ = xs.pop()
     }
     BlockingIo.new().println(f"{s}")
@@ -4275,7 +4277,7 @@ fn at(xs: List[i64], from: usize) -> i64 {
     var i = from
     if i < xs.len() {
         i += 1usize
-        return xs[i]
+        return xs[checked i]
     }
     0
 }
@@ -4287,7 +4289,7 @@ fn main() {
 === a nest whose last row is not there | trap
 fn grid(a: List[i64], n: usize, m: usize) -> i64 {
     var s: i64 = 0
-    for i in 0usize..n { for j in 0usize..m { s += a[i * m + j] } }
+    for i in 0usize..n { for j in 0usize..m { s += a[checked i * m + j] } }
     s
 }
 fn main() {
@@ -4300,7 +4302,7 @@ type Ring { buf: List[i64], at: usize }
 fn next(inout r: Ring) -> i64 {
     if r.at >= r.buf.len() { r.at = 0 }
     r.at += 1
-    r.buf[r.at - 1]
+    r.buf[checked r.at - 1]
 }
 fn backwards(xs: List[i64]) -> i64 {
     var i = xs.len()
@@ -4315,7 +4317,7 @@ fn main() {
     let io = BlockingIo.new()
     var xs = List[i64].new()
     for k in 1..4 { xs.push(k * 2) }
-    io.println(f"{xs[1] + xs[1 + 1] + xs[0]}")
+    io.println(f"{xs[checked 1] + xs[checked 1 + 1] + xs[0]}")
     var r = Ring(buf: xs.copy(), at: 2)
     io.println(f"{next(&r)}")
     io.println(f"{backwards(xs) - 4}")
@@ -4324,7 +4326,7 @@ fn main() {
 }
 === a sum that wraps past its test | trap
 fn at(xs: List[i64], i: usize) -> i64 {
-    if i + 1 < xs.len() { xs[i] } else { 0 }
+    if i + 1 < xs.len() { xs[checked i] } else { 0 }
 }
 fn main() {
     var xs = List[i64].new()
@@ -4333,7 +4335,7 @@ fn main() {
 }
 === a difference below zero | trap
 fn at(xs: List[i64], i: usize) -> i64 {
-    if i <= xs.len() { xs[i - 1] } else { 0 }
+    if i <= xs.len() { xs[checked i - 1] } else { 0 }
 }
 fn main() {
     var xs = List[i64].new()
@@ -4346,7 +4348,7 @@ fn bump(inout r: Ring) { r.at += 9 }
 fn at(inout r: Ring) -> i64 {
     if r.at >= r.buf.len() { return 0 }
     bump(&r)
-    r.buf[r.at]
+    r.buf[checked r.at]
 }
 fn main() {
     var r = Ring(buf: List[i64].new(), at: 0)
@@ -4360,12 +4362,12 @@ fn main() {
     let i = xs.len() - 1
     var s = xs[i]
     let _ = xs.pop()
-    s += xs[i]
+    s += xs[checked i]
     BlockingIo.new().println(f"{s}")
 }
 === a vector loop from anywhere to anywhere | 0 1 8 15 16 0
 fn add(xs: SliceMut[i64], from: usize, to: usize) {
-    vector for(width: 4) i in from..to { xs[i] += 1 }
+    vector for(width: 4) i in from..to { xs[checked i] += 1 }
 }
 fn count(from: usize, to: usize) -> i64 {
     var xs = List[i64].filled(16, 0)
@@ -4379,19 +4381,19 @@ fn main() {
     io.println(f"{count(9, 3)} {count(4, 5)} {count(1, 9)} {count(1, 16)} {count(0, 16)} {count(17, 17)}")
 }
 === a vector loop past the end | trap
-fn add(xs: SliceMut[i64], to: usize) {
+fn add(xs: SliceMut[i64], to: usize) requires to <= xs.len() {
     vector for(width: 4) i in 0..to { xs[i] += 1 }
 }
 fn main() {
     var xs = List[i64].filled(7, 0)
-    add(xs.as_slice_mut(), 8)
+    add(xs.as_slice_mut(), checked 8)
     BlockingIo.new().println(f"{xs[0]}")
 }
 === a number that has no opposite | trap
 fn at(xs: List[i64], t: i64) -> i64 {
     if t >= 0 { return 0 }
     let n = -t
-    if n < 1 { xs[n.wrapping_to_usize()] } else { 0 }
+    if n < 1 { xs[checked n.wrapping_to_usize()] } else { 0 }
 }
 fn main() {
     BlockingIo.new().println(f"{at(List[i64].filled(3, 1), -9223372036854775807 - 1)}")
@@ -4399,7 +4401,7 @@ fn main() {
 === a bound that only one way tested | trap
 fn at(xs: List[i64], i: usize, c: bool) -> i64 {
     if c { if i >= xs.len() { return 0 } }
-    xs[i]
+    xs[checked i]
 }
 fn main() {
     let xs = List[i64].new()
@@ -4590,29 +4592,29 @@ fn main() {
 === std checks what it requires, here a removal | trap
 fn main() {
     var xs = List[i64].filled(1, 1)
-    let _ = xs.remove(env.args().len() + 1)
+    let _ = xs.remove(checked env.args().len() + 1)
 }
 === an insertion past the end | trap
 fn main() {
     var xs = List[i64].filled(1, 1)
-    xs.insert(env.args().len() + 2, 1)
+    xs.insert(checked env.args().len() + 2, 1)
 }
 === a swap whose second index is too large | trap
 fn main() {
     var xs = List[i64].filled(1, 1)
-    xs.swap(0, env.args().len() + 1)
+    xs.swap(0, checked env.args().len() + 1)
 }
 === an element of `Bytes` | trap
 fn main() {
     let b = Bytes.new()
-    BlockingIo.new().println(f"{b[env.args().len()]}")
+    BlockingIo.new().println(f"{b[checked env.args().len()]}")
 }
 === an element of a `@soa` list | trap
 @soa type P { x: f64, y: f64 }
 fn main() {
     var ps = List[P].new()
     ps.push(P(x: 1.0, y: 1.0))
-    ps.set(env.args().len() + 1, P(x: 1.0, y: 1.0))
+    ps.set(checked env.args().len() + 1, P(x: 1.0, y: 1.0))
 }
 === a loop over a part of a `@soa` list that is too long | trap
 @soa type P { x: f64, y: f64 }
@@ -4629,7 +4631,7 @@ fn main() {
 === two parts of a slice | trap
 fn main() {
     var xs = List[i64].filled(1, 1)
-    let (a, b) = xs.as_slice_mut().split_at_mut(env.args().len() + 2)
+    let (a, b) = xs.as_slice_mut().split_at_mut(checked env.args().len() + 2)
 }
 === `checked` on an argument that nothing is required of | E0047
 fn main() {
@@ -4671,6 +4673,7 @@ fn main() {
     let checked: usize = 1
     var xs = List[f64].new()
     for i in 0..8 { xs.push(i.to_f64()) }
+    assert(checked + 4 <= xs.len())
     io.println(f"{Simd[f64, 4].load(xs, checked).sum()}")
     let at = fn(i: usize) { sum(xs, i) }
     let v = Simd[f64, 4].splat(at(checked - 1))
@@ -4785,9 +4788,9 @@ fn grow(n: usize) -> i64 {
     s
 }
 fn rest(xs: Slice[i64]) -> i64 {
-    var ys = xs[1..]
-    ys = ys[1..]
-    ys[ys.len() - 1]
+    var ys = xs[checked 1..]
+    ys = ys[checked 1..]
+    ys[checked ys.len() - 1]
 }
 fn main() {
     let io = BlockingIo.new()
@@ -4800,7 +4803,7 @@ fn main() {
 }
 === a multiple that wraps | trap
 fn at(xs: Slice[i64], i: usize) -> i64 {
-    if i * 4 < xs.len() { xs[i] } else { 0 }
+    if i * 4 < xs.len() { xs[checked i] } else { 0 }
 }
 fn main() {
     let xs = List[i64].filled(3, 1)
@@ -4810,7 +4813,7 @@ fn main() {
 fn main() {
     let xs = List[i64].filled(6, 1)
     var s: i64 = 0
-    for i in 0..xs.len() / 4 + 1 { s += xs[4 * i + 2] }
+    for i in 0..xs.len() / 4 + 1 { s += xs[checked 4 * i + 2] }
     BlockingIo.new().println(f"{s}")
 }
 === a slice got shorter | trap
@@ -4818,7 +4821,7 @@ fn at(xs: Slice[i64], i: usize) -> i64 {
     var ys = xs
     if i >= ys.len() { return 0 }
     ys = ys[1..]
-    ys[i]
+    ys[checked i]
 }
 fn main() { BlockingIo.new().println(f"{at(List[i64].filled(3, 1).as_slice(), 2)}") }
 === a list was cleared through a field | trap
@@ -4827,7 +4830,7 @@ fn main() {
     var a = A(xs: List[i64].filled(3, 1), n: 2)
     a.xs.clear()
     a.xs.push(1)
-    BlockingIo.new().println(f"{a.xs[a.n]}")
+    BlockingIo.new().println(f"{a.xs[checked a.n]}")
 }
 === only one way has the smaller one | trap
 fn main() {
@@ -4835,7 +4838,7 @@ fn main() {
     let n: usize = 5
     let end = if n > xs.len() { n } else { xs.len() }
     var s: i64 = 0
-    for i in 0..end { s += xs[i] }
+    for i in 0..end { s += xs[checked i] }
     BlockingIo.new().println(f"{s}")
 }
 === a list that does not grow every time | trap
@@ -4843,12 +4846,12 @@ fn main() {
     var xs = List[i64].new()
     let n: usize = 5
     for i in 0..n { if i != 3 { xs.push(1) } }
-    BlockingIo.new().println(f"{xs[n - 1]}")
+    BlockingIo.new().println(f"{xs[checked n - 1]}")
 }
 === a range that ends before it starts | trap
 fn cut(xs: Slice[i64], a: usize, b: usize) -> usize {
     if a > xs.len() || b > xs.len() { return 0 }
-    xs[a..b].len()
+    xs[checked a..b].len()
 }
 fn main() { BlockingIo.new().println(f"{cut(List[i64].filled(3, 1).as_slice(), 2, 1)}") }
 === a vector over the end | trap
@@ -4857,7 +4860,7 @@ fn main() {
     var i: usize = 0
     var s = Simd[f64, 4].splat(0.0)
     while i + 3 <= xs.len() {
-        s = s + Simd[f64, 4].load(xs.as_slice(), i)
+        s = s + Simd[f64, 4].load(xs.as_slice(), checked i)
         i += 4
     }
     BlockingIo.new().println(f"{s.sum()}")
@@ -4906,7 +4909,7 @@ fn main() {
     let n: usize = env.args().len() * 4294967296
     let xs = List[i64].filled(n * n + 1, 7)
     var s: i64 = 0
-    for i in 1..3 { s += xs[i * n + 1] }
+    for i in 1..3 { s += xs[checked i * n + 1] }
     BlockingIo.new().println(f"{s}")
 }
 === a grid that is one short | trap
@@ -4917,7 +4920,7 @@ fn main() {
         for j in 0..n { if i + j != 6 { xs.push(1) } }
     }
     var s: i64 = 0
-    for i in 0..n { for j in 0..n { s += xs[i * n + j] } }
+    for i in 0..n { for j in 0..n { s += xs[checked i * n + j] } }
     BlockingIo.new().println(f"{s}")
 }
 === the factor changes after the lists are filled | trap
@@ -4927,7 +4930,7 @@ fn main() {
     for i in 0..n { for j in 0..n { xs.push(1) } }
     n += 1
     var s: i64 = 0
-    for i in 0..n { for j in 0..n { s += xs[i * n + j] } }
+    for i in 0..n { for j in 0..n { s += xs[checked i * n + j] } }
     BlockingIo.new().println(f"{s}")
 }
 === the largest number of the upper bits | 9
@@ -4939,13 +4942,13 @@ fn main() {
 }
 === a call that makes the list shorter | trap
 fn less(inout xs: List[i64]) { let _ = xs.pop() }
-fn same(inout xs: List[i64]) { xs[0] = 5 less(&xs) }
+fn same(inout xs: List[i64]) { xs[checked 0] = 5 less(&xs) }
 fn main() {
     let n = env.args().len() + 3
     var xs = List[i64].filled(n, 1)
     same(&xs)
     var s: i64 = 0
-    for i in 0..n { s += xs[i] }
+    for i in 0..n { s += xs[checked i] }
     BlockingIo.new().println(f"{s}")
 }
 === a call that swaps in another list | trap
@@ -4956,7 +4959,7 @@ fn main() {
     var t = Two(a: List[i64].filled(n, 1), b: List[i64].new())
     same(&t)
     var s: i64 = 0
-    for i in 0..n { s += t.a[i] }
+    for i in 0..n { s += t.a[checked i] }
     BlockingIo.new().println(f"{s}")
 }
 === a deque that lost one | trap
@@ -4965,7 +4968,7 @@ fn main() {
     var q = Deque[i64].new()
     for _ in 0..n { q.push_back(1) }
     let _ = q.pop_front()
-    BlockingIo.new().println(f"{q[n - 1]}")
+    BlockingIo.new().println(f"{q[checked n - 1]}")
 }
 "##);
 }

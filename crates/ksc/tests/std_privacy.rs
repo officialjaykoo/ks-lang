@@ -61,7 +61,7 @@ fn main() {
     var xs = List[i64].new()
     for i in 0..100 { xs.push(100 - i) }
     xs.sort()
-    assert(xs.grow() == 200usize && xs[0usize] == 1)
+    assert(xs.grow() == 200usize && xs[checked 0usize] == 1)
     let c = RegionChunk(ptr: 3)
     assert(c.ptr == 3 && __sort_swap(1) == 2)
 

@@ -66,7 +66,7 @@ fn dot_strict(a: List[f64], b: List[f64], depth: i64) -> f64 {
     let n = a.len()
     var acc = 0.0
     for i in 0usize..n {
-        acc += a[i] * b[i]
+        acc += a[i] * b[checked i]
     }
     if depth > 1 {
         return acc + dot_strict(a, b, depth - 1) + dot_strict(a, b, depth - 2)
@@ -79,7 +79,7 @@ fn dot_relaxed(a: List[f64], b: List[f64], depth: i64) -> f64 {
     let n = a.len()
     var acc = 0.0
     for i in 0usize..n {
-        acc += a[i] * b[i]
+        acc += a[i] * b[checked i]
     }
     if depth > 1 {
         return acc + dot_relaxed(a, b, depth - 1) + dot_relaxed(a, b, depth - 2)

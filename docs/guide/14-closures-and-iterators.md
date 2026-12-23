@@ -72,6 +72,7 @@ fn test_iterators_and_adapters() {
         e.set(e.get() * 2)
     }
     xs.sort_by(fn(a, b) => a > b)
+    assert(xs.len() > 0)
     assert(xs[0usize] == 10)
     xs.sort()
     assert(xs.binary_search(6).unwrap() == 2usize)
@@ -91,6 +92,7 @@ fn test_lent_elements() {
 
     assert(names.iter().map(fn(s) => s.byte_len()).sum() == 8usize)
     let long: List[String] = names.iter().filter(fn(s) => s.byte_len() > 3usize).map(fn(s) => s.copy()).collect()
+    assert(long.len() > 0)
     assert(long[0usize].as_str() == "grace")
 }
 ```

@@ -591,7 +591,7 @@ fn main() {
     var xs = List[f64].new()
     xs.push(1.0)
     xs.push(2.0)
-    let _v = Simd[f64, 4].load(xs, 0usize)
+    let _v = Simd[f64, 4].load(xs, checked 0usize)
 }
 "#;
     with_temp_ks("short_load", src, |src_path, _| {

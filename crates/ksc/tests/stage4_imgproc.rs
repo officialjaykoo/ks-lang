@@ -32,12 +32,12 @@ fn abs_f64(x: f64) -> f64 {
 fn blur_h_scalar(src: List[f64], inout dst: List[f64], w: usize, h: usize) {
     for y in 0usize..h {
         let row = y * w
-        dst[row] = src[row]
-        dst[row + 1usize] = src[row + 1usize]
-        dst[row + w - 2usize] = src[row + w - 2usize]
-        dst[row + w - 1usize] = src[row + w - 1usize]
+        dst[checked row] = src[checked row]
+        dst[checked row + 1usize] = src[checked row + 1usize]
+        dst[checked row + w - 2usize] = src[checked row + w - 2usize]
+        dst[checked row + w - 1usize] = src[checked row + w - 1usize]
         for x in 2usize..(w - 2usize) {
-            dst[row + x] = (src[row + x - 2usize] + src[row + x - 1usize] * 4.0 + src[row + x] * 6.0 + src[row + x + 1usize] * 4.0 + src[row + x + 2usize]) * 0.0625
+            dst[checked row + x] = (src[checked row + x - 2usize] + src[checked row + x - 1usize] * 4.0 + src[checked row + x] * 6.0 + src[checked row + x + 1usize] * 4.0 + src[checked row + x + 2usize]) * 0.0625
         }
     }
 }
@@ -48,9 +48,9 @@ fn sobel_scalar(luma: List[f64], inout out: List[f64], w: usize, h: usize) {
         let m = y * w
         let b = (y + 1usize) * w
         for x in 1usize..(w - 1usize) {
-            let gx = (luma[t + x + 1usize] - luma[t + x - 1usize]) + (luma[m + x + 1usize] - luma[m + x - 1usize]) * 2.0 + (luma[b + x + 1usize] - luma[b + x - 1usize])
-            let gy = (luma[b + x - 1usize] - luma[t + x - 1usize]) + (luma[b + x] - luma[t + x]) * 2.0 + (luma[b + x + 1usize] - luma[t + x + 1usize])
-            out[m + x] = sqrt(gx * gx + gy * gy)
+            let gx = (luma[checked t + x + 1usize] - luma[checked t + x - 1usize]) + (luma[checked m + x + 1usize] - luma[checked m + x - 1usize]) * 2.0 + (luma[checked b + x + 1usize] - luma[checked b + x - 1usize])
+            let gy = (luma[checked b + x - 1usize] - luma[checked t + x - 1usize]) + (luma[checked b + x] - luma[checked t + x]) * 2.0 + (luma[checked b + x + 1usize] - luma[checked t + x + 1usize])
+            out[checked m + x] = sqrt(gx * gx + gy * gy)
         }
     }
 }
@@ -96,6 +96,7 @@ fn ppm_encode_decode_roundtrip_and_color_filters() {
 
     var sp = make_gradient(19usize, 13usize)
     filter_sepia(&sp)
+    assert(sp.pixels.len() > 0usize)
     assert(sp.pixels[0usize].r >= 0.0f32 && sp.pixels[0usize].r <= 1.0f32)
 }
 

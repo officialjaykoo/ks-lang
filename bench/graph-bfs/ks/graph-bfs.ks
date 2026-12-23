@@ -108,8 +108,9 @@ fn main() {
                     let cs = c * chunk_size
                     let ce_raw = cs + chunk_size
                     let ce = if ce_raw > flen { flen } else { ce_raw }
+                    assert(cs <= ce)
                     var local = List[u32].with_capacity((ce - cs) * 2usize)
-                    for u32_id in frontier[checked cs..ce] {
+                    for u32_id in frontier[cs..ce] {
                         let u = u32_id.to_usize()
                         let s = offsets[checked u]
                         let e = offsets[checked u + 1usize]

@@ -67,7 +67,7 @@ fn update_positions(inout ps: List[Particle], dt: f64, depth: i64) -> f64 {
     if depth > 1 {
         return update_positions(&ps, dt, depth - 1) + update_positions(&ps, dt, depth - 2)
     }
-    ps[0usize].x
+    ps[checked 0usize].x
 }
 
 fn main() {
@@ -152,7 +152,7 @@ fn main() {
     assert(items[0usize].id == 10)
     assert(items[1usize].label.as_str() == "beta")
     var items_copy = items.copy()
-    assert(items_copy[0usize].label.as_str() == "alpha")
+    assert(items_copy[checked 0usize].label.as_str() == "alpha")
     let _ = items_copy.pop()
     assert(items_copy.len() == 1usize)
 }

@@ -126,7 +126,7 @@ fn test_strings_maps_and_sets() {
     s.push(' ')
     s.push_str("world")
     assert(s.byte_len() == 11usize)
-    assert(s[0usize..5usize] == "hello")
+    assert(s[checked 0usize..5usize] == "hello")
     assert(s.uppercased().as_str() == "HELLO WORLD")
 
     var m = Map[String, i64].new()

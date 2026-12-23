@@ -133,7 +133,7 @@ type OptHolder {
 }
 
 // 1. Passing List as `let` arg in hot loop
-fn read_list_elem(xs: List[i64], idx: usize) -> i64 {
+fn read_list_elem(xs: List[i64], idx: usize) -> i64 requires idx < xs.len() {
     xs[idx]
 }
 
@@ -149,7 +149,7 @@ fn pat_let_arg_list(xs: List[i64], depth: i64) -> i64 {
 }
 
 // 2. Passing struct-with-List as `let` arg in hot loop
-fn read_row_elem(r: Row, idx: usize) -> i64 {
+fn read_row_elem(r: Row, idx: usize) -> i64 requires idx < r.data.len() {
     r.tag + r.data[idx]
 }
 
@@ -180,7 +180,7 @@ fn pat_return_list_and_struct(move xs_in: List[i64], move r_in: Row, n: usize, d
     for i in 0usize..n {
         xs = pass_list(move xs)
         r = pass_row(move r)
-        acc += xs[0usize] + r.data[0usize]
+        acc += xs[checked 0usize] + r.data[checked 0usize]
     }
     if depth > 1 {
         return acc + pat_return_list_and_struct(move xs, move r, n, depth - 1)
@@ -189,7 +189,7 @@ fn pat_return_list_and_struct(move xs_in: List[i64], move r_in: Row, n: usize, d
 }
 
 // 4. Reading nested List and struct fields in hot loop
-fn pat_field_read_list_struct(o: Outer, depth: i64) -> i64 {
+fn pat_field_read_list_struct(o: Outer, depth: i64) -> i64 requires o.inner.data.len() <= o.extra.len() {
     var acc = 0
     for i in 0usize..o.inner.data.len() {
         acc += o.inner.data[i] + o.extra[i]
@@ -270,7 +270,7 @@ fn pat_method_elem_inout(inout xs: List[Row], depth: i64) -> i64 {
     if depth > 1 {
         return pat_method_elem_inout(&xs, depth - 1) + pat_method_elem_inout(&xs, depth - 2)
     }
-    xs[0usize].tag
+    xs[checked 0usize].tag
 }
 
 // 10. match on Option/Result aggregates (param, owned local, struct field, list element)
@@ -351,7 +351,7 @@ fn apply_mut(n: usize, f: fn(usize)) {
 }
 
 fn pat_closure_capture_let(xs: List[i64], depth: i64) -> i64 {
-    let acc = apply_read(xs.len(), fn(i: usize) -> i64 => xs[i])
+    let acc = apply_read(xs.len(), fn(i: usize) -> i64 => xs[checked i])
     if depth > 1 {
         return acc + pat_closure_capture_let(xs, depth - 1) + pat_closure_capture_let(xs, depth - 2)
     }
@@ -360,18 +360,18 @@ fn pat_closure_capture_let(xs: List[i64], depth: i64) -> i64 {
 
 fn pat_closure_capture_inout(inout xs: List[i64], depth: i64) -> i64 {
     apply_mut(xs.len(), fn[&xs](i: usize) {
-        xs[i] += 1
+        xs[checked i] += 1
     })
     if depth > 1 {
         return pat_closure_capture_inout(&xs, depth - 1) + pat_closure_capture_inout(&xs, depth - 2)
     }
-    xs[0usize]
+    xs[checked 0usize]
 }
 
 // 12. Struct literal built from moved Lists
 fn pat_struct_lit_from_lists(move a: List[i64], move b: List[i64], depth: i64) -> i64 {
     let p = Pair(a: move a, b: move b)
-    let acc = p.a[0usize] + p.b[0usize]
+    let acc = p.a[checked 0usize] + p.b[checked 0usize]
     if depth > 1 {
         return acc + pat_struct_lit_from_lists(List[i64].new(), List[i64].new(), depth - 1)
     }
@@ -381,12 +381,13 @@ fn pat_struct_lit_from_lists(move a: List[i64], move b: List[i64], depth: i64) -
 // 13. Swapping Lists (List.swap, local swap, and disjoint struct-field swap)
 fn pat_swap_list_elems(inout xs: List[List[i64]], n: usize, depth: i64) -> i64 {
     for i in 0usize..n {
+        assert(xs.len() >= 2)
         xs.swap(0usize, 1usize)
     }
     if depth > 1 {
         return pat_swap_list_elems(&xs, n, depth - 1) + pat_swap_list_elems(&xs, n, depth - 2)
     }
-    xs[0usize][0usize]
+    xs[checked 0usize][checked 0usize]
 }
 
 fn pat_swap_list_locals(move a_in: List[i64], move b_in: List[i64], n: usize, depth: i64) -> i64 {
@@ -400,7 +401,7 @@ fn pat_swap_list_locals(move a_in: List[i64], move b_in: List[i64], n: usize, de
     if depth > 1 {
         return pat_swap_list_locals(move a, move b, n, depth - 1)
     }
-    a[0usize]
+    a[checked 0usize]
 }
 
 fn pat_swap_struct_fields(inout p: Pair, n: usize, depth: i64) -> i64 {
@@ -410,7 +411,7 @@ fn pat_swap_struct_fields(inout p: Pair, n: usize, depth: i64) -> i64 {
     if depth > 1 {
         return pat_swap_struct_fields(&p, n, depth - 1) + pat_swap_struct_fields(&p, n, depth - 2)
     }
-    p.a[0usize]
+    p.a[checked 0usize]
 }
 
 // 14. Option/Result wrapping, unwrap, and `?`
@@ -424,7 +425,7 @@ fn pat_option_wrap_unwrap(move xs_in: List[i64], n: usize, depth: i64) -> i64 {
     for i in 0usize..n {
         let opt = wrap_some(move xs)
         xs = opt.unwrap()
-        acc += xs[0usize]
+        acc += xs[checked 0usize]
     }
     if depth > 1 {
         return acc + pat_option_wrap_unwrap(move xs, n, depth - 1)
@@ -446,7 +447,7 @@ fn pat_result_wrap_try(move xs_in: List[i64], n: usize, depth: i64) -> i64 {
     var acc = 0
     for i in 0usize..n {
         xs = step_try(move xs).unwrap()
-        acc += xs[0usize]
+        acc += xs[checked 0usize]
     }
     if depth > 1 {
         return acc + pat_result_wrap_try(move xs, n, depth - 1)
@@ -467,7 +468,7 @@ fn pat_tuple_destructure_lists(move a_in: List[i64], move b_in: List[i64], n: us
         let (na, nb) = make_pair(move a, move b)
         a = move na
         b = move nb
-        acc += a[0usize] + b[0usize]
+        acc += a[checked 0usize] + b[checked 0usize]
     }
     if depth > 1 {
         return acc + pat_tuple_destructure_lists(move a, move b, n, depth - 1)
@@ -493,7 +494,7 @@ fn pat_string_bytes_roundtrip(move s_in: String, n: usize, depth: i64) -> usize 
 // 17. Required copies: must happen exactly once (1 malloc, 0 List__grow)
 fn pat_required_explicit_copy(xs: List[i64], depth: i64) -> i64 {
     let c = xs.copy()
-    let acc = c[0usize]
+    let acc = c[checked 0usize]
     if depth > 1 {
         return acc + pat_required_explicit_copy(xs, depth - 1) + pat_required_explicit_copy(xs, depth - 2)
     }
@@ -502,7 +503,7 @@ fn pat_required_explicit_copy(xs: List[i64], depth: i64) -> i64 {
 
 fn pat_required_field_owned_copy(p: Pair, depth: i64) -> i64 {
     let owned = p.a.copy()
-    let acc = owned[0usize]
+    let acc = owned[checked 0usize]
     if depth > 1 {
         return acc + pat_required_field_owned_copy(p, depth - 1) + pat_required_field_owned_copy(p, depth - 2)
     }
