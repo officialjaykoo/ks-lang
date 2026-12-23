@@ -507,9 +507,8 @@ pub fn version_loops(body: &mut MirBody, loops: &[ForLoop], cx: Cx<'_>) {
         let outer = loops.iter().filter(|l| l.outermost && cfg.dominates(l.blocks.start as usize, l.blocks.start as usize));
         outer.filter_map(|l| Some((blocks_of(l), plan(body, &cfg, &facts, cx, loops, l)?))).collect()
     };
-    if plans.is_empty() {
-        body.known = Some(known);
-    }
+    // They are about the blocks that are there now.
+    body.known = plans.is_empty().then_some(known);
     // The last one first, so that the blocks of the others keep their numbers.
     plans.sort_by_key(|(nest, _)| std::cmp::Reverse(nest.start));
     for (nest, plan) in &plans {

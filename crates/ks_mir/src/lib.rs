@@ -17,7 +17,7 @@ pub use ks_sema::{
     HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, LangItem, MvTarget,
     RcAccessKind, SimdOp, Ty, TyTables,
 };
-pub use lower::{lower_and_verify, lower_module, unproven_accesses, MirError, MirLowerError};
+pub use lower::{lower_and_verify, lower_module, unproven_accesses, unproven_errors, MirError, MirLowerError};
 pub use passes::alias::list_elems_reach;
 pub use passes::unproven::UnprovenAccess;
 pub use pretty::{format_mir_body, format_mir_module};
@@ -120,7 +120,7 @@ fn trade(inout a: List[i64], inout b: List[i64]) -> i64 { swap(&a, &b)
     1 }
 fn flip(inout s: Two) { swap(&s.cur, &s.next) }
 fn set(inout a: List[i64], move c: List[i64]) { a = move c }
-fn grow(inout a: List[i64], inout b: List[i64], c: List[i64]) { a.push(b[0] + c[0]) }
+fn grow(inout a: List[i64], inout b: List[i64], c: List[i64]) { a.push(b[checked 0] + c[checked 0]) }
 fn by_type(inout a: List[i64], inout b: List[f64]) { let t = (both(&a, &b), 1) }
 fn both(inout a: List[i64], inout b: List[f64]) -> i64 { 1 }
 fn in_tuple(inout a: List[i64], inout b: List[i64], c: List[i64]) { let t = (trade(&a, &b), 1) }
@@ -128,11 +128,11 @@ fn in_closure(inout a: List[i64], inout b: List[i64]) {
     let f = fn[&a, &b]() { swap(&a, &b) }
     f()
 }
-fn fields(inout s: Two) { s.cur[0] = s.next[0] }
+fn fields(inout s: Two) { s.cur[checked 0] = s.next[checked 0] }
 fn whole(inout s: Two) { flip(&s) }
 fn through(inout s: Two) { whole(&s) }
 fn reads(inout s: Two, n: i64) {
-    s.cur[0] = s.next[0]
+    s.cur[checked 0] = s.next[checked 0]
     s.next = mk()
     if n > 0 { reads(&s, n - 1) }
 }
@@ -182,9 +182,9 @@ fn main() { let _ = work(List[i64].new(), 3) }
 @soa
 type P { x: f64, y: f64 }
 fn keep(inout ps: List[P], i: usize, xs: Slice[f64]) -> f64 {
-    let p = ps[i]
-    ps[0usize] = p
-    Simd[f64, 4].load(xs, i).sum()
+    let p = ps[checked i]
+    ps[checked 0usize] = p
+    Simd[f64, 4].load(xs, checked i).sum()
 }
 fn main() {}
 "#;
@@ -242,26 +242,26 @@ fn stepped(xs: Slice[i64], start: usize) -> i64 {
     if i >= xs.len() { return 0 }
     let old = i
     i += 1usize
-    xs[old] + xs[i]
+    xs[old] + xs[checked i]
 }
 fn nest(a: Slice[f64], n: usize) -> f64 {
     var s = 0.0
-    for i in 0usize..n { for j in 0usize..n { s += a[i * n + j] } }
+    for i in 0usize..n { for j in 0usize..n { s += a[checked i * n + j] } }
     s
 }
 fn replaced(xs: Slice[i64], ys: Slice[i64], i: usize) -> i64 {
     var v = xs
     if i < v.len() {
         v = ys
-        return v[i]
+        return v[checked i]
     }
     0
 }
 fn off_by_one(xs: Slice[i64], i: usize) -> i64 {
-    if i <= xs.len() { xs[i] } else { 0 }
+    if i <= xs.len() { xs[checked i] } else { 0 }
 }
 fn either(xs: Slice[i64], i: usize, c: bool) -> i64 {
-    if i < xs.len() || c { xs[i] } else { 0 }
+    if i < xs.len() || c { xs[checked i] } else { 0 }
 }
 fn main() {}
 "#;
@@ -352,10 +352,10 @@ fn main() {}
     fn verifier_rejects_wrong_memory_facts() {
         let src = r#"
 type Two { a: i64, b: i64 }
-fn read(t: Two, s: Slice[i64]) -> i64 { t.a + s[0usize] }
+fn read(t: Two, s: Slice[i64]) -> i64 { t.a + s[checked 0usize] }
 fn write(inout t: Two) { t.a = 1 }
 fn trade(inout a: List[i64], inout b: List[i64]) { swap(&a, &b) }
-fn keep(inout a: List[i64], inout b: List[i64]) { a[0usize] = b[0usize] }
+fn keep(inout a: List[i64], inout b: List[i64]) { a[checked 0usize] = b[checked 0usize] }
 fn main() {}
 "#;
         let errors_after = |name: &str, change: &dyn Fn(&mut MirFn)| {
@@ -435,30 +435,30 @@ fn step(inout r: Ring) -> i64 {
     r.at += 1
     r.buf[r.at - 1]
 }
-fn again(xs: Slice[i64], i: usize) -> i64 { xs[i] + xs[i / 2] + xs[i] }
+fn again(xs: Slice[i64], i: usize) -> i64 { xs[checked i] + xs[i / 2] + xs[i] }
 fn rest(xs: Slice[i64], i: usize) -> i64 { xs[i % xs.len()] }
 fn byte(t: Array[i64, 256], b: u8) -> i64 { t[b.to_usize()] }
 fn sum_wraps(xs: Slice[i64], i: usize) -> i64 {
-    if i + 1 < xs.len() { xs[i] } else { 0 }
+    if i + 1 < xs.len() { xs[checked i] } else { 0 }
 }
 fn difference_wraps(xs: Slice[i64], i: usize) -> i64 {
-    if i <= xs.len() { xs[i - 1] } else { 0 }
+    if i <= xs.len() { xs[checked i - 1] } else { 0 }
 }
 fn moved_on(inout r: Ring) -> i64 {
     if r.at >= r.buf.len() { return 0 }
     r.at += 1
-    r.buf[r.at]
+    r.buf[checked r.at]
 }
 fn bump(inout r: Ring) { r.at += 9 }
 fn called(inout r: Ring) -> i64 {
     if r.at >= r.buf.len() { return 0 }
     bump(&r)
-    r.buf[r.at]
+    r.buf[checked r.at]
 }
 fn shorter(inout xs: List[i64], i: usize) -> i64 {
-    let a = xs[i]
+    let a = xs[checked i]
     xs.pop()
-    a + xs[i]
+    a + xs[checked i]
 }
 fn main() {}
 "#;
@@ -533,15 +533,15 @@ fn both(xs: Slice[i64], i: i64) -> i64 {
     if i >= 0 && i < 4 && xs.len() >= 4 { xs[i.wrapping_to_usize()] } else { 0 }
 }
 fn below_zero(xs: Slice[i64], i: i64) -> i64 {
-    if i < 4 && xs.len() >= 4 { xs[i.wrapping_to_usize()] } else { 0 }
+    if i < 4 && xs.len() >= 4 { xs[checked i.wrapping_to_usize()] } else { 0 }
 }
 fn sum_wraps(xs: Slice[i64], i: i64) -> i64 {
     let j = i + 1
-    if i >= 0 && j < 4 && xs.len() >= 5 { xs[i.wrapping_to_usize()] } else { 0 }
+    if i >= 0 && j < 4 && xs.len() >= 5 { xs[checked i.wrapping_to_usize()] } else { 0 }
 }
 fn too_large(xs: Slice[i64], n: usize) -> i64 {
     let i = n.wrapping_to_i64()
-    if i < 4 && xs.len() >= 4 { xs[n] } else { 0 }
+    if i < 4 && xs.len() >= 4 { xs[checked n] } else { 0 }
 }
 fn main() {}
 "#;
@@ -627,14 +627,14 @@ fn vecs(xs: Slice[f64]) -> f64 {
 }
 fn too_far(xs: Slice[f64], i: usize) -> f64 {
     if i + 3 > xs.len() { return 0.0 }
-    Simd[f64, 4].load(xs, i).sum()
+    Simd[f64, 4].load(xs, checked i).sum()
 }
 fn maybe_backwards(xs: Slice[i64], a: usize, b: usize) -> usize {
     if a > xs.len() || b > xs.len() { return 0 }
-    xs[a..b].len()
+    xs[checked a..b].len()
 }
 fn may_wrap(xs: Slice[i64], i: usize) -> i64 {
-    if i * 4 < xs.len() { xs[i] } else { 0 }
+    if i * 4 < xs.len() { xs[checked i] } else { 0 }
 }
 fn main() {}
 "#;

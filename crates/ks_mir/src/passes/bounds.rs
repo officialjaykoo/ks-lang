@@ -608,7 +608,7 @@ fn required<'a>(t: &TerminatorKind, cx: Cx<'a>) -> Option<&'a [HirRequires]> {
     }
 }
 
-fn has_required(body: &MirBody, cx: Cx<'_>) -> bool {
+pub(super) fn has_required(body: &MirBody, cx: Cx<'_>) -> bool {
     !cx.requires.is_empty() && body.blocks.iter().flat_map(|b| &b.terminator).any(|t| required(&t.kind, cx).is_some())
 }
 
@@ -688,7 +688,7 @@ fn checks_before(body: &MirBody, preds: &[Vec<usize>], callee: usize, block: usi
 /// Calls `f` for each call that has to prove something, with its goals and what holds there. No
 /// goal if it is about something that cannot be followed. What a check before the call makes sure
 /// of is not among them.
-fn for_each_call<'a>(
+pub(super) fn for_each_call<'a>(
     body: &MirBody,
     facts: &Facts<'_>,
     cx: Cx<'a>,

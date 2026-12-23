@@ -65,7 +65,7 @@ fn split_example_files(src: &str) -> Vec<(String, String)> {
 fn check_mir(hir: &ks_sema::HirModule) -> Result<(), (&'static str, String)> {
     match ks_mir::lower_and_verify(hir) {
         Ok(_) => Ok(()),
-        Err(ks_mir::MirError::Program(e)) => Err((e.code, e.message)),
+        Err(ks_mir::MirError::Program(all)) => Err((all[0].code, all[0].message.clone())),
         Err(ks_mir::MirError::Internal(e)) => panic!("MIR: {e}"),
     }
 }

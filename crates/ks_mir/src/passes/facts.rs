@@ -2546,6 +2546,11 @@ impl<'a> Facts<'a> {
         Prover { facts: self, state, extra: Vec::new() }.prove_once(goal)
     }
 
+    /// True if `goal` can be proven, with all that the prover may try.
+    pub(super) fn prove_all(&self, goal: &Fact, state: &State) -> bool {
+        Prover { facts: self, state, extra: Vec::new() }.prove(goal).is_some()
+    }
+
     /// Steps that show that `a + b`, or `a - b` if `minus`, does not wrap. `signed`: they are `i64`.
     fn exact(&self, a: &Sum, b: &Sum, minus: bool, signed: bool, state: &State) -> Option<Vec<Step>> {
         if signed {

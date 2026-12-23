@@ -285,7 +285,7 @@ fn rec_work(k: i64, x: i64) -> i64 {
 fn check_bounds(xs: Slice[i64], n: usize) -> i64 {
     var acc: i64 = 0
     for i in 0usize..n {
-        acc += xs[i]
+        acc += xs[checked i]
     }
     acc
 }
@@ -299,7 +299,7 @@ fn check_alloc(n: usize) -> i64 {
     }
     var sum: i64 = 0
     for i in 0usize..outer.len() {
-        sum += outer[i][0usize]
+        sum += outer[i][checked 0usize]
     }
     sum
 }
@@ -317,7 +317,7 @@ fn check_copy(inout dst: List[BigBuf], src: Slice[BigBuf]) -> i64 {
     for i in 0usize..src.len() {
         var tmp = src[i]
         tmp.data[0usize] += i.wrapping_to_i64()
-        dst[i] = tmp
+        dst[checked i] = tmp
         acc += dst[i].data[0usize]
     }
     acc
@@ -524,7 +524,7 @@ fn why_slow_inlined_std_and_independent_json_flag() {
     // Line numbers are intentionally pinned for location assertions:
     // line 5:  assert(total >= 0)              (assert in loop; must not be reported as bounds-check)
     // line 6:  var s = String.with_capacity(16usize)  (inlined std alloc -> alloc-in-loop at line 6)
-    // line 10: dst.set(i, v)                   (inlined std index/bounds check -> bounds-check at line 10)
+    // line 10: dst.set(checked i, v)                   (inlined std index/bounds check -> bounds-check at line 10)
     let src = "\
 fn inlined_std_loop(inout dst: List[i64], n: usize) -> i64 {
     var kept = List[String].with_capacity(n)
@@ -535,7 +535,7 @@ fn inlined_std_loop(inout dst: List[i64], n: usize) -> i64 {
         s.push_str(\"hi\")
         let v = s.byte_len().wrapping_to_i64() + i.wrapping_to_i64()
         kept.push(move s)
-        dst.set(i, v)
+        dst.set(checked i, v)
         total += v
     }
     for i in 0usize..kept.len() {
@@ -741,7 +741,7 @@ fn main() {
     let expected = [
         (1, "index: cannot prove `i < xs.len()`"),
         // A copy of the loop has no check, but only if a guard passes.
-        (6, "index: cannot prove `(i * m) + j < xs.len()`"),
+        (6, "index: cannot prove `i * m + j < xs.len()`"),
         (11, "slice: cannot prove `a <= xs.len()`"),
         (12, "simd: cannot prove `i + 4 <= xs.len()`"),
         (13, "index: cannot prove `0 < rows[i].len()`  (the lengths of elements are not followed)"),

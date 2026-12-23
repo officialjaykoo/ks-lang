@@ -1,12 +1,15 @@
-//! The accesses that need a runtime check because nothing proves them (`ksc check --unproven`).
+//! The accesses that need a runtime check because nothing proves them. In a program each of them is an
+//! error, unless `checked` stands there (`ksc check --unproven` lists them instead).
 //!
 //! Looks at bodies without copies of loops (`versioning`): those copies drop a check only if a
 //! guard passes, which is not a proof. What is missing is written with the names of the program.
 
-use ks_sema::{HirModule, LangItem, LenEffect, Ty};
-use ks_syntax::Span;
+use std::sync::Arc;
 
-use super::bounds::{for_each_call_check, for_each_index, for_each_range, goal, why_unchecked, Prover};
+use ks_sema::{HirModule, LangItem, LenEffect, Ty};
+use ks_syntax::{BinOp, Span};
+
+use super::bounds::{for_each_call, for_each_call_check, has_required, for_each_index, for_each_range, goal, why_unchecked, Prover};
 use super::cfg::Cfg;
 use super::facts::{whole_local, Facts, State};
 use super::soa::type_after;
@@ -20,17 +23,30 @@ const MAX_DEPTH: usize = 6;
 /// The note where the prover stopped, so that a fact may be there that it did not find.
 const LIMIT: &str = "the prover gave up: this function takes too much work";
 
-/// An access that is checked when the program runs.
+/// How many facts a message shows.
+const MAX_SHOWN: usize = 4;
+
+/// A fact about more numbers than this says little to a reader.
+const MAX_SHOWN_TERMS: usize = 3;
+
+/// A value that the program gives no name.
+const NO_NAME: &str = "(..)";
+
+/// An access that is checked when the program runs, or a call whose callee relies on something.
 #[derive(Debug, Clone)]
 pub struct UnprovenAccess {
     pub fn_id: usize,
     pub span: Span,
-    /// `index`, `slice`, `simd` or `call`.
+    /// `index`, `slice`, `simd`, `call` for a call that checks, or `requires` for one that does not.
     pub kind: &'static str,
     /// What no facts prove.
     pub missing: String,
     /// Why the prover cannot even look for it, or that it stopped. Without this, a fact is missing.
     pub note: Option<&'static str>,
+    /// What is known there about the numbers in `missing`.
+    pub known: Vec<String>,
+    /// A way to write it that can be proven, where the usual one cannot.
+    pub rewrite: Option<String>,
     /// The program says `checked` there.
     pub is_meant: bool,
 }
@@ -42,6 +58,22 @@ enum Def<'a> {
     Value(&'a Rvalue),
     Call(&'a MirCallee, &'a [MirArg]),
     Many,
+}
+
+/// `a <= b` where both sides are the same sum, whatever the order in it.
+fn is_trivial(text: &str) -> bool {
+    let Some((small, large)) = text.split_once(" <= ") else { return false };
+    let parts = |side: &str| {
+        let mut parts: Vec<Vec<String>> = Vec::new();
+        for sum in side.replace(['(', ')'], "").split(" + ") {
+            let mut factors: Vec<String> = sum.split(" * ").map(String::from).collect();
+            factors.sort();
+            parts.push(factors);
+        }
+        parts
+    };
+    let mut large = parts(large);
+    parts(small).iter().all(|p| large.iter().position(|q| p == q).map(|at| large.swap_remove(at)).is_some())
 }
 
 /// Writes values as the program does.
@@ -72,24 +104,37 @@ impl<'a> Names<'a> {
     }
 
     fn local(&self, id: LocalId, depth: usize) -> String {
-        if let Some(name) = &self.body.locals[id.0 as usize].name {
+        // Names with `__` are the compiler's own.
+        if let Some(name) = &self.body.locals[id.0 as usize].name
+            && !name.starts_with("__")
+        {
             return name.clone();
         }
         if depth > MAX_DEPTH {
-            return "..".into();
+            return NO_NAME.into();
         }
         let value = |op: &Operand| self.operand(op, depth + 1);
         match self.defs[id.0 as usize] {
             Def::Value(Rvalue::Use(op) | Rvalue::Cast { operand: op, .. }) => value(op),
             Def::Value(Rvalue::BinaryOp { op, lhs, rhs, .. }) => {
+                let adds = *op == BinOp::Add;
                 let side = |op: &Operand| {
                     let text = value(op);
-                    if text.contains(' ') { format!("({text})") } else { text }
+                    let is_sum = adds && !text.contains(" - ") && !text.contains(" / ") && !text.contains(" % ");
+                    if text.contains(' ') && !is_sum { format!("({text})") } else { text }
                 };
                 format!("{} {} {}", side(lhs), binop_str(*op), side(rhs))
             }
             Def::Value(Rvalue::ContainerLen(p)) => format!("{}.len()", self.place(p, depth + 1)),
             Def::Value(Rvalue::Ref { place, .. }) => self.place(place, depth + 1),
+            Def::Value(Rvalue::Slice { base, start, end, .. }) => {
+                let base = match base {
+                    MirSliceBase::Place(p) => self.place(p, depth + 1),
+                    MirSliceBase::Operand(op) => value(op),
+                };
+                let bound = |op: &Option<Operand>| op.as_ref().map_or(String::new(), value);
+                format!("{base}[{}..{}]", bound(start), bound(end))
+            }
             Def::Call(MirCallee::Fn(f), args) => {
                 let on = args.first().map(|a| match a {
                     MirArg::Operand(op) => value(op),
@@ -99,16 +144,20 @@ impl<'a> Names<'a> {
                     Some(on) if self.hir.len_fns.get(f).is_some_and(|len| !len.is_empty) => format!("{on}.len()"),
                     // A view of a list has the length of the list.
                     Some(on) if self.hir.len_effects.get(f) == Some(&LenEffect::View) => on,
-                    _ => format!("{}(..)", self.hir.functions[*f].name),
+                    _ => match self.hir.functions[*f].name.as_str() {
+                        name if name.contains("__") => NO_NAME.into(),
+                        name => format!("{name}(..)"),
+                    },
                 }
             }
-            _ => "..".into(),
+            _ => NO_NAME.into(),
         }
     }
 
     fn place(&self, p: &Place, depth: usize) -> String {
         let tables = self.hir.tables();
-        let mut out = self.local(p.local, depth);
+        let is_capture = self.body.locals[p.local.0 as usize].name.as_deref() == Some("__env") && !p.projection.is_empty();
+        let mut out = if is_capture { String::new() } else { self.local(p.local, depth) };
         if out.contains(' ') && !p.projection.is_empty() {
             out = format!("({out})");
         }
@@ -141,7 +190,7 @@ impl<'a> Names<'a> {
                 PlaceElem::Deref | PlaceElem::DerefCapture | PlaceElem::Downcast(_) => {}
             }
         }
-        out
+        if is_capture { out.trim_start_matches('.').into() } else { out }
     }
 
     fn operand(&self, op: &Operand, depth: usize) -> String {
@@ -149,16 +198,21 @@ impl<'a> Names<'a> {
             Operand::Copy(p) | Operand::Move(p) => self.place(p, depth),
             Operand::Const(MirConst::Int { val, .. }) => val.to_string(),
             Operand::Const(MirConst::UInt { val, .. }) => val.to_string(),
-            Operand::Const(_) => "..".into(),
+            Operand::Const(_) => NO_NAME.into(),
         }
     }
 
     /// The sum of `terms` is at most `max`, without a minus.
     fn at_most(&self, terms: &[(Operand, i64)], max: i128) -> String {
+        let terms: Vec<_> = terms.iter().map(|(op, factor)| (self.operand(op, 0), *factor)).collect();
+        Self::sum_at_most(&terms, max)
+    }
+
+    fn sum_at_most(terms: &[(String, i64)], max: i128) -> String {
         let side = |sign: i64, number: i128| {
-            let one = |(op, factor): &(Operand, i64)| match factor * sign {
-                1 => self.operand(op, 0),
-                n => format!("{n} * {}", self.operand(op, 0)),
+            let one = |(text, factor): &(String, i64)| match factor * sign {
+                1 => text.clone(),
+                n => format!("{n} * {text}"),
             };
             let mut all: Vec<String> = terms.iter().filter(|(_, factor)| factor * sign > 0).map(one).collect();
             if number > 0 || all.is_empty() {
@@ -167,6 +221,109 @@ impl<'a> Names<'a> {
             all.join(" + ")
         };
         if max < 0 { format!("{} < {}", side(1, -max - 1), side(-1, 0)) } else { format!("{} <= {}", side(1, 0), side(-1, max)) }
+    }
+
+    fn container(&self, c: &Container) -> String {
+        let projection = c.fields.iter().map(|f| PlaceElem::Field(*f)).collect();
+        self.place(&Place { local: c.local, projection, ty: Ty::Unit }, 0)
+    }
+
+    /// `None` if it is about something that has no name in the program.
+    fn fact(&self, fact: &Fact) -> Option<String> {
+        let term = |t: &Term| match t {
+            Term::Local(id) | Term::Signed(id) => self.local(*id, 0),
+            Term::Product(a, b) => format!("{} * {}", self.local(*a, 0), self.local(*b, 0)),
+            Term::Len(c) => format!("{}.len()", self.container(c)),
+            Term::Field(c) => self.container(c),
+        };
+        let terms: Vec<_> = fact.terms.iter().map(|(t, factor)| (term(t), *factor)).collect();
+        let is_named = terms.iter().all(|(t, _)| !t.contains(NO_NAME) && !t.is_empty());
+        is_named.then(|| Self::sum_at_most(&terms, fact.max))
+    }
+
+    /// What `state` says that could help to prove `goals`: how large its numbers may be, and how
+    /// small the ones that they are compared with.
+    fn known(&self, goals: &[Option<Fact>], state: &State) -> Vec<String> {
+        let wanted: Vec<&(Term, i64)> = goals.iter().flatten().flat_map(|g| &g.terms).collect();
+        let helps = |f: &Fact| f.terms.iter().any(|(t, a)| wanted.iter().any(|(u, b)| t == u && a.signum() == b.signum()));
+        let mut facts: Vec<Fact> = state.facts().map(|(f, _)| f).filter(helps).collect();
+        // Those that connect two of the numbers, then the short ones.
+        let others = |f: &Fact| f.terms.iter().filter(|(t, _)| !wanted.iter().any(|(u, _)| t == u)).count();
+        facts.sort_by_key(|f| (others(f), std::cmp::Reverse(f.terms.len())));
+        let mut out: Vec<String> = Vec::new();
+        for text in facts.iter().filter(|f| f.terms.len() <= MAX_SHOWN_TERMS).filter_map(|f| self.fact(f)) {
+            if out.len() == MAX_SHOWN {
+                break;
+            }
+            if !out.contains(&text) && !is_trivial(&text) {
+                out.push(text);
+            }
+        }
+        out
+    }
+
+    /// The sum or difference that `op` stands for.
+    fn arithmetic(&self, op: &Operand) -> Option<(BinOp, &'a Operand, &'a Operand)> {
+        let mut local = whole_local(op)?;
+        for _ in 0..MAX_DEPTH {
+            match self.defs[local.0 as usize] {
+                Def::Value(Rvalue::Use(op)) => local = whole_local(op)?,
+                Def::Value(Rvalue::BinaryOp { op, lhs, rhs, .. }) => return Some((*op, lhs, rhs)),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// What to write instead, if one of `numbers` is computed in a way that may wrap, which is why
+    /// the usual condition does not prove it.
+    fn rewrite(&self, numbers: &[&Operand]) -> Option<String> {
+        let text = |op: &Operand| self.operand(op, 0);
+        let is_plain = |op: &Operand| !text(op).contains(NO_NAME);
+        let mut look: Vec<&Operand> = numbers.to_vec();
+        for _ in 0..MAX_DEPTH {
+            let mut parts = Vec::new();
+            for op in look {
+                match self.arithmetic(op) {
+                    Some((BinOp::Mul, a, b)) if is_plain(a) && is_plain(b) => {
+                        let (a, b) = (text(a), text(b));
+                        return Some(format!(
+                            "`{a} * {b}` may wrap: `{a} < rows` with `rows <= len / {b}` proves the row `{a} * {b}..{a} * {b} + {b}`, \
+                             and `rows * {b} <= len` does not"
+                        ));
+                    }
+                    Some((BinOp::Sub, a, b)) if is_plain(a) && is_plain(b) => {
+                        let (a, b) = (text(a), text(b));
+                        return Some(format!("`{a} - {b}` wraps if `{a} < {b}`: it also needs `{a} >= {b}`"));
+                    }
+                    Some((BinOp::Add, a, b)) => parts.extend([a, b]),
+                    _ => {}
+                }
+            }
+            look = parts;
+        }
+        // `i + 2 < len` was compared, and says nothing about `i`.
+        let wanted: Vec<LocalId> = numbers.iter().filter_map(|op| self.source(op)).collect();
+        self.defs.iter().find_map(|d| {
+            let Def::Value(Rvalue::BinaryOp { op: op @ (BinOp::Lt | BinOp::Le), lhs, rhs, .. }) = d else { return None };
+            let (BinOp::Add, a, b) = self.arithmetic(lhs)? else { return None };
+            if !self.source(a).is_some_and(|a| wanted.contains(&a)) || !is_plain(b) || !is_plain(rhs) {
+                return None;
+            }
+            let (a, b, len, op) = (text(a), text(b), text(rhs), binop_str(*op));
+            Some(format!("`{a} + {b}` may wrap: write `{len} >= {b} && {a} {op} {len} - {b}`"))
+        })
+    }
+
+    /// The local that `op` is a copy of.
+    fn source(&self, op: &Operand) -> Option<LocalId> {
+        let mut local = whole_local(op)?;
+        while self.body.locals[local.0 as usize].name.is_none()
+            && let Def::Value(Rvalue::Use(op)) = self.defs[local.0 as usize]
+        {
+            local = whole_local(op)?;
+        }
+        Some(local)
     }
 
     fn len(&self, p: &Place, ty: Option<&Ty>) -> String {
@@ -204,8 +361,19 @@ fn base_place(base: &MirSliceBase) -> Option<&Place> {
     }
 }
 
-/// The accesses in `body` that no facts prove.
-pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out: &mut Vec<UnprovenAccess>) {
+/// Adds the accesses and calls in `body` that no facts prove to `out`. The passes after this one
+/// do not have to find the facts again.
+pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &mut MirBody, out: &mut Vec<UnprovenAccess>) {
+    let known = find(hir, cx, body, out);
+    body.known = known.or(body.known.take());
+}
+
+fn find(
+    hir: &HirModule,
+    cx: Cx<'_>,
+    body: &MirBody,
+    out: &mut Vec<UnprovenAccess>,
+) -> Option<Arc<Vec<Option<Arc<State>>>>> {
     let is_str = |s: &StatementKind| {
         matches!(s, StatementKind::Assign(_, Rvalue::Slice { base: MirSliceBase::Operand(op), .. }) if *op.ty() == Ty::Str)
     };
@@ -216,8 +384,8 @@ pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out
         b.terminator.iter().for_each(|t| t.kind.each_place(&mut look));
     }
     let has_range = body.blocks.iter().flat_map(|b| &b.statements).any(|s| why_unchecked(&s.kind).is_some());
-    if !found && !has_range && body.call_checks.is_empty() {
-        return;
+    if !found && !has_range && body.call_checks.is_empty() && !has_required(body, cx) {
+        return None;
     }
     let cfg = Cfg::new(body);
     let facts = Facts::new(body, &cfg, cx, true);
@@ -242,14 +410,28 @@ pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out
         // A length that is not followed is a number that nothing is known about.
         let is_followed = goal.is_some() && measured.is_none_or(|p| facts.place_len(p).is_some());
         let note = (!is_followed).then(|| why_not(&facts, measured, &numbers)).or_else(|| limit(state));
-        out.push(UnprovenAccess { fn_id: body.fn_id, span: s.span, kind: "call", missing, note, is_meant: check.is_meant });
+        let known = names.known(&[goal], state);
+        let rewrite = names.rewrite(&numbers);
+        out.push(UnprovenAccess { fn_id: body.fn_id, span: s.span, kind: "call", missing, note, known, rewrite, is_meant: check.is_meant });
     });
-    let mut add = |span: Span, kind: &'static str, missing: String, note: Option<&'static str>, index: Option<LocalId>| {
+    for_each_call(body, &facts, cx, &mut |_, span, requires, goals, state| {
+        let is_proven = |goal: &Option<Fact>| goal.as_ref().is_some_and(|goal| facts.prove_all(goal, state));
+        let missing: Vec<Option<Fact>> = goals.into_iter().filter(|goal| !is_proven(goal)).collect();
+        if missing.is_empty() {
+            return;
+        }
+        let here: Option<Vec<String>> = missing.iter().map(|goal| names.fact(goal.as_ref()?)).collect();
+        let text = here.map_or_else(|| requires.text.clone(), |all| all.join(" and "));
+        let note = if missing.iter().any(Option::is_none) { Some("the callee requires it of something that is not followed") } else { limit(state) };
+        let known = names.known(&missing, state);
+        out.push(UnprovenAccess { fn_id: body.fn_id, span, kind: "requires", missing: text, note, known, rewrite: None, is_meant: false });
+    });
+    let mut add = |span: Span, kind: &'static str, missing: String, note: Option<&'static str>, known: Vec<String>, rewrite: Option<String>, index: Option<LocalId>| {
         let is_meant = match index {
             Some(index) => body.checked_indices.contains(&index),
             None => body.checked_ranges.contains(&span),
         };
-        out.push(UnprovenAccess { fn_id: body.fn_id, span, kind, missing, note, is_meant });
+        out.push(UnprovenAccess { fn_id: body.fn_id, span, kind, missing, note, known, rewrite, is_meant });
     };
 
     for_each_index(body, &facts, &|_| true, &mut |(b, at), place, i, state| {
@@ -268,7 +450,7 @@ pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out
             Some(s) => s.span,
             None => block.terminator.as_ref().expect("an index in it").span,
         };
-        add(span, "index", format!("{} < {len}", names.local(index, 0)), note, Some(index));
+        add(span, "index", format!("{} < {len}", names.local(index, 0)), note, names.known(&[goal], state), names.rewrite(&[&index_op]), Some(index));
     });
 
     for_each_range(body, &facts, &mut |(b, at), goals, state| {
@@ -309,7 +491,9 @@ pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out
             }
         }
         if !missing.is_empty() {
-            add(s.span, kind, missing.join(" and "), note.or_else(|| limit(state)), None);
+            // Only the end of a range is compared with a length.
+            let rewrite = if missing.iter().any(|m| m.contains(".len()")) { names.rewrite(&numbers) } else { None };
+            add(s.span, kind, missing.join(" and "), note.or_else(|| limit(state)), names.known(&goals, state), rewrite, None);
         }
     });
 
@@ -320,7 +504,8 @@ pub(crate) fn unproven_accesses(hir: &HirModule, cx: Cx<'_>, body: &MirBody, out
             let len = names.base_len(base);
             let from = start.as_ref().map_or("0".into(), |op| names.operand(op, 0));
             let to = end.as_ref().map_or(len.clone(), |op| names.operand(op, 0));
-            add(s.span, "slice", format!("{from} <= {to} and {to} <= {len}"), Some("the length of a `str` is not followed"), None);
+            add(s.span, "slice", format!("{from} <= {to} and {to} <= {len}"), Some("the length of a `str` is not followed"), Vec::new(), None, None);
         }
     }
+    Some(facts.known())
 }

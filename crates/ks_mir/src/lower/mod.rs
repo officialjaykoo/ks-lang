@@ -36,7 +36,7 @@ impl std::error::Error for MirLowerError {}
 #[derive(Debug, Clone)]
 pub enum MirError {
     /// The program is wrong.
-    Program(ModuleError),
+    Program(Vec<ModuleError>),
     /// The compiler is.
     Internal(String),
 }
@@ -47,15 +47,50 @@ impl From<MirLowerError> for MirError {
     }
 }
 
-fn unproven_call(hir: &HirModule, body: &MirBody, call: &bounds::Unproven<'_>) -> ModuleError {
+/// `E0046` for one of the accesses that `unproven_accesses` found.
+fn unproven_error(hir: &HirModule, u: &UnprovenAccess) -> ModuleError {
+    let why = match u.kind {
+        "requires" => ", which this call requires",
+        "call" => ", which this call needs",
+        _ => "",
+    };
+    let mut hint = match (u.note, u.known.as_slice()) {
+        (Some(note), []) => format!("{note}. "),
+        (None, []) => "nothing is known here about these numbers. ".into(),
+        (note, known) => {
+            let note = note.map_or(String::new(), |n| format!("{n}. "));
+            format!("{note}known here: `{}`. ", known.join("`, `"))
+        }
+    };
+    if let Some(rewrite) = &u.rewrite {
+        hint += &format!("{rewrite}. ");
+    }
+    hint += "Make sure of it with a loop bound, `if` or `assert`, or let this function require it";
+    hint += match u.kind {
+        "index" => ". If the index comes from data, `[checked i]` checks it when the program runs",
+        "slice" => ". If the range comes from data, `[checked a..b]` checks it when the program runs",
+        "simd" => ". If the index comes from data, `checked` in front of it checks it when the program runs",
+        _ => ". If it comes from data, `checked` in front of the argument checks it when the program runs",
+    };
     ModuleError {
-        mod_idx: hir.functions[body.fn_id].mod_idx,
+        mod_idx: hir.functions[u.fn_id].mod_idx,
         code: "E0046",
-        message: format!("cannot prove `{}`, which this call requires", call.requires.text),
-        hint: Some("make sure of it before the call with `if` or `assert`, or let this function require it too".into()),
-        span: call.span,
+        message: format!("cannot prove `{}`{why}", u.missing),
+        hint: Some(hint),
+        span: u.span,
         fixes: Vec::new(),
     }
+}
+
+/// The errors for `list`, in the order of the program. Without `accesses`, only for calls that
+/// nothing checks. Instances of a generic function have the same ones.
+pub fn unproven_errors(hir: &HirModule, list: &[UnprovenAccess], accesses: bool) -> Vec<ModuleError> {
+    let wrong = |u: &&UnprovenAccess| !u.is_meant && (accesses || u.kind == "requires");
+    let mut found: Vec<&UnprovenAccess> = list.iter().filter(wrong).collect();
+    let place = |u: &UnprovenAccess| (hir.functions[u.fn_id].mod_idx, u.span.start, u.span.end);
+    found.sort_by_key(|u| place(u));
+    found.dedup_by(|a, b| place(a) == place(b) && a.missing == b.missing);
+    found.into_iter().map(|u| unproven_error(hir, u)).collect()
 }
 
 /// The bodies of all functions, with the `for` loops over `usize` in each.
@@ -70,13 +105,25 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
     let (mut bodies, loops) = lower_bodies(hir)?;
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
     let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
+    let mut unproven = Vec::new();
     par::visit_in_order(&mut bodies, cx, &mut |body| {
+        // Std keeps its runtime checks.
+        let before = unproven.len();
+        if hir.functions[body.fn_id].mod_idx.is_some() {
+            crate::passes::unproven::unproven_accesses(hir, cx, body, &mut unproven);
+        }
         version_loops(body, &loops[body.fn_id], cx);
         match bounds::drop_checks(body, cx).first() {
-            Some(call) => Err(MirError::Program(unproven_call(hir, body, call))),
-            None => Ok(()),
+            Some(call) if unproven.len() == before => {
+                Err(MirError::Internal(format!("`{}`: nothing proves `{}` for a call", body.name, call.requires.text)))
+            }
+            _ => Ok(()),
         }
     })?;
+    let errors = unproven_errors(hir, &unproven, true);
+    if !errors.is_empty() {
+        return Err(MirError::Program(errors));
+    }
     let mut functions = Vec::with_capacity(hir.functions.len());
     for ((fn_id, f), body) in hir.functions.iter().enumerate().zip(bodies) {
         let param = |p: &HirParam| MirParam {
@@ -153,15 +200,17 @@ fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<(MirBody, Vec<ForLoop>), Mi
     Ok((body, loops))
 }
 
-/// The accesses that need a runtime check, before loops are copied to get rid of some. Lowers the
-/// program once more, so that a normal run pays nothing for it.
-pub fn unproven_accesses(hir: &HirModule) -> Result<Vec<UnprovenAccess>, MirLowerError> {
+/// The accesses that need a runtime check, before loops are copied to get rid of some, and the
+/// calls that miss something. Without `std`, only those of the program.
+pub fn unproven_accesses(hir: &HirModule, std: bool) -> Result<Vec<UnprovenAccess>, MirLowerError> {
     let (mut bodies, _) = lower_bodies(hir)?;
     let mut out = Vec::new();
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
     let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
     par::visit_in_order(&mut bodies, cx, &mut |body| {
-        crate::passes::unproven::unproven_accesses(hir, cx, body, &mut out);
+        if std || hir.functions[body.fn_id].mod_idx.is_some() {
+            crate::passes::unproven::unproven_accesses(hir, cx, body, &mut out);
+        }
         Ok(())
     })?;
     Ok(out)

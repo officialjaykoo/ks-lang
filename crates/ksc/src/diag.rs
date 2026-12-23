@@ -182,9 +182,17 @@ pub(crate) fn emit_mir_error(
     e: ks_mir::MirError,
 ) -> String {
     match e {
-        ks_mir::MirError::Program(e) => emit_module_error(error_format, file_sources, &e),
+        ks_mir::MirError::Program(all) => emit_module_errors(error_format, file_sources, &all),
         ks_mir::MirError::Internal(e) => e,
     }
+}
+
+pub(crate) fn emit_module_errors(
+    error_format: ErrorFormat,
+    file_sources: &[(String, String)],
+    all: &[ks_sema::ModuleError],
+) -> String {
+    all.iter().map(|e| emit_module_error(error_format, file_sources, e)).collect()
 }
 
 pub(crate) fn emit_module_error(

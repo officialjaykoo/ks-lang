@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::diag::{
-    emit_diagnostic, emit_mir_error, emit_module_error, format_diagnostic_json, print_time_report,
+    emit_diagnostic, emit_mir_error, emit_module_error, emit_module_errors, format_diagnostic_json, print_time_report,
     print_unproven, print_why_slow_report, ErrorFormat,
 };
 use crate::link::{link, LinkOpts};
@@ -601,16 +601,18 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
     let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
     match ks_sema::check_modules(&source_mods) {
         Ok(hir) => {
-            // Only MIR can tell if calls have what their callees require.
-            let in_program = |f: &usize| hir.functions[*f].mod_idx.is_some();
-            if emit_mir || hir.requires.keys().any(in_program) {
+            if emit_mir {
                 let mir = ks_mir::lower_and_verify(&hir).map_err(|e| emit_mir_error(error_format, &file_sources, e))?;
-                if emit_mir {
-                    print!("{}", ks_mir::format_mir_module(&mir));
-                }
+                print!("{}", ks_mir::format_mir_module(&mir));
+            }
+            // Only MIR can tell if accesses are in bounds, and calls have what their callees require.
+            let list = ks_mir::unproven_accesses(&hir, unproven == Some(true))
+                .map_err(|e| emit_mir_error(error_format, &file_sources, e.into()))?;
+            let errors = ks_mir::unproven_errors(&hir, &list, unproven.is_none());
+            if !errors.is_empty() {
+                return Err(emit_module_errors(error_format, &file_sources, &errors));
             }
             if let Some(all) = unproven {
-                let list = ks_mir::unproven_accesses(&hir).map_err(|e| emit_mir_error(error_format, &file_sources, e.into()))?;
                 print_unproven(error_format, &file_sources, &hir, &list, all);
             }
             Ok(())
