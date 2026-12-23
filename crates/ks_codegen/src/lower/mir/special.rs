@@ -846,7 +846,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 let reduce = match reduce {
                     Some(r) => {
-                        let slot = self.build_entry_alloca(self.lower_ty(&r.ty), "par.acc")?;
+                        let slot = self.build_entry_alloca_for_ty(&r.ty, "par.acc")?;
                         let iv =
                             self.lower_mir_operand(&r.init, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(slot, iv).map_err(b_err)?;

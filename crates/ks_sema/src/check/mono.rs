@@ -1775,9 +1775,9 @@ fn runtime_extern_sig(name: &str) -> Option<RuntimeExternSig> {
             desc: "__ks_par_for(i64, i64, i64, *u8, *u8) -> ()",
         },
         "__ks_par_reduce" => Fixed {
-            params: &[I64, I64, I64, I64, Ptr, Ptr, Ptr, Ptr],
+            params: &[I64, I64, I64, Ptr, Ptr, Ptr, Ptr, I64, I64],
             ret: Void,
-            desc: "__ks_par_reduce(i64, i64, i64, i64, *u8, *u8, *u8, *u8) -> ()",
+            desc: "__ks_par_reduce(i64, i64, i64, *u8, *u8, *u8, *u8, i64, i64) -> ()",
         },
         "__ks_tg_create" => Fixed { params: &[], ret: I64, desc: "__ks_tg_create() -> i64" },
         "__ks_tg_spawn" => Fixed { params: &[I64, Ptr, Ptr], ret: Void, desc: "__ks_tg_spawn(i64, *u8, *u8) -> ()" },

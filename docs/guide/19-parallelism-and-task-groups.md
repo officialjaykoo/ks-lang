@@ -95,7 +95,7 @@ fn main() {
 
 ## Structured Fork-Join (`task_group`)
 
-`task_group g { ... }` runs tasks started via `g.start(fn() { ... })` on the same work-stealing pool and waits for every task to finish before leaving the block. The waiting thread help-steals tasks, so nested `task_group` blocks never deadlock.
+`task_group g { ... }` runs tasks started via `g.start(fn() { ... })` on the same work-stealing pool and waits for every task to finish before leaving the block. The waiting thread helps with tasks from inside the group, and never with others, so nested groups and `par for` loops do not deadlock, even with a lock held around them. Their bodies must not take that same lock.
 
 `TaskGroup` is second-class (`E0024`) and enforces the same `Sendable`/`Sync` rules as `thread_scope` (`E0033`): `let` captures must be `Sync`, `move` captures must be `Sendable`, and `&` mutable captures are rejected.
 

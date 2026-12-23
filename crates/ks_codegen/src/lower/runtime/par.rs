@@ -61,6 +61,7 @@ pub(in crate::lower) fn declare_pool_fns<'ctx>(
                 ptr_t.into(),
                 ptr_t.into(),
                 i64_t.into(),
+                i64_t.into(),
             ],
             false,
         ),
@@ -148,7 +149,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let acc_llvm_ty = self.lower_ty(aty);
 
             // Pack `{ env_ptr: ptr, init_ptr: ptr }` on the stack for the chunk trampoline.
-            let init_slot = self.build_entry_alloca(acc_llvm_ty, "par.init")?;
+            let init_slot = self.build_entry_alloca_for_ty(aty, "par.init")?;
             let init_v = self.builder.build_load(acc_llvm_ty, out_acc, "init.v").map_err(b_err)?;
             self.builder.build_store(init_slot, init_v).map_err(b_err)?;
             let rctx_ty = self.ctx.struct_type(&[ptr_t.into(), ptr_t.into()], false);
@@ -272,6 +273,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         rctx.into(),
                         out_acc.into(),
                         acc_size.into(),
+                        i64_t.const_int(self.ty_align(aty) as u64, false).into(),
                     ],
                     "",
                 )

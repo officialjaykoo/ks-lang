@@ -42,10 +42,41 @@ static inline void ks_thread_yield(void) {
 #endif
 }
 
+/*
+ * One running `par for` or `task_group`. A thread that waits for one may only help with tasks
+ * inside it: the code around the wait may hold a lock that any other task needs, and that task
+ * would then block the thread that has to release it.
+ *
+ * A thief reads the scope of a task before it owns the task, so the memory stays valid for good
+ * (`g_scopes`). What it read counts only if the steal succeeds; then the scope was alive.
+ */
+typedef struct KsScope {
+    _Atomic(struct KsScope *) parent;
+    atomic_int_fast64_t depth;
+} KsScope;
+
 typedef struct {
     void (*fn)(void *);
     void *arg;
+    KsScope *scope;
 } KsTask;
+
+/* True if a task of `scope` lies in `within`. Everything does if that is NULL. */
+static int ks_is_within(KsScope *scope, const KsScope *within) {
+    if (!within || scope == within) return 1;
+    int64_t steps = atomic_load_explicit(&scope->depth, memory_order_relaxed)
+        - atomic_load_explicit(&within->depth, memory_order_relaxed);
+    for (; steps > 0 && scope; steps--) {
+        scope = atomic_load_explicit(&scope->parent, memory_order_relaxed);
+    }
+    return scope == within;
+}
+
+static void *ks_alloc(size_t size) {
+    void *p = malloc(size);
+    if (!p) abort();
+    return p;
+}
 
 typedef struct {
     _Alignas(64) atomic_int_fast64_t top;
@@ -65,8 +96,15 @@ static int ks_deque_push(KsDeque *d, KsTask t) {
     return 1;
 }
 
-static int ks_deque_pop(KsDeque *d, KsTask *out) {
+static int ks_deque_pop(KsDeque *d, const KsScope *within, KsTask *out) {
     int64_t b = atomic_load_explicit(&d->bottom, memory_order_relaxed) - 1;
+    if (within) {
+        /* Only this thread writes the slots, so a task at the bottom can be looked at first. */
+        if (atomic_load_explicit(&d->top, memory_order_relaxed) > b
+            || !ks_is_within(d->slots[b & KS_DEQUE_MASK].scope, within)) {
+            return 0;
+        }
+    }
     atomic_store_explicit(&d->bottom, b, memory_order_relaxed);
     atomic_thread_fence(memory_order_seq_cst);
     int64_t top = atomic_load_explicit(&d->top, memory_order_relaxed);
@@ -89,12 +127,15 @@ static int ks_deque_pop(KsDeque *d, KsTask *out) {
     }
 }
 
-static int ks_deque_steal(KsDeque *d, KsTask *out) {
+static int ks_deque_steal(KsDeque *d, const KsScope *within, KsTask *out) {
     int64_t top = atomic_load_explicit(&d->top, memory_order_acquire);
     atomic_thread_fence(memory_order_seq_cst);
     int64_t b = atomic_load_explicit(&d->bottom, memory_order_acquire);
     if (top < b) {
         *out = d->slots[top & KS_DEQUE_MASK];
+        if (!ks_is_within(out->scope, within)) {
+            return 0;
+        }
         int64_t expected = top;
         if (!atomic_compare_exchange_strong_explicit(
                 &d->top, &expected, top + 1,
@@ -136,7 +177,20 @@ static KsPool g_pool
 #endif
 ;
 
+/* Loops and groups nested deeper than this on one worker run without the pool. */
+#define KS_MAX_SCOPES 1024
+
+/* The scopes each worker has opened, innermost last. */
+static struct {
+    _Alignas(64) int64_t open;
+    KsScope scopes[KS_MAX_SCOPES];
+} g_scopes[KS_MAX_WORKERS];
+
+/* -1 in a thread that is no worker. It runs its loops and groups as worker 0, one thread at a time,
+ * and touches no deque otherwise. */
 static _Thread_local int64_t t_worker_id = -1;
+/* The scope of the task that this thread runs. */
+static _Thread_local KsScope *t_scope = NULL;
 static _Thread_local uint64_t t_rng = 0x9e3779b97f4a7c15ULL;
 
 static uint64_t ks_hw_threads(void) {
@@ -195,12 +249,18 @@ static inline void ks_pool_wake_one_if_sleeping(void) {
 #endif
 }
 
-static int ks_pool_try_pop_or_steal(int64_t self_id, KsTask *out) {
-    if (self_id >= 0 && (uint64_t)self_id < g_pool.num_workers) {
-        if (ks_deque_pop(&g_pool.deques[self_id], out)) {
-            atomic_fetch_sub_explicit(&g_pool.queued_tasks, 1, memory_order_relaxed);
-            return 1;
-        }
+static void ks_run(const KsTask *task) {
+    KsScope *outer = t_scope;
+    t_scope = task->scope;
+    task->fn(task->arg);
+    t_scope = outer;
+}
+
+/* Takes a task that lies in `within`, or any if that is NULL. */
+static int ks_pool_try_pop_or_steal(int64_t self_id, const KsScope *within, KsTask *out) {
+    if (ks_deque_pop(&g_pool.deques[self_id], within, out)) {
+        atomic_fetch_sub_explicit(&g_pool.queued_tasks, 1, memory_order_relaxed);
+        return 1;
     }
     uint64_t nw = g_pool.num_workers;
     if (nw <= 1) return 0;
@@ -211,7 +271,7 @@ static int ks_pool_try_pop_or_steal(int64_t self_id, KsTask *out) {
     for (uint64_t i = 0; i < nw; i++) {
         uint64_t victim = (start + i) % nw;
         if ((int64_t)victim == self_id) continue;
-        if (ks_deque_steal(&g_pool.deques[victim], out)) {
+        if (ks_deque_steal(&g_pool.deques[victim], within, out)) {
             atomic_fetch_sub_explicit(&g_pool.queued_tasks, 1, memory_order_relaxed);
             return 1;
         }
@@ -220,28 +280,12 @@ static int ks_pool_try_pop_or_steal(int64_t self_id, KsTask *out) {
 }
 
 static void ks_pool_submit(KsTask t) {
-    int64_t wid = t_worker_id;
-    int claimed_w0 = 0;
-    if (wid < 0 || (uint64_t)wid >= g_pool.num_workers) {
-        if (atomic_exchange_explicit(&g_pool.worker0_busy, 1, memory_order_acquire) == 0) {
-            wid = 0;
-            claimed_w0 = 1;
-        } else {
-            /* Another external thread owns deque 0: execute inline to avoid SPMC race. */
-            t.fn(t.arg);
-            return;
-        }
-    }
-    int pushed = ks_deque_push(&g_pool.deques[wid], t);
-    if (claimed_w0) {
-        atomic_store_explicit(&g_pool.worker0_busy, 0, memory_order_release);
-    }
-    if (pushed) {
+    if (ks_deque_push(&g_pool.deques[t_worker_id], t)) {
         atomic_fetch_add_explicit(&g_pool.queued_tasks, 1, memory_order_release);
         ks_pool_wake_one_if_sleeping();
     } else {
         /* Deque full: execute inline so we never drop work or deadlock. */
-        t.fn(t.arg);
+        ks_run(&t);
     }
 }
 
@@ -250,8 +294,8 @@ static void ks_worker_loop(int64_t id) {
     t_rng = 0x9e3779b97f4a7c15ULL ^ ((uint64_t)id * 0xbf58476d1ce4e5b9ULL);
     for (;;) {
         KsTask task;
-        if (ks_pool_try_pop_or_steal(id, &task)) {
-            task.fn(task.arg);
+        if (ks_pool_try_pop_or_steal(id, NULL, &task)) {
+            ks_run(&task);
             continue;
         }
 
@@ -262,7 +306,7 @@ static void ks_worker_loop(int64_t id) {
         /* Phase 1: short PAUSE spin (absorbs short inter-barrier gaps with zero syscalls). */
         for (int spin = 0; spin < 128; spin++) {
             ks_cpu_relax();
-            if (ks_pool_try_pop_or_steal(id, &task)) {
+            if (ks_pool_try_pop_or_steal(id, NULL, &task)) {
                 found = 1;
                 break;
             }
@@ -271,7 +315,7 @@ static void ks_worker_loop(int64_t id) {
         if (!found) {
             for (int y = 0; y < 32; y++) {
                 ks_thread_yield();
-                if (ks_pool_try_pop_or_steal(id, &task)) {
+                if (ks_pool_try_pop_or_steal(id, NULL, &task)) {
                     found = 1;
                     break;
                 }
@@ -294,13 +338,13 @@ static void ks_worker_loop(int64_t id) {
             pthread_mutex_unlock(&g_pool.wake_lock);
 #endif
             atomic_fetch_sub_explicit(&g_pool.sleeping_workers, 1, memory_order_relaxed);
-            if (ks_pool_try_pop_or_steal(id, &task)) {
+            if (ks_pool_try_pop_or_steal(id, NULL, &task)) {
                 found = 1;
             }
         }
 
         atomic_fetch_sub_explicit(&g_pool.idle_workers, 1, memory_order_relaxed);
-        task.fn(task.arg);
+        ks_run(&task);
     }
 }
 
@@ -353,13 +397,46 @@ static void ks_pool_ensure_started(void) {
 #endif
 }
 
-static void ks_help_until_done(atomic_int *done) {
+/* Opens a scope in the current one, as worker 0 if the thread is no worker. NULL if another thread
+ * is worker 0, or if too many are open; the caller then does the work itself. */
+static KsScope *ks_scope_open(int *claimed_w0) {
+    ks_pool_ensure_started();
+    *claimed_w0 = 0;
+    if (t_worker_id < 0) {
+        if (atomic_exchange_explicit(&g_pool.worker0_busy, 1, memory_order_acquire) != 0) {
+            return NULL;
+        }
+        t_worker_id = 0;
+        *claimed_w0 = 1;
+    }
+    int64_t at = g_scopes[t_worker_id].open;
+    if (at == KS_MAX_SCOPES) {
+        return NULL; /* never the first one, so worker 0 was not claimed here */
+    }
+    g_scopes[t_worker_id].open = at + 1;
+    KsScope *scope = &g_scopes[t_worker_id].scopes[at];
+    int64_t depth = t_scope ? atomic_load_explicit(&t_scope->depth, memory_order_relaxed) + 1 : 0;
+    atomic_store_explicit(&scope->parent, t_scope, memory_order_relaxed);
+    atomic_store_explicit(&scope->depth, depth, memory_order_relaxed);
+    return scope;
+}
+
+/* Closes the scope that this thread opened last. */
+static void ks_scope_close(int claimed_w0) {
+    g_scopes[t_worker_id].open--;
+    if (claimed_w0) {
+        t_worker_id = -1;
+        atomic_store_explicit(&g_pool.worker0_busy, 0, memory_order_release);
+    }
+}
+
+static void ks_help_until_done(atomic_int *done, const KsScope *within) {
     int64_t self_id = t_worker_id;
     int spin = 0;
     while (!atomic_load_explicit(done, memory_order_acquire)) {
         KsTask task;
-        if (ks_pool_try_pop_or_steal(self_id, &task)) {
-            task.fn(task.arg);
+        if (ks_pool_try_pop_or_steal(self_id, within, &task)) {
+            ks_run(&task);
             spin = 0;
         } else if (spin < 64) {
             ks_cpu_relax();
@@ -370,13 +447,13 @@ static void ks_help_until_done(atomic_int *done) {
     }
 }
 
-static void ks_help_until_zero(atomic_int_fast64_t *pending) {
+static void ks_help_until_zero(atomic_int_fast64_t *pending, const KsScope *within) {
     int64_t self_id = t_worker_id;
     int spin = 0;
     while (atomic_load_explicit(pending, memory_order_acquire) > 0) {
         KsTask task;
-        if (ks_pool_try_pop_or_steal(self_id, &task)) {
-            task.fn(task.arg);
+        if (ks_pool_try_pop_or_steal(self_id, within, &task)) {
+            ks_run(&task);
             spin = 0;
         } else if (spin < 64) {
             ks_cpu_relax();
@@ -448,8 +525,7 @@ static void ks_par_split_exec(
         atomic_init(&right.done, 0);
 
         int64_t wid = t_worker_id;
-        if (wid < 0 || (uint64_t)wid >= g_pool.num_workers) wid = 0;
-        KsTask t = { ks_par_split_run, &right };
+        KsTask t = { ks_par_split_run, &right, t_scope };
         if (ks_deque_push(&g_pool.deques[wid], t)) {
             atomic_fetch_add_explicit(&g_pool.queued_tasks, 1, memory_order_release);
             ks_pool_wake_one_if_sleeping();
@@ -457,7 +533,7 @@ static void ks_par_split_exec(
             ks_par_split_exec(lo, mid, min_grain, splits / 2, chunk_fn, env);
 
             KsTask popped;
-            if (ks_deque_pop(&g_pool.deques[wid], &popped)) {
+            if (ks_deque_pop(&g_pool.deques[wid], NULL, &popped)) {
                 atomic_fetch_sub_explicit(&g_pool.queued_tasks, 1, memory_order_relaxed);
                 if (popped.arg == &right) {
                     /* Right half was not stolen: continue iteratively on [mid, hi). */
@@ -465,10 +541,10 @@ static void ks_par_split_exec(
                     splits = splits / 2;
                     continue;
                 }
-                popped.fn(popped.arg);
+                ks_run(&popped);
             }
             /* Right half was stolen: help-steal until thief finishes it. */
-            ks_help_until_done(&right.done);
+            ks_help_until_done(&right.done, t_scope);
             return;
         } else {
             break;
@@ -492,23 +568,18 @@ void __ks_par_for(
         chunk_fn(start, end, env);
         return;
     }
-    ks_pool_ensure_started();
-    int claimed_w0 = 0;
-    if (t_worker_id < 0 || (uint64_t)t_worker_id >= g_pool.num_workers) {
-        if (atomic_exchange_explicit(&g_pool.worker0_busy, 1, memory_order_acquire) == 0) {
-            t_worker_id = 0;
-            claimed_w0 = 1;
-        } else {
-            chunk_fn(start, end, env);
-            return;
-        }
+    int claimed_w0;
+    KsScope *scope = ks_scope_open(&claimed_w0);
+    if (!scope) {
+        chunk_fn(start, end, env);
+        return;
     }
+    KsScope *outer = t_scope;
+    t_scope = scope;
     int64_t init_splits = (int64_t)(nt * 2);
     ks_par_split_exec(start, end, min_grain, init_splits, chunk_fn, env);
-    if (claimed_w0) {
-        t_worker_id = -1;
-        atomic_store_explicit(&g_pool.worker0_busy, 0, memory_order_release);
-    }
+    t_scope = outer;
+    ks_scope_close(claimed_w0);
 }
 
 /* -------------------------------------------------------------------------
@@ -525,6 +596,7 @@ typedef struct {
     void *env;
     void *acc_slot;
     uint64_t acc_size;
+    uint64_t acc_align;
     atomic_int done;
 } KsReduceSplit;
 
@@ -537,7 +609,8 @@ static void ks_reduce_split_exec(
     void (*combine_fn)(void *, void *),
     void *env,
     void *out_acc,
-    uint64_t acc_size
+    uint64_t acc_size,
+    uint64_t acc_align
 );
 
 static void ks_reduce_split_run(void *p) {
@@ -548,7 +621,7 @@ static void ks_reduce_split_run(void *p) {
     }
     ks_reduce_split_exec(
         s->lo, s->hi, s->min_grain, sp,
-        s->chunk_fn, s->combine_fn, s->env, s->acc_slot, s->acc_size
+        s->chunk_fn, s->combine_fn, s->env, s->acc_slot, s->acc_size, s->acc_align
     );
     atomic_store_explicit(&s->done, 1, memory_order_release);
 }
@@ -562,7 +635,8 @@ static void ks_reduce_split_exec(
     void (*combine_fn)(void *, void *),
     void *env,
     void *out_acc,
-    uint64_t acc_size
+    uint64_t acc_size,
+    uint64_t acc_align
 ) {
     if ((uint64_t)hi - (uint64_t)lo > (uint64_t)min_grain) {
         if (splits <= 0 && atomic_load_explicit(&g_pool.idle_workers, memory_order_relaxed) > 0) {
@@ -571,7 +645,13 @@ static void ks_reduce_split_exec(
         if (splits > 0) {
             int64_t mid = (int64_t)((uint64_t)lo + ((uint64_t)hi - (uint64_t)lo) / 2);
             _Alignas(64) uint8_t stack_acc[64];
-            void *right_acc = acc_size <= 64 ? (void *)stack_acc : malloc((size_t)acc_size);
+            void *heap_acc = NULL;
+            void *right_acc = stack_acc; /* a size is a multiple of the alignment */
+            if (acc_size > sizeof(stack_acc)) {
+                heap_acc = ks_alloc((size_t)(acc_size + acc_align));
+                uintptr_t end = (uintptr_t)heap_acc + acc_align - 1;
+                right_acc = (void *)(end - end % acc_align);
+            }
 
             KsReduceSplit right;
             right.lo = mid;
@@ -583,42 +663,42 @@ static void ks_reduce_split_exec(
             right.env = env;
             right.acc_slot = right_acc;
             right.acc_size = acc_size;
+            right.acc_align = acc_align;
             atomic_init(&right.done, 0);
 
             int64_t wid = t_worker_id;
-            if (wid < 0 || (uint64_t)wid >= g_pool.num_workers) wid = 0;
-            KsTask t = { ks_reduce_split_run, &right };
+            KsTask t = { ks_reduce_split_run, &right, t_scope };
             if (ks_deque_push(&g_pool.deques[wid], t)) {
                 atomic_fetch_add_explicit(&g_pool.queued_tasks, 1, memory_order_release);
                 ks_pool_wake_one_if_sleeping();
 
                 ks_reduce_split_exec(
                     lo, mid, min_grain, splits / 2,
-                    chunk_fn, combine_fn, env, out_acc, acc_size
+                    chunk_fn, combine_fn, env, out_acc, acc_size, acc_align
                 );
 
                 KsTask popped;
-                if (ks_deque_pop(&g_pool.deques[wid], &popped)) {
+                if (ks_deque_pop(&g_pool.deques[wid], NULL, &popped)) {
                     atomic_fetch_sub_explicit(&g_pool.queued_tasks, 1, memory_order_relaxed);
                     if (popped.arg == &right) {
                         ks_reduce_split_exec(
                             mid, hi, min_grain, splits / 2,
-                            chunk_fn, combine_fn, env, right_acc, acc_size
+                            chunk_fn, combine_fn, env, right_acc, acc_size, acc_align
                         );
                     } else {
-                        popped.fn(popped.arg);
-                        ks_help_until_done(&right.done);
+                        ks_run(&popped);
+                        ks_help_until_done(&right.done, t_scope);
                     }
                 } else {
-                    ks_help_until_done(&right.done);
+                    ks_help_until_done(&right.done, t_scope);
                 }
 
                 /* Deterministic left-to-right combine. */
                 combine_fn(out_acc, right_acc);
-                if (right_acc != (void *)stack_acc) free(right_acc);
+                free(heap_acc);
                 return;
             }
-            if (right_acc != (void *)stack_acc) free(right_acc);
+            free(heap_acc);
         }
     }
     chunk_fn(lo, hi, env, out_acc);
@@ -632,7 +712,8 @@ void __ks_par_reduce(
     void (*combine_fn)(void *, void *),
     void *env,
     void *out_acc,
-    uint64_t acc_size
+    uint64_t acc_size,
+    uint64_t acc_align
 ) {
     if (end == start) return; /* the caller makes this so for every empty range */
     uint64_t total = (uint64_t)end - (uint64_t)start;
@@ -642,26 +723,21 @@ void __ks_par_reduce(
         chunk_fn(start, end, env, out_acc);
         return;
     }
-    ks_pool_ensure_started();
-    int claimed_w0 = 0;
-    if (t_worker_id < 0 || (uint64_t)t_worker_id >= g_pool.num_workers) {
-        if (atomic_exchange_explicit(&g_pool.worker0_busy, 1, memory_order_acquire) == 0) {
-            t_worker_id = 0;
-            claimed_w0 = 1;
-        } else {
-            chunk_fn(start, end, env, out_acc);
-            return;
-        }
+    int claimed_w0;
+    KsScope *scope = ks_scope_open(&claimed_w0);
+    if (!scope) {
+        chunk_fn(start, end, env, out_acc);
+        return;
     }
+    KsScope *outer = t_scope;
+    t_scope = scope;
     int64_t init_splits = (int64_t)(nt * 2);
     ks_reduce_split_exec(
         start, end, min_grain, init_splits,
-        chunk_fn, combine_fn, env, out_acc, acc_size
+        chunk_fn, combine_fn, env, out_acc, acc_size, acc_align
     );
-    if (claimed_w0) {
-        t_worker_id = -1;
-        atomic_store_explicit(&g_pool.worker0_busy, 0, memory_order_release);
-    }
+    t_scope = outer;
+    ks_scope_close(claimed_w0);
 }
 
 /* -------------------------------------------------------------------------
@@ -670,6 +746,8 @@ void __ks_par_reduce(
 
 typedef struct {
     atomic_int_fast64_t pending;
+    KsScope *scope; /* NULL if the group runs its tasks as they start */
+    int claimed_w0;
 } KsTaskGroup;
 
 typedef struct {
@@ -689,31 +767,34 @@ static void ks_tg_item_run(void *p) {
 }
 
 uint64_t __ks_tg_create(void) {
-    KsTaskGroup *tg = (KsTaskGroup *)malloc(sizeof(KsTaskGroup));
+    KsTaskGroup *tg = (KsTaskGroup *)ks_alloc(sizeof(KsTaskGroup));
     atomic_init(&tg->pending, 0);
+    tg->claimed_w0 = 0;
+    tg->scope = ks_effective_threads() > 1 ? ks_scope_open(&tg->claimed_w0) : NULL;
     return (uint64_t)(uintptr_t)tg;
 }
 
 void __ks_tg_spawn(uint64_t tg_addr, void (*fn)(void *), void *arg) {
-    uint64_t nt = ks_effective_threads();
-    if (nt <= 1) {
+    KsTaskGroup *tg = (KsTaskGroup *)(uintptr_t)tg_addr;
+    if (!tg->scope) {
         fn(arg);
         return;
     }
-    ks_pool_ensure_started();
-    KsTaskGroup *tg = (KsTaskGroup *)(uintptr_t)tg_addr;
-    KsTgItem *item = (KsTgItem *)malloc(sizeof(KsTgItem));
+    KsTgItem *item = (KsTgItem *)ks_alloc(sizeof(KsTgItem));
     item->fn = fn;
     item->arg = arg;
     item->tg = tg;
     atomic_fetch_add_explicit(&tg->pending, 1, memory_order_release);
-    KsTask t = { ks_tg_item_run, item };
+    KsTask t = { ks_tg_item_run, item, tg->scope };
     ks_pool_submit(t);
 }
 
 void __ks_tg_wait(uint64_t tg_addr) {
     KsTaskGroup *tg = (KsTaskGroup *)(uintptr_t)tg_addr;
     if (!tg) return;
-    ks_help_until_zero(&tg->pending);
+    if (tg->scope) {
+        ks_help_until_zero(&tg->pending, tg->scope);
+        ks_scope_close(tg->claimed_w0);
+    }
     free(tg);
 }
