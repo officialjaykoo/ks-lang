@@ -21,7 +21,6 @@ const FUEL: usize = 200;
 pub(super) fn goal(
     place: &Place,
     i: usize,
-    body: &MirBody,
     facts: &Facts<'_>,
     cx: Cx<'_>,
 ) -> Option<(LocalId, Fact, Option<Container>)> {
@@ -32,7 +31,7 @@ pub(super) fn goal(
         return None;
     }
     let term = (Term::Local(index), 1);
-    match type_after(place, i, &body.locals, cx.tables)? {
+    match type_after(place, i, &facts.decls, cx.tables)? {
         Ty::Array { len, .. } => Some((index, Fact::new([term], *len as i128 - 1), None)),
         ty => {
             let has_len = match ty {
@@ -69,7 +68,17 @@ pub(super) fn for_each_index(
             }
         };
         for (at, s) in block.statements.iter().enumerate() {
-            s.kind.clone().for_each_place(&mut |p| visit(at, p, &state));
+            let first = match &s.kind {
+                StatementKind::Assign(_, Rvalue::BinaryOp { lhs: Operand::Copy(p) | Operand::Move(p), .. }) => Some(p),
+                _ => None,
+            };
+            s.kind.clone().for_each_place(&mut |p| {
+                visit(at, p, &state);
+                // The left side is checked before the right side is read.
+                if Some(&*p) == first {
+                    facts.passed(b, p, &mut state);
+                }
+            });
             facts.statement(b, &s.kind, &mut state);
         }
         if let Some(t) = &block.terminator {
@@ -110,7 +119,7 @@ impl Prover<'_> {
         seen.push(key);
         let constant = match term {
             Term::Local(id) => self.facts.locals.constant(*id),
-            Term::Len(_) => None,
+            Term::Len(_) | Term::Field(_) => None,
         };
         let constant = constant.map(|c| Step {
             times: 1,
@@ -119,7 +128,13 @@ impl Prover<'_> {
         });
         let has = |fact: &Fact| fact.terms.iter().any(|(t, f)| t == term && *f == sign);
         let known = self.state.facts().map(|(fact, source)| Step { times: 1, fact, source: source.clone() });
-        let mut steps = constant.into_iter().chain(self.extra.iter().cloned()).chain(known);
+        // What is left of the goal is no use unless it allows for the largest number.
+        let largest = (sign > 0 && goal.max >= i128::from(*factor) * i128::from(u64::MAX)).then(|| Step {
+            times: 1,
+            fact: Fact::new([(term.clone(), 1)], i128::from(u64::MAX)),
+            source: Source::Largest,
+        });
+        let mut steps = constant.into_iter().chain(largest).chain(self.extra.iter().cloned()).chain(known);
         let found = steps.find_map(|mut step| {
             if !has(&step.fact) {
                 return None;
@@ -187,7 +202,7 @@ pub fn drop_checks(body: &mut MirBody, cx: Cx<'_>) {
             if !matches!(place.projection[i], PlaceElem::Index(_)) {
                 return;
             }
-            proofs.push(goal(place, i, body, &facts, cx).and_then(|(index, goal, _)| {
+            proofs.push(goal(place, i, &facts, cx).and_then(|(index, goal, _)| {
                 let extra = largest(body, &views, index, at);
                 let extra = extra.map(|(fact, source)| Step { times: 1, fact, source }).collect();
                 let steps = Prover { facts: &facts, state, extra }.prove(&goal)?;
@@ -261,7 +276,7 @@ pub fn check(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
         let Some(proof) = body.proofs.get(id) else {
             return error(format!("no proof {id}"));
         };
-        if goal(place, i, body, &facts, cx).is_none_or(|(_, goal, _)| goal != proof.goal) {
+        if goal(place, i, &facts, cx).is_none_or(|(_, goal, _)| goal != proof.goal) {
             return error(format!("proof {id} is about something else"));
         }
         let sum = proof.steps.iter().fold(Fact::new([], 0), |sum, s| sum.plus(s.times, &s.fact));
@@ -271,6 +286,9 @@ pub fn check(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
         for step in &proof.steps {
             let holds = match (&step.source, step.fact.terms.as_slice()) {
                 (Source::NonNegative, [(_, factor)]) => *factor < 0 && step.fact.max >= 0,
+                (Source::Largest, [(_, factor)]) => {
+                    *factor > 0 && step.fact.max >= i128::from(*factor) * i128::from(u64::MAX)
+                }
                 (Source::Constant, [(Term::Local(l), factor)]) => {
                     facts.locals.constant(*l).is_some_and(|c| i128::from(*factor) * c <= step.fact.max)
                 }
@@ -322,7 +340,9 @@ fn check_same_index(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
             accesses.into_iter().for_each(|a| access(&mut seen, a));
             locals.statement_changes(&s.kind, &mut |change| match change {
                 Change::Local(id) => seen.retain(|s| !s.uses(id)),
-                Change::Field(c) => seen.retain(|s| s.container.local != c.local),
+                Change::Field(Container { local, .. }) | Change::Scalars(local) => {
+                    seen.retain(|s| s.container.local != local);
+                }
             });
             if let StatementKind::Assign(dst, _) = &s.kind
                 && !dst.projection.is_empty()

@@ -36,6 +36,7 @@ These rules apply to every coding session (human or agent) in this repository.
 - Backend: LLVM 23.1 through inkwell (raw llvm-sys where needed). Never add Cranelift.
 - Standard-library and user-facing names follow SPEC §5, the naming rules.
 - Docs are in English.
+- Agents reply to the user in English too.
 
 ## Tests and CI
 - Run only the related tests: see `docs/TESTS.md`. For the full suite, use `cargo test -p ksc --no-fail-fast -j 1` (parallel linking of test binaries ran `ld` out of memory on the laptop).

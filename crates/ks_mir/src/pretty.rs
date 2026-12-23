@@ -106,6 +106,13 @@ impl fmt::Display for Why {
     }
 }
 
+impl fmt::Display for Container {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "_{}", self.local.0)?;
+        self.fields.iter().try_for_each(|x| write!(f, ".{x}"))
+    }
+}
+
 impl fmt::Display for Fact {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, (term, factor)) in self.terms.iter().enumerate() {
@@ -120,11 +127,8 @@ impl fmt::Display for Fact {
             }
             match term {
                 Term::Local(id) => write!(f, "_{}", id.0)?,
-                Term::Len(c) => {
-                    write!(f, "len(_{}", c.local.0)?;
-                    c.fields.iter().try_for_each(|x| write!(f, ".{x}"))?;
-                    f.write_str(")")?;
-                }
+                Term::Len(c) => write!(f, "len({c})")?,
+                Term::Field(c) => write!(f, "{c}")?,
             }
         }
         write!(f, " <= {}", self.max)
@@ -137,6 +141,7 @@ impl fmt::Display for Step {
             write!(f, "{} * ", self.times)?;
         }
         write!(f, "({}) by ", self.fact)?;
+        let list = |steps: &[Step]| steps.iter().map(Step::to_string).collect::<Vec<_>>().join(", ");
         match &self.source {
             Source::Branch(b) => write!(f, "branch in bb{}", b.0),
             Source::Assert(b) => write!(f, "assert in bb{}", b.0),
@@ -144,10 +149,11 @@ impl fmt::Display for Step {
             Source::Constant => f.write_str("constant"),
             Source::NonNegative => f.write_str("usize"),
             Source::Nest(n) => write!(f, "nest {n}"),
-            Source::Sum(steps) => {
-                let steps: Vec<String> = steps.iter().map(Step::to_string).collect();
-                write!(f, "[{}]", steps.join(", "))
-            }
+            Source::Largest => f.write_str("usize"),
+            Source::Computed(b, steps) if steps.is_empty() => write!(f, "arithmetic in bb{}", b.0),
+            Source::Computed(b, steps) => write!(f, "arithmetic in bb{} without overflow [{}]", b.0, list(steps)),
+            Source::Index(b) => write!(f, "index in bb{}", b.0),
+            Source::Sum(steps) => write!(f, "[{}]", list(steps)),
         }
     }
 }

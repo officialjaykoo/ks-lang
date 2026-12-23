@@ -405,4 +405,91 @@ fn main() {
             assert_eq!(found, [false, true], "{name}");
         }
     }
+
+    #[test]
+    fn arithmetic_fields_and_passed_indices_are_facts() {
+        let src = r#"
+type Ring { buf: List[i64], n: usize, at: usize }
+fn next_to(xs: Slice[i64], i: usize) -> i64 {
+    if i < xs.len() {
+        let j = i + 1
+        if j < xs.len() { return xs[j] + xs[j - 1] }
+    }
+    0
+}
+fn backwards(xs: Slice[i64]) -> i64 {
+    var i = xs.len()
+    var s: i64 = 0
+    while i > 0 {
+        i -= 1
+        s += xs[i]
+    }
+    s
+}
+fn field(r: Ring) -> i64 {
+    if r.at < r.n && r.n <= r.buf.len() { r.buf[r.at] } else { 0 }
+}
+fn step(inout r: Ring) -> i64 {
+    if r.at >= r.buf.len() { return 0 }
+    r.at += 1
+    r.buf[r.at - 1]
+}
+fn again(xs: Slice[i64], i: usize) -> i64 { xs[i] + xs[i / 2] + xs[i] }
+fn rest(xs: Slice[i64], i: usize) -> i64 { xs[i % xs.len()] }
+fn byte(t: Array[i64, 256], b: u8) -> i64 { t[b.to_usize()] }
+fn sum_wraps(xs: Slice[i64], i: usize) -> i64 {
+    if i + 1 < xs.len() { xs[i] } else { 0 }
+}
+fn difference_wraps(xs: Slice[i64], i: usize) -> i64 {
+    if i <= xs.len() { xs[i - 1] } else { 0 }
+}
+fn moved_on(inout r: Ring) -> i64 {
+    if r.at >= r.buf.len() { return 0 }
+    r.at += 1
+    r.buf[r.at]
+}
+fn bump(inout r: Ring) { r.at += 9 }
+fn called(inout r: Ring) -> i64 {
+    if r.at >= r.buf.len() { return 0 }
+    bump(&r)
+    r.buf[r.at]
+}
+fn shorter(inout xs: List[i64], i: usize) -> i64 {
+    let a = xs[i]
+    xs.pop()
+    a + xs[i]
+}
+fn main() {}
+"#;
+        let mir = lower_src(src);
+        for (name, dropped, kept, reason) in [
+            ("next_to", 2, 0, "without overflow"),
+            ("backwards", 1, 0, "without overflow"),
+            ("field", 1, 0, "_1.2"),
+            ("step", 1, 0, "without overflow"),
+            ("again", 2, 1, "by index in bb"),
+            ("rest", 1, 0, "by arithmetic in bb"),
+            ("byte", 1, 0, "by arithmetic in bb"),
+            ("sum_wraps", 0, 1, ""),
+            ("difference_wraps", 0, 1, ""),
+            ("moved_on", 0, 1, ""),
+            ("called", 0, 1, ""),
+            ("shorter", 0, 2, ""),
+        ] {
+            let f = dump(&mir, &format!("{name}("));
+            assert_eq!(f.matches("[unchecked _").count(), dropped, "`{name}`:\n{f}");
+            assert_eq!(f.matches("[_").count(), kept, "`{name}`:\n{f}");
+            assert!(f.contains(reason), "`{name}`:\n{f}");
+        }
+        // A later pass that makes the sum another one: `j` is no longer next to `i`.
+        let mut mir = lower_src(src);
+        let f = mir.functions.iter_mut().find(|f| f.name == "next_to").expect("present");
+        for s in f.body.blocks.iter_mut().flat_map(|b| &mut b.statements) {
+            if let StatementKind::Assign(_, Rvalue::BinaryOp { op: op @ ks_syntax::BinOp::Sub, .. }) = &mut s.kind {
+                *op = ks_syntax::BinOp::Mul;
+            }
+        }
+        let errors = verify_module(&mir).expect_err("a proof without its facts");
+        assert!(errors.iter().all(|e| e.message.contains("does not hold here")), "{errors:?}");
+    }
 }

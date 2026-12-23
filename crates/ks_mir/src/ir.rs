@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use std::sync::Arc;
 use ks_sema::{
     Builtin, CastKind, HirClosure, HirEnum, HirExternFn, HirMultiversion,
     HirReferenceCheck, HirStruct, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
@@ -537,9 +538,12 @@ pub enum Term {
     /// The value of a `usize` local.
     Local(LocalId),
     Len(Container),
+    /// The value of a `usize` field.
+    Field(Container),
 }
 
-/// A list or slice with a length that can be followed: a local, or a field inside of one.
+/// A list or slice with a length that can be followed: a local, or a field inside of one. In
+/// `Term::Field`, a `usize` field.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Container {
     pub local: LocalId,
@@ -591,10 +595,17 @@ pub enum Source {
     Constant,
     /// No `usize` is below zero.
     NonNegative,
+    /// No `usize` is above `usize::MAX`.
+    Largest,
+    /// The value was computed in this block. Operators wrap, so where the fact needs a result that
+    /// did not, these steps show it.
+    Computed(BasicBlockId, Arc<[Step]>),
+    /// An access in this block had an index that is in bounds.
+    Index(BasicBlockId),
     /// The index never gets smaller as the loops of this nest go on, and this is its last value.
     Nest(usize),
     /// Added up from these, before a variable in them changed.
-    Sum(Vec<Step>),
+    Sum(Arc<[Step]>),
 }
 
 /// `times * fact`, one line of a proof. `times` is positive.
@@ -611,6 +622,21 @@ pub struct Proof {
     /// `index - len <= -1`
     pub goal: Fact,
     pub steps: Vec<Step>,
+}
+
+impl Proof {
+    /// True if it relies on arithmetic or on an index that passed its check. LLVM sees conditions,
+    /// but does not follow these around a loop.
+    pub fn is_deep(&self) -> bool {
+        fn any(steps: &[Step]) -> bool {
+            steps.iter().any(|s| match &s.source {
+                Source::Index(_) | Source::Computed(..) => true,
+                Source::Sum(steps) => any(steps),
+                _ => false,
+            })
+        }
+        any(&self.steps)
+    }
 }
 
 /// An index that grows with every variable in it.

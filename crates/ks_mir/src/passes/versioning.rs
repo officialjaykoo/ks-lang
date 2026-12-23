@@ -230,7 +230,7 @@ fn plan(body: &MirBody, cfg: &Cfg, facts: &Facts<'_>, cx: Cx<'_>, all: &[ForLoop
         {
             return;
         }
-        let Some((index, fact, Some(list))) = goal(place, i, body, facts, cx) else {
+        let Some((index, fact, Some(list))) = goal(place, i, facts, cx) else {
             return;
         };
         if view.changes.iter().any(|c| c.resizes(&list)) {

@@ -4295,6 +4295,74 @@ fn main() {
     for k in 0..9 { g.push(k) }
     BlockingIo.new().println(f"{grid(g, 2usize, 5usize)}")
 }
+=== sums, fields and passed indices drop checks and keep results | 12,6,30,2,0
+type Ring { buf: List[i64], at: usize }
+fn next(inout r: Ring) -> i64 {
+    if r.at >= r.buf.len() { r.at = 0 }
+    r.at += 1
+    r.buf[r.at - 1]
+}
+fn backwards(xs: List[i64]) -> i64 {
+    var i = xs.len()
+    var s: i64 = 0
+    while i > 0 {
+        i -= 1
+        s = s * 2 + xs[i]
+    }
+    s
+}
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[i64].new()
+    for k in 1..4 { xs.push(k * 2) }
+    io.println(f"{xs[1] + xs[1 + 1] + xs[0]}")
+    var r = Ring(buf: xs.copy(), at: 2)
+    io.println(f"{next(&r)}")
+    io.println(f"{backwards(xs) - 4}")
+    io.println(f"{next(&r)}")
+    io.println(f"{xs[7 % xs.len()] - 4}")
+}
+=== a sum that wraps past its test | trap
+fn at(xs: List[i64], i: usize) -> i64 {
+    if i + 1 < xs.len() { xs[i] } else { 0 }
+}
+fn main() {
+    var xs = List[i64].new()
+    for k in 0..4 { xs.push(k) }
+    BlockingIo.new().println(f"{at(xs, xs.len() - 5)}")
+}
+=== a difference below zero | trap
+fn at(xs: List[i64], i: usize) -> i64 {
+    if i <= xs.len() { xs[i - 1] } else { 0 }
+}
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    BlockingIo.new().println(f"{at(xs, 0)}")
+}
+=== a field that a call changed | trap
+type Ring { buf: List[i64], at: usize }
+fn bump(inout r: Ring) { r.at += 9 }
+fn at(inout r: Ring) -> i64 {
+    if r.at >= r.buf.len() { return 0 }
+    bump(&r)
+    r.buf[r.at]
+}
+fn main() {
+    var r = Ring(buf: List[i64].new(), at: 0)
+    r.buf.push(1)
+    BlockingIo.new().println(f"{at(&r)}")
+}
+=== a list that lost the element that was read | trap
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    let i = xs.len() - 1
+    var s = xs[i]
+    let _ = xs.pop()
+    s += xs[i]
+    BlockingIo.new().println(f"{s}")
+}
 === a bound that only one way tested | trap
 fn at(xs: List[i64], i: usize, c: bool) -> i64 {
     if c { if i >= xs.len() { return 0 } }

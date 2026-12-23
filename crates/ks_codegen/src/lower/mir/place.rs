@@ -3,7 +3,7 @@ use inkwell::values::{FunctionValue, GlobalValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 use ks_mir::{AggregateKind, MirBody, MirConst, Operand, Place, PlaceElem, Rvalue};
-use ks_mir::{ListPart, ListRoot, Ty};
+use ks_mir::{ListPart, ListRoot, Ty, Why};
 
 use crate::CodegenError;
 
@@ -115,7 +115,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     cur_ty = elems[*ti].clone();
                 }
                 PlaceElem::Index(idx_local) | PlaceElem::IndexUnchecked(idx_local, _) => {
-                    let unchecked = matches!(elem, PlaceElem::IndexUnchecked(..));
+                    let unchecked = match elem {
+                        // LLVM takes from this compare how often a loop over an array can run at
+                        // most, and unrolls small ones. It does not see that from the proof, and an
+                        // `llvm.assume` is gone by then.
+                        PlaceElem::IndexUnchecked(_, Why::Proof(id)) => {
+                            !(matches!(cur_ty, Ty::Array { .. }) && mir.proofs[*id].is_deep())
+                        }
+                        PlaceElem::IndexUnchecked(..) => true,
+                        _ => false,
+                    };
                     let idx_val = self.load_mir_index_i64(*idx_local, mir, mir_locals)?;
                     let i64_t = self.ctx.i64_type();
                     if let Ty::Struct(list_sid) = cur_ty
