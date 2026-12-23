@@ -5482,3 +5482,199 @@ fn main() {
 }
 "##);
 }
+
+/// Loops and groups on several threads at once, and in one another, some with a lock around them.
+#[test]
+fn nested_parallel_work_finishes() {
+    check_cases(
+        r##"
+=== threads outside the pool | 0 0 0
+fn burn(n: i64) -> i64 { par for(grain: 1) i in 0..n reduce(+: 0) { 1 } }
+fn other(r: i64) -> i64 {
+    var bad = 0
+    for k in 0..r { let n = 20 + k % 100
+      if burn(n) != n { bad += 1 } }
+    bad
+}
+fn main() {
+    par_set_threads(8usize)
+    let h = thread_spawn(fn() -> i64 { other(10000) })
+    let h2 = thread_spawn(fn() -> i64 { other(10000) })
+    let bad = AtomicI64.new(0)
+    for r in 0..700 {
+        task_group g {
+            for i in 0..8 { g.start(fn() { if burn(60) != 60 { let _ = bad.fetch_add(1, Ordering.Relaxed) } }) }
+        }
+    }
+    let a = h.join()
+    let b = h2.join()
+    BlockingIo.new().println(f"{a} {b} {bad.load(Ordering.Relaxed)}")
+}
+=== those one after the other | 0 0 0
+fn burn(n: i64) -> i64 { par for(grain: 1) i in 0..n reduce(+: 0) { 1 } }
+fn other(r: i64) -> i64 {
+    var bad = 0
+    for k in 0..r { let n = 20 + k % 100
+      if burn(n) != n { bad += 1 } }
+    bad
+}
+fn main() {
+    par_set_threads(8usize)
+    let h = thread_spawn(fn() -> i64 { other(10000) })
+    let h2 = thread_spawn(fn() -> i64 { other(10000) })
+    let bad = AtomicI64.new(0)
+    let a = h.join()
+    let b = h2.join()
+    for r in 0..700 {
+        task_group g {
+            for i in 0..8 { g.start(fn() { if burn(60) != 60 { let _ = bad.fetch_add(1, Ordering.Relaxed) } }) }
+        }
+    }
+    BlockingIo.new().println(f"{a} {b} {bad.load(Ordering.Relaxed)}")
+}
+=== a lock around a loop | 30000
+fn main() {
+    par_set_threads(8usize)
+    let m = Mutex.new(0)
+    for r in 0..3000 {
+      par for(grain: 1) i in 0..10 {
+        var g = m.lock()
+        g.value_mut() = g.value() + 1
+        let s = par for(grain: 1) j in 0..16 reduce(+: 0) { var z = 0
+          for q in 0..300 { z = z ^ (q * j) }
+          z }
+        g.value_mut() = g.value() + (s - s)
+      }
+    }
+    let v = m.lock().value()
+    BlockingIo.new().println(f"{v}")
+}
+=== groups and loops in groups | ok
+fn inner(c: AtomicI64) {
+    par for(grain: 1) j in 0..20 { let _ = c.fetch_add(1, Ordering.Relaxed) }
+    task_group k { for q in 0..3 { k.start(fn() { let _ = c.fetch_add(1, Ordering.Relaxed) }) } }
+}
+fn sum() -> i64 { par for(grain: 1) i in 0..3000 reduce(+: 0) { i } }
+fn main() {
+    par_set_threads(8usize)
+  for r in 0..20 {
+    let c = AtomicI64.new(0)
+    let h = thread_spawn(fn() -> i64 { sum() })
+    let h2 = thread_spawn(fn() -> i64 { sum() })
+    task_group g {
+        for i in 0..6000 { g.start(fn() { let _ = c.fetch_add(1, Ordering.Relaxed)
+               inner(c) }) }
+        let z = par for(grain: 1) j in 0..20000 reduce(+: 0) { 1 }
+        let _ = c.fetch_add(z, Ordering.Relaxed)
+    }
+    let a = h.join()
+    let b = h2.join()
+    assert(c.load(Ordering.Relaxed) == 6000 * 24 + 20000)
+    assert(a == 4498500 && b == 4498500)
+  }
+  BlockingIo.new().println("ok")
+}
+=== a lock around a group, and another loop that needs it | 3000 24000
+fn other(m: Mutex[i64], n: AtomicI64) {
+    for r in 0..300 {
+        par for(grain: 1) i in 0..20 {
+            let g = m.lock()
+            let _ = n.fetch_add(g.value() - g.value() + 1, Ordering.Relaxed)
+        }
+    }
+}
+fn locked(m: Mutex[i64], n: AtomicI64) {
+    for r in 0..300 {
+        par for(grain: 1) i in 0..10 {
+            var g = m.lock()
+            task_group t { for k in 0..6 { t.start(fn() { let _ = n.fetch_add(1, Ordering.Relaxed) }) } }
+            g.value_mut() = g.value() + 1
+        }
+    }
+}
+fn main() {
+    par_set_threads(8usize)
+    let m = Mutex.new(0)
+    let n = AtomicI64.new(0)
+    thread_scope(fn(s) {
+        let _ = s.spawn(fn() { other(m, n) })
+        locked(m, n)
+    })
+    let v = m.lock().value()
+    BlockingIo.new().println(f"{v} {n.load(Ordering.Relaxed)}")
+}
+"##);
+}
+
+/// The pool keeps values of any size and alignment.
+#[test]
+fn large_values_are_reduced() {
+    check_cases(
+        r##"
+=== vectors | 80000 80000
+type W { a: Simd[f64, 4], b: Simd[f64, 4], c: Simd[f64, 4] }
+fn add(x: W, y: W) -> W { W(a: x.a + y.a, b: x.b + y.b, c: x.c + y.c) }
+fn main() {
+    par_set_threads(8usize)
+    let z = Simd[f64, 4].splat(0.0)
+    let one = Simd[f64, 4].splat(1.0)
+    let r = par for(grain: 1) i in 0..20000 reduce(add: W(a: z, b: z, c: z)) { W(a: one, b: one, c: one) }
+    BlockingIo.new().println(f"{r.a.sum()} {r.c.sum()}")
+}
+=== aligned to 128 | 20000 199990000
+@align(128)
+type W { a: i64, b: i64 }
+fn add(x: W, y: W) -> W { W(a: x.a + y.a, b: x.b + y.b) }
+fn main() {
+    par_set_threads(8usize)
+    let r = par for(grain: 1) i in 0..20000 reduce(add: W(a: 0, b: 0)) { W(a: 1, b: i) }
+    BlockingIo.new().println(f"{r.a} {r.b}")
+}
+"##);
+}
+
+/// A closure that changes its own copy of a value may be passed twice, so its two parameters are one
+/// place.
+#[test]
+fn one_closure_passed_twice() {
+    check_cases(
+        r##"
+=== in turns | 1234,5678
+fn two(f: fn(i64) -> i64, g: fn(i64) -> i64) -> i64 { let a = f(1)
+ let b = g(1)
+ let c = f(1)
+ let d = g(1)
+ a * 1000 + b * 100 + c * 10 + d }
+fn main() { var x = [0, 0, 0]
+ let f = fn[move x](k: i64) -> i64 { x[1] = x[1] + k
+  x[1] }
+ BlockingIo.new().println(f"{two(f, f)}")
+ BlockingIo.new().println(f"{two(f, fn(k: i64) => f(k))}") }
+=== in a loop | 33591071560 1767274722
+fn quad(a: fn() -> i64, b: fn() -> i64, n: i64) -> i64 { var s = 0
+ for i in 0..n { s = s + a() * 2 + b() }
+ s }
+fn main() { let seed = [1, 0, 0]
+ let next = fn[move seed]() -> i64 { seed[0] = (seed[0] * 1103515245 + 12345) % 2147483648
+  seed[0] }
+ BlockingIo.new().println(f"{quad(next, next, 10)} {next()}") }
+=== copied first | 123 44
+fn two(f: fn(i64) -> i64, g: fn(i64) -> i64) -> i64 {
+    let a = f(1)
+    let b = g(1)
+    let c = f(1)
+    a * 100 + b * 10 + c
+}
+fn copied(f: fn(i64) -> i64, g: fn(i64) -> i64) -> i64 {
+    let t = g
+    let a = f(1)
+    a * 10 + t(1)
+}
+fn main() {
+    var x = [0, 0, 0]
+    let f = fn[move x](k: i64) -> i64 { x[1] = x[1] + k
+        x[1] }
+    BlockingIo.new().println(f"{two(f, f)} {copied(f, f)}")
+}
+"##);
+}
