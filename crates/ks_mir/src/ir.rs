@@ -224,6 +224,15 @@ impl Place {
             }
         }
     }
+
+    pub fn each_local(&self, f: &mut impl FnMut(LocalId)) {
+        f(self.local);
+        for e in &self.projection {
+            if let PlaceElem::Index(i) | PlaceElem::IndexUnchecked(i, _) = e {
+                f(*i);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -696,88 +705,151 @@ pub fn simd_elem_align(elem: &Ty) -> u32 {
     })
 }
 
-fn slice_base_operand(base: &mut MirSliceBase, f: &mut impl FnMut(&mut Operand)) {
-    if let MirSliceBase::Operand(op) = base {
-        f(op);
-    }
+/// The walks over operands and places, once for changing them and once for reading them.
+macro_rules! walks {
+    ($operands:ident, $places:ident, $base:ident, $place:ident $(, $m:tt)?) => {
+        fn $base(base: &$($m)? MirSliceBase, f: &mut impl FnMut(&$($m)? Operand)) {
+            if let MirSliceBase::Operand(op) = base {
+                f(op);
+            }
+        }
+
+        impl Rvalue {
+            pub fn $operands(&$($m)? self, f: &mut impl FnMut(&$($m)? Operand)) {
+                match self {
+                    Rvalue::Use(op)
+                    | Rvalue::UnaryOp { operand: op, .. }
+                    | Rvalue::Cast { operand: op, .. }
+                    | Rvalue::TryCast { operand: op, .. }
+                    | Rvalue::Repeat { operand: op, .. }
+                    | Rvalue::BoxClosure { env: op, .. } => f(op),
+                    Rvalue::BinaryOp { lhs, rhs, .. } | Rvalue::CheckedU64Op { lhs, rhs, .. } => {
+                        f(lhs);
+                        f(rhs);
+                    }
+                    Rvalue::Aggregate { operands, .. } | Rvalue::SimdOp { args: operands, .. } => operands.into_iter().for_each(f),
+                    Rvalue::Slice { base, start, end, .. } => {
+                        $base(base, f);
+                        start.into_iter().chain(end).for_each(f);
+                    }
+                    Rvalue::SimdLoad { src, idx, .. } => {
+                        $base(src, f);
+                        f(idx);
+                    }
+                    Rvalue::Select { cond, on_true, on_false } => [cond, on_true, on_false].into_iter().for_each(f),
+                    Rvalue::Ref { .. } | Rvalue::Discriminant(_) | Rvalue::ContainerLen(_) => {}
+                }
+            }
+        }
+
+        impl StatementKind {
+            /// The operands, in the order they are evaluated.
+            pub fn $operands(&$($m)? self, f: &mut impl FnMut(&$($m)? Operand)) {
+                match self {
+                    StatementKind::Assign(_, rv) => rv.$operands(f),
+                    StatementKind::SimdStore { vec, idx, .. } => {
+                        f(vec);
+                        f(idx);
+                    }
+                    StatementKind::BindBorrow { .. }
+                    | StatementKind::SetDiscriminant { .. }
+                    | StatementKind::StorageLive(_)
+                    | StatementKind::StorageDead(_)
+                    | StatementKind::Nop => {}
+                }
+            }
+        }
+
+        fn $place(op: &$($m)? Operand, f: &mut impl FnMut(&$($m)? Place)) {
+            if let Operand::Copy(p) | Operand::Move(p) = op {
+                f(p);
+            }
+        }
+
+        impl StatementKind {
+            /// All places, in the order they are evaluated.
+            pub fn $places(&$($m)? self, f: &mut impl FnMut(&$($m)? Place)) {
+                if let StatementKind::Assign(
+                    _,
+                    Rvalue::Ref { place, .. }
+                    | Rvalue::Discriminant(place)
+                    | Rvalue::ContainerLen(place)
+                    | Rvalue::Slice { base: MirSliceBase::Place(place), .. }
+                    | Rvalue::SimdLoad { src: MirSliceBase::Place(place), .. },
+                ) = self
+                {
+                    f(place);
+                }
+                self.$operands(&mut |op| $place(op, f));
+                match self {
+                    StatementKind::Assign(p, _)
+                    | StatementKind::BindBorrow { place: p, .. }
+                    | StatementKind::SimdStore { dst: p, .. }
+                    | StatementKind::SetDiscriminant { place: p, .. } => f(p),
+                    StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => {}
+                }
+            }
+        }
+
+        impl MirCallee {
+            pub fn $operands(&$($m)? self, f: &mut impl FnMut(&$($m)? Operand)) {
+                match self {
+                    MirCallee::Fn(_) | MirCallee::ExternFn(_) | MirCallee::Builtin(_) => {}
+                    MirCallee::BoxedFn(op)
+                    | MirCallee::ThreadSpawn { env: op, .. }
+                    | MirCallee::ScopeSpawn { env: op, .. }
+                    | MirCallee::RcAccess { rc: MirRcTarget::Place(_), env: op, .. } => f(op),
+                    MirCallee::MutElemAccess { guard: a, env, .. }
+                    | MirCallee::RcAccess { rc: MirRcTarget::Operand(a), env, .. }
+                    | MirCallee::AddrAccess { addr: a, env, .. }
+                    | MirCallee::TaskGroupSpawn { group: a, env, .. } => {
+                        f(a);
+                        f(env);
+                    }
+                    MirCallee::ParFor { start, end, grain, env_fields, reduce, .. } => {
+                        [start, end, grain].into_iter().chain(env_fields).for_each(&mut *f);
+                        if let Some(r) = reduce {
+                            f(&$($m)? r.init);
+                        }
+                    }
+                }
+            }
+        }
+
+        impl TerminatorKind {
+            /// All places, in the order they are evaluated.
+            pub fn $places(&$($m)? self, f: &mut impl FnMut(&$($m)? Place)) {
+                if let TerminatorKind::Call {
+                    callee: MirCallee::RcAccess { rc: MirRcTarget::Place(p), .. } | MirCallee::ScopeSpawn { scope: p, .. },
+                    ..
+                } = self
+                {
+                    f(p);
+                }
+                match self {
+                    TerminatorKind::Call { callee, args, destination, .. } => {
+                        callee.$operands(&mut |op| $place(op, f));
+                        for a in args {
+                            match a {
+                                MirArg::Operand(op) => $place(op, f),
+                                MirArg::Inout(p) => f(p),
+                            }
+                        }
+                        destination.into_iter().for_each(f);
+                    }
+                    TerminatorKind::Drop { place, .. } => f(place),
+                    TerminatorKind::SwitchInt { discr, .. } => $place(discr, f),
+                    _ => {}
+                }
+            }
+        }
+    };
 }
 
-impl Rvalue {
-    pub fn for_each_operand(&mut self, f: &mut impl FnMut(&mut Operand)) {
-        match self {
-            Rvalue::Use(op)
-            | Rvalue::UnaryOp { operand: op, .. }
-            | Rvalue::Cast { operand: op, .. }
-            | Rvalue::TryCast { operand: op, .. }
-            | Rvalue::Repeat { operand: op, .. }
-            | Rvalue::BoxClosure { env: op, .. } => f(op),
-            Rvalue::BinaryOp { lhs, rhs, .. } | Rvalue::CheckedU64Op { lhs, rhs, .. } => {
-                f(lhs);
-                f(rhs);
-            }
-            Rvalue::Aggregate { operands, .. } | Rvalue::SimdOp { args: operands, .. } => operands.iter_mut().for_each(f),
-            Rvalue::Slice { base, start, end, .. } => {
-                slice_base_operand(base, f);
-                start.iter_mut().chain(end).for_each(f);
-            }
-            Rvalue::SimdLoad { src, idx, .. } => {
-                slice_base_operand(src, f);
-                f(idx);
-            }
-            Rvalue::Select { cond, on_true, on_false } => [cond, on_true, on_false].into_iter().for_each(f),
-            Rvalue::Ref { .. } | Rvalue::Discriminant(_) | Rvalue::ContainerLen(_) => {}
-        }
-    }
-}
+walks!(for_each_operand, for_each_place, slice_base_operand, operand_place, mut);
+walks!(each_operand, each_place, slice_base_operand_ref, operand_place_ref);
 
 impl StatementKind {
-    /// The operands, in the order they are evaluated.
-    pub fn for_each_operand(&mut self, f: &mut impl FnMut(&mut Operand)) {
-        match self {
-            StatementKind::Assign(_, rv) => rv.for_each_operand(f),
-            StatementKind::SimdStore { vec, idx, .. } => {
-                f(vec);
-                f(idx);
-            }
-            StatementKind::BindBorrow { .. }
-            | StatementKind::SetDiscriminant { .. }
-            | StatementKind::StorageLive(_)
-            | StatementKind::StorageDead(_)
-            | StatementKind::Nop => {}
-        }
-    }
-}
-
-fn operand_place(op: &mut Operand, f: &mut impl FnMut(&mut Place)) {
-    if let Operand::Copy(p) | Operand::Move(p) = op {
-        f(p);
-    }
-}
-
-impl StatementKind {
-    /// All places, in the order they are evaluated.
-    pub fn for_each_place(&mut self, f: &mut impl FnMut(&mut Place)) {
-        if let StatementKind::Assign(
-            _,
-            Rvalue::Ref { place, .. }
-            | Rvalue::Discriminant(place)
-            | Rvalue::ContainerLen(place)
-            | Rvalue::Slice { base: MirSliceBase::Place(place), .. }
-            | Rvalue::SimdLoad { src: MirSliceBase::Place(place), .. },
-        ) = self
-        {
-            f(place);
-        }
-        self.for_each_operand(&mut |op| operand_place(op, f));
-        match self {
-            StatementKind::Assign(p, _)
-            | StatementKind::BindBorrow { place: p, .. }
-            | StatementKind::SimdStore { dst: p, .. }
-            | StatementKind::SetDiscriminant { place: p, .. } => f(p),
-            StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => {}
-        }
-    }
-
     pub fn for_each_local(&mut self, f: &mut impl FnMut(&mut LocalId)) {
         self.for_each_place(&mut |p| p.for_each_local(f));
         if let StatementKind::BindBorrow { local, .. }
@@ -789,58 +861,7 @@ impl StatementKind {
     }
 }
 
-impl MirCallee {
-    pub fn for_each_operand(&mut self, f: &mut impl FnMut(&mut Operand)) {
-        match self {
-            MirCallee::Fn(_) | MirCallee::ExternFn(_) | MirCallee::Builtin(_) => {}
-            MirCallee::BoxedFn(op)
-            | MirCallee::ThreadSpawn { env: op, .. }
-            | MirCallee::ScopeSpawn { env: op, .. }
-            | MirCallee::RcAccess { rc: MirRcTarget::Place(_), env: op, .. } => f(op),
-            MirCallee::MutElemAccess { guard: a, env, .. }
-            | MirCallee::RcAccess { rc: MirRcTarget::Operand(a), env, .. }
-            | MirCallee::AddrAccess { addr: a, env, .. }
-            | MirCallee::TaskGroupSpawn { group: a, env, .. } => {
-                f(a);
-                f(env);
-            }
-            MirCallee::ParFor { start, end, grain, env_fields, reduce, .. } => {
-                [start, end, grain].into_iter().chain(env_fields).for_each(&mut *f);
-                if let Some(r) = reduce {
-                    f(&mut r.init);
-                }
-            }
-        }
-    }
-}
-
 impl TerminatorKind {
-    /// All places, in the order they are evaluated.
-    pub fn for_each_place(&mut self, f: &mut impl FnMut(&mut Place)) {
-        if let TerminatorKind::Call {
-            callee: MirCallee::RcAccess { rc: MirRcTarget::Place(p), .. } | MirCallee::ScopeSpawn { scope: p, .. },
-            ..
-        } = self
-        {
-            f(p);
-        }
-        match self {
-            TerminatorKind::Call { callee, args, destination, .. } => {
-                callee.for_each_operand(&mut |op| operand_place(op, f));
-                for a in args {
-                    match a {
-                        MirArg::Operand(op) => operand_place(op, f),
-                        MirArg::Inout(p) => f(p),
-                    }
-                }
-                destination.iter_mut().for_each(f);
-            }
-            TerminatorKind::Drop { place, .. } => f(place),
-            TerminatorKind::SwitchInt { discr, .. } => operand_place(discr, f),
-            _ => {}
-        }
-    }
-
     pub fn for_each_target(&mut self, f: &mut impl FnMut(&mut BasicBlockId)) {
         match self {
             TerminatorKind::Goto { target } | TerminatorKind::Drop { target, .. } => f(target),

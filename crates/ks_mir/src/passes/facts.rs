@@ -77,6 +77,14 @@ impl State {
         self.facts.get(&fact.terms).is_some_and(|(max, _)| *max <= fact.max)
     }
 
+    /// The facts that mention `t`, with its factor in them.
+    pub(super) fn about<'a>(&'a self, t: &'a Term) -> impl Iterator<Item = (&'a Terms, i128, &'a Source, i64)> + 'a {
+        self.facts.iter().filter_map(move |(terms, (max, source))| {
+            let (_, factor) = terms.iter().find(|(u, _)| u == t)?;
+            Some((terms, *max, source, *factor))
+        })
+    }
+
     fn learn(&mut self, fact: Fact, source: Source) {
         // True of all numbers that are not below zero.
         if fact.max >= 0 && fact.terms.iter().all(|(_, factor)| *factor < 0) {
@@ -93,42 +101,36 @@ impl State {
     fn moved(&self, t: &Term, by: &Sum, minus: bool, exact: bool) -> Vec<(Fact, Source)> {
         let sign = if minus { -1 } else { 1 };
         let old = Fact::new([(t.clone(), 1)].into_iter().chain(by.0.clone().map(|b| (b, -sign))), 0);
-        let not_below_zero = (Fact::new([(t.clone(), -1)], 0), &Source::NonNegative);
-        self.facts()
-            .chain([not_below_zero])
-            .filter_map(|(fact, source)| {
-                let factor = fact.terms.iter().find(|(u, _)| u == t)?.1;
-                if !exact && (factor > 0) == minus {
-                    return None;
-                }
+        let not_below_zero = vec![(t.clone(), -1)];
+        self.about(t)
+            .chain([(&not_below_zero, 0, &Source::NonNegative, -1)])
+            .filter(|(.., factor)| exact || (*factor > 0) != minus)
+            .map(|(terms, max, source, factor)| {
+                let fact = Fact { terms: terms.clone(), max };
                 let rest = fact.plus(-factor, &Fact::new([(t.clone(), 1)], 0));
                 let mut now = rest.plus(factor, &old);
                 now.max += i128::from(factor * sign) * by.1;
-                Some((now, source.clone()))
+                (now, source.clone())
             })
             .collect()
     }
 
     fn forget(&mut self, change: &Change) {
-        let gone: BTreeSet<Term> =
-            self.facts.keys().flatten().map(|(t, _)| t).filter(|t| change.affects(t)).cloned().collect();
+        let affected = self.facts.keys().flatten().map(|(t, _)| t).filter(|t| change.affects(t));
+        let mut gone: Vec<Term> = affected.cloned().collect();
+        gone.sort_unstable();
+        gone.dedup();
         self.when.retain(|(flag, ..), _| !change.is_local(*flag));
         for t in gone {
             let factor = |terms: &Terms| terms.iter().find(|(u, _)| *u == t).map_or(0, |(_, f)| *f);
-            let (with, rest): (BTreeMap<_, _>, _) =
-                std::mem::take(&mut self.facts).into_iter().partition(|(terms, _)| factor(terms) != 0);
-            self.facts = rest;
+            let with: Vec<Terms> = self.facts.keys().filter(|terms| factor(terms) != 0).cloned().collect();
             // `a <= t` and `t <= b` still say `a <= b`.
-            let steps = |sign: i64| -> Vec<Step> {
-                let some = with.iter().filter(|(terms, _)| factor(terms).signum() == sign);
-                some.map(|(terms, (max, source))| Step {
-                    times: 1,
-                    fact: Fact { terms: terms.clone(), max: *max },
-                    source: source.clone(),
-                })
-                .collect()
-            };
-            let (above, mut below) = (steps(1), steps(-1));
+            let (mut above, mut below) = (Vec::new(), Vec::new());
+            for terms in with {
+                let (max, source) = self.facts.remove(&terms).expect("a fact from the map");
+                let side = if factor(&terms) > 0 { &mut above } else { &mut below };
+                side.push(Step { times: 1, fact: Fact { terms, max }, source });
+            }
             let fact = Fact::new([(t.clone(), -1)], 0);
             below.push(Step { times: 1, fact, source: Source::NonNegative });
             let mut conditional = Vec::new();
@@ -203,15 +205,17 @@ impl State {
     }
 
     /// Forgets the locals that are not `live`. What two others have to do with one of them stays.
-    fn keep_live(&mut self, live: &BTreeSet<LocalId>) {
-        self.known.retain(|flag, _| live.contains(flag));
-        self.when.retain(|(flag, ..), _| live.contains(flag));
+    fn keep_live(&mut self, live: &LocalSet) {
+        self.known.retain(|flag, _| live.contains(*flag));
+        self.when.retain(|(flag, ..), _| live.contains(*flag));
         let locals = |(t, _): &(Term, i64)| match t {
             Term::Local(id) => Some(*id),
             Term::Len(_) | Term::Field(_) => None,
         };
         let terms = self.facts.keys().chain(self.when.keys().map(|(_, _, terms)| terms));
-        let dead: BTreeSet<LocalId> = terms.flatten().filter_map(locals).filter(|id| !live.contains(id)).collect();
+        let mut dead: Vec<LocalId> = terms.flatten().filter_map(locals).filter(|id| !live.contains(*id)).collect();
+        dead.sort_unstable();
+        dead.dedup();
         dead.into_iter().for_each(|id| self.forget(&Change::Local(id)));
     }
 
@@ -297,6 +301,35 @@ impl State {
         });
         self.known.retain(|k, v| new.known.get(k) == Some(v));
         weaker || before != (self.facts.len(), self.when.len(), self.known.len())
+    }
+}
+
+/// Some of the locals of a body.
+#[derive(Clone)]
+struct LocalSet(Vec<u64>);
+
+impl LocalSet {
+    fn new(body: &MirBody) -> Self {
+        Self(vec![0; body.locals.len().div_ceil(64)])
+    }
+
+    fn contains(&self, id: LocalId) -> bool {
+        self.0[id.0 as usize / 64] >> (id.0 % 64) & 1 != 0
+    }
+
+    fn insert(&mut self, id: LocalId) {
+        self.0[id.0 as usize / 64] |= 1 << (id.0 % 64);
+    }
+
+    /// Adds those of `other` that are not in `without`. True if any was missing.
+    fn add(&mut self, other: &LocalSet, without: &LocalSet) -> bool {
+        let mut changed = false;
+        for ((have, more), without) in self.0.iter_mut().zip(&other.0).zip(&without.0) {
+            let new = *have | (more & !without);
+            changed |= new != *have;
+            *have = new;
+        }
+        changed
     }
 }
 
@@ -713,7 +746,7 @@ impl<'a> Facts<'a> {
                     }
                 });
             }
-            let mut index = |p: &mut Place| {
+            let mut index = |p: &Place| {
                 for e in &p.projection {
                     if let PlaceElem::Index(i) | PlaceElem::IndexUnchecked(i, _) = e {
                         self.used[i.0 as usize] = true;
@@ -721,7 +754,7 @@ impl<'a> Facts<'a> {
                 }
             };
             for s in &b.statements {
-                s.kind.clone().for_each_place(&mut index);
+                s.kind.each_place(&mut index);
             }
             for s in &b.statements {
                 let ops: Vec<&Operand> = match &s.kind {
@@ -737,7 +770,7 @@ impl<'a> Facts<'a> {
                 ops.into_iter().filter_map(whole_local).for_each(|id| self.used[id.0 as usize] = true);
             }
             let Some(t) = &b.terminator else { continue };
-            t.kind.clone().for_each_place(&mut |p| {
+            t.kind.each_place(&mut |p| {
                 for e in &p.projection {
                     if let PlaceElem::Index(i) | PlaceElem::IndexUnchecked(i, _) = e {
                         self.used[i.0 as usize] = true;
@@ -903,8 +936,8 @@ impl<'a> Facts<'a> {
     }
 
     /// Learns what the facts about one value say about the pairs.
-    fn learn_pairs(&self, live: &BTreeSet<LocalId>, state: &mut State) {
-        let lives = |t: &Term| !matches!(t, Term::Local(id) if !live.contains(id));
+    fn learn_pairs(&self, live: &LocalSet, state: &mut State) {
+        let lives = |t: &Term| !matches!(t, Term::Local(id) if !live.contains(*id));
         let bound = |t: &Term, sign: i64| {
             let terms = vec![(t.clone(), sign)];
             let (max, source) = state.facts.get(&terms)?;
@@ -921,9 +954,9 @@ impl<'a> Facts<'a> {
     }
 
     /// For each block, the locals that may be read before they get a new value.
-    fn live(&self, body: &MirBody, cfg: &Cfg) -> Vec<BTreeSet<LocalId>> {
-        let mut read = vec![BTreeSet::new(); body.blocks.len()];
-        let mut set = vec![BTreeSet::new(); body.blocks.len()];
+    fn live(&self, body: &MirBody, cfg: &Cfg) -> Vec<LocalSet> {
+        let mut read = vec![LocalSet::new(body); body.blocks.len()];
+        let mut set = read.clone();
         let tracked = |id: LocalId| self.flags[id.0 as usize] || self.used[id.0 as usize];
         // Proofs of a nest rely on these anywhere in it, and names read what they name.
         let nests = body.nests.iter().flat_map(|n| n.largest.iter().map(|(_, m)| *m));
@@ -937,26 +970,26 @@ impl<'a> Facts<'a> {
                 };
                 // The destination is not read, unless the value reads it too.
                 let mut own = 0;
-                s.kind.clone().for_each_place(&mut |p| {
-                    p.for_each_local(&mut |id| {
-                        own += usize::from(Some(*id) == dst);
-                        if (Some(*id) != dst || own > 1) && tracked(*id) && !set[b].contains(id) {
-                            read[b].insert(*id);
+                s.kind.each_place(&mut |p| {
+                    p.each_local(&mut |id| {
+                        own += usize::from(Some(id) == dst);
+                        if (Some(id) != dst || own > 1) && tracked(id) && !set[b].contains(id) {
+                            read[b].insert(id);
                         }
                     });
                 });
-                set[b].extend(dst.filter(|d| tracked(*d)));
+                dst.into_iter().for_each(|d| set[b].insert(d));
             }
             if let Some(t) = &block.terminator {
-                t.kind.clone().for_each_place(&mut |p| {
-                    p.for_each_local(&mut |id| {
-                        if tracked(*id) && !set[b].contains(id) {
-                            read[b].insert(*id);
+                t.kind.each_place(&mut |p| {
+                    p.each_local(&mut |id| {
+                        if tracked(id) && !set[b].contains(id) {
+                            read[b].insert(id);
                         }
                     });
                 });
             }
-            read[b].extend(&always);
+            always.iter().for_each(|id| read[b].insert(*id));
         }
         let mut live = read;
         let mut changed = true;
@@ -965,13 +998,8 @@ impl<'a> Facts<'a> {
             for &b in cfg.order.iter().rev() {
                 let Some(t) = &body.blocks[b].terminator else { continue };
                 for next in t.kind.successors() {
-                    let more: Vec<LocalId> = live[next.0 as usize]
-                        .iter()
-                        .filter(|id| !set[b].contains(id) && !live[b].contains(id))
-                        .copied()
-                        .collect();
-                    changed |= !more.is_empty();
-                    live[b].extend(more);
+                    let more = live[next.0 as usize].clone();
+                    changed |= live[b].add(&more, &set[b]);
                 }
             }
         }
@@ -1028,8 +1056,10 @@ impl<'a> Facts<'a> {
         // What was dropped to get here may follow from what is left. All of that holds, so anything
         // that it says about the next block does too.
         for &b in &cfg.order {
-            if let Some(state) = &mut at_entry[b] {
-                *state = entry(b, &out);
+            let Some(state) = &mut at_entry[b] else { continue };
+            let new = entry(b, &out);
+            if !state.implies(&new) {
+                *state = new;
                 out[b] = this.leave(body, b, state, &live);
             }
         }
@@ -1061,7 +1091,7 @@ impl<'a> Facts<'a> {
         body: &MirBody,
         b: usize,
         entry: &State,
-        live: &[BTreeSet<LocalId>],
+        live: &[LocalSet],
     ) -> Vec<(usize, Rc<State>)> {
         let mut state = entry.clone();
         for s in &body.blocks[b].statements {
@@ -1079,8 +1109,8 @@ impl<'a> Facts<'a> {
     }
 
     /// What holds at the start of `block`; `None` if it cannot run.
-    pub fn at_entry(&self, block: usize) -> Option<State> {
-        self.entry[block].clone()
+    pub fn at_entry(&self, block: usize) -> Option<&State> {
+        self.entry[block].as_ref()
     }
 
     pub fn number(&self, op: &Operand) -> Option<Sum> {
@@ -1199,11 +1229,11 @@ impl<'a> Facts<'a> {
         if !dst.projection.is_empty() || !self.varies[dst.local.0 as usize] {
             return;
         }
-        let about = |(fact, source): (Fact, &Source)| {
-            let factor = fact.terms.iter().find(|(t, _)| t == y)?.1;
-            Some((fact.plus(-factor, &Fact::new([(y.clone(), 1), (x.clone(), -1)], 0)), source.clone()))
+        let swap = Fact::new([(y.clone(), 1), (x.clone(), -1)], 0);
+        let about = |(terms, max, source, factor): (&Terms, i128, &Source, i64)| {
+            (Fact { terms: terms.clone(), max }.plus(-factor, &swap), source.clone())
         };
-        let facts: Vec<(Fact, Source)> = state.facts().filter_map(about).collect();
+        let facts: Vec<(Fact, Source)> = state.about(y).map(about).collect();
         if facts.len() <= MAX_SUMS {
             facts.into_iter().for_each(|(fact, source)| state.learn(fact, source));
         }
@@ -1554,8 +1584,7 @@ impl<'a> Facts<'a> {
             && *discr.ty() == Ty::Bool
             && !self.locals.is_shared(flag)
         {
-            let way = |target: &BasicBlockId, value: bool| {
-                let mut state = state.clone();
+            let way = |mut state: State, target: &BasicBlockId, value: bool| {
                 state.decide(flag, value, Source::Branch(at));
                 // Nothing reads a temporary condition twice.
                 if self.unnamed[flag.0 as usize] {
@@ -1564,7 +1593,7 @@ impl<'a> Facts<'a> {
                 }
                 (target.0 as usize, Rc::new(state))
             };
-            return vec![way(target, *value != 0), way(otherwise, *value == 0)];
+            return vec![way(state.clone(), target, *value != 0), way(state, otherwise, *value == 0)];
         }
         if let TerminatorKind::Call { callee, args, destination, .. } = t {
             for a in args {

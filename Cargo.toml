@@ -8,6 +8,7 @@ edition = "2024"
 repository = "https://github.com/officialjaykoo/ks-lang"
 
 [workspace.dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
 ks_syntax = { path = "crates/ks_syntax" }
 ks_sema = { path = "crates/ks_sema" }
 ks_mir = { path = "crates/ks_mir" }

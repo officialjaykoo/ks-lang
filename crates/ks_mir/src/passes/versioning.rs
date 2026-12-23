@@ -223,11 +223,9 @@ fn plan(body: &MirBody, cfg: &Cfg, facts: &Facts<'_>, cx: Cx<'_>, all: &[ForLoop
     }
 
     let mut guards: Vec<Guard> = Vec::new();
-    for_each_index(body, facts, &mut |at, place, i, state| {
-        if !view.blocks.contains(&at.0)
-            || skip.contains(&at.0)
-            || !matches!(place.projection[i], PlaceElem::Index(_))
-        {
+    let wanted = |b: usize| view.blocks.contains(&b) && !skip.contains(&b);
+    for_each_index(body, facts, &wanted, &mut |at, place, i, state| {
+        if !matches!(place.projection[i], PlaceElem::Index(_)) {
             return;
         }
         let Some((index, fact, Some(list))) = goal(place, i, facts, cx) else {

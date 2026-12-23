@@ -89,6 +89,14 @@ fn unchecked(s: &mut StatementKind) -> Option<&mut Option<Why>> {
     }
 }
 
+fn why_unchecked(s: &StatementKind) -> Option<Option<Why>> {
+    match s {
+        StatementKind::Assign(_, Rvalue::Slice { unchecked, .. } | Rvalue::SimdLoad { unchecked, .. })
+        | StatementKind::SimdStore { unchecked, .. } => Some(*unchecked),
+        _ => None,
+    }
+}
+
 /// Calls `f` for each range and vector access that can run: its block and statement, what has to
 /// hold, and what does.
 fn for_each_range(
@@ -100,7 +108,7 @@ fn for_each_range(
         let Some(last) = block.statements.iter().rposition(|s| range_goals(&s.kind, facts).is_some()) else {
             continue;
         };
-        let Some(mut state) = facts.at_entry(b) else { continue };
+        let Some(mut state) = facts.at_entry(b).cloned() else { continue };
         for (at, s) in block.statements[..=last].iter().enumerate() {
             if let Some(goals) = range_goals(&s.kind, facts) {
                 f((b, at), goals, &state);
@@ -112,41 +120,56 @@ fn for_each_range(
 
 fn has_range(body: &MirBody, which: fn(Option<Why>) -> bool) -> bool {
     let mut all = body.blocks.iter().flat_map(|b| &b.statements);
-    all.any(|s| unchecked(&mut s.kind.clone()).is_some_and(|why| which(*why)))
+    all.any(|s| why_unchecked(&s.kind).is_some_and(which))
 }
 
-/// Calls `f` for each step of a projection that is an index, with what holds there and where it
-/// is: a block and a statement in it.
+/// Calls `f` for each step of a projection in the blocks that are `wanted` that is an index, with
+/// what holds there and where it is: a block and a statement in it.
 pub(super) fn for_each_index(
     body: &MirBody,
     facts: &Facts<'_>,
+    wanted: &dyn Fn(usize) -> bool,
     f: &mut dyn FnMut((usize, usize), &Place, usize, &State),
 ) {
-    for (b, block) in body.blocks.iter().enumerate() {
-        let Some(mut state) = facts.at_entry(b) else { continue };
+    let is_index = |e: &PlaceElem| matches!(e, PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..));
+    for (b, block) in body.blocks.iter().enumerate().filter(|(b, _)| wanted(*b)) {
+        let mut found = false;
+        block.terminator.iter().for_each(|t| t.kind.each_place(&mut |p| found |= p.projection.iter().any(is_index)));
+        // Nothing after the last index matters.
+        let last = if found {
+            block.statements.len()
+        } else {
+            let last = block.statements.iter().rposition(|s| {
+                s.kind.each_place(&mut |p| found |= p.projection.iter().any(is_index));
+                found
+            });
+            let Some(last) = last else { continue };
+            last + 1
+        };
+        let Some(mut state) = facts.at_entry(b).cloned() else { continue };
         let mut visit = |at: usize, p: &Place, state: &State| {
             for i in 0..p.projection.len() {
-                if matches!(p.projection[i], PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..)) {
+                if is_index(&p.projection[i]) {
                     f((b, at), p, i, state);
                 }
             }
         };
-        for (at, s) in block.statements.iter().enumerate() {
+        for (at, s) in block.statements[..last].iter().enumerate() {
             let first = match &s.kind {
                 StatementKind::Assign(_, Rvalue::BinaryOp { lhs: Operand::Copy(p) | Operand::Move(p), .. }) => Some(p),
                 _ => None,
             };
-            s.kind.clone().for_each_place(&mut |p| {
+            s.kind.each_place(&mut |p| {
                 visit(at, p, &state);
                 // The left side is checked before the right side is read.
-                if Some(&*p) == first {
+                if first.is_some_and(|first| std::ptr::eq(first, p)) {
                     facts.passed(b, p, &mut state);
                 }
             });
             facts.statement(b, &s.kind, &mut state);
         }
         if let Some(t) = &block.terminator {
-            t.kind.clone().for_each_place(&mut |p| visit(block.statements.len(), p, &state));
+            t.kind.each_place(&mut |p| visit(block.statements.len(), p, &state));
         }
     }
 }
@@ -192,21 +215,22 @@ impl Prover<'_> {
             source: Source::Constant,
         });
         // How often a fact takes the term away.
-        let times = |fact: &Fact| {
-            let (_, f) = fact.terms.iter().find(|(t, _)| t == term)?;
-            (f.signum() == sign && factor % f == 0).then_some(factor / f)
-        };
+        let times = |f: i64| (f.signum() == sign && factor % f == 0).then(|| factor / f);
         let most = self.facts.largest(term);
-        let known = self.state.facts().map(|(fact, source)| Step { times: 1, fact, source: source.clone() });
+        let known = self.state.about(term).filter_map(|(terms, max, source, f)| {
+            Some(Step { times: times(f)?, fact: Fact { terms: terms.clone(), max }, source: source.clone() })
+        });
         // What is left of the goal is no use unless it allows for the largest number.
         let largest = (sign > 0 && goal.max >= i128::from(*factor) * most).then(|| Step {
             times: 1,
             fact: Fact::new([(term.clone(), 1)], most),
             source: Source::Largest,
         });
-        let mut steps = constant.into_iter().chain(largest).chain(self.extra.iter().cloned()).chain(known);
-        let found = steps.find_map(|mut step| {
-            step.times = times(&step.fact)?;
+        let given = constant.into_iter().chain(largest).chain(self.extra.iter().cloned()).filter_map(|step| {
+            let (_, f) = step.fact.terms.iter().find(|(t, _)| t == term)?;
+            Some(Step { times: times(*f)?, ..step })
+        });
+        let found = given.chain(known).find_map(|step| {
             let mut rest = self.search(&goal.plus(-step.times, &step.fact), seen, fuel)?;
             rest.insert(0, step);
             Some(rest)
@@ -246,10 +270,10 @@ fn largest<'a>(
 
 fn has_index(body: &MirBody, which: fn(&PlaceElem) -> bool) -> bool {
     let mut found = false;
-    let mut visit = |p: &mut Place| found |= p.projection.iter().any(which);
+    let mut visit = |p: &Place| found |= p.projection.iter().any(which);
     for b in &body.blocks {
-        b.statements.iter().for_each(|s| s.kind.clone().for_each_place(&mut visit));
-        b.terminator.iter().for_each(|t| t.kind.clone().for_each_place(&mut visit));
+        b.statements.iter().for_each(|s| s.kind.each_place(&mut visit));
+        b.terminator.iter().for_each(|t| t.kind.each_place(&mut visit));
     }
     found
 }
@@ -285,7 +309,7 @@ fn for_each_call<'a>(
         let (Some(requires), TerminatorKind::Call { args, .. }) = (required(&t.kind, cx), &t.kind) else {
             continue;
         };
-        let Some(mut state) = facts.at_entry(b) else { continue };
+        let Some(mut state) = facts.at_entry(b).cloned() else { continue };
         block.statements.iter().for_each(|s| facts.statement(b, &s.kind, &mut state));
         for r in requires {
             f(b, t.span, r, r.facts.iter().map(|fact| facts.about(fact, args)).collect(), &state);
@@ -331,7 +355,7 @@ pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
     let mut proofs = Vec::new();
     {
         let views = views(body, &cfg, &facts);
-        for_each_index(body, &facts, &mut |at, place, i, state| {
+        for_each_index(body, &facts, &|_| true, &mut |at, place, i, state| {
             if !matches!(place.projection[i], PlaceElem::Index(_)) {
                 return;
             }
@@ -405,7 +429,7 @@ impl Seen {
 
     fn uses(&self, id: LocalId) -> bool {
         let mut used = whole_local(&self.index) == Some(id);
-        self.container.clone().for_each_local(&mut |l| used |= *l == id);
+        self.container.each_local(&mut |l| used |= l == id);
         used
     }
 
@@ -458,7 +482,7 @@ pub fn check(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
     let cfg = Cfg::new(body);
     let facts = Facts::new(body, &cfg, cx, false);
     let views = views(body, &cfg, &facts);
-    for_each_index(body, &facts, &mut |at, place, i, state| {
+    for_each_index(body, &facts, &|_| true, &mut |at, place, i, state| {
         let PlaceElem::IndexUnchecked(index, Why::Proof(id)) = place.projection[i] else {
             return;
         };
@@ -473,8 +497,7 @@ pub fn check(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
     });
     if has_ranges {
         for_each_range(body, &facts, &mut |(b, at), goals, state| {
-            let mut s = body.blocks[b].statements[at].kind.clone();
-            let Some(Some(Why::Proof(first))) = unchecked(&mut s).copied() else { return };
+            let Some(Some(Why::Proof(first))) = why_unchecked(&body.blocks[b].statements[at].kind) else { return };
             for (id, goal) in (first..).zip(goals) {
                 let error = match body.proofs.get(id) {
                     Some(proof) => wrong(proof, goal, &facts, state, &|_| false),
@@ -536,7 +559,7 @@ fn check_same_index(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
         };
         for s in &block.statements {
             let mut accesses = Vec::new();
-            s.kind.clone().for_each_place(&mut |p| find(p, &mut accesses));
+            s.kind.each_place(&mut |p| find(p, &mut accesses));
             match &s.kind {
                 StatementKind::Assign(_, Rvalue::SimdLoad { src: MirSliceBase::Place(p), idx, unchecked, len, .. })
                 | StatementKind::SimdStore { dst: p, idx, unchecked, len, .. } => {
@@ -561,7 +584,7 @@ fn check_same_index(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
         }
         if let Some(t) = &block.terminator {
             let mut accesses = Vec::new();
-            t.kind.clone().for_each_place(&mut |p| find(p, &mut accesses));
+            t.kind.each_place(&mut |p| find(p, &mut accesses));
             accesses.into_iter().for_each(|a| access(&mut seen, a));
         }
     }
