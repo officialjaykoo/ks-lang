@@ -3,12 +3,22 @@
 //! For each checked index, `drop_checks` looks for facts that add up to `index - len <= -1`, and
 //! records them as a `Proof`. `check` is the other side: it adds up the steps of every proof and
 //! makes sure that each of them holds at the access. It knows nothing about how they were found.
+//!
+//! What is always proven, and locked by `ksc/tests/proven_set.rs`: `a - b <= c`, where `a` and `b`
+//! are numbers, lengths or zero, if it follows by adding up facts of this same kind that hold at
+//! the access. They come from conditions, `assert`, `requires`, copies, `+` and `-` of a constant,
+//! lengths, ranges and counters of loops, and accesses that have passed. So this has `i < len`, the
+//! ends of a slice, and chains such as `i < a`, `a <= b`, `b <= len`. `Prover::chain` finds these
+//! completely, so neither the order of the facts nor unrelated code matters. The limits are
+//! `MAX_FACTS` at one point and `MAX_WORK` in one function (`facts.rs`), both far away from code
+//! that people write. Everything else, such as products and sums of several numbers, is looked for
+//! with a limited search and may be lost when other code changes.
 
 use ks_sema::{HirRequires, Ty, TyTables};
 use ks_syntax::{BinOp, Span};
 
 use super::cfg::Cfg;
-use super::facts::{at_most, container, times as multiply, whole_local, Change, Facts, State};
+use super::facts::{at_most, is_simple, container, times as multiply, whole_local, Change, Facts, State};
 use super::par::{look_around, starts, values, Around};
 use super::soa::type_after;
 use super::versioning::View;
@@ -189,11 +199,117 @@ impl Prover<'_> {
         self.prove_with(goal, PRODUCT_FUEL)
     }
 
+    /// The shortest way from one number to the other through facts of the kind `a - b <= c`, where
+    /// `a` or `b` may be zero. `goal` has to be of this kind too. This misses nothing that follows
+    /// from such facts alone, in whatever order they are and whatever others there are.
+    pub(super) fn chain(&self, goal: &Fact) -> Option<Vec<Step>> {
+        enum Edge<'e> {
+            Known(&'e Vec<(Term, i64)>, &'e Source),
+            Extra(&'e Step),
+            Constant,
+            NonNegative,
+            Largest,
+        }
+        /// The first number and the second one, zero for none.
+        fn ends(terms: &[(Term, i64)]) -> [Option<&Term>; 2] {
+            [1, -1].map(|sign| terms.iter().find(|(_, factor)| *factor == sign).map(|(t, _)| t))
+        }
+        if let Some((max, source)) = self.state.get(&goal.terms).filter(|(max, _)| *max <= goal.max) {
+            let fact = Fact { terms: goal.terms.clone(), max };
+            return Some(vec![Step { times: 1, fact, source: source.clone() }]);
+        }
+        let mut numbers: Vec<Option<&Term>> = vec![None];
+        let mut edges: Vec<(usize, usize, i128, Edge<'_>)> = Vec::new();
+        let place = |t: Option<&'_ Term>, numbers: &Vec<Option<&Term>>| numbers.iter().position(|u| *u == t);
+        let [from, to] = ends(&goal.terms);
+        let known = self.state.simple().map(|(terms, max, source)| (terms, max, Edge::Known(terms, source)));
+        let extra = self.extra.iter().filter(|s| is_simple(&s.fact.terms)).map(|s| (&s.fact.terms, s.fact.max, Edge::Extra(s)));
+        for t in [from, to] {
+            if place(t, &numbers).is_none() {
+                numbers.push(t);
+            }
+        }
+        for (terms, max, edge) in known.chain(extra) {
+            let [a, b] = ends(terms).map(|t| {
+                place(t, &numbers).unwrap_or_else(|| {
+                    numbers.push(t);
+                    numbers.len() - 1
+                })
+            });
+            edges.push((a, b, max, edge));
+        }
+        for (i, t) in numbers.iter().enumerate().filter_map(|(i, t)| Some((i, (*t)?))) {
+            if let Some(c) = t.as_local().and_then(|id| self.facts.locals.constant(id)) {
+                edges.extend([(i, 0, c, Edge::Constant), (0, i, -c, Edge::Constant)]);
+            }
+            if !t.is_signed() {
+                edges.push((0, i, 0, Edge::NonNegative));
+            }
+            if let Some(most) = self.facts.largest(t) {
+                edges.push((i, 0, most, Edge::Largest));
+            }
+        }
+        let (from, to) = (place(from, &numbers)?, place(to, &numbers)?);
+        // The number in `from` is at most the other one plus this, and the last edge on the way.
+        let mut least: Vec<Option<(i128, usize)>> = vec![None; numbers.len()];
+        least[from] = Some((0, usize::MAX));
+        for _ in 0..numbers.len() {
+            self.facts.spend(edges.len());
+            let mut changed = false;
+            for (e, (a, b, by, _)) in edges.iter().enumerate() {
+                let Some((so_far, _)) = least[*a] else { continue };
+                // Facts that cannot all be true, as on a way that never runs, lead in a circle.
+                let is_circle = || {
+                    let mut at = *a;
+                    while at != from && at != *b {
+                        at = edges[least[at].expect("a number on the way").1].0;
+                    }
+                    at == *b
+                };
+                if *b != from && least[*b].is_none_or(|(old, _)| so_far + by < old && !is_circle()) {
+                    least[*b] = Some((so_far + by, e));
+                    changed = true;
+                }
+            }
+            if !changed || least[to].is_some_and(|(sum, _)| sum <= goal.max) {
+                break;
+            }
+        }
+        least[to].filter(|(sum, _)| *sum <= goal.max)?;
+        let mut steps = Vec::new();
+        let mut at = to;
+        while at != from {
+            let (a, b, max, edge) = &edges[least[at]?.1];
+            let fact = || {
+                let side = |i: usize, sign: i64| numbers[i].map(|t| (t.clone(), sign));
+                Fact::new(side(*a, 1).into_iter().chain(side(*b, -1)), *max)
+            };
+            steps.push(match edge {
+                Edge::Known(terms, source) => Step { times: 1, fact: Fact { terms: (*terms).clone(), max: *max }, source: (*source).clone() },
+                Edge::Extra(step) => (*step).clone(),
+                Edge::Constant => Step { times: 1, fact: fact(), source: Source::Constant },
+                Edge::NonNegative => Step { times: 1, fact: fact(), source: Source::NonNegative },
+                Edge::Largest => Step { times: 1, fact: fact(), source: Source::Largest },
+            });
+            at = *a;
+        }
+        Some(steps)
+    }
+
     /// `prove`, with so much for the second try.
     fn prove_with(&self, goal: &Fact, fuel: usize) -> Option<Vec<Step>> {
+        if is_simple(&goal.terms) {
+            if let Some(steps) = self.chain(goal) {
+                return Some(steps);
+            }
+            // Nothing else can lead there.
+            if self.facts.roots.is_empty() && !self.state.has_others() && self.extra.iter().all(|s| is_simple(&s.fact.terms)) {
+                return None;
+            }
+        }
         // Temporary values come late, and lead to a product that the others are compared with.
         let again = || self.search(goal, true, &mut Vec::new(), &mut fuel.clone());
-        self.prove_once(goal).or_else(|| if self.facts.roots.is_empty() { None } else { again() })
+        self.look(goal).or_else(|| if self.facts.roots.is_empty() { None } else { again() })
     }
 
     /// `prove` for whether a sum wraps, which is asked for every sum.
@@ -203,6 +319,16 @@ impl Prover<'_> {
 
     /// `prove` with one try, for the many questions that come up on the way.
     pub(super) fn prove_once(&self, goal: &Fact) -> Option<Vec<Step>> {
+        if is_simple(&goal.terms) {
+            let chain = self.chain(goal);
+            if chain.is_some() || self.facts.roots.is_empty() && !self.state.has_others() {
+                return chain;
+            }
+        }
+        self.look(goal)
+    }
+
+    fn look(&self, goal: &Fact) -> Option<Vec<Step>> {
         self.search(goal, false, &mut Vec::new(), &mut FUEL.clone())
     }
 
@@ -223,10 +349,11 @@ impl Prover<'_> {
         let sign = factor.signum();
         let key = (term.clone(), sign);
         let too_large = goal.terms.iter().any(|(_, f)| f.abs() > MAX_FACTOR);
-        if seen.contains(&key) || *fuel == 0 || too_large {
+        if seen.contains(&key) || *fuel == 0 || too_large || self.facts.is_exhausted() {
             return None;
         }
         *fuel -= 1;
+        self.facts.spend(self.state.size());
         seen.push(key);
         let constant = term.as_local().and_then(|id| self.facts.locals.constant(id));
         let constant = constant.map(|c| Step {

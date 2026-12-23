@@ -9,6 +9,7 @@
 //! It starts from "everything is known" and takes facts away until nothing changes, so what is
 //! left holds on every path, whatever the shape of the graph.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -23,11 +24,30 @@ use crate::ir::*;
 
 type Terms = Vec<(Term, i64)>;
 
+/// What the analysis of one body may cost, about one for each fact that it looks at. The largest
+/// functions of the benches and examples need less than a tenth. With more, products are not
+/// followed, and with more again, nothing is known.
+const MAX_WORK: usize = 4_000_000;
+/// How many facts are kept at one point, and how many of them may be other than `is_simple`.
+const MAX_FACTS: usize = 512;
+const MAX_OTHERS: usize = 64;
+/// How many facts depend on a flag, not counting what its condition says itself.
+const MAX_WHEN: usize = 256;
+
+/// True for `a - b <= c`, `a <= c` and `-b <= c` about numbers that are not products. `Prover::chain`
+/// finds all that follows from these.
+pub(super) fn is_simple(terms: &[(Term, i64)]) -> bool {
+    let is_product = |t: &Term| matches!(t, Term::Product(..));
+    match terms {
+        [(t, 1 | -1)] => !is_product(t),
+        [(t, a), (u, b)] => a.abs() == 1 && a + b == 0 && !is_product(t) && !is_product(u),
+        _ => false,
+    }
+}
+
 /// More sums than this are not worth it when a variable changes.
 const MAX_SUMS: usize = 16;
 
-/// How many pairs of values the start of a loop is asked about.
-const MAX_PAIRS: usize = 256;
 /// Facts with more terms than this are not looked for where ways through the body meet.
 const MAX_MERGED_TERMS: usize = 3;
 /// Facts with larger factors are not kept: nothing indexes with them.
@@ -151,6 +171,29 @@ impl State {
         self.facts.get(&fact.terms).is_some_and(|(max, _)| *max <= fact.max)
     }
 
+    pub(super) fn get(&self, terms: &Terms) -> Option<(i128, &Source)> {
+        self.facts.get(terms).map(|(max, source)| (*max, source))
+    }
+
+    pub(super) fn simple(&self) -> impl Iterator<Item = (&Terms, i128, &Source)> {
+        self.facts.iter().filter(|(terms, _)| is_simple(terms)).map(|(terms, (max, source))| (terms, *max, source))
+    }
+
+    /// True if there are facts other than the simple ones.
+    pub(super) fn has_others(&self) -> bool {
+        self.facts.keys().any(|terms| !is_simple(terms))
+    }
+
+    pub(super) fn size(&self) -> usize {
+        1 + self.facts.len() + self.when.len()
+    }
+
+    /// Whether there is place for a fact about `terms`, which is not here yet. The others never take
+    /// it away from the simple ones.
+    fn has_room(&self, terms: &Terms) -> bool {
+        self.facts.len() < MAX_FACTS && (is_simple(terms) || self.facts.keys().filter(|t| !is_simple(t)).count() < MAX_OTHERS)
+    }
+
     /// The facts that mention `t`, with its factor in them.
     pub(super) fn about<'a>(&'a self, t: &'a Term) -> impl Iterator<Item = (&'a Terms, i128, &'a Source, i64)> + 'a {
         self.facts.iter().filter_map(move |(terms, (max, source))| {
@@ -165,7 +208,7 @@ impl State {
             return;
         }
         let old = self.facts.get(&fact.terms);
-        if old.is_none_or(|(max, _)| fact.max < *max) {
+        if old.map_or_else(|| self.has_room(&fact.terms), |(max, _)| fact.max < *max) {
             self.facts.insert(fact.terms, (fact.max, source));
         }
     }
@@ -246,7 +289,7 @@ impl State {
             let Some(product) = times(fact, by, roots, self) else { continue };
             let step = Step { times: 1, fact: product.clone(), source: Source::Times(by, Box::new(fact.clone())) };
             let key = (*flag, *value, product.terms);
-            if !key.2.is_empty() && self.when.get(&key).is_none_or(|(max, _)| product.max < *max) {
+            if !key.2.is_empty() && self.when.get(&key).map_or(self.when.len() < MAX_WHEN, |(max, _)| product.max < *max) {
                 self.when.insert(key, (product.max, Because::Known(Source::Sum([step].into()))));
             }
         }
@@ -307,7 +350,7 @@ impl State {
                 }
             }
             for (key, new) in conditional {
-                if self.when.get(&key).is_none_or(|old| new.0 < old.0) {
+                if self.when.get(&key).map_or(self.when.len() < MAX_WHEN, |old| new.0 < old.0) {
                     self.when.insert(key, new);
                 }
             }
@@ -412,7 +455,7 @@ impl State {
                 true
             });
             let always = out.facts.get(terms).map(|(max, _)| *max);
-            if holds && let Some(v) = weakest.filter(|v| always.is_none_or(|max| v.0 < max)) {
+            if holds && out.when.len() < MAX_WHEN && let Some(v) = weakest.filter(|v| always.is_none_or(|max| v.0 < max)) {
                 out.when.insert(key, v);
             }
         }
@@ -952,6 +995,15 @@ fn checked_places(rv: &Rvalue) -> Vec<&Place> {
 /// A local, a field or a length plus a number, or just a number.
 pub type Sum = (Option<Term>, i128);
 
+/// True if `body` has a product of two numbers that vary, or may have one in a quotient.
+fn multiplies(body: &MirBody) -> bool {
+    let varies = |op: &Operand| !matches!(op, Operand::Const(_));
+    body.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+        matches!(&s.kind, StatementKind::Assign(_, Rvalue::BinaryOp { op: BinOp::Mul | BinOp::Div, rhs, .. })
+            if varies(rhs) && matches!(rhs.ty(), Ty::Usize | Ty::U64))
+    })
+}
+
 /// `a - b <= by`
 pub fn at_most(a: &Sum, b: &Sum, by: i128) -> Fact {
     let terms = a.0.iter().map(|t| (t.clone(), 1)).chain(b.0.iter().map(|t| (t.clone(), -1)));
@@ -992,6 +1044,8 @@ pub struct Facts<'a> {
     entry: Arc<Vec<Option<Arc<State>>>>,
     /// What holds when the function starts.
     start: State,
+    /// What is left of `MAX_WORK`.
+    work: Cell<usize>,
 }
 
 impl<'a> Facts<'a> {
@@ -1011,6 +1065,8 @@ impl<'a> Facts<'a> {
             tracked: Vec::new(),
             entry: Arc::default(),
             start: State::default(),
+            // Checking what is known looks at each block once.
+            work: Cell::new(if trust { MAX_WORK } else { usize::MAX }),
         };
         facts.find_used(body);
         let mut assigned = vec![false; body.locals.len()];
@@ -1040,9 +1096,30 @@ impl<'a> Facts<'a> {
         }
         match &body.known {
             Some(known) if trust || facts.holds(body, cfg, known) => facts.entry = known.clone(),
-            _ => facts.solve(body, cfg),
+            _ => {
+                if !facts.solve(body, cfg) {
+                    facts.roots = Roots::default();
+                    facts.sums.clear();
+                    facts.start.facts.retain(|terms, _| is_simple(terms));
+                    facts.work.set(MAX_WORK);
+                    if !facts.solve(body, cfg) {
+                        let mut entry = vec![None; body.blocks.len()];
+                        cfg.order.iter().for_each(|&b| entry[b] = Some(Arc::default()));
+                        facts.entry = Arc::new(entry);
+                    }
+                }
+            }
         }
         facts
+    }
+
+    pub(super) fn spend(&self, work: usize) {
+        self.work.set(self.work.get().saturating_sub(work));
+    }
+
+    /// True if the body takes more than it may. Nothing more is proven then.
+    pub(super) fn is_exhausted(&self) -> bool {
+        self.work.get() == 0
     }
 
     /// Everything that is known at the start of the blocks, for `MirBody::known`.
@@ -1178,6 +1255,18 @@ impl<'a> Facts<'a> {
             outer(&state).into_iter().for_each(|id| state.forget(&Change::Local(id), &roots));
         }
         state.facts.retain(|terms, _| terms.iter().all(|(t, _)| t.roots().iter().all(|id| id.0 >= first)));
+        // A kernel that does not multiply needs a product only between a bound above and one below.
+        while !multiplies(kernel) {
+            let has_upper: BTreeSet<Term> =
+                state.facts.keys().flatten().filter(|(_, factor)| *factor > 0).map(|(t, _)| t.clone()).collect();
+            let old = state.facts.len();
+            state.facts.retain(|terms, _| {
+                !terms.iter().any(|(t, factor)| matches!(t, Term::Product(..)) && *factor < 0 && !has_upper.contains(t))
+            });
+            if state.facts.len() == old {
+                break;
+            }
+        }
         let mut out = State::default();
         for (terms, (max, _)) in state.facts {
             let own = terms.into_iter().map(|(mut t, factor)| {
@@ -1461,7 +1550,6 @@ impl<'a> Facts<'a> {
         }
         let mut seen = BTreeSet::new();
         pairs.retain(|(x, y)| x != y && seen.insert((x.clone(), y.clone())));
-        pairs.truncate(MAX_PAIRS);
         self.pairs = pairs;
     }
 
@@ -1720,6 +1808,7 @@ impl<'a> Facts<'a> {
             steps.min_by_key(|[a, b]| a.fact.max + b.fact.max).filter(|[a, b]| a.fact.max + b.fact.max < 0)
         };
         let mut found = Vec::new();
+        self.spend(self.pairs.len());
         for (x, y) in self.pairs.iter().filter(|(x, y)| lives(x) && lives(y)) {
             let Some(upper) = bound(x, 1) else { continue };
             let zero = || Step { times: 1, fact: Fact::new([(y.clone(), -1)], 0), source: Source::NonNegative };
@@ -1810,7 +1899,13 @@ impl<'a> Facts<'a> {
         }
         for state in states {
             let mut new = Vec::new();
-            for (terms, max) in said.iter().filter(|(terms, _)| !state.facts.contains_key(*terms)).take(MAX_SUMS) {
+            // The simple ones are all looked for, so that no other fact takes the place of one.
+            let mut others = 0;
+            for (terms, max) in said.iter().filter(|(terms, _)| !state.facts.contains_key(*terms)) {
+                others += usize::from(!is_simple(terms));
+                if others > MAX_SUMS && !is_simple(terms) {
+                    continue;
+                }
                 // Often it is only known to be less, or not more. The weakest first: most fail there.
                 // An upper bound is mostly there to show that a sum with it does not wrap.
                 let is_bound = matches!(terms.as_slice(), [(t, 1)] if !t.is_signed());
@@ -1887,7 +1982,8 @@ impl<'a> Facts<'a> {
         live
     }
 
-    fn solve(&mut self, body: &MirBody, cfg: &Cfg) {
+    /// Finds `entry`. False if that takes too much work.
+    fn solve(&mut self, body: &MirBody, cfg: &Cfg) -> bool {
         let live = self.live(body, cfg);
         let merged = self.merged(body, cfg, &live);
         let mut out: Vec<Vec<(usize, Arc<State>)>> = vec![Vec::new(); body.blocks.len()];
@@ -1922,6 +2018,9 @@ impl<'a> Facts<'a> {
         };
         // The first one that is left, so that a loop is done before the blocks after it.
         while let Some(&b) = cfg.order.iter().find(|&&b| todo[b]) {
+            if self.is_exhausted() {
+                return false;
+            }
             todo[b] = false;
             let new = entry(b, &out);
             let changed = match &mut at_entry[b] {
@@ -1953,6 +2052,7 @@ impl<'a> Facts<'a> {
             }
         }
         self.entry = Arc::new(at_entry);
+        !self.is_exhausted()
     }
 
     /// True if `entry` holds at the start of each block: it does in the first one, and if it does
@@ -1990,8 +2090,10 @@ impl<'a> Facts<'a> {
     ) -> Vec<(usize, Arc<State>)> {
         let mut state = entry.clone();
         for s in &body.blocks[b].statements {
+            self.spend(state.size());
             self.statement(b, &s.kind, &mut state);
         }
+        self.spend(state.size());
         let Some(t) = &body.blocks[b].terminator else {
             return Vec::new();
         };
