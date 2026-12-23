@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use ks_sema::{
     Builtin, CastKind, HirClosure, HirEnum, HirExternFn, HirMultiversion,
     HirReferenceCheck, HirStruct, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
@@ -36,6 +38,8 @@ pub struct MirModule {
     pub reference_checks: Vec<HirReferenceCheck>,
     /// `@multiversion(...)` functions.
     pub multiversion_fns: Vec<HirMultiversion>,
+    /// The functions that return the length of the list they are given.
+    pub len_fns: HashSet<usize>,
 }
 
 impl MirModule {
@@ -146,6 +150,10 @@ pub struct MirBody {
     /// Lists whose buffers stay apart: an element access in one never touches the buffer of
     /// another, at any two points of the body. Empty or at least two.
     pub exclusive_lists: Vec<ExclusiveList>,
+    /// Why the accesses with `Why::Proof` are in bounds.
+    pub proofs: Vec<Proof>,
+    /// The loop nests that check their largest indices before they start.
+    pub nests: Vec<Nest>,
 }
 
 impl MirBody {
@@ -201,6 +209,15 @@ impl Place {
             ty,
         }
     }
+
+    pub fn for_each_local(&mut self, f: &mut impl FnMut(&mut LocalId)) {
+        f(&mut self.local);
+        for e in &mut self.projection {
+            if let PlaceElem::Index(i) | PlaceElem::IndexUnchecked(i, _) = e {
+                f(i);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,7 +225,8 @@ pub enum PlaceElem {
     Field(usize),
     TupleIndex(usize),
     Index(LocalId),
-    IndexUnchecked(LocalId),
+    /// An index that is not checked, for this reason.
+    IndexUnchecked(LocalId, Why),
     /// After the index of an `@soa` list: the element of the array of this field. Without it, the
     /// index is not a place, which `passes::soa` makes sure of.
     SoaField(usize),
@@ -345,7 +363,8 @@ pub enum Rvalue {
     SimdLoad {
         src: MirSliceBase,
         idx: Operand,
-        unchecked: bool,
+        /// Not checked, for this reason.
+        unchecked: Option<Why>,
         elem: Ty,
         len: usize,
         /// The address is a multiple of this many bytes, and no more is known.
@@ -385,7 +404,8 @@ pub enum StatementKind {
         vec: Operand,
         dst: Place,
         idx: Operand,
-        unchecked: bool,
+        /// Not checked, for this reason.
+        unchecked: Option<Why>,
         elem: Ty,
         len: usize,
         /// The address is a multiple of this many bytes, and no more is known.
@@ -505,6 +525,131 @@ pub enum TerminatorKind {
     Abort,
 }
 
+/// Why an access has no bounds check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// It follows from known facts: an index into `MirBody::proofs`.
+    Proof(usize),
+    /// An access before it, in the same block, is to the same index of the same container.
+    SameIndex,
+    /// The program says so, in an `unsafe` block.
+    Unsafe,
+}
+
+/// A number that facts are about.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Term {
+    /// The value of a `usize` local.
+    Local(LocalId),
+    Len(Container),
+}
+
+/// A list or slice with a length that can be followed: a local, or a field inside of one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Container {
+    pub local: LocalId,
+    pub fields: Vec<usize>,
+}
+
+/// A linear inequality over the integers: the sum of `factor * term` is at most `max`. The terms
+/// are sorted, and no factor is zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fact {
+    pub terms: Vec<(Term, i64)>,
+    pub max: i128,
+}
+
+impl Fact {
+    pub fn new(terms: impl IntoIterator<Item = (Term, i64)>, max: i128) -> Self {
+        Self { terms: Vec::new(), max }.plus(1, &Fact { terms: terms.into_iter().collect(), max: 0 })
+    }
+
+    /// The sum of `self` and `times * other`.
+    pub fn plus(&self, times: i64, other: &Fact) -> Self {
+        let mut terms = self.terms.clone();
+        for (t, factor) in &other.terms {
+            match terms.binary_search_by(|(have, _)| have.cmp(t)) {
+                Ok(i) => {
+                    terms[i].1 += times * factor;
+                    if terms[i].1 == 0 {
+                        terms.remove(i);
+                    }
+                }
+                Err(i) => terms.insert(i, (t.clone(), times * factor)),
+            }
+        }
+        Self { terms, max: self.max + i128::from(times) * other.max }
+    }
+}
+
+/// Where a fact comes from. A prover that learns facts in another way adds a variant here; the
+/// proofs and their check stay as they are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// The condition at the end of this block went the way that leads to the access.
+    Branch(BasicBlockId),
+    /// The `assert` at the end of this block passed.
+    Assert(BasicBlockId),
+    /// A value or a length was assigned in this block.
+    Assign(BasicBlockId),
+    /// The local is this constant wherever it is used.
+    Constant,
+    /// No `usize` is below zero.
+    NonNegative,
+    /// The index never gets smaller as the loops of this nest go on, and this is its last value.
+    Nest(usize),
+    /// Added up from these, before a variable in them changed.
+    Sum(Vec<Step>),
+}
+
+/// `times * fact`, one line of a proof. `times` is positive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub times: i64,
+    pub fact: Fact,
+    pub source: Source,
+}
+
+/// The steps add up to `goal`, or to more than it says. Each fact holds at the access.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proof {
+    /// `index - len <= -1`
+    pub goal: Fact,
+    pub steps: Vec<Step>,
+}
+
+/// An index that grows with every variable in it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum IndexExpr {
+    Const(u64),
+    /// A local that does not change in the nest.
+    Fixed(LocalId),
+    LoopVar(LocalId),
+    Add(Box<IndexExpr>, Box<IndexExpr>),
+    Mul(Box<IndexExpr>, Box<IndexExpr>),
+}
+
+/// A copy of a loop nest that only runs if its largest indices are in bounds.
+#[derive(Debug, Clone)]
+pub struct Nest {
+    /// The nest is what this block dominates.
+    pub entry: BasicBlockId,
+    /// From the outermost to the innermost.
+    pub loops: Vec<NestLoop>,
+    /// Index expressions, and the locals that hold their value in the last round of every loop.
+    pub largest: Vec<(IndexExpr, LocalId)>,
+}
+
+/// `for var in ..end`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NestLoop {
+    pub header: BasicBlockId,
+    /// The first block of the body.
+    pub body: BasicBlockId,
+    pub var: LocalId,
+    pub end: LocalId,
+}
+
 /// The alignment that every element of an array, slice or list of `elem` has.
 pub fn simd_elem_align(elem: &Ty) -> u32 {
     elem.int_bits().map_or(1, |bits| bits / 8).max(match elem {
@@ -566,6 +711,47 @@ impl StatementKind {
     }
 }
 
+fn operand_place(op: &mut Operand, f: &mut impl FnMut(&mut Place)) {
+    if let Operand::Copy(p) | Operand::Move(p) = op {
+        f(p);
+    }
+}
+
+impl StatementKind {
+    /// All places, in the order they are evaluated.
+    pub fn for_each_place(&mut self, f: &mut impl FnMut(&mut Place)) {
+        if let StatementKind::Assign(
+            _,
+            Rvalue::Ref { place, .. }
+            | Rvalue::Discriminant(place)
+            | Rvalue::ContainerLen(place)
+            | Rvalue::Slice { base: MirSliceBase::Place(place), .. }
+            | Rvalue::SimdLoad { src: MirSliceBase::Place(place), .. },
+        ) = self
+        {
+            f(place);
+        }
+        self.for_each_operand(&mut |op| operand_place(op, f));
+        match self {
+            StatementKind::Assign(p, _)
+            | StatementKind::BindBorrow { place: p, .. }
+            | StatementKind::SimdStore { dst: p, .. }
+            | StatementKind::SetDiscriminant { place: p, .. } => f(p),
+            StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => {}
+        }
+    }
+
+    pub fn for_each_local(&mut self, f: &mut impl FnMut(&mut LocalId)) {
+        self.for_each_place(&mut |p| p.for_each_local(f));
+        if let StatementKind::BindBorrow { local, .. }
+        | StatementKind::StorageLive(local)
+        | StatementKind::StorageDead(local) = self
+        {
+            f(local);
+        }
+    }
+}
+
 impl MirCallee {
     pub fn for_each_operand(&mut self, f: &mut impl FnMut(&mut Operand)) {
         match self {
@@ -592,6 +778,56 @@ impl MirCallee {
 }
 
 impl TerminatorKind {
+    /// All places, in the order they are evaluated.
+    pub fn for_each_place(&mut self, f: &mut impl FnMut(&mut Place)) {
+        if let TerminatorKind::Call {
+            callee: MirCallee::RcAccess { rc: MirRcTarget::Place(p), .. } | MirCallee::ScopeSpawn { scope: p, .. },
+            ..
+        } = self
+        {
+            f(p);
+        }
+        match self {
+            TerminatorKind::Call { callee, args, destination, .. } => {
+                callee.for_each_operand(&mut |op| operand_place(op, f));
+                for a in args {
+                    match a {
+                        MirArg::Operand(op) => operand_place(op, f),
+                        MirArg::Inout(p) => f(p),
+                    }
+                }
+                destination.iter_mut().for_each(f);
+            }
+            TerminatorKind::Drop { place, .. } => f(place),
+            TerminatorKind::SwitchInt { discr, .. } => operand_place(discr, f),
+            _ => {}
+        }
+    }
+
+    pub fn for_each_target(&mut self, f: &mut impl FnMut(&mut BasicBlockId)) {
+        match self {
+            TerminatorKind::Goto { target } | TerminatorKind::Drop { target, .. } => f(target),
+            TerminatorKind::SwitchInt { targets, otherwise, cold_targets, .. } => {
+                targets.iter_mut().map(|(_, t)| t).for_each(&mut *f);
+                f(otherwise);
+                cold_targets.iter_mut().for_each(f);
+            }
+            TerminatorKind::Call { target, .. } => target.iter_mut().for_each(f),
+            TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Abort => {}
+        }
+    }
+
+    pub fn successors(&self) -> Vec<BasicBlockId> {
+        match self {
+            TerminatorKind::Goto { target } | TerminatorKind::Drop { target, .. } => vec![*target],
+            TerminatorKind::SwitchInt { targets, otherwise, .. } => {
+                targets.iter().map(|(_, t)| *t).chain([*otherwise]).collect()
+            }
+            TerminatorKind::Call { target, .. } => target.iter().copied().collect(),
+            TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Abort => Vec::new(),
+        }
+    }
+
     /// The operands, in the order they are evaluated.
     pub fn for_each_operand(&mut self, f: &mut impl FnMut(&mut Operand)) {
         match self {

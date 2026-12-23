@@ -1,1217 +1,342 @@
-//! Guaranteed compile-time bounds-check elimination (SPEC §7).
+//! Drops bounds checks that known facts make unnecessary (SPEC §7).
 //!
-//! Tracks sound, locally-proven upper bounds on `usize` variables and container lengths
-//! during HIR -> MIR lowering so proven-in-bounds `Array`, `List` (AoS & `@soa`), `Slice`, and
-//! `SliceMut` indexing emits `PlaceElem::IndexUnchecked` and never emits `icmp ult` / `llvm.trap`.
-//!
-//! Safety-first invariant: a check is dropped **only** when a proof holds on every path
-//! reaching the index and neither the index variable nor the container's length can have
-//! been modified since the proof was established.
+//! For each checked index, `drop_checks` looks for facts that add up to `index - len <= -1`, and
+//! records them as a `Proof`. `check` is the other side: it adds up the steps of every proof and
+//! makes sure that each of them holds at the access. It knows nothing about how they were found.
 
-use std::collections::{HashMap, HashSet};
+use ks_sema::Ty;
 
-use ks_sema::access::{
-    block_access_list, expr_access_list, AccessCx, AccessKind, AccessOp, Base, CaptureSource, Path,
-    Step, Val,
-};
-use ks_sema::{
-    in_order, Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirLocal, HirModule, HirPlace,
-    HirPlaceKind, HirStmt, Ty,
-};
-use ks_syntax::{BinOp, ParamConv, UnaryOp};
+use super::cfg::Cfg;
+use super::facts::{container, whole_local, Change, Facts, State};
+use super::soa::type_after;
+use super::versioning::View;
+use super::Cx;
+use crate::ir::*;
 
-/// Maximum HIR node count (statements + expressions) in an outermost `for` loop nest
-/// eligible for RyuJIT-style loop cloning, capping code growth from fast + slow copies.
-pub(crate) const MAX_VERSION_BODY_NODES: usize = 128;
+/// How many facts are tried for one index.
+const FUEL: usize = 200;
 
-/// Recursion depth cap for symbolic index expressions in loop-nest versioning.
-const MAX_INDEX_EXPR_DEPTH: usize = 12;
-
-#[inline]
-fn expr_ptr_key(expr: &HirExpr) -> usize {
-    expr as *const HirExpr as usize
-}
-
-/// Canonical identity of a container place whose length can be tracked across statements.
-/// Indexed places (`matrix[r]`) are intentionally excluded (`None`) so dynamic inner
-/// containers always keep their checks.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum ContainerKey {
-    Local(usize),
-    Field(Box<ContainerKey>, usize),
-}
-
-/// Monotone non-decreasing unsigned (`usize`) index expression over loop-nest variables
-/// and loop-invariant `usize` locals/constants.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum IndexExpr {
-    Const(u64),
-    InvariantLocal(usize),
-    LoopVar(usize),
-    Add(Box<IndexExpr>, Box<IndexExpr>),
-    Mul(Box<IndexExpr>, Box<IndexExpr>),
-}
-
-impl IndexExpr {
-    pub(crate) fn collect_loop_vars(&self, out: &mut HashSet<usize>) {
-        match self {
-            Self::Const(_) | Self::InvariantLocal(_) => {}
-            Self::LoopVar(v) => {
-                out.insert(*v);
-            }
-            Self::Add(l, r) | Self::Mul(l, r) => {
-                l.collect_loop_vars(out);
-                r.collect_loop_vars(out);
-            }
-        }
+/// `index < len`, for step `i` of the projection of `place`, and the container if it is not an
+/// array. `None` if the index or the length cannot be followed.
+pub(super) fn goal(
+    place: &Place,
+    i: usize,
+    body: &MirBody,
+    facts: &Facts<'_>,
+    cx: Cx<'_>,
+) -> Option<(LocalId, Fact, Option<Container>)> {
+    let (PlaceElem::Index(index) | PlaceElem::IndexUnchecked(index, _)) = place.projection[i] else {
+        return None;
+    };
+    if !facts.locals.is_usize(index) || facts.locals.is_shared(index) {
+        return None;
     }
-}
-
-/// Upper bound (`end`) of an inner counted `usize` loop inside a versioned nest.
-#[derive(Debug, Clone)]
-pub(crate) struct NestLoopBound {
-    pub(crate) var_local: usize,
-    pub(crate) end_expr: IndexExpr,
-}
-
-/// Deduplicated container guard hoisted before the outermost loop of a nest.
-pub(crate) struct VersionedGuard<'a> {
-    pub(crate) base_place: &'a HirPlace,
-    pub(crate) max_index: IndexExpr,
-    /// Exact `(container, expr_ptr)` index sites inside the nest covered by this guard.
-    pub(crate) covered_exprs: Vec<(ContainerKey, usize)>,
-}
-
-/// Complete loop-nest versioning plan rooted at an outermost counted `usize` `for` loop.
-pub(crate) struct NestVersionPlan<'a> {
-    pub(crate) root_var: usize,
-    /// Inner counted `usize` loops referenced by `guards`, in outer-to-inner order.
-    pub(crate) inner_loops: Vec<NestLoopBound>,
-    pub(crate) guards: Vec<VersionedGuard<'a>>,
-}
-
-impl ContainerKey {
-    pub(crate) fn from_place(place: &HirPlace) -> Option<Self> {
-        match &place.kind {
-            HirPlaceKind::Local(id) => Some(Self::Local(*id)),
-            HirPlaceKind::Field { base, field_idx } => {
-                Some(Self::Field(Box::new(Self::from_place(base)?), *field_idx))
-            }
-            HirPlaceKind::TupleIndex { .. }
-            | HirPlaceKind::Index { .. }
-            | HirPlaceKind::DerefCapture(_)
-            | HirPlaceKind::Call { .. } => None,
-        }
-    }
-
-    pub(crate) fn has_prefix(&self, prefix: &ContainerKey) -> bool {
-        if self == prefix {
-            return true;
-        }
-        match self {
-            Self::Field(base, _) => base.has_prefix(prefix),
-            Self::Local(_) => false,
-        }
-    }
-
-    pub(crate) fn root_local(&self) -> usize {
-        match self {
-            Self::Local(id) => *id,
-            Self::Field(base, _) => base.root_local(),
-        }
-    }
-}
-
-/// The function a bounds proof is about.
-#[derive(Clone, Copy)]
-pub(crate) struct BodyCx<'a> {
-    pub(crate) hir: &'a HirModule,
-    pub(crate) locals: &'a [HirLocal],
-}
-
-impl BodyCx<'_> {
-    pub(crate) fn block_changes(self, block: &HirBlock) -> Changes {
-        self.changes(|cx| block_access_list(cx, self.locals, block))
-    }
-
-    pub(crate) fn expr_changes(self, expr: &HirExpr) -> Changes {
-        self.changes(|cx| expr_access_list(cx, self.locals, expr))
-    }
-
-    fn changes(self, list: impl FnOnce(&AccessCx<'_>) -> Vec<AccessOp>) -> Changes {
-        // Only changes matter here, so what decides how views are lent can stay coarse.
-        let ops = list(&AccessCx {
-            enums: &self.hir.enums,
-            is_copy: &|t| !t.is_aggregate(),
-            param_conv: &|_, _| ParamConv::Let,
-            is_exclusive: &|_| false,
-            is_direct: &|_| false,
-            is_std: &|_| false,
-            clears: &|_| false,
-            reads_len: &|_| false,
-        });
-        let mut changes = Changes::default();
-        changes.collect(&ops);
-        changes
-    }
-}
-
-/// What a block or expression may change, read from its access list.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct Changes {
-    /// Locals that get a new value, including locals declared inside.
-    locals: HashSet<usize>,
-    /// The part of `locals` that is written after its declaration.
-    assigned: HashSet<usize>,
-    /// Containers that may be replaced or resized.
-    containers: HashSet<ContainerKey>,
-    /// Locals that a closure may change through a `&` capture, and pointers into them.
-    ref_captured: HashSet<usize>,
-    /// The locals that a pointer value points into.
-    pointers: HashMap<Val, Vec<usize>>,
-}
-
-impl Changes {
-    pub(crate) fn merge(&mut self, other: Changes) {
-        self.locals.extend(other.locals);
-        self.assigned.extend(other.assigned);
-        self.containers.extend(other.containers);
-        self.ref_captured.extend(other.ref_captured);
-    }
-
-    fn is_empty(&self) -> bool {
-        self.locals.is_empty() && self.containers.is_empty()
-    }
-
-    fn may_resize(&self, key: &ContainerKey) -> bool {
-        self.locals.contains(&key.root_local())
-            || self.containers.iter().any(|r| key.has_prefix(r) || r.has_prefix(key))
-    }
-
-    fn collect(&mut self, ops: &[AccessOp]) {
-        for op in ops {
-            match op {
-                AccessOp::Access { kind, path, .. } if *kind != AccessKind::Read => {
-                    self.change(path);
+    let term = (Term::Local(index), 1);
+    match type_after(place, i, &body.locals, cx.tables)? {
+        Ty::Array { len, .. } => Some((index, Fact::new([term], *len as i128 - 1), None)),
+        ty => {
+            let has_len = match ty {
+                Ty::Slice(_) | Ty::SliceMut(_) => true,
+                Ty::Struct(id) => {
+                    let s = &cx.tables.structs[*id];
+                    s.lang == Some(ks_sema::LangItem::List) || s.soa_elem.is_some()
                 }
-                AccessOp::Borrow { path: Path { base: Base::Local(id), .. }, out, .. } => {
-                    self.pointers.insert(*out, vec![*id]);
-                }
-                AccessOp::Derive { out, from, .. } => {
-                    let into: Vec<usize> =
-                        from.iter().filter_map(|v| self.pointers.get(v)).flatten().copied().collect();
-                    if !into.is_empty() {
-                        self.pointers.entry(*out).or_default().extend(into);
-                    }
-                }
-                AccessOp::Bind { local, val, by_ref } => {
-                    self.locals.insert(*local);
-                    let into = self.pointers.get(val).into_iter().flatten();
-                    if *by_ref && into.into_iter().any(|id| self.ref_captured.contains(id)) {
-                        self.ref_captured.insert(*local);
-                    }
-                }
-                AccessOp::Closure { captures, .. } => {
-                    for c in captures {
-                        if let CaptureSource::Ref { path, mutable: true } = c
-                            && let Base::Local(id) = path.base
-                        {
-                            self.ref_captured.insert(id);
-                            self.change(&Path { base: path.base, steps: Vec::new() });
-                        }
-                    }
-                }
-                AccessOp::Call { args, .. } | AccessOp::ParFor { captures: args, .. } => {
-                    args.iter().filter_map(|a| a.place.as_ref()).for_each(|p| self.change(p));
-                }
-                AccessOp::Branch(arms) => arms.iter().for_each(|a| self.collect(a)),
-                AccessOp::Loop(body) => self.collect(body),
-                _ => {}
-            }
-        }
-    }
-
-    /// `path` is written. Writing an element changes no length that is tracked.
-    fn change(&mut self, path: &Path) {
-        let Base::Local(id) = path.base else {
-            return;
-        };
-        if path.steps.iter().any(|s| matches!(s, Step::Index(_))) {
-            return;
-        }
-        if path.steps.is_empty() {
-            self.locals.insert(id);
-            self.assigned.insert(id);
-        }
-        let mut key = ContainerKey::Local(id);
-        for step in &path.steps {
-            // Other steps are not tracked, so whatever is tracked around them counts as changed.
-            let Step::Field(f) = step else {
-                break;
+                _ => false,
             };
-            key = ContainerKey::Field(Box::new(key), *f);
+            let c = container(place.local, &place.projection[..i]).filter(|_| has_len)?;
+            if facts.locals.is_shared(c.local) {
+                return None;
+            }
+            Some((index, Fact::new([term, (Term::Len(c.clone()), -1)], -1), Some(c)))
         }
-        self.containers.insert(key);
     }
 }
 
-fn place_contains_index(place: &HirPlace) -> bool {
-    match &place.kind {
-        HirPlaceKind::Index { .. } => true,
-        HirPlaceKind::Field { base, .. }
-        | HirPlaceKind::TupleIndex { base, .. }
-        | HirPlaceKind::DerefCapture(base) => place_contains_index(base),
-        HirPlaceKind::Local(_) | HirPlaceKind::Call { .. } => false,
-    }
-}
-
-/// Flow-sensitive set of proven bounds at the current lowering point.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct BoundsEnv {
-    const_lt: HashMap<usize, u64>,
-    const_le: HashMap<usize, u64>,
-    len_lt: HashSet<(usize, ContainerKey)>,
-    len_le: HashSet<(usize, ContainerKey)>,
-    versioned_exprs: HashSet<(ContainerKey, usize)>,
-    /// Locals that a closure may change through a `&` capture. The closure can be stored, passed
-    /// on or boxed, so any later call may run it: nothing is ever recorded about them.
-    untracked: HashSet<usize>,
-}
-
-impl BoundsEnv {
-    pub(crate) fn for_fn_body(cx: BodyCx<'_>, body: &HirBlock) -> Self {
-        Self {
-            untracked: cx.block_changes(body).ref_captured,
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn add_versioned_expr(&mut self, container: ContainerKey, expr_ptr: usize) {
-        self.versioned_exprs.insert((container, expr_ptr));
-    }
-
-    pub(crate) fn add_const_lt(&mut self, local_id: usize, bound: u64) {
-        if self.untracked.contains(&local_id) {
-            return;
-        }
-        self.const_lt
-            .entry(local_id)
-            .and_modify(|cur| {
-                if bound < *cur {
-                    *cur = bound;
-                }
-            })
-            .or_insert(bound);
-    }
-
-    pub(crate) fn add_const_le(&mut self, local_id: usize, bound: u64) {
-        if self.untracked.contains(&local_id) {
-            return;
-        }
-        self.const_le
-            .entry(local_id)
-            .and_modify(|cur| {
-                if bound < *cur {
-                    *cur = bound;
-                }
-            })
-            .or_insert(bound);
-    }
-
-    pub(crate) fn add_len_lt(&mut self, local_id: usize, container: ContainerKey) {
-        if self.untracked.contains(&local_id) || self.untracked.contains(&container.root_local()) {
-            return;
-        }
-        self.len_lt.insert((local_id, container.clone()));
-        self.len_le.insert((local_id, container));
-    }
-
-    pub(crate) fn add_len_le(&mut self, local_id: usize, container: ContainerKey) {
-        if self.untracked.contains(&local_id) || self.untracked.contains(&container.root_local()) {
-            return;
-        }
-        self.len_le.insert((local_id, container));
-    }
-
-    pub(crate) fn invalidate_local(&mut self, local_id: usize) {
-        self.const_lt.remove(&local_id);
-        self.const_le.remove(&local_id);
-        self.len_lt
-            .retain(|(v, c)| *v != local_id && c.root_local() != local_id);
-        self.len_le
-            .retain(|(v, c)| *v != local_id && c.root_local() != local_id);
-        self.versioned_exprs
-            .retain(|(c, _)| c.root_local() != local_id);
-    }
-
-    pub(crate) fn invalidate_container(&mut self, key: &ContainerKey) {
-        self.len_lt
-            .retain(|(_, c)| !c.has_prefix(key) && !key.has_prefix(c));
-        self.len_le
-            .retain(|(_, c)| !c.has_prefix(key) && !key.has_prefix(c));
-        self.versioned_exprs
-            .retain(|(c, _)| !c.has_prefix(key) && !key.has_prefix(c));
-    }
-
-    pub(crate) fn apply_changes(&mut self, changes: &Changes) {
-        for &id in &changes.locals {
-            self.invalidate_local(id);
-        }
-        for c in &changes.containers {
-            self.invalidate_container(c);
-        }
-    }
-
-    pub(crate) fn invalidate_place_mutation(&mut self, place: &HirPlace) {
-        if place_contains_index(place) {
-            return;
-        }
-        if let HirPlaceKind::Local(id) = place.kind {
-            self.invalidate_local(id);
-        } else if let Some(ckey) = ContainerKey::from_place(place) {
-            self.invalidate_container(&ckey);
-        }
-    }
-
-    pub(crate) fn record_let_binding(
-        &mut self,
-        local_id: usize,
-        value: &HirExpr,
-        cx: BodyCx<'_>,
-    ) {
-        self.invalidate_local(local_id);
-        if value.ty != Ty::Usize {
-            return;
-        }
-        if let Some(ckey) = extract_container_len(value, cx.hir) {
-            self.add_len_le(local_id, ckey);
-            return;
-        }
-        match &value.kind {
-            HirExprKind::UsizeLit(k) => {
-                self.add_const_le(local_id, *k);
-                if let Some(next) = k.checked_add(1) {
-                    self.add_const_lt(local_id, next);
+/// Calls `f` for each step of a projection that is an index, with what holds there and where it
+/// is: a block and a statement in it.
+pub(super) fn for_each_index(
+    body: &MirBody,
+    facts: &Facts<'_>,
+    f: &mut dyn FnMut((usize, usize), &Place, usize, &State),
+) {
+    for (b, block) in body.blocks.iter().enumerate() {
+        let Some(mut state) = facts.at_entry(b) else { continue };
+        let mut visit = |at: usize, p: &Place, state: &State| {
+            for i in 0..p.projection.len() {
+                if matches!(p.projection[i], PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..)) {
+                    f((b, at), p, i, state);
                 }
             }
-            HirExprKind::Place(HirPlace {
-                kind: HirPlaceKind::Local(src_id),
-                ..
-            }) => {
-                if let Some(&b) = self.const_lt.get(src_id) {
-                    self.add_const_lt(local_id, b);
-                }
-                if let Some(&b) = self.const_le.get(src_id) {
-                    self.add_const_le(local_id, b);
-                }
-                let lt_cs: Vec<ContainerKey> = self
-                    .len_lt
-                    .iter()
-                    .filter(|(v, _)| *v == *src_id)
-                    .map(|(_, c)| c.clone())
-                    .collect();
-                for c in lt_cs {
-                    self.add_len_lt(local_id, c);
-                }
-                let le_cs: Vec<ContainerKey> = self
-                    .len_le
-                    .iter()
-                    .filter(|(v, _)| *v == *src_id)
-                    .map(|(_, c)| c.clone())
-                    .collect();
-                for c in le_cs {
-                    self.add_len_le(local_id, c);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    pub(crate) fn record_for_bound(
-        &mut self,
-        var_local: usize,
-        start: &HirExpr,
-        end: &HirExpr,
-        body_changes: &Changes,
-        cx: BodyCx<'_>,
-    ) {
-        let start_nonneg =
-            start.ty == Ty::Usize || matches!(start.kind, HirExprKind::IntLit(n) if n >= 0);
-        if !start_nonneg {
-            return;
-        }
-        match &end.kind {
-            HirExprKind::UsizeLit(n) => {
-                self.add_const_lt(var_local, *n);
-            }
-            HirExprKind::IntLit(n) if *n >= 0 => {
-                self.add_const_lt(var_local, *n as u64);
-            }
-            _ => {}
-        }
-        if let Some(ckey) = extract_container_len(end, cx.hir)
-            && !body_changes.may_resize(&ckey)
-        {
-            self.add_len_lt(var_local, ckey);
-        }
-        if let Some(b_id) = extract_usize_local(end) {
-            if let Some(&n) = self.const_le.get(&b_id) {
-                self.add_const_lt(var_local, n);
-            }
-            if let Some(&n) = self.const_lt.get(&b_id) {
-                self.add_const_lt(var_local, n);
-            }
-            let bounded_cs: Vec<ContainerKey> = self
-                .len_le
-                .iter()
-                .filter(|(v, c)| *v == b_id && !body_changes.may_resize(c))
-                .map(|(_, c)| c.clone())
-                .collect();
-            for c in bounded_cs {
-                self.add_len_lt(var_local, c);
-            }
-        }
-    }
-
-    pub(crate) fn apply_cond_facts(&mut self, cond: &HirExpr, truth: bool, cx: BodyCx<'_>) {
-        match &cond.kind {
-            HirExprKind::Unary {
-                op: UnaryOp::Not,
-                expr,
-            } => self.apply_cond_facts(expr, !truth, cx),
-            HirExprKind::Binary {
-                op: BinOp::And,
-                lhs,
-                rhs,
-            } if truth => {
-                self.apply_cond_facts(lhs, true, cx);
-                self.apply_changes(&cx.expr_changes(rhs));
-                self.apply_cond_facts(rhs, true, cx);
-            }
-            HirExprKind::Binary {
-                op: BinOp::Or,
-                lhs,
-                rhs,
-            } if !truth => {
-                self.apply_cond_facts(lhs, false, cx);
-                self.apply_changes(&cx.expr_changes(rhs));
-                self.apply_cond_facts(rhs, false, cx);
-            }
-            HirExprKind::Binary { op, lhs, rhs } => {
-                if !cx.expr_changes(rhs).is_empty() {
-                    return;
-                }
-                let effective_op = if truth {
-                    *op
-                } else {
-                    match op {
-                        BinOp::Lt => BinOp::Ge,
-                        BinOp::Le => BinOp::Gt,
-                        BinOp::Gt => BinOp::Le,
-                        BinOp::Ge => BinOp::Lt,
-                        BinOp::Eq => BinOp::Ne,
-                        BinOp::Ne => BinOp::Eq,
-                        _ => return,
-                    }
-                };
-                match effective_op {
-                    BinOp::Lt => self.record_lt_fact(lhs, rhs, cx),
-                    BinOp::Le => self.record_le_fact(lhs, rhs, cx),
-                    BinOp::Gt => self.record_lt_fact(rhs, lhs, cx),
-                    BinOp::Ge => self.record_le_fact(rhs, lhs, cx),
-                    BinOp::Eq => {
-                        self.record_le_fact(lhs, rhs, cx);
-                        self.record_le_fact(rhs, lhs, cx);
-                    }
-                    _ => {}
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn record_lt_fact(&mut self, lhs: &HirExpr, rhs: &HirExpr, cx: BodyCx<'_>) {
-        let Some(lhs_id) = extract_usize_local(lhs) else {
-            return;
         };
-        if let Some(n) = extract_usize_const(rhs) {
-            self.add_const_lt(lhs_id, n);
+        for (at, s) in block.statements.iter().enumerate() {
+            s.kind.clone().for_each_place(&mut |p| visit(at, p, &state));
+            facts.statement(b, &s.kind, &mut state);
         }
-        if let Some(ckey) = extract_container_len(rhs, cx.hir) {
-            self.add_len_lt(lhs_id, ckey);
-        }
-        if let Some(rhs_id) = extract_usize_local(rhs) {
-            if let Some(&n) = self.const_le.get(&rhs_id) {
-                self.add_const_lt(lhs_id, n);
-            }
-            if let Some(&n) = self.const_lt.get(&rhs_id) {
-                self.add_const_lt(lhs_id, n);
-            }
-            let cs: Vec<ContainerKey> = self
-                .len_le
-                .iter()
-                .filter(|(v, _)| *v == rhs_id)
-                .map(|(_, c)| c.clone())
-                .collect();
-            for c in cs {
-                self.add_len_lt(lhs_id, c);
-            }
+        if let Some(t) = &block.terminator {
+            t.kind.clone().for_each_place(&mut |p| visit(block.statements.len(), p, &state));
         }
     }
+}
 
-    fn record_le_fact(&mut self, lhs: &HirExpr, rhs: &HirExpr, cx: BodyCx<'_>) {
-        let Some(lhs_id) = extract_usize_local(lhs) else {
-            return;
+pub(super) struct Prover<'a> {
+    pub(super) facts: &'a Facts<'a>,
+    pub(super) state: &'a State,
+    /// Facts about this access alone.
+    pub(super) extra: Vec<Step>,
+}
+
+impl Prover<'_> {
+    pub(super) fn prove(&self, goal: &Fact) -> Option<Vec<Step>> {
+        self.search(goal, &mut Vec::new(), &mut FUEL.clone())
+    }
+
+    /// Steps that add up to `goal`. Takes one term after the other, and uses a fact that has it.
+    fn search(&self, goal: &Fact, seen: &mut Vec<(Term, i64)>, fuel: &mut usize) -> Option<Vec<Step>> {
+        if goal.max >= 0 && goal.terms.iter().all(|(_, factor)| *factor < 0) {
+            let below_zero = |(t, factor): &(Term, i64)| Step {
+                times: -factor,
+                fact: Fact::new([(t.clone(), -1)], 0),
+                source: Source::NonNegative,
+            };
+            return Some(goal.terms.iter().map(below_zero).collect());
+        }
+        let (term, factor) = goal.terms.iter().find(|(_, factor)| *factor > 0).or(goal.terms.first())?;
+        let sign = factor.signum();
+        let key = (term.clone(), sign);
+        if seen.contains(&key) || *fuel == 0 {
+            return None;
+        }
+        *fuel -= 1;
+        seen.push(key);
+        let constant = match term {
+            Term::Local(id) => self.facts.locals.constant(*id),
+            Term::Len(_) => None,
         };
-        if let Some(n) = extract_usize_const(rhs) {
-            self.add_const_le(lhs_id, n);
-        }
-        if let Some(ckey) = extract_container_len(rhs, cx.hir) {
-            self.add_len_le(lhs_id, ckey);
-        }
-        if let Some(rhs_id) = extract_usize_local(rhs) {
-            if let Some(&n) = self.const_le.get(&rhs_id) {
-                self.add_const_le(lhs_id, n);
+        let constant = constant.map(|c| Step {
+            times: 1,
+            fact: Fact::new([(term.clone(), sign)], i128::from(sign) * c),
+            source: Source::Constant,
+        });
+        let has = |fact: &Fact| fact.terms.iter().any(|(t, f)| t == term && *f == sign);
+        let known = self.state.facts().map(|(fact, source)| Step { times: 1, fact, source: source.clone() });
+        let mut steps = constant.into_iter().chain(self.extra.iter().cloned()).chain(known);
+        let found = steps.find_map(|mut step| {
+            if !has(&step.fact) {
+                return None;
             }
-            if let Some(&n) = self.const_lt.get(&rhs_id) {
-                self.add_const_lt(lhs_id, n);
-            }
-            let cs: Vec<ContainerKey> = self
-                .len_le
-                .iter()
-                .filter(|(v, _)| *v == rhs_id)
-                .map(|(_, c)| c.clone())
-                .collect();
-            for c in cs {
-                self.add_len_le(lhs_id, c);
-            }
-        }
-    }
-
-    pub(crate) fn is_array_index_proven(
-        &self,
-        base: &HirPlace,
-        index: &HirExpr,
-        len: usize,
-    ) -> bool {
-        let len64 = len as u64;
-        if let Some(k) = extract_usize_const(index) {
-            return k < len64;
-        }
-        if let Some(id) = extract_usize_local(index) {
-            if self.const_lt.get(&id).is_some_and(|&b| b <= len64) {
-                return true;
-            }
-            if self.const_le.get(&id).is_some_and(|&b| b < len64) {
-                return true;
-            }
-            if let Some(ckey) = ContainerKey::from_place(base)
-                && self.len_lt.contains(&(id, ckey))
-            {
-                return true;
-            }
-        }
-        false
-    }
-
-    pub(crate) fn is_container_index_proven(&self, base: &HirPlace, index: &HirExpr) -> bool {
-        let Some(ckey) = ContainerKey::from_place(base) else {
-            return false;
-        };
-        if !self.versioned_exprs.is_empty()
-            && self
-                .versioned_exprs
-                .contains(&(ckey.clone(), expr_ptr_key(index)))
-        {
-            return true;
-        }
-        if let Some(id) = extract_usize_local(index)
-            && self.len_lt.contains(&(id, ckey))
-        {
-            return true;
-        }
-        false
+            step.times = factor.abs();
+            let mut rest = self.search(&goal.plus(-step.times, &step.fact), seen, fuel)?;
+            rest.insert(0, step);
+            Some(rest)
+        });
+        seen.pop();
+        found
     }
 }
 
-fn extract_usize_local(expr: &HirExpr) -> Option<usize> {
-    if expr.ty != Ty::Usize {
-        return None;
-    }
-    match &expr.kind {
-        HirExprKind::Place(HirPlace {
-            kind: HirPlaceKind::Local(id),
-            ..
-        }) => Some(*id),
-        _ => None,
-    }
-}
-
-fn extract_usize_const(expr: &HirExpr) -> Option<u64> {
-    match &expr.kind {
-        HirExprKind::UsizeLit(k) => Some(*k),
-        HirExprKind::IntLit(k) if *k >= 0 => Some(*k as u64),
-        _ => None,
-    }
-}
-
-pub(crate) fn extract_container_len(expr: &HirExpr, hir: &HirModule) -> Option<ContainerKey> {
-    let HirExprKind::Call { callee, args } = &expr.kind else {
-        return None;
+/// The nests of `body`, as `View`s of their blocks.
+fn views<'a>(body: &'a MirBody, cfg: &'a Cfg, facts: &'a Facts<'a>) -> Vec<View<'a>> {
+    let view = |n: &Nest| {
+        let entry = n.entry.0 as usize;
+        let blocks = (0..body.blocks.len()).filter(|&b| cfg.dominates(entry, b)).collect();
+        View::new(body, cfg, &facts.locals, blocks, n.loops.clone())
     };
-    if args.len() != 1 {
-        return None;
-    }
-    let is_len_call = match callee {
-        HirCallee::Builtin(Builtin::SliceLen(_) | Builtin::SliceMutLen(_)) => true,
-        HirCallee::Fn(fid) => hir.len_fns.contains(fid),
-        _ => false,
-    };
-    if !is_len_call {
-        return None;
-    }
-    match &args[0] {
-        HirArg::Value(HirExpr {
-            kind: HirExprKind::Place(p),
-            ..
+    body.nests.iter().map(view).collect()
+}
+
+/// The facts that nest guards give about `index`: it is at most the largest value.
+fn largest<'a>(
+    body: &'a MirBody,
+    views: &'a [View<'_>],
+    index: LocalId,
+    at: (usize, usize),
+) -> impl Iterator<Item = (Fact, Source)> + 'a {
+    let in_nest = views.iter().enumerate().filter(move |(_, v)| v.blocks.contains(&at.0));
+    in_nest.flat_map(move |(n, view)| {
+        let expr = view.local(index, at);
+        let same = body.nests[n].largest.iter().filter(move |(e, _)| expr.as_ref() == Some(e));
+        same.map(move |(_, m)| {
+            let fact = Fact::new([(Term::Local(index), 1), (Term::Local(*m), -1)], 0);
+            (fact, Source::Nest(n))
         })
-        | HirArg::Inout(p) => ContainerKey::from_place(p),
-        _ => None,
-    }
-}
-
-fn is_versionable_container_ty(ty: &Ty, hir: &HirModule) -> bool {
-    match ty {
-        Ty::Slice(_) | Ty::SliceMut(_) => true,
-        Ty::Struct(sid) => hir.is_list(*sid),
-        _ => false,
-    }
-}
-
-fn parse_index_expr(
-    expr: &HirExpr,
-    active_loop_vars: &HashSet<usize>,
-    root_changes: &Changes,
-    let_aliases: &HashMap<usize, IndexExpr>,
-    depth: usize,
-) -> Option<IndexExpr> {
-    if depth > MAX_INDEX_EXPR_DEPTH || expr.ty != Ty::Usize {
-        return None;
-    }
-    if let Some(c) = extract_usize_const(expr) {
-        return Some(IndexExpr::Const(c));
-    }
-    if let Some(id) = extract_usize_local(expr) {
-        if active_loop_vars.contains(&id) {
-            return Some(IndexExpr::LoopVar(id));
-        }
-        if let Some(aliased) = let_aliases.get(&id) {
-            return Some(aliased.clone());
-        }
-        if !root_changes.locals.contains(&id) {
-            return Some(IndexExpr::InvariantLocal(id));
-        }
-        return None;
-    }
-    match &expr.kind {
-        HirExprKind::Binary {
-            op: BinOp::Add,
-            lhs,
-            rhs,
-        } => {
-            let l = parse_index_expr(lhs, active_loop_vars, root_changes, let_aliases, depth + 1)?;
-            let r = parse_index_expr(rhs, active_loop_vars, root_changes, let_aliases, depth + 1)?;
-            match (l, r) {
-                (IndexExpr::Const(0), other) | (other, IndexExpr::Const(0)) => Some(other),
-                (IndexExpr::Const(a), IndexExpr::Const(b)) => {
-                    a.checked_add(b).map(IndexExpr::Const)
-                }
-                (l, r) => Some(IndexExpr::Add(Box::new(l), Box::new(r))),
-            }
-        }
-        HirExprKind::Binary {
-            op: BinOp::Mul,
-            lhs,
-            rhs,
-        } => {
-            let l = parse_index_expr(lhs, active_loop_vars, root_changes, let_aliases, depth + 1)?;
-            let r = parse_index_expr(rhs, active_loop_vars, root_changes, let_aliases, depth + 1)?;
-            match (l, r) {
-                (IndexExpr::Const(0), _) | (_, IndexExpr::Const(0)) => Some(IndexExpr::Const(0)),
-                (IndexExpr::Const(1), other) | (other, IndexExpr::Const(1)) => Some(other),
-                (IndexExpr::Const(a), IndexExpr::Const(b)) => {
-                    a.checked_mul(b).map(IndexExpr::Const)
-                }
-                (l, r) => Some(IndexExpr::Mul(Box::new(l), Box::new(r))),
-            }
-        }
-        _ => None,
-    }
-}
-
-struct NestCollector<'a, 'b> {
-    root_changes: &'b Changes,
-    cx: BodyCx<'b>,
-    active_loop_vars: HashSet<usize>,
-    inner_loops: Vec<NestLoopBound>,
-    seen_inner_vars: HashSet<usize>,
-    guard_index: HashMap<(ContainerKey, IndexExpr), usize>,
-    guards: Vec<VersionedGuard<'a>>,
-}
-
-impl<'a, 'b> NestCollector<'a, 'b> {
-    fn visit_place(
-        &mut self,
-        place: &'a HirPlace,
-        env: &BoundsEnv,
-        let_aliases: &HashMap<usize, IndexExpr>,
-    ) {
-        match &place.kind {
-            HirPlaceKind::Local(_) => {}
-            HirPlaceKind::Call { call, .. } => self.visit_expr(call, env, let_aliases),
-            HirPlaceKind::Field { base, .. }
-            | HirPlaceKind::TupleIndex { base, .. }
-            | HirPlaceKind::DerefCapture(base) => {
-                self.visit_place(base, env, let_aliases);
-            }
-            HirPlaceKind::Index { base, index } => {
-                self.visit_place(base, env, let_aliases);
-                self.visit_expr(index, env, let_aliases);
-                if is_versionable_container_ty(&base.ty, self.cx.hir)
-                    && !env.is_container_index_proven(base, index)
-                    && let Some(ckey) = ContainerKey::from_place(base)
-                    && !self.root_changes.may_resize(&ckey)
-                    && let Some(idx_expr) = parse_index_expr(
-                        index,
-                        &self.active_loop_vars,
-                        self.root_changes,
-                        let_aliases,
-                        0,
-                    )
-                {
-                    let key = (ckey.clone(), idx_expr.clone());
-                    let site = (ckey.clone(), expr_ptr_key(index));
-                    if let Some(&gi) = self.guard_index.get(&key) {
-                        self.guards[gi].covered_exprs.push(site);
-                    } else {
-                        let gi = self.guards.len();
-                        self.guard_index.insert(key, gi);
-                        self.guards.push(VersionedGuard {
-                            base_place: base,
-                            max_index: idx_expr,
-                            covered_exprs: vec![site],
-                        });
-                    }
-                }
-            }
-        }
-    }
-
-    fn visit_block(
-        &mut self,
-        block: &'a HirBlock,
-        parent_env: &BoundsEnv,
-        parent_aliases: &HashMap<usize, IndexExpr>,
-    ) {
-        let mut env = parent_env.clone();
-        let mut let_aliases = parent_aliases.clone();
-        for stmt in &block.stmts {
-            match stmt {
-                HirStmt::Let { local_id, value } => {
-                    self.visit_expr(value, &env, &let_aliases);
-                    if value.ty == Ty::Usize
-                        && !self.root_changes.assigned.contains(local_id)
-                        && let Some(parsed) = parse_index_expr(
-                            value,
-                            &self.active_loop_vars,
-                            self.root_changes,
-                            &let_aliases,
-                            0,
-                        )
-                    {
-                        let_aliases.insert(*local_id, parsed);
-                    } else {
-                        let_aliases.remove(local_id);
-                    }
-                    env.record_let_binding(*local_id, value, self.cx);
-                }
-                HirStmt::Hold { .. } => {}
-                HirStmt::BindBorrow { local_id, place } => {
-                    self.visit_place(place, &env, &let_aliases);
-                    let_aliases.remove(local_id);
-                    env.invalidate_local(*local_id);
-                }
-                HirStmt::Assign { target, value, .. } => {
-                    self.visit_place(target, &env, &let_aliases);
-                    self.visit_expr(value, &env, &let_aliases);
-                    env.invalidate_place_mutation(target);
-                }
-                HirStmt::Expr(e) => {
-                    self.visit_expr(e, &env, &let_aliases);
-                }
-                HirStmt::Defer(b) | HirStmt::ErrDefer(b) => {
-                    self.visit_block(b, &env, &let_aliases);
-                }
-                HirStmt::For {
-                    var_local,
-                    start,
-                    end,
-                    body,
-                } => {
-                    self.visit_expr(start, &env, &let_aliases);
-                    self.visit_expr(end, &env, &let_aliases);
-                    let inner = self.cx.block_changes(body);
-                    if start.ty == Ty::Usize
-                        && !self.seen_inner_vars.contains(var_local)
-                        && !self.active_loop_vars.contains(var_local)
-                        && !inner.locals.contains(var_local)
-                        && !env.untracked.contains(var_local)
-                        && let Some(end_expr) = parse_index_expr(
-                            end,
-                            &self.active_loop_vars,
-                            self.root_changes,
-                            &let_aliases,
-                            0,
-                        )
-                    {
-                        self.seen_inner_vars.insert(*var_local);
-                        self.inner_loops.push(NestLoopBound {
-                            var_local: *var_local,
-                            end_expr,
-                        });
-                        let mut inner_env = env.clone();
-                        inner_env.apply_changes(&inner);
-                        inner_env.record_for_bound(*var_local, start, end, &inner, self.cx);
-                        self.active_loop_vars.insert(*var_local);
-                        self.visit_block(body, &inner_env, &let_aliases);
-                        self.active_loop_vars.remove(var_local);
-                    }
-                    env.apply_changes(&inner);
-                    env.invalidate_local(*var_local);
-                }
-                HirStmt::While { cond, body } => {
-                    env.apply_changes(&self.cx.block_changes(body));
-                    env.apply_changes(&self.cx.expr_changes(cond));
-                }
-                HirStmt::Loop { body, .. } => {
-                    env.apply_changes(&self.cx.block_changes(body));
-                }
-            }
-        }
-        if let Some(tail) = &block.tail {
-            self.visit_expr(tail, &env, &let_aliases);
-        }
-    }
-
-    fn visit_expr(
-        &mut self,
-        expr: &'a HirExpr,
-        env: &BoundsEnv,
-        let_aliases: &HashMap<usize, IndexExpr>,
-    ) {
-        match &expr.kind {
-            HirExprKind::IntLit(_)
-            | HirExprKind::U8Lit(_)
-            | HirExprKind::UsizeLit(_)
-            | HirExprKind::IntVal(_)
-            | HirExprKind::FloatLit(_)
-            | HirExprKind::BoolLit(_)
-            | HirExprKind::CharLit(_)
-            | HirExprKind::StrLit(_)
-            | HirExprKind::UnitLit
-            | HirExprKind::FnItemLit(_)
-            | HirExprKind::CFnPtr(_)
-            | HirExprKind::MoveLocal(_)
-            | HirExprKind::AddrOfLocal(_)
-            | HirExprKind::Break { .. }
-            | HirExprKind::Continue { .. } => {}
-            HirExprKind::Place(p) | HirExprKind::MoveField(p) | HirExprKind::AddrOf(p) => {
-                self.visit_place(p, env, let_aliases);
-            }
-            HirExprKind::ClosureLit { fields, .. }
-            | HirExprKind::ArrayLit(fields)
-            | HirExprKind::TupleLit(fields) => {
-                for f in fields {
-                    self.visit_expr(f, env, let_aliases);
-                }
-            }
-            HirExprKind::StructLit { fields, order, .. }
-            | HirExprKind::EnumLit { fields, order, .. } => {
-                for (_, f) in in_order(fields, order) {
-                    self.visit_expr(f, env, let_aliases);
-                }
-            }
-            HirExprKind::BoxClosure { closure_expr, .. }
-            | HirExprKind::ThreadSpawn { closure_expr, .. } => {
-                self.visit_expr(closure_expr, env, let_aliases);
-            }
-            HirExprKind::CallBoxedFn { callee, args } => {
-                self.visit_expr(callee, env, let_aliases);
-                for a in args {
-                    self.visit_expr(a, env, let_aliases);
-                }
-            }
-            HirExprKind::ScopeSpawn {
-                scope_expr,
-                closure_expr,
-                ..
-            } => {
-                self.visit_expr(scope_expr, env, let_aliases);
-                self.visit_expr(closure_expr, env, let_aliases);
-            }
-            HirExprKind::TaskGroupSpawn {
-                group_expr,
-                closure_expr,
-                ..
-            } => {
-                self.visit_expr(group_expr, env, let_aliases);
-                self.visit_expr(closure_expr, env, let_aliases);
-            }
-            HirExprKind::MutElemAccess {
-                elem_expr,
-                closure_expr,
-                ..
-            } => {
-                self.visit_expr(elem_expr, env, let_aliases);
-                self.visit_expr(closure_expr, env, let_aliases);
-            }
-            HirExprKind::RcAccess {
-                rc_expr,
-                closure_expr,
-                ..
-            } => {
-                self.visit_expr(rc_expr, env, let_aliases);
-                self.visit_expr(closure_expr, env, let_aliases);
-            }
-            HirExprKind::AddrAccess {
-                addr_expr,
-                closure_expr,
-                ..
-            } => {
-                self.visit_expr(addr_expr, env, let_aliases);
-                self.visit_expr(closure_expr, env, let_aliases);
-            }
-            HirExprKind::ParFor { .. } | HirExprKind::VectorFor { .. } => {}
-            HirExprKind::Slice { base, start, end } => {
-                self.visit_expr(base, env, let_aliases);
-                if let Some(s) = start {
-                    self.visit_expr(s, env, let_aliases);
-                }
-                if let Some(e) = end {
-                    self.visit_expr(e, env, let_aliases);
-                }
-            }
-            HirExprKind::TupleIndex { base, .. }
-            | HirExprKind::Try { expr: base, .. }
-            | HirExprKind::ArrayFilled { value: base, .. }
-            | HirExprKind::Cast { expr: base, .. }
-            | HirExprKind::TryCast { expr: base, .. }
-            | HirExprKind::Unary { expr: base, .. } => {
-                self.visit_expr(base, env, let_aliases);
-            }
-            HirExprKind::Call { args, .. } => {
-                for arg in args {
-                    match arg {
-                        HirArg::Value(e) => self.visit_expr(e, env, let_aliases),
-                        HirArg::Inout(p) => self.visit_place(p, env, let_aliases),
-                    }
-                }
-            }
-            HirExprKind::Binary { lhs, rhs, .. } => {
-                self.visit_expr(lhs, env, let_aliases);
-                self.visit_expr(rhs, env, let_aliases);
-            }
-            HirExprKind::If {
-                cond,
-                then_block,
-                else_branch,
-            } => {
-                self.visit_expr(cond, env, let_aliases);
-                let mut then_env = env.clone();
-                then_env.apply_cond_facts(cond, true, self.cx);
-                self.visit_block(then_block, &then_env, let_aliases);
-                if let Some(eb) = else_branch {
-                    let mut else_env = env.clone();
-                    else_env.apply_cond_facts(cond, false, self.cx);
-                    self.visit_expr(eb, &else_env, let_aliases);
-                }
-            }
-            HirExprKind::Match { scrutinee, arms } => {
-                self.visit_expr(scrutinee, env, let_aliases);
-                for arm in arms {
-                    self.visit_expr(&arm.body, env, let_aliases);
-                }
-            }
-            HirExprKind::Block(b) | HirExprKind::Relaxed(b) => {
-                self.visit_block(b, env, let_aliases);
-            }
-            HirExprKind::Return { value: opt, .. } => {
-                if let Some(e) = opt {
-                    self.visit_expr(e, env, let_aliases);
-                }
-            }
-            HirExprKind::SimdOp { args, .. } => {
-                for a in args {
-                    self.visit_expr(a, env, let_aliases);
-                }
-            }
-            HirExprKind::SimdLoad { src, idx, .. } => {
-                self.visit_expr(src, env, let_aliases);
-                self.visit_expr(idx, env, let_aliases);
-            }
-            HirExprKind::SimdStore {
-                vec, dst_place, idx, ..
-            } => {
-                self.visit_expr(vec, env, let_aliases);
-                self.visit_place(dst_place, env, let_aliases);
-                self.visit_expr(idx, env, let_aliases);
-            }
-        }
-    }
-}
-
-pub(crate) fn collect_nest_version_plan<'a>(
-    body: &'a HirBlock,
-    root_var: usize,
-    root_env: &BoundsEnv,
-    root_changes: &Changes,
-    cx: BodyCx<'_>,
-) -> Option<NestVersionPlan<'a>> {
-    // Locals a closure may mutate are never invariant, whether or not the nest names them.
-    let mut root_changes = root_changes.clone();
-    root_changes.locals.extend(&root_env.untracked);
-    root_changes.assigned.extend(&root_env.untracked);
-    let root_changes = &root_changes;
-    if root_changes.locals.contains(&root_var) {
-        return None;
-    }
-    let mut active_loop_vars = HashSet::new();
-    active_loop_vars.insert(root_var);
-    let mut collector = NestCollector {
-        root_changes,
-        cx,
-        active_loop_vars,
-        inner_loops: Vec::new(),
-        seen_inner_vars: HashSet::new(),
-        guard_index: HashMap::new(),
-        guards: Vec::new(),
-    };
-    let empty_aliases = HashMap::new();
-    collector.visit_block(body, root_env, &empty_aliases);
-    if collector.guards.is_empty() {
-        return None;
-    }
-
-    let mut needed_vars = HashSet::new();
-    for g in &collector.guards {
-        g.max_index.collect_loop_vars(&mut needed_vars);
-    }
-    for lb in collector.inner_loops.iter().rev() {
-        if needed_vars.contains(&lb.var_local) {
-            lb.end_expr.collect_loop_vars(&mut needed_vars);
-        }
-    }
-    let inner_loops: Vec<NestLoopBound> = collector
-        .inner_loops
-        .into_iter()
-        .filter(|lb| needed_vars.contains(&lb.var_local))
-        .collect();
-
-    Some(NestVersionPlan {
-        root_var,
-        inner_loops,
-        guards: collector.guards,
     })
 }
 
-pub(crate) fn count_block_nodes(block: &HirBlock) -> usize {
-    let mut n = 0usize;
-    for stmt in &block.stmts {
-        n += 1;
-        match stmt {
-            HirStmt::Let { value, .. } | HirStmt::Expr(value) => n += count_expr_nodes(value),
-            // Generates no code.
-            HirStmt::Hold { .. } => n -= 1,
-            HirStmt::BindBorrow { place, .. } => n += count_place_nodes(place),
-            HirStmt::Assign { target, value, .. } => {
-                n += count_place_nodes(target) + count_expr_nodes(value);
-            }
-            HirStmt::Defer(b) | HirStmt::ErrDefer(b) => n += count_block_nodes(b),
-            HirStmt::For {
-                start, end, body, ..
-            } => {
-                n += count_expr_nodes(start) + count_expr_nodes(end) + count_block_nodes(body);
-            }
-            HirStmt::While { cond, body } => n += count_expr_nodes(cond) + count_block_nodes(body),
-            HirStmt::Loop { body, .. } => n += count_block_nodes(body),
-        }
+fn has_index(body: &MirBody, which: fn(&PlaceElem) -> bool) -> bool {
+    let mut found = false;
+    let mut visit = |p: &mut Place| found |= p.projection.iter().any(which);
+    for b in &body.blocks {
+        b.statements.iter().for_each(|s| s.kind.clone().for_each_place(&mut visit));
+        b.terminator.iter().for_each(|t| t.kind.clone().for_each_place(&mut visit));
     }
-    if let Some(tail) = &block.tail {
-        n += count_expr_nodes(tail);
-    }
-    n
+    found
 }
 
-fn count_place_nodes(place: &HirPlace) -> usize {
-    match &place.kind {
-        HirPlaceKind::Local(_) => 1,
-        HirPlaceKind::Call { call, .. } => 1 + count_expr_nodes(call),
-        HirPlaceKind::Field { base, .. }
-        | HirPlaceKind::TupleIndex { base, .. }
-        | HirPlaceKind::DerefCapture(base) => 1 + count_place_nodes(base),
-        HirPlaceKind::Index { base, index } => {
-            1 + count_place_nodes(base) + count_expr_nodes(index)
+/// Drops the checks that facts prove, and records the proofs.
+pub fn drop_checks(body: &mut MirBody, cx: Cx<'_>) {
+    if !has_index(body, |e| matches!(e, PlaceElem::Index(_))) {
+        return;
+    }
+    let cfg = Cfg::new(body);
+    let facts = Facts::new(body, &cfg, cx);
+    // One entry for each checked index that can run, in the order of `for_each_index`.
+    let mut proofs = Vec::new();
+    {
+        let views = views(body, &cfg, &facts);
+        for_each_index(body, &facts, &mut |at, place, i, state| {
+            if !matches!(place.projection[i], PlaceElem::Index(_)) {
+                return;
+            }
+            proofs.push(goal(place, i, body, &facts, cx).and_then(|(index, goal, _)| {
+                let extra = largest(body, &views, index, at);
+                let extra = extra.map(|(fact, source)| Step { times: 1, fact, source }).collect();
+                let steps = Prover { facts: &facts, state, extra }.prove(&goal)?;
+                Some(Proof { goal, steps })
+            }));
+        });
+    }
+    let mut proofs = proofs.into_iter();
+    for (b, block) in body.blocks.iter_mut().enumerate() {
+        if facts.at_entry(b).is_none() {
+            continue;
         }
+        let mut visit = |p: &mut Place| {
+            for e in &mut p.projection {
+                if let PlaceElem::Index(i) = *e
+                    && let Some(proof) = proofs.next().expect("the same places")
+                {
+                    *e = PlaceElem::IndexUnchecked(i, Why::Proof(body.proofs.len()));
+                    body.proofs.push(proof);
+                }
+            }
+        };
+        block.statements.iter_mut().for_each(|s| s.kind.for_each_place(&mut visit));
+        block.terminator.iter_mut().for_each(|t| t.kind.for_each_place(&mut visit));
     }
 }
 
-fn count_expr_nodes(expr: &HirExpr) -> usize {
-    1 + match &expr.kind {
-        HirExprKind::Place(p) => count_place_nodes(p),
-        HirExprKind::Binary { lhs, rhs, .. } => count_expr_nodes(lhs) + count_expr_nodes(rhs),
-        HirExprKind::Unary { expr: e, .. }
-        | HirExprKind::Cast { expr: e, .. }
-        | HirExprKind::TryCast { expr: e, .. }
-        | HirExprKind::Try { expr: e, .. }
-        | HirExprKind::TupleIndex { base: e, .. }
-        | HirExprKind::ArrayFilled { value: e, .. } => count_expr_nodes(e),
-        HirExprKind::Call { args, .. } => args
-            .iter()
-            .map(|a| match a {
-                HirArg::Value(e) => count_expr_nodes(e),
-                HirArg::Inout(p) => count_place_nodes(p),
-            })
-            .sum(),
-        HirExprKind::If {
-            cond,
-            then_block,
-            else_branch,
-        } => {
-            count_expr_nodes(cond)
-                + count_block_nodes(then_block)
-                + else_branch.as_deref().map_or(0, count_expr_nodes)
-        }
-        HirExprKind::Match { scrutinee, arms } => {
-            count_expr_nodes(scrutinee)
-                + arms.iter().map(|a| count_expr_nodes(&a.body)).sum::<usize>()
-        }
-        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => count_block_nodes(b),
-        HirExprKind::ClosureLit { fields, .. }
-        | HirExprKind::ArrayLit(fields)
-        | HirExprKind::TupleLit(fields)
-        | HirExprKind::StructLit { fields, .. }
-        | HirExprKind::EnumLit { fields, .. } => fields.iter().map(count_expr_nodes).sum(),
-        HirExprKind::Slice { base, start, end } => {
-            count_expr_nodes(base)
-                + start.as_deref().map_or(0, count_expr_nodes)
-                + end.as_deref().map_or(0, count_expr_nodes)
-        }
-        HirExprKind::Return { value: opt, .. } => opt.as_deref().map_or(0, count_expr_nodes),
-        HirExprKind::SimdOp { args, .. } => args.iter().map(count_expr_nodes).sum(),
-        HirExprKind::SimdLoad { src, idx, .. } => count_expr_nodes(src) + count_expr_nodes(idx),
-        HirExprKind::SimdStore {
-            vec, dst_place, idx, ..
-        } => count_expr_nodes(vec) + count_place_nodes(dst_place) + count_expr_nodes(idx),
-        _ => 0,
+/// An access that is in bounds from here on: the container, the index, and the number of elements.
+struct Seen {
+    container: Place,
+    index: Operand,
+    width: usize,
+}
+
+impl Seen {
+    fn new(local: LocalId, projection: &[PlaceElem], index: Operand, width: usize) -> Self {
+        let plain = |e: &PlaceElem| match e {
+            PlaceElem::IndexUnchecked(i, _) => PlaceElem::Index(*i),
+            e => e.clone(),
+        };
+        let projection = projection.iter().map(plain).collect();
+        Self { container: Place { local, projection, ty: Ty::Unit }, index, width }
     }
+
+    fn uses(&self, id: LocalId) -> bool {
+        let mut used = whole_local(&self.index) == Some(id);
+        self.container.clone().for_each_local(&mut |l| used |= *l == id);
+        used
+    }
+
+    /// True if the list is in memory that a write to some element may change.
+    fn is_inside(&self) -> bool {
+        self.container.projection.iter().any(|e| !matches!(e, PlaceElem::Field(_)))
+    }
+}
+
+/// Accesses that are not checked although nothing shows that they are in bounds.
+pub fn check(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
+    let mut errors = check_same_index(body, cx);
+    if !has_index(body, |e| matches!(e, PlaceElem::IndexUnchecked(_, Why::Proof(_)))) {
+        return errors;
+    }
+    let cfg = Cfg::new(body);
+    let facts = Facts::new(body, &cfg, cx);
+    let views = views(body, &cfg, &facts);
+    for_each_index(body, &facts, &mut |at, place, i, state| {
+        let PlaceElem::IndexUnchecked(index, Why::Proof(id)) = place.projection[i] else {
+            return;
+        };
+        let mut error = |m: String| errors.push((BasicBlockId(at.0 as u32), format!("index _{}: {m}", index.0)));
+        let Some(proof) = body.proofs.get(id) else {
+            return error(format!("no proof {id}"));
+        };
+        if goal(place, i, body, &facts, cx).is_none_or(|(_, goal, _)| goal != proof.goal) {
+            return error(format!("proof {id} is about something else"));
+        }
+        let sum = proof.steps.iter().fold(Fact::new([], 0), |sum, s| sum.plus(s.times, &s.fact));
+        if sum.terms != proof.goal.terms || sum.max > proof.goal.max || proof.steps.iter().any(|s| s.times < 1) {
+            return error(format!("the steps of proof {id} do not add up"));
+        }
+        for step in &proof.steps {
+            let holds = match (&step.source, step.fact.terms.as_slice()) {
+                (Source::NonNegative, [(_, factor)]) => *factor < 0 && step.fact.max >= 0,
+                (Source::Constant, [(Term::Local(l), factor)]) => {
+                    facts.locals.constant(*l).is_some_and(|c| i128::from(*factor) * c <= step.fact.max)
+                }
+                (Source::Nest(_), _) => largest(body, &views, index, at).any(|f| f == (step.fact.clone(), step.source.clone())),
+                _ => state.has(&step.fact),
+            };
+            if !holds {
+                error(format!("proof {id} relies on `{}`, which does not hold here", step.fact));
+            }
+        }
+    });
+    errors
+}
+
+/// The part of `check` for `Why::SameIndex`.
+fn check_same_index(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
+    let mut errors = Vec::new();
+    let locals = super::facts::Locals::new(body, cx);
+    for (b, block) in body.blocks.iter().enumerate() {
+        let mut seen: Vec<Seen> = Vec::new();
+        let mut access = |seen: &mut Vec<Seen>, (new, why): (Seen, Option<Why>)| {
+            let covers = |s: &Seen| s.container == new.container && s.index == new.index && s.width >= new.width;
+            if why == Some(Why::SameIndex) && !seen.iter().any(covers) {
+                errors.push((BasicBlockId(b as u32), "no access to the same index before this one".into()));
+            }
+            seen.push(new);
+        };
+        let find = |p: &Place, out: &mut Vec<(Seen, Option<Why>)>| {
+            for (i, e) in p.projection.iter().enumerate() {
+                let (index, why) = match e {
+                    PlaceElem::Index(i) => (*i, None),
+                    PlaceElem::IndexUnchecked(i, why) => (*i, Some(*why)),
+                    _ => continue,
+                };
+                let index = Operand::Copy(Place::from_local(index, body.locals[index.0 as usize].ty.clone()));
+                out.push((Seen::new(p.local, &p.projection[..i], index, 1), why));
+            }
+        };
+        for s in &block.statements {
+            let mut accesses = Vec::new();
+            s.kind.clone().for_each_place(&mut |p| find(p, &mut accesses));
+            match &s.kind {
+                StatementKind::Assign(_, Rvalue::SimdLoad { src: MirSliceBase::Place(p), idx, unchecked, len, .. })
+                | StatementKind::SimdStore { dst: p, idx, unchecked, len, .. } => {
+                    accesses.push((Seen::new(p.local, &p.projection, idx.clone(), *len), *unchecked));
+                }
+                _ => {}
+            }
+            accesses.into_iter().for_each(|a| access(&mut seen, a));
+            locals.statement_changes(&s.kind, &mut |change| match change {
+                Change::Local(id) => seen.retain(|s| !s.uses(id)),
+                Change::Field(c) => seen.retain(|s| s.container.local != c.local),
+            });
+            if let StatementKind::Assign(dst, _) = &s.kind
+                && !dst.projection.is_empty()
+                && !dst.ty.is_int()
+                && !matches!(dst.ty, Ty::F64 | Ty::F32 | Ty::Bool | Ty::Char)
+            {
+                seen.retain(|s| !s.is_inside());
+            }
+        }
+        if let Some(t) = &block.terminator {
+            let mut accesses = Vec::new();
+            t.kind.clone().for_each_place(&mut |p| find(p, &mut accesses));
+            accesses.into_iter().for_each(|a| access(&mut seen, a));
+        }
+    }
+    errors
 }

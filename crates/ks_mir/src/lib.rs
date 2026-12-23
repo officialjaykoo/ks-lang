@@ -19,7 +19,6 @@ pub use ks_sema::{
 };
 pub use lower::{lower_and_verify, lower_fn, lower_module, MirLowerError};
 pub use passes::alias::list_elems_reach;
-pub use passes::bounds;
 pub use pretty::{format_mir_body, format_mir_module};
 pub use verify::{verify_body, verify_module, VerifyError};
 
@@ -238,5 +237,131 @@ fn main() {}
         let text: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
         assert!(text.iter().any(|m| m.contains("aligned to 32")), "{text:?}");
         assert!(text.iter().any(|m| m.contains("whole `@soa` element")), "{text:?}");
+    }
+
+    const INDICES: &str = r#"
+fn in_loop(xs: List[i64]) -> i64 {
+    var s: i64 = 0
+    for i in 0usize..xs.len() { s += xs[i] }
+    s
+}
+fn both(xs: Slice[i64], ys: Slice[i64], i: usize) -> i64 {
+    if i < xs.len() && xs.len() <= ys.len() { xs[i] + ys[i] } else { 0 }
+}
+fn asserted(xs: Slice[i64], i: usize) -> i64 {
+    assert(xs.len() > 3)
+    xs[2usize]
+}
+fn stepped(xs: Slice[i64], start: usize) -> i64 {
+    var i = start
+    if i >= xs.len() { return 0 }
+    let old = i
+    i += 1usize
+    xs[old] + xs[i]
+}
+fn nest(a: Slice[f64], n: usize) -> f64 {
+    var s = 0.0
+    for i in 0usize..n { for j in 0usize..n { s += a[i * n + j] } }
+    s
+}
+fn replaced(xs: Slice[i64], ys: Slice[i64], i: usize) -> i64 {
+    var v = xs
+    if i < v.len() {
+        v = ys
+        return v[i]
+    }
+    0
+}
+fn off_by_one(xs: Slice[i64], i: usize) -> i64 {
+    if i <= xs.len() { xs[i] } else { 0 }
+}
+fn either(xs: Slice[i64], i: usize, c: bool) -> i64 {
+    if i < xs.len() || c { xs[i] } else { 0 }
+}
+fn main() {}
+"#;
+
+    #[test]
+    fn dropped_checks_say_why() {
+        let mir = lower_src(INDICES);
+        let shown = |name: &str| dump(&mir, &format!("{name}("));
+        for (name, dropped, kept, reason) in [
+            ("in_loop", 1, 0, "by branch in bb"),
+            ("both", 2, 0, "by branch in bb"),
+            ("asserted", 1, 0, "by assert in bb"),
+            // `old` is known by what `i` was before it changed; the new `i` is not.
+            ("stepped", 1, 1, "by [("),
+            // The copy behind the guard, and the nest as it was.
+            ("nest", 1, 1, "by nest 0"),
+            ("replaced", 0, 1, ""),
+            ("off_by_one", 0, 1, ""),
+            ("either", 0, 1, ""),
+        ] {
+            let f = shown(name);
+            assert_eq!(f.matches("[unchecked _").count(), dropped, "`{name}`:\n{f}");
+            assert_eq!(f.matches("[_").count(), kept, "`{name}`:\n{f}");
+            assert!(f.contains(reason), "`{name}`:\n{f}");
+        }
+    }
+
+    /// What the verifier says after `change` to the function `name`.
+    fn errors_after(name: &str, change: impl FnOnce(&mut MirBody)) -> String {
+        let mut mir = lower_src(INDICES);
+        let f = mir.functions.iter_mut().find(|f| f.name == name).expect("function present");
+        let MirFnBody::Mir(body) = &mut f.body else {
+            panic!("`{name}` is not lowered");
+        };
+        change(body);
+        let errors = verify_module(&mir).err().unwrap_or_default();
+        errors.iter().map(|e| e.message.clone()).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn verifier_rejects_wrong_proofs() {
+        assert_eq!(errors_after("both", |_| {}), "");
+        let drop_step = |b: &mut MirBody| drop(b.proofs[0].steps.pop());
+        assert!(errors_after("in_loop", drop_step).contains("do not add up"));
+        // Adds up, but is not known there.
+        let invent = |b: &mut MirBody| {
+            let p = &mut b.proofs[0];
+            p.steps = vec![Step { times: 1, fact: p.goal.clone(), source: Source::Assert(START_BLOCK) }];
+        };
+        assert!(errors_after("in_loop", invent).contains("does not hold here"));
+        let swap = |b: &mut MirBody| b.proofs.reverse();
+        assert!(errors_after("both", swap).contains("about something else"));
+        // A later pass that breaks a fact: the loop variable changes before the access.
+        let clobber = |b: &mut MirBody| {
+            let var = b.locals.iter().position(|l| l.name.as_deref() == Some("i")).expect("a loop variable");
+            let kind = StatementKind::Assign(
+                Place::from_local(LocalId(var as u32), Ty::Usize),
+                Rvalue::Use(Operand::Const(MirConst::UInt { val: 99, ty: Ty::Usize })),
+            );
+            let has_access = |b: &&mut BasicBlockData| {
+                b.statements.iter().any(|s| {
+                    let mut found = false;
+                    s.kind.clone().for_each_place(&mut |p| {
+                        found |= p.projection.iter().any(|e| matches!(e, PlaceElem::IndexUnchecked(..)));
+                    });
+                    found
+                })
+            };
+            let block = b.blocks.iter_mut().find(has_access).expect("an access");
+            let span = block.statements[0].span;
+            block.statements.insert(0, Statement { kind, span });
+        };
+        assert!(errors_after("in_loop", clobber).contains("does not hold here"));
+        assert!(errors_after("nest", |b| b.nests[0].largest.clear()).contains("does not hold here"));
+        let same_index = |b: &mut MirBody| {
+            for s in b.blocks.iter_mut().flat_map(|b| &mut b.statements) {
+                s.kind.for_each_place(&mut |p| {
+                    for e in &mut p.projection {
+                        if let PlaceElem::Index(i) = *e {
+                            *e = PlaceElem::IndexUnchecked(i, Why::SameIndex);
+                        }
+                    }
+                });
+            }
+        };
+        assert!(errors_after("off_by_one", same_index).contains("no access to the same index"));
     }
 }

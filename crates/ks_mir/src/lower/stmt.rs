@@ -1,13 +1,8 @@
-use std::collections::HashMap;
-
 use ks_sema::{may_write, place_may_exit, place_may_write, AssignDrop, HirBlock, HirStmt, Ty};
-use ks_syntax::{AssignOp, BinOp, Span, UnaryOp};
+use ks_syntax::{AssignOp, BinOp, Span};
 
 use crate::ir::*;
-use crate::passes::bounds::{
-    collect_nest_version_plan, count_block_nodes, IndexExpr, NestVersionPlan,
-    MAX_VERSION_BODY_NODES,
-};
+use crate::passes::versioning::ForLoop;
 
 use super::{LoopTarget, MirBuilder, MirCleanup, MirLowerError, MirScopeFrame};
 
@@ -171,7 +166,6 @@ impl<'a> MirBuilder<'a> {
                         frame.cleanups.push(MirCleanup::DropLocal(*local_id, dst_id));
                     }
                 }
-                self.bounds_env.record_let_binding(*local_id, value, self.body_cx());
                 Ok(())
             }
             HirStmt::Assign {
@@ -258,7 +252,6 @@ impl<'a> MirBuilder<'a> {
                         self.push_stmt(StatementKind::Assign(dst, rv), target.span);
                     }
                 }
-                self.bounds_env.invalidate_place_mutation(target);
                 if !self.is_terminated() {
                     self.emit_cleanups_from(stmt_depth, None, &[], value.span)?;
                 }
@@ -292,11 +285,6 @@ impl<'a> MirBuilder<'a> {
                 Ok(())
             }
             HirStmt::While { cond, body } => {
-                let mut changes = self.body_cx().block_changes(body);
-                changes.merge(self.body_cx().expr_changes(cond));
-                let pre_env = self.bounds_env.clone();
-                self.bounds_env.apply_changes(&changes);
-
                 let cond_bb = self.new_block(false);
                 let body_bb = self.new_block(false);
                 let exit_bb = self.new_block(false);
@@ -330,7 +318,6 @@ impl<'a> MirBuilder<'a> {
                 }
 
                 self.cur_bb = body_bb;
-                self.bounds_env.apply_cond_facts(cond, true, self.body_cx());
                 self.loop_stack.push(LoopTarget {
                     break_bb: exit_bb,
                     continue_bb: cond_bb,
@@ -341,15 +328,9 @@ impl<'a> MirBuilder<'a> {
                     self.terminate(TerminatorKind::Goto { target: cond_bb }, cond.span);
                 }
                 self.cur_bb = exit_bb;
-                self.bounds_env = pre_env;
-                self.bounds_env.apply_changes(&changes);
                 Ok(())
             }
             HirStmt::Loop { body, breaks } => {
-                let changes = self.body_cx().block_changes(body);
-                let pre_env = self.bounds_env.clone();
-                self.bounds_env.apply_changes(&changes);
-
                 let body_bb = self.new_block(false);
                 let exit_bb = self.new_block(false);
                 self.terminate(TerminatorKind::Goto { target: body_bb }, self.fn_span);
@@ -365,8 +346,6 @@ impl<'a> MirBuilder<'a> {
                     self.terminate(TerminatorKind::Goto { target: body_bb }, self.fn_span);
                 }
                 self.cur_bb = exit_bb;
-                self.bounds_env = pre_env;
-                self.bounds_env.apply_changes(&changes);
                 if !breaks {
                     self.terminate(TerminatorKind::Unreachable, self.fn_span);
                 }
@@ -401,113 +380,31 @@ impl<'a> MirBuilder<'a> {
                     end.span,
                 );
 
-                let changes = self.body_cx().block_changes(body);
-                let pre_env = self.bounds_env.clone();
-                self.bounds_env.apply_changes(&changes);
-                self.bounds_env
-                    .record_for_bound(*var_local, start, end, &changes, self.body_cx());
-
-                let nest_plan = if start.ty == Ty::Usize
-                    && self.usize_for_depth == 0
-                    && count_block_nodes(body) <= MAX_VERSION_BODY_NODES
-                {
-                    collect_nest_version_plan(
-                        body,
-                        *var_local,
-                        &self.bounds_env,
-                        &changes,
-                        self.body_cx(),
-                    )
-                } else {
-                    None
-                };
-
-                if start.ty == Ty::Usize {
-                    self.usize_for_depth += 1;
+                let is_usize = start.ty == Ty::Usize;
+                let first = self.blocks.len() as u32;
+                self.usize_for_depth += u32::from(is_usize);
+                self.emit_for_loop(
+                    var_id,
+                    &var_ty,
+                    Operand::Copy(start_place),
+                    Operand::Copy(end_place),
+                    body,
+                    start.span,
+                )?;
+                self.usize_for_depth -= u32::from(is_usize);
+                if is_usize {
+                    self.for_loops.push(ForLoop {
+                        blocks: first..self.blocks.len() as u32,
+                        outermost: self.usize_for_depth == 0,
+                    });
                 }
-                let res = match nest_plan {
-                    None => self.emit_for_loop(
-                        var_id,
-                        &var_ty,
-                        Operand::Copy(start_place),
-                        Operand::Copy(end_place),
-                        body,
-                        start.span,
-                    ),
-                    Some(plan) => (|| -> Result<(), MirLowerError> {
-                        let guard_ok = self.emit_nest_versioned_guard(
-                            &plan,
-                            Operand::Copy(end_place.clone()),
-                            start.span,
-                        )?;
-                        let fast_bb = self.new_labeled_block("for.fast");
-                        let slow_bb = self.new_labeled_block("for.slow");
-                        let merge_bb = self.new_labeled_block("for.ver.exit");
-                        self.terminate(
-                            TerminatorKind::SwitchInt {
-                                discr: guard_ok,
-                                targets: vec![(1, fast_bb)],
-                                otherwise: slow_bb,
-                                cold_targets: Vec::new(),
-                            },
-                            start.span,
-                        );
-
-                        let loop_base_env = self.bounds_env.clone();
-
-                        // Fast path: all guarded accesses across the entire nest drop bounds checks.
-                        self.cur_bb = fast_bb;
-                        self.bounds_env = loop_base_env.clone();
-                        for vg in &plan.guards {
-                            for (ckey, expr_ptr) in &vg.covered_exprs {
-                                self.bounds_env.add_versioned_expr(ckey.clone(), *expr_ptr);
-                            }
-                        }
-                        self.emit_for_loop(
-                            var_id,
-                            &var_ty,
-                            Operand::Copy(start_place.clone()),
-                            Operand::Copy(end_place.clone()),
-                            body,
-                            start.span,
-                        )?;
-                        if !self.is_terminated() {
-                            self.terminate(TerminatorKind::Goto { target: merge_bb }, start.span);
-                        }
-
-                        // Slow path: original checked nest preserves exact trap point on guard failure.
-                        self.cur_bb = slow_bb;
-                        self.bounds_env = loop_base_env;
-                        self.emit_for_loop(
-                            var_id,
-                            &var_ty,
-                            Operand::Copy(start_place),
-                            Operand::Copy(end_place),
-                            body,
-                            start.span,
-                        )?;
-                        if !self.is_terminated() {
-                            self.terminate(TerminatorKind::Goto { target: merge_bb }, start.span);
-                        }
-
-                        self.cur_bb = merge_bb;
-                        Ok(())
-                    })(),
-                };
-                if start.ty == Ty::Usize {
-                    self.usize_for_depth -= 1;
-                }
-                self.bounds_env = pre_env;
-                self.bounds_env.apply_changes(&changes);
-                self.bounds_env.invalidate_local(*var_local);
-                res
+                Ok(())
             }
             HirStmt::Hold { .. } => Ok(()),
             HirStmt::BindBorrow { local_id, place } => {
                 let local = self.mir_local(*local_id);
                 let mp = self.lower_place(place)?;
                 self.push_stmt(StatementKind::BindBorrow { local, place: mp }, place.span);
-                self.bounds_env.invalidate_local(*local_id);
                 Ok(())
             }
             HirStmt::Defer(block) => {
@@ -630,207 +527,5 @@ impl<'a> MirBuilder<'a> {
 
         self.cur_bb = exit_bb;
         Ok(())
-    }
-
-    fn emit_u64_checked_op(
-        &mut self,
-        op: CheckedU64Op,
-        lhs: Operand,
-        rhs: Operand,
-        span: Span,
-    ) -> (Operand, Operand) {
-        let tup_ty = Ty::Tuple(vec![Ty::Usize, Ty::Bool]);
-        let tup_local = self.new_raw_temp(tup_ty.clone(), span);
-        let tup_place = Place::from_local(tup_local, tup_ty);
-        self.push_stmt(
-            StatementKind::Assign(tup_place.clone(), Rvalue::CheckedU64Op { op, lhs, rhs }),
-            span,
-        );
-        let mut val_p = tup_place.clone();
-        val_p.projection.push(PlaceElem::TupleIndex(0));
-        val_p.ty = Ty::Usize;
-        let mut ovf_p = tup_place;
-        ovf_p.projection.push(PlaceElem::TupleIndex(1));
-        ovf_p.ty = Ty::Bool;
-        (Operand::Copy(val_p), Operand::Copy(ovf_p))
-    }
-
-    fn combine_opt_bool_or(
-        &mut self,
-        a: Option<Operand>,
-        b: Option<Operand>,
-        span: Span,
-    ) -> Option<Operand> {
-        match (a, b) {
-            (None, x) | (x, None) => x,
-            (Some(x), Some(y)) => {
-                let tmp = self.new_raw_temp(Ty::Bool, span);
-                let dst = Place::from_local(tmp, Ty::Bool);
-                self.push_stmt(
-                    StatementKind::Assign(
-                        dst.clone(),
-                        Rvalue::BinaryOp {
-                            op: BinOp::BitOr,
-                            lhs: x,
-                            rhs: y,
-                            relaxed: false,
-                        },
-                    ),
-                    span,
-                );
-                Some(Operand::Copy(dst))
-            }
-        }
-    }
-
-    fn emit_index_expr_max(
-        &mut self,
-        expr: &IndexExpr,
-        loop_max_vals: &HashMap<usize, Operand>,
-        span: Span,
-    ) -> (Operand, Option<Operand>) {
-        match expr {
-            IndexExpr::Const(c) => (
-                Operand::Const(MirConst::UInt {
-                    val: *c as u128,
-                    ty: Ty::Usize,
-                }),
-                None,
-            ),
-            IndexExpr::InvariantLocal(id) => {
-                let mid = self.mir_local(*id);
-                (Operand::Copy(Place::from_local(mid, Ty::Usize)), None)
-            }
-            IndexExpr::LoopVar(v) => (loop_max_vals[v].clone(), None),
-            IndexExpr::Add(l, r) => {
-                let (lv, lovf) = self.emit_index_expr_max(l, loop_max_vals, span);
-                let (rv, rovf) = self.emit_index_expr_max(r, loop_max_vals, span);
-                let (val, op_ovf) = self.emit_u64_checked_op(CheckedU64Op::Add, lv, rv, span);
-                let ovf = self.combine_opt_bool_or(lovf, rovf, span);
-                let ovf = self.combine_opt_bool_or(ovf, Some(op_ovf), span);
-                (val, ovf)
-            }
-            IndexExpr::Mul(l, r) => {
-                let (lv, lovf) = self.emit_index_expr_max(l, loop_max_vals, span);
-                let (rv, rovf) = self.emit_index_expr_max(r, loop_max_vals, span);
-                let (val, op_ovf) = self.emit_u64_checked_op(CheckedU64Op::Mul, lv, rv, span);
-                let ovf = self.combine_opt_bool_or(lovf, rovf, span);
-                let ovf = self.combine_opt_bool_or(ovf, Some(op_ovf), span);
-                (val, ovf)
-            }
-        }
-    }
-
-    fn emit_nest_versioned_guard(
-        &mut self,
-        plan: &NestVersionPlan<'a>,
-        root_end: Operand,
-        span: Span,
-    ) -> Result<Operand, MirLowerError> {
-        let one = Operand::Const(MirConst::UInt {
-            val: 1,
-            ty: Ty::Usize,
-        });
-        let (root_max, root_sub_ovf) = self.emit_u64_checked_op(CheckedU64Op::Sub, root_end, one.clone(), span);
-        let mut any_ovf = Some(root_sub_ovf);
-        let mut loop_max_vals = HashMap::new();
-        loop_max_vals.insert(plan.root_var, root_max);
-
-        for lb in &plan.inner_loops {
-            let (end_val, end_ovf) = self.emit_index_expr_max(&lb.end_expr, &loop_max_vals, span);
-            let (max_val, sub_ovf) = self.emit_u64_checked_op(CheckedU64Op::Sub, end_val, one.clone(), span);
-            any_ovf = self.combine_opt_bool_or(any_ovf, end_ovf, span);
-            any_ovf = self.combine_opt_bool_or(any_ovf, Some(sub_ovf), span);
-            loop_max_vals.insert(lb.var_local, max_val);
-        }
-
-        let guard_tmp = self.new_raw_temp(Ty::Bool, span);
-        let guard_place = Place::from_local(guard_tmp, Ty::Bool);
-        self.push_stmt(
-            StatementKind::Assign(
-                guard_place.clone(),
-                Rvalue::UnaryOp {
-                    op: UnaryOp::Not,
-                    operand: any_ovf.unwrap(),
-                    relaxed: false,
-                },
-            ),
-            span,
-        );
-        let mut guard = Operand::Copy(guard_place);
-
-        for vg in &plan.guards {
-            let (max_idx, idx_ovf) = self.emit_index_expr_max(&vg.max_index, &loop_max_vals, span);
-            let base_mir_place = self.lower_place(vg.base_place)?;
-            let len_tmp = self.new_raw_temp(Ty::Usize, span);
-            let len_place = Place::from_local(len_tmp, Ty::Usize);
-            self.push_stmt(
-                StatementKind::Assign(len_place.clone(), Rvalue::ContainerLen(base_mir_place)),
-                span,
-            );
-            let ult_tmp = self.new_raw_temp(Ty::Bool, span);
-            let ult_place = Place::from_local(ult_tmp, Ty::Bool);
-            self.push_stmt(
-                StatementKind::Assign(
-                    ult_place.clone(),
-                    Rvalue::BinaryOp {
-                        op: BinOp::Lt,
-                        lhs: max_idx,
-                        rhs: Operand::Copy(len_place),
-                        relaxed: false,
-                    },
-                ),
-                span,
-            );
-            let access_ok = if let Some(ovf) = idx_ovf {
-                let novf_tmp = self.new_raw_temp(Ty::Bool, span);
-                let novf_place = Place::from_local(novf_tmp, Ty::Bool);
-                self.push_stmt(
-                    StatementKind::Assign(
-                        novf_place.clone(),
-                        Rvalue::UnaryOp {
-                            op: UnaryOp::Not,
-                            operand: ovf,
-                            relaxed: false,
-                        },
-                    ),
-                    span,
-                );
-                let aok_tmp = self.new_raw_temp(Ty::Bool, span);
-                let aok_place = Place::from_local(aok_tmp, Ty::Bool);
-                self.push_stmt(
-                    StatementKind::Assign(
-                        aok_place.clone(),
-                        Rvalue::BinaryOp {
-                            op: BinOp::BitAnd,
-                            lhs: Operand::Copy(ult_place),
-                            rhs: Operand::Copy(novf_place),
-                            relaxed: false,
-                        },
-                    ),
-                    span,
-                );
-                Operand::Copy(aok_place)
-            } else {
-                Operand::Copy(ult_place)
-            };
-            let next_guard_tmp = self.new_raw_temp(Ty::Bool, span);
-            self.locals[next_guard_tmp.0 as usize].name = Some("lv.guard".into());
-            let next_guard_place = Place::from_local(next_guard_tmp, Ty::Bool);
-            self.push_stmt(
-                StatementKind::Assign(
-                    next_guard_place.clone(),
-                    Rvalue::BinaryOp {
-                        op: BinOp::BitAnd,
-                        lhs: guard,
-                        rhs: access_ok,
-                        relaxed: false,
-                    },
-                ),
-                span,
-            );
-            guard = Operand::Copy(next_guard_place);
-        }
-        Ok(guard)
     }
 }

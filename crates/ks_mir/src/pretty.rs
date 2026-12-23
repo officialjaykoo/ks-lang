@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::fmt::{self, Write};
 
 use ks_sema::{CastKind, Ty};
 use ks_syntax::{BinOp, ParamConv, UnaryOp};
@@ -60,6 +60,11 @@ pub fn format_mir_body(out: &mut String, f: &MirFn, body: &MirBody, mir: &MirMod
         let _ = writeln!(out, "    // separate lists: {}", names.collect::<Vec<_>>().join(", "));
     }
 
+    for (i, p) in body.proofs.iter().enumerate() {
+        let steps: Vec<String> = p.steps.iter().map(Step::to_string).collect();
+        let _ = writeln!(out, "    // proof {i}: {} from {}", p.goal, steps.join(", "));
+    }
+
     // Local declarations (excluding params, starting with _0 return place and locals/temps).
     let param_set: std::collections::HashSet<u32> = body.params.iter().map(|p| p.0).collect();
     for (i, decl) in body.locals.iter().enumerate() {
@@ -98,6 +103,62 @@ pub fn format_mir_body(out: &mut String, f: &MirFn, body: &MirBody, mir: &MirMod
     out.push_str("}\n");
 }
 
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Why::Proof(i) => write!(f, "proof {i}"),
+            Why::SameIndex => f.write_str("same index"),
+            Why::Unsafe => f.write_str("unsafe"),
+        }
+    }
+}
+
+impl fmt::Display for Fact {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, (term, factor)) in self.terms.iter().enumerate() {
+            f.write_str(match (i, *factor < 0) {
+                (0, false) => "",
+                (0, true) => "-",
+                (_, false) => " + ",
+                (_, true) => " - ",
+            })?;
+            if factor.abs() != 1 {
+                write!(f, "{} * ", factor.abs())?;
+            }
+            match term {
+                Term::Local(id) => write!(f, "_{}", id.0)?,
+                Term::Len(c) => {
+                    write!(f, "len(_{}", c.local.0)?;
+                    c.fields.iter().try_for_each(|x| write!(f, ".{x}"))?;
+                    f.write_str(")")?;
+                }
+            }
+        }
+        write!(f, " <= {}", self.max)
+    }
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.times != 1 {
+            write!(f, "{} * ", self.times)?;
+        }
+        write!(f, "({}) by ", self.fact)?;
+        match &self.source {
+            Source::Branch(b) => write!(f, "branch in bb{}", b.0),
+            Source::Assert(b) => write!(f, "assert in bb{}", b.0),
+            Source::Assign(b) => write!(f, "assignment in bb{}", b.0),
+            Source::Constant => f.write_str("constant"),
+            Source::NonNegative => f.write_str("usize"),
+            Source::Nest(n) => write!(f, "nest {n}"),
+            Source::Sum(steps) => {
+                let steps: Vec<String> = steps.iter().map(Step::to_string).collect();
+                write!(f, "[{}]", steps.join(", "))
+            }
+        }
+    }
+}
+
 fn format_place(out: &mut String, p: &Place) {
     let _ = write!(out, "_{}", p.local.0);
     for elem in &p.projection {
@@ -111,8 +172,8 @@ fn format_place(out: &mut String, p: &Place) {
             PlaceElem::Index(idx) => {
                 let _ = write!(out, "[_{}]", idx.0);
             }
-            PlaceElem::IndexUnchecked(idx) => {
-                let _ = write!(out, "[unchecked _{}]", idx.0);
+            PlaceElem::IndexUnchecked(idx, why) => {
+                let _ = write!(out, "[unchecked _{}: {why}]", idx.0);
             }
             PlaceElem::SoaField(i) => {
                 let _ = write!(out, ".@soa.{i}");
@@ -318,14 +379,16 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
                     out.push(')');
                 }
                 Rvalue::SimdLoad { src, idx, unchecked, len, align, .. } => {
-                    let tag = if *unchecked { "simd_load_unchecked" } else { "simd_load" };
-                    let _ = write!(out, "{tag}#{len}(");
+                    let _ = write!(out, "simd_load#{len}(");
                     match src {
                         MirSliceBase::Place(p) => format_place(out, p),
                         MirSliceBase::Operand(op) => format_operand(out, op, mir),
                     }
                     out.push_str(", ");
                     format_operand(out, idx, mir);
+                    if let Some(why) = unchecked {
+                        let _ = write!(out, "; unchecked: {why}");
+                    }
                     let _ = write!(out, "; align {align})");
                 }
                 Rvalue::CheckedU64Op { op, lhs, rhs } => {
@@ -356,13 +419,15 @@ fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
             format_place(out, place);
         }
         StatementKind::SimdStore { vec, dst, idx, unchecked, len, align, .. } => {
-            let tag = if *unchecked { "simd_store_unchecked" } else { "simd_store" };
-            let _ = write!(out, "{tag}#{len}(");
+            let _ = write!(out, "simd_store#{len}(");
             format_place(out, dst);
             out.push_str(", ");
             format_operand(out, idx, mir);
             out.push_str(", ");
             format_operand(out, vec, mir);
+            if let Some(why) = unchecked {
+                let _ = write!(out, "; unchecked: {why}");
+            }
             let _ = write!(out, "; align {align})");
         }
         StatementKind::StorageLive(l) => {

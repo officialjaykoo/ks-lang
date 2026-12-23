@@ -115,7 +115,6 @@ impl<'a> MirBuilder<'a> {
             later: Vec::new(),
         };
         let var_mid = self.mir_local(var);
-        self.bounds_env.invalidate_local(var);
         self.emit_counted_loop(var_mid, ty, start_op, split.clone(), width, span, |b| {
             let first = b.splat(Operand::Copy(Place::from_local(var_mid, ty.clone())), ty, &v, span);
             let ramp = (0..width).map(|k| Operand::Const(int_const(k as i128, ty))).collect();
@@ -127,9 +126,7 @@ impl<'a> MirBuilder<'a> {
             b.lower_lane_block(body, &mut v).map(|_| ())
         })?;
 
-        self.bounds_env.invalidate_local(var);
         self.emit_for_loop(var_mid, ty, split, end_op, body, span)?;
-        self.bounds_env.invalidate_local(var);
         Ok(None)
     }
 
@@ -191,18 +188,18 @@ impl<'a> MirBuilder<'a> {
                     let (dst, idx) = self.lower_stride(base, index, true)?;
                     let (elem, len) = (target.ty.clone(), v.width);
                     let (vec, unchecked) = match assign_op(*op) {
-                        None => (rhs, false),
+                        None => (rhs, None),
                         Some(op) => {
                             let load = Rvalue::SimdLoad {
                                 src: MirSliceBase::Place(dst.clone()),
                                 idx: idx.clone(),
-                                unchecked: false,
+                                unchecked: None,
                                 elem: elem.clone(),
                                 len,
                                 align: simd_elem_align(&elem),
                             };
                             let old = self.temp(v.ty(&elem), load, target.span);
-                            (self.lane_binary(op, old, rhs, &elem, &elem, v, target.span), true)
+                            (self.lane_binary(op, old, rhs, &elem, &elem, v, target.span), Some(Why::SameIndex))
                         }
                     };
                     let align = simd_elem_align(&elem);
@@ -217,14 +214,12 @@ impl<'a> MirBuilder<'a> {
                 let end_op = self.scalar_value(end)?;
                 let end_op = self.hold(end_op, end, true, false);
                 let var = self.mir_local(*var_local);
-                self.bounds_env.invalidate_local(*var_local);
                 // The next round reads what this one leaves.
                 v.later.push(Later::Rest(&body.stmts, body.tail.as_deref()));
                 self.emit_counted_loop(var, &start.ty, start_op, end_op, 1, start.span, |b| {
                     b.lower_lane_block(body, v).map(|_| ())
                 })?;
                 v.later.pop();
-                self.bounds_env.invalidate_local(*var_local);
                 Ok(())
             }
             HirStmt::While { cond, body } => self.lower_lane_while(cond, body, v),
@@ -444,7 +439,7 @@ impl<'a> MirBuilder<'a> {
             let (src, idx) = self.lower_stride(base, index, false)?;
             let (src, len) = (MirSliceBase::Place(src), v.width);
             let align = simd_elem_align(elem);
-            let load = Rvalue::SimdLoad { src, idx, unchecked: false, elem: elem.clone(), len, align };
+            let load = Rvalue::SimdLoad { src, idx, unchecked: None, elem: elem.clone(), len, align };
             return Ok(self.temp(v.ty(elem), load, span));
         };
         // One lane at a time: the memory of the others may not exist.

@@ -14,7 +14,8 @@ use ks_syntax::{BinOp, ParamConv, Span};
 
 use crate::ir::*;
 use crate::passes::alias;
-use crate::passes::bounds::{BodyCx, BoundsEnv};
+use crate::passes::versioning::ForLoop;
+use crate::passes::{bounds, Cx};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirLowerError {
@@ -37,6 +38,11 @@ pub fn lower_module(hir: &HirModule) -> MirModule {
     };
     let mut bodies: Vec<MirFnBody> = (0..hir.functions.len()).map(lower).collect();
     crate::passes::par::spread_constant_captures(&mut bodies);
+    for body in &mut bodies {
+        if let MirFnBody::Mir(body) = body {
+            bounds::drop_checks(body, Cx { tables: hir.tables(), len_fns: &hir.len_fns });
+        }
+    }
     alias::find_exclusive_lists(&hir.functions, &mut bodies, hir.tables());
     let mut functions = Vec::with_capacity(hir.functions.len());
     for ((fn_id, f), body) in hir.functions.iter().enumerate().zip(bodies) {
@@ -80,6 +86,7 @@ pub fn lower_module(hir: &HirModule) -> MirModule {
         uses_par_pool: hir.uses_par_pool,
         reference_checks: hir.reference_checks.clone(),
         multiversion_fns: hir.multiversion_fns.clone(),
+        len_fns: hir.len_fns.clone(),
     }
 }
 
@@ -92,13 +99,15 @@ pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, String> {
     Ok(mir)
 }
 
-/// Lowers one function. `exclusive_lists` needs all functions, so `lower_module` fills it in.
+/// Lowers one function. `lower_module` does what needs all of them: `exclusive_lists`, and the
+/// bounds checks, which depend on the constants of `par for` kernels.
 pub fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<MirBody, MirLowerError> {
     let f = &hir.functions[fn_id];
     let mut builder = MirBuilder::new(hir, fn_id, f);
     builder.lower_body(f)?;
+    let loops = std::mem::take(&mut builder.for_loops);
     let mut body = builder.finish();
-    crate::passes::run_passes(&mut body, hir.tables());
+    crate::passes::run_passes(&mut body, &loops, Cx { tables: hir.tables(), len_fns: &hir.len_fns });
     Ok(body)
 }
 
@@ -141,11 +150,11 @@ struct MirBuilder<'a> {
     in_relaxed: bool,
     loop_stack: Vec<LoopTarget>,
     scope_stack: Vec<MirScopeFrame<'a>>,
-    /// Flow-sensitive proven bounds environment (SPEC §7) and outermost `usize` `for` nest depth.
-    bounds_env: BoundsEnv,
     /// The call each hidden place local gets its pointer from.
     place_calls: std::collections::HashMap<usize, *const HirExpr>,
-    usize_for_depth: usize,
+    /// The `for` loops over `usize`, inner ones first, and how many of them are around `cur_bb`.
+    for_loops: Vec<ForLoop>,
+    usize_for_depth: u32,
 }
 
 impl<'a> MirBuilder<'a> {
@@ -223,13 +232,9 @@ impl<'a> MirBuilder<'a> {
             loop_stack: Vec::new(),
             scope_stack: Vec::new(),
             place_calls: std::collections::HashMap::new(),
-            bounds_env: BoundsEnv::for_fn_body(BodyCx { hir, locals: &f.locals }, &f.body),
+            for_loops: Vec::new(),
             usize_for_depth: 0,
         }
-    }
-
-    fn body_cx(&self) -> BodyCx<'a> {
-        BodyCx { hir: self.hir, locals: &self.hir.functions[self.fn_id].locals }
     }
 
     fn finish(self) -> MirBody {
@@ -240,6 +245,8 @@ impl<'a> MirBuilder<'a> {
             locals: self.locals,
             blocks: self.blocks,
             exclusive_lists: Vec::new(),
+            proofs: Vec::new(),
+            nests: Vec::new(),
         }
     }
 
@@ -253,14 +260,6 @@ impl<'a> MirBuilder<'a> {
     fn new_block(&mut self, is_cleanup: bool) -> BasicBlockId {
         let id = BasicBlockId(self.blocks.len() as u32);
         self.blocks.push(BasicBlockData::new(is_cleanup));
-        id
-    }
-
-    fn new_labeled_block(&mut self, label: &'static str) -> BasicBlockId {
-        let id = BasicBlockId(self.blocks.len() as u32);
-        let mut bb = BasicBlockData::new(false);
-        bb.label = Some(label);
-        self.blocks.push(bb);
         id
     }
 

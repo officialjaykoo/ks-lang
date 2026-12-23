@@ -527,7 +527,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let idx_v = self
                     .lower_mir_operand(idx, mir, mir_locals, borrow_ptr_slots, fn_val)?
                     .into_int_value();
-                if !*unchecked {
+                if unchecked.is_none() {
                     self.emit_simd_bounds_check(idx_v, buf_len, *len)?;
                 }
                 let elem_ty = self.lower_ty(elem);

@@ -4212,3 +4212,97 @@ fn main() {
 }
 "##);
 }
+
+#[test]
+fn bounds_checks_stay_where_facts_end() {
+    check_cases(r##"
+=== facts that hold drop checks and keep results | 10,7,3,45,60
+fn sum(xs: List[i64]) -> i64 {
+    var s: i64 = 0
+    var i = 0usize
+    while i < xs.len() {
+        let at = i
+        i += 1usize
+        s += xs[at]
+    }
+    s
+}
+fn pick(xs: Slice[i64], i: usize) -> i64 {
+    let ok = i < xs.len()
+    if !ok { return 7 }
+    xs[i]
+}
+fn grid(a: List[i64], n: usize, m: usize) -> i64 {
+    var s: i64 = 0
+    for i in 0usize..n {
+        let row = i * m
+        for j in 0usize..m {
+            let at = row + j
+            if a[at] > 100 { return a[at] }
+            s += a[at]
+        }
+    }
+    s
+}
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[i64].new()
+    for k in 1..5 { xs.push(k) }
+    io.println(f"{sum(xs)}")
+    io.println(f"{pick(xs.as_slice(), 4usize)}")
+    io.println(f"{pick(xs.as_slice(), 2usize)}")
+    var g = List[i64].new()
+    for k in 0..10 { g.push(k) }
+    io.println(f"{grid(g, 2usize, 5usize)}")
+    var t: i64 = 0
+    for i in 0usize..3usize { for _ in 0usize..2usize { t += xs[i] * 5 } }
+    io.println(f"{t}")
+}
+=== a list that got shorter inside the loop | trap
+fn main() {
+    var xs = List[i64].new()
+    for k in 0..4 { xs.push(k) }
+    let n = xs.len()
+    var s: i64 = 0
+    for i in 0usize..n {
+        s += xs[i]
+        let _ = xs.pop()
+    }
+    BlockingIo.new().println(f"{s}")
+}
+=== an index that moved on after its test | trap
+fn at(xs: List[i64], from: usize) -> i64 {
+    var i = from
+    if i < xs.len() {
+        i += 1usize
+        return xs[i]
+    }
+    0
+}
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    BlockingIo.new().println(f"{at(xs, 0usize)}")
+}
+=== a nest whose last row is not there | trap
+fn grid(a: List[i64], n: usize, m: usize) -> i64 {
+    var s: i64 = 0
+    for i in 0usize..n { for j in 0usize..m { s += a[i * m + j] } }
+    s
+}
+fn main() {
+    var g = List[i64].new()
+    for k in 0..9 { g.push(k) }
+    BlockingIo.new().println(f"{grid(g, 2usize, 5usize)}")
+}
+=== a bound that only one way tested | trap
+fn at(xs: List[i64], i: usize, c: bool) -> i64 {
+    if c { if i >= xs.len() { return 0 } }
+    xs[i]
+}
+fn main() {
+    let xs = List[i64].new()
+    BlockingIo.new().println(f"{at(xs, 0usize, false)}")
+}
+"##);
+}

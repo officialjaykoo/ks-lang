@@ -3,19 +3,24 @@
 //! An element of such a list has no address: each field is in an array of its own. Lowering writes
 //! `list[i]` all the same, and this pass makes every array access of it explicit.
 
-use ks_sema::{Ty, TyTables};
+use ks_sema::{HirStruct, Ty, TyTables};
 use ks_syntax::Span;
 
 use crate::ir::*;
 
-/// The element type if `place` is a whole element of an `@soa` list.
-pub fn whole_element(place: &Place, locals: &[LocalDecl], tables: TyTables<'_>) -> Option<usize> {
-    let (PlaceElem::Index(_) | PlaceElem::IndexUnchecked(_)) = place.projection.last()? else {
-        return None;
-    };
+/// The type of `place` after the first `n` steps of its projection. A whole element of an `@soa`
+/// list has none.
+pub fn type_after<'t>(place: &Place, n: usize, locals: &'t [LocalDecl], tables: TyTables<'t>) -> Option<&'t Ty> {
     let mut ty = &locals[place.local.0 as usize].ty;
     let mut variant = None;
-    for elem in &place.projection[..place.projection.len() - 1] {
+    let mut soa = None;
+    for elem in &place.projection[..n] {
+        if let Some(id) = soa.take() {
+            let PlaceElem::SoaField(f) = elem else { return None };
+            let elem: &HirStruct = &tables.structs[id];
+            ty = &elem.fields[*f].1;
+            continue;
+        }
         ty = match (elem, ty) {
             (PlaceElem::Downcast(v), Ty::Enum(_)) => {
                 variant = Some(*v);
@@ -29,23 +34,33 @@ pub fn whole_element(place: &Place, locals: &[LocalDecl], tables: TyTables<'_>) 
             (PlaceElem::TupleIndex(i), Ty::Tuple(elems)) => &elems[*i],
             (PlaceElem::DerefCapture, Ty::CapturePtr { ty, .. }) => ty,
             (
-                PlaceElem::Index(_) | PlaceElem::IndexUnchecked(_),
+                PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..),
                 Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::SliceMut(elem),
             ) => elem,
-            // The elements of a list; a list of `@soa` elements has no lists inside.
-            (PlaceElem::Index(_) | PlaceElem::IndexUnchecked(_), Ty::Struct(id)) => {
-                match &tables.structs[*id].fields.first()?.1 {
-                    Ty::Ptr(elem) if tables.structs[*id].soa_elem.is_none() => elem,
+            (PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..), Ty::Struct(id)) => {
+                let list = &tables.structs[*id];
+                soa = list.soa_elem;
+                match &list.fields.first()?.1 {
+                    _ if soa.is_some() => ty,
+                    Ty::Ptr(elem) => elem,
                     _ => return None,
                 }
             }
             _ => return None,
         };
     }
-    let Ty::Struct(list) = ty else {
+    soa.is_none().then_some(ty)
+}
+
+/// The element type if `place` is a whole element of an `@soa` list.
+pub fn whole_element(place: &Place, locals: &[LocalDecl], tables: TyTables<'_>) -> Option<usize> {
+    let (PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..)) = place.projection.last()? else {
         return None;
     };
-    tables.structs[*list].soa_elem
+    match type_after(place, place.projection.len() - 1, locals, tables)? {
+        Ty::Struct(list) => tables.structs[*list].soa_elem,
+        _ => None,
+    }
 }
 
 struct Split<'a> {
@@ -82,7 +97,7 @@ impl Split<'_> {
             && let Some(last) = field.projection.last_mut()
             && let PlaceElem::Index(i) = *last
         {
-            *last = PlaceElem::IndexUnchecked(i);
+            *last = PlaceElem::IndexUnchecked(i, Why::SameIndex);
         }
         field.projection.push(PlaceElem::SoaField(f));
         field.ty = self.tables.structs[elem].fields[f].1.clone();

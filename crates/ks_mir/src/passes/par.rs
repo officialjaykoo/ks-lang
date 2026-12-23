@@ -10,7 +10,7 @@ use ks_syntax::ParamConv;
 use crate::ir::*;
 
 /// The constant that each local always holds, if there is one.
-fn constants(body: &MirBody) -> Vec<Option<MirConst>> {
+pub(super) fn constants(body: &MirBody) -> Vec<Option<MirConst>> {
     let mut writes = vec![0usize; body.locals.len()];
     let mut value: Vec<Option<Operand>> = vec![None; body.locals.len()];
     // What a parameter comes with is a write, unless the body starts with setting it.

@@ -114,8 +114,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .map_err(b_err)?;
                     cur_ty = elems[*ti].clone();
                 }
-                PlaceElem::Index(idx_local) | PlaceElem::IndexUnchecked(idx_local) => {
-                    let unchecked = matches!(elem, PlaceElem::IndexUnchecked(_));
+                PlaceElem::Index(idx_local) | PlaceElem::IndexUnchecked(idx_local, _) => {
+                    let unchecked = matches!(elem, PlaceElem::IndexUnchecked(..));
                     let idx_val = self.load_mir_index_i64(*idx_local, mir, mir_locals)?;
                     let i64_t = self.ctx.i64_type();
                     if let Ty::Struct(list_sid) = cur_ty
@@ -473,13 +473,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             return;
         }
         let (part, rest) = match place.projection.as_slice() {
-            [PlaceElem::Index(_) | PlaceElem::IndexUnchecked(_), PlaceElem::SoaField(f), rest @ ..] => {
+            [PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..), PlaceElem::SoaField(f), rest @ ..] => {
                 (ListPart::SoaField(*f), rest)
             }
-            [PlaceElem::Field(f), PlaceElem::Index(_) | PlaceElem::IndexUnchecked(_), rest @ ..] => {
+            [PlaceElem::Field(f), PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..), rest @ ..] => {
                 (ListPart::Field(*f), rest)
             }
-            [PlaceElem::Index(_) | PlaceElem::IndexUnchecked(_), rest @ ..] => {
+            [PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..), rest @ ..] => {
                 (ListPart::Whole, rest)
             }
             _ => return,
@@ -503,7 +503,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             return;
         }
         let mut elem = list.clone();
-        elem.projection.push(PlaceElem::IndexUnchecked(ks_mir::RETURN_PLACE));
+        elem.projection.push(PlaceElem::Index(ks_mir::RETURN_PLACE));
         self.attach_mir_place_alias_md(inst, &elem, mir);
     }
 
@@ -533,7 +533,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     None => return false,
                 },
                 (PlaceElem::TupleIndex(i), Ty::Tuple(elems)) => &elems[*i],
-                (PlaceElem::Index(_) | PlaceElem::IndexUnchecked(_), Ty::Array { elem, .. }) => elem,
+                (PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..), Ty::Array { elem, .. }) => elem,
                 (PlaceElem::Downcast(v), Ty::Enum(_)) => {
                     variant = Some(*v);
                     ty

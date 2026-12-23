@@ -45,7 +45,7 @@ impl<'a> MirBuilder<'a> {
     /// Like `hold`, for a place that is used as a place: element addresses are computed (and
     /// bounds-checked) now.
     pub(super) fn hold_place(&mut self, mut p: Place, hp: &HirPlace, later: bool, mutable: bool) -> Place {
-        let is_index = |e: &PlaceElem| matches!(e, PlaceElem::Index(_) | PlaceElem::IndexUnchecked(_));
+        let is_index = |e: &PlaceElem| matches!(e, PlaceElem::Index(_));
         if !later || self.is_terminated() || !p.projection.iter().any(is_index) {
             return p;
         }
@@ -75,7 +75,7 @@ impl<'a> MirBuilder<'a> {
     /// Copies index variables of `p` that may still change.
     pub(super) fn hold_indices(&mut self, p: &mut Place, span: Span) {
         for i in 0..p.projection.len() {
-            let (PlaceElem::Index(id) | PlaceElem::IndexUnchecked(id)) = p.projection[i] else {
+            let PlaceElem::Index(id) = p.projection[i] else {
                 continue;
             };
             let var = Place::from_local(id, self.locals[id.0 as usize].ty.clone());
@@ -85,10 +85,7 @@ impl<'a> MirBuilder<'a> {
             let (Operand::Copy(tmp) | Operand::Move(tmp)) = self.read_now(Operand::Copy(var), span) else {
                 unreachable!("read_now returns a place");
             };
-            p.projection[i] = match p.projection[i] {
-                PlaceElem::Index(_) => PlaceElem::Index(tmp.local),
-                _ => PlaceElem::IndexUnchecked(tmp.local),
-            };
+            p.projection[i] = PlaceElem::Index(tmp.local);
         }
     }
 

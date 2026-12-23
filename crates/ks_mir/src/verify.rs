@@ -4,6 +4,7 @@ use ks_sema::Ty;
 
 use crate::ir::*;
 use crate::passes::soa::whole_element;
+use crate::passes::{bounds, Cx};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyError {
@@ -34,6 +35,12 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
         }
         if let MirFnBody::Mir(ref body) = f.body {
             errors.extend(verify_accesses(module, body));
+            let cx = Cx { tables: module.tables(), len_fns: &module.len_fns };
+            errors.extend(bounds::check(body, cx).into_iter().map(|(block, message)| VerifyError {
+                fn_name: body.name.clone(),
+                block: Some(block),
+                message,
+            }));
         }
     }
     if errors.is_empty() {
@@ -157,7 +164,7 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
     let check_place = |errors: &mut Vec<VerifyError>, bb: BasicBlockId, place: &Place| {
         check_local(errors, bb, place.local);
         for elem in &place.projection {
-            if let PlaceElem::Index(idx) | PlaceElem::IndexUnchecked(idx) = elem {
+            if let PlaceElem::Index(idx) | PlaceElem::IndexUnchecked(idx, _) = elem {
                 check_local(errors, bb, *idx);
             }
         }

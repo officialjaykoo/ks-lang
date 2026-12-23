@@ -32,7 +32,6 @@ impl<'a> MirBuilder<'a> {
         } else {
             None
         };
-        let pre_match_env = self.bounds_env.clone();
         let mut merge_reachable = false;
 
         for (arm_i, arm) in arms.iter().enumerate() {
@@ -58,7 +57,6 @@ impl<'a> MirBuilder<'a> {
             self.lower_pattern_test(&arm.pattern, &scr_place, arm_bb, next_bb, cold_hint, span)?;
 
             self.cur_bb = arm_bb;
-            self.bounds_env = pre_match_env.clone();
             let val = self.lower_expr(&arm.body)?;
             if !self.is_terminated() {
                 if let (Some(dst), Some(v)) = (&res_place, val) {
@@ -83,11 +81,6 @@ impl<'a> MirBuilder<'a> {
         self.terminate(TerminatorKind::Unreachable, span);
 
         self.cur_bb = merge_bb;
-        self.bounds_env = pre_match_env;
-        for arm in arms {
-            let changes = self.body_cx().expr_changes(&arm.body);
-            self.bounds_env.apply_changes(&changes);
-        }
         if !merge_reachable {
             self.terminate(TerminatorKind::Unreachable, span);
             return Ok(None);

@@ -1,22 +1,38 @@
 //! MIR analysis and transformation passes.
 //!
-//! Hosts flow-sensitive bounds analysis & loop-versioning planning (`bounds`),
+//! Hosts the bounds checks that are not needed (`bounds`), from what is known about indices and
+//! lengths (`facts`) and in copies of loop nests (`versioning`),
 //! memory facts for optimizations (`alias`), array accesses of `@soa` elements (`soa`), constant
 //! captures of `par for` (`par`), direct state-machine jump threading (`state_machine`), and serves as the
 //! extension point for future CFG/copy/async passes.
 
 pub mod alias;
 pub mod bounds;
+mod cfg;
+pub mod facts;
 pub mod par;
 pub mod soa;
 pub mod state_machine;
+pub mod versioning;
+
+use std::collections::HashSet;
 
 use ks_sema::TyTables;
 
 use crate::ir::MirBody;
 
-/// Runs all enabled MIR optimization passes on a freshly lowered `MirBody`.
-pub fn run_passes(body: &mut MirBody, tables: TyTables<'_>) {
-    soa::split_elements(body, tables);
+/// What passes know about the rest of the program.
+#[derive(Clone, Copy)]
+pub struct Cx<'a> {
+    pub tables: TyTables<'a>,
+    /// See `MirModule::len_fns`.
+    pub len_fns: &'a HashSet<usize>,
+}
+
+/// Runs the MIR passes that look at one function on a freshly lowered `MirBody`. `loops`: its
+/// `for` loops over `usize`.
+pub fn run_passes(body: &mut MirBody, loops: &[versioning::ForLoop], cx: Cx<'_>) {
+    soa::split_elements(body, cx.tables);
     let _ = state_machine::optimize_state_machines(body);
+    versioning::version_loops(body, loops, cx);
 }

@@ -30,12 +30,7 @@ impl<'a> MirBuilder<'a> {
                     if may_write(index) {
                         self.hold_indices(&mut p, place.span);
                     }
-                    let (idx_local, unchecked) = self.lower_index_local(list_place, index)?;
-                    p.projection.push(if unchecked {
-                        PlaceElem::IndexUnchecked(idx_local)
-                    } else {
-                        PlaceElem::Index(idx_local)
-                    });
+                    p.projection.push(PlaceElem::Index(self.lower_index_local(index)?));
                     p.projection.push(PlaceElem::SoaField(*field_idx));
                     p.ty = place.ty.clone();
                     return Ok(p);
@@ -67,12 +62,7 @@ impl<'a> MirBuilder<'a> {
                 if may_write(index) {
                     self.hold_indices(&mut p, place.span);
                 }
-                let (idx_local, unchecked) = self.lower_index_local(base, index)?;
-                p.projection.push(if unchecked {
-                    PlaceElem::IndexUnchecked(idx_local)
-                } else {
-                    PlaceElem::Index(idx_local)
-                });
+                p.projection.push(PlaceElem::Index(self.lower_index_local(index)?));
                 p.ty = place.ty.clone();
                 Ok(p)
             }
@@ -328,7 +318,6 @@ impl<'a> MirBuilder<'a> {
                         HirArg::Inout(p) => {
                             let place = self.lower_place(p)?;
                             mir_args.push(MirArg::Inout(self.hold_place(place, p, later, true)));
-                            self.bounds_env.invalidate_place_mutation(p);
                         }
                     }
                 }
@@ -352,11 +341,6 @@ impl<'a> MirBuilder<'a> {
                     expr.span,
                 );
                 self.cur_bb = next_bb;
-                if matches!(callee, HirCallee::Builtin(Builtin::Assert))
-                    && let Some(HirArg::Value(cond_e)) = args.first()
-                {
-                    self.bounds_env.apply_cond_facts(cond_e, true, self.body_cx());
-                }
                 if let (Some(dst), Some(tmp)) = (dest, ret_tmp_opt) {
                     self.mark_temp_live(tmp, expr.span);
                     Ok(Some(self.operand_for_temp(dst)))
@@ -854,7 +838,7 @@ impl<'a> MirBuilder<'a> {
                         Rvalue::SimdLoad {
                             src: mir_src,
                             idx: idx_op,
-                            unchecked: *unchecked,
+                            unchecked: unchecked.then_some(Why::Unsafe),
                             elem: elem.clone(),
                             len: *len,
                             align: simd_elem_align(elem),
@@ -886,7 +870,7 @@ impl<'a> MirBuilder<'a> {
                         vec: vec_op,
                         dst,
                         idx: idx_op,
-                        unchecked: *unchecked,
+                        unchecked: unchecked.then_some(Why::Unsafe),
                         elem: elem.clone(),
                         len: *len,
                         align: simd_elem_align(elem),
@@ -1103,15 +1087,11 @@ impl<'a> MirBuilder<'a> {
             span,
         );
 
-        let pre_env = self.bounds_env.clone();
         let mut merge_reachable = false;
 
         self.cur_bb = then_bb;
-        self.bounds_env = pre_env.clone();
-        self.bounds_env.apply_cond_facts(cond, true, self.body_cx());
         let tv = self.lower_block(then_block)?;
-        let then_terminated = self.is_terminated();
-        if !then_terminated {
+        if !self.is_terminated() {
             if let (Some(dst), Some(v)) = (&res_place, tv) {
                 let consumed = self.consume_operand(v, span);
                 self.push_stmt(
@@ -1125,12 +1105,9 @@ impl<'a> MirBuilder<'a> {
         }
 
         self.cur_bb = else_bb;
-        self.bounds_env = pre_env.clone();
-        self.bounds_env.apply_cond_facts(cond, false, self.body_cx());
-        let else_terminated = if let Some(eb) = else_branch {
+        if let Some(eb) = else_branch {
             let ev = self.lower_expr(eb)?;
-            let term = self.is_terminated();
-            if !term {
+            if !self.is_terminated() {
                 if let (Some(dst), Some(v)) = (&res_place, ev) {
                     let consumed = self.consume_operand(v, eb.span);
                     self.push_stmt(
@@ -1142,30 +1119,12 @@ impl<'a> MirBuilder<'a> {
                 self.terminate(TerminatorKind::Goto { target: merge_bb }, eb.span);
                 merge_reachable = true;
             }
-            term
         } else {
             self.terminate(TerminatorKind::Goto { target: merge_bb }, span);
             merge_reachable = true;
-            false
-        };
+        }
 
         self.cur_bb = merge_bb;
-        self.bounds_env = pre_env;
-        if !then_terminated {
-            let changes = self.body_cx().block_changes(then_block);
-            self.bounds_env.apply_changes(&changes);
-        }
-        if !else_terminated
-            && let Some(eb) = else_branch
-        {
-            let changes = self.body_cx().expr_changes(eb);
-            self.bounds_env.apply_changes(&changes);
-        }
-        if then_terminated && !else_terminated {
-            self.bounds_env.apply_cond_facts(cond, false, self.body_cx());
-        } else if else_terminated && !then_terminated {
-            self.bounds_env.apply_cond_facts(cond, true, self.body_cx());
-        }
         if !merge_reachable {
             self.terminate(TerminatorKind::Unreachable, span);
             return Ok(None);
@@ -1217,24 +1176,7 @@ impl<'a> MirBuilder<'a> {
         }
     }
 
-    pub(super) fn lower_index_local(
-        &mut self,
-        base: &'a HirPlace,
-        index: &'a HirExpr,
-    ) -> Result<(LocalId, bool), MirLowerError> {
-        let unchecked = match &base.ty {
-            Ty::Array { len, .. } => self.bounds_env.is_array_index_proven(base, index, *len),
-            Ty::Slice(_) | Ty::SliceMut(_) => {
-                self.bounds_env.is_container_index_proven(base, index)
-            }
-            Ty::Struct(sid)
-                if self.hir.is_list(*sid)
-                    || self.hir.structs[*sid].soa_elem.is_some() =>
-            {
-                self.bounds_env.is_container_index_proven(base, index)
-            }
-            _ => false,
-        };
+    fn lower_index_local(&mut self, index: &'a HirExpr) -> Result<LocalId, MirLowerError> {
         let idx_op = self
             .lower_expr(index)?
             .ok_or_else(|| self.unsupported("diverging index expression"))?;
@@ -1252,7 +1194,7 @@ impl<'a> MirBuilder<'a> {
                 tmp
             }
         };
-        Ok((idx_local, unchecked))
+        Ok(idx_local)
     }
 
     pub(super) fn materialize_place(&mut self, expr: &'a HirExpr) -> Result<Place, MirLowerError> {
