@@ -910,6 +910,9 @@ impl<'a> Facts<'a> {
         facts.strides = facts.find_strides(body, cfg);
         facts.find_roots(body, cfg);
         facts.find_sums(body, cfg);
+        if !facts.needs_products(body) {
+            facts.roots.clear();
+        }
         let is_list = |i: usize| !matches!(body.locals[i].ty, Ty::Tuple(_)) && !facts.locals.is_scalar[i];
         facts.tracked = (0..body.locals.len()).map(|i| facts.used[i] || facts.flags[i] || is_list(i)).collect();
         // A loop may come back to the first block.
@@ -1340,6 +1343,34 @@ impl<'a> Facts<'a> {
         };
         let roots = (0..body.locals.len()).map(|i| if self.locals.is_usize[i] { root(i) } else { LocalId(i as u32) });
         self.roots = roots.collect();
+    }
+
+    /// True if something here may say that a product is not too large. If all there is is one row times
+    /// the width, no fact leads from it to a length, and following it only takes time.
+    fn needs_products(&self, body: &MirBody) -> bool {
+        let is_given = |f: &Fact| f.terms.iter().any(|(t, _)| matches!(t, Term::Product(..)));
+        if self.roots.is_empty() || !self.sums.is_empty() || body.given.iter().any(is_given) {
+            return !self.roots.is_empty();
+        }
+        let factor = |op: &Operand| match self.number(op) {
+            Some((Some(Term::Local(id)), 0)) => Some(id),
+            _ => None,
+        };
+        let mut found: Vec<[LocalId; 2]> = Vec::new();
+        for s in body.blocks.iter().flat_map(|b| &b.statements) {
+            let StatementKind::Assign(dst, Rvalue::BinaryOp { op: op @ (BinOp::Mul | BinOp::Div), lhs, rhs, .. }) = &s.kind else { continue };
+            if self.local(dst.local).is_none() {
+                continue;
+            }
+            match (op, factor(lhs), factor(rhs)) {
+                // `a / b * b <= a`
+                (BinOp::Div, _, Some(_)) => return true,
+                (BinOp::Mul, Some(a), Some(b)) => found.push(product(a, b, &self.roots).roots()),
+                _ => {}
+            }
+        }
+        let shares = |a: &[LocalId; 2], b: &[LocalId; 2]| a != b && a.iter().any(|id| b.contains(id));
+        found.iter().enumerate().any(|(i, a)| found[..i].iter().any(|b| shares(a, b)))
     }
 
     /// A list that gets an element in each round of two loops is as long as the rounds of the outer

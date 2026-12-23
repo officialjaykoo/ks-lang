@@ -251,7 +251,14 @@ impl Prover<'_> {
             all.into_iter().filter_map(move |fact| {
                 let product = multiply(&fact, by, &self.facts.roots)?;
                 let (_, f) = product.terms.iter().find(|(t, _)| t == term)?;
-                Some(Step { times: times(*f)?, fact: product, source: Source::Times(by, Box::new(fact)) })
+                let times = times(*f)?;
+                // The other products in it have to go away too.
+                let is_known = |t: &Term| goal.terms.iter().any(|(u, _)| u == t) || self.state.about(t).next().is_some();
+                let mut others = product.terms.iter().map(|(t, _)| t).filter(|t| *t != term && matches!(t, Term::Product(..)));
+                if !others.all(is_known) {
+                    return None;
+                }
+                Some(Step { times, fact: product, source: Source::Times(by, Box::new(fact)) })
             })
         });
         let found = given.chain(known).chain(multiplied).find_map(|step| {
