@@ -283,8 +283,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .build_struct_gep(sty, dst_ptr, llvm_fi, "sf")
                             .map_err(b_err)?;
                         let fty = mir_operand_ty(op);
+                        let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         if *fty != Ty::Unit {
-                            let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                             self.builder.build_store(fptr, v).map_err(b_err)?;
                         }
                     }
@@ -298,8 +298,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .build_struct_gep(tty, dst_ptr, ti as u32, "tf")
                             .map_err(b_err)?;
                         let fty = mir_operand_ty(op);
+                        let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         if *fty != Ty::Unit {
-                            let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                             self.builder.build_store(tptr, v).map_err(b_err)?;
                         }
                     }
@@ -323,8 +323,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .build_in_bounds_gep(llvm_elem, dst_ptr, &[idx], "ae")
                                 .map_err(b_err)?
                         };
+                        let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         if *elem_ty != Ty::Unit {
-                            let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                             self.builder.build_store(ep, v).map_err(b_err)?;
                         }
                     }
@@ -372,14 +372,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .build_struct_gep(sty, dst_ptr, llvm_fi, "cf")
                             .map_err(b_err)?;
                         let fty = mir_operand_ty(op);
+                        let v = self.lower_mir_operand(
+                            op,
+                            mir,
+                            mir_locals,
+                            borrow_ptr_slots,
+                            fn_val,
+                        )?;
                         if *fty != Ty::Unit {
-                            let v = self.lower_mir_operand(
-                                op,
-                                mir,
-                                mir_locals,
-                                borrow_ptr_slots,
-                                fn_val,
-                            )?;
                             self.builder.build_store(fptr, v).map_err(b_err)?;
                         }
                     }

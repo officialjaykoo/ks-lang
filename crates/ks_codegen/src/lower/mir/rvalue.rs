@@ -1,7 +1,7 @@
 use inkwell::values::{ArrayValue, BasicValue, BasicValueEnum, FunctionValue, PointerValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
-use ks_mir::{AggregateKind, MirBody, MirConst, MirSliceBase, Operand, Rvalue};
+use ks_mir::{AggregateKind, MirBody, MirConst, MirSliceBase, Operand, PlaceElem, Rvalue};
 use ks_mir::Ty;
 use ks_syntax::{BinOp, UnaryOp};
 
@@ -22,6 +22,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         match op {
             Operand::Copy(p) | Operand::Move(p) => {
                 if p.ty == Ty::Unit {
+                    // Nothing is read, but the element has to be there.
+                    if p.projection.iter().any(|e| matches!(e, PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..))) {
+                        self.mir_place_ptr(p, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                    }
                     return Ok(self.ctx.i8_type().const_zero().into());
                 }
                 let ptr =

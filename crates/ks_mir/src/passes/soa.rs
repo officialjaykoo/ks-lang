@@ -90,10 +90,20 @@ impl Split<'_> {
         self.out.push(Statement { kind: StatementKind::Assign(dst, rv), span });
     }
 
-    /// Field `f` of the element `place`. The bounds check of the first field covers the others.
+    /// The field of `elem` whose bounds check covers the others: the first one that is not `()`.
+    fn checked_field(&self, elem: usize) -> usize {
+        self.tables.structs[elem].fields.iter().position(|(_, ty)| *ty != Ty::Unit).unwrap_or(0)
+    }
+
+    /// True if field `f` holds nothing, and its access checks nothing either.
+    fn is_nothing(&self, elem: usize, f: usize) -> bool {
+        self.tables.structs[elem].fields[f].1 == Ty::Unit && f != self.checked_field(elem)
+    }
+
+    /// Field `f` of the element `place`.
     fn field(&self, place: &Place, elem: usize, f: usize) -> Place {
         let mut field = place.clone();
-        if f > 0
+        if f != self.checked_field(elem)
             && let Some(last) = field.projection.last_mut()
             && let PlaceElem::Index(i) = *last
         {
@@ -115,6 +125,9 @@ impl Split<'_> {
         let moves = matches!(op, Operand::Move(_));
         let operands = (0..self.tables.structs[elem].fields.len())
             .map(|f| {
+                if self.is_nothing(elem, f) {
+                    return Operand::Const(MirConst::Unit);
+                }
                 let field = self.field(place, elem, f);
                 if moves { Operand::Move(field) } else { Operand::Copy(field) }
             })
@@ -127,6 +140,9 @@ impl Split<'_> {
     /// Writes the fields of `value` to the element `dst`.
     fn store(&mut self, dst: &Place, elem: usize, value: &Place, span: Span) {
         for f in 0..self.tables.structs[elem].fields.len() {
+            if self.is_nothing(elem, f) {
+                continue;
+            }
             let to = self.field(dst, elem, f);
             let mut from = value.clone();
             from.projection.push(PlaceElem::Field(f));
