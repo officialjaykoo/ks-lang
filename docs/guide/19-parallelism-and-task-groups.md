@@ -62,7 +62,11 @@ fn main() {
 
 ## Parallel Reductions (`reduce`)
 
-Use `reduce(op: init)` on a `par for` over a range or slice/array/list. Each worker accumulates into a private per-chunk value (letting LLVM auto-vectorize the chunk loop), and chunk results are combined deterministically left-to-right.
+Use `reduce(op: init)` on a `par for` over a range or slice/array/list. Each worker accumulates into a private per-chunk value (letting LLVM auto-vectorize the chunk loop), and `init` and the chunk results are combined left-to-right. `init` counts once, whatever the number of chunks.
+
+The number of chunks depends on the threads and on what they are doing, so the operator has to be associative. Float `+` and `*` are not quite: the last digits of the result can differ between runs. Use one thread or a plain loop where they must not.
+
+The reduced value must be a `Copy` type. As in a plain `for`, an element that is not `Copy` is only lent to the body, so moving it out is an error (`E0011`).
 
 Built-in associative ops are `+`, `*`, `min`, and `max`, or you can supply any associative `fn(T, T) -> T`:
 

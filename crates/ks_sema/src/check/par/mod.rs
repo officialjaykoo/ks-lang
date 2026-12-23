@@ -54,6 +54,9 @@ struct ParReducePlan {
     combine_fn_id: Option<usize>,
     acc_ty_opt: Option<Ty>,
     custom_op_fn: Option<(usize, Option<usize>)>,
+    /// What a part of the loop hands on: the reduced value, and for a custom operator, which has no
+    /// known neutral value, `(true, value)`, or `(false, _)` if every iteration was skipped.
+    part_ty: Option<Ty>,
 }
 
 impl<'a, 'm> FnChecker<'a, 'm> {
@@ -151,8 +154,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut pre_stmts = domain.chunk_plan.take().map_or(Vec::new(), |plan| plan.pre_stmts);
         self.check_par_strides(&mut domain, &strides, &mut pre_stmts, span);
 
+        let part_ty = reduce.part_ty.clone().unwrap_or(Ty::Unit);
         let expr_ty = reduce.acc_ty_opt.clone().unwrap_or(Ty::Unit);
-        let par_expr = HirExpr {
+        let mut par_expr = HirExpr {
             kind: HirExprKind::ParFor {
                 start: Box::new(domain.start),
                 end: Box::new(domain.end),
@@ -163,11 +167,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 kernel_fn_id,
                 reduce_init: reduce.reduce_init_hir,
                 combine_fn_id: reduce.combine_fn_id,
-                acc_ty: reduce.acc_ty_opt,
+                acc_ty: reduce.part_ty,
             },
-            ty: expr_ty.clone(),
+            ty: part_ty.clone(),
             span,
         };
+        if reduce.custom_op_fn.is_some() {
+            let id = self.add_local_with_drop("__par_part".into(), part_ty.clone(), false, false, false);
+            pre_stmts.push(HirStmt::Let { local_id: id, value: par_expr });
+            par_expr = part_value(self::chunks::local_expr(id, &part_ty, span), &expr_ty);
+        }
         if !pre_stmts.is_empty() {
             Ok(HirExpr {
                 kind: HirExprKind::Block(HirBlock {
@@ -621,6 +630,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 combine_fn_id: None,
                 acc_ty_opt: None,
                 custom_op_fn: None,
+                part_ty: None,
             });
         };
         let hinit = self.check_expr(&red.init, expected)?;
@@ -629,6 +639,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Err(err(
                 format!(
                     "par for error: reduction type `{}` is not `Sendable`",
+                    acc_ty.display(&self.mono.structs, &self.mono.enums)
+                ),
+                red.span,
+            ));
+        }
+        // The pool copies the values of its parts bitwise.
+        if !self.mono.ty_is_copy(&acc_ty) {
+            return Err(err(
+                format!(
+                    "par for error: reduction type `{}` owns memory; `reduce` needs a `Copy` type",
                     acc_ty.display(&self.mono.structs, &self.mono.enums)
                 ),
                 red.span,
@@ -704,12 +724,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             None
         };
-        let comb_id = self.build_par_combine_fn(par_id, &red.op, &acc_ty, custom_fn, red.span)?;
+        let (part_ty, init) = match custom_fn {
+            Some(_) => (Ty::Tuple(vec![Ty::Bool, acc_ty.clone()]), some_part(true, hinit)),
+            None => (acc_ty.clone(), hinit),
+        };
+        let comb_id = self.build_par_combine_fn(par_id, &red.op, &acc_ty, &part_ty, custom_fn, red.span)?;
         Ok(ParReducePlan {
-            reduce_init_hir: Some(Box::new(hinit)),
+            reduce_init_hir: Some(Box::new(init)),
             combine_fn_id: Some(comb_id),
             acc_ty_opt: Some(acc_ty),
             custom_op_fn: custom_fn,
+            part_ty: Some(part_ty),
         })
     }
 
@@ -734,7 +759,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // Conventions of the captures are set once the body is checked.
         let first_cap = sig_params.len();
         sig_params.extend(env.captures.iter().map(|c| (c.conv(), c.ty.clone())));
-        if let Some(ref aty) = reduce.acc_ty_opt {
+        if let Some(ref aty) = reduce.part_ty {
             sig_params.push((ParamConv::Let, aty.clone()));
             sig_params.push((ParamConv::Inout, aty.clone()));
         }
@@ -815,7 +840,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
         }
-        let (init_local_opt, out_acc_local_opt) = if let Some(ref aty) = reduce.acc_ty_opt {
+        let (init_local_opt, out_acc_local_opt) = if let Some(ref aty) = reduce.part_ty {
             let init_l = child.add_local_with_drop(
                 "__init".into(),
                 aty.clone(),
@@ -844,26 +869,23 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // Build loop body inside `child`.
         let mut kernel_stmts: Vec<HirStmt> = Vec::new();
-        let acc_local_opt =
-            if let (Some(aty), Some(init_l)) = (&reduce.acc_ty_opt, init_local_opt) {
+        let acc_local_opt = match (&reduce.part_ty, init_local_opt, reduce_ast) {
+            (Some(pty), Some(init_l), Some(red)) => {
                 let acc_l =
-                    child.add_local_with_drop("__acc".into(), aty.clone(), true, false, false);
-                kernel_stmts.push(HirStmt::Let {
-                    local_id: acc_l,
-                    value: HirExpr {
-                        kind: HirExprKind::Place(HirPlace {
-                            kind: HirPlaceKind::Local(init_l),
-                            ty: aty.clone(),
-                            span,
-                        }),
-                        ty: aty.clone(),
-                        span,
-                    },
-                });
+                    child.add_local_with_drop("__acc".into(), pty.clone(), true, false, false);
+                let init = self::chunks::local_expr(init_l, pty, span);
+                let value = match (&red.op, &reduce.acc_ty_opt) {
+                    (ParReduceOp::Add, _) => neutral(false, pty, span),
+                    (ParReduceOp::Mul, _) => neutral(true, pty, span),
+                    (ParReduceOp::Custom(_), Some(aty)) => some_part(false, part_value(init, aty)),
+                    // The first of equal values wins, so `init` may take part more than once.
+                    _ => init,
+                };
+                kernel_stmts.push(HirStmt::Let { local_id: acc_l, value });
                 Some(acc_l)
-            } else {
-                None
-            };
+            }
+            _ => None,
+        };
 
         child.scopes.push(HashMap::new());
         let has_index = domain.chunk_plan.is_none() && domain.elem_ty_opt.is_none();
@@ -910,8 +932,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     },
                 });
             }
+            // As in a plain `for`, a value that is not `Copy` is only lent to the body.
+            let is_lent = !child.mono.ty_is_copy(et);
+            let src_ty = child.locals[src_lid].ty.clone();
+            let is_soa = matches!(&src_ty, Ty::Struct(sid) if child.mono.structs[*sid].soa_elem.is_some());
             let elem_local =
-                child.add_local_with_drop(var.to_string(), et.clone(), false, false, false);
+                child.add_local_with_drop(var.to_string(), et.clone(), false, is_lent && !is_soa, false);
+            child.borrowed[elem_local] = is_lent;
             let idx_usize = HirExpr {
                 kind: HirExprKind::Cast {
                     expr: Box::new(HirExpr {
@@ -929,28 +956,30 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ty: Ty::Usize,
                 span,
             };
-            let src_ty = child.locals[src_lid].ty.clone();
             // If the body also uses the list, this must read as one element of it.
             let is_captured = env.captures.iter().all(|c| c.name != "__par_src");
             let in_place = matches!(src_ty, Ty::Slice(_) | Ty::SliceMut(_) | Ty::Array { .. })
-                || is_captured && child.mono.ty_is_copy(et);
-            let elem_expr = if in_place {
-                HirExpr {
-                    kind: HirExprKind::Place(HirPlace {
-                        kind: HirPlaceKind::Index {
-                            base: Box::new(HirPlace {
-                                kind: HirPlaceKind::Local(src_lid),
-                                ty: src_ty,
-                                span,
-                            }),
-                            index: Box::new(idx_usize),
-                        },
-                        ty: et.clone(),
-                        span,
-                    }),
+                || is_captured
+                || is_lent;
+            let src = HirPlace { kind: HirPlaceKind::Local(src_lid), ty: src_ty.clone(), span };
+            if is_lent && is_soa {
+                // Each use of a field reads it from the array of that field.
+                let idx_local =
+                    child.add_local_with_drop("__par_elem".into(), Ty::Usize, false, false, false);
+                loop_prefix.push(HirStmt::Let { local_id: idx_local, value: idx_usize });
+                child.soa_elem_bindings.insert(elem_local, (src, idx_local, false));
+            } else if in_place {
+                let place = HirPlace {
+                    kind: HirPlaceKind::Index { base: Box::new(src), index: Box::new(idx_usize) },
                     ty: et.clone(),
                     span,
-                }
+                };
+                loop_prefix.push(if is_lent {
+                    HirStmt::BindBorrow { local_id: elem_local, place }
+                } else {
+                    let value = HirExpr { kind: HirExprKind::Place(place), ty: et.clone(), span };
+                    HirStmt::Let { local_id: elem_local, value }
+                });
             } else {
                 // `List[T]` via `Index.index`
                 let idx_trait = child.mono.lang_key(LangItem::Index);
@@ -958,7 +987,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     .mono
                     .instantiate_trait_method(&idx_trait, &src_ty, "index", Vec::new(), span)?
                     .ok_or_else(|| err("par for error: missing Index impl for List", span))?;
-                HirExpr {
+                let value = HirExpr {
                     kind: HirExprKind::Call {
                         callee: HirCallee::Fn(idx_fid),
                         args: vec![
@@ -976,12 +1005,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     },
                     ty: et.clone(),
                     span,
-                }
-            };
-            loop_prefix.push(HirStmt::Let {
-                local_id: elem_local,
-                value: elem_expr,
-            });
+                };
+                loop_prefix.push(HirStmt::Let { local_id: elem_local, value });
+            }
         }
 
         let mut checked_body = child.check_block(body, reduce.acc_ty_opt.as_ref())?;
@@ -1007,15 +1033,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     local_id: val_l,
                     value: *tail_e,
                 });
-                let comb_stmt = build_reduce_update_stmt(
+                let update = build_reduce_update_stmt(
                     acc_l,
-                    val_l,
+                    self::chunks::local_expr(val_l, aty, span),
                     aty,
                     &red.op,
                     reduce.custom_op_fn,
                     span,
                 );
-                checked_body.stmts.push(comb_stmt);
+                checked_body.stmts.extend(update);
             }
             checked_body.ty = Ty::Unit;
         }
@@ -1049,7 +1075,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         });
 
         if let (Some(aty), Some(acc_l), Some(out_l)) =
-            (&reduce.acc_ty_opt, acc_local_opt, out_acc_local_opt)
+            (&reduce.part_ty, acc_local_opt, out_acc_local_opt)
         {
             kernel_stmts.push(HirStmt::Assign {
                 target: HirPlace {
@@ -1124,6 +1150,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         par_id: usize,
         op: &ParReduceOp,
         acc_ty: &Ty,
+        part_ty: &Ty,
         custom_fn: Option<(usize, Option<usize>)>,
         span: Span,
     ) -> Result<usize, SemaError> {
@@ -1131,8 +1158,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let name = format!("__par_combine_{par_id}");
         self.mono.fn_sigs.push(FnSig {
             params: vec![
-                (ParamConv::Inout, acc_ty.clone()),
-                (ParamConv::Let, acc_ty.clone()),
+                (ParamConv::Inout, part_ty.clone()),
+                (ParamConv::Let, part_ty.clone()),
             ],
             ret_ty: Ty::Unit,
         });
@@ -1141,16 +1168,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let locals = vec![
             HirLocal {
                 name: "dst".into(),
-                ty: acc_ty.clone(),
+                ty: part_ty.clone(),
                 mutable: true,
                 is_param_ptr: true,
                 needs_drop: false,
             },
             HirLocal {
                 name: "src".into(),
-                ty: acc_ty.clone(),
+                ty: part_ty.clone(),
                 mutable: false,
-                is_param_ptr: acc_ty.is_aggregate(),
+                is_param_ptr: part_ty.is_aggregate(),
                 needs_drop: false,
             },
         ];
@@ -1158,17 +1185,23 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             HirParam {
                 conv: ParamConv::Inout,
                 name: "dst".into(),
-                ty: acc_ty.clone(),
+                ty: part_ty.clone(),
                 local_id: 0,
             },
             HirParam {
                 conv: ParamConv::Let,
                 name: "src".into(),
-                ty: acc_ty.clone(),
+                ty: part_ty.clone(),
                 local_id: 1,
             },
         ];
-        let stmt = build_reduce_update_stmt(0, 1, acc_ty, op, custom_fn, span);
+        let src = self::chunks::local_expr(1, part_ty, span);
+        let stmts = if custom_fn.is_some() {
+            let update = build_reduce_update_stmt(0, part_value(src.clone(), acc_ty), acc_ty, op, custom_fn, span);
+            vec![if_stmt(part_field(src, 0, Ty::Bool), update, None, span)]
+        } else {
+            build_reduce_update_stmt(0, src, acc_ty, op, custom_fn, span)
+        };
         self.mono.functions[comb_id] = Some(HirFn {
             name,
             is_test: false,
@@ -1183,7 +1216,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ret_ty: Ty::Unit,
             locals,
             body: HirBlock {
-                stmts: vec![stmt],
+                stmts,
                 tail: None,
                 ty: Ty::Unit,
                 partial_drops: Vec::new(),
@@ -1193,149 +1226,95 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 }
 
+/// `{ acc = op(acc, val) }`. For a custom operator, `acc` is a part (`ParReducePlan::part_ty`), and its
+/// first value is `val` itself.
 fn build_reduce_update_stmt(
     acc_local: usize,
-    val_local: usize,
+    val: HirExpr,
     acc_ty: &Ty,
     op: &ParReduceOp,
     custom_fn: Option<(usize, Option<usize>)>,
     span: Span,
-) -> HirStmt {
-    let acc_place = HirPlace {
-        kind: HirPlaceKind::Local(acc_local),
-        ty: acc_ty.clone(),
-        span,
+) -> Vec<HirStmt> {
+    let place_of = |e: &HirExpr| match &e.kind {
+        HirExprKind::Place(p) => p.clone(),
+        _ => unreachable!("a place"),
     };
-    let acc_e = HirExpr {
-        kind: HirExprKind::Place(acc_place.clone()),
-        ty: acc_ty.clone(),
-        span,
+    let set = |to: &HirExpr, value: HirExpr| HirStmt::Assign {
+        target: place_of(to),
+        op: AssignOp::Assign,
+        value,
+        drop_old: AssignDrop::Full,
     };
-    let val_e = HirExpr {
-        kind: HirExprKind::Place(HirPlace {
-            kind: HirPlaceKind::Local(val_local),
-            ty: acc_ty.clone(),
-            span,
-        }),
-        ty: acc_ty.clone(),
-        span,
-    };
-    match op {
-        ParReduceOp::Add => HirStmt::Assign {
-            target: acc_place,
-            op: AssignOp::Assign,
-            value: HirExpr {
-                kind: HirExprKind::Binary {
-                    op: BinOp::Add,
-                    lhs: Box::new(acc_e),
-                    rhs: Box::new(val_e),
-                },
-                ty: acc_ty.clone(),
-                span,
-            },
-            drop_old: AssignDrop::Full,
-        },
-        ParReduceOp::Mul => HirStmt::Assign {
-            target: acc_place,
-            op: AssignOp::Assign,
-            value: HirExpr {
-                kind: HirExprKind::Binary {
-                    op: BinOp::Mul,
-                    lhs: Box::new(acc_e),
-                    rhs: Box::new(val_e),
-                },
-                ty: acc_ty.clone(),
-                span,
-            },
-            drop_old: AssignDrop::Full,
-        },
-        ParReduceOp::Min => HirStmt::Expr(HirExpr {
-            kind: HirExprKind::If {
-                cond: Box::new(HirExpr {
-                    kind: HirExprKind::Binary {
-                        op: BinOp::Lt,
-                        lhs: Box::new(val_e.clone()),
-                        rhs: Box::new(acc_e),
-                    },
-                    ty: Ty::Bool,
-                    span,
-                }),
-                then_block: HirBlock {
-                    stmts: vec![HirStmt::Assign {
-                        target: acc_place,
-                        op: AssignOp::Assign,
-                        value: val_e,
-                        drop_old: AssignDrop::Full,
-                    }],
-                    tail: None,
-                    ty: Ty::Unit,
-                    partial_drops: Vec::new(),
-                },
-                else_branch: None,
-            },
-            ty: Ty::Unit,
-            span,
-        }),
-        ParReduceOp::Max => HirStmt::Expr(HirExpr {
-            kind: HirExprKind::If {
-                cond: Box::new(HirExpr {
-                    kind: HirExprKind::Binary {
-                        op: BinOp::Gt,
-                        lhs: Box::new(val_e.clone()),
-                        rhs: Box::new(acc_e),
-                    },
-                    ty: Ty::Bool,
-                    span,
-                }),
-                then_block: HirBlock {
-                    stmts: vec![HirStmt::Assign {
-                        target: acc_place,
-                        op: AssignOp::Assign,
-                        value: val_e,
-                        drop_old: AssignDrop::Full,
-                    }],
-                    tail: None,
-                    ty: Ty::Unit,
-                    partial_drops: Vec::new(),
-                },
-                else_branch: None,
-            },
-            ty: Ty::Unit,
-            span,
-        }),
+    let acc = self::chunks::local_expr(acc_local, acc_ty, span);
+    let compare = |op| self::chunks::bin_expr(op, val.clone(), acc.clone(), Ty::Bool, span);
+    let arith = |op| self::chunks::bin_expr(op, acc.clone(), val.clone(), acc_ty.clone(), span);
+    vec![match op {
+        ParReduceOp::Add => set(&acc, arith(BinOp::Add)),
+        ParReduceOp::Mul => set(&acc, arith(BinOp::Mul)),
+        ParReduceOp::Min => if_stmt(compare(BinOp::Lt), vec![set(&acc, val.clone())], None, span),
+        ParReduceOp::Max => if_stmt(compare(BinOp::Gt), vec![set(&acc, val.clone())], None, span),
         ParReduceOp::Custom(_) => {
-            let (fid, env_sid_opt) = custom_fn.unwrap();
+            let part_ty = Ty::Tuple(vec![Ty::Bool, acc_ty.clone()]);
+            let part = self::chunks::local_expr(acc_local, &part_ty, span);
+            let (has_value, acc) = (part_field(part.clone(), 0, Ty::Bool), part_value(part, acc_ty));
+            let (fid, env_sid_opt) = custom_fn.expect("the function of a custom operator");
             let mut args = Vec::new();
             if let Some(esid) = env_sid_opt {
-                args.push(HirArg::Value(HirExpr {
-                    kind: HirExprKind::StructLit {
-                        struct_id: esid,
-                        fields: vec![HirExpr {
-                            kind: HirExprKind::U8Lit(0),
-                            ty: Ty::U8,
-                            span,
-                        }],
-                        order: Vec::new(),
-                    },
-                    ty: Ty::Struct(esid),
-                    span,
-                }));
+                let nothing = HirExpr { kind: HirExprKind::U8Lit(0), ty: Ty::U8, span };
+                let env = HirExprKind::StructLit { struct_id: esid, fields: vec![nothing], order: Vec::new() };
+                args.push(HirArg::Value(HirExpr { kind: env, ty: Ty::Struct(esid), span }));
             }
-            args.push(HirArg::Value(acc_e));
-            args.push(HirArg::Value(val_e));
-            HirStmt::Assign {
-                target: acc_place,
-                op: AssignOp::Assign,
-                value: HirExpr {
-                    kind: HirExprKind::Call {
-                        callee: HirCallee::Fn(fid),
-                        args,
-                    },
-                    ty: acc_ty.clone(),
-                    span,
-                },
-                drop_old: AssignDrop::Full,
-            }
+            args.push(HirArg::Value(acc.clone()));
+            args.push(HirArg::Value(val.clone()));
+            let call = HirExprKind::Call { callee: HirCallee::Fn(fid), args };
+            let joined = HirExpr { kind: call, ty: acc_ty.clone(), span };
+            let yes = HirExpr { kind: HirExprKind::BoolLit(true), ty: Ty::Bool, span };
+            let first = vec![set(&acc, val.clone()), set(&has_value, yes)];
+            if_stmt(has_value, vec![set(&acc, joined)], Some(first), span)
         }
-    }
+    }]
+}
+
+fn if_stmt(cond: HirExpr, then: Vec<HirStmt>, other: Option<Vec<HirStmt>>, span: Span) -> HirStmt {
+    let block = |stmts| HirBlock { stmts, tail: None, ty: Ty::Unit, partial_drops: Vec::new() };
+    let kind = HirExprKind::If {
+        cond: Box::new(cond),
+        then_block: block(then),
+        else_branch: other.map(|stmts| {
+            Box::new(HirExpr { kind: HirExprKind::Block(block(stmts)), ty: Ty::Unit, span })
+        }),
+    };
+    HirStmt::Expr(HirExpr { kind, ty: Ty::Unit, span })
+}
+
+fn some_part(has_value: bool, value: HirExpr) -> HirExpr {
+    let (ty, span) = (Ty::Tuple(vec![Ty::Bool, value.ty.clone()]), value.span);
+    let has_value = HirExpr { kind: HirExprKind::BoolLit(has_value), ty: Ty::Bool, span };
+    HirExpr { kind: HirExprKind::TupleLit(vec![has_value, value]), ty, span }
+}
+
+/// Field `index` of the tuple in the place `part`.
+fn part_field(part: HirExpr, index: usize, ty: Ty) -> HirExpr {
+    let HirExprKind::Place(base) = part.kind else { unreachable!("a part is in a local") };
+    let kind = HirPlaceKind::TupleIndex { base: Box::new(base), index };
+    let place = HirPlace { kind, ty: ty.clone(), span: part.span };
+    HirExpr { kind: HirExprKind::Place(place), ty, span: part.span }
+}
+
+fn part_value(part: HirExpr, acc_ty: &Ty) -> HirExpr {
+    part_field(part, 1, acc_ty.clone())
+}
+
+/// The number that changes nothing when it is added, or multiplied with if `one`.
+fn neutral(one: bool, ty: &Ty, span: Span) -> HirExpr {
+    let kind = match ty {
+        // `0.0 + -0.0` is `0.0`.
+        _ if ty.is_float() => HirExprKind::FloatLit(if one { 1.0 } else { -0.0 }),
+        Ty::U8 => HirExprKind::U8Lit(one as u8),
+        Ty::Usize => HirExprKind::UsizeLit(one as u64),
+        Ty::I64 => HirExprKind::IntLit(one as i64),
+        _ => HirExprKind::IntVal(one as u128),
+    };
+    HirExpr { kind, ty: ty.clone(), span }
 }

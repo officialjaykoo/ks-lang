@@ -5298,3 +5298,187 @@ fn main() {
 }
 "##);
 }
+
+/// `par for x in xs` lends its elements like a plain `for`.
+#[test]
+fn par_for_lends_its_elements() {
+    check_cases(
+        r##"
+=== fields | 1225
+type P { name: String, n: i64 }
+fn main() {
+    var ps = List[P].new()
+    for i in 0..50 { ps.push(P(name: String.from_str("a long string"), n: i)) }
+    let n = par for(grain: 1) p in ps reduce(+: 0) { p.n }
+    BlockingIo.new().println(f"{n}")
+}
+=== options | 50,50
+fn main() {
+    var ps = List[Option[String]].new()
+    for i in 0..50 { ps.push(Option.Some(String.from_str("a long string that must live on the heap, yes"))) }
+    BlockingIo.new().println(f"{ps.len()}")
+    let n = par for(grain: 1) p in ps reduce(+: 0) { match p { Option.Some(s) => 1
+        Option.None => 0 } }
+    BlockingIo.new().println(f"{n}")
+}
+=== moved out | E0011
+fn main() {
+    var ps = List[String].new()
+    for i in 0..50 { ps.push(String.from_str("a long string that must live on the heap, yes")) }
+    let v = ps.as_slice()
+    par for p in v { let t = p }
+    BlockingIo.new().println("done")
+}
+=== moved out in a reduce | E0011
+fn main() {
+    var xs = List[String].new()
+    for i in 0..100 { xs.push(String.from_str("a long string that must live on the heap, yes")) }
+    let n = par for(grain: 1) s in xs reduce(+: 0) { let t = s
+      t.byte_len().wrapping_to_i64() }
+    BlockingIo.new().println(f"{n}")
+}
+=== a field moved out | E0011
+type P { name: String, n: i64 }
+fn main() {
+    var ps = List[P].new()
+    par for p in ps { let t = p.name }
+}
+=== changed | E0008
+fn main() {
+    var ps = List[String].new()
+    ps.push("abc".to_string())
+    par for p in ps { p.push_str("x") }
+}
+=== the list changed under it | E0041
+fn main() {
+    var ps = List[String].new()
+    par for (i, p) in ps { ps[i] = String.new()
+        assert(p.is_empty()) }
+}
+=== atomics | 64
+fn main() {
+    var ps = List[AtomicI64].new()
+    for i in 0..64 { ps.push(AtomicI64.new(0)) }
+    let v = ps.as_slice()
+    par for(grain: 1) a in v { let _ = a.fetch_add(1, Ordering.Relaxed) }
+    var s = 0
+    for a in ps { s += a.load(Ordering.Relaxed) }
+    BlockingIo.new().println(f"{s}")
+}
+=== mutexes | 3
+fn main() {
+    let ps = [Mutex.new(0), Mutex.new(0), Mutex.new(0)]
+    par for(grain: 1) m in ps { var g = m.lock()
+       g.value_mut() = g.value() + 1 }
+    var s = 0
+    for i in 0usize..3usize { let g = ps[i].lock()
+      s += g.value() }
+    BlockingIo.new().println(f"{s}")
+}
+"##);
+}
+
+/// `init` counts once, for any number of threads, and only values without memory are reduced.
+#[test]
+fn reduce_counts_init_once() {
+    check_cases(
+        r##"
+=== a string | E0034
+fn main() {
+    let s = par for i in 0..10 reduce(fn(a: String, b: String) -> String { String.from_str("x") }: String.from_str("a long initial string, on the heap for sure ....")) { String.from_str("b") }
+    BlockingIo.new().println(f"{s}")
+}
+=== ones on 1 threads | 1010
+fn main() {
+    par_set_threads(1usize)
+    let a = par for(grain: 1) i in 0..1000 reduce(+: 10) { 1 }
+    BlockingIo.new().println(f"{a}")
+}
+=== ones on 2 threads | 1010
+fn main() {
+    par_set_threads(2usize)
+    let a = par for(grain: 1) i in 0..1000 reduce(+: 10) { 1 }
+    BlockingIo.new().println(f"{a}")
+}
+=== ones on 6 threads | 1010
+fn main() {
+    par_set_threads(6usize)
+    let a = par for(grain: 1) i in 0..1000 reduce(+: 10) { 1 }
+    BlockingIo.new().println(f"{a}")
+}
+=== ones on 8 threads | 1010
+fn main() {
+    par_set_threads(8usize)
+    let a = par for(grain: 1) i in 0..1000 reduce(+: 10) { 1 }
+    BlockingIo.new().println(f"{a}")
+}
+=== each operator on 1 threads | 145750 250500 499,250010 10 7 7.5 7257600 100.5 203 203 4955 101 0
+@soa
+type Q { name: String, n: i64 }
+type P { name: String, n: i64 }
+fn neg(a: f64, b: f64) -> f64 { a + b }
+fn weigh(a: (i64, f32), b: (i64, f32)) -> (i64, f32) { (a.0 + b.0, a.1 + b.1) }
+fn main() {
+    par_set_threads(1usize)
+    let io = BlockingIo.new()
+    var qs = List[Q].new()
+    var ps = List[P].new()
+    for i in 0..500 { qs.push(Q(name: String.from_str("a long string, on the heap for sure ...."), n: i))
+        ps.push(P(name: String.from_str("a long string, on the heap for sure ...."), n: i)) }
+    let a = par for q in qs reduce(+: 1000) { q.n + q.name.byte_len().wrapping_to_i64() }
+    let b = par for (i, p) in ps reduce(+: 1000) { p.n + ps[i].n }
+    let v = ps.as_slice()
+    let c = par for (i, p) in v reduce(max: -5) { if i == 7usize { continue }
+        p.n }
+    io.println(f"{a} {b} {c}")
+    let d = par for i in 0..1000 reduce(fn(a: i64, b: i64) -> i64 { a + b }: 10) { if i % 2 == 0 { continue }
+        i }
+    let e = par for i in 0..1000 reduce(fn(a: i64, b: i64) -> i64 { a + b }: 10) { if i >= 0 { continue }
+        i }
+    let f = par for i in 5..5 reduce(+: 7) { i }
+    let g = par for i in 5..2 reduce(neg: 7.5) { 1.0 }
+    let h = par for i in 1..11 reduce(*: 2) { i }
+    let k = par for i in 0..100 reduce(+: 0.5f32) { 1.0f32 }
+    let m = par for i in 0..100 reduce(+: 3u8) { 2u8 }
+    let n = par for i in 0..100 reduce(+: 3i32) { 2i32 }
+    let o = par for i in 0..100 reduce(weigh: (5, 1.0f32)) { (i, 1.0f32) }
+    let r = par for i in 0usize..100usize reduce(min: 3usize) { i }
+    io.println(f"{d} {e} {f} {g} {h} {k} {m} {n} {o.0} {o.1} {r}")
+    par for p in ps { assert(p.name.byte_len() == 40usize) }
+}
+=== each operator on 6 threads | 145750 250500 499,250010 10 7 7.5 7257600 100.5 203 203 4955 101 0
+@soa
+type Q { name: String, n: i64 }
+type P { name: String, n: i64 }
+fn neg(a: f64, b: f64) -> f64 { a + b }
+fn weigh(a: (i64, f32), b: (i64, f32)) -> (i64, f32) { (a.0 + b.0, a.1 + b.1) }
+fn main() {
+    par_set_threads(6usize)
+    let io = BlockingIo.new()
+    var qs = List[Q].new()
+    var ps = List[P].new()
+    for i in 0..500 { qs.push(Q(name: String.from_str("a long string, on the heap for sure ...."), n: i))
+        ps.push(P(name: String.from_str("a long string, on the heap for sure ...."), n: i)) }
+    let a = par for q in qs reduce(+: 1000) { q.n + q.name.byte_len().wrapping_to_i64() }
+    let b = par for (i, p) in ps reduce(+: 1000) { p.n + ps[i].n }
+    let v = ps.as_slice()
+    let c = par for (i, p) in v reduce(max: -5) { if i == 7usize { continue }
+        p.n }
+    io.println(f"{a} {b} {c}")
+    let d = par for i in 0..1000 reduce(fn(a: i64, b: i64) -> i64 { a + b }: 10) { if i % 2 == 0 { continue }
+        i }
+    let e = par for i in 0..1000 reduce(fn(a: i64, b: i64) -> i64 { a + b }: 10) { if i >= 0 { continue }
+        i }
+    let f = par for i in 5..5 reduce(+: 7) { i }
+    let g = par for i in 5..2 reduce(neg: 7.5) { 1.0 }
+    let h = par for i in 1..11 reduce(*: 2) { i }
+    let k = par for i in 0..100 reduce(+: 0.5f32) { 1.0f32 }
+    let m = par for i in 0..100 reduce(+: 3u8) { 2u8 }
+    let n = par for i in 0..100 reduce(+: 3i32) { 2i32 }
+    let o = par for i in 0..100 reduce(weigh: (5, 1.0f32)) { (i, 1.0f32) }
+    let r = par for i in 0usize..100usize reduce(min: 3usize) { i }
+    io.println(f"{d} {e} {f} {g} {h} {k} {m} {n} {o.0} {o.1} {r}")
+    par for p in ps { assert(p.name.byte_len() == 40usize) }
+}
+"##);
+}

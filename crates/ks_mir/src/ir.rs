@@ -521,7 +521,7 @@ pub enum MirCallee {
 /// The grain of a `par for` without `grain:`.
 pub const DEFAULT_GRAIN: i128 = 1;
 
-/// The `reduce(..)` of a `par for`: each part starts from `init`, and `combine_fn_id` joins parts.
+/// The `reduce(..)` of a `par for`: `combine_fn_id` joins `init` and the parts, in order.
 #[derive(Debug, Clone)]
 pub struct ParReduce {
     pub init: Operand,

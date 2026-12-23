@@ -1,7 +1,7 @@
 use inkwell::module::Linkage;
 use inkwell::types::BasicType;
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue};
-use inkwell::AddressSpace;
+use inkwell::{AddressSpace, IntPredicate};
 
 use ks_mir::{Builtin, ParReduce};
 use ks_syntax::ParamConv;
@@ -276,9 +276,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     "",
                 )
                 .map_err(b_err)?;
+            // `init` counts once, whatever parts the pool made.
+            let (lo, hi) = (lo_val.into_int_value(), hi_val.into_int_value());
+            let runs = self.builder.build_int_compare(IntPredicate::NE, lo, hi, "par.ran").map_err(b_err)?;
+            let fn_val = self.builder.get_insert_block().and_then(|b| b.get_parent()).expect("in a function");
+            let join = self.ctx.append_basic_block(fn_val, "par.join");
+            let done = self.ctx.append_basic_block(fn_val, "par.done");
+            self.builder.build_conditional_branch(runs, join, done).map_err(b_err)?;
+            self.builder.position_at_end(join);
+            self.builder.build_call(comb_wrap, &[init_slot.into(), out_acc.into()], "").map_err(b_err)?;
+            self.builder.build_unconditional_branch(done).map_err(b_err)?;
+            self.builder.position_at_end(done);
             let res = self
                 .builder
-                .build_load(acc_llvm_ty, out_acc, "par.res")
+                .build_load(acc_llvm_ty, init_slot, "par.res")
                 .map_err(b_err)?;
             Ok(Some(res))
         } else {
