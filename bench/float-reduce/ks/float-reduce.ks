@@ -47,14 +47,14 @@ fn main() {
                     s += x * x
                 }
             }
-            out_dot[checked c] = d
-            out_sq[checked c] = s
+            out_dot[c] = d
+            out_sq[c] = s
         }
         var iter_dot = 0.0
         var iter_sq = 0.0
         for c in 0usize..n_chunks {
-            iter_dot += out_dot[checked c]
-            iter_sq += out_sq[checked c]
+            iter_dot += out_dot[c]
+            iter_sq += out_sq[c]
         }
         total_dot += iter_dot
         total_sq += iter_sq

@@ -23,7 +23,7 @@ fn main() {
     for _ in 0..n {
         let k = splitmix64(&rng)
         let b = k.shr(56u64).to_usize()
-        counts[checked b] += 1usize
+        counts[b] += 1usize
         keys.push(k)
     }
 
@@ -43,7 +43,7 @@ fn main() {
     for i in 0..n {
         let k = keys_s[i]
         let b = k.shr(56u64).to_usize()
-        let pos = cursors[checked b]
+        let pos = cursors[b]
         flat_m[checked pos] = k
         cursors[b] = pos + 1usize
     }

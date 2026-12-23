@@ -54,10 +54,10 @@ fn main() {
     var total = 0.0
     var trace = 0.0
     for i in 0..n {
-        trace += c[checked i * n + i]
+        trace += c[i * n + i]
         let row = i * n
         for j in 0..n {
-            total += c[checked row + j]
+            total += c[row + j]
         }
     }
     io.println(f"{total:.6} {trace:.6}".to_string().as_str())

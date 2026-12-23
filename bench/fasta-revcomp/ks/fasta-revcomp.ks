@@ -33,7 +33,7 @@ fn push_repeat(inout out: Bytes, header: Str, n: usize) {
         let line = if rem < LINE_LEN { rem } else { LINE_LEN }
         var i: usize = 0usize
         while i < line {
-            out.push(alu_bytes[checked pos])
+            out.push(alu_bytes[pos])
             pos += 1usize
             if pos == alu_len {
                 pos = 0usize

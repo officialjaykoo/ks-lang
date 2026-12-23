@@ -12,13 +12,12 @@ fn rotate_left(inout a: Array[u8, 16], len: usize) requires len > 0usize && len 
     a[len - 1usize] = first
 }
 
-fn reverse_prefix(inout a: Array[u8, 16], k: usize) {
+fn reverse_prefix(inout a: Array[u8, 16], k: usize) requires k < 16usize {
     var lo: usize = 0usize
     var hi: usize = k
     while lo < hi {
         let t = a[lo]
-        // The check in the loop tells LLVM that it runs at most 8 times, so it unrolls all of it.
-        a[lo] = a[checked hi]
+        a[lo] = a[hi]
         a[hi] = t
         lo += 1usize
         hi -= 1usize
@@ -78,7 +77,7 @@ fn fannkuchredux(n: usize) -> (i64, i64) {
     par for(grain: 1) task_idx in 0..total_tasks reduce(combine_res: (0, 0)) {
         let outer_rot = task_idx / inner_n
         let inner_rot = task_idx % inner_n
-        var perm = sub_perms[checked task_idx]
+        var perm = sub_perms[task_idx]
         var count: Array[u8, 16] = Array.filled(0u8)
         count[n - 1usize] = outer_rot.wrapping_to_u8()
         count[n - 2usize] = inner_rot.wrapping_to_u8()
@@ -92,7 +91,7 @@ fn fannkuchredux(n: usize) -> (i64, i64) {
                 var flips: i64 = 0
                 while tmp[0usize] > 0u8 {
                     let k = tmp[0usize].to_usize()
-                    reverse_prefix(&tmp, k)
+                    reverse_prefix(&tmp, checked k)
                     flips += 1
                 }
                 if count[1usize].bit_and(1u8) == 0u8 {

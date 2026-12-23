@@ -59,14 +59,14 @@ fn main() {
     }
 
     for _ in 0..10 {
-        eval_ata_times_u(u, &v, &tmp, checked n)
-        eval_ata_times_u(v, &u, &tmp, checked n)
+        eval_ata_times_u(u, &v, &tmp, n)
+        eval_ata_times_u(v, &u, &tmp, n)
     }
 
     var v_bv = 0.0
     var vv = 0.0
     for i in 0..n {
-        v_bv += u[checked i] * v[checked i]
+        v_bv += u[i] * v[i]
         vv += v[i] * v[i]
     }
 

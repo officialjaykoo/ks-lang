@@ -128,11 +128,11 @@ fn main() {
 
                 var total_next: usize = 0usize
                 for c in 0usize..num_chunks {
-                    total_next += buckets[checked c].len()
+                    total_next += buckets[c].len()
                 }
                 next_frontier = List[u32].with_capacity(total_next)
                 for c in 0usize..num_chunks {
-                    next_frontier.extend_from_slice(buckets[checked c][..])
+                    next_frontier.extend_from_slice(buckets[c][..])
                 }
             }
 

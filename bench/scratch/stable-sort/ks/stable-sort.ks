@@ -70,8 +70,8 @@ fn run_u64(pattern: i32, n: usize) -> (u64, f64) {
         for _ in 0usize..swaps {
             let a = (splitmix64(&rng) % nu).to_usize()
             let b = (splitmix64(&rng) % nu).to_usize()
-            let tmp = xs[checked a]
-            xs[a] = xs[checked b]
+            let tmp = xs[a]
+            xs[a] = xs[b]
             xs[b] = tmp
         }
     }
