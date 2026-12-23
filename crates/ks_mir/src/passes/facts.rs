@@ -141,6 +141,11 @@ impl State {
         self.facts.iter().map(|(terms, (max, source))| (Fact { terms: terms.clone(), max: *max }, source))
     }
 
+    /// The facts that hold if a `bool` local has a value.
+    pub fn conditional(&self) -> impl Iterator<Item = (LocalId, bool, Fact)> {
+        self.when.iter().map(|((flag, value, terms), (max, _))| (*flag, *value, Fact { terms: terms.clone(), max: *max }))
+    }
+
     /// True if `fact`, or a stronger one, is known.
     pub fn has(&self, fact: &Fact) -> bool {
         self.facts.get(&fact.terms).is_some_and(|(max, _)| *max <= fact.max)
@@ -803,6 +808,10 @@ impl<'a> Locals<'a> {
     /// What a call changes if the functions in `kept` keep the lengths, see `lengths::kept`.
     pub fn call_changes(&self, t: &TerminatorKind, kept: Option<&HashSet<(usize, usize)>>, out: &mut dyn FnMut(Change)) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else {
+            // A list is empty after this.
+            if let TerminatorKind::Drop { place, .. } = t {
+                self.write(place, 0, out);
+            }
             return;
         };
         // A view changes neither the list nor its length.
@@ -2742,6 +2751,9 @@ impl<'a> Facts<'a> {
                 (target.0 as usize, Arc::new(state))
             };
             return vec![way(state.clone(), target, *value != 0), way(state, otherwise, *value == 0)];
+        }
+        if let TerminatorKind::Drop { .. } = t {
+            self.locals.terminator_changes(t, &mut |c| self.forget(&c, &mut state));
         }
         if let TerminatorKind::Call { callee, args, destination, .. } = t {
             for a in args {
