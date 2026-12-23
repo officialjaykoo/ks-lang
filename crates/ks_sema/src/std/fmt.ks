@@ -28,7 +28,7 @@ fn __fmt_u64_base(val: u64, base: u64, upper: bool, inout buf: String) {
         } else {
             87u8 + d
         }
-        tmp[n] = ch
+        tmp[checked n] = ch
         n += 1usize
         v = v / base
     }
@@ -67,7 +67,7 @@ fn __fmt_u128_base(val: u128, base: u128, upper: bool, inout buf: String) {
         } else {
             87u8 + d
         }
-        tmp[n] = ch
+        tmp[checked n] = ch
         n += 1usize
         v = v / base
     }
@@ -89,7 +89,7 @@ fn __fmt_u128(val: u128, inout buf: String) {
     var v = val
     while v > 0u128 {
         let d = (v % 10u128).wrapping_to_u8()
-        tmp[n] = 48u8 + d
+        tmp[checked n] = 48u8 + d
         n += 1usize
         v = v / 10u128
     }

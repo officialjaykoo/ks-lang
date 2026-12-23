@@ -355,6 +355,9 @@ pub struct HirModule {
     pub len_effects: HashMap<usize, LenEffect>,
     /// Functions that std keeps out of line.
     pub noinline_fns: HashSet<usize>,
+    /// The indices and bounds of ranges with `checked` in front: the module as in `HirFn::mod_idx`,
+    /// and where the expression behind the mark is.
+    pub checked: HashSet<(Option<usize>, Span)>,
     /// What each function asks of its callers.
     pub requires: HashMap<usize, Vec<HirRequires>>,
 }

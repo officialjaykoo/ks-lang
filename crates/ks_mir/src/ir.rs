@@ -163,6 +163,10 @@ pub struct MirBody {
     pub given: Vec<Fact>,
     /// The loop nests that check their largest indices before they start.
     pub nests: Vec<Nest>,
+    /// The locals that are only an index with `checked` in front.
+    pub checked_indices: HashSet<LocalId>,
+    /// The slices and vector accesses with `checked` in front of their range or index.
+    pub checked_ranges: HashSet<Span>,
 }
 
 impl MirBody {

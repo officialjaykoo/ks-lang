@@ -184,6 +184,7 @@ impl<'a> MirBuilder<'a> {
                 }
                 HirPlaceKind::Index { base, index } => {
                     // The checker allows a store only where all lanes are active.
+                    self.mark_range(target.span, &[index]);
                     let rhs = self.lane_value(value, v)?;
                     let (dst, idx) = self.lower_stride(base, index, true)?;
                     let (elem, len) = (target.ty.clone(), v.width);
@@ -436,6 +437,7 @@ impl<'a> MirBuilder<'a> {
         span: Span,
     ) -> Result<Operand, MirLowerError> {
         let Some(mask) = v.mask.clone() else {
+            self.mark_range(span, &[index]);
             let (src, idx) = self.lower_stride(base, index, false)?;
             let (src, len) = (MirSliceBase::Place(src), v.width);
             let align = simd_elem_align(elem);
@@ -450,6 +452,7 @@ impl<'a> MirBuilder<'a> {
         let (place, first) = self.lower_stride(base, index, false)?;
         let to = Ty::Usize;
         let first = self.temp(to.clone(), Rvalue::Cast { kind: CastKind::Truncated, operand: first, to }, span);
+        let marked = self.is_checked(index);
         for lane in 0..v.width {
             let on = self.simd_op(SimdOp::Get(lane), vec![mask.clone()], Ty::Bool, span);
             let load = self.new_block(false);
@@ -457,6 +460,9 @@ impl<'a> MirBuilder<'a> {
             self.branch(on, load, next, span);
             self.cur_bb = load;
             let idx = self.new_raw_temp(Ty::Usize, span);
+            if marked {
+                self.checked_indices.insert(idx);
+            }
             if lane == 0 {
                 self.set(idx, first.clone(), span);
             } else {

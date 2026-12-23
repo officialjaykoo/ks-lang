@@ -28,6 +28,8 @@ pub struct UnprovenAccess {
     pub missing: String,
     /// Why the prover cannot even look for it.
     pub note: Option<&'static str>,
+    /// The program says `checked` there.
+    pub is_meant: bool,
 }
 
 /// Where a local gets its only value.
@@ -197,8 +199,12 @@ pub(crate) fn unproven_accesses(hir: &HirModule, body: &MirBody, out: &mut Vec<U
     let cfg = Cfg::new(body);
     let facts = Facts::new(body, &cfg, cx, true);
     let names = Names::new(hir, body);
-    let mut add = |span: Span, kind: &'static str, missing: String, note: Option<&'static str>| {
-        out.push(UnprovenAccess { fn_id: body.fn_id, span, kind, missing, note });
+    let mut add = |span: Span, kind: &'static str, missing: String, note: Option<&'static str>, index: Option<LocalId>| {
+        let is_meant = match index {
+            Some(index) => body.checked_indices.contains(&index),
+            None => body.checked_ranges.contains(&span),
+        };
+        out.push(UnprovenAccess { fn_id: body.fn_id, span, kind, missing, note, is_meant });
     };
 
     for_each_index(body, &facts, &|_| true, &mut |(b, at), place, i, state| {
@@ -217,7 +223,7 @@ pub(crate) fn unproven_accesses(hir: &HirModule, body: &MirBody, out: &mut Vec<U
             Some(s) => s.span,
             None => block.terminator.as_ref().expect("an index in it").span,
         };
-        add(span, "index", format!("{} < {len}", names.local(index, 0)), note);
+        add(span, "index", format!("{} < {len}", names.local(index, 0)), note, Some(index));
     });
 
     for_each_range(body, &facts, &mut |(b, at), goals, state| {
@@ -258,7 +264,7 @@ pub(crate) fn unproven_accesses(hir: &HirModule, body: &MirBody, out: &mut Vec<U
             }
         }
         if !missing.is_empty() {
-            add(s.span, kind, missing.join(" and "), note);
+            add(s.span, kind, missing.join(" and "), note, None);
         }
     });
 
@@ -269,7 +275,7 @@ pub(crate) fn unproven_accesses(hir: &HirModule, body: &MirBody, out: &mut Vec<U
             let len = names.base_len(base);
             let from = start.as_ref().map_or("0".into(), |op| names.operand(op, 0));
             let to = end.as_ref().map_or(len.clone(), |op| names.operand(op, 0));
-            add(s.span, "slice", format!("{from} <= {to} and {to} <= {len}"), Some("the length of a `str` is not followed"));
+            add(s.span, "slice", format!("{from} <= {to} and {to} <= {len}"), Some("the length of a `str` is not followed"), None);
         }
     }
 }

@@ -4,7 +4,7 @@ mod pattern;
 mod stmt;
 mod vec_for;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use ks_sema::{
@@ -207,6 +207,9 @@ struct MirBuilder<'a> {
     /// The `for` loops over `usize`, inner ones first, and how many of them are around `cur_bb`.
     for_loops: Vec<ForLoop>,
     usize_for_depth: u32,
+    /// See `MirBody`.
+    checked_indices: HashSet<LocalId>,
+    checked_ranges: HashSet<Span>,
 }
 
 impl<'a> MirBuilder<'a> {
@@ -286,6 +289,8 @@ impl<'a> MirBuilder<'a> {
             place_calls: std::collections::HashMap::new(),
             for_loops: Vec::new(),
             usize_for_depth: 0,
+            checked_indices: HashSet::new(),
+            checked_ranges: HashSet::new(),
         }
     }
 
@@ -302,6 +307,20 @@ impl<'a> MirBuilder<'a> {
             known: None,
             given: Vec::new(),
             nests: Vec::new(),
+            checked_indices: self.checked_indices,
+            checked_ranges: self.checked_ranges,
+        }
+    }
+
+    /// True if the program has `checked` in front of `e`.
+    fn is_checked(&self, e: &HirExpr) -> bool {
+        !self.hir.checked.is_empty() && self.hir.checked.contains(&(self.hir.functions[self.fn_id].mod_idx, e.span))
+    }
+
+    /// Remembers that the access at `span` has a range or an index with `checked` in front.
+    fn mark_range(&mut self, span: Span, bounds: &[&HirExpr]) {
+        if bounds.iter().any(|e| self.is_checked(e)) {
+            self.checked_ranges.insert(span);
         }
     }
 

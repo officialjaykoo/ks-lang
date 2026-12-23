@@ -769,3 +769,132 @@ fn main() {
 ";
     assert_eq!(check_unproven("proven", src, &["--unproven"]), "runtime checks left: 0\n");
 }
+
+#[test]
+fn vector_loops_negated_and_unequal_numbers_are_proven() {
+    let src = "\
+fn scale(xs: SliceMut[f64], from: usize, to: usize) {
+    if to > xs.len() { return }
+    vector for(width: 4) i in from..to { xs[i] = xs[i] * 2.0 }
+}
+fn below(t: i64, xs: Array[f64, 23]) -> f64 {
+    if t >= 0 || t < -1000 { return 0.0 }
+    var n = -t
+    while n > 22 { n -= 22 }
+    xs[n.wrapping_to_usize()]
+}
+fn last(xs: List[i64]) -> i64 { if xs.len() == 0 { 0 } else { xs[xs.len() - 1] } }
+fn after(xs: List[i64]) -> i64 {
+    var i: usize = 0
+    while i < xs.len() && xs[i] == 1 { i += 1 }
+    if i != xs.len() { xs[i] } else { 0 }
+}
+fn main() {
+    var xs = List[f64].filled(9, 1.0)
+    scale(xs.as_slice_mut(), 1, 8)
+    vector for i in 0..xs.len() { xs[i] = xs[i] + 1.0 }
+    var a: Array[f64, 8] = Array.filled(1.0)
+    vector for(width: 8) k in 0usize..8usize { a[k] = xs[k] }
+    let _ = below(-3, Array.filled(0.0)) + a[0]
+    let ys = List[i64].filled(3, 1)
+    let _ = last(ys) + after(ys)
+}
+";
+    assert_eq!(check_unproven("lanes", src, &["--unproven"]), "runtime checks left: 0\n");
+}
+
+#[test]
+fn a_vector_loop_does_not_prove_too_much() {
+    let src = "\
+fn next(xs: SliceMut[f64], ys: Slice[f64]) {
+    if ys.len() != xs.len() { return }
+    vector for(width: 4) i in 0..xs.len() { xs[i] = ys[i + 1] }
+}
+fn negated(t: i64, xs: Array[f64, 23]) -> f64 {
+    let n = -t
+    if t < 0 && n < 23 { xs[n.wrapping_to_usize()] } else { 0.0 }
+}
+fn main() {
+    var xs = List[f64].filled(9, 1.0)
+    let ys = xs.copy()
+    next(xs.as_slice_mut(), ys.as_slice())
+    let _ = negated(-1, Array.filled(0.0))
+}
+";
+    let text = check_unproven("too_much", src, &["--unproven"]);
+    for what in ["simd: cannot prove `i + 1 + 4 <= ys.len()`", "index: cannot prove `n < 23`"] {
+        assert!(text.contains(what), "{what} is not in:\n{text}");
+    }
+}
+
+#[test]
+fn accesses_with_checked_are_only_counted() {
+    let src = "\
+fn sum(xs: List[i64], i: usize, j: usize) -> i64 { xs[checked i] + xs[j] }
+fn part(xs: Slice[f64], a: usize) -> f64 { xs[checked a..].len().to_f64() + Simd[f64, 4].load(xs, checked a).sum() }
+fn main() {
+    let _ = sum(List[i64].filled(3, 1), 1, 2)
+    let _ = part(List[f64].filled(8, 1.0).as_slice(), 1)
+}
+";
+    let text = check_unproven("checked", src, &["--unproven"]);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines[0].ends_with("main.ks:1:52: index: cannot prove `j < xs.len()`"), "{text}");
+    assert_eq!(lines[1], "runtime checks left: 1, and 3 with `checked`");
+    #[cfg(windows)]
+    assert!(!text.contains('\\'), "{text}");
+}
+
+/// The program reaches every index, slice and vector access of the standard library.
+#[test]
+fn std_has_no_access_that_is_not_proven_or_marked() {
+    let src = r#"
+@soa type P { x: f64, y: i64 }
+@derive(Copyable) type K { a: i64 }
+fn main() {
+    let io = BlockingIo.new()
+    let xs = List[u8].filled(40, 65u8)
+    let b = Bytes.from_slice(xs.as_slice())
+    let c = Bytes.from_slice(xs.as_slice())
+    io.println(f"{b[3]} {b == c}")
+    match Str.try_from_utf8(xs.as_slice()) { Ok(s) => io.println(s), Err(_) => {} }
+    let big: u128 = 12345678901234567890123u128
+    let neg: i128 = -5i128
+    io.println(f"{big} {neg} {big:x} {255:x} {255u64:X}")
+    var ps = List[P].new()
+    ps.push(P(x: 1.0, y: 2))
+    match ps.get(0) { Some(p) => io.println(f"{p.y}"), None => {} }
+    match ps.last() { Some(p) => io.println(f"{p.y}"), None => {} }
+    match ps.first() { Some(p) => io.println(f"{p.y}"), None => {} }
+    let addr = SocketAddr.try_parse("127.0.0.1:0").unwrap()
+    let l = io.tcp_listen(addr, 1u32).unwrap()
+    let at = io.tcp_local_addr(l).unwrap()
+    let st = io.tcp_connect(at).unwrap()
+    let _ = io.tcp_write_all(st, xs.as_slice())
+    region r {
+        let v = r.alloc(5)
+        io.println(f"{r.bytes_used()} {v.get()}")
+    }
+    thread_scope(fn(s) { let _ = s.spawn(fn() { }) })
+    var a = List[u64].filled(3, 1u64)
+    a.sort_unstable()
+    __avx2_sort_list_u64(&a)
+    let _ = __simd_selftest_avx2()
+    var d = List[i64].filled(3, 1)
+    d.sort_unstable()
+    __avx2_sort_list_i64(&d)
+    var e = List[u32].filled(3, 1u32)
+    e.sort_unstable()
+    __avx2_sort_list_u32(&e)
+    var f = List[i32].filled(3, 1i32)
+    f.sort_unstable()
+    __avx2_sort_list_i32(&f)
+    io.println(f"{a[0]} {d[0]} {e[0]} {f[0]}")
+}
+"#;
+    let text = check_unproven("std", src, &["--unproven=all"]);
+    let std: Vec<&str> = text.lines().filter(|l| l.starts_with("std/")).collect();
+    assert!(std.is_empty(), "{std:#?}");
+    assert!(text.ends_with(", and 4 with `checked`\n"), "{text}");
+}

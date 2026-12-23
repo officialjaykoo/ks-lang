@@ -149,6 +149,8 @@ pub(super) struct MonoContext<'a> {
     /// See `HirModule::requires`.
     pub(super) requires: HashMap<usize, Vec<HirRequires>>,
     pub(super) noinline_fns: HashSet<usize>,
+    /// See `HirModule::checked`.
+    pub(super) checked: HashSet<(Option<usize>, Span)>,
     /// Std functions marked `@noinline`.
     pub(super) std_noinline: HashSet<String>,
     pub(super) lang_items: HashMap<LangItem, LangDef>,
@@ -295,6 +297,7 @@ impl<'a> MonoContext<'a> {
             len_effects: HashMap::new(),
             requires: HashMap::new(),
             noinline_fns: HashSet::new(),
+            checked: HashSet::new(),
             std_noinline: HashSet::new(),
             lang_items: HashMap::new(),
             lang_by_name: HashMap::new(),

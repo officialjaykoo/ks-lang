@@ -194,8 +194,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.check_tuple_index_expr(expr, base, *index, span)
             }
             ExprKind::Index { base, index } => self.check_index_expr(expr, base, index, expected, span),
-            // It says that a check is meant, and changes nothing else.
-            ExprKind::Checked(e) => self.check_expr(e, expected),
+            ExprKind::Checked(e) => {
+                let index = self.check_expr(e, expected)?;
+                self.mark_checked(index.span);
+                Ok(index)
+            }
             ExprKind::Slice { base, start, end } => {
                 self.check_slice_expr(base, start.as_deref(), end.as_deref(), span)
             }
@@ -692,9 +695,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(Some(Expr { kind: ExprKind::Block(block), span: expr.span }))
     }
 
-    /// `checked` where the compiler has no check of its own.
+    /// The check of the index or bound at `span` is meant.
+    fn mark_checked(&mut self, span: Span) {
+        self.mono.checked.insert((self.mod_id.checked_sub(1), span));
+    }
+
     /// A call with a `checked` in front of the argument `marked`, which only the index of a `Simd`
-    /// load or store can have. As in `xs[checked i]`, the mark changes nothing else.
+    /// load or store can have.
     #[allow(clippy::too_many_arguments)]
     fn check_marked_call(
         &mut self,
@@ -712,7 +719,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             args[marked].expr = *index;
         }
         let call = self.check_method_call(base, method, type_args, &args, expected, span)?;
-        if let HirExprKind::SimdLoad { unchecked: false, .. } | HirExprKind::SimdStore { unchecked: false, .. } = call.kind {
+        if let HirExprKind::SimdLoad { unchecked: false, idx, .. } | HirExprKind::SimdStore { unchecked: false, idx, .. } = &call.kind {
+            self.mark_checked(idx.span);
             return Ok(call);
         }
         let mut e = err(format!("`checked` means nothing here: `{method}` does not check an index of this call"), mark);
@@ -721,6 +729,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Err(e)
     }
 
+    /// `checked` where the compiler has no check of its own.
     pub(super) fn unused_checked(&self, base_ty: &Ty, span: Span) -> SemaError {
         let mut e = err(format!("`checked` means nothing here: `{}` has its own indexing", self.show(base_ty)), span);
         e.code = "E0047";

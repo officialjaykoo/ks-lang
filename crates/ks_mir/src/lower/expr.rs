@@ -482,6 +482,8 @@ impl<'a> MirBuilder<'a> {
                 Ok(Some(Operand::Copy(dst)))
             }
             HirExprKind::Slice { base, start, end } => {
+                let bounds: Vec<&HirExpr> = start.as_deref().into_iter().chain(end.as_deref()).collect();
+                self.mark_range(expr.span, &bounds);
                 let end_writes = end.as_deref().is_some_and(may_write);
                 let later = end_writes || start.as_deref().is_some_and(may_write);
                 let mir_base = if matches!(base.ty, Ty::Array { .. }) {
@@ -819,6 +821,7 @@ impl<'a> MirBuilder<'a> {
                 elem,
                 len,
             } => {
+                self.mark_range(expr.span, &[idx]);
                 let mir_src = if matches!(src.ty, Ty::Slice(_) | Ty::SliceMut(_)) {
                     let Some(op) = self.lower_expr(src)? else {
                         return Ok(None);
@@ -857,6 +860,7 @@ impl<'a> MirBuilder<'a> {
                 elem,
                 len,
             } => {
+                self.mark_range(expr.span, &[idx]);
                 let Some(vec_op) = self.lower_expr(vec)? else {
                     return Ok(None);
                 };
@@ -1181,8 +1185,10 @@ impl<'a> MirBuilder<'a> {
         let idx_op = self
             .lower_expr(index)?
             .ok_or_else(|| self.unsupported("diverging index expression"))?;
+        // A marked index gets its own local: another access may have the same one without a mark.
+        let marked = self.is_checked(index);
         let idx_local = match idx_op {
-            Operand::Copy(ip) | Operand::Move(ip) if ip.projection.is_empty() => ip.local,
+            Operand::Copy(ip) | Operand::Move(ip) if ip.projection.is_empty() && !marked => ip.local,
             other => {
                 let tmp = self.new_raw_temp(index.ty.clone(), index.span);
                 self.push_stmt(
@@ -1195,6 +1201,9 @@ impl<'a> MirBuilder<'a> {
                 tmp
             }
         };
+        if marked {
+            self.checked_indices.insert(idx_local);
+        }
         Ok(idx_local)
     }
 

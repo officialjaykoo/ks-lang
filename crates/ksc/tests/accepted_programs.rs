@@ -4363,6 +4363,39 @@ fn main() {
     s += xs[i]
     BlockingIo.new().println(f"{s}")
 }
+=== a vector loop from anywhere to anywhere | 0 1 8 15 16 0
+fn add(xs: SliceMut[i64], from: usize, to: usize) {
+    vector for(width: 4) i in from..to { xs[i] += 1 }
+}
+fn count(from: usize, to: usize) -> i64 {
+    var xs = List[i64].filled(16, 0)
+    add(xs.as_slice_mut(), from, to)
+    var s: i64 = 0
+    for i in 0..xs.len() { if i >= from && i < to { s += xs[i] } else { s -= xs[i] } }
+    s
+}
+fn main() {
+    let io = BlockingIo.new()
+    io.println(f"{count(9, 3)} {count(4, 5)} {count(1, 9)} {count(1, 16)} {count(0, 16)} {count(17, 17)}")
+}
+=== a vector loop past the end | trap
+fn add(xs: SliceMut[i64], to: usize) {
+    vector for(width: 4) i in 0..to { xs[i] += 1 }
+}
+fn main() {
+    var xs = List[i64].filled(7, 0)
+    add(xs.as_slice_mut(), 8)
+    BlockingIo.new().println(f"{xs[0]}")
+}
+=== a number that has no opposite | trap
+fn at(xs: List[i64], t: i64) -> i64 {
+    if t >= 0 { return 0 }
+    let n = -t
+    if n < 1 { xs[n.wrapping_to_usize()] } else { 0 }
+}
+fn main() {
+    BlockingIo.new().println(f"{at(List[i64].filled(3, 1), -9223372036854775807 - 1)}")
+}
 === a bound that only one way tested | trap
 fn at(xs: List[i64], i: usize, c: bool) -> i64 {
     if c { if i >= xs.len() { return 0 } }

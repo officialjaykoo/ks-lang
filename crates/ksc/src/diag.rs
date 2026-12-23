@@ -303,7 +303,7 @@ pub(crate) fn print_why_slow_report(input: &Path, remarks: &[ks_codegen::OptRema
 }
 
 /// Lists the accesses that need a runtime check, one per line, on stdout. Without `all` only those
-/// outside of the standard library.
+/// outside of the standard library. Those with `checked` in the program are only counted.
 pub(crate) fn print_unproven(
     error_format: ErrorFormat,
     file_sources: &[(String, String)],
@@ -313,6 +313,7 @@ pub(crate) fn print_unproven(
 ) {
     use ks_syntax::json_escape;
     let mut lines = std::collections::BTreeSet::new();
+    let mut meant = std::collections::BTreeSet::new();
     for u in list {
         let f = &hir.functions[u.fn_id];
         let (path, src, span) = match f.mod_idx.and_then(|i| file_sources.get(i)) {
@@ -323,7 +324,10 @@ pub(crate) fn print_unproven(
             },
         };
         let (line, col) = offset_to_line_col(src, span.start);
+        // The module after `use` is joined with `\` there, and the argument may have `/`.
+        let path = if cfg!(windows) { path.replace('\\', "/") } else { path.to_string() };
         // Instances of a generic function have the same accesses.
+        let lines = if u.is_meant { &mut meant } else { &mut lines };
         lines.insert((path, line, col, u.kind, u.missing.as_str(), u.note));
     }
     for (path, line, col, kind, missing, note) in &lines {
@@ -340,6 +344,10 @@ pub(crate) fn print_unproven(
         }
     }
     if error_format == ErrorFormat::Human {
-        println!("runtime checks left: {}", lines.len());
+        let meant = match meant.len() {
+            0 => String::new(),
+            n => format!(", and {n} with `checked`"),
+        };
+        println!("runtime checks left: {}{meant}", lines.len());
     }
 }

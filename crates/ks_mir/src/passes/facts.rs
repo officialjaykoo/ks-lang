@@ -672,6 +672,17 @@ pub fn at_most(a: &Sum, b: &Sum, by: i128) -> Fact {
     Fact::new(terms, by + b.1 - a.1)
 }
 
+/// The main loop of a `vector for`, which goes from `start` to `split` in steps of `width`:
+/// `split = start + (max(end - start, 0) & -width)`. In a round `split - counter` is above zero and
+/// a multiple of `width`, and `split` is not after `end`, so `counter + width <= end`.
+struct Stride {
+    header: usize,
+    counter: LocalId,
+    split: LocalId,
+    end: Operand,
+    width: i128,
+}
+
 /// The facts at the start of every block that can run.
 pub struct Facts<'a> {
     pub locals: Locals<'a>,
@@ -685,6 +696,7 @@ pub struct Facts<'a> {
     varies: Vec<bool>,
     /// See `find_pairs`.
     pairs: Vec<(Term, Term)>,
+    strides: Vec<Stride>,
     /// The locals that facts can mention, or that are a container with a length.
     tracked: Vec<bool>,
     entry: Arc<Vec<Option<Arc<State>>>>,
@@ -703,6 +715,7 @@ impl<'a> Facts<'a> {
             unnamed: body.locals.iter().map(|l| l.name.is_none()).collect(),
             varies: vec![false; body.locals.len()],
             pairs: Vec::new(),
+            strides: Vec::new(),
             tracked: Vec::new(),
             entry: Arc::default(),
             start: State::default(),
@@ -716,6 +729,7 @@ impl<'a> Facts<'a> {
             }
         }
         facts.find_pairs(body);
+        facts.strides = facts.find_strides(body, cfg);
         let is_list = |i: usize| !matches!(body.locals[i].ty, Ty::Tuple(_)) && !facts.locals.is_scalar[i];
         facts.tracked = (0..body.locals.len()).map(|i| facts.used[i] || facts.flags[i] || is_list(i)).collect();
         // A loop may come back to the first block.
@@ -955,6 +969,9 @@ impl<'a> Facts<'a> {
                     {
                         mark(&mut self.used, &Operand::Copy(dst.clone()));
                     }
+                    Rvalue::UnaryOp { op: UnaryOp::Neg, operand, .. } if self.used[d] && dst.ty == Ty::I64 => {
+                        mark(&mut self.used, operand);
+                    }
                     // Loops over `i64` count for an index through a cast.
                     Rvalue::Cast { operand, .. }
                         if self.used[d] && matches!((&dst.ty, operand.ty()), (Ty::Usize, Ty::I64) | (Ty::I64, Ty::Usize)) =>
@@ -1066,6 +1083,94 @@ impl<'a> Facts<'a> {
         pairs.retain(|(x, y)| x != y && seen.insert((x.clone(), y.clone())));
         pairs.truncate(MAX_PAIRS);
         self.pairs = pairs;
+    }
+
+    fn find_strides(&self, body: &MirBody, cfg: &Cfg) -> Vec<Stride> {
+        let is_and = |s: &Statement| matches!(&s.kind, StatementKind::Assign(_, Rvalue::BinaryOp { op: BinOp::BitAnd, .. }));
+        if !body.blocks.iter().flat_map(|b| &b.statements).any(is_and) {
+            return Vec::new();
+        }
+        cfg.loops().into_iter().filter_map(|(header, blocks)| self.stride(body, cfg, header, &blocks)).collect()
+    }
+
+    /// What `Stride` says, if the loop with these `blocks` is one. All of it is read off the
+    /// statements: those before the loop have to be the ones that `vector for` starts with.
+    fn stride(&self, body: &MirBody, cfg: &Cfg, header: usize, blocks: &[usize]) -> Option<Stride> {
+        let mut outside = cfg.preds[header].iter().filter(|p| !blocks.contains(p));
+        let (Some(&before), None) = (outside.next(), outside.next()) else { return None };
+        if !matches!(body.blocks[before].terminator.as_ref()?.kind, TerminatorKind::Goto { .. }) {
+            return None;
+        }
+        let first = body.blocks[before].statements.len().checked_sub(6)?;
+        let [runs, len, some, whole, split, counter] = &body.blocks[before].statements[first..] else { return None };
+        let assigned = |s: &Statement| match &s.kind {
+            StatementKind::Assign(dst, _) if dst.projection.is_empty() && !self.locals.is_shared(dst.local) => Some(dst.local),
+            _ => None,
+        };
+        let all = [assigned(runs)?, assigned(len)?, assigned(some)?, assigned(whole)?, assigned(split)?, assigned(counter)?];
+        let [is_running, all_len, some_len, whole_len, split_id, counter_id] = all;
+        let is = |op: &Operand, id: LocalId| whole_local(op) == Some(id);
+        let value = |s: &'_ Statement| match &s.kind {
+            StatementKind::Assign(_, rv) => Some(rv.clone()),
+            _ => None,
+        };
+        let binary = |s: &Statement, wanted: BinOp| match value(s)? {
+            Rvalue::BinaryOp { op, lhs, rhs, .. } if op == wanted => Some((lhs, rhs)),
+            _ => None,
+        };
+        let (start, end) = binary(runs, BinOp::Lt)?;
+        // They keep their values while the six run.
+        let is_apart = |op: &Operand| match op {
+            Operand::Const(_) => true,
+            op => whole_local(op).is_some_and(|id| !all.contains(&id) && !self.locals.is_shared(id)),
+        };
+        let is_number = |ty: &Ty| matches!(ty, Ty::Usize | Ty::I64);
+        if !is_apart(&start) || !is_apart(&end) || !is_number(start.ty()) || (1..6).any(|i| all[..i].contains(&all[i])) {
+            return None;
+        }
+        let same = |a: &Operand, b: &Operand| match (whole_local(a), whole_local(b)) {
+            (None, None) => a == b,
+            (a, b) => a == b,
+        };
+        let (a, b) = binary(len, BinOp::Sub)?;
+        let zero = |op: &Operand| self.number(op) == Some((None, 0));
+        let is_len = matches!(value(some)?, Rvalue::Select { cond, on_true, on_false }
+            if is(&cond, is_running) && is(&on_true, all_len) && zero(&on_false));
+        if !same(&a, &end) || !same(&b, &start) || !is_len {
+            return None;
+        }
+        let (a, mask) = binary(whole, BinOp::BitAnd)?;
+        let width = match mask {
+            Operand::Const(MirConst::UInt { val, ty: Ty::Usize }) => (1i128 << 64) - i128::try_from(val).ok()?,
+            Operand::Const(MirConst::Int { val, ty: Ty::I64 }) => -val,
+            _ => return None,
+        };
+        let (from, more) = binary(split, BinOp::Add)?;
+        let starts = matches!(value(counter)?, Rvalue::Use(op) if same(&op, &start));
+        let is_power = (1..=1 << 20).contains(&width) && width & (width - 1) == 0;
+        if !is(&a, some_len) || !same(&from, &start) || !is(&more, whole_len) || !starts || !is_power {
+            return None;
+        }
+        // In the loop only the counter changes, by one step in one place.
+        let mut steps = 0;
+        let mut others = false;
+        let fixed = [Some(split_id), Some(counter_id), whole_local(&end)];
+        let mut look = |change: Change| others |= fixed.iter().flatten().any(|id| change.is_local(*id));
+        for block in blocks.iter().map(|b| &body.blocks[*b]) {
+            for s in &block.statements {
+                let is_step = assigned(s) == Some(counter_id)
+                    && binary(s, BinOp::Add).is_some_and(|(a, by)| is(&a, counter_id) && self.number(&by) == Some((None, width)));
+                if is_step {
+                    steps += 1;
+                    // Other names of the counter are not locals that may be `fixed`.
+                    continue;
+                }
+                self.locals.statement_changes(&s.kind, &mut look);
+            }
+            block.terminator.iter().for_each(|t| self.locals.terminator_changes(&t.kind, &mut look));
+        }
+        let named = self.locals.names.iter().any(|(name, of)| [*name, of.local].iter().any(|l| fixed.contains(&Some(*l))));
+        (steps == 1 && !others && !named).then_some(Stride { header, counter: counter_id, split: split_id, end, width })
     }
 
     /// Learns what the facts about one value say about the pairs.
@@ -1434,6 +1539,11 @@ impl<'a> Facts<'a> {
                     self.computed(&x, *op, lhs, rhs, block, state);
                     None
                 }
+                Rvalue::UnaryOp { op: UnaryOp::Neg, operand, .. } if !same(operand) => {
+                    let zero = Operand::Const(MirConst::Int { val: 0, ty: Ty::I64 });
+                    self.computed(&x, BinOp::Sub, &zero, operand, block, state);
+                    None
+                }
                 Rvalue::Cast { operand, .. } if matches!(operand.ty(), Ty::Usize | Ty::I64) => {
                     self.converted(&x, operand, block, state);
                     None
@@ -1455,7 +1565,7 @@ impl<'a> Facts<'a> {
                 self.learn_equal(&(Some(x), 0), &y, block, state);
             }
         } else if dst.projection.is_empty() && self.flags[dst.local.0 as usize] {
-            self.flag(dst.local, rv, state);
+            self.flag(dst.local, rv, block, state);
         }
     }
 
@@ -1784,7 +1894,7 @@ impl<'a> Facts<'a> {
     }
 
     /// What `flag = rv` says about other values.
-    fn flag(&self, flag: LocalId, rv: &Rvalue, state: &mut State) {
+    fn flag(&self, flag: LocalId, rv: &Rvalue, block: usize, state: &mut State) {
         let learn = |value: bool, fact: Fact, source: Because, state: &mut State| {
             if !fact.terms.is_empty() {
                 state.when.insert((flag, value, fact.terms), (fact.max, source));
@@ -1822,13 +1932,29 @@ impl<'a> Facts<'a> {
                 };
                 let (less, not_greater) = (at_most(&a, &b, -1), at_most(&a, &b, 0));
                 let (greater, not_less) = (at_most(&b, &a, -1), at_most(&b, &a, 0));
+                // If one is known not to be more than the other, and they differ, it is less.
+                let differ = || {
+                    let sides = [(&not_greater, &less), (&not_less, &greater)];
+                    sides.into_iter().filter(|(f, _)| self.prove(f, state).is_some()).map(|(_, f)| f.clone()).collect()
+                };
                 let (yes, no) = match op {
-                    BinOp::Lt => (vec![less], vec![not_less]),
+                    BinOp::Lt => {
+                        let is = |op: &Operand, id: LocalId| whole_local(op) == Some(id);
+                        let stride = self.strides.iter().find(|s| s.header == block && is(lhs, s.counter) && is(rhs, s.split));
+                        let end = stride.and_then(|s| Some(at_most(&a, &self.number(&s.end)?, -s.width)));
+                        ([less].into_iter().chain(end).collect(), vec![not_less])
+                    }
                     BinOp::Le => (vec![not_greater], vec![greater]),
                     BinOp::Gt => (vec![greater], vec![not_greater]),
                     BinOp::Ge => (vec![not_less], vec![less]),
-                    BinOp::Eq => (vec![not_greater, not_less], vec![]),
-                    _ => (vec![], vec![not_greater, not_less]),
+                    BinOp::Eq => {
+                        let no: Vec<Fact> = differ();
+                        (vec![not_greater, not_less], no)
+                    }
+                    _ => {
+                        let yes: Vec<Fact> = differ();
+                        (yes, vec![not_greater, not_less])
+                    }
                 };
                 yes.into_iter().for_each(|f| learn(true, f, Because::Flag(Vec::new()), state));
                 no.into_iter().for_each(|f| learn(false, f, Because::Flag(Vec::new()), state));

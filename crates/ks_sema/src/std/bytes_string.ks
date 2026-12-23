@@ -85,7 +85,7 @@ impl Index for Bytes {
     type Idx = usize
     type Output = u8
     fn index(self, idx: usize) -> u8 {
-        self.data[idx]
+        self.data[checked idx]
     }
 }
 
@@ -97,11 +97,11 @@ impl Copyable for Bytes {
 
 impl Eq for Bytes {
     fn eq(self, rhs: Bytes) -> bool {
-        if self.len() != rhs.len() {
+        if self.data.len() != rhs.data.len() {
             return false
         }
         var i: usize = 0usize
-        while i < self.len() {
+        while i < self.data.len() {
             if self.data[i] != rhs.data[i] {
                 return false
             }
@@ -176,7 +176,7 @@ fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
     let high_32 = Simd[u8, 32].splat(0x80u8)
     let zero_32 = Simd[u8, 32].splat(0u8)
     while i + 32usize <= len {
-        let v = unsafe { Simd[u8, 32].load_unchecked(s, i) }
+        let v = Simd[u8, 32].load(s, i)
         if ((v & high_32) != zero_32).any() {
             break
         }
@@ -216,14 +216,14 @@ fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
         )
 
         while i + 16usize <= len {
-            let cur = unsafe { Simd[u8, 16].load_unchecked(s, i) }
+            let cur = Simd[u8, 16].load(s, i)
             if ((cur & high_16) == zero_16).all() && __mem_read[u8](ptr, i - 1usize) < 0xC0u8 && __mem_read[u8](ptr, i - 2usize) < 0xE0u8 && __mem_read[u8](ptr, i - 3usize) < 0xF0u8 {
                 i += 16usize
                 continue
             }
-            let prev1 = unsafe { Simd[u8, 16].load_unchecked(s, i - 1usize) }
-            let prev2 = unsafe { Simd[u8, 16].load_unchecked(s, i - 2usize) }
-            let prev3 = unsafe { Simd[u8, 16].load_unchecked(s, i - 3usize) }
+            let prev1 = Simd[u8, 16].load(s, i - 1usize)
+            let prev2 = Simd[u8, 16].load(s, i - 2usize)
+            let prev3 = Simd[u8, 16].load(s, i - 3usize)
             let e1 = byte_1_high.table_lookup_16(prev1 >> 4u8)
             let e2 = byte_1_low.table_lookup_16(prev1 & low_mask)
             let e3 = byte_2_high.table_lookup_16(cur >> 4u8)
