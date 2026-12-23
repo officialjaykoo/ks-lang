@@ -437,7 +437,7 @@ static void ks_par_split_exec(
                 break;
             }
         }
-        int64_t mid = lo + (int64_t)(((uint64_t)hi - (uint64_t)lo) / 2);
+        int64_t mid = (int64_t)((uint64_t)lo + ((uint64_t)hi - (uint64_t)lo) / 2);
         KsParSplit right;
         right.lo = mid;
         right.hi = hi;
@@ -484,7 +484,7 @@ void __ks_par_for(
     void (*chunk_fn)(int64_t, int64_t, void *),
     void *env
 ) {
-    if (end <= start) return;
+    if (end == start) return; /* the caller makes this so for every empty range */
     uint64_t total = (uint64_t)end - (uint64_t)start;
     uint64_t nt = ks_effective_threads();
     int64_t min_grain = grain > 0 ? grain : 1;
@@ -569,7 +569,7 @@ static void ks_reduce_split_exec(
             splits = (int64_t)g_pool.num_workers;
         }
         if (splits > 0) {
-            int64_t mid = lo + (int64_t)(((uint64_t)hi - (uint64_t)lo) / 2);
+            int64_t mid = (int64_t)((uint64_t)lo + ((uint64_t)hi - (uint64_t)lo) / 2);
             _Alignas(64) uint8_t stack_acc[64];
             void *right_acc = acc_size <= 64 ? (void *)stack_acc : malloc((size_t)acc_size);
 
@@ -634,7 +634,7 @@ void __ks_par_reduce(
     void *out_acc,
     uint64_t acc_size
 ) {
-    if (end <= start) return;
+    if (end == start) return; /* the caller makes this so for every empty range */
     uint64_t total = (uint64_t)end - (uint64_t)start;
     uint64_t nt = ks_effective_threads();
     int64_t min_grain = grain > 0 ? grain : 1;

@@ -13,7 +13,7 @@ use crate::check::{err, SemaError};
 use crate::hir::*;
 use crate::iter_index::literal;
 
-use super::chunks::{bin_expr, local_expr, usize_lit};
+use super::chunks::{bin_expr, usize_lit};
 use super::ParCapture;
 
 /// Strides up to this need no check: `i * K` could only wrap after more iterations than can run.
@@ -132,10 +132,10 @@ fn place_in_caller(p: &HirPlace, outer: &dyn Fn(usize) -> usize) -> HirPlace {
     HirPlace { kind, ty: p.ty.clone(), span: p.span }
 }
 
-/// Asserts that `i * stride` cannot wrap for any `i` in `start..end` (`i64` locals).
+/// Asserts that `i * stride` cannot wrap for any `i` in `start..end` (both locals).
 pub(super) fn stride_check(
-    start: usize,
-    end: usize,
+    start: &HirExpr,
+    end: &HirExpr,
     may_be_negative: bool,
     stride: &HirExpr,
     span: Span,
@@ -144,9 +144,9 @@ pub(super) fn stride_check(
         Ty::Usize => usize_lit(n as u64, span),
         _ => HirExpr { kind: HirExprKind::IntLit(n), ty: Ty::I64, span },
     };
-    let bound = |id: usize| {
-        let e = local_expr(id, &Ty::I64, span);
-        if stride.ty != Ty::Usize {
+    let bound = |e: &HirExpr| {
+        let e = e.clone();
+        if e.ty == stride.ty {
             return e;
         }
         let (to, kind) = (Ty::Usize, CastKind::Wrapping);
@@ -159,7 +159,7 @@ pub(super) fn stride_check(
         let least = bin_expr(BinOp::Sub, int(0), largest(), stride.ty.clone(), span);
         fits = test(BinOp::And, fits, test(BinOp::Ge, bound(start), least));
     }
-    let empty = test(BinOp::Ge, local_expr(start, &Ty::I64, span), local_expr(end, &Ty::I64, span));
+    let empty = test(BinOp::Ge, start.clone(), end.clone());
     // With a stride of zero or less, `0 <= j < stride` holds for no `j`.
     let unused = test(BinOp::Le, stride.clone(), int(0));
     let ok = test(BinOp::Or, empty, test(BinOp::Or, unused, fits));

@@ -890,7 +890,6 @@ impl<'a> MirBuilder<'a> {
             HirExprKind::ParFor {
                 start,
                 end,
-                is_unsigned,
                 grain,
                 env_struct_id,
                 env_fields,
@@ -943,7 +942,6 @@ impl<'a> MirBuilder<'a> {
                     MirCallee::ParFor {
                         start: start_op,
                         end: end_op,
-                        is_unsigned: *is_unsigned,
                         grain: grain_op,
                         env_struct_id: *env_struct_id,
                         env_fields: mir_fields,

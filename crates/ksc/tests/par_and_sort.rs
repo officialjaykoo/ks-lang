@@ -1372,7 +1372,7 @@ fn main() {{
 }
 
 #[test]
-fn par_for_over_an_empty_range_from_a_large_start_runs_nothing() {
+fn par_for_over_ranges_of_large_numbers() {
     let src = "\
 fn main() {
     let few = env.args().len() + 2usize
@@ -1388,6 +1388,18 @@ fn main() {
     assert(sum == 0)
     let s = par for i in 0usize..few reduce(+: 0) { 1 }
     assert(s > 2)
+    // Across the largest `i64`, in one part and in many.
+    let from = 9223372036854775808usize - few
+    let s = par for i in from..half reduce(+: 0) { if i >= from && i < half { 1 } else { 1000 } }
+    let all = par for i in 0usize..few * 2usize reduce(+: 0) { 1 }
+    assert(s == all)
+    let s = par for i in from - 5000usize..half + 5000usize reduce(+: 0) { 1 }
+    assert(s > 10004 && s < 10100)
+    // Signed ranges still start below zero.
+    let s = par for i in -3..4 reduce(+: 0) { i * i }
+    assert(s == 28)
+    let s = par for i in 4..-3 reduce(+: 0) { 1 }
+    assert(s == 0)
 }
 ";
     run_ks("large_start", src);

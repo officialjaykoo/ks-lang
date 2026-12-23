@@ -14,8 +14,8 @@ use super::closures::free_vars;
 use super::{err, FnChecker, FnSig, SemaError, PAR_KERNEL_BODY};
 
 struct ParDomain {
-    start_i64: HirExpr,
-    end_i64: HirExpr,
+    start: HirExpr,
+    end: HirExpr,
     idx_ty: Ty,
     elem_ty_opt: Option<Ty>,
     slice_src_info: Option<(HirExpr, Ty)>,
@@ -154,9 +154,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let expr_ty = reduce.acc_ty_opt.clone().unwrap_or(Ty::Unit);
         let par_expr = HirExpr {
             kind: HirExprKind::ParFor {
-                start: Box::new(domain.start_i64),
-                end: Box::new(domain.end_i64),
-                is_unsigned: domain.idx_ty == Ty::Usize,
+                start: Box::new(domain.start),
+                end: Box::new(domain.end),
                 grain: domain.grain_hir,
                 env_struct_id: env.env_struct_id,
                 env_fields,
@@ -196,7 +195,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<ParDomain, SemaError> {
         let mut slice_src_info: Option<(HirExpr, Ty)> = None;
         let mut chunk_plan: Option<self::chunks::ParChunkPlan> = None;
-        let (start_i64, end_i64, idx_ty, elem_ty_opt) = match iter {
+        let (start, end, idx_ty, elem_ty_opt) = match iter {
             ParIter::Range { start, end } => {
                 if idx_var.is_some() {
                     return Err(err(
@@ -217,33 +216,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
                 let ty = hs.ty.clone();
-                let s64 = if ty == Ty::I64 {
-                    hs
-                } else {
-                    HirExpr {
-                        kind: HirExprKind::Cast {
-                            expr: Box::new(hs),
-                            to: Ty::I64,
-                            kind: CastKind::Normal,
-                        },
-                        ty: Ty::I64,
-                        span: start.span,
-                    }
-                };
-                let e64 = if ty == Ty::I64 {
-                    he
-                } else {
-                    HirExpr {
-                        kind: HirExprKind::Cast {
-                            expr: Box::new(he),
-                            to: Ty::I64,
-                            kind: CastKind::Normal,
-                        },
-                        ty: Ty::I64,
-                        span: end.span,
-                    }
-                };
-                (s64, e64, ty, None)
+                (hs, he, ty, None)
             }
             ParIter::Slice(src_ast) => {
                 if let ExprKind::MethodCall {
@@ -393,8 +366,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
 
         Ok(ParDomain {
-            start_i64,
-            end_i64,
+            start,
+            end,
             idx_ty,
             elem_ty_opt,
             slice_src_info,
@@ -621,19 +594,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if strides.is_empty() {
             return;
         }
-        let known = crate::iter_index::literal(&domain.start_i64).is_some();
+        let known = crate::iter_index::literal(&domain.start).is_some();
         let may_be_negative = domain.idx_ty == Ty::I64 && !known;
-        let mut locals = Vec::new();
         for (name, bound) in
-            [("__par_start", &mut domain.start_i64), ("__par_end", &mut domain.end_i64)]
+            [("__par_start", &mut domain.start), ("__par_end", &mut domain.end)]
         {
-            let id = self.add_local_with_drop(name.into(), Ty::I64, false, false, false);
-            let value = std::mem::replace(bound, self::chunks::local_expr(id, &Ty::I64, span));
+            let ty = bound.ty.clone();
+            let id = self.add_local_with_drop(name.into(), ty.clone(), false, false, false);
+            let value = std::mem::replace(bound, self::chunks::local_expr(id, &ty, span));
             stmts.push(HirStmt::Let { local_id: id, value });
-            locals.push(id);
         }
         for k in strides {
-            stmts.push(races::stride_check(locals[0], locals[1], may_be_negative, k, span));
+            stmts.push(races::stride_check(&domain.start, &domain.end, may_be_negative, k, span));
         }
     }
 
@@ -756,8 +728,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let kernel_fn_id = self.mono.fn_sigs.len();
         let kernel_name = format!("__par_kernel_{}", env.par_id);
         let mut sig_params: Vec<(ParamConv, Ty)> = Vec::new();
-        sig_params.push((ParamConv::Let, Ty::I64));
-        sig_params.push((ParamConv::Let, Ty::I64));
+        // Those of a `usize` range may be above `i64::MAX`.
+        let bound_ty = domain.start.ty.clone();
+        sig_params.extend([(ParamConv::Let, bound_ty.clone()), (ParamConv::Let, bound_ty.clone())]);
         // Conventions of the captures are set once the body is checked.
         let first_cap = sig_params.len();
         sig_params.extend(env.captures.iter().map(|c| (c.conv(), c.ty.clone())));
@@ -806,18 +779,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
 
         let mut hir_params = Vec::with_capacity(sig_params.len());
-        let lo_local = child.add_local_with_drop("__lo".into(), Ty::I64, false, false, false);
+        let lo_local = child.add_local_with_drop("__lo".into(), bound_ty.clone(), false, false, false);
         hir_params.push(HirParam {
             conv: ParamConv::Let,
             name: "__lo".into(),
-            ty: Ty::I64,
+            ty: bound_ty.clone(),
             local_id: lo_local,
         });
-        let hi_local = child.add_local_with_drop("__hi".into(), Ty::I64, false, false, false);
+        let hi_local = child.add_local_with_drop("__hi".into(), bound_ty.clone(), false, false, false);
         hir_params.push(HirParam {
             conv: ParamConv::Let,
             name: "__hi".into(),
-            ty: Ty::I64,
+            ty: bound_ty.clone(),
             local_id: hi_local,
         });
         let mut src_local_id = None;
@@ -893,8 +866,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             };
 
         child.scopes.push(HashMap::new());
+        let has_index = domain.chunk_plan.is_none() && domain.elem_ty_opt.is_none();
+        let counter = if has_index { var } else { "__par_i" };
         let raw_idx_local =
-            child.add_local_with_drop("__par_i".into(), Ty::I64, false, false, false);
+            child.add_local_with_drop(counter.into(), bound_ty.clone(), false, false, false);
         let mut loop_prefix: Vec<HirStmt> = Vec::new();
         if let (Some((_, _, cet, is_offsets)), Some((base_p, extra_p))) =
             (&env.chunk_cap_indices, chunk_param_ids)
@@ -1007,36 +982,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 local_id: elem_local,
                 value: elem_expr,
             });
-        } else if domain.idx_ty == Ty::Usize {
-            let var_local =
-                child.add_local_with_drop(var.to_string(), Ty::Usize, false, false, false);
-            loop_prefix.push(HirStmt::Let {
-                local_id: var_local,
-                value: HirExpr {
-                    kind: HirExprKind::Cast {
-                        expr: Box::new(HirExpr {
-                            kind: HirExprKind::Place(HirPlace {
-                                kind: HirPlaceKind::Local(raw_idx_local),
-                                ty: Ty::I64,
-                                span,
-                            }),
-                            ty: Ty::I64,
-                            span,
-                        }),
-                        to: Ty::Usize,
-                        kind: CastKind::Normal,
-                    },
-                    ty: Ty::Usize,
-                    span,
-                },
-            });
-        } else {
-            // Alias `var` directly to `raw_idx_local` (`i64`)
-            child
-                .scopes
-                .last_mut()
-                .unwrap()
-                .insert(var.to_string(), raw_idx_local);
         }
 
         let mut checked_body = child.check_block(body, reduce.acc_ty_opt.as_ref())?;
@@ -1085,19 +1030,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             start: HirExpr {
                 kind: HirExprKind::Place(HirPlace {
                     kind: HirPlaceKind::Local(lo_local),
-                    ty: Ty::I64,
+                    ty: bound_ty.clone(),
                     span,
                 }),
-                ty: Ty::I64,
+                ty: bound_ty.clone(),
                 span,
             },
             end: HirExpr {
                 kind: HirExprKind::Place(HirPlace {
                     kind: HirPlaceKind::Local(hi_local),
-                    ty: Ty::I64,
+                    ty: bound_ty.clone(),
                     span,
                 }),
-                ty: Ty::I64,
+                ty: bound_ty.clone(),
                 span,
             },
             body: checked_body,
@@ -1137,7 +1082,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .map(|(_, id)| *id)
             .collect();
         let log = child.check_par_loans(&hir_params, &kernel_body, span, raw_idx_local, outer)?;
-        let has_index = domain.chunk_plan.is_none() && domain.elem_ty_opt.is_none();
         let index = if has_index { Some(var) } else { idx_var };
         let written = races::check_races(&env.captures, &cap_locals, &log, index)?;
         let strides = races::strides_to_check(&log)

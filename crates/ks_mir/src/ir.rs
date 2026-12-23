@@ -508,9 +508,6 @@ pub enum MirCallee {
     ParFor {
         start: Operand,
         end: Operand,
-        /// True if the bounds, which are `i64` here, are `usize` in the source: `start..end` is
-        /// empty if `start >= end` as unsigned numbers.
-        is_unsigned: bool,
         /// Idle threads take parts of the range, and a part of this many steps is not split.
         grain: Operand,
         env_struct_id: usize,

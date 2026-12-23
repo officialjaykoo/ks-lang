@@ -814,7 +814,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             MirCallee::ParFor {
                 start,
                 end,
-                is_unsigned,
                 grain,
                 env_struct_id,
                 env_fields,
@@ -825,18 +824,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     self.lower_mir_operand(start, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let hi_val =
                     self.lower_mir_operand(end, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                // The pool compares signed numbers, so `start..end` with `start >= 2^63` must not
-                // reach it as a range that starts below zero.
-                let hi_val = if *is_unsigned {
-                    let (lo, hi) = (lo_val.into_int_value(), hi_val.into_int_value());
-                    let runs = self
-                        .builder
-                        .build_int_compare(IntPredicate::ULT, lo, hi, "par.runs")
-                        .map_err(b_err)?;
-                    self.builder.build_select(runs, hi, lo, "par.end").map_err(b_err)?
-                } else {
-                    hi_val
-                };
+                // The pool does not know if they are signed: for it, only `start == end` is empty.
+                let (lo, hi) = (lo_val.into_int_value(), hi_val.into_int_value());
+                let less = if *start.ty() == Ty::I64 { IntPredicate::SLT } else { IntPredicate::ULT };
+                let runs = self.builder.build_int_compare(less, lo, hi, "par.runs").map_err(b_err)?;
+                let hi_val = self.builder.build_select(runs, hi, lo, "par.end").map_err(b_err)?;
                 let grain_val =
                     self.lower_mir_operand(grain, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let env_st = self.struct_types[*env_struct_id];
