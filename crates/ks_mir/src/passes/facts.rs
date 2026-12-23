@@ -49,22 +49,46 @@ fn cancel(a: &Step, fa: i64, b: &Step, fb: i64) -> Option<(Fact, [Step; 2])> {
 }
 
 /// What stands for each local in a product, see `Facts::find_roots`. Others stand for themselves.
-type Roots = [LocalId];
+#[derive(Debug, Default, Clone)]
+pub(super) struct Roots {
+    of: Vec<LocalId>,
+    /// The locals that are `i64`. A product has one only if it is not below zero.
+    signed: Vec<bool>,
+}
+
+impl Roots {
+    /// True if there are no products to follow.
+    pub(super) fn is_empty(&self) -> bool {
+        self.of.is_empty()
+    }
+
+    /// The value of a factor.
+    pub(super) fn term(&self, id: LocalId) -> Term {
+        if self.signed.get(id.0 as usize) == Some(&true) { Term::Signed(id) } else { Term::Local(id) }
+    }
+}
 
 fn product(a: LocalId, b: LocalId, roots: &Roots) -> Term {
-    let [a, b] = [a, b].map(|id| roots.get(id.0 as usize).copied().unwrap_or(id));
+    let [a, b] = [a, b].map(|id| roots.of.get(id.0 as usize).copied().unwrap_or(id));
     Term::Product(a.min(b), a.max(b))
 }
 
 /// `fact` multiplied with `by`, which is not below zero. Only for facts about locals.
-pub(super) fn times(fact: &Fact, by: LocalId, roots: &Roots) -> Option<Fact> {
+pub(super) fn times(fact: &Fact, by: LocalId, roots: &Roots, state: &State) -> Option<Fact> {
+    let is_natural = |id: LocalId| {
+        let root = roots.of.get(id.0 as usize).copied().unwrap_or(id);
+        !roots.term(id).is_signed() || [id, root].iter().any(|id| state.has(&Fact::new([(roots.term(*id), -1)], 0)))
+    };
+    if !is_natural(by) {
+        return None;
+    }
     let max = i64::try_from(fact.max).ok().filter(|max| max.abs() <= MAX_FACTOR)?;
     let terms = fact.terms.iter().map(|(t, factor)| match t {
-        Term::Local(id) => Some((product(*id, by, roots), *factor)),
+        Term::Local(id) | Term::Signed(id) if is_natural(*id) => Some((product(*id, by, roots), *factor)),
         _ => None,
     });
     let terms: Vec<(Term, i64)> = terms.collect::<Option<_>>()?;
-    Some(Fact::new(terms, 0).plus(-1, &Fact::new((max != 0).then_some((Term::Local(by), max)), 0)))
+    Some(Fact::new(terms, 0).plus(-1, &Fact::new((max != 0).then_some((roots.term(by), max)), 0)))
 }
 
 /// Where a fact in `State::when` comes from.
@@ -84,6 +108,32 @@ pub struct State {
     when: BTreeMap<(LocalId, bool, Terms), (i128, Because)>,
     /// `bool` locals with a known value.
     known: BTreeMap<LocalId, bool>,
+    /// Numbers that are a sum or a difference which may have wrapped.
+    open: BTreeMap<Term, Open>,
+}
+
+/// `a + b`, or `a - b` if `minus`.
+#[derive(Debug, Clone, PartialEq)]
+struct Open {
+    a: Sum,
+    b: Sum,
+    minus: bool,
+}
+
+impl Open {
+    /// What holds about `x`, which is this: always, and only if it did not wrap.
+    fn facts(&self, x: &Term) -> (Fact, Fact) {
+        let Self { a, b, minus } = self;
+        let b_terms = b.0.iter().map(|t| (t.clone(), if *minus { 1 } else { -1 }));
+        // `x <= a + b` or `x <= a - b`
+        let upper = at_most(&(Some(x.clone()), 0), a, if *minus { -b.1 } else { b.1 }).plus(1, &Fact::new(b_terms, 0));
+        let lower = Fact::new(upper.terms.iter().map(|(t, factor)| (t.clone(), -factor)), -upper.max);
+        if *minus { (lower, upper) } else { (upper, lower) }
+    }
+
+    fn affected(&self, change: &Change) -> bool {
+        [&self.a.0, &self.b.0].into_iter().flatten().any(|t| change.affects(t))
+    }
 }
 
 impl State {
@@ -136,7 +186,7 @@ impl State {
 
     /// What is left of the facts about products with `x` after it stepped up by `by`, without
     /// overflow, and nothing else changed.
-    fn moved_products(&self, x: LocalId, by: i64) -> Vec<Fact> {
+    fn moved_products(&self, x: LocalId, by: i64, roots: &Roots) -> Vec<Fact> {
         let with = |t: &Term| match t {
             Term::Product(a, b) if (*a == x) != (*b == x) => Some(if *a == x { *b } else { *a }),
             _ => None,
@@ -149,7 +199,7 @@ impl State {
             let mut now = fact.clone();
             for (t, factor) in &fact.terms {
                 if let Some(y) = with(t) {
-                    now = now.plus(-factor * by, &Fact::new([(Term::Local(y), 1)], 0));
+                    now = now.plus(-factor * by, &Fact::new([(roots.term(y), 1)], 0));
                 } else if *t == Term::Local(x) {
                     now.max += i128::from(factor * by);
                 }
@@ -161,7 +211,8 @@ impl State {
 
     /// Learns what the facts about `x` say about its products, before `x` is forgotten.
     fn learn_products(&mut self, x: LocalId, roots: &Roots) {
-        let products: BTreeSet<LocalId> = (self.facts.keys().flatten())
+        let all = self.facts.keys().chain(self.when.keys().map(|(_, _, terms)| terms));
+        let products: BTreeSet<LocalId> = (all.flatten())
             .filter_map(|(t, _)| match t {
                 Term::Product(a, b) if *a == x && *b != x => Some(*b),
                 Term::Product(a, b) if *b == x && *a != x => Some(*a),
@@ -172,14 +223,26 @@ impl State {
             return;
         }
         let is_short = |(terms, ..): &(&Terms, i128, &Source, i64)| terms.len() <= 2;
-        let about: Vec<Fact> = (self.about(&Term::Local(x)).filter(is_short))
+        let about: Vec<Fact> = (self.about(&roots.term(x)).filter(is_short))
             .map(|(terms, max, ..)| Fact { terms: terms.clone(), max })
             .take(MAX_SUMS)
             .collect();
         for (by, fact) in products.iter().flat_map(|by| about.iter().map(move |f| (*by, f))) {
-            if let Some(product) = times(fact, by, roots) {
+            if let Some(product) = times(fact, by, roots, self) {
                 let step = Step { times: 1, fact: product.clone(), source: Source::Times(by, Box::new(fact.clone())) };
                 self.learn(product, Source::Sum([step].into()));
+            }
+        }
+        let has = |terms: &Terms| terms.len() <= 2 && terms.iter().any(|(t, _)| *t == roots.term(x));
+        let maybe: Vec<_> = (self.when.iter().filter(|((.., terms), _)| has(terms)).take(MAX_SUMS))
+            .map(|((flag, value, terms), (max, _))| (*flag, *value, Fact { terms: terms.clone(), max: *max }))
+            .collect();
+        for (by, (flag, value, fact)) in products.iter().flat_map(|by| maybe.iter().map(move |m| (*by, m))) {
+            let Some(product) = times(fact, by, roots, self) else { continue };
+            let step = Step { times: 1, fact: product.clone(), source: Source::Times(by, Box::new(fact.clone())) };
+            let key = (*flag, *value, product.terms);
+            if !key.2.is_empty() && self.when.get(&key).is_none_or(|(max, _)| product.max < *max) {
+                self.when.insert(key, (product.max, Because::Known(Source::Sum([step].into()))));
             }
         }
     }
@@ -188,6 +251,7 @@ impl State {
         if let Change::Local(id) = change {
             self.learn_products(*id, roots);
         }
+        self.open.retain(|x, open| !change.affects(x) && !open.affected(change));
         let affected = self.facts.keys().flatten().map(|(t, _)| t).filter(|t| change.affects(t));
         let mut gone: Vec<Term> = affected.cloned().collect();
         gone.sort_unstable();
@@ -289,6 +353,8 @@ impl State {
         self.known.retain(|flag, _| live.contains(*flag));
         self.when.retain(|(flag, ..), _| live.contains(*flag));
         let terms = self.facts.keys().chain(self.when.keys().map(|(_, _, terms)| terms));
+        let is_live = |t: &Term| t.roots().iter().all(|id| live.contains(*id));
+        self.open.retain(|x, open| is_live(x) && [&open.a.0, &open.b.0].into_iter().flatten().all(is_live));
         let mut dead: Vec<LocalId> = terms.flatten().flat_map(|(t, _)| t.roots()).filter(|id| !live.contains(*id)).collect();
         dead.sort_unstable();
         dead.dedup();
@@ -316,6 +382,8 @@ impl State {
                 out.known.insert(*flag, *value);
             }
         }
+        out.open = first.open.clone();
+        out.open.retain(|x, open| rest.iter().all(|s| s.open.get(x) == Some(open)));
         // Where the flag has the other value, everything holds "if it has this one".
         let mut maybe: BTreeSet<(LocalId, bool, Terms)> =
             states.iter().flat_map(|s| s.when.keys().cloned()).collect();
@@ -351,6 +419,7 @@ impl State {
         let known = |terms: &Terms, most: i128| self.facts.get(terms).is_some_and(|(max, _)| *max <= most);
         other.facts.iter().all(|(terms, (max, _))| known(terms, *max))
             && other.known.iter().all(|(flag, value)| self.known.get(flag) == Some(value))
+            && other.open.iter().all(|(x, open)| self.open.get(x) == Some(open))
             && other.when.iter().all(|(key, (max, _))| {
                 self.known.get(&key.0) == Some(&!key.1)
                     || self.when.get(key).is_some_and(|(have, _)| have <= max)
@@ -384,7 +453,8 @@ impl State {
     /// Takes away from `self` what `new` does not say. True if anything changed. With `strict`, a
     /// fact that gets weaker goes, unless it still says that something is at most something else.
     fn shrink(&mut self, new: &State, strict: bool) -> bool {
-        let before = (self.facts.len(), self.when.len(), self.known.len());
+        let size = |s: &Self| (s.facts.len(), s.when.len(), s.known.len(), s.open.len());
+        let before = size(self);
         let mut weaker = false;
         let mut keep = |max: &mut i128, now: Option<i128>| match now {
             Some(now) if now > *max => {
@@ -401,7 +471,8 @@ impl State {
             keep(max, both.into_iter().flatten().min())
         });
         self.known.retain(|k, v| new.known.get(k) == Some(v));
-        weaker || before != (self.facts.len(), self.when.len(), self.known.len())
+        self.open.retain(|x, open| new.open.get(x) == Some(open));
+        weaker || before != size(self)
     }
 }
 
@@ -540,11 +611,14 @@ fn may_overlap(a: &[PlaceElem], b: &[PlaceElem]) -> bool {
 
 /// The container that `local` with this projection is, if its length can be followed.
 pub fn container(local: LocalId, projection: &[PlaceElem]) -> Option<Container> {
-    let field = |e: &PlaceElem| match e {
+    // What a closure captured counts as a field of what it gets.
+    let is_capture = |(i, e): &(usize, &PlaceElem)| *i > 0 && **e == PlaceElem::DerefCapture;
+    let field = |(_, e): (usize, &PlaceElem)| match e {
         PlaceElem::Field(f) => Some(*f),
         _ => None,
     };
-    Some(Container { local, fields: projection.iter().map(field).collect::<Option<_>>()? })
+    let fields = projection.iter().enumerate().filter(|e| !is_capture(e)).map(field);
+    Some(Container { local, fields: fields.collect::<Option<_>>()? })
 }
 
 impl<'a> Locals<'a> {
@@ -589,6 +663,10 @@ impl<'a> Locals<'a> {
             captured,
             constants: constants.collect(),
         }
+    }
+
+    pub(super) fn tables(&self) -> TyTables<'a> {
+        self.cx.tables
     }
 
     pub fn is_shared(&self, id: LocalId) -> bool {
@@ -767,6 +845,33 @@ impl<'a> Locals<'a> {
     }
 }
 
+/// Where a body starts the kernel of a `par for`, at the end of a block, or makes a closure.
+#[derive(Debug, Clone, Copy)]
+pub struct Start {
+    pub block: usize,
+    /// The statement that makes the closure.
+    pub statement: Option<usize>,
+}
+
+/// Which of the `n` captures in `env`, the first parameter of a closure, the closure never changes.
+fn fixed_fields(closure: &MirBody, env: LocalId, n: usize, cx: Cx<'_>) -> Vec<bool> {
+    let locals = Locals::new(closure, cx);
+    let mut fixed = vec![!locals.is_shared(env); n];
+    let mut look = |change: Change| match change {
+        Change::Field(c) if c.local == env => match c.fields.first() {
+            Some(i) => fixed[*i] = false,
+            None => fixed.fill(false),
+        },
+        Change::Local(id) | Change::Scalars(id) if id == env => fixed.fill(false),
+        _ => {}
+    };
+    for b in &closure.blocks {
+        b.statements.iter().for_each(|s| locals.statement_changes(&s.kind, &mut look));
+        b.terminator.iter().for_each(|t| locals.terminator_changes(&t.kind, &mut look));
+    }
+    fixed
+}
+
 /// The local that `op` is, if it is a whole one.
 pub fn whole_local(op: &Operand) -> Option<LocalId> {
     match op {
@@ -870,7 +975,7 @@ pub struct Facts<'a> {
     pairs: Vec<(Term, Term)>,
     strides: Vec<Stride>,
     /// Empty if there are no products to follow.
-    pub(super) roots: Vec<LocalId>,
+    pub(super) roots: Roots,
     /// For the first block of a loop, what may hold there about products, see `find_sums`.
     sums: BTreeMap<usize, Vec<Fact>>,
     /// The locals that facts can mention, or that are a container with a length.
@@ -892,7 +997,7 @@ impl<'a> Facts<'a> {
             varies: vec![false; body.locals.len()],
             pairs: Vec::new(),
             strides: Vec::new(),
-            roots: Vec::new(),
+            roots: Roots::default(),
             sums: BTreeMap::new(),
             tracked: Vec::new(),
             entry: Arc::default(),
@@ -911,7 +1016,7 @@ impl<'a> Facts<'a> {
         facts.find_roots(body, cfg);
         facts.find_sums(body, cfg);
         if !facts.needs_products(body) {
-            facts.roots.clear();
+            facts.roots = Roots::default();
         }
         let is_list = |i: usize| !matches!(body.locals[i].ty, Ty::Tuple(_)) && !facts.locals.is_scalar[i];
         facts.tracked = (0..body.locals.len()).map(|i| facts.used[i] || facts.flags[i] || is_list(i)).collect();
@@ -949,19 +1054,20 @@ impl<'a> Facts<'a> {
         state
     }
 
-    /// What holds at the end of `block`, which starts `kernel`, about the parameters of the kernel.
-    /// `None` if the block cannot run.
-    pub fn around(&self, body: &MirBody, block: usize, kernel: &MirBody) -> Option<State> {
+    /// Adds what the loop at the end of `block` says about the parameters of `kernel`.
+    fn enter_kernel(
+        &self,
+        body: &MirBody,
+        block: usize,
+        kernel: &MirBody,
+        from: &dyn Fn(&Operand) -> Option<(Container, Place)>,
+        state: &mut State,
+    ) -> Option<()> {
         let TerminatorKind::Call { callee: MirCallee::ParFor { start, end, env_fields, .. }, .. } =
             &body.blocks[block].terminator.as_ref()?.kind
         else {
             return None;
         };
-        let mut state = self.at_entry(block)?.clone();
-        body.blocks[block].statements.iter().for_each(|s| self.statement(block, &s.kind, &mut state));
-        state.when.clear();
-        state.known.clear();
-        // Behind the locals of this body come those of the kernel.
         let first = body.locals.len() as u32;
         let inner = |id: LocalId| LocalId(first + id.0);
         let number = |p: LocalId| match kernel.locals[p.0 as usize].ty {
@@ -970,9 +1076,17 @@ impl<'a> Facts<'a> {
             _ => None,
         };
         let [low, high, captures @ ..] = kernel.params.as_slice() else { return None };
-        // The kernel gets a part of the loop.
+        // The kernel gets a part of the loop, and never an empty one.
         if let (Some(low), Some(start)) = (number(*low), self.number(start)) {
             state.learn(at_most(&start, &low, 0), Source::Outside);
+            if let Some(high) = number(*high) {
+                state.learn(at_most(&low, &high, 0), Source::Outside);
+                // It is a factor only if this is known about it alone.
+                let zero = at_most(&(None, 0), &high, 0);
+                if self.prove(&at_most(&(None, 0), &start, 0), state).is_some() {
+                    state.learn(zero, Source::Outside);
+                }
+            }
         }
         if let (Some(high), Some(end)) = (number(*high), self.number(end)) {
             state.learn(at_most(&high, &end, 0), Source::Outside);
@@ -985,24 +1099,74 @@ impl<'a> Facts<'a> {
             }
             if let Some(x) = number(*p) {
                 if let Some(y) = self.number(op) {
-                    self.learn_equal(&x, &y, block, &mut state);
+                    self.learn_equal(&x, &y, block, state);
                 }
                 continue;
             }
-            let (Operand::Copy(place) | Operand::Move(place)) = op else { continue };
-            let place = if matches!(place.ty, Ty::CapturePtr { .. }) { reference(body, place.local) } else { Some(place) };
-            let from = place.and_then(|p| container(p.local, &p.projection)).filter(|c| !self.locals.is_shared(c.local));
-            if let Some(from) = from {
+            if let Some((from, _)) = from(op) {
                 let to = Container { local: inner(*p), fields: Vec::new() };
-                self.learn_same_lengths(&to, &from, &decl.ty, block, &mut state);
+                self.learn_same_lengths(&to, &from, &decl.ty, block, state);
             }
+        }
+        Some(())
+    }
+
+    /// What holds where `body` starts `kernel` or makes it, a closure, about the parameters of
+    /// the kernel. `None` if the block cannot run.
+    pub fn around(&self, body: &MirBody, at: Start, kernel: &MirBody) -> Option<State> {
+        let block = at.block;
+        let statements = &body.blocks[block].statements;
+        let mut state = self.at_entry(block)?.clone();
+        statements[..at.statement.unwrap_or(statements.len())].iter().for_each(|s| self.statement(block, &s.kind, &mut state));
+        state.when.clear();
+        state.known.clear();
+        state.open.clear();
+        // Behind the locals of this body come those of the kernel.
+        let first = body.locals.len() as u32;
+        let mut roots = self.roots.clone();
+        if !roots.is_empty() {
+            roots.of.extend((0..kernel.locals.len() as u32).map(|i| LocalId(first + i)));
+            roots.signed.extend(kernel.locals.iter().map(|l| l.ty == Ty::I64));
+        }
+        let inner = |id: LocalId| LocalId(first + id.0);
+        // The list that a capture is, or points to.
+        let from = |op: &Operand| {
+            let (Operand::Copy(place) | Operand::Move(place)) = op else { return None };
+            let place = if matches!(place.ty, Ty::CapturePtr { .. }) { reference(body, place.local)? } else { place };
+            Some((container(place.local, &place.projection).filter(|c| !self.locals.is_shared(c.local))?, place.clone()))
+        };
+        if let Some(statement) = at.statement {
+            let StatementKind::Assign(_, Rvalue::Aggregate { operands, .. }) = &statements[statement].kind else { return None };
+            let env = *kernel.params.first()?;
+            let fixed = fixed_fields(kernel, env, operands.len(), self.locals.cx);
+            for (i, op) in operands.iter().enumerate().filter(|(i, _)| fixed[*i]) {
+                let to = Container { local: inner(env), fields: vec![i] };
+                let ty = match op.ty() {
+                    Ty::CapturePtr { mutable: true, .. } => continue,
+                    Ty::CapturePtr { ty, .. } => ty,
+                    ty => ty,
+                };
+                if *ty == Ty::Usize {
+                    let number = match op.ty() {
+                        Ty::Usize => self.number(op),
+                        _ => from(op).and_then(|(_, place)| Some((Some(self.term(&place)?), 0))),
+                    };
+                    if let Some(y) = number {
+                        self.learn_equal(&(Some(Term::Field(to)), 0), &y, block, &mut state);
+                    }
+                } else if let Some((from, _)) = from(op) {
+                    self.learn_same_lengths(&to, &from, ty, block, &mut state);
+                }
+            }
+        } else {
+            self.enter_kernel(body, block, kernel, &from, &mut state)?;
         }
         let outer = |state: &State| -> BTreeSet<LocalId> {
             state.facts.keys().flatten().flat_map(|(t, _)| t.roots()).filter(|id| id.0 < first).collect()
         };
         // A product may come back with the root of a local that is gone.
         for _ in 0..3 {
-            outer(&state).into_iter().for_each(|id| state.forget(&Change::Local(id), &self.roots));
+            outer(&state).into_iter().for_each(|id| state.forget(&Change::Local(id), &roots));
         }
         state.facts.retain(|terms, _| terms.iter().all(|(t, _)| t.roots().iter().all(|id| id.0 >= first)));
         let mut out = State::default();
@@ -1087,7 +1251,7 @@ impl<'a> Facts<'a> {
                     StatementKind::Assign(_, Rvalue::SimdLoad { idx, .. }) | StatementKind::SimdStore { idx, .. } => {
                         vec![idx]
                     }
-                    StatementKind::Assign(_, Rvalue::Aggregate { kind: AggregateKind::Struct(_), operands, .. }) => {
+                    StatementKind::Assign(_, Rvalue::Aggregate { kind: AggregateKind::Struct(_) | AggregateKind::Closure(_), operands, .. }) => {
                         operands.iter().filter(|op| *op.ty() == Ty::Usize).collect()
                     }
                     _ => Vec::new(),
@@ -1334,15 +1498,15 @@ impl<'a> Facts<'a> {
             let mut id = LocalId(i as u32);
             for _ in 0..body.locals.len() {
                 let from = values[id.0 as usize].as_ref().and_then(whole_local).filter(|_| writes[id.0 as usize] == 1);
-                match from.filter(|f| once[f.0 as usize] && self.local(*f).is_some_and(|t| !t.is_signed())) {
+                match from.filter(|f| once[f.0 as usize] && self.local(*f).is_some() && body.locals[f.0 as usize].ty == body.locals[i].ty) {
                     Some(from) => id = from,
                     None => break,
                 }
             }
             id
         };
-        let roots = (0..body.locals.len()).map(|i| if self.locals.is_usize[i] { root(i) } else { LocalId(i as u32) });
-        self.roots = roots.collect();
+        let roots = (0..body.locals.len()).map(|i| if self.locals.is_usize[i] || self.locals.is_i64[i] { root(i) } else { LocalId(i as u32) });
+        self.roots = Roots { of: roots.collect(), signed: self.locals.is_i64.clone() };
     }
 
     /// True if something here may say that a product is not too large. If all there is is one row times
@@ -1639,7 +1803,9 @@ impl<'a> Facts<'a> {
             let mut new = Vec::new();
             for (terms, max) in said.iter().filter(|(terms, _)| !state.facts.contains_key(*terms)).take(MAX_SUMS) {
                 // Often it is only known to be less, or not more. The weakest first: most fail there.
-                let goals = [0, -1].into_iter().filter(|m| m > max).chain([*max]);
+                // An upper bound is mostly there to show that a sum with it does not wrap.
+                let is_bound = matches!(terms.as_slice(), [(t, 1)] if !t.is_signed());
+                let goals = is_bound.then_some(i64::MAX.into()).into_iter().chain([0, -1]).filter(|m| m > max).chain([*max]);
                 let goals = goals.map(|max| Fact { terms: terms.clone(), max });
                 new.extend(goals.map_while(|goal| Some((self.prove(&goal, state)?, goal))).last());
             }
@@ -1659,7 +1825,7 @@ impl<'a> Facts<'a> {
         let nests = body.nests.iter().flat_map(|n| n.largest.iter().map(|(_, m)| *m));
         let names = self.locals.names.iter().flat_map(|(name, of)| [*name, of.local]);
         // Nothing reads what a copy in a product stands for.
-        let roots = self.roots.iter().enumerate().filter(|(i, root)| *i != root.0 as usize).map(|(_, root)| *root);
+        let roots = self.roots.of.iter().enumerate().filter(|(i, root)| *i != root.0 as usize).map(|(_, root)| *root);
         let always: Vec<LocalId> = nests.chain(names).chain(roots).filter(|id| tracked(*id)).collect();
         for (b, block) in body.blocks.iter().enumerate() {
             for s in &block.statements {
@@ -1897,6 +2063,7 @@ impl<'a> Facts<'a> {
         }
         for goal in range_goals(s, self).into_iter().flatten().flatten().filter(|g| !g.terms.is_empty()) {
             state.learn(goal, Source::Index(BasicBlockId(block as u32)));
+            self.settle(block, state);
         }
         let next = self.next_value(block, s, state);
         self.locals.statement_changes(s, &mut |c| self.forget(&c, state));
@@ -2137,6 +2304,7 @@ impl<'a> Facts<'a> {
         if p.ty == Ty::Unit {
             return;
         }
+        let before = state.facts.len();
         for i in 0..p.projection.len() {
             if let Some((index, fact, _)) = goal(p, i, self, self.locals.cx) {
                 let fact = match self.locals.constant(index) {
@@ -2146,6 +2314,32 @@ impl<'a> Facts<'a> {
                 if fact.max < 0 || fact.terms.iter().any(|(_, factor)| *factor > 0) {
                     state.learn(fact, Source::Index(BasicBlockId(block as u32)));
                 }
+            }
+        }
+        if state.facts.len() != before {
+            self.settle(block, state);
+        }
+    }
+
+    /// Learns what sums and differences are now that something shows that they did not wrap.
+    fn settle(&self, block: usize, state: &mut State) {
+        if state.open.is_empty() {
+            return;
+        }
+        for (x, open) in state.open.clone() {
+            let (_, unwrapped) = open.facts(&x);
+            if state.has(&unwrapped) {
+                continue;
+            }
+            let steps = if open.minus {
+                self.exact(&open.a, &open.b, true, false, state)
+            } else {
+                // A sum that wrapped is less than each of its parts.
+                let sum = (Some(x), 0);
+                [&open.a, &open.b].into_iter().find_map(|part| self.prove(&at_most(part, &sum, 0), state))
+            };
+            if let Some(steps) = steps {
+                state.learn(unwrapped, Source::Computed(BasicBlockId(block as u32), steps.into()));
             }
         }
     }
@@ -2189,7 +2383,7 @@ impl<'a> Facts<'a> {
             let mut is_alone = true;
             self.locals.statement_changes(s, &mut |c| is_alone &= c.is_local(*id));
             if is_alone {
-                next.extend(state.moved_products(*id, by as i64).into_iter().map(|fact| (fact, source.clone())));
+                next.extend(state.moved_products(*id, by as i64, &self.roots).into_iter().map(|fact| (fact, source.clone())));
             }
         }
         next
@@ -2251,7 +2445,11 @@ impl<'a> Facts<'a> {
             let terms = a.0.iter().chain(&b.0).map(|t| (t.clone(), 1));
             Fact::new(terms, i128::from(u64::MAX) - a.1 - b.1)
         };
-        self.prove(&goal, state)
+        // The start of a row is a product, and may take both searches to see that the row fits.
+        if goal.terms.len() < 2 || minus {
+            return self.prove(&goal, state);
+        }
+        Prover { facts: self, state, extra: Vec::new() }.prove_fits(&goal)
     }
 
     /// What `x = value as T` says about `x`, between `usize`, `u64` and `i64`.
@@ -2274,7 +2472,12 @@ impl<'a> Facts<'a> {
         };
         state.learn(always, Source::Computed(at, Arc::new([])));
         if let Some(steps) = steps {
-            state.learn(exact, Source::Computed(at, steps.into()));
+            let steps: Arc<[Step]> = steps.into();
+            state.learn(exact, Source::Computed(at, steps.clone()));
+            // It is a factor only if this is known about it alone.
+            if x.is_signed() && !from_signed && !self.roots.is_empty() {
+                state.learn(at_most(&zero, &x_sum, 0), Source::Computed(at, steps));
+            }
         }
     }
 
@@ -2303,12 +2506,9 @@ impl<'a> Facts<'a> {
         match (op, &a, &b) {
             (BinOp::Add | BinOp::Sub, Some(a), Some(b)) => {
                 let minus = op == BinOp::Sub;
-                let b_terms = b.0.iter().map(|t| (t.clone(), if minus { 1 } else { -1 }));
-                // `x <= a + b` or `x <= a - b`
-                let mut upper = at_most(&x, a, if minus { -b.1 } else { b.1 });
-                upper = upper.plus(1, &Fact::new(b_terms, 0));
-                let lower = Fact::new(upper.terms.iter().map(|(t, factor)| (t.clone(), -factor)), -upper.max);
-                let (always, unwrapped) = if minus { (lower, upper) } else { (upper, lower) };
+                let open = Open { a: a.clone(), b: b.clone(), minus };
+                let x = x.0.as_ref().expect("a term");
+                let (always, unwrapped) = open.facts(x);
                 let exact = self.exact(a, b, minus, signed, state);
                 if !signed {
                     state.learn(always.clone(), Source::Computed(BasicBlockId(block as u32), Arc::new([])));
@@ -2318,6 +2518,13 @@ impl<'a> Facts<'a> {
                         state.learn(always, Source::Computed(BasicBlockId(block as u32), steps.clone().into()));
                     }
                     state.learn(unwrapped, Source::Computed(BasicBlockId(block as u32), steps.into()));
+                } else if !signed {
+                    // The same sum has the same value.
+                    let same = state.open.iter().find(|(_, o)| **o == open).map(|(y, _)| y.clone());
+                    if let Some(y) = same {
+                        self.learn_equal(&(Some(x.clone()), 0), &(Some(y), 0), block, state);
+                    }
+                    state.open.insert(x.clone(), open);
                 }
             }
             (BinOp::Rem, a, b) => {
@@ -2344,7 +2551,7 @@ impl<'a> Facts<'a> {
                 let all = Fact::new([(product(*a, *b, &self.roots), 1)], 0);
                 learn(at_most(&x, &(None, 0), 0).plus(-1, &all), Vec::new());
                 let fits = Fact { max: u64::MAX.into(), ..all.clone() };
-                if let Some(steps) = self.prove(&fits, state) {
+                if let Some(steps) = (Prover { facts: self, state, extra: Vec::new() }).prove_fits(&fits) {
                     let at = BasicBlockId(block as u32);
                     state.learn(all.plus(-1, &at_most(&x, &(None, 0), 0)), Source::Computed(at, steps.into()));
                 }

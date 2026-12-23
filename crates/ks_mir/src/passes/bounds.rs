@@ -17,6 +17,8 @@ use crate::ir::*;
 
 /// How many facts are tried for one index.
 const FUEL: usize = 200;
+/// The same where products have to be followed: a row starts at one, and ends at another.
+const PRODUCT_FUEL: usize = 2000;
 /// A sum with larger factors is given up, long before they overflow.
 const MAX_FACTOR: i64 = 1 << 40;
 
@@ -184,10 +186,19 @@ pub(super) struct Prover<'a> {
 
 impl Prover<'_> {
     pub(super) fn prove(&self, goal: &Fact) -> Option<Vec<Step>> {
-        let first = self.prove_once(goal);
+        self.prove_with(goal, PRODUCT_FUEL)
+    }
+
+    /// `prove`, with so much for the second try.
+    fn prove_with(&self, goal: &Fact, fuel: usize) -> Option<Vec<Step>> {
         // Temporary values come late, and lead to a product that the others are compared with.
-        let again = || self.search(goal, true, &mut Vec::new(), &mut FUEL.clone());
-        first.or_else(|| if self.facts.roots.is_empty() { None } else { again() })
+        let again = || self.search(goal, true, &mut Vec::new(), &mut fuel.clone());
+        self.prove_once(goal).or_else(|| if self.facts.roots.is_empty() { None } else { again() })
+    }
+
+    /// `prove` for whether a sum wraps, which is asked for every sum.
+    pub(super) fn prove_fits(&self, goal: &Fact) -> Option<Vec<Step>> {
+        self.prove_with(goal, FUEL)
     }
 
     /// `prove` with one try, for the many questions that come up on the way.
@@ -246,14 +257,24 @@ impl Prover<'_> {
             _ => &[],
         };
         let multiplied = factors.iter().flat_map(|&(x, by)| {
-            let x = Term::Local(x);
+            let x = self.facts.roots.term(x);
             let all: Vec<Fact> = self.state.about(&x).map(|(terms, max, ..)| Fact { terms: terms.clone(), max }).collect();
             all.into_iter().filter_map(move |fact| {
-                let product = multiply(&fact, by, &self.facts.roots)?;
+                let product = multiply(&fact, by, &self.facts.roots, self.state)?;
                 let (_, f) = product.terms.iter().find(|(t, _)| t == term)?;
                 let times = times(*f)?;
                 // The other products in it have to go away too.
-                let is_known = |t: &Term| goal.terms.iter().any(|(u, _)| u == t) || self.state.about(t).next().is_some();
+                let is_near = |t: &Term| goal.terms.iter().any(|(u, _)| u == t) || self.state.about(t).next().is_some();
+                // Or lead to one that does, as `rows <= len / width` does for `rows * width`.
+                let leads = |t: &Term| {
+                    let [a, b] = t.roots();
+                    let other = self.facts.roots.term(if a == by { b } else { a });
+                    self.state.about(&other).any(|(terms, max, ..)| {
+                        let next = multiply(&Fact { terms: terms.clone(), max }, by, &self.facts.roots, self.state);
+                        next.is_some_and(|f| f.terms.iter().any(|(u, _)| u != t && matches!(u, Term::Product(..)) && is_near(u)))
+                    })
+                };
+                let is_known = |t: &Term| is_near(t) || latest && leads(t);
                 let mut others = product.terms.iter().map(|(t, _)| t).filter(|t| *t != term && matches!(t, Term::Product(..)));
                 if !others.all(is_known) {
                     return None;
@@ -665,7 +686,7 @@ fn wrong(
         }
         (Source::Nest(_), _) => at_nest(step),
         (Source::Times(by, fact), _) => {
-            facts.locals.is_usize(*by) && state.has(fact) && multiply(fact, *by, &facts.roots).as_ref() == Some(&step.fact)
+            state.has(fact) && multiply(fact, *by, &facts.roots, state).as_ref() == Some(&step.fact)
         }
         _ => state.has(&step.fact),
     };
@@ -681,7 +702,7 @@ pub fn check(body: &MirBody, functions: &[MirFn], cx: Cx<'_>, around: &mut Aroun
     let has_calls = has_required(body, cx);
     let has_ranges = has_range(body, |why| matches!(why, Some(Why::Proof(_))));
     let relies = |k: usize| !functions[k].body.given.is_empty();
-    let has_kernels = starts(body).any(|(_, k)| relies(k));
+    let has_kernels = starts(body, cx.tables).any(|(_, k)| relies(k));
     let has_indices = has_index(body, |e| matches!(e, PlaceElem::IndexUnchecked(_, Why::Proof(_))));
     if !has_calls && !has_ranges && !has_kernels && !has_indices {
         return errors;

@@ -1238,3 +1238,158 @@ fn main() {
     assert_eq!(unproven_count("ring_empty", &src.replace("GGCC", "")), "runtime checks left: 1");
     assert_eq!(unproven_count("ring_late", &src.replace("pos == len {", "pos > len {")), "runtime checks left: 1");
 }
+
+/// Rows of a table, slices of a known length, and what a closure or the kernel of a `par for` gets.
+#[test]
+fn rows_slices_and_captures_are_followed() {
+    let src = r#"
+fn row1(xs: List[f64], w: usize, h: usize) -> f64 {
+    if w == 0usize { return 0.0 }
+    assert(h <= xs.len() / w)
+    var s = 0.0
+    for y in 0usize..h {
+        for x in 0usize..w { s += xs[y * w + x] }
+    }
+    s
+}
+fn row4(a: List[f64], b: List[f64], w: usize, h: usize) -> f64 {
+    if w < 5usize { return 0.0 }
+    assert(h <= a.len() / w && h <= b.len() / w)
+    var s = 0.0
+    for y in 0usize..h {
+        let r = y * w
+        s += a[r] + b[r + 1usize] + a[r + w - 2usize] + b[r + w - 1usize]
+        for x in 0usize..(w - 4usize) { s += a[r + x] + b[r + 4usize + x] }
+    }
+    s
+}
+fn row5(a: List[f64], w: usize, h: usize) -> f64 {
+    if h < 5usize || w == 0usize { return 0.0 }
+    assert(h <= a.len() / w)
+    var s = 0.0
+    for y in (h - 2usize)..h {
+        for x in 0usize..w { s += a[y * w + x] }
+    }
+    for y in 2usize..(h - 2usize) {
+        let r0 = (y - 2usize) * w
+        let r4 = (y + 2usize) * w
+        for x in 0usize..w { s += a[r0 + x] + a[r4 + x] }
+    }
+    s
+}
+fn both(a: List[f64], b: List[f64], n: usize) -> f64 {
+    assert(n <= a.len() && n <= b.len())
+    var s = 0.0
+    for i in 0usize..n { s += a[i] + b[i] }
+    s
+}
+fn part(xs: List[f64], a: usize, w: usize) -> f64 {
+    let p = xs[checked a..a + w]
+    var s = 0.0
+    for i in 0usize..w { s += p[i] }
+    if w > 3usize { s += p[w - 1usize] + p[2usize] }
+    s
+}
+fn part4(xs: List[f64], a: usize) -> f64 {
+    let p = xs[checked a..a + 4usize]
+    p[0usize] + p[3usize]
+}
+fn apply(f: fn(usize) -> f64, i: usize) -> f64 { f(i) }
+fn clos(n: usize) -> f64 {
+    let xs = List[f64].filled(n, 1.0)
+    let f = fn(i: usize) -> f64 { if i < xs.len() { xs[i] } else { 0.0 } }
+    let g = fn(i: usize) -> f64 { if i < n { xs[i] } else { 0.0 } }
+    f(1usize) + g(2usize)
+}
+fn par3(xs: List[f64], w: usize, h: usize) -> f64 {
+    if w == 0usize { return 0.0 }
+    assert(h <= xs.len() / w)
+    par for y in 0usize..h reduce(+: 0.0) {
+        var s = 0.0
+        for x in 0usize..w { s += xs[y * w + x] }
+        s
+    }
+}
+fn par4(xs: List[f64], w: usize, h: usize) -> f64 {
+    if w == 0usize { return 0.0 }
+    assert(h <= xs.len() / w)
+    par for y in 0usize..h reduce(+: 0.0) {
+        let r = xs[y * w..(y + 1usize) * w]
+        var s = 0.0
+        for v in r { s += v }
+        s
+    }
+}
+fn bounded(xs: List[f64], w: usize, h: usize) -> f64 {
+    assert(w <= 65536usize && h <= 65536usize && xs.len() == w * h)
+    var s = 0.0
+    for y in 0usize..h {
+        for x in 0usize..w { s += xs[y * w + x] }
+    }
+    s
+}
+fn v2(a: List[f64], inout b: List[f64], w: usize, h: usize) {
+    if w == 0usize || h < 5usize { return }
+    assert(h <= a.len() / w && h <= b.len() / w)
+    for y in 0usize..h {
+        let row = y * w
+        for x in 0usize..w { b[row + x] = a[row + x] }
+    }
+}
+fn h1(a: List[f64], inout b: List[f64], w: usize, h: usize) {
+    if w < 5usize { return }
+    assert(h <= a.len() / w && h <= b.len() / w)
+    let inner = w - 4usize
+    for y in 0usize..h {
+        let row = y * w
+        let b2 = row + 2usize
+        for x in 0usize..inner { b[b2 + x] = a[row + x] }
+    }
+}
+fn main() {}
+"#;
+    assert_eq!(check_unproven("rows", src, &["--unproven"]), "runtime checks left: 0, and 2 with `checked`\n");
+}
+
+/// `w * h` may wrap, so a list that is as long may be shorter than its rows. And a closure may
+/// change what it captured.
+#[test]
+fn lengths_that_wrap_and_captures_that_change_are_not_trusted() {
+    let src = r#"
+fn row2(xs: List[f64], w: usize, h: usize) -> f64 {
+    assert(xs.len() == w * h)
+    var s = 0.0
+    for y in 0usize..h {
+        for x in 0usize..w { s += xs[y * w + x] }
+    }
+    s
+}
+fn row3(w: usize, h: usize) -> f64 {
+    var s = 0.0
+    let xs = List[f64].filled(w * h, 1.0)
+    for y in 0usize..h {
+        let r = y * w
+        for x in 0usize..w { s += xs[r + x] }
+    }
+    s
+}
+fn changed2() {
+    let xs = List[f64].filled(5usize, 1.0)
+    var n = 5usize
+    var f = fn[&n](i: usize) -> f64 { n += 1usize
+        if i < n { xs[i] } else { 0.0 } }
+    let a = f(5usize)
+    let b = f(6usize)
+}
+fn changed3() {
+    let xs = List[f64].filled(5usize, 1.0)
+    var n = 5usize
+    var f = fn[move n](i: usize) -> f64 { n += 1usize
+        if i < n { xs[i] } else { 0.0 } }
+    let a = f(5usize)
+}
+fn main() {}
+"#;
+    let text = check_unproven("wraps", src, &["--unproven"]);
+    assert!(text.ends_with("runtime checks left: 4\n"), "{text}");
+}

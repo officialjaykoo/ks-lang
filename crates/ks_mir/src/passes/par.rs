@@ -8,12 +8,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ks_sema::Ty;
+use ks_sema::{Ty, TyTables};
 use ks_syntax::ParamConv;
 
 use super::bounds::has_goals;
 use super::cfg::Cfg;
-use super::facts::{Facts, State};
+use super::facts::{Facts, Start, State};
 use super::Cx;
 use crate::ir::*;
 
@@ -152,17 +152,32 @@ fn spread(bodies: &mut [MirBody], f: usize) {
     }
 }
 
-/// The kernels that `body` starts, and the blocks that do.
-pub(super) fn starts(body: &MirBody) -> impl Iterator<Item = (usize, usize)> + '_ {
-    body.blocks.iter().enumerate().filter_map(|(b, block)| match &block.terminator.as_ref()?.kind {
-        TerminatorKind::Call { callee: MirCallee::ParFor { kernel_fn_id, .. }, .. } => Some((b, *kernel_fn_id)),
-        _ => None,
+/// The kernels that `body` starts and the closures that it makes, and where it does.
+pub(super) fn starts<'a>(body: &'a MirBody, tables: TyTables<'a>) -> impl Iterator<Item = (Start, usize)> + 'a {
+    body.blocks.iter().enumerate().flat_map(move |(block, b)| {
+        let kernel = b.terminator.as_ref().and_then(|t| match &t.kind {
+            TerminatorKind::Call { callee: MirCallee::ParFor { kernel_fn_id, .. }, .. } => {
+                Some((Start { block, statement: None }, *kernel_fn_id))
+            }
+            _ => None,
+        });
+        let closures = b.statements.iter().enumerate().filter_map(move |(i, s)| match &s.kind {
+            StatementKind::Assign(_, Rvalue::Aggregate { kind: AggregateKind::Closure(id), .. }) => {
+                Some((Start { block, statement: Some(i) }, tables.closures[*id].call_fn_id))
+            }
+            _ => None,
+        });
+        closures.chain(kernel)
     })
 }
 
 pub fn spread_constant_captures(bodies: &mut [MirBody]) {
     let mut kernels = vec![false; bodies.len()];
-    bodies.iter().flat_map(starts).for_each(|(_, k)| kernels[k] = true);
+    for b in bodies.iter().flat_map(|b| &b.blocks) {
+        if let Some(TerminatorKind::Call { callee: MirCallee::ParFor { kernel_fn_id, .. }, .. }) = b.terminator.as_ref().map(|t| &t.kind) {
+            kernels[*kernel_fn_id] = true;
+        }
+    }
     // `spread` goes on to the kernels inside a kernel once its own captures are set.
     for f in (0..bodies.len()).filter(|&f| !kernels[f]) {
         spread(bodies, f);
@@ -180,8 +195,8 @@ pub(super) fn look_around<'b>(
     wanted: &dyn Fn(usize) -> bool,
     out: &mut Around,
 ) {
-    for (b, k) in starts(body).filter(|(_, k)| wanted(*k)) {
-        out.entry(k).or_default().extend(facts.around(body, b, kernel(k)).map(Arc::new));
+    for (at, k) in starts(body, facts.locals.tables()).filter(|(_, k)| wanted(*k)) {
+        out.entry(k).or_default().extend(facts.around(body, at, kernel(k)).map(Arc::new));
     }
 }
 
@@ -191,7 +206,7 @@ pub fn visit_in_order<E>(
     cx: Cx<'_>,
     visit: &mut dyn FnMut(&mut MirBody) -> Result<(), E>,
 ) -> Result<(), E> {
-    let inside: Vec<Vec<usize>> = bodies.iter().map(|b| starts(b).map(|(_, k)| k).collect()).collect();
+    let inside: Vec<Vec<usize>> = bodies.iter().map(|b| starts(b, cx.tables).map(|(_, k)| k).collect()).collect();
     let mut waits = vec![0usize; bodies.len()];
     inside.iter().flatten().for_each(|&k| waits[k] += 1);
     let mut order: Vec<usize> = (0..bodies.len()).filter(|&f| waits[f] == 0).collect();
