@@ -114,7 +114,7 @@ fn main() {
 
     // Extract and 2-bit encode sequence bytes until next '>' or EOF
     var seq = Bytes.with_capacity(raw.len() - pos)
-    for b in raw[pos..].iter() {
+    for b in raw[checked pos..].iter() {
         if b == 62u8 {
             break
         }

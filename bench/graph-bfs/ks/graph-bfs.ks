@@ -83,11 +83,11 @@ fn main() {
             if flen < 256usize {
                 for u32_id in frontier[..] {
                     let u = u32_id.to_usize()
-                    let s = offsets[u]
-                    let e = offsets[u + 1usize]
-                    for v32 in edges[s..e] {
+                    let s = offsets[checked u]
+                    let e = offsets[checked u + 1usize]
+                    for v32 in edges[checked s..e] {
                         let v = v32.to_usize()
-                        if dist[v].load(Ordering.Relaxed) == -1 {
+                        if dist[checked v].load(Ordering.Relaxed) == -1 {
                             match dist[v].compare_exchange(-1, next_depth, Ordering.Relaxed, Ordering.Relaxed) {
                                 Ok(_) => { next_frontier.push(v32) },
                                 Err(_) => {},
@@ -109,13 +109,13 @@ fn main() {
                     let ce_raw = cs + chunk_size
                     let ce = if ce_raw > flen { flen } else { ce_raw }
                     var local = List[u32].with_capacity((ce - cs) * 2usize)
-                    for u32_id in frontier[cs..ce] {
+                    for u32_id in frontier[checked cs..ce] {
                         let u = u32_id.to_usize()
-                        let s = offsets[u]
-                        let e = offsets[u + 1usize]
-                        for v32 in edges[s..e] {
+                        let s = offsets[checked u]
+                        let e = offsets[checked u + 1usize]
+                        for v32 in edges[checked s..e] {
                             let v = v32.to_usize()
-                            if dist[v].load(Ordering.Relaxed) == -1 {
+                            if dist[checked v].load(Ordering.Relaxed) == -1 {
                                 match dist[v].compare_exchange(-1, next_depth, Ordering.Relaxed, Ordering.Relaxed) {
                                     Ok(_) => { local.push(v32) },
                                     Err(_) => {},
@@ -128,11 +128,11 @@ fn main() {
 
                 var total_next: usize = 0usize
                 for c in 0usize..num_chunks {
-                    total_next += buckets[c].len()
+                    total_next += buckets[checked c].len()
                 }
                 next_frontier = List[u32].with_capacity(total_next)
                 for c in 0usize..num_chunks {
-                    next_frontier.extend_from_slice(buckets[c][..])
+                    next_frontier.extend_from_slice(buckets[checked c][..])
                 }
             }
 

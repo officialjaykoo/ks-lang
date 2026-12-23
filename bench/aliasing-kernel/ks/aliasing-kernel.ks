@@ -55,8 +55,8 @@ fn run_graph(seed: u64, num_nodes: usize, num_edges: usize, iters: usize) -> f64
     var nodes_sl = nodes.as_slice_mut()
     for _ in 0usize..iters {
         for e in edges.iter() {
-            var a = nodes_sl[e.u]
-            var b = nodes_sl[e.v]
+            var a = nodes_sl[checked e.u]
+            var b = nodes_sl[checked e.v]
             relax_pair(&a, &b, e.k)
             nodes_sl[e.u] = a
             nodes_sl[e.v] = b

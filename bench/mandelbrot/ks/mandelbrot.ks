@@ -29,6 +29,7 @@ fn main() {
     par for (y, out) in rows.chunks_mut(bpr) {
         let ci = y.to_f64() * inv - 1.0
         var last_char: u8 = 0u8
+        assert(out.len() == bpr)
         for bx in 0usize..bpr {
             let base = bx * 8usize
             var bits: Array[u8, 8] = Array.filled(0u8)

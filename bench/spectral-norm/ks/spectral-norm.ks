@@ -8,7 +8,7 @@ fn eval_a(i: usize, j: usize) -> f64 {
     1.0 / denom
 }
 
-fn eval_a_times_u(u: Slice[f64], inout au: SliceMut[f64], n: usize) {
+fn eval_a_times_u(u: Slice[f64], inout au: SliceMut[f64], n: usize) requires n <= u.len() && n <= au.len() {
     par for i in 0..n {
         var sum = 0.0
         @fast_math {
@@ -20,7 +20,7 @@ fn eval_a_times_u(u: Slice[f64], inout au: SliceMut[f64], n: usize) {
     }
 }
 
-fn eval_at_times_u(u: Slice[f64], inout atu: SliceMut[f64], n: usize) {
+fn eval_at_times_u(u: Slice[f64], inout atu: SliceMut[f64], n: usize) requires n <= u.len() && n <= atu.len() {
     par for i in 0..n {
         var sum = 0.0
         @fast_math {
@@ -32,7 +32,9 @@ fn eval_at_times_u(u: Slice[f64], inout atu: SliceMut[f64], n: usize) {
     }
 }
 
-fn eval_ata_times_u(u: List[f64], inout v: List[f64], inout tmp: List[f64], n: usize) {
+fn eval_ata_times_u(u: List[f64], inout v: List[f64], inout tmp: List[f64], n: usize)
+    requires n <= u.len() && n <= v.len() && n <= tmp.len()
+{
     var tmp_m = tmp.as_slice_mut()
     eval_a_times_u(u.as_slice(), &tmp_m, n)
     var v_m = v.as_slice_mut()
@@ -57,14 +59,14 @@ fn main() {
     }
 
     for _ in 0..10 {
-        eval_ata_times_u(u, &v, &tmp, n)
-        eval_ata_times_u(v, &u, &tmp, n)
+        eval_ata_times_u(u, &v, &tmp, checked n)
+        eval_ata_times_u(v, &u, &tmp, checked n)
     }
 
     var v_bv = 0.0
     var vv = 0.0
     for i in 0..n {
-        v_bv += u[i] * v[i]
+        v_bv += u[checked i] * v[checked i]
         vv += v[i] * v[i]
     }
 

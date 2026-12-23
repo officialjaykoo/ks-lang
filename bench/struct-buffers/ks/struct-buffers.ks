@@ -68,6 +68,7 @@ fn step_cell(inout self_c: CellState, dt: f64) {
 fn cell_checksum(c: CellState) -> f64 {
     var s = 0.0
     let n = c.x.len()
+    assert(c.y.len() == n && c.z.len() == n && c.vx.len() == n && c.vy.len() == n && c.vz.len() == n)
     for i in 0usize..n {
         s += c.x[i] + c.y[i] + c.z[i] + 0.1 * (c.vx[i] + c.vy[i] + c.vz[i])
     }

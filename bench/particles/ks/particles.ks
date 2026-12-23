@@ -58,7 +58,7 @@ fn main() {
     for p in particles.iter() {
         sum_pos += p.x + p.y + p.z
     }
-    let meta = particles[0usize].mass + particles[n - 1usize].charge.to_f64() + particles[n - 1usize].flags.to_f64()
+    let meta = particles[0usize].mass + particles[checked n - 1usize].charge.to_f64() + particles[checked n - 1usize].flags.to_f64()
     let line = f"{sum_pos:.9} {meta:.6}".to_string()
     io.println(line.as_str())
 }

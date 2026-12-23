@@ -70,7 +70,7 @@ impl Request {
 
     /// The body, if `buf` (the bytes that were parsed, and any that came after) has all of it.
     pub fn body(self, buf: Slice[u8]) -> Slice[u8] {
-        buf[self.head_len..self.total_len()]
+        buf[checked self.head_len..self.total_len()]
     }
 }
 
@@ -108,23 +108,23 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
     if i == n {
         return Ok(Parsed.Partial)
     }
-    if i == method_start || buf[i] != 32u8 {
+    if i == method_start || buf[checked i] != 32u8 {
         return Err(HttpError.BadMethod)
     }
-    let method = ascii(buf[method_start..i])
+    let method = ascii(buf[checked method_start..i])
 
     let target_start = i + 1usize
     let (target_end, target_ascii) = skip_text(buf, target_start, 0x21u8, 0x21u8)
     if target_end == n {
         return Ok(Parsed.Partial)
     }
-    if target_end == target_start || buf[target_end] != 32u8 {
+    if target_end == target_start || buf[checked target_end] != 32u8 {
         return Err(HttpError.BadTarget)
     }
     let target = if target_ascii {
-        ascii(buf[target_start..target_end])
+        ascii(buf[checked target_start..target_end])
     } else {
-        match text(buf[target_start..target_end]) {
+        match text(buf[checked target_start..target_end]) {
             Some(s) => s,
             None => return Err(HttpError.BadTarget),
         }
@@ -161,7 +161,7 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
         if i == n {
             return Ok(Parsed.Partial)
         }
-        if buf[i] == 13u8 || buf[i] == 10u8 {
+        if buf[checked i] == 13u8 || buf[i] == 10u8 {
             match line_end(buf, i)? {
                 Some(next) => { i = next },
                 None => return Ok(Parsed.Partial),
@@ -179,10 +179,10 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
         if i == n {
             return Ok(Parsed.Partial)
         }
-        if i == name_start || buf[i] != 58u8 {
+        if i == name_start || buf[checked i] != 58u8 {
             return Err(HttpError.BadHeaderName)
         }
-        let name = ascii(buf[name_start..i])
+        let name = ascii(buf[checked name_start..i])
 
         i += 1usize
         while i < n && is_blank(buf[i]) {
@@ -193,7 +193,7 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
         if i == n {
             return Ok(Parsed.Partial)
         }
-        if buf[i] != 13u8 && buf[i] != 10u8 {
+        if buf[checked i] != 13u8 && buf[i] != 10u8 {
             return Err(HttpError.BadHeaderValue)
         }
         var value_end = i
@@ -201,9 +201,9 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
             value_end -= 1usize
         }
         let value = if line_ascii {
-            ascii(buf[value_start..value_end])
+            ascii(buf[checked value_start..value_end])
         } else {
-            match text(buf[value_start..value_end]) {
+            match text(buf[checked value_start..value_end]) {
                 Some(s) => s,
                 None => return Err(HttpError.BadHeaderValue),
             }
@@ -277,8 +277,8 @@ pub fn parse_request(buf: Slice[u8], seen: usize, inout headers: List[Header]) -
 fn has_head_end(buf: Slice[u8], seen: usize) -> bool {
     var i = if seen > 2usize { seen - 2usize } else { 0usize }
     while i + 1usize < buf.len() {
-        if buf[i] == 10u8 {
-            let next = buf[i + 1usize]
+        if buf[checked i] == 10u8 {
+            let next = buf[checked i + 1usize]
             if next == 10u8 || (next == 13u8 && i + 2usize < buf.len() && buf[i + 2usize] == 10u8) {
                 return true
             }
@@ -289,7 +289,7 @@ fn has_head_end(buf: Slice[u8], seen: usize) -> bool {
 }
 
 /// The position after the line end at `i`; `None` if it is not all there yet.
-fn line_end(buf: Slice[u8], i: usize) -> Result[Option[usize], HttpError] {
+fn line_end(buf: Slice[u8], i: usize) -> Result[Option[usize], HttpError] requires i <= buf.len() {
     if i == buf.len() {
         return Ok(None)
     }
@@ -418,7 +418,7 @@ fn has_token(value: Str, token: Str) -> bool {
     var start = 0usize
     for i in 0..bytes.len() + 1usize {
         if i == bytes.len() || bytes[i] == 44u8 {
-            if is_same_name(value[start..i].trim(), token) {
+            if is_same_name(value[checked start..i].trim(), token) {
                 return true
             }
             start = i + 1usize

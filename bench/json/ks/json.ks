@@ -77,7 +77,7 @@ impl Parser {
         var acc: u32 = 0u32
         var i: usize = 0usize
         while i < 4usize {
-            let b = s[pos]
+            let b = s[checked pos]
             pos += 1usize
             let d: u32 = if b >= 48u8 && b <= 57u8 {
                 (b - 48u8).to_u32()
@@ -114,7 +114,7 @@ impl Parser {
         }
     }
 
-    fn parse_string_escaped(inout self, s: Slice[u8], start: usize, first_esc: usize) {
+    fn parse_string_escaped(inout self, s: Slice[u8], start: usize, first_esc: usize) requires first_esc <= s.len() {
         let len = s.len()
         let str_class = STR_CLASS
         self.scratch.clear()
@@ -165,7 +165,7 @@ impl Parser {
                     var cp = self.parse_hex4(s)
                     pos = self.pos
                     if cp >= 0xD800u32 && cp <= 0xDBFFu32 {
-                        assert(pos + 2usize <= len && s[pos] == 92u8 && s[pos + 1usize] == 117u8)
+                        assert(pos + 2usize <= len && s[checked pos] == 92u8 && s[checked pos + 1usize] == 117u8)
                         self.pos = pos + 2usize
                         let low = self.parse_hex4(s)
                         pos = self.pos
@@ -303,6 +303,7 @@ impl Parser {
                 fv = fv * pow10[total_exp.wrapping_to_usize()]
             } else {
                 var neg_exp = -total_exp
+                assert(neg_exp > 0)
                 while neg_exp > 22 {
                     fv = fv / 1.0e22
                     neg_exp -= 22

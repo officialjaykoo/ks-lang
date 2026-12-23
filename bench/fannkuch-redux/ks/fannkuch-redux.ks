@@ -2,7 +2,7 @@
 // Same algorithm as Rust-safe: 2-level rotation partition across n*(n-1) tasks, Array[u8, 16].
 // Single-threaded mode: run with KS_THREADS=1 (matches RAYON_NUM_THREADS=1).
 
-fn rotate_left(inout a: Array[u8, 16], len: usize) {
+fn rotate_left(inout a: Array[u8, 16], len: usize) requires len > 0usize && len <= 16usize {
     let first = a[0usize]
     var i: usize = 0usize
     while i + 1usize < len {
@@ -17,7 +17,8 @@ fn reverse_prefix(inout a: Array[u8, 16], k: usize) {
     var hi: usize = k
     while lo < hi {
         let t = a[lo]
-        a[lo] = a[hi]
+        // The check in the loop tells LLVM that it runs at most 8 times, so it unrolls all of it.
+        a[lo] = a[checked hi]
         a[hi] = t
         lo += 1usize
         hi -= 1usize
@@ -77,7 +78,7 @@ fn fannkuchredux(n: usize) -> (i64, i64) {
     par for(grain: 1) task_idx in 0..total_tasks reduce(combine_res: (0, 0)) {
         let outer_rot = task_idx / inner_n
         let inner_rot = task_idx % inner_n
-        var perm = sub_perms[task_idx]
+        var perm = sub_perms[checked task_idx]
         var count: Array[u8, 16] = Array.filled(0u8)
         count[n - 1usize] = outer_rot.wrapping_to_u8()
         count[n - 2usize] = inner_rot.wrapping_to_u8()

@@ -36,12 +36,12 @@ fn main() {
                     let a_row = (ii + li) * n
                     let c_row = li * n
                     for k in kk..(kk + bs) {
-                        let a_ik = a_s[a_row + k]
+                        let a_ik = a_s[checked a_row + k]
                         let b_row = k * n
                         let c_off = c_row + jj
                         let b_off = b_row + jj
                         for j in 0..bs {
-                            c_band[c_off + j] += a_ik * b_s[b_off + j]
+                            c_band[checked c_off + j] += a_ik * b_s[checked b_off + j]
                         }
                     }
                 }
@@ -54,10 +54,10 @@ fn main() {
     var total = 0.0
     var trace = 0.0
     for i in 0..n {
-        trace += c[i * n + i]
+        trace += c[checked i * n + i]
         let row = i * n
         for j in 0..n {
-            total += c[row + j]
+            total += c[checked row + j]
         }
     }
     io.println(f"{total:.6} {trace:.6}".to_string().as_str())
