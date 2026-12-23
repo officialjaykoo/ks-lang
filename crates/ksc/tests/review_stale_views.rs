@@ -1,5 +1,5 @@
 //! Views used after the value they borrow from changed (E0041), and in-place accesses
-//! (`get_mut`, `with_mut`, ...) whose closure can change the container itself (E0040).
+//! (`get_mut`, `with_mut`, ...) whose closure can change the container itself (E0040, E0041).
 
 const PRELUDE: &str = r#"
 type S { a: List[i64], b: List[i64], n: i64 }
@@ -43,6 +43,8 @@ fn expect_ok(cases: &[(&str, &str)]) {
 fn rejects_view_used_after_its_source_changed() {
     expect_code("E0041", &[
         ("method", "var xs = list()\nlet s = xs[0usize..2usize]\nxs.push(1)\nlet _ = s[0usize]"),
+        ("closure that reads the source", "var xs = list()\nlet f = fn() -> usize { xs.len() }\nlet _ = f()\nxs.push(1)\nlet _ = f()"),
+        ("closure used after an access", "var rc = Rc[i64].new(1)\nlet f = fn[&rc]() { rc = Rc[i64].new(2) }\nf()\nlet _ = rc.get_mut(fn(inout v) { v += 1 })\nf()"),
         ("replaced", "var xs = list()\nlet s = xs[0usize..2usize]\nxs = list()\nlet _ = s[0usize]"),
         ("element", "var xs = list()\nlet s = xs[0usize..2usize]\nxs[0usize] = 5\nlet _ = s[0usize]"),
         ("`&` argument", "var xs = list()\nlet s = xs[0usize..2usize]\ngrow(&xs)\nlet _ = sum(s)"),
@@ -95,7 +97,7 @@ fn accepts_views_that_are_still_valid() {
         ("change right before a break", "var xs = list()\nlet s = xs[0usize..2usize]\nfor v in s {\n    if v > 0 {\n        xs.push(v)\n        break\n    }\n}"),
         ("change of another value", "var xs = list()\nvar ys = list()\nlet s = xs[0usize..2usize]\nfor v in s { ys.push(v) }\nlet _ = s[0usize]"),
         ("change of another field", "var v = S(a: list(), b: list(), n: 0)\nlet s = v.a[0usize..2usize]\nv.n += 1\nv.b.push(1)\nlet _ = s[0usize]"),
-        ("closure that reads the source", "var xs = list()\nlet f = fn() -> usize { xs.len() }\nlet _ = f()\nxs.push(1)\nlet _ = f()"),
+        ("closure made again after the change", "var xs = list()\nlet f = fn() -> usize { xs.len() }\nlet _ = f()\nxs.push(1)\nlet g = fn() -> usize { xs.len() }\nlet _ = g()"),
         ("copied data", "var xs = list()\nlet s = xs[0usize..2usize].iter().collect[List[i64]]()\nxs.push(1)\nlet _ = s[0usize]"),
         ("items of an iterator", "let t = \"a b\".to_string()\nvar it = t.as_str().split(\" \")\nlet a = it.next()\nlet b = it.next()\nlet _ = a.is_some() && b.is_some()"),
         ("counting iterator", "var xs = list()\nvar n = 0\nlet _ = xs.iter().map(fn[&n](v: i64) -> i64 {\n    n += 1\n    v\n}).sum()\nxs.push(n)"),
@@ -107,13 +109,16 @@ fn accepts_views_that_are_still_valid() {
 #[test]
 fn rejects_in_place_access_that_can_change_its_container() {
     expect_code("E0040", &[
+        ("Rc.with_ref", "var rc = Rc[String].new(\"a\".to_string())\nlet f = fn[&rc]() { rc = Rc[String].new(\"b\".to_string()) }\nlet _ = rc.with_ref(fn(v) -> bool { f()\nv.is_empty() })"),
+        ("Pool.with_ref", "var p = Pool[i64].new()\nlet h = p.insert(1)\nlet f = fn[&p]() { let _ = p.insert(2) }\nlet _ = p.with_ref(h, fn(v) -> i64 { f()\nv })"),
+    ]);
+    // The access changes what the closure captured, so the closure has already ended.
+    expect_code("E0041", &[
         ("Rc.get_mut", "var rc = Rc[i64].new(1)\nlet f = fn[&rc]() { rc = Rc[i64].new(2) }\nlet _ = rc.get_mut(fn(inout v) { f()\nv += 1 })"),
         ("Rc.make_mut", "var rc = Rc[i64].new(1)\nlet f = fn[&rc]() { rc = Rc[i64].new(2) }\nrc.make_mut(fn(inout v) { f()\nv += 1 })"),
-        ("Rc.with_ref", "var rc = Rc[String].new(\"a\".to_string())\nlet f = fn[&rc]() { rc = Rc[String].new(\"b\".to_string()) }\nlet _ = rc.with_ref(fn(v) -> bool { f()\nv.is_empty() })"),
         ("Arc.get_mut", "var a = Arc[i64].new(1)\nlet f = fn[&a]() { a = Arc[i64].new(2) }\nlet _ = a.get_mut(fn(inout v) { f()\nv += 1 })"),
         ("Arc.make_mut", "var a = Arc[i64].new(1)\nlet f = fn[&a]() { a = Arc[i64].new(2) }\na.make_mut(fn(inout v) { f()\nv += 1 })"),
         ("Pool.with_mut", "var p = Pool[i64].new()\nlet h = p.insert(1)\nlet f = fn[&p]() { let _ = p.insert(2) }\nlet _ = p.with_mut(h, fn(inout v) { f()\nv += 1 })"),
-        ("Pool.with_ref", "var p = Pool[i64].new()\nlet h = p.insert(1)\nlet f = fn[&p]() { let _ = p.insert(2) }\nlet _ = p.with_ref(h, fn(v) -> i64 { f()\nv })"),
         ("MutexGuard.value_mut", "let m = Mutex[i64].new(1)\nvar g = m.lock()\nlet f = fn[&g](inout v: i64) { g.value_mut() = 2\nv += 1 }\nf(&g.value_mut())"),
         ("RwLockWriteGuard.value_mut", "let m = RwLock[i64].new(1)\nvar g = m.write()\nlet f = fn[&g](inout v: i64) { g.value_mut() = 2\nv += 1 }\nf(&g.value_mut())"),
         ("RegionBox.with_mut", "region r {\n    var b = r.alloc(1)\n    let f = fn[&b]() { b.with_mut(fn(inout v) { v += 1 }) }\n    b.with_mut(fn(inout v) { f()\nv += 1 })\n}"),
@@ -136,6 +141,6 @@ fn accepts_in_place_access_with_unrelated_closures() {
         ("pool", "var p = Pool[i64].new()\nlet h = p.insert(1)\nvar n = 0\nlet f = fn[&n]() { n += 1 }\nlet _ = p.with_mut(h, fn(inout v) { f()\nv += 1 })"),
         ("guard", "let m = Mutex[i64].new(1)\nvar g = m.lock()\nvar n = 0\nlet f = fn[&n](inout v: i64) { n += 1\nv += 1 }\nf(&g.value_mut())"),
         ("region allocation inside the access", "region r {\n    var b = r.alloc(1)\n    let f = fn[&r]() -> i64 {\n        let t = r.alloc(2)\n        t.get()\n    }\n    b.with_mut(fn(inout v) { v += f() })\n}"),
-        ("closure used outside the access", "var rc = Rc[i64].new(1)\nlet f = fn[&rc]() { rc = Rc[i64].new(2) }\nf()\nlet _ = rc.get_mut(fn(inout v) { v += 1 })\nf()"),
+        ("closure used before the access", "var rc = Rc[i64].new(1)\nlet f = fn[&rc]() { rc = Rc[i64].new(2) }\nf()\nlet _ = rc.get_mut(fn(inout v) { v += 1 })"),
     ]);
 }

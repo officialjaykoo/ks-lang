@@ -338,13 +338,13 @@ fn scoped_access() {
         },
         Pair {
             name: "guard's value, closure made earlier",
-            code: "E0040",
+            code: "E0041",
             reject: "fn add_to(inout v: i64, f: fn() -> i64) { v += f() }\nfn main() {\nlet m = Mutex[i64].new(1)\nvar g = m.lock()\nlet f = fn() -> i64 { g.value() }\nadd_to(&g.value_mut(), f)\n}",
             accept: "fn add_to(inout v: i64, f: fn() -> i64) { v += f() }\nfn main() {\nlet m = Mutex[i64].new(1)\nvar g = m.lock()\nvar h = Box.new(2)\nlet f = fn() -> i64 { h.value() }\nadd_to(&g.value_mut(), f)\n}",
         },
         Pair {
             name: "place result given to a closure",
-            code: "E0040",
+            code: "E0041",
             reject: "fn add_to(inout v: i64, f: fn() -> i64) { v += f() }\nfn main() {\nvar b = Box.new(1)\nlet f = fn(inout v: i64) { v += b.value() }\nf(&b.value_mut())\n}",
             accept: "fn add_to(inout v: i64, f: fn() -> i64) { v += f() }\nfn main() {\nvar b = Box.new(1)\nlet c = Box.new(1)\nlet f = fn(inout v: i64) { v += c.value() }\nf(&b.value_mut())\n}",
         },
