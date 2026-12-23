@@ -233,7 +233,7 @@ fn main() {
     b0.push(10)
     b0.push(20)
     buckets.push(b0)
-    assert(buckets[0usize][1usize] == 20)
+    assert(buckets[0usize][checked 1usize] == 20)
 }
 ";
     std::fs::write(&ks_file, broken_src).unwrap();

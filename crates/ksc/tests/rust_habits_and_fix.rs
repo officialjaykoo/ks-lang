@@ -179,7 +179,7 @@ fn rust_habit_double_colon_and_fix() {
 fn main() {
     var xs = List[i64]::new()
     xs.push(9)
-    BlockingIo.new().println(f\"{xs[0usize]}\".to_string().as_str())
+    BlockingIo.new().println(f\"{xs[checked 0usize]}\".to_string().as_str())
 }
 ";
     assert_rust_habit_fixable("habit_double_colon", src, "replace `::` with `.`", "9");
@@ -189,7 +189,7 @@ fn main() {
 fn rust_habit_angle_generics_and_fix() {
     let src = "\
 fn sum_list(xs: List<i64>) -> i64 {
-    xs[0usize]
+    xs[checked 0usize]
 }
 fn main() {
     var xs = List<i64>.new()
@@ -264,7 +264,7 @@ fn main() {
     let mut xs = List<Counter>::new();
     let c = Counter { val: 11 };
     xs.push(c);
-    BlockingIo.new().println(f\"{xs[0usize].val}\".to_string().as_str());
+    BlockingIo.new().println(f\"{xs[checked 0usize].val}\".to_string().as_str());
 }
 ";
     std::fs::write(&ks_file, broken).unwrap();
@@ -331,7 +331,7 @@ fn main() {
     var inner = List<i64>.new()
     inner.push(77)
     outer.push(move inner)
-    BlockingIo.new().println(f\"{outer[0usize][0usize]}\".to_string().as_str())
+    BlockingIo.new().println(f\"{outer[0usize][checked 0usize]}\".to_string().as_str())
 }
 ";
     assert_rust_habit_fixable("habit_nested_generics", nested, "replace `<...>` with `[...]`", "77");
