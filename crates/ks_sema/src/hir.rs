@@ -1133,6 +1133,8 @@ pub enum HirExprKind {
     ParFor {
         start: Box<HirExpr>,
         end: Box<HirExpr>,
+        /// True if the bounds, which are `i64` here, are `usize` in the source.
+        is_unsigned: bool,
         grain: Option<Box<HirExpr>>,
         env_struct_id: usize,
         env_fields: Vec<HirExpr>,

@@ -1370,3 +1370,25 @@ fn main() {{
     assert!(!out.status.success(), "a stride that wraps must stop the program");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("done"));
 }
+
+#[test]
+fn par_for_over_an_empty_range_from_a_large_start_runs_nothing() {
+    let src = "\
+fn main() {
+    let few = env.args().len() + 2usize
+    let large = 18446744073709551615usize - few
+    let half = 9223372036854775808usize + few
+    var sum = 0
+    let starts = [large, half, few + 1usize, few]
+    for k in 0..4 {
+        let low = starts[k]
+        let s = par for i in low..few reduce(+: 0) { 1 }
+        sum = sum + s
+    }
+    assert(sum == 0)
+    let s = par for i in 0usize..few reduce(+: 0) { 1 }
+    assert(s > 2)
+}
+";
+    run_ks("large_start", src);
+}

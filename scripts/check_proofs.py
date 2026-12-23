@@ -322,8 +322,7 @@ class Gen:
             env2 = dict(env, nums=env['nums'] + [v], vars=[], own=[], fixed=True, par=True, hints=env['hints'] + [(v, xs, v)])
             low = r.choice(['0usize', '0usize', self.num(env, 2)])
             to = r.choice([f'{xs}.len()', self.num(env, 1)])
-            # A range that starts above `i64::MAX` runs although it is empty, for hours.
-            return [f'{pad}if {to} < 64usize{"" if low == "0usize" else f" && {low} <= {to}"} {{', f'{inner}let {v}s = par for {v} in {low}..{to} reduce(+: 0) {{', f'{inner}    var s = 0'] \
+            return [f'{pad}if {to} < 64usize {{', f'{inner}let {v}s = par for {v} in {low}..{to} reduce(+: 0) {{', f'{inner}    var s = 0'] \
                 + self.block(env2, inner + '    ', size) + [f'{inner}    s', f'{inner}}}', f'{inner}s = s + {v}s', f'{pad}}}']
         return [self.access(env, pad)]
 

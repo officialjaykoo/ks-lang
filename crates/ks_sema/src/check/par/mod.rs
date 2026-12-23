@@ -156,6 +156,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             kind: HirExprKind::ParFor {
                 start: Box::new(domain.start_i64),
                 end: Box::new(domain.end_i64),
+                is_unsigned: domain.idx_ty == Ty::Usize,
                 grain: domain.grain_hir,
                 env_struct_id: env.env_struct_id,
                 env_fields,
