@@ -1,0 +1,473 @@
+"""Runs programs that check at runtime what the prover proved (KSC_CHECK_PROOFS).
+
+    python scripts/check_proofs.py bench KSC             every bench and example, on small inputs (`tests` runs the
+                                                         http example, which is a server)
+    python scripts/check_proofs.py gen KSC N [SEED]      N generated programs of 12 functions each
+    python scripts/check_proofs.py tests KSC [NAME..]    the test binaries in target/debug/deps
+
+Prints every fact and every bounds check that was proven and turned out to be false. Each is a
+hole in the prover. `tests` copies KSC over target/debug/ksc.exe, which the test binaries run, so
+build them first with `cargo test -p ksc --no-run`. Tests that look at the IR fail in this mode;
+only the false proofs count.
+"""
+import concurrent.futures
+import glob
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def run(cmd, log=None, timeout=300, threads=None, **more):
+    env = dict(os.environ)
+    if threads:
+        env['KS_THREADS'] = threads
+    if log:
+        env['KSC_CHECK_PROOFS'] = log
+    env['NO_COLOR'] = '1'
+    return subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=timeout, **more)
+
+
+def report(log):
+    """What is in `log`, once each."""
+    if not os.path.exists(log):
+        return []
+    return sorted(set(open(log, encoding='utf-8', errors='replace').read().splitlines()))
+
+
+# --- benches and examples
+
+BENCH_ARGS = {
+    'nbody': ['1000'], 'nbody-simd': ['1000'], 'spectral-norm': ['100'], 'fannkuch-redux': ['7'],
+    'k-nucleotide': ['bench/k-nucleotide/input_25k.fasta'], 'fasta-revcomp': ['1000'],
+    'json': ['bench/json/input_1k.json', '1'], 'mandelbrot': ['200'], 'matmul': ['256'], 'par-sort': ['100000'],
+    'binary-trees': ['10'], 'graph-bfs': ['50000', '4'], 'aliasing-kernel': ['5'], 'thread-contention': ['200000'],
+    'arc-contention': ['500000'], 'channel': ['200000'], 'struct-buffers': ['512', '100'],
+    'float-reduce': ['4096', '20'], 'particles': ['4096', '10'],
+}
+
+
+def ppm(path, w, h):
+    with open(path, 'wb') as f:
+        f.write(b'P6\n%d %d\n255\n' % (w, h) + random.Random(w * 31 + h).randbytes(3 * w * h))
+
+
+def bench(ksc):
+    holes = 0
+    with tempfile.TemporaryDirectory() as d:
+        runs = [(f, [args]) for f in sorted(glob.glob('bench/*/ks/*.ks', root_dir=ROOT))
+                if (args := BENCH_ARGS.get(os.path.basename(f)[:-3]))]
+        images = []
+        for w, h in [(1, 1), (1, 9), (9, 1), (2, 2), (3, 3), (4, 5), (5, 4), (7, 8), (16, 5), (33, 17), (64, 48)]:
+            p = f'{d}/{w}x{h}.ppm'
+            ppm(p, w, h)
+            images += [[op, p, f'{d}/out.ppm'] for op in ('blur', 'sobel', 'contrast', 'sepia', 'grayscale')]
+        runs += [('examples/imgproc/main.ks', images), ('examples/json/main.ks', [['bench/json/input_1k.json'], ['bench/json/input_500k.json']])]
+        for f, all_args in runs:
+            log, exe = f'{d}/false.txt', f'{d}/program.exe'
+            built = run([ksc, 'build', f, '-o', exe], log, cwd=ROOT)
+            if built.returncode:
+                sys.exit(f'{f} does not build:\n{built.stderr}')
+            codes = [run([exe] + args, cwd=ROOT).returncode for args in all_args]
+            found = report(log)
+            holes += len(found)
+            print(f'{f}: {len(codes)} runs, {sum(c != 0 for c in codes)} failed, {len(found)} false', *found, sep='\n  ', flush=True)
+            if found:
+                os.remove(log)
+    return holes
+
+
+# --- the test suite
+
+def tests(ksc, names):
+    shutil.copy(ksc, f'{ROOT}/target/debug/ksc.exe')
+    holes = 0
+    names = names or [os.path.basename(f)[:-3] for f in sorted(glob.glob('crates/ksc/tests/*.rs', root_dir=ROOT))]
+    with tempfile.TemporaryDirectory() as d:
+        for name in names:
+            exes = glob.glob(f'{ROOT}/target/debug/deps/{name}-*.exe')
+            if not exes:
+                sys.exit(f'{name} is not built')
+            log = f'{d}/{name}.txt'
+            out = run([max(exes, key=os.path.getmtime)], log, timeout=1800, cwd=f'{ROOT}/crates/ksc').stdout
+            found = report(log)
+            holes += len(found)
+            failed = re.findall(r'^test (\S+) \.\.\. FAILED', out, re.M)
+            print(f'{name}: {len(found)} false; failed: {" ".join(failed) or "none"}', *found, sep='\n  ', flush=True)
+    return holes
+
+
+# --- generated programs
+
+class Gen:
+    """One function with random numbers, lists, loops and conditions.
+
+    Each access is a statement on its own line. What the prover cannot prove gets a condition
+    around it (`fix`), so that the program has no other checks left and runs to its end.
+    """
+
+    def __init__(self, seed, name):
+        self.r = random.Random(seed)
+        self.name = name
+        self.count = 0
+        self.guarded = {}
+
+    def fresh(self, kind):
+        self.count += 1
+        return f'{kind}{self.count}'
+
+    def const(self):
+        return f'{self.r.choice([0, 1, 1, 1, 2, 2, 3, 4, 5, 8])}usize'
+
+    def len(self, env):
+        return f'{self.r.choice(env["lists"])}.len()'
+
+    def num(self, env, depth=0):
+        r = self.r
+        k = r.random()
+        if k < 0.42 or depth > 2:
+            return r.choice(env['nums'])
+        if k < 0.52:
+            return self.const()
+        if k < 0.64:
+            return self.len(env)
+        a = self.num(env, depth + 1)
+        if k < 0.76:
+            return f'({a} + {r.choice([self.const(), self.num(env, depth + 1)])})'
+        if k < 0.88:
+            return f'({a} - {r.choice([self.const(), self.num(env, depth + 1)])})'
+        if k < 0.93:
+            return f'({a} * {r.choice([self.const(), self.num(env, depth + 1)])})'
+        if k < 0.96:
+            return f'({a} {r.choice(["/", "%"])} {r.choice([1, 2, 3, 4])}usize)'
+        if k < 0.98:
+            return f'(if {self.cond(env, 1)} {{ {a} }} else {{ {self.num(env, depth + 1)} }})'
+        return f'{r.choice(env["ints"])}.wrapping_to_usize()'
+
+    def int(self, env):
+        r = self.r
+        k = r.random()
+        if k < 0.35:
+            return r.choice(env['ints'])
+        if k < 0.6:
+            return f'{r.choice(env["nums"])}.wrapping_to_i64()'
+        if k < 0.7:
+            return str(r.choice([0, 1, 2, 5]))
+        return f'({r.choice(env["ints"])} {r.choice(["+", "-", "-", "*"])} {r.choice(["1", "2", r.choice(env["ints"])])})'
+
+    def cond(self, env, depth=0):
+        r = self.r
+        k = r.random()
+        if depth < 2 and k < 0.24:
+            return f'({self.cond(env, depth + 1)} {r.choice(["&&", "&&", "||"])} {self.cond(env, depth + 1)})'
+        if k < 0.3 and env['flags']:
+            return r.choice(env['flags'])
+        if k < 0.34:
+            return f'!({self.cond(env, depth + 1)})'
+        if k < 0.46:
+            return f'{self.int(env)} {r.choice(["<", "<=", ">=", ">"])} {self.int(env)}'
+        if k < 0.75:
+            return f'{self.num(env, 2)} {r.choice(["<", "<", "<=", "==", "!="])} {self.len(env)}'
+        op = r.choice(['<', '<', '<=', '<=', '>', '>=', '==', '!='])
+        return f'{self.num(env, 1)} {op} {self.num(env, 1)}'
+
+    def about(self, env, v=None):
+        """A condition that says something about an index of a list, and which."""
+        r = self.r
+        v = v or r.choice(env['nums'])
+        xs = r.choice(env['lists'])
+        k = self.const()
+        n = r.choice(env['nums'])
+        flip = r.choice([f'!({v} >= {xs}.len())', f'{xs}.len() > {v}', f'{v} < {xs}.len()'])
+        text = r.choice([flip, flip, f'{v} + {k} < {xs}.len()', f'{v} < {xs}.len() - {k}', f'{v} <= {xs}.len() && {v} > 0usize',
+                         f'{n} <= {xs}.len() && {v} < {n}', f'{v} + {n} <= {xs}.len()', f'{v} + {n} <= {xs}.len() && {n} > {k}',
+                         f'{xs}.len() - {v} > {k}', f'{v} >= {k} && {v} - {k} < {xs}.len()', f'{v} * {n} + {n} <= {xs}.len() && {n} >= {k}',
+                         f'{v}.wrapping_to_i64() < {xs}.len().wrapping_to_i64()', f'{xs}.len() != 0usize && {v} == {xs}.len() - 1usize'])
+        return text, (v, xs, n)
+
+    def index(self, env):
+        r = self.r
+        k = r.random()
+        v = r.choice(env['nums'][-4:])
+        if k < 0.35:
+            return v
+        if k < 0.55:
+            return f'{v} {r.choice("+-")} {self.const()}'
+        if k < 0.65:
+            return f'{r.choice(env["nums"])} * {r.choice(env["nums"])} + {v}'
+        return self.num(env, 1)
+
+    def access(self, env, pad):
+        id = self.count = self.count + 1
+        r = self.r
+        xs = r.choice(env['lists'])
+        i = self.index(env)
+        if env['hints'] and r.random() < 0.75:
+            v, xs, n = r.choice(env['hints'][-3:])
+            i = r.choice([v, v, v, f'{v} + {self.const()}', f'{v} - {self.const()}', f'{v} + {n} - {self.const()}', f'{v} * {n}', f'{v} + {n}',
+                          f'{v} * {n} + {r.choice(env["nums"])}', f'{v} / 2usize', f'{xs}.len() - {v}', f'{xs}.len() - {self.const()}', f'{n} - {v}'])
+        if r.random() < 0.1:
+            j = r.choice([i, self.const(), self.num(env, 1)])
+            return ('call', id, pad, f's = s + at({xs}, {i}, {j})', f'({i}) < {xs}.len() && ({j}) <= ({i})', None)
+        if r.random() < 0.2 and not env['par']:
+            # A range, and accesses in it.
+            j = self.num(env, 1)
+            part = self.fresh('p')
+            inner = dict(env, lists=env['lists'] + [part], fixed=True, nums=list(env['nums']))
+            body = self.block(inner, pad + '    ', 3)
+            text = f'let {part} = {xs}[{i}..{j}]'
+            fallback = f'({i}) <= ({j}) && ({j}) <= {xs}.len()'
+            return ('range', id, pad, text, fallback, body)
+        write = not env['fixed'] and xs in env['own'] and r.random() < 0.3
+        text = f'{xs}[{i}] = 1' if write else f's = s + {xs}[{i}]'
+        return ('index', id, pad, text, f'({i}) < {xs}.len()', None)
+
+    def block(self, env, pad, size):
+        out = []
+        env = dict(env, nums=list(env['nums']), ints=list(env['ints']), flags=list(env['flags']), vars=list(env['vars']))
+        for _ in range(self.r.randint(1, size)):
+            out += self.stmt(env, pad, size - 1)
+        return out
+
+    def stmt(self, env, pad, size):
+        r = self.r
+        k = r.random()
+        inner = pad + '    '
+        if r.random() < 0.12 and size > 0:
+            text, hint = self.about(env)
+            env2 = dict(env, hints=env['hints'] + [hint])
+            flag = self.fresh('f')
+            if r.random() < 0.25:
+                return [f'{pad}let {flag} = {text}', f'{pad}if {flag} {{'] + self.block(env2, inner, size) + [f'{pad}}}']
+            return [f'{pad}if {text} {{'] + self.block(env2, inner, size) + [f'{pad}}}']
+        if r.random() < 0.05 and size > 1 and not env['loop'] and not env['par']:
+            # Rows of a grid.
+            y, x, w, h = self.fresh('y'), self.fresh('x'), r.choice(env['nums']), r.choice(env['nums'])
+            row = self.fresh('r')
+            guard = r.choice([f'{w} != 0usize && {h} <= ys.len() / {w}', f'{w} > 0usize && {h} <= ys.len() / {w}', f'{w} <= 64usize && {h} <= 64usize && {w} * {h} <= ys.len()'])
+            low = r.choice(['0usize', '0usize', '1usize'])
+            env2 = dict(env, nums=env['nums'] + [row, y, x], loop=True, hints=env['hints'] + [(f'{row} + {x}', 'ys', w), (f'{y} * {w} + {x}', 'ys', w), (row, 'ys', w)])
+            return [f'{pad}if {guard} {{', f'{inner}for {y} in {low}..{h} {{', f'{inner}    let {row} = {y} * {w}', f'{inner}    for {x} in {low}..{w} {{',
+                    f'{inner}        if fuel == 0usize {{ break }}', f'{inner}        fuel -= 1usize'] + self.block(env2, inner + '        ', 2) \
+                + [f'{inner}    }}', f'{inner}}}', f'{pad}}}']
+        if r.random() < 0.05 and size > 1 and not env['par']:
+            # A closure.
+            g, q = self.fresh('g'), self.fresh('q')
+            nums = [n for n in env['nums'] if n not in env['vars']]
+            env2 = dict(env, nums=nums + [q], vars=[], own=[], lists=['ys'], flags=[], hints=[], fixed=True, par=True)
+            text, hint = self.about(env2, q)
+            env2['hints'] = [hint]
+            return [f'{pad}let {g} = fn({q}: usize) -> i64 {{', f'{inner}var s = 0', f'{inner}if {text} {{'] + self.block(env2, inner + '    ', 2) \
+                + [f'{inner}}}', f'{inner}s', f'{pad}}}', f'{pad}s = s + {g}({self.num(env, 1)})']
+        if k < 0.3 or size <= 0:
+            return [self.access(env, pad)]
+        if k < 0.4:
+            v = self.fresh('n')
+            out = [f'{pad}{r.choice(["let", "var"])} {v} = {self.num(env)}']
+            env['nums'].append(v)
+            if out[0].strip().startswith('var'):
+                env['vars'].append(v)
+            return out
+        if k < 0.44:
+            v = self.fresh('t')
+            out = [f'{pad}let {v} = {self.int(env)}']
+            env['ints'].append(v)
+            return out
+        if k < 0.48:
+            v = self.fresh('f')
+            out = [f'{pad}let {v} = {self.cond(env)}']
+            env['flags'].append(v)
+            return out
+        if k < 0.57 and env['vars'] and not env['par']:
+            v = r.choice(env['vars'])
+            return [f'{pad}{v} {r.choice(["=", "+=", "+=", "-=", "-="])} {r.choice([self.const(), self.num(env, 1)])}']
+        if k < 0.63 and env['own'] and not env['fixed']:
+            xs = r.choice(env['own'])
+            what = r.choice([f'{xs}.push(1)', f'{xs}.push(1)', f'let _ = {xs}.pop()', f'{xs}.clear()', f'{xs}.truncate({self.num(env, 1)})'])
+            return [pad + what]
+        if k < 0.67 and not env['loop'] and not env['par']:
+            return [f'{pad}if {self.cond(env)} {{ return s }}']
+        if k < 0.69 and env['loop'] and not env['par']:
+            return [f'{pad}if {self.cond(env)} {{ {r.choice(["break", "continue"])} }}']
+        if k < 0.81:
+            out = [f'{pad}if {self.cond(env)} {{'] + self.block(env, inner, size)
+            if r.random() < 0.4:
+                out += [f'{pad}}} else {{'] + self.block(env, inner, size)
+            return out + [f'{pad}}}']
+        if k < 0.9 and not env['par']:
+            v = self.fresh('i')
+            xs = r.choice(env['lists'])
+            env2 = dict(env, nums=env['nums'] + [v], loop=True, hints=env['hints'] + [(v, xs, v)])
+            to = r.choice([f'{xs}.len()', f'{xs}.len()', f'{xs}.len() - {self.const()}', self.num(env, 1)])
+            rng = f'{r.choice(["0usize", "0usize", self.num(env, 1)])}..{to}'
+            return [f'{pad}for {v} in {rng} {{', f'{inner}if fuel == 0usize {{ break }}', f'{inner}fuel -= 1usize'] + self.block(env2, inner, size) + [f'{pad}}}']
+        if k < 0.97 and not env['par']:
+            v = self.fresh('w')
+            xs = r.choice(env['lists'])
+            env2 = dict(env, nums=env['nums'] + [v], vars=env['vars'] + [v], loop=True, hints=env['hints'] + [(v, xs, v)])
+            cond = r.choice([f'{v} < {xs}.len()', f'{v} + {self.const()} <= {xs}.len()', f'{v} < {self.len(env)}', f'{v} < {self.num(env, 1)}', f'{v} > 0usize', self.cond(env2)])
+            step = r.choice([f'{v} += 1usize', f'{v} += 1usize', f'{v} -= 1usize', f'{v} += {self.const()}', f'{v} += {self.num(env, 1)}'])
+            body = self.block(env2, inner, size)
+            body.insert(r.randint(0, len(body)), inner + step)
+            start = r.choice(['0usize', self.num(env, 1)])
+            return [f'{pad}var {v} = {start}', f'{pad}while fuel > 0usize && {cond} {{', f'{inner}fuel -= 1usize'] + body + [f'{pad}}}']
+        if not env['par'] and not env['loop']:
+            v = self.fresh('i')
+            xs = r.choice(env['lists'])
+            env2 = dict(env, nums=env['nums'] + [v], vars=[], own=[], fixed=True, par=True, hints=env['hints'] + [(v, xs, v)])
+            low = r.choice(['0usize', '0usize', self.num(env, 2)])
+            to = r.choice([f'{xs}.len()', self.num(env, 1)])
+            # A range that starts above `i64::MAX` runs although it is empty, for hours.
+            return [f'{pad}if {to} < 64usize{"" if low == "0usize" else f" && {low} <= {to}"} {{', f'{inner}let {v}s = par for {v} in {low}..{to} reduce(+: 0) {{', f'{inner}    var s = 0'] \
+                + self.block(env2, inner + '    ', size) + [f'{inner}    s', f'{inner}}}', f'{inner}s = s + {v}s', f'{pad}}}']
+        return [self.access(env, pad)]
+
+    def make(self):
+        env = dict(nums=['a', 'b', 'c'], ints=['k'], flags=[], hints=[], vars=['c'], lists=['xs', 'ys', 'ys'], own=['xs'], fixed=False, loop=False, par=False)
+        self.body = []
+        for _ in range(self.r.randint(4, 8)):
+            self.body += self.stmt(env, '    ', 4)
+
+    def lines(self, body, out):
+        """The program, one line for each entry, with the access that is in the line."""
+        for s in body:
+            if isinstance(s, str):
+                out.append((s, None))
+                continue
+            _, id, pad, text, guard, inner = s
+            how = self.guarded.get(id, 0)
+            if how == 2:
+                continue
+            open_, close = (f'if {guard} {{', '}') if how else ('{', '}')
+            out.append((f'{pad}{open_}', None))
+            out.append((f'{pad}    {text}', id))
+            if inner is not None:
+                self.lines(inner, out)
+            out.append((f'{pad}{close}', None))
+        return out
+
+    def text(self):
+        head = f'fn {self.name}(inout xs: List[i64], ys: List[i64], a: usize, b: usize, c0: usize, k: i64) -> i64 {{'
+        return [(head, None), ('    var c = c0', None), ('    var s = 0', None), ('    var fuel = 60usize', None)] \
+            + self.lines(self.body, []) + [('    s', None), ('}', None)]
+
+
+AT = '''fn at(xs: List[i64], i: usize, j: usize) -> i64 requires i < xs.len() && j <= i { xs[i] + xs[j] + xs[i - j] }
+'''
+MAIN = '''fn next(inout seed: u64) -> usize {
+    seed = seed * 6364136223846793005u64 + 1442695040888963407u64
+    (seed >> 33u64).to_usize()
+}
+fn pick(inout seed: u64) -> usize {
+    let e = [0usize, 1usize, 2usize, 3usize, 4usize, 5usize, 6usize, 7usize, 8usize, 9usize, 12usize, 4294967296usize,
+        9223372036854775807usize, 9223372036854775808usize, 18446744073709551613usize, 18446744073709551615usize]
+    let r = next(&seed)
+    if r % 4usize != 0usize { e[(r / 4usize) % 10usize] } else { e[(r / 4usize) % 16usize] }
+}
+'''
+
+
+def main_of(names, rounds):
+    calls = '\n'.join(f'''    for r in 0..{rounds} {{
+        var xs = List[i64].filled(next(&seed) % 10usize, 1)
+        let ys = List[i64].filled(next(&seed) % 10usize, 1)
+        let a = pick(&seed)
+        let b = pick(&seed)
+        let c = pick(&seed)
+        let k = pick(&seed).wrapping_to_i64()
+        t = t + {n}(&xs, ys, a, b, c, k)
+    }}''' for n in names)
+    return f'{MAIN}fn main() {{\n    var seed = 88172645463325252u64\n    var t = 0\n{calls}\n    BlockingIo.new().println(f"{{t}}")\n}}\n'
+
+
+def generate(job):
+    """Makes and runs one program. Returns what it found and how many accesses were proven."""
+    ksc, seed, d, keep = job
+    path = f'{d}/g{seed}'
+    good = []
+    dropped = 0
+    for i in range(12):
+        g = Gen(f'{seed}/{i}', f'g{i}')
+        g.make()
+        for _ in range(60):
+            lines = g.text()
+            open(path + '.ks', 'w', newline='\n').write('\n'.join(l for l, _ in lines) + '\n' + AT + 'fn main() {}\n')
+            try:
+                c = run([ksc, 'check', '--unproven', path + '.ks'], timeout=20)
+            except subprocess.TimeoutExpired:
+                slow = f'{path}-{i}-slow.ks'
+                shutil.copy(path + '.ks', slow)
+                return seed, [], f'the check of {slow} takes too long', 0, 0, 0, 0
+            unproven = re.search(r'E0046[\s\S]*?\.ks:(\d+):', c.stderr)
+            if c.returncode and not (unproven and lines[int(unproven[1]) - 1][1]):
+                dropped += 1
+                if keep:
+                    print(f'{seed}/{i} is not valid:', c.stderr[:500])
+                break
+            bad = {lines[int(n) - 1][1] for n in re.findall(r'\.ks:(\d+):\d+: \w+: cannot prove', c.stdout)} - {None}
+            if unproven:
+                bad = {lines[int(unproven[1]) - 1][1]}
+            if not bad:
+                good.append(g)
+                break
+            for id in bad:
+                g.guarded[id] = g.guarded.get(id, 0) + 1
+        else:
+            dropped += 1
+    proven = sum(1 for g in good for _, id in g.text() if id and not g.guarded.get(id))
+    guarded = sum(1 for g in good for _, id in g.text() if id and g.guarded.get(id))
+    source = ''.join('\n'.join(l for l, _ in g.text()) + '\n' for g in good) + AT + main_of([g.name for g in good], 1500)
+    open(path + '.ks', 'w', newline='\n').write(source)
+    log = path + '.txt'
+    built = run([ksc, 'build', path + '.ks', '-o', path + '.exe'], log)
+    problem = None
+    if built.returncode:
+        problem = 'does not build: ' + built.stderr[:1500]
+    else:
+        try:
+            code = run([path + '.exe'], timeout=60, threads='1').returncode
+            if code and not report(log):
+                problem = f'stopped with {code}, but no proof was false'
+        except subprocess.TimeoutExpired:
+            problem = 'ran for too long'
+    found = report(log)
+    for ext in ('.exe', '.o') + (() if found or problem else ('.ks',)):
+        if os.path.exists(path + ext):
+            os.remove(path + ext)
+    return seed, found, problem, len(good), dropped, proven, guarded
+
+
+def gen(ksc, count, first):
+    d = tempfile.mkdtemp(prefix='ks-proofs-')
+    totals = [0] * 4
+    holes = 0
+    with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:
+        for seed, found, problem, *numbers in pool.map(generate, [(ksc, first + i, d, count == 1) for i in range(count)]):
+            totals = [a + b for a, b in zip(totals, numbers)]
+            holes += len(found) + bool(problem)
+            if found or problem:
+                print(f'{d}/g{seed}.ks', *found, *([problem] if problem else []), sep='\n  ', flush=True)
+    print(f'{count} programs, {totals[0]} functions ({totals[1]} left out), {totals[2]} accesses that are proven, {totals[3]} behind a condition; {holes} problems')
+    if not holes:
+        shutil.rmtree(d)
+    return holes
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    what, ksc, *rest = sys.argv[1:]
+    ksc = os.path.abspath(ksc)
+    if what == 'bench':
+        holes = bench(ksc)
+    elif what == 'tests':
+        holes = tests(ksc, rest)
+    else:
+        holes = gen(ksc, int(rest[0]), int(rest[1]) if len(rest) > 1 else 0)
+    sys.exit(bool(holes))

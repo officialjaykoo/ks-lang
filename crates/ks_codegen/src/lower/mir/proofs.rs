@@ -1,0 +1,279 @@
+//! A test mode for the prover: programs check what it proved.
+//!
+//! With `KSC_CHECK_PROOFS=<file>` in the environment of the compiler, a program keeps every bounds
+//! check that a proof made unnecessary. It also checks each fact that the prover relied on or knew
+//! at the start of a block, so that a wrong one shows up even if no index is out of bounds because
+//! of it. What turns out to be false is added to the file, and then the program traps.
+
+use std::cell::RefCell;
+use std::ffi::OsStr;
+
+use inkwell::attributes::{Attribute, AttributeLoc};
+use inkwell::builder::Builder;
+use inkwell::context::Context;
+use inkwell::module::{Linkage, Module};
+use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
+use inkwell::{AddressSpace, IntPredicate};
+
+use ks_mir::{Container, Fact, LocalId, MirBody, MirFn, Place, PlaceElem, Proof, Rvalue, Term, Ty, Why};
+use ks_syntax::Span;
+
+use crate::CodegenError;
+
+use super::super::debug::LineTable;
+use super::{b_err, Lowerer};
+
+const FILE: &str = "KSC_CHECK_PROOFS";
+/// Facts are about numbers that do not wrap. A product of two `usize` with a factor fits in this.
+const WIDTH: std::num::NonZeroU32 = std::num::NonZeroU32::new(256).unwrap();
+
+pub(in crate::lower) struct ProofCheck<'ctx> {
+    report: FunctionValue<'ctx>,
+    files: Vec<(String, LineTable)>,
+    /// What is false if the check that code is made for fails. `None` if it is one that every
+    /// program has.
+    claim: RefCell<Option<String>>,
+}
+
+impl<'ctx> ProofCheck<'ctx> {
+    /// `None` in a normal run.
+    pub(in crate::lower) fn new(
+        ctx: &'ctx Context,
+        module: &Module<'ctx>,
+        builder: &Builder<'ctx>,
+        source_files: &[(String, String)],
+    ) -> Result<Option<Self>, CodegenError> {
+        let Some(file) = std::env::var_os(FILE).filter(|f| !OsStr::is_empty(f)) else {
+            return Ok(None);
+        };
+        let file = file.into_string().map_err(|_| CodegenError(format!("the path in {FILE} is not valid Unicode")))?;
+        let ptr_t = ctx.ptr_type(AddressSpace::default());
+        let i32_t = ctx.i32_type();
+        let extern_fn = |name: &str, ty| module.get_function(name).unwrap_or_else(|| module.add_function(name, ty, None));
+        let fopen = extern_fn("fopen", ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false));
+        let fputs = extern_fn("fputs", i32_t.fn_type(&[ptr_t.into(), ptr_t.into()], false));
+        let fclose = extern_fn("fclose", i32_t.fn_type(&[ptr_t.into()], false));
+
+        let ty = ctx.void_type().fn_type(&[ptr_t.into()], false);
+        let report = module.add_function("__ks_false_proof", ty, Some(Linkage::Private));
+        for name in ["cold", "noinline", "nounwind"] {
+            let attr = ctx.create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0);
+            report.add_attribute(AttributeLoc::Function, attr);
+        }
+        let [entry, write, done] = ["entry", "write", "done"].map(|name| ctx.append_basic_block(report, name));
+        builder.position_at_end(entry);
+        let text = |s: &str| Ok(builder.build_global_string_ptr(s, "proof.text").map_err(b_err)?.as_pointer_value());
+        let args = [text(&file)?.into(), text("a")?.into()];
+        let out = result(builder.build_call(fopen, &args, "out").map_err(b_err)?.try_as_basic_value().basic())?.into_pointer_value();
+        let failed = builder.build_is_null(out, "failed").map_err(b_err)?;
+        builder.build_conditional_branch(failed, done, write).map_err(b_err)?;
+        builder.position_at_end(write);
+        let what = result(report.get_nth_param(0))?;
+        builder.build_call(fputs, &[what.into(), out.into()], "").map_err(b_err)?;
+        builder.build_call(fclose, &[out.into()], "").map_err(b_err)?;
+        builder.build_unconditional_branch(done).map_err(b_err)?;
+        builder.position_at_end(done);
+        builder.build_return(None).map_err(b_err)?;
+
+        let files = source_files.iter().map(|(path, src)| (path.clone(), LineTable::new(src))).collect();
+        Ok(Some(Self { report, files, claim: RefCell::new(None) }))
+    }
+
+    /// Reports what is false, right before a trap in the code at `span` in `f`.
+    pub(in crate::lower) fn report(&self, builder: &Builder<'ctx>, f: &MirFn, span: Span) -> Result<(), CodegenError> {
+        let Some(claim) = &*self.claim.borrow() else { return Ok(()) };
+        let at = match f.mod_idx.and_then(|i| self.files.get(i)) {
+            Some((path, lines)) => {
+                let (line, col) = lines.line_col(span.start);
+                format!("{path}:{line}:{col}")
+            }
+            None => "std".into(),
+        };
+        let text = builder.build_global_string_ptr(&format!("{at}: `{}`: {claim}\n", f.name), "false").map_err(b_err)?;
+        builder.build_call(self.report, &[text.as_pointer_value().into()], "").map_err(b_err)?;
+        Ok(())
+    }
+}
+
+fn result<'ctx>(v: Option<BasicValueEnum<'ctx>>) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+    v.ok_or_else(|| CodegenError("expected a value".into()))
+}
+
+/// Where the values of a function are.
+#[derive(Clone, Copy)]
+pub(super) struct Frame<'f, 'ctx> {
+    pub(super) mir: &'f MirBody,
+    pub(super) locals: &'f [PointerValue<'ctx>],
+    pub(super) borrow_ptr_slots: &'f [bool],
+    pub(super) fn_val: FunctionValue<'ctx>,
+}
+
+impl<'a, 'ctx> Lowerer<'a, 'ctx> {
+    /// True if an access that is not checked because of `why` is checked anyway. What the program
+    /// itself answers for stays as it is.
+    pub(super) fn checks_proof(&self, why: Option<Why>) -> bool {
+        self.proof_check.is_some() && matches!(why, Some(Why::Proof(_) | Why::SameIndex))
+    }
+
+    /// Makes a check with `emit`. If it fails, the program reports `claim`.
+    pub(super) fn claiming<T>(
+        &mut self,
+        claim: Option<String>,
+        emit: impl FnOnce(&mut Self) -> Result<T, CodegenError>,
+    ) -> Result<T, CodegenError> {
+        let set = |lowerer: &Self, claim| lowerer.proof_check.as_ref().map(|c| c.claim.replace(claim));
+        set(self, claim);
+        let out = emit(self);
+        set(self, None);
+        out
+    }
+
+    /// The claim that an access is in bounds, if something says so.
+    pub(super) fn in_bounds(why: Option<Why>) -> Option<String> {
+        match why? {
+            Why::Proof(id) => Some(format!("proof {id}: out of bounds")),
+            Why::SameIndex => Some("same index: out of bounds".into()),
+            Why::Unsafe => None,
+        }
+    }
+
+    /// Checks the facts in the proofs of an access that is about to happen.
+    pub(super) fn check_proofs(&mut self, why: Option<Why>, count: usize, at: Frame<'_, 'ctx>) -> Result<(), CodegenError> {
+        match why {
+            Some(Why::Proof(first)) if self.proof_check.is_some() => {
+                at.mir.proofs[first..first + count].iter().try_for_each(|p| self.check_steps(p, at))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn check_steps(&mut self, proof: &Proof, at: Frame<'_, 'ctx>) -> Result<(), CodegenError> {
+        proof.steps.iter().try_for_each(|s| self.check_fact(&s.fact, None, "step", at))
+    }
+
+    /// Checks what the call at the end of `block` was proven to have.
+    pub(super) fn check_call(&mut self, block: usize, at: Frame<'_, 'ctx>) -> Result<(), CodegenError> {
+        if self.proof_check.is_none() {
+            return Ok(());
+        }
+        for proof in at.mir.calls.iter().filter(|(b, _)| b.0 as usize == block).flat_map(|(_, proofs)| proofs) {
+            self.check_fact(&proof.goal, None, "call", at)?;
+            self.check_steps(proof, at)?;
+        }
+        Ok(())
+    }
+
+    /// Checks what the prover knows at the start of `block`.
+    pub(super) fn check_known(&mut self, block: usize, at: Frame<'_, 'ctx>) -> Result<(), CodegenError> {
+        if self.proof_check.is_none() {
+            return Ok(());
+        }
+        let Some(state) = at.mir.known.as_ref().and_then(|k| k[block].as_ref()) else { return Ok(()) };
+        state.facts().try_for_each(|(fact, _)| self.check_fact(&fact, None, "known", at))?;
+        state.conditional().try_for_each(|(flag, value, fact)| self.check_fact(&fact, Some((flag, value)), "known", at))
+    }
+
+    /// Checks `fact`, if `when` is not about a flag that has another value.
+    fn check_fact(
+        &mut self,
+        fact: &Fact,
+        when: Option<(LocalId, bool)>,
+        what: &str,
+        at: Frame<'_, 'ctx>,
+    ) -> Result<(), CodegenError> {
+        let wide = self.ctx.custom_width_int_type(WIDTH).map_err(|e| CodegenError(e.to_string()))?;
+        let number = |n: i128| {
+            let sign = (n >> 127) as u64;
+            wide.const_int_arbitrary_precision(&[n as u64, (n >> 64) as u64, sign, sign])
+        };
+        let mut sum = wide.const_zero();
+        for (term, factor) in &fact.terms {
+            let value = self.term_value(term, at)?;
+            let part = self.builder.build_int_mul(value, number((*factor).into()), "fact.part").map_err(b_err)?;
+            sum = self.builder.build_int_add(sum, part, "fact.sum").map_err(b_err)?;
+        }
+        let mut holds = self.builder.build_int_compare(IntPredicate::SLE, sum, number(fact.max), "fact.ok").map_err(b_err)?;
+        let mut only = String::new();
+        if let Some((flag, value)) = when {
+            let flag_value = self.local_value(flag, at)?;
+            let is_other = if value { IntPredicate::EQ } else { IntPredicate::NE };
+            let other = self.builder.build_int_compare(is_other, flag_value, flag_value.get_type().const_zero(), "fact.off").map_err(b_err)?;
+            holds = self.builder.build_or(holds, other, "fact.ok").map_err(b_err)?;
+            only = format!(" if _{} is {value}", flag.0);
+        }
+        let ok = self.ctx.append_basic_block(at.fn_val, "fact.ok");
+        let wrong = self.ctx.append_basic_block(at.fn_val, "fact.false");
+        self.builder.build_conditional_branch(holds, ok, wrong).map_err(b_err)?;
+        self.builder.position_at_end(wrong);
+        self.claiming(Some(format!("{what}: `{fact}`{only}")), |l| l.emit_flush_and_trap())?;
+        self.builder.position_at_end(ok);
+        Ok(())
+    }
+
+    fn local_value(&mut self, id: LocalId, at: Frame<'_, 'ctx>) -> Result<IntValue<'ctx>, CodegenError> {
+        let place = Place::from_local(id, at.mir.locals[id.0 as usize].ty.clone());
+        self.place_value(&place, at)
+    }
+
+    fn place_value(&mut self, place: &Place, at: Frame<'_, 'ctx>) -> Result<IntValue<'ctx>, CodegenError> {
+        let ptr = self.mir_place_ptr(place, at.mir, at.locals, at.borrow_ptr_slots, at.fn_val)?;
+        let ty = self.lower_ty(&place.ty);
+        Ok(self.builder.build_load(ty, ptr, "fact.v").map_err(b_err)?.into_int_value())
+    }
+
+    fn term_value(&mut self, term: &Term, at: Frame<'_, 'ctx>) -> Result<IntValue<'ctx>, CodegenError> {
+        let wide = self.ctx.custom_width_int_type(WIDTH).map_err(|e| CodegenError(e.to_string()))?;
+        let value = match term {
+            Term::Product(a, b) => {
+                let [a, b] = [a, b].map(|id| {
+                    let is_signed = at.mir.locals[id.0 as usize].ty.is_signed_int();
+                    self.term_value(&if is_signed { Term::Signed(*id) } else { Term::Local(*id) }, at)
+                });
+                return self.builder.build_int_mul(a?, b?, "fact.product").map_err(b_err);
+            }
+            Term::Signed(id) => {
+                let v = self.local_value(*id, at)?;
+                return self.builder.build_int_s_extend(v, wide, "fact.wide").map_err(b_err);
+            }
+            Term::Local(id) => self.local_value(*id, at)?,
+            Term::Field(c) => {
+                let place = self.container_place(c, at)?;
+                self.place_value(&place, at)?
+            }
+            Term::Len(c) => {
+                let place = self.container_place(c, at)?;
+                if place.ty == Ty::Str {
+                    let ptr = self.mir_place_ptr(&place, at.mir, at.locals, at.borrow_ptr_slots, at.fn_val)?;
+                    let fat = self.builder.build_load(self.fat_ptr_type(), ptr, "fact.str").map_err(b_err)?;
+                    self.builder.build_extract_value(fat.into_struct_value(), 1, "fact.len").map_err(b_err)?.into_int_value()
+                } else {
+                    let len = Rvalue::ContainerLen(place);
+                    self.lower_mir_rvalue(&len, &Ty::Usize, at.mir, at.locals, at.borrow_ptr_slots, at.fn_val)?.into_int_value()
+                }
+            }
+        };
+        self.builder.build_int_z_extend(value, wide, "fact.wide").map_err(b_err)
+    }
+
+    /// The opposite of what the prover does to name a place.
+    fn container_place(&self, c: &Container, at: Frame<'_, 'ctx>) -> Result<Place, CodegenError> {
+        let mut place = Place::from_local(c.local, at.mir.locals[c.local.0 as usize].ty.clone());
+        let captured = |place: &mut Place| {
+            if let Ty::CapturePtr { ty, .. } = &place.ty {
+                place.ty = (**ty).clone();
+                place.projection.push(PlaceElem::DerefCapture);
+            }
+        };
+        for f in &c.fields {
+            let id = match &place.ty {
+                Ty::Struct(id) => *id,
+                Ty::Closure(id) => self.mir.closures[*id].env_struct_id,
+                other => return Err(CodegenError(format!("a fact about a field of `{other:?}`"))),
+            };
+            place.ty = self.mir.structs[id].fields[*f].1.clone();
+            place.projection.push(PlaceElem::Field(*f));
+            captured(&mut place);
+        }
+        Ok(place)
+    }
+}

@@ -1,5 +1,6 @@
 mod call;
 mod place;
+pub(super) mod proofs;
 mod rvalue;
 mod special;
 
@@ -193,8 +194,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             // once the loop is unrolled.
             for m in meetings.iter().filter(|m| m.body.0 as usize == bi) {
                 let low = self.load_mir_index_i64(m.low, mir, &mir_locals)?;
-                self.emit_index_check(low, self.ctx.i64_type().const_int(m.rounds, false), fn_val)?;
+                let rounds = self.ctx.i64_type().const_int(m.rounds, false);
+                self.claiming(Some("too many rounds".into()), |l| l.emit_index_check(low, rounds, fn_val))?;
             }
+            let frame = proofs::Frame { mir, locals: &mir_locals, borrow_ptr_slots: &borrow_ptr_slots, fn_val };
+            self.check_known(bi, frame)?;
 
             for stmt in &bb_data.statements {
                 self.set_debug_loc(stmt.span);
@@ -264,8 +268,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         let idx_v = self
                             .lower_mir_operand(idx, mir, &mir_locals, &borrow_ptr_slots, fn_val)?
                             .into_int_value();
-                        if unchecked.is_none() {
-                            self.emit_simd_bounds_check(idx_v, buf_len, *len)?;
+                        if unchecked.is_none() || self.checks_proof(*unchecked) {
+                            self.claiming(Self::in_bounds(*unchecked), |l| l.emit_simd_bounds_check(idx_v, buf_len, *len))?;
+                            self.check_proofs(*unchecked, 1, frame)?;
                         }
                         let elem_ty = self.lower_ty(elem);
                         let ep = unsafe {
@@ -306,6 +311,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 ))
             })?;
             self.set_debug_loc(term.span);
+            self.check_call(bi, frame)?;
 
             match &term.kind {
                 TerminatorKind::Goto { target } => {

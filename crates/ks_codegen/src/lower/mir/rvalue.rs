@@ -7,6 +7,7 @@ use ks_syntax::{BinOp, UnaryOp};
 
 use crate::CodegenError;
 
+use super::proofs::Frame;
 use super::{b_err, mir_operand_ty, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
@@ -355,7 +356,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .into_int_value(),
                     None => total_len,
                 };
-                if unchecked.is_none() {
+                if unchecked.is_none() || self.checks_proof(*unchecked) {
                     let s_le_e = self
                         .builder
                         .build_int_compare(IntPredicate::ULE, s_val, e_val, "s_le_e")
@@ -376,8 +377,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .map_err(b_err)?;
                     self.attach_branch_weights(br, 2000, 1);
                     self.builder.position_at_end(oob_bb);
-                    self.emit_flush_and_trap()?;
+                    self.claiming(Self::in_bounds(*unchecked), |l| l.emit_flush_and_trap())?;
                     self.builder.position_at_end(ok_bb);
+                    self.check_proofs(*unchecked, 2, Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val })?;
                 }
 
                 if is_str {
@@ -529,8 +531,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let idx_v = self
                     .lower_mir_operand(idx, mir, mir_locals, borrow_ptr_slots, fn_val)?
                     .into_int_value();
-                if unchecked.is_none() {
-                    self.emit_simd_bounds_check(idx_v, buf_len, *len)?;
+                if unchecked.is_none() || self.checks_proof(*unchecked) {
+                    self.claiming(Self::in_bounds(*unchecked), |l| l.emit_simd_bounds_check(idx_v, buf_len, *len))?;
+                    self.check_proofs(*unchecked, 1, Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val })?;
                 }
                 let elem_ty = self.lower_ty(elem);
                 let ep = unsafe {

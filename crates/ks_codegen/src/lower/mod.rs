@@ -333,6 +333,7 @@ pub fn build_module<'ctx>(
         } else {
             None
         },
+        proof_check: mir::proofs::ProofCheck::new(ctx, &module, &builder, source_files)?,
         code_fn: None,
         code_at: Cell::new(ks_syntax::Span::new(0, 0)),
     };
@@ -485,6 +486,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) pending_mv_helpers: Vec<(usize, FunctionValue<'ctx>, simd::MvCloneCtx)>,
     pub(super) debug: Option<debug::DebugContext<'ctx>>,
     pub(super) test_failure: Option<harness::TestFailure<'ctx>>,
+    pub(super) proof_check: Option<mir::proofs::ProofCheck<'ctx>>,
     /// The function and the statement that code is made for.
     pub(super) code_fn: Option<&'a MirFn>,
     pub(super) code_at: Cell<ks_syntax::Span>,
@@ -535,6 +537,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Flushes all open C stdio streams via `@__ks_flush_before_trap()` before `llvm.trap`
     /// + `unreachable` in cold failure blocks (bounds checks, asserts, OOM, aborts).
     pub(super) fn emit_flush_and_trap(&self) -> Result<(), CodegenError> {
+        if let (Some(c), Some(f)) = (&self.proof_check, self.code_fn) {
+            c.report(self.builder, f, self.code_at.get())?;
+        }
         self.report_test_failure()?;
         emit_flush_and_trap_with(self.builder, self.flush_before_trap, self.llvm_trap)
     }

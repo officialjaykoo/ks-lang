@@ -8,6 +8,7 @@ use ks_mir::{ListPart, ListRoot, Ty, Why};
 use crate::CodegenError;
 
 use super::super::types::{llvm_natural_align, ty_abi_size_align};
+use super::proofs::Frame;
 use super::{b_err, mir_operand_ty, Lowerer};
 
 /// Arrays up to this many bytes are copied by element, which keeps them in registers.
@@ -125,13 +126,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         PlaceElem::IndexUnchecked(..) => true,
                         _ => false,
                     };
+                    let why = if let PlaceElem::IndexUnchecked(_, why) = elem { Some(*why) } else { None };
+                    let unchecked = unchecked && !self.checks_proof(why);
+                    self.check_proofs(why, 1, Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val })?;
                     let idx_val = self.load_mir_index_i64(*idx_local, mir, mir_locals)?;
                     let i64_t = self.ctx.i64_type();
                     if let Ty::Struct(list_sid) = cur_ty
                         && let Some(elem_sid) = self.mir.structs[list_sid].soa_elem
                     {
                         if !unchecked {
-                            self.emit_mir_soa_bounds_check(ptr, idx_val, list_sid, elem_sid, fn_val)?;
+                            self.claiming(Self::in_bounds(why), |l| {
+                                l.emit_mir_soa_bounds_check(ptr, idx_val, list_sid, elem_sid, fn_val)
+                            })?;
                         }
                         pending_soa = Some((list_sid, elem_sid, idx_val));
                         cur_ty = Ty::Struct(elem_sid);
@@ -199,7 +205,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         }
                     };
                     if !unchecked {
-                        self.emit_index_check(idx_val, len_val, fn_val)?;
+                        self.claiming(Self::in_bounds(why), |l| l.emit_index_check(idx_val, len_val, fn_val))?;
                     }
 
                     let llvm_elem = self.lower_ty(&elem_ty);
