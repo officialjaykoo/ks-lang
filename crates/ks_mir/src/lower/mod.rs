@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use ks_sema::{
-    Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirStmt, LangItem, Ty,
+    Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirParam, HirStmt, LangItem, Ty,
 };
 use ks_syntax::{BinOp, ParamConv, Span};
 
@@ -31,33 +31,21 @@ impl fmt::Display for MirLowerError {
 
 impl std::error::Error for MirLowerError {}
 
-pub fn lower_module(hir: &HirModule) -> MirModule {
-    let lower = |fn_id| match lower_fn(hir, fn_id) {
-        Ok(b) => MirFnBody::Mir(b),
-        Err(e) => MirFnBody::Unlowered { reason: e.reason },
-    };
-    let mut bodies: Vec<MirFnBody> = (0..hir.functions.len()).map(lower).collect();
+pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirLowerError> {
+    let mut bodies = (0..hir.functions.len()).map(|f| lower_fn(hir, f)).collect::<Result<Vec<MirBody>, _>>()?;
     crate::passes::par::spread_constant_captures(&mut bodies);
     for body in &mut bodies {
-        if let MirFnBody::Mir(body) = body {
-            bounds::drop_checks(body, Cx { tables: hir.tables(), len_fns: &hir.len_fns });
-        }
+        bounds::drop_checks(body, Cx { tables: hir.tables(), len_fns: &hir.len_fns });
     }
-    alias::find_exclusive_lists(&hir.functions, &mut bodies, hir.tables());
     let mut functions = Vec::with_capacity(hir.functions.len());
     for ((fn_id, f), body) in hir.functions.iter().enumerate().zip(bodies) {
-        let params = f
-            .params
-            .iter()
-            .zip(alias::param_facts(f, hir.tables()))
-            .map(|(p, (noalias, readonly))| MirParam {
-                conv: p.conv,
-                name: p.name.clone(),
-                ty: p.ty.clone(),
-                noalias,
-                readonly,
-            })
-            .collect();
+        let param = |p: &HirParam| MirParam {
+            conv: p.conv,
+            name: p.name.clone(),
+            ty: p.ty.clone(),
+            noalias: false,
+            readonly: false,
+        };
         functions.push(MirFn {
             fn_id,
             name: f.name.clone(),
@@ -66,15 +54,27 @@ pub fn lower_module(hir: &HirModule) -> MirModule {
             is_test: f.is_test,
             export_name: f.export_name.clone(),
             is_c_abi: f.is_c_abi,
+            has_shared_ref_param: f.has_shared_ref_param,
             relaxed: f.relaxed,
             is_cold: f.is_cold,
             noinline: hir.noinline_fns.contains(&fn_id),
-            params,
+            params: f.params.iter().map(param).collect(),
             ret_ty: f.ret_ty.clone(),
             body,
         });
     }
-    MirModule {
+    let written = alias::written_params(&functions, hir.tables());
+    for (f, written) in functions.iter_mut().zip(&written) {
+        for (p, (noalias, readonly)) in alias::param_facts(f, written, hir.tables()).into_iter().enumerate() {
+            f.params[p].noalias = noalias;
+            f.params[p].readonly = readonly;
+        }
+    }
+    let lists = alias::exclusive_lists(&functions, hir.tables());
+    for (f, lists) in functions.iter_mut().zip(lists) {
+        f.body.exclusive_lists = lists;
+    }
+    Ok(MirModule {
         functions,
         structs: hir.structs.clone(),
         enums: hir.enums.clone(),
@@ -87,12 +87,12 @@ pub fn lower_module(hir: &HirModule) -> MirModule {
         reference_checks: hir.reference_checks.clone(),
         multiversion_fns: hir.multiversion_fns.clone(),
         len_fns: hir.len_fns.clone(),
-    }
+    })
 }
 
 /// `lower_module` and `verify_module`; the error lists what the verifier found.
 pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, String> {
-    let mir = lower_module(hir);
+    let mir = lower_module(hir).map_err(|e| e.to_string())?;
     crate::verify::verify_module(&mir).map_err(|errs| {
         errs.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n")
     })?;

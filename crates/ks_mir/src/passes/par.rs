@@ -92,10 +92,8 @@ pub(super) fn constants(body: &MirBody) -> Vec<Option<MirConst>> {
 }
 
 /// Sets the constant captures of the kernels that `bodies[f]` starts, then of those they start.
-fn spread(bodies: &mut [MirFnBody], f: usize) {
-    let MirFnBody::Mir(body) = &bodies[f] else {
-        return;
-    };
+fn spread(bodies: &mut [MirBody], f: usize) {
+    let body = &bodies[f];
     let starts: Vec<(usize, Vec<Operand>)> = (body.blocks.iter())
         .filter_map(|bb| match &bb.terminator.as_ref()?.kind {
             TerminatorKind::Call { callee: MirCallee::ParFor { kernel_fn_id, env_fields, .. }, .. } => {
@@ -124,28 +122,26 @@ fn spread(bodies: &mut [MirFnBody], f: usize) {
             found.all(|c| c.as_ref() == Some(&first)).then_some(first)
         };
         let set: Vec<(usize, MirConst)> = (0..captures.len()).filter_map(|i| Some((i, constant(i)?))).collect();
-        if let MirFnBody::Mir(body) = &mut bodies[*kernel] {
-            let sets = set.into_iter().filter_map(|(i, c)| {
-                // The kernel starts with the bounds of its part of the loop.
-                let param = body.params[i + 2];
-                let decl = &body.locals[param.0 as usize];
-                (decl.conv == Some(ParamConv::Let) && decl.ty == *Operand::Const(c.clone()).ty()).then(|| Statement {
-                    kind: StatementKind::Assign(Place::from_local(param, decl.ty.clone()), Rvalue::Use(Operand::Const(c))),
-                    span: decl.span,
-                })
-            });
-            let sets: Vec<Statement> = sets.collect();
-            body.blocks[START_BLOCK.0 as usize].statements.splice(0..0, sets);
-        }
+        let body = &mut bodies[*kernel];
+        let sets = set.into_iter().filter_map(|(i, c)| {
+            // The kernel starts with the bounds of its part of the loop.
+            let param = body.params[i + 2];
+            let decl = &body.locals[param.0 as usize];
+            (decl.conv == Some(ParamConv::Let) && decl.ty == *Operand::Const(c.clone()).ty()).then(|| Statement {
+                kind: StatementKind::Assign(Place::from_local(param, decl.ty.clone()), Rvalue::Use(Operand::Const(c))),
+                span: decl.span,
+            })
+        });
+        let sets: Vec<Statement> = sets.collect();
+        body.blocks[START_BLOCK.0 as usize].statements.splice(0..0, sets);
         spread(bodies, *kernel);
     }
 }
 
-pub fn spread_constant_captures(bodies: &mut [MirFnBody]) {
+pub fn spread_constant_captures(bodies: &mut [MirBody]) {
     let mut kernels = vec![false; bodies.len()];
     for b in &*bodies {
-        let MirFnBody::Mir(body) = b else { continue };
-        for bb in &body.blocks {
+        for bb in &b.blocks {
             if let Some(TerminatorKind::Call { callee: MirCallee::ParFor { kernel_fn_id, .. }, .. }) =
                 bb.terminator.as_ref().map(|t| &t.kind)
             {

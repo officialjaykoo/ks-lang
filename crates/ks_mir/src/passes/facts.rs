@@ -103,13 +103,19 @@ impl State {
         self.known.insert(flag, value);
     }
 
-    /// What holds after any one of `states`.
-    fn join(states: &[Rc<State>]) -> State {
+    /// What holds after any one of `states`. Only the flags that are `live` can still say anything.
+    fn join(states: &[Rc<State>], live: &BTreeSet<LocalId>) -> State {
         let [first, rest @ ..] = states else {
             return State::default();
         };
         if rest.is_empty() {
-            return (**first).clone();
+            let when = first.when.iter().filter(|((flag, ..), _)| live.contains(flag));
+            let known = first.known.iter().filter(|(flag, _)| live.contains(flag));
+            return State {
+                facts: first.facts.clone(),
+                when: when.map(|(k, v)| (k.clone(), v.clone())).collect(),
+                known: known.map(|(k, v)| (*k, *v)).collect(),
+            };
         }
         let mut out = State::default();
         for (terms, value) in &first.facts {
@@ -120,14 +126,14 @@ impl State {
             }
         }
         for (flag, value) in &first.known {
-            if rest.iter().all(|s| s.known.get(flag) == Some(value)) {
+            if live.contains(flag) && rest.iter().all(|s| s.known.get(flag) == Some(value)) {
                 out.known.insert(*flag, *value);
             }
         }
         // Where the flag has the other value, everything holds "if it has this one".
         let mut maybe: BTreeSet<(LocalId, bool, Terms)> =
-            states.iter().flat_map(|s| s.when.keys().cloned()).collect();
-        for (flag, value) in states.iter().flat_map(|s| &s.known) {
+            states.iter().flat_map(|s| s.when.keys()).filter(|(flag, ..)| live.contains(flag)).cloned().collect();
+        for (flag, value) in states.iter().flat_map(|s| &s.known).filter(|(flag, _)| live.contains(flag)) {
             if let Some(other) = states.iter().find(|o| o.known.get(flag) != Some(value)) {
                 maybe.extend(other.facts.keys().map(|terms| (*flag, !value, terms.clone())));
             }
@@ -286,7 +292,7 @@ impl<'a> Locals<'a> {
     }
 
     pub fn constant(&self, id: LocalId) -> Option<i128> {
-        self.constants[id.0 as usize]
+        *self.constants.get(id.0 as usize)?
     }
 
     fn write(&self, p: &Place, depth: usize, out: &mut dyn FnMut(Change)) {
@@ -411,6 +417,8 @@ pub struct Facts<'a> {
     /// The `bool` locals that decide a branch or an `assert`.
     flags: Vec<bool>,
     unnamed: Vec<bool>,
+    /// The locals that facts can mention, or that are a container with a length.
+    tracked: Vec<bool>,
     entry: Vec<Option<State>>,
 }
 
@@ -421,9 +429,12 @@ impl<'a> Facts<'a> {
             used: vec![false; body.locals.len()],
             flags: vec![false; body.locals.len()],
             unnamed: body.locals.iter().map(|l| l.name.is_none()).collect(),
+            tracked: Vec::new(),
             entry: vec![None; body.blocks.len()],
         };
         facts.find_used(body);
+        let is_list = |i: usize| !matches!(body.locals[i].ty, Ty::Tuple(_)) && !facts.locals.is_scalar[i];
+        facts.tracked = (0..body.locals.len()).map(|i| facts.used[i] || facts.flags[i] || is_list(i)).collect();
         facts.solve(body, cfg);
         facts
     }
@@ -506,7 +517,62 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// For each block, the flags that may be read before they get a new value.
+    fn live_flags(&self, body: &MirBody, cfg: &Cfg) -> Vec<BTreeSet<LocalId>> {
+        let mut read = vec![BTreeSet::new(); body.blocks.len()];
+        let mut set = vec![BTreeSet::new(); body.blocks.len()];
+        for (b, block) in body.blocks.iter().enumerate() {
+            let mut visit = |id: LocalId, writes: bool| {
+                if !self.flags[id.0 as usize] {
+                } else if writes {
+                    set[b].insert(id);
+                } else if !set[b].contains(&id) {
+                    read[b].insert(id);
+                }
+            };
+            for s in &block.statements {
+                let dst = match &s.kind {
+                    StatementKind::Assign(p, _) if p.projection.is_empty() => Some(p.local),
+                    _ => None,
+                };
+                // The destination is not read, unless the value reads it too.
+                let mut own = 0;
+                s.kind.clone().for_each_place(&mut |p| {
+                    own += usize::from(Some(p.local) == dst);
+                    if Some(p.local) != dst || own > 1 {
+                        visit(p.local, false);
+                    }
+                });
+                if let Some(d) = dst {
+                    visit(d, true);
+                }
+            }
+            if let Some(t) = &block.terminator {
+                t.kind.clone().for_each_place(&mut |p| visit(p.local, false));
+            }
+        }
+        let mut live = read;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &b in cfg.order.iter().rev() {
+                let Some(t) = &body.blocks[b].terminator else { continue };
+                for next in t.kind.successors() {
+                    let more: Vec<LocalId> = live[next.0 as usize]
+                        .iter()
+                        .filter(|id| !set[b].contains(id) && !live[b].contains(id))
+                        .copied()
+                        .collect();
+                    changed |= !more.is_empty();
+                    live[b].extend(more);
+                }
+            }
+        }
+        live
+    }
+
     fn solve(&mut self, body: &MirBody, cfg: &Cfg) {
+        let live = self.live_flags(body, cfg);
         let mut out: Vec<Vec<(usize, Rc<State>)>> = vec![Vec::new(); body.blocks.len()];
         let mut rounds = vec![0; body.blocks.len()];
         let mut todo = vec![false; body.blocks.len()];
@@ -523,7 +589,7 @@ impl<'a> Facts<'a> {
                     let edges = cfg.preds[b].iter().flat_map(|&p| &out[p]).filter(|(t, _)| *t == b);
                     let mut edges: Vec<Rc<State>> = edges.map(|(_, s)| s.clone()).collect();
                     edges.dedup_by(|x, y| Rc::ptr_eq(x, y));
-                    State::join(&edges)
+                    State::join(&edges, &live[b])
                 };
                 rounds[b] += 1;
                 let changed = match &mut self.entry[b] {
@@ -579,9 +645,16 @@ impl<'a> Facts<'a> {
         state.learn(at_most(y, x, 0), source);
     }
 
+    fn forget(&self, change: &Change, state: &mut State) {
+        let (Change::Local(id) | Change::Field(Container { local: id, .. })) = change;
+        if self.tracked[id.0 as usize] {
+            state.forget(change);
+        }
+    }
+
     /// Goes on to what holds after `s`, a statement of `block`.
     pub fn statement(&self, block: usize, s: &StatementKind, state: &mut State) {
-        self.locals.statement_changes(s, &mut |c| state.forget(&c));
+        self.locals.statement_changes(s, &mut |c| self.forget(&c, state));
         let StatementKind::Assign(dst, rv) = s else {
             return;
         };
@@ -683,7 +756,7 @@ impl<'a> Facts<'a> {
             return vec![way(target, *value != 0), way(otherwise, *value == 0)];
         }
         if let TerminatorKind::Call { callee, args, destination, .. } = t {
-            self.locals.terminator_changes(t, &mut |c| state.forget(&c));
+            self.locals.terminator_changes(t, &mut |c| self.forget(&c, &mut state));
             if let Some(d) = destination
                 && d.projection.is_empty()
                 && let Some(x) = self.local(d.local)

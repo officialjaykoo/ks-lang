@@ -74,13 +74,15 @@ pub struct MirFn {
     pub is_test: bool,
     pub export_name: Option<String>,
     pub is_c_abi: bool,
+    /// Parameter 1 is a reference behind `Rc` or `Arc`, which others may read too.
+    pub has_shared_ref_param: bool,
     /// The whole body is `@fast_math`.
     pub relaxed: bool,
     pub is_cold: bool,
     pub noinline: bool,
     pub params: Vec<MirParam>,
     pub ret_ty: Ty,
-    pub body: MirFnBody,
+    pub body: MirBody,
 }
 
 #[derive(Debug, Clone)]
@@ -122,18 +124,11 @@ impl ListRoot {
 }
 
 /// See `MirBody::exclusive_lists`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExclusiveList {
     pub root: ListRoot,
     /// The type of the list.
     pub ty: Ty,
-}
-
-/// Either a lowered CFG `MirBody`, or a recorded unsupported construct during incremental migration.
-#[derive(Debug, Clone)]
-pub enum MirFnBody {
-    Mir(MirBody),
-    Unlowered { reason: String },
 }
 
 /// CFG body of a single monomorphized KS-Lang function.

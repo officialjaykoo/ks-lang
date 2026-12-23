@@ -73,18 +73,6 @@ fn main() {
         assert!(dumped.contains("@fast_math"), "missing @fast_math:\n{dumped}");
         assert!(dumped.contains("fn loop_ctrl("), "missing loop_ctrl:\n{dumped}");
         assert!(dumped.contains("switchInt("), "missing switchInt:\n{dumped}");
-        for name in ["sum_even", "loop_ctrl", "main"] {
-            let f = mir
-                .functions
-                .iter()
-                .find(|f| f.name == name)
-                .expect("function present");
-            assert!(
-                matches!(f.body, MirFnBody::Mir(_)),
-                "expected `{name}` to lower to MIR, got {:?}",
-                f.body
-            );
-        }
     }
 
     #[test]
@@ -111,9 +99,7 @@ fn main() {
     fn separate_lists(src: &str, name: &str) -> Vec<String> {
         let mir = lower_src(src);
         let f = mir.functions.iter().find(|f| f.name == name).expect("function present");
-        let MirFnBody::Mir(body) = &f.body else {
-            panic!("`{name}` is not lowered");
-        };
+        let body = &f.body;
         let shown = |l: &ExclusiveList| {
             let local = body.locals[l.root.local.0 as usize].name.clone().unwrap_or_default();
             match l.root.part {
@@ -215,9 +201,7 @@ fn main() {}
     fn verifier_rejects_wrong_access_facts() {
         let mut mir = lower_src(SOA);
         let f = mir.functions.iter_mut().find(|f| f.name == "keep").expect("function present");
-        let MirFnBody::Mir(body) = &mut f.body else {
-            panic!("`keep` is not lowered");
-        };
+        let body = &mut f.body;
         let mut changed = 0;
         for s in body.blocks.iter_mut().flat_map(|b| &mut b.statements) {
             match &mut s.kind {
@@ -308,9 +292,7 @@ fn main() {}
     fn errors_after(name: &str, change: impl FnOnce(&mut MirBody)) -> String {
         let mut mir = lower_src(INDICES);
         let f = mir.functions.iter_mut().find(|f| f.name == name).expect("function present");
-        let MirFnBody::Mir(body) = &mut f.body else {
-            panic!("`{name}` is not lowered");
-        };
+        let body = &mut f.body;
         change(body);
         let errors = verify_module(&mir).err().unwrap_or_default();
         errors.iter().map(|e| e.message.clone()).collect::<Vec<_>>().join("\n")
@@ -363,5 +345,64 @@ fn main() {}
             }
         };
         assert!(errors_after("off_by_one", same_index).contains("no access to the same index"));
+    }
+
+    #[test]
+    fn verifier_rejects_wrong_memory_facts() {
+        let src = r#"
+type Two { a: i64, b: i64 }
+fn read(t: Two, s: Slice[i64]) -> i64 { t.a + s[0usize] }
+fn write(inout t: Two) { t.a = 1 }
+fn trade(inout a: List[i64], inout b: List[i64]) { swap(&a, &b) }
+fn keep(inout a: List[i64], inout b: List[i64]) { a[0usize] = b[0usize] }
+fn main() {}
+"#;
+        let errors_after = |name: &str, change: &dyn Fn(&mut MirFn)| {
+            let mut mir = lower_src(src);
+            change(mir.functions.iter_mut().find(|f| f.name == name).expect("function present"));
+            let errors = verify_module(&mir).err().unwrap_or_default();
+            errors.iter().map(|e| e.message.clone()).collect::<Vec<_>>().join("\n")
+        };
+        assert_eq!(errors_after("read", &|_| {}), "");
+        assert!(errors_after("read", &|f| f.params[1].noalias = true).contains("`noalias` parameter `s`"));
+        let written = errors_after("write", &|f| f.params[0].readonly = true);
+        assert_eq!(written, "`readonly` parameter `t` may change");
+        // `write` with the signature of a function that only reads.
+        let let_param = errors_after("write", &|f| {
+            f.params[0].conv = ks_syntax::ParamConv::Let;
+            f.params[0].readonly = true;
+        });
+        assert_eq!(let_param, "`readonly` parameter `t` may change");
+        let lists = lower_src(src).functions.iter().find(|f| f.name == "keep").expect("present").body.exclusive_lists.clone();
+        assert_eq!(lists.len(), 2);
+        assert!(errors_after("trade", &|f| f.body.exclusive_lists = lists.clone()).contains("is not separate"));
+        assert_eq!(errors_after("keep", &|f| drop(f.body.exclusive_lists.pop())), "");
+    }
+
+    #[test]
+    fn closures_that_change_their_captures_are_not_readonly() {
+        let src = r#"
+fn twice(f: fn() -> i64) -> i64 { f() + f() }
+fn outer(f: fn() -> i64) -> i64 { twice(f) }
+fn main() {
+    let n: i64 = 5
+    let a = outer(fn[move n]() {
+        n += 1
+        n
+    })
+    let b = outer(fn[move n]() => n + a)
+}
+"#;
+        let mir = lower_src(src);
+        assert!(verify_module(&mir).is_ok());
+        let readonly = |name: &str| {
+            let fns = mir.functions.iter().filter(|f| f.name.starts_with(name));
+            fns.map(|f| f.params[0].readonly).collect::<Vec<_>>()
+        };
+        for name in ["twice", "outer"] {
+            let mut found = readonly(name);
+            found.sort();
+            assert_eq!(found, [false, true], "{name}");
+        }
     }
 }

@@ -141,7 +141,7 @@ fn test_mir_chunk2_aggregates_match_try_slice() {
     )
     .unwrap();
 
-    // First verify --emit-mir lowers every user function in this file to MIR (none unlowered).
+    // First verify --emit-mir lowers every user function in this file to MIR.
     let chk = Command::new(ksc)
         .args(["check", src_path.to_str().unwrap(), "--emit-mir"])
         .output()

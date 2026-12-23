@@ -1,10 +1,10 @@
 use std::fmt;
 
-use ks_sema::Ty;
+use ks_sema::{Ty, TyTables};
 
 use crate::ir::*;
 use crate::passes::soa::whole_element;
-use crate::passes::{bounds, Cx};
+use crate::passes::{alias, bounds, Cx};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyError {
@@ -28,26 +28,56 @@ impl std::error::Error for VerifyError {}
 pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
     for f in &module.functions {
-        if let MirFnBody::Mir(ref body) = f.body
-            && let Err(errs) = verify_body(body)
-        {
+        if let Err(errs) = verify_body(&f.body) {
             errors.extend(errs);
         }
-        if let MirFnBody::Mir(ref body) = f.body {
-            errors.extend(verify_accesses(module, body));
-            let cx = Cx { tables: module.tables(), len_fns: &module.len_fns };
-            errors.extend(bounds::check(body, cx).into_iter().map(|(block, message)| VerifyError {
-                fn_name: body.name.clone(),
-                block: Some(block),
-                message,
-            }));
+        if f.params.len() != f.body.params.len() {
+            errors.push(VerifyError {
+                fn_name: f.name.clone(),
+                block: None,
+                message: format!("{} parameters, but the body has {}", f.params.len(), f.body.params.len()),
+            });
         }
+    }
+    // The rest relies on blocks and locals that exist.
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let cx = Cx { tables: module.tables(), len_fns: &module.len_fns };
+    let lists = alias::exclusive_lists(&module.functions, cx.tables);
+    let written = alias::written_params(&module.functions, cx.tables);
+    for ((f, lists), written) in module.functions.iter().zip(lists).zip(&written) {
+        errors.extend(verify_accesses(module, &f.body));
+        let unproven = bounds::check(&f.body, cx).into_iter().map(|(block, m)| (Some(block), m));
+        let params = verify_params(f, written, cx.tables).into_iter().map(|m| (None, m));
+        // Some of the lists that stay apart also stay apart from each other.
+        let joined = f.body.exclusive_lists.iter().filter(|l| !lists.contains(l));
+        let joined = joined.map(|l| (None, format!("list `{:?}` is not separate", l.root)));
+        errors.extend(unproven.chain(params).chain(joined).map(|(block, message)| VerifyError {
+            fn_name: f.name.clone(),
+            block,
+            message,
+        }));
     }
     if errors.is_empty() {
         Ok(())
     } else {
         Err(errors)
     }
+}
+
+/// Checks `noalias` and `readonly` of the parameters.
+fn verify_params(f: &MirFn, written: &[bool], tables: TyTables<'_>) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (p, (noalias, readonly)) in f.params.iter().zip(alias::param_facts(f, written, tables)) {
+        if p.noalias && !noalias {
+            errors.push(format!("something else may reach `noalias` parameter `{}`", p.name));
+        }
+        if p.readonly && !readonly {
+            errors.push(format!("`readonly` parameter `{}` may change", p.name));
+        }
+    }
+    errors
 }
 
 /// Checks what code generation takes from MIR without a look at the types: every `@soa` access names
@@ -139,6 +169,16 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                 message: format!("invalid param local `_{}`", p.0),
             });
         }
+    }
+
+    let nest_blocks = body.nests.iter().flat_map(|n| n.loops.iter().flat_map(|l| [l.header, l.body]).chain([n.entry]));
+    let nest_locals = body.nests.iter().flat_map(|n| n.largest.iter().map(|(_, m)| *m));
+    if nest_blocks.into_iter().any(|b| b.0 >= num_blocks) || nest_locals.into_iter().any(|l| l.0 >= num_locals) {
+        errors.push(VerifyError {
+            fn_name: body.name.clone(),
+            block: None,
+            message: "a loop nest names blocks or locals that do not exist".into(),
+        });
     }
 
     let check_local = |errors: &mut Vec<VerifyError>, bb: BasicBlockId, id: LocalId| {

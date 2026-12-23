@@ -1,17 +1,21 @@
 //! Facts about memory that optimizations need: which parameters no other pointer reaches, which
 //! are never written, and which `List` buffers stay apart for the whole function.
 
-use ks_sema::{HirFn, LangItem, Ty, TyTables};
+use ks_sema::{LangItem, Ty, TyTables};
 use ks_syntax::ParamConv;
 
 use crate::ir::*;
+use crate::passes::soa::type_after;
 
 /// `(noalias, readonly)` for each parameter.
 ///
 /// Exact `noalias` rule (DECISIONS.md): only on parameters of internal KS-Lang functions (not
 /// `@export`, not a C callback) that are passed by pointer and whose type cannot alias. Never on
 /// `*T`, `Slice[T]`, `SliceMut[T]`, `Str` or an aggregate that holds one of them.
-pub fn param_facts(f: &HirFn, tables: TyTables<'_>) -> Vec<(bool, bool)> {
+///
+/// `written` is the row of `f` in `written_params`: a closure passed by `let` may change the values
+/// that it captured by `move`, and they lie in the parameter itself.
+pub fn param_facts(f: &MirFn, written: &[bool], tables: TyTables<'_>) -> Vec<(bool, bool)> {
     let internal = !f.is_c_abi && f.export_name.is_none();
     f.params
         .iter()
@@ -26,10 +30,121 @@ pub fn param_facts(f: &HirFn, tables: TyTables<'_>) -> Vec<(bool, bool)> {
             let noalias = by_ptr && !ty_can_alias(&p.ty, tables);
             let readonly = by_ptr
                 && matches!(p.conv, ParamConv::Let)
+                && !written[i]
                 && !ty_has_interior_mutability(&p.ty, tables);
             (noalias, readonly)
         })
         .collect()
+}
+
+/// For each function and parameter: a call may write the memory of the parameter itself. Memory
+/// behind a pointer in it does not count. A parameter that is passed on depends on the callee, so
+/// this starts from "nothing is written" and repeats until nothing changes.
+pub fn written_params(fns: &[MirFn], tables: TyTables<'_>) -> Vec<Vec<bool>> {
+    let mut written: Vec<Vec<bool>> = fns.iter().map(|f| vec![false; f.body.params.len()]).collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (i, f) in fns.iter().enumerate() {
+            for p in writes(&f.body, fns, &written, tables) {
+                changed |= !std::mem::replace(&mut written[i][p], true);
+            }
+        }
+    }
+    written
+}
+
+/// The parameters whose memory `body` may write, as far as `written` knows the callees.
+fn writes(body: &MirBody, fns: &[MirFn], written: &[Vec<bool>], tables: TyTables<'_>) -> Vec<usize> {
+    let statements = || body.blocks.iter().flat_map(|b| &b.statements);
+    // The parameter whose memory a local names.
+    let mut param_of = vec![None; body.locals.len()];
+    for (i, p) in body.params.iter().enumerate() {
+        param_of[p.0 as usize] = Some(i);
+    }
+    let param = |param_of: &[Option<usize>], p: &Place| {
+        let leaves = |(i, e): (usize, &PlaceElem)| match e {
+            PlaceElem::Deref | PlaceElem::DerefCapture => true,
+            PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..) => {
+                !matches!(type_after(p, i, &body.locals, tables), Some(Ty::Array { .. }))
+            }
+            _ => false,
+        };
+        param_of[p.local.0 as usize].filter(|_| !p.projection.iter().enumerate().any(leaves))
+    };
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for s in statements() {
+            if let StatementKind::BindBorrow { local, place } = &s.kind
+                && let Some(i) = param(&param_of, place)
+                && param_of[local.0 as usize].is_none()
+            {
+                param_of[local.0 as usize] = Some(i);
+                changed = true;
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+    let mut write = |p: &Place| found.extend(param(&param_of, p));
+    for s in statements() {
+        match &s.kind {
+            StatementKind::Assign(dst, rv) => {
+                write(dst);
+                match rv {
+                    Rvalue::Ref { place, mutable: true } => write(place),
+                    Rvalue::Slice { base: MirSliceBase::Place(p), .. } if matches!(dst.ty, Ty::SliceMut(_)) => {
+                        if matches!(p.ty, Ty::Array { .. }) {
+                            write(p);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            StatementKind::SetDiscriminant { place, .. } => write(place),
+            StatementKind::SimdStore { dst, .. } if matches!(dst.ty, Ty::Array { .. }) => write(dst),
+            _ => {}
+        }
+    }
+    for t in body.blocks.iter().filter_map(|b| b.terminator.as_ref()) {
+        match &t.kind {
+            TerminatorKind::Call { callee, args, destination, .. } => {
+                destination.iter().for_each(&mut write);
+                for (i, a) in args.iter().enumerate() {
+                    let by_callee = |f: usize| written[f].get(i).copied().unwrap_or(true);
+                    match (a, callee) {
+                        (MirArg::Inout(p), MirCallee::Fn(f)) if by_callee(*f) => write(p),
+                        (MirArg::Inout(_), MirCallee::Fn(_)) => {}
+                        (MirArg::Inout(p), _) => write(p),
+                        // An aggregate that is not moved is passed as a pointer to the caller's.
+                        (MirArg::Operand(Operand::Copy(p) | Operand::Move(p)), MirCallee::Fn(f))
+                            if p.ty.is_aggregate()
+                                && by_callee(*f)
+                                && fns[*f].params.get(i).is_none_or(|q| q.conv != ParamConv::Sink) =>
+                        {
+                            write(p);
+                        }
+                        (MirArg::Operand(_), _) => {}
+                    }
+                }
+                if let MirCallee::MutElemAccess { closure_id, env, .. }
+                | MirCallee::RcAccess { closure_id, env, .. }
+                | MirCallee::AddrAccess { closure_id, env, .. }
+                | MirCallee::ThreadSpawn { closure_id, env, .. }
+                | MirCallee::ScopeSpawn { closure_id, env, .. }
+                | MirCallee::TaskGroupSpawn { closure_id, env, .. } = callee
+                    && let Operand::Copy(p) | Operand::Move(p) = env
+                    && written[tables.closures[*closure_id].call_fn_id][0]
+                {
+                    write(p);
+                }
+            }
+            TerminatorKind::Drop { place, .. } => write(place),
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Visits `ty` and the types it is made of until `hit` answers. `Some(b)` stops at that type.
@@ -125,12 +240,12 @@ pub fn list_elems_reach(list: &Ty, part: &Ty, tables: TyTables<'_>) -> bool {
 }
 
 /// The lists in parameters that the checker has proven exclusive.
-fn list_candidates(f: &HirFn, body: &MirBody, tables: TyTables<'_>) -> Vec<ExclusiveList> {
+fn list_candidates(f: &MirFn, tables: TyTables<'_>) -> Vec<ExclusiveList> {
     if f.is_c_abi || f.export_name.is_some() || f.has_shared_ref_param {
         return Vec::new();
     }
     let mut out = Vec::new();
-    for (p, &local) in f.params.iter().zip(&body.params) {
+    for (p, &local) in f.params.iter().zip(&f.body.params) {
         let Ty::Struct(sid) = &p.ty else {
             continue;
         };
@@ -418,27 +533,19 @@ fn separate(lists: &[ExclusiveList], moves: &[Moves]) -> Vec<ExclusiveList> {
     kept
 }
 
-/// Sets `exclusive_lists` of every body. A function that passes a whole struct on depends on what
+/// The `exclusive_lists` of every function. A function that passes a whole struct on depends on what
 /// the callee does with it, so this starts from "no function trades buffers" and repeats until
 /// nothing changes.
-pub fn find_exclusive_lists(fns: &[HirFn], bodies: &mut [MirFnBody], tables: TyTables<'_>) {
-    let candidates: Vec<Vec<ExclusiveList>> = fns
-        .iter()
-        .zip(&*bodies)
-        .map(|(f, b)| match b {
-            MirFnBody::Mir(body) => list_candidates(f, body, tables),
-            MirFnBody::Unlowered { .. } => Vec::new(),
-        })
-        .collect();
+pub fn exclusive_lists(fns: &[MirFn], tables: TyTables<'_>) -> Vec<Vec<ExclusiveList>> {
+    let candidates: Vec<Vec<ExclusiveList>> = fns.iter().map(|f| list_candidates(f, tables)).collect();
     // Without candidates, nothing is known about the parameters of a function.
     let mut trades: Trades =
         fns.iter().zip(&candidates).map(|(f, c)| vec![c.is_empty(); f.params.len()]).collect();
+    let mut found = vec![Vec::new(); fns.len()];
     loop {
         let mut changed = false;
         for (f, lists) in candidates.iter().enumerate() {
-            let MirFnBody::Mir(body) = &mut bodies[f] else {
-                continue;
-            };
+            let body = &fns[f].body;
             if lists.is_empty() {
                 continue;
             }
@@ -451,10 +558,10 @@ pub fn find_exclusive_lists(fns: &[HirFn], bodies: &mut [MirFnBody], tables: TyT
                     changed = true;
                 }
             }
-            body.exclusive_lists = separate(lists, &moves);
+            found[f] = separate(lists, &moves);
         }
         if !changed {
-            return;
+            return found;
         }
     }
 }

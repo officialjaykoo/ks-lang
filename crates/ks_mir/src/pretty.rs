@@ -8,15 +8,8 @@ use crate::ir::*;
 pub fn format_mir_module(mir: &MirModule) -> String {
     let mut out = String::new();
     for f in &mir.functions {
-        match &f.body {
-            MirFnBody::Mir(body) => {
-                format_mir_body(&mut out, f, body, mir);
-                out.push('\n');
-            }
-            MirFnBody::Unlowered { reason } => {
-                let _ = writeln!(out, "// fn {} [unlowered: {}]\n", f.name, reason);
-            }
-        }
+        format_mir_body(&mut out, f, &f.body, mir);
+        out.push('\n');
     }
     out
 }

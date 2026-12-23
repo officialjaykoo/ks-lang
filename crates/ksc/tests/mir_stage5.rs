@@ -184,10 +184,6 @@ fn test_mir5_multiversion_and_bounds_elim() {
         chk_out.contains("[unchecked _"),
         "expected MIR bounds-check elimination `[unchecked _...]` in --emit-mir output:\n{chk_out}"
     );
-    assert!(
-        !chk_out.contains("[unlowered:"),
-        "expected 0 unlowered functions in --emit-mir output:\n{chk_out}"
-    );
 
     // Compile and run via `--mir`.
     let out = Command::new(ksc)

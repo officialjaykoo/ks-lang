@@ -370,17 +370,7 @@ pub fn build_module<'ctx>(
                 continue;
             }
         }
-        match &mir.functions[idx].body {
-            ks_mir::MirFnBody::Mir(mir_body) => {
-                lowerer.lower_mir_fn(f, mir_body, fn_values[idx])?;
-            }
-            ks_mir::MirFnBody::Unlowered { reason } => {
-                return Err(CodegenError(format!(
-                    "MIR lowering unsupported for `{}`: {reason}",
-                    f.name
-                )));
-            }
-        }
+        lowerer.lower_mir_fn(f, &f.body, fn_values[idx])?;
     }
 
     if let Some(ref dbg) = lowerer.debug {
