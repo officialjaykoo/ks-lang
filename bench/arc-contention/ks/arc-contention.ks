@@ -24,7 +24,7 @@ fn main() {
                 for op in start..end {
                     let c = shared.clone()
                     let idx = (op.wrapping_to_u64().bit_and(15u64)).to_usize()
-                    let v = c.with_ref(fn(p) -> i64 { p.data[checked idx] })
+                    let v = c.with_ref(fn(p) -> i64 { p.data[idx] })
                     local_sum += v
                 }
                 let _ = total_sum.fetch_add(local_sum, Ordering.Relaxed)

@@ -232,56 +232,58 @@ pub fn filter_sepia(inout img: Image) {
 // ---------------------------------------------------------------------------
 // 4. Separable 5-tap Gaussian Blur [1, 4, 6, 4, 1]/16 — 2D `vector for` + `@fast_math`
 // ---------------------------------------------------------------------------
-// Each row is a view of `w` values, checked once.
 @fast_math
 pub fn blur_channel_h(src: List[f64], inout dst: List[f64], w: usize, h: usize) {
     if w < 5usize {
         return
     }
+    assert(h <= src.len() / w && h <= dst.len() / w)
     let inner = w - 4usize
     for y in 0usize..h {
-        let from = src[checked y * w..][checked ..w]
-        var to = dst.as_slice_mut()[checked y * w..][checked ..w]
+        let row = y * w
+        let b0 = row
+        let b1 = row + 1usize
+        let b2 = row + 2usize
+        let b3 = row + 3usize
+        let b4 = row + 4usize
         // Copy 2-pixel left/right borders
-        to[0usize] = from[0usize]
-        to[1usize] = from[1usize]
-        to[w - 2usize] = from[w - 2usize]
-        to[w - 1usize] = from[w - 1usize]
+        dst[row] = src[row]
+        dst[row + 1usize] = src[row + 1usize]
+        dst[row + w - 2usize] = src[row + w - 2usize]
+        dst[row + w - 1usize] = src[row + w - 1usize]
         vector for x in 0usize..inner {
-            to[x + 2usize] = (from[x] + from[x + 1usize] * 4.0 + from[x + 2usize] * 6.0 + from[x + 3usize] * 4.0 + from[x + 4usize]) * 0.0625
+            dst[b2 + x] = (src[b0 + x] + src[b1 + x] * 4.0 + src[b2 + x] * 6.0 + src[b3 + x] * 4.0 + src[b4 + x]) * 0.0625
         }
     }
 }
 
 @fast_math
 pub fn blur_channel_v(src: List[f64], inout dst: List[f64], w: usize, h: usize) {
-    if h < 5usize {
+    if w == 0usize || h < 5usize {
         return
     }
+    assert(h <= src.len() / w && h <= dst.len() / w)
     // Copy top 2 and bottom 2 rows
     for y in 0usize..2usize {
-        let from = src[checked y * w..][checked ..w]
-        var to = dst.as_slice_mut()[checked y * w..][checked ..w]
+        let row = y * w
         for x in 0usize..w {
-            to[x] = from[x]
+            dst[checked row + x] = src[checked row + x]
         }
     }
     for y in (h - 2usize)..h {
-        let from = src[checked y * w..][checked ..w]
-        var to = dst.as_slice_mut()[checked y * w..][checked ..w]
+        let row = y * w
         for x in 0usize..w {
-            to[x] = from[x]
+            dst[row + x] = src[row + x]
         }
     }
     for y in 2usize..(h - 2usize) {
-        let r0 = src[checked (y - 2usize) * w..][checked ..w]
-        let r1 = src[checked (y - 1usize) * w..][checked ..w]
-        let r2 = src[checked y * w..][checked ..w]
-        let r3 = src[checked (y + 1usize) * w..][checked ..w]
-        let r4 = src[checked (y + 2usize) * w..][checked ..w]
-        var to = dst.as_slice_mut()[checked y * w..][checked ..w]
+        let r0 = (y - 2usize) * w
+        let r1 = (y - 1usize) * w
+        let r2 = y * w
+        let r3 = (y + 1usize) * w
+        let r4 = (y + 2usize) * w
         vector for x in 0usize..w {
-            to[x] = (r0[x] + r1[x] * 4.0 + r2[x] * 6.0 + r3[x] * 4.0 + r4[x]) * 0.0625
+            dst[r2 + x] = (src[r0 + x] + src[r1 + x] * 4.0 + src[r2 + x] * 6.0 + src[r3 + x] * 4.0 + src[r4 + x]) * 0.0625
         }
     }
 }
@@ -330,8 +332,7 @@ pub fn sobel_luma(luma: List[f64], inout out: List[f64], w: usize, h: usize) {
     if w < 3usize || h < 3usize {
         return
     }
-    assert(h <= luma.len() / w)
-    assert(h <= out.len() / w)
+    assert(h <= luma.len() / w && h <= out.len() / w)
     let inner = w - 2usize
     for y in 1usize..(h - 1usize) {
         let t0 = (y - 1usize) * w
