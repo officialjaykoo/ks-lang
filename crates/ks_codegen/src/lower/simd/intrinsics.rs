@@ -12,7 +12,7 @@ use inkwell::values::{
     ArrayValue, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue, VectorValue,
 };
 use inkwell::{AddressSpace, IntPredicate};
-use ks_sema::Builtin;
+use ks_mir::Builtin;
 
 use crate::CodegenError;
 

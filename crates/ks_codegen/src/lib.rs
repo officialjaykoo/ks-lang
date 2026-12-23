@@ -15,7 +15,7 @@ use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
 };
 use inkwell::{AddressSpace, IntPredicate, OptimizationLevel};
-use ks_sema::HirModule;
+use ks_mir::MirModule;
 
 mod lower;
 mod remarks;
@@ -23,14 +23,14 @@ mod remarks;
 pub use remarks::{format_remarks_json, OptRemark, WhySlowMode};
 
 /// Returns the deterministic number of input cases generated for a `@reference` check.
-pub fn reference_case_count(check: &ks_sema::HirReferenceCheck) -> usize {
+pub fn reference_case_count(check: &ks_mir::MirReferenceCheck) -> usize {
     lower::reference::build_reference_cases(check).len()
 }
 
 /// The value the smoke program prints: `sum_to(100)`.
 pub const SMOKE_EXPECTED_OUTPUT: &str = "5050";
 
-/// Portable C11 work-stealing thread pool runtime source, linked when `hir.uses_par_pool` is true.
+/// Portable C11 work-stealing thread pool runtime source, linked when `mir.uses_par_pool` is true.
 pub const KS_POOL_C_SOURCE: &str = include_str!("runtime/ks_pool.c");
 
 #[derive(Debug)]
@@ -253,134 +253,11 @@ pub struct SmokeOutput {
     pub remarks: Vec<OptRemark>,
 }
 
-/// Lowers a typed [`HirModule`], verifies it, runs `default<O3>,lto<O3>` for the host CPU,
-/// and writes a native object file to `obj_path`.
+/// Lowers a verified `MirModule` to LLVM IR, runs `default<O3>,lto<O3>` for `target_cpu` and writes
+/// a native object file to `obj_path`. With `test_mode`, `main` runs all `@test` functions.
+#[allow(clippy::too_many_arguments)]
 pub fn emit_module(
-    hir: &HirModule,
-    module_name: &str,
-    obj_path: &Path,
-) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(
-        hir,
-        module_name,
-        obj_path,
-        false,
-        false,
-        true,
-        false,
-        DebugInfoLevel::None,
-        WhySlowMode::OFF,
-        TargetCpu::Native,
-        &[],
-    )
-}
-
-/// Same as [`emit_module`], with explicit control over allocation counters.
-pub fn emit_module_with_opts(
-    hir: &HirModule,
-    module_name: &str,
-    obj_path: &Path,
-    test_mode: bool,
-    count_allocs: bool,
-) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(
-        hir,
-        module_name,
-        obj_path,
-        test_mode,
-        count_allocs,
-        true,
-        false,
-        DebugInfoLevel::None,
-        WhySlowMode::OFF,
-        TargetCpu::Native,
-        &[],
-    )
-}
-
-/// Same as [`emit_module_with_opts`], with explicit control over type-dispatched sort paths.
-pub fn emit_module_with_sort_opts(
-    hir: &HirModule,
-    module_name: &str,
-    obj_path: &Path,
-    test_mode: bool,
-    count_allocs: bool,
-    sort_dispatch: bool,
-) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(
-        hir,
-        module_name,
-        obj_path,
-        test_mode,
-        count_allocs,
-        sort_dispatch,
-        false,
-        DebugInfoLevel::None,
-        WhySlowMode::OFF,
-        TargetCpu::Native,
-        &[],
-    )
-}
-
-/// Same as [`emit_module_with_sort_opts`], optionally collecting phase timings and pre-opt IR stats.
-pub fn emit_module_with_timings(
-    hir: &HirModule,
-    module_name: &str,
-    obj_path: &Path,
-    test_mode: bool,
-    count_allocs: bool,
-    sort_dispatch: bool,
-    collect_timings: bool,
-) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(
-        hir,
-        module_name,
-        obj_path,
-        test_mode,
-        count_allocs,
-        sort_dispatch,
-        collect_timings,
-        DebugInfoLevel::None,
-        WhySlowMode::OFF,
-        TargetCpu::Native,
-        &[],
-    )
-}
-
-/// Full codegen entry point supporting timings, opt-in DWARF debug info (`-g` / `-g1`),
-/// and LLVM optimization remarks (`--why-slow`).
-#[allow(clippy::too_many_arguments)]
-pub fn emit_module_with_debug(
-    hir: &HirModule,
-    module_name: &str,
-    obj_path: &Path,
-    test_mode: bool,
-    count_allocs: bool,
-    sort_dispatch: bool,
-    collect_timings: bool,
-    debug: DebugInfoLevel,
-    why_slow: WhySlowMode,
-    source_files: &[(String, String)],
-) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(
-        hir,
-        module_name,
-        obj_path,
-        test_mode,
-        count_allocs,
-        sort_dispatch,
-        collect_timings,
-        debug,
-        why_slow,
-        TargetCpu::Native,
-        source_files,
-    )
-}
-
-/// Full codegen entry point with explicit `--target-cpu` selection.
-#[allow(clippy::too_many_arguments)]
-pub fn emit_module_with_target(
-    hir: &HirModule,
+    mir: &MirModule,
     module_name: &str,
     obj_path: &Path,
     test_mode: bool,
@@ -392,73 +269,96 @@ pub fn emit_module_with_target(
     target_cpu: TargetCpu,
     source_files: &[(String, String)],
 ) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(
-        hir,
-        module_name,
-        obj_path,
-        test_mode,
-        count_allocs,
-        sort_dispatch,
-        collect_timings,
-        debug,
-        why_slow,
-        target_cpu,
-        source_files,
-    )
-}
-
-/// Full codegen entry point with explicit `--target-cpu` and pre-verified `MirModule`.
-#[allow(clippy::too_many_arguments)]
-pub fn emit_module_with_mir(
-    hir: &HirModule,
-    mir: &ks_mir::MirModule,
-    module_name: &str,
-    obj_path: &Path,
-    test_mode: bool,
-    count_allocs: bool,
-    sort_dispatch: bool,
-    collect_timings: bool,
-    debug: DebugInfoLevel,
-    why_slow: WhySlowMode,
-    target_cpu: TargetCpu,
-    source_files: &[(String, String)],
-) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner_with_mir(
-        hir,
+    let t_ir = collect_timings.then(Instant::now);
+    let (tm, cpu, features) = target_machine_for(target_cpu)?;
+    let has_avx2 = match target_cpu {
+        TargetCpu::Native => target_has_avx2(&features),
+        other => other.has_avx2(),
+    };
+    let effective_debug = if why_slow.is_enabled() && debug == DebugInfoLevel::None {
+        DebugInfoLevel::LinesOnly
+    } else {
+        debug
+    };
+    if why_slow.is_enabled() {
+        remarks::enable_llvm_remark_flags();
+    }
+    let ctx = Context::create();
+    let module = lower::build_module(
+        &ctx,
         mir,
         module_name,
-        obj_path,
         test_mode,
         count_allocs,
+        has_avx2,
         sort_dispatch,
-        collect_timings,
-        debug,
-        why_slow,
+        effective_debug,
         target_cpu,
+        &cpu,
+        &features,
         source_files,
-    )
-}
-
-/// Same as [`emit_module`], but emits a test runner `main` executing all `@test` functions
-/// (with allocation counters enabled).
-pub fn emit_test_module(
-    hir: &HirModule,
-    module_name: &str,
-    obj_path: &Path,
-) -> Result<SmokeOutput, CodegenError> {
-    emit_module_inner(
-        hir,
-        module_name,
-        obj_path,
-        true,
-        true,
-        true,
-        false,
-        DebugInfoLevel::None,
-        WhySlowMode::OFF,
-        TargetCpu::Native,
-        &[],
-    )
+    )?;
+    let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
+    let feat_attr = ctx.create_string_attribute("target-features", &features);
+    for func in module.get_functions() {
+        if func.count_basic_blocks() > 0 {
+            let fname = func.get_name().to_string_lossy();
+            if fname.contains(".__mv_") {
+                continue;
+            }
+            func.add_attribute(inkwell::attributes::AttributeLoc::Function, cpu_attr);
+            if !features.is_empty() {
+                func.add_attribute(inkwell::attributes::AttributeLoc::Function, feat_attr);
+            }
+        }
+    }
+    module.set_triple(&tm.get_triple());
+    module.set_data_layout(&tm.get_target_data().get_data_layout());
+    module
+        .verify()
+        .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    let ir_gen_dur = t_ir.map(|t| t.elapsed());
+    let largest_fns = if collect_timings {
+        collect_largest_fns(&module, 10)
+    } else {
+        Vec::new()
+    };
+    let t_opt = collect_timings.then(Instant::now);
+    let opts = PassBuilderOptions::create();
+    opts.set_loop_vectorization(true);
+    opts.set_loop_slp_vectorization(true);
+    opts.set_loop_unrolling(true);
+    opts.set_loop_interleaving(true);
+    let remark_cap = why_slow
+        .is_enabled()
+        .then(|| remarks::RemarkCapture::start(&ctx, &module, source_files));
+    module
+        .run_passes("default<O3>,lto<O3>", &tm, opts)
+        .map_err(|e| err("running O3+LTO pipeline", e.to_string_lossy()))?;
+    let remarks = match remark_cap {
+        Some(cap) => cap.finish(&module, why_slow, mir, source_files),
+        None => Vec::new(),
+    };
+    let llvm_opt_dur = t_opt.map(|t| t.elapsed());
+    let t_obj = collect_timings.then(Instant::now);
+    tm.write_to_file(&module, FileType::Object, obj_path)
+        .map_err(|e| err("writing object file", e.to_string_lossy()))?;
+    let obj_emit_dur = t_obj.map(|t| t.elapsed());
+    let timings = if collect_timings {
+        Some(CodegenTimings {
+            ir_gen: ir_gen_dur.unwrap_or_default(),
+            llvm_opt: llvm_opt_dur.unwrap_or_default(),
+            obj_emit: obj_emit_dur.unwrap_or_default(),
+            largest_fns,
+        })
+    } else {
+        None
+    };
+    Ok(SmokeOutput {
+        ir: module.print_to_string().to_string(),
+        timings,
+        remarks,
+    })
 }
 
 /// Returns `true` if LLVM's target feature string enables AVX2.
@@ -466,30 +366,16 @@ pub fn target_has_avx2(features: &str) -> bool {
     features.split(',').any(|f| f.trim() == "+avx2")
 }
 
-fn lower_and_verify_mir(hir: &HirModule) -> Result<ks_mir::MirModule, CodegenError> {
-    let m = ks_mir::lower_module(hir);
-    if let Err(errs) = ks_mir::verify_module(&m) {
-        let msg = errs
-            .into_iter()
-            .map(|e| e.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        return Err(err("MIR verification failed", msg));
-    }
-    Ok(m)
-}
-
 /// Lowers and runs `default<O3>` with an explicit `has_avx2` override (for tests).
 pub fn emit_ir_with_avx2_override(
-    hir: &HirModule,
+    mir: &MirModule,
     module_name: &str,
     has_avx2: bool,
 ) -> Result<String, CodegenError> {
-    let mir = lower_and_verify_mir(hir)?;
     let ctx = Context::create();
     let module = lower::build_module(
         &ctx,
-        hir,
+        mir,
         module_name,
         false,
         false,
@@ -500,7 +386,6 @@ pub fn emit_ir_with_avx2_override(
         "",
         "",
         &[],
-        &mir,
     )?;
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
@@ -544,13 +429,12 @@ pub fn emit_ir_with_avx2_override(
     Ok(module.print_to_string().to_string())
 }
 
-/// Lowers `hir` to verified, unoptimized LLVM IR (before LLVM passes run), for compiler IR tests.
-pub fn emit_unoptimized_ir(hir: &HirModule, module_name: &str) -> Result<String, CodegenError> {
-    let mir = lower_and_verify_mir(hir)?;
+/// Lowers `mir` to verified, unoptimized LLVM IR (before LLVM passes run), for compiler IR tests.
+pub fn emit_unoptimized_ir(mir: &MirModule, module_name: &str) -> Result<String, CodegenError> {
     let ctx = Context::create();
     let module = lower::build_module(
         &ctx,
-        hir,
+        mir,
         module_name,
         false,
         false,
@@ -561,7 +445,6 @@ pub fn emit_unoptimized_ir(hir: &HirModule, module_name: &str) -> Result<String,
         "",
         "",
         &[],
-        &mir,
     )?;
     module
         .verify()
@@ -589,145 +472,6 @@ fn collect_largest_fns(module: &Module<'_>, limit: usize) -> Vec<(String, usize)
     sizes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     sizes.truncate(limit);
     sizes
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_module_inner(
-    hir: &HirModule,
-    module_name: &str,
-    obj_path: &Path,
-    test_mode: bool,
-    count_allocs: bool,
-    sort_dispatch: bool,
-    collect_timings: bool,
-    debug: DebugInfoLevel,
-    why_slow: WhySlowMode,
-    target_cpu: TargetCpu,
-    source_files: &[(String, String)],
-) -> Result<SmokeOutput, CodegenError> {
-    let mir = lower_and_verify_mir(hir)?;
-    emit_module_inner_with_mir(
-        hir,
-        &mir,
-        module_name,
-        obj_path,
-        test_mode,
-        count_allocs,
-        sort_dispatch,
-        collect_timings,
-        debug,
-        why_slow,
-        target_cpu,
-        source_files,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_module_inner_with_mir(
-    hir: &HirModule,
-    mir: &ks_mir::MirModule,
-    module_name: &str,
-    obj_path: &Path,
-    test_mode: bool,
-    count_allocs: bool,
-    sort_dispatch: bool,
-    collect_timings: bool,
-    debug: DebugInfoLevel,
-    why_slow: WhySlowMode,
-    target_cpu: TargetCpu,
-    source_files: &[(String, String)],
-) -> Result<SmokeOutput, CodegenError> {
-    let t_ir = collect_timings.then(Instant::now);
-    let (tm, cpu, features) = target_machine_for(target_cpu)?;
-    let has_avx2 = match target_cpu {
-        TargetCpu::Native => target_has_avx2(&features),
-        other => other.has_avx2(),
-    };
-    let effective_debug = if why_slow.is_enabled() && debug == DebugInfoLevel::None {
-        DebugInfoLevel::LinesOnly
-    } else {
-        debug
-    };
-    if why_slow.is_enabled() {
-        remarks::enable_llvm_remark_flags();
-    }
-    let ctx = Context::create();
-    let module = lower::build_module(
-        &ctx,
-        hir,
-        module_name,
-        test_mode,
-        count_allocs,
-        has_avx2,
-        sort_dispatch,
-        effective_debug,
-        target_cpu,
-        &cpu,
-        &features,
-        source_files,
-        mir,
-    )?;
-    let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
-    let feat_attr = ctx.create_string_attribute("target-features", &features);
-    for func in module.get_functions() {
-        if func.count_basic_blocks() > 0 {
-            let fname = func.get_name().to_string_lossy();
-            if fname.contains(".__mv_") {
-                continue;
-            }
-            func.add_attribute(inkwell::attributes::AttributeLoc::Function, cpu_attr);
-            if !features.is_empty() {
-                func.add_attribute(inkwell::attributes::AttributeLoc::Function, feat_attr);
-            }
-        }
-    }
-    module.set_triple(&tm.get_triple());
-    module.set_data_layout(&tm.get_target_data().get_data_layout());
-    module
-        .verify()
-        .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
-    let ir_gen_dur = t_ir.map(|t| t.elapsed());
-    let largest_fns = if collect_timings {
-        collect_largest_fns(&module, 10)
-    } else {
-        Vec::new()
-    };
-    let t_opt = collect_timings.then(Instant::now);
-    let opts = PassBuilderOptions::create();
-    opts.set_loop_vectorization(true);
-    opts.set_loop_slp_vectorization(true);
-    opts.set_loop_unrolling(true);
-    opts.set_loop_interleaving(true);
-    let remark_cap = why_slow
-        .is_enabled()
-        .then(|| remarks::RemarkCapture::start(&ctx, &module, source_files));
-    module
-        .run_passes("default<O3>,lto<O3>", &tm, opts)
-        .map_err(|e| err("running O3+LTO pipeline", e.to_string_lossy()))?;
-    let remarks = match remark_cap {
-        Some(cap) => cap.finish(&module, why_slow, hir, source_files),
-        None => Vec::new(),
-    };
-    let llvm_opt_dur = t_opt.map(|t| t.elapsed());
-    let t_obj = collect_timings.then(Instant::now);
-    tm.write_to_file(&module, FileType::Object, obj_path)
-        .map_err(|e| err("writing object file", e.to_string_lossy()))?;
-    let obj_emit_dur = t_obj.map(|t| t.elapsed());
-    let timings = if collect_timings {
-        Some(CodegenTimings {
-            ir_gen: ir_gen_dur.unwrap_or_default(),
-            llvm_opt: llvm_opt_dur.unwrap_or_default(),
-            obj_emit: obj_emit_dur.unwrap_or_default(),
-            largest_fns,
-        })
-    } else {
-        None
-    };
-    Ok(SmokeOutput {
-        ir: module.print_to_string().to_string(),
-        timings,
-        remarks,
-    })
 }
 
 /// Builds the smoke module, verifies it, runs `default<O3>` for the host CPU

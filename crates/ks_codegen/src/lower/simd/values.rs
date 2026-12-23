@@ -1,7 +1,7 @@
 use inkwell::types::{BasicType, VectorType};
 use inkwell::values::{BasicValueEnum, IntValue, VectorValue};
 use inkwell::{FloatPredicate, IntPredicate};
-use ks_sema::{SimdOp, Ty};
+use ks_mir::{SimdOp, Ty};
 use ks_syntax::{BinOp, UnaryOp};
 
 use crate::CodegenError;

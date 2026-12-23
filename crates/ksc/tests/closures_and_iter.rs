@@ -484,7 +484,7 @@ fn main() {
     // 1. Unoptimized IR: <= 16 B structs (`SmallId` 8 B, `Pair` 16 B) and `Option[i64]` (16 B)
     //    return directly in registers (no hidden `sret` ptr), while 24 B `Big` keeps `sret`.
     let unopt_ir =
-        ks_codegen::emit_unoptimized_ir(&hir, "reg_ret_unopt").expect("emit unoptimized IR");
+        ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "reg_ret_unopt").expect("emit unoptimized IR");
     let def_line = |name: &str| -> String {
         unopt_ir
             .lines()
@@ -518,7 +518,7 @@ fn main() {
     );
 
     // 2. Optimized O3 IR: `for x in xs.iter()` still removes the `Option` tag and vectorizes.
-    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&hir, "reg_ret_opt", true)
+    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "reg_ret_opt", true)
         .expect("emit O3 IR");
     let extract_fn = |fn_name: &str| -> Option<&str> {
         let mut offset = 0usize;

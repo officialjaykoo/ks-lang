@@ -5,7 +5,7 @@ use inkwell::module::{Linkage, Module};
 use inkwell::values::{FunctionValue, GlobalValue};
 use inkwell::AddressSpace;
 
-use ks_sema::{HirFn, HirModule};
+use ks_mir::{MirFn, MirModule};
 use ks_syntax::Span;
 
 use crate::CodegenError;
@@ -74,7 +74,7 @@ impl<'ctx> TestFailure<'ctx> {
     }
 
     /// Reports a failure of the code at `span` in `f`.
-    pub(super) fn report(&self, builder: &Builder<'ctx>, f: &HirFn, span: Span) -> Result<(), CodegenError> {
+    pub(super) fn report(&self, builder: &Builder<'ctx>, f: &MirFn, span: Span) -> Result<(), CodegenError> {
         let at = match f.mod_idx.and_then(|i| self.files.get(i)) {
             Some((path, lines)) => {
                 let (line, col) = lines.line_col(span.start);
@@ -95,7 +95,7 @@ pub(super) fn emit_entry_point<'ctx>(
     ctx: &'ctx Context,
     module: &Module<'ctx>,
     builder: &Builder<'ctx>,
-    hir: &HirModule,
+    mir: &MirModule,
     fn_values: &[FunctionValue<'ctx>],
     main_fn_val: Option<FunctionValue<'ctx>>,
     printf: FunctionValue<'ctx>,
@@ -138,7 +138,7 @@ pub(super) fn emit_entry_point<'ctx>(
         )?;
 
         let mut test_count = 0usize;
-        for (idx, f) in hir.functions.iter().enumerate() {
+        for (idx, f) in mir.functions.iter().enumerate() {
             if f.is_test {
                 failure.start(builder, &f.name)?;
                 builder.build_call(fn_values[idx], &[], "").map_err(b_err)?;

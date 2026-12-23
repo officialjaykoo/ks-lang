@@ -2,7 +2,7 @@ use inkwell::values::{ArrayValue, BasicValue, BasicValueEnum, FunctionValue, Poi
 use inkwell::{FloatPredicate, IntPredicate};
 
 use ks_mir::{AggregateKind, MirBody, MirConst, MirSliceBase, Operand, Rvalue};
-use ks_sema::Ty;
+use ks_mir::Ty;
 use ks_syntax::{BinOp, UnaryOp};
 
 use crate::CodegenError;
@@ -39,7 +39,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         self.emit_mir_soa_bounds_check(list_ptr, idx_val, list_sid, elem_sid, fn_val)?;
                     }
                     let elem_sty = self.struct_types[elem_sid];
-                    let elem_fields = &self.hir.structs[elem_sid].fields;
+                    let elem_fields = &self.mir.structs[elem_sid].fields;
                     let mut agg = elem_sty.get_undef();
                     for (fi, (_, fty)) in elem_fields.iter().enumerate() {
                         let fptr = self.lower_soa_field_ptr(list_ptr, idx_val, list_sid, elem_sid, fi)?;
@@ -468,7 +468,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.build_fat_ptr(new_ptr, new_len)
             }
             Rvalue::BoxClosure { closure_id, env } => {
-                let c = &self.hir.closures[*closure_id];
+                let c = &self.mir.closures[*closure_id];
                 let env_sid = c.env_struct_id;
                 let call_fn = self.resolve_mv_helper(c.call_fn_id);
                 let drop_fn = self.get_or_emit_env_drop_fn(env_sid)?;
@@ -612,7 +612,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .build_extract_value(fat, 1, "lv.len")
                             .map_err(b_err)?
                     }
-                    Ty::Struct(sid) if self.hir.is_list(*sid) => {
+                    Ty::Struct(sid) if self.mir.is_list(*sid) => {
                         let list_ty = self.struct_types[*sid];
                         let i64_t = self.ctx.i64_type();
                         let len_field = self
@@ -623,18 +623,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_load(i64_t, len_field, "lv.len")
                             .map_err(b_err)?;
-                        if let Some(all_md) = self.all_list_elem_scopes_md
-                            && let Some(iv) = v.as_instruction_value()
-                        {
-                            let _ = iv.set_metadata(all_md, self.noalias_md_kind);
-                        }
+                        self.attach_list_header_md(v, &Ty::Struct(*sid));
                         v
                     }
-                    Ty::Struct(sid) if self.hir.structs[*sid].soa_elem.is_some() => {
-                        let elem_sid = self.hir.structs[*sid].soa_elem.unwrap();
+                    Ty::Struct(sid) if self.mir.structs[*sid].soa_elem.is_some() => {
+                        let elem_sid = self.mir.structs[*sid].soa_elem.unwrap();
                         let list_ty = self.struct_types[*sid];
                         let i64_t = self.ctx.i64_type();
-                        let len_fi = self.hir.structs[elem_sid].fields.len() as u32;
+                        let len_fi = self.mir.structs[elem_sid].fields.len() as u32;
                         let len_field = self
                             .builder
                             .build_struct_gep(list_ty, base_ptr, len_fi, "lv.soa.l.ptr")
@@ -643,11 +639,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_load(i64_t, len_field, "lv.soa.len")
                             .map_err(b_err)?;
-                        if let Some(all_md) = self.all_list_elem_scopes_md
-                            && let Some(iv) = v.as_instruction_value()
-                        {
-                            let _ = iv.set_metadata(all_md, self.noalias_md_kind);
-                        }
+                        self.attach_list_header_md(v, &Ty::Struct(*sid));
                         v
                     }
                     _ => unreachable!("non-container type in ContainerLen"),

@@ -26,7 +26,7 @@ use llvm_sys::support::LLVMParseCommandLineOptions;
 use llvm_sys::target::{LLVMGetModuleDataLayout, LLVMStoreSizeOfType};
 use llvm_sys::{LLVMAttributeFunctionIndex, LLVMDiagnosticSeverity, LLVMOpcode, LLVMTypeKind};
 
-use ks_sema::HirModule;
+use ks_mir::MirModule;
 
 /// Controls `--why-slow` optimization remark collection and filtering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -226,7 +226,7 @@ impl<'ctx> RemarkCapture<'ctx> {
         mut self,
         module: &Module<'ctx>,
         mode: WhySlowMode,
-        hir: &HirModule,
+        mir: &MirModule,
         source_files: &[(String, String)],
     ) -> Vec<OptRemark> {
         let messages = unsafe {
@@ -238,9 +238,9 @@ impl<'ctx> RemarkCapture<'ctx> {
                 *Box::from_raw(ptr)
             }
         };
-        let mut all = process_raw_remarks(messages, module, mode, hir, source_files);
+        let mut all = process_raw_remarks(messages, module, mode, mir, source_files);
         let ks_findings =
-            analyze_ks_findings(module, mode, hir, source_files, &self.pre_opt_large_copies);
+            analyze_ks_findings(module, mode, mir, source_files, &self.pre_opt_large_copies);
         all.extend(ks_findings);
         group_and_sort_remarks(all)
     }
@@ -508,13 +508,13 @@ struct FnRange {
     name: String,
 }
 
-fn build_fn_ranges(hir: &HirModule, source_files: &[(String, String)]) -> Vec<FnRange> {
+fn build_fn_ranges(mir: &MirModule, source_files: &[(String, String)]) -> Vec<FnRange> {
     let tables: Vec<(String, Vec<usize>)> = source_files
         .iter()
         .map(|(path, src)| (basename(path), line_starts(src)))
         .collect();
     let mut ranges = Vec::new();
-    for f in &hir.functions {
+    for f in &mir.functions {
         if let Some(mi) = f.mod_idx
             && let Some((file, starts)) = tables.get(mi)
         {
@@ -713,13 +713,13 @@ fn process_raw_remarks(
     messages: Vec<String>,
     module: &Module<'_>,
     mode: WhySlowMode,
-    hir: &HirModule,
+    mir: &MirModule,
     source_files: &[(String, String)],
 ) -> Vec<OptRemark> {
     let user_files: HashSet<String> = source_files.iter().map(|(p, _)| basename(p)).collect();
     let inlined_locs = InlinedLocIndex::build(module, &user_files);
-    let fn_ranges = build_fn_ranges(hir, source_files);
-    let cold_or_std_fns: HashSet<String> = hir
+    let fn_ranges = build_fn_ranges(mir, source_files);
+    let cold_or_std_fns: HashSet<String> = mir
         .functions
         .iter()
         .filter(|f| f.is_cold || f.mod_idx.is_none())
@@ -1405,7 +1405,7 @@ fn source_line_text<'a>(
 fn analyze_ks_findings(
     module: &Module<'_>,
     mode: WhySlowMode,
-    hir: &HirModule,
+    mir: &MirModule,
     source_files: &[(String, String)],
     pre_opt_large_copies: &HashMap<(String, u32), u64>,
 ) -> Vec<OptRemark> {
@@ -1414,16 +1414,16 @@ fn analyze_ks_findings(
         .iter()
         .map(|(p, s)| (basename(p), s.lines().collect()))
         .collect();
-    let fn_ranges = build_fn_ranges(hir, source_files);
+    let fn_ranges = build_fn_ranges(mir, source_files);
 
     // Track cold and stdlib functions from HIR.
-    let cold_fns: HashSet<String> = hir
+    let cold_fns: HashSet<String> = mir
         .functions
         .iter()
         .filter(|f| f.is_cold)
         .map(|f| normalize_fn_name(&f.name))
         .collect();
-    let user_ks_fns: HashSet<String> = hir
+    let user_ks_fns: HashSet<String> = mir
         .functions
         .iter()
         .filter(|f| f.mod_idx.is_some())

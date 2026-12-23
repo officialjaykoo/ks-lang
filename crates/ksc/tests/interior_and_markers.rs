@@ -252,7 +252,7 @@ fn main() {{
 "#
         );
         let hir = check(&src).unwrap_or_else(|e| panic!("{e:?}"));
-        let ir = ks_codegen::emit_unoptimized_ir(&hir, "interior").expect("codegen");
+        let ir = ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "interior").expect("codegen");
         let line = ir.lines().find(|l| l.starts_with("define private i64 @bump(")).expect("bump").to_string();
         (line.contains("noalias"), line.contains("readonly"))
     };

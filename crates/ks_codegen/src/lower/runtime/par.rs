@@ -3,7 +3,7 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue};
 use inkwell::AddressSpace;
 
-use ks_sema::{Builtin, Ty};
+use ks_mir::{Builtin, Ty};
 use ks_syntax::ParamConv;
 
 use super::{b_err, Lowerer};
@@ -145,8 +145,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         let kernel_fn = self.resolve_mv_helper(kernel_fn_id);
         let comb_fn_opt = combine_fn_id.map(|cid| self.resolve_mv_helper(cid));
-        let kernel_hir = &self.hir.functions[kernel_fn_id];
-        let env_hir_fields = &self.hir.structs[env_struct_id].fields;
+        let kernel_hir = &self.mir.functions[kernel_fn_id];
+        let env_hir_fields = &self.mir.structs[env_struct_id].fields;
         let has_dummy = env_hir_fields.len() == 1 && env_hir_fields[0].0 == "_dummy";
         let num_caps = if has_dummy { 0 } else { env_hir_fields.len() };
 

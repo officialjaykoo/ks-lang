@@ -4,19 +4,18 @@ use inkwell::values::{BasicMetadataValueEnum, FunctionValue, PointerValue};
 use inkwell::AddressSpace;
 
 use ks_mir::{MirBody, MirCallee, MirRcTarget, Place};
-use ks_sema::{HirFn, LangItem, RcAccessKind, Ty};
+use ks_mir::{LangItem, RcAccessKind, Ty};
 use ks_syntax::ParamConv;
 
 use crate::CodegenError;
 
-use super::{b_err, find_vector_for_nth, mir_operand_ty, Lowerer};
+use super::{b_err, mir_operand_ty, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_mir_special_call(
         &mut self,
-        hir_fn: &'a HirFn,
-        callee: &MirCallee,
+        callee: &'a MirCallee,
         destination: Option<&Place>,
         target: Option<ks_mir::BasicBlockId>,
         mir: &MirBody,
@@ -37,7 +36,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_struct_value();
                 let is_mut_elem = matches!(
                     guard_ty,
-                    Ty::Struct(sid) if self.hir.structs[sid].lang == Some(LangItem::MutElem)
+                    Ty::Struct(sid) if self.mir.structs[sid].lang == Some(LangItem::MutElem)
                 );
                 let data_field = if is_mut_elem { 0 } else { 1 };
                 let data_ptr = self
@@ -46,15 +45,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?
                     .into_pointer_value();
 
-                let cls = &self.hir.closures[*closure_id];
+                let cls = &self.mir.closures[*closure_id];
                 let env_alloca =
                     self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "gm.env")?;
                 let env_val =
                     self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 self.builder.build_store(env_alloca, env_val).map_err(b_err)?;
 
-                let call_hir_fn = &self.hir.functions[cls.call_fn_id];
-                let elem_param = &call_hir_fn.params[1];
+                let call_fn = &self.mir.functions[cls.call_fn_id];
+                let elem_param = &call_fn.params[1];
                 let elem_arg: BasicMetadataValueEnum<'ctx> =
                     if matches!(elem_param.conv, ParamConv::Inout) || elem_param.ty.is_aggregate() {
                         data_ptr.into()
@@ -68,7 +67,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                 let call_fn = self.resolve_mv_helper(cls.call_fn_id);
                 let ret_ty = destination.map(|d| d.ty.clone()).unwrap_or(Ty::Unit);
-                if super::types::ty_uses_sret(&ret_ty, self.hir) {
+                if super::types::ty_uses_sret(&ret_ty, self.mir) {
                     let sret_ptr = if let Some(dst) = destination {
                         self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?.0
                     } else {
@@ -110,7 +109,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             } => {
                 let ptr_t = self.ctx.ptr_type(AddressSpace::default());
                 let i64_t = self.ctx.i64_type();
-                let cls = &self.hir.closures[*closure_id];
+                let cls = &self.mir.closures[*closure_id];
                 let call_fn = self.resolve_mv_helper(cls.call_fn_id);
                 let c_ret_ty = &cls.ret_ty;
                 let val_offset = self.ty_align(inner_ty).max(16);
@@ -153,7 +152,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .map_err(b_err)?
                                 .into()
                         };
-                        if super::types::ty_uses_sret(c_ret_ty, self.hir) {
+                        if super::types::ty_uses_sret(c_ret_ty, self.mir) {
                             let sret_ptr = if let Some(dst) = destination {
                                 self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?.0
                             } else {
@@ -267,7 +266,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_struct_gep(vty, payload_ptr, 0, "opt.f0")
                             .map_err(b_err)?;
-                        if super::types::ty_uses_sret(c_ret_ty, self.hir) {
+                        if super::types::ty_uses_sret(c_ret_ty, self.mir) {
                             self.builder
                                 .build_call(
                                     call_fn,
@@ -356,7 +355,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(env_alloca, env_val).map_err(b_err)?;
 
-                        if super::types::ty_uses_sret(c_ret_ty, self.hir) {
+                        if super::types::ty_uses_sret(c_ret_ty, self.mir) {
                             let sret_ptr = if let Some(dst) = destination {
                                 self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?.0
                             } else {
@@ -407,10 +406,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 inner_ty,
                 option_enum_id,
             } => {
-                let cls = &self.hir.closures[*closure_id];
+                let cls = &self.mir.closures[*closure_id];
                 let call_fn = self.resolve_mv_helper(cls.call_fn_id);
                 let c_ret_ty = &cls.ret_ty;
-                let is_inout = self.hir.functions[cls.call_fn_id].params[1].conv == ParamConv::Inout;
+                let is_inout = self.mir.functions[cls.call_fn_id].params[1].conv == ParamConv::Inout;
                 let data_ptr = self
                     .lower_mir_operand(addr, mir, mir_locals, borrow_ptr_slots, fn_val)?
                     .into_pointer_value();
@@ -464,7 +463,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .builder
                         .build_struct_gep(vty, payload_ptr, 0, "opt.f0")
                         .map_err(b_err)?;
-                    if super::types::ty_uses_sret(c_ret_ty, self.hir) {
+                    if super::types::ty_uses_sret(c_ret_ty, self.mir) {
                         self.builder
                             .build_call(call_fn, &[fptr.into(), env_alloca.into(), arg1], "")
                             .map_err(b_err)?;
@@ -520,7 +519,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .map_err(b_err)?
                                 .into()
                         };
-                    if super::types::ty_uses_sret(c_ret_ty, self.hir) {
+                    if super::types::ty_uses_sret(c_ret_ty, self.mir) {
                         let sret_ptr = if let Some(dst) = destination {
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?.0
                         } else {
@@ -567,7 +566,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             } => {
                 let ptr_t = self.ctx.ptr_type(AddressSpace::default());
                 let i64_t = self.ctx.i64_type();
-                let cls = &self.hir.closures[*closure_id];
+                let cls = &self.mir.closures[*closure_id];
                 let env_ty = Ty::Struct(cls.env_struct_id);
                 let env_size = self.ty_size_i64(&env_ty);
                 let env_align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
@@ -675,7 +674,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 env,
             } => {
                 let i64_t = self.ctx.i64_type();
-                let cls = &self.hir.closures[*closure_id];
+                let cls = &self.mir.closures[*closure_id];
                 let env_ty = Ty::Struct(cls.env_struct_id);
                 let env_size = self.ty_size_i64(&env_ty);
                 let env_align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
@@ -731,7 +730,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let ptr_t = self.ctx.ptr_type(AddressSpace::default());
                 let i64_t = self.ctx.i64_type();
                 let void_t = self.ctx.void_type();
-                let cls = &self.hir.closures[*closure_id];
+                let cls = &self.mir.closures[*closure_id];
                 let env_ty = Ty::Struct(cls.env_struct_id);
                 let env_size = self.ty_size_i64(&env_ty);
                 let env_align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
@@ -771,7 +770,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     self.builder
                         .build_call(call_fn, &[arg.into()], "")
                         .map_err(b_err)?;
-                    if !cls.once && self.hir.ty_needs_drop(&env_ty) {
+                    if !cls.once && self.mir.ty_needs_drop(&env_ty) {
                         self.emit_drop_in_place(arg, &env_ty)?;
                     }
                     self.builder
@@ -893,10 +892,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(())
             }
             MirCallee::VectorFor {
-                vf_index,
                 start,
                 end,
                 width,
+                body,
                 ..
             } => {
                 let start_ty = mir_operand_ty(start).clone();
@@ -906,41 +905,21 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let end_v = self
                     .lower_mir_operand(end, mir, mir_locals, borrow_ptr_slots, fn_val)?
                     .into_int_value();
-                let (hir_var_local, vf_body) = find_vector_for_nth(&hir_fn.body, *vf_index)
-                    .ok_or_else(|| {
-                        CodegenError(format!("MIR VectorFor #{vf_index} not found in HIR"))
-                    })?;
-                // Map HIR locals -> MIR local pointers for `lower_vector_for_values`.
-                let mut hir_locals = vec![mir_locals[0]; hir_fn.locals.len()];
-                let mut hir_borrows = vec![false; hir_fn.locals.len()];
-                let mut is_param = vec![false; hir_fn.locals.len()];
-                for (i, p) in hir_fn.params.iter().enumerate() {
-                    is_param[p.local_id] = true;
-                    let mid = mir.params[i].0 as usize;
-                    hir_locals[p.local_id] = mir_locals[mid];
-                    hir_borrows[p.local_id] = borrow_ptr_slots[mid];
-                }
-                let mut next_mid = 1 + mir.params.len();
-                for hid in 0..hir_fn.locals.len() {
-                    if is_param[hid] {
-                        continue;
-                    }
-                    hir_locals[hid] = mir_locals[next_mid];
-                    hir_borrows[hid] = borrow_ptr_slots[next_mid];
-                    next_mid += 1;
-                }
-                let hir_local_tys: Vec<Ty> =
-                    hir_fn.locals.iter().map(|l| l.ty.clone()).collect();
+                self.vector_locals = &body.locals;
+                let slots = body.locals.iter().map(|(l, _)| l.0 as usize);
+                let ptrs = slots.clone().map(|l| mir_locals[l]).collect();
+                let borrows = slots.map(|l| borrow_ptr_slots[l]).collect();
+                let tys = body.locals.iter().map(|(_, ty)| ty.clone()).collect();
                 let vec_end = self.lower_vector_for_values(
-                    hir_var_local,
+                    body.var,
                     start_v,
                     end_v,
                     &start_ty,
                     *width,
-                    vf_body,
-                    hir_locals,
-                    hir_local_tys,
-                    hir_borrows,
+                    &body.block,
+                    ptrs,
+                    tys,
+                    borrows,
                 )?;
                 if let Some(dst) = destination {
                     let (dst_ptr, _) =

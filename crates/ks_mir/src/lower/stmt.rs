@@ -454,7 +454,6 @@ impl<'a> MirBuilder<'a> {
                         );
 
                         let loop_base_env = self.bounds_env.clone();
-                        let saved_vf = self.vf_counter;
 
                         // Fast path: all guarded accesses across the entire nest drop bounds checks.
                         self.cur_bb = fast_bb;
@@ -478,7 +477,6 @@ impl<'a> MirBuilder<'a> {
 
                         // Slow path: original checked nest preserves exact trap point on guard failure.
                         self.cur_bb = slow_bb;
-                        self.vf_counter = saved_vf;
                         self.bounds_env = loop_base_env;
                         self.emit_for_loop(
                             var_id,

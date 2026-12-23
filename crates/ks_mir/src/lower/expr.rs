@@ -960,8 +960,6 @@ impl<'a> MirBuilder<'a> {
                 width,
                 body,
             } => {
-                let vf_index = self.vf_counter;
-                self.vf_counter += 1;
                 let Some(start_op) = self.lower_expr(start)? else {
                     return Ok(None);
                 };
@@ -972,13 +970,20 @@ impl<'a> MirBuilder<'a> {
                 // The scalar tail loop reads it again.
                 let end_op = self.hold(end_op, end, true, false);
                 let var_mid = self.mir_local(*var_local);
+                let hir_locals = &self.hir.functions[self.fn_id].locals;
+                let locals = self.hir_to_mir_local.iter().copied();
+                let locals = locals.zip(hir_locals.iter().map(|l| l.ty.clone())).collect();
                 let Some(vec_end_op) = self.emit_special_call(
                     MirCallee::VectorFor {
-                        vf_index,
                         var_local: var_mid,
                         start: start_op,
                         end: end_op.clone(),
                         width: *width,
+                        body: Box::new(VectorBody {
+                            var: *var_local,
+                            block: body.clone(),
+                            locals,
+                        }),
                     },
                     Vec::new(),
                     &start.ty,

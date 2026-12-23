@@ -471,16 +471,22 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.infer_type_args(impl_mod, &m.def.generics, known, &m.def.params, &m.def.ret_ty, args, expected)?;
             type_args_in_order(&m.def.generics, &inferred, method, &format!("{tname}.{method}"), span)?
         };
-        let Some((fid, false)) = self.mono.instantiate_inherent_method(
-            self.mod_id,
-            &tk,
-            &target_ty,
-            target_args,
-            method,
-            method_args,
-            span,
-        )?
-        else {
+        let mut runtime_args = args.to_vec();
+        let inst = if super::items::fn_has_comptime_param(&m.def) {
+            let mut subst = HashMap::from([("Self".to_string(), target_ty.clone())]);
+            subst.extend(imp.generics.iter().map(|g| g.name.clone()).zip(target_args.iter().cloned()));
+            subst.extend(m.def.generics.iter().map(|g| g.name.clone()).zip(method_args.iter().cloned()));
+            let (vals, rest) = self.method_comptime_args(impl_mod, &m.def, 0, args, &mut subst, span)?;
+            runtime_args = rest;
+            self.mono.instantiate_inherent_method_with_overrides(
+                self.mod_id, &tk, &target_ty, target_args, method, method_args, vals, span,
+            )?
+        } else {
+            self.mono.instantiate_inherent_method(
+                self.mod_id, &tk, &target_ty, target_args, method, method_args, span,
+            )?
+        };
+        let Some((fid, false)) = inst else {
             return Ok(None);
         };
         let sig = &self.mono.fn_sigs[fid];
@@ -491,7 +497,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             HirCallee::Fn(fid),
             &params,
             ret,
-            args,
+            &runtime_args,
             span,
         )?))
     }

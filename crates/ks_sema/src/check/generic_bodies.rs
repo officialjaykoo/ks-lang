@@ -104,8 +104,8 @@ struct GenericBody {
 
 enum BodyKind {
     Fn { name: String, args: Vec<Arg>, comptime: Vec<(String, Ty)> },
-    /// Method `method` of impl `item` of the module.
-    Method { item: usize, method: usize, outer: Vec<Arg>, args: Vec<Arg> },
+    /// Method `method` of impl `item` of the module. `comptime` has the values by parameter index.
+    Method { item: usize, method: usize, outer: Vec<Arg>, args: Vec<Arg>, comptime: Vec<(usize, Ty)> },
     /// A default method of a trait, for a `Self` with only that trait.
     Default { trait_key: (usize, String), method: String, this: Arg, args: Vec<Arg> },
 }
@@ -184,10 +184,7 @@ impl Builder<'_, '_> {
             return Ok(());
         }
         if fn_has_comptime_param(f) && fn_has_fn_param(f) {
-            let mut e = super::err(format!("`{}` cannot be called: no function takes both `comptime` and `fn(..)` parameters", f.name), f.span);
-            e.code = "E0009";
-            e.hint = Some("write the comptime value as a type parameter, as in `[comptime N: usize]`".into());
-            return Err(e);
+            return Err(comptime_and_fn_params(f));
         }
         let Some(mut choices) = self.choices(mod_id, &f.generics, used.as_deref())? else {
             return Ok(());
@@ -223,13 +220,17 @@ impl Builder<'_, '_> {
         };
         for (method, m) in imp.methods.iter().enumerate() {
             let def = &m.def;
+            if fn_has_comptime_param(def) && fn_has_fn_param(def) {
+                return Err(comptime_and_fn_params(def));
+            }
             // A trait method with an `fn` parameter cannot be called at all.
-            if fn_has_comptime_param(def) || (imp.trait_name.is_some() && fn_has_fn_param(def)) {
+            if imp.trait_name.is_some() && fn_has_fn_param(def) {
                 continue;
             }
             let base = self.mono.mod_prefixed_name(mod_id, target.display_name());
             let used_method = self.used_args(mod_id, &format!("{base}__{}", def.name));
-            let is_comptime = imp.generics.iter().chain(&def.generics).any(|g| g.is_comptime);
+            let is_comptime = fn_has_comptime_param(def)
+                || imp.generics.iter().chain(&def.generics).any(|g| g.is_comptime);
             let generic = has_type_param(&imp.generics) || has_type_param(&def.generics);
             if !generic && (!is_comptime || used_method.is_some()) {
                 continue;
@@ -242,10 +243,26 @@ impl Builder<'_, '_> {
                 continue;
             };
             choices.extend(own);
+            let params: Vec<(usize, &Param)> =
+                def.params.iter().enumerate().filter(|(_, p)| p.conv == ParamConv::Comptime).collect();
+            let values = params.iter().enumerate().map(|(i, (_, p))| {
+                let known = used_method.and_then(|u| u.get(def.generics.len() + i));
+                self.values(mod_id, known, Some(&p.ty))
+            });
+            let Some(values) = values.collect::<Option<Vec<_>>>() else {
+                continue;
+            };
+            choices.extend(values);
             for group in combine(&choices) {
                 let kind = |mut outer: Vec<Arg>| {
-                    let args = outer.split_off(imp.generics.len());
-                    BodyKind::Method { item, method, outer, args }
+                    let mut args = outer.split_off(imp.generics.len());
+                    let values = args.split_off(def.generics.len());
+                    let known = |((i, _), v): (&(usize, &Param), Arg)| match v {
+                        Arg::Known(v) => Some((*i, v)),
+                        Arg::StandIn(..) => None,
+                    };
+                    let comptime = params.iter().zip(values).filter_map(known).collect();
+                    BodyKind::Method { item, method, outer, args, comptime }
                 };
                 self.add_body(mod_id, group.into_iter().map(kind).collect(), def.span, &[&imp.generics, &def.generics]);
             }
@@ -263,7 +280,7 @@ impl Builder<'_, '_> {
             span: t.span,
         };
         for m in t.methods.iter().filter(|m| m.default_body.is_some()) {
-            if m.params.iter().any(|p| p.conv == ParamConv::Comptime || matches!(p.ty.kind, TypeExprKind::Fn { .. })) {
+            if m.params.iter().any(|p| matches!(p.ty.kind, TypeExprKind::Fn { .. })) {
                 continue;
             }
             let Some(choices) = self.choices(mod_id, &m.generics, None)? else {
@@ -348,6 +365,10 @@ impl Builder<'_, '_> {
             }
             Ty::U8 | Ty::U16 | Ty::U32 | Ty::U64 | Ty::U128 | Ty::Usize => {
                 NUMBERS.iter().map(|n| ComptimeVal::UInt { val: (*n).into(), ty: ty.clone() }).collect()
+            }
+            Ty::F32 | Ty::F64 => {
+                let number = |n: &u8| ComptimeVal::Float { bits: f64::from(*n).to_bits(), ty: ty.clone() };
+                NUMBERS.iter().map(number).collect()
             }
             Ty::Tuple(ts) => {
                 let parts = ts.iter().map(|t| self.samples(t)).collect::<Option<_>>()?;
@@ -476,6 +497,13 @@ impl Builder<'_, '_> {
         self.stubs.impls.push(StubImpl { trait_key, target, imp });
         Ok(())
     }
+}
+
+fn comptime_and_fn_params(f: &FnDef) -> SemaError {
+    let mut e = super::err(format!("`{}` cannot be called: no function takes both `comptime` and `fn(..)` parameters", f.name), f.span);
+    e.code = "E0009";
+    e.hint = Some("write the comptime value as a type parameter, as in `[comptime N: usize]`".into());
+    e
 }
 
 fn has_type_param(generics: &[GenericParam]) -> bool {
@@ -629,7 +657,7 @@ impl<'a> MonoContext<'a> {
                     self.instantiate_fn(mod_id, name, args, span)?;
                 }
             }
-            BodyKind::Method { item, method, outer, args } => {
+            BodyKind::Method { item, method, outer, args, comptime } => {
                 let ItemKind::Impl(imp) = &modules[mod_id - 1].ast.items[*item].kind else {
                     unreachable!("collected from an impl");
                 };
@@ -654,7 +682,11 @@ impl<'a> MonoContext<'a> {
                 }
                 let key = self.resolve_target_key(mod_id, imp.target_mod.as_deref(), &imp.target, span)?;
                 let target_args = self.target_type_args(&target);
-                if fn_has_fn_param(def) {
+                if !comptime.is_empty() {
+                    self.instantiate_inherent_method_with_overrides(
+                        mod_id, &key, &target, target_args, &def.name, args, comptime.clone(), span,
+                    )?;
+                } else if fn_has_fn_param(def) {
                     subst.insert("Self".into(), target.clone());
                     subst.extend(names_to_types(&def.generics, &args));
                     let callables = self.stub_callables(mod_id, &def.params, &subst)?;

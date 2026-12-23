@@ -82,7 +82,6 @@ version = "0.0.1"
 dependencies = [
  "inkwell",
  "ks_mir",
- "ks_sema",
  "ks_syntax",
  "llvm-sys",
 ]

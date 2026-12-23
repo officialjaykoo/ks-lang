@@ -26,7 +26,7 @@ fn extract_fn_ir<'a>(ir: &'a str, fn_name: &str) -> &'a str {
 fn emit_unopt_ir(tag: &str, src: &str) -> String {
     let ast = ks_syntax::parse(src).expect("parse ks source");
     let hir = ks_sema::check_module(&ast).expect("sema check");
-    ks_codegen::emit_unoptimized_ir(&hir, tag).expect("emit unoptimized IR")
+    ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), tag).expect("emit unoptimized IR")
 }
 
 fn compile_binary(tag: &str, src: &str) -> PathBuf {

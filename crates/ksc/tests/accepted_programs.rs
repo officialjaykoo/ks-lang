@@ -3786,3 +3786,197 @@ fn main() { let l = L(a: 1) }
 "##,
     );
 }
+
+#[test]
+fn a_method_takes_comptime_parameters() {
+    check_cases(
+        r##"
+=== good | 4 5 5 3,21 2.5 9,8 6
+type P { a: i64 }
+impl P {
+    fn f(self, comptime n: i64) -> i64 { self.a + n }
+    fn arr(self, k: i64, comptime n: usize) -> Array[i64, n] { Array.filled(self.a + k) }
+    fn make(comptime n: i64, x: i64) -> P { P(a: n * x) }
+    fn scale(self, comptime by: f64) -> f64 { self.a.to_f64() * by }
+    fn gen[T: Copy](self, x: T, comptime n: i64) -> (T, i64) { (x, n) }
+}
+type W[T] { v: T }
+impl[T: Copy] W[T] {
+    fn pair(self, comptime n: usize) -> Array[T, n] { Array.filled(self.v) }
+    fn of(v: T, comptime n: i64) -> (W[T], i64) { (W(v: v), n) }
+}
+fn main() {
+    let io = BlockingIo.new()
+    let p = P(a: 1)
+    io.println(f"{p.f(3)} {p.f(4)} {p.arr(2, 5usize).len()} {p.arr(2, 2usize)[1]}")
+    io.println(f"{P.make(3, 7).a} {p.scale(2.5)} {p.gen(true, 9).1}")
+    let w = W(v: 8)
+    io.println(f"{w.pair(3usize)[2]} {W.of(1.5, 6).1}")
+}
+=== runtime_value | E0029
+type P { a: i64 }
+impl P { fn f(self, comptime n: i64) -> i64 { self.a + n } }
+fn main() { let p = P(a: 1)
+ var k = 3
+ k += 1
+ let _ = p.f(k) }
+=== wrong_type | E0029
+type P { a: i64 }
+impl P { fn f(self, comptime n: i64) -> i64 { self.a + n } }
+fn main() { let p = P(a: 1)
+ let _ = p.f(true) }
+=== wrong_count | E0006
+type P { a: i64 }
+impl P { fn f(self, comptime n: i64) -> i64 { self.a + n } }
+fn main() { let p = P(a: 1)
+ let _ = p.f() }
+=== bad_body_without_a_use | E0006
+type P { a: i64 }
+impl P { fn f(self, comptime n: f64) -> i64 { self.b } }
+fn main() { }
+=== with_fn_parameter | E0009
+type P { a: i64 }
+impl P { fn f(self, comptime n: i64, g: fn(i64) -> i64) -> i64 { g(self.a + n) } }
+fn main() { }
+"##,
+    );
+}
+
+/// The `alias.scope` facts of two lists must not outlive the point where their buffers trade places.
+#[test]
+fn list_buffers_that_trade_places_are_read_right() {
+    check_cases(
+        r##"
+=== trade | 10,20,30,40,50,60
+type Two { cur: List[i64], next: List[i64] }
+fn exch(inout a: List[i64], inout b: List[i64]) -> i64 {
+    swap(&a, &b)
+    1
+}
+fn viaclosure(inout a: List[i64], inout b: List[i64]) -> i64 {
+    a[0] = 10
+    let f = fn[&a, &b]() { swap(&a, &b) }
+    f()
+    b[0]
+}
+fn viatuple(inout a: List[i64], inout b: List[i64]) -> i64 {
+    a[0] = 20
+    let t = (exch(&a, &b), 2)
+    b[0] + t.0 - 1
+}
+fn viaarray(inout a: List[i64], inout b: List[i64]) -> i64 {
+    a[0] = 30
+    let t = [exch(&a, &b), 2]
+    b[0] + t[0] - 1
+}
+fn flip(inout s: Two) { swap(&s.cur, &s.next) }
+fn viastruct(inout s: Two) -> i64 {
+    s.cur[0] = 40
+    flip(&s)
+    s.next[0]
+}
+fn set(inout a: List[i64], move c: List[i64]) { a = move c }
+fn viamove(inout a: List[i64], move c: List[i64]) -> i64 {
+    c[0] = 50
+    set(&a, move c)
+    a[0]
+}
+fn take(inout a: List[i64]) -> List[i64] {
+    var e = mk(0)
+    swap(&a, &e)
+    move e
+}
+fn viatake(inout a: List[i64], inout b: List[i64]) -> i64 {
+    a[0] = 60
+    let t = take(&a)
+    set(&b, move t)
+    b[0]
+}
+fn mk(v: i64) -> List[i64] {
+    var l = List[i64].new()
+    l.push(v)
+    l.push(v)
+    l
+}
+fn main() {
+    let io = BlockingIo.new()
+    var a = mk(1)
+    var b = mk(2)
+    io.println(f"{viaclosure(&a, &b)}")
+    io.println(f"{viatuple(&a, &b)}")
+    io.println(f"{viaarray(&a, &b)}")
+    var s = Two(cur: mk(3), next: mk(4))
+    io.println(f"{viastruct(&s)}")
+    io.println(f"{viamove(&a, mk(9))}")
+    io.println(f"{viatake(&a, &b)}")
+}
+=== lists_in_lists | 7008,2003
+fn mk(v: i64) -> List[i64] {
+    var l = List[i64].new()
+    l.push(v)
+    l.push(v)
+    l
+}
+fn nested(inout xs: List[List[i64]], inout ys: List[i64], move n: List[i64]) -> i64 {
+    let before = xs[0][0]
+    xs[0] = move n
+    let r = xs[0][0]
+    ys[0] = r
+    before * 1000 + r
+}
+fn lens(inout xs: List[List[i64]], inout ys: List[i64], move n: List[i64]) -> usize {
+    let before = xs[0].len()
+    xs[0] = move n
+    ys[0] = 4
+    before * 1000usize + xs[0].len()
+}
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[List[i64]].new()
+    xs.push(mk(7))
+    var ys = mk(1)
+    io.println(f"{nested(&xs, &ys, mk(8))}")
+    var z = mk(8)
+    z.push(3)
+    io.println(f"{lens(&xs, &ys, move z)}")
+}
+"##,
+    );
+}
+
+#[test]
+fn a_deferred_vector_loop_runs_at_every_exit() {
+    check_cases(
+        r##"
+=== defer | 1 0 1 0,2 100 2 100
+fn work(inout a: List[f64], inout b: List[f64], early: bool) -> i64 {
+    let n = a.len()
+    defer {
+        vector for i in 0usize..n {
+            a[i] = a[i] + 1.0
+        }
+    }
+    if early {
+        return 1
+    }
+    vector for i in 0usize..n {
+        b[i] = b[i] + 100.0
+    }
+    2
+}
+fn main() {
+    let io = BlockingIo.new()
+    var a = List[f64].new()
+    var b = List[f64].new()
+    for i in 0..9 {
+        a.push(0.0)
+        b.push(0.0)
+    }
+    let x = work(&a, &b, true)
+    io.println(f"{a[0]} {b[0]} {a[8]} {b[8]}")
+    let y = work(&a, &b, false)
+    io.println(f"{a[0]} {b[0]} {a[8]} {b[8]}")
+}
+"##,
+    );
+}

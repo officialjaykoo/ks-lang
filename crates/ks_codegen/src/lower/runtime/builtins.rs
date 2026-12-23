@@ -1,7 +1,7 @@
 use inkwell::values::{BasicValueEnum, IntValue};
 use inkwell::{FloatPredicate, IntPredicate};
 
-use ks_sema::{CastKind, Ty};
+use ks_mir::{CastKind, Ty};
 
 use crate::CodegenError;
 
@@ -475,7 +475,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let pay_ptr = self.builder.build_struct_gep(ety, res_slot, 1, "rf.epay").map_err(b_err)?;
         let evty = self.variant_types[res_eid][1];
         let efptr = self.builder.build_struct_gep(evty, pay_ptr, 0, "rf.ef").map_err(b_err)?;
-        let Ty::Enum(io_eid) = self.hir.enums[res_eid].variants[1].fields[0].1 else {
+        let Ty::Enum(io_eid) = self.mir.enums[res_eid].variants[1].fields[0].1 else {
             unreachable!()
         };
         let io_ety = self.enum_types[io_eid];

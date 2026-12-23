@@ -61,7 +61,7 @@ fn find_fn_by_prefix<'a>(ir: &'a str, prefix: &str) -> Option<(&'a str, &'a str)
 fn emit_unopt_ir(tag: &str, src: &str) -> String {
     let ast = ks_syntax::parse(src).expect("parse ks source");
     let hir = ks_sema::check_module(&ast).expect("sema check");
-    ks_codegen::emit_unoptimized_ir(&hir, tag).expect("emit unoptimized IR")
+    ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), tag).expect("emit unoptimized IR")
 }
 
 fn compile_binary(tag: &str, src: &str) -> PathBuf {
@@ -450,7 +450,7 @@ fn main() {
     //    above `for li in 0..bs` (covering `a_s`, `c_band`, and `b_s` across `li`/`k`/`j`),
     //    with zero `llvm.trap` in `for.fast` and checked fallback retained in `for.slow`.
     let unopt_ir =
-        ks_codegen::emit_unoptimized_ir(&hir, "bce_matmul_unopt").expect("emit unopt IR");
+        ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "bce_matmul_unopt").expect("emit unopt IR");
     let (unopt_name, unopt_kernel) = find_fn_by_prefix(&unopt_ir, "__par_kernel_")
         .unwrap_or_else(|| {
             panic!(
@@ -490,7 +490,7 @@ fn main() {
     // 2. Optimized O3 IR: assert vectorization inside the matmul kernel function itself
     //    (`__par_kernel_*`, or `__ks_par_chunk_*` if LLVM inlined the kernel into its
     //    non-reducing chunk trampoline — never anywhere in the module).
-    let ir = ks_codegen::emit_ir_with_avx2_override(&hir, "bce_matmul_vec", true)
+    let ir = ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "bce_matmul_vec", true)
         .expect("emit O3 IR for matmul kernel");
     let (opt_name, opt_kernel) = find_fn_by_prefix(&ir, "__par_kernel_")
         .or_else(|| find_fn_by_prefix(&ir, "__ks_par_chunk_"))
@@ -547,7 +547,7 @@ fn main() {
     // 1. Unoptimized IR: top-level innermost loop gets `lv.guard`, unchecked `for.fast`,
     //    and checked `for.slow`.
     let unopt_ir =
-        ks_codegen::emit_unoptimized_ir(&hir, "bce_axpy_unopt").expect("emit unopt IR");
+        ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "bce_axpy_unopt").expect("emit unopt IR");
     let fn_ir = extract_fn_ir(&unopt_ir, "matmul_row_axpy");
     assert!(
         fn_ir.contains("lv.guard") && fn_ir.contains("for.fast:") && fn_ir.contains("for.slow:"),
@@ -568,7 +568,7 @@ fn main() {
     );
 
     // 2. Optimized O3 IR: vectorizes inside `matmul_row_axpy` (or `__ks_main` / `main` if inlined).
-    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&hir, "bce_axpy_vec", true)
+    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "bce_axpy_vec", true)
         .expect("emit O3 IR");
     let (opt_name, opt_fn) = extract_fn_ir_opt(&opt_ir, "matmul_row_axpy")
         .map(|s| ("matmul_row_axpy", s))
@@ -800,7 +800,7 @@ fn main() {
 "#;
     let ast = ks_syntax::parse(src).expect("parse flush_before_trap kernel");
     let hir = ks_sema::check_module(&ast).expect("sema flush_before_trap kernel");
-    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&hir, "bce_flush_trap_attr", true)
+    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "bce_flush_trap_attr", true)
         .expect("emit O3 IR");
 
     let names = defined_fn_names(&opt_ir);

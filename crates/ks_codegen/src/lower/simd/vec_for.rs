@@ -6,9 +6,10 @@ use inkwell::values::{
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
-use ks_sema::{
-    Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirStmt, Ty,
+use ks_mir::vector_body::{
+    HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirStmt,
 };
+use ks_mir::{Builtin, Ty};
 use ks_syntax::{AssignOp, BinOp, UnaryOp};
 
 use crate::CodegenError;
@@ -19,9 +20,9 @@ struct VecCtx<'ctx> {
     width: u32,
     iv_local: usize,
     iv_scalar_ptr: PointerValue<'ctx>,
-    hir_locals: Vec<PointerValue<'ctx>>,
-    hir_local_tys: Vec<Ty>,
-    hir_borrows: Vec<bool>,
+    locals: Vec<PointerValue<'ctx>>,
+    local_tys: Vec<Ty>,
+    borrows: Vec<bool>,
     vec_locals: HashMap<usize, (PointerValue<'ctx>, VectorType<'ctx>, Ty)>,
     /// Inner locals proven to be uniform scalar `i64` counters (stored in a single GPR instead of `<W x i64>`).
     scalar_locals: HashMap<usize, PointerValue<'ctx>>,
@@ -40,9 +41,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         start_ty: &Ty,
         width: usize,
         body: &'a HirBlock,
-        hir_locals: Vec<PointerValue<'ctx>>,
-        hir_local_tys: Vec<Ty>,
-        hir_borrows: Vec<bool>,
+        locals: Vec<PointerValue<'ctx>>,
+        local_tys: Vec<Ty>,
+        borrows: Vec<bool>,
     ) -> Result<IntValue<'ctx>, CodegenError> {
         let w = width as u32;
         let i64_t = self.ctx.i64_type();
@@ -87,9 +88,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             width: w,
             iv_local: var_local,
             iv_scalar_ptr,
-            hir_locals,
-            hir_local_tys,
-            hir_borrows,
+            locals,
+            local_tys,
+            borrows,
             vec_locals: HashMap::new(),
             scalar_locals: HashMap::new(),
             cur_mask: None,
@@ -172,7 +173,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let HirStmt::Let { local_id, value } = stmt else {
                 continue;
             };
-            let ty = &vctx.hir_local_tys[*local_id];
+            let ty = &vctx.local_tys[*local_id];
             if !matches!(ty, Ty::I64 | Ty::Usize) {
                 continue;
             }
@@ -262,7 +263,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         for stmt in &block.stmts {
             match stmt {
                 HirStmt::Let { local_id, value } => {
-                    let ty = vctx.hir_local_tys[*local_id].clone();
+                    let ty = vctx.local_tys[*local_id].clone();
                     let vty = self.vec_type_for(&ty, vctx.width);
                     let ptr = self.build_entry_alloca(vty.into(), "vloc")?;
                     vctx.vec_locals.insert(*local_id, (ptr, vty, ty));
@@ -277,7 +278,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     end,
                     body,
                 } => {
-                    let ty = vctx.hir_local_tys[*var_local].clone();
+                    let ty = vctx.local_tys[*var_local].clone();
                     let vty = self.vec_type_for(&ty, vctx.width);
                     let ptr = self.build_entry_alloca(vty.into(), "vfor.inner")?;
                     vctx.vec_locals.insert(*var_local, (ptr, vty, ty));
@@ -1681,7 +1682,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_int_value();
                 (dp, sl)
             }
-            Ty::Struct(sid) if self.hir.is_list(*sid) => {
+            Ty::Struct(sid) if self.mir.is_list(*sid) => {
                 let list_ty = self.struct_types[*sid];
                 let ptr_t = self.ctx.ptr_type(AddressSpace::default());
                 let pf = self
@@ -1925,8 +1926,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if let Some(&sptr) = vctx.scalar_locals.get(id) {
                     return Ok(sptr);
                 }
-                let slot = vctx.hir_locals[*id];
-                if vctx.hir_borrows[*id] {
+                let slot = vctx.locals[*id];
+                if vctx.borrows[*id] {
                     Ok(self
                         .builder
                         .build_load(ptr_t, slot, "vf.bptr")
@@ -2010,7 +2011,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .into_int_value();
                         (dp, sl)
                     }
-                    Ty::Struct(sid) if self.hir.is_list(*sid) => {
+                    Ty::Struct(sid) if self.mir.is_list(*sid) => {
                         let list_ty = self.struct_types[*sid];
                         let pf = self
                             .builder
@@ -2235,13 +2236,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let mut llvm_args: Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> =
                     Vec::with_capacity(args.len());
                 for (i, a) in args.iter().enumerate() {
-                    let p = &self.hir.functions[*fid].params[i];
+                    let p = &self.mir.functions[*fid].params[i];
                     match a {
                         HirArg::Inout(pl) => {
                             llvm_args.push(self.lower_vec_uniform_place_ptr(pl, vctx)?.into());
                         }
                         HirArg::Value(ae) => {
-                            if !self.hir.functions[*fid].is_c_abi && p.ty.is_aggregate() {
+                            if !self.mir.functions[*fid].is_c_abi && p.ty.is_aggregate() {
                                 if let HirExprKind::Place(pl) = &ae.kind {
                                     llvm_args.push(self.lower_vec_uniform_place_ptr(pl, vctx)?.into());
                                 } else {

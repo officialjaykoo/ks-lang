@@ -340,7 +340,7 @@ fn main() {
     let ast = ks_syntax::parse(src).expect("parse futex mutex test");
     let hir = ks_sema::check_module(&ast).expect("sema futex mutex test");
     let unopt_ir =
-        ks_codegen::emit_unoptimized_ir(&hir, "futex_mutex_test").expect("emit unopt IR");
+        ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "futex_mutex_test").expect("emit unopt IR");
     assert!(
         unopt_ir.contains("cmpxchg ptr ") && unopt_ir.contains("i32 0, i32 1 acquire monotonic"),
         "expected inline cmpxchg 0->1 fast path in IR"
@@ -429,7 +429,7 @@ fn main() {
     let ast = ks_syntax::parse(src).expect("parse mutex align64 test");
     let hir = ks_sema::check_module(&ast).expect("sema mutex align64 test");
     let unopt_ir =
-        ks_codegen::emit_unoptimized_ir(&hir, "mutex_align64_test").expect("emit unopt IR");
+        ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "mutex_align64_test").expect("emit unopt IR");
     assert!(
         unopt_ir.contains("%Mutex__i64 = type { %UnsafeCell__u32, %UnsafeCell__i64, [48 x i8] }"),
         "expected Mutex[i64] to keep state and data together with tail padding to 64 B"

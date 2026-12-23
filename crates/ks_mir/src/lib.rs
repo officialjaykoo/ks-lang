@@ -1,6 +1,7 @@
 //! Mid-level CFG intermediate representation (`ks_mir`) for KS-Lang.
 //!
 //! Sits between `ks_sema` (`HirModule`) and `ks_codegen` (LLVM IR) with zero LLVM dependency.
+//! `ks_codegen` reads only the `MirModule`: it does not depend on `ks_sema`.
 
 pub mod ir;
 pub mod lower;
@@ -9,7 +10,21 @@ pub mod pretty;
 pub mod verify;
 
 pub use ir::*;
-pub use lower::{lower_fn, lower_module, MirLowerError};
+/// The types MIR shares with `ks_sema`, so that code generation depends on MIR alone.
+pub use ks_sema::{
+    Builtin, CastKind, HirClosure as MirClosure, HirEnum as MirEnum, HirExternFn as MirExternFn,
+    HirMultiversion as MirMultiversion, HirRefTy as MirRefTy, HirRefVal as MirRefVal,
+    HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, LangItem, MvTarget,
+    RcAccessKind, SimdOp, Ty, TyTables,
+};
+/// The source form of `VectorBody`.
+pub mod vector_body {
+    pub use ks_sema::{
+        HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirStmt,
+    };
+}
+pub use lower::{lower_and_verify, lower_fn, lower_module, MirLowerError};
+pub use passes::alias::list_elems_reach;
 pub use passes::bounds;
 pub use pretty::{format_mir_body, format_mir_module};
 pub use verify::{verify_body, verify_module, VerifyError};
@@ -18,12 +33,10 @@ pub use verify::{verify_body, verify_module, VerifyError};
 mod tests {
     use super::*;
 
-    fn lower_src(src: &str) -> (ks_sema::HirModule, MirModule) {
+    fn lower_src(src: &str) -> MirModule {
         let ast = ks_syntax::parse(src).expect("parse");
         let hir = ks_sema::check_module(&ast).expect("sema check");
-        let mir = lower_module(&hir);
-        verify_module(&mir).expect("MIR verify");
-        (hir, mir)
+        lower_and_verify(&hir).expect("MIR verify")
     }
 
     #[test]
@@ -61,8 +74,8 @@ fn main() {
     let _ = loop_ctrl(20)
 }
 "#;
-        let (hir, mir) = lower_src(src);
-        let dumped = format_mir_module(&mir, &hir);
+        let mir = lower_src(src);
+        let dumped = format_mir_module(&mir);
         assert!(dumped.contains("fn sum_even("), "missing sum_even:\n{dumped}");
         assert!(dumped.contains("@fast_math"), "missing @fast_math:\n{dumped}");
         assert!(dumped.contains("fn loop_ctrl("), "missing loop_ctrl:\n{dumped}");
@@ -96,8 +109,64 @@ fn main() {
     let _ = check_val(5)
 }
 "#;
-        let (hir, mir) = lower_src(src);
-        let dumped = format_mir_module(&mir, &hir);
+        let mir = lower_src(src);
+        let dumped = format_mir_module(&mir);
         assert!(dumped.contains("[cold]"), "expected [cold] marker in MIR:\n{dumped}");
+    }
+
+    /// The parameter lists that MIR says are separate, by name.
+    fn separate_lists(src: &str, name: &str) -> Vec<String> {
+        let mir = lower_src(src);
+        let f = mir.functions.iter().find(|f| f.name == name).expect("function present");
+        let MirFnBody::Mir(body) = &f.body else {
+            panic!("`{name}` is not lowered");
+        };
+        let shown = |l: &ExclusiveList| {
+            let local = body.locals[l.root.local.0 as usize].name.clone().unwrap_or_default();
+            match l.root.part {
+                ListPart::Whole => local,
+                ListPart::Field(i) | ListPart::SoaField(i) => format!("{local}.{i}"),
+            }
+        };
+        body.exclusive_lists.iter().map(shown).collect()
+    }
+
+    #[test]
+    fn lists_are_separate_until_their_buffers_can_trade_places() {
+        let src = r#"
+type Two { cur: List[i64], next: List[i64] }
+fn mk() -> List[i64] { List[i64].new() }
+fn trade(inout a: List[i64], inout b: List[i64]) -> i64 { swap(&a, &b)
+    1 }
+fn flip(inout s: Two) { swap(&s.cur, &s.next) }
+fn set(inout a: List[i64], move c: List[i64]) { a = move c }
+fn grow(inout a: List[i64], inout b: List[i64], c: List[i64]) { a.push(b[0] + c[0]) }
+fn by_type(inout a: List[i64], inout b: List[f64]) { let t = (both(&a, &b), 1) }
+fn both(inout a: List[i64], inout b: List[f64]) -> i64 { 1 }
+fn in_tuple(inout a: List[i64], inout b: List[i64], c: List[i64]) { let t = (trade(&a, &b), 1) }
+fn in_closure(inout a: List[i64], inout b: List[i64]) {
+    let f = fn[&a, &b]() { swap(&a, &b) }
+    f()
+}
+fn fields(inout s: Two) { s.cur[0] = s.next[0] }
+fn whole(inout s: Two) { flip(&s) }
+fn through(inout s: Two) { whole(&s) }
+fn reads(inout s: Two, n: i64) {
+    s.cur[0] = s.next[0]
+    s.next = mk()
+    if n > 0 { reads(&s, n - 1) }
+}
+fn passes(inout s: Two) { reads(&s, 3) }
+fn moved(inout a: List[i64], move c: List[i64]) { set(&a, move c) }
+fn main() {}
+"#;
+        let empty: [&str; 0] = [];
+        assert_eq!(separate_lists(src, "grow"), ["a", "b", "c"]);
+        assert_eq!(separate_lists(src, "by_type"), ["a", "b"]);
+        assert_eq!(separate_lists(src, "fields"), ["s.0", "s.1"]);
+        assert_eq!(separate_lists(src, "passes"), ["s.0", "s.1"]);
+        for name in ["trade", "in_tuple", "in_closure", "whole", "through", "moved"] {
+            assert_eq!(separate_lists(src, name), empty, "in `{name}`");
+        }
     }
 }

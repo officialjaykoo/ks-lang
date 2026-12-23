@@ -10,12 +10,12 @@ use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 use ks_mir::{MirBody, MirConst, Operand, StatementKind, TerminatorKind, RETURN_PLACE};
-use ks_sema::{HirFn, Ty};
+use ks_mir::{MirFn, Ty};
 use ks_syntax::ParamConv;
 
 use crate::CodegenError;
 
-use super::{b_err, types, AliasRoot, BuiltinArgs, EvalArg, Lowerer};
+use super::{b_err, types, BuiltinArgs, EvalArg, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Lowers a single verified `MirBody` (Chunk 1+2: scalars, control flow, direct/builtin calls,
@@ -23,48 +23,46 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// into LLVM IR inside `fn_val`.
     pub(in crate::lower) fn lower_mir_fn(
         &mut self,
-        hir_fn: &'a HirFn,
-        mir: &MirBody,
+        mir_fn: &'a MirFn,
+        mir: &'a MirBody,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), CodegenError> {
-        self.lower_mir_fn_with_opts(hir_fn, mir, fn_val, None, false)
+        self.lower_mir_fn_with_opts(mir_fn, mir, fn_val, None, false)
     }
 
     pub(in crate::lower) fn lower_mir_fn_with_opts(
         &mut self,
-        hir_fn: &'a HirFn,
-        mir: &MirBody,
+        mir_fn: &'a MirFn,
+        mir: &'a MirBody,
         fn_val: FunctionValue<'ctx>,
         name_override: Option<&str>,
         indirect_vec: bool,
     ) -> Result<(), CodegenError> {
-        self.code_fn = Some(hir_fn);
-        self.code_at.set(hir_fn.span);
+        self.code_fn = Some(mir_fn);
+        self.code_at.set(mir_fn.span);
         let entry = self.ctx.append_basic_block(fn_val, "entry");
         self.builder.position_at_end(entry);
         let llvm_name = if let Some(ov) = name_override {
             ov
-        } else if let Some(ref exp) = hir_fn.export_name {
+        } else if let Some(ref exp) = mir_fn.export_name {
             exp.as_str()
-        } else if hir_fn.name == "main" {
+        } else if mir_fn.name == "main" {
             "__ks_main"
         } else {
-            hir_fn.name.as_str()
+            mir_fn.name.as_str()
         };
         if let Some(ref mut dbg) = self.debug {
-            let entry_loc = dbg.begin_function(self.ctx, hir_fn, llvm_name, fn_val);
+            let entry_loc = dbg.begin_function(self.ctx, mir_fn, llvm_name, fn_val);
             self.builder.set_current_debug_location(entry_loc);
         }
 
-        self.in_relaxed = mir.relaxed;
-        self.list_param_alias_md.clear();
-        self.all_list_elem_scopes_md = None;
-        self.populate_list_param_alias_md(hir_fn, llvm_name);
+        self.in_relaxed = mir_fn.relaxed;
+        self.populate_list_param_alias_md(mir, llvm_name);
 
-        let has_sret = super::types::fn_uses_sret(hir_fn, self.hir)
-            || (indirect_vec && super::simd::is_simd_or_mask(&hir_fn.ret_ty));
+        let has_sret = super::types::fn_uses_sret(mir_fn, self.mir)
+            || (indirect_vec && super::simd::is_simd_or_mask(&mir_fn.ret_ty));
         let has_reg_agg_ret =
-            !has_sret && !hir_fn.is_c_abi && hir_fn.export_name.is_none() && hir_fn.ret_ty.is_aggregate();
+            !has_sret && !mir_fn.is_c_abi && mir_fn.export_name.is_none() && mir_fn.ret_ty.is_aggregate();
         let p_off = u32::from(has_sret);
 
         // Map parameter local index -> LLVM param index.
@@ -86,7 +84,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             } else if let Some(&pidx) = param_index_by_local.get(&id) {
                 borrow_ptr_slots.push(false);
                 let param_val = fn_val.get_nth_param(pidx).unwrap();
-                if !mir.is_c_abi
+                if !mir_fn.is_c_abi
                     && (matches!(decl.conv, Some(ParamConv::Inout))
                         || decl.ty.is_aggregate()
                         || (indirect_vec && super::simd::is_simd_or_mask(&decl.ty)))
@@ -135,12 +133,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let name = decl.name.as_deref().unwrap_or("arg");
                 dbg.declare_param(
                     self.ctx,
-                    self.hir,
+                    self.mir,
                     fn_val,
                     name,
                     (i + 1) as u32,
                     &decl.ty,
-                    hir_fn.span,
+                    mir_fn.span,
                     mir_locals[pid.0 as usize],
                     entry,
                 );
@@ -157,7 +155,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 {
                     dbg.declare_local(
                         self.ctx,
-                        self.hir,
+                        self.mir,
                         fn_val,
                         name,
                         &decl.ty,
@@ -222,7 +220,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             if !unchecked {
                                 self.emit_mir_soa_bounds_check(list_ptr, idx_val, list_sid, elem_sid, fn_val)?;
                             }
-                            let nfields = self.hir.structs[elem_sid].fields.len();
+                            let nfields = self.mir.structs[elem_sid].fields.len();
                             for fi in 0..nfields {
                                 let fptr = self.lower_soa_field_ptr(
                                     list_ptr,
@@ -416,7 +414,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     let prev = self.in_relaxed;
                     self.in_relaxed = *relaxed;
                     self.lower_mir_call(
-                        hir_fn,
                         callee,
                         args,
                         destination.as_ref(),
@@ -430,7 +427,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     self.in_relaxed = prev;
                 }
                 TerminatorKind::Drop { place, target } => {
-                    if self.hir.ty_needs_drop(&place.ty) {
+                    if self.mir.ty_needs_drop(&place.ty) {
                         let (ptr, _) = self.mir_place_ptr(
                             place,
                             mir,
@@ -497,90 +494,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.module
             .add_function(name, ret_ty.fn_type(&[i64_t.into(), i64_t.into()], false), None)
     }
-}
-
-fn find_vector_for_nth<'a>(
-    block: &'a ks_sema::HirBlock,
-    target: usize,
-) -> Option<(usize, &'a ks_sema::HirBlock)> {
-    fn walk_block<'a>(
-        block: &'a ks_sema::HirBlock,
-        cur: &mut usize,
-        target: usize,
-    ) -> Option<(usize, &'a ks_sema::HirBlock)> {
-        for stmt in &block.stmts {
-            match stmt {
-                ks_sema::HirStmt::Let { value, .. }
-                | ks_sema::HirStmt::Assign { value, .. }
-                | ks_sema::HirStmt::Expr(value) => {
-                    if let Some(found) = walk_expr(value, cur, target) {
-                        return Some(found);
-                    }
-                }
-                ks_sema::HirStmt::For { start, end, body, .. } => {
-                    if let Some(found) = walk_expr(start, cur, target)
-                        .or_else(|| walk_expr(end, cur, target))
-                        .or_else(|| walk_block(body, cur, target))
-                    {
-                        return Some(found);
-                    }
-                }
-                ks_sema::HirStmt::While { cond, body } => {
-                    if let Some(found) = walk_expr(cond, cur, target)
-                        .or_else(|| walk_block(body, cur, target))
-                    {
-                        return Some(found);
-                    }
-                }
-                ks_sema::HirStmt::Loop { body, .. }
-                | ks_sema::HirStmt::Defer(body)
-                | ks_sema::HirStmt::ErrDefer(body) => {
-                    if let Some(found) = walk_block(body, cur, target) {
-                        return Some(found);
-                    }
-                }
-                ks_sema::HirStmt::BindBorrow { .. } | ks_sema::HirStmt::Hold { .. } => {}
-            }
-        }
-        block.tail.as_deref().and_then(|e| walk_expr(e, cur, target))
-    }
-    fn walk_expr<'a>(
-        expr: &'a ks_sema::HirExpr,
-        cur: &mut usize,
-        target: usize,
-    ) -> Option<(usize, &'a ks_sema::HirBlock)> {
-        match &expr.kind {
-            ks_sema::HirExprKind::VectorFor { var_local, body, .. } => {
-                if *cur == target {
-                    return Some((*var_local, body));
-                }
-                *cur += 1;
-                None
-            }
-            ks_sema::HirExprKind::Block(b) | ks_sema::HirExprKind::Relaxed(b) => {
-                walk_block(b, cur, target)
-            }
-            ks_sema::HirExprKind::If { cond, then_block, else_branch } => {
-                walk_expr(cond, cur, target)
-                    .or_else(|| walk_block(then_block, cur, target))
-                    .or_else(|| else_branch.as_deref().and_then(|e| walk_expr(e, cur, target)))
-            }
-            ks_sema::HirExprKind::Match { scrutinee, arms } => {
-                if let Some(found) = walk_expr(scrutinee, cur, target) {
-                    return Some(found);
-                }
-                for a in arms {
-                    if let Some(found) = walk_expr(&a.body, cur, target) {
-                        return Some(found);
-                    }
-                }
-                None
-            }
-            _ => None,
-        }
-    }
-    let mut cur = 0;
-    walk_block(block, &mut cur, target)
 }
 
 fn mir_operand_ty(op: &Operand) -> &Ty {

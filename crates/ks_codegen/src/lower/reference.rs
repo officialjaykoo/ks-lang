@@ -5,7 +5,7 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
-use ks_sema::{HirRefTy, HirRefVal, HirReferenceCheck, Ty};
+use ks_mir::{MirRefTy, MirRefVal, MirReferenceCheck, Ty};
 use ks_syntax::ParamConv;
 
 use crate::CodegenError;
@@ -24,103 +24,103 @@ pub fn target_vector_width(ty: &Ty) -> usize {
     }
 }
 
-fn scalar_corpus(ty: &Ty) -> Vec<HirRefVal> {
+fn scalar_corpus(ty: &Ty) -> Vec<MirRefVal> {
     match ty {
         Ty::I8 => vec![
-            HirRefVal::Int(0),
-            HirRefVal::Int(1),
-            HirRefVal::Int(-1),
-            HirRefVal::Int(i8::MIN as i128),
-            HirRefVal::Int(i8::MAX as i128),
+            MirRefVal::Int(0),
+            MirRefVal::Int(1),
+            MirRefVal::Int(-1),
+            MirRefVal::Int(i8::MIN as i128),
+            MirRefVal::Int(i8::MAX as i128),
         ],
         Ty::I16 => vec![
-            HirRefVal::Int(0),
-            HirRefVal::Int(1),
-            HirRefVal::Int(-1),
-            HirRefVal::Int(i16::MIN as i128),
-            HirRefVal::Int(i16::MAX as i128),
+            MirRefVal::Int(0),
+            MirRefVal::Int(1),
+            MirRefVal::Int(-1),
+            MirRefVal::Int(i16::MIN as i128),
+            MirRefVal::Int(i16::MAX as i128),
         ],
         Ty::I32 => vec![
-            HirRefVal::Int(0),
-            HirRefVal::Int(1),
-            HirRefVal::Int(-1),
-            HirRefVal::Int(i32::MIN as i128),
-            HirRefVal::Int(i32::MAX as i128),
+            MirRefVal::Int(0),
+            MirRefVal::Int(1),
+            MirRefVal::Int(-1),
+            MirRefVal::Int(i32::MIN as i128),
+            MirRefVal::Int(i32::MAX as i128),
         ],
         Ty::I64 | Ty::Isize => vec![
-            HirRefVal::Int(0),
-            HirRefVal::Int(1),
-            HirRefVal::Int(-1),
-            HirRefVal::Int(i64::MIN as i128),
-            HirRefVal::Int(i64::MAX as i128),
+            MirRefVal::Int(0),
+            MirRefVal::Int(1),
+            MirRefVal::Int(-1),
+            MirRefVal::Int(i64::MIN as i128),
+            MirRefVal::Int(i64::MAX as i128),
         ],
         Ty::I128 => vec![
-            HirRefVal::Int(0),
-            HirRefVal::Int(1),
-            HirRefVal::Int(-1),
-            HirRefVal::Int(i128::MIN),
-            HirRefVal::Int(i128::MAX),
+            MirRefVal::Int(0),
+            MirRefVal::Int(1),
+            MirRefVal::Int(-1),
+            MirRefVal::Int(i128::MIN),
+            MirRefVal::Int(i128::MAX),
         ],
         Ty::U8 => vec![
-            HirRefVal::UInt(0),
-            HirRefVal::UInt(1),
-            HirRefVal::UInt(u8::MAX as u128),
+            MirRefVal::UInt(0),
+            MirRefVal::UInt(1),
+            MirRefVal::UInt(u8::MAX as u128),
         ],
         Ty::U16 => vec![
-            HirRefVal::UInt(0),
-            HirRefVal::UInt(1),
-            HirRefVal::UInt(u16::MAX as u128),
+            MirRefVal::UInt(0),
+            MirRefVal::UInt(1),
+            MirRefVal::UInt(u16::MAX as u128),
         ],
         Ty::U32 => vec![
-            HirRefVal::UInt(0),
-            HirRefVal::UInt(1),
-            HirRefVal::UInt(u32::MAX as u128),
+            MirRefVal::UInt(0),
+            MirRefVal::UInt(1),
+            MirRefVal::UInt(u32::MAX as u128),
         ],
         Ty::U64 | Ty::Usize => vec![
-            HirRefVal::UInt(0),
-            HirRefVal::UInt(1),
-            HirRefVal::UInt(u64::MAX as u128),
+            MirRefVal::UInt(0),
+            MirRefVal::UInt(1),
+            MirRefVal::UInt(u64::MAX as u128),
         ],
         Ty::U128 => vec![
-            HirRefVal::UInt(0),
-            HirRefVal::UInt(1),
-            HirRefVal::UInt(u128::MAX),
+            MirRefVal::UInt(0),
+            MirRefVal::UInt(1),
+            MirRefVal::UInt(u128::MAX),
         ],
         Ty::F32 => vec![
-            HirRefVal::F32Bits(0.0f32.to_bits()),
-            HirRefVal::F32Bits((-0.0f32).to_bits()),
-            HirRefVal::F32Bits(1.0f32.to_bits()),
-            HirRefVal::F32Bits(f32::NAN.to_bits()),
-            HirRefVal::F32Bits(f32::INFINITY.to_bits()),
-            HirRefVal::F32Bits(f32::NEG_INFINITY.to_bits()),
-            HirRefVal::F32Bits(1u32), // smallest positive f32 subnormal
+            MirRefVal::F32Bits(0.0f32.to_bits()),
+            MirRefVal::F32Bits((-0.0f32).to_bits()),
+            MirRefVal::F32Bits(1.0f32.to_bits()),
+            MirRefVal::F32Bits(f32::NAN.to_bits()),
+            MirRefVal::F32Bits(f32::INFINITY.to_bits()),
+            MirRefVal::F32Bits(f32::NEG_INFINITY.to_bits()),
+            MirRefVal::F32Bits(1u32), // smallest positive f32 subnormal
         ],
         Ty::F64 => vec![
-            HirRefVal::F64Bits(0.0f64.to_bits()),
-            HirRefVal::F64Bits((-0.0f64).to_bits()),
-            HirRefVal::F64Bits(1.0f64.to_bits()),
-            HirRefVal::F64Bits(f64::NAN.to_bits()),
-            HirRefVal::F64Bits(f64::INFINITY.to_bits()),
-            HirRefVal::F64Bits(f64::NEG_INFINITY.to_bits()),
-            HirRefVal::F64Bits(1u64), // smallest positive f64 subnormal
+            MirRefVal::F64Bits(0.0f64.to_bits()),
+            MirRefVal::F64Bits((-0.0f64).to_bits()),
+            MirRefVal::F64Bits(1.0f64.to_bits()),
+            MirRefVal::F64Bits(f64::NAN.to_bits()),
+            MirRefVal::F64Bits(f64::INFINITY.to_bits()),
+            MirRefVal::F64Bits(f64::NEG_INFINITY.to_bits()),
+            MirRefVal::F64Bits(1u64), // smallest positive f64 subnormal
         ],
         _ => Vec::new(),
     }
 }
 
-fn finite_float_corpus(ty: &Ty) -> Vec<HirRefVal> {
+fn finite_float_corpus(ty: &Ty) -> Vec<MirRefVal> {
     match ty {
         Ty::F32 => vec![
-            HirRefVal::F32Bits(0.0f32.to_bits()),
-            HirRefVal::F32Bits((-0.0f32).to_bits()),
-            HirRefVal::F32Bits(1.0f32.to_bits()),
-            HirRefVal::F32Bits(1u32),
+            MirRefVal::F32Bits(0.0f32.to_bits()),
+            MirRefVal::F32Bits((-0.0f32).to_bits()),
+            MirRefVal::F32Bits(1.0f32.to_bits()),
+            MirRefVal::F32Bits(1u32),
         ],
         Ty::F64 => vec![
-            HirRefVal::F64Bits(0.0f64.to_bits()),
-            HirRefVal::F64Bits((-0.0f64).to_bits()),
-            HirRefVal::F64Bits(1.0f64.to_bits()),
-            HirRefVal::F64Bits(1u64),
+            MirRefVal::F64Bits(0.0f64.to_bits()),
+            MirRefVal::F64Bits((-0.0f64).to_bits()),
+            MirRefVal::F64Bits(1.0f64.to_bits()),
+            MirRefVal::F64Bits(1u64),
         ],
         _ => scalar_corpus(ty),
     }
@@ -135,10 +135,10 @@ fn seq_lengths(elem: &Ty) -> Vec<usize> {
     lens
 }
 
-fn param_candidates(rty: &HirRefTy) -> Vec<HirRefVal> {
+fn param_candidates(rty: &MirRefTy) -> Vec<MirRefVal> {
     match rty {
-        HirRefTy::Scalar(ty) => scalar_corpus(ty),
-        HirRefTy::List { elem, .. } | HirRefTy::Slice { elem } => {
+        MirRefTy::Scalar(ty) => scalar_corpus(ty),
+        MirRefTy::List { elem, .. } | MirRefTy::Slice { elem } => {
             let lens = seq_lengths(elem);
             let w = target_vector_width(elem);
             let mut out = Vec::new();
@@ -146,18 +146,18 @@ fn param_candidates(rty: &HirRefTy) -> Vec<HirRefVal> {
                 let finite = finite_float_corpus(elem);
                 for &len in &lens {
                     let elems = (0..len).map(|i| finite[i % finite.len()].clone()).collect();
-                    out.push(HirRefVal::Seq(elems));
+                    out.push(MirRefVal::Seq(elems));
                 }
                 let full = scalar_corpus(elem);
                 for &len in &[1usize, w, w + 1] {
                     let elems = (0..len).map(|i| full[i % full.len()].clone()).collect();
-                    out.push(HirRefVal::Seq(elems));
+                    out.push(MirRefVal::Seq(elems));
                 }
             } else {
                 let corpus = scalar_corpus(elem);
                 for &len in &lens {
                     let elems = (0..len).map(|i| corpus[i % corpus.len()].clone()).collect();
-                    out.push(HirRefVal::Seq(elems));
+                    out.push(MirRefVal::Seq(elems));
                 }
             }
             out
@@ -172,14 +172,14 @@ fn param_candidates(rty: &HirRefTy) -> Vec<HirRefVal> {
 ///   (ensuring equal-length multi-slice/list pairs at every length) plus a one-at-a-time
 ///   sweep across every parameter, deduplicated.
 /// - Appends all author-added `@reference_case(...)` inputs at the end.
-pub fn build_reference_cases(check: &HirReferenceCheck) -> Vec<Vec<HirRefVal>> {
-    let mut cases: Vec<Vec<HirRefVal>> = Vec::new();
+pub fn build_reference_cases(check: &MirReferenceCheck) -> Vec<Vec<MirRefVal>> {
+    let mut cases: Vec<Vec<MirRefVal>> = Vec::new();
     let pcount = check.params.len();
 
     if pcount == 0 {
         cases.push(Vec::new());
     } else {
-        let per_param: Vec<Vec<HirRefVal>> = check
+        let per_param: Vec<Vec<MirRefVal>> = check
             .params
             .iter()
             .map(|(_, rty)| param_candidates(rty))
@@ -194,7 +194,7 @@ pub fn build_reference_cases(check: &HirReferenceCheck) -> Vec<Vec<HirRefVal>> {
             let max_len = per_param.iter().map(Vec::len).max().unwrap_or(0);
             let mut seen_keys = std::collections::HashSet::new();
             for k in 0..max_len {
-                let row: Vec<HirRefVal> = per_param
+                let row: Vec<MirRefVal> = per_param
                     .iter()
                     .map(|c| c[k % c.len()].clone())
                     .collect();
@@ -209,8 +209,8 @@ pub fn build_reference_cases(check: &HirReferenceCheck) -> Vec<Vec<HirRefVal>> {
                 .iter()
                 .enumerate()
                 .map(|(i, (_, rty))| match rty {
-                    HirRefTy::Scalar(_) => 0,
-                    HirRefTy::List { .. } | HirRefTy::Slice { .. } => {
+                    MirRefTy::Scalar(_) => 0,
+                    MirRefTy::List { .. } | MirRefTy::Slice { .. } => {
                         if per_param[i].len() > 4 { 4 } else { 0 }
                     }
                 })
@@ -238,10 +238,10 @@ pub fn build_reference_cases(check: &HirReferenceCheck) -> Vec<Vec<HirRefVal>> {
 }
 
 fn cartesian_rec(
-    per_param: &[Vec<HirRefVal>],
+    per_param: &[Vec<MirRefVal>],
     idx: usize,
-    cur: &mut Vec<HirRefVal>,
-    out: &mut Vec<Vec<HirRefVal>>,
+    cur: &mut Vec<MirRefVal>,
+    out: &mut Vec<Vec<MirRefVal>>,
 ) {
     if idx == per_param.len() {
         out.push(cur.clone());
@@ -254,11 +254,11 @@ fn cartesian_rec(
     }
 }
 
-pub fn format_ref_val(val: &HirRefVal) -> String {
+pub fn format_ref_val(val: &MirRefVal) -> String {
     match val {
-        HirRefVal::Int(n) => format!("{n}"),
-        HirRefVal::UInt(u) => format!("{u}"),
-        HirRefVal::F32Bits(b) => {
+        MirRefVal::Int(n) => format!("{n}"),
+        MirRefVal::UInt(u) => format!("{u}"),
+        MirRefVal::F32Bits(b) => {
             let f = f32::from_bits(*b);
             if f.is_nan() {
                 "NaN".into()
@@ -272,7 +272,7 @@ pub fn format_ref_val(val: &HirRefVal) -> String {
                 format!("{f:?}")
             }
         }
-        HirRefVal::F64Bits(b) => {
+        MirRefVal::F64Bits(b) => {
             let f = f64::from_bits(*b);
             if f.is_nan() {
                 "NaN".into()
@@ -286,14 +286,14 @@ pub fn format_ref_val(val: &HirRefVal) -> String {
                 format!("{f:?}")
             }
         }
-        HirRefVal::Seq(elems) => {
+        MirRefVal::Seq(elems) => {
             let inner: Vec<String> = elems.iter().map(format_ref_val).collect();
             format!("[{}]", inner.join(", "))
         }
     }
 }
 
-pub fn format_case_inputs(params: &[(ParamConv, HirRefTy)], vals: &[HirRefVal]) -> String {
+pub fn format_case_inputs(params: &[(ParamConv, MirRefTy)], vals: &[MirRefVal]) -> String {
     let parts: Vec<String> = params
         .iter()
         .zip(vals.iter())
@@ -303,14 +303,14 @@ pub fn format_case_inputs(params: &[(ParamConv, HirRefTy)], vals: &[HirRefVal]) 
 }
 
 /// Emits `@__ks_ref_run_case_<idx>(i32 %case_idx, i32 %side) -> i32` and
-/// `@__ks_ref_run_all_<idx>() -> i32` for every `@reference` check in `hir.reference_checks`.
+/// `@__ks_ref_run_all_<idx>() -> i32` for every `@reference` check in `mir.reference_checks`.
 /// Called ONLY when `test_mode == true`.
 pub(super) fn emit_reference_runners<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
 ) -> Result<Vec<(FunctionValue<'ctx>, FunctionValue<'ctx>)>, CodegenError> {
-    let mut runners = Vec::with_capacity(lowerer.hir.reference_checks.len());
-    for idx in 0..lowerer.hir.reference_checks.len() {
-        let check = lowerer.hir.reference_checks[idx].clone();
+    let mut runners = Vec::with_capacity(lowerer.mir.reference_checks.len());
+    for idx in 0..lowerer.mir.reference_checks.len() {
+        let check = lowerer.mir.reference_checks[idx].clone();
         let cases = build_reference_cases(&check);
         let case_fn = emit_ref_case_fn(lowerer, idx, &check, &cases)?;
         let all_fn = emit_ref_all_fn(lowerer, idx, &check, cases.len(), case_fn)?;
@@ -322,7 +322,7 @@ pub(super) fn emit_reference_runners<'a, 'ctx>(
 fn emit_ref_all_fn<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
     check_idx: usize,
-    check: &HirReferenceCheck,
+    check: &MirReferenceCheck,
     num_cases: usize,
     case_fn: FunctionValue<'ctx>,
 ) -> Result<FunctionValue<'ctx>, CodegenError> {
@@ -394,8 +394,8 @@ fn emit_ref_all_fn<'a, 'ctx>(
 fn emit_ref_case_fn<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
     check_idx: usize,
-    check: &HirReferenceCheck,
-    cases: &[Vec<HirRefVal>],
+    check: &MirReferenceCheck,
+    cases: &[Vec<MirRefVal>],
 ) -> Result<FunctionValue<'ctx>, CodegenError> {
     let ctx = lowerer.ctx;
     let i32_t = ctx.i32_type();
@@ -432,8 +432,8 @@ fn emit_ref_case_fn<'a, 'ctx>(
 
     let fast_fn_val = lowerer.fn_values[check.fast_fn_id];
     let ref_fn_val = lowerer.fn_values[check.ref_fn_id];
-    let fast_sret = types::fn_uses_sret(&lowerer.hir.functions[check.fast_fn_id], lowerer.hir);
-    let ref_sret = types::fn_uses_sret(&lowerer.hir.functions[check.ref_fn_id], lowerer.hir);
+    let fast_sret = types::fn_uses_sret(&lowerer.mir.functions[check.fast_fn_id], lowerer.mir);
+    let ref_sret = types::fn_uses_sret(&lowerer.mir.functions[check.ref_fn_id], lowerer.mir);
 
     for (ci, vals) in cases.iter().enumerate() {
         let bb = case_bbs[ci];
@@ -644,32 +644,32 @@ fn emit_scalar_const<'ctx>(
     ctx: &'ctx Context,
     b: &Builder<'ctx>,
     ty: &Ty,
-    val: &HirRefVal,
+    val: &MirRefVal,
 ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     let v: BasicValueEnum<'ctx> = match (ty, val) {
-        (Ty::I8, HirRefVal::Int(n)) => ctx.i8_type().const_int(*n as u8 as u64, false).into(),
-        (Ty::I16, HirRefVal::Int(n)) => ctx.i16_type().const_int(*n as u16 as u64, false).into(),
-        (Ty::I32, HirRefVal::Int(n)) => ctx.i32_type().const_int(*n as u32 as u64, false).into(),
-        (Ty::I64 | Ty::Isize, HirRefVal::Int(n)) => ctx.i64_type().const_int(*n as u64, false).into(),
-        (Ty::I128, HirRefVal::Int(n)) => {
+        (Ty::I8, MirRefVal::Int(n)) => ctx.i8_type().const_int(*n as u8 as u64, false).into(),
+        (Ty::I16, MirRefVal::Int(n)) => ctx.i16_type().const_int(*n as u16 as u64, false).into(),
+        (Ty::I32, MirRefVal::Int(n)) => ctx.i32_type().const_int(*n as u32 as u64, false).into(),
+        (Ty::I64 | Ty::Isize, MirRefVal::Int(n)) => ctx.i64_type().const_int(*n as u64, false).into(),
+        (Ty::I128, MirRefVal::Int(n)) => {
             let bits = *n as u128;
             ctx.i128_type()
                 .const_int_arbitrary_precision(&[bits as u64, (bits >> 64) as u64])
                 .into()
         }
-        (Ty::U8, HirRefVal::UInt(u)) => ctx.i8_type().const_int(*u as u64, false).into(),
-        (Ty::U16, HirRefVal::UInt(u)) => ctx.i16_type().const_int(*u as u64, false).into(),
-        (Ty::U32, HirRefVal::UInt(u)) => ctx.i32_type().const_int(*u as u64, false).into(),
-        (Ty::U64 | Ty::Usize, HirRefVal::UInt(u)) => ctx.i64_type().const_int(*u as u64, false).into(),
-        (Ty::U128, HirRefVal::UInt(u)) => ctx
+        (Ty::U8, MirRefVal::UInt(u)) => ctx.i8_type().const_int(*u as u64, false).into(),
+        (Ty::U16, MirRefVal::UInt(u)) => ctx.i16_type().const_int(*u as u64, false).into(),
+        (Ty::U32, MirRefVal::UInt(u)) => ctx.i32_type().const_int(*u as u64, false).into(),
+        (Ty::U64 | Ty::Usize, MirRefVal::UInt(u)) => ctx.i64_type().const_int(*u as u64, false).into(),
+        (Ty::U128, MirRefVal::UInt(u)) => ctx
             .i128_type()
             .const_int_arbitrary_precision(&[*u as u64, (*u >> 64) as u64])
             .into(),
-        (Ty::F32, HirRefVal::F32Bits(bits)) => {
+        (Ty::F32, MirRefVal::F32Bits(bits)) => {
             let iv = ctx.i32_type().const_int(*bits as u64, false);
             b.build_bit_cast(iv, ctx.f32_type(), "ref.f32").map_err(b_err)?
         }
-        (Ty::F64, HirRefVal::F64Bits(bits)) => {
+        (Ty::F64, MirRefVal::F64Bits(bits)) => {
             let iv = ctx.i64_type().const_int(*bits, false);
             b.build_bit_cast(iv, ctx.f64_type(), "ref.f64").map_err(b_err)?
         }
@@ -681,7 +681,7 @@ fn emit_scalar_const<'ctx>(
 fn emit_seq_buffer<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
     elem: &Ty,
-    elems: &[HirRefVal],
+    elems: &[MirRefVal],
     heap_alloc: bool,
 ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), CodegenError> {
     let ctx = lowerer.ctx;
@@ -729,16 +729,16 @@ fn emit_call_ref_target<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
     target_fn: FunctionValue<'ctx>,
     has_sret: bool,
-    params: &[(ParamConv, HirRefTy)],
-    ret: &HirRefTy,
-    vals: &[HirRefVal],
+    params: &[(ParamConv, MirRefTy)],
+    ret: &MirRefTy,
+    vals: &[MirRefVal],
 ) -> Result<RefResult<'ctx>, CodegenError> {
     let ctx = lowerer.ctx;
     let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
         Vec::with_capacity(params.len() + usize::from(has_sret));
 
     let sret_slot = if has_sret {
-        let HirRefTy::List { struct_id, .. } = ret else {
+        let MirRefTy::List { struct_id, .. } = ret else {
             unreachable!("only List returns use sret in @reference");
         };
         let slot = lowerer
@@ -753,11 +753,11 @@ fn emit_call_ref_target<'a, 'ctx>(
 
     for ((conv, rty), val) in params.iter().zip(vals.iter()) {
         match rty {
-            HirRefTy::Scalar(ty) => {
+            MirRefTy::Scalar(ty) => {
                 call_args.push(emit_scalar_const(ctx, lowerer.builder, ty, val)?.into());
             }
-            HirRefTy::Slice { elem } => {
-                let HirRefVal::Seq(elems) = val else {
+            MirRefTy::Slice { elem } => {
+                let MirRefVal::Seq(elems) = val else {
                     unreachable!();
                 };
                 let (buf_ptr, len_v) = emit_seq_buffer(lowerer, elem, elems, false)?;
@@ -775,8 +775,8 @@ fn emit_call_ref_target<'a, 'ctx>(
                     .into_struct_value();
                 call_args.push(sv.into());
             }
-            HirRefTy::List { elem, struct_id } => {
-                let HirRefVal::Seq(elems) = val else {
+            MirRefTy::List { elem, struct_id } => {
+                let MirRefVal::Seq(elems) = val else {
                     unreachable!();
                 };
                 let heap_alloc = *conv == ParamConv::Sink;
@@ -816,8 +816,8 @@ fn emit_call_ref_target<'a, 'ctx>(
     }
     let bv = call.try_as_basic_value().basic().unwrap();
     match ret {
-        HirRefTy::Scalar(_) => Ok(RefResult::Scalar(bv)),
-        HirRefTy::List { struct_id, .. } => {
+        MirRefTy::Scalar(_) => Ok(RefResult::Scalar(bv)),
+        MirRefTy::List { struct_id, .. } => {
             let slot = lowerer
                 .builder
                 .build_alloca(lowerer.struct_types[*struct_id], "ref.retl")
@@ -825,16 +825,16 @@ fn emit_call_ref_target<'a, 'ctx>(
             lowerer.builder.build_store(slot, bv).map_err(b_err)?;
             Ok(RefResult::ListSlot(slot))
         }
-        HirRefTy::Slice { .. } => unreachable!(),
+        MirRefTy::Slice { .. } => unreachable!(),
     }
 }
 
 fn emit_drop_ref_result<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
-    ret: &HirRefTy,
+    ret: &MirRefTy,
     res: RefResult<'ctx>,
 ) -> Result<(), CodegenError> {
-    if let (HirRefTy::List { struct_id, .. }, RefResult::ListSlot(slot)) = (ret, res) {
+    if let (MirRefTy::List { struct_id, .. }, RefResult::ListSlot(slot)) = (ret, res) {
         lowerer.emit_drop_in_place(slot, &Ty::Struct(*struct_id))?;
     }
     Ok(())
@@ -899,17 +899,17 @@ fn emit_compare_scalars<'ctx>(
 
 fn emit_compare_ref_results<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
-    ret: &HirRefTy,
+    ret: &MirRefTy,
     tol: Option<f64>,
     a: RefResult<'ctx>,
     b_res: RefResult<'ctx>,
 ) -> Result<IntValue<'ctx>, CodegenError> {
     match (ret, a, b_res) {
-        (HirRefTy::Scalar(ty), RefResult::Scalar(av), RefResult::Scalar(bv)) => {
+        (MirRefTy::Scalar(ty), RefResult::Scalar(av), RefResult::Scalar(bv)) => {
             emit_compare_scalars(lowerer.ctx, lowerer.builder, ty, tol, av, bv)
         }
         (
-            HirRefTy::List { elem, struct_id },
+            MirRefTy::List { elem, struct_id },
             RefResult::ListSlot(ap),
             RefResult::ListSlot(bp),
         ) => {
@@ -1045,12 +1045,12 @@ fn emit_print_scalar<'a, 'ctx>(
 
 fn emit_print_ref_result<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
-    ret: &HirRefTy,
+    ret: &MirRefTy,
     res: RefResult<'ctx>,
 ) -> Result<(), CodegenError> {
     match (ret, res) {
-        (HirRefTy::Scalar(ty), RefResult::Scalar(v)) => emit_print_scalar(lowerer, ty, v),
-        (HirRefTy::List { elem, struct_id }, RefResult::ListSlot(slot)) => {
+        (MirRefTy::Scalar(ty), RefResult::Scalar(v)) => emit_print_scalar(lowerer, ty, v),
+        (MirRefTy::List { elem, struct_id }, RefResult::ListSlot(slot)) => {
             let ctx = lowerer.ctx;
             let b = lowerer.builder;
             let i64_t = ctx.i64_type();

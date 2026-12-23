@@ -10,6 +10,7 @@ use ks_syntax::{
     ArgMark, CallArg, Expr, ExprKind, FieldInit, GenericParam, Param, ParamConv, Span, TypeArg, TypeExpr, TypeExprKind,
 };
 
+use crate::comptime::ComptimeVal;
 use crate::hir::*;
 
 use super::intrinsics::{is_prelude_intrinsic, parse_numeric_cast};
@@ -344,41 +345,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             for (gp, ty) in def.generics.iter().zip(concrete_args.iter()) {
                 def_subst.insert(gp.name.clone(), ty.clone());
             }
-            let mut comptime_vals = Vec::new();
-            let mut runtime_args = Vec::new();
-            for (p, arg) in def.params.iter().zip(args.iter()) {
-                if p.conv == ParamConv::Comptime {
-                    let expected_ty = self.mono.resolve_type(fn_mod, &p.ty, &def_subst)?;
-                    let (val_ty, val) = super::comptime_eval::eval_comptime_expr(
-                        self.mono,
-                        self.mod_id,
-                        self.subst,
-                        &arg.expr,
-                        Some(&expected_ty),
-                    )
-                    .map_err(|e| {
-                        super::comptime_eval::refine_runtime_var_error(self, e, arg.span)
-                    })?;
-                    if val_ty != expected_ty {
-                        return Err(err(
-                            format!(
-                                "comptime parameter `{}` expects `{}`, found `{}`",
-                                p.name,
-                                expected_ty.display(&self.mono.structs, &self.mono.enums),
-                                val_ty.display(&self.mono.structs, &self.mono.enums)
-                            ),
-                            arg.span,
-                        ));
-                    }
-                    def_subst.insert(
-                        p.name.clone(),
-                        Ty::Comptime(Box::new(val.clone())),
-                    );
-                    comptime_vals.push((p.name.clone(), val));
-                } else {
-                    runtime_args.push(arg.clone());
-                }
-            }
+            let (vals, runtime_args) =
+                self.eval_comptime_args(fn_mod, &def.params, args, &mut def_subst)?;
+            let name_of = |(i, v): (usize, ComptimeVal)| (def.params[i].name.clone(), v);
+            let comptime_vals = vals.into_iter().map(name_of).collect();
             let fid = self.mono.instantiate_fn_with_comptime(
                 fn_mod,
                 &fn_name,
@@ -425,6 +395,69 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             prechecked,
             args.to_vec(),
         ))
+    }
+
+    /// Runs the arguments for the `comptime` parameters among `params`. Returns each value with the
+    /// index of its parameter, and the arguments left for the call. The values join `def_subst`.
+    pub(super) fn eval_comptime_args(
+        &mut self,
+        def_mod: usize,
+        params: &[Param],
+        args: &[CallArg],
+        def_subst: &mut HashMap<String, Ty>,
+    ) -> Result<(Vec<(usize, ComptimeVal)>, Vec<CallArg>), SemaError> {
+        let mut vals = Vec::new();
+        let mut runtime_args = Vec::new();
+        for (i, (p, arg)) in params.iter().zip(args).enumerate() {
+            if p.conv != ParamConv::Comptime {
+                runtime_args.push(arg.clone());
+                continue;
+            }
+            let expected_ty = self.mono.resolve_type(def_mod, &p.ty, def_subst)?;
+            let (val_ty, val) = super::comptime_eval::eval_comptime_expr(
+                self.mono,
+                self.mod_id,
+                self.subst,
+                &arg.expr,
+                Some(&expected_ty),
+            )
+            .map_err(|e| super::comptime_eval::refine_runtime_var_error(self, e, arg.span))?;
+            if val_ty != expected_ty {
+                return Err(err(
+                    format!(
+                        "comptime parameter `{}` expects `{}`, found `{}`",
+                        p.name,
+                        expected_ty.display(&self.mono.structs, &self.mono.enums),
+                        val_ty.display(&self.mono.structs, &self.mono.enums)
+                    ),
+                    arg.span,
+                ));
+            }
+            def_subst.insert(p.name.clone(), Ty::Comptime(Box::new(val.clone())));
+            vals.push((i, val));
+        }
+        Ok((vals, runtime_args))
+    }
+
+    /// `eval_comptime_args` for a method, whose parameters after `self` start at `first`. The values
+    /// come back as overrides for `instantiate_inherent_method_with_overrides`.
+    pub(super) fn method_comptime_args(
+        &mut self,
+        def_mod: usize,
+        def: &ks_syntax::FnDef,
+        first: usize,
+        args: &[CallArg],
+        def_subst: &mut HashMap<String, Ty>,
+        span: Span,
+    ) -> Result<(Vec<(usize, Ty)>, Vec<CallArg>), SemaError> {
+        let params = &def.params[first..];
+        if args.len() != params.len() {
+            let (name, want, got) = (&def.name, params.len(), args.len());
+            return Err(err(format!("`{name}` expects {want} arguments, got {got}"), span));
+        }
+        let (vals, runtime_args) = self.eval_comptime_args(def_mod, params, args, def_subst)?;
+        let over = |(i, v)| (i + first, Ty::Comptime(Box::new(v)));
+        Ok((vals.into_iter().map(over).collect(), runtime_args))
     }
 
     fn infer_fn_type_args(
@@ -1154,7 +1187,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if let Some(impls) = self.mono.impl_defs.get(&tk).cloned() {
                 for (impl_mod, imp) in impls {
                     if let Some(m) = imp.methods.iter().find(|m| m.def.name == method)
-                        && super::items::fn_has_fn_param(&m.def)
+                        && m.def.params.first().is_some_and(|p| p.is_self)
+                        && (super::items::fn_has_fn_param(&m.def)
+                            || super::items::fn_has_comptime_param(&m.def))
                     {
                         let mut def_subst = HashMap::new();
                         def_subst.insert("Self".into(), recv_ty.clone());
@@ -1177,8 +1212,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             }
                             def_subst.extend(generics.iter().map(|g| g.name.clone()).zip(given));
                         }
-                        let (overrides, pc) =
-                            self.resolve_fn_param_overrides(impl_mod, &m.def, &mut def_subst, args, 1)?;
+                        let (overrides, pc, args) = if super::items::fn_has_comptime_param(&m.def) {
+                            let (vals, rest) =
+                                self.method_comptime_args(impl_mod, &m.def, 1, args, &mut def_subst, span)?;
+                            (vals, HashMap::new(), rest)
+                        } else {
+                            let (overrides, pc) =
+                                self.resolve_fn_param_overrides(impl_mod, &m.def, &mut def_subst, args, 1)?;
+                            (overrides, pc, args.to_vec())
+                        };
                         let method_args =
                             type_args_in_order(generics, &def_subst, method, &format!("x.{method}"), span)?;
                         if let Some((fid, true)) = self.mono.instantiate_inherent_method_with_overrides(
@@ -1192,7 +1234,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             span,
                         )? {
                             return self.check_instance_method_prechecked(
-                                base, &recv_ty, method, fid, args, pc, span,
+                                base, &recv_ty, method, fid, &args, pc, span,
                             );
                         }
                         break;

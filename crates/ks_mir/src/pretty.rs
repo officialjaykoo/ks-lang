@@ -1,16 +1,16 @@
 use std::fmt::Write;
 
-use ks_sema::{CastKind, HirModule, Ty};
+use ks_sema::{CastKind, Ty};
 use ks_syntax::{BinOp, ParamConv, UnaryOp};
 
 use crate::ir::*;
 
-pub fn format_mir_module(mir: &MirModule, hir: &HirModule) -> String {
+pub fn format_mir_module(mir: &MirModule) -> String {
     let mut out = String::new();
     for f in &mir.functions {
         match &f.body {
             MirFnBody::Mir(body) => {
-                format_mir_body(&mut out, body, hir);
+                format_mir_body(&mut out, f, body, mir);
                 out.push('\n');
             }
             MirFnBody::Unlowered { reason } => {
@@ -21,11 +21,11 @@ pub fn format_mir_module(mir: &MirModule, hir: &HirModule) -> String {
     out
 }
 
-pub fn format_mir_body(out: &mut String, body: &MirBody, hir: &HirModule) {
-    if body.relaxed {
+pub fn format_mir_body(out: &mut String, f: &MirFn, body: &MirBody, mir: &MirModule) {
+    if f.relaxed {
         let _ = writeln!(out, "@fast_math");
     }
-    if body.is_cold {
+    if f.is_cold {
         let _ = writeln!(out, "@cold");
     }
     let _ = write!(out, "fn {}(", body.name);
@@ -43,14 +43,22 @@ pub fn format_mir_body(out: &mut String, body: &MirBody, hir: &HirModule) {
             out,
             "{conv}_{}: {}",
             pid.0,
-            decl.ty.display(&hir.structs, &hir.enums)
+            decl.ty.display(&mir.structs, &mir.enums)
         );
     }
     let _ = writeln!(
         out,
         ") -> {} {{",
-        body.ret_ty().display(&hir.structs, &hir.enums)
+        body.ret_ty().display(&mir.structs, &mir.enums)
     );
+    if !body.exclusive_lists.is_empty() {
+        let names = body.exclusive_lists.iter().map(|l| match l.root.part {
+            ListPart::Whole => format!("_{}", l.root.local.0),
+            ListPart::Field(f) => format!("_{}.{f}", l.root.local.0),
+            ListPart::SoaField(f) => format!("_{}[*].{f}", l.root.local.0),
+        });
+        let _ = writeln!(out, "    // separate lists: {}", names.collect::<Vec<_>>().join(", "));
+    }
 
     // Local declarations (excluding params, starting with _0 return place and locals/temps).
     let param_set: std::collections::HashSet<u32> = body.params.iter().map(|p| p.0).collect();
@@ -68,7 +76,7 @@ pub fn format_mir_body(out: &mut String, body: &MirBody, hir: &HirModule) {
         let _ = writeln!(
             out,
             "    {mut_kw}_{id}: {}{name_comment}",
-            decl.ty.display(&hir.structs, &hir.enums)
+            decl.ty.display(&mir.structs, &mir.enums)
         );
     }
 
@@ -77,12 +85,12 @@ pub fn format_mir_body(out: &mut String, body: &MirBody, hir: &HirModule) {
         let _ = writeln!(out, "    bb{bi}{tag}: {{");
         for stmt in &bb.statements {
             out.push_str("        ");
-            format_stmt(out, stmt, hir);
+            format_stmt(out, stmt, mir);
             out.push('\n');
         }
         out.push_str("        ");
         match &bb.terminator {
-            Some(t) => format_terminator(out, t, hir),
+            Some(t) => format_terminator(out, t, mir),
             None => out.push_str("<missing terminator>"),
         }
         out.push_str("\n    }\n");
@@ -118,13 +126,13 @@ fn format_place(out: &mut String, p: &Place) {
     }
 }
 
-fn format_const(out: &mut String, c: &MirConst, hir: &HirModule) {
+fn format_const(out: &mut String, c: &MirConst, mir: &MirModule) {
     match c {
         MirConst::Int { val, ty } => {
-            let _ = write!(out, "const {val}_{}", ty.display(&hir.structs, &hir.enums));
+            let _ = write!(out, "const {val}_{}", ty.display(&mir.structs, &mir.enums));
         }
         MirConst::UInt { val, ty } => {
-            let _ = write!(out, "const {val}_{}", ty.display(&hir.structs, &hir.enums));
+            let _ = write!(out, "const {val}_{}", ty.display(&mir.structs, &mir.enums));
         }
         MirConst::Float { bits, ty } => {
             let f = if *ty == Ty::F32 {
@@ -132,7 +140,7 @@ fn format_const(out: &mut String, c: &MirConst, hir: &HirModule) {
             } else {
                 f64::from_bits(*bits)
             };
-            let _ = write!(out, "const {f}_{}", ty.display(&hir.structs, &hir.enums));
+            let _ = write!(out, "const {f}_{}", ty.display(&mir.structs, &mir.enums));
         }
         MirConst::Bool(b) => {
             let _ = write!(out, "const {b}");
@@ -148,7 +156,7 @@ fn format_const(out: &mut String, c: &MirConst, hir: &HirModule) {
             out.push_str("const {");
             for (i, part) in parts.iter().enumerate() {
                 out.push_str(if i == 0 { " " } else { ", " });
-                format_const(out, part, hir);
+                format_const(out, part, mir);
             }
             out.push_str(" }");
         }
@@ -161,7 +169,7 @@ fn format_const(out: &mut String, c: &MirConst, hir: &HirModule) {
     }
 }
 
-fn format_operand(out: &mut String, op: &Operand, hir: &HirModule) {
+fn format_operand(out: &mut String, op: &Operand, mir: &MirModule) {
     match op {
         Operand::Copy(p) => {
             out.push_str("copy ");
@@ -171,7 +179,7 @@ fn format_operand(out: &mut String, op: &Operand, hir: &HirModule) {
             out.push_str("move ");
             format_place(out, p);
         }
-        Operand::Const(c) => format_const(out, c, hir),
+        Operand::Const(c) => format_const(out, c, mir),
     }
 }
 
@@ -205,13 +213,13 @@ fn unop_str(op: UnaryOp) -> &'static str {
     }
 }
 
-fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
+fn format_stmt(out: &mut String, stmt: &Statement, mir: &MirModule) {
     match &stmt.kind {
         StatementKind::Assign(dst, rv) => {
             format_place(out, dst);
             out.push_str(" = ");
             match rv {
-                Rvalue::Use(op) => format_operand(out, op, hir),
+                Rvalue::Use(op) => format_operand(out, op, mir),
                 Rvalue::BinaryOp {
                     op,
                     lhs,
@@ -222,9 +230,9 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                         out.push_str("@fast_math ");
                     }
                     let _ = write!(out, "{} (", binop_str(*op));
-                    format_operand(out, lhs, hir);
+                    format_operand(out, lhs, mir);
                     out.push_str(", ");
-                    format_operand(out, rhs, hir);
+                    format_operand(out, rhs, mir);
                     out.push(')');
                 }
                 Rvalue::UnaryOp {
@@ -236,7 +244,7 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                         out.push_str("@fast_math ");
                     }
                     let _ = write!(out, "{}(", unop_str(*op));
-                    format_operand(out, operand, hir);
+                    format_operand(out, operand, mir);
                     out.push(')');
                 }
                 Rvalue::Cast { kind, operand, to } => {
@@ -245,12 +253,12 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                         CastKind::Wrapping => "wrapping_as",
                         CastKind::Truncated => "truncated_as",
                     };
-                    format_operand(out, operand, hir);
-                    let _ = write!(out, " {k} {}", to.display(&hir.structs, &hir.enums));
+                    format_operand(out, operand, mir);
+                    let _ = write!(out, " {k} {}", to.display(&mir.structs, &mir.enums));
                 }
                 Rvalue::TryCast { operand, to, .. } => {
-                    format_operand(out, operand, hir);
-                    let _ = write!(out, " try_as {}", to.display(&hir.structs, &hir.enums));
+                    format_operand(out, operand, mir);
+                    let _ = write!(out, " try_as {}", to.display(&mir.structs, &mir.enums));
                 }
                 Rvalue::Ref { place, mutable } => {
                     out.push_str(if *mutable { "&inout " } else { "&" });
@@ -262,27 +270,27 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                         if i > 0 {
                             out.push_str(", ");
                         }
-                        format_operand(out, op, hir);
+                        format_operand(out, op, mir);
                     }
                     out.push(')');
                 }
                 Rvalue::Repeat { operand, len } => {
                     out.push('[');
-                    format_operand(out, operand, hir);
+                    format_operand(out, operand, mir);
                     let _ = write!(out, "; {len}]");
                 }
                 Rvalue::Slice { base, start, end } => {
                     match base {
                         MirSliceBase::Place(p) => format_place(out, p),
-                        MirSliceBase::Operand(op) => format_operand(out, op, hir),
+                        MirSliceBase::Operand(op) => format_operand(out, op, mir),
                     }
                     out.push('[');
                     if let Some(s) = start {
-                        format_operand(out, s, hir);
+                        format_operand(out, s, mir);
                     }
                     out.push_str("..");
                     if let Some(e) = end {
-                        format_operand(out, e, hir);
+                        format_operand(out, e, mir);
                     }
                     out.push(']');
                 }
@@ -293,7 +301,7 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                 }
                 Rvalue::BoxClosure { closure_id, env } => {
                     let _ = write!(out, "box_closure#{closure_id}(");
-                    format_operand(out, env, hir);
+                    format_operand(out, env, mir);
                     out.push(')');
                 }
                 Rvalue::SimdOp { op, args, relaxed } => {
@@ -305,7 +313,7 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                         if i > 0 {
                             out.push_str(", ");
                         }
-                        format_operand(out, a, hir);
+                        format_operand(out, a, mir);
                     }
                     out.push(')');
                 }
@@ -314,17 +322,17 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
                     let _ = write!(out, "{tag}#{len}(");
                     match src {
                         MirSliceBase::Place(p) => format_place(out, p),
-                        MirSliceBase::Operand(op) => format_operand(out, op, hir),
+                        MirSliceBase::Operand(op) => format_operand(out, op, mir),
                     }
                     out.push_str(", ");
-                    format_operand(out, idx, hir);
+                    format_operand(out, idx, mir);
                     out.push(')');
                 }
                 Rvalue::CheckedU64Op { op, lhs, rhs } => {
                     let _ = write!(out, "checked_u64::{op:?}(");
-                    format_operand(out, lhs, hir);
+                    format_operand(out, lhs, mir);
                     out.push_str(", ");
-                    format_operand(out, rhs, hir);
+                    format_operand(out, rhs, mir);
                     out.push(')');
                 }
                 Rvalue::ContainerLen(p) => {
@@ -343,9 +351,9 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
             let _ = write!(out, "{tag}#{len}(");
             format_place(out, dst);
             out.push_str(", ");
-            format_operand(out, idx, hir);
+            format_operand(out, idx, mir);
             out.push_str(", ");
-            format_operand(out, vec, hir);
+            format_operand(out, vec, mir);
             out.push(')');
         }
         StatementKind::StorageLive(l) => {
@@ -363,7 +371,7 @@ fn format_stmt(out: &mut String, stmt: &Statement, hir: &HirModule) {
     }
 }
 
-fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
+fn format_terminator(out: &mut String, term: &Terminator, mir: &MirModule) {
     match &term.kind {
         TerminatorKind::Goto { target } => {
             let _ = write!(out, "goto -> bb{}", target.0);
@@ -375,7 +383,7 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
             cold_targets,
         } => {
             out.push_str("switchInt(");
-            format_operand(out, discr, hir);
+            format_operand(out, discr, mir);
             out.push_str(") -> [");
             for (v, t) in targets {
                 let cold = if cold_targets.contains(t) { " [cold]" } else { "" };
@@ -404,7 +412,7 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
             }
             match callee {
                 MirCallee::Fn(id) => {
-                    let name = hir
+                    let name = mir
                         .functions
                         .get(*id)
                         .map(|f| f.name.as_str())
@@ -412,7 +420,7 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                     let _ = write!(out, "{name}(");
                 }
                 MirCallee::ExternFn(id) => {
-                    let name = hir
+                    let name = mir
                         .extern_fns
                         .get(*id)
                         .map(|f| f.name.as_str())
@@ -424,7 +432,7 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                 }
                 MirCallee::BoxedFn(op) => {
                     out.push_str("boxed_fn(");
-                    format_operand(out, op, hir);
+                    format_operand(out, op, mir);
                     out.push_str(")(");
                 }
                 MirCallee::MutElemAccess {
@@ -433,9 +441,9 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                     env,
                 } => {
                     let _ = write!(out, "mut_elem_access#{closure_id}(");
-                    format_operand(out, guard, hir);
+                    format_operand(out, guard, mir);
                     out.push_str(", ");
-                    format_operand(out, env, hir);
+                    format_operand(out, env, mir);
                     out.push_str("; ");
                 }
                 MirCallee::RcAccess {
@@ -446,11 +454,11 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                 } => {
                     let _ = write!(out, "rc_access#{closure_id}(");
                     match rc {
-                        MirRcTarget::Operand(op) => format_operand(out, op, hir),
+                        MirRcTarget::Operand(op) => format_operand(out, op, mir),
                         MirRcTarget::Place(p) => format_place(out, p),
                     }
                     out.push_str(", ");
-                    format_operand(out, env, hir);
+                    format_operand(out, env, mir);
                     out.push_str("; ");
                 }
                 MirCallee::AddrAccess {
@@ -460,16 +468,16 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                     ..
                 } => {
                     let _ = write!(out, "addr_access#{closure_id}(");
-                    format_operand(out, addr, hir);
+                    format_operand(out, addr, mir);
                     out.push_str(", ");
-                    format_operand(out, env, hir);
+                    format_operand(out, env, mir);
                     out.push_str("; ");
                 }
                 MirCallee::ThreadSpawn {
                     closure_id, env, ..
                 } => {
                     let _ = write!(out, "thread_spawn#{closure_id}(");
-                    format_operand(out, env, hir);
+                    format_operand(out, env, mir);
                     out.push_str("; ");
                 }
                 MirCallee::ScopeSpawn {
@@ -481,7 +489,7 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                     let _ = write!(out, "scope_spawn#{closure_id}(");
                     format_place(out, scope);
                     out.push_str(", ");
-                    format_operand(out, env, hir);
+                    format_operand(out, env, mir);
                     out.push_str("; ");
                 }
                 MirCallee::TaskGroupSpawn {
@@ -490,23 +498,23 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                     env,
                 } => {
                     let _ = write!(out, "task_group_spawn#{closure_id}(");
-                    format_operand(out, group, hir);
+                    format_operand(out, group, mir);
                     out.push_str(", ");
-                    format_operand(out, env, hir);
+                    format_operand(out, env, mir);
                     out.push_str("; ");
                 }
                 MirCallee::ParFor { start, end, kernel_fn_id, .. } => {
                     let _ = write!(out, "par_for#fn{kernel_fn_id}(");
-                    format_operand(out, start, hir);
+                    format_operand(out, start, mir);
                     out.push_str("..");
-                    format_operand(out, end, hir);
+                    format_operand(out, end, mir);
                     out.push_str("; ");
                 }
-                MirCallee::VectorFor { vf_index, var_local, start, end, width } => {
-                    let _ = write!(out, "vector_for#{vf_index}[w={width}](_{} in ", var_local.0);
-                    format_operand(out, start, hir);
+                MirCallee::VectorFor { var_local, start, end, width, .. } => {
+                    let _ = write!(out, "vector_for[w={width}](_{} in ", var_local.0);
+                    format_operand(out, start, mir);
                     out.push_str("..");
-                    format_operand(out, end, hir);
+                    format_operand(out, end, mir);
                     out.push_str("; ");
                 }
             }
@@ -515,7 +523,7 @@ fn format_terminator(out: &mut String, term: &Terminator, hir: &HirModule) {
                     out.push_str(", ");
                 }
                 match a {
-                    MirArg::Operand(op) => format_operand(out, op, hir),
+                    MirArg::Operand(op) => format_operand(out, op, mir),
                     MirArg::Inout(p) => {
                         out.push_str("&inout ");
                         format_place(out, p);

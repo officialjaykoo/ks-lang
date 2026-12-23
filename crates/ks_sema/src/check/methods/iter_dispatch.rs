@@ -80,7 +80,8 @@ impl<'a> MonoContext<'a> {
         Ok(fn_id)
     }
 
-    /// Instantiates an inherent method with `fn(...) -> ...` parameter overrides.
+    /// Instantiates an inherent method with a type for each `fn(...) -> ...` parameter, or a value
+    /// (`Ty::Comptime`) for each `comptime` parameter.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::check) fn instantiate_inherent_method_with_overrides(
         &mut self,
@@ -131,8 +132,16 @@ impl<'a> MonoContext<'a> {
         subst.extend(m.def.generics.iter().map(|g| g.name.clone()).zip(method_args));
         self.check_assoc_bounds(impl_mod, &imp.generics, &subst, span)?;
         self.check_assoc_bounds(impl_mod, &m.def.generics, &subst, span)?;
+        for (i, ty) in &param_overrides {
+            if m.def.params[*i].conv == ks_syntax::ParamConv::Comptime {
+                subst.insert(m.def.params[*i].name.clone(), ty.clone());
+            }
+        }
         let mut params = Vec::with_capacity(m.def.params.len());
         for (i, p) in m.def.params.iter().enumerate() {
+            if p.conv == ks_syntax::ParamConv::Comptime {
+                continue;
+            }
             let ty = if let Some((_, ov)) = param_overrides.iter().find(|(idx, _)| *idx == i) {
                 ov.clone()
             } else {
@@ -144,6 +153,15 @@ impl<'a> MonoContext<'a> {
             Some(t) => self.resolve_ret_type(impl_mod, t, &subst)?,
             None => Ty::Unit,
         };
+        if impl_mod != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {
+            return Err(err(
+                format!(
+                    "`{}` is second-class and cannot be returned from method `{method_name}`",
+                    ret_ty.display(&self.structs, &self.enums)
+                ),
+                m.def.span,
+            ));
+        }
         let ret_ty = place_ret_ty(ret_ty, m.def.ret_place);
         let mangled_name = self.mangle_name(&inst_key_name, &all_args);
         let fn_id = self.fn_sigs.len();

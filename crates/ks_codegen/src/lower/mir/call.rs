@@ -4,7 +4,7 @@ use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, Functi
 use inkwell::AddressSpace;
 
 use ks_mir::{MirArg, MirBody, MirCallee, Operand, Place};
-use ks_sema::{Builtin, HirFn, Ty};
+use ks_mir::{Builtin, Ty};
 use ks_syntax::ParamConv;
 
 use crate::CodegenError;
@@ -15,8 +15,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_mir_call(
         &mut self,
-        hir_fn: &'a HirFn,
-        callee: &MirCallee,
+        callee: &'a MirCallee,
         args: &[MirArg],
         destination: Option<&Place>,
         target: Option<ks_mir::BasicBlockId>,
@@ -28,8 +27,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<(), CodegenError> {
         match callee {
             MirCallee::Fn(fid) => {
-                let callee_fn = &self.hir.functions[*fid];
-                let callee_sret = super::types::fn_uses_sret(callee_fn, self.hir);
+                let callee_fn = &self.mir.functions[*fid];
+                let callee_sret = super::types::fn_uses_sret(callee_fn, self.mir);
                 let mut llvm_args: Vec<BasicMetadataValueEnum<'ctx>> =
                     Vec::with_capacity(args.len() + usize::from(callee_sret));
 
@@ -101,7 +100,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 }
 
-                let is_closure = || self.hir.closures.iter().any(|c| c.call_fn_id == *fid);
+                let is_closure = || self.mir.closures.iter().any(|c| c.call_fn_id == *fid);
                 let callee_fv = if self.cur_mv_clone.is_some() && is_closure() {
                     self.resolve_mv_helper(*fid)
                 } else {
@@ -476,7 +475,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     let v = self
                         .ctx
                         .bool_type()
-                        .const_int(u64::from(!self.hir.ty_needs_drop(ty)), false);
+                        .const_int(u64::from(!self.mir.ty_needs_drop(ty)), false);
                     if let Some(dst) = destination {
                         let (ptr, _) =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
@@ -585,7 +584,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_pointer_value();
 
                 let ret_ty = destination.map(|d| d.ty.clone()).unwrap_or(Ty::Unit);
-                let has_sret = super::types::ty_uses_sret(&ret_ty, self.hir);
+                let has_sret = super::types::ty_uses_sret(&ret_ty, self.mir);
                 let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
                     Vec::with_capacity(args.len() + 1 + usize::from(has_sret));
                 let mut llvm_args: Vec<BasicMetadataValueEnum<'ctx>> =
@@ -686,7 +685,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(())
             }
             _ => self.lower_mir_special_call(
-                hir_fn,
                 callee,
                 destination,
                 target,

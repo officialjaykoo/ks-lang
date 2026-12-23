@@ -11,7 +11,7 @@ fn check(src: &str) -> Result<ks_sema::HirModule, (&'static str, String, String)
 /// The IR of the function `bump`.
 fn bump_ir(src: &str) -> String {
     let hir = check(src).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
-    let ir = ks_codegen::emit_unoptimized_ir(&hir, "lang_items").expect("codegen");
+    let ir = ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "lang_items").expect("codegen");
     let start = ir.find("define private i64 @bump(").expect("bump is compiled");
     let len = ir[start..].find("\n}").expect("function ends");
     ir[start..start + len].to_string()

@@ -608,7 +608,10 @@ pub(super) fn seed_concrete_roots<'a>(
                     }
                 } else {
                     for m in &imp.methods {
-                        if m.def.generics.is_empty() && !fn_has_fn_param(&m.def) {
+                        if m.def.generics.is_empty()
+                            && !fn_has_fn_param(&m.def)
+                            && !fn_has_comptime_param(&m.def)
+                        {
                             mono.instantiate_inherent_method(
                                 mod_id,
                                 &target_key,

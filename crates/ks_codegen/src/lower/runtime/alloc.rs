@@ -5,7 +5,7 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_sema::{Builtin, Ty};
+use ks_mir::{Builtin, Ty};
 
 use crate::CodegenError;
 
@@ -346,7 +346,7 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(in crate::lower) fn ty_align(&self, ty: &Ty) -> u64 {
-        u64::from(super::types::ty_abi_size_align(ty, self.hir).1)
+        u64::from(super::types::ty_abi_size_align(ty, self.mir).1)
     }
 
     pub(in crate::lower) fn ty_size_i64(&self, ty: &Ty) -> IntValue<'ctx> {
@@ -371,7 +371,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::TyIsCopy(ty) => Ok(Some(
                 self.ctx
                     .bool_type()
-                    .const_int(u64::from(!self.hir.ty_needs_drop(ty)), false)
+                    .const_int(u64::from(!self.mir.ty_needs_drop(ty)), false)
                     .into(),
             )),
             Builtin::TySortKind(ty) => {
@@ -641,7 +641,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::PtrDropInPlace(ty) => {
                 let base_ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
                 let idx = self.eval_builtin_val(args, 1)?.into_int_value();
-                if self.hir.ty_needs_drop(ty) {
+                if self.mir.ty_needs_drop(ty) {
                     let elem_ty = self.lower_ty(ty);
                     let elem_ptr = unsafe {
                         self.builder
@@ -826,7 +826,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::MemDropInPlace(ty) => {
                 let addr = self.eval_builtin_val(args, 0)?.into_int_value();
                 let idx = self.eval_builtin_val(args, 1)?.into_int_value();
-                if self.hir.ty_needs_drop(ty) {
+                if self.mir.ty_needs_drop(ty) {
                     let base_ptr = self
                         .builder
                         .build_int_to_ptr(addr, ptr_t, "p")

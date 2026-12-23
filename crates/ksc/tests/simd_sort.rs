@@ -89,7 +89,7 @@ fn main() {
 
     // Non-AVX2 target: must emit ZERO AVX2 intrinsics, ZERO compress tables, and ZERO 256-bit vector ops.
     let ir_no_avx2 =
-        ks_codegen::emit_ir_with_avx2_override(&hir, "simd_no_avx2", false).expect("ir no_avx2");
+        ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "simd_no_avx2", false).expect("ir no_avx2");
     assert!(
         !ir_no_avx2.contains("llvm.x86.avx2"),
         "non-AVX2 IR must not emit llvm.x86.avx2 intrinsics"
@@ -105,7 +105,7 @@ fn main() {
 
     // AVX2 target: must emit 256-bit vector ops and both compress tables.
     let ir_avx2 =
-        ks_codegen::emit_ir_with_avx2_override(&hir, "simd_avx2", true).expect("ir avx2");
+        ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "simd_avx2", true).expect("ir avx2");
     assert!(
         ir_avx2.contains("<4 x i64>") || ir_avx2.contains("<8 x i32>"),
         "AVX2 IR should emit 256-bit vector ops"

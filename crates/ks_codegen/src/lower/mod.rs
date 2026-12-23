@@ -15,10 +15,11 @@ use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
-use inkwell::values::{BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
+use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
 use inkwell::AddressSpace;
 
-use ks_sema::{HirFn, HirModule, LangItem, Ty};
+use ks_mir::vector_body::{HirPlace, HirPlaceKind};
+use ks_mir::{ListPart, ListRoot, MirFn, MirModule, Ty};
 use ks_syntax::ParamConv;
 
 use crate::CodegenError;
@@ -29,145 +30,10 @@ pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
     CodegenError(format!("LLVM IR builder error: {e}"))
 }
 
-/// Returns `true` if values of `ty` can alias memory through raw pointers,
-/// views, or C function pointers (directly or transitively through fields).
-///
-/// Exact `noalias` rule (DECISIONS.md):
-/// LLVM `noalias` is emitted ONLY on parameters of internal (non-FFI, non-`@export`,
-/// non-C-callback) KS-Lang functions where the checker has proven exclusive access:
-///   1. Hidden `sret` output pointers (`!f.is_c_abi`).
-///   2. `inout` parameters, and `let`/`sink` aggregate parameters passed by pointer,
-///      ONLY when `!ty_can_alias(&p.ty, hir)`.
-/// `noalias` is NEVER emitted on:
-///   - `*T` raw pointers
-///   - `extern "C" fn` declarations
-///   - `@export` functions or KS functions passed as C callbacks (`f.is_c_abi`)
-///   - `Slice[T]`, `SliceMut[T]`, `Str`, or any aggregate transitively containing `*T` or views.
-/// Returns `true` if `ty` has synchronized interior mutability (`Atomic*`, `Mutex`, `RwLock`,
-/// lock guards, or `ThreadScope`) so LLVM must never mark `let` pointers to it `readonly` or `noalias`.
-pub(super) fn ty_has_interior_mutability(ty: &Ty, hir: &HirModule) -> bool {
-    let mut visited_s = Vec::new();
-    let mut visited_e = Vec::new();
-    ty_has_interior_mutability_inner(ty, hir, &mut visited_s, &mut visited_e)
-}
-
-fn ty_has_interior_mutability_inner(
-    ty: &Ty,
-    hir: &HirModule,
-    visited_s: &mut Vec<usize>,
-    visited_e: &mut Vec<usize>,
-) -> bool {
-    match ty {
-        Ty::Struct(sid) => {
-            if hir.structs[*sid].flags.interior {
-                return true;
-            }
-            if visited_s.contains(sid) {
-                return false;
-            }
-            visited_s.push(*sid);
-            hir.structs[*sid]
-                .fields
-                .iter()
-                .any(|(_, fty)| ty_has_interior_mutability_inner(fty, hir, visited_s, visited_e))
-        }
-        Ty::Enum(eid) => {
-            if visited_e.contains(eid) {
-                return false;
-            }
-            visited_e.push(*eid);
-            hir.enums[*eid].variants.iter().any(|v| {
-                v.fields.iter().any(|(_, fty)| {
-                    ty_has_interior_mutability_inner(fty, hir, visited_s, visited_e)
-                })
-            })
-        }
-        Ty::Tuple(elems) => elems
-            .iter()
-            .any(|t| ty_has_interior_mutability_inner(t, hir, visited_s, visited_e)),
-        Ty::Array { elem, .. } => {
-            ty_has_interior_mutability_inner(elem, hir, visited_s, visited_e)
-        }
-        Ty::Closure(cid) => ty_has_interior_mutability_inner(
-            &Ty::Struct(hir.closures[*cid].env_struct_id),
-            hir,
-            visited_s,
-            visited_e,
-        ),
-        _ => false,
-    }
-}
-
-pub(super) fn ty_can_alias(ty: &Ty, hir: &HirModule) -> bool {
-    if ty_has_interior_mutability(ty, hir) {
-        return true;
-    }
-    let mut visited_s = Vec::new();
-    let mut visited_e = Vec::new();
-    ty_can_alias_inner(ty, hir, &mut visited_s, &mut visited_e)
-}
-
-fn ty_can_alias_inner(
-    ty: &Ty,
-    hir: &HirModule,
-    visited_s: &mut Vec<usize>,
-    visited_e: &mut Vec<usize>,
-) -> bool {
-    match ty {
-        Ty::Ptr(_)
-        | Ty::Slice(_)
-        | Ty::SliceMut(_)
-        | Ty::Str
-        | Ty::CFn { .. }
-        | Ty::CapturePtr { .. }
-        | Ty::BoxedFn { .. } => true,
-        Ty::Struct(sid) => {
-            let flags = hir.structs[*sid].flags;
-            if flags.region_ref {
-                return true;
-            }
-            // The only owner of its buffer (`*T`) never aliases another live container.
-            if flags.owns_memory {
-                return false;
-            }
-            if visited_s.contains(sid) {
-                return false;
-            }
-            visited_s.push(*sid);
-            hir.structs[*sid]
-                .fields
-                .iter()
-                .any(|(_, fty)| ty_can_alias_inner(fty, hir, visited_s, visited_e))
-        }
-        Ty::Enum(eid) => {
-            if visited_e.contains(eid) {
-                return false;
-            }
-            visited_e.push(*eid);
-            hir.enums[*eid].variants.iter().any(|v| {
-                v.fields
-                    .iter()
-                    .any(|(_, fty)| ty_can_alias_inner(fty, hir, visited_s, visited_e))
-            })
-        }
-        Ty::Tuple(elems) => elems
-            .iter()
-            .any(|t| ty_can_alias_inner(t, hir, visited_s, visited_e)),
-        Ty::Array { elem, .. } => ty_can_alias_inner(elem, hir, visited_s, visited_e),
-        Ty::Closure(cid) => ty_can_alias_inner(
-            &Ty::Struct(hir.closures[*cid].env_struct_id),
-            hir,
-            visited_s,
-            visited_e,
-        ),
-        _ => false,
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn build_module<'ctx>(
     ctx: &'ctx Context,
-    hir: &HirModule,
+    mir: &MirModule,
     name: &str,
     test_mode: bool,
     count_allocs: bool,
@@ -178,7 +44,6 @@ pub fn build_module<'ctx>(
     base_cpu: &str,
     base_features: &str,
     source_files: &[(String, String)],
-    mir: &ks_mir::MirModule,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     let builder = ctx.create_builder();
@@ -312,19 +177,17 @@ pub fn build_module<'ctx>(
     g_hash_seed.set_initializer(&i64_t.const_int(0x2d358dccaa6c78a5u64, false));
 
     // Build LLVM struct and enum types
-    let llvm_types = types::build_llvm_types(ctx, hir);
+    let llvm_types = types::build_llvm_types(ctx, mir);
 
     // Declare all functions
-    let noalias_id = Attribute::get_named_enum_kind_id("noalias");
-    let readonly_id = Attribute::get_named_enum_kind_id("readonly");
     let nounwind_id = Attribute::get_named_enum_kind_id("nounwind");
     let cold_id = Attribute::get_named_enum_kind_id("cold");
     let noinline_id = Attribute::get_named_enum_kind_id("noinline");
-    let mut fn_values: Vec<FunctionValue<'ctx>> = Vec::with_capacity(hir.functions.len());
+    let mut fn_values: Vec<FunctionValue<'ctx>> = Vec::with_capacity(mir.functions.len());
     let mut main_fn_val: Option<FunctionValue<'ctx>> = None;
 
-    for (idx, f) in hir.functions.iter().enumerate() {
-        let has_sret = types::fn_uses_sret(f, hir);
+    for f in &mir.functions {
+        let has_sret = types::fn_uses_sret(f, mir);
         let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
             Vec::with_capacity(f.params.len() + usize::from(has_sret));
         if has_sret {
@@ -335,7 +198,7 @@ pub fn build_module<'ctx>(
                 param_tys.push(ptr_t.into());
             } else {
                 param_tys.push(
-                    types::lower_basic_ty(ctx, &p.ty, hir, &llvm_types.structs, &llvm_types.enums)
+                    types::lower_basic_ty(ctx, &p.ty, mir, &llvm_types.structs, &llvm_types.enums)
                         .into(),
                 );
             }
@@ -344,7 +207,7 @@ pub fn build_module<'ctx>(
         let fn_type = if has_sret || f.ret_ty == Ty::Unit {
             ctx.void_type().fn_type(&param_tys, false)
         } else {
-            types::lower_basic_ty(ctx, &f.ret_ty, hir, &llvm_types.structs, &llvm_types.enums)
+            types::lower_basic_ty(ctx, &f.ret_ty, mir, &llvm_types.structs, &llvm_types.enums)
                 .fn_type(&param_tys, false)
         };
 
@@ -353,7 +216,7 @@ pub fn build_module<'ctx>(
             (exp.as_str(), Linkage::External)
         } else if f.name == "main" {
             ("__ks_main", Linkage::Private)
-        } else if hir.extern_fns.iter().any(|e| e.name == f.name) {
+        } else if mir.extern_fns.iter().any(|e| e.name == f.name) {
             // Calls of the C function must not end up here.
             renamed = format!("{}.ks", f.name);
             (renamed.as_str(), Linkage::Private)
@@ -374,44 +237,14 @@ pub fn build_module<'ctx>(
                 AttributeLoc::Function,
                 ctx.create_enum_attribute(noinline_id, 0),
             );
-        } else if hir.noinline_fns.contains(&idx) {
+        } else if f.noinline {
             fn_val.add_attribute(
                 AttributeLoc::Function,
                 ctx.create_enum_attribute(noinline_id, 0),
             );
         }
 
-        if !f.is_c_abi && f.export_name.is_none() {
-            let p_off = u32::from(has_sret);
-            if has_sret {
-                fn_val.add_attribute(
-                    AttributeLoc::Param(0),
-                    ctx.create_enum_attribute(noalias_id, 0),
-                );
-            }
-            for (i, p) in f.params.iter().enumerate() {
-                let pidx = i as u32 + p_off;
-                if f.has_shared_ref_param && i == 1 {
-                    // Shared reference behind `Rc`/`Arc` (`with_ref`): never mark `noalias` or `readonly`.
-                    continue;
-                }
-                if matches!(p.conv, ParamConv::Inout) {
-                    if !ty_can_alias(&p.ty, hir) {
-                        let noalias = ctx.create_enum_attribute(noalias_id, 0);
-                        fn_val.add_attribute(AttributeLoc::Param(pidx), noalias);
-                    }
-                } else if p.ty.is_aggregate() {
-                    if !ty_can_alias(&p.ty, hir) {
-                        let noalias = ctx.create_enum_attribute(noalias_id, 0);
-                        fn_val.add_attribute(AttributeLoc::Param(pidx), noalias);
-                    }
-                    if matches!(p.conv, ParamConv::Let) && !ty_has_interior_mutability(&p.ty, hir) {
-                        let readonly = ctx.create_enum_attribute(readonly_id, 0);
-                        fn_val.add_attribute(AttributeLoc::Param(pidx), readonly);
-                    }
-                }
-            }
-        }
+        add_param_attrs(ctx, f, fn_val, has_sret);
 
         if f.name == "main" {
             main_fn_val = Some(fn_val);
@@ -420,8 +253,8 @@ pub fn build_module<'ctx>(
     }
 
     // Declare user `extern "C" fn` imports (reusing existing libc declarations when present).
-    let mut extern_fn_values: Vec<FunctionValue<'ctx>> = Vec::with_capacity(hir.extern_fns.len());
-    for ef in &hir.extern_fns {
+    let mut extern_fn_values: Vec<FunctionValue<'ctx>> = Vec::with_capacity(mir.extern_fns.len());
+    for ef in &mir.extern_fns {
         let fn_val = if let Some(existing) = module.get_function(&ef.name) {
             existing
         } else {
@@ -429,14 +262,14 @@ pub fn build_module<'ctx>(
                 .params
                 .iter()
                 .map(|t| {
-                    types::lower_basic_ty(ctx, t, hir, &llvm_types.structs, &llvm_types.enums)
+                    types::lower_basic_ty(ctx, t, mir, &llvm_types.structs, &llvm_types.enums)
                         .into()
                 })
                 .collect();
             let fn_type = if ef.ret_ty == Ty::Unit {
                 ctx.void_type().fn_type(&param_tys, false)
             } else {
-                types::lower_basic_ty(ctx, &ef.ret_ty, hir, &llvm_types.structs, &llvm_types.enums)
+                types::lower_basic_ty(ctx, &ef.ret_ty, mir, &llvm_types.structs, &llvm_types.enums)
                     .fn_type(&param_tys, false)
             };
             module.add_function(&ef.name, fn_type, None)
@@ -449,7 +282,7 @@ pub fn build_module<'ctx>(
         ctx,
         module: &module,
         builder: &builder,
-        hir,
+        mir,
         struct_types: &llvm_types.structs,
         struct_field_indices: &llvm_types.struct_field_indices,
         enum_types: &llvm_types.enums,
@@ -485,6 +318,8 @@ pub fn build_module<'ctx>(
         in_relaxed: false,
         list_param_alias_md: HashMap::new(),
         all_list_elem_scopes_md: None,
+        list_scopes: Vec::new(),
+        vector_locals: &[],
         alias_scope_md_kind: ctx.get_kind_id("alias.scope"),
         noalias_md_kind: ctx.get_kind_id("noalias"),
         prof_md_kind: ctx.get_kind_id("prof"),
@@ -493,7 +328,6 @@ pub fn build_module<'ctx>(
         cur_mv_clone: None,
         mv_helper_clones: HashMap::new(),
         pending_mv_helpers: Vec::new(),
-        mir,
         debug: (debug_level != crate::DebugInfoLevel::None)
             .then(|| debug::DebugContext::new(ctx, &module, printf, debug_level, source_files)),
         test_failure: if test_mode {
@@ -506,14 +340,14 @@ pub fn build_module<'ctx>(
     };
 
     let is_x86_64 = cfg!(target_arch = "x86_64");
-    let mv_map: HashMap<usize, &[ks_sema::MvTarget]> = hir
+    let mv_map: HashMap<usize, &[ks_mir::MvTarget]> = mir
         .multiversion_fns
         .iter()
         .map(|m| (m.fn_id, m.targets.as_slice()))
         .collect();
     let mut cpu_level_fn: Option<FunctionValue<'ctx>> = None;
 
-    for (idx, f) in hir.functions.iter().enumerate() {
+    for (idx, f) in mir.functions.iter().enumerate() {
         if let Some(req) = mv_map.get(&idx) {
             let active = simd::active_mv_targets(req, target_cpu, is_x86_64);
             if !active.is_empty() {
@@ -555,7 +389,7 @@ pub fn build_module<'ctx>(
         dbg.finalize();
     }
 
-    let ref_runners = if test_mode && !hir.reference_checks.is_empty() {
+    let ref_runners = if test_mode && !mir.reference_checks.is_empty() {
         reference::emit_reference_runners(&mut lowerer)?
     } else {
         Vec::new()
@@ -565,7 +399,7 @@ pub fn build_module<'ctx>(
         ctx,
         &module,
         &builder,
-        hir,
+        mir,
         &fn_values,
         main_fn_val,
         printf,
@@ -607,7 +441,8 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) ctx: &'ctx Context,
     pub(super) module: &'a Module<'ctx>,
     pub(super) builder: &'a Builder<'ctx>,
-    pub(super) hir: &'a HirModule,
+    /// The program. Nothing here depends on the forms before MIR.
+    pub(super) mir: &'a MirModule,
     pub(super) struct_types: &'a [StructType<'ctx>],
     pub(super) struct_field_indices: &'a [Vec<u32>],
     pub(super) enum_types: &'a [StructType<'ctx>],
@@ -642,14 +477,18 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) fmt_str_ln: Option<PointerValue<'ctx>>,
     pub(super) in_relaxed: bool,
     /// Proven-exclusive `List[T]` parameter / struct-field alias metadata:
-    /// `AliasRoot -> (alias.scope list, noalias list)`.
+    /// `ListRoot -> (alias.scope list, noalias list)`.
     pub(super) list_param_alias_md: HashMap<
-        AliasRoot,
+        ListRoot,
         (inkwell::values::MetadataValue<'ctx>, inkwell::values::MetadataValue<'ctx>),
     >,
     /// Combined scope list of all proven-exclusive `List[T]` element buffers in the current fn
     /// (used as `!noalias` on `List` header `{ ptr, len }` loads so element stores never clobber headers).
     pub(super) all_list_elem_scopes_md: Option<inkwell::values::MetadataValue<'ctx>>,
+    /// The type and the scope of each of these lists.
+    pub(super) list_scopes: Vec<(&'a Ty, inkwell::values::MetadataValue<'ctx>)>,
+    /// The MIR local of each local in the `vector for` body that code is made for.
+    pub(super) vector_locals: &'a [(ks_mir::LocalId, Ty)],
     pub(super) alias_scope_md_kind: u32,
     pub(super) noalias_md_kind: u32,
     pub(super) prof_md_kind: u32,
@@ -658,11 +497,10 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) cur_mv_clone: Option<simd::MvCloneCtx>,
     pub(super) mv_helper_clones: HashMap<(usize, String), FunctionValue<'ctx>>,
     pub(super) pending_mv_helpers: Vec<(usize, FunctionValue<'ctx>, simd::MvCloneCtx)>,
-    pub(super) mir: &'a ks_mir::MirModule,
     pub(super) debug: Option<debug::DebugContext<'ctx>>,
     pub(super) test_failure: Option<harness::TestFailure<'ctx>>,
     /// The function and the statement that code is made for.
-    pub(super) code_fn: Option<&'a HirFn>,
+    pub(super) code_fn: Option<&'a MirFn>,
     pub(super) code_at: Cell<ks_syntax::Span>,
 }
 
@@ -681,6 +519,31 @@ pub(super) fn emit_flush_and_trap_with<'ctx>(
     Ok(())
 }
 
+
+/// `noalias` and `readonly` as MIR says, and `noalias` on the hidden result pointer.
+pub(super) fn add_param_attrs<'ctx>(
+    ctx: &'ctx Context,
+    f: &MirFn,
+    fn_val: FunctionValue<'ctx>,
+    has_sret: bool,
+) {
+    let add = |pidx: u32, name: &str| {
+        let id = Attribute::get_named_enum_kind_id(name);
+        fn_val.add_attribute(AttributeLoc::Param(pidx), ctx.create_enum_attribute(id, 0));
+    };
+    if has_sret && !f.is_c_abi && f.export_name.is_none() {
+        add(0, "noalias");
+    }
+    for (i, p) in f.params.iter().enumerate() {
+        let pidx = i as u32 + u32::from(has_sret);
+        if p.noalias {
+            add(pidx, "noalias");
+        }
+        if p.readonly {
+            add(pidx, "readonly");
+        }
+    }
+}
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Flushes all open C stdio streams via `@__ks_flush_before_trap()` before `llvm.trap`
@@ -785,7 +648,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     pub(super) fn lower_ty(&self, ty: &Ty) -> BasicTypeEnum<'ctx> {
-        types::lower_basic_ty(self.ctx, ty, self.hir, self.struct_types, self.enum_types)
+        types::lower_basic_ty(self.ctx, ty, self.mir, self.struct_types, self.enum_types)
     }
 
     pub(super) fn fat_ptr_type(&self) -> StructType<'ctx> {
@@ -944,56 +807,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
 
-    pub(super) fn populate_list_param_alias_md(&mut self, f: &HirFn, domain_key: &str) {
-        if f.is_c_abi || f.export_name.is_some() || f.has_shared_ref_param {
-            return;
-        }
-        // Collect `List[T]` parameters and `List[T]` fields of struct parameters that are
-        // proven non-aliasing and never whole-list reassigned.
-        let mut reassigned = std::collections::HashSet::new();
-        collect_reassigned_roots(&f.body, &mut reassigned);
-
-        let mut list_roots: Vec<AliasRoot> = Vec::new();
-        for p in &f.params {
-            if reassigned.contains(&AliasRoot::Param(p.local_id)) {
-                continue;
-            }
-            if ty_can_alias(&p.ty, self.hir) {
-                continue;
-            }
-            if let Ty::Struct(sid) = &p.ty {
-                let sdef = &self.hir.structs[*sid];
-                if let Some(elem_sid) = sdef.soa_elem {
-                    let nfields = self.hir.structs[elem_sid].fields.len();
-                    for fi in 0..nfields {
-                        list_roots.push(AliasRoot::ParamSoaField(p.local_id, fi));
-                    }
-                } else if sdef.lang == Some(LangItem::List) {
-                    list_roots.push(AliasRoot::Param(p.local_id));
-                } else {
-                    for (fi, (_, fty)) in sdef.fields.iter().enumerate() {
-                        let root = AliasRoot::ParamField(p.local_id, fi);
-                        if reassigned.contains(&root) {
-                            continue;
-                        }
-                        if let Ty::Struct(fsid) = fty
-                            && self.hir.is_list(*fsid)
-                            && !ty_can_alias(fty, self.hir)
-                        {
-                            list_roots.push(root);
-                        }
-                    }
-                }
-            }
-        }
-        if list_roots.len() < 2 {
+    /// Turns `exclusive_lists` into LLVM alias scopes.
+    pub(super) fn populate_list_param_alias_md(&mut self, body: &'a ks_mir::MirBody, domain_key: &str) {
+        self.list_param_alias_md.clear();
+        self.list_scopes.clear();
+        self.all_list_elem_scopes_md = None;
+        let lists = &body.exclusive_lists;
+        if lists.is_empty() {
             return;
         }
 
         // Build one LLVM alias.scope domain + one distinct scope MDNode per proven-exclusive List root.
         let dom_name = self.ctx.metadata_string(&format!("ks.list.domain.{domain_key}"));
         let domain = self.ctx.metadata_node(&[dom_name.into()]);
-        let scopes: Vec<inkwell::values::MetadataValue<'ctx>> = list_roots
+        let scopes: Vec<inkwell::values::MetadataValue<'ctx>> = lists
             .iter()
             .enumerate()
             .map(|(i, _)| {
@@ -1008,7 +835,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             scopes.iter().map(|s| (*s).into()).collect();
         self.all_list_elem_scopes_md = Some(self.ctx.metadata_node(&all_scopes));
 
-        for (i, &root) in list_roots.iter().enumerate() {
+        for (i, list) in lists.iter().enumerate() {
             let my_scope_list = self.ctx.metadata_node(&[scopes[i].into()]);
             let other_scopes: Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> = scopes
                 .iter()
@@ -1018,23 +845,92 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .collect();
             let noalias_list = self.ctx.metadata_node(&other_scopes);
             self.list_param_alias_md
-                .insert(root, (my_scope_list, noalias_list));
+                .insert(list.root, (my_scope_list, noalias_list));
+            self.list_scopes.push((&list.ty, scopes[i]));
+        }
+    }
+
+    /// Marks a load of the pointer or the length in a list of type `container`: writes to the
+    /// elements of the exclusive lists do not change it. A list of lists holds such headers in its
+    /// elements, so its scope is left out for the type of its inner lists.
+    pub(super) fn attach_list_header_md(&self, header: BasicValueEnum<'ctx>, container: &Ty) {
+        let (Some(all), Some(inst)) = (self.all_list_elem_scopes_md, header.as_instruction_value())
+        else {
+            return;
+        };
+        let tables = self.mir.tables();
+        let holds = |list: &Ty| ks_mir::list_elems_reach(list, container, tables);
+        let md = if self.list_scopes.iter().any(|(ty, _)| holds(ty)) {
+            let apart: Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> = self
+                .list_scopes
+                .iter()
+                .filter(|(ty, _)| !holds(ty))
+                .map(|(_, scope)| (*scope).into())
+                .collect();
+            if apart.is_empty() {
+                return;
+            }
+            self.ctx.metadata_node(&apart)
+        } else {
+            all
+        };
+        let _ = inst.set_metadata(md, self.noalias_md_kind);
+    }
+
+    pub(super) fn attach_list_elem_md(
+        &self,
+        inst: inkwell::values::InstructionValue<'ctx>,
+        root: ListRoot,
+    ) {
+        if let Some(&(scope_md, noalias_md)) = self.list_param_alias_md.get(&root) {
+            let _ = inst.set_metadata(scope_md, self.alias_scope_md_kind);
+            let _ = inst.set_metadata(noalias_md, self.noalias_md_kind);
         }
     }
 
     pub(super) fn attach_place_alias_md(
         &self,
         inst: inkwell::values::InstructionValue<'ctx>,
-        place: &ks_sema::HirPlace,
+        place: &HirPlace,
     ) {
         if self.list_param_alias_md.is_empty() {
             return;
         }
-        if let Some(root) = list_index_alias_root(place, self.hir)
-            && let Some(&(scope_md, noalias_md)) = self.list_param_alias_md.get(&root)
-        {
-            let _ = inst.set_metadata(scope_md, self.alias_scope_md_kind);
-            let _ = inst.set_metadata(noalias_md, self.noalias_md_kind);
+        if let Some(root) = self.vector_place_list(place) {
+            self.attach_list_elem_md(inst, root);
+        }
+    }
+
+    /// The parameter list whose own buffer `place` lies in.
+    fn vector_place_list(&self, place: &HirPlace) -> Option<ListRoot> {
+        let root = |id: usize, part| ListRoot { local: self.vector_locals[id].0, part };
+        match &place.kind {
+            HirPlaceKind::Field { base, field_idx } => {
+                if let HirPlaceKind::Index { base: list, .. } = &base.kind
+                    && let Ty::Struct(sid) = &list.ty
+                    && self.mir.structs[*sid].soa_elem.is_some()
+                {
+                    return match list.kind {
+                        HirPlaceKind::Local(id) => Some(root(id, ListPart::SoaField(*field_idx))),
+                        _ => None,
+                    };
+                }
+                self.vector_place_list(base)
+            }
+            HirPlaceKind::TupleIndex { base, .. } => self.vector_place_list(base),
+            HirPlaceKind::Index { base, .. } => match &base.ty {
+                Ty::Array { .. } => self.vector_place_list(base),
+                Ty::Struct(sid) if self.mir.is_list(*sid) => match &base.kind {
+                    HirPlaceKind::Local(id) => Some(root(*id, ListPart::Whole)),
+                    HirPlaceKind::Field { base, field_idx } => match base.kind {
+                        HirPlaceKind::Local(id) => Some(root(id, ListPart::Field(*field_idx))),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -1091,185 +987,5 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let v = args[idx].into_val();
         self.builder.build_store(dst, v).map_err(b_err)?;
         Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum AliasRoot {
-    Param(usize),
-    ParamField(usize, usize),
-    ParamSoaField(usize, usize),
-}
-
-fn place_to_alias_root(place: &ks_sema::HirPlace) -> Option<AliasRoot> {
-    match &place.kind {
-        ks_sema::HirPlaceKind::Local(id) => Some(AliasRoot::Param(*id)),
-        ks_sema::HirPlaceKind::Field { base, field_idx } => {
-            if let ks_sema::HirPlaceKind::Local(id) = base.kind {
-                Some(AliasRoot::ParamField(id, *field_idx))
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
-
-/// A list that a call returns as a place can be replaced through it, so every `inout` argument of
-/// the call counts as reassigned.
-fn collect_reassigned_by_place(
-    place: &ks_sema::HirPlace,
-    out: &mut std::collections::HashSet<AliasRoot>,
-) {
-    let Some(call) = place.root_call() else {
-        return;
-    };
-    collect_reassigned_in_expr(call, out);
-    let ks_sema::HirExprKind::Call { args, .. } = &call.kind else {
-        return;
-    };
-    for a in args {
-        if let ks_sema::HirArg::Inout(p) = a {
-            collect_reassigned_by_place(p, out);
-            out.insert(AliasRoot::Param(p.root_local()));
-        }
-    }
-}
-
-fn collect_reassigned_roots(
-    block: &ks_sema::HirBlock,
-    out: &mut std::collections::HashSet<AliasRoot>,
-) {
-    for stmt in &block.stmts {
-        match stmt {
-            ks_sema::HirStmt::Assign { target, value, .. } => {
-                if let Some(r) = place_to_alias_root(target) {
-                    out.insert(r);
-                }
-                collect_reassigned_by_place(target, out);
-                collect_reassigned_in_expr(value, out);
-            }
-            ks_sema::HirStmt::Let { value, .. } | ks_sema::HirStmt::Expr(value) => {
-                collect_reassigned_in_expr(value, out);
-            }
-            ks_sema::HirStmt::BindBorrow { .. } | ks_sema::HirStmt::Hold { .. } => {}
-            ks_sema::HirStmt::For {
-                start, end, body, ..
-            } => {
-                collect_reassigned_in_expr(start, out);
-                collect_reassigned_in_expr(end, out);
-                collect_reassigned_roots(body, out);
-            }
-            ks_sema::HirStmt::While { cond, body } => {
-                collect_reassigned_in_expr(cond, out);
-                collect_reassigned_roots(body, out);
-            }
-            ks_sema::HirStmt::Loop { body, .. }
-            | ks_sema::HirStmt::Defer(body)
-            | ks_sema::HirStmt::ErrDefer(body) => collect_reassigned_roots(body, out),
-        }
-    }
-    if let Some(tail) = &block.tail {
-        collect_reassigned_in_expr(tail, out);
-    }
-}
-
-fn collect_reassigned_in_expr(
-    expr: &ks_sema::HirExpr,
-    out: &mut std::collections::HashSet<AliasRoot>,
-) {
-    match &expr.kind {
-        ks_sema::HirExprKind::Place(p) | ks_sema::HirExprKind::AddrOf(p) => {
-            collect_reassigned_by_place(p, out);
-        }
-        ks_sema::HirExprKind::VectorFor {
-            start, end, body, ..
-        } => {
-            collect_reassigned_in_expr(start, out);
-            collect_reassigned_in_expr(end, out);
-            collect_reassigned_roots(body, out);
-        }
-        ks_sema::HirExprKind::Block(b) | ks_sema::HirExprKind::Relaxed(b) => {
-            collect_reassigned_roots(b, out);
-        }
-        ks_sema::HirExprKind::Return { value: Some(inner), .. } => {
-            collect_reassigned_in_expr(inner, out)
-        }
-        ks_sema::HirExprKind::If {
-            cond,
-            then_block,
-            else_branch,
-        } => {
-            collect_reassigned_in_expr(cond, out);
-            collect_reassigned_roots(then_block, out);
-            if let Some(eb) = else_branch {
-                collect_reassigned_in_expr(eb, out);
-            }
-        }
-        ks_sema::HirExprKind::Match { scrutinee, arms } => {
-            collect_reassigned_in_expr(scrutinee, out);
-            for arm in arms {
-                collect_reassigned_in_expr(&arm.body, out);
-            }
-        }
-        ks_sema::HirExprKind::Call { args, .. } => {
-            // Conservatively mark `inout` roots passed alongside other `inout` args (could swap buffers).
-            let mut inout_roots = Vec::new();
-            for a in args {
-                match a {
-                    ks_sema::HirArg::Inout(p) => {
-                        collect_reassigned_by_place(p, out);
-                        if let Some(r) = place_to_alias_root(p) {
-                            inout_roots.push(r);
-                        }
-                    }
-                    ks_sema::HirArg::Value(e) => collect_reassigned_in_expr(e, out),
-                }
-            }
-            if inout_roots.len() >= 2 {
-                for r in inout_roots {
-                    out.insert(r);
-                }
-            }
-        }
-        ks_sema::HirExprKind::Binary { lhs, rhs, .. } => {
-            collect_reassigned_in_expr(lhs, out);
-            collect_reassigned_in_expr(rhs, out);
-        }
-        ks_sema::HirExprKind::Unary { expr: inner, .. }
-        | ks_sema::HirExprKind::Cast { expr: inner, .. }
-        | ks_sema::HirExprKind::Try { expr: inner, .. } => collect_reassigned_in_expr(inner, out),
-        _ => {}
-    }
-}
-
-/// Returns `Some(AliasRoot)` if `place` accesses an element inside a `List[T]` parameter
-/// (`list[i]`, `list[i].f`), an `@soa` field array (`ps[i].f`), or a `List[T]` field of a struct parameter.
-fn list_index_alias_root(place: &ks_sema::HirPlace, hir: &HirModule) -> Option<AliasRoot> {
-    match &place.kind {
-        ks_sema::HirPlaceKind::Field { base, field_idx } => {
-            if let ks_sema::HirPlaceKind::Index {
-                base: list_base, ..
-            } = &base.kind
-                && let Ty::Struct(list_sid) = &list_base.ty
-                && hir.structs[*list_sid].soa_elem.is_some()
-                && let ks_sema::HirPlaceKind::Local(id) = list_base.kind
-            {
-                return Some(AliasRoot::ParamSoaField(id, *field_idx));
-            }
-            list_index_alias_root(base, hir)
-        }
-        ks_sema::HirPlaceKind::Index { base, .. } => {
-            if let Ty::Struct(sid) = &base.ty
-                && hir.is_list(*sid)
-                && hir.structs[*sid].soa_elem.is_none()
-                && let Some(r) = place_to_alias_root(base)
-            {
-                return Some(r);
-            }
-            list_index_alias_root(base, hir)
-        }
-        ks_sema::HirPlaceKind::TupleIndex { base, .. } => list_index_alias_root(base, hir),
-        _ => None,
     }
 }

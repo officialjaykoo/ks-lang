@@ -2,7 +2,7 @@ use inkwell::module::Linkage;
 use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_sema::Ty;
+use ks_mir::Ty;
 
 use crate::CodegenError;
 
@@ -27,7 +27,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         active_s: &mut Vec<usize>,
         active_e: &mut Vec<usize>,
     ) -> Result<(), CodegenError> {
-        if !self.hir.ty_needs_drop(ty) {
+        if !self.mir.ty_needs_drop(ty) {
             return Ok(());
         }
         match ty {
@@ -35,7 +35,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.emit_drop_boxed_fn(ptr)?;
             }
             Ty::Closure(cid) => {
-                let sid = self.hir.closures[*cid].env_struct_id;
+                let sid = self.mir.closures[*cid].env_struct_id;
                 self.emit_drop_in_place_inner(ptr, &Ty::Struct(sid), active_s, active_e)?;
             }
             Ty::Struct(sid) => {
@@ -43,19 +43,19 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     return Ok(());
                 }
                 active_s.push(*sid);
-                if let Some(drop_fid) = self.hir.struct_drops[*sid] {
+                if let Some(drop_fid) = self.mir.struct_drops[*sid] {
                     self.builder
                         .build_call(self.fn_values[drop_fid], &[ptr.into()], "")
                         .map_err(b_err)?;
                 }
-                let fields: Vec<Ty> = self.hir.structs[*sid]
+                let fields: Vec<Ty> = self.mir.structs[*sid]
                     .fields
                     .iter()
                     .map(|(_, t)| t.clone())
                     .collect();
                 let sty = self.struct_types[*sid];
                 for (i, fty) in fields.iter().enumerate() {
-                    if self.hir.ty_needs_drop(fty) {
+                    if self.mir.ty_needs_drop(fty) {
                         let llvm_fi = self.struct_field_indices[*sid][i];
                         let fptr = self
                             .builder
@@ -71,15 +71,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     return Ok(());
                 }
                 active_e.push(*eid);
-                if let Some(drop_fid) = self.hir.enum_drops[*eid] {
+                if let Some(drop_fid) = self.mir.enum_drops[*eid] {
                     self.builder
                         .build_call(self.fn_values[drop_fid], &[ptr.into()], "")
                         .map_err(b_err)?;
                 }
-                let variants = &self.hir.enums[*eid].variants;
+                let variants = &self.mir.enums[*eid].variants;
                 let any_variant_drops = variants
                     .iter()
-                    .any(|v| v.fields.iter().any(|(_, t)| self.hir.ty_needs_drop(t)));
+                    .any(|v| v.fields.iter().any(|(_, t)| self.mir.ty_needs_drop(t)));
                 if !any_variant_drops {
                     active_e.pop();
                     return Ok(());
@@ -104,7 +104,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let mut cases = Vec::new();
                 let mut arm_bbs = Vec::new();
                 for (vidx, v) in variants.iter().enumerate() {
-                    if v.fields.iter().any(|(_, t)| self.hir.ty_needs_drop(t)) {
+                    if v.fields.iter().any(|(_, t)| self.mir.ty_needs_drop(t)) {
                         let bb = self.ctx.append_basic_block(fn_val, "drop.enum.v");
                         cases.push((self.ctx.i32_type().const_int(vidx as u64, false), bb));
                         arm_bbs.push((vidx, bb));
@@ -117,13 +117,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 for (vidx, bb) in arm_bbs {
                     self.builder.position_at_end(bb);
                     let vty = self.variant_types[*eid][vidx];
-                    let fields: Vec<Ty> = self.hir.enums[*eid].variants[vidx]
+                    let fields: Vec<Ty> = self.mir.enums[*eid].variants[vidx]
                         .fields
                         .iter()
                         .map(|(_, t)| t.clone())
                         .collect();
                     for (fi, fty) in fields.iter().enumerate() {
-                        if self.hir.ty_needs_drop(fty) {
+                        if self.mir.ty_needs_drop(fty) {
                             let fptr = self
                                 .builder
                                 .build_struct_gep(vty, payload_ptr, fi as u32, "drop.vf")
@@ -143,7 +143,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Ty::Tuple(elems) => {
                 let tup_ty = self.lower_ty(ty).into_struct_type();
                 for (i, ety) in elems.iter().enumerate() {
-                    if self.hir.ty_needs_drop(ety) {
+                    if self.mir.ty_needs_drop(ety) {
                         let eptr = self
                             .builder
                             .build_struct_gep(tup_ty, ptr, i as u32, "drop.t")
@@ -153,7 +153,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
             }
             Ty::Array { elem, len } => {
-                if !self.hir.ty_needs_drop(elem) || *len == 0 {
+                if !self.mir.ty_needs_drop(elem) || *len == 0 {
                     return Ok(());
                 }
                 let arr_ty = self.lower_ty(ty);

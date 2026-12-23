@@ -7,12 +7,12 @@ use inkwell::types::{BasicMetadataTypeEnum, BasicType, FunctionType};
 use inkwell::values::{AsValueRef, BasicMetadataValueEnum, BasicValue, FunctionValue};
 use inkwell::{AddressSpace, AtomicOrdering, IntPredicate};
 
-use ks_sema::{HirFn, HirModule, MvTarget, Ty};
+use ks_mir::{MirFn, MvTarget, Ty};
 use ks_syntax::ParamConv;
 
 use crate::{CodegenError, TargetCpu};
 
-use super::{b_err, ty_can_alias, ty_has_interior_mutability, types, Lowerer};
+use super::{b_err, add_param_attrs, types, Lowerer};
 
 /// x86-64-v3 feature set (AVX2 + FMA + BMI1/2 + F16C + LZCNT + MOVBE + POPCNT + SSE4.2).
 pub(crate) const MV_AVX2_FEATURES: &str =
@@ -57,12 +57,12 @@ pub(in crate::lower) fn active_mv_targets(
 
 fn build_fn_type<'ctx>(
     lowerer: &Lowerer<'_, 'ctx>,
-    f: &HirFn,
+    f: &MirFn,
     indirect_vec: bool,
 ) -> (FunctionType<'ctx>, bool) {
     let ctx = lowerer.ctx;
     let ptr_t = ctx.ptr_type(AddressSpace::default());
-    let has_sret = types::fn_uses_sret(f, lowerer.hir)
+    let has_sret = types::fn_uses_sret(f, lowerer.mir)
         || (indirect_vec && !f.is_c_abi && is_simd_or_mask(&f.ret_ty));
     let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
         Vec::with_capacity(f.params.len() + usize::from(has_sret));
@@ -90,8 +90,7 @@ fn build_fn_type<'ctx>(
 
 fn copy_ks_fn_param_attrs<'ctx>(
     ctx: &'ctx inkwell::context::Context,
-    hir: &HirModule,
-    f: &HirFn,
+    f: &MirFn,
     fn_val: FunctionValue<'ctx>,
     has_sret: bool,
     indirect_vec: bool,
@@ -103,40 +102,12 @@ fn copy_ks_fn_param_attrs<'ctx>(
         AttributeLoc::Function,
         ctx.create_enum_attribute(nounwind_id, 0),
     );
+    add_param_attrs(ctx, f, fn_val, has_sret);
     if !f.is_c_abi && f.export_name.is_none() {
         let p_off = u32::from(has_sret);
-        if has_sret {
-            fn_val.add_attribute(
-                AttributeLoc::Param(0),
-                ctx.create_enum_attribute(noalias_id, 0),
-            );
-        }
         for (i, p) in f.params.iter().enumerate() {
             let pidx = i as u32 + p_off;
-            if f.has_shared_ref_param && i == 1 {
-                continue;
-            }
-            if matches!(p.conv, ParamConv::Inout) {
-                if !ty_can_alias(&p.ty, hir) {
-                    fn_val.add_attribute(
-                        AttributeLoc::Param(pidx),
-                        ctx.create_enum_attribute(noalias_id, 0),
-                    );
-                }
-            } else if p.ty.is_aggregate() {
-                if !ty_can_alias(&p.ty, hir) {
-                    fn_val.add_attribute(
-                        AttributeLoc::Param(pidx),
-                        ctx.create_enum_attribute(noalias_id, 0),
-                    );
-                }
-                if matches!(p.conv, ParamConv::Let) && !ty_has_interior_mutability(&p.ty, hir) {
-                    fn_val.add_attribute(
-                        AttributeLoc::Param(pidx),
-                        ctx.create_enum_attribute(readonly_id, 0),
-                    );
-                }
-            } else if indirect_vec && is_simd_or_mask(&p.ty) {
+            if indirect_vec && !matches!(p.conv, ParamConv::Inout) && is_simd_or_mask(&p.ty) {
                 fn_val.add_attribute(
                     AttributeLoc::Param(pidx),
                     ctx.create_enum_attribute(noalias_id, 0),
@@ -162,13 +133,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         if let Some(&existing) = self.mv_helper_clones.get(&key) {
             return existing;
         }
-        let f = &self.hir.functions[fid];
+        let f = &self.mir.functions[fid];
         let (fn_ty, has_sret) = build_fn_type(self, f, false);
         let clone_name = format!("{}.__mv_{}", f.name, mv.suffix);
         let helper_fn = self
             .module
             .add_function(&clone_name, fn_ty, Some(Linkage::Private));
-        copy_ks_fn_param_attrs(self.ctx, self.hir, f, helper_fn, has_sret, false);
+        copy_ks_fn_param_attrs(self.ctx, f, helper_fn, has_sret, false);
         helper_fn.add_attribute(
             AttributeLoc::Function,
             self.ctx.create_string_attribute("target-cpu", &mv.cpu),
@@ -209,7 +180,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let saved_has_avx2 = self.has_avx2;
         let saved_mv = self.cur_mv_clone.take();
         while let Some((fid, helper_fn, mv_ctx)) = self.pending_mv_helpers.pop() {
-            let f = &self.hir.functions[fid];
+            let f = &self.mir.functions[fid];
             let clone_name = helper_fn.get_name().to_string_lossy().into_owned();
             self.has_avx2 = mv_ctx.has_avx2;
             self.cur_mv_clone = Some(mv_ctx);
@@ -588,7 +559,7 @@ pub(in crate::lower) fn emit_x86_cpu_level_fn<'ctx>(
 pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
     lowerer: &mut Lowerer<'a, 'ctx>,
     fn_id: usize,
-    f: &'a HirFn,
+    f: &'a MirFn,
     dispatcher_fn: FunctionValue<'ctx>,
     active_targets: &[MvTarget],
     base_cpu: &str,
@@ -621,7 +592,7 @@ pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
         let clone_fn = lowerer
             .module
             .add_function(&clone_name, fn_ty, Some(Linkage::Private));
-        copy_ks_fn_param_attrs(ctx, lowerer.hir, f, clone_fn, has_sret, indirect_vec);
+        copy_ks_fn_param_attrs(ctx, f, clone_fn, has_sret, indirect_vec);
         let noinline_id = Attribute::get_named_enum_kind_id("noinline");
         clone_fn.add_attribute(
             AttributeLoc::Function,
@@ -682,7 +653,7 @@ pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
     let resolve_fn = lowerer
         .module
         .add_function(&resolve_name, fn_ty, Some(Linkage::Private));
-    copy_ks_fn_param_attrs(ctx, lowerer.hir, f, resolve_fn, has_sret, indirect_vec);
+    copy_ks_fn_param_attrs(ctx, f, resolve_fn, has_sret, indirect_vec);
     let cold_id = Attribute::get_named_enum_kind_id("cold");
     let noinline_id = Attribute::get_named_enum_kind_id("noinline");
     resolve_fn.add_attribute(AttributeLoc::Function, ctx.create_enum_attribute(cold_id, 0));
@@ -879,7 +850,7 @@ pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
             b.build_return(Some(&rv)).map_err(b_err)?;
         }
     } else {
-        let ext_has_sret = types::fn_uses_sret(f, lowerer.hir);
+        let ext_has_sret = types::fn_uses_sret(f, lowerer.mir);
         let mut d_args: Vec<BasicMetadataValueEnum<'ctx>> =
             Vec::with_capacity(f.params.len() + usize::from(has_sret));
         let vec_sret_slot = if !ext_has_sret && is_simd_or_mask(&f.ret_ty) {

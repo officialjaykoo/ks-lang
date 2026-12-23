@@ -5,7 +5,7 @@ use inkwell::module::{Linkage, Module};
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, AtomicOrdering, AtomicRMWBinOp, IntPredicate};
 
-use ks_sema::{Builtin, Ty};
+use ks_mir::{Builtin, Ty};
 
 use super::{b_err, Lowerer};
 use crate::CodegenError;
@@ -816,7 +816,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         let arg = tramp.get_nth_param(0).unwrap().into_pointer_value();
         let (call_fn_id, env_struct_id) = {
-            let cls = &self.hir.closures[closure_id];
+            let cls = &self.mir.closures[closure_id];
             (cls.call_fn_id, cls.env_struct_id)
         };
         let call_fn = self.resolve_mv_helper(call_fn_id);
@@ -846,7 +846,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .build_call(self.free, &[arg.into()], "")
                 .map_err(b_err)?;
 
-            if super::types::ty_uses_sret(rt, self.hir) {
+            if super::types::ty_uses_sret(rt, self.mir) {
                 self.builder
                     .build_call(call_fn, &[res_ptr.into(), env_ptr.into()], "")
                     .map_err(b_err)?;
@@ -869,7 +869,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             arg
         };
 
-        if !self.hir.closures[closure_id].once && self.hir.ty_needs_drop(&env_ty) {
+        if !self.mir.closures[closure_id].once && self.mir.ty_needs_drop(&env_ty) {
             self.emit_drop_in_place(env_ptr, &env_ty)?;
         }
         let env_size = self.ty_size_i64(&env_ty);

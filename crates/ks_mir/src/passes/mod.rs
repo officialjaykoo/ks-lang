@@ -1,9 +1,10 @@
 //! MIR analysis and transformation passes.
 //!
 //! Hosts flow-sensitive bounds analysis & loop-versioning planning (`bounds`),
-//! direct state-machine jump threading (`state_machine`), and serves as the
+//! memory facts for optimizations (`alias`), direct state-machine jump threading (`state_machine`), and serves as the
 //! extension point for future CFG/copy/async passes.
 
+pub mod alias;
 pub mod bounds;
 pub mod state_machine;
 

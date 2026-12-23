@@ -12,6 +12,7 @@ use ks_sema::{
 use ks_syntax::{BinOp, ParamConv, Span};
 
 use crate::ir::*;
+use crate::passes::alias;
 use crate::passes::bounds::{BodyCx, BoundsEnv};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,21 +30,67 @@ impl fmt::Display for MirLowerError {
 impl std::error::Error for MirLowerError {}
 
 pub fn lower_module(hir: &HirModule) -> MirModule {
+    let lower = |fn_id| match lower_fn(hir, fn_id) {
+        Ok(b) => MirFnBody::Mir(b),
+        Err(e) => MirFnBody::Unlowered { reason: e.reason },
+    };
+    let mut bodies: Vec<MirFnBody> = (0..hir.functions.len()).map(lower).collect();
+    alias::find_exclusive_lists(&hir.functions, &mut bodies, hir.tables());
     let mut functions = Vec::with_capacity(hir.functions.len());
-    for (fn_id, f) in hir.functions.iter().enumerate() {
-        let body = match lower_fn(hir, fn_id) {
-            Ok(b) => MirFnBody::Mir(b),
-            Err(e) => MirFnBody::Unlowered { reason: e.reason },
-        };
+    for ((fn_id, f), body) in hir.functions.iter().enumerate().zip(bodies) {
+        let params = f
+            .params
+            .iter()
+            .zip(alias::param_facts(f, hir.tables()))
+            .map(|(p, (noalias, readonly))| MirParam {
+                conv: p.conv,
+                name: p.name.clone(),
+                ty: p.ty.clone(),
+                noalias,
+                readonly,
+            })
+            .collect();
         functions.push(MirFn {
             fn_id,
             name: f.name.clone(),
+            mod_idx: f.mod_idx,
+            span: f.span,
+            is_test: f.is_test,
+            export_name: f.export_name.clone(),
+            is_c_abi: f.is_c_abi,
+            relaxed: f.relaxed,
+            is_cold: f.is_cold,
+            noinline: hir.noinline_fns.contains(&fn_id),
+            params,
+            ret_ty: f.ret_ty.clone(),
             body,
         });
     }
-    MirModule { functions }
+    MirModule {
+        functions,
+        structs: hir.structs.clone(),
+        enums: hir.enums.clone(),
+        closures: hir.closures.clone(),
+        struct_drops: hir.struct_drops.clone(),
+        enum_drops: hir.enum_drops.clone(),
+        extern_fns: hir.extern_fns.clone(),
+        link_libs: hir.link_libs.clone(),
+        uses_par_pool: hir.uses_par_pool,
+        reference_checks: hir.reference_checks.clone(),
+        multiversion_fns: hir.multiversion_fns.clone(),
+    }
 }
 
+/// `lower_module` and `verify_module`; the error lists what the verifier found.
+pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, String> {
+    let mir = lower_module(hir);
+    crate::verify::verify_module(&mir).map_err(|errs| {
+        errs.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n")
+    })?;
+    Ok(mir)
+}
+
+/// Lowers one function. `exclusive_lists` needs all functions, so `lower_module` fills it in.
 pub fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<MirBody, MirLowerError> {
     let f = &hir.functions[fn_id];
     let mut builder = MirBuilder::new(hir, fn_id, f);
@@ -79,12 +126,7 @@ struct MirBuilder<'a> {
     hir: &'a HirModule,
     fn_id: usize,
     fn_name: String,
-    mod_idx: Option<usize>,
     fn_span: Span,
-    relaxed: bool,
-    is_cold: bool,
-    is_c_abi: bool,
-    export_name: Option<String>,
     cur_ret_is_result: bool,
     params: Vec<LocalId>,
     locals: Vec<LocalDecl>,
@@ -97,8 +139,6 @@ struct MirBuilder<'a> {
     in_relaxed: bool,
     loop_stack: Vec<LoopTarget>,
     scope_stack: Vec<MirScopeFrame<'a>>,
-    /// Pre-order counter of `HirExprKind::VectorFor` nodes in this function.
-    vf_counter: usize,
     /// Flow-sensitive proven bounds environment (SPEC §7) and outermost `usize` `for` nest depth.
     bounds_env: BoundsEnv,
     /// The call each hidden place local gets its pointer from.
@@ -169,12 +209,7 @@ impl<'a> MirBuilder<'a> {
             hir,
             fn_id,
             fn_name: f.name.clone(),
-            mod_idx: f.mod_idx,
             fn_span: f.span,
-            relaxed: f.relaxed,
-            is_cold: f.is_cold,
-            is_c_abi: f.is_c_abi,
-            export_name: f.export_name.clone(),
             cur_ret_is_result,
             params,
             locals,
@@ -185,7 +220,6 @@ impl<'a> MirBuilder<'a> {
             in_relaxed: f.relaxed,
             loop_stack: Vec::new(),
             scope_stack: Vec::new(),
-            vf_counter: 0,
             place_calls: std::collections::HashMap::new(),
             bounds_env: BoundsEnv::for_fn_body(BodyCx { hir, locals: &f.locals }, &f.body),
             usize_for_depth: 0,
@@ -200,15 +234,10 @@ impl<'a> MirBuilder<'a> {
         MirBody {
             fn_id: self.fn_id,
             name: self.fn_name,
-            mod_idx: self.mod_idx,
-            span: self.fn_span,
-            relaxed: self.relaxed,
-            is_cold: self.is_cold,
-            is_c_abi: self.is_c_abi,
-            export_name: self.export_name,
             params: self.params,
             locals: self.locals,
             blocks: self.blocks,
+            exclusive_lists: Vec::new(),
         }
     }
 

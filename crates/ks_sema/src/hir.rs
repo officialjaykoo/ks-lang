@@ -361,6 +361,32 @@ impl HirModule {
         self.structs[sid].lang == Some(LangItem::List)
     }
 
+    pub fn tables(&self) -> TyTables<'_> {
+        TyTables {
+            structs: &self.structs,
+            enums: &self.enums,
+            closures: &self.closures,
+            struct_drops: &self.struct_drops,
+            enum_drops: &self.enum_drops,
+        }
+    }
+
+    pub fn ty_needs_drop(&self, ty: &Ty) -> bool {
+        self.tables().ty_needs_drop(ty)
+    }
+}
+
+/// The definitions that a `Ty` refers to by index.
+#[derive(Clone, Copy)]
+pub struct TyTables<'a> {
+    pub structs: &'a [HirStruct],
+    pub enums: &'a [HirEnum],
+    pub closures: &'a [HirClosure],
+    pub struct_drops: &'a [Option<usize>],
+    pub enum_drops: &'a [Option<usize>],
+}
+
+impl TyTables<'_> {
     pub fn ty_needs_drop(&self, ty: &Ty) -> bool {
         let mut visited_s = Vec::new();
         let mut visited_e = Vec::new();

@@ -90,18 +90,9 @@ fn compile_file(
     } else {
         ks_codegen::WhySlowMode::OFF
     };
-    let mir_mod = ks_mir::lower_module(&hir);
-    if let Err(errs) = ks_mir::verify_module(&mir_mod) {
-        let msg = errs
-            .into_iter()
-            .map(|e| e.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        return Err(msg);
-    }
-    let output = ks_codegen::emit_module_with_mir(
-        &hir,
-        &mir_mod,
+    let mir = ks_mir::lower_and_verify(&hir)?;
+    let output = ks_codegen::emit_module(
+        &mir,
         mod_name,
         &obj,
         test_mode,
@@ -118,7 +109,7 @@ fn compile_file(
         let ll = exe.with_extension("ll");
         std::fs::write(&ll, output.ir).map_err(|e| format!("writing {}: {e}", ll.display()))?;
     }
-    let mut all_libs = hir.link_libs.clone();
+    let mut all_libs = mir.link_libs.clone();
     for l in &link_opts.libs {
         if !all_libs.contains(l) {
             all_libs.push(l.clone());
@@ -127,7 +118,7 @@ fn compile_file(
     let merged = LinkOpts {
         lib_dirs: link_opts.lib_dirs.clone(),
         libs: all_libs,
-        uses_par_pool: hir.uses_par_pool,
+        uses_par_pool: mir.uses_par_pool,
         keep_debug_info: debug != ks_codegen::DebugInfoLevel::None,
     };
     let t_link = time_report.then(std::time::Instant::now);
@@ -148,7 +139,7 @@ fn compile_file(
             .map_err(|e| format!("writing {}: {e}", json_path.display()))?;
     }
     let ref_summary = if test_mode {
-        hir.reference_checks
+        mir.reference_checks
             .iter()
             .map(|c| {
                 (
@@ -607,16 +598,8 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
     match ks_sema::check_modules(&source_mods) {
         Ok(hir) => {
             if emit_mir {
-                let mir = ks_mir::lower_module(&hir);
-                if let Err(errs) = ks_mir::verify_module(&mir) {
-                    let msg = errs
-                        .into_iter()
-                        .map(|e| e.to_string())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    return Err(msg);
-                }
-                print!("{}", ks_mir::format_mir_module(&mir, &hir));
+                let mir = ks_mir::lower_and_verify(&hir)?;
+                print!("{}", ks_mir::format_mir_module(&mir));
             }
             Ok(())
         }

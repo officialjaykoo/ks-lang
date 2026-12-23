@@ -1,4 +1,7 @@
-use ks_sema::{Builtin, CastKind, RcAccessKind, SimdOp, Ty};
+use ks_sema::{
+    Builtin, CastKind, HirBlock, HirClosure, HirEnum, HirExternFn, HirMultiversion,
+    HirReferenceCheck, HirStruct, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
+};
 use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
 
 /// Index into `MirBody::locals`. `_0` is always the return place.
@@ -13,18 +16,113 @@ pub struct BasicBlockId(pub u32);
 
 pub const START_BLOCK: BasicBlockId = BasicBlockId(0);
 
-/// A complete MIR module corresponding 1-to-1 with `HirModule::functions`.
+/// A whole program, with everything code generation needs. Functions, structs, enums and closures
+/// have the same indices as in `HirModule`.
 #[derive(Debug, Clone)]
 pub struct MirModule {
     pub functions: Vec<MirFn>,
+    pub structs: Vec<HirStruct>,
+    pub enums: Vec<HirEnum>,
+    pub closures: Vec<HirClosure>,
+    /// The `Drop.drop` function of each struct.
+    pub struct_drops: Vec<Option<usize>>,
+    /// The `Drop.drop` function of each enum.
+    pub enum_drops: Vec<Option<usize>>,
+    pub extern_fns: Vec<HirExternFn>,
+    pub link_libs: Vec<String>,
+    /// The program needs the thread pool runtime.
+    pub uses_par_pool: bool,
+    /// `@reference(...)` checks, which only `ksc test` runs.
+    pub reference_checks: Vec<HirReferenceCheck>,
+    /// `@multiversion(...)` functions.
+    pub multiversion_fns: Vec<HirMultiversion>,
 }
 
-/// One function entry in `MirModule`.
+impl MirModule {
+    pub fn tables(&self) -> TyTables<'_> {
+        TyTables {
+            structs: &self.structs,
+            enums: &self.enums,
+            closures: &self.closures,
+            struct_drops: &self.struct_drops,
+            enum_drops: &self.enum_drops,
+        }
+    }
+
+    /// True for `List[T]`, also when `T` is `@soa`.
+    pub fn is_list(&self, sid: usize) -> bool {
+        self.structs[sid].lang == Some(LangItem::List)
+    }
+
+    pub fn ty_needs_drop(&self, ty: &Ty) -> bool {
+        self.tables().ty_needs_drop(ty)
+    }
+}
+
+/// One function: its signature, what is known about it, and its body.
 #[derive(Debug, Clone)]
 pub struct MirFn {
     pub fn_id: usize,
     pub name: String,
+    /// The source module; `None` for std.
+    pub mod_idx: Option<usize>,
+    pub span: Span,
+    pub is_test: bool,
+    pub export_name: Option<String>,
+    pub is_c_abi: bool,
+    /// The whole body is `@fast_math`.
+    pub relaxed: bool,
+    pub is_cold: bool,
+    pub noinline: bool,
+    pub params: Vec<MirParam>,
+    pub ret_ty: Ty,
     pub body: MirFnBody,
+}
+
+#[derive(Debug, Clone)]
+pub struct MirParam {
+    pub conv: ParamConv,
+    pub name: String,
+    pub ty: Ty,
+    /// Nothing else reaches the memory of this parameter while the function runs.
+    pub noalias: bool,
+    /// The function does not write the memory of this parameter.
+    pub readonly: bool,
+}
+
+/// A `List` in a parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ListRoot {
+    pub local: LocalId,
+    pub part: ListPart,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ListPart {
+    /// The parameter is the list.
+    Whole,
+    /// The list is this field of the parameter.
+    Field(usize),
+    /// The array of this element field, in a list of `@soa` elements.
+    SoaField(usize),
+}
+
+impl ListRoot {
+    /// Equal for the arrays of one `@soa` list.
+    pub fn list(self) -> (LocalId, Option<usize>) {
+        match self.part {
+            ListPart::Field(f) => (self.local, Some(f)),
+            ListPart::Whole | ListPart::SoaField(_) => (self.local, None),
+        }
+    }
+}
+
+/// See `MirBody::exclusive_lists`.
+#[derive(Debug, Clone)]
+pub struct ExclusiveList {
+    pub root: ListRoot,
+    /// The type of the list.
+    pub ty: Ty,
 }
 
 /// Either a lowered CFG `MirBody`, or a recorded unsupported construct during incremental migration.
@@ -39,18 +137,15 @@ pub enum MirFnBody {
 pub struct MirBody {
     pub fn_id: usize,
     pub name: String,
-    pub mod_idx: Option<usize>,
-    pub span: Span,
-    pub relaxed: bool,
-    pub is_cold: bool,
-    pub is_c_abi: bool,
-    pub export_name: Option<String>,
     /// Parameter locals (`_1..=_P`), in source declaration order.
     pub params: Vec<LocalId>,
     /// All locals in the function: `_0` is return place, `_1..=_P` are params, rest are user locals & temps.
     pub locals: Vec<LocalDecl>,
     /// Basic blocks in the CFG (`bb0` is entry).
     pub blocks: Vec<BasicBlockData>,
+    /// Lists whose buffers stay apart: an element access in one never touches the buffer of
+    /// another, at any two points of the body. Empty or at least two.
+    pub exclusive_lists: Vec<ExclusiveList>,
 }
 
 impl MirBody {
@@ -326,12 +421,22 @@ pub enum MirCallee {
         acc_ty: Option<Ty>,
     },
     VectorFor {
-        vf_index: usize,
         var_local: LocalId,
         start: Operand,
         end: Operand,
         width: usize,
+        body: Box<VectorBody>,
     },
+}
+
+/// The body of a `vector for`, which is not lowered to basic blocks yet.
+#[derive(Debug, Clone)]
+pub struct VectorBody {
+    /// The loop variable, as an index into `locals`.
+    pub var: usize,
+    pub block: HirBlock,
+    /// The MIR local and the type of each local that `block` names.
+    pub locals: Vec<(LocalId, Ty)>,
 }
 
 #[derive(Debug, Clone)]
