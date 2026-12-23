@@ -4972,3 +4972,329 @@ fn main() {
 }
 "##);
 }
+
+/// A closure that captured a place by pointer may rely on what it found there, so only the closure may
+/// change the place while it can still be called.
+#[test]
+fn a_captured_place_changes_only_in_its_closure() {
+    check_cases(
+        r##"
+=== cleared | E0041
+fn main() {
+    var xs = List[i64].filled(100usize, 7)
+    let n = xs.len()
+    let g = fn(q: usize) -> i64 { if q < n { xs[q] } else { 0 } }
+    let a = g(99usize)
+    xs.clear()
+    xs.push(1)
+    let b = g(99usize)
+    BlockingIo.new().println(f"{a} {b}")
+}
+=== a captured number and list | E0041
+type S { xs: List[i64], n: usize }
+fn main() {
+    var s = S(xs: List[i64].filled(100usize, 7), n: 50usize)
+    let g = fn(q: usize) -> i64 { if q < s.n && s.n <= s.xs.len() { s.xs[q] } else { -1 } }
+    let h = fn() -> i64 { s.xs[s.n] }
+    let a = g(49usize) + h()
+    s.n = 1000000000usize
+    let b = h()
+    BlockingIo.new().println(f"{a} {b}")
+}
+=== assigned | E0041
+fn main() {
+    var xs = List[i64].filled(1000usize, 7)
+    let g = fn() -> i64 { xs[999usize] }
+    let a = g()
+    xs = List[i64].filled(1usize, 3)
+    let b = g()
+    BlockingIo.new().println(f"{a} {b}")
+}
+=== popped in a loop | E0041
+fn call(f: fn(usize) -> i64, q: usize) -> i64 { f(q) }
+fn main() {
+    var xs = List[i64].filled(8usize, 7)
+    var t = 0
+    let g = fn(q: usize) -> i64 { if q < 8usize { xs[q] } else { 0 } }
+    while xs.len() > 0usize {
+        t += call(g, 7usize)
+        let _ = xs.pop()
+    }
+    BlockingIo.new().println(f"{t}")
+}
+=== an inout list | E0041
+fn f(inout xs: List[i64]) -> i64 {
+    if xs.len() < 100usize { return 0 }
+    let g = fn() -> i64 { xs[99usize] }
+    xs.truncate(1usize)
+    g()
+}
+fn main() {
+    var a = List[i64].filled(100usize, 7)
+    BlockingIo.new().println(f"{f(&a)}")
+}
+=== a nested closure | E0041
+fn f(inout xs: List[i64], ys: List[i64]) -> i64 {
+    if xs.len() < 64usize { return 0 }
+    let g = fn(i: usize) -> i64 {
+        let h = fn(k: usize) -> i64 { if k < 64usize { xs[k] } else { 0 } }
+        h(i)
+    }
+    let a = g(63usize)
+    xs = ys.copy()
+    a + g(63usize)
+}
+fn main() {
+    var xs = List[i64].filled(64usize, 7)
+    BlockingIo.new().println(f"{f(&xs, List[i64].filled(2usize, 1))}")
+}
+=== a struct assigned | E0041
+type G { cells: List[i64], w: usize }
+fn main() {
+    var g = G(cells: List[i64].filled(100000usize, 1), w: 100000usize)
+    let get = fn(i: usize) -> i64 { if i < g.w { g.cells[i] } else { -1 } }
+    let a = get(99999usize)
+    g = G(cells: List[i64].filled(1usize, 1), w: 100000usize)
+    BlockingIo.new().println(f"{a} {get(99999usize)}")
+}
+=== a callee cuts it | E0041
+type S { xs: List[i64], n: usize }
+fn cut(inout s: S) { s.xs.truncate(1usize) }
+fn main() {
+    var s = S(xs: List[i64].filled(50000usize, 7), n: 0usize)
+    let g = fn(q: usize) -> i64 { if q < 50000usize { s.xs[q] } else { 0 } }
+    let a = g(49999usize)
+    cut(&s)
+    BlockingIo.new().println(f"{a} {g(49999usize)}")
+}
+=== an atomic written | E0041
+fn main() {
+    var xs = List[AtomicI64].new()
+    for i in 0..4 { xs.push(AtomicI64.new(i)) }
+    if xs.len() < 4usize { return }
+    let put = fn(v: i64) { xs[3usize].store(v, Ordering.SeqCst) }
+    put(10)
+    xs.truncate(1usize)
+    put(4242)
+    BlockingIo.new().println(f"len {xs.len()}, went on after a write to element 3")
+}
+=== two closures in one call | E0040
+fn two(b: fn() -> i64, g: fn() -> ()) -> i64 { let r = b()
+ g()
+ r * 100 + b() }
+fn main() { var xs = List[i64].filled(4usize, 7)
+ BlockingIo.new().println(f"{two(fn() -> i64 => if xs.len() > 3usize { xs[3usize] } else { 0 }, fn[&xs]() { xs.truncate(1usize) })}") }
+=== a closure calls the other | E0040
+fn main() { var xs = List[i64].filled(4usize, 7)
+ let g = fn[&xs]() { xs.truncate(1usize) }
+ let b = fn[&xs]() -> i64 { if xs.len() > 3usize { g()
+   return xs[3usize] }
+  0 }
+ BlockingIo.new().println(f"{b()} {xs.len()}") }
+=== a closure that changes itself, called outside | E0041
+type H { f: Array[i64, 3] }
+fn nxt(inout n: usize) -> i64 { n += 1usize
+ 1 }
+fn run(f: fn(i64) -> i64, inout n: usize) -> i64 { let g = fn(k: i64) -> i64 => f(k) + f(k)
+ let a = f(nxt(&n))
+ let t = (f, 1)
+ let h = t.0
+ let b = h(1)
+ let c = g(1)
+ a * 10000 + b * 100 + c + f(1) }
+fn main() { var x = [1, 2, 3]
+ let f = fn[move x](k: i64) -> i64 { x[1] = x[1] + k
+  x[1] + x[0] }
+ var n = 0usize
+ BlockingIo.new().println(f"{run(f, &n)} {run(f, &n)} {x[1usize]}") }
+=== changed inside, read outside | 3 1,2 2
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[i64].filled(3usize, 7)
+    let cut = fn[&xs]() -> i64 { let _ = xs.pop()
+        xs.len().wrapping_to_i64() }
+    let a = xs.len()
+    let _ = cut()
+    let b = cut()
+    io.println(f"{a} {b}")
+    xs.push(1)
+    io.println(f"{xs.len()} {xs.len()}")
+}
+=== made again after the change | 7 0,7
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[i64].filled(4usize, 7)
+    let g = fn(q: usize) -> i64 { if q < xs.len() { xs[q] } else { 0 } }
+    let a = g(3usize)
+    xs.truncate(1usize)
+    let h = fn(q: usize) -> i64 { if q < xs.len() { xs[q] } else { 0 } }
+    io.println(f"{a} {h(3usize)}")
+    xs.push(1)
+    var n = 7
+    let k = fn() -> i64 { n }
+    n = 8
+    io.println(f"{k()}")
+}
+=== a closure that calls a reader | 3 2 3 2 3
+fn main() {
+    var n = 1
+    let f = fn() -> i64 { n + 1 }
+    let g = fn() -> i64 { f() + 1 }
+    BlockingIo.new().println(f"{g()} {f()} {g()} {f()} {g()}")
+}
+"##);
+}
+
+/// An access to nothing, `()`, checks its index too.
+#[test]
+fn an_index_of_nothing_is_checked() {
+    check_cases(
+        r##"
+=== soa read | trap
+@soa
+type P { u: (), v: i64 }
+fn main() {
+    var xs = List[P].new()
+    xs.push(P(u: (), v: 5))
+    let i = xs.len() + 100000usize
+    let p = xs[checked i]
+    BlockingIo.new().println(f"{p.v}")
+}
+=== soa write | trap
+@soa
+type P { u: (), v: i64 }
+fn main() {
+    var xs = List[P].new()
+    xs.push(P(u: (), v: 5))
+    let i = xs.len() + 3usize
+    xs[checked i] = P(u: (), v: 77)
+    BlockingIo.new().println(f"wrote past the end, len {xs.len()}")
+}
+=== soa of nothing read | trap
+@soa
+type U { u: (), w: () }
+fn main() {
+    var xs = List[U].new()
+    xs.push(U(u: (), w: ()))
+    let i = xs.len() + 3usize
+    let p = xs[checked i]
+    BlockingIo.new().println("went on")
+}
+=== soa of nothing write | trap
+@soa
+type U { u: (), w: () }
+fn main() {
+    var xs = List[U].new()
+    xs.push(U(u: (), w: ()))
+    let i = xs.len() + 3usize
+    xs[checked i] = U(u: (), w: ())
+    BlockingIo.new().println("went on")
+}
+=== struct of nothing | trap
+type U { u: (), w: () }
+fn main() {
+    var xs = List[U].new()
+    xs.push(U(u: (), w: ()))
+    let i = xs.len() + 3usize
+    let p = xs[checked i]
+    BlockingIo.new().println("went on")
+}
+=== list of nothing | trap
+fn main() {
+    let xs = List[()].new()
+    let u = xs[checked 5usize]
+    BlockingIo.new().println("went on after an index out of bounds")
+}
+=== nothing in a tuple | trap
+fn main() {
+    var xs = List[()].new()
+    xs.push(())
+    let i = xs.len() + 3usize
+    let p = (xs[checked i], 1)
+    BlockingIo.new().println("went on")
+}
+=== nothing in an array | trap
+fn main() {
+    var xs = List[()].new()
+    xs.push(())
+    let i = xs.len() + 3usize
+    let p = [xs[checked i]]
+    BlockingIo.new().println("went on")
+}
+=== nothing written | trap
+fn main() {
+    var xs = List[()].new()
+    xs.push(())
+    let i = xs.len() + 3usize
+    xs[checked i] = ()
+    BlockingIo.new().println("went on")
+}
+=== in bounds | 5 1
+@soa
+type P { u: (), v: i64 }
+fn main() {
+    var xs = List[P].new()
+    xs.push(P(u: (), v: 4))
+    xs[checked 0usize] = P(u: (), v: 5)
+    let p = xs[checked 0usize]
+    var ys = List[()].new()
+    ys.push(())
+    ys[checked 0usize] = ()
+    let u = ys[checked 0usize]
+    BlockingIo.new().println(f"{p.v} {ys.len()}")
+}
+"##);
+}
+
+/// Two numbers that meet have few rounds only if each takes its step once in a round.
+#[test]
+fn numbers_that_step_in_an_inner_loop() {
+    check_cases(
+        r##"
+=== low | 15
+fn f(a: Array[i64, 8], step: i64) -> i64 {
+    var i = 0usize
+    var j = 7usize
+    var s = 0
+    while i < j {
+        assert(j > 0usize)
+        s += a[j]
+        var k = 0
+        loop {
+            i += 1usize
+            k += 1
+            if k >= step { break }
+        }
+        j -= 1usize
+    }
+    s
+}
+fn main() {
+    let a: Array[i64, 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    BlockingIo.new().println(f"{f(a, 5)}")
+}
+=== low, with high first | 3
+fn f(inout a: Array[i64, 8], n: i64) -> i64 {
+    var lo = 0usize
+    var hi = 7usize
+    var swaps = 0
+    while lo < hi {
+        assert(hi > 0usize)
+        let t = a[lo]
+        a[lo] = a[hi]
+        a[hi] = t
+        swaps += 1
+        hi -= 1usize
+        loop {
+            lo += 1usize
+            if lo % 2usize == 0usize { break }
+        }
+    }
+    swaps
+}
+fn main() {
+    var a: Array[i64, 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    BlockingIo.new().println(f"{f(&a, 1)}")
+}
+"##);
+}

@@ -264,6 +264,8 @@ class Gen:
             env2['hints'] = [hint]
             return [f'{pad}let {g} = fn({q}: usize) -> i64 {{', f'{inner}var s = 0', f'{inner}if {text} {{'] + self.block(env2, inner + '    ', 2) \
                 + [f'{inner}}}', f'{inner}s', f'{pad}}}', f'{pad}s = s + {g}({self.num(env, 1)})']
+        if r.random() < 0.05 and size > 1 and env['own'] and not env['fixed'] and not env['par']:
+            return self.capture(env, pad)
         if k < 0.3 or size <= 0:
             return [self.access(env, pad)]
         if k < 0.4:
@@ -326,6 +328,40 @@ class Gen:
                 + self.block(env2, inner + '    ', size) + [f'{inner}    s', f'{inner}}}', f'{inner}s = s + {v}s', f'{pad}}}']
         return [self.access(env, pad)]
 
+    def capture(self, env, pad, stale=False):
+        """A closure over a list and a struct that change after a call. It is made again after the
+        change; with `stale` the old one is called, which is an error."""
+        r = self.r
+        inner = pad + '    '
+        xs, n = r.choice(env['own']), r.choice([1, 2, 3, 4])
+        sf = self.fresh('sf')
+        changes = {xs: [f'{xs}.clear()', f'let _ = {xs}.pop()', f'{xs}.truncate({n - 1}usize)', f'shrink(&{xs})', f'{xs}.push(1)',
+                        f'{xs} = List[i64].filled(b % 6usize, 1)'],
+                   sf: [f'bump(&{sf})', f'refill(&{sf})', f'{sf}.n += 1usize', f'{sf}.xs.clear()', f'{sf} = SF(xs: List[i64].new(), n: 3usize)']}
+        of = r.choice([xs, sf])
+        lst = xs if of == xs else f'{sf}.xs'
+        guard = f'{lst}.len() >= {n}usize' if of == xs else f'{lst}.len() >= {n}usize && {sf}.n <= {lst}.len()'
+        limit = f'{n}usize' if of == xs else r.choice([f'{n}usize', f'{sf}.n'])
+
+        def closure(pad):
+            g, q = self.fresh('g'), self.fresh('q')
+            self.count += 1
+            return g, [f'{pad}let {g} = fn({q}: usize) -> i64 {{', f'{pad}    var s = 0', f'{pad}    if {q} < {limit} {{',
+                       ('index', self.count, pad + '        ', f's = s + {lst}[{q}]', f'{q} < {lst}.len()', None), f'{pad}    }}', f'{pad}    s', f'{pad}}}',
+                       f'{pad}s = s + {g}({n - 1}usize)']
+
+        out = [f'{pad}var {sf} = SF(xs: List[i64].filled(a % 7usize, 1), n: b % 7usize)', f'{pad}if {guard} {{']
+        g, made = closure(inner)
+        out += made + [f'{inner}{r.choice(changes[of])}']
+        if stale:
+            return out + [f'{inner}s = s + {g}({n - 1}usize)', f'{pad}}}']
+        again = r.choice([guard, guard, 'true'])
+        return out + [f'{inner}if {again} {{'] + closure(inner + '    ')[1] + [f'{inner}}}', f'{pad}}}']
+
+    def make_stale(self):
+        """Only a closure that is called after a change of what it captured."""
+        self.body = self.capture(dict(own=['xs']), '    ', stale=True)
+
     def make(self):
         env = dict(nums=['a', 'b', 'c'], ints=['k'], flags=[], hints=[], vars=['c'], lists=['xs', 'ys', 'ys'], own=['xs'], fixed=False, loop=False, par=False)
         self.body = []
@@ -357,6 +393,10 @@ class Gen:
 
 
 AT = '''fn at(xs: List[i64], i: usize, j: usize) -> i64 requires i < xs.len() && j <= i { xs[i] + xs[j] + xs[i - j] }
+type SF { xs: List[i64], n: usize }
+fn shrink(inout xs: List[i64]) { xs.truncate(xs.len() / 2usize) }
+fn bump(inout s: SF) { s.n += 5usize }
+fn refill(inout s: SF) { s.xs = List[i64].filled(1usize, 1) }
 '''
 MAIN = '''fn next(inout seed: u64) -> usize {
     seed = seed * 6364136223846793005u64 + 1442695040888963407u64
@@ -388,6 +428,12 @@ def generate(job):
     """Makes and runs one program. Returns what it found and how many accesses were proven."""
     ksc, seed, d, keep = job
     path = f'{d}/g{seed}'
+    stale = Gen(f'{seed}/stale', 'g')
+    stale.make_stale()
+    open(path + '-stale.ks', 'w', newline='\n').write('\n'.join(l for l, _ in stale.text()) + '\n' + AT + 'fn main() {}\n')
+    if 'E0041' not in run([ksc, 'check', path + '-stale.ks'], timeout=20).stderr:
+        return seed, [], f'{path}-stale.ks calls a closure after a change of what it captured, and that is no E0041', 0, 0, 0, 0
+    os.remove(path + '-stale.ks')
     good = []
     dropped = 0
     for i in range(12):
