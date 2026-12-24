@@ -156,7 +156,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
 
         self.builder.position_at_end(trap_bb);
-        self.emit_flush_and_trap()?;
+        if self.in_hot_loop() {
+            self.emit_stop(&format!("an index is out of bounds for {vec_len} elements"), &[])?;
+        } else {
+            self.emit_stop(&format!("index %llu is out of bounds for {vec_len} elements: the length is %llu"), &[idx, buf_len])?;
+        }
 
         self.builder.position_at_end(ok_bb);
         Ok(())
@@ -215,7 +219,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let br = self.builder.build_conditional_branch(is_zero, zero_bb, ok_bb).map_err(b_err)?;
         self.attach_branch_weights(br, 1, 2000);
         self.builder.position_at_end(zero_bb);
-        self.emit_flush_and_trap()?;
+        self.emit_stop("division by zero", &[])?;
         self.builder.position_at_end(ok_bb);
         Ok(())
     }

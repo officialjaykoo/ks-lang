@@ -507,7 +507,7 @@ fn scan(lists: &[ExclusiveList], body: &MirBody, trades: &Trades, tables: TyTabl
                 | TerminatorKind::Drop { .. }
                 | TerminatorKind::Return
                 | TerminatorKind::Unreachable
-                | TerminatorKind::Abort,
+                | TerminatorKind::Abort(_),
             )
             | None => {}
         }

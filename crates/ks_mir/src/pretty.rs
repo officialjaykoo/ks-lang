@@ -640,6 +640,8 @@ fn format_terminator(out: &mut String, term: &Terminator, mir: &MirModule) {
         }
         TerminatorKind::Return => out.push_str("return"),
         TerminatorKind::Unreachable => out.push_str("unreachable"),
-        TerminatorKind::Abort => out.push_str("abort"),
+        TerminatorKind::Abort(reason) => {
+            let _ = write!(out, "abort {reason:?}");
+        }
     }
 }

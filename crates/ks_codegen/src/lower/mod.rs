@@ -1,4 +1,5 @@
 mod debug;
+mod stop;
 mod drop;
 mod harness;
 mod mir;
@@ -43,6 +44,7 @@ pub fn build_module<'ctx>(
     base_cpu: &str,
     base_features: &str,
     source_files: &[(String, String)],
+    overflow: crate::OverflowMode,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     let builder = ctx.create_builder();
@@ -128,6 +130,10 @@ pub fn build_module<'ctx>(
         i64_t.fn_type(&[i32_t.into(), ptr_t.into(), i64_t.into()], false),
         None,
     );
+    let test_failure = test_mode.then(|| harness::TestFailure::new(ctx, &module));
+    let calls = stop::StopCalls { flush: flush_before_trap, trap: llvm_trap, printf, snprintf, strlen, write: os_write };
+    let stop_fn = stop::emit_stop_fn(ctx, &module, &builder, &calls, test_failure.as_ref().map(|t| t.current))?;
+    let print_fns = runtime::print::emit_print_fns(ctx, &module, &builder)?;
     let alloc_fns = runtime::emit_allocator_fns(
         ctx,
         &module,
@@ -135,12 +141,11 @@ pub fn build_module<'ctx>(
         malloc,
         realloc,
         free,
-        flush_before_trap,
-        llvm_trap,
+        stop_fn,
         count_allocs,
     )?;
     let sync_fns =
-        runtime::emit_sync_fns(ctx, &module, &builder, malloc, free, flush_before_trap, llvm_trap)?;
+        runtime::emit_sync_fns(ctx, &module, &builder, malloc, free, stop_fn)?;
     let pool_fns = runtime::declare_pool_fns(ctx, &module);
 
     // Private globals for CLI arguments
@@ -163,6 +168,7 @@ pub fn build_module<'ctx>(
     let nounwind_id = Attribute::get_named_enum_kind_id("nounwind");
     let cold_id = Attribute::get_named_enum_kind_id("cold");
     let noinline_id = Attribute::get_named_enum_kind_id("noinline");
+    let stops = stop::Stops::new(stop_fn, mir, source_files, overflow == crate::OverflowMode::StopInStd);
     let mut fn_values: Vec<FunctionValue<'ctx>> = Vec::with_capacity(mir.functions.len());
     let mut main_fn_val: Option<FunctionValue<'ctx>> = None;
 
@@ -182,6 +188,10 @@ pub fn build_module<'ctx>(
                         .into(),
                 );
             }
+        }
+
+        if stops.has_caller[f.fn_id] {
+            param_tys.push(ptr_t.into());
         }
 
         let fn_type = if has_sret || f.ret_ty == Ty::Unit {
@@ -280,13 +290,13 @@ pub fn build_module<'ctx>(
         pool_fns,
         llvm_sqrt_f64,
         llvm_cttz_i32,
-        llvm_trap,
+        stops,
+        overflow,
         os_write,
         g_argc,
         g_argv,
         g_hash_seed,
-        fmt_str: None,
-        fmt_str_ln: None,
+        print_fns,
         in_relaxed: false,
         list_param_alias_md: HashMap::new(),
         all_list_elem_scopes_md: None,
@@ -301,14 +311,12 @@ pub fn build_module<'ctx>(
         pending_mv_helpers: Vec::new(),
         debug: (debug_level != crate::DebugInfoLevel::None)
             .then(|| debug::DebugContext::new(ctx, &module, printf, debug_level, source_files)),
-        test_failure: if test_mode {
-            Some(harness::TestFailure::new(ctx, &module, &builder, printf, source_files)?)
-        } else {
-            None
-        },
+        test_failure,
         proof_check: mir::proofs::ProofCheck::new(ctx, &module, &builder, source_files)?,
         code_fn: None,
         code_at: Cell::new(ks_syntax::Span::new(0, 0)),
+        code_block: Cell::new(0),
+        code_wraps: Cell::new(false),
     };
 
     let is_x86_64 = cfg!(target_arch = "x86_64");
@@ -422,13 +430,13 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) pool_fns: PoolFns<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
     pub(super) llvm_cttz_i32: FunctionValue<'ctx>,
-    pub(super) llvm_trap: FunctionValue<'ctx>,
+    pub(super) stops: stop::Stops<'ctx>,
+    pub(super) overflow: crate::OverflowMode,
     pub(super) os_write: FunctionValue<'ctx>,
     pub(super) g_argc: GlobalValue<'ctx>,
     pub(super) g_argv: GlobalValue<'ctx>,
     pub(super) g_hash_seed: GlobalValue<'ctx>,
-    pub(super) fmt_str: Option<PointerValue<'ctx>>,
-    pub(super) fmt_str_ln: Option<PointerValue<'ctx>>,
+    pub(super) print_fns: runtime::print::PrintFns<'ctx>,
     pub(super) in_relaxed: bool,
     /// Proven-exclusive `List[T]` parameter / struct-field alias metadata:
     /// `ListRoot -> (alias.scope list, noalias list)`.
@@ -455,23 +463,11 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     /// The function and the statement that code is made for.
     pub(super) code_fn: Option<&'a MirFn>,
     pub(super) code_at: Cell<ks_syntax::Span>,
+    /// The block of `code_fn` that code is made for.
+    pub(super) code_block: Cell<usize>,
+    /// True if the statement that code is made for may wrap: see `MirBody::wraps`.
+    pub(super) code_wraps: Cell<bool>,
 }
-
-/// Flushes all open C stdio streams via outlined cold `@__ks_flush_before_trap()` before
-/// aborting via `llvm.trap` + `unreachable`. Must only be called in cold trap/failure blocks.
-pub(super) fn emit_flush_and_trap_with<'ctx>(
-    builder: &Builder<'ctx>,
-    flush_before_trap: FunctionValue<'ctx>,
-    llvm_trap: FunctionValue<'ctx>,
-) -> Result<(), CodegenError> {
-    builder
-        .build_call(flush_before_trap, &[], "")
-        .map_err(b_err)?;
-    builder.build_call(llvm_trap, &[], "").map_err(b_err)?;
-    builder.build_unreachable().map_err(b_err)?;
-    Ok(())
-}
-
 
 /// `noalias` and `readonly` as MIR says, and `noalias` on the hidden result pointer.
 pub(super) fn add_param_attrs<'ctx>(
@@ -499,37 +495,6 @@ pub(super) fn add_param_attrs<'ctx>(
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    /// Flushes all open C stdio streams via `@__ks_flush_before_trap()` before `llvm.trap`
-    /// + `unreachable` in cold failure blocks (bounds checks, asserts, OOM, aborts).
-    pub(super) fn emit_flush_and_trap(&self) -> Result<(), CodegenError> {
-        if let (Some(c), Some(f)) = (&self.proof_check, self.code_fn) {
-            c.report(self.builder, f, self.code_at.get())?;
-        }
-        self.report_test_failure()?;
-        emit_flush_and_trap_with(self.builder, self.flush_before_trap, self.llvm_trap)
-    }
-
-    /// Flushes all open C stdio streams via `@__ks_flush_before_trap()` before `llvm.trap`
-    /// without terminating the current block (for inline trap sites that return a dummy value).
-    pub(super) fn emit_flush_and_trap_no_unreachable(&self) -> Result<(), CodegenError> {
-        self.report_test_failure()?;
-        self.builder
-            .build_call(self.flush_before_trap, &[], "")
-            .map_err(b_err)?;
-        self.builder
-            .build_call(self.llvm_trap, &[], "")
-            .map_err(b_err)?;
-        Ok(())
-    }
-
-    /// Under `ksc test`, prints which test fails and where, before a trap.
-    fn report_test_failure(&self) -> Result<(), CodegenError> {
-        match (&self.test_failure, self.code_fn) {
-            (Some(t), Some(f)) => t.report(self.builder, f, self.code_at.get()),
-            _ => Ok(()),
-        }
-    }
-
     /// Attaches `!prof !{!"branch_weights", i32 true_w, i32 false_w}` to a conditional branch.
     pub(super) fn attach_branch_weights(
         &self,

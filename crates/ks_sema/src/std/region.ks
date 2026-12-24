@@ -137,7 +137,7 @@ impl Region {
     // behind a view of this one. What a region holds has no `Drop`, so the copy allocates nothing.
     pub fn get[T: Copyable](self, id: RegionId[T]) -> T {
         if id.addr == 0usize {
-            __abort()
+            __abort("this `RegionId` names no value")
         }
         let v = __ptr_read[T](Ptr[T].from_addr(id.addr), 0usize)
         let cloned = v.copy()
@@ -147,7 +147,7 @@ impl Region {
 
     pub fn set[T](inout self, id: RegionId[T], move val: T) {
         if id.addr == 0usize {
-            __abort()
+            __abort("this `RegionId` names no value")
         }
         __ptr_write[T](Ptr[T].from_addr(id.addr), 0usize, move val)
     }
@@ -157,8 +157,8 @@ impl Region {
             return __slice_mut_from_raw[T](Ptr[T].from_addr(__mem_align_of[T]()), 0usize)
         }
         let elem_sz = __mem_size_of[T]()
-        if elem_sz > 0usize && len > (0usize - 1usize) / elem_sz {
-            __abort()
+        if elem_sz > 0usize && len > 18446744073709551615usize / elem_sz {
+            __abort("an allocation in a region is too large")
         }
         let sz = elem_sz * len
         let al = __mem_align_of[T]()

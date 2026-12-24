@@ -7,6 +7,7 @@ use inkwell::{AddressSpace, AtomicOrdering, AtomicRMWBinOp, IntPredicate};
 
 use ks_mir::{Builtin, Ty};
 
+use super::super::stop::StopFn;
 use super::{b_err, Lowerer};
 use crate::CodegenError;
 
@@ -256,8 +257,7 @@ pub(in crate::lower) fn emit_sync_fns<'ctx>(
     builder: &Builder<'ctx>,
     malloc: FunctionValue<'ctx>,
     free: FunctionValue<'ctx>,
-    flush_before_trap: FunctionValue<'ctx>,
-    llvm_trap: FunctionValue<'ctx>,
+    stop: StopFn<'ctx>,
 ) -> Result<SyncFns<'ctx>, CodegenError> {
     let ptr_t = ctx.ptr_type(AddressSpace::default());
     let i32_t = ctx.i32_type();
@@ -363,7 +363,8 @@ pub(in crate::lower) fn emit_sync_fns<'ctx>(
                 .build_conditional_branch(is_null, fail, ok)
                 .map_err(b_err)?;
             builder.position_at_end(fail);
-            super::emit_flush_and_trap_with(builder, flush_before_trap, llvm_trap)?;
+            let at = builder.build_global_string_ptr("the runtime", "stop.text").map_err(b_err)?.as_pointer_value();
+            stop.emit(builder, "cannot start a thread", at, i64_t.const_zero())?;
             builder.position_at_end(ok);
             let h_int = builder.build_ptr_to_int(h, i64_t, "th.i").map_err(b_err)?;
             builder.build_return(Some(&h_int)).map_err(b_err)?;
@@ -582,7 +583,8 @@ pub(in crate::lower) fn emit_sync_fns<'ctx>(
                 .build_conditional_branch(bad, fail, ok)
                 .map_err(b_err)?;
             builder.position_at_end(fail);
-            super::emit_flush_and_trap_with(builder, flush_before_trap, llvm_trap)?;
+            let at = builder.build_global_string_ptr("the runtime", "stop.text").map_err(b_err)?.as_pointer_value();
+            stop.emit(builder, "cannot start a thread", at, i64_t.const_zero())?;
             builder.position_at_end(ok);
             let tid = builder.build_load(i64_t, tid_slot, "tid.v").map_err(b_err)?;
             builder.build_return(Some(&tid)).map_err(b_err)?;

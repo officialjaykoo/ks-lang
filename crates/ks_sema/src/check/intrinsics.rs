@@ -628,7 +628,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 vec![(ParamConv::Let, Ty::U8), (ParamConv::Let, Ty::U8)],
                 Ty::U8,
             ),
-            "__abort" => (HirCallee::Builtin(Builtin::Abort), vec![], Ty::Unit),
+            "__abort" => (HirCallee::Builtin(Builtin::Abort), vec![(ParamConv::Let, Ty::Str)], Ty::Unit),
             "__fmt_f64_buf" => (
                 HirCallee::Builtin(Builtin::FmtF64Buf),
                 vec![

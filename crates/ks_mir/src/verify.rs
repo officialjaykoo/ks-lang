@@ -459,7 +459,7 @@ pub fn verify_body(body: &MirBody) -> Result<(), Vec<VerifyError>> {
                 check_place(&mut errors, bb, place);
                 check_block(&mut errors, bb, *target);
             }
-            TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Abort => {}
+            TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Abort(_) => {}
         }
     }
 

@@ -167,6 +167,8 @@ pub struct MirBody {
     pub nests: Vec<Nest>,
     /// The locals that are only an index with `checked` in front.
     pub checked_indices: HashSet<LocalId>,
+    /// The results of arithmetic that the compiler adds and that may wrap: no overflow check.
+    pub wraps: HashSet<LocalId>,
     /// The slices and vector accesses with `checked` in front of their range or index.
     pub checked_ranges: HashSet<Span>,
     /// The conditions that check, right before a call, what its callee requires. Each is a local
@@ -570,7 +572,8 @@ pub enum TerminatorKind {
     },
     Return,
     Unreachable,
-    Abort,
+    /// Stops the program, for this reason.
+    Abort(String),
 }
 
 /// Why an access has no bounds check.
@@ -958,7 +961,7 @@ impl TerminatorKind {
                 cold_targets.iter_mut().for_each(f);
             }
             TerminatorKind::Call { target, .. } => target.iter_mut().for_each(f),
-            TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Abort => {}
+            TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Abort(_) => {}
         }
     }
 
@@ -969,7 +972,7 @@ impl TerminatorKind {
                 targets.iter().map(|(_, t)| *t).chain([*otherwise]).collect()
             }
             TerminatorKind::Call { target, .. } => target.iter().copied().collect(),
-            TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Abort => Vec::new(),
+            TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Abort(_) => Vec::new(),
         }
     }
 
@@ -989,7 +992,7 @@ impl TerminatorKind {
             | TerminatorKind::Drop { .. }
             | TerminatorKind::Return
             | TerminatorKind::Unreachable
-            | TerminatorKind::Abort => {}
+            | TerminatorKind::Abort(_) => {}
         }
     }
 }

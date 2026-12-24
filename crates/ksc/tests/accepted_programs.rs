@@ -3252,7 +3252,7 @@ fn ksc_test_shows_the_failing_line() {
         ),
         (
             "@test\nfn bad() {\n    let o: Option[i64] = None\n    let n = o.unwrap()\n}\n",
-            "test bad ... FAILED in the standard library, in `Option",
+            "test bad ... FAILED at t.ks:6:13: `unwrap` of a `None`",
         ),
     ];
     for (src, want) in cases {
@@ -6422,4 +6422,143 @@ fn main() { let s = f"a\d{1}".to_string() }
 === char | E0001
 fn main() { let s = '\d' }
 "##);
+}
+
+/// Builds `src` with `flags`, runs it with `arg`, and gives what it writes to stdout and stderr.
+fn build_and_stop(name: &str, flags: &[&str], src: &str, args: &[&str]) -> Vec<(bool, String, String)> {
+    let dir = std::env::temp_dir().join(format!("ks_stop_{name}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.ks"), src).unwrap();
+    let exe = dir.join("t.exe");
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "-o", "t.exe"]).args(flags).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let run = |arg: &&str| {
+        let out = Command::new(&exe).arg(arg).output().unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
+        (out.status.success(), text(&out.stdout), text(&out.stderr))
+    };
+    let results = args.iter().map(run).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    results
+}
+
+/// A program that stops says why and where, on one line. For std, that is where the program calls it.
+#[test]
+fn a_stop_says_why_and_where() {
+    let src = r##"fn need(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
+fn main() {
+    let io = BlockingIo.new()
+    let k = io.args()[checked 1usize].try_parse_i64().unwrap()
+    let n = k.wrapping_to_usize()
+    var xs = List[i64].filled(3, 1)
+    io.println("before")
+    if k == 1 { assert(k > 5 && n % 2usize == 0usize) }
+    if k == 2 { io.println(f"{xs[checked n + 7usize]}") }
+    if k == 3 { io.println(f"{xs[checked n..2usize].len()}") }
+    if k == 4 { io.println(f"{10 / checked (k - 4)}") }
+    if k == 5 {
+        let o: Result[i64, i64] = Err(k)
+        io.println(f"{o.unwrap()}")
+    }
+    if k == 6 { io.println(f"{need(xs, checked n)}") }
+    if k == 7 { xs.reserve(0usize - n) }
+    if k == 8 { let y = xs.remove(checked n) }
+    if k == 9 { io.println("é"[checked 1usize..2usize]) }
+    if k == 10 {
+        for i in 0usize..n { xs[checked i] = 2 }
+    }
+    if k == 11 { thread_spawn(fn() { assert(false) }).join() }
+    if k == 12 { xs.reserve(1usize << 59usize) }
+}
+"##;
+    let wants = [
+        ("1", "t.ks:8:17: stopped: assert failed: k > 5 && n % 2usize == 0usize"),
+        ("2", "t.ks:9:30: stopped: index 9 is out of bounds: the length is 3"),
+        ("3", "t.ks:10:31: stopped: range 3..2 is out of bounds: the length is 3"),
+        ("4", "t.ks:11:31: stopped: division by zero"),
+        ("5", "t.ks:14:23: stopped: `unwrap` of an `Err`"),
+        ("6", "t.ks:16:31: stopped: this call requires `i < xs.len()`"),
+        ("7", "t.ks:17:17: stopped: an allocation of 18446744073709551612 elements with 8 bytes each is too large"),
+        ("8", "t.ks:18:25: stopped: this call requires `idx < self.len()`"),
+        ("9", "t.ks:19:28: stopped: byte 1 is inside a character, and a `Str` cannot start or end there"),
+        ("10", "t.ks:21:30: stopped: an index is out of bounds"),
+        ("11", "t.ks:23:38: stopped: assert failed: false"),
+        ("12", "t.ks:24:18: stopped: out of memory: an allocation of 4611686018427387928 bytes failed"),
+    ];
+    let args: Vec<&str> = wants.iter().map(|w| w.0).collect();
+    let mut wrong = Vec::new();
+    for ((ok, out, err), (arg, want)) in build_and_stop("why", &[], src, &args).into_iter().zip(wants) {
+        if ok || out != "before\n" || err != format!("{want}\n") {
+            wrong.push(format!("{arg}: ok {ok}, stdout {out:?}\n  wants {want}\n  got   {err}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `--check-overflow` stops where `+ - *` or a negation does not fit. The `wrapping_` functions do not
+/// stop, and neither does std.
+#[test]
+fn overflow_stops_if_asked() {
+    let src = r##"fn main() {
+    let io = BlockingIo.new()
+    let k = io.args()[checked 1usize].try_parse_i64().unwrap()
+    let big = 9223372036854775807 - 1 + (k - k)
+    let small = 250u8 + (k - k).wrapping_to_u8()
+    if k == 1 { io.println(f"{big + k + 1}") }
+    if k == 2 { io.println(f"{k.wrapping_to_usize() - 3usize}") }
+    if k == 3 { io.println(f"{small * k.wrapping_to_u8()}") }
+    if k == 4 { io.println(f"{-(-big - k + 2)}") }
+    if k == 5 {
+        var s = big
+        s += k
+        io.println(f"{s}")
+    }
+    if k == 6 {
+        io.println(f"{big.wrapping_add(k)} {small.wrapping_mul(2u8)} {0usize.wrapping_sub(1usize)} {(-big - 2).wrapping_neg()}")
+        var m = Map[i64, i64].new()
+        m.insert(k, 3)
+        io.println(f"{m.get(k).unwrap()}")
+    }
+}
+"##;
+    let args = ["1", "2", "3", "4", "5", "6"];
+    let wraps = build_and_stop("wrap", &[], src, &args);
+    assert!(wraps.iter().all(|r| r.0), "{wraps:?}");
+    let last = "-9223372036854775804 244 18446744073709551615 -9223372036854775808\n3\n";
+    let wants = [
+        "t.ks:6:31: stopped: integer overflow in 9223372036854775807 + 1",
+        "t.ks:7:31: stopped: integer overflow in 2 - 3",
+        "t.ks:8:31: stopped: integer overflow in 250 * 3",
+        "t.ks:9:33: stopped: integer overflow in -9223372036854775806 - 4",
+        "t.ks:12:9: stopped: integer overflow in 9223372036854775806 + 5",
+    ];
+    for flag in ["--check-overflow", "--check-overflow=all"] {
+        let stops = build_and_stop("overflow", &[flag], src, &args);
+        for ((ok, _, err), want) in stops.iter().zip(wants) {
+            assert!(!ok && err.trim_end() == want, "{flag} wants {want}, got {err}");
+        }
+        assert_eq!((stops[5].0, stops[5].1.as_str()), (true, last), "{flag}: {}", stops[5].2);
+    }
+    assert_eq!(wraps[5].1, last);
+}
+
+#[test]
+fn print_writes_zero_bytes_and_long_lines() {
+    let src = r##"fn main() {
+    let io = BlockingIo.new()
+    io.println("ab\0cd")
+    io.print("x\0y")
+    io.println("|")
+    let sizes = [510, 511, 512, 5000]
+    for k in 0..4 {
+        let n = sizes[k]
+        var s = String.new()
+        for i in 0..n { s.push('a') }
+        io.println(s.as_str())
+    }
+}
+"##;
+    let out = &build_and_stop("print", &[], src, &[""])[0].1;
+    let long: String = [510, 511, 512, 5000].map(|n| "a".repeat(n) + "\n").concat();
+    assert_eq!(*out, format!("ab\0cd\nx\0y|\n{long}"));
 }

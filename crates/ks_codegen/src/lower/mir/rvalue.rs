@@ -158,6 +158,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     .map_err(b_err)?;
                                 self.apply_relaxed_fmf(fv);
                                 fv.into()
+                            } else if self.checks_overflow() {
+                                let v = v.into_int_value();
+                                self.emit_checked_op(BinOp::Sub, v.get_type().const_zero(), v, ty.is_signed_int())?.into()
                             } else {
                                 self.builder
                                     .build_int_neg(v.into_int_value(), "ineg")
@@ -236,6 +239,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         }
                     }
                     match op {
+                        BinOp::Add | BinOp::Sub | BinOp::Mul if self.checks_overflow() => {
+                            self.emit_checked_op(*op, li, ri, !unsigned)?.into()
+                        }
                         BinOp::Add => self.builder.build_int_add(li, ri, "add").map_err(b_err)?.into(),
                         BinOp::Sub => self.builder.build_int_sub(li, ri, "sub").map_err(b_err)?.into(),
                         BinOp::Mul => self.builder.build_int_mul(li, ri, "mul").map_err(b_err)?.into(),
@@ -407,7 +413,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .map_err(b_err)?;
                     self.attach_branch_weights(br, 2000, 1);
                     self.builder.position_at_end(oob_bb);
-                    self.claiming(Self::in_bounds(*unchecked), |l| l.emit_flush_and_trap())?;
+                    self.claiming(Self::in_bounds(*unchecked), |l| {
+                        if l.in_hot_loop() {
+                            return l.emit_stop("a range is out of bounds", &[]);
+                        }
+                        l.emit_stop("range %llu..%llu is out of bounds: the length is %llu", &[s_val, e_val, total_len])
+                    })?;
                     self.builder.position_at_end(ok_bb);
                     self.check_proofs(*unchecked, 2, Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val })?;
                 }
@@ -452,7 +463,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .build_conditional_branch(is_cont, bad_bb, cont_bb)
                             .map_err(b_err)?;
                         self.builder.position_at_end(bad_bb);
-                        self.emit_flush_and_trap()?;
+                        if self.in_hot_loop() {
+                            self.emit_stop("a `Str` cannot start or end inside a character", &[])?;
+                        } else {
+                            self.emit_stop("byte %llu is inside a character, and a `Str` cannot start or end there", &[bound])?;
+                        }
                         self.builder.position_at_end(cont_bb);
                     }
                 }
@@ -484,7 +499,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_call(
                         self.alloc_fns.alloc,
-                        &[env_sz.into(), align.into()],
+                        &[env_sz.into(), align.into(), self.stop_place()?.into()],
                         "boxfn.env",
                     )
                     .map_err(b_err)?

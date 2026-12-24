@@ -217,7 +217,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         Ty::Bool,
                         span,
                     )),
-                    then_block: abort_block(span),
+                    then_block: abort_block("the size of a chunk is 0", span),
                     else_branch: None,
                 },
                 ty: Ty::Unit,
@@ -470,7 +470,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 Ty::Bool,
                                 span,
                             )),
-                            then_block: abort_block(span),
+                            then_block: abort_block("an offset is above the next one", span),
                             else_branch: None,
                         },
                         ty: Ty::Unit,
@@ -490,7 +490,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         Ty::Bool,
                         span,
                     )),
-                    then_block: abort_block(span),
+                    then_block: abort_block("the last offset is above the length", span),
                     else_branch: None,
                 },
                 ty: Ty::Unit,
@@ -787,12 +787,12 @@ fn mem_read_usize(ptr_local: usize, idx: HirExpr, span: Span) -> HirExpr {
     }
 }
 
-fn abort_block(span: Span) -> HirBlock {
+fn abort_block(reason: &str, span: Span) -> HirBlock {
     HirBlock {
         stmts: vec![HirStmt::Expr(HirExpr {
             kind: HirExprKind::Call {
                 callee: HirCallee::Builtin(Builtin::Abort),
-                args: Vec::new(),
+                args: vec![HirArg::Value(HirExpr { kind: HirExprKind::StrLit(reason.into()), ty: Ty::Str, span })],
             },
             ty: Ty::Unit,
             span,

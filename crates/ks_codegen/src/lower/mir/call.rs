@@ -9,6 +9,7 @@ use ks_syntax::ParamConv;
 
 use crate::CodegenError;
 
+use super::super::stop::as_format;
 use super::{b_err, mir_operand_ty, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
@@ -97,6 +98,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 }
 
+                self.push_caller(*fid, &mut llvm_args)?;
                 let is_closure = || self.mir.closures.iter().any(|c| c.call_fn_id == *fid);
                 let callee_fv = if self.cur_mv_clone.is_some() && is_closure() {
                     self.resolve_mv_helper(*fid)
@@ -224,7 +226,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .map_err(b_err)?;
                     self.attach_branch_weights(br, 2000, 1);
                     self.builder.position_at_end(fail_bb);
-                    self.emit_flush_and_trap()?;
+                    self.emit_stop(&self.assert_reason(), &[])?;
                     Ok(())
                 }
                 Builtin::SliceLen(_) | Builtin::SliceMutLen(_) | Builtin::StrLen => {
@@ -283,86 +285,22 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Ok(())
                 }
                 Builtin::Abort | Builtin::CompileError => {
-                    self.emit_flush_and_trap()?;
+                    let reason = match args.first() {
+                        Some(MirArg::Operand(Operand::Const(ks_mir::MirConst::Str(s)))) => as_format(s),
+                        _ => "aborted".into(),
+                    };
+                    self.emit_stop(&reason, &[])?;
                     Ok(())
                 }
-                Builtin::IoPrint => {
+                Builtin::IoPrint | Builtin::IoPrintln => {
                     let MirArg::Operand(op) = &args[0] else {
                         unreachable!();
                     };
-                    let val = self
-                        .lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?
-                        .into_struct_value();
-                    let s_ptr = self
-                        .builder
-                        .build_extract_value(val, 0, "ps.p")
-                        .map_err(b_err)?;
-                    let s_len = self
-                        .builder
-                        .build_extract_value(val, 1, "ps.l")
-                        .map_err(b_err)?
-                        .into_int_value();
-                    let len_i32 = self
-                        .builder
-                        .build_int_truncate(s_len, self.ctx.i32_type(), "ps.l32")
-                        .map_err(b_err)?;
-                    let fmt = match self.fmt_str {
-                        Some(p) => p,
-                        None => {
-                            let g = self
-                                .builder
-                                .build_global_string_ptr("%.*s", "fmt_str")
-                                .map_err(b_err)?;
-                            let p = g.as_pointer_value();
-                            self.fmt_str = Some(p);
-                            p
-                        }
-                    };
-                    self.builder
-                        .build_call(self.printf, &[fmt.into(), len_i32.into(), s_ptr.into()], "")
-                        .map_err(b_err)?;
-                    if let Some(t) = target {
-                        self.builder
-                            .build_unconditional_branch(mir_bbs[t.0 as usize])
-                            .map_err(b_err)?;
-                    }
-                    Ok(())
-                }
-                Builtin::IoPrintln => {
-                    let MirArg::Operand(op) = &args[0] else {
-                        unreachable!();
-                    };
-                    let val = self
-                        .lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?
-                        .into_struct_value();
-                    let s_ptr = self
-                        .builder
-                        .build_extract_value(val, 0, "pln.p")
-                        .map_err(b_err)?;
-                    let s_len = self
-                        .builder
-                        .build_extract_value(val, 1, "pln.l")
-                        .map_err(b_err)?
-                        .into_int_value();
-                    let len_i32 = self
-                        .builder
-                        .build_int_truncate(s_len, self.ctx.i32_type(), "pln.l32")
-                        .map_err(b_err)?;
-                    let fmt = match self.fmt_str_ln {
-                        Some(p) => p,
-                        None => {
-                            let g = self
-                                .builder
-                                .build_global_string_ptr("%.*s\n", "fmt_str_ln")
-                                .map_err(b_err)?;
-                            let p = g.as_pointer_value();
-                            self.fmt_str_ln = Some(p);
-                            p
-                        }
-                    };
-                    self.builder
-                        .build_call(self.printf, &[fmt.into(), len_i32.into(), s_ptr.into()], "")
-                        .map_err(b_err)?;
+                    let text = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?.into_struct_value();
+                    let ptr = self.builder.build_extract_value(text, 0, "print.p").map_err(b_err)?;
+                    let len = self.builder.build_extract_value(text, 1, "print.len").map_err(b_err)?;
+                    let print = if matches!(b, Builtin::IoPrint) { self.print_fns.print } else { self.print_fns.println };
+                    self.builder.build_call(print, &[ptr.into(), len.into()], "").map_err(b_err)?;
                     if let Some(t) = target {
                         self.builder
                             .build_unconditional_branch(mir_bbs[t.0 as usize])

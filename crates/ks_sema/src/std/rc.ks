@@ -68,7 +68,7 @@ impl[T] Rc[T] {
     pub fn clone(self) -> Rc[T] {
         let s = __ptr_read[usize](self.ptr, 0usize)
         if s >= 9223372036854775807usize {
-            __abort()
+            __abort("too many references to an `Rc`")
         }
         __ptr_write[usize](self.ptr, 0usize, s + 1usize)
         Rc[T](ptr: self.ptr)
@@ -77,7 +77,7 @@ impl[T] Rc[T] {
     pub fn downgrade(self) -> RcWeak[T] {
         let w = __ptr_read[usize](self.ptr, 1usize)
         if w >= 9223372036854775807usize {
-            __abort()
+            __abort("too many weak references to an `Rc`")
         }
         __ptr_write[usize](self.ptr, 1usize, w + 1usize)
         RcWeak[T](ptr: self.ptr)
@@ -163,7 +163,7 @@ impl[T] RcWeak[T] {
         if !self.ptr.is_null() {
             let w = __ptr_read[usize](self.ptr, 1usize)
             if w >= 9223372036854775807usize {
-                __abort()
+                __abort("too many weak references to an `Rc`")
             }
             __ptr_write[usize](self.ptr, 1usize, w + 1usize)
         }
@@ -179,7 +179,7 @@ impl[T] RcWeak[T] {
             return None
         }
         if s >= 9223372036854775807usize {
-            __abort()
+            __abort("too many references to an `Rc`")
         }
         __ptr_write[usize](self.ptr, 0usize, s + 1usize)
         Some(Rc[T](ptr: self.ptr))
@@ -269,7 +269,7 @@ impl[T] Arc[T] {
     pub fn clone(self) -> Arc[T] {
         let old = __atomic_fetch_add[usize](self.ptr.addr(), 1usize, 0i32)
         if old > 9223372036854775807usize {
-            __abort()
+            __abort("too many references to an `Arc`")
         }
         Arc[T](ptr: self.ptr)
     }
@@ -282,7 +282,7 @@ impl[T] Arc[T] {
                 continue
             }
             if cur > 9223372036854775807usize {
-                __abort()
+                __abort("too many weak references to an `Arc`")
             }
             let (ok, prev) = __atomic_cmpxchg[usize](self.ptr.addr() + 8usize, cur, cur + 1usize, 1i32, 0i32)
             if ok {
@@ -390,7 +390,7 @@ impl[T] ArcWeak[T] {
         if !self.ptr.is_null() {
             let old = __atomic_fetch_add[usize](self.ptr.addr() + 8usize, 1usize, 0i32)
             if old > 9223372036854775807usize {
-                __abort()
+                __abort("too many weak references to an `Arc`")
             }
         }
         ArcWeak[T](ptr: self.ptr)
@@ -406,7 +406,7 @@ impl[T] ArcWeak[T] {
                 return None
             }
             if n > 9223372036854775807usize {
-                __abort()
+                __abort("too many references to an `Arc`")
             }
             let (ok, prev) = __atomic_cmpxchg[usize](self.ptr.addr(), n, n + 1usize, 1i32, 0i32)
             if ok {

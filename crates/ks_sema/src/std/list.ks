@@ -48,9 +48,9 @@ impl[T] List[T] {
         if additional <= self.cap - self.len {
             return
         }
-        let max_usize = 0usize - 1usize
+        let max_usize = 18446744073709551615usize
         if additional > max_usize - self.len {
-            __abort()
+            __abort("the length of a `List` is too large")
         }
         let needed = self.len + additional
         // Rust Vec growth policy: start at 4 (or needed), then double.

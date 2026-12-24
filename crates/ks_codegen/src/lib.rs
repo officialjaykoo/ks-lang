@@ -233,6 +233,28 @@ pub enum DebugInfoLevel {
     Full,
 }
 
+/// What integer `+`, `-`, `*` and negation do with a result that does not fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OverflowMode {
+    #[default]
+    Wrap,
+    /// The program stops, except in std.
+    Stop,
+    /// The program stops, in std too.
+    StopInStd,
+}
+
+impl OverflowMode {
+    /// `--check-overflow` or `--check-overflow=all`.
+    pub fn parse_flag(flag: &str) -> Result<Self, String> {
+        match flag {
+            "--check-overflow" => Ok(OverflowMode::Stop),
+            "--check-overflow=all" => Ok(OverflowMode::StopInStd),
+            _ => Err(format!("unknown flag `{flag}`: there are `--check-overflow` and `--check-overflow=all`")),
+        }
+    }
+}
+
 /// Wall-clock timings and pre-opt IR size stats for LLVM codegen (populated only when requested).
 #[derive(Debug, Default, Clone)]
 pub struct CodegenTimings {
@@ -268,6 +290,7 @@ pub fn emit_module(
     why_slow: WhySlowMode,
     target_cpu: TargetCpu,
     source_files: &[(String, String)],
+    overflow: OverflowMode,
 ) -> Result<SmokeOutput, CodegenError> {
     let t_ir = collect_timings.then(Instant::now);
     let (tm, cpu, features) = target_machine_for(target_cpu)?;
@@ -297,6 +320,7 @@ pub fn emit_module(
         &cpu,
         &features,
         source_files,
+        overflow,
     )?;
     let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
     let feat_attr = ctx.create_string_attribute("target-features", &features);
@@ -386,6 +410,7 @@ pub fn emit_ir_with_avx2_override(
         "",
         "",
         &[],
+        OverflowMode::Wrap,
     )?;
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
@@ -445,6 +470,7 @@ pub fn emit_unoptimized_ir(mir: &MirModule, module_name: &str) -> Result<String,
         "",
         "",
         &[],
+        OverflowMode::Wrap,
     )?;
     module
         .verify()

@@ -661,8 +661,10 @@ fn main() {
         trap_out.status
     );
     let stderr = String::from_utf8_lossy(&trap_out.stderr).replace("\r\n", "\n");
+    let (printed, stop) = stderr.trim().rsplit_once('\n').expect("lines");
+    assert!(stop.ends_with(".ks:6:9: stopped: index 5 is out of bounds: the length is 5"), "{stderr}");
     assert_eq!(
-        stderr.trim(),
+        printed,
         "0\n1\n2\n3",
         "expected exact trap on j=3 (index 5) after running j=0..2, got stderr:\n{stderr}"
     );
@@ -777,7 +779,7 @@ fn main() {
 #[test]
 fn flush_before_trap_stays_outlined_cold_inaccessiblemem_in_opt_ir() {
     // Nested hot loop with unproven bounds checks (matmul-style): in optimized O3 IR,
-    // no function other than `__ks_flush_before_trap` may call `@fflush` directly, and
+    // no function for a stop other than `__ks_flush_before_trap` may call `@fflush` directly, and
     // `__ks_flush_before_trap` must carry `cold`, `noinline`, and `memory(inaccessiblemem: readwrite)`
     // so cold trap blocks never pessimize hot-loop alias analysis or vectorization.
     let src = r#"
@@ -805,7 +807,8 @@ fn main() {
 
     let names = defined_fn_names(&opt_ir);
     for name in &names {
-        if *name == "__ks_flush_before_trap" {
+        // `print` to a console is not in a cold block.
+        if ["__ks_flush_before_trap", "__ks_print"].contains(name) {
             continue;
         }
         let fn_ir = extract_fn_ir(&opt_ir, name);
@@ -813,6 +816,13 @@ fn main() {
             !fn_ir.contains("@fflush("),
             "function `{name}` called `@fflush` directly in O3 IR (must go through `__ks_flush_before_trap`):\n{fn_ir}"
         );
+    }
+
+    let stop = opt_ir.lines().find(|l| l.contains("void @__ks_stop(") && l.starts_with("define")).expect("__ks_stop");
+    let attributes = stop.rsplit_once('#').expect("attributes").1.split(' ').next().expect("a number");
+    let attributes = opt_ir.lines().find(|l| l.starts_with(&format!("attributes #{attributes} "))).expect("a group");
+    for want in ["cold", "noinline", "memory(inaccessiblemem: readwrite)"] {
+        assert!(attributes.contains(want), "`__ks_stop` is not {want}: {attributes}");
     }
 
     let helper_ir = extract_fn_ir(&opt_ir, "__ks_flush_before_trap");

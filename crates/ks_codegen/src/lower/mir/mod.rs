@@ -16,6 +16,7 @@ use ks_syntax::ParamConv;
 
 use crate::CodegenError;
 
+use super::stop::as_format;
 use super::{b_err, types, BuiltinArgs, EvalArg, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
@@ -41,6 +42,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<(), CodegenError> {
         self.code_fn = Some(mir_fn);
         self.code_at.set(mir_fn.span);
+        self.code_block.set(0);
         let entry = self.ctx.append_basic_block(fn_val, "entry");
         self.builder.position_at_end(entry);
         let llvm_name = if let Some(ov) = name_override {
@@ -190,6 +192,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let meetings = ks_mir::passes::bounds::meeting_loops(mir);
         for (bi, bb_data) in mir.blocks.iter().enumerate() {
             self.builder.position_at_end(mir_bbs[bi]);
+            self.code_block.set(bi);
             // This always holds. LLVM takes from it how often the loop runs at most, and it is gone
             // once the loop is unrolled.
             for m in meetings.iter().filter(|m| m.body.0 as usize == bi) {
@@ -204,6 +207,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.set_debug_loc(stmt.span);
                 match &stmt.kind {
                     StatementKind::Assign(dst, rv) => {
+                        self.code_wraps.set(mir.wraps.contains(&dst.local));
                         if dst.projection.is_empty()
                             && borrow_ptr_slots[dst.local.0 as usize]
                             && matches!(dst.ty, Ty::Ptr(_))
@@ -430,8 +434,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         self.builder.build_return(Some(&rv)).map_err(b_err)?;
                     }
                 }
-                TerminatorKind::Abort => {
-                    self.emit_flush_and_trap()?;
+                TerminatorKind::Abort(reason) => {
+                    self.emit_stop(&as_format(reason), &[])?;
                 }
                 TerminatorKind::Unreachable => {
                     self.builder.build_unreachable().map_err(b_err)?;

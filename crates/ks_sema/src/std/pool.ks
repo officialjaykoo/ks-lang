@@ -102,9 +102,9 @@ impl[T] Pool[T] {
 
     @cold
     fn grow(inout self) {
-        let max_usize = 0usize - 1usize
+        let max_usize = 18446744073709551615usize
         if self.cap > max_usize / 2usize {
-            __abort()
+            __abort("a `Pool` is too large")
         }
         let new_cap = if self.cap == 0usize { 64usize } else { self.cap * 2usize }
         if self.cap == 0usize {
@@ -129,7 +129,7 @@ impl[T] Pool[T] {
             return Handle[T](idx: slot_idx.wrapping_to_u32(), gen: meta.gen)
         }
         if self.len >= 4294967295usize {
-            __abort()
+            __abort("a `Pool` is too large")
         }
         if self.len == self.cap {
             self.grow()

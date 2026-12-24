@@ -1,90 +1,34 @@
-use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::values::{FunctionValue, GlobalValue};
 use inkwell::AddressSpace;
 
-use ks_mir::{MirFn, MirModule};
-use ks_syntax::Span;
+use ks_mir::MirModule;
 
 use crate::CodegenError;
 
 use super::b_err;
-use super::debug::LineTable;
 
-/// What `ksc test` prints when a test traps.
+/// What `ksc test` needs to name the test in which the program stops.
 pub(super) struct TestFailure<'ctx> {
     /// Name of the running test.
-    current: GlobalValue<'ctx>,
-    report: FunctionValue<'ctx>,
-    files: Vec<(String, LineTable)>,
+    pub(super) current: GlobalValue<'ctx>,
 }
 
 impl<'ctx> TestFailure<'ctx> {
-    pub(super) fn new(
-        ctx: &'ctx Context,
-        module: &Module<'ctx>,
-        builder: &Builder<'ctx>,
-        printf: FunctionValue<'ctx>,
-        source_files: &[(String, String)],
-    ) -> Result<Self, CodegenError> {
+    pub(super) fn new(ctx: &'ctx Context, module: &Module<'ctx>) -> Self {
         let ptr_t = ctx.ptr_type(AddressSpace::default());
         let current = module.add_global(ptr_t, None, "__ks_test_name");
         current.set_linkage(Linkage::Private);
         current.set_initializer(&ptr_t.const_null());
-
-        let void_fn = ctx.void_type().fn_type(&[ptr_t.into()], false);
-        let report = module.add_function("__ks_test_failed", void_fn, Some(Linkage::Private));
-        for name in ["cold", "noinline", "nounwind"] {
-            let attr = ctx.create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0);
-            report.add_attribute(AttributeLoc::Function, attr);
-        }
-        let entry = ctx.append_basic_block(report, "entry");
-        let print = ctx.append_basic_block(report, "print");
-        let done = ctx.append_basic_block(report, "done");
-        builder.position_at_end(entry);
-        let name = builder
-            .build_load(ptr_t, current.as_pointer_value(), "name")
-            .map_err(b_err)?
-            .into_pointer_value();
-        // `@reference` checks run outside of a test.
-        let no_test = builder.build_is_null(name, "no.test").map_err(b_err)?;
-        builder.build_conditional_branch(no_test, done, print).map_err(b_err)?;
-        builder.position_at_end(print);
-        let fmt = builder.build_global_string_ptr("test %s ... FAILED %s\n", "tfail").map_err(b_err)?;
-        let at = report.get_nth_param(0).unwrap();
-        builder
-            .build_call(printf, &[fmt.as_pointer_value().into(), name.into(), at.into()], "")
-            .map_err(b_err)?;
-        builder.build_unconditional_branch(done).map_err(b_err)?;
-        builder.position_at_end(done);
-        builder.build_return(None).map_err(b_err)?;
-
-        let files = source_files.iter().map(|(path, src)| (path.clone(), LineTable::new(src))).collect();
-        Ok(TestFailure { current, report, files })
+        TestFailure { current }
     }
 
     fn start(&self, builder: &Builder<'ctx>, test: &str) -> Result<(), CodegenError> {
         let name = builder.build_global_string_ptr(test, "tname").map_err(b_err)?;
         builder
             .build_store(self.current.as_pointer_value(), name.as_pointer_value())
-            .map_err(b_err)?;
-        Ok(())
-    }
-
-    /// Reports a failure of the code at `span` in `f`.
-    pub(super) fn report(&self, builder: &Builder<'ctx>, f: &MirFn, span: Span) -> Result<(), CodegenError> {
-        let at = match f.mod_idx.and_then(|i| self.files.get(i)) {
-            Some((path, lines)) => {
-                let (line, col) = lines.line_col(span.start);
-                format!("at {path}:{line}:{col}")
-            }
-            None => format!("in the standard library, in `{}`", f.name),
-        };
-        let at = builder.build_global_string_ptr(&at, "tat").map_err(b_err)?;
-        builder
-            .build_call(self.report, &[at.as_pointer_value().into()], "")
             .map_err(b_err)?;
         Ok(())
     }

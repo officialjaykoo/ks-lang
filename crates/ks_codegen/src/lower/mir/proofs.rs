@@ -205,7 +205,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let wrong = self.ctx.append_basic_block(at.fn_val, "fact.false");
         self.builder.build_conditional_branch(holds, ok, wrong).map_err(b_err)?;
         self.builder.position_at_end(wrong);
-        self.claiming(Some(format!("{what}: `{fact}`{only}")), |l| l.emit_flush_and_trap())?;
+        self.claiming(Some(format!("{what}: `{fact}`{only}")), |l| l.emit_stop("a proven fact is false", &[]))?;
         self.builder.position_at_end(ok);
         Ok(())
     }

@@ -701,7 +701,7 @@ fn emit_seq_buffer<'a, 'ctx>(
         let align_v = i64_t.const_int(16, false);
         lowerer
             .builder
-            .build_call(lowerer.alloc_fns.alloc, &[total_bytes.into(), align_v.into()], "ref.buf")
+            .build_call(lowerer.alloc_fns.alloc, &[total_bytes.into(), align_v.into(), lowerer.stop_place()?.into()], "ref.buf")
             .map_err(b_err)?
             .try_as_basic_value()
             .basic()

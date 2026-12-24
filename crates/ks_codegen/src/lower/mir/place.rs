@@ -587,7 +587,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let br = self.builder.build_conditional_branch(in_bounds, ok_bb, oob_bb).map_err(b_err)?;
         self.attach_branch_weights(br, 2000, 1);
         self.builder.position_at_end(oob_bb);
-        self.emit_flush_and_trap()?;
+        self.emit_index_stop(idx, len)?;
         self.builder.position_at_end(ok_bb);
         Ok(())
     }
@@ -625,7 +625,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .map_err(b_err)?;
         self.attach_branch_weights(br, 2000, 1);
         self.builder.position_at_end(oob_bb);
-        self.emit_flush_and_trap()?;
+        self.emit_index_stop(idx_val, list_len_val.into_int_value())?;
         self.builder.position_at_end(ok_bb);
         Ok(())
     }

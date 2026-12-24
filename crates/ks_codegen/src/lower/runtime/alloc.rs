@@ -9,6 +9,7 @@ use ks_mir::{Builtin, Ty};
 
 use crate::CodegenError;
 
+use super::super::stop::StopFn;
 use super::{b_err, Lowerer};
 
 /// Swappable allocator hooks emitted into the LLVM module.
@@ -28,8 +29,7 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
     malloc: FunctionValue<'ctx>,
     realloc: FunctionValue<'ctx>,
     free: FunctionValue<'ctx>,
-    flush_before_trap: FunctionValue<'ctx>,
-    llvm_trap: FunctionValue<'ctx>,
+    stop: StopFn<'ctx>,
     count_allocs: bool,
 ) -> Result<AllocFns<'ctx>, CodegenError> {
     let ptr_t = ctx.ptr_type(AddressSpace::default());
@@ -48,12 +48,12 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
         (None, None)
     };
 
-    // __ks_alloc(size: i64, align: i64) -> ptr
+    // __ks_alloc(size: i64, align: i64, at: ptr) -> ptr. `at` is the place that a failure names.
     // Fast path for align <= 16: direct malloc(size).
     // Over-aligned path for align > 16: portable over-alloc storing raw ptr right before aligned ptr.
     let alloc_fn = module.add_function(
         "__ks_alloc",
-        ptr_t.fn_type(&[i64_t.into(), i64_t.into()], false),
+        ptr_t.fn_type(&[i64_t.into(), i64_t.into(), ptr_t.into()], false),
         Some(Linkage::Private),
     );
     let noalias_id = inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
@@ -160,7 +160,8 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
         builder.build_return(Some(&aligned_p)).map_err(b_err)?;
 
         builder.position_at_end(oom_bb);
-        super::emit_flush_and_trap_with(builder, flush_before_trap, llvm_trap)?;
+        let at = alloc_fn.get_last_param().expect("the place").into_pointer_value();
+        stop.emit(builder, OUT_OF_MEMORY, at, size)?;
     }
 
     // __ks_dealloc(ptr: ptr, size: i64, align: i64) -> void
@@ -231,7 +232,7 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
     // __ks_realloc(ptr: ptr, old_size: i64, new_size: i64, align: i64) -> ptr
     let realloc_fn = module.add_function(
         "__ks_realloc",
-        ptr_t.fn_type(&[ptr_t.into(), i64_t.into(), i64_t.into(), i64_t.into()], false),
+        ptr_t.fn_type(&[ptr_t.into(), i64_t.into(), i64_t.into(), i64_t.into(), ptr_t.into()], false),
         Some(Linkage::Private),
     );
     {
@@ -250,6 +251,7 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
         let old_sz = realloc_fn.get_nth_param(1).unwrap().into_int_value();
         let new_sz = realloc_fn.get_nth_param(2).unwrap().into_int_value();
         let align = realloc_fn.get_nth_param(3).unwrap().into_int_value();
+        let at = realloc_fn.get_nth_param(4).unwrap().into_pointer_value();
 
         let is_old_zero = builder
             .build_int_compare(IntPredicate::EQ, old_sz, i64_t.const_zero(), "old_z")
@@ -260,7 +262,7 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
 
         builder.position_at_end(old_zero);
         let fresh = builder
-            .build_call(alloc_fn, &[new_sz.into(), align.into()], "fresh")
+            .build_call(alloc_fn, &[new_sz.into(), align.into(), at.into()], "fresh")
             .map_err(b_err)?
             .try_as_basic_value()
             .basic()
@@ -307,7 +309,7 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
 
         builder.position_at_end(aligned_realloc);
         let afresh = builder
-            .build_call(alloc_fn, &[new_sz.into(), align.into()], "afresh")
+            .build_call(alloc_fn, &[new_sz.into(), align.into(), at.into()], "afresh")
             .map_err(b_err)?
             .try_as_basic_value()
             .basic()
@@ -329,7 +331,7 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
         builder.build_return(Some(&afresh)).map_err(b_err)?;
 
         builder.position_at_end(oom_bb);
-        super::emit_flush_and_trap_with(builder, flush_before_trap, llvm_trap)?;
+        stop.emit(builder, OUT_OF_MEMORY, at, new_sz)?;
 
         builder.position_at_end(ok_bb);
         builder.build_return(Some(&np)).map_err(b_err)?;
@@ -343,6 +345,9 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
         dealloc_calls,
     })
 }
+
+/// The reason when there is no memory.
+const OUT_OF_MEMORY: &str = "out of memory: an allocation of %llu bytes failed";
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     pub(in crate::lower) fn ty_align(&self, ty: &Ty) -> u64 {
@@ -376,7 +381,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let br = self.builder.build_conditional_branch(fits, ok_bb, big_bb).map_err(b_err)?;
         self.attach_branch_weights(br, 2000, 1);
         self.builder.position_at_end(big_bb);
-        self.emit_flush_and_trap()?;
+        self.emit_stop("an allocation of %llu elements with %llu bytes each is too large", &[count, size])?;
         self.builder.position_at_end(ok_bb);
         Ok(total)
     }
@@ -534,7 +539,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let al = self.eval_builtin_val(args, 1)?.into_int_value();
                 let ptr = self
                     .builder
-                    .build_call(self.alloc_fns.alloc, &[sz.into(), al.into()], "ralloc")
+                    .build_call(self.alloc_fns.alloc, &[sz.into(), al.into(), self.stop_place()?.into()], "ralloc")
                     .map_err(b_err)?
                     .try_as_basic_value()
                     .basic()
@@ -587,7 +592,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 let ptr = self
                     .builder
-                    .build_call(self.alloc_fns.alloc, &[total.into(), ty_al.into()], "palloc")
+                    .build_call(self.alloc_fns.alloc, &[total.into(), ty_al.into(), self.stop_place()?.into()], "palloc")
                     .map_err(b_err)?
                     .try_as_basic_value()
                     .basic()
@@ -609,7 +614,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_call(
                         self.alloc_fns.realloc,
-                        &[ptr.into(), old_b.into(), new_b.into(), ty_al.into()],
+                        &[ptr.into(), old_b.into(), new_b.into(), ty_al.into(), self.stop_place()?.into()],
                         "prealloc",
                     )
                     .map_err(b_err)?
@@ -740,7 +745,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let ty_al = i64_t.const_int(self.ty_align(ty).max(16), false);
                 let ptr = self
                     .builder
-                    .build_call(self.alloc_fns.alloc, &[total.into(), ty_al.into()], "alloc")
+                    .build_call(self.alloc_fns.alloc, &[total.into(), ty_al.into(), self.stop_place()?.into()], "alloc")
                     .map_err(b_err)?
                     .try_as_basic_value()
                     .basic()
@@ -771,7 +776,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_call(
                         self.alloc_fns.realloc,
-                        &[ptr.into(), old_b.into(), new_b.into(), ty_al.into()],
+                        &[ptr.into(), old_b.into(), new_b.into(), ty_al.into(), self.stop_place()?.into()],
                         "realloc",
                     )
                     .map_err(b_err)?
@@ -1002,7 +1007,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 ))
             }
             Builtin::Abort => {
-                self.emit_flush_and_trap()?;
+                self.emit_stop("aborted", &[])?;
                 Ok(None)
             }
             Builtin::FmtF64Buf => {

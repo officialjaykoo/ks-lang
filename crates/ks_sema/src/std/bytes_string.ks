@@ -660,7 +660,7 @@ impl String {
         }
         let b = __ptr_read[u8](self.buf.ptr, new_len)
         if __bit_and_u8(b, 0xC0u8) == 0x80u8 {
-            __abort()
+            __abort("the new length is inside a character")
         }
         self.buf.truncate(new_len)
     }

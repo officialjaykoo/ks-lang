@@ -22,6 +22,7 @@ fn compile_file(
     why_slow_json: Option<&Path>,
     target_cpu: ks_codegen::TargetCpu,
     error_format: ErrorFormat,
+    overflow: ks_codegen::OverflowMode,
     link_opts: &LinkOpts,
 ) -> Result<Vec<(String, String, usize)>, String> {
     let t_total = time_report.then(std::time::Instant::now);
@@ -103,6 +104,7 @@ fn compile_file(
         effective_why_slow,
         target_cpu,
         &file_sources,
+        overflow,
     )
     .map_err(|e| e.to_string())?;
     if emit_llvm {
@@ -168,6 +170,7 @@ pub(crate) fn build(args: &[String]) -> Result<(), String> {
     let mut target_cpu = ks_codegen::TargetCpu::Native;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
+    let mut overflow = ks_codegen::OverflowMode::Wrap;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -181,6 +184,7 @@ pub(crate) fn build(args: &[String]) -> Result<(), String> {
             "--count-allocs" => count_allocs = true,
             "--no-sort-dispatch" => sort_dispatch = false,
             "--time-report" => time_report = true,
+            s if s.starts_with("--check-overflow") => overflow = ks_codegen::OverflowMode::parse_flag(s)?,
             "--target-cpu" => {
                 let v = it.next().ok_or("`--target-cpu` needs a value")?;
                 target_cpu = ks_codegen::TargetCpu::parse_flag(v)?;
@@ -235,6 +239,7 @@ pub(crate) fn build(args: &[String]) -> Result<(), String> {
         why_slow_json.as_deref(),
         target_cpu,
         error_format,
+        overflow,
         &link_opts,
     )?;
     Ok(())
@@ -251,6 +256,7 @@ pub(crate) fn run_cmd(args: &[String]) -> Result<(), String> {
     let mut target_cpu = ks_codegen::TargetCpu::Native;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
+    let mut overflow = ks_codegen::OverflowMode::Wrap;
     let mut prog_args: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -267,6 +273,7 @@ pub(crate) fn run_cmd(args: &[String]) -> Result<(), String> {
             && arg != "--count-allocs"
             && arg != "--no-sort-dispatch"
             && arg != "--time-report"
+            && !arg.starts_with("--check-overflow")
             && arg != "--target-cpu"
             && !arg.starts_with("--target-cpu=")
             && arg != "--why-slow"
@@ -295,6 +302,7 @@ pub(crate) fn run_cmd(args: &[String]) -> Result<(), String> {
             "--time-report" => {
                 time_report = true;
             }
+            s if s.starts_with("--check-overflow") => overflow = ks_codegen::OverflowMode::parse_flag(s)?,
             "--target-cpu" => {
                 i += 1;
                 let v = args.get(i).ok_or("`--target-cpu` needs a value")?;
@@ -361,6 +369,7 @@ pub(crate) fn run_cmd(args: &[String]) -> Result<(), String> {
         why_slow_json.as_deref(),
         target_cpu,
         error_format,
+        overflow,
         &link_opts,
     )?;
     let status = Command::new(&exe)
@@ -382,6 +391,7 @@ pub(crate) fn test_cmd(args: &[String]) -> Result<(), String> {
     let mut target_cpu = ks_codegen::TargetCpu::Native;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
+    let mut overflow = ks_codegen::OverflowMode::Wrap;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -391,6 +401,7 @@ pub(crate) fn test_cmd(args: &[String]) -> Result<(), String> {
             "-g1" => debug = ks_codegen::DebugInfoLevel::LinesOnly,
             "--mir" => {},
             "--time-report" => time_report = true,
+            s if s.starts_with("--check-overflow") => overflow = ks_codegen::OverflowMode::parse_flag(s)?,
             "--target-cpu" => {
                 let v = it.next().ok_or("`--target-cpu` needs a value")?;
                 target_cpu = ks_codegen::TargetCpu::parse_flag(v)?;
@@ -433,6 +444,7 @@ pub(crate) fn test_cmd(args: &[String]) -> Result<(), String> {
         None,
         target_cpu,
         error_format,
+        overflow,
         &link_opts,
     )?;
     let status = Command::new(&exe)

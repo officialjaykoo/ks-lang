@@ -256,7 +256,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         &self,
         ret: Option<BasicValueEnum<'ctx>>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        self.emit_flush_and_trap_no_unreachable()?;
+        self.emit_stop_and_go_on("this CPU has no AVX2", &[])?;
         Ok(ret)
     }
 

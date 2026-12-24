@@ -1,9 +1,10 @@
 mod alloc;
 mod builtins;
 mod par;
+pub(super) mod print;
 mod sync;
 
-use super::{b_err, emit_flush_and_trap_with, types, BuiltinArgs, Lowerer};
+use super::{b_err, types, BuiltinArgs, Lowerer};
 
 pub(super) use self::alloc::{emit_allocator_fns, AllocFns};
 pub(super) use self::par::{declare_pool_fns, PoolFns};

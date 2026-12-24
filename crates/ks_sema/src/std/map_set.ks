@@ -22,7 +22,7 @@ fn __map_ctrl_tag(h: u64) -> u8 {
 
 fn __map_next_pow2(n: usize) -> usize {
     if n > 0x8000000000000000usize {
-        __abort()
+        __abort("the capacity of a `Map` is too large")
     }
     var c: usize = 16usize
     while c < n {
@@ -40,9 +40,9 @@ impl[K: Hash + Eq, V] Map[K, V] {
         if min_cap == 0usize {
             return Map[K, V].new()
         }
-        let max_usize = 0usize - 1usize
+        let max_usize = 18446744073709551615usize
         if min_cap > max_usize / 8usize {
-            __abort()
+            __abort("the capacity of a `Map` is too large")
         }
         let target = (min_cap * 8usize) / 7usize + 1usize
         let cap = __map_next_pow2(target)
@@ -119,16 +119,16 @@ impl[K: Hash + Eq, V] Map[K, V] {
     }
 
     pub fn reserve(inout self, additional: usize) {
-        let max_usize = 0usize - 1usize
+        let max_usize = 18446744073709551615usize
         if additional > max_usize - self.used {
-            __abort()
+            __abort("the capacity of a `Map` is too large")
         }
         let needed = self.used + additional
         if self.cap > 0usize && needed <= (self.cap / 8usize) * 7usize {
             return
         }
         if self.len + additional > max_usize / 8usize {
-            __abort()
+            __abort("the capacity of a `Map` is too large")
         }
         var target = (self.len + additional) * 8usize / 7usize + 1usize
         if target < self.cap * 2usize {

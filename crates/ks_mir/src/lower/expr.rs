@@ -281,7 +281,11 @@ impl<'a> MirBuilder<'a> {
             }
             HirExprKind::Call { callee, args } => {
                 if matches!(callee, HirCallee::Builtin(Builtin::Abort)) {
-                    self.terminate(TerminatorKind::Abort, expr.span);
+                    let reason = match args.first() {
+                        Some(HirArg::Value(HirExpr { kind: HirExprKind::StrLit(s), .. })) => s.clone(),
+                        _ => "a call that never returns has returned".into(),
+                    };
+                    self.terminate(TerminatorKind::Abort(reason), expr.span);
                     return Ok(None);
                 }
                 let mir_callee = match callee {
@@ -1241,7 +1245,7 @@ impl<'a> MirBuilder<'a> {
                     span,
                 );
                 self.cur_bb = stop;
-                self.terminate(TerminatorKind::Abort, span);
+                self.terminate(TerminatorKind::Abort(format!("this call requires `{}`", r.text)), span);
                 self.cur_bb = next;
             }
         }

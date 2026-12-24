@@ -8,7 +8,7 @@
 
 pub mod alias;
 pub mod bounds;
-mod cfg;
+pub mod cfg;
 pub mod facts;
 pub mod lengths;
 pub mod par;

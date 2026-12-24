@@ -199,9 +199,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             fn_val,
                         )?;
                         let uniq_fn = self.fn_values[*is_unique_fn];
+                        let mut uniq_args = vec![rc_ptr.into()];
+                        self.push_caller(*is_unique_fn, &mut uniq_args)?;
                         let is_uniq = self
                             .builder
-                            .build_call(uniq_fn, &[rc_ptr.into()], "rc.uniq")
+                            .build_call(uniq_fn, &uniq_args, "rc.uniq")
                             .map_err(b_err)?
                             .try_as_basic_value()
                             .basic()
@@ -321,8 +323,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             fn_val,
                         )?;
                         let mu_fn = self.fn_values[*make_unique_fn];
+                        let mut mu_args = vec![rc_ptr.into()];
+                        self.push_caller(*make_unique_fn, &mut mu_args)?;
                         self.builder
-                            .build_call(mu_fn, &[rc_ptr.into()], "")
+                            .build_call(mu_fn, &mu_args, "")
                             .map_err(b_err)?;
 
                         let rc_struct_ty = self.lower_ty(&rc_place.ty).into_struct_type();
@@ -568,7 +572,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_call(
                         self.alloc_fns.alloc,
-                        &[env_size.into(), env_align.into()],
+                        &[env_size.into(), env_align.into(), self.stop_place()?.into()],
                         "env.p",
                     )
                     .map_err(b_err)?
@@ -586,7 +590,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_call(
                         self.alloc_fns.alloc,
-                        &[res_size.into(), res_align.into()],
+                        &[res_size.into(), res_align.into(), self.stop_place()?.into()],
                         "res.p",
                     )
                     .map_err(b_err)?
@@ -603,7 +607,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_call(
                         self.alloc_fns.alloc,
-                        &[pkt_size.into(), i64_t.const_int(8, false).into()],
+                        &[pkt_size.into(), i64_t.const_int(8, false).into(), self.stop_place()?.into()],
                         "pkt.p",
                     )
                     .map_err(b_err)?
@@ -676,7 +680,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_call(
                         self.alloc_fns.alloc,
-                        &[env_size.into(), env_align.into()],
+                        &[env_size.into(), env_align.into(), self.stop_place()?.into()],
                         "senv.p",
                     )
                     .map_err(b_err)?
@@ -706,8 +710,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let scope_ptr =
                     self.mir_place_ptr(scope, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let push_fn = self.fn_values[*push_fn_id];
+                let mut push_args = vec![scope_ptr.into(), os_handle.into()];
+                self.push_caller(*push_fn_id, &mut push_args)?;
                 self.builder
-                    .build_call(push_fn, &[scope_ptr.into(), os_handle.into()], "")
+                    .build_call(push_fn, &push_args, "")
                     .map_err(b_err)?;
                 if let Some(t) = target {
                     self.builder
@@ -732,7 +738,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_call(
                         self.alloc_fns.alloc,
-                        &[env_size.into(), env_align.into()],
+                        &[env_size.into(), env_align.into(), self.stop_place()?.into()],
                         "tgenv.p",
                     )
                     .map_err(b_err)?

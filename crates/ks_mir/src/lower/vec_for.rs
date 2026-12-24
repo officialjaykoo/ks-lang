@@ -101,6 +101,9 @@ impl<'a> MirBuilder<'a> {
         let ty = &start.ty;
         let runs = self.binary(BinOp::Lt, start_op.clone(), end_op.clone(), Ty::Bool, span);
         let len = self.binary(BinOp::Sub, end_op.clone(), start_op.clone(), ty.clone(), span);
+        if let Operand::Copy(len) = &len {
+            self.wraps.insert(len.local);
+        }
         let len = self.select(runs, len, Operand::Const(int_const(0, ty)), span);
         let whole = Operand::Const(int_const(-(width as i128), ty));
         let len = self.binary(BinOp::BitAnd, len, whole, ty.clone(), span);

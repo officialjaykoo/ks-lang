@@ -129,6 +129,63 @@ impl Hash for u8 {
     fn hash(self) -> u64 { __hash_mix_u64(self.to_u64()) }
 }
 
+// `+ - *` and negation that wrap also where `--check-overflow` stops the program.
+impl i8 {
+    pub fn wrapping_add(self, rhs: i8) -> i8 { self + rhs }
+    pub fn wrapping_sub(self, rhs: i8) -> i8 { self - rhs }
+    pub fn wrapping_mul(self, rhs: i8) -> i8 { self * rhs }
+    pub fn wrapping_neg(self) -> i8 { -self }
+}
+impl i16 {
+    pub fn wrapping_add(self, rhs: i16) -> i16 { self + rhs }
+    pub fn wrapping_sub(self, rhs: i16) -> i16 { self - rhs }
+    pub fn wrapping_mul(self, rhs: i16) -> i16 { self * rhs }
+    pub fn wrapping_neg(self) -> i16 { -self }
+}
+impl i32 {
+    pub fn wrapping_add(self, rhs: i32) -> i32 { self + rhs }
+    pub fn wrapping_sub(self, rhs: i32) -> i32 { self - rhs }
+    pub fn wrapping_mul(self, rhs: i32) -> i32 { self * rhs }
+    pub fn wrapping_neg(self) -> i32 { -self }
+}
+impl i64 {
+    pub fn wrapping_add(self, rhs: i64) -> i64 { self + rhs }
+    pub fn wrapping_sub(self, rhs: i64) -> i64 { self - rhs }
+    pub fn wrapping_mul(self, rhs: i64) -> i64 { self * rhs }
+    pub fn wrapping_neg(self) -> i64 { -self }
+}
+impl isize {
+    pub fn wrapping_add(self, rhs: isize) -> isize { self + rhs }
+    pub fn wrapping_sub(self, rhs: isize) -> isize { self - rhs }
+    pub fn wrapping_mul(self, rhs: isize) -> isize { self * rhs }
+    pub fn wrapping_neg(self) -> isize { -self }
+}
+impl u8 {
+    pub fn wrapping_add(self, rhs: u8) -> u8 { self + rhs }
+    pub fn wrapping_sub(self, rhs: u8) -> u8 { self - rhs }
+    pub fn wrapping_mul(self, rhs: u8) -> u8 { self * rhs }
+}
+impl u16 {
+    pub fn wrapping_add(self, rhs: u16) -> u16 { self + rhs }
+    pub fn wrapping_sub(self, rhs: u16) -> u16 { self - rhs }
+    pub fn wrapping_mul(self, rhs: u16) -> u16 { self * rhs }
+}
+impl u32 {
+    pub fn wrapping_add(self, rhs: u32) -> u32 { self + rhs }
+    pub fn wrapping_sub(self, rhs: u32) -> u32 { self - rhs }
+    pub fn wrapping_mul(self, rhs: u32) -> u32 { self * rhs }
+}
+impl u64 {
+    pub fn wrapping_add(self, rhs: u64) -> u64 { self + rhs }
+    pub fn wrapping_sub(self, rhs: u64) -> u64 { self - rhs }
+    pub fn wrapping_mul(self, rhs: u64) -> u64 { self * rhs }
+}
+impl usize {
+    pub fn wrapping_add(self, rhs: usize) -> usize { self + rhs }
+    pub fn wrapping_sub(self, rhs: usize) -> usize { self - rhs }
+    pub fn wrapping_mul(self, rhs: usize) -> usize { self * rhs }
+}
+
 impl u64 {
     /// The number of zero bits below the lowest one; 64 for 0. For a `Mask.to_bitmask()`, that is
     /// the first lane that is set.
@@ -417,7 +474,7 @@ impl[T] Option[T] {
         match self {
             Some(v) => v,
             None => {
-                __abort()
+                __abort("`unwrap` of a `None`")
                 __mem_read[T](0usize, 0usize)
             }
         }
@@ -464,7 +521,7 @@ impl[T, E] Result[T, E] {
         match self {
             Ok(v) => v,
             Err(_) => {
-                __abort()
+                __abort("`unwrap` of an `Err`")
                 __mem_read[T](0usize, 0usize)
             }
         }

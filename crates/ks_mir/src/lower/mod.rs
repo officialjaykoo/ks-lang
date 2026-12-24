@@ -264,6 +264,7 @@ struct MirBuilder<'a> {
     usize_for_depth: u32,
     /// See `MirBody`.
     checked_indices: HashSet<LocalId>,
+    wraps: HashSet<LocalId>,
     checked_ranges: HashSet<Span>,
     call_checks: HashMap<LocalId, CallCheck>,
 }
@@ -346,6 +347,7 @@ impl<'a> MirBuilder<'a> {
             for_loops: Vec::new(),
             usize_for_depth: 0,
             checked_indices: HashSet::new(),
+            wraps: HashSet::new(),
             checked_ranges: HashSet::new(),
             call_checks: HashMap::new(),
         }
@@ -365,6 +367,7 @@ impl<'a> MirBuilder<'a> {
             given: Vec::new(),
             nests: Vec::new(),
             checked_indices: self.checked_indices,
+            wraps: self.wraps,
             checked_ranges: self.checked_ranges,
             call_checks: self.call_checks,
         }

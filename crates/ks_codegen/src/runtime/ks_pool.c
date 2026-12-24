@@ -10,6 +10,7 @@
 
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -74,7 +75,10 @@ static int ks_is_within(KsScope *scope, const KsScope *within) {
 
 static void *ks_alloc(size_t size) {
     void *p = malloc(size);
-    if (!p) abort();
+    if (!p) {
+        fputs("the runtime: stopped: out of memory\n", stderr);
+        abort();
+    }
     return p;
 }
 
