@@ -12,6 +12,7 @@ use ks_syntax::ParamConv;
 
 use crate::{CodegenError, TargetCpu};
 
+use super::super::alias_facts;
 use super::{b_err, add_param_attrs, types, Lowerer};
 
 /// x86-64-v3 feature set (AVX2 + FMA + BMI1/2 + F16C + LZCNT + MOVBE + POPCNT + SSE4.2).
@@ -107,7 +108,7 @@ fn copy_ks_fn_param_attrs<'ctx>(
         let p_off = u32::from(has_sret);
         for (i, p) in f.params.iter().enumerate() {
             let pidx = i as u32 + p_off;
-            if indirect_vec && !matches!(p.conv, ParamConv::Inout) && is_simd_or_mask(&p.ty) {
+            if indirect_vec && alias_facts() && !matches!(p.conv, ParamConv::Inout) && is_simd_or_mask(&p.ty) {
                 fn_val.add_attribute(
                     AttributeLoc::Param(pidx),
                     ctx.create_enum_attribute(noalias_id, 0),

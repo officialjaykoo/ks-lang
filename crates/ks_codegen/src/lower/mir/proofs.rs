@@ -3,7 +3,8 @@
 //! With `KSC_CHECK_PROOFS=<file>` in the environment of the compiler, a program keeps every bounds
 //! check that a proof made unnecessary. It also checks each fact that the prover relied on or knew
 //! at the start of a block, so that a wrong one shows up even if no index is out of bounds because
-//! of it. What turns out to be false is added to the file, and then the program traps.
+//! of it. At the start of a function it checks which parameters and list buffers stay apart.
+//! What turns out to be false is added to the file, and then the program traps.
 
 use std::cell::RefCell;
 use std::ffi::OsStr;
@@ -12,11 +13,12 @@ use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
+use inkwell::types::BasicType;
 use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_mir::{Container, Fact, LocalId, MirBody, MirFn, Place, PlaceElem, Proof, Rvalue, Term, Ty, Why};
-use ks_syntax::Span;
+use ks_mir::{Container, Fact, LangItem, ListPart, ListRoot, LocalId, MirBody, MirFn, Place, PlaceElem, Proof, Rvalue, Term, Ty, Why};
+use ks_syntax::{ParamConv, Span};
 
 use crate::CodegenError;
 
@@ -97,6 +99,26 @@ impl<'ctx> ProofCheck<'ctx> {
 
 fn result<'ctx>(v: Option<BasicValueEnum<'ctx>>) -> Result<BasicValueEnum<'ctx>, CodegenError> {
     v.ok_or_else(|| CodegenError("expected a value".into()))
+}
+
+/// Memory that a parameter names or points at.
+struct Memory<'ctx> {
+    name: String,
+    param: Option<usize>,
+    ptr: PointerValue<'ctx>,
+    bytes: IntValue<'ctx>,
+    /// LLVM is told that nothing else reaches it.
+    alone: bool,
+    /// The buffer of a list, so `alone` is about other lists.
+    list: bool,
+    written: bool,
+}
+
+fn part_of(place: &Place, field: usize, ty: &Ty) -> Place {
+    let mut part = place.clone();
+    part.projection.push(PlaceElem::Field(field));
+    part.ty = ty.clone();
+    part
 }
 
 /// Where the values of a function are.
@@ -208,6 +230,116 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.claiming(Some(format!("{what}: `{fact}`{only}")), |l| l.emit_stop("a proven fact is false", &[]))?;
         self.builder.position_at_end(ok);
         Ok(())
+    }
+
+    /// Checks what LLVM is told about the pointers that `f` gets: no memory that a `noalias` parameter
+    /// or a list in `exclusive_lists` has for itself overlaps other memory that the parameters reach.
+    /// Memory that nobody may write can have two names.
+    pub(super) fn check_alias_facts(&mut self, f: &MirFn, has_sret: bool, at: Frame<'_, 'ctx>) -> Result<(), CodegenError> {
+        if self.proof_check.is_none() || f.is_c_abi {
+            return Ok(());
+        }
+        let mut parts = Vec::new();
+        if has_sret {
+            let ptr = result(at.fn_val.get_nth_param(0))?.into_pointer_value();
+            let bytes = self.byte_size(&f.ret_ty, None)?;
+            parts.push(Memory { name: "the result".into(), param: None, ptr, bytes, alone: f.export_name.is_none(), list: false, written: true });
+        }
+        for (i, (p, &local)) in f.params.iter().zip(&at.mir.params).enumerate() {
+            let value = result(at.fn_val.get_nth_param(i as u32 + u32::from(has_sret)))?;
+            let decl = &at.mir.locals[local.0 as usize];
+            let name = decl.name.clone().unwrap_or_else(|| format!("parameter {i}"));
+            let written = !p.readonly;
+            let mut add = |what: String, ptr, bytes, alone, list, written| {
+                parts.push(Memory { name: what, param: Some(i), ptr, bytes, alone, list, written });
+            };
+            if value.is_pointer_value() && (p.conv == ParamConv::Inout || p.ty.is_aggregate()) {
+                add(format!("`{name}`"), value.into_pointer_value(), self.byte_size(&p.ty, None)?, p.noalias, false, written);
+            }
+            let place = Place::from_local(local, p.ty.clone());
+            match &p.ty {
+                Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => {
+                    let elem = if let Ty::Slice(e) | Ty::SliceMut(e) = &p.ty { (**e).clone() } else { Ty::U8 };
+                    let fat = self.builder.build_load(self.fat_ptr_type(), at.locals[local.0 as usize], "alias.view").map_err(b_err)?;
+                    let part = |n, name| self.builder.build_extract_value(fat.into_struct_value(), n, name).map_err(b_err);
+                    let (ptr, len) = (part(0, "alias.ptr")?.into_pointer_value(), part(1, "alias.len")?.into_int_value());
+                    let bytes = self.byte_size(&elem, Some(len))?;
+                    add(format!("the elements of `{name}`"), ptr, bytes, false, false, matches!(p.ty, Ty::SliceMut(_)));
+                }
+                Ty::Closure(id) => {
+                    let env = self.mir.closures[*id].env_struct_id;
+                    for (field, (what, ty)) in self.mir.structs[env].fields.iter().enumerate() {
+                        let Ty::CapturePtr { ty: to, mutable } = ty else { continue };
+                        let place = part_of(&place, field, ty);
+                        let slot = self.mir_place_ptr(&place, at.mir, at.locals, at.borrow_ptr_slots, at.fn_val)?;
+                        let ptr = self.builder.build_load(self.ctx.ptr_type(AddressSpace::default()), slot, "alias.ptr").map_err(b_err)?;
+                        add(format!("`{what}` in `{name}`"), ptr.into_pointer_value(), self.byte_size(to, None)?, false, false, *mutable);
+                    }
+                }
+                Ty::Struct(sid) => {
+                    let def = &self.mir.structs[*sid];
+                    let is_list = |t: &Ty| matches!(t, Ty::Struct(s) if self.mir.structs[*s].lang == Some(LangItem::List) && self.mir.structs[*s].soa_elem.is_none());
+                    let lists: Vec<(Place, usize, ListPart)> = if let Some(elem) = def.soa_elem {
+                        (0..self.mir.structs[elem].fields.len()).map(|n| (place.clone(), n, ListPart::SoaField(n))).collect()
+                    } else if is_list(&p.ty) {
+                        vec![(place, 0, ListPart::Whole)]
+                    } else {
+                        let fields = def.fields.iter().enumerate().filter(|(_, (_, t))| is_list(t));
+                        fields.map(|(n, (_, t))| (part_of(&place, n, t), 0, ListPart::Field(n))).collect()
+                    };
+                    for (list, field, part) in lists {
+                        let Ty::Struct(id) = &list.ty else { continue };
+                        let ty = self.mir.structs[*id].fields[field].1.clone();
+                        let Ty::Ptr(elem) = &ty else { continue };
+                        let ptr = part_of(&list, field, &ty);
+                        let slot = self.mir_place_ptr(&ptr, at.mir, at.locals, at.borrow_ptr_slots, at.fn_val)?;
+                        let ptr = self.builder.build_load(self.ctx.ptr_type(AddressSpace::default()), slot, "alias.ptr").map_err(b_err)?;
+                        let len = self.lower_mir_rvalue(&Rvalue::ContainerLen(list), &Ty::Usize, at.mir, at.locals, at.borrow_ptr_slots, at.fn_val)?;
+                        let bytes = self.byte_size(elem, Some(len.into_int_value()))?;
+                        let alone = at.mir.exclusive_lists.iter().any(|l| l.root == ListRoot { local, part });
+                        add(format!("the elements of `{name}` ({part:?})"), ptr.into_pointer_value(), bytes, alone, true, written);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (i, a) in parts.iter().enumerate() {
+            for b in &parts[..i] {
+                // Alias scopes are about two lists that both have one.
+                let told = if a.list && b.list { a.alone && b.alone } else { a.alone && !a.list || b.alone && !b.list };
+                if !told || !(a.written || b.written) || a.param == b.param {
+                    continue;
+                }
+                self.check_apart(a, b, at)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_apart(&mut self, a: &Memory<'ctx>, b: &Memory<'ctx>, at: Frame<'_, 'ctx>) -> Result<(), CodegenError> {
+        let i64_t = self.ctx.i64_type();
+        let is_before = |a: &Memory<'ctx>, b: &Memory<'ctx>| {
+            let [start, other] = [a.ptr, b.ptr].map(|p| self.builder.build_ptr_to_int(p, i64_t, "alias.at").map_err(b_err));
+            let end = self.builder.build_int_add(start?, a.bytes, "alias.end").map_err(b_err)?;
+            let before = self.builder.build_int_compare(IntPredicate::ULE, end, other?, "alias.before").map_err(b_err)?;
+            let empty = self.builder.build_int_compare(IntPredicate::EQ, a.bytes, i64_t.const_zero(), "alias.empty").map_err(b_err)?;
+            self.builder.build_or(before, empty, "alias.ok").map_err(b_err)
+        };
+        let apart = self.builder.build_or(is_before(a, b)?, is_before(b, a)?, "alias.ok").map_err(b_err)?;
+        let ok = self.ctx.append_basic_block(at.fn_val, "alias.ok");
+        let wrong = self.ctx.append_basic_block(at.fn_val, "alias.false");
+        self.builder.build_conditional_branch(apart, ok, wrong).map_err(b_err)?;
+        self.builder.position_at_end(wrong);
+        let claim = format!("alias: {} overlaps {}", a.name, b.name);
+        self.claiming(Some(claim), |l| l.emit_stop("a proven fact is false", &[]))?;
+        self.builder.position_at_end(ok);
+        Ok(())
+    }
+
+    /// The size of `count` values of type `ty`, or of one.
+    fn byte_size(&self, ty: &Ty, count: Option<IntValue<'ctx>>) -> Result<IntValue<'ctx>, CodegenError> {
+        let size = self.lower_ty(ty).size_of().ok_or_else(|| CodegenError(format!("`{ty:?}` has no size")))?;
+        count.map_or(Ok(size), |n| self.builder.build_int_mul(size, n, "alias.bytes").map_err(b_err))
     }
 
     fn local_value(&mut self, id: LocalId, at: Frame<'_, 'ctx>) -> Result<IntValue<'ctx>, CodegenError> {

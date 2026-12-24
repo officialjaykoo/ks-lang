@@ -185,6 +185,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .collect();
         let mut reg_ret_bb: Option<BasicBlock<'ctx>> = None;
 
+        let frame = proofs::Frame { mir, locals: &mir_locals, borrow_ptr_slots: &borrow_ptr_slots, fn_val };
+        self.check_alias_facts(mir_fn, has_sret, frame)?;
         self.builder
             .build_unconditional_branch(mir_bbs[0])
             .map_err(b_err)?;

@@ -3,6 +3,10 @@
     python scripts/check_proofs.py bench KSC             every bench and example, on small inputs (`tests` runs the
                                                          http example, which is a server)
     python scripts/check_proofs.py gen KSC N [SEED]      N generated programs of 12 functions each
+    python scripts/check_proofs.py alias KSC             every bench and example, with and without what LLVM is told
+                                                         about pointers (KSC_NO_ALIAS_FACTS): same output
+    python scripts/check_proofs.py loans KSC N [SEED]    N generated programs of 40 functions about views: what
+                                                         compiles runs with the malloc in memory_oracle.c
     python scripts/check_proofs.py tests KSC [NAME..]    the test binaries in target/debug/deps
 
 Prints every fact and every bounds check that was proven and turned out to be false. Each is a
@@ -10,8 +14,10 @@ hole in the prover. `tests` copies KSC over target/debug/ksc.exe, which the test
 build them first with `cargo test -p ksc --no-run`. Tests that look at the IR fail in this mode;
 only the false proofs count.
 """
+import collections
 import concurrent.futures
 import glob
+import json
 import os
 import random
 import re
@@ -20,11 +26,15 @@ import subprocess
 import sys
 import tempfile
 
+import loan_programs
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def run(cmd, log=None, timeout=300, threads=None, **more):
+def run(cmd, log=None, timeout=300, threads=None, facts=True, **more):
     env = dict(os.environ)
+    if not facts:
+        env['KSC_NO_ALIAS_FACTS'] = '1'
     if threads:
         env['KS_THREADS'] = threads
     if log:
@@ -57,18 +67,46 @@ def ppm(path, w, h):
         f.write(b'P6\n%d %d\n255\n' % (w, h) + random.Random(w * 31 + h).randbytes(3 * w * h))
 
 
+def bench_runs(d):
+    """Each program with the arguments of its runs. Those that make a picture write `d`/out.ppm."""
+    runs = [(f, [args]) for f in sorted(glob.glob('bench/*/ks/*.ks', root_dir=ROOT))
+            if (args := BENCH_ARGS.get(os.path.basename(f)[:-3]))]
+    images = []
+    for w, h in [(1, 1), (1, 9), (9, 1), (2, 2), (3, 3), (4, 5), (5, 4), (7, 8), (16, 5), (33, 17), (64, 48)]:
+        p = f'{d}/{w}x{h}.ppm'
+        ppm(p, w, h)
+        images += [[op, p, f'{d}/out.ppm'] for op in ('blur', 'sobel', 'contrast', 'sepia', 'grayscale')]
+    return runs + [('examples/imgproc/main.ks', images), ('examples/json/main.ks', [['bench/json/input_1k.json'], ['bench/json/input_500k.json']])]
+
+
+def alias(ksc):
+    """Compares what programs do with and without the alias facts."""
+    holes = 0
+    with tempfile.TemporaryDirectory() as d:
+        for f, all_args in bench_runs(d):
+            seen = []
+            for facts in (True, False):
+                exe = f'{d}/program{facts}.exe'
+                built = run([ksc, 'build', f, '-o', exe], facts=facts, cwd=ROOT)
+                if built.returncode:
+                    sys.exit(f'{f} does not build:\n{built.stderr}')
+                outputs = []
+                for args in all_args:
+                    r = run([exe] + args, cwd=ROOT)
+                    picture = open(f'{d}/out.ppm', 'rb').read() if f'{d}/out.ppm' in args else None
+                    # Times differ from run to run.
+                    outputs.append((r.returncode, re.sub(r'\d+(\.\d+)?(e-?\d+)? ?(ns|us|ms|s)\b', 'TIME', r.stdout), picture))
+                seen.append(outputs)
+            different = [a for a, x, y in zip(all_args, *seen) if x != y]
+            holes += bool(different)
+            print(f'{f}: {len(all_args)} runs, {len(different)} different', *map(str, different[:3]), sep='\n  ', flush=True)
+    return holes
+
+
 def bench(ksc):
     holes = 0
     with tempfile.TemporaryDirectory() as d:
-        runs = [(f, [args]) for f in sorted(glob.glob('bench/*/ks/*.ks', root_dir=ROOT))
-                if (args := BENCH_ARGS.get(os.path.basename(f)[:-3]))]
-        images = []
-        for w, h in [(1, 1), (1, 9), (9, 1), (2, 2), (3, 3), (4, 5), (5, 4), (7, 8), (16, 5), (33, 17), (64, 48)]:
-            p = f'{d}/{w}x{h}.ppm'
-            ppm(p, w, h)
-            images += [[op, p, f'{d}/out.ppm'] for op in ('blur', 'sobel', 'contrast', 'sepia', 'grayscale')]
-        runs += [('examples/imgproc/main.ks', images), ('examples/json/main.ks', [['bench/json/input_1k.json'], ['bench/json/input_500k.json']])]
-        for f, all_args in runs:
+        for f, all_args in bench_runs(d):
             log, exe = f'{d}/false.txt', f'{d}/program.exe'
             built = run([ksc, 'build', f, '-o', exe], log, cwd=ROOT)
             if built.returncode:
@@ -544,6 +582,85 @@ def gen(ksc, count, first):
     return holes
 
 
+# --- generated programs about views
+
+def oracle(d):
+    """Builds the malloc in memory_oracle.c. Returns what `ksc build` needs to use it."""
+    subprocess.run(['clang', '-O2', '-fno-builtin', '-c', f'{ROOT}/scripts/memory_oracle.c', '-o', f'{d}/ksmem.o'], check=True)
+    subprocess.run(['llvm-ar', 'rcs', f'{d}/libksmem.a', f'{d}/ksmem.o'], check=True)
+    return ['-L', d, '-l', 'ksmem']
+
+
+def loan_errors(ksc, path, functions):
+    """Checks the functions until those that are left compile. Returns these, the error of each of
+    the others as (code, message, line in the function), and what is wrong outside of them."""
+    rejected = {}
+    functions = dict(functions)
+    while True:
+        text, starts = loan_programs.program(functions, 12)
+        open(path, 'w', newline='\n').write(text)
+        out = run([ksc, 'check', '--error-format=json', path], timeout=60)
+        errors = [e for e in map(json.loads, (out.stdout + out.stderr).splitlines()) if e['severity'] == 'error']
+        if not errors:
+            return functions, rejected, f'ksc stopped with {out.returncode}: {out.stderr}' if out.returncode else None
+        for e in errors:
+            line = e['span']['line_start']
+            start, name = max(s for s in starts if s[0] <= line) if line >= starts[0][0] else (0, None)
+            if name is None:
+                return {}, rejected, f'{line}: {e["message"]}'
+            if functions.pop(name, None):
+                rejected[name] = (e['code'], e['message'], line - start)
+
+
+def loan_program(job):
+    """Makes one program and runs what compiles with the memory oracle, with and without alias facts.
+    Every third one also checks its proofs."""
+    ksc, seed, d, flags = job
+    path = f'{d}/v{seed}'
+    # Every third function has a use of a view that a change has probably ended.
+    made = {f'p{i}': loan_programs.Gen(f'{seed}/{i}', f'p{i}', i % 3 == 0).make() for i in range(40)}
+    good, rejected, problem = loan_errors(ksc, path + '.ks', made)
+    problems = [problem] if problem else []
+    if good and not problem:
+        outputs = []
+        builds = [('facts', True, None), ('none', False, None)] + ([('checks', True, path + '.txt')] if seed % 3 == 0 else [])
+        for name, facts, log in builds:
+            exe = f'{path}-{name}.exe'
+            built = run([ksc, 'build', path + '.ks', '-o', exe] + flags, log, facts=facts)
+            if built.returncode:
+                problems.append('does not build: ' + built.stderr[:1000])
+                break
+            r = run([exe], timeout=120, threads='2')
+            outputs.append((r.returncode, r.stdout))
+            if r.returncode:
+                problems.append(f'{name}: stopped with {r.returncode}: {(r.stdout + r.stderr)[-400:]}')
+            os.remove(exe)
+        problems += report(path + '.txt')
+        if len({o for _, o in outputs}) > 1:
+            problems.append('the output depends on the alias facts')
+    if not problems:
+        os.remove(path + '.ks')
+    return seed, problems, len(good), [(n, made[n], *e) for n, e in rejected.items()]
+
+
+def loans(ksc, count, first):
+    d = tempfile.mkdtemp(prefix='ks-loans-')
+    flags = oracle(d)
+    holes = good = 0
+    codes = collections.Counter()
+    with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:
+        for seed, problems, n, rejected in pool.map(loan_program, [(ksc, first + i, d, flags) for i in range(count)]):
+            good += n
+            codes.update(r[2] for r in rejected)
+            holes += len(problems)
+            if problems:
+                print(f'{d}/v{seed}.ks', *problems, sep='\n  ', flush=True)
+    print(f'{count} programs: {good} functions run, rejected: {dict(codes.most_common())}; {holes} problems')
+    if not holes:
+        shutil.rmtree(d)
+    return holes
+
+
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
     if len(sys.argv) < 3:
@@ -552,6 +669,10 @@ if __name__ == '__main__':
     ksc = os.path.abspath(ksc)
     if what == 'bench':
         holes = bench(ksc)
+    elif what == 'alias':
+        holes = alias(ksc)
+    elif what == 'loans':
+        holes = loans(ksc, int(rest[0]), int(rest[1]) if len(rest) > 1 else 0)
     elif what == 'tests':
         holes = tests(ksc, rest)
     else:

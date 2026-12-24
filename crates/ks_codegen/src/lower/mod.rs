@@ -469,6 +469,12 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) code_wraps: Cell<bool>,
 }
 
+/// False with `KSC_NO_ALIAS_FACTS=1` in the environment of the compiler: LLVM is then told nothing
+/// about which pointers stay apart. A program whose output changes with it relies on a false fact.
+pub(super) fn alias_facts() -> bool {
+    std::env::var_os("KSC_NO_ALIAS_FACTS").is_none_or(|v| v.is_empty())
+}
+
 /// `noalias` and `readonly` as MIR says, and `noalias` on the hidden result pointer.
 pub(super) fn add_param_attrs<'ctx>(
     ctx: &'ctx Context,
@@ -476,6 +482,9 @@ pub(super) fn add_param_attrs<'ctx>(
     fn_val: FunctionValue<'ctx>,
     has_sret: bool,
 ) {
+    if !alias_facts() {
+        return;
+    }
     let add = |pidx: u32, name: &str| {
         let id = Attribute::get_named_enum_kind_id(name);
         fn_val.add_attribute(AttributeLoc::Param(pidx), ctx.create_enum_attribute(id, 0));
@@ -734,7 +743,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.list_scopes.clear();
         self.all_list_elem_scopes_md = None;
         let lists = &body.exclusive_lists;
-        if lists.is_empty() {
+        if lists.is_empty() || !alias_facts() {
             return;
         }
 

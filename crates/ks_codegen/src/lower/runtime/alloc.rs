@@ -9,6 +9,7 @@ use ks_mir::{Builtin, Ty};
 
 use crate::CodegenError;
 
+use super::super::alias_facts;
 use super::super::stop::StopFn;
 use super::{b_err, Lowerer};
 
@@ -56,11 +57,13 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
         ptr_t.fn_type(&[i64_t.into(), i64_t.into(), ptr_t.into()], false),
         Some(Linkage::Private),
     );
-    let noalias_id = inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
-    alloc_fn.add_attribute(
-        inkwell::attributes::AttributeLoc::Return,
-        ctx.create_enum_attribute(noalias_id, 0),
-    );
+    if alias_facts() {
+        let noalias_id = inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
+        alloc_fn.add_attribute(
+            inkwell::attributes::AttributeLoc::Return,
+            ctx.create_enum_attribute(noalias_id, 0),
+        );
+    }
     {
         let entry = ctx.append_basic_block(alloc_fn, "entry");
         let zero_bb = ctx.append_basic_block(alloc_fn, "zero");
