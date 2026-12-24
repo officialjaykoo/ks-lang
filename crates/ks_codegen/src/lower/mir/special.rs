@@ -730,6 +730,25 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let ptr_t = self.ctx.ptr_type(AddressSpace::default());
                 let i64_t = self.ctx.i64_type();
                 let void_t = self.ctx.void_type();
+                if self.mir.task_fns.is_some() {
+                    // The address of a group on the scheduler in std is odd.
+                    let tg = self.lower_mir_operand(group, mir, mir_locals, borrow_ptr_slots, fn_val)?.into_struct_value();
+                    let tg = self.builder.build_extract_value(tg, 0, "tg.p").map_err(b_err)?.into_pointer_value();
+                    let tg = self.builder.build_ptr_to_int(tg, i64_t, "tg.a").map_err(b_err)?;
+                    let next = mir_bbs[target.expect("starting a task returns").0 as usize];
+                    let other = (!self.closure_waits(*closure_id)).then(|| self.ctx.append_basic_block(fn_val, "tg.pool"));
+                    if let Some(other) = other {
+                        let ours = self.ctx.append_basic_block(fn_val, "tg.std");
+                        let odd = self.builder.build_int_truncate(tg, self.ctx.bool_type(), "tg.odd").map_err(b_err)?;
+                        self.builder.build_conditional_branch(odd, ours, other).map_err(b_err)?;
+                        self.builder.position_at_end(ours);
+                    }
+                    let env = self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                    self.start_waiting_task(tg.into(), *closure_id, env)?;
+                    self.builder.build_unconditional_branch(next).map_err(b_err)?;
+                    let Some(other) = other else { return Ok(()) };
+                    self.builder.position_at_end(other);
+                }
                 let cls = &self.mir.closures[*closure_id];
                 let env_ty = Ty::Struct(cls.env_struct_id);
                 let env_size = self.ty_size_i64(&env_ty);

@@ -332,6 +332,9 @@ pub fn build_module<'ctx>(
         code_at: Cell::new(ks_syntax::Span::new(0, 0)),
         code_block: Cell::new(0),
         code_wraps: Cell::new(false),
+        poll: None,
+        frames: HashMap::new(),
+        task_runs: Vec::new(),
     };
 
     let is_x86_64 = cfg!(target_arch = "x86_64");
@@ -342,7 +345,14 @@ pub fn build_module<'ctx>(
         .collect();
     let mut cpu_level_fn: Option<FunctionValue<'ctx>> = None;
 
+    for &idx in &mir.suspends.order {
+        let suspend = mir.suspends.get(idx).expect("in the list");
+        lowerer.lower_waiting_fn(&mir.functions[idx], suspend, fn_values[idx])?;
+    }
     for (idx, f) in mir.functions.iter().enumerate() {
+        if mir.suspends.get(idx).is_some() {
+            continue;
+        }
         if let Some(req) = mv_map.get(&idx) {
             let active = simd::active_mv_targets(req, target_cpu, is_x86_64);
             if !active.is_empty() {
@@ -369,6 +379,7 @@ pub fn build_module<'ctx>(
         }
         lowerer.lower_mir_fn(f, &f.body, fn_values[idx])?;
     }
+    lowerer.emit_task_runs()?;
 
     if let Some(ref dbg) = lowerer.debug {
         dbg.finalize();
@@ -486,6 +497,12 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) code_block: Cell<usize>,
     /// True if the statement that code is made for may wrap: see `MirBody::wraps`.
     pub(super) code_wraps: Cell<bool>,
+    /// Set while the code is for a function that may wait.
+    pub(super) poll: Option<mir::poll::Poll<'a, 'ctx>>,
+    /// The frames of the functions that may wait, as far as they are done.
+    pub(super) frames: HashMap<usize, mir::poll::FrameLayout<'ctx>>,
+    /// The closures that start as tasks of the scheduler in std.
+    pub(super) task_runs: Vec<usize>,
 }
 
 /// False with `KSC_NO_ALIAS_FACTS=1` in the environment of the compiler: LLVM is then told nothing

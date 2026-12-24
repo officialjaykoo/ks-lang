@@ -66,10 +66,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                         )?
                                     }
                                     other => {
-                                        let slot = self.build_entry_alloca_for_ty(
-                                            &param.ty,
-                                            "mir.arg.agg",
-                                        )?;
+                                        let slot = self.build_lasting_temp(&param.ty, "mir.arg.agg")?;
                                         let val = self.lower_mir_operand(
                                             other,
                                             mir,
@@ -344,13 +341,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Ok(())
                 }
                 Builtin::TaskGroupNew => {
-                    let c = self
-                        .builder
-                        .build_call(self.pool_fns.tg_create, &[], "tg")
-                        .map_err(b_err)?
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap();
+                    let c = match self.new_waiting_group()? {
+                        Some(group) => group,
+                        None => self
+                            .builder
+                            .build_call(self.pool_fns.tg_create, &[], "tg")
+                            .map_err(b_err)?
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap(),
+                    };
                     if let Some(dst) = destination {
                         let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;

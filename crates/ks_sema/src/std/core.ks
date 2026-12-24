@@ -296,6 +296,10 @@ pub trait Io {
     fn write_bytes(self, data: Slice[u8])
     fn args(self) -> List[String]
 
+    /// Waits for at least `time`.
+    fn sleep(self, time: Duration)
+    fn now(self) -> Instant
+
     /// Starts to listen on `addr`. The system keeps up to `backlog` connections until they are
     /// accepted.
     fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError]
@@ -461,6 +465,10 @@ impl Io for BlockingIo {
     fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError] {
         Ok(Bytes(data: __io_read_file(path)?))
     }
+
+    fn sleep(self, time: Duration) { __thread_sleep(time.nanos) }
+
+    fn now(self) -> Instant { Instant(nanos: __clock().to_u64()) }
 
     fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { __net_listen(addr, backlog) }
 

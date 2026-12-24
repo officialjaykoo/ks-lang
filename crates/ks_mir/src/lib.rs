@@ -19,6 +19,7 @@ pub use ks_sema::{
 };
 pub use lower::{lower_and_verify, lower_module, unproven_accesses, unproven_errors, unproven_in_rest, MirError, MirLowerError};
 pub use passes::alias::{list_elems_reach, ty_has_interior_mutability};
+pub use passes::suspend::{is_by_pointer, Suspend, SuspendCallee, SuspendPoint};
 pub use passes::unproven::UnprovenAccess;
 pub use pretty::{format_mir_body, format_mir_module};
 pub use verify::{verify_body, verify_module, VerifyError};

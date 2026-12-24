@@ -21,4 +21,27 @@ fn main() {
 }
 ```
 
+## Tasks that wait
+
+With `IocpIo` (Windows), a task that waits for the network, for `io.sleep` or for the end of a group gives its thread to other tasks, so thousands of them can wait at once. The code is the same as for `BlockingIo`: whatever takes `io: Io` may wait. To share `io` with tasks, ask for `Sync` too.
+
+```ks
+fn nap_all[I: Io + Sync](io: I) {
+    task_group g {
+        for _ in 0..1000 {
+            g.start(fn() { io.sleep(Duration.from_millis(5u64)) })
+        }
+    }
+}
+
+fn main() {
+    let io = IocpIo.new()
+    let start = io.now()
+    nap_all(io)
+    assert(io.now().since(start) < Duration.from_secs(4u64))
+}
+```
+
+A function that waits cannot call itself (E0058), and the body of a `par for` cannot wait (E0059). Files, the console and the locks still block the thread.
+
 <!-- also: task, tasks, fork, async, await -->

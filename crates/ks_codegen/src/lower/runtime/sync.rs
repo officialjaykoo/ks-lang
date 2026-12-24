@@ -1053,6 +1053,50 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(None)
             }
+            Builtin::TaskPark => unreachable!("a wait ends its block"),
+            Builtin::TaskCurrent => Ok(Some(match &self.poll {
+                Some(p) => self.builder.build_ptr_to_int(p.task, self.ctx.i64_type(), "task").map_err(b_err)?.into(),
+                None => return Err(CodegenError("internal error: only a function that waits knows its task".into())),
+            })),
+            Builtin::TaskRun => {
+                let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+                let mut at = |i: usize| {
+                    let v = self.eval_builtin_val(args, i)?.into_int_value();
+                    self.builder.build_int_to_ptr(v, ptr_t, "run.p").map_err(b_err)
+                };
+                let (code, frame, task) = (at(0)?, at(1)?, at(2)?);
+                let ty = self.poll_fn_type();
+                let call = self.builder.build_indirect_call(ty, code, &[frame.into(), task.into()], "run").map_err(b_err)?;
+                Ok(call.try_as_basic_value().basic())
+            }
+            Builtin::CallC => {
+                let word = self.ctx.i64_type();
+                let mut vals = Vec::new();
+                for i in 0..9 {
+                    vals.push(self.eval_builtin_val(args, i)?.into_int_value());
+                }
+                let code = self
+                    .builder
+                    .build_int_to_ptr(vals[0], self.ctx.ptr_type(AddressSpace::default()), "c.fn")
+                    .map_err(b_err)?;
+                let ty = self.ctx.i32_type().fn_type(&[word.into(); 8], false);
+                let words: Vec<_> = vals[1..].iter().map(|&v| v.into()).collect();
+                let call = self.builder.build_indirect_call(ty, code, &words, "c.call").map_err(b_err)?;
+                Ok(call.try_as_basic_value().basic())
+            }
+            Builtin::SchedState => {
+                let name = "__ks_sched_state";
+                let state = self.module.get_global(name).unwrap_or_else(|| {
+                    let ty = self.ctx.i64_type().array_type(512);
+                    let g = self.module.add_global(ty, None, name);
+                    g.set_linkage(Linkage::Private);
+                    g.set_initializer(&ty.const_zero());
+                    g.set_alignment(64);
+                    g
+                });
+                let p = self.builder.build_ptr_to_int(state.as_pointer_value(), self.ctx.i64_type(), "sched").map_err(b_err)?;
+                Ok(Some(p.into()))
+            }
             Builtin::ThreadYield => {
                 let name = if cfg!(windows) { "SwitchToThread" } else { "sched_yield" };
                 let f = self.module.get_function(name).unwrap_or_else(|| {

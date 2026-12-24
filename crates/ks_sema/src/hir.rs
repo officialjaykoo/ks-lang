@@ -377,6 +377,8 @@ pub struct HirModule {
     pub region_fns: Option<(usize, usize)>,
     /// Functions that std keeps out of line.
     pub noinline_fns: HashSet<usize>,
+    /// What std needs to run tasks that wait, if the program has any.
+    pub task_fns: Option<TaskFns>,
     /// The indices, bounds of ranges and arguments with `checked` in front: the module as in `HirFn::mod_idx`,
     /// and where the expression behind the mark is.
     pub checked: HashSet<(Option<usize>, Span)>,
@@ -976,6 +978,30 @@ pub enum Builtin {
     ParNumThreads,
     TaskGroupNew,
     TaskGroupWait,
+    // Tasks that wait without a thread (Stage 4.4)
+    /// The task that runs waits until something wakes it, or sooner. The only place where a function
+    /// that may wait gives up its thread.
+    TaskPark,
+    /// The address of the task that runs. Only in functions that may wait.
+    TaskCurrent,
+    /// Calls the code at an address with a frame and its task: true if it is done.
+    TaskRun,
+    /// Calls a C function at an address with eight words. Its result is an `i32`.
+    CallC,
+    /// The address of the memory of the scheduler, which is zero at the start.
+    SchedState,
+}
+
+/// The functions of `std/tasks.ks` that code generation calls.
+#[derive(Debug, Clone, Copy)]
+pub struct TaskFns {
+    /// Runs a frame and blocks the thread until it is done.
+    pub block_on: usize,
+    pub group_new: usize,
+    /// Waits, as a task, for the tasks of a group.
+    pub group_wait: usize,
+    pub task_new: usize,
+    pub task_start: usize,
 }
 
 #[derive(Debug, Clone)]

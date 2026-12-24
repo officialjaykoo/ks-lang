@@ -1,0 +1,66 @@
+// The `Io` for tasks that wait without a thread. `std/iocp.ks` has its network.
+
+/// An `Io` for programs that wait for many things at once: a task that waits for the network, for
+/// the clock, for a channel or for other tasks leaves its thread to the others. Files, the standard
+/// input and the output still block the thread, for a short time as a rule. Only Windows has the network.
+pub type IocpIo {
+    _tag: u8,
+}
+
+impl IocpIo {
+    pub fn new() -> IocpIo {
+        IocpIo(_tag: 0u8)
+    }
+}
+
+impl Io for IocpIo {
+    fn print(self, s: Str) { BlockingIo.new().print(s) }
+    fn println(self, s: Str) { BlockingIo.new().println(s) }
+    fn eprint(self, s: Str) { BlockingIo.new().eprint(s) }
+    fn eprintln(self, s: Str) { BlockingIo.new().eprintln(s) }
+    fn flush(self) { BlockingIo.new().flush() }
+    fn write_bytes(self, data: Slice[u8]) { BlockingIo.new().write_bytes(data) }
+    fn write_file(self, path: Str, content: Str) -> Result[(), IoError] { BlockingIo.new().write_file(path, content) }
+    fn write_file_bytes(self, path: Str, data: Slice[u8]) -> Result[(), IoError] {
+        BlockingIo.new().write_file_bytes(path, data)
+    }
+    fn read_file(self, path: Str) -> Result[String, IoError] { BlockingIo.new().read_file(path) }
+    fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError] { BlockingIo.new().read_file_bytes(path) }
+    fn read_line(self) -> Result[Option[String], IoError] { BlockingIo.new().read_line() }
+    fn read_line_into(self, inout line: String) -> Result[bool, IoError] { BlockingIo.new().read_line_into(&line) }
+    fn read_line_bytes_into(self, inout line: Bytes) -> Result[bool, IoError] {
+        BlockingIo.new().read_line_bytes_into(&line)
+    }
+    fn read_all(self) -> Result[String, IoError] { BlockingIo.new().read_all() }
+    fn read_all_bytes(self) -> Result[Bytes, IoError] { BlockingIo.new().read_all_bytes() }
+    fn args(self) -> List[String] { __collect_args() }
+
+    fn sleep(self, time: Duration) {
+        let now = __clock()
+        let nanos = time.nanos.to_usize()
+        __task_sleep(if nanos > !0usize - now { !0usize } else { now + nanos })
+    }
+    fn now(self) -> Instant { Instant(nanos: __clock().to_u64()) }
+
+    fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { __iocp_listen(addr, backlog) }
+    fn tcp_local_addr(self, listener: TcpListener) -> Result[SocketAddr, IoError] { __net_local_addr(listener) }
+    fn tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError] { __iocp_accept(listener) }
+    fn tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError] { __iocp_connect(addr) }
+    fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] { __iocp_read(stream, buf) }
+    fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] { __iocp_write(stream, data) }
+    fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError] { __net_set_nodelay(stream, on) }
+    fn tcp_set_read_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError] {
+        __atomic_store[usize](__sched() + 496usize, 1usize, 0i32)
+        __net_set_read_timeout(stream, millis)
+    }
+    fn tcp_set_write_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError] {
+        __atomic_store[usize](__sched() + 496usize, 1usize, 0i32)
+        __net_set_write_timeout(stream, millis)
+    }
+    fn tcp_shutdown_write(self, stream: TcpStream) -> Result[(), IoError] { __net_shutdown_write(stream) }
+    fn tcp_close(self, move stream: TcpStream) -> Result[(), IoError] {
+        let socket = stream.socket
+        __mem_forget[TcpStream](move stream)
+        __net_close(socket)
+    }
+}

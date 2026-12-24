@@ -112,14 +112,14 @@ impl FnChecker<'_, '_> {
 
     /// `BlockingIo.new()` is where a program gets its `Io`, so only `main` and tests may call it.
     pub(super) fn check_makes_io(&mut self, type_mod: usize, type_name: &str, method: &str, span: Span) -> Result<(), SemaError> {
-        let makes_io = type_mod == PRELUDE_MOD && type_name == "BlockingIo" && method == "new";
+        let makes_io = type_mod == PRELUDE_MOD && (type_name == "BlockingIo" || type_name == "IocpIo") && method == "new";
         self.makes_io |= makes_io;
         if !makes_io || self.may_make_io || self.mod_id == PRELUDE_MOD {
             return Ok(());
         }
         Err(SemaError {
             code: "E0042",
-            message: "`BlockingIo.new()` is only allowed in `main` and in `@test` functions".into(),
+            message: format!("`{type_name}.new()` is only allowed in `main` and in `@test` functions"),
             hint: Some("take `io: Io` as a parameter and pass it on from `main`".into()),
             span,
             fixes: Vec::new(),

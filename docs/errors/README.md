@@ -61,3 +61,5 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0055](E0055.md) | Shift too far |
 | [E0056](E0056.md) | Lock guard dropped at once |
 | [E0057](E0057.md) | Placeholder in a plain string |
+| [E0058](E0058.md) | Function that may wait calls itself |
+| [E0059](E0059.md) | Wait where nothing can be interrupted |

@@ -115,6 +115,11 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__atomic_cmpxchg"
             | "__tg_create"
             | "__tg_wait"
+            | "__task_park"
+            | "__task_current"
+            | "__task_run"
+            | "__sched_state"
+            | "__call_c"
     )
 }
 
@@ -833,6 +838,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     Ty::Unit,
                 )
             }
+            "__task_park" => {
+                self.mono.need_task_fns(span)?;
+                (HirCallee::Builtin(Builtin::TaskPark), vec![], Ty::Unit)
+            }
+            "__task_current" => (HirCallee::Builtin(Builtin::TaskCurrent), vec![], Ty::Usize),
+            "__task_run" => (
+                HirCallee::Builtin(Builtin::TaskRun),
+                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
+                Ty::Bool,
+            ),
+            "__call_c" => (HirCallee::Builtin(Builtin::CallC), vec![(ParamConv::Let, Ty::Usize); 9], Ty::I32),
+            "__sched_state" => (HirCallee::Builtin(Builtin::SchedState), vec![], Ty::Usize),
             _ => unreachable!(),
         };
         Ok(res)

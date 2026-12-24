@@ -1,5 +1,6 @@
 mod call;
 mod place;
+pub(super) mod poll;
 pub(super) mod proofs;
 mod rvalue;
 mod special;
@@ -18,6 +19,15 @@ use crate::CodegenError;
 
 use super::stop::as_format;
 use super::{b_err, types, BuiltinArgs, EvalArg, Lowerer};
+
+/// How a function ends.
+#[derive(Clone, Copy)]
+enum Ending {
+    /// It returns its result.
+    Return { has_sret: bool, has_reg_agg_ret: bool },
+    /// The result is in the frame: it returns that it is done.
+    Poll,
+}
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Lowers a single verified `MirBody` (Chunk 1+2: scalars, control flow, direct/builtin calls,
@@ -183,26 +193,50 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.ctx.append_basic_block(fn_val, &name)
             })
             .collect();
-        let mut reg_ret_bb: Option<BasicBlock<'ctx>> = None;
 
         let frame = proofs::Frame { mir, locals: &mir_locals, borrow_ptr_slots: &borrow_ptr_slots, fn_val };
         self.check_alias_facts(mir_fn, has_sret, frame)?;
         self.builder
             .build_unconditional_branch(mir_bbs[0])
             .map_err(b_err)?;
+        let ending = Ending::Return { has_sret, has_reg_agg_ret };
+        self.lower_blocks(mir, fn_val, &mir_locals, &borrow_ptr_slots, &mir_bbs, ending)?;
 
-        let meetings = ks_mir::passes::bounds::meeting_loops(mir);
+        if let Some(ref mut dbg) = self.debug {
+            self.builder.unset_current_debug_location();
+            dbg.end_function();
+        }
+        Ok(())
+    }
+
+    /// The code of all blocks, for locals that have their place.
+    #[allow(clippy::too_many_arguments)]
+    fn lower_blocks(
+        &mut self,
+        mir: &'a MirBody,
+        fn_val: FunctionValue<'ctx>,
+        mir_locals: &[PointerValue<'ctx>],
+        borrow_ptr_slots: &[bool],
+        mir_bbs: &[BasicBlock<'ctx>],
+        ending: Ending,
+    ) -> Result<(), CodegenError> {
+        let mut reg_ret_bb: Option<BasicBlock<'ctx>> = None;
+        // The claim reads a local that a wait may not have kept.
+        let meetings = match ending {
+            Ending::Return { .. } => ks_mir::passes::bounds::meeting_loops(mir),
+            Ending::Poll => Vec::new(),
+        };
         for (bi, bb_data) in mir.blocks.iter().enumerate() {
             self.builder.position_at_end(mir_bbs[bi]);
             self.code_block.set(bi);
             // This always holds. LLVM takes from it how often the loop runs at most, and it is gone
             // once the loop is unrolled.
             for m in meetings.iter().filter(|m| m.body.0 as usize == bi) {
-                let low = self.load_mir_index_i64(m.low, mir, &mir_locals)?;
+                let low = self.load_mir_index_i64(m.low, mir, mir_locals)?;
                 let rounds = self.ctx.i64_type().const_int(m.rounds, false);
                 self.claiming(Some("too many rounds".into()), |l| l.emit_index_check(low, rounds, fn_val))?;
             }
-            let frame = proofs::Frame { mir, locals: &mir_locals, borrow_ptr_slots: &borrow_ptr_slots, fn_val };
+            let frame = proofs::Frame { mir, locals: mir_locals, borrow_ptr_slots: borrow_ptr_slots, fn_val };
             self.check_known(bi, frame)?;
 
             for stmt in &bb_data.statements {
@@ -218,8 +252,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 rv,
                                 &dst.ty,
                                 mir,
-                                &mir_locals,
-                                &borrow_ptr_slots,
+                                mir_locals,
+                                borrow_ptr_slots,
                                 fn_val,
                             )?;
                             self.builder
@@ -229,8 +263,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             let dst_ptr = self.mir_place_ptr(
                                 dst,
                                 mir,
-                                &mir_locals,
-                                &borrow_ptr_slots,
+                                mir_locals,
+                                borrow_ptr_slots,
                                 fn_val,
                             )?;
                             self.lower_mir_assign_into(
@@ -239,15 +273,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 &dst.ty,
                                 rv,
                                 mir,
-                                &mir_locals,
-                                &borrow_ptr_slots,
+                                mir_locals,
+                                borrow_ptr_slots,
                                 fn_val,
                             )?;
                         }
                     }
                     StatementKind::BindBorrow { local, place } => {
                         let src_ptr =
-                            self.mir_place_ptr(place, mir, &mir_locals, &borrow_ptr_slots, fn_val)?;
+                            self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder
                             .build_store(mir_locals[local.0 as usize], src_ptr)
                             .map_err(b_err)?;
@@ -262,17 +296,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         align,
                     } => {
                         let v = self
-                            .lower_mir_operand(vec, mir, &mir_locals, &borrow_ptr_slots, fn_val)?
+                            .lower_mir_operand(vec, mir, mir_locals, borrow_ptr_slots, fn_val)?
                             .into_vector_value();
                         let (buf_ptr, buf_len) = self.mir_simd_buf_from_place(
                             dst,
                             mir,
-                            &mir_locals,
-                            &borrow_ptr_slots,
+                            mir_locals,
+                            borrow_ptr_slots,
                             fn_val,
                         )?;
                         let idx_v = self
-                            .lower_mir_operand(idx, mir, &mir_locals, &borrow_ptr_slots, fn_val)?
+                            .lower_mir_operand(idx, mir, mir_locals, borrow_ptr_slots, fn_val)?
                             .into_int_value();
                         if unchecked.is_none() || self.checks_proof(*unchecked) {
                             self.claiming(Self::in_bounds(*unchecked), |l| l.emit_simd_bounds_check(idx_v, buf_len, *len))?;
@@ -293,7 +327,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     | StatementKind::Nop => {}
                     StatementKind::SetDiscriminant { place, variant_idx } => {
                         let p =
-                            self.mir_place_ptr(place, mir, &mir_locals, &borrow_ptr_slots, fn_val)?;
+                            self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         if let Ty::Enum(eid) = place.ty {
                             let tag_p = self
                                 .builder
@@ -318,6 +352,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             })?;
             self.set_debug_loc(term.span);
             self.check_call(bi, frame)?;
+            if self.lower_suspend_point(bi, mir, mir_locals, borrow_ptr_slots, mir_bbs, fn_val)? {
+                continue;
+            }
 
             match &term.kind {
                 TerminatorKind::Goto { target } => {
@@ -333,7 +370,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 } => {
                     let discr_ty = mir_operand_ty(discr);
                     let discr_val = self
-                        .lower_mir_operand(discr, mir, &mir_locals, &borrow_ptr_slots, fn_val)?
+                        .lower_mir_operand(discr, mir, mir_locals, borrow_ptr_slots, fn_val)?
                         .into_int_value();
                     let ow_bb = mir_bbs[otherwise.0 as usize];
 
@@ -402,9 +439,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         destination.as_ref(),
                         *target,
                         mir,
-                        &mir_locals,
-                        &borrow_ptr_slots,
-                        &mir_bbs,
+                        mir_locals,
+                        borrow_ptr_slots,
+                        mir_bbs,
                         fn_val,
                     )?;
                     self.in_relaxed = prev;
@@ -414,8 +451,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         let ptr = self.mir_place_ptr(
                             place,
                             mir,
-                            &mir_locals,
-                            &borrow_ptr_slots,
+                            mir_locals,
+                            borrow_ptr_slots,
                             fn_val,
                         )?;
                         self.emit_drop_in_place(ptr, &place.ty)?;
@@ -426,6 +463,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 TerminatorKind::Return => {
                     let ret_ty = mir.ret_ty();
+                    let Ending::Return { has_sret, has_reg_agg_ret } = ending else {
+                        self.builder.build_return(Some(&self.ctx.bool_type().const_int(1, false))).map_err(b_err)?;
+                        continue;
+                    };
                     if has_sret || *ret_ty == Ty::Unit {
                         self.builder.build_return(None).map_err(b_err)?;
                     } else if has_reg_agg_ret {
@@ -458,11 +499,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 mir_locals[RETURN_PLACE.0 as usize],
             )?;
             self.builder.build_return(Some(&rv)).map_err(b_err)?;
-        }
-
-        if let Some(ref mut dbg) = self.debug {
-            self.builder.unset_current_debug_location();
-            dbg.end_function();
         }
         Ok(())
     }

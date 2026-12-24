@@ -1814,6 +1814,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Builtin::FutexWait
             | Builtin::FutexWakeOne
             | Builtin::SpinHint
+            | Builtin::TaskPark
+            | Builtin::TaskCurrent
+            | Builtin::TaskRun
+            | Builtin::SchedState
+            | Builtin::CallC
             | Builtin::ThreadYield
             | Builtin::FutexWakeAll
             | Builtin::RwLockNew

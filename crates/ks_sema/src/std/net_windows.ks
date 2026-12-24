@@ -16,9 +16,14 @@ extern "C" fn closesocket(socket: usize) -> i32
 
 /// What went wrong in the last call of this thread.
 @cold
-fn __net_error() -> IoError {
-    match unsafe { WSAGetLastError() } {
+fn __net_error() -> IoError { __net_error_of(unsafe { WSAGetLastError() }) }
+
+fn __net_error_of(code: i32) -> IoError {
+    match code {
         10013 => IoError.PermissionDenied,
+        64 => IoError.ConnectionReset,
+        995 => IoError.TimedOut,
+        1225 => IoError.ConnectionRefused,
         10048 => IoError.AddrInUse,
         10052 => IoError.ConnectionReset,
         10053 => IoError.ConnectionReset,
@@ -47,7 +52,7 @@ fn __net_socket() -> Result[usize, IoError] {
 }
 
 fn __net_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] {
-    let listener = TcpListener(socket: __net_socket()?)
+    let listener = TcpListener(socket: __net_socket()?, evented: false)
     // No `SO_REUSEADDR`: on Windows it lets two programs share a port that is in use.
     var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
     __net_check(unsafe { bind(listener.socket, ptr_of(&raw).cast[u8](), 16i32) })?
@@ -57,11 +62,11 @@ fn __net_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] 
 
 fn __net_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
     let socket = unsafe { accept(listener.socket, Ptr[u8].null(), Ptr[i32].null()) }
-    if socket == !0usize { Err(__net_error()) } else { Ok(TcpStream(socket: socket)) }
+    if socket == !0usize { Err(__net_error()) } else { Ok(TcpStream(socket: socket, evented: false)) }
 }
 
 fn __net_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
-    let stream = TcpStream(socket: __net_socket()?)
+    let stream = TcpStream(socket: __net_socket()?, evented: false)
     var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
     __net_check(unsafe { connect(stream.socket, ptr_of(&raw).cast[u8](), 16i32) })?
     Ok(stream)

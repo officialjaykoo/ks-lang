@@ -17,7 +17,7 @@ use crate::passes::alias;
 use crate::passes::unproven::UnprovenAccess;
 use crate::passes::regions::{self, RegionLocals};
 use crate::passes::versioning::{version_loops, ForLoop};
-use crate::passes::{bounds, lengths, par, Cx};
+use crate::passes::{bounds, lengths, par, suspend, Cx};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirLowerError {
@@ -175,7 +175,7 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
     for (f, lists) in functions.iter_mut().zip(lists) {
         f.body.exclusive_lists = lists;
     }
-    Ok(MirModule {
+    let mut mir = MirModule {
         functions,
         structs: hir.structs.clone(),
         enums: hir.enums.clone(),
@@ -191,7 +191,11 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
         requires: hir.requires.clone(),
         len_effects: hir.len_effects.clone(),
         bit_ops: hir.bit_ops.clone(),
-    })
+        suspends: Default::default(),
+        task_fns: hir.task_fns,
+    };
+    mir.suspends = suspend::suspends(&mir, hir.task_fns.map(|t| t.group_wait)).map_err(MirError::Program)?;
+    Ok(mir)
 }
 
 /// `lower_module` and `verify_module`; the error lists what the verifier found.

@@ -3,9 +3,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use ks_sema::{
     Builtin, CastKind, HirClosure, HirEnum, HirExternFn, HirMultiversion,
-    HirReferenceCheck, HirRequires, HirStruct, LenEffect, LenFn, LangItem, RcAccessKind, SimdOp, Ty, TyTables,
+    HirReferenceCheck, HirRequires, HirStruct, LenEffect, LenFn, LangItem, RcAccessKind, SimdOp, TaskFns, Ty, TyTables,
 };
 use crate::passes::facts::State;
+use crate::passes::suspend::Suspends;
 use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
 
 /// Index into `MirBody::locals`. `_0` is always the return place.
@@ -48,6 +49,10 @@ pub struct MirModule {
     pub bit_ops: HashMap<usize, BinOp>,
     /// What each function asks of its callers.
     pub requires: HashMap<usize, Vec<HirRequires>>,
+    /// The functions that may wait without blocking their thread.
+    pub suspends: Suspends,
+    /// See `HirModule::task_fns`.
+    pub task_fns: Option<TaskFns>,
 }
 
 impl MirModule {

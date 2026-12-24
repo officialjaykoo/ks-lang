@@ -27,9 +27,18 @@ pub const PRELUDE_FILES: &[(&str, &str)] = &[
     ("std/io_windows.ks", include_str!("../std/io_windows.ks")),
     #[cfg(not(windows))]
     ("std/io_other.ks", include_str!("../std/io_other.ks")),
+    ("std/tasks.ks", include_str!("../std/tasks.ks")),
+    #[cfg(windows)]
+    ("std/tasks_windows.ks", include_str!("../std/tasks_windows.ks")),
+    #[cfg(not(windows))]
+    ("std/tasks_other.ks", include_str!("../std/tasks_other.ks")),
+    ("std/time.ks", include_str!("../std/time.ks")),
+    ("std/evented.ks", include_str!("../std/evented.ks")),
     ("std/net.ks", include_str!("../std/net.ks")),
     #[cfg(windows)]
     ("std/net_windows.ks", include_str!("../std/net_windows.ks")),
+    #[cfg(windows)]
+    ("std/iocp.ks", include_str!("../std/iocp.ks")),
     #[cfg(not(windows))]
     ("std/net_other.ks", include_str!("../std/net_other.ks")),
 ];

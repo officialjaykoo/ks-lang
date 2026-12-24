@@ -173,6 +173,9 @@ pub(super) struct MonoContext<'a> {
     pub(super) noinline_fns: HashSet<usize>,
     /// See `HirModule::region_fns`.
     pub(super) region_fns: Option<(usize, usize)>,
+    /// See `HirModule::task_fns`.
+    pub(super) task_fns: Option<TaskFns>,
+    task_fns_found: bool,
     /// See `HirModule::checked`.
     pub(super) checked: HashSet<(Option<usize>, Span)>,
     /// The arguments with `checked` in front: the callee, which parameter, the module, the mark.
@@ -335,6 +338,8 @@ impl<'a> MonoContext<'a> {
             requires: HashMap::new(),
             noinline_fns: HashSet::new(),
             region_fns: None,
+            task_fns: None,
+            task_fns_found: false,
             checked: HashSet::new(),
             marked_args: Vec::new(),
             std_noinline: HashSet::new(),
@@ -1024,6 +1029,23 @@ impl<'a> MonoContext<'a> {
         }
         self.enums[id].variants = variants;
         Ok(id)
+    }
+
+    /// The program has a function that may wait.
+    pub(super) fn need_task_fns(&mut self, span: Span) -> Result<(), SemaError> {
+        // These functions wait themselves.
+        if std::mem::replace(&mut self.task_fns_found, true) {
+            return Ok(());
+        }
+        let mut find = |name: &str| self.instantiate_fn(PRELUDE_MOD, name, Vec::new(), span);
+        self.task_fns = Some(TaskFns {
+            block_on: find("__block_on")?,
+            group_new: find("__group_new")?,
+            group_wait: find("__group_wait")?,
+            task_new: find("__task_new")?,
+            task_start: find("__task_start")?,
+        });
+        Ok(())
     }
 
     pub(super) fn instantiate_fn(

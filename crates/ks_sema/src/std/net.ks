@@ -83,6 +83,8 @@ impl Show for SocketAddr {
 /// A socket that waits for connections. Made by `io.tcp_listen`; closed when it is dropped.
 pub type TcpListener {
     socket: usize,
+    // The completion port of the tasks knows it.
+    evented: bool,
 }
 
 impl Drop for TcpListener {
@@ -95,6 +97,7 @@ impl Drop for TcpListener {
 /// dropped, or by `io.tcp_close`, which also reports errors.
 pub type TcpStream {
     socket: usize,
+    evented: bool,
 }
 
 impl Drop for TcpStream {
