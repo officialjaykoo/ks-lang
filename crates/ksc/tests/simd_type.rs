@@ -809,3 +809,36 @@ fn main() {
     let src = "fn main() {\n    let a = Simd[i32, 4].splat(1i32)\n    let b = a.min_fast(a)\n}\n";
     expect_check_err("min_fast_int", src, "`Simd.min_fast` is for floats");
 }
+
+#[test]
+fn simd_approx_recip_sqrt() {
+    let src = r#"
+fn check[comptime N: usize](x: f64) {
+    let r = Simd[f64, N].splat(x).approx_recip_sqrt()
+    let exact = 1.0 / sqrt(x)
+    let err = ((r - Simd[f64, N].splat(exact)) / Simd[f64, N].splat(exact)).abs()
+    assert(err.reduce_max() < 2.0e-10)
+}
+fn main() {
+    var x = 1.2e-38
+    while x < 3.3e38 {
+        check[2](x)
+        check[4](x)
+        check[8](x)
+        x *= 1.0137
+    }
+    let r = Simd[f64, 8].from(1.0, 4.0, 16.0, 64.0, 256.0, 1024.0, 4096.0, 16384.0).approx_recip_sqrt()
+    let exact = Simd[f64, 8].from(1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0078125)
+    assert((r - exact).abs().reduce_max() < 2.0e-10)
+}
+"#;
+    with_temp_ks("approx_recip_sqrt", src, |src_path, _| {
+        let out = run_ksc(&["run", src_path.to_str().unwrap()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    });
+    expect_check_err(
+        "approx_recip_sqrt_f32",
+        "fn main() {\n    let _r = Simd[f32, 4].splat(1.0f32).approx_recip_sqrt()\n}\n",
+        "`Simd.approx_recip_sqrt` requires the element type `f64`",
+    );
+}

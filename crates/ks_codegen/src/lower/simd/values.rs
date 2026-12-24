@@ -66,6 +66,76 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
     }
 
+    /// `1 / sqrt(v)` for `f64` lanes: the 12-bit `f32` estimate of `rsqrtps` (SSE, so on every
+    /// x86-64), then one third-order step, which leaves a relative error of about 1.2e-10.
+    /// Other CPUs divide by the exact root.
+    fn approx_recip_sqrt(&self, v: VectorValue<'ctx>) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        let vty = v.get_type();
+        let len = vty.get_size();
+        let splat = |c: f64| {
+            let c = self.ctx.f64_type().const_float(c);
+            VectorType::const_vector(&vec![c; len as usize])
+        };
+        if !cfg!(target_arch = "x86_64") {
+            let name = format!("llvm.sqrt.v{len}f64");
+            let root = self.simd_intrinsic_unary(&name, vty, v, "rsqrt.root")?;
+            return Ok(self.builder.build_float_div(splat(1.0), root, "rsqrt").map_err(b_err)?.into());
+        }
+        /// Lanes of `rsqrtps`.
+        const EST: u32 = 4;
+        let f32_t = self.ctx.f32_type();
+        let i32_t = self.ctx.i32_type();
+        let lanes = |from: u32, n: u32, of: u32| {
+            let idx: Vec<_> = (from..from + n)
+                .map(|i| if i < of { i32_t.const_int(i as u64, false) } else { i32_t.get_undef() })
+                .collect();
+            VectorType::const_vector(&idx)
+        };
+        let est_t = f32_t.vec_type(EST);
+        let narrow = self
+            .builder
+            .build_float_trunc(v, f32_t.vec_type(len), "rsqrt.f32")
+            .map_err(b_err)?;
+        let mut parts = Vec::new();
+        for from in (0..len).step_by(EST as usize) {
+            let part = self
+                .builder
+                .build_shuffle_vector(narrow, narrow.get_type().get_poison(), lanes(from, EST, len), "rsqrt.part")
+                .map_err(b_err)?;
+            parts.push(self.simd_intrinsic_unary("llvm.x86.sse.rsqrt.ps", est_t, part, "rsqrt.est")?);
+        }
+        while parts.len() > 1 {
+            let n = parts[0].get_type().get_size() * 2;
+            parts = parts
+                .chunks(2)
+                .map(|p| self.builder.build_shuffle_vector(p[0], p[1], lanes(0, n, n), "rsqrt.join").map_err(b_err))
+                .collect::<Result<_, _>>()?;
+        }
+        let mut est = parts[0];
+        if len < EST {
+            est = self
+                .builder
+                .build_shuffle_vector(est, est_t.get_poison(), lanes(0, len, EST), "rsqrt.low")
+                .map_err(b_err)?;
+        }
+        let contract = |x: VectorValue<'ctx>| {
+            if let Some(i) = x.as_instruction_value() {
+                unsafe {
+                    llvm_sys::core::LLVMSetFastMathFlags(i.as_value_ref(), llvm_sys::LLVMFastMathAllowContract);
+                }
+            }
+            x
+        };
+        let mul = |a, b| self.builder.build_float_mul(a, b, "rsqrt.mul").map(contract).map_err(b_err);
+        let sub = |a, b| self.builder.build_float_sub(a, b, "rsqrt.sub").map(contract).map_err(b_err);
+        let x = self.builder.build_float_ext(est, vty, "rsqrt.x").map_err(b_err)?;
+        // y = v * x * x is close to 1; the result is x * (3/8 y^2 - 5/4 y + 15/8).
+        let y = mul(mul(v, x)?, x)?;
+        let a = mul(mul(y, splat(0.375))?, y)?;
+        let b = sub(mul(y, splat(1.25))?, splat(1.875))?;
+        Ok(mul(x, sub(a, b)?)?.into())
+    }
+
     fn simd_intrinsic_unary(
         &self,
         name: &str,
@@ -730,6 +800,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.apply_relaxed_fmf_vec(res);
                 Ok(res.into())
             }
+            SimdOp::ApproxRecipSqrt => self.approx_recip_sqrt(arg_vals[0].into_vector_value()),
             SimdOp::MulAdd => {
                 let Ty::Simd { elem, len } = res_ty else {
                     unreachable!()

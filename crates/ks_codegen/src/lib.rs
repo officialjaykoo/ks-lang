@@ -369,6 +369,9 @@ pub fn emit_module(
         None => Vec::new(),
     };
     let llvm_opt_dur = t_opt.map(|t| t.elapsed());
+    // Before the object file: writing it changes the module (LLVM merges stack slots in it), and
+    // the text would then no longer be the same program.
+    let ir = module.print_to_string().to_string();
     let t_obj = collect_timings.then(Instant::now);
     tm.write_to_file(&module, FileType::Object, obj_path)
         .map_err(|e| err("writing object file", e.to_string_lossy()))?;
@@ -384,7 +387,7 @@ pub fn emit_module(
         None
     };
     Ok(SmokeOutput {
-        ir: module.print_to_string().to_string(),
+        ir,
         timings,
         remarks,
     })

@@ -2,11 +2,11 @@
 //
 // Layout: Sun (body 0) in scalar f64; the 4 planets (Jupiter, Saturn, Uranus, Neptune)
 // packed in SoA Simd[f64, 4] vectors (px, py, pz, vx, vy, vz, pm).
-// All 10 pairwise interactions per step reduce to 3 exact-sqrt Simd[f64, 4] kernels:
+// All 10 pairwise interactions per step reduce to 3 Simd[f64, 4] kernels:
 //   1. Sun vs 4 planets (4 pairs, 0 shuffles)
 //   2. Cyclic-adjacent planet pairs via shuffle(1, 2, 3, 0) (4 pairs)
 //   3. Diagonal planet pairs via shuffle(2, 3, 0, 1) (2 pairs + symmetric reactions)
-// Uses exact IEEE f64 sqrt (no f32 rsqrt + Newton approximation) and zero unsafe.
+// Uses `approx_recip_sqrt` (f32 estimate and one higher-order step, as Rust-best) and zero unsafe.
 
 type System {
     x0: f64,
@@ -151,7 +151,8 @@ fn advance(inout s: System, n: i64, dt: f64) {
         let dy0 = Simd[f64, 4].splat(y0) - py
         let dz0 = Simd[f64, 4].splat(z0) - pz
         let d2_0 = dx0.mul_add(dx0, dy0.mul_add(dy0, dz0 * dz0))
-        let mag0 = dt_v / (d2_0 * d2_0.sqrt())
+        let inv0 = d2_0.approx_recip_sqrt()
+        let mag0 = (inv0 * inv0 * inv0) * dt_v
 
         let pm_mag0 = pm * mag0
         vx0 -= (dx0 * pm_mag0).sum()
@@ -168,7 +169,8 @@ fn advance(inout s: System, n: i64, dt: f64) {
         let dy1 = py - py.shuffle(1, 2, 3, 0)
         let dz1 = pz - pz.shuffle(1, 2, 3, 0)
         let d2_1 = dx1.mul_add(dx1, dy1.mul_add(dy1, dz1 * dz1))
-        let mag1 = dt_v / (d2_1 * d2_1.sqrt())
+        let inv1 = d2_1.approx_recip_sqrt()
+        let mag1 = (inv1 * inv1 * inv1) * dt_v
 
         let mi_mag1 = pm * mag1
         let mj_mag1 = pm_rot1 * mag1
@@ -181,7 +183,8 @@ fn advance(inout s: System, n: i64, dt: f64) {
         let dy2 = py - py.shuffle(2, 3, 0, 1)
         let dz2 = pz - pz.shuffle(2, 3, 0, 1)
         let d2_2 = dx2.mul_add(dx2, dy2.mul_add(dy2, dz2 * dz2))
-        let mag2 = dt_v / (d2_2 * d2_2.sqrt())
+        let inv2 = d2_2.approx_recip_sqrt()
+        let mag2 = (inv2 * inv2 * inv2) * dt_v
 
         let mj_mag2 = pm_rot2 * mag2
         vx = vx - dx2 * mj_mag2

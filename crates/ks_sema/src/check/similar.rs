@@ -64,7 +64,7 @@ const OTHER_NAMES: &[(&[&str], &[&str])] = &[
 
 /// The methods that the compiler itself gives these types.
 pub(super) const SIMD_METHODS: &[&str] = &[
-    "get", "set", "store", "min", "max", "min_fast", "max_fast", "abs", "sqrt", "floor", "ceil", "round", "mul_add", "sum", "product", "reduce_min",
+    "get", "set", "store", "min", "max", "min_fast", "max_fast", "abs", "sqrt", "approx_recip_sqrt", "floor", "ceil", "round", "mul_add", "sum", "product", "reduce_min",
     "reduce_max", "shuffle", "table_lookup_16",
 ];
 pub(super) const SIMD_FUNCTIONS: &[&str] = &["splat", "from", "load"];

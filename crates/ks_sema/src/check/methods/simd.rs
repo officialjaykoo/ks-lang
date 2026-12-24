@@ -470,6 +470,28 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 })
             }
+            "approx_recip_sqrt" => {
+                if elem != Ty::F64 {
+                    return Err(err(
+                        format!(
+                            "`Simd.approx_recip_sqrt` requires the element type `f64`, found `{}`",
+                            elem.display(&self.mono.structs, &self.mono.enums)
+                        ),
+                        span,
+                    ));
+                }
+                if !args.is_empty() {
+                    return Err(err("`Simd.approx_recip_sqrt` takes no arguments", span));
+                }
+                Ok(HirExpr {
+                    kind: HirExprKind::SimdOp {
+                        op: SimdOp::ApproxRecipSqrt,
+                        args: vec![recv],
+                    },
+                    ty: vec_ty,
+                    span,
+                })
+            }
             "sqrt" | "floor" | "ceil" | "round" => {
                 if !elem.is_float() {
                     return Err(err(

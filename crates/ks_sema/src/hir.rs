@@ -1269,6 +1269,8 @@ pub enum SimdOp {
     MaxFast,
     Abs,
     Sqrt,
+    /// `1 / sqrt(x)` to about 10 digits, `f64` lanes only.
+    ApproxRecipSqrt,
     MulAdd,
     Floor,
     Ceil,
