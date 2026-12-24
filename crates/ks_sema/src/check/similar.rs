@@ -92,21 +92,26 @@ fn quoted(names: &[&str], sep: &str) -> String {
     names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(sep)
 }
 
-/// The hint for `name`, which `on` does not have. It has `known`.
-pub(super) fn hint(name: &str, on: &str, known: &[&str]) -> String {
+/// The one of `known` that `name` probably means, as a hint. `ksc doc` uses it too.
+pub fn name_suggestion(name: &str, on: &str, known: &[&str]) -> Option<String> {
     let is_operator = |n: &str| !n.starts_with(|c: char| c.is_ascii_alphabetic());
     let other = (OTHER_NAMES.iter().filter(|(theirs, _)| theirs.contains(&name)))
         .find_map(|(_, ours)| ours.iter().find(|o| known.contains(o) || (is_operator(o) && on.starts_with("Simd"))));
     if let Some(ours) = other {
-        return if is_operator(ours) {
+        return Some(if is_operator(ours) {
             format!("compare with the operator `{ours}`, which gives a `Mask`")
         } else {
             format!("in KS-Lang this is `{ours}`")
-        };
+        });
     }
     let close = closest(name, known);
-    if !close.is_empty() {
-        return format!("did you mean {}?", quoted(&close, " or "));
+    (!close.is_empty()).then(|| format!("did you mean {}?", quoted(&close, " or ")))
+}
+
+/// The hint for `name`, which `on` does not have. It has `known`.
+pub(super) fn hint(name: &str, on: &str, known: &[&str]) -> String {
+    if let Some(hint) = name_suggestion(name, on, known) {
+        return hint;
     }
     let mut all = known.to_vec();
     all.sort_unstable();

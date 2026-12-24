@@ -1,0 +1,61 @@
+# `Map`, `Set` and `Deque`
+
+The keys of a `Map` and the elements of a `Set` are `Hash + Eq`. The order in them is not fixed. With `String` keys, `get`, `has_key`, `remove` and `contains` also take a `Str`.
+
+```text
+Map[K, V]  // values by key
+    new() -> Map[K, V]  // empty
+    with_capacity(min_cap: usize) -> Map[K, V]  // [A] room for that many
+    len(self) -> usize  // the number of keys
+    is_empty(self) -> bool  // `len() == 0`
+    capacity(self) -> usize  // slots; it grows before all are used
+    get(self, key: K) -> Option[lent V]  // the value of `key`
+    has_key(self, key: K) -> bool  // `key` is there
+    insert(inout self, move key: K, move val: V) -> Option[V]  // [G] sets a value, returns the old one
+    update(inout self, move key: K, move default: V, f: fn(V) -> V)  // [G] sets `f(old value)`, or `f(default)` for a new key
+    remove(inout self, key: K) -> Option[V]  // takes the value out
+    clear(inout self)  // empties it, keeps the memory
+    reserve(inout self, additional: usize)  // [G] makes room for that many more
+    iter(self) -> MapIter[K, V]  // gives `(lent K, lent V)`
+    iter_mut(inout self) -> MapIterMut[K, V]  // gives `(lent K, MutElem[V])`
+    keys(self) -> MapKeys[K, V]  // gives `lent K`
+    values(self) -> MapValues[K, V]  // gives `lent V`
+    into_iter(move self) -> MapIntoIter[K, V]  // gives `(K, V)`
+    is Copyable, Show, Debug
+Set[T]  // values without order, each once
+    new() -> Set[T]  // empty
+    with_capacity(cap: usize) -> Set[T]  // [A] room for that many
+    len(self) -> usize  // the number of elements
+    is_empty(self) -> bool  // `len() == 0`
+    capacity(self) -> usize  // slots
+    contains(self, val: T) -> bool  // it is there
+    insert(inout self, move val: T) -> bool  // [G] `false` if it was there
+    remove(inout self, val: T) -> bool  // `false` if it was not there
+    clear(inout self)  // empties it, keeps the memory
+    reserve(inout self, additional: usize)  // [G] makes room for that many more
+    union(self, other: Set[T]) -> UnionIter[T]  // gives those in one or both
+    intersection(self, other: Set[T]) -> IntersectionIter[T]  // gives those in both
+    difference(self, other: Set[T]) -> DifferenceIter[T]  // gives those only in `self`
+    iter(self) -> SetIter[T]  // gives `lent T`
+    into_iter(move self) -> SetIntoIter[T]  // gives `T`
+    is Copyable, Show, Debug
+Deque[T]  // a list with two ends
+    new() -> Deque[T]  // empty
+    with_capacity(cap: usize) -> Deque[T]  // [A] room for that many
+    len(self) -> usize  // the number of elements
+    is_empty(self) -> bool  // `len() == 0`
+    capacity(self) -> usize  // the elements there is room for
+    push_back(inout self, move val: T)  // [G] adds at the end
+    push_front(inout self, move val: T)  // [G] adds at the start
+    pop_front(inout self) -> Option[T]  // takes the first one
+    pop_back(inout self) -> Option[T]  // takes the last one
+    front(self) -> Option[lent T]  // the first one
+    back(self) -> Option[lent T]  // the last one
+    get(self, i: usize) -> Option[lent T]  // `None` out of range
+    value(self, i: usize) -> let T requires i < self.len()  // the element in place, to read
+    value_mut(inout self, i: usize) -> inout T requires i < self.len()  // the element in place: `q.value_mut(i) += 1`
+    clear(inout self)  // empties it, keeps the memory
+    reserve(inout self, additional: usize)  // [G] makes room for that many more
+    iter(self) -> DequeIter[T]  // gives `lent T`
+    is Copyable, Show, Debug, Index
+```

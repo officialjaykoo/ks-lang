@@ -1,6 +1,7 @@
 //! ksc, the KS-Lang compiler driver.
 
 mod diag;
+mod doc;
 mod driver;
 mod fix;
 mod link;
@@ -9,6 +10,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use doc::doc_cmd;
 use driver::{build, check_cmd, run_cmd, test_cmd};
 use fix::fix_cmd;
 use link::{link, LinkOpts};
@@ -25,6 +27,7 @@ usage:
   ksc check <file.ks> [-L <dir>] [--emit-mir] [--unproven[=all]] [--error-format=human|json]                                                                   parse and type-check a .ks file (optionally dump verified MIR, or list the accesses that need a runtime check)
   ksc fix <file.ks> [--dry-run] [--maybe-incorrect] [--error-format=human|json]                                                                                apply machine-applicable diagnostic fixes
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
+  ksc doc [<name>...]                                                 look up a topic, a type, `Type.method`, a function or a method; without a name, list them
   ksc version                                                         print ksc and LLVM versions
   ksc smoke -o <exe> [--emit-llvm]                                    build the toolchain smoke program
   ksc help                                                            show this text
@@ -41,6 +44,7 @@ fn main() -> ExitCode {
         Some("check") => check_cmd(&args[1..]),
         Some("fix") => fix_cmd(&args[1..]),
         Some("explain") => explain_cmd(&args[1..]),
+        Some("doc") => doc_cmd(&args[1..]),
         Some("version" | "--version" | "-V") => {
             print_version();
             Ok(())

@@ -1,10 +1,10 @@
-//! `docs/guide/25-reference.md` lists all of std. These tests keep it that way: the signatures come from the
-//! sources of std and from the compiler's tables, the notes behind them are written by hand.
+//! `docs/guide/std` lists all of std. These tests keep it that way: the signatures come from the sources of std
+//! and from the compiler's tables, the notes behind them are written by hand. `ksc doc` has to find all of it, and
+//! every link in the guide has to lead to a piece.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-
-const CHAPTER: &str = "25-reference.md";
+use std::process::{Command, Output};
 
 /// `(type or trait, line)`, as in `("List[T]", "push(inout self, move val: T)")`. The line of a method of
 /// `impl[T: Ord] List[T]` starts with `[T: Ord] `.
@@ -170,6 +170,17 @@ fn from_std() -> Entries {
     out
 }
 
+/// The names, without `.md`, and texts of the files in `dir`.
+fn pieces(dir: &str) -> Vec<(String, String)> {
+    let files = std::fs::read_dir(root().join(dir)).unwrap().map(|e| e.unwrap().path());
+    let mut out: Vec<(String, String)> = files
+        .filter(|p| p.extension().is_some_and(|e| e == "md"))
+        .map(|p| (p.file_stem().unwrap().to_str().unwrap().to_string(), read(p)))
+        .collect();
+    out.sort();
+    out
+}
+
 struct Chapter {
     /// From blocks with the heading `built in: ...`.
     built_in: BTreeMap<String, BTreeSet<String>>,
@@ -181,7 +192,7 @@ struct Chapter {
 /// Reads the `text` blocks. A line at the margin names a type, or several with the same methods; those below it
 /// are its methods, each with a note after `//`. An enum or a trait may be one line: `enum E: A, B`, `trait T: f(); g()`.
 fn chapter() -> Chapter {
-    let text = read(root().join("docs/guide").join(CHAPTER));
+    let text: String = pieces("docs/guide/std").into_iter().map(|(_, text)| text).collect();
     let mut out =
         Chapter { built_in: BTreeMap::new(), std: Entries::new(), examples: String::new(), without_note: Vec::new() };
     let mut fence = "";
@@ -280,7 +291,7 @@ fn chapter_lists_all_of_std() {
     let stale = show(doc.std.difference(&std).collect());
     assert!(
         missing.is_empty() && stale.is_empty(),
-        "docs/guide/{CHAPTER} is not what std has.\nIn std only:\n{missing}In the chapter only:\n{stale}"
+        "docs/guide/std is not what std has.\nIn std only:\n{missing}In docs/guide/std only:\n{stale}"
     );
     assert!(doc.without_note.is_empty(), "no note after `//`: {:#?}", doc.without_note);
 }
@@ -308,12 +319,150 @@ fn chapter_lists_what_the_compiler_makes() {
     assert_eq!(doc.built_in["Mask[T, N]"], table("similar.rs", "MASK_METHODS"));
     assert_eq!(doc.built_in["any Iter"], table("methods/iter_dispatch.rs", "ITER_METHODS"));
 
-    // `doc_examples` compiles the examples of the chapter, so what they call exists.
+    // `doc_examples` compiles the examples there, so what they call exists.
     let called: BTreeSet<&str> =
         doc.examples.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
     for (ty, names) in &doc.built_in {
         for name in names {
-            assert!(called.contains(name.as_str()), "`{name}` of `{ty}` is in no example of docs/guide/{CHAPTER}");
+            assert!(called.contains(name.as_str()), "`{name}` of `{ty}` is in no example of docs/guide/std");
+        }
+    }
+}
+
+fn doc(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ksc")).arg("doc").args(args).output().unwrap()
+}
+
+fn stdout(args: &[&str]) -> String {
+    let out = doc(args);
+    assert!(out.status.success(), "ksc doc: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
+}
+
+fn stderr(args: &[&str]) -> String {
+    let out = doc(args);
+    assert!(!out.status.success());
+    String::from_utf8(out.stderr).unwrap()
+}
+
+/// `List` for `List[T]`, `trait Eq` and `enum Option[T]` without the first word.
+fn plain(ty: &str) -> &str {
+    let ty = ty.strip_prefix("trait ").or_else(|| ty.strip_prefix("enum ")).unwrap_or(ty);
+    ty.split('[').next().unwrap()
+}
+
+#[test]
+fn doc_finds_every_public_name() {
+    let index = stdout(&[]);
+    let words: BTreeSet<&str> = index.split(|c: char| !(c.is_alphanumeric() || c == '_')).collect();
+    let (mut names, mut lines) = (BTreeSet::new(), Vec::new());
+    for (ty, line) in from_std() {
+        let of = plain(&ty).to_string();
+        let sig = line.strip_prefix('[').and_then(|l| l.split_once("] ")).map_or(line.as_str(), |(_, sig)| sig);
+        let name = name_of(sig.strip_prefix("unsafe ").unwrap_or(sig));
+        if of == "functions" {
+            assert!(words.contains(name.as_str()), "`{name}` is not in the list of `ksc doc`");
+            names.insert(name);
+            lines.push(line);
+            continue;
+        }
+        assert!(words.contains(of.as_str()), "`{of}` is not in the list of `ksc doc`");
+        if !line.is_empty() && !line.starts_with("is ") && !line.starts_with("type ") && !ty.starts_with("enum ") {
+            names.insert(format!("{of}.{name}"));
+            lines.push(format!("{of}: {line}"));
+        }
+        names.insert(of);
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let found = stdout(&names);
+    let found: BTreeSet<&str> = found.lines().map(|l| l.split("  // ").next().unwrap()).collect();
+    let missing: Vec<&String> = lines.iter().filter(|l| !found.contains(l.as_str())).collect();
+    assert!(missing.is_empty(), "`ksc doc` does not show: {missing:#?}");
+}
+
+#[test]
+fn doc_looks_up_types_methods_and_topics() {
+    let list = stdout(&["List"]);
+    assert!(list.starts_with("List  // a growable array\n  new() -> List[T]"), "{list}");
+    assert!(!list.contains("Deque") && list.contains("`ksc doc proofs`"), "{list}");
+
+    // One method, with what makes the value and the call.
+    let update = stdout(&["Map.update"]);
+    assert!(update.starts_with("Map: update(inout self, ") && update.contains("[G]"), "{update}");
+    assert!(update.contains("\n  var counts = Map[String, i64].new()\n  counts.update("), "{update}");
+    assert!(stdout(&["List.copy"]).starts_with("List is Copyable: copy(self) -> Self"));
+
+    // A name alone: all types that have it.
+    let get = stdout(&["get"]);
+    for ty in ["List", "Map", "Pool", "Rc, Arc"] {
+        assert!(get.contains(&format!("\n{ty}: get(")) || get.starts_with(&format!("{ty}: get(")), "{get}");
+    }
+
+    let topic = stdout(&["locks"]);
+    assert!(topic.starts_with("# Locks\n") && !topic.contains("<!--") && !topic.contains(".md"), "{topic}");
+    assert_eq!(stdout(&["utf8error"]).trim(), stdout(&["Utf8Error"]).trim());
+    assert_eq!(stdout(&["HashMap"]), stdout(&["maps"]));
+
+    // What two names share is printed once.
+    let two = stdout(&["Map", "Set"]);
+    assert_eq!(two.matches("The order in them is not fixed").count(), 1, "{two}");
+    assert_eq!(two.matches("[A] allocates").count(), 1, "{two}");
+}
+
+#[test]
+fn doc_suggests_names() {
+    assert_eq!(stderr(&["Lst"]).trim(), "error: nothing about `Lst`: did you mean `List`?");
+    assert_eq!(stderr(&["List.append"]).trim(), "error: `List` has no `append`: in KS-Lang this is `push`");
+    assert!(stderr(&["List.lock"]).contains("these have it: Mutex"));
+    assert!(stderr(&["E0046"]).contains("`ksc explain E0046`"));
+    // The names that are found are shown all the same.
+    let out = doc(&["zzzzzz", "locks"]);
+    assert!(!out.status.success() && out.stdout.starts_with(b"# Locks"));
+}
+
+#[test]
+fn every_link_leads_to_a_piece() {
+    let topics = pieces("docs/guide");
+    let mut bad = Vec::new();
+    for dir in ["docs/guide", "docs/guide/std", "docs/errors", "."] {
+        for (name, text) in pieces(dir) {
+            for (at, _) in text.match_indices("](") {
+                let target = text[at + 2..].split(')').next().unwrap();
+                let label = text[..at].rsplit('[').next().unwrap().trim_matches('`');
+                if !target.contains(".md") || target.starts_with("http") {
+                    continue;
+                }
+                let path = root().join(dir).join(target);
+                if !path.is_file() {
+                    bad.push(format!("{dir}/{name}.md: {target} is no file"));
+                } else if dir.starts_with("docs/guide") && !target.contains("errors/") {
+                    // `ksc doc` shows such a link as `ksc doc LABEL`.
+                    let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
+                    let fits = match target.contains("std/") {
+                        true => read(path).lines().any(|l| !l.starts_with(' ') && plain(l).contains(label)),
+                        false => label == stem,
+                    };
+                    if !fits || !doc(&[label]).status.success() {
+                        bad.push(format!("{dir}/{name}.md: `ksc doc {label}` is not {target}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+
+    // The list of `ksc doc` has the first line of each topic. Other words for a topic belong to one only.
+    let index = stdout(&[]);
+    let mut words: BTreeSet<String> = topics.iter().map(|(name, _)| name.clone()).collect();
+    for (name, text) in topics.iter().filter(|(name, _)| name != "README") {
+        let mut lines = text.lines();
+        assert!(lines.next().unwrap().starts_with("# ") && lines.next() == Some(""), "{name}: no title");
+        let summary = lines.next().unwrap();
+        assert!(summary.len() <= 80 && summary.ends_with('.') && lines.next() == Some(""), "{name}: {summary}");
+        assert!(index.contains(summary), "{name}");
+        let also = text.split_once("<!-- also: ").map_or("", |(_, also)| also.split(" -->").next().unwrap());
+        for word in also.split(", ").filter(|w| !w.is_empty()) {
+            assert!(words.insert(word.into()), "`{word}` of {name} is taken");
         }
     }
 }

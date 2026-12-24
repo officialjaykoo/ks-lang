@@ -12,7 +12,8 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `condvar_and_channels.rs` — `Condvar` (`notify_one`/`notify_all`/`wait`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `send`/`recv`/`try_recv`/`close`, owned `String` transfer across threads).
 - `debug_info.rs` — `-g` / `-g1` DWARF/CodeView debug info metadata, line tables, and local variable declarations (including `Simd`/`Mask` vector types).
 - `diag_json.rs` — `--error-format=json` machine-readable diagnostics and structured fix suggestions.
-- `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all 21 chapters in `docs/guide/`.
+- `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all files in `docs/guide/` and `docs/guide/std/`.
+- `guide_reference.rs` — `docs/guide/std/` against the sources of std, `ksc doc` (every public name is found, lookups, suggestions), and the links of the guide.
 - `enums_methods_moves.rs` — `enum`/`match` exhaustiveness (including qualified variants and tuples), `impl`/methods (`self`/`inout self`/`move self`), move checking, and `ksc test`.
 - `error_pages.rs` — Verifies `docs/errors/E0001.md`–`E0039.md` and `docs/errors/README.md` match `diag.rs` and that every page's `bad`/`good` examples fail/pass with the exact code.
 - `fmt_and_derive.rs` — `Show`/`Debug` traits, compile-time `f"..."` format strings (`E0027`), `@derive(...)` (`E0028`), and `env.args()` / `io.args()`.

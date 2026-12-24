@@ -11,7 +11,7 @@ pub mod lang;
 pub mod loader;
 
 pub use check::{
-    check_module, check_modules, check_modules_timed, prelude_files, prelude_source, sort_errors, Failure, ModuleError, Rest,
+    check_module, check_modules, check_modules_timed, name_suggestion, prelude_files, prelude_source, sort_errors, Failure, ModuleError, Rest,
     SemaError, SemaTimings, SourceModule,
 };
 pub use effects::{arg_may_exit, arg_may_write, may_exit, may_write, place_may_exit, place_may_write};

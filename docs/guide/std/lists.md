@@ -1,0 +1,68 @@
+# `List`, arrays and slices
+
+`xs[i]` and `xs[a..b]` need a proof or `checked`: [proofs](../proofs.md). `xs[a..b]` is a `Slice`; a part to write to is `xs.as_slice_mut()[a..b]`.
+
+```text
+List[T]  // a growable array
+    new() -> List[T]  // empty
+    with_capacity(cap: usize) -> List[T]  // [A] empty, with room for `cap`
+    [T: Copyable] filled(len: usize, val: T) -> List[T]  // [A] `len` copies of `val`
+    len(self) -> usize  // the number of elements
+    is_empty(self) -> bool  // `len() == 0`
+    capacity(self) -> usize  // the elements there is room for
+    push(inout self, move val: T)  // [G] adds at the end
+    pop(inout self) -> Option[T]  // takes the last one
+    get(self, idx: usize) -> Option[lent T]  // `None` out of range
+    first(self) -> Option[lent T]  // the first one
+    last(self) -> Option[lent T]  // the last one
+    set(inout self, idx: usize, move val: T) requires idx < self.len()  // like `xs[idx] = val`
+    swap(inout self, i: usize, j: usize) requires i < self.len() && j < self.len()  // swaps two elements
+    insert(inout self, idx: usize, move val: T) requires idx <= self.len()  // [G] moves the elements after it: O(n)
+    remove(inout self, idx: usize) -> T requires idx < self.len()  // moves the elements after it: O(n)
+    swap_remove(inout self, idx: usize) -> T requires idx < self.len()  // the last one takes its place: O(1)
+    [T: Copyable] extend_from_slice(inout self, other: Slice[T])  // [G] adds copies of all of `other`
+    retain(inout self, pred: fn(T) -> bool)  // keeps those for which `pred` is true
+    truncate(inout self, new_len: usize)  // drops the elements from `new_len` on
+    clear(inout self)  // drops all, keeps the memory
+    reserve(inout self, additional: usize)  // [G] makes room for that many more
+    shrink(inout self)  // [A] gives unused memory back
+    reverse(inout self)  // in place
+    [T: Ord] sort(inout self)  // [A] stable
+    [T: Ord] sort_unstable(inout self)  // equal ones in any order; [A] only for very long lists of numbers
+    sort_by(inout self, cmp: fn(T, T) -> bool)  // [A] stable; `cmp(a, b)`: `a` comes before `b`
+    sort_unstable_by(inout self, cmp: fn(T, T) -> bool)  // equal ones in any order
+    sort_by_key[K: Ord](inout self, key: fn(T) -> K)  // [A] stable
+    [T: Ord] binary_search(self, target: T) -> Result[usize, usize]  // sorted list: `Ok(where it is)` or `Err(where it belongs)`
+    iter(self) -> SliceIter[T]  // `for x in xs` does the same
+    iter_mut(inout self) -> SliceMutIter[T]  // gives `MutElem[T]`
+    into_iter(move self) -> ListIntoIter[T]  // gives the elements themselves
+    as_slice(self) -> Slice[T]  // like `xs[..]`
+    as_slice_mut(inout self) -> SliceMut[T]  // a view to write to
+    as_ptr(self) -> *T  // for `unsafe` code
+    is Copyable, Show, Debug, Index
+Slice[T], SliceMut[T]  // views of a list or array: to read, to write to
+    len(self) -> usize  // the number of elements
+    is_empty(self) -> bool  // `len() == 0`
+    iter(self) -> SliceIter[T]  // `for x in s` does the same
+    as_ptr(self) -> *T  // for `unsafe` code
+SliceMut[T]
+    as_slice(self) -> Slice[T]  // to read only
+    swap(inout self, i: usize, j: usize) requires i < self.len() && j < self.len()  // swaps two elements
+    split_at_mut(self, mid: usize) -> (SliceMut[T], SliceMut[T]) requires mid <= self.len()  // two parts to write to at once
+    iter_mut(inout self) -> SliceMutIter[T]  // gives `MutElem[T]`
+    [T: Ord] sort(inout self)  // [A] all sorts as for `List`
+    [T: Ord] sort_unstable(inout self)  // [A] as for `List`
+    sort_by(inout self, cmp: fn(T, T) -> bool)  // [A] as for `List`
+    sort_unstable_by(inout self, cmp: fn(T, T) -> bool)  // as for `List`
+    sort_by_key[K: Ord](inout self, key: fn(T) -> K)  // [A] as for `List`
+MutElem[T]  // an element from `iter_mut()`
+    get(self) -> lent T  // the element
+    set(self, move val: T)  // replaces it
+built in: Array[T, N]  // a fixed number of elements
+    filled(val: T) -> Array[T, N]  // `let a: Array[i64, 8] = Array.filled(0)`
+    len(self) -> usize  // `N`; `a[..]` is a `Slice` with its other methods
+    is_empty(self) -> bool  // `N == 0`
+built in: List[T], SliceMut[T] and Array[T, N] in `par for`
+    chunks_mut(inout self, size: usize)  // in `par for`: parts of `size` elements, one for each iteration
+    split_at_offsets_mut(inout self, offsets: Slice[usize])  // in `par for`: parts `offsets[i]..offsets[i + 1]`
+```

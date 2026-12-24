@@ -49,8 +49,10 @@ fn repo_root() -> PathBuf {
 #[test]
 fn all_guide_examples_compile_and_pass() {
     let guide_dir = repo_root().join("docs").join("guide");
+    let std_dir = guide_dir.join("std");
     let mut md_files: Vec<PathBuf> = std::fs::read_dir(&guide_dir)
         .expect("read docs/guide")
+        .chain(std::fs::read_dir(&std_dir).expect("read docs/guide/std"))
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
             p.extension().and_then(|s| s.to_str()) == Some("md")
@@ -58,7 +60,6 @@ fn all_guide_examples_compile_and_pass() {
         })
         .collect();
     md_files.sort();
-    assert_eq!(md_files.len(), 25, "expected 25 guide chapters");
 
     let ksc = env!("CARGO_BIN_EXE_ksc");
     let base_tmp = std::env::temp_dir().join("ks_doc_examples");
@@ -68,11 +69,12 @@ fn all_guide_examples_compile_and_pass() {
     let mut total_examples = 0usize;
 
     for md_path in &md_files {
-        let stem = md_path.file_stem().unwrap().to_str().unwrap();
+        let in_std = md_path.starts_with(&std_dir);
+        let stem = format!("{}{}", if in_std { "std_" } else { "" }, md_path.file_stem().unwrap().to_str().unwrap());
         let md = std::fs::read_to_string(md_path).unwrap();
         let blocks = extract_ks_blocks(&md);
         assert!(
-            !blocks.is_empty(),
+            in_std || !blocks.is_empty(),
             "guide file {} has no runnable ```ks examples",
             md_path.display()
         );
@@ -127,6 +129,6 @@ fn all_guide_examples_compile_and_pass() {
         }
     }
 
-    assert!(total_examples >= 15, "expected at least 15 runnable examples, got {total_examples}");
+    assert!(total_examples >= 60, "expected at least 60 runnable examples, got {total_examples}");
     let _ = std::fs::remove_dir_all(&base_tmp);
 }

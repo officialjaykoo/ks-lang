@@ -1,0 +1,64 @@
+# Numbers
+
+Use operators for `+ - * / % & | ^ << >>`. Single numbers have no `abs`, `min`, `max` or `pow`: write `if a < b { a } else { b }`. See [numbers](../numbers.md), [parsing](../parsing.md).
+
+```text
+i64, usize
+    try_parse(s: Slice[u8]) -> Option[Self]  // all of `s` is one number, with spaces around it or not
+    try_next(s: Slice[u8], inout at: usize) -> Option[Self]  // skips spaces and line ends, reads a number, moves `at` behind it
+i8, i16, i32, i64, isize, u8, u16, u32, u64, usize
+    wrapping_add(self, rhs: Self) -> Self  // wraps, also where overflow is checked (`ksc test`)
+    wrapping_sub(self, rhs: Self) -> Self  // the same for `-`
+    wrapping_mul(self, rhs: Self) -> Self  // the same for `*`
+i8, i16, i32, i64, isize
+    wrapping_neg(self) -> Self  // the same for unary `-`
+u64
+    trailing_zeros(self) -> u32  // zero bits below the lowest one; 64 for 0
+    bit_xor(self, rhs: Self) -> Self  // `^`
+u64, u8
+    shl(self, bits: Self) -> Self  // `<<`
+    shr(self, bits: Self) -> Self  // `>>`
+u64, u8, bool
+    bit_and(self, rhs: Self) -> Self  // `&`
+    bit_or(self, rhs: Self) -> Self  // `|`
+bool  // true or false
+    to_u8(self) -> u8  // 0 or 1
+built in: numbers  // the number types
+    to_i64(self) -> i64  // to a type that has every value of this one, or from integer to float; also for the other types
+    try_to_u8(self) -> Option[u8]  // `None` if it does not fit
+    wrapping_to_u32(self) -> u32  // keeps the low bits; between integers
+    truncated_to_i32(self) -> i32  // from a float: toward zero, stops at the limits
+built in: functions
+    sqrt(x: f64) -> f64  // the square root
+    assert(ok: bool)  // stops the program if false; it is a proof for what follows
+    cold_path()  // this branch is rare
+    compile_error(message: Str)  // a compile error where a `comptime` condition leads to it
+functions
+    swap[T](inout a: T, inout b: T)  // swaps two variables
+    hash_unseeded_u64(x: u64) -> u64  // the same hash in every run
+    alloc_count() -> usize  // allocations so far, in `ksc test` or with `--count-allocs`; else 0
+    dealloc_count() -> usize  // the same for frees
+```
+
+```ks
+@test
+fn test_numbers() {
+    assert(7u8.to_i64() == 7 && 300.try_to_u8().is_none() && 300.wrapping_to_u32() == 300u32)
+    assert(sqrt(2.25).truncated_to_i32() == 1i32)
+    if alloc_count() == 0 {
+        cold_path()
+    }
+}
+
+fn half(comptime n: i64) -> i64 {
+    if n % 2 != 0 {
+        compile_error("an odd number")
+    }
+    n / 2
+}
+
+@test
+fn test_comptime() {
+    assert(half(8) == 4)
+}
+```

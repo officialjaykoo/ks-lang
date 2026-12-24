@@ -37,6 +37,7 @@ use crate::hir::*;
 
 pub use self::modules::SourceModule;
 pub use self::prelude::{prelude_files, prelude_source};
+pub use self::similar::name_suggestion;
 use self::modules::PRELUDE_MOD;
 use self::mono::MonoContext;
 
