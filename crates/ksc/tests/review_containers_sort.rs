@@ -304,3 +304,57 @@ fn main() {
 "#;
     run_ok("map_scan", src, &["--count-allocs"]);
 }
+
+/// The elements need not be `Copy`: the iterators lend them.
+#[test]
+fn set_operations_lend_strings() {
+    let src = r#"
+fn names(from: usize, to: usize) -> Set[String] {
+    var out = Set[String].new()
+    for i in from..to {
+        let _ = out.insert(f"name {i}".to_string())
+    }
+    out
+}
+
+fn check(a: Set[String], b: Set[String], both: usize) {
+    var n = 0usize
+    for s in a.intersection(b) {
+        assert(a.contains(s) && b.contains(s))
+        n += 1usize
+    }
+    assert(n == both)
+    n = 0usize
+    for s in a.difference(b) {
+        assert(a.contains(s) && !b.contains(s))
+        n += 1usize
+    }
+    assert(n == a.len() - both)
+    var seen = Set[String].new()
+    for s in a.union(b) {
+        assert(a.contains(s) || b.contains(s))
+        assert(seen.insert(s.copy()))
+    }
+    assert(seen.len() == a.len() + b.len() - both)
+}
+
+fn run() {
+    let a = names(0usize, 100usize)
+    let b = names(60usize, 200usize)
+    let none = Set[String].new()
+    check(a, b, 40usize)
+    check(b, a, 40usize)
+    check(a, a, 100usize)
+    check(a, none, 0usize)
+    check(none, a, 0usize)
+}
+
+fn main() {
+    let a0 = alloc_count()
+    let d0 = dealloc_count()
+    run()
+    assert(alloc_count() - a0 == dealloc_count() - d0)
+}
+"#;
+    run_ok("set_strings", src, &["--count-allocs"]);
+}

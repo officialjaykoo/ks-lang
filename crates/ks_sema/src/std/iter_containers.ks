@@ -459,9 +459,8 @@ impl[T: Hash + Eq] Iter for UnionIter[T] {
             if i == self.b_scan.cap {
                 break
             }
-            let k = __lend[T](self.b_keys, i)
-            if !__raw_table_contains[T](self.a_scan.ctrl, self.a_keys, self.a_scan.cap, k) {
-                return Some(k)
+            if !__raw_table_contains[T](self.a_scan.ctrl, self.a_keys, self.a_scan.cap, __place_at[T](self.b_keys, i)) {
+                return Some(__lend[T](self.b_keys, i))
             }
         }
         None
@@ -484,9 +483,8 @@ impl[T: Hash + Eq] Iter for IntersectionIter[T] {
             if i == self.a_scan.cap {
                 break
             }
-            let k = __lend[T](self.a_keys, i)
-            if __raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, k) {
-                return Some(k)
+            if __raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, __place_at[T](self.a_keys, i)) {
+                return Some(__lend[T](self.a_keys, i))
             }
         }
         None
@@ -509,9 +507,8 @@ impl[T: Hash + Eq] Iter for DifferenceIter[T] {
             if i == self.a_scan.cap {
                 break
             }
-            let k = __lend[T](self.a_keys, i)
-            if !__raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, k) {
-                return Some(k)
+            if !__raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, __place_at[T](self.a_keys, i)) {
+                return Some(__lend[T](self.a_keys, i))
             }
         }
         None
