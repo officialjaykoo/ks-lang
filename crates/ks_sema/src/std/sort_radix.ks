@@ -144,26 +144,6 @@ fn __dec32(ord: u32, mode: i32) -> u32 {
     }
 }
 
-fn __enc64(bits: u64, mode: i32) -> u64 {
-    if mode == 0i32 {
-        bits
-    } else if mode == 1i32 {
-        bits ^ 0x8000000000000000u64
-    } else {
-        bits ^ ((0u64 - (bits >> 63u64)) | 0x8000000000000000u64)
-    }
-}
-
-fn __dec64(ord: u64, mode: i32) -> u64 {
-    if mode == 0i32 {
-        ord
-    } else if mode == 1i32 {
-        ord ^ 0x8000000000000000u64
-    } else {
-        ord ^ (((ord >> 63u64) - 1u64) | 0x8000000000000000u64)
-    }
-}
-
 // Computes prefix sums in-place over `hist[base .. base + nbuckets]`.
 // Returns `true` if every element shares the same digit (so this radix pass can be skipped).
 fn __radix_prefix_sum(hist: usize, base: usize, nbuckets: usize, len: usize) -> bool {
@@ -322,132 +302,36 @@ fn __radix_sort_32(ptr: usize, len: usize, mode: i32) {
     __mem_dealloc[usize](hist, 6144usize)
 }
 
-// Stable 6-pass 11-bit LSD radix sort (11+11+11+11+11+9 = 64 bits) for `u64`, `i64`, `usize`, `isize`, `f64`.
-// Single histogram pass; skips constant-digit passes; O(n) sorted/reversed pre-check.
-fn __radix_sort_64(ptr: usize, len: usize, mode: i32) {
-    // O(n) pre-check for already-sorted or strictly-reversed input (zero allocation).
-    let k0 = __enc64(__mem_read[u64](ptr, 0usize), mode)
-    let k1 = __enc64(__mem_read[u64](ptr, 1usize), mode)
-    var run: usize = 2usize
-    if k1 < k0 {
-        var prev = k1
-        while run < len {
-            let cur = __enc64(__mem_read[u64](ptr, run), mode)
-            if !(cur < prev) {
-                break
-            }
-            prev = cur
-            run += 1usize
-        }
-        if run == len {
-            __sort_reverse[u64](ptr, 0usize, len)
-            return
-        }
-    } else {
-        var prev = k1
-        while run < len {
-            let cur = __enc64(__mem_read[u64](ptr, run), mode)
-            if cur < prev {
-                break
-            }
-            prev = cur
-            run += 1usize
-        }
-        if run == len {
-            return
-        }
+// Two passes of 11 bits over 64-bit keys that differ in their low 22 bits only.
+fn __radix_sort_low22(ptr: usize, len: usize) {
+    let hist = __mem_alloc[usize](4096usize)
+    __mem_zero[usize](hist, 4096usize)
+    for i in 0usize..len {
+        let v = __mem_read[u64](ptr, i)
+        let b0 = (v & 2047u64).to_usize()
+        let b1 = 2048usize + ((v >> 11u64) & 2047u64).to_usize()
+        __mem_write[usize](hist, b0, __mem_read[usize](hist, b0) + 1usize)
+        __mem_write[usize](hist, b1, __mem_read[usize](hist, b1) + 1usize)
     }
-
-    let hist = __mem_alloc[usize](12288usize)
-    __mem_zero[usize](hist, 12288usize)
-    var i: usize = 0usize
-    if mode == 0i32 {
-        while i < len {
-            let v = __mem_read[u64](ptr, i)
-            let b0 = (v & 2047u64).to_usize()
-            let b1 = 2048usize + ((v >> 11u64) & 2047u64).to_usize()
-            let b2 = 4096usize + ((v >> 22u64) & 2047u64).to_usize()
-            let b3 = 6144usize + ((v >> 33u64) & 2047u64).to_usize()
-            let b4 = 8192usize + ((v >> 44u64) & 2047u64).to_usize()
-            let b5 = 10240usize + ((v >> 55u64) & 511u64).to_usize()
-            __mem_write[usize](hist, b0, __mem_read[usize](hist, b0) + 1usize)
-            __mem_write[usize](hist, b1, __mem_read[usize](hist, b1) + 1usize)
-            __mem_write[usize](hist, b2, __mem_read[usize](hist, b2) + 1usize)
-            __mem_write[usize](hist, b3, __mem_read[usize](hist, b3) + 1usize)
-            __mem_write[usize](hist, b4, __mem_read[usize](hist, b4) + 1usize)
-            __mem_write[usize](hist, b5, __mem_read[usize](hist, b5) + 1usize)
-            i += 1usize
-        }
-    } else {
-        while i < len {
-            let v = __enc64(__mem_read[u64](ptr, i), mode)
-            __mem_write[u64](ptr, i, v)
-            let b0 = (v & 2047u64).to_usize()
-            let b1 = 2048usize + ((v >> 11u64) & 2047u64).to_usize()
-            let b2 = 4096usize + ((v >> 22u64) & 2047u64).to_usize()
-            let b3 = 6144usize + ((v >> 33u64) & 2047u64).to_usize()
-            let b4 = 8192usize + ((v >> 44u64) & 2047u64).to_usize()
-            let b5 = 10240usize + ((v >> 55u64) & 511u64).to_usize()
-            __mem_write[usize](hist, b0, __mem_read[usize](hist, b0) + 1usize)
-            __mem_write[usize](hist, b1, __mem_read[usize](hist, b1) + 1usize)
-            __mem_write[usize](hist, b2, __mem_read[usize](hist, b2) + 1usize)
-            __mem_write[usize](hist, b3, __mem_read[usize](hist, b3) + 1usize)
-            __mem_write[usize](hist, b4, __mem_read[usize](hist, b4) + 1usize)
-            __mem_write[usize](hist, b5, __mem_read[usize](hist, b5) + 1usize)
-            i += 1usize
-        }
-    }
-
+    let _ = __radix_prefix_sum(hist, 0usize, 2048usize, len)
+    let _ = __radix_prefix_sum(hist, 2048usize, 2048usize, len)
     let scratch = __mem_alloc[u64](len)
-    var src = ptr
-    var dst = scratch
-    var in_scratch = false
-
-    // 6 passes: shifts 0, 11, 22, 33, 44, 55
-    var pass: usize = 0usize
-    while pass < 6usize {
-        let base = pass * 2048usize
-        let nb = if pass == 5usize { 512usize } else { 2048usize }
-        let mask = if pass == 5usize { 511u64 } else { 2047u64 }
-        let shift = (pass * 11usize).to_u64()
-        if !__radix_prefix_sum(hist, base, nb, len) {
-            i = 0usize
-            while i < len {
-                let v = __mem_read[u64](src, i)
-                let b = base + ((v >> shift) & mask).to_usize()
-                let pos = __mem_read[usize](hist, b)
-                __mem_write[u64](dst, pos, v)
-                __mem_write[usize](hist, b, pos + 1usize)
-                i += 1usize
-            }
-            let tmp = src
-            src = dst
-            dst = tmp
-            in_scratch = !in_scratch
-        }
-        pass += 1usize
+    for i in 0usize..len {
+        let v = __mem_read[u64](ptr, i)
+        let b = (v & 2047u64).to_usize()
+        let pos = __mem_read[usize](hist, b)
+        __mem_write[u64](scratch, pos, v)
+        __mem_write[usize](hist, b, pos + 1usize)
     }
-
-    if in_scratch {
-        if mode == 0i32 {
-            __mem_copy_nonoverlapping[u64](src, ptr, len)
-        } else {
-            i = 0usize
-            while i < len {
-                __mem_write[u64](ptr, i, __dec64(__mem_read[u64](src, i), mode))
-                i += 1usize
-            }
-        }
-    } else if mode != 0i32 {
-        i = 0usize
-        while i < len {
-            __mem_write[u64](ptr, i, __dec64(__mem_read[u64](ptr, i), mode))
-            i += 1usize
-        }
+    for i in 0usize..len {
+        let v = __mem_read[u64](scratch, i)
+        let b = 2048usize + ((v >> 11u64) & 2047u64).to_usize()
+        let pos = __mem_read[usize](hist, b)
+        __mem_write[u64](ptr, pos, v)
+        __mem_write[usize](hist, b, pos + 1usize)
     }
-
     __mem_dealloc[u64](scratch, len)
-    __mem_dealloc[usize](hist, 12288usize)
+    __mem_dealloc[usize](hist, 4096usize)
 }
 
 // Cheap presortedness check before LSD radix dispatch.
@@ -494,52 +378,6 @@ fn __has_long_runs_32(ptr: usize, len: usize, mode: i32) -> bool {
     var p: usize = 0usize
     while p < 8usize {
         if __probe_run_32(ptr, p * step, len, min_run, mode) {
-            return true
-        }
-        p += 1usize
-    }
-    false
-}
-
-fn __probe_run_64(ptr: usize, start: usize, len: usize, min_run: usize, mode: i32) -> bool {
-    if min_run < 2usize || len - start < min_run {
-        return false
-    }
-    let limit = start + min_run
-    let k0 = __enc64(__mem_read[u64](ptr, start), mode)
-    let k1 = __enc64(__mem_read[u64](ptr, start + 1usize), mode)
-    var idx = start + 2usize
-    if k1 < k0 {
-        var prev = k1
-        while idx < limit {
-            let cur = __enc64(__mem_read[u64](ptr, idx), mode)
-            if !(cur < prev) {
-                return false
-            }
-            prev = cur
-            idx += 1usize
-        }
-        true
-    } else {
-        var prev = k1
-        while idx < limit {
-            let cur = __enc64(__mem_read[u64](ptr, idx), mode)
-            if cur < prev {
-                return false
-            }
-            prev = cur
-            idx += 1usize
-        }
-        true
-    }
-}
-
-fn __has_long_runs_64(ptr: usize, len: usize, mode: i32) -> bool {
-    let min_run = __sqrt_approx(len)
-    let step = len / 8usize
-    var p: usize = 0usize
-    while p < 8usize {
-        if __probe_run_64(ptr, p * step, len, min_run, mode) {
             return true
         }
         p += 1usize

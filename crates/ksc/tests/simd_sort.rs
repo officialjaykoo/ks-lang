@@ -117,7 +117,7 @@ fn main() {
 }
 
 #[test]
-fn avx2_sort_unstable_matches_ipnsort_all_four_int_types() {
+fn avx2_sort_unstable_matches_ipnsort_u32_i32() {
     let ksc = env!("CARGO_BIN_EXE_ksc");
     let dir = std::env::temp_dir().join(format!("ks_s3_avx2_sort_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -132,54 +132,6 @@ fn splitmix64(inout state: u64) -> u64 {
     z = z.bit_xor(z.shr(30u64)) * 0xBF58476D1CE4E5B9u64
     z = z.bit_xor(z.shr(27u64)) * 0x94D049BB133111EBu64
     z.bit_xor(z.shr(31u64))
-}
-
-fn check_u64(inout a: List[u64], inout b: List[u64], use_slice: bool) -> u64 {
-    if use_slice {
-        var sm = a.as_slice_mut()
-        __avx2_sort_slicemut_u64(&sm)
-    } else {
-        __avx2_sort_list_u64(&a)
-    }
-    b.sort_unstable()
-    assert(a.len() == b.len())
-    var acc = 0u64
-    var i = 0usize
-    while i < a.len() {
-        let va = a[i]
-        let vb = b[i]
-        assert(va == vb)
-        if i > 0usize {
-            assert(a[i - 1usize] <= va)
-        }
-        acc = acc.bit_xor(va + i.to_u64())
-        i += 1usize
-    }
-    acc
-}
-
-fn check_i64(inout a: List[i64], inout b: List[i64], use_slice: bool) -> u64 {
-    if use_slice {
-        var sm = a.as_slice_mut()
-        __avx2_sort_slicemut_i64(&sm)
-    } else {
-        __avx2_sort_list_i64(&a)
-    }
-    b.sort_unstable()
-    assert(a.len() == b.len())
-    var acc = 0u64
-    var i = 0usize
-    while i < a.len() {
-        let va = a[i]
-        let vb = b[i]
-        assert(va == vb)
-        if i > 0usize {
-            assert(a[i - 1usize] <= va)
-        }
-        acc = acc.bit_xor(va.wrapping_to_u64() + i.to_u64())
-        i += 1usize
-    }
-    acc
 }
 
 fn check_u32(inout a: List[u32], inout b: List[u32], use_slice: bool) -> u64 {
@@ -234,15 +186,11 @@ fn main() {
     var rng = 0x9e3779b97f4a7c15u64
     var checksum = 0u64
 
-    // 1. All sizes 0..=300 randomized for all four types (alternating List and SliceMut)
+    // 1. All sizes 0..=300 randomized for both types (alternating List and SliceMut)
     var n = 0usize
     while n <= 300usize {
         let use_slice = (n % 2usize) == 1usize
 
-        var au64 = List[u64].with_capacity(n)
-        var bu64 = List[u64].with_capacity(n)
-        var ai64 = List[i64].with_capacity(n)
-        var bi64 = List[i64].with_capacity(n)
         var au32 = List[u32].with_capacity(n)
         var bu32 = List[u32].with_capacity(n)
         var ai32 = List[i32].with_capacity(n)
@@ -251,12 +199,7 @@ fn main() {
         var i = 0usize
         while i < n {
             let vu64 = splitmix64(&rng)
-            au64.push(vu64)
-            bu64.push(vu64)
 
-            let vi64 = vu64.wrapping_to_i64()
-            ai64.push(vi64)
-            bi64.push(vi64)
 
             let vu32 = vu64.shr(32u64).wrapping_to_u32()
             au32.push(vu32)
@@ -268,8 +211,6 @@ fn main() {
             i += 1usize
         }
 
-        checksum = checksum.bit_xor(check_u64(&au64, &bu64, use_slice))
-        checksum = checksum.bit_xor(check_i64(&ai64, &bi64, use_slice))
         checksum = checksum.bit_xor(check_u32(&au32, &bu32, use_slice))
         checksum = checksum.bit_xor(check_i32(&ai32, &bi32, use_slice))
         n += 1usize
@@ -279,94 +220,61 @@ fn main() {
     let edge_n = 513usize
     var mode = 0
     while mode < 5 {
-        var au64 = List[u64].with_capacity(edge_n)
-        var bu64 = List[u64].with_capacity(edge_n)
-        var ai64 = List[i64].with_capacity(edge_n)
-        var bi64 = List[i64].with_capacity(edge_n)
         var au32 = List[u32].with_capacity(edge_n)
         var bu32 = List[u32].with_capacity(edge_n)
         var ai32 = List[i32].with_capacity(edge_n)
         var bi32 = List[i32].with_capacity(edge_n)
 
-        let u64_max = 18446744073709551615u64
-        let i64_max = 9223372036854775807i64
-        let i64_min = (-9223372036854775807i64) - 1i64
         let u32_max = 4294967295u32
         let i32_max = 2147483647i32
         let i32_min = (-2147483647i32) - 1i32
 
         var i = 0usize
         while i < edge_n {
-            var vu64 = 0u64
-            var vi64 = 0i64
             var vu32 = 0u32
             var vi32 = 0i32
             if mode == 0 {
                 // many duplicates
                 let k = (splitmix64(&rng) % 5u64).wrapping_to_i64()
-                vu64 = k.wrapping_to_u64()
-                vi64 = k - 2i64
                 vu32 = k.wrapping_to_u32()
                 vi32 = (k - 2i64).wrapping_to_i32()
             } else if mode == 1 {
                 // all equal
-                vu64 = 42u64
-                vi64 = -42i64
                 vu32 = 42u32
                 vi32 = -42i32
             } else if mode == 2 {
                 // already sorted
                 let ii = i.wrapping_to_i64()
-                vu64 = i.to_u64()
-                vi64 = ii - 256i64
                 vu32 = i.wrapping_to_u32()
                 vi32 = (ii - 256i64).wrapping_to_i32()
             } else if mode == 3 {
                 // reversed
                 let rev = (edge_n - 1usize - i).wrapping_to_i64()
-                vu64 = rev.wrapping_to_u64()
-                vi64 = rev - 256i64
                 vu32 = rev.wrapping_to_u32()
                 vi32 = (rev - 256i64).wrapping_to_i32()
             } else {
                 // min / max / boundary values
                 let r = i % 6usize
                 if r == 0usize {
-                    vu64 = 0u64
-                    vi64 = i64_min
                     vu32 = 0u32
                     vi32 = i32_min
                 } else if r == 1usize {
-                    vu64 = u64_max
-                    vi64 = i64_max
                     vu32 = u32_max
                     vi32 = i32_max
                 } else if r == 2usize {
-                    vu64 = 1u64
-                    vi64 = -1i64
                     vu32 = 1u32
                     vi32 = -1i32
                 } else if r == 3usize {
-                    vu64 = u64_max - 1u64
-                    vi64 = 0i64
                     vu32 = u32_max - 1u32
                     vi32 = 0i32
                 } else if r == 4usize {
-                    vu64 = 9223372036854775808u64
-                    vi64 = 1i64
                     vu32 = 2147483648u32
                     vi32 = 1i32
                 } else {
-                    vu64 = 9223372036854775807u64
-                    vi64 = i64_min + 1i64
                     vu32 = 2147483647u32
                     vi32 = i32_min + 1i32
                 }
             }
-            au64.push(vu64)
-            bu64.push(vu64)
-            ai64.push(vi64)
-            bi64.push(vi64)
             au32.push(vu32)
             bu32.push(vu32)
             ai32.push(vi32)
@@ -374,19 +282,13 @@ fn main() {
             i += 1usize
         }
 
-        checksum = checksum.bit_xor(check_u64(&au64, &bu64, false))
-        checksum = checksum.bit_xor(check_i64(&ai64, &bi64, true))
         checksum = checksum.bit_xor(check_u32(&au32, &bu32, false))
         checksum = checksum.bit_xor(check_i32(&ai32, &bi32, true))
         mode += 1
     }
 
-    // 3. Large randomized inputs (20,000 elements) for all four types
+    // 3. Large randomized inputs (20,000 elements) for both types
     let big_n = 20000usize
-    var lau64 = List[u64].with_capacity(big_n)
-    var lbu64 = List[u64].with_capacity(big_n)
-    var lai64 = List[i64].with_capacity(big_n)
-    var lbi64 = List[i64].with_capacity(big_n)
     var lau32 = List[u32].with_capacity(big_n)
     var lbu32 = List[u32].with_capacity(big_n)
     var lai32 = List[i32].with_capacity(big_n)
@@ -394,11 +296,6 @@ fn main() {
     var j = 0usize
     while j < big_n {
         let vu64 = splitmix64(&rng)
-        lau64.push(vu64)
-        lbu64.push(vu64)
-        let vi64 = vu64.wrapping_to_i64()
-        lai64.push(vi64)
-        lbi64.push(vi64)
         let vu32 = vu64.shr(32u64).wrapping_to_u32()
         lau32.push(vu32)
         lbu32.push(vu32)
@@ -407,8 +304,6 @@ fn main() {
         lbi32.push(vi32)
         j += 1usize
     }
-    checksum = checksum.bit_xor(check_u64(&lau64, &lbu64, true))
-    checksum = checksum.bit_xor(check_i64(&lai64, &lbi64, false))
     checksum = checksum.bit_xor(check_u32(&lau32, &lbu32, true))
     checksum = checksum.bit_xor(check_i32(&lai32, &lbi32, false))
 
@@ -435,10 +330,10 @@ fn main() {
     );
 }
 
-// The sort of `std/sort_vq.ks` against ipnsort: every length from 0 to 1000 with every pattern, the
-// keys next to the sorted part, the extreme keys, and the heapsort that takes over at the limit.
+// `sort` and `sort_unstable` of all 64-bit numbers against ipnsort: every length from 0 to 1000 with
+// every pattern, among them the extreme keys and the special values of `f64`, bit for bit.
 #[test]
-fn vq_sort_matches_ipnsort() {
+fn sorts_of_64_bit_keys_match_ipnsort() {
     let ksc = env!("CARGO_BIN_EXE_ksc");
     let dir = std::env::temp_dir().join(format!("ks_vq_sort_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -466,56 +361,119 @@ fn key(pattern: usize, i: u64, n: u64, r: u64) -> u64 {
         6usize => if i < n / 2u64 { i } else { n - i },
         7usize => if r % 3u64 == 0u64 { 0u64 } else if r % 3u64 == 1u64 { 18446744073709551615u64 } else { 9223372036854775807u64 + r % 4u64 },
         // Sorted but for one key.
-        _ => if i == n / 2u64 { r } else { i * 1000003u64 },
+        8usize => if i == n / 2u64 { r } else { i * 1000003u64 },
+        // Sorted, and then a few others: `sort` merges.
+        9usize => if i < n / 100u64 * 95u64 { i * 1000003u64 } else { r },
+        // Few bits: radix sort from 3 million keys on.
+        10usize => r % 4194304u64,
+        // As `f64`: both zeros, both infinities, NaNs of both signs with some payloads, and others.
+        _ => match r % 16u64 {
+            0u64 => 0u64,
+            1u64 => 0x8000000000000000u64,
+            2u64 => 0x7FF0000000000000u64,
+            3u64 => 0xFFF0000000000000u64,
+            4u64 => 0x7FF8000000000000u64 + r / 16u64 % 5u64,
+            5u64 => 0xFFF8000000000000u64 + r / 16u64 % 5u64,
+            6u64 => 0x7FF0000000000001u64 + r / 16u64 % 5u64,
+            7u64 => 0xFFF0000000000001u64 + r / 16u64 % 5u64,
+            8u64 => 1u64,
+            9u64 => 0x8000000000000001u64,
+            10u64 => 0x7FFFFFFFFFFFFFFFu64,
+            11u64 => 0xFFFFFFFFFFFFFFFFu64,
+            _ => f64_bits((r / 16u64 % 2000u64).to_f64() / 8.0 - 125.0),
+        },
     }
 }
 
-fn check(pattern: usize, n: usize, limit: usize, inout rng: u64) {
-    var a = List[u64].with_capacity(n + 2usize)
-    a.push(77u64)
+fn f64_bits(x: f64) -> u64 {
+    var v = x
+    unsafe { ptr_of(&v).cast[u64]().read() }
+}
+
+fn f64_from_bits(b: u64) -> f64 {
+    var v = b
+    unsafe { ptr_of(&v).cast[f64]().read() }
+}
+
+// The place of the bits of an `f64` in the order of `total_cmp`.
+fn place(bits: u64) -> u64 {
+    if bits >= 0x8000000000000000u64 { 18446744073709551615u64 - bits } else { bits + 0x8000000000000000u64 }
+}
+
+fn check(pattern: usize, n: usize, inout rng: u64) {
+    var u = List[u64].with_capacity(n)
     for i in 0usize..n {
         let r = next(&rng)
-        a.push(key(pattern, i.to_u64(), n.to_u64(), r))
+        u.push(key(pattern, i.to_u64(), n.to_u64(), r))
     }
-    a.push(78u64)
-    var s = List[i64].with_capacity(n + 2usize)
-    for i in 0usize..a.len() { s.push(a[i].wrapping_to_i64()) }
-    var u_want = List[u64].with_capacity(n)
-    var s_want = List[i64].with_capacity(n)
-    for i in 0usize..a.len() {
-        if i > 0usize && i <= n {
-            u_want.push(a[i])
-            s_want.push(s[i])
-        }
+    var s = List[i64].with_capacity(n)
+    var us = List[usize].with_capacity(n)
+    var is = List[isize].with_capacity(n)
+    var f = List[f64].with_capacity(n)
+    for i in 0usize..u.len() {
+        s.push(u[i].wrapping_to_i64())
+        us.push(u[i].to_usize())
+        is.push(u[i].wrapping_to_isize())
+        f.push(f64_from_bits(u[i]))
     }
-    var u_list = u_want.copy()
-    var s_list = s_want.copy()
+    var u_want = u.copy()
+    var s_want = s.copy()
+    var f_want = u.copy()
     u_want.sort_unstable_by(fn(x: u64, y: u64) => x < y)
     s_want.sort_unstable_by(fn(x: i64, y: i64) => x < y)
+    f_want.sort_unstable_by(fn(x: u64, y: u64) => place(x) < place(y))
+    var u2 = u.copy()
+    var s2 = s.copy()
+    var f2 = f.copy()
+    u.sort_unstable()
+    s.sort_unstable()
+    f.sort_unstable()
+    us.as_slice_mut().sort_unstable()
+    is.as_slice_mut().sort()
+    u2.sort()
+    s2.sort()
+    f2.as_slice_mut().sort()
+    assert(u.len() == n && s.len() == n && f.len() == n && us.len() == n && is.len() == n)
+    assert(u2.len() == n && s2.len() == n && f2.len() == n)
+    assert(u_want.len() == n && s_want.len() == n && f_want.len() == n)
+    for i in 0usize..n {
+        assert(u[i] == u_want[i] && u2[i] == u_want[i] && us[i].to_u64() == u_want[i])
+        assert(s[i] == s_want[i] && s2[i] == s_want[i] && is[i].to_i64() == s_want[i])
+        assert(f64_bits(f[i]) == f_want[i] && f64_bits(f2[i]) == f_want[i])
+    }
+}
 
+// The keys next to the sorted part stay, also when heapsort takes over at the limit.
+fn check_part(pattern: usize, n: usize, limit: usize, inout rng: u64) {
+    var s = List[i64].with_capacity(n + 2usize)
+    var want = List[i64].with_capacity(n)
+    s.push(77i64)
+    for i in 0usize..n {
+        let r = next(&rng)
+        let k = key(pattern, i.to_u64(), n.to_u64(), r).wrapping_to_i64()
+        s.push(k)
+        want.push(k)
+    }
+    s.push(78i64)
+    want.sort_unstable_by(fn(x: i64, y: i64) => x < y)
     var whole = s.as_slice_mut()
     __vq_sort_part_i64(&whole, 1usize, n, limit)
-    assert(s.len() == n + 2usize && s_want.len() == n)
+    assert(s.len() == n + 2usize && want.len() == n)
     assert(s[0usize] == 77i64 && s[n + 1usize] == 78i64)
-    for i in 0usize..n { assert(s[i + 1usize] == s_want[i]) }
-
-    __vq_sort_list_u64(&u_list)
-    var view = s_list.as_slice_mut()
-    __vq_sort_slicemut_i64(&view)
-    assert(u_list.len() == n && s_list.len() == n && u_want.len() == n)
-    for i in 0usize..n {
-        assert(u_list[i] == u_want[i])
-        assert(s_list[i] == s_want[i])
-    }
+    for i in 0usize..n { assert(s[i + 1usize] == want[i]) }
 }
 
 fn main() {
     var rng = 1u64
-    for pattern in 0usize..9usize {
-        for n in 0usize..1001usize { check(pattern, n, 100usize, &rng) }
-        for limit in 0usize..6usize { check(pattern, 3000usize, limit, &rng) }
-        check(pattern, 50000usize, 100usize, &rng)
+    for pattern in 0usize..12usize {
+        for n in 0usize..1001usize {
+            check(pattern, n, &rng)
+            check_part(pattern, n, 100usize, &rng)
+        }
+        for limit in 0usize..6usize { check_part(pattern, 3000usize, limit, &rng) }
+        check(pattern, 50000usize, &rng)
     }
+    check(10usize, 3000001usize, &rng)
     BlockingIo.new().println("ok")
 }
 "#,

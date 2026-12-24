@@ -5,7 +5,8 @@
 //   at the high end, and that vector is stored at both write ends.
 // - Small sort: a sorting network over the columns of rows of vectors, and then merges of columns.
 // Not from vqsort: the choice of the pivot and the heapsort fallback, which are those of ipnsort.
-// `u64` is sorted as `i64` with the sign bit flipped at the start and at the end.
+// All keys are sorted as `i64`: the bits of `u64` and `f64` are mapped at the start and back at the
+// end (`__vq_map`).
 // Only `__vq_partition_vector` depends on the CPU; the networks are written for 4 lanes.
 
 comptime let __VQ_LANES: usize = 4
@@ -13,6 +14,8 @@ comptime let __VQ_LANES: usize = 4
 comptime let __VQ_UNROLL: usize = 4
 comptime let __VQ_TURN: usize = __VQ_LANES * __VQ_UNROLL
 comptime let __VQ_KEPT: usize = 2 * __VQ_UNROLL
+/// Up to this many keys, insertion sort was faster than a network of 4 rows.
+comptime let __VQ_INSERTION: usize = 7
 /// Keys that the largest network sorts.
 comptime let __VQ_BASE: usize = 16 * __VQ_LANES
 
@@ -699,37 +702,115 @@ unsafe fn __vq_sort_16_rows(p: *i64) {
     __vq_store(v15, p, 60usize)
 }
 
-// Sorts up to `__VQ_BASE` keys: a copy filled up with the largest key to full rows.
-@noinline fn __vq_small_sort(p: *i64, len: usize) {
-    if len < __VQ_LANES {
-        __ipn_insertion_sort_shift_left[i64](p.addr(), 0usize, len, 1usize, fn(a: i64, b: i64) => a < b)
+// The kinds of keys.
+comptime let __VQ_KEY_I64: usize = 0
+comptime let __VQ_KEY_U64: usize = 1
+/// `f64` in the order of `total_cmp`.
+comptime let __VQ_KEY_F64: usize = 2
+
+// The bits of a key as an `i64` in the same order. Each of these is its own inverse.
+fn __vq_map[comptime KEY: usize](v: Simd[i64, __VQ_LANES]) -> Simd[i64, __VQ_LANES] {
+    if KEY == __VQ_KEY_U64 {
+        v ^ Simd[i64, __VQ_LANES].splat((-9223372036854775807i64) - 1i64)
+    } else if KEY == __VQ_KEY_F64 {
+        // A negative number with more in the other bits is smaller.
+        let others = Simd[i64, __VQ_LANES].splat(9223372036854775807i64)
+        let zero = Simd[i64, __VQ_LANES].splat(0i64)
+        v ^ (v < zero).select(others, zero)
+    } else {
+        v
+    }
+}
+
+fn __vq_map_one[comptime KEY: usize](x: i64) -> i64 {
+    if KEY == __VQ_KEY_U64 {
+        x ^ ((-9223372036854775807i64) - 1i64)
+    } else if KEY == __VQ_KEY_F64 {
+        if x < 0i64 { x ^ 9223372036854775807i64 } else { x }
+    } else {
+        x
+    }
+}
+
+fn __vq_map_all[comptime KEY: usize](p: *i64, len: usize) {
+    if KEY == __VQ_KEY_I64 {
         return
     }
     unsafe {
-        var mem: Array[i64, __VQ_BASE] = Array.filled(9223372036854775807i64)
-        let buf = ptr_of(&mem).cast[i64]()
-        let last = len - __VQ_LANES
         var i = 0usize
-        while i < last {
-            __vq_store(__vq_load(p, i), buf, i)
+        while i + __VQ_LANES <= len {
+            __vq_store(__vq_map[KEY](__vq_load(p, i)), p, i)
             i += __VQ_LANES
         }
-        __vq_store(__vq_load(p, last), buf, last)
-        if len <= 4usize * __VQ_LANES {
-            __vq_sort_4_rows(buf)
-        } else if len <= 8usize * __VQ_LANES {
-            __vq_sort_8_rows(buf)
-        } else if len <= 12usize * __VQ_LANES {
-            __vq_sort_12_rows(buf)
+        while i < len {
+            __ptr_write[i64](p, i, __vq_map_one[KEY](__ptr_read[i64](p, i)))
+            i += 1usize
+        }
+    }
+}
+
+// Sorts the first `len` keys of a buffer that is filled up with the largest key to full rows.
+@noinline unsafe fn __vq_sort_rows(buf: *i64, len: usize) {
+    if len <= 4usize * __VQ_LANES {
+        __vq_sort_4_rows(buf)
+    } else if len <= 8usize * __VQ_LANES {
+        __vq_sort_8_rows(buf)
+    } else if len <= 12usize * __VQ_LANES {
+        __vq_sort_12_rows(buf)
+    } else {
+        __vq_sort_16_rows(buf)
+    }
+}
+
+// Whether `len > __VQ_LANES` keys are sorted, without a branch for each.
+unsafe fn __vq_is_sorted[comptime KEY: usize](p: *i64, len: usize) -> bool {
+    let last = len - __VQ_LANES
+    var falls = __vq_map[KEY](__vq_load(p, last)) < __vq_map[KEY](__vq_load(p, last - 1usize))
+    var i = 0usize
+    while i < last {
+        falls = falls | (__vq_map[KEY](__vq_load(p, i + 1usize)) < __vq_map[KEY](__vq_load(p, i)))
+        i += __VQ_LANES
+    }
+    !falls.any()
+}
+
+// Sorts `len <= N` keys in a copy of `N`, a full number of rows.
+unsafe fn __vq_sort_copy[comptime KEY: usize, comptime N: usize](p: *i64, len: usize) {
+    var mem: Array[i64, N] = Array.filled(9223372036854775807i64)
+    let buf = ptr_of(&mem).cast[i64]()
+    let last = len - __VQ_LANES
+    var i = 0usize
+    while i < last {
+        __vq_store(__vq_map[KEY](__vq_load(p, i)), buf, i)
+        i += __VQ_LANES
+    }
+    __vq_store(__vq_map[KEY](__vq_load(p, last)), buf, last)
+    __vq_sort_rows(buf, len)
+    i = 0usize
+    while i < last {
+        __vq_store(__vq_map[KEY](__vq_load(buf, i)), p, i)
+        i += __VQ_LANES
+    }
+    __vq_store(__vq_map[KEY](__vq_load(buf, last)), p, last)
+}
+
+// Sorts up to `__VQ_BASE` keys.
+@noinline fn __vq_sort_short[comptime KEY: usize](p: *i64, len: usize) {
+    if len <= __VQ_INSERTION {
+        if len >= 2usize {
+            __ipn_insertion_sort_shift_left[i64](p.addr(), 0usize, len, 1usize, fn(a: i64, b: i64) => __vq_map_one[KEY](a) < __vq_map_one[KEY](b))
+        }
+        return
+    }
+    unsafe {
+        if __vq_is_sorted[KEY](p, len) {
+            return
+        }
+        if len <= __VQ_TURN {
+            __vq_sort_copy[KEY, __VQ_TURN](p, len)
         } else {
-            __vq_sort_16_rows(buf)
+            __vq_sort_copy[KEY, __VQ_BASE](p, len)
         }
-        i = 0usize
-        while i < last {
-            __vq_store(__vq_load(buf, i), p, i)
-            i += __VQ_LANES
-        }
-        __vq_store(__vq_load(buf, last), p, last)
     }
 }
 
@@ -738,7 +819,7 @@ unsafe fn __vq_sort_16_rows(p: *i64) {
 unsafe fn __vq_partition_vector(v: Simd[i64, __VQ_LANES], pivot: Simd[i64, __VQ_LANES], p: *i64, write: usize, room: usize) -> usize {
     var halves = v
     let below = (v < pivot).to_bitmask()
-    let both = __simd_permute_u32x8(__simd_load_u32x8(ptr_of(&halves).addr()), __VQ_PARTITION_TABLE[checked below.to_usize()])
+    let both = __simd_permute_u32x8(__simd_load_u32x8(ptr_of(&halves).addr()), __VQ_PARTITION_TABLE[(below & 15u64).to_usize()])
     let at = p.addr() + write * 8usize
     __simd_store_u32x8(at, both)
     __simd_store_u32x8(at + (room - __VQ_LANES) * 8usize, both)
@@ -808,7 +889,7 @@ unsafe fn __vq_partition_vector(v: Simd[i64, __VQ_LANES], pivot: Simd[i64, __VQ_
 }
 
 // `least`: no key is smaller. It is the pivot of an earlier partition, or the smallest `i64`.
-fn __vq_quicksort(p_in: *i64, len_in: usize, limit_in: usize, least_in: i64) {
+@noinline fn __vq_quicksort(p_in: *i64, len_in: usize, limit_in: usize, least_in: i64) {
     var p = p_in
     var len = len_in
     var limit = limit_in
@@ -837,69 +918,117 @@ fn __vq_quicksort(p_in: *i64, len_in: usize, limit_in: usize, least_in: i64) {
             least = pivot
         }
     }
-    __vq_small_sort(p, len)
+    __vq_sort_short[__VQ_KEY_I64](p, len)
 }
 
-fn __vq_flip_sign(p: *i64, len: usize) {
-    var s = __slice_mut_from_raw[i64](p, len)
+// Whether two passes of radix sort are faster: for many keys that differ in their low 22 bits only,
+// and are not mostly equal to others. Measured on random keys
+// below 2^20: 1.3x faster at 3M keys, 1.5x at 10M and 1.6x at 30M; it needs memory for a copy.
+fn __vq_radix_wins(p: *i64, len: usize) -> bool {
+    if len < 3000000usize {
+        return false
+    }
+    // 64 keys from everywhere show many equal ones, at little cost.
+    var sample: Array[i64, 64] = Array.filled(0i64)
+    let first = __ptr_read[i64](p, 0usize)
+    for i in 0usize..64usize {
+        sample[i] = __ptr_read[i64](p, len / 64usize * i)
+        if ((sample[i] ^ first) >> 22) != 0i64 {
+            return false
+        }
+    }
+    __vq_sort_short[__VQ_KEY_I64](ptr_of(&sample).cast[i64](), 64usize)
+    var equal = 0usize
+    for i in 1usize..64usize {
+        if sample[i] == sample[i - 1usize] {
+            equal += 1usize
+        }
+    }
+    if equal > 8usize {
+        return false
+    }
     for i in 0usize..len {
-        s[i] = s[i].wrapping_add((-9223372036854775807i64) - 1i64)
+        if ((__ptr_read[i64](p, i) ^ first) >> 22) != 0i64 {
+            return false
+        }
     }
+    true
 }
 
-fn __vq_sort_u64(ptr: usize, len: usize) {
-    if !__simd_has_avx2() {
-        __ipnsort_by[u64](ptr, len, fn(a: u64, b: u64) => a < b)
-        return
-    }
-    if len < 2usize || __vq_one_run[u64](ptr, len, fn(a: u64, b: u64) => a < b) {
-        return
-    }
+// Sorts 64-bit keys of the kind `KEY`. Needs AVX2. Returns false, with nothing done, if `may_merge`
+// and a merge sort is faster.
+fn __vq_sort[comptime KEY: usize](ptr: usize, len: usize, may_merge: bool) -> bool {
     let p = Ptr[i64].from_addr(ptr)
-    __vq_flip_sign(p, len)
+    if len <= __VQ_BASE {
+        __vq_sort_short[KEY](p, len)
+        return true
+    }
+    if may_merge {
+        let runs = __vq_few_runs[KEY](p, len)
+        if runs != 0usize {
+            return runs == 2usize
+        }
+    }
+    if __vq_one_run[KEY](p, len) {
+        return true
+    }
+    if KEY != __VQ_KEY_F64 && __vq_radix_wins(p, len) {
+        __radix_sort_low22(ptr, len)
+        return true
+    }
+    __vq_map_all[KEY](p, len)
     __vq_quicksort(p, len, 2usize * __floor_log2(len), (-9223372036854775807i64) - 1i64)
-    __vq_flip_sign(p, len)
+    __vq_map_all[KEY](p, len)
+    true
 }
 
-fn __vq_sort_i64(ptr: usize, len: usize) {
-    if !__simd_has_avx2() {
-        __ipnsort_by[i64](ptr, len, fn(a: i64, b: i64) => a < b)
-        return
-    }
-    if len < 2usize || __vq_one_run[i64](ptr, len, fn(a: i64, b: i64) => a < b) {
-        return
-    }
-    __vq_quicksort(Ptr[i64].from_addr(ptr), len, 2usize * __floor_log2(len), (-9223372036854775807i64) - 1i64)
+fn __vq_falls[comptime KEY: usize](p: *i64, i: usize) -> bool {
+    __vq_map_one[KEY](__ptr_read[i64](p, i)) < __vq_map_one[KEY](__ptr_read[i64](p, i - 1usize))
 }
 
-// Whether the keys were sorted, or falling and are now reversed.
-fn __vq_one_run[T](ptr: usize, len: usize, cmp: fn(T, T) -> bool) -> bool {
+// Whether the keys were sorted, or falling and are now reversed. `len >= 2`.
+fn __vq_one_run[comptime KEY: usize](p: *i64, len: usize) -> bool {
     var i = 2usize
-    if __sort_lt[T](ptr, 1usize, 0usize, cmp) {
-        while i < len && __sort_lt[T](ptr, i, i - 1usize, cmp) {
+    if __vq_falls[KEY](p, 1usize) {
+        while i < len && __vq_falls[KEY](p, i) {
             i += 1usize
         }
         if i == len {
-            __sort_reverse[T](ptr, 0usize, len)
+            __sort_reverse[i64](p.addr(), 0usize, len)
         }
     } else {
-        while i < len && !__sort_lt[T](ptr, i, i - 1usize, cmp) {
+        while i < len && !__vq_falls[KEY](p, i) {
             i += 1usize
         }
     }
     i == len
 }
 
-// Internal entrypoints used by tests (not dispatched by default from `sort_unstable`).
-pub fn __vq_sort_slicemut_u64(inout s: SliceMut[u64]) {
-    __vq_sort_u64(__slice_mut_ptr[u64](s), __slice_mut_len[u64](s))
+// Whether the keys are a few sorted runs, as after `push` or `extend` on a sorted list, but for a
+// short end: then a merge sort is up to 7 times faster than a quicksort. Random keys stop this
+// after a few.
+// Returns 0 if not, 1 if so, and 2 if the keys are sorted.
+fn __vq_few_runs[comptime KEY: usize](p: *i64, len: usize) -> usize {
+    if len < 200usize {
+        return 0usize
+    }
+    let most = if len < 20000usize { 2usize } else if len < 1000000usize { 4usize } else { 8usize }
+    var falls = 0usize
+    var i = 1usize
+    while i < len {
+        if __vq_falls[KEY](p, i) {
+            falls += 1usize
+            if falls == most {
+                return if i >= len / 8usize * 7usize { 1usize } else { 0usize }
+            }
+        }
+        i += 1usize
+    }
+    if falls == 0usize { 2usize } else { 1usize }
 }
 
-pub fn __vq_sort_slicemut_i64(inout s: SliceMut[i64]) {
-    __vq_sort_i64(__slice_mut_ptr[i64](s), __slice_mut_len[i64](s))
-}
-
-// `len` keys from `from` on, with heapsort after `limit` partitions in a row.
+// Internal entrypoint used by tests: `len` keys from `from` on, with heapsort after `limit`
+// partitions in a row.
 pub fn __vq_sort_part_i64(inout s: SliceMut[i64], from: usize, len: usize, limit: usize) {
     assert(from <= s.len() && len <= s.len() - from)
     if __simd_has_avx2() {
@@ -908,12 +1037,4 @@ pub fn __vq_sort_part_i64(inout s: SliceMut[i64], from: usize, len: usize, limit
     } else {
         __ipnsort_by[i64](__slice_mut_ptr[i64](s) + from * 8usize, len, fn(a: i64, b: i64) => a < b)
     }
-}
-
-pub fn __vq_sort_list_u64(inout s: List[u64]) {
-    __vq_sort_u64(s.ptr.addr(), s.len)
-}
-
-pub fn __vq_sort_list_i64(inout s: List[i64]) {
-    __vq_sort_i64(s.ptr.addr(), s.len)
 }

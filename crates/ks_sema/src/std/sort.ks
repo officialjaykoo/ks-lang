@@ -1,9 +1,10 @@
 // Modern standard-library sorting for `SliceMut[T]` and `List[T]`:
 // - Unstable (`sort_unstable`, `sort_unstable_by`): ipnsort ported from Rust's
 //   `core::slice::sort::unstable` (dual-licensed MIT / Apache-2.0, Lukas Bergdoll &
-//   Orson Peters) in `std/sort_unstable.ks`. An optional AVX2 SIMD quicksort for
-//   `u64`/`i64`/`u32`/`i32` (ported from Intel `x86-simd-sort`, BSD-3-Clause) lives
-//   in `std/sort_simd_64.ks` and `std/sort_simd_32.ks` and is off by default.
+//   Orson Peters) in `std/sort_unstable.ks`.
+// - 64-bit numbers, stable or not, with AVX2: a vectorized quicksort after Google Highway's
+//   vqsort in `std/sort_vq.ks`. An older one for `u32`/`i32` (ported from Intel
+//   `x86-simd-sort`, BSD-3-Clause) lives in `std/sort_simd_32.ks` and is off by default.
 // - Stable (`sort`, `sort_by`): driftsort ported from Rust's
 //   `core::slice::sort::stable` (`drift.rs`, `merge.rs`, `quicksort.rs`,
 //   `smallsort.rs`, `mod.rs`; dual-licensed MIT / Apache-2.0, Lukas Bergdoll &
@@ -194,27 +195,21 @@ fn __sort_dispatch[T: Ord](ptr: usize, len: usize, stable: bool) {
                 return
             }
         }
-        if kind == 8i32 && len >= 1000000usize {
-            if !(stable && __has_long_runs_64(ptr, len, 0i32)) {
-                __radix_sort_64(ptr, len, 0i32)
-                return
-            }
-        }
-        if kind == 9i32 && len >= 1000000usize {
-            if !(stable && __has_long_runs_64(ptr, len, 1i32)) {
-                __radix_sort_64(ptr, len, 1i32)
-                return
-            }
-        }
         if kind == 10i32 && len >= 1000000usize {
             if !(stable && __has_long_runs_32(ptr, len, 2i32)) {
                 __radix_sort_32(ptr, len, 2i32)
                 return
             }
         }
-        if kind == 11i32 && len >= 1000000usize {
-            if !(stable && __has_long_runs_64(ptr, len, 2i32)) {
-                __radix_sort_64(ptr, len, 2i32)
+        // Equal keys are the same bits, so the stable sort may be a quicksort too.
+        if __simd_has_avx2() {
+            if kind == 8i32 && __vq_sort[__VQ_KEY_U64](ptr, len, stable) {
+                return
+            }
+            if kind == 9i32 && __vq_sort[__VQ_KEY_I64](ptr, len, stable) {
+                return
+            }
+            if kind == 11i32 && __vq_sort[__VQ_KEY_F64](ptr, len, stable) {
                 return
             }
         }
