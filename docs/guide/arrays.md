@@ -2,7 +2,7 @@
 
 `Array[T, N]`: a fixed number of elements, not on the heap.
 
-Fill one with `Array.filled(x)`. `a[..]` is a view with more methods: [`Slice`](std/lists.md). `N` is a literal or a constant: [comptime](comptime.md). An index needs a proof or `checked`: [proofs](proofs.md).
+Fill one with `Array.filled(x)`. `a[..]` is a view with more methods: [`Slice`](std/lists.md). `N` is a literal or a constant: [comptime](comptime.md). A `for` needs the view too: `for x in a[..]`. An array passed as `a: Array[T, N]` is not copied. An index needs a proof or `checked`: [proofs](proofs.md).
 
 ```ks
 @test
@@ -15,4 +15,4 @@ fn test_arrays() {
 }
 ```
 
-<!-- also: matrix -->
+<!-- also: matrix, array -->

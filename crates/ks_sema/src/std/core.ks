@@ -198,6 +198,14 @@ impl u64 {
         if high != 0u32 { 32u32 + __ctz_u32(high) } else { 64u32 }
     }
 
+    /// The number of one bits. LLVM makes `popcnt` of it.
+    pub fn count_ones(self) -> u32 {
+        let pairs = self - ((self >> 1u64) & 0x5555555555555555u64)
+        let fours = (pairs & 0x3333333333333333u64) + ((pairs >> 2u64) & 0x3333333333333333u64)
+        let bytes = (fours + (fours >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64
+        ((bytes * 0x0101010101010101u64) >> 56u64).wrapping_to_u32()
+    }
+
     pub fn bit_and(self, rhs: u64) -> u64 { __bit_and_u64(self, rhs) }
     pub fn bit_or(self, rhs: u64) -> u64 { __bit_or_u64(self, rhs) }
     pub fn bit_xor(self, rhs: u64) -> u64 { __bit_xor_u64(self, rhs) }
@@ -633,6 +641,13 @@ impl[T] SliceMut[T] {
         let b = __ptr_read[T](p, j)
         __ptr_write[T](p, i, move b)
         __ptr_write[T](p, j, move a)
+    }
+}
+
+impl[T: Copy] SliceMut[T] {
+    /// Copies all of `other` over the elements of this view.
+    pub fn copy_from_slice(self, other: Slice[T]) requires other.len() == self.len() {
+        __ptr_copy_nonoverlapping[T](__slice_raw_ptr[T](other), __slice_mut_raw_ptr[T](self), __slice_mut_len[T](self))
     }
 }
 

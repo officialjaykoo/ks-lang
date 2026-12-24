@@ -14,6 +14,7 @@ i8, i16, i32, i64, isize
     wrapping_neg(self) -> Self  // the same for unary `-`
 u64
     trailing_zeros(self) -> u32  // zero bits below the lowest one; 64 for 0
+    count_ones(self) -> u32  // the number of one bits; one instruction (`popcnt`)
     bit_xor(self, rhs: Self) -> Self  // `^`
 u64, u8
     shl(self, bits: Self) -> Self  // `<<`
@@ -44,6 +45,7 @@ functions
 @test
 fn test_numbers() {
     assert(7u8.to_i64() == 7 && 300.try_to_u8().is_none() && 300.wrapping_to_u32() == 300u32)
+    assert(7u64.count_ones() == 3u32)
     assert(sqrt(2.25).truncated_to_i32() == 1i32)
     if alloc_count() == 0 {
         cold_path()

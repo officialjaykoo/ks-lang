@@ -298,13 +298,19 @@ impl Parser<'_> {
                 self.bump();
                 Ok((name, tok.span))
             }
-            _ => Err(ParseError {
-                code: "E0002",
-                message: format!("expected identifier, found `{:?}`", tok.kind),
-                hint: None,
-                span: tok.span,
-                fixes: Vec::new(),
-            }),
+            _ => {
+                let word = tok.kind.reserved_word();
+                Err(ParseError {
+                    code: "E0002",
+                    message: match word {
+                        Some(word) => format!("expected identifier, found `{word}`"),
+                        None => format!("expected identifier, found `{:?}`", tok.kind),
+                    },
+                    hint: word.map(|word| format!("`{word}` is a reserved word of KS-Lang; use another name")),
+                    span: tok.span,
+                    fixes: Vec::new(),
+                })
+            }
         }
     }
 

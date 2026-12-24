@@ -7,7 +7,7 @@ built in: Simd[T, N]  // a vector of `N` numbers
     splat(v: T) -> Simd[T, N]  // `v` in every lane
     from(v0: T, v1: T, ...) -> Simd[T, N]  // `N` values
     load(xs: Slice[T], i: usize) -> Simd[T, N]  // `xs[i..i + N]`; also from a `List` or an array
-    store(self, inout xs: List[T], i: usize)  // to `xs[i..i + N]`; also to a `SliceMut` or an array
+    store(self, inout xs: List[T], i: usize)  // to `xs[i..i + N]`; also to an array or a `SliceMut` in a `var`
     load_unchecked(xs: Slice[T], i: usize) -> Simd[T, N]  // `unsafe`, without a proof
     store_unchecked(self, inout xs: List[T], i: usize)  // `unsafe`, without a proof
     get(self, lane: usize) -> T  // one lane; `lane` is a constant

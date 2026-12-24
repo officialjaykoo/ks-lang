@@ -56,7 +56,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         let (tail, ty) = if let Some(t) = &block.tail {
             let point = recovers.then(|| self.point());
-            let e = self.check_expr(t, expected).and_then(|e| self.consume_if_non_copy(e));
+            let e = self.check_expr(t, expected).and_then(|e| self.consume_for(e, expected, t, "type mismatch"));
             let e = match point {
                 Some(point) => self.settle(point, e, || format!("{t:?}")).map_err(|()| {
                     self.scopes.pop();
@@ -140,7 +140,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     None => None,
                 };
                 let val = self.check_expr(value, expected.as_ref())?;
-                let val = self.consume_if_non_copy(val)?;
+                let val = self.consume_for(val, expected.as_ref(), value, "type mismatch")?;
                 if let Some(exp) = &expected
                     && &val.ty != exp
                 {
@@ -175,7 +175,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     None => None,
                 };
                 let val = self.check_expr(value, expected.as_ref())?;
-                let val = self.consume_if_non_copy(val)?;
+                let val = self.consume_for(val, expected.as_ref(), value, "type mismatch")?;
                 if let Some(exp) = &expected
                     && &val.ty != exp
                 {

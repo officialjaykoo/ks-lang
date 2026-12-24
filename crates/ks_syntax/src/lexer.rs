@@ -631,3 +631,44 @@ pub(crate) fn lex_all(src: &str) -> (Vec<Token>, Vec<LexError>) {
     });
     (out, errors)
 }
+
+impl TokenKind {
+    /// The word itself, if it cannot be used as a name.
+    pub fn reserved_word(&self) -> Option<&'static str> {
+        Some(match self {
+            TokenKind::Fn => "fn",
+            TokenKind::Let => "let",
+            TokenKind::Var => "var",
+            TokenKind::Type => "type",
+            TokenKind::Enum => "enum",
+            TokenKind::Trait => "trait",
+            TokenKind::Impl => "impl",
+            TokenKind::For => "for",
+            TokenKind::In => "in",
+            TokenKind::While => "while",
+            TokenKind::Loop => "loop",
+            TokenKind::Break => "break",
+            TokenKind::Continue => "continue",
+            TokenKind::Return => "return",
+            TokenKind::If => "if",
+            TokenKind::Else => "else",
+            TokenKind::Match => "match",
+            TokenKind::Use => "use",
+            TokenKind::Pub => "pub",
+            TokenKind::Move => "move",
+            TokenKind::Inout => "inout",
+            TokenKind::Sink => "sink",
+            TokenKind::Comptime => "comptime",
+            TokenKind::Defer => "defer",
+            TokenKind::ErrDefer => "errdefer",
+            TokenKind::Unsafe => "unsafe",
+            TokenKind::Extern => "extern",
+            TokenKind::Par => "par",
+            TokenKind::TaskGroup => "task_group",
+            TokenKind::Region => "region",
+            TokenKind::True => "true",
+            TokenKind::False => "false",
+            _ => return None,
+        })
+    }
+}

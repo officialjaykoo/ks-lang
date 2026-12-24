@@ -581,11 +581,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.check_place_writable(&place, arg.span)?;
                     let root = place_root_local(&place);
                     if !self.locals[root].mutable {
-                        return Err(err(
+                        return Err(self.immutable(
                             format!(
                                 "cannot pass immutable `{}` as `inout` (`&`)",
                                 self.locals[root].name
                             ),
+                            root,
                             arg.span,
                         ));
                     }
@@ -1431,11 +1432,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.check_place_writable(&place, base.span)?;
                 let root = place_root_local(&place);
                 if !self.locals[root].mutable {
-                    return Err(err(
+                    return Err(self.immutable(
                         format!(
                             "cannot call mutating method `{method}` on immutable `{}` (declare with `var`)",
                             self.locals[root].name
                         ),
+                        root,
                         base.span,
                     ));
                 }

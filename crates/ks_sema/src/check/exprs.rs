@@ -1142,18 +1142,24 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ));
             }
         } else if l.ty != r.ty {
-            return Err(err(
+            let mut e = err(
                 format!(
                     "binary operator `{op:?}` type mismatch: `{}` vs `{}`",
                     l.ty.display(&self.mono.structs, &self.mono.enums),
                     r.ty.display(&self.mono.structs, &self.mono.enums)
                 ),
                 span,
-            ));
+            );
+            // The `String` becomes a `Str`, which copies nothing.
+            let (string, expr) = if l.ty == Ty::Str { (&r.ty, rhs) } else { (&l.ty, lhs) };
+            if l.ty == Ty::Str || r.ty == Ty::Str {
+                self.text_hint(&mut e, &Ty::Str, string, expr);
+            }
+            return Err(e);
         }
 
         // User-defined types (and fat-pointer `Str`) dispatch through prelude operator traits.
-        if matches!(l.ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Str | Ty::Tuple(_) | Ty::Array { .. }) {
+        if matches!(l.ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Str | Ty::Tuple(_) | Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_)) {
             if let Some((op_trait, method_name, swap, negate)) = binop_operator_trait(op) {
                 let trait_key = self.mono.lang_key(op_trait);
                 let trait_name = op_trait.text();
@@ -1392,16 +1398,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let hv = match val {
             Some(e) => {
                 let he = self.check_expr(e, Some(&expected_ret))?;
-                let he = self.consume_if_non_copy(he)?;
+                let he = self.consume_for(he, Some(&expected_ret), e, "return type mismatch")?;
                 if he.ty != expected_ret {
-                    return Err(err(
-                        format!(
-                            "return type mismatch: expected `{}`, found `{}`",
-                            expected_ret.display(&self.mono.structs, &self.mono.enums),
-                            he.ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        e.span,
-                    ));
+                    return Err(self.mismatch("return type mismatch", &expected_ret, &he.ty, e, e.span));
                 }
                 Some(Box::new(he))
             }

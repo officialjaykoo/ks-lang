@@ -45,9 +45,12 @@ Slice[T], SliceMut[T]  // views of a list or array: to read, to write to
     is_empty(self) -> bool  // `len() == 0`
     iter(self) -> SliceIter[T]  // `for x in s` does the same
     as_ptr(self) -> *T  // for `unsafe` code
+Slice[T]
+    is Eq, Ord
 SliceMut[T]
+    [T: Copy] copy_from_slice(self, other: Slice[T]) requires other.len() == self.len()  // copies all of `other` here; for a length from data, `assert` that they are equal
     as_slice(self) -> Slice[T]  // to read only
-    swap(inout self, i: usize, j: usize) requires i < self.len() && j < self.len()  // swaps two elements
+    swap(inout self, i: usize, j: usize) requires i < self.len() && j < self.len()  // swaps two elements; needs a `var`, as the sorts do
     split_at_mut(self, mid: usize) -> (SliceMut[T], SliceMut[T]) requires mid <= self.len()  // two parts to write to at once
     iter_mut(inout self) -> SliceMutIter[T]  // gives `MutElem[T]`
     [T: Ord] sort(inout self)  // [A] all sorts as for `List`

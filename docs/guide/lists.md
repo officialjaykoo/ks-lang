@@ -4,6 +4,10 @@
 
 `xs[a..b]`, `xs[..b]`, `xs[a..]` and `xs[..]` are a `Slice`: a view, not a copy. To write to a part: `xs.as_slice_mut()[a..b]`. The range needs a proof or `checked`: [proofs](proofs.md).
 
+A `SliceMut` parameter can be written to with `s[i] = x`. For `s.sort()`, `s.swap(i, j)` or `v.store(&s, i)` it has to be a `var`: after `var w = s`, `w` writes to the same elements.
+
+Two slices are compared with `==` and `<`, element by element.
+
 A view can be passed to a function, and returned if it comes from a parameter, but not stored in a `type`. All methods: [`List`](std/lists.md), [`Slice`](std/lists.md), [`Box`](std/owners.md).
 
 ```ks

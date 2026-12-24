@@ -15,6 +15,10 @@ Nothing converts by itself. The name of the method says what can happen:
 - `.wrapping_to_T()` keeps the low bits.
 - `.truncated_to_T()` goes from a float toward zero and stops at the limits.
 
+`+`, `-` and `*` of integers wrap; in `ksc test` that stops the test, and `wrapping_add` says that it is meant. The smallest number divided by -1 is itself, with remainder 0.
+
+There is no `i64.MAX`, no `b'a'` (write `97u8`), and no `abs`, `min`, `max` or `pow` for single numbers: use `if` and `*`.
+
 ```ks
 @test
 fn test_primitives() {
@@ -47,4 +51,4 @@ fn test_conversions() {
 }
 ```
 
-<!-- also: bool, char, cast, as, let, var -->
+<!-- also: bool, char, cast, as, let, var, overflow, wrapping, conversion, convert, min, max, abs, pow, MIN, MAX, byte-literal, integer, float, popcount, popcnt -->

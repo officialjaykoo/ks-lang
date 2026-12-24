@@ -504,3 +504,19 @@ fn start_page_names_what_doc_finds() {
     stdout(&names);
     assert!(stdout(&[]).contains("`ksc doc start`"));
 }
+
+#[test]
+fn doc_keeps_code_and_finds_other_names() {
+    // Code with `](` is no link.
+    let start = stdout(&["start"]);
+    assert!(start.contains("fn largest[T: Ord + Copy](xs: Slice[T])") && start.contains("fn[&n](x: i64)"), "{start}");
+    // Two words, with or without quotes.
+    assert_eq!(stdout(&["par", "for"]), stdout(&["par-for"]));
+    assert_eq!(stdout(&["vector for"]), stdout(&["vector-for"]));
+    assert_eq!(stdout(&["tail", "call"]), stdout(&["missing"]));
+    // Conversions between all types, though the reference has one of each kind.
+    assert!(stdout(&["to_f32"]).starts_with("numbers: to_f32(self) -> f32  // "));
+    assert!(stdout(&["i64.wrapping_to_u8"]).starts_with("numbers: wrapping_to_u8(self) -> u8  // "));
+    assert!(stdout(&["u8.to_char"]).contains("-> char"));
+    assert!(stdout(&["overflow"]).starts_with("# Numbers"));
+}

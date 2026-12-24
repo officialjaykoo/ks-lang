@@ -33,4 +33,4 @@ fn test_guards() {
 }
 ```
 
-<!-- also: wrap, overflow -->
+<!-- also: wrap -->

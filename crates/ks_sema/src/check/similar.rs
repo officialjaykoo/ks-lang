@@ -3,7 +3,7 @@
 use ks_syntax::attrs::edit_distance;
 use ks_syntax::{Applicability, Expr, ExprKind, Fix, Span};
 
-use crate::hir::{LangItem, Ty};
+use crate::hir::{HirExpr, LangItem, Ty};
 
 use super::modules::{is_visible, TargetKey};
 use super::{err, FnChecker, SemaError};
@@ -183,9 +183,52 @@ impl FnChecker<'_, '_> {
         (!close.is_empty()).then(|| format!("did you mean {}?", quoted(&close, " or ")))
     }
 
+    fn is_string(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Struct(id) if self.mono.structs[*id].lang == Some(LangItem::String))
+    }
+
+    /// Says how to get from a `String` to a `Str` and back, where one stands for the other.
+    pub(super) fn text_hint(&self, e: &mut SemaError, wanted: &Ty, found: &Ty, expr: &Expr) {
+        let (call, hint) = if *wanted == Ty::Str && self.is_string(found) {
+            (".as_str()", "`.as_str()` is a view of a `String`; it copies nothing")
+        } else if *found == Ty::Str && self.is_string(wanted) {
+            (".to_string()", "`.to_string()` makes a `String` with a copy of the text")
+        } else {
+            return;
+        };
+        e.hint = Some(hint.into());
+        // A view of a value without a name may not live long enough.
+        let has_name = matches!(expr.kind, ExprKind::Ident(_) | ExprKind::Field { .. });
+        if has_name || (call == ".to_string()" && matches!(expr.kind, ExprKind::StrLit(_) | ExprKind::Call { .. } | ExprKind::MethodCall { .. })) {
+            let at = Span { start: expr.span.end, end: expr.span.end };
+            e.fixes.push(Fix::single(format!("add `{call}`"), Applicability::MachineApplicable, at, call));
+        }
+    }
+
+    /// Like `consume_if_non_copy`, for a value that has to be a `wanted`. A `String` that cannot be
+    /// moved here, where a `Str` is needed, does not have to be moved.
+    pub(super) fn consume_for(&mut self, value: HirExpr, wanted: Option<&Ty>, expr: &Expr, what: &str) -> Result<HirExpr, SemaError> {
+        let found = value.ty.clone();
+        let moved = self.consume_if_non_copy(value);
+        match wanted {
+            Some(wanted) if moved.is_err() && *wanted == Ty::Str && self.is_string(&found) => Err(self.mismatch(what, wanted, &found, expr, expr.span)),
+            _ => moved,
+        }
+    }
+
+    /// `message` is about the local `root`, which would have to be a `var`.
+    pub(super) fn immutable(&self, message: String, root: usize, span: Span) -> SemaError {
+        let mut e = err(message, span);
+        if matches!(self.locals[root].ty, Ty::SliceMut(_)) {
+            e.hint = Some("this needs a `SliceMut` that is a `var`: after `var w = v`, `w` writes to the same elements".into());
+        }
+        e
+    }
+
     /// `expr`, of type `found`, is passed or assigned where `wanted` is needed.
     pub(super) fn mismatch(&mut self, what: &str, wanted: &Ty, found: &Ty, expr: &Expr, span: Span) -> SemaError {
         let mut e = err(format!("{what}: expected `{}`, found `{}`", self.show(wanted), self.show(found)), span);
+        self.text_hint(&mut e, wanted, found, expr);
         let (Ty::SliceMut(a), Ty::Slice(b), ExprKind::Slice { base, .. }) = (wanted, found, &expr.kind) else { return e };
         let Ok(ty) = self.peek_expr_type(base) else { return e };
         let has_view = |tk: &TargetKey| self.names_on(tk, None, true).contains(&"as_slice_mut");

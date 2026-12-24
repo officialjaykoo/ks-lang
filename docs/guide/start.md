@@ -36,7 +36,7 @@ Each name works with `ksc doc`.
 - C: `unsafe`, `c-calls`, `c-callbacks`, `c-export`
 - Several files: `modules`
 
-There is no random number generator, no clock, no regular expressions, no JSON in std.
+Not in std: random numbers, a clock, JSON and more (`ksc doc missing`).
 
 ## The syntax in one program
 
@@ -184,4 +184,4 @@ If the index is data, such as one read from input: `xs[checked i]`, `a / checked
 
 The whole list: `ksc doc habits`.
 
-<!-- also: hello, main, build, run, tools, commands, keywords, begin -->
+<!-- also: hello, main, build, run, tools, commands, keywords, reserved, sink, begin -->

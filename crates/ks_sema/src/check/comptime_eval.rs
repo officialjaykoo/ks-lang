@@ -125,7 +125,7 @@ fn check_function(mono: &mut MonoContext<'_>, task: MonoTask<'_>) -> Result<(), 
         return Err(e);
     }
     if body.ty != ret_ty {
-        return Err(err(
+        let mut e = err(
             format!(
                 "function `{}` returns `{}`, expected `{}`",
                 task.body.name(),
@@ -133,7 +133,11 @@ fn check_function(mono: &mut MonoContext<'_>, task: MonoTask<'_>) -> Result<(), 
                 ret_ty.display(&checker.mono.structs, &checker.mono.enums)
             ),
             task.body.block().span,
-        ));
+        );
+        if let Some(tail) = &task.body.block().tail {
+            checker.text_hint(&mut e, &ret_ty, &body.ty, tail);
+        }
+        return Err(e);
     }
     if task_mod != super::modules::PRELUDE_MOD {
         checker

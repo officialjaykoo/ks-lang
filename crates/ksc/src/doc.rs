@@ -85,14 +85,20 @@ fn types_in(head: &str) -> Vec<String> {
 }
 
 /// Links to other pieces become the command that shows them, links to error pages the code alone.
+/// Other text with `](` stays: `fn f[T: Copy](x: T)` is no link.
 fn without_links(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(end) = rest.find("](") {
         let (Some(start), Some(len)) = (rest[..end].rfind('['), rest[end..].find(')')) else { break };
         let (label, target) = (&rest[start + 1..end], &rest[end + 2..end + len]);
+        if !target.ends_with(".md") || target.contains(' ') {
+            out += &rest[..end + 2];
+            rest = &rest[end + 2..];
+            continue;
+        }
         out += &rest[..start];
-        if target.contains("errors/") || !target.contains(".md") {
+        if target.contains("errors/") {
             out += label;
         } else {
             out += &format!("`ksc doc {}`", label.trim_matches('`'));
@@ -100,6 +106,23 @@ fn without_links(text: &str) -> String {
         rest = &rest[end + len + 1..];
     }
     out + rest
+}
+
+/// `to_f32` and the like: the reference lists one conversion of each kind. This is the listed one,
+/// and the type to put in place of its own.
+fn conversion(name: &str) -> Option<(&'static str, &'static str, &str)> {
+    let (kind, to) = name.split_once("to_")?;
+    let is_float = matches!(to, "f32" | "f64");
+    if !is_float && !types_in("built in: numbers").iter().any(|t| t == to) {
+        return None;
+    }
+    match kind {
+        "" => Some(("to_i64", "i64", to)),
+        "try_" if !is_float => Some(("try_to_u8", "u8", to)),
+        "wrapping_" if !is_float => Some(("wrapping_to_u32", "u32", to)),
+        "truncated_" if !is_float => Some(("truncated_to_i32", "i32", to)),
+        _ => None,
+    }
 }
 
 impl Docs {
@@ -249,6 +272,21 @@ impl Docs {
         best
     }
 
+    /// The line for a conversion that the reference does not list itself.
+    fn conversion_line(&self, name: &str) -> Option<String> {
+        let char_line = match name {
+            "to_char" => Some(("to_char(self) -> char", "from a `u8`")),
+            "try_to_char" => Some(("try_to_char(self) -> Option[char]", "from a `u32`; `None` if there is no such character")),
+            _ => None,
+        };
+        if let Some((sig, note)) = char_line {
+            return Some(with_note(&format!("numbers: {sig}"), note) + "See `ksc doc numbers`.\n");
+        }
+        let (listed, from, to) = conversion(name).filter(|(listed, ..)| *listed != name)?;
+        let (sig, note) = self.of_type("i64").flat_map(|e| &e.lines).find(|(sig, _)| name_of(sig) == listed)?;
+        Some(with_note(&format!("numbers: {}", sig.replace(from, to)), note) + "See `ksc doc numbers`.\n")
+    }
+
     /// Every name that `ksc doc` knows.
     fn names(&self) -> BTreeSet<&str> {
         let topics = self.topics.iter().flat_map(|t| t.also.iter().map(String::as_str).chain([t.name]));
@@ -333,6 +371,11 @@ fn look_up(docs: &Docs, arg: &str, printed: &mut Printed) -> Result<String, Stri
             return Err(unknown(docs, ty));
         };
         let found = docs.method(ty, method);
+        if found.is_empty() && docs.of_type(ty).any(|e| e.head == "built in: numbers")
+            && let Some(line) = docs.conversion_line(method)
+        {
+            return Ok(line);
+        }
         if found.is_empty() {
             let lines = docs.of_type(ty).flat_map(|e| &e.lines).filter(|(sig, _)| !sig.starts_with("is "));
             let known: Vec<&str> = lines.map(|(sig, _)| name_of(sig)).collect();
@@ -374,7 +417,7 @@ fn look_up(docs: &Docs, arg: &str, printed: &mut Printed) -> Result<String, Stri
     let is_exact = |ty: &str| docs.of_type(ty).next().is_some();
     let also = docs.topics.iter().find(|t| t.also.iter().any(|w| w == arg));
     if !is_exact(ty) {
-        let mut found = methods();
+        let mut found = methods() + &docs.conversion_line(arg).unwrap_or_default();
         if !found.is_empty() {
             printed.marks |= found.contains("[A]") || found.contains("[G]");
             if let Some(t) = also {
@@ -429,7 +472,20 @@ pub fn doc_cmd(args: &[String]) -> Result<(), String> {
     let mut printed = Printed::default();
     let mut errors = Vec::new();
     let mut found = Vec::new();
+    // `par for`, also in quotes, is `par-for`.
+    let is_topic = |name: &str| docs.topics.iter().any(|t| t.name == name || t.also.iter().any(|w| w == name));
+    let mut names: Vec<String> = Vec::new();
+    let mut can_join = false;
     for arg in args {
+        let arg = arg.trim().replace(' ', "-");
+        let joined = names.last().map(|last| format!("{last}-{arg}")).filter(|n| can_join && is_topic(n));
+        can_join = joined.is_none();
+        match joined {
+            Some(joined) => *names.last_mut().unwrap() = joined,
+            None => names.push(arg),
+        }
+    }
+    for arg in &names {
         match look_up(&docs, arg, &mut printed) {
             Ok(text) if !found.contains(&text) => found.push(text),
             Ok(_) => {}

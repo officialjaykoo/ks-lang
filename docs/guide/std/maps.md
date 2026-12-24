@@ -9,8 +9,8 @@ Map[K, V]  // values by key
     len(self) -> usize  // the number of keys
     is_empty(self) -> bool  // `len() == 0`
     capacity(self) -> usize  // slots; it grows before all are used
-    get(self, key: K) -> Option[lent V]  // the value of `key`
-    has_key(self, key: K) -> bool  // `key` is there
+    get(self, key: K) -> Option[lent V]  // the value of `key`; a `Str` works for a `String` key
+    has_key(self, key: K) -> bool  // `key` is there; takes a `Str` too
     insert(inout self, move key: K, move val: V) -> Option[V]  // [G] sets a value, returns the old one
     update(inout self, move key: K, move default: V, f: fn(V) -> V)  // [G] sets `f(old value)`, or `f(default)` for a new key
     remove(inout self, key: K) -> Option[V]  // takes the value out

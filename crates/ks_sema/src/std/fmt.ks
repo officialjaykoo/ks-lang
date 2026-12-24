@@ -671,6 +671,31 @@ impl[T: Eq + Ord, comptime N: usize] Ord for Array[T, N] {
         false
     }
 }
+impl[T: Eq] Eq for Slice[T] {
+    fn eq(self, rhs: Self) -> bool {
+        let n = self.len()
+        if n != rhs.len() {
+            return false
+        }
+        for i in 0..n {
+            if self[i] != rhs[i] {
+                return false
+            }
+        }
+        true
+    }
+}
+impl[T: Eq + Ord] Ord for Slice[T] {
+    fn lt(self, rhs: Self) -> bool {
+        let n = if self.len() < rhs.len() { self.len() } else { rhs.len() }
+        for i in 0..n {
+            if self[i] != rhs[i] {
+                return self[i] < rhs[i]
+            }
+        }
+        self.len() < rhs.len()
+    }
+}
 impl[T: Hash, comptime N: usize] Hash for Array[T, N] {
     fn hash(self) -> u64 {
         var h = 0xcbf29ce484222325u64

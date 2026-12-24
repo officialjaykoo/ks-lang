@@ -100,7 +100,7 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
     } else if msg.contains("duplicate ") {
         ("E0007", Some("rename one of the duplicate definitions".into()))
     } else if msg.contains("cannot mutate immutable") || msg.contains("cannot pass immutable") || msg.contains("cannot call mutating method") || msg.contains("cannot capture immutable") {
-        ("E0008", Some("declare the binding with `var` instead of `let`".into()))
+        ("E0008", Some("declare the binding with `var` instead of `let`; a parameter has to be `inout`".into()))
     } else if msg.contains("parameter is `inout`") {
         ("E0009", Some("prefix the argument with `&` at the call site".into()))
     } else if msg.contains("parameter is `move`") {

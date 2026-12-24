@@ -379,3 +379,71 @@ fn ksc_fix_makes_a_plain_string_an_f_string() {
     assert!(fixed.contains(r#"println(f"{x} set {{1, 2}} {{nope}} {x:>3}")"#), "{fixed}");
     assert_eq!(String::from_utf8_lossy(&run("run").stdout).trim_end(), "5 set {1, 2} {nope}   5");
 }
+
+#[test]
+fn text_of_the_wrong_type_has_a_hint_and_a_fix() {
+    let src = |body: &str| format!("type P {{ name: String }}\nfn f(s: Str) -> usize {{ s.byte_len() }}\n{body}\nfn main() {{}}\n");
+    for (i, (body, hint)) in [
+        ("fn a(t: String) -> usize { f(t) }", ".as_str()"),
+        ("fn a(t: String) -> bool { t == \"x\" }", ".as_str()"),
+        ("fn a(t: String) -> bool { \"x\" == t }", ".as_str()"),
+        ("fn a(p: P) -> Str { p.name }", ".as_str()"),
+        ("fn a(p: P) -> Str { return p.name }", ".as_str()"),
+        ("fn a() -> String { \"x\" }", ".to_string()"),
+        ("fn a(t: Str) { let s: String = t }", ".to_string()"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        rejects(&format!("text_{i}"), &src(body), "E0006", &format!("add `{hint}`"));
+    }
+}
+
+#[test]
+fn a_view_to_write_to_has_to_be_a_var() {
+    rejects("view_sort", "fn f(v: SliceMut[i64]) { v.sort() }\nfn main() {}\n", "E0008", "after `var w = v`");
+    rejects("list_push", "fn f(v: List[i64]) { v.push(1) }\nfn main() {}\n", "E0008", "a parameter has to be `inout`");
+    prints(
+        "view_var",
+        "fn f(v: SliceMut[i64]) {\n    var w = v\n    w.sort()\n}\nfn main() {\n    var xs = List[i64].filled(3, 5)\n    xs[checked 2] = 1\n    f(xs.as_slice_mut())\n    BlockingIo.new().println(f\"{xs}\".to_string().as_str())\n}\n",
+        "[1, 5, 5]",
+    );
+}
+
+#[test]
+fn a_reserved_word_is_no_name() {
+    rejects("sink", "fn main() { let sink = 3 }\n", "E0002", "`sink` is a reserved word");
+    rejects("task_group", "fn f(task_group: i64) {}\nfn main() {}\n", "E0002", "`task_group` is a reserved word");
+}
+
+#[test]
+fn slices_compare_and_copy() {
+    prints(
+        "slices",
+        r##"fn over(v: SliceMut[u8], xs: Slice[u8]) {
+    assert(v.len() == xs.len())
+    v.copy_from_slice(xs)
+}
+fn main() {
+    let io = BlockingIo.new()
+    let a = "ab".as_bytes()
+    let abc = "abc".as_bytes()
+    io.println(f"{a == abc[..2]} {a == abc} {a != abc} {a < abc} {abc < a} {abc[1..] > a} {a <= a}")
+    var xs = List[u8].filled(4, 0u8)
+    over(xs.as_slice_mut()[1..3], a)
+    io.println(f"{xs}".to_string().as_str())
+}
+"##,
+        "true false true true false true true\n[0, 97, 98, 0]",
+    );
+    rejects("slices_len", "fn f(v: SliceMut[u8], xs: Slice[u8]) { v.copy_from_slice(xs) }\nfn main() {}\n", "E0046", "cannot prove");
+    rejects("slices_mut", "fn f(a: SliceMut[u8], b: SliceMut[u8]) -> bool { a == b }\nfn main() {}\n", "E0", "is not implemented for `SliceMut[u8]`");
+}
+
+#[test]
+fn count_ones_is_one_instruction() {
+    let src = "fn main() {\n    let io = BlockingIo.new()\n    for x in [0u64, 7u64, 1u64 << 63u64, 0xffffffffffffffffu64][..] { io.println(f\"{x.count_ones()}\") }\n    let n = io.read_all_bytes().unwrap().len().to_u64()\n    io.println(f\"{n.count_ones()}\")\n}\n";
+    prints("ones", src, "0\n3\n1\n64\n0");
+    let (ok, text, ir) = ksc("ones_ir", &["build", "--emit-llvm"], src);
+    assert!(ok && ir.contains("@llvm.ctpop.i64"), "{text}");
+}
