@@ -167,7 +167,7 @@ impl Docs {
     }
 
     fn index(&self) -> String {
-        let mut out = String::from("ksc doc <name>...  shows a topic, a type, `Type.method`, a function or a method\n\nTopics:\n");
+        let mut out = String::from("ksc doc <name>...  shows a topic, a type, `Type.method`, a function or a method\nRead `ksc doc start` first.\n\nTopics:\n");
         for t in &self.topics {
             out += &format!("  {:<14} {}\n", t.name, t.summary);
         }

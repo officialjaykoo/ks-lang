@@ -320,8 +320,9 @@ fn check_modules_inner(
 ) -> Result<HirModule, Failure> {
     let t_sema = timings.as_ref().map(|_| std::time::Instant::now());
     let prelude_src = prelude::prelude_source();
-    let prelude_mod = ks_syntax::parse(&prelude_src)
+    let mut prelude_mod = ks_syntax::parse(&prelude_src)
         .expect("internal error: failed to parse builtin prelude");
+    prelude_mod.items.extend(crate::derive::tuple_impls());
     let stubs = std::cell::OnceCell::new();
     let mut mono = MonoContext::new();
 

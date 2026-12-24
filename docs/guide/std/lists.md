@@ -62,6 +62,8 @@ built in: Array[T, N]  // a fixed number of elements
     filled(val: T) -> Array[T, N]  // `let a: Array[i64, 8] = Array.filled(0)`
     len(self) -> usize  // `N`; `a[..]` is a `Slice` with its other methods
     is_empty(self) -> bool  // `N == 0`
+Array[T, N]
+    is Copyable, Eq, Ord, Hash, Show, Debug
 built in: List[T], SliceMut[T] and Array[T, N] in `par for`
     chunks_mut(inout self, size: usize)  // in `par for`: parts of `size` elements, one for each iteration
     split_at_offsets_mut(inout self, offsets: Slice[usize])  // in `par for`: parts `offsets[i]..offsets[i + 1]`

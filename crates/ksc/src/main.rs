@@ -27,7 +27,7 @@ usage:
   ksc check <file.ks> [-L <dir>] [--emit-mir] [--unproven[=all]] [--error-format=human|json]                                                                   parse and type-check a .ks file (optionally dump verified MIR, or list the accesses that need a runtime check)
   ksc fix <file.ks> [--dry-run] [--maybe-incorrect] [--error-format=human|json]                                                                                apply machine-applicable diagnostic fixes
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
-  ksc doc [<name>...]                                                 look up a topic, a type, `Type.method`, a function or a method; without a name, list them
+  ksc doc [<name>...]                                                 look up a topic, a type, `Type.method`, a function or a method; without a name, list them. `ksc doc start` is what to read first
   ksc version                                                         print ksc and LLVM versions
   ksc smoke -o <exe> [--emit-llvm]                                    build the toolchain smoke program
   ksc help                                                            show this text

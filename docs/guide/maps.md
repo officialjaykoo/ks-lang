@@ -2,7 +2,7 @@
 
 `Map` and `Set`: look up by key; count things.
 
-Keys are `Hash + Eq`: numbers, strings, and types with `@derive(Eq, Hash)`. There is no `map[key]`. Methods: [`Map`](std/maps.md), [`Set`](std/maps.md).
+Keys are `Hash + Eq`: numbers, strings, tuples and arrays of these, and types with `@derive(Eq, Hash)`. Floats are not. There is no `map[key]`. Methods: [`Map`](std/maps.md), [`Set`](std/maps.md).
 
 ```ks
 @test

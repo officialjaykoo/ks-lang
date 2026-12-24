@@ -648,3 +648,70 @@ impl[T: Debug] Debug for Set[T] {
         buf.push('}')
     }
 }
+
+// `Array[T, N]`. The impls for tuples are made by the compiler, in `derive.rs`.
+
+impl[T: Eq, comptime N: usize] Eq for Array[T, N] {
+    fn eq(self, rhs: Self) -> bool {
+        for i in 0..N {
+            if self[i] != rhs[i] {
+                return false
+            }
+        }
+        true
+    }
+}
+impl[T: Eq + Ord, comptime N: usize] Ord for Array[T, N] {
+    fn lt(self, rhs: Self) -> bool {
+        for i in 0..N {
+            if self[i] != rhs[i] {
+                return self[i] < rhs[i]
+            }
+        }
+        false
+    }
+}
+impl[T: Hash, comptime N: usize] Hash for Array[T, N] {
+    fn hash(self) -> u64 {
+        var h = 0xcbf29ce484222325u64
+        for i in 0..N {
+            h = __hash_combine(h, self[i].hash())
+        }
+        h
+    }
+}
+impl[T: Copyable, comptime N: usize] Copyable for Array[T, N] {
+    fn copy(self) -> Self {
+        // The bytes first, so that there is an array to write the copies to; the old bytes are not dropped.
+        var out = __ptr_read[Array[T, N]](__slice_raw_ptr[T](self[..]).cast[Array[T, N]](), 0usize)
+        let p = ptr_of(&out).cast[T]()
+        for i in 0..N {
+            __ptr_write[T](p, i, self[i].copy())
+        }
+        out
+    }
+}
+impl[T: Show, comptime N: usize] Show for Array[T, N] {
+    fn show(self, inout buf: String) {
+        buf.push('[')
+        for i in 0..N {
+            if i > 0usize {
+                buf.push_str(", ")
+            }
+            self[i].show(&buf)
+        }
+        buf.push(']')
+    }
+}
+impl[T: Debug, comptime N: usize] Debug for Array[T, N] {
+    fn debug(self, inout buf: String) {
+        buf.push('[')
+        for i in 0..N {
+            if i > 0usize {
+                buf.push_str(", ")
+            }
+            self[i].debug(&buf)
+        }
+        buf.push(']')
+    }
+}

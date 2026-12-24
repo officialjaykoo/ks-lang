@@ -154,6 +154,34 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0057", "Placeholder in a plain string"),
 ];
 
+/// What to read about an error, as `ksc doc TOPIC`. Only where the rule behind it needs more than the message
+/// and its hint.
+pub const ERROR_TOPICS: &[(&str, &str)] = &[
+    ("E0002", "start"),
+    ("E0011", "parameters"),
+    ("E0019", "errors"),
+    ("E0020", "modules"),
+    ("E0023", "drop"),
+    ("E0026", "closures"),
+    ("E0027", "formatting"),
+    ("E0029", "comptime"),
+    ("E0031", "unsafe"),
+    ("E0032", "c-calls"),
+    ("E0033", "threads"),
+    ("E0034", "par-for"),
+    ("E0035", "regions"),
+    ("E0036", "vector-for"),
+    ("E0039", "habits"),
+    ("E0046", "proofs"),
+    ("E0047", "proofs"),
+    ("E0048", "proofs"),
+];
+
+/// The topic of `ksc doc` that helps with this error.
+pub fn error_topic(code: &str) -> Option<&'static str> {
+    ERROR_TOPICS.iter().find(|(c, _)| *c == code).map(|(_, topic)| *topic)
+}
+
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {
     let normalized = code.trim().to_ascii_uppercase();
     ERROR_CATALOG.iter().find(|e| e.code == normalized)

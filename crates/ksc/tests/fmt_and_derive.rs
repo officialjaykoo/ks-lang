@@ -406,3 +406,63 @@ fn fstring_errors_point_into_the_placeholder() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Tuples and arrays have the traits that all their parts have, and use them without an allocation.
+#[test]
+fn ksc_test_tuples_and_arrays_as_keys() {
+    let tmp = std::env::temp_dir().join(format!("ks_tuple_traits_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ok = tmp.join("ok.ks");
+    std::fs::write(
+        &ok,
+        r#"
+@test
+fn keys() {
+    var m = Map[(i64, String), i64].new()
+    let _ = m.insert((1, "a".to_string()), 2)
+    let _ = m.insert((1, "b".to_string()), 3)
+    assert(m.len() == 2)
+    let k = (1, "b".to_string())
+    let n = alloc_count()
+    assert(m.get(k).unwrap() == 3)
+    assert(m.has_key(k) && k == k.copy())
+    assert(alloc_count() == n + 1)
+    var s = Set[(i64, i64)].new()
+    assert(s.insert((1, 2)) && s.insert((2, 1)) && !s.insert((1, 2)))
+    var a = Set[Array[u8, 3]].new()
+    assert(a.insert([1, 2, 3]) && !a.insert([1, 2, 3]))
+    var xs: List[(i64, String)] = List.new()
+    xs.push((2, "x".to_string()))
+    xs.push((1, "z".to_string()))
+    xs.push((1, "y".to_string()))
+    xs.sort()
+    assert(f"{xs:?}".to_string().as_str() == "[(1, \"y\"), (1, \"z\"), (2, \"x\")]")
+    let names: Array[String, 2] = ["p".to_string(), "q".to_string()]
+    var two = names.copy()
+    two[0].push('!')
+    assert(names < two && names != two && f"{two}".to_string().as_str() == "[p!, q]")
+    var ys = List[(i64, i64)].new()
+    ys.push((3, 1))
+    ys.push((1, 9))
+    ys.push((1, 2))
+    ys.sort_unstable()
+    assert(ys[checked 0] == (1, 2) && ys[checked 2] == (3, 1))
+    let one = (5,)
+    assert(f"{one}".to_string().as_str() == "(5,)")
+    let nested = ((1, 2), [3, 4])
+    assert(nested == nested && nested.hash() == nested.copy().hash())
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["test", ok.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+
+    // Floats have no `Hash`.
+    let bad = tmp.join("bad.ks");
+    std::fs::write(&bad, "fn main() {\n    let m = Map[(i64, f64), i64].new()\n    assert(m.is_empty())\n}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["check", bad.to_str().unwrap()]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("E0015") && err.contains("Hash"), "{err}");
+    let _ = std::fs::remove_dir_all(&tmp);
+}

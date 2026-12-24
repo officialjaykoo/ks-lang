@@ -629,7 +629,7 @@ pub(super) fn seed_concrete_roots<'a>(
                         Some(ty) => ty,
                         None => continue,
                     },
-                    TargetKey::Slice | TargetKey::SliceMut => continue,
+                    TargetKey::Slice | TargetKey::SliceMut | TargetKey::Tuple(_) | TargetKey::Array => continue,
                 };
                 if let Some(tname) = &imp.trait_name {
                     let tkey = mono.resolve_trait_target(

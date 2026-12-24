@@ -110,14 +110,14 @@ fn e_str(s: &str, span: Span) -> Expr {
     }
 }
 
+/// `base.field`; the fields of a tuple are numbers.
 fn e_field(base: Expr, field: &str, span: Span) -> Expr {
-    Expr {
-        kind: ExprKind::Field {
-            base: Box::new(base),
-            field: field.to_string(),
-        },
-        span,
-    }
+    let base = Box::new(base);
+    let kind = match field.parse() {
+        Ok(index) => ExprKind::TupleIndex { base, index },
+        Err(_) => ExprKind::Field { base, field: field.to_string() },
+    };
+    Expr { kind, span }
 }
 
 fn e_bin(op: BinOp, lhs: Expr, rhs: Expr, span: Span) -> Expr {
@@ -291,6 +291,34 @@ fn derive_for_struct(tdef: &TypeDef, trait_name: &str, span: Span) -> Item {
     wrap_impl(impl_gens, trait_name, &tdef.name, target_args, method, span)
 }
 
+/// Tuples with more parts than this have no `Eq`, `Ord` and `Hash`, and only `Copy` ones can be copied.
+pub(crate) const MAX_TUPLE: usize = 12;
+
+/// The impls for tuples, as `@derive` writes them for a type with the fields `0`, `1` and so on.
+pub(crate) fn tuple_impls() -> Vec<Item> {
+    let span = Span::new(0, 0);
+    let mut out = Vec::new();
+    for n in 1..=MAX_TUPLE {
+        let part = |i: usize| format!("T{i}");
+        let generic = |i| GenericParam {
+            is_comptime: false,
+            name: part(i),
+            const_ty: None,
+            bounds: Vec::new(),
+            assoc: Vec::new(),
+            span,
+        };
+        let tdef = TypeDef {
+            name: format!("({n})"),
+            generics: (0..n).map(generic).collect(),
+            fields: (0..n).map(|i| FieldDef { name: i.to_string(), ty: ty_named(&part(i), span), span }).collect(),
+            span,
+        };
+        out.extend(SUPPORTED_DERIVES.iter().map(|t| derive_for_struct(&tdef, t, span)));
+    }
+    out
+}
+
 fn derive_struct_eq(tdef: &TypeDef, span: Span) -> FnDef {
     let tail = if tdef.fields.is_empty() {
         e_bool(true, span)
@@ -411,7 +439,16 @@ fn derive_struct_hash(tdef: &TypeDef, span: Span) -> FnDef {
 
 fn derive_struct_fmt(tdef: &TypeDef, debug: bool, span: Span) -> FnDef {
     let mut stmts = Vec::new();
-    if tdef.fields.is_empty() {
+    if tdef.name.starts_with('(') {
+        stmts.push(stmt_push_str("(", span));
+        for (i, f) in tdef.fields.iter().enumerate() {
+            if i > 0 {
+                stmts.push(stmt_push_str(", ", span));
+            }
+            stmts.push(stmt_fmt_call(e_field(e_ident("self", span), &f.name, span), debug, span));
+        }
+        stmts.push(stmt_push_str(if tdef.fields.len() == 1 { ",)" } else { ")" }, span));
+    } else if tdef.fields.is_empty() {
         stmts.push(stmt_push_str(&tdef.name, span));
     } else if debug {
         stmts.push(stmt_push_str(&format!("{} {{ ", tdef.name), span));
@@ -464,7 +501,7 @@ fn derive_struct_fmt(tdef: &TypeDef, debug: bool, span: Span) -> FnDef {
 }
 
 fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
-    let fields = tdef
+    let fields: Vec<FieldInit> = tdef
         .fields
         .iter()
         .map(|f| FieldInit {
@@ -478,14 +515,12 @@ fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
             span,
         })
         .collect();
-    let tail = Expr {
-        kind: ExprKind::StructLit {
-            name: tdef.name.clone(),
-            type_args: Vec::new(),
-            fields,
-        },
-        span,
+    let kind = if tdef.name.starts_with('(') {
+        ExprKind::TupleLit(fields.into_iter().map(|f| f.value).collect())
+    } else {
+        ExprKind::StructLit { name: tdef.name.clone(), type_args: Vec::new(), fields }
     };
+    let tail = Expr { kind, span };
     FnDef {
         is_unsafe: false,
         is_relaxed: false,

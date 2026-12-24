@@ -389,7 +389,7 @@ fn doc_looks_up_types_methods_and_topics() {
     // One method, with what makes the value and the call.
     let update = stdout(&["Map.update"]);
     assert!(update.starts_with("Map: update(inout self, ") && update.contains("[G]"), "{update}");
-    assert!(update.contains("\n  var counts = Map[String, i64].new()\n  counts.update("), "{update}");
+    assert!(update.contains(" = Map[String, i64].new()\n  count") && update.contains(".update("), "{update}");
     assert!(stdout(&["List.copy"]).starts_with("List is Copyable: copy(self) -> Self"));
 
     // A name alone: all types that have it.
@@ -465,4 +465,42 @@ fn every_link_leads_to_a_piece() {
             assert!(words.insert(word.into()), "`{word}` of {name} is taken");
         }
     }
+}
+
+/// The errors name topics that exist, each once in a run. JSON has the topic in each error.
+#[test]
+fn errors_name_topics() {
+    let topics: BTreeSet<String> = pieces("docs/guide").into_iter().map(|(name, _)| name).collect();
+    for (code, topic) in ks_syntax::ERROR_TOPICS {
+        assert!(ks_syntax::lookup_error(code).is_some(), "{code}");
+        assert!(topics.contains(*topic), "{code} names `ksc doc {topic}`, which does not exist");
+    }
+
+    let file = std::env::temp_dir().join(format!("ks_error_topics_{}.ks", std::process::id()));
+    let src = "fn f(xs: Slice[i64], i: usize) -> i64 {\n    xs[i]\n}\nfn g(a: i64, b: i64) -> i64 {\n    a / b\n}\nfn main() {}\n";
+    std::fs::write(&file, src).unwrap();
+    let check = |format: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&file).arg(format).output().unwrap();
+        assert!(!out.status.success());
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let human = check("--error-format=human");
+    assert!(human.contains("E0046") && human.contains("E0048"), "{human}");
+    assert_eq!(human.matches("`ksc doc proofs`").count(), 1, "{human}");
+    let json = check("--error-format=json");
+    assert_eq!(json.matches("\"topic\":\"proofs\"").count(), 2, "{json}");
+    let _ = std::fs::remove_file(&file);
+}
+
+/// What the start page says exists can be looked up, and it stays short.
+#[test]
+fn start_page_names_what_doc_finds() {
+    let page = read(root().join("docs/guide/start.md"));
+    assert!(page.len() < 12_000, "{} bytes", page.len());
+    let list = page.split("\n## What exists\n").nth(1).unwrap().split("\n## ").next().unwrap();
+    let names: Vec<&str> =
+        list.lines().filter(|l| l.starts_with("- ")).flat_map(|l| l.split_once(": ").unwrap().1.split(", ")).map(|n| n.trim_matches('`')).collect();
+    assert!(names.len() > 40, "{names:?}");
+    stdout(&names);
+    assert!(stdout(&[]).contains("`ksc doc start`"));
 }

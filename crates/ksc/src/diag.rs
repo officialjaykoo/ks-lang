@@ -65,6 +65,7 @@ pub(crate) fn format_diagnostic_json(
         Some(h) => out.push_str(&format!(",\"hint\":{}", json_escape(h))),
         None => out.push_str(",\"hint\":null"),
     }
+    out.push_str(&format!(",\"topic\":{}", ks_syntax::error_topic(code).map_or("null".into(), json_escape)));
     out.push_str(&format!(",\"file\":{}", json_escape(path)));
     match (src, span) {
         (Some(s), Some(sp)) => out.push_str(&format!(",\"span\":{}", format_span_json(s, sp))),
@@ -113,13 +114,14 @@ fn byte_to_char_offset(src: &str, offset: usize) -> usize {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_diagnostic(
+fn emit_diagnostic(
     error_format: ErrorFormat,
     path: &str,
     src: &str,
     code: &str,
     message: &str,
     hint: Option<&str>,
+    topic: Option<&str>,
     span: ks_syntax::Span,
     fixes: &[ks_syntax::Fix],
 ) {
@@ -150,6 +152,9 @@ pub(crate) fn emit_diagnostic(
         );
     if let Some(h) = hint {
         builder = builder.with_help(h);
+    }
+    if let Some(t) = topic {
+        builder = builder.with_note(format!("read `ksc doc {t}`"));
     }
     let _ = builder.finish().eprint((path, Source::from(src)));
 }
@@ -240,9 +245,14 @@ pub(crate) fn emit_all<'a>(error_format: ErrorFormat, all: impl ExactSizeIterato
     let shown = if is_json { all.len() } else { MAX_SHOWN };
     let rest = all.len().saturating_sub(shown);
     let mut without_place = Vec::new();
+    // A topic is named once.
+    let mut named = std::collections::BTreeSet::new();
     for d in all.take(shown) {
         match (d.src, d.span) {
-            (Some(src), Some(span)) => emit_diagnostic(error_format, d.path, src, d.code, d.message, d.hint, span, d.fixes),
+            (Some(src), Some(span)) => {
+                let topic = ks_syntax::error_topic(d.code).filter(|t| named.insert(*t));
+                emit_diagnostic(error_format, d.path, src, d.code, d.message, d.hint, topic, span, d.fixes)
+            }
             _ if is_json => {
                 eprintln!("{}", format_diagnostic_json(d.path, None, d.code, d.message, d.hint, None, d.fixes));
             }

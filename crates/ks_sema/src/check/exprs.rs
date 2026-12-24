@@ -1153,7 +1153,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         // User-defined types (and fat-pointer `Str`) dispatch through prelude operator traits.
-        if matches!(l.ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Str) {
+        if matches!(l.ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Str | Ty::Tuple(_) | Ty::Array { .. }) {
             if let Some((op_trait, method_name, swap, negate)) = binop_operator_trait(op) {
                 let trait_key = self.mono.lang_key(op_trait);
                 let trait_name = op_trait.text();

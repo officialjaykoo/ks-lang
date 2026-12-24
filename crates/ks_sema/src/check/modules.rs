@@ -21,6 +21,9 @@ pub(super) enum TargetKey {
     Primitive(&'static str),
     Slice,
     SliceMut,
+    /// With this number of parts.
+    Tuple(usize),
+    Array,
 }
 
 impl TargetKey {
@@ -39,6 +42,8 @@ impl TargetKey {
             }
             Ty::Slice(_) => Some(TargetKey::Slice),
             Ty::SliceMut(_) => Some(TargetKey::SliceMut),
+            Ty::Tuple(ts) => Some(TargetKey::Tuple(ts.len())),
+            Ty::Array { .. } => Some(TargetKey::Array),
             _ => None,
         }
     }
@@ -49,13 +54,15 @@ impl TargetKey {
             TargetKey::Primitive(p) => p,
             TargetKey::Slice => "Slice",
             TargetKey::SliceMut => "SliceMut",
+            TargetKey::Tuple(_) => "tuple",
+            TargetKey::Array => "Array",
         }
     }
 
     pub(super) fn is_foreign_to_package(&self) -> bool {
         match self {
             TargetKey::Named(m, _) => *m == PRELUDE_MOD,
-            TargetKey::Primitive(_) | TargetKey::Slice | TargetKey::SliceMut => true,
+            TargetKey::Primitive(_) | TargetKey::Slice | TargetKey::SliceMut | TargetKey::Tuple(_) | TargetKey::Array => true,
         }
     }
 }
@@ -300,6 +307,15 @@ impl<'a> MonoContext<'a> {
             }
             if let Some(p) = Ty::from_primitive_name(name).and_then(|t| t.primitive_name()) {
                 return Ok(TargetKey::Primitive(p));
+            }
+        }
+        if from_mod == PRELUDE_MOD {
+            if name == "Array" {
+                return Ok(TargetKey::Array);
+            }
+            // From `derive::tuple_impls`.
+            if let Some(n) = name.strip_prefix('(').and_then(|n| n.strip_suffix(')')) {
+                return Ok(TargetKey::Tuple(n.parse().expect("the number of parts")));
             }
         }
         match self.resolve_type_target(from_mod, qualifier, name, span)? {

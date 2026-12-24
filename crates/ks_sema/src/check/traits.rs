@@ -848,6 +848,11 @@ impl<'a> MonoContext<'a> {
             Ty::Struct(id) => self.struct_origin[*id].2.clone(),
             Ty::Enum(id) => self.enum_origin[*id].2.clone(),
             Ty::Slice(elem) | Ty::SliceMut(elem) => vec![(**elem).clone()],
+            Ty::Tuple(parts) => parts.clone(),
+            Ty::Array { elem, len } => {
+                let len = crate::comptime::ComptimeVal::UInt { val: *len as u128, ty: Ty::Usize };
+                vec![(**elem).clone(), Ty::Comptime(Box::new(len))]
+            }
             _ => Vec::new(),
         }
     }

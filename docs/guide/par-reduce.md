@@ -2,7 +2,7 @@
 
 `par for ... reduce(+: 0)`: one value from all steps.
 
-The operator is `+`, `*`, `min`, `max` or a `fn(T, T) -> T`, and `T` is `Copy`. The start value counts once.
+The operator is `+`, `*`, `min`, `max` or a `fn(T, T) -> T`, and `T` is `Copy`: also a tuple, as for the best value with its index. The start value counts once.
 
 The steps are grouped differently in each run, so the operator must be associative. Sums of floats are not quite: their last digits can differ between runs.
 

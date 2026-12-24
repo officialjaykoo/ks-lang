@@ -973,6 +973,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             let recv_ty = self.peek_expr_type(base)?;
             let copyable_key = self.mono.lang_key(LangItem::Copyable);
+            if matches!(recv_ty, Ty::Tuple(_) | Ty::Array { .. }) && self.mono.ty_is_copy(&recv_ty) {
+                return self.check_expr(base, expected);
+            }
             if let Some((fid, true)) = self.mono.instantiate_trait_method(
                 &copyable_key,
                 &recv_ty,
@@ -1102,7 +1105,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         {
             return self.check_print_format(base, &recv_ty, method, parts, span);
         }
-        if matches!(recv_ty, Ty::Tuple(_)) && matches!(method, "show" | "debug") {
+        // Other tuples have an `impl`, which also takes a place that can be evaluated only once.
+        if let Ty::Tuple(parts) = &recv_ty
+            && matches!(method, "show" | "debug")
+            && (parts.len() > crate::derive::MAX_TUPLE || self.mono.holds_lent(&recv_ty))
+        {
             return self.check_tuple_fmt_method(base, method == "debug", args, span);
         }
         if let Ty::Struct(sid) = recv_ty

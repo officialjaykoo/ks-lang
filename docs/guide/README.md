@@ -3,6 +3,7 @@
 Each file is one topic and can be read alone. `ksc` has all of them built in:
 
 ```text
+ksc doc start              # what to read first
 ksc doc                    # list the topics and types
 ksc doc proofs stdin       # show topics
 ksc doc List Map.update    # show a type, or one method

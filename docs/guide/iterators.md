@@ -6,6 +6,7 @@
 - An iterator over something it does not own (`xs.iter()`, `s.lines()`) cannot be stored in a `type` or returned.
 - Elements that own memory are lent, never copied: `xs.iter()` of a `List[String]` shows each `String` to the closure. `collect()` needs its own elements: `.map(fn(x) => x.copy())`.
 - `xs.into_iter()` gives the elements away.
+- Without a loop: `var parts = line.split(" ")`, then `parts.next()` is an `Option`.
 
 All methods: [`Iter`](std/iterators.md).
 
@@ -58,4 +59,4 @@ fn test_lent_elements() {
 }
 ```
 
-<!-- also: iterator, iter, for-in, yield, lent -->
+<!-- also: Split, Lines, Chars, next, iterator, iter, for-in, yield, lent -->
