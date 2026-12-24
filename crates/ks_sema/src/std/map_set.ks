@@ -568,3 +568,78 @@ impl[T: Hash + Eq + Copyable] Copyable for Set[T] {
         Set[T](inner: self.inner.copy())
     }
 }
+
+// An integer key with `hash_unseeded_u64` as its hash. One multiplication and a rotation, as in
+// rustc-hash, was no faster, and keys that differ in their high bits only made misses 5 times slower.
+pub type TrustedKey[K] {
+    key: K,
+}
+
+impl[K] TrustedKey[K] {
+    pub fn new(move key: K) -> TrustedKey[K] {
+        TrustedKey[K](key: key)
+    }
+
+    pub fn get(self) -> K {
+        self.key
+    }
+}
+
+impl[K: __IntKey] Hash for TrustedKey[K] {
+    fn hash(self) -> u64 {
+        hash_unseeded_u64(self.key.bits())
+    }
+}
+
+impl[K: Eq] Eq for TrustedKey[K] {
+    fn eq(self, rhs: TrustedKey[K]) -> bool {
+        self.key == rhs.key
+    }
+}
+
+impl[K: Show] Show for TrustedKey[K] {
+    fn show(self, inout buf: String) {
+        self.key.show(&buf)
+    }
+}
+
+impl[K: Debug] Debug for TrustedKey[K] {
+    fn debug(self, inout buf: String) {
+        self.key.debug(&buf)
+    }
+}
+
+trait __IntKey {
+    fn bits(self) -> u64
+}
+
+impl __IntKey for i8 {
+    fn bits(self) -> u64 { self.wrapping_to_u64() }
+}
+impl __IntKey for i16 {
+    fn bits(self) -> u64 { self.wrapping_to_u64() }
+}
+impl __IntKey for i32 {
+    fn bits(self) -> u64 { self.wrapping_to_u64() }
+}
+impl __IntKey for i64 {
+    fn bits(self) -> u64 { self.wrapping_to_u64() }
+}
+impl __IntKey for isize {
+    fn bits(self) -> u64 { self.wrapping_to_u64() }
+}
+impl __IntKey for u8 {
+    fn bits(self) -> u64 { self.to_u64() }
+}
+impl __IntKey for u16 {
+    fn bits(self) -> u64 { self.to_u64() }
+}
+impl __IntKey for u32 {
+    fn bits(self) -> u64 { self.to_u64() }
+}
+impl __IntKey for u64 {
+    fn bits(self) -> u64 { self }
+}
+impl __IntKey for usize {
+    fn bits(self) -> u64 { self.to_u64() }
+}

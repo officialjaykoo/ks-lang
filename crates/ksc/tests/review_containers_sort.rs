@@ -358,3 +358,61 @@ fn main() {
 "#;
     run_ok("set_strings", src, &["--count-allocs"]);
 }
+
+#[test]
+fn trusted_keys_of_each_integer_type_and_pattern() {
+    let types = ["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"];
+    let small: String = types
+        .iter()
+        .map(|t| {
+            format!(
+                "    var s_{t} = Set[TrustedKey[{t}]].new()\n    for i in 0{t}..100{t} {{ assert(s_{t}.insert(TrustedKey.new(i))) }}\n    \
+                 assert(!s_{t}.insert(TrustedKey.new(99{t})) && !s_{t}.contains(TrustedKey.new(100{t})) && s_{t}.len() == 100usize)\n"
+            )
+        })
+        .collect();
+    let src = r#"
+fn key(pattern: usize, i: u64) -> u64 {
+    match pattern {
+        0usize => i,
+        1usize => i.shl(12u64),
+        2usize => i.shl(44u64),
+        _ => 0x7FF612340000u64 + i.shl(4u64),
+    }
+}
+
+fn main() {
+SMALL
+    for p in 0usize..4usize {
+        var m = Map[TrustedKey[u64], u64].new()
+        for i in 0u64..3000u64 {
+            m.update(TrustedKey.new(key(p, i)), i, fn(v: u64) -> u64 => v)
+        }
+        for i in 0u64..1000u64 {
+            assert(m.remove(TrustedKey.new(key(p, i))).unwrap_or(1u64) == i)
+        }
+        assert(m.len() == 2000usize && m.copy().len() == 2000usize)
+        for i in 0u64..4000u64 {
+            assert(m.has_key(TrustedKey.new(key(p, i))) == (i >= 1000u64 && i < 3000u64))
+        }
+        for (k, v) in m.iter() {
+            assert(k.get() == key(p, v))
+        }
+    }
+    let k = TrustedKey.new(-5i64)
+    assert(f"{k} {k:?}".to_string().as_str() == "-5 -5")
+}
+"#
+    .replace("SMALL", &small);
+    run_ok("trusted_keys", &src, &[]);
+}
+
+#[test]
+fn trusted_key_is_for_integers_only() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let file = dir.join("trusted_string.ks");
+    std::fs::write(&file, "fn main() {\n    let m = Map[TrustedKey[String], u32].new()\n    assert(m.is_empty())\n}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&file).output().expect("run ksc check");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success() && err.contains("E0015") && err.contains("`Hash`"), "{err}");
+}

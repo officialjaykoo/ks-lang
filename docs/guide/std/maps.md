@@ -2,6 +2,8 @@
 
 The keys of a `Map` and the elements of a `Set` are `Hash + Eq`. The order in them is not fixed. With `String` keys, `get`, `has_key`, `remove` and `contains` also take a `Str`.
 
+The hash of a key has a seed that changes with every run, so nobody can prepare keys that all fall into the same slots. With integer keys that your own program makes, `Map[TrustedKey[u64], V]` and `Set[TrustedKey[u64]]` leave the seed out; a lookup then takes about 2 to 7 % less time. Do not use it for keys from outside (a request, a file, a user): someone who picks the keys can make each operation as slow as a search through the whole map.
+
 ```text
 Map[K, V]  // values by key
     new() -> Map[K, V]  // empty
@@ -39,6 +41,10 @@ Set[T]  // values without order, each once
     iter(self) -> SetIter[T]  // gives `lent T`
     into_iter(move self) -> SetIntoIter[T]  // gives `T`
     is Copyable, Show, Debug
+TrustedKey[K]  // an integer as a key without the seed: faster, but never for keys from outside
+    new(move key: K) -> TrustedKey[K]  // `m.get(TrustedKey.new(7u64))`
+    get(self) -> K  // the integer
+    is Eq, Hash, Show, Debug
 Deque[T]  // a list with two ends
     new() -> Deque[T]  // empty
     with_capacity(cap: usize) -> Deque[T]  // [A] room for that many
