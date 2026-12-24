@@ -42,6 +42,7 @@ try {
         "nbody"                 = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt"; ParallelMode = "none"; HasBest = $true; KsDir = "nbody"; RustPkg = "nbody-rust-safe"; RustMain = "nbody\rust_safe\src\main.rs" }
         "nbody-simd"            = @{ BenchArg = "50000000"; CheckArg = "1000"; Expected = "bench\nbody\expected.txt"; ParallelMode = "none"; HasBest = $true; KsDir = "nbody"; KsFile = "nbody\ks\nbody-simd.ks"; RustPkg = "nbody-rust-safe"; RustMain = "nbody\rust_safe\src\main.rs" }
         "spectral-norm"         = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt"; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "spectral-norm"; RustPkg = "spectral-norm-rust-safe"; RustMain = "spectral-norm\rust_safe\src\main.rs" }
+        "spectral-norm-simd"    = @{ BenchArg = "5500"; CheckArg = "100"; Expected = "bench\spectral-norm\expected.txt"; ParallelMode = "arg"; HasBest = $true; AssertWorkers = $true; KsDir = "spectral-norm"; KsFile = "spectral-norm\ks\spectral-norm-simd.ks"; BestPkg = "spectral-norm-simd-rust-best"; RustPkg = "spectral-norm-rust-safe"; RustMain = "spectral-norm\rust_safe\src\main.rs" }
         "fannkuch-redux"        = @{ BenchArg = "11"; CheckArg = "7"; Expected = "bench\fannkuch-redux\expected.txt"; ParallelMode = "env"; HasBest = $true; KsDir = "fannkuch-redux"; RustPkg = "fannkuch-redux-rust-safe"; RustMain = "fannkuch-redux\rust_safe\src\main.rs" }
         "fannkuch-simd"         = @{ BenchArg = "11"; CheckArg = "7"; Expected = "bench\fannkuch-redux\expected.txt"; ParallelMode = "env"; HasBest = $true; KsDir = "fannkuch-redux"; KsFile = "fannkuch-redux\ks\fannkuch-simd.ks"; RustPkg = "fannkuch-redux-rust-safe"; RustMain = "fannkuch-redux\rust_safe\src\main.rs" }
         "k-nucleotide"          = @{ BenchArg = "bench/k-nucleotide/input_25m.fasta"; CheckArg = "bench/k-nucleotide/input_25k.fasta"; Expected = $null; ParallelMode = "none"; HasBest = $false; KsDir = "k-nucleotide"; RustPkg = "k-nucleotide-rust-safe"; RustMain = "k-nucleotide\rust_safe\src\main.rs" }
@@ -251,7 +252,8 @@ try {
         $s = $specs[$name]
         $ksDir = $s.KsDir
         $rustPkg = $s.RustPkg
-        $rustBest = Join-Path $PSScriptRoot "target\release\$ksDir-rust-best.exe"
+        $bestPkg = if ($s.BestPkg) { $s.BestPkg } else { "$ksDir-rust-best" }
+        $rustBest = Join-Path $PSScriptRoot "target\release\$bestPkg.exe"
         $rustSafe = Join-Path $PSScriptRoot "target\release\$rustPkg.exe"
         $rustSafeMain = Join-Path $PSScriptRoot $s.RustMain
 

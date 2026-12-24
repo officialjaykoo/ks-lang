@@ -53,7 +53,7 @@ def report(log):
 # --- benches and examples
 
 BENCH_ARGS = {
-    'nbody': ['1000'], 'nbody-simd': ['1000'], 'spectral-norm': ['100'], 'fannkuch-redux': ['7'],
+    'nbody': ['1000'], 'nbody-simd': ['1000'], 'spectral-norm': ['100'], 'spectral-norm-simd': ['100'], 'fannkuch-redux': ['7'],
     'fannkuch-simd': ['7'],
     'k-nucleotide': ['bench/k-nucleotide/input_25k.fasta'], 'fasta-revcomp': ['1000'], 'fasta-revcomp-simd': ['1000'],
     'json': ['bench/json/input_1k.json', '1'], 'mandelbrot': ['200'], 'matmul': ['256'], 'par-sort': ['100000'],

@@ -4,6 +4,7 @@ members = [
     "nbody/rust_best",
     "nbody/rust_safe",
     "spectral-norm/rust_best",
+    "spectral-norm/rust_best_simd",
     "spectral-norm/rust_safe",
     "fannkuch-redux/rust_best",
     "fannkuch-redux/rust_safe",

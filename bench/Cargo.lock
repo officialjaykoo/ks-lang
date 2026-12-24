@@ -923,6 +923,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "spectral-norm-simd-rust-best"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
 name = "struct-buffers-rust-best"
 version = "0.1.0"
 dependencies = [

@@ -121,6 +121,36 @@ fn fasta_revcomp_simd_matches_the_plain_program() {
     }
 }
 
+/// The same digits as the plain program, for sizes around the 32 elements of a step and above.
+#[test]
+fn spectral_norm_simd_matches_the_plain_program() {
+    let root = repo_root();
+    let tmp = std::env::temp_dir().join("ks_spectral_norm_simd_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let build = |name: &str, cpu: &str| {
+        let src = root.join(format!("bench/spectral-norm/ks/{name}.ks"));
+        let exe = tmp.join(format!("{name}-{cpu}{}", std::env::consts::EXE_SUFFIX));
+        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+            .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
+            .status()
+            .expect("run ksc");
+        assert!(status.success(), "ksc build {name}.ks failed");
+        exe
+    };
+    let plain = build("spectral-norm", "native");
+    for cpu in ["native", "x86-64"] {
+        let simd = build("spectral-norm-simd", cpu);
+        for n in (1..=9).chain([31, 32, 33, 63, 64, 65, 100, 333]) {
+            for threads in ["1", "3"] {
+                let run = |exe: &std::path::Path| Command::new(exe).args([&n.to_string(), threads]).output().expect("run spectral-norm");
+                let (a, b) = (run(&plain), run(&simd));
+                assert!(b.status.success() && a.stdout == b.stdout, "{cpu}, n = {n}, {threads} threads");
+                assert!(String::from_utf8_lossy(&b.stderr).contains(&format!("workers={threads}")));
+            }
+        }
+    }
+}
+
 #[test]
 fn compile_and_run_fannkuch_redux_matches_reference() {
     let root = repo_root();
