@@ -396,11 +396,13 @@ fn prefetch_takes_any_index() {
 fn main() {
     let xs = List[u32].filled(1000, 7u32)
     var a: Array[(u64, u64), 8] = Array.filled((1u64, 2u64))
+    var ys = List[u32].filled(3, 7u32)
     let none = List[String].new()
     for i in [0usize, 999, 1000, 1 << 40, 1 << 63, 18446744073709551615][..] {
         xs.prefetch(i)
         xs[10..20].prefetch(i)
         a[..].prefetch(i)
+        ys.as_slice_mut().prefetch(i)
         none.prefetch(i)
     }
     a[0] = (3u64, 4u64)

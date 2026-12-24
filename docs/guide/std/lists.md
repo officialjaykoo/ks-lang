@@ -46,8 +46,8 @@ Slice[T], SliceMut[T]  // views of a list or array: to read, to write to
     is_empty(self) -> bool  // `len() == 0`
     iter(self) -> SliceIter[T]  // `for x in s` does the same
     as_ptr(self) -> *T  // for `unsafe` code
-Slice[T]
     prefetch(self, i: usize)  // as for `List`
+Slice[T]
     [T = u8] find_byte(self, b: u8) -> Option[usize]  // the index of the first `b`; 32 bytes at a time
     is Eq, Ord
 SliceMut[T]

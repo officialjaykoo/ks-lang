@@ -57,7 +57,7 @@ BENCH_ARGS = {
     'fannkuch-simd': ['7'],
     'k-nucleotide': ['bench/k-nucleotide/input_25k.fasta'], 'fasta-revcomp': ['1000'], 'fasta-revcomp-simd': ['1000'],
     'json': ['bench/json/input_1k.json', '1'], 'mandelbrot': ['200'], 'matmul': ['256'], 'par-sort': ['100000'],
-    'binary-trees': ['10'], 'graph-bfs': ['50000', '4'], 'graph-bfs-dir': ['50000', '4'], 'aliasing-kernel': ['5'], 'thread-contention': ['200000'],
+    'binary-trees': ['10'], 'graph-bfs': ['50000', '4'], 'graph-bfs-dir': ['50000', '4'], 'aliasing-kernel': ['5'], 'aliasing-kernel-prefetch': ['5'], 'thread-contention': ['200000'],
     'arc-contention': ['500000'], 'channel': ['200000'], 'struct-buffers': ['512', '100'],
     'float-reduce': ['4096', '20'], 'particles': ['4096', '10'],
 }

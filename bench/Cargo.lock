@@ -17,6 +17,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "aliasing-kernel-prefetch-rust-best"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
 name = "aliasing-kernel-rust-best"
 version = "0.1.0"
 dependencies = [

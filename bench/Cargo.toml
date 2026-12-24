@@ -11,6 +11,7 @@ members = [
     "mandelbrot/rust_best",
     "mandelbrot/rust_safe",
     "aliasing-kernel/rust_best",
+    "aliasing-kernel/rust_best_prefetch",
     "aliasing-kernel/rust_safe",
     "k-nucleotide/rust_safe",
     "k-nucleotide/rust_std",

@@ -357,3 +357,24 @@ fn nbody_proven_bounds_and_full_unroll() {
         String::from_utf8_lossy(&expected)
     );
 }
+
+/// Prefetching changes no result: the same line as the plain program.
+#[test]
+fn aliasing_kernel_prefetch_matches_the_plain_program() {
+    let root = repo_root();
+    let tmp = std::env::temp_dir().join("ks_aliasing_prefetch_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let run = |name: &str| {
+        let src = root.join(format!("bench/aliasing-kernel/ks/{name}.ks"));
+        let exe = tmp.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+            .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+            .status()
+            .expect("run ksc");
+        assert!(status.success(), "ksc build {name}.ks failed");
+        let out = Command::new(&exe).arg("3").output().expect("run aliasing-kernel");
+        assert!(out.status.success() && !out.stdout.is_empty());
+        out.stdout
+    };
+    assert_eq!(run("aliasing-kernel"), run("aliasing-kernel-prefetch"));
+}
