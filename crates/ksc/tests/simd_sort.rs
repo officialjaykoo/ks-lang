@@ -305,15 +305,18 @@ fn main() {
 "#,
     )
     .unwrap();
-    let out = Command::new(ksc)
-        .args(["run", src_path.to_str().unwrap()])
-        .output()
-        .expect("run ksc run");
+    // Without AVX2 too, where other sorts run.
+    for cpu in ["native", "x86-64-v2"] {
+        let out = Command::new(ksc)
+            .args(["run", &format!("--target-cpu={cpu}"), src_path.to_str().unwrap()])
+            .output()
+            .expect("run ksc run");
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "ok",
+            "{cpu}: stdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "ok",
-        "stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
 }
