@@ -92,6 +92,17 @@ fn call_with(f: fn() -> i64, inout xs: List[i64]) -> i64 {
     xs.push(2)
     f().wrapping_add(dl(xs.as_slice()))
 }
+fn give(kh: fn(String)) {
+    for i in 0..2 {
+        let t = mt(4usize)
+        kh(t)
+    }
+}
+fn give_all(inout xs: List[String], kh: fn(String)) {
+    for x in xs { kh(x) }
+    xs.clear()
+}
+fn give_on(kh: fn(String)) { give(fn(x: String) { kh(x) }) }
 fn rnd(inout r: u64) -> bool {
     r = r.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
     (r >> 33u64) % 2u64 == 0u64
@@ -488,7 +499,7 @@ class Gen:
         o, x, f, g, v = (self.fresh(k) for k in 'oxfgv')
         inner = pad + '    '
         bad = r.random() < 0.4
-        k = r.randint(0, 6)
+        k = r.randint(0, 7)
         if k == 0:
             # A view of a value that dies first.
             late, early = ([f'{pad}assert(dl({v}) == {x})'], []) if bad else ([], [f'{inner}assert(dl({v}) == {x})'])
@@ -532,6 +543,12 @@ class Gen:
             change = [f'{pad}{source}.push(1)'] if bad and source == 'a' else [f'{pad}eat(move {o})'] if bad else []
             return [f'{pad}let {o} = ml(5usize)', f'{pad}let {f} = fn() -> Slice[i64] {{'] + own + [f'{pad}}}', f'{pad}let {v} = {f}()', f'{pad}let {g} = dl({v})'] \
                 + change + [f'{pad}assert(dl({v}) == {g})']
+        if k == 6:
+            # A closure that keeps what a function gives to it, or a copy.
+            kind, how = r.choice([('Str', f'{v}.push({x}.as_str())'), ('Str', f'keep(&{v}, {x}.as_str())')]) if bad else ('String', f'{v}.push({x}.copy())')
+            call = r.choice(['give(', 'give_on(', f'give_all(&{o}, '])
+            return [f'{pad}var {o} = ms(3usize)', f'{pad}var {v} = List[{kind}].new()', f'{pad}{call}fn[&{v}]({x}: String) {{ {how} }})',
+                    f'{pad}for {x} in {v} {{ s = s.wrapping_add(dt({x}{"" if bad else ".as_str()"})) }}']
         # A mutable view and a view of the same list, one after the other.
         use = f'assert(dl({x}) == {g})'
         write = f'wr({v}, 91)'

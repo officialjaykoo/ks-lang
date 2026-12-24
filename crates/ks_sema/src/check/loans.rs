@@ -9,6 +9,10 @@
 //! argument whose type can supply such a view. Closures are the exception. Their type names their
 //! body, so a call runs the body against the caller's own state.
 //!
+//! What a function gives to a closure it got may die or change right after, and its signature does
+//! not say so. So a closure that is passed on may not store a view of its parameters in anything it
+//! captured (E0026), and calling a closure parameter leaves no loan in it.
+//!
 //! Views are shared or exclusive (`SliceMut`, `iter_mut()`, `RegionBox`). Reading a value ends the
 //! exclusive loans on it; changing it ends all of them. A view made from a view `v` also borrows
 //! from `v`, written `*v`: using an exclusive `v` again ends it.
@@ -55,6 +59,8 @@ enum Root {
     /// Whatever a parameter points at when the function is called. Nothing in the function ends
     /// it, so this only marks a view as not made here.
     Caller,
+    /// Whatever this parameter of a closure points at, while the body is checked on its own.
+    Behind(CaptureRoot),
 }
 
 /// Storage named the same way in every closure body.
@@ -215,7 +221,9 @@ struct Target {
 
 impl Target {
     fn conflicts(&self, loan: &Loan) -> bool {
-        if loan.place.root != self.place.root || loan.place.root == Root::Caller {
+        if loan.place.root != self.place.root
+            || matches!(loan.place.root, Root::Caller | Root::Behind(_))
+        {
             return false;
         }
         let (a, b) = (&loan.place.steps, &self.place.steps);
@@ -297,6 +305,10 @@ struct LoanCheck<'c, 'a, 'm> {
     closures: HashMap<usize, usize>,
     /// Closures whose body stores a view from elsewhere into their environment.
     keeps_views: HashSet<usize>,
+    /// Closures whose body stores a view of a parameter in something they captured.
+    keeps_params: HashMap<usize, KeptParam>,
+    /// The closure body that is checked on its own.
+    alone: Option<usize>,
     /// Closures whose result can be a view of a value they own.
     lends_captures: HashSet<usize>,
     kinds: RefCell<HashMap<Ty, Rc<Kinds>>>,
@@ -330,6 +342,12 @@ pub(super) struct ParLog {
     pub(super) accesses: Vec<ParAccess>,
     /// The strides that `Elem::Own` steps refer to.
     pub(super) strides: Vec<HirExpr>,
+}
+
+/// A view of the parameter `param` that a closure stores in the captured value `into`.
+struct KeptParam {
+    param: Rc<str>,
+    into: Rc<str>,
 }
 
 /// What the parameters of a closure call receive.
@@ -386,6 +404,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             scopes: Vec::new(),
             closures: HashMap::new(),
             keeps_views: HashSet::new(),
+            keeps_params: HashMap::new(),
+            alone: None,
             lends_captures: HashSet::new(),
             kinds: RefCell::new(HashMap::new()),
             log,
@@ -396,7 +416,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             par_call: false,
         };
         check.bodies.insert(self.body_id, Body { locals: &self.locals, ops: Rc::new(ops) });
-        check.mark_params(self.body_id, params);
+        if self.mono.closures.iter().any(|c| c.holds_str) {
+            check.mark_params(self.body_id, params, |_| Root::Caller);
+        }
         check.run_body(self.body_id, params)?;
         Ok(check.log)
     }
@@ -731,7 +753,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
     fn source_name(&self, root: Root) -> Rc<str> {
         match root {
             Root::Temp(..) => "a temporary value".into(),
-            Root::Caller => "a parameter".into(),
+            Root::Caller | Root::Behind(_) => "a parameter".into(),
             Root::Var(v) => match self.var_name(v) {
                 Some(n) if n.starts_with(PLACE_LOCAL) => {
                     format!("the place that `{}` returned", &n[PLACE_LOCAL.len()..]).into()
@@ -1151,6 +1173,9 @@ impl<'c> LoanCheck<'c, '_, '_> {
         let frame = self.frames.pop().unwrap();
         result?;
         self.st = frame.exits;
+        if self.alone == Some(body) {
+            self.find_kept_param(body);
+        }
         // Nothing outside can name the values of this body.
         for loans in self.st.held.values_mut() {
             loans.retain(|l, ended| ended.is_some() || !l.place.root.is_in(body));
@@ -1278,6 +1303,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 let contents = self.view_of(&storage, LoanKind::Shared);
                 let places = targets.into_iter().chain(self.targets(container));
                 let places = places.filter(|t| !t.weak).map(|t| t.place).collect();
+                self.check_passed(*closure_id, *span)?;
                 self.scopes.push(Scope { places, mutable, param, held: held.clone() });
                 let given = ParamLoans { alias: Some(Alias::Contents(contents)), held };
                 let mut loans = Loans::new();
@@ -1376,7 +1402,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
             let loans = self.loans_of(root);
             let user = match root {
                 Root::Var(v) => Some(v),
-                Root::Temp(..) | Root::Caller => None,
+                Root::Temp(..) | Root::Caller | Root::Behind(_) => None,
             };
             if self.runs_tasks(ty) {
                 self.check_tasks(&loans, span)?;
@@ -1680,9 +1706,11 @@ impl<'c> LoanCheck<'c, '_, '_> {
         }
         // Check the body once on its own, so a closure that never runs is checked too.
         let saved = self.st.clone();
-        self.mark_params(body, &f.params[1..]);
+        self.mark_params(body, &f.params[1..], Root::Behind);
         let lock_frame = std::mem::replace(&mut self.lock_frame, self.frames.len());
+        let alone = self.alone.replace(body);
         let ret = self.run_body(body, &f.params);
+        self.alone = alone;
         self.lock_frame = lock_frame;
         let ret = ret?;
         let own = |l: &Loan| matches!(l.place.root, Root::Var(CaptureRoot::EnvField { body: b, .. }) if b == body);
@@ -1700,18 +1728,60 @@ impl<'c> LoanCheck<'c, '_, '_> {
     }
 
     /// Gives the views in `params` a loan, so that a view with none is known to be of static data.
-    fn mark_params(&mut self, body: usize, params: &[HirParam]) {
-        if !self.ck.mono.closures.iter().any(|c| c.holds_str) {
-            return;
-        }
+    fn mark_params(&mut self, body: usize, params: &[HirParam], root: impl Fn(CaptureRoot) -> Root) {
         for p in params {
             if !self.holds_view(&p.ty) {
                 continue;
             }
-            let loan = Loan { place: Place { root: Root::Caller, steps: Vec::new() }, kind: LoanKind::Shared };
             let var = CaptureRoot::Local { body, id: p.local_id };
-            self.set(Holder::Var(var), Loans::from([(loan, None)]));
+            let place = Place { root: root(var), steps: Vec::new() };
+            let loans = Loans::from([(Loan { place, kind: LoanKind::Shared }, None)]);
+            self.set(Holder::Var(var), loans);
         }
+    }
+
+    /// The parameter of closure body `body` that a view in `loan` comes from.
+    fn param_of(&self, loan: &Loan, body: usize) -> Option<usize> {
+        let (Root::Var(CaptureRoot::Local { body: b, id }) | Root::Behind(CaptureRoot::Local { body: b, id })) =
+            loan.place.root
+        else {
+            return None;
+        };
+        let params = &self.closure_fn(body - 1).params[1..];
+        (b == body && params.iter().any(|p| p.local_id == id)).then_some(id)
+    }
+
+    /// Notes a view of a parameter that is held outside of `body` when the body ends.
+    fn find_kept_param(&mut self, body: usize) {
+        let mut outside = self.st.held.iter().filter_map(|(h, loans)| match h {
+            Holder::Var(CaptureRoot::Local { body: b, .. }) if *b == body => None,
+            Holder::Var(v) => Some((*v, loans)),
+            Holder::Val(..) => None,
+        });
+        let kept = outside.find_map(|(into, loans)| {
+            let id = loans.keys().find_map(|l| self.param_of(l, body))?;
+            let param = self.source_name(Root::Var(CaptureRoot::Local { body, id }));
+            Some((into, KeptParam { param, into: self.source_name(Root::Var(into)) }))
+        });
+        if let Some((into, kept)) = kept {
+            if matches!(into, CaptureRoot::EnvField { .. }) {
+                self.keeps_views.insert(body - 1);
+            }
+            self.keeps_params.insert(body - 1, kept);
+        }
+    }
+
+    /// Fails if closure `id`, which is passed to another function, keeps a view of a parameter.
+    fn check_passed(&self, id: usize, span: Span) -> Result<(), SemaError> {
+        let Some(KeptParam { param, into }) = self.keeps_params.get(&id) else {
+            return Ok(());
+        };
+        Err(Self::error(
+            "E0026",
+            format!("a closure passed to another function cannot store a view of its parameter {param} in {into}: {param} may be dropped or changed right after the call"),
+            "use a `for` loop, or store a copy such as `s.to_string()`",
+            span,
+        ))
     }
 
     /// Neither the type of a boxed closure nor a thread shows the `Str`s in it, so they must be
@@ -1916,7 +1986,11 @@ impl<'c> LoanCheck<'c, '_, '_> {
         let mut returned = Loans::new();
         let mut ran = Vec::new();
         for a in args {
+            let known = ran.len();
             self.closures_in(&a.ty, &mut HashSet::new(), &mut ran);
+            for id in &ran[known..] {
+                self.check_passed(*id, a.span)?;
+            }
         }
         for id in ran {
             self.run_repeatedly(id, args, &mut returned)?;
@@ -1937,6 +2011,8 @@ impl<'c> LoanCheck<'c, '_, '_> {
             }
             if let Some(place) = &a.place
                 && self.holds_view(&a.ty)
+                // Its body ran above, or `check_passed` saw it where it was passed to this function.
+                && !matches!(a.ty, Ty::Closure(_) | Ty::FnSig { .. })
                 // Views allocated in a region are only reachable through the box or id returned.
                 && self.std_item(&a.ty) != Some(LangItem::Region)
             {
@@ -1958,6 +2034,14 @@ impl<'c> LoanCheck<'c, '_, '_> {
             let mut views = self.val(a.val);
             if let Some(place) = &a.place {
                 join_loans(&mut views, &self.loans_of(self.root(place).0));
+            }
+            // A captured view may point at something that has no name here.
+            if let Some(body) = self.alone
+                && let Some(path) = a.lend.as_ref().or(a.place.as_ref())
+            {
+                let mut kept = stored.clone();
+                kept.retain(|l, _| self.param_of(l, body).is_some());
+                self.store_into(path, &kept);
             }
             self.store_behind(&views, &stored);
         }

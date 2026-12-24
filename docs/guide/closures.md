@@ -5,6 +5,7 @@
 - `fn(x) => x * 2`, or `fn(x) { ... }`.
 - Variables from outside can be read. `fn[&n](...)` can change `n`, and `fn[move n](...)` takes it, or copies it if it is `Copy`.
 - A parameter of type `fn(A) -> R` costs nothing: the function is compiled for each closure.
+- A closure passed to another function cannot store a view of its parameters in a variable from outside. Store a copy (`s.to_string()`), or use a `for` loop.
 - To store or return a closure, put it in a `Box[fn(A) -> R]` and `move` what it captures.
 
 ```ks
