@@ -22,6 +22,7 @@ mod reference;
 mod regions;
 mod requires;
 mod soa;
+mod silent;
 mod stmts;
 mod traits;
 mod vec_for;
@@ -236,6 +237,12 @@ struct FnChecker<'a, 'm> {
     broken: HashSet<usize>,
     /// Locals whose moves say nothing any more: there was an error about one, or a new value failed.
     forgiven: HashSet<usize>,
+    /// For each local, whether something looked it up, other than an assignment to it.
+    read: Vec<std::cell::Cell<bool>>,
+    /// Locals that were assigned after their declaration, while nothing had read them.
+    assigned: HashSet<usize>,
+    /// A branch was left out because its condition is known at compile time.
+    skips_branch: bool,
 }
 
 /// Single-module entry point (backwards compatible with existing tests).

@@ -21,12 +21,31 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut stmts = Vec::with_capacity(block.stmts.len());
         let recovers = self.recovers();
         let mut failed = false;
-        for s in &block.stmts {
+        let mut declared = Vec::new();
+        let mut never_runs = None;
+        for (i, s) in block.stmts.iter().enumerate() {
+            let hides = self.hidden_by(s);
+            let before = stmts.len();
+            let skips_branch = std::mem::replace(&mut self.skips_branch, false);
             if recovers {
                 failed |= self.check_stmt_or_recover(s, &mut stmts).is_err();
             } else {
                 self.check_stmt(s, &mut stmts)?;
             }
+            // Where a branch was left out, another instance may go on.
+            if never_runs.is_none() && !self.skips_branch && stmts[before..].iter().any(hir_stmt_diverges) {
+                let next = block.stmts.get(i + 1).map(|s| s.span).or(block.tail.as_ref().map(|t| t.span));
+                never_runs = next.map(|span| self.never_runs(span));
+            }
+            self.skips_branch |= skips_branch;
+            self.note_declared(s, &hides, &stmts[before..], &mut declared);
+        }
+        if let Some(e) = never_runs {
+            if !recovers {
+                return Err(e);
+            }
+            self.mono.record(self.mod_id, e);
+            failed = true;
         }
         if failed {
             if let Some(t) = &block.tail {
@@ -56,6 +75,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             (None, ty)
         };
         self.scopes.pop();
+        self.check_read(&declared)?;
         let partial_drops = self.snapshot_partial_drops();
         Ok(HirBlock {
             stmts,
@@ -86,6 +106,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let entry = self.loop_entry_partial.pop().unwrap();
         let breaks = self.loop_breaks.pop().unwrap();
         let hb = res?;
+        self.check_tail_used(body, &hb)?;
         self.check_loop_partial_moves(&entry, body.span)?;
         Ok((hb, breaks))
     }
@@ -95,6 +116,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         stmt: &Stmt,
         out: &mut Vec<HirStmt>,
     ) -> Result<(), SemaError> {
+        if let StmtKind::Assign { target, value, .. } = &stmt.kind
+            && let Some(id) = self.only_written(target, value)
+        {
+            self.check_stmt_kind(stmt, out)?;
+            self.read[id].set(false);
+            self.assigned.insert(id);
+            return Ok(());
+        }
+        self.check_stmt_kind(stmt, out)
+    }
+
+    fn check_stmt_kind(&mut self, stmt: &Stmt, out: &mut Vec<HirStmt>) -> Result<(), SemaError> {
         match &stmt.kind {
             StmtKind::Binding {
                 mutable,
@@ -537,6 +570,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let res = self.check_block(body, Some(&Ty::Unit));
                 self.in_defer = prev;
                 let hb = res?;
+                self.check_tail_used(body, &hb)?;
                 for (i, saved_set) in saved_partial.iter().enumerate() {
                     if self.partial_moved[i] != *saved_set {
                         return Err(err(
@@ -568,6 +602,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let res = self.check_block(body, Some(&Ty::Unit));
                 self.in_defer = prev;
                 let hb = res?;
+                self.check_tail_used(body, &hb)?;
                 for (i, saved_set) in saved_partial.iter().enumerate() {
                     if self.partial_moved[i] != *saved_set {
                         return Err(err(
@@ -581,7 +616,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 out.push(HirStmt::ErrDefer(hb));
             }
-            StmtKind::Expr(e) => out.push(HirStmt::Expr(self.check_expr(e, None)?)),
+            StmtKind::Expr(e) => {
+                let value = self.check_expr(e, None)?;
+                self.check_used(e, &value)?;
+                out.push(HirStmt::Expr(value));
+            }
         }
         Ok(())
     }

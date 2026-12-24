@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashSet;
 
 use ks_syntax::{Expr, ExprKind, Span};
@@ -34,6 +35,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             is_param_ptr,
             needs_drop,
         });
+        self.read.truncate(id);
+        self.read.push(Cell::new(false));
+        self.assigned.remove(&id);
         self.moved.push(false);
         self.partial_moved.push(HashSet::new());
         self.borrowed.push(false);
@@ -242,6 +246,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if self.broken.contains(&id) {
             self.uses_broken.set(true);
         }
+        self.read[id].set(true);
         Some(id)
     }
 

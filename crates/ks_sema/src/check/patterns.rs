@@ -98,6 +98,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
 
         self.check_exhaustiveness(&scr_ty, &hir_arms, span)?;
+        self.check_arms_reached(&hir_arms, arms)?;
 
         Ok(HirExpr {
             kind: HirExprKind::Match {

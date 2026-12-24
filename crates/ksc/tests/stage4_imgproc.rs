@@ -63,7 +63,6 @@ fn ppm_encode_decode_roundtrip_and_color_filters() {
         Ok(d) => d,
         Err(_) => {
             assert(false)
-            return
         }
     }
     assert(decoded.width == 19usize)

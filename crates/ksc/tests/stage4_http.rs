@@ -153,7 +153,6 @@ fn keeps(version: Str, connection: Str) -> bool {
         Ok(Parsed.Head(r)) => r.keep_alive,
         _ => {
             assert(false)
-            false
         },
     }
 }

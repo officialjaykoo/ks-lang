@@ -21,7 +21,9 @@ impl Parser<'_> {
                     continue;
                 }
             };
-            let had_nl = self.eat(&TokenKind::Nl);
+            if let Err(e) = self.expect_line_end("a statement", "") {
+                self.recover_stmt(at, e)?;
+            }
             self.skip_newlines();
 
             if matches!(self.peek().kind, TokenKind::RBrace) {
@@ -31,7 +33,6 @@ impl Parser<'_> {
                 }
                 break;
             }
-            let _ = had_nl;
             stmts.push(stmt);
         }
 
@@ -543,10 +544,9 @@ impl Parser<'_> {
                 span,
             });
             if !self.eat(&TokenKind::Comma) {
-                self.skip_newlines();
-            } else {
-                self.skip_newlines();
+                self.expect_line_end("a match arm", " or a `,`")?;
             }
+            self.skip_newlines();
         }
         let end = self.expect(TokenKind::RBrace, "`}`")?;
         Ok(Expr {

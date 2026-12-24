@@ -223,8 +223,8 @@ fn main() {
 === map_loop | E0041
 fn main() {
     var m = Map[i64, i64].new()
-    m.insert(1, 2)
-    for (k, v) in m.iter() { m.insert(k + 1, v) }
+    let _ = m.insert(1, 2)
+    for (k, v) in m.iter() { let _ = m.insert(k + 1, v) }
 }
 === chunk_iter | E0041
 fn main() {
@@ -591,7 +591,8 @@ fn main() { }
 type P { name: String }
 impl P { fn n(self) -> String { self.name } }
 fn main() {
-    let io = BlockingIo.new() io.println(P(name: "a".to_string()).n()) }
+    let io = BlockingIo.new()
+        io.println(P(name: "a".to_string()).n()) }
 === copy_match | x,2
 type E { }
 enum T { A(String), B }
@@ -786,7 +787,8 @@ type D { n: i64, log: Arc[AtomicI64] }
 impl Drop for D { fn drop(inout self) { let old = self.log.get().load(Ordering.SeqCst)
     self.log.get().store(old * 10 + self.n, Ordering.SeqCst) } }
 impl D {
-    fn bump(inout self) -> i64 { self.n += 1  self.n }
+    fn bump(inout self) -> i64 { self.n += 1
+        self.n }
     fn add(inout self, by: i64) { self.n += by }
 }
 fn mk(n: i64, log: Arc[AtomicI64]) -> D { D(n: n, log: log.clone()) }
@@ -903,12 +905,14 @@ fn main() {
     let io = BlockingIo.new()
     var x = 1
     let f = fn[move x]() -> i64 {
-        let g = fn[move x]() -> i64 { x += 10  x }
+        let g = fn[move x]() -> i64 { x += 10
+            x }
         let a = g()
         x += a
         x
     }
-    let h = fn[move x]() -> Box[fn() -> i64] { Box.new(fn[move x]() -> i64 { x += 10  x }) }
+    let h = fn[move x]() -> Box[fn() -> i64] { Box.new(fn[move x]() -> i64 { x += 10
+        x }) }
     let b = h()
     let first = b()
     io.println(f"{first}")
@@ -921,7 +925,9 @@ fn main() {
 === nested_move_plain | E0026
 fn main() {
     let x = 1
-    let f = fn[move x]() -> i64 { let g = fn() -> i64 { x += 1  x }  g() }
+    let f = fn[move x]() -> i64 { let g = fn() -> i64 { x += 1
+        x }
+        g() }
     let a = f()
 }
 === thread_literal | 3,2
@@ -944,7 +950,8 @@ fn main() {
     let n = t.join()
 }
 === thread_param | E0033
-fn go(s: Str) { let t = thread_spawn(fn[move s]() -> usize => s.byte_len())  let n = t.join() }
+fn go(s: Str) { let t = thread_spawn(fn[move s]() -> usize => s.byte_len())
+    let n = t.join() }
 fn main() { go("a") }
 === box_borrowed | E0026
 fn main() {

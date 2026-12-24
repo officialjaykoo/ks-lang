@@ -82,12 +82,12 @@ fn test_containers_and_tuples_show_debug() {
     assert(f"{bs:?}".to_string().as_str() == "Bytes([10, 20])")
 
     var m = Map[i64, Str].new()
-    m.insert(1, "one")
+    let _ = m.insert(1, "one")
     assert(f"{m}".to_string().as_str() == "{1: one}")
     assert(f"{m:?}".to_string().as_str() == "{1: \"one\"}")
 
     var st = Set[i64].new()
-    st.insert(42)
+    let _ = st.insert(42)
     assert(f"{st}".to_string().as_str() == "{42}")
     assert(f"{st:?}".to_string().as_str() == "{42}")
 
@@ -159,8 +159,8 @@ fn test_derive_struct_with_heap_fields() {
 
     // Derived Hash + Eq allows use as Map keys!
     var scores = Map[User, i64].new()
-    scores.insert(u1.copy(), 100)
-    scores.insert(u3.copy(), 200)
+    let _ = scores.insert(u1.copy(), 100)
+    let _ = scores.insert(u3.copy(), 200)
     assert(scores.get(u2).unwrap() == 100)
 
     // Derived Ord allows List.sort()!

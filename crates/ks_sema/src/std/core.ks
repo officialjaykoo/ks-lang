@@ -475,7 +475,6 @@ impl[T] Option[T] {
             Some(v) => v,
             None => {
                 __abort("`unwrap` of a `None`")
-                __mem_read[T](0usize, 0usize)
             }
         }
     }
@@ -522,7 +521,6 @@ impl[T, E] Result[T, E] {
             Ok(v) => v,
             Err(_) => {
                 __abort("`unwrap` of an `Err`")
-                __mem_read[T](0usize, 0usize)
             }
         }
     }

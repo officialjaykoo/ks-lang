@@ -854,6 +854,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             uses_broken: Default::default(),
             broken: Default::default(),
             forgiven: Default::default(),
+            read: Vec::new(),
+            assigned: Default::default(),
+            skips_branch: false,
         };
 
         let mut hir_params = Vec::with_capacity(sig_params.len());
@@ -1064,6 +1067,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         let mut checked_body = child.check_block(body, reduce.acc_ty_opt.as_ref())?;
+        if reduce.acc_ty_opt.is_none() {
+            child.check_tail_used(body, &checked_body)?;
+        }
         child.scopes.pop();
 
         if let (Some(aty), Some(acc_l), Some(red)) =

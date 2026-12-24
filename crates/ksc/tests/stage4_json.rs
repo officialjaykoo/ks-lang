@@ -51,7 +51,6 @@ fn unwrap_doc(s: Str) -> JsonDoc {
         Ok(d) => d,
         Err(_) => {
             assert(false)
-            JsonDoc(nodes: List[JsonNode].new(), ints: List[i64].new(), floats: List[f64].new(), unescaped: String.new())
         }
     }
 }
@@ -61,7 +60,6 @@ fn unwrap_idx(opt: Option[usize]) -> usize {
         Some(i) => i,
         None => {
             assert(false)
-            0usize
         }
     }
 }

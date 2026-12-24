@@ -429,7 +429,11 @@ impl Index for A {
     fn index(self, i: usize) -> i64 requires i < self.cells.len() { self.cells[i] }
 }
 fn first[T: Get](x: T) -> i64 { x.get(checked 0) }
-fn list(a: i64, b: i64, c: i64) -> List[i64] { var xs = List[i64].new() xs.push(a) xs.push(b) xs.push(c) xs }
+fn list(a: i64, b: i64, c: i64) -> List[i64] { var xs = List[i64].new()
+    xs.push(a)
+        xs.push(b)
+            xs.push(c)
+                xs }
 fn main() {
     let a = A(cells: list(3, 4, 5))
     let s = if a.cells.len() > 2 { a[2] } else { 0 }
@@ -455,7 +459,11 @@ fn main() {}
 === `checked` on an argument | 7 2,7 1 5,8 2 9,1
 fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
 fn checked(n: i64) -> i64 { n + 1 }
-fn list(a: i64, b: i64, c: i64) -> List[i64] { var xs = List[i64].new() xs.push(a) xs.push(b) xs.push(c) xs }
+fn list(a: i64, b: i64, c: i64) -> List[i64] { var xs = List[i64].new()
+    xs.push(a)
+        xs.push(b)
+            xs.push(c)
+                xs }
 fn change(inout xs: List[i64], i: usize) {
     xs.set(checked i, 7)
     xs.swap(i, checked i + 1)
@@ -549,7 +557,7 @@ fn main() { let g = f }
 === `checked` on a map | E0022
 fn main() {
     var m = Map[usize, i64].new()
-    m.insert(1, 2)
+    let _ = m.insert(1, 2)
     let _ = m[checked 1]
 }
 === `checked` on `Simd` loads and stores | 10,6,3 7
@@ -833,7 +841,8 @@ fn main() {
 }
 === a call that makes the list shorter | trap
 fn less(inout xs: List[i64]) { let _ = xs.pop() }
-fn same(inout xs: List[i64]) { xs[checked 0] = 5 less(&xs) }
+fn same(inout xs: List[i64]) { xs[checked 0] = 5
+    less(&xs) }
 fn main() {
     let n = env.args().len() + 3
     var xs = List[i64].filled(n, 1)

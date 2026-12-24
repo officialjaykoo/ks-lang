@@ -545,10 +545,9 @@ impl Parser<'_> {
                 span: v_start.merge(v_end),
             });
             if !self.eat(&TokenKind::Comma) {
-                self.skip_newlines();
-            } else {
-                self.skip_newlines();
+                self.expect_line_end("a variant", " or a `,`")?;
             }
+            self.skip_newlines();
         }
         let end = self.expect(TokenKind::RBrace, "`}`")?;
         Ok(EnumDef {
@@ -589,6 +588,7 @@ impl Parser<'_> {
         if self.eat(&TokenKind::Type) {
             let (assoc_name, _) = self.expect_ident()?;
             assoc_types.push(assoc_name);
+            self.expect_line_end("an associated type", "")?;
             self.skip_newlines();
             return Ok(());
         }
@@ -674,6 +674,7 @@ impl Parser<'_> {
             default_body,
             span: m_start.merge(m_end),
         });
+        self.expect_line_end("a method", "")?;
         self.skip_newlines();
         Ok(())
     }
@@ -738,6 +739,7 @@ impl Parser<'_> {
             let aty = self.parse_type_expr()?;
             let aspan = a_start.merge(aty.span);
             assoc_types.push((aname, aty, aspan));
+            self.expect_line_end("an associated type", "")?;
             self.skip_newlines();
             return Ok(());
         }
@@ -793,6 +795,7 @@ impl Parser<'_> {
         def.is_relaxed = m_relaxed;
         def.is_cold = m_cold;
         methods.push(ImplMethod { is_pub, def });
+        self.expect_line_end("a method", "")?;
         self.skip_newlines();
         Ok(())
     }
@@ -825,10 +828,9 @@ impl Parser<'_> {
                 span: f_span,
             });
             if !self.eat(&TokenKind::Comma) {
-                self.skip_newlines();
-            } else {
-                self.skip_newlines();
+                self.expect_line_end("a field", " or a `,`")?;
             }
+            self.skip_newlines();
         }
         let end = self.expect(TokenKind::RBrace, "`}`")?;
         Ok(TypeDef {

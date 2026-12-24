@@ -149,7 +149,7 @@ fn overflow_stops_if_asked() {
     if k == 6 {
         io.println(f"{big.wrapping_add(k)} {small.wrapping_mul(2u8)} {0usize.wrapping_sub(1usize)} {(-big - 2).wrapping_neg()}")
         var m = Map[i64, i64].new()
-        m.insert(k, 3)
+        let _ = m.insert(k, 3)
         io.println(f"{m.get(k).unwrap()}")
     }
 }
@@ -209,8 +209,8 @@ fn unknown(x: Nothing) -> i64 { 1 }
 fn main() {
     let io = BlockingIo.new()
     let k = any(1) + any(2) + unknown(1)
-    any(2.0)
-    any("s")
+    let _ = any(2.0)
+    let _ = any("s")
     if k { io.println("a") }
     let c = 1
     c = 2
@@ -325,4 +325,76 @@ fn nothing_wrong_is_silent() {
     assert!(!out.status.success() && err.lines().count() == 1 && err.contains("E0004"), "{err}");
     let right = "fn two(f: fn(i64) -> i64, _: i64, _: i64) -> i64 { f(1) }\nfn main() { let (_, _) = (1, 2) }\n";
     assert_eq!(errors_of("silent_ok", &[("main.ks", right)]), [""; 0]);
+}
+
+/// What compiled and quietly did something else.
+#[test]
+fn a_statement_that_does_nothing_is_an_error() {
+    let cases: &[(&str, &[&str])] = &[
+        // Values that nobody uses.
+        ("r(1)", &["2 E0049"]),
+        ("x == 5", &["2 E0049"]),
+        ("x.wrapping_add(4)", &["2 E0049"]),
+        ("xs.pop()\nlet _ = xs.pop()", &["2 E0049"]),
+        ("if x == 1 { xs.pop() }", &["2 E0049"]),
+        ("if x == 1 { xs.pop() } else { xs.pop() }\nx = 2", &["2 E0049"]),
+        ("for i in 0..3 { xs.pop() }\nwhile x < 0 { x + 1 }", &["2 E0049", "3 E0049"]),
+        ("defer r(1)\ndefer { r(2) }", &["2 E0049", "3 E0049"]),
+        ("par for i in 0..9usize { i + 1 }", &["2 E0049"]),
+        ("r\nfn(a: i64) => a", &["2 E0049", "3 E0049"]),
+        // Two things on one line.
+        ("let y = x 2", &["2 E0050"]),
+        ("x = 2 x = 3\nif x == 1 { x = 2 } x = 4", &["2 E0050", "3 E0050"]),
+        ("match x { 1 => {} _ => {} }", &["2 E0050"]),
+        // Code that never runs.
+        ("match x { _ => {}, 1 => {} }", &["2 E0051"]),
+        ("match x { 1 => {}, 1 => {}, _ => {} }", &["2 E0051"]),
+        ("match (x, true) { (1, true) => {}, (_, true) => {}, (_, false) => {}, (2, _) => {} }", &["2 E0051"]),
+        ("match Some(x) { Some(_) => {}, Some(3) => {}, None => {} }", &["2 E0051"]),
+        ("return\nx = 2\nx = 3", &["3 E0051"]),
+        ("loop { x += 1 }\nx = 2", &["3 E0051"]),
+        ("while x < 3 {\nx += 1\ncontinue\nx += 2 }", &["5 E0051"]),
+        // Variables that nobody reads.
+        ("for i in 0..5 { let x = x + i }", &["2 E0052"]),
+        ("while x < 5 { let (x, _) = (x + 1, 2) }", &["2 E0052"]),
+        ("var p = (1, 2)\np.0 = x", &["2 E0052"]),
+        // Numbers that do not fit.
+        ("let a: u8 = 256\nlet b = -129i8\nlet c = 9223372036854775808", &["2 E0053", "3 E0053", "4 E0053"]),
+    ];
+    let program = |body: &str| {
+        format!("fn main() {{ var x = 1\n{body}\nassert(x != xs.len().wrapping_to_i64()) }}\n")
+            .replacen("var x = 1\n", "var x = 1; var xs = List[i64].new()\n", 1)
+            .replace("; ", "\n")
+            + "fn r(n: i64) -> Result[i64, i64] { if n > 0 { Ok(n) } else { Err(n) } }\n"
+    };
+    for (body, wants) in cases {
+        let got = errors_of("does_nothing", &[("main.ks", &program(body))]);
+        // The body starts in the third line.
+        let wants: Vec<String> = wants.iter().map(|w| w.split_once(' ').unwrap()).map(|(l, c)| format!("main:{} {c}", l.parse::<u32>().unwrap() + 1)).collect();
+        assert_eq!(got, wants, "{body}");
+    }
+    let right = [
+        "let _ = r(1)\nlet _ = x\nlet _ = { 3 }",
+        "let y = if x == 1 { let x = x + 1\n x } else { return }\nassert(y == 2)",
+        "match (x, true) { (1, _) => {}, (_, true) => {}, (_, false) => {} }",
+        "let a: i8 = -128\nlet b = 255u8\nlet c = -9223372036854775808\nlet unread = 1",
+        "x = 2 // a comment\nx = 3",
+        "let y = (match x {\n1 => 2\n_ => 3 })\nassert(y == 2)\nmatch x { 1 => { return }, _ => {} }",
+        "var p = (1, 2)\np.0 = x\nassert(p.0 == 1)",
+    ];
+    for body in right {
+        assert_eq!(errors_of("does_something", &[("main.ks", &program(body))]), [""; 0], "{body}");
+    }
+}
+
+#[test]
+fn a_fix_never_hides_a_failure() {
+    let dir = std::env::temp_dir().join(format!("ks_discard_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = "fn r() -> Result[i64, i64] { Err(1) }\nfn main() {\n    var xs = List[i64].new()\n    xs.pop()\n    1.wrapping_add(2)\n    r()\n}\nfn g() { r()\n assert(true) }\n";
+    std::fs::write(dir.join("t.ks"), src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["fix", "t.ks", "--maybe-incorrect"]).output().unwrap();
+    let fixed = std::fs::read_to_string(dir.join("t.ks")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(fixed, src.replace("    xs.pop()", "    let _ = xs.pop()"), "{}", String::from_utf8_lossy(&out.stderr));
 }

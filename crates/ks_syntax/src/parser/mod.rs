@@ -145,6 +145,25 @@ impl Parser<'_> {
         self.src[before..self.peek().span.start].contains('\n')
     }
 
+    /// What was parsed before this, `what`, ends at the end of its line, or before a `}`.
+    pub(super) fn expect_line_end(&self, what: &str, or: &str) -> Result<(), ParseError> {
+        let next = self.peek();
+        // Between `(` and `)`, a new line is no token.
+        if matches!(next.kind, TokenKind::Nl | TokenKind::RBrace | TokenKind::Eof)
+            || matches!(self.kind_at(self.pos - 1), TokenKind::Nl)
+            || !self.src.is_empty() && self.is_first_in_line()
+        {
+            return Ok(());
+        }
+        Err(ParseError {
+            code: "E0050",
+            message: format!("expected a new line{or} after {what}, found `{:?}`", next.kind),
+            hint: Some("two things side by side on one line: an operator, a `,` or a `(` may be missing, or the second one belongs on its own line".into()),
+            span: next.span,
+            fixes: Vec::new(),
+        })
+    }
+
     /// The error for an item that starts inside of a block.
     pub(super) fn check_block_end(&mut self) -> Result<(), ParseError> {
         if !self.recovers || !self.declares(self.pos) {
@@ -417,6 +436,11 @@ impl Parser<'_> {
             match self.parse_item() {
                 Ok(item) => {
                     items.push(item);
+                    if self.errors.len() == self.item_errors
+                        && let Err(e) = self.expect_line_end("a declaration", "")
+                    {
+                        self.record(e);
+                    }
                     self.skip_newlines();
                     if self.errors.len() == self.item_errors {
                         continue;

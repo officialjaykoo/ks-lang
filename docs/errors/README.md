@@ -52,3 +52,8 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0046](E0046.md) | Condition not proven |
 | [E0047](E0047.md) | Invalid `requires` or `checked` |
 | [E0048](E0048.md) | Divisor not proven |
+| [E0049](E0049.md) | Value not used |
+| [E0050](E0050.md) | Two things on one line |
+| [E0051](E0051.md) | Code that never runs |
+| [E0052](E0052.md) | Variable never read |
+| [E0053](E0053.md) | Number out of range |

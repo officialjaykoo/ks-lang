@@ -1247,7 +1247,7 @@ fn par_for_changes_outside_its_own_elements() {
         ),
         (
             "a method that changes its receiver",
-            "var m = Map[i64, i64].new()\npar for i in 0..8 { m.insert(i, i) }",
+            "var m = Map[i64, i64].new()\npar for i in 0..8 { let _ = m.insert(i, i) }",
             "var rows = List[List[i64]].new()\nrows.push(list())\npar for i in 0usize..1usize { rows[i].push(1) }",
         ),
         (

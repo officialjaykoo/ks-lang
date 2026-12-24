@@ -564,6 +564,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             uses_broken: Default::default(),
             broken: Default::default(),
             forgiven: Default::default(),
+            read: Vec::new(),
+            assigned: Default::default(),
+            skips_branch: false,
         };
         let mut hir_params = Vec::with_capacity(params.len() + 1);
         let env_local = child.add_local_with_drop(
@@ -1126,7 +1129,7 @@ fn collect_free_vars_type_args(args: &[TypeArg], bound: &mut HashSet<String>, ou
     }
 }
 
-fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Vec<String>) {
+pub(super) fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, out: &mut Vec<String>) {
     match &expr.kind {
         ExprKind::Ident(n) => {
             if !bound.contains(n) && !out.contains(n) {

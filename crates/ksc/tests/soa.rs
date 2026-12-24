@@ -92,7 +92,7 @@ fn main() {
     // Value semantics: `var copy = ps[3]` gathers into an independent value.
     var p3 = ps[3usize]
     p3.x = 999.0
-    assert(ps[3usize].x == 3.0)
+    assert(ps[3usize].x == 3.0 && p3.x == 999.0)
 
     // Whole-element write scatters all fields.
     ps[3usize] = Particle(

@@ -235,7 +235,6 @@ impl[I: Iter, F] Iter for FilterAdapter[I, F] {
                 None => return None,
             }
         }
-        None
     }
 }
 

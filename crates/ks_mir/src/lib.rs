@@ -458,7 +458,7 @@ fn called(inout r: Ring) -> i64 {
 }
 fn shorter(inout xs: List[i64], i: usize) -> i64 {
     let a = xs[checked i]
-    xs.pop()
+    let _ = xs.pop()
     a + xs[checked i]
 }
 fn main() {}

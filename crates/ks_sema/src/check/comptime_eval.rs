@@ -70,6 +70,9 @@ fn check_function(mono: &mut MonoContext<'_>, task: MonoTask<'_>) -> Result<(), 
         uses_broken: Default::default(),
         broken: Default::default(),
         forgiven: Default::default(),
+        read: Vec::new(),
+        assigned: Default::default(),
+        skips_branch: false,
     };
     // Only non-comptime parameters exist in the runtime HIR signature;
     // `ParamConv::Comptime` parameters are already bound in `task.subst`.
@@ -218,6 +221,9 @@ pub(super) fn eval_comptime_expr(
             uses_broken: Default::default(),
             broken: Default::default(),
             forgiven: Default::default(),
+            read: Vec::new(),
+            assigned: Default::default(),
+            skips_branch: false,
         };
         checker.check_expr(expr, expected)
     };
@@ -275,6 +281,9 @@ pub(super) fn eval_comptime_block(
             uses_broken: Default::default(),
             broken: Default::default(),
             forgiven: Default::default(),
+            read: Vec::new(),
+            assigned: Default::default(),
+            skips_branch: false,
         };
         checker.check_block(block, expected)
     };

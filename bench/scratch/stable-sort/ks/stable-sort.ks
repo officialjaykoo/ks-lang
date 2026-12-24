@@ -180,7 +180,6 @@ fn main() {
         5i32
     } else {
         assert(false)
-        0i32
     }
 
     let (checksum, ms) = if kind == "pair" {

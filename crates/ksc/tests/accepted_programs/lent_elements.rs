@@ -70,12 +70,12 @@ fn main() {
 fn main() {
     let io = BlockingIo.new()
     var m = Map[String, String].new()
-    m.insert("k".to_string(), "v".to_string())
+    let _ = m.insert("k".to_string(), "v".to_string())
     for (k, v) in m.iter() { io.println(f"{k}={v}") }
     for k in m.keys() { io.println(k.as_str()) }
     for v in m.values() { io.println(v.as_str()) }
     var s = Set[String].new()
-    s.insert("k".to_string())
+    let _ = s.insert("k".to_string())
     for k in s.iter() { io.println(k.as_str()) }
     io.println(f"{m.iter().filter(fn(p) => p.0 == p.0 && p.1.byte_len() == 1usize).count()}")
 }
@@ -127,7 +127,7 @@ fn main() {
     ws.push(W(name: "b".to_string(), n: 3))
     io.println(f"{ws.iter().map(fn(w) => w.n).sum()}")
     var out = String.new()
-    ws.iter().chain(ws.iter()).take(2usize).fold(0, fn[&out](a, w) { out.push_str(w.name.as_str())
+    let _ = ws.iter().chain(ws.iter()).take(2usize).fold(0, fn[&out](a, w) { out.push_str(w.name.as_str())
         out.push('.')
         a + w.n })
     io.println(out.as_str())
@@ -174,7 +174,7 @@ fn main() {
     let io = BlockingIo.new()
     let xs = mk()
     var m = Map[i64, String].new()
-    m.insert(1, "bb".to_string())
+    let _ = m.insert(1, "bb".to_string())
     let n = alloc_count()
     match xs.get(0usize) { Some(x) => io.println(x.as_str()), None => {} }
     match m.get(1) { Some(x) => io.println(x.as_str()), None => {} }
@@ -333,7 +333,7 @@ fn main() {
     let io = BlockingIo.new()
     var m = Map[i64, String].new()
     let o = m.get(1)
-    m.insert(2, "b".to_string())
+    let _ = m.insert(2, "b".to_string())
     match o { Some(x) => io.println(x.as_str()), None => {} }
 }
 === get_stale_drop | E0041
@@ -505,14 +505,14 @@ fn main() {
     var m = Map[i64, List[i64]].new()
     var l = List[i64].new()
     l.push(7)
-    m.insert(1, move l)
+    let _ = m.insert(1, move l)
     io.println(f"{m.get(1).unwrap()[checked 0]}")
 }
 === key_view | v,v
 fn main() {
     let io = BlockingIo.new()
     var m = Map[Str, String].new()
-    m.insert("k", "v".to_string())
+    let _ = m.insert("k", "v".to_string())
     var o = m.get("k")
     { let t = "k".to_string()
       o = m.get(t.as_str()) }
@@ -520,7 +520,7 @@ fn main() {
     let e = "z".to_string()
     let f = "q".to_string()
     var m2 = Map[String, String].new()
-    m2.insert("k".to_string(), "v".to_string())
+    let _ = m2.insert("k".to_string(), "v".to_string())
     io.println(m2.get("k".to_string()).unwrap().as_str())
 }
 === or_lent | a
@@ -728,7 +728,7 @@ fn main() {
     let xs = mk()
     for p in xs.iter().zip(xs.iter().enumerate()).take(1usize) { io.println(f"{p}") }
     var m = Map[String, i64].new()
-    m.insert("a".to_string(), 1)
+    let _ = m.insert("a".to_string(), 1)
     for (k, v) in m.iter() { io.println(f"({k}: {v})") }
     for p in xs.iter().enumerate().take(1usize) { io.println(f"{p:<12}|".to_string().as_str()) }
 }
@@ -809,7 +809,7 @@ fn main() {
 fn main() {
     let io = BlockingIo.new()
     var m = Map[String, String].new()
-    m.insert("k".to_string(), "v".to_string())
+    let _ = m.insert("k".to_string(), "v".to_string())
     let n = alloc_count()
     for (k, v) in m.iter_mut() { io.println(f"{k}{v.get()}") }
     io.println(f"{alloc_count() - n}")
@@ -879,7 +879,8 @@ fn main() {
     let n = alloc_count()
     io.println(f"{b.get()}")
     match xs.get(0usize) { Some(x) => { let p = fn() { io.println(f"{x}") }
-        p() } None => {} }
+        p() }
+            None => {} }
     io.println(f"{alloc_count() - n}")
 }
 "##,
@@ -1076,7 +1077,8 @@ fn a_loop_over_a_list_that_a_call_lends() {
 type P { x: i64, y: i64 }
 type W { l: List[String], n: List[i64], ps: List[P] }
 impl W {
-    fn get(self, io: BlockingIo) -> let List[String] { io.println("get") self.l }
+    fn get(self, io: BlockingIo) -> let List[String] { io.println("get")
+        self.l }
     fn nums(self) -> let List[i64] { self.n }
     fn all(self) -> let W { self }
 }

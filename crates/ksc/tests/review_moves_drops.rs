@@ -86,7 +86,7 @@ fn main() {
 }
 
 #[test]
-fn discarded_place_stmt_does_not_double_free() {
+fn discarded_place_does_not_double_free() {
     run_ks_count_allocs(
         "discard_place",
         r#"
@@ -95,16 +95,14 @@ fn main() {
     let d0 = dealloc_count()
     {
         let s = "keep_me_alive_please".to_string()
-        s
         assert(s.byte_len() == 20usize)
 
         var xs = List[String].new()
         xs.push("first_element_string".to_string())
-        xs[0usize]
         assert(xs[0usize].byte_len() == 20usize)
 
         let s2 = "explicit_move_drop".to_string()
-        move s2
+        let _ = move s2
     }
     assert(alloc_count() - a0 == dealloc_count() - d0)
 }

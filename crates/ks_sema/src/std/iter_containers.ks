@@ -588,7 +588,6 @@ fn __raw_table_contains[T: Hash + Eq](ctrl: *u8, keys: *T, cap: usize, key: T) -
         }
         pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
     }
-    false
 }
 
 impl[T] Set[T] {

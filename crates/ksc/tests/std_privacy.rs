@@ -66,8 +66,8 @@ fn main() {
     assert(c.ptr == 3 && __sort_swap(1) == 2)
 
     var s = Set[String].new()
-    s.insert("ab".to_string())
-    s.insert("cde".to_string())
+    let _ = s.insert("ab".to_string())
+    let _ = s.insert("cde".to_string())
     var n = 0usize
     for x in s.into_iter() { n += x.byte_len() }
     assert(n == 5usize)
@@ -79,8 +79,8 @@ fn main() {
     let frees = dealloc_count()
     {
         var t = Set[String].new()
-        t.insert("one string that is on the heap".to_string())
-        t.insert("another string that is on the heap".to_string())
+        let _ = t.insert("one string that is on the heap".to_string())
+        let _ = t.insert("another string that is on the heap".to_string())
         var it = t.into_iter()
         let first = it.next()
         assert(first.is_some())

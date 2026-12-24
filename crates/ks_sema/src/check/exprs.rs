@@ -51,7 +51,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         match &expr.kind {
             ExprKind::IntLit(v, suffix) => {
-                self.check_int_lit(*v, suffix.as_deref(), expected, span)
+                self.check_int_lit(*v, false, suffix.as_deref(), expected, span)
             }
             ExprKind::FloatLit(v, suffix) => {
                 let ty = match suffix.as_deref() {
@@ -413,7 +413,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        let he = self.check_expr(inner, expected)?;
+        let he = match (&inner.kind, op) {
+            (ExprKind::IntLit(v, suffix), UnaryOp::Neg) => {
+                self.check_int_lit(*v, true, suffix.as_deref(), expected, inner.span)?
+            }
+            _ => self.check_expr(inner, expected)?,
+        };
         if he.ty.is_simd() || he.ty.is_mask() {
             return self.check_simd_unary(op, he, span);
         }
@@ -589,6 +594,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     fn check_int_lit(
         &self,
         v: u128,
+        is_negated: bool,
         suffix: Option<&str>,
         expected: Option<&Ty>,
         span: Span,
@@ -602,6 +608,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 _ => Ty::I64,
             },
         };
+        let bits = ty.int_bits().unwrap_or(128);
+        let max = if ty.is_signed_int() { (1u128 << (bits - 1)) - u128::from(!is_negated) } else { u128::MAX >> (128 - bits) };
+        if v > max {
+            return Err(self.out_of_range(v, is_negated, &ty, span));
+        }
         let kind = match ty {
             Ty::U8 => HirExprKind::U8Lit(v as u8),
             Ty::Usize => HirExprKind::UsizeLit(v as u64),
@@ -1239,8 +1250,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if let Ok(crate::comptime::ComptimeVal::Bool(taken)) =
                 eval.eval_expr(&c, &mut Vec::new())
             {
+                self.skips_branch = true;
                 if taken {
                     let tb = self.check_block(then_block, expected)?;
+                    if else_branch.is_none() {
+                        self.check_tail_used(then_block, &tb)?;
+                    }
                     let ty = tb.ty.clone();
                     return Ok(HirExpr {
                         kind: HirExprKind::Block(tb),
@@ -1303,7 +1318,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let res_ty = if then_div { he.ty.clone() } else { tb.ty.clone() };
                 (Some(Box::new(he)), res_ty)
             }
-            None => (None, Ty::Unit),
+            None => {
+                self.check_tail_used(then_block, &tb)?;
+                (None, Ty::Unit)
+            }
         };
         self.in_runtime_branch = prev_branch;
         let else_div = eb.as_deref().is_some_and(super::stmts::hir_expr_diverges);

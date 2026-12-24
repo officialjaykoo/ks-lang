@@ -20,11 +20,10 @@ impl Drop for Guard {
     }
 }
 
-fn step(fail: bool) -> Result[i64, i64] {
+fn step(inout log: List[i64], fail: bool) -> Result[i64, i64] {
     let g = Guard(id: 1)
-    var cleaned = 0
-    defer { cleaned += 1 }
-    errdefer { cleaned += 10 }
+    defer { log.push(1) }
+    errdefer { log.push(10) }
     if fail {
         return Err(1)
     }
@@ -33,8 +32,11 @@ fn step(fail: bool) -> Result[i64, i64] {
 
 @test
 fn test_drop_and_defer() {
-    assert(step(false).unwrap() == 1)
-    assert(step(true).is_err())
+    var log = List[i64].new()
+    assert(step(&log, false).unwrap() == 1)
+    assert(log.len() == 1)
+    assert(step(&log, true).is_err())
+    assert(log.len() == 3)
 }
 ```
 

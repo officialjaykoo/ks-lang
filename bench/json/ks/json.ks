@@ -87,7 +87,6 @@ impl Parser {
                 (b - 87u8).to_u32()
             } else {
                 assert(false)
-                0u32
             }
             acc = acc * 16u32 + d
             i += 1usize

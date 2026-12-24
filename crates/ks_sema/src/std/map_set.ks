@@ -161,7 +161,6 @@ impl[K: Hash + Eq, V] Map[K, V] {
             }
             pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
         }
-        false
     }
 
     @cold
@@ -298,7 +297,6 @@ impl[K: Hash + Eq, V] Map[K, V] {
             }
             pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
         }
-        None
     }
 
     pub fn remove(inout self, key: K) -> Option[V] {
@@ -329,7 +327,6 @@ impl[K: Hash + Eq, V] Map[K, V] {
             }
             pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
         }
-        None
     }
 
     pub fn clear(inout self) {
@@ -375,7 +372,6 @@ impl[K: Hash + Eq, V] Map[K, V] {
             }
             pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
         }
-        None
     }
 }
 
@@ -408,7 +404,6 @@ impl[K, V] Map[K, V] {
             }
             pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
         }
-        self.cap
     }
 
     fn get_str(self, key: Str) -> Option[__Lent[V]] {

@@ -143,6 +143,11 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0046", "Condition not proven"),
     error_entry!("E0047", "Invalid `requires` or `checked`"),
     error_entry!("E0048", "Divisor not proven"),
+    error_entry!("E0049", "Value not used"),
+    error_entry!("E0050", "Two things on one line"),
+    error_entry!("E0051", "Code that never runs"),
+    error_entry!("E0052", "Variable never read"),
+    error_entry!("E0053", "Number out of range"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

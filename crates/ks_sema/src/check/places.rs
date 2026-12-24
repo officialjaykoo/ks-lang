@@ -371,6 +371,10 @@ impl FnChecker<'_, '_> {
         let span = expr.span;
         let ptr_ty = Ty::CapturePtr { ty: Box::new(ty.clone()), mutable };
         let e = self.check_expr(expr, Some(ty))?;
+        // There is no result, as after `abort`.
+        if super::stmts::hir_expr_diverges(&e) {
+            return Ok(HirExpr { ty: ptr_ty, ..e });
+        }
         let place = match e.kind {
             HirExprKind::Place(p) => p,
             _ => {

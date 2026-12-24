@@ -925,7 +925,8 @@ fn change(inout xs: List[i64], b: Bytes, i: usize, j: usize) -> u8 {
 }
 fn deep(inout g: Grid, i: usize) { if i < g.rows.len() { g.rows[i].set(0, 1) } }
 fn proven(inout xs: List[i64], b: Bytes) {
-    for i in 0..xs.len() { xs.set(i, 1) xs.swap(i, 0) }
+    for i in 0..xs.len() { xs.set(i, 1)
+        xs.swap(i, 0) }
     for i in 0..b.len() { let _ = b[i] + b.as_slice()[i] }
     xs.insert(xs.len(), 2)
     xs.reverse()
@@ -1168,8 +1169,10 @@ fn a_par_for_and_calls_keep_the_lengths_that_they_do_not_change() {
     let src = "\
 type Pair { xs: List[i64], n: usize }
 fn fill(inout xs: List[i64], v: i64) { for i in 0..xs.len() { xs[i] = v } }
-fn twice(inout xs: List[i64]) { fill(&xs, 1) xs.sort() }
-fn count(inout p: Pair) { p.n += 1usize p.xs[0usize] = 1 }
+fn twice(inout xs: List[i64]) { fill(&xs, 1)
+    xs.sort() }
+fn count(inout p: Pair) { p.n += 1usize
+    p.xs[0usize] = 1 }
 fn main() {
     let n = env.args().len()
     var xs = List[i64].filled(n, 0)
@@ -1184,7 +1187,7 @@ fn main() {
 ";
     assert_eq!(unproven_count("kept", src), "runtime checks left: 1"); // `p.xs[0]` in `count`
     // The change is two calls away.
-    let shorter = src.replace("{ xs[i] = v } }", "{ xs[i] = v } let _ = xs.pop() }");
+    let shorter = src.replace("{ xs[i] = v } }", "{ xs[i] = v }\n let _ = xs.pop() }");
     assert_eq!(unproven_count("kept_pop", &shorter), "runtime checks left: 2");
     let other = src.replace("p.n += 1usize", "p.xs = List[i64].new()");
     assert_eq!(unproven_count("kept_new", &other), "runtime checks left: 2");
