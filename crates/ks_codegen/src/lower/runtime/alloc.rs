@@ -20,6 +20,7 @@ const STDIN_BUF: u32 = 128 + 65536;
 /// Stage 3 can swap the underlying calls (e.g. mimalloc) in this single place.
 pub(in crate::lower) struct AllocFns<'ctx> {
     pub(in crate::lower) alloc: FunctionValue<'ctx>,
+    pub(in crate::lower) alloc_zeroed: FunctionValue<'ctx>,
     pub(in crate::lower) realloc: FunctionValue<'ctx>,
     pub(in crate::lower) dealloc: FunctionValue<'ctx>,
     pub(in crate::lower) alloc_calls: Option<inkwell::values::GlobalValue<'ctx>>,
@@ -141,6 +142,58 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
         builder.position_at_end(oom_bb);
         let at = alloc_fn.get_last_param().expect("the place").into_pointer_value();
         stop.emit(builder, OUT_OF_MEMORY, at, size)?;
+    }
+
+    // __ks_alloc_zeroed(size: i64, align: i64, at: ptr) -> ptr: `__ks_alloc` with every byte 0.
+    // `align` is `elems_align`, so a large block has one above 16.
+    let zeroed_fn = module.add_function(
+        "__ks_alloc_zeroed",
+        ptr_t.fn_type(&[i64_t.into(), i64_t.into(), ptr_t.into()], false),
+        Some(Linkage::Private),
+    );
+    if alias_facts() {
+        let noalias = inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
+        zeroed_fn.add_attribute(inkwell::attributes::AttributeLoc::Return, ctx.create_enum_attribute(noalias, 0));
+    }
+    {
+        let entry = ctx.append_basic_block(zeroed_fn, "entry");
+        let fill_bb = ctx.append_basic_block(zeroed_fn, "fill");
+        let calloc_bb = ctx.append_basic_block(zeroed_fn, "from_calloc");
+        let size = zeroed_fn.get_nth_param(0).unwrap().into_int_value();
+        let align = zeroed_fn.get_nth_param(1).unwrap().into_int_value();
+        let at = zeroed_fn.get_last_param().expect("the place").into_pointer_value();
+
+        builder.position_at_end(entry);
+        let is_large = builder
+            .build_int_compare(IntPredicate::UGE, size, i64_t.const_int(ZEROED_BLOCK, false), "is_large")
+            .map_err(b_err)?;
+        builder.build_conditional_branch(is_large, calloc_bb, fill_bb).map_err(b_err)?;
+
+        builder.position_at_end(fill_bb);
+        let p = builder
+            .build_call(alloc_fn, &[size.into(), align.into(), at.into()], "p")
+            .map_err(b_err)?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        builder.build_memset(p, 1, ctx.i8_type().const_zero(), size).map_err(b_err)?;
+        builder.build_return(Some(&p)).map_err(b_err)?;
+
+        builder.position_at_end(calloc_bb);
+        if let Some(ac) = alloc_calls {
+            let one = i64_t.const_int(1, false);
+            builder
+                .build_atomicrmw(inkwell::AtomicRMWBinOp::Add, ac.as_pointer_value(), one, inkwell::AtomicOrdering::Monotonic)
+                .map_err(b_err)?;
+        }
+        let p = builder
+            .build_call(big.alloc_zeroed, &[size.into(), align.into(), at.into()], "big")
+            .map_err(b_err)?
+            .try_as_basic_value()
+            .basic()
+            .unwrap();
+        builder.build_return(Some(&p)).map_err(b_err)?;
     }
 
     // __ks_dealloc(ptr: ptr, size: i64, align: i64) -> void
@@ -321,6 +374,7 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
 
     Ok(AllocFns {
         alloc: alloc_fn,
+        alloc_zeroed: zeroed_fn,
         realloc: realloc_fn,
         dealloc: dealloc_fn,
         alloc_calls,
@@ -334,6 +388,9 @@ pub(in crate::lower) fn emit_allocator_fns<'ctx>(
 /// slower. Measured: an allocation and its end cost 4 ns more; one pass of `y += a * x` over a
 /// block that is off by 16 bytes loses 4 ns for 2 KB, 22 ns for 4 KB.
 const LARGE_BLOCK: u64 = 4096;
+/// From this many bytes on, zeroed memory comes from `calloc`, which does not write pages that are
+/// fresh from the system. At least `LARGE_BLOCK`.
+const ZEROED_BLOCK: u64 = 65536;
 const CACHE_LINE: u64 = 64;
 /// Bytes for the address that `malloc` gave, before a block of `BigFns`.
 const WORD: u64 = 8;
@@ -365,6 +422,8 @@ pub(in crate::lower) fn elems_align<'ctx>(
 struct BigFns<'ctx> {
     /// `(size, align, at) -> ptr`
     alloc: FunctionValue<'ctx>,
+    /// The same with every byte 0, from `calloc`.
+    alloc_zeroed: FunctionValue<'ctx>,
     /// `(ptr, old_size, new_size, align, at) -> ptr` for a buffer of elements, `align` that of
     /// their type. The old or the new one may be small, and then has no such word.
     realloc: FunctionValue<'ctx>,
@@ -439,21 +498,23 @@ impl<'ctx> BigFns<'ctx> {
             Ok::<(), CodegenError>(())
         };
 
-        let alloc_fn = function(
-            "__ks_alloc_big",
-            ptr_t.fn_type(&[i64_t.into(), i64_t.into(), ptr_t.into()], false),
-        );
-        if alias_facts() {
-            let noalias = inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
-            alloc_fn.add_attribute(inkwell::attributes::AttributeLoc::Return, ctx.create_enum_attribute(noalias, 0));
-        }
-        {
+        let calloc = module.add_function("calloc", ptr_t.fn_type(&[i64_t.into(), i64_t.into()], false), None);
+        let alloc_from = |name: &str, zeroed: bool| -> Result<FunctionValue<'ctx>, CodegenError> {
+            let alloc_fn = function(name, ptr_t.fn_type(&[i64_t.into(), i64_t.into(), ptr_t.into()], false));
+            if alias_facts() {
+                let noalias = inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
+                alloc_fn.add_attribute(inkwell::attributes::AttributeLoc::Return, ctx.create_enum_attribute(noalias, 0));
+            }
             builder.position_at_end(ctx.append_basic_block(alloc_fn, "entry"));
             let size = alloc_fn.get_nth_param(0).unwrap().into_int_value();
             let align = alloc_fn.get_nth_param(1).unwrap().into_int_value();
             let total = with_room(size, align)?;
-            let raw = builder
-                .build_call(malloc, &[total.into()], "raw")
+            let raw = if zeroed {
+                builder.build_call(calloc, &[total.into(), int(1).into()], "raw")
+            } else {
+                builder.build_call(malloc, &[total.into()], "raw")
+            };
+            let raw = raw
                 .map_err(b_err)?
                 .try_as_basic_value()
                 .basic()
@@ -463,7 +524,10 @@ impl<'ctx> BigFns<'ctx> {
             let p = at_offset(raw, start_in(raw, align)?, "p")?;
             store_raw(p, raw)?;
             builder.build_return(Some(&p)).map_err(b_err)?;
-        }
+            Ok(alloc_fn)
+        };
+        let alloc_fn = alloc_from("__ks_alloc_big", false)?;
+        let zeroed_fn = alloc_from("__ks_alloc_zeroed_big", true)?;
 
         let dealloc_fn = function("__ks_dealloc_big", ctx.void_type().fn_type(&[ptr_t.into()], false));
         {
@@ -566,14 +630,69 @@ impl<'ctx> BigFns<'ctx> {
             builder.build_return(Some(&new_p)).map_err(b_err)?;
         }
 
-        Ok(BigFns { alloc: alloc_fn, realloc: realloc_fn, dealloc: dealloc_fn })
+        Ok(BigFns { alloc: alloc_fn, alloc_zeroed: zeroed_fn, realloc: realloc_fn, dealloc: dealloc_fn })
     }
 }
 
 /// The reason when there is no memory.
 const OUT_OF_MEMORY: &str = "out of memory: an allocation of %llu bytes failed";
 
+/// Whether `is_zero_bits` can look at a value of `ty`: numbers, `bool`, `char`, and structs,
+/// tuples and short arrays of them. Not an enum, whose payload may be undefined.
+fn zero_bits_known(ty: &Ty, mir: &ks_mir::MirModule) -> bool {
+    match ty {
+        Ty::Bool | Ty::Char => true,
+        Ty::Simd { elem, .. } => zero_bits_known(elem, mir),
+        Ty::Array { elem, len } => *len <= 8 && zero_bits_known(elem, mir),
+        Ty::Tuple(elems) => elems.iter().all(|t| zero_bits_known(t, mir)),
+        Ty::Struct(id) => mir.structs[*id].fields.iter().all(|(_, t)| zero_bits_known(t, mir)),
+        _ => ty.is_int() || ty.is_float(),
+    }
+}
+
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
+    /// Whether all bits of `v` are 0, but for padding. So `-0.0` is not.
+    fn is_zero_bits(&self, v: BasicValueEnum<'ctx>) -> Result<IntValue<'ctx>, CodegenError> {
+        let b = &self.builder;
+        let is_zero = |n: IntValue<'ctx>| {
+            b.build_int_compare(IntPredicate::EQ, n, n.get_type().const_zero(), "zero.bits").map_err(b_err)
+        };
+        let as_bits = |v: BasicValueEnum<'ctx>, bits: u32| {
+            let int = std::num::NonZeroU32::new(bits).expect("a size above 0");
+            let int = self.ctx.custom_width_int_type(int).expect("a valid width");
+            b.build_bit_cast(v, int, "bits").map(|v| v.into_int_value()).map_err(b_err)
+        };
+        let mut all = self.ctx.bool_type().const_all_ones();
+        match v {
+            BasicValueEnum::IntValue(n) => return is_zero(n),
+            BasicValueEnum::FloatValue(f) => {
+                let bits = if f.get_type() == self.ctx.f32_type() { 32 } else { 64 };
+                return is_zero(as_bits(v, bits)?);
+            }
+            BasicValueEnum::VectorValue(x) => {
+                for i in 0..x.get_type().get_size() {
+                    let at = self.ctx.i32_type().const_int(u64::from(i), false);
+                    let lane = b.build_extract_element(x, at, "lane").map_err(b_err)?;
+                    all = b.build_and(all, self.is_zero_bits(lane)?, "zero.all").map_err(b_err)?;
+                }
+            }
+            BasicValueEnum::StructValue(s) => {
+                for i in 0..s.get_type().count_fields() {
+                    let field = b.build_extract_value(s, i, "field").map_err(b_err)?;
+                    all = b.build_and(all, self.is_zero_bits(field)?, "zero.all").map_err(b_err)?;
+                }
+            }
+            BasicValueEnum::ArrayValue(a) => {
+                for i in 0..a.get_type().len() {
+                    let elem = b.build_extract_value(a, i, "elem").map_err(b_err)?;
+                    all = b.build_and(all, self.is_zero_bits(elem)?, "zero.all").map_err(b_err)?;
+                }
+            }
+            _ => return Ok(self.ctx.bool_type().const_zero()),
+        }
+        Ok(all)
+    }
+
     pub(in crate::lower) fn ty_align(&self, ty: &Ty) -> u64 {
         u64::from(super::types::ty_abi_size_align(ty, self.mir).1)
     }
@@ -629,6 +748,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .const_int(u64::from(!self.mir.ty_needs_drop(ty)), false)
                     .into(),
             )),
+            Builtin::IsZeroBits(ty) => {
+                let zero = match self.eval_builtin_val_opt(args, 0)? {
+                    Some(v) if zero_bits_known(ty, self.mir) => self.is_zero_bits(v)?,
+                    _ => self.ctx.bool_type().const_zero(),
+                };
+                Ok(Some(zero.into()))
+            }
             Builtin::TyIsInterior(ty) => {
                 let is = ks_mir::ty_has_interior_mutability(ty, self.mir.tables());
                 Ok(Some(self.ctx.bool_type().const_int(u64::from(is), false).into()))
@@ -809,7 +935,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Ok(Some(i64_t.const_zero().into()))
                 }
             }
-            Builtin::PtrAlloc(ty) => {
+            Builtin::PtrAlloc(ty) | Builtin::PtrAllocZeroed(ty) => {
+                let zeroed = matches!(builtin, Builtin::PtrAllocZeroed(_));
+                let alloc_fn = if zeroed { self.alloc_fns.alloc_zeroed } else { self.alloc_fns.alloc };
                 let count = self.eval_builtin_val(args, 0)?.into_int_value();
                 let elem_sz = self.ty_size_i64(ty);
                 let total = self.emit_alloc_bytes(count, elem_sz)?;
@@ -817,7 +945,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let ty_al = elems_align(&self.builder, total, ty_al)?;
                 let ptr = self
                     .builder
-                    .build_call(self.alloc_fns.alloc, &[total.into(), ty_al.into(), self.stop_place()?.into()], "palloc")
+                    .build_call(alloc_fn, &[total.into(), ty_al.into(), self.stop_place()?.into()], "palloc")
                     .map_err(b_err)?
                     .try_as_basic_value()
                     .basic()

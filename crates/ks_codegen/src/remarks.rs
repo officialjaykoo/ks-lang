@@ -1408,6 +1408,7 @@ fn is_allocator_callee(name: &str) -> bool {
     matches!(
         name,
         "__ks_alloc"
+            | "__ks_alloc_zeroed"
             | "__ks_realloc"
             | "malloc"
             | "calloc"

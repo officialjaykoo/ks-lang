@@ -82,8 +82,11 @@ impl[K: Hash + Eq, V] Map[K, V] {
         }
         let target = (min_cap * 8usize) / 7usize + 1usize
         let cap = __map_next_pow2(target)
-        let ctrl = __ptr_alloc[u8](cap + 16usize)
-        __mem_zero[u8](ctrl.addr(), cap + 16usize)
+        // Large ones come zeroed. `rehash` writes all of the new map, so it would not gain.
+        let ctrl = if cap >= 65536usize { __ptr_alloc_zeroed[u8](cap + 16usize) } else { __ptr_alloc[u8](cap + 16usize) }
+        if cap < 65536usize {
+            __mem_zero[u8](ctrl.addr(), cap + 16usize)
+        }
         let keys = __ptr_alloc[K](cap)
         let vals = __ptr_alloc[V](cap)
         Map[K, V](ctrl: ctrl, keys: keys, vals: vals, len: 0usize, used: 0usize, cap: cap)

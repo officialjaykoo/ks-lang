@@ -218,6 +218,10 @@ impl[T: Copyable] List[T] {
         if len == 0usize {
             return List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)
         }
+        // A small one is faster to write here. A size that wraps stops in `__ptr_alloc`.
+        if __ty_is_copy[T]() && len.wrapping_mul(__mem_size_of[T]()) >= 65536usize && __is_zero_bits[T](val) {
+            return List[T](ptr: __ptr_alloc_zeroed[T](len), len: len, cap: len)
+        }
         let p = __ptr_alloc[T](len)
         var i: usize = 0usize
         while i < len {

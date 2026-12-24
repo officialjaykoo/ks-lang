@@ -89,3 +89,91 @@ fn test_sizes() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// `List.filled` with a value of zero bits and the control bytes of a `Map` take memory that is
+/// already zero (`__ks_alloc_zeroed`). Used blocks come back with other bytes in them.
+#[test]
+fn zeroed_buffers() {
+    let src = r#"
+type P {
+    a: u8,
+    b: f64,
+    c: (i32, bool),
+}
+
+fn check[T: Copyable + Eq](v: T, len: usize) {
+    var xs = List[T].filled(len, v)
+    assert(xs.len() == len && xs.capacity() == len)
+    assert(len * 8usize < 4096usize || xs.as_ptr().addr() % 64usize == 0usize)
+    for x in xs.iter() {
+        assert(x == v)
+    }
+    // The block grows, shrinks and ends as every other one.
+    for _ in 0..3 {
+        xs.push(v.copy())
+    }
+    xs.truncate(len / 3usize)
+    xs.shrink()
+    for x in xs.iter() {
+        assert(x == v)
+    }
+}
+
+fn dirty(bytes: usize) {
+    let xs = List[u8].filled(bytes, 255u8)
+    assert(xs[checked bytes / 2usize] == 255u8)
+}
+
+fn work() {
+    for len in [1usize, 7, 500, 8191, 8192, 8193, 20000, 65535, 65536, 65537, 140000, 700001][..] {
+        dirty(len * 8usize)
+        check[u64](0u64, len)
+        dirty(len * 8usize)
+        check[u64](1u64 << 63u64, len)
+        check[f64](0.0, len)
+        check[u8](0u8, len)
+        check[(u8, u64)]((0u8, 0u64), len)
+        check[(u8, u64)]((0u8, 1u64), len)
+    }
+    // -0.0 equals 0.0, but its bits are not zero.
+    let neg = List[f64].filled(100000, -0.0)
+    assert(1.0 / neg[checked 77777] < 0.0)
+    let ps = List[P].filled(100000, P(a: 0u8, b: 0.0, c: (0i32, false)))
+    let qs = List[P].filled(100000, P(a: 0u8, b: 0.0, c: (0i32, true)))
+    assert(ps[checked 99999].b == 0.0 && !ps[checked 5].c.1 && qs[checked 99999].c.1)
+    let no = List[Option[u64]].filled(100000, None)
+    assert(no[checked 99999].is_none())
+    let vs = List[Simd[f64, 4]].filled(100000, Simd[f64, 4].splat(0.0))
+    assert(vs[checked 99999].sum() == 0.0 && vs.as_ptr().addr() % 64usize == 0usize)
+    dirty(2097168)
+    var m = Map[u64, u64].with_capacity(1500000)
+    assert(m.is_empty() && m.get(5u64).is_none())
+    for i in 0usize..300000 {
+        let _ = m.insert(i.to_u64(), i.to_u64())
+    }
+    assert(m.len() == 300000usize && m.get(299999u64).is_some() && m.get(300000u64).is_none())
+}
+
+fn main() {
+    work()
+    assert(alloc_count() > 100usize && alloc_count() == dealloc_count())
+}
+"#;
+    let dir = std::env::temp_dir().join("ks_zeroed_buffers");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("zeroed.ks");
+    std::fs::write(&path, src).unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ksc")).arg("run").arg(&path).args(extra).output().unwrap()
+    };
+    let out = run(&["--count-allocs"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    // A size above the most an object can have stops, also if it wraps to a small one.
+    for len in ["2305843009213693952usize", "1152921504606846976usize"] {
+        std::fs::write(&path, format!("fn main() {{\n    let xs = List[u64].filled({len}, 0u64)\n    assert(xs.len() > 0usize)\n}}\n")).unwrap();
+        let out = run(&[]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && err.contains("elements with 8 bytes each is too large"), "{err}");
+    }
+}

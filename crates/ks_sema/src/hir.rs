@@ -834,6 +834,8 @@ pub enum Builtin {
     MemSizeOf(Ty),
     MemAlignOf(Ty),
     TyIsCopy(Ty),
+    /// Whether all bits of a value are 0, but for padding. False if its type does not tell.
+    IsZeroBits(Ty),
     /// A shared value of the type may change: it has a `Mutex`, an atomic or the like in it.
     TyIsInterior(Ty),
     TySortKind(Ty),
@@ -845,6 +847,8 @@ pub enum Builtin {
     DeallocCount,
     // Prelude-only provenance-preserving pointer intrinsics (Stage 3 M1)
     PtrAlloc(Ty),
+    /// `PtrAlloc` with every byte 0.
+    PtrAllocZeroed(Ty),
     PtrRealloc(Ty),
     PtrDealloc(Ty),
     PtrReadAt(Ty),

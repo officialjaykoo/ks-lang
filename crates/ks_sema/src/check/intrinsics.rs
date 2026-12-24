@@ -12,6 +12,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__mem_realloc"
             | "__mem_dealloc"
             | "__ptr_alloc"
+            | "__ptr_alloc_zeroed"
             | "__ptr_realloc"
             | "__ptr_dealloc"
             | "__ptr_read"
@@ -38,6 +39,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__mem_size_of"
             | "__mem_align_of"
             | "__ty_is_copy"
+            | "__is_zero_bits"
             | "__ty_is_interior"
             | "__ty_sort_kind"
             | "__sort_key_encode"
@@ -150,10 +152,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     Ty::Usize,
                 )
             }
-            "__ptr_alloc" => {
+            "__ptr_alloc" | "__ptr_alloc_zeroed" => {
                 let t = one_ty(self)?;
+                let zeroed = callee == "__ptr_alloc_zeroed";
                 (
-                    HirCallee::Builtin(Builtin::PtrAlloc(t.clone())),
+                    HirCallee::Builtin(if zeroed { Builtin::PtrAllocZeroed(t.clone()) } else { Builtin::PtrAlloc(t.clone()) }),
                     vec![(ParamConv::Let, Ty::Usize)],
                     Ty::Ptr(Box::new(t)),
                 )
@@ -417,6 +420,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             "__ty_is_copy" => {
                 let t = one_ty(self)?;
                 (HirCallee::Builtin(Builtin::TyIsCopy(t)), vec![], Ty::Bool)
+            }
+            "__is_zero_bits" => {
+                let t = one_ty(self)?;
+                (HirCallee::Builtin(Builtin::IsZeroBits(t.clone())), vec![(ParamConv::Let, t)], Ty::Bool)
             }
             "__ty_is_interior" => {
                 let t = one_ty(self)?;

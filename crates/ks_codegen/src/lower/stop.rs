@@ -278,6 +278,7 @@ fn scan(body: &MirBody, called: &mut Vec<usize>, can_have: &mut [bool]) -> bool 
                                 | Builtin::MemRealloc(_)
                                 | Builtin::MemAllocRaw
                                 | Builtin::PtrAlloc(_)
+                                | Builtin::PtrAllocZeroed(_)
                                 | Builtin::PtrRealloc(_)
                         );
                     }
