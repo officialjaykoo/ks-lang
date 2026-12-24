@@ -39,8 +39,11 @@ fn build_hex_table() -> Array[u8, 256] {
 
 comptime let HEX: Array[u8, 256] = build_hex_table()
 
-// Powers of ten for the digits behind the point of a short number.
-comptime let SCALE: Array[i64, 8] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000]
+comptime let POW10_U64: Array[u64, 19] = [
+    1u64, 10u64, 100u64, 1000u64, 10000u64, 100000u64, 1000000u64, 10000000u64, 100000000u64, 1000000000u64,
+    10000000000u64, 100000000000u64, 1000000000000u64, 10000000000000u64, 100000000000000u64,
+    1000000000000000u64, 10000000000000000u64, 100000000000000000u64, 1000000000000000000u64,
+]
 
 comptime let POW10: Array[f64, 309] = [
     1.0e0, 1.0e1, 1.0e2, 1.0e3, 1.0e4, 1.0e5, 1.0e6, 1.0e7, 1.0e8, 1.0e9,
@@ -84,17 +87,9 @@ fn byte_at(s: Slice[u8], at: usize) -> u8 {
     if at < s.len() { s[at] } else { 0u8 }
 }
 
-fn skip_ws(s: Slice[u8], at: usize) -> usize {
-    var pos = at
-    while pos < s.len() && (s[pos] == 32u8 || s[pos] == 9u8 || s[pos] == 10u8 || s[pos] == 13u8) {
-        pos += 1
-    }
-    pos
-}
-
 // The next byte that is not white space. Compact input has none, so that is asked first.
 fn next_token(s: Slice[u8], at: usize) -> usize {
-    if byte_at(s, at) > 32u8 { at } else { skip_ws(s, at) }
+    if byte_at(s, at) > 32u8 { at } else { Str.skip_ascii_ws(s, at) }
 }
 
 // Behind the byte `b`, with white space in front of it or not. Stops the program without it.
@@ -102,13 +97,35 @@ fn behind(s: Slice[u8], at: usize, b: u8) -> usize {
     if byte_at(s, at) == b {
         return at + 1
     }
-    let pos = skip_ws(s, at)
+    let pos = Str.skip_ascii_ws(s, at)
     assert(byte_at(s, pos) == b)
     pos + 1
 }
 
+// Whether `significand * 10 + digit` is a `u64`.
+fn fits(significand: u64, digit: u64) -> bool {
+    significand < 1844674407370955161u64 || (significand == 1844674407370955161u64 && digit <= 5u64)
+}
+
 fn is_digit(b: u8) -> bool {
     b.wrapping_sub(48u8) <= 9u8
+}
+
+// The number that the digits in `s[at..at + n]` are, up to 18 of them.
+fn digits(s: Slice[u8], at: usize, n: usize) -> u64 {
+    let (first, _) = u64.from_le_bytes(s, checked at).leading_digits()
+    if n <= 8 { first } else { more_digits(s, at + 8, n - 8, first) }
+}
+
+@cold
+fn more_digits(s: Slice[u8], at: usize, n: usize, first: u64) -> u64 {
+    let pow10 = POW10_U64
+    let (second, _) = u64.from_le_bytes(s, checked at).leading_digits()
+    if n <= 8 {
+        return first * pow10[checked n] + second
+    }
+    let (third, _) = u64.from_le_bytes(s, checked at + 8).leading_digits()
+    (first * 100000000u64 + second) * pow10[checked n - 8] + third
 }
 
 fn parse_hex4(s: Slice[u8], at: usize) -> u32 {
@@ -171,33 +188,36 @@ impl Parser {
 
     // `at` is behind the opening quote.
     fn parse_string(inout self, s: Slice[u8], at: usize) -> usize {
-        if at + 32 <= s.len() {
+        let (end, is_plain) = Str.find_quote(s, at)
+        if !is_plain || end >= s.len() {
+            return self.parse_other_string(s, at, end)
+        }
+        self.stats.strings += 1u64
+        self.stats.str_bytes += (end - at).to_u64()
+        end + 1
+    }
+
+    // Text with something that is not plain in front of the first quote, which is at `end`.
+    @cold
+    fn parse_other_string(inout self, s: Slice[u8], at: usize, end: usize) -> usize {
+        if at >= 3 && end - at < 32 && at + 32 <= s.len() {
             let v = Simd[u8, 32].load(s, checked at)
-            let quotes = (v == Simd[u8, 32].splat(34u8)).to_bitmask()
-            let others = ((v == Simd[u8, 32].splat(92u8)) | (v < Simd[u8, 32].splat(32u8))).to_bitmask()
-            // A quote, and nothing else in front of the first one.
-            if quotes != 0u64 && ((quotes - 1u64) & others) == 0u64 {
-                let n = quotes.trailing_zeros().to_usize()
-                let high = (v >= Simd[u8, 32].splat(128u8)).to_bitmask()
-                if (high & (quotes - 1u64)) != 0u64 {
-                    if at >= 3 {
-                        // Up to the quote: it is wrong there if a character is cut off.
-                        assert((Str.utf8_errors(s, checked at) & (quotes ^ (quotes - 1u64))) == 0u64)
-                    } else {
-                        assert(Str.try_from_utf8(s[checked at..at + n]).is_ok())
-                    }
-                }
+            // Up to the quote: UTF-8 is wrong there if a character is cut off.
+            let text = (1u64 << (end - at + 1).to_u64()) - 1u64
+            let escapes = ((v == Simd[u8, 32].splat(92u8)) | (v < Simd[u8, 32].splat(32u8))).to_bitmask()
+            if (escapes & text) == 0u64 {
+                assert((Str.utf8_errors(s, checked at) & text) == 0u64)
                 self.stats.strings += 1u64
-                self.stats.str_bytes += n.to_u64()
-                return at + n + 1
+                self.stats.str_bytes += (end - at).to_u64()
+                return end + 1
             }
         }
-        self.parse_long_string(s, at)
+        self.parse_escaped(s, at)
     }
 
     // Any string: the text with its escapes replaced goes to `scratch`.
     @cold
-    fn parse_long_string(inout self, s: Slice[u8], at: usize) -> usize {
+    fn parse_escaped(inout self, s: Slice[u8], at: usize) -> usize {
         let escape = ESCAPE
         var pos = at
         var out = 0usize
@@ -294,33 +314,33 @@ impl Parser {
         at + 4
     }
 
-    // Up to 7 digits, with a point and up to 7 more or not. One mask gives both ends, so that the next
-    // position does not wait for two loads. The rest is for `parse_long_number`.
+    // Up to 18 digits, with a point or not. One mask gives both ends, so that the next position does
+    // not wait for two loads. The rest is for `parse_long_number`.
     fn parse_number(inout self, s: Slice[u8], at: usize) -> usize {
         let is_negative = byte_at(s, at) == 45u8
         let start = if is_negative { at + 1 } else { at }
-        if start + 32 <= s.len() {
-            let v = Simd[u8, 16].load(s, checked start) - Simd[u8, 16].splat(48u8)
-            let others = (v > Simd[u8, 16].splat(9u8)).to_bitmask() | 0x10000u64
+        if start + 48 <= s.len() {
+            let v = Simd[u8, 32].load(s, checked start) - Simd[u8, 32].splat(48u8)
+            let others = (v > Simd[u8, 32].splat(9u8)).to_bitmask() | 0x100000000u64
             let n = others.trailing_zeros().to_usize()
             let dot = start + n
             let after = s[checked dot]
             // One zero at the start is a digit, but no more follow it.
-            if (n >= 1) & (n < 8) & ((n == 1) | (s[checked start] != 48u8)) {
-                let (whole, _) = u64.from_le_bytes(s, checked start).leading_digits()
+            if (n >= 1) & (n <= 18) & ((n == 1) | (s[checked start] != 48u8)) {
                 if after == 46u8 {
                     let end = start + (others & (others - 1u64)).trailing_zeros().to_usize()
                     let m = end - dot - 1
-                    if (m >= 1) & (m < 8) & (end < start + 16) & ((byte_at(s, end) | 32u8) != 101u8) {
-                        let (part, _) = u64.from_le_bytes(s, checked dot + 1).leading_digits()
-                        let scale = SCALE[m & 7]
-                        let f = (whole.wrapping_to_i64() * scale + part.wrapping_to_i64()).to_f64() / scale.to_f64()
+                    if (m >= 1) & (n + m <= 18) & ((byte_at(s, end) | 32u8) != 101u8) {
+                        let pow10 = POW10
+                        let scale = POW10_U64
+                        let all = digits(s, start, n) * scale[checked m] + digits(s, dot + 1, m)
+                        let f = all.wrapping_to_i64().to_f64() / pow10[checked m]
                         self.number = if is_negative { -f } else { f }
                         self.stats.numbers += 1u64
                         return end
                     }
                 } else if (after | 32u8) != 101u8 {
-                    let f = whole.wrapping_to_i64().to_f64()
+                    let f = digits(s, start, n).wrapping_to_i64().to_f64()
                     self.number = if is_negative { -f } else { f }
                     self.stats.numbers += 1u64
                     return dot
@@ -346,7 +366,7 @@ impl Parser {
         var is_float = false
         while is_digit(byte_at(s, pos)) {
             let digit = (byte_at(s, pos) - 48u8).to_u64()
-            if is_full || significand > (18446744073709551615u64 - digit) / 10u64 {
+            if is_full || !fits(significand, digit) {
                 is_full = true
                 is_float = true
                 exponent += 1
@@ -361,7 +381,7 @@ impl Parser {
             assert(is_digit(byte_at(s, pos)))
             while is_digit(byte_at(s, pos)) {
                 let digit = (byte_at(s, pos) - 48u8).to_u64()
-                if is_full || significand > (18446744073709551615u64 - digit) / 10u64 {
+                if is_full || !fits(significand, digit) {
                     is_full = true
                 } else {
                     significand = significand * 10u64 + digit
@@ -407,7 +427,7 @@ impl Parser {
         loop {
             var b = byte_at(s, pos)
             if b <= 32u8 {
-                pos = skip_ws(s, pos)
+                pos = Str.skip_ascii_ws(s, pos)
                 b = byte_at(s, pos)
             }
             if b == 34u8 {
@@ -453,7 +473,7 @@ impl Parser {
                 }
                 var c = byte_at(s, pos)
                 if c <= 32u8 {
-                    pos = skip_ws(s, pos)
+                    pos = Str.skip_ascii_ws(s, pos)
                     c = byte_at(s, pos)
                 }
                 pos += 1

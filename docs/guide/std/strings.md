@@ -27,6 +27,8 @@ Str, String  // text: a view, an owner
 Str
     try_from_utf8(s: Slice[u8]) -> Result[Str, Utf8Error]  // a view of bytes as text
     utf8_errors(s: Slice[u8], at: usize) -> u64 requires at >= 3 && at + 32 <= s.len()  // for scanners: bit `k` is set if `s[at + k]` cannot come next in UTF-8; a character that is cut off sets the bit behind it
+    skip_ascii_ws(s: Slice[u8], at: usize) -> usize  // for scanners: the first byte from `at` on that is no space, tab or line end, or `s.len()`
+    find_quote(s: Slice[u8], at: usize) -> (usize, bool)  // for scanners: the first `"` from `at` on, or `s.len()`; and whether the bytes before it are ASCII without `\` and without bytes below 32
     unsafe from_utf8_unchecked(s: Slice[u8]) -> Str  // without the check
 String
     new() -> String  // empty

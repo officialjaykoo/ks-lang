@@ -312,6 +312,10 @@ fn bench_json_parser_accepts_what_serde_json_does() {
         b"", b" ", b"01", b"-", b"1.", b".5", b"1e", b"1e+", b"+1", b"1.2.3", b"1e999", b"[1,]", b"[1 2]", b"[1}", b"{\"a\"}", b"{\"a\":1,}",
         b"{1:2}", b"tru", b"nulL", b"\"a", b"\"\\x\"", b"\"\\ud800\"", b"\"\\udc00\"", b"\"\n\"", b"\"\xce\"", b"[\"abc\xed\xa0\x80\"]", b"[\"\\n\xce\"]", b"1 \xc3\xa9",
     ];
+    // Between the short and the long way to read a number.
+    for ok in ["123456789012345678", "1234567890123456789", "18446744073709551615", "12.3456789012345678", "123456789.012345678901", "-65.613616999999977"] {
+        assert!(both(ok.as_bytes()).is_some(), "{ok}");
+    }
     for json in bad {
         assert_eq!(both(json), None, "{}", String::from_utf8_lossy(json));
     }
@@ -343,6 +347,70 @@ fn digits() {
             }
         }
     }
+}
+
+@test
+fn white_space() {
+    let spaces: Array[u8, 4] = [32u8, 10u8, 13u8, 9u8]
+    for other in 0..256 {
+        let stop = other.wrapping_to_u8()
+        if stop == 32u8 || (stop >= 9u8 && stop <= 13u8 && stop != 11u8 && stop != 12u8) { continue }
+        for n in 0usize..70 {
+            // Only spaces behind the first byte, then all four of them.
+            for mixed in 0usize..2 {
+                var text: Array[u8, 80] = Array.filled(stop)
+                text[2] = 10u8
+                for i in 0usize..n {
+                    text[checked 3 + i] = if mixed == 1 { spaces[i % 4] } else { 32u8 }
+                }
+                assert(Str.skip_ascii_ws(text[..], 2) == n + 3)
+                assert(Str.skip_ascii_ws(text[checked ..n + 3], 2) == n + 3)
+            }
+        }
+    }
+    let text = "a  ".as_bytes()
+    assert(Str.skip_ascii_ws(text, 0) == 0 && Str.skip_ascii_ws(text, 3) == 3)
+    assert(Str.skip_ascii_ws(text, 9) == 3 && Str.skip_ascii_ws(text, 18446744073709551615usize) == 3)
+}
+
+@test
+fn quotes() {
+    for other in 0..256 {
+        let b = other.wrapping_to_u8()
+        if b == 34u8 { continue }
+        let plain = b >= 32u8 && b < 128u8 && b != 92u8
+        for n in 1usize..70 {
+            var text: Array[u8, 80] = Array.filled(97u8)
+            text[checked 1 + n] = 34u8
+            // Behind the quote it does not count.
+            text[checked 2 + n] = b
+            let (end, is_plain) = Str.find_quote(text[..], 1)
+            assert(end == n + 1 && is_plain)
+            text[checked n] = b
+            let (end2, is_plain2) = Str.find_quote(text[..], 1)
+            assert(end2 == n + 1 && is_plain2 == plain)
+            let (end3, is_plain3) = Str.find_quote(text[checked ..n + 1], 1)
+            assert(end3 == n + 1 && is_plain3 == plain)
+        }
+    }
+    let (end, is_plain) = Str.find_quote("ab".as_bytes(), 18446744073709551615usize)
+    assert(end == 2 && is_plain)
+}
+
+@test
+fn whole_numbers() {
+    let text = "1844674407370955161598"
+    var want = 0u64
+    for n in 1usize..21 {
+        want = want * 10u64 + (text.as_bytes()[checked n - 1] - 48u8).to_u64()
+        let part = Str.try_from_utf8(text.as_bytes()[checked ..n]).unwrap()
+        assert(part.try_parse_usize().unwrap() == want.to_usize())
+        let more = f"{part}x ".to_string()
+        assert(more.try_parse_usize().is_none())
+    }
+    assert("18446744073709551616".try_parse_usize().is_none())
+    assert("184467440737095516150".try_parse_usize().is_none())
+    assert("000000000000000000000000018".try_parse_usize().unwrap() == 18usize)
 }
 
 fn is_next(b: u8) -> bool { b >= 128u8 && b < 192u8 }

@@ -317,6 +317,15 @@ fn __scan_u64(p: *u8, from: usize, n: usize) -> Option[(u64, usize)] {
     // 19 digits always fit.
     let safe = if i < n && n - i > 19usize { i + 19usize } else { n }
     var value = 0u64
+    let pow10: Array[u64, 8] = [1u64, 10u64, 100u64, 1000u64, 10000u64, 100000u64, 1000000u64, 10000000u64]
+    while i + 8usize <= safe {
+        let (digits, count) = __mem_read_u64_unaligned(p.addr(), i).leading_digits()
+        if count < 8usize {
+            return if i + count == from { None } else { Some((value * pow10[count] + digits, i + count)) }
+        }
+        value = value * 100000000u64 + digits
+        i += 8usize
+    }
     while i < safe {
         let digit = __ptr_read[u8](p, i).wrapping_sub(48u8)
         if digit > 9u8 {
@@ -360,7 +369,40 @@ fn __skip_plus(p: *u8, at: usize, n: usize) -> usize {
 }
 
 fn __skip_ascii_ws(p: *u8, from: usize, n: usize) -> usize {
+    // Mostly there is none, or a single space.
+    if from >= n || !__is_ascii_ws(__ptr_read[u8](p, from)) {
+        return from
+    }
+    var i = from + 1usize
+    if i + 16usize <= n && (Simd[u8, 16].load(__slice_from_parts[u8](p.addr(), n), i) == Simd[u8, 16].splat(32u8)).all() {
+        return __skip_ascii_ws_far(p, i + 16usize, n)
+    }
+    // Only branches depend on short runs, so that the processor goes on behind them; a mask would
+    // make it wait.
+    while i < n && __is_ascii_ws(__ptr_read[u8](p, i)) {
+        i += 1usize
+    }
+    i
+}
+
+@noinline
+fn __skip_ascii_ws_far(p: *u8, from: usize, n: usize) -> usize {
     var i = from
+    let s = __slice_from_parts[u8](p.addr(), n)
+    // In the lane of its low half, each of the four; no other byte finds itself there.
+    let table = Simd[u8, 32].from(
+        32u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 9u8, 10u8, 0u8, 0u8, 13u8, 0u8, 0u8,
+        32u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 9u8, 10u8, 0u8, 0u8, 13u8, 0u8, 0u8,
+    )
+    let low = Simd[u8, 32].splat(15u8)
+    while i + 32usize <= n {
+        let v = Simd[u8, 32].load(s, i)
+        let others = (table.table_lookup_16(v & low) != v).to_bitmask()
+        if others != 0u64 {
+            return i + others.trailing_zeros().to_usize()
+        }
+        i += 32usize
+    }
     while i < n && __is_ascii_ws(__ptr_read[u8](p, i)) {
         i += 1usize
     }
@@ -426,6 +468,39 @@ impl usize {
     }
 }
 
+/// For `s[i..i + 32]`: a bit for each `"`, and one for each `\`, byte below 32 and byte above 127.
+fn __quote_masks(s: Slice[u8], i: usize) -> (u64, u64) requires i + 32usize <= s.len() {
+    let v = Simd[u8, 32].load(s, i)
+    // Apart: the position of the quote is what the caller waits for.
+    let quotes = (v == Simd[u8, 32].splat(34u8)).to_bitmask()
+    let others = (v == Simd[u8, 32].splat(92u8)) | (v - Simd[u8, 32].splat(32u8) > Simd[u8, 32].splat(95u8))
+    (quotes, others.to_bitmask())
+}
+
+/// `Str.find_quote` for text that does not end in the first 32 bytes. Not inline, so that code that
+/// reads short strings stays small.
+@noinline
+fn __find_quote_far(s: Slice[u8], at: usize) -> (usize, bool) {
+    let n = s.len()
+    var i = at
+    var seen = 0u64
+    while i + 32usize <= n {
+        let (quotes, others) = __quote_masks(s, i)
+        if quotes != 0u64 {
+            return (i + quotes.trailing_zeros().to_usize(), (seen | (others & (quotes - 1u64) & !quotes)) == 0u64)
+        }
+        seen = seen | others
+        i += 32usize
+    }
+    while i < n && s[i] != 34u8 {
+        if s[i] == 92u8 || s[i] < 32u8 || s[i] > 127u8 {
+            seen = 1u64
+        }
+        i += 1usize
+    }
+    (if i < n { i } else { n }, seen == 0u64)
+}
+
 impl Str {
     pub fn try_from_utf8(s: Slice[u8]) -> Result[Str, Utf8Error] {
         let p = __slice_ptr[u8](s)
@@ -441,6 +516,28 @@ impl Str {
     /// byte further than the text. `at` is where a character starts, or the next block.
     pub fn utf8_errors(s: Slice[u8], at: usize) -> u64 requires at >= 3 && at + 32 <= s.len() {
         __utf8_errors_32(s, at)
+    }
+
+    /// The index of the first byte from `at` on that is no space, tab or line end, or `s.len()`.
+    pub fn skip_ascii_ws(s: Slice[u8], at: usize) -> usize {
+        let end = __skip_ascii_ws(__slice_raw_ptr[u8](s), at, s.len())
+        if end < s.len() { end } else { s.len() }
+    }
+
+    /// The index of the first `"` from `at` on, or `s.len()`. And whether the bytes before it are plain:
+    /// ASCII without `\` and without bytes below 32.
+    pub fn find_quote(s: Slice[u8], at: usize) -> (usize, bool) {
+        // `at + 32` could wrap for an `at` that is no index.
+        if at >= s.len() {
+            return (s.len(), true)
+        }
+        if at + 32usize <= s.len() {
+            let (quotes, others) = __quote_masks(s, at)
+            if quotes != 0u64 {
+                return (at + quotes.trailing_zeros().to_usize(), (others & (quotes - 1u64) & !quotes) == 0u64)
+            }
+        }
+        __find_quote_far(s, at)
     }
 
     /// `s` as text without a check. It must be valid UTF-8.
