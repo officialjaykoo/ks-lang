@@ -241,3 +241,66 @@ fn main() {
 "#;
     run_ok("sort_zst", src, &[]);
 }
+
+/// The iterators take 16 slots at a time: every size from 0 to 69, with and without tombstones.
+#[test]
+fn map_and_set_iterators_visit_each_full_slot_once() {
+    let src = r#"
+fn check(n: usize, gone: usize) {
+    var m = Map[u64, u32].new()
+    var s = Set[String].new()
+    for i in 0usize..n {
+        let _ = m.insert(i.to_u64().shl(3u64), i.wrapping_to_u32())
+        let _ = s.insert(f"{i}".to_string())
+    }
+    for i in 0usize..gone {
+        let _ = m.remove(i.to_u64().shl(3u64))
+        let _ = s.remove(f"{i}".to_string())
+    }
+    var sum = 0u64
+    var count = 0usize
+    for (k, v) in m.iter() {
+        assert(k == v.to_u64() * 8u64)
+        sum += v.to_u64()
+        count += 1usize
+    }
+    var want = 0u64
+    for i in gone..n { want += i.to_u64() }
+    assert(sum == want && count == m.len() && m.keys().count() == count && m.values().count() == count)
+    var it = m.iter()
+    while it.next().is_some() {}
+    assert(it.next().is_none() && it.next().is_none())
+    var named = 0usize
+    for k in s.iter() {
+        assert(s.contains(k))
+        named += 1usize
+    }
+    assert(named == s.len())
+
+    var a = Set[u64].new()
+    var b = Set[u64].new()
+    for i in 0usize..n {
+        let _ = a.insert(i.to_u64())
+        let _ = b.insert(i.to_u64() * 2u64)
+    }
+    let both = (n + 1usize) / 2usize
+    assert(a.intersection(b).count() == both && a.difference(b).count() == n - both)
+    assert(a.union(b).count() == 2usize * n - both)
+    // Ends in the middle: the rest has to be dropped.
+    var left = s.into_iter()
+    for _ in 0usize..(n - gone) / 2usize { assert(left.next().is_some()) }
+}
+fn main() {
+    let a0 = alloc_count()
+    let d0 = dealloc_count()
+    for n in 0usize..70usize {
+        check(n, 0usize)
+        check(n, n / 3usize)
+        check(n, n)
+    }
+    check(5000usize, 4990usize)
+    assert(alloc_count() - a0 == dealloc_count() - d0)
+}
+"#;
+    run_ok("map_scan", src, &["--count-allocs"]);
+}

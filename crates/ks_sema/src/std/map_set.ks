@@ -20,6 +20,42 @@ fn __map_ctrl_tag(h: u64) -> u8 {
     __bit_or_u8(0x80u8, h2)
 }
 
+// Bit `k` is set if slot `i + k` is full.
+fn __map_full_16(ctrl: *u8, i: usize) -> u64 {
+    unsafe {
+        let group = __slice_from_raw[u8](__ptr_offset[u8](ctrl, i), 16usize)
+        (Simd[u8, 16].load_unchecked(group, 0usize) >= Simd[u8, 16].splat(0x80u8)).to_bitmask()
+    }
+}
+
+// The full slots of a table in turn: `bits` has those of the 16 slots before `idx` that are left.
+type __MapScan {
+    ctrl: *u8,
+    cap: usize,
+    idx: usize,
+    bits: u64,
+}
+
+impl __MapScan {
+    fn over(ctrl: *u8, cap: usize) -> __MapScan {
+        __MapScan(ctrl: ctrl, cap: cap, idx: 0usize, bits: 0u64)
+    }
+
+    // The next full slot, or `cap`.
+    fn next_slot(inout self) -> usize {
+        while self.bits == 0u64 {
+            if self.idx >= self.cap {
+                return self.cap
+            }
+            self.bits = __map_full_16(self.ctrl, self.idx)
+            self.idx += 16usize
+        }
+        let i = self.idx - 16usize + self.bits.trailing_zeros().to_usize()
+        self.bits = self.bits & (self.bits - 1u64)
+        i
+    }
+}
+
 fn __map_next_pow2(n: usize) -> usize {
     if n > 0x8000000000000000usize {
         __abort("the capacity of a `Map` is too large")

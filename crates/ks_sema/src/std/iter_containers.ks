@@ -275,97 +275,75 @@ impl String {
 // --- Map & Set iterators ---
 
 @lang(MapIter, second_class) pub type MapIter[K, V] {
-    ctrl: *u8,
+    scan: __MapScan,
     keys: *K,
     vals: *V,
-    idx: usize,
-    cap: usize,
 }
 
 impl[K, V] Iter for MapIter[K, V] {
     type Item = (__Lent[K], __Lent[V])
     fn next(inout self) -> Option[(__Lent[K], __Lent[V])] {
-        while self.idx < self.cap {
-            let i = self.idx
-            self.idx += 1usize
-            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                return Some((__lend[K](self.keys, i), __lend[V](self.vals, i)))
-            }
+        let i = self.scan.next_slot()
+        if i < self.scan.cap {
+            return Some((__lend[K](self.keys, i), __lend[V](self.vals, i)))
         }
         None
     }
 }
 
 @lang(MapIterMut, second_class) pub type MapIterMut[K, V] {
-    ctrl: *u8,
+    scan: __MapScan,
     keys: *K,
     vals: *V,
-    idx: usize,
-    cap: usize,
 }
 
 impl[K, V] Iter for MapIterMut[K, V] {
     type Item = (__Lent[K], MutElem[V])
     fn next(inout self) -> Option[(__Lent[K], MutElem[V])] {
-        while self.idx < self.cap {
-            let i = self.idx
-            self.idx += 1usize
-            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                return Some((__lend[K](self.keys, i), MutElem[V](ptr: __ptr_offset[V](self.vals, i))))
-            }
+        let i = self.scan.next_slot()
+        if i < self.scan.cap {
+            return Some((__lend[K](self.keys, i), MutElem[V](ptr: __ptr_offset[V](self.vals, i))))
         }
         None
     }
 }
 
 @lang(MapKeys, second_class) pub type MapKeys[K, V] {
-    ctrl: *u8,
+    scan: __MapScan,
     keys: *K,
-    idx: usize,
-    cap: usize,
 }
 
 impl[K, V] Iter for MapKeys[K, V] {
     type Item = __Lent[K]
     fn next(inout self) -> Option[__Lent[K]] {
-        while self.idx < self.cap {
-            let i = self.idx
-            self.idx += 1usize
-            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                return Some(__lend[K](self.keys, i))
-            }
+        let i = self.scan.next_slot()
+        if i < self.scan.cap {
+            return Some(__lend[K](self.keys, i))
         }
         None
     }
 }
 
 @lang(MapValues, second_class) pub type MapValues[K, V] {
-    ctrl: *u8,
+    scan: __MapScan,
     vals: *V,
-    idx: usize,
-    cap: usize,
 }
 
 impl[K, V] Iter for MapValues[K, V] {
     type Item = __Lent[V]
     fn next(inout self) -> Option[__Lent[V]] {
-        while self.idx < self.cap {
-            let i = self.idx
-            self.idx += 1usize
-            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                return Some(__lend[V](self.vals, i))
-            }
+        let i = self.scan.next_slot()
+        if i < self.scan.cap {
+            return Some(__lend[V](self.vals, i))
         }
         None
     }
 }
 
 @lang(MapIntoIter, owns_memory) pub type MapIntoIter[K, V] {
-    ctrl: *u8,
+    scan: __MapScan,
     keys: *K,
     vals: *V,
-    idx: usize,
-    cap: usize,
 }
 
 unsafe impl[K: Sendable, V: Sendable] Sendable for MapIntoIter[K, V] {}
@@ -374,15 +352,11 @@ unsafe impl[K: Sync, V: Sync] Sync for MapIntoIter[K, V] {}
 impl[K, V] Iter for MapIntoIter[K, V] {
     type Item = (K, V)
     fn next(inout self) -> Option[(K, V)] {
-        while self.idx < self.cap {
-            let i = self.idx
-            self.idx += 1usize
-            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                let k = __ptr_read[K](self.keys, i)
-                let v = __ptr_read[V](self.vals, i)
-                __ptr_write[u8](self.ctrl, i, 0u8)
-                return Some((k, v))
-            }
+        let i = self.scan.next_slot()
+        if i < self.scan.cap {
+            let k = __ptr_read[K](self.keys, i)
+            let v = __ptr_read[V](self.vals, i)
+            return Some((k, v))
         }
         None
     }
@@ -390,50 +364,46 @@ impl[K, V] Iter for MapIntoIter[K, V] {
 
 impl[K, V] Drop for MapIntoIter[K, V] {
     fn drop(inout self) {
-        if self.cap > 0usize {
-            var i = self.idx
-            while i < self.cap {
-                if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                    __ptr_drop_in_place[K](self.keys, i)
-                    __ptr_drop_in_place[V](self.vals, i)
-                }
-                i += 1usize
+        let cap = self.scan.cap
+        if cap > 0usize {
+            var i = self.scan.next_slot()
+            while i < cap {
+                __ptr_drop_in_place[K](self.keys, i)
+                __ptr_drop_in_place[V](self.vals, i)
+                i = self.scan.next_slot()
             }
-            __ptr_dealloc[u8](self.ctrl, self.cap + 16usize)
-            __ptr_dealloc[K](self.keys, self.cap)
-            __ptr_dealloc[V](self.vals, self.cap)
-            self.ctrl = Ptr[u8].null()
+            __ptr_dealloc[u8](self.scan.ctrl, cap + 16usize)
+            __ptr_dealloc[K](self.keys, cap)
+            __ptr_dealloc[V](self.vals, cap)
+            self.scan = __MapScan.over(Ptr[u8].null(), 0usize)
             self.keys = Ptr[K].null()
             self.vals = Ptr[V].null()
-            self.cap = 0usize
         }
     }
 }
 
 impl[K, V] Map[K, V] {
     pub fn iter(self) -> MapIter[K, V] {
-        MapIter[K, V](ctrl: self.ctrl, keys: self.keys, vals: self.vals, idx: 0usize, cap: self.cap)
+        MapIter[K, V](scan: __MapScan.over(self.ctrl, self.cap), keys: self.keys, vals: self.vals)
     }
 
     pub fn iter_mut(inout self) -> MapIterMut[K, V] {
-        MapIterMut[K, V](ctrl: self.ctrl, keys: self.keys, vals: self.vals, idx: 0usize, cap: self.cap)
+        MapIterMut[K, V](scan: __MapScan.over(self.ctrl, self.cap), keys: self.keys, vals: self.vals)
     }
 
     pub fn keys(self) -> MapKeys[K, V] {
-        MapKeys[K, V](ctrl: self.ctrl, keys: self.keys, idx: 0usize, cap: self.cap)
+        MapKeys[K, V](scan: __MapScan.over(self.ctrl, self.cap), keys: self.keys)
     }
 
     pub fn values(self) -> MapValues[K, V] {
-        MapValues[K, V](ctrl: self.ctrl, vals: self.vals, idx: 0usize, cap: self.cap)
+        MapValues[K, V](scan: __MapScan.over(self.ctrl, self.cap), vals: self.vals)
     }
 
     pub fn into_iter(move self) -> MapIntoIter[K, V] {
         let out = MapIntoIter[K, V](
-            ctrl: self.ctrl,
+            scan: __MapScan.over(self.ctrl, self.cap),
             keys: self.keys,
             vals: self.vals,
-            idx: 0usize,
-            cap: self.cap,
         )
         __mem_forget[Map[K, V]](move self)
         out
@@ -441,21 +411,16 @@ impl[K, V] Map[K, V] {
 }
 
 @lang(SetIter, second_class) pub type SetIter[T] {
-    ctrl: *u8,
+    scan: __MapScan,
     keys: *T,
-    idx: usize,
-    cap: usize,
 }
 
 impl[T] Iter for SetIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
-        while self.idx < self.cap {
-            let i = self.idx
-            self.idx += 1usize
-            if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                return Some(__lend[T](self.keys, i))
-            }
+        let i = self.scan.next_slot()
+        if i < self.scan.cap {
+            return Some(__lend[T](self.keys, i))
         }
         None
     }
@@ -476,34 +441,27 @@ impl[T] Iter for SetIntoIter[T] {
 }
 
 @lang(UnionIter, second_class) pub type UnionIter[T] {
-    a_ctrl: *u8,
+    a_scan: __MapScan,
     a_keys: *T,
-    a_cap: usize,
-    a_idx: usize,
-    b_ctrl: *u8,
+    b_scan: __MapScan,
     b_keys: *T,
-    b_cap: usize,
-    b_idx: usize,
 }
 
 impl[T: Hash + Eq] Iter for UnionIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
-        while self.a_idx < self.a_cap {
-            let i = self.a_idx
-            self.a_idx += 1usize
-            if __ptr_read[u8](self.a_ctrl, i) >= 0x80u8 {
-                return Some(__lend[T](self.a_keys, i))
-            }
+        let i = self.a_scan.next_slot()
+        if i < self.a_scan.cap {
+            return Some(__lend[T](self.a_keys, i))
         }
-        while self.b_idx < self.b_cap {
-            let i = self.b_idx
-            self.b_idx += 1usize
-            if __ptr_read[u8](self.b_ctrl, i) >= 0x80u8 {
-                let k = __lend[T](self.b_keys, i)
-                if !__raw_table_contains[T](self.a_ctrl, self.a_keys, self.a_cap, k) {
-                    return Some(k)
-                }
+        loop {
+            let i = self.b_scan.next_slot()
+            if i == self.b_scan.cap {
+                break
+            }
+            let k = __lend[T](self.b_keys, i)
+            if !__raw_table_contains[T](self.a_scan.ctrl, self.a_keys, self.a_scan.cap, k) {
+                return Some(k)
             }
         }
         None
@@ -511,10 +469,8 @@ impl[T: Hash + Eq] Iter for UnionIter[T] {
 }
 
 @lang(IntersectionIter, second_class) pub type IntersectionIter[T] {
-    a_ctrl: *u8,
+    a_scan: __MapScan,
     a_keys: *T,
-    a_cap: usize,
-    a_idx: usize,
     b_ctrl: *u8,
     b_keys: *T,
     b_cap: usize,
@@ -523,14 +479,14 @@ impl[T: Hash + Eq] Iter for UnionIter[T] {
 impl[T: Hash + Eq] Iter for IntersectionIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
-        while self.a_idx < self.a_cap {
-            let i = self.a_idx
-            self.a_idx += 1usize
-            if __ptr_read[u8](self.a_ctrl, i) >= 0x80u8 {
-                let k = __lend[T](self.a_keys, i)
-                if __raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, k) {
-                    return Some(k)
-                }
+        loop {
+            let i = self.a_scan.next_slot()
+            if i == self.a_scan.cap {
+                break
+            }
+            let k = __lend[T](self.a_keys, i)
+            if __raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, k) {
+                return Some(k)
             }
         }
         None
@@ -538,10 +494,8 @@ impl[T: Hash + Eq] Iter for IntersectionIter[T] {
 }
 
 @lang(DifferenceIter, second_class) pub type DifferenceIter[T] {
-    a_ctrl: *u8,
+    a_scan: __MapScan,
     a_keys: *T,
-    a_cap: usize,
-    a_idx: usize,
     b_ctrl: *u8,
     b_keys: *T,
     b_cap: usize,
@@ -550,14 +504,14 @@ impl[T: Hash + Eq] Iter for IntersectionIter[T] {
 impl[T: Hash + Eq] Iter for DifferenceIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
-        while self.a_idx < self.a_cap {
-            let i = self.a_idx
-            self.a_idx += 1usize
-            if __ptr_read[u8](self.a_ctrl, i) >= 0x80u8 {
-                let k = __lend[T](self.a_keys, i)
-                if !__raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, k) {
-                    return Some(k)
-                }
+        loop {
+            let i = self.a_scan.next_slot()
+            if i == self.a_scan.cap {
+                break
+            }
+            let k = __lend[T](self.a_keys, i)
+            if !__raw_table_contains[T](self.b_ctrl, self.b_keys, self.b_cap, k) {
+                return Some(k)
             }
         }
         None
@@ -592,7 +546,7 @@ fn __raw_table_contains[T: Hash + Eq](ctrl: *u8, keys: *T, cap: usize, key: T) -
 
 impl[T] Set[T] {
     pub fn iter(self) -> SetIter[T] {
-        SetIter[T](ctrl: self.inner.ctrl, keys: self.inner.keys, idx: 0usize, cap: self.inner.cap)
+        SetIter[T](scan: __MapScan.over(self.inner.ctrl, self.inner.cap), keys: self.inner.keys)
     }
 
     pub fn into_iter(move self) -> SetIntoIter[T] {
@@ -601,23 +555,17 @@ impl[T] Set[T] {
 
     pub fn union(self, other: Set[T]) -> UnionIter[T] {
         UnionIter[T](
-            a_ctrl: self.inner.ctrl,
+            a_scan: __MapScan.over(self.inner.ctrl, self.inner.cap),
             a_keys: self.inner.keys,
-            a_cap: self.inner.cap,
-            a_idx: 0usize,
-            b_ctrl: other.inner.ctrl,
+            b_scan: __MapScan.over(other.inner.ctrl, other.inner.cap),
             b_keys: other.inner.keys,
-            b_cap: other.inner.cap,
-            b_idx: 0usize,
         )
     }
 
     pub fn intersection(self, other: Set[T]) -> IntersectionIter[T] {
         IntersectionIter[T](
-            a_ctrl: self.inner.ctrl,
+            a_scan: __MapScan.over(self.inner.ctrl, self.inner.cap),
             a_keys: self.inner.keys,
-            a_cap: self.inner.cap,
-            a_idx: 0usize,
             b_ctrl: other.inner.ctrl,
             b_keys: other.inner.keys,
             b_cap: other.inner.cap,
@@ -626,10 +574,8 @@ impl[T] Set[T] {
 
     pub fn difference(self, other: Set[T]) -> DifferenceIter[T] {
         DifferenceIter[T](
-            a_ctrl: self.inner.ctrl,
+            a_scan: __MapScan.over(self.inner.ctrl, self.inner.cap),
             a_keys: self.inner.keys,
-            a_cap: self.inner.cap,
-            a_idx: 0usize,
             b_ctrl: other.inner.ctrl,
             b_keys: other.inner.keys,
             b_cap: other.inner.cap,
