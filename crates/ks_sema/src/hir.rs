@@ -1262,6 +1262,9 @@ pub enum SimdOp {
     Set(usize),
     Min,
     Max,
+    /// `b < a ? b : a`, so a NaN in `a` stays. Floats only.
+    MinFast,
+    MaxFast,
     Abs,
     Sqrt,
     MulAdd,

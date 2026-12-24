@@ -378,8 +378,10 @@ built in: Simd[T, N]
     store_unchecked(self, inout xs: List[T], i: usize)  // `unsafe`, without a proof
     get(self, lane: usize) -> T  // one lane; `lane` is a constant
     set(self, lane: usize, v: T) -> Simd[T, N]  // a new vector with one lane changed; `lane` is a constant
-    min(self, other: Simd[T, N]) -> Simd[T, N]  // in each lane; a number wins over a NaN
+    min(self, other: Simd[T, N]) -> Simd[T, N]  // in each lane; a number wins over a NaN, `self` over an equal one
     max(self, other: Simd[T, N]) -> Simd[T, N]  // the same
+    min_fast(self, other: Simd[T, N]) -> Simd[T, N]  // floats only; `min`, but a NaN in `self` stays
+    max_fast(self, other: Simd[T, N]) -> Simd[T, N]  // the same
     abs(self) -> Simd[T, N]  // in each lane
     sqrt(self) -> Simd[T, N]  // floats only
     floor(self) -> Simd[T, N]  // floats only
@@ -656,6 +658,7 @@ fn test_simd() {
     let one = Simd[f64, 4].splat(1.0)
     assert(a.mul_add(one, one).get(2) == 2.5 && one.set(1, 5.0).product() == 5.0)
     assert(a.min(b).reduce_min() == -4.0 && a.max(b).reduce_max() == 3.0 && b.sum() == -2.0)
+    assert(a.min_fast(b).get(1) == -2.0 && a.max_fast(b).get(1) == 1.5)
     assert(b.shuffle(3, 2, 1, 0).get(0) == -4.0)
     let up = b > one
     assert(up.any() && !up.all() && up.to_bitmask() == 4u64 && up.select(b, one).sum() == 6.0)

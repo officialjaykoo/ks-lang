@@ -718,3 +718,94 @@ fn main() {
         "Show",
     );
 }
+
+/// One rule for lanes, reductions and `par for`: the smaller one, a number before a NaN, and the first
+/// one of two that are equal, which 0.0 and -0.0 are.
+#[test]
+fn float_min_and_max_have_one_rule() {
+    let src = r#"
+fn sign(x: f64) -> f64 { 1.0 / x }
+fn same(a: f64, b: f64) -> bool { if a != a { b != b } else { a == b && (a != 0.0 || sign(a) == sign(b)) } }
+fn low(a: f64, b: f64) -> f64 { if b < a || a != a { b } else { a } }
+fn high(a: f64, b: f64) -> f64 { if b > a || a != a { b } else { a } }
+
+fn pairs(xs: Slice[f64]) {
+    for x in xs { for y in xs {
+        let (a, b) = (Simd[f64, 4].splat(x), Simd[f64, 4].splat(y))
+        let (c, d) = (Simd[f32, 8].splat(x.to_f32()), Simd[f32, 8].splat(y.to_f32()))
+        assert(same(a.min(b).get(1), low(x, y)) && same(a.max(b).get(2), high(x, y)))
+        assert(same(c.min(d).get(7).to_f64(), low(x, y)) && same(c.max(d).get(0).to_f64(), high(x, y)))
+        assert(same(a.min_fast(b).get(3), if y < x { y } else { x }))
+        assert(same(a.max_fast(b).get(0), if y > x { y } else { x }))
+        assert(same(c.min_fast(d).get(5).to_f64(), if y < x { y } else { x }))
+        assert(same(c.max_fast(d).get(4).to_f64(), if y > x { y } else { x }))
+    } }
+}
+
+fn reductions(xs: Slice[f64]) {
+    var h = 1u64
+    for round in 0..4000 {
+        var v = List[f64].filled(16, 0.0)
+        // Few values, so that there are zeros, ties and vectors without any number.
+        let kinds = (round.wrapping_to_u64() % 7u64 + 1u64).wrapping_to_usize()
+        for i in 0..16 {
+            h = h * 6364136223846793005u64 + 1442695040888963407u64
+            v[i] = xs[checked (h >> 40u64).wrapping_to_usize() % kinds]
+        }
+        var f = List[f32].filled(16, 0.0f32)
+        for i in 0..16 { f[i] = v[i].to_f32() }
+        let (l2, h2) = in_order(v[..2])
+        let (l4, h4) = in_order(v[..4])
+        let (l8, h8) = in_order(v[..8])
+        let (l16, h16) = in_order(v[..])
+        let (a2, a4, a8) = (Simd[f64, 2].load(v[..], 0), Simd[f64, 4].load(v[..], 0), Simd[f64, 8].load(v[..], 0))
+        assert(same(a2.reduce_min(), l2) && same(a2.reduce_max(), h2))
+        assert(same(a4.reduce_min(), l4) && same(a4.reduce_max(), h4))
+        assert(same(a8.reduce_min(), l8) && same(a8.reduce_max(), h8))
+        let (b2, b4) = (Simd[f32, 2].load(f[..], 0), Simd[f32, 4].load(f[..], 0))
+        let (b8, b16) = (Simd[f32, 8].load(f[..], 0), Simd[f32, 16].load(f[..], 0))
+        assert(same(b2.reduce_min().to_f64(), l2) && same(b2.reduce_max().to_f64(), h2))
+        assert(same(b4.reduce_min().to_f64(), l4) && same(b4.reduce_max().to_f64(), h4))
+        assert(same(b8.reduce_min().to_f64(), l8) && same(b8.reduce_max().to_f64(), h8))
+        assert(same(b16.reduce_min().to_f64(), l16) && same(b16.reduce_max().to_f64(), h16))
+    }
+}
+
+fn in_order(xs: Slice[f64]) -> (f64, f64) {
+    var (lo, hi) = (xs[checked 0], xs[checked 0])
+    for x in xs { lo = low(lo, x)
+        hi = high(hi, x) }
+    (lo, hi)
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    // Not constants: the compiler must not know them.
+    let one = env.args().len().to_f64()
+    let nan = (one - one) / (one - one)
+    var xs = List[f64].new()
+    xs.push(nan)
+    xs.push(one / 0.0)
+    xs.push(-0.0 * one)
+    xs.push(0.0 * one)
+    xs.push(-one / 0.0)
+    xs.push(one)
+    xs.push(-2.0 * one)
+    pairs(xs[..])
+    reductions(xs[..])
+    let lo = par for x in xs reduce(min: 5.0) { x }
+    let hi = par for x in xs reduce(max: -5.0) { x }
+    assert(lo == -one / 0.0 && hi == one / 0.0)
+    io.println("one rule")
+}
+"#;
+    with_temp_ks("min_rule", src, |src_path, exe_path| {
+        let out = run_ksc(&["build", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()]);
+        assert!(out.status.success(), "build:\n{}", String::from_utf8_lossy(&out.stderr));
+        let out = Command::new(exe_path).output().expect("run");
+        let all = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && all.contains("one rule"), "{all}");
+    });
+    let src = "fn main() {\n    let a = Simd[i32, 4].splat(1i32)\n    let b = a.min_fast(a)\n}\n";
+    expect_check_err("min_fast_int", src, "`Simd.min_fast` is for floats");
+}

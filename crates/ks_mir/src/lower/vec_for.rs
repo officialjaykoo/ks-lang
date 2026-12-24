@@ -447,7 +447,6 @@ impl<'a> MirBuilder<'a> {
             let load = Rvalue::SimdLoad { src, idx, unchecked: None, elem: elem.clone(), len, align };
             return Ok(self.temp(v.ty(elem), load, span));
         };
-        // One lane at a time: the memory of the others may not exist.
         let out = self.zero_lanes(elem, v, span);
         let out_op = Operand::Copy(Place::from_local(out, v.ty(elem)));
         let safe = is_safe_index(index) && !has_index(base);
@@ -455,6 +454,31 @@ impl<'a> MirBuilder<'a> {
         let (place, first) = self.lower_stride(base, index, false)?;
         let to = Ty::Usize;
         let first = self.temp(to.clone(), Rvalue::Cast { kind: CastKind::Truncated, operand: first, to }, span);
+        // If the elements of all lanes are in the container, one load reads them, and what is in the
+        // lanes that are not active does not matter.
+        let len = self.temp(Ty::Usize, Rvalue::ContainerLen(place.clone()), span);
+        let width = Operand::Const(int_const(v.width as i128, &Ty::Usize));
+        let one_by_one = self.new_block(false);
+        let end = self.new_block(false);
+        let is_long = self.binary(BinOp::Ge, len.clone(), width.clone(), Ty::Bool, span);
+        let long = self.new_block(false);
+        self.branch(is_long, long, one_by_one, span);
+        self.cur_bb = long;
+        let last = self.binary(BinOp::Sub, len, width, Ty::Usize, span);
+        let fits = self.binary(BinOp::Le, first.clone(), last, Ty::Bool, span);
+        let whole = self.new_block(false);
+        self.branch(fits, whole, one_by_one, span);
+        self.cur_bb = whole;
+        // The condition is its check, even where the prover does not follow it.
+        self.checked_ranges.insert(span);
+        let src = MirSliceBase::Place(place.clone());
+        let align = simd_elem_align(elem);
+        let load = Rvalue::SimdLoad { src, idx: first.clone(), unchecked: None, elem: elem.clone(), len: v.width, align };
+        let load = self.temp(v.ty(elem), load, span);
+        self.set(out, load, span);
+        self.terminate(TerminatorKind::Goto { target: end }, span);
+        // Else one lane at a time: the memory of the others may not exist.
+        self.cur_bb = one_by_one;
         let marked = self.is_checked(index);
         for lane in 0..v.width {
             let on = self.simd_op(SimdOp::Get(lane), vec![mask.clone()], Ty::Bool, span);
@@ -485,6 +509,8 @@ impl<'a> MirBuilder<'a> {
             self.terminate(TerminatorKind::Goto { target: next }, span);
             self.cur_bb = next;
         }
+        self.terminate(TerminatorKind::Goto { target: end }, span);
+        self.cur_bb = end;
         if let Some(done) = done {
             self.terminate(TerminatorKind::Goto { target: done }, span);
             self.cur_bb = done;

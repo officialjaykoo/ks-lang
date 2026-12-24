@@ -419,7 +419,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 })
             }
-            "min" | "max" => {
+            "min" | "max" | "min_fast" | "max_fast" => {
+                if method.ends_with("_fast") && !matches!(&vec_ty, Ty::Simd { elem, .. } if elem.is_float()) {
+                    let plain = method.trim_end_matches("_fast");
+                    return Err(err(format!("`Simd.{method}` is for floats: `{plain}` of integers is as fast"), span));
+                }
                 if args.len() != 1 {
                     return Err(err(
                         format!("`Simd.{method}` expects 1 argument, got {}", args.len()),
@@ -437,10 +441,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         args[0].span,
                     ));
                 }
-                let op = if method == "min" {
-                    SimdOp::Min
-                } else {
-                    SimdOp::Max
+                let op = match method {
+                    "min" => SimdOp::Min,
+                    "max" => SimdOp::Max,
+                    "min_fast" => SimdOp::MinFast,
+                    _ => SimdOp::MaxFast,
                 };
                 Ok(HirExpr {
                     kind: HirExprKind::SimdOp {

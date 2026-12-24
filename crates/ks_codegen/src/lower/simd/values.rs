@@ -111,6 +111,126 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .into_vector_value())
     }
 
+    /// `b < a ? b : a`, or with `>` for the larger one: one `minpd`. A NaN in `b` is not taken, and
+    /// one in `a` stays.
+    fn float_pick_fast(
+        &self,
+        smaller: bool,
+        a: BasicValueEnum<'ctx>,
+        b: BasicValueEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        let is_better = self.float_compare(if smaller { FloatPredicate::OLT } else { FloatPredicate::OGT }, b, a)?;
+        self.pick(is_better, b, a)
+    }
+
+    /// The smaller or the larger one: a number before a NaN, and `a` if they are equal, which 0.0 and
+    /// -0.0 are. LLVM's `minnum` leaves open which zero it is, and `minimumnum` takes 8 instructions.
+    fn float_pick(
+        &self,
+        smaller: bool,
+        a: BasicValueEnum<'ctx>,
+        b: BasicValueEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        let best = self.float_pick_fast(smaller, a, b)?;
+        let best = self.keep_apart(best)?;
+        let is_nan = self.float_compare(FloatPredicate::UNO, a, a)?;
+        self.pick(is_nan, b, best)
+    }
+
+    /// `v`, which LLVM may not take apart. On x86 it would join the two conditions of `float_pick`, and
+    /// so replace `minpd` with a comparison, an `or` and a blend.
+    fn keep_apart(&self, v: BasicValueEnum<'ctx>) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        if !cfg!(target_arch = "x86_64") {
+            return Ok(v);
+        }
+        let (name, len) = match v {
+            BasicValueEnum::VectorValue(v) => (v.get_type().get_element_type(), v.get_type().get_size()),
+            v => (v.get_type(), 0),
+        };
+        let elem = if name == self.ctx.f32_type().into() { "f32" } else { "f64" };
+        let name = if len == 0 { format!("llvm.arithmetic.fence.{elem}") } else { format!("llvm.arithmetic.fence.v{len}{elem}") };
+        let ty = v.get_type();
+        let fence = self.module.get_function(&name).unwrap_or_else(|| self.module.add_function(&name, ty.fn_type(&[ty.into()], false), None));
+        let v = self.builder.build_call(fence, &[v.into()], "simd.keep").map_err(b_err)?;
+        Ok(v.try_as_basic_value().basic().expect("a value"))
+    }
+
+    /// `float_pick` of all lanes, from the first to the last. The rule gives the same for any
+    /// grouping that keeps the order, so this joins neighbours: LLVM's own reduction goes lane by
+    /// lane as soon as there may be a NaN.
+    fn reduce_pick(&self, smaller: bool, all: VectorValue<'ctx>) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        let i32_t = self.ctx.i32_type();
+        let lanes = all.get_type().get_size();
+        let BasicTypeEnum::FloatType(elem) = all.get_type().get_element_type() else { unreachable!("lanes of floats") };
+        let bytes = if elem == self.ctx.f32_type() { 4 } else { 8 };
+        // Infinity, which no number is worse than, takes the place of each NaN. Then all of it is `minpd`.
+        let worst = if smaller { elem.const_float(f64::INFINITY) } else { elem.const_float(f64::NEG_INFINITY) };
+        let worst_lanes = self.splat_basic(worst.into(), lanes)?;
+        let mut v = self.float_pick_fast(smaller, worst_lanes.into(), all.into())?.into_vector_value();
+        // Swaps inside of 16 bytes are cheap.
+        let near = (16 / bytes).min(lanes);
+        let mut step = 1;
+        while step < near {
+            let other: Vec<_> = (0..lanes).map(|i| i32_t.const_int((i ^ step).into(), false)).collect();
+            let other = VectorType::const_vector(&other);
+            let other = self.builder.build_shuffle_vector(v, v.get_type().get_poison(), other, "simd.near").map_err(b_err)?;
+            v = self.float_pick_fast(smaller, v.into(), other.into())?.into_vector_value();
+            step *= 2;
+        }
+        let lane = |i: u32| self.builder.build_extract_element(v, i32_t.const_int(i.into(), false), "simd.part").map_err(b_err);
+        let mut parts = (0..lanes).step_by(near as usize).map(lane).collect::<Result<Vec<_>, _>>()?;
+        while parts.len() > 1 {
+            parts = parts.chunks(2).map(|p| self.float_pick_fast(smaller, p[0], p[1])).collect::<Result<_, _>>()?;
+        }
+        // Infinity is the result if a lane had it, but if all of them are NaN, it is NaN.
+        let start = self.builder.get_insert_block().expect("a block");
+        let fn_val = self.current_fn();
+        let none_bb = self.ctx.append_basic_block(fn_val, "simd.no_number");
+        let end_bb = self.ctx.append_basic_block(fn_val, "simd.reduced");
+        let is_worst = self.float_compare(FloatPredicate::OEQ, parts[0], worst.into())?.into_int_value();
+        let br = self.builder.build_conditional_branch(is_worst, none_bb, end_bb).map_err(b_err)?;
+        self.attach_branch_weights(br, 1, 2000);
+        self.builder.position_at_end(none_bb);
+        let same = self.builder.build_float_compare(FloatPredicate::OEQ, all, worst_lanes, "simd.worst").map_err(b_err)?;
+        let bits = self.ctx.custom_width_int_type(std::num::NonZeroU32::new(lanes).expect("lanes")).expect("a type");
+        let same = self.builder.build_bit_cast(same, bits, "simd.bits").map_err(b_err)?.into_int_value();
+        let any = self.builder.build_int_compare(IntPredicate::NE, same, bits.const_zero(), "simd.any").map_err(b_err)?;
+        let nan = self.builder.build_extract_element(all, i32_t.const_zero(), "simd.nan").map_err(b_err)?;
+        let rare = self.pick(any.into(), worst.into(), nan)?;
+        self.builder.build_unconditional_branch(end_bb).map_err(b_err)?;
+        self.builder.position_at_end(end_bb);
+        let res = self.builder.build_phi(elem, "simd.red").map_err(b_err)?;
+        res.add_incoming(&[(&parts[0], start), (&rare, none_bb)]);
+        Ok(res.as_basic_value())
+    }
+
+    fn float_compare(
+        &self,
+        op: FloatPredicate,
+        a: BasicValueEnum<'ctx>,
+        b: BasicValueEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        Ok(match (a, b) {
+            (BasicValueEnum::VectorValue(a), BasicValueEnum::VectorValue(b)) => {
+                self.builder.build_float_compare(op, a, b, "simd.cmp").map_err(b_err)?.into()
+            }
+            _ => self.builder.build_float_compare(op, a.into_float_value(), b.into_float_value(), "simd.cmp").map_err(b_err)?.into(),
+        })
+    }
+
+    fn pick(
+        &self,
+        cond: BasicValueEnum<'ctx>,
+        yes: BasicValueEnum<'ctx>,
+        no: BasicValueEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
+        match cond {
+            BasicValueEnum::VectorValue(c) => self.builder.build_select(c, yes, no, "simd.pick"),
+            c => self.builder.build_select(c.into_int_value(), yes, no, "simd.pick"),
+        }
+        .map_err(b_err)
+    }
+
     fn llvm_elem_suffix(ty: &Ty) -> &'static str {
         match ty {
             Ty::I8 | Ty::U8 => "i8",
@@ -543,11 +663,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 };
                 let a = arg_vals[0].into_vector_value();
                 let b = arg_vals[1].into_vector_value();
+                if elem.is_float() {
+                    return self.float_pick(*op == SimdOp::Min, a.into(), b.into());
+                }
                 let vty = self.vec_type_for(elem, *len as u32);
                 let suf = Self::llvm_elem_suffix(elem);
-                let op_name = if elem.is_float() {
-                    if *op == SimdOp::Min { "minnum" } else { "maxnum" }
-                } else if elem.is_signed_int() {
+                let op_name = if elem.is_signed_int() {
                     if *op == SimdOp::Min { "smin" } else { "smax" }
                 } else if *op == SimdOp::Min {
                     "umin"
@@ -559,6 +680,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .simd_intrinsic_binary(&name, vty, a, b, "simd.mm")?
                     .into())
             }
+            SimdOp::MinFast | SimdOp::MaxFast => self.float_pick_fast(*op == SimdOp::MinFast, arg_vals[0], arg_vals[1]),
             SimdOp::Abs => {
                 let Ty::Simd { elem, len } = res_ty else {
                     unreachable!()
@@ -637,6 +759,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.apply_relaxed_fmf_vec(res);
                 Ok(res.into())
             }
+            SimdOp::ReduceMin | SimdOp::ReduceMax if matches!(&arg_tys[0], Ty::Simd { elem, .. } if elem.is_float()) => {
+                self.reduce_pick(*op == SimdOp::ReduceMin, arg_vals[0].into_vector_value())
+            }
             SimdOp::Sum | SimdOp::Product | SimdOp::ReduceMin | SimdOp::ReduceMax => {
                 let Ty::Simd { elem, len } = &arg_tys[0] else {
                     unreachable!()
@@ -686,8 +811,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     let intr = match op {
                         SimdOp::Sum => "add",
                         SimdOp::Product => "mul",
-                        SimdOp::ReduceMin if elem.is_float() => "fmin",
-                        SimdOp::ReduceMax if elem.is_float() => "fmax",
                         SimdOp::ReduceMin if elem.is_signed_int() => "smin",
                         SimdOp::ReduceMax if elem.is_signed_int() => "smax",
                         SimdOp::ReduceMin => "umin",

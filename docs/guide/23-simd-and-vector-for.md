@@ -78,6 +78,7 @@ Rejected with [E0036](../errors/E0036.md):
 - **Operators** work lane by lane, between two vectors of the same type: `+ - *`, `/` for floats, `& | ^ << >> !` for integers. Integers wrap. There is no `v * 2.0`: write `v * Simd[f64, 4].splat(2.0)`. There is no `v += w`: write `v = v + w`.
 - **Compare** with `== != < <= > >=`. The result is a `Mask[T, N]`, not a `bool`.
 - **Masks:** `m.select(a, b)` takes `a` where true and `b` elsewhere; both are computed. `m.any()`, `m.all()`; `m.to_bitmask().trailing_zeros()` is the first true lane. Join masks with `& | ^ !`.
+- **Smaller or larger:** `a.min(b)`, `a.max(b)`. For floats, a number wins over a NaN, and `a` wins if both are equal, also `0.0` and `-0.0`; `reduce_min()` and `reduce_max()` follow the same rule from the first lane to the last. `a.min_fast(b)`, `a.max_fast(b)` are for floats: a NaN in `a` stays, all else is the same.
 - **Reductions:** `v.sum()`, `product()`, `reduce_min()`, `reduce_max()`. Use them once after the loop, not in it.
 - **Lanes:** `v.get(0)`, `v.set(0, x)`, `v.shuffle(3, 2, 1, 0)`. Lane numbers are constants. `set` returns a new vector.
 
@@ -161,8 +162,6 @@ A sum that waits for the one before it is slow: use two to four accumulators and
 
 | Slow | Measured | Instead |
 |---|---|---|
-| `xs[i]` read inside an `if` of `vector for` | 2.5x the time | read it into a `let` before the `if` |
-| `a.min(b)`, `a.max(b)` of floats, which look for NaN | 2.4x | `(a < b).select(a, b)`; takes `b` for a NaN |
-| `reduce_min()`, `reduce_max()` of floats in a loop | 3x of `sum()` | keep the best in each lane, reduce once at the end |
+| `best = best.min(v)` of floats in a loop, which looks for a NaN in `best` | 2.4x the time | `best = best.min_fast(v)`: the same if `best` starts with a number |
 
 `ksc` compiles for the machine it runs on; for others, use `--target-cpu=x86-64-v3` (AVX2) or lower. `ksc build --why-slow` lists what is left of checks and loops that were not vectorized.

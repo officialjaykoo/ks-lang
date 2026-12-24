@@ -556,3 +556,56 @@ fn main() {
         String::from_utf8_lossy(&run_out.stderr)
     );
 }
+
+/// A load under a condition reads all lanes at once only if all of them are in the list.
+#[test]
+fn load_under_a_condition_stays_in_bounds() {
+    let dir = std::env::temp_dir().join(format!("ks_vec_masked_load_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let build = |name: &str, src: &str| {
+        let (file, exe) = (dir.join(format!("{name}.ks")), dir.join(format!("{name}.exe")));
+        std::fs::write(&file, src).unwrap();
+        let args = ["build", file.to_str().unwrap(), "-o", exe.to_str().unwrap(), "--emit-llvm"];
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).output().unwrap();
+        assert!(out.status.success(), "{name}:\n{}", String::from_utf8_lossy(&out.stderr));
+        let run = Command::new(&exe).output().unwrap();
+        let ir = std::fs::read_to_string(exe.with_extension("ll")).unwrap_or_default();
+        (run.status.success(), format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr)), ir)
+    };
+    // `ys` ends at every place in a vector, and a shift moves the index past both ends.
+    let (ok, text, _) = build("ends", r#"
+fn pick(xs: Slice[i64], ys: Slice[i64], by: usize, inout out: List[i64]) {
+    vector for(width: 4) i in 0..xs.len() {
+        out[checked i] = if xs[i] != 0 { ys[checked i + by] } else { -1 }
+    }
+}
+fn main() {
+    let io = BlockingIo.new()
+    for size in 0usize..14usize { for n in 0usize..14usize { for by in 0usize..3usize {
+        // The list has just this many elements.
+        var ys = List[i64].with_capacity(size)
+        for k in 0..size { ys.push(100 + k.wrapping_to_i64()) }
+        var xs = List[i64].filled(n, 0)
+        for i in 0..n { if i + by < size && i % 3 != 1 { xs[i] = 1 } }
+        var out = List[i64].filled(n, 7)
+        pick(xs[..], ys[..], by, &out)
+        for i in 0..n {
+            let want = if xs[i] != 0 { 100 + (i + by).wrapping_to_i64() } else { -1 }
+            assert(out[checked i] == want)
+        }
+    } } }
+    io.println("in bounds")
+}
+"#);
+    assert!(ok && text.contains("in bounds"), "{text}");
+    // An active lane past the end, and an index that wraps around, still stop the program.
+    for (name, on, by) in [("past", 6, "0usize"), ("wrap", 0, "0usize - 2usize")] {
+        let src = format!("fn main() {{\n    let n = env.args().len()\n    var ys = List[i64].filled(5 * n, 3)\n    var xs = List[i64].filled(8 * n, 0)\n    \
+            xs[checked {on}] = 1\n    let by = ({by}) * n\n    var t = List[i64].filled(8, 0)\n    vector for(width: 4) i in 0..8 {{\n        \
+            t[i] = if xs[checked i] != 0 {{ ys[checked i + by] }} else {{ 0 }}\n    }}\n    BlockingIo.new().println(f\"end {{t[0]}}\")\n}}\n");
+        let (ok, text, _) = build(name, &src);
+        assert!(!ok && text.contains("out of bounds"), "{name}: {text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
