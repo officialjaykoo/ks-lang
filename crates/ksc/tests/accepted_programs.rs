@@ -5996,3 +5996,276 @@ fn main() {
     assert_eq!(lines, ["1", "7", "10"], "{list}");
     assert_eq!(output.trim(), "13 1 3 1 4");
 }
+
+/// A `par for` in a closure uses what the closure captured, under the same rules as elsewhere.
+#[test]
+fn par_for_uses_what_its_closure_captured() {
+    check_cases(r##"
+=== moved | 49500
+fn main() { let io = BlockingIo.new()
+    var n = 10
+    let f = fn[move n]() -> i64 { par for(grain: 1) i in 0..100 reduce(+: 0) { i * n } }
+    io.println(f"{f()}") }
+=== by reference | 49500
+fn main() { let io = BlockingIo.new()
+    var n = 10
+    let f = fn[&n]() -> i64 { par for(grain: 1) i in 0..100 reduce(+: 0) { i * n } }
+    io.println(f"{f()}") }
+=== implicit | 49500
+fn main() { let io = BlockingIo.new()
+    var n = 10
+    let f = fn() -> i64 { par for(grain: 1) i in 0..100 reduce(+: 0) { i * n } }
+    io.println(f"{f()}") }
+=== lists, arrays, structs | 1600,800,99,100,9 9,5050,38
+type P { a: i64, b: List[i64] }
+fn main() { let io = BlockingIo.new()
+    var xs = List[i64].filled(100usize, 2)
+    let arr = [1, 2, 3, 4]
+    let p = P(a: 5, b: List[i64].filled(10usize, 7))
+    let r = fn[&xs]() -> i64 { par for(grain: 1) i in 0..100 reduce(+: 0) { xs[checked i.wrapping_to_usize()] + arr[1] + p.a + p.b[checked 3usize] } }
+    io.println(f"{r()}")
+    let each = fn() -> i64 { par for(grain: 1) x in xs reduce(+: 0) { x * arr[3] } }
+    io.println(f"{each()}")
+    var write = fn[&xs]() { par for(grain: 1) i in 0usize..xs.len() { xs[i] = i.wrapping_to_i64() } }
+    write()
+    io.println(f"{xs[checked 99usize]}")
+    var chunks = fn[&xs]() { par for(grain: 1) part in xs.chunks_mut(7usize) { for k in 0usize..part.len() { part[k] += 1 } } }
+    chunks()
+    io.println(f"{xs[checked 99usize]}")
+    let (stride, rows) = (io.args().len() + 2usize, 50usize)
+    var ys = List[i64].filled(200usize, 0)
+    var strides = fn[&ys]() { par for(grain: 1) i in 0usize..rows { for j in 0usize..stride { ys[checked i * stride + j] = 9 } } }
+    strides()
+    io.println(f"{ys[checked 0usize]} {ys[checked 99usize]}")
+    let sum = fn[move xs]() -> i64 { par for(grain: 1) i in 0usize..100usize reduce(+: 0) { xs[checked i] } }
+    io.println(f"{sum()}")
+    let nested = fn() -> i64 { par for(grain: 1) i in 0..4 reduce(+: 0) { let q = fn() -> i64 { par for(grain: 1) j in 0..3 reduce(+: 0) { i * j + 1 } }
+        q() + p.a - 3 } }
+    io.println(f"{nested()}") }
+=== nested parallel work | 140000 4498500 4498500
+fn slow() { var z = 0.0
+ for i in 0..3000000 { z = z + i.wrapping_to_f64() * 0.5 }
+ assert(z > 1.0) }
+fn main() {
+    let c = AtomicI64.new(0)
+    let h = thread_spawn(fn() -> i64 { par for(grain: 1) i in 0..3000 reduce(+: 0) { i } })
+    let h2 = thread_spawn(fn() -> i64 { par for(grain: 1) i in 0..3000 reduce(+: 0) { i } })
+    task_group g {
+        for i in 0..5000 {
+            g.start(fn() { let _ = c.fetch_add(1, Ordering.Relaxed)
+               par for(grain: 1) j in 0..20 { let _ = c.fetch_add(1, Ordering.Relaxed) }
+               task_group k { for q in 0..3 { k.start(fn() { let _ = c.fetch_add(1, Ordering.Relaxed) }) } } })
+        }
+        let z = par for(grain: 1) j in 0..20000 reduce(+: 0) { 1 }
+        let _ = c.fetch_add(z, Ordering.Relaxed)
+    }
+    let a = h.join()
+    let b = h2.join()
+    BlockingIo.new().println(f"{c.load(Ordering.Relaxed)} {a} {b}")
+}
+=== race | E0034
+fn main() { var n = 0
+    var f = fn[&n]() { par for(grain: 1) i in 0..100 { n += i } }
+    f() }
+=== implicit captures are read only | E0008
+fn main() { var xs = List[i64].filled(100usize, 0)
+    let f = fn() { par for(grain: 1) i in 0usize..100usize { xs[checked i] = 1 } }
+    f() }
+=== chunks of an implicit capture | E0034
+fn main() { var xs = List[i64].filled(9usize, 0)
+    let f = fn() { par for(grain: 1) p in xs.chunks_mut(2usize) { p[checked 0usize] = 1 } }
+    f() }
+=== one element from all iterations | E0034
+fn main() { var xs = List[i64].filled(4usize, 0)
+    var f = fn[&xs]() { par for(grain: 1) i in 0..100 { xs[checked 1usize] = i } }
+    f() }
+=== iterated and written | E0034
+fn main() { var xs = List[i64].filled(9usize, 0)
+    var f = fn[&xs]() { par for(grain: 1) x in xs { xs[checked 0usize] = x } }
+    f() }
+=== list and its chunks | E0034
+fn main() { var xs = List[i64].filled(9usize, 0)
+    var f = fn[&xs]() { par for(grain: 1) p in xs.chunks_mut(2usize) { p[checked 0usize] = xs[checked 1usize] } }
+    f() }
+=== not Sync | E0034
+fn main() { let r = Rc.new(1)
+    let f = fn() -> i64 { par for(grain: 1) i in 0..100 reduce(+: 0) { i * r.get() } }
+    let z = f() }
+=== moved out | E0034
+fn eat(move x: List[i64]) {}
+fn main() { let xs = List[i64].new()
+    var f = fn[move xs]() { par for(grain: 1) i in 0..100 { eat(move xs) } }
+    f() }
+=== changed while it is lent | E0041
+fn main() { var n = 1
+    let f = fn[&n]() -> i64 { par for(grain: 1) i in 0..100 reduce(+: 0) { i * n } }
+    n = 2
+    let z = f() }
+"##);
+}
+
+/// Builds `src` and runs it in its own directory, once for each `(input, threads)`.
+fn build_and_run(name: &str, src: &str, runs: &[(&[u8], &str)]) -> Vec<String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = std::env::temp_dir().join(format!("ks_{name}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.ks"), src).unwrap();
+    let exe = dir.join("t.exe");
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "-o", "t.exe"]).output().expect("run ksc");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let outputs = runs.iter().map(|(input, threads)| {
+        let mut child = Command::new(&exe)
+            .current_dir(&dir)
+            .env("KS_THREADS", threads)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("run the program");
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let start = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed().as_secs() > 60 {
+                let _ = child.kill();
+                panic!("{name} with {threads} threads hangs");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{name} with {threads} threads: {:?}", out.status);
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+    });
+    let outputs = outputs.collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    outputs
+}
+
+#[test]
+fn read_line_returns_the_whole_line() {
+    let src = r##"fn main() {
+    let io = BlockingIo.new()
+    for i in 0..7 {
+        match io.read_line() {
+            Ok(s) => io.println(f"{s.byte_len()} {s.count_chars()}"),
+            Err(IoError.InvalidUtf8) => io.println("not UTF-8"),
+            Err(_) => io.println("failed"),
+        }
+    }
+}
+"##;
+    let mut input = vec![b'a'; 4095];
+    input.push(b'\n');
+    input.extend(vec![b'b'; 100_000]);
+    // `é` lies over the old limit of 4095 bytes.
+    input.extend(b"\n\n");
+    input.extend(vec![b'c'; 4094]);
+    input.extend("é\nx\0y\n\u{e9}".as_bytes());
+    input.extend(b"\xff\nlast");
+    let out = build_and_run("read_line", src, &[(&input, "1")]);
+    assert_eq!(out[0], "4095 4095\n100000 100000\n0 0\n4096 4095\n3 3\nnot UTF-8\n4 4\n");
+}
+
+#[test]
+fn file_functions_return_the_right_error() {
+    // A console's input and `/dev/full` open for writing, and refuse what is written.
+    let full = if cfg!(windows) { "CONIN$" } else { "/dev/full" };
+    let src = r##"fn name(e: IoError) -> Str {
+    match e {
+        IoError.NotFound => "NotFound",
+        IoError.PermissionDenied => "PermissionDenied",
+        IoError.Failed => "Failed",
+        IoError.InvalidUtf8 => "InvalidUtf8",
+        _ => "other",
+    }
+}
+fn read(io: Io, path: Str) {
+    match io.read_file(path) { Ok(s) => io.print(f"{s.byte_len()} "), Err(e) => io.print(f"{name(e)} ") }
+    match io.read_file_bytes(path) { Ok(s) => io.println(f"{s.len()}"), Err(e) => io.println(name(e)) }
+}
+fn write(io: Io, path: Str, text: Str) {
+    let a = match io.write_file(path, text) { Ok(_) => "ok", Err(e) => name(e) }
+    let b = match io.write_file_bytes(path, text.as_bytes()) { Ok(_) => "ok", Err(e) => name(e) }
+    io.println(f"{a} {b}")
+}
+fn main() {
+    let io = BlockingIo.new()
+    read(io, "missing")
+    write(io, "missing/file", "x")
+    write(io, ".", "x")
+    var big = String.new()
+    for i in 0..300000 { big.push_str("x") }
+    write(io, "FULL", "x")
+    write(io, "FULL", big.as_str())
+    var raw = Bytes.new()
+    raw.push(102u8)
+    raw.push(0u8)
+    let nul = String.try_from_utf8(move raw).unwrap()
+    write(io, nul.as_str(), "x")
+    read(io, nul.as_str())
+    read(io, "f")
+    write(io, "file", big.as_str())
+    read(io, "file")
+    write(io, "file", "")
+    read(io, "file")
+    var bad = Bytes.new()
+    bad.push(255u8)
+    bad.push(0u8)
+    let _ = io.write_file_bytes("file", bad.as_slice()).unwrap()
+    read(io, "file")
+}
+"##;
+    let out = build_and_run("file_errors", &src.replace("FULL", full), &[(b"", "1")]);
+    let lines: Vec<&str> = out[0].lines().collect();
+    let directory = if cfg!(windows) { "PermissionDenied PermissionDenied" } else { "Failed Failed" };
+    let expected = [
+        "NotFound NotFound", "NotFound NotFound", directory, "Failed Failed", "Failed Failed", "Failed Failed",
+        "Failed Failed", "NotFound NotFound", "ok ok", "300000 300000", "ok ok", "0 0", "InvalidUtf8 2",
+    ];
+    assert_eq!(lines, expected);
+}
+
+/// The body of a group holds a lock that its tasks take: they wait for the body, with one thread
+/// and with more of them than a deque holds too.
+#[test]
+fn a_group_body_may_hold_a_lock_that_its_tasks_take() {
+    let src = r##"fn work(n: i64) -> i64 {
+    let m = Mutex.new(0)
+    let done = AtomicI64.new(0)
+    task_group g {
+        let l = m.lock()
+        for i in 0..n {
+            g.start(fn() {
+                {
+                    var k = m.lock()
+                    k.value_mut() += 1
+                }
+                task_group h {
+                    h.start(fn() { let _ = done.fetch_add(1, Ordering.Relaxed) })
+                    h.start(fn() { let _ = done.fetch_add(1, Ordering.Relaxed) })
+                }
+            })
+        }
+        let y = l.value()
+        assert(y == 0)
+    }
+    let l = m.lock()
+    l.value() + done.load(Ordering.Relaxed)
+}
+fn main() {
+    let io = BlockingIo.new()
+    let h = thread_spawn(fn() -> i64 { work(10000) })
+    io.println(f"{work(1)} {work(10000)} {h.join()}")
+    let log = Mutex.new(List[i64].new())
+    task_group g {
+        for i in 0..4 { g.start(fn[move i]() { var l = log.lock()
+            l.value_mut().push(i) }) }
+    }
+    let order = log.lock().value().copy()
+    if par_num_threads() == 1usize {
+        io.println(f"{order[checked 0usize]} {order[checked 1usize]} {order[checked 2usize]} {order[checked 3usize]}")
+    }
+}
+"##;
+    let out = build_and_run("group_lock", src, &[(b"", "1"), (b"", "2"), (b"", "8")]);
+    assert_eq!(out, ["3 30000 30000\n0 1 2 3\n", "3 30000 30000\n", "3 30000 30000\n"]);
+}

@@ -101,8 +101,8 @@ pub(super) fn strides_to_check(log: &ParLog) -> Vec<HirExpr> {
         .collect()
 }
 
-/// Rewrites a stride from the locals of the kernel to those of the enclosing function.
-pub(super) fn in_caller(e: &HirExpr, outer: &dyn Fn(usize) -> usize) -> HirExpr {
+/// Rewrites a stride from the locals of the kernel to the variables of the enclosing function.
+pub(super) fn in_caller(e: &HirExpr, outer: &dyn Fn(usize) -> HirPlace) -> HirExpr {
     let map = |e: &HirExpr| Box::new(in_caller(e, outer));
     let kind = match &e.kind {
         HirExprKind::Place(p) => HirExprKind::Place(place_in_caller(p, outer)),
@@ -117,10 +117,10 @@ pub(super) fn in_caller(e: &HirExpr, outer: &dyn Fn(usize) -> usize) -> HirExpr 
     HirExpr { kind, ty: e.ty.clone(), span: e.span }
 }
 
-fn place_in_caller(p: &HirPlace, outer: &dyn Fn(usize) -> usize) -> HirPlace {
+fn place_in_caller(p: &HirPlace, outer: &dyn Fn(usize) -> HirPlace) -> HirPlace {
     let map = |p: &HirPlace| Box::new(place_in_caller(p, outer));
     let kind = match &p.kind {
-        HirPlaceKind::Local(id) => HirPlaceKind::Local(outer(*id)),
+        HirPlaceKind::Local(id) => outer(*id).kind,
         HirPlaceKind::Field { base, field_idx } => {
             HirPlaceKind::Field { base: map(base), field_idx: *field_idx }
         }

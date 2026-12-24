@@ -35,6 +35,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         base: &Expr,
         method: &str,
         args: &[CallArg],
+        lent: &mut super::ParLent,
         span: Span,
     ) -> Result<ParChunkPlan, SemaError> {
         if args.len() != 1 {
@@ -60,12 +61,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 base.span,
             ));
         };
-        let src_lid = self.lookup_local(src_name).ok_or_else(|| {
+        let (src, is_mutable) = self.par_variable(src_name, lent, base.span)?.ok_or_else(|| {
             err(format!("undefined variable `{src_name}`"), base.span)
         })?;
-        self.check_not_moved(src_lid, base.span)?;
-        let src_loc = self.locals[src_lid].clone();
-        if !src_loc.mutable {
+        if !is_mutable {
             return Err(err(
                 format!(
                     "par for error: cannot mutably chunk immutable variable `{src_name}` (declare it with `var` or `inout`)"
@@ -74,16 +73,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
 
-        let (elem_ty, base_slice_expr) = match &src_loc.ty {
+        let (elem_ty, base_slice_expr) = match &src.ty {
             Ty::SliceMut(et) => {
                 let e = (**et).clone();
                 let sl = HirExpr {
-                    kind: HirExprKind::Place(HirPlace {
-                        kind: HirPlaceKind::Local(src_lid),
-                        ty: src_loc.ty.clone(),
-                        span: base.span,
-                    }),
-                    ty: src_loc.ty.clone(),
+                    kind: HirExprKind::Place(src.clone()),
+                    ty: src.ty.clone(),
                     span: base.span,
                 };
                 (e, sl)
@@ -92,19 +87,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let e = (**elem).clone();
                 let arr_ptr = HirExpr {
                     kind: HirExprKind::Call {
-                        callee: HirCallee::Builtin(Builtin::PtrOf(src_loc.ty.clone())),
-                        args: vec![HirArg::Inout(HirPlace {
-                            kind: HirPlaceKind::Local(src_lid),
-                            ty: src_loc.ty.clone(),
-                            span: base.span,
-                        })],
+                        callee: HirCallee::Builtin(Builtin::PtrOf(src.ty.clone())),
+                        args: vec![HirArg::Inout(src.clone())],
                     },
-                    ty: Ty::Ptr(Box::new(src_loc.ty.clone())),
+                    ty: Ty::Ptr(Box::new(src.ty.clone())),
                     span: base.span,
                 };
                 let addr = HirExpr {
                     kind: HirExprKind::Call {
-                        callee: HirCallee::Builtin(Builtin::PtrAddr(src_loc.ty.clone())),
+                        callee: HirCallee::Builtin(Builtin::PtrAddr(src.ty.clone())),
                         args: vec![HirArg::Value(arr_ptr)],
                     },
                     ty: Ty::Usize,
@@ -137,7 +128,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     .instantiate_inherent_method(
                         PRELUDE_MOD,
                         &tk,
-                        &src_loc.ty,
+                        &src.ty,
                         vec![e.clone()],
                         "as_slice_mut",
                         Vec::new(),
@@ -147,11 +138,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let sl = HirExpr {
                     kind: HirExprKind::Call {
                         callee: HirCallee::Fn(sm_fid),
-                        args: vec![HirArg::Inout(HirPlace {
-                            kind: HirPlaceKind::Local(src_lid),
-                            ty: src_loc.ty.clone(),
-                            span: base.span,
-                        })],
+                        args: vec![HirArg::Inout(src.clone())],
                     },
                     ty: Ty::SliceMut(Box::new(e.clone())),
                     span: base.span,

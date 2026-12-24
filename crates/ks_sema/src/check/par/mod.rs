@@ -21,6 +21,16 @@ struct ParDomain {
     slice_src_info: Option<(HirExpr, Ty)>,
     chunk_plan: Option<self::chunks::ParChunkPlan>,
     grain_hir: Option<Box<HirExpr>>,
+    /// The name of the list that is iterated, if it is a variable.
+    src_name: Option<String>,
+}
+
+/// Locals that stand for what the enclosing closure captured, by name, and what binds them. The
+/// kernel gets a pointer to a local, and none to a field of the closure's environment.
+#[derive(Default)]
+pub(in crate::check) struct ParLent {
+    locals: Vec<(String, usize)>,
+    stmts: Vec<HirStmt>,
 }
 
 struct ParEnvPlan {
@@ -35,8 +45,8 @@ struct ParEnvPlan {
 struct ParCapture {
     name: String,
     ty: Ty,
-    /// The captured variable, if the body can name it.
-    outer: Option<usize>,
+    /// Whether it is a variable that the body names.
+    is_named: bool,
     /// The value, or for an aggregate the place it is passed by pointer from.
     init: HirExpr,
     /// Whether the body may write to it. Until the body is checked: whether the variable allows it.
@@ -129,10 +139,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.mono.uses_par_pool = true;
 
         // 1–2. Resolve iteration domain and optional grain size.
-        let mut domain = self.resolve_par_domain(idx_var, var, iter, grain_ast, body, span)?;
+        let mut lent = ParLent::default();
+        let mut domain = self.resolve_par_domain(idx_var, var, iter, grain_ast, body, &mut lent, span)?;
 
         // 3–4. Collect the values the body uses and reserve `__ParEnv_N`.
-        let mut env = self.check_par_captures(idx_var, var, body, &mut domain, span)?;
+        let mut env = self.check_par_captures(idx_var, var, body, &mut domain, &mut lent, span)?;
 
         // 5. Handle optional reduction (`reduce(op: init)`) and `__par_combine_N`.
         let reduce = self.check_par_reduce(env.par_id, reduce_ast, expected)?;
@@ -151,7 +162,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         )?;
 
         let (env_fields, env_written) = self.finish_par_env(&env, span)?;
-        let mut pre_stmts = domain.chunk_plan.take().map_or(Vec::new(), |plan| plan.pre_stmts);
+        let mut pre_stmts = lent.stmts;
+        pre_stmts.extend(domain.chunk_plan.take().map_or(Vec::new(), |plan| plan.pre_stmts));
         self.check_par_strides(&mut domain, &strides, &mut pre_stmts, span);
 
         let part_ty = reduce.part_ty.clone().unwrap_or(Ty::Unit);
@@ -193,6 +205,35 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
+    /// The variable `name` of this function, or what its closure captured, and whether it may change.
+    fn par_variable(&mut self, name: &str, lent: &mut ParLent, span: Span) -> Result<Option<(HirPlace, bool)>, SemaError> {
+        let local = |id, ty: &Ty| HirPlace { kind: HirPlaceKind::Local(id), ty: ty.clone(), span };
+        if let Some(id) = self.lookup_local(name) {
+            self.check_not_moved(id, span)?;
+            let l = &self.locals[id];
+            return Ok(Some((local(id, &l.ty), l.mutable)));
+        }
+        let Some(place) = self.lookup_capture_place(name, span) else { return Ok(None) };
+        let (mutable, holds_address) = (self.capture_map[name].mutable, self.capture_map[name].holds_address);
+        if !place.ty.is_aggregate() {
+            return Ok(Some((place, mutable)));
+        }
+        let ty = place.ty.clone();
+        if let Some((_, id)) = lent.locals.iter().find(|(n, _)| n == name) {
+            return Ok(Some((local(*id, &ty), mutable)));
+        }
+        let id = self.add_local_with_drop(format!("__par_{name}"), ty.clone(), mutable, true, false);
+        self.locals[id].name = name.into();
+        self.borrowed[id] = !self.mono.ty_is_copy(&ty);
+        if holds_address {
+            self.address_locals.insert(id);
+        }
+        lent.locals.push((name.into(), id));
+        lent.stmts.push(HirStmt::BindBorrow { local_id: id, place });
+        Ok(Some((local(id, &ty), mutable)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn resolve_par_domain(
         &mut self,
         idx_var: Option<&str>,
@@ -200,8 +241,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         iter: &ParIter,
         grain_ast: Option<&Expr>,
         body: &Block,
+        lent: &mut ParLent,
         span: Span,
     ) -> Result<ParDomain, SemaError> {
+        let mut src_name = None;
         let mut slice_src_info: Option<(HirExpr, Ty)> = None;
         let mut chunk_plan: Option<self::chunks::ParChunkPlan> = None;
         let (start, end, idx_ty, elem_ty_opt) = match iter {
@@ -237,7 +280,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     && (method == "chunks_mut" || method == "split_at_offsets_mut")
                     && type_args.is_empty()
                 {
-                    let plan = self.check_par_chunk_iter(base, method, args, src_ast.span)?;
+                    let plan = self.check_par_chunk_iter(base, method, args, lent, src_ast.span)?;
                     let start_zero = HirExpr {
                         kind: HirExprKind::IntLit(0),
                         ty: Ty::I64,
@@ -247,7 +290,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     chunk_plan = Some(plan);
                     (start_zero, end_e, Ty::I64, None)
                 } else {
-                    let hsrc = self.check_expr(src_ast, None)?;
+                    let mut hsrc = self.check_expr(src_ast, None)?;
+                    if let ExprKind::Ident(name) = &src_ast.kind
+                        && let Some((place, _)) = self.par_variable(name, lent, src_ast.span)?
+                    {
+                        hsrc.kind = HirExprKind::Place(place);
+                        src_name = Some(name.clone());
+                    }
                     let (elem_ty, len_expr) = match &hsrc.ty {
                         Ty::Slice(et) => {
                             let e = (**et).clone();
@@ -382,6 +431,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             slice_src_info,
             chunk_plan,
             grain_hir,
+            src_name,
         })
     }
 
@@ -391,6 +441,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         var: &str,
         body: &Block,
         domain: &mut ParDomain,
+        lent: &mut ParLent,
         span: Span,
     ) -> Result<ParEnvPlan, SemaError> {
         let mut bound = vec![var];
@@ -409,7 +460,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         let mut captures: Vec<ParCapture> = Vec::new();
         for name in names {
-            let Some(lid) = self.lookup_local(&name) else {
+            let Some((place, written)) = self.par_variable(&name, lent, span)? else {
                 continue;
             };
             if domain.chunk_plan.as_ref().is_some_and(|plan| plan.src_name == name) {
@@ -420,35 +471,31 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 ));
             }
-            self.check_not_moved(lid, span)?;
-            let local = &self.locals[lid];
+            let ty = place.ty.clone();
             captures.push(ParCapture {
                 name,
-                ty: local.ty.clone(),
-                outer: Some(lid),
-                init: value(lid, &local.ty),
-                written: local.mutable,
+                ty: ty.clone(),
+                is_named: true,
+                init: HirExpr { kind: HirExprKind::Place(place), ty, span },
+                written,
             });
         }
 
         // The slice, array or list that is iterated: `__par_src`, unless the body uses it too.
         let slice_src_cap_idx = if let Some((src, _)) = domain.slice_src_info.take() {
-            let lid = match &src.kind {
-                HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(lid), .. }) => Some(*lid),
-                _ if src.ty.is_aggregate() => {
-                    return Err(err(
-                        "par for error: bind the array/list to a `let` variable before iterating it with `par for`",
-                        span,
-                    ));
-                }
-                _ => None,
-            };
-            let shared = captures.iter().position(|c| lid.is_some() && c.outer == lid);
+            let is_local = matches!(&src.kind, HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(_), .. }));
+            if src.ty.is_aggregate() && !is_local {
+                return Err(err(
+                    "par for error: bind the array/list to a `let` variable before iterating it with `par for`",
+                    span,
+                ));
+            }
+            let shared = captures.iter().position(|c| domain.src_name.as_ref() == Some(&c.name));
             Some(shared.unwrap_or_else(|| {
                 captures.push(ParCapture {
                     name: "__par_src".into(),
                     ty: src.ty.clone(),
-                    outer: None,
+                    is_named: false,
                     init: src,
                     written: false,
                 });
@@ -490,7 +537,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     name: name.into(),
                     init: value(lid, &ty),
                     ty,
-                    outer: None,
+                    is_named: false,
                     written: false,
                 });
             }
@@ -535,7 +582,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut inits: Vec<HirExpr> = Vec::new();
         let mut written: Vec<bool> = Vec::new();
         for (i, c) in env.captures.iter().enumerate() {
-            if c.outer.is_some() {
+            if c.is_named {
                 self.check_par_shareable(c, span)?;
             }
             let init = match &c.init.kind {
@@ -1104,7 +1151,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             partial_drops: Vec::new(),
         };
         let outer = (env.captures.iter().zip(&cap_locals))
-            .filter(|(c, _)| c.outer.is_some())
+            .filter(|(c, _)| c.is_named)
             .map(|(_, id)| *id)
             .collect();
         let log = child.check_par_loans(&hir_params, &kernel_body, span, raw_idx_local, outer)?;
@@ -1115,7 +1162,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .map(|k| {
                 races::in_caller(k, &|id| {
                     let at = cap_locals.iter().position(|c| *c == id).expect("stride of a capture");
-                    env.captures[at].outer.expect("stride of a variable")
+                    match &env.captures[at].init.kind {
+                        HirExprKind::Place(p) => p.clone(),
+                        _ => unreachable!("a variable is a place"),
+                    }
                 })
             })
             .collect();
