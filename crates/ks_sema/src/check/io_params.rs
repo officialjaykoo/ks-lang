@@ -23,6 +23,7 @@ fn is_hidden(g: &GenericParam) -> bool {
 
 /// Gives every `io: Io` parameter in `module` its type parameter, unless `Io` is something else there.
 pub(super) fn expand_io_params(module: &mut Module) {
+    // A module with an `Io` of its own means that one.
     let own = |item: &Item| match &item.kind {
         ItemKind::Type(t) => t.name == IO,
         ItemKind::Enum(e) => e.name == IO,
@@ -30,9 +31,13 @@ pub(super) fn expand_io_params(module: &mut Module) {
         ItemKind::Use(path) => path.last().is_some_and(|n| n == IO),
         _ => false,
     };
-    if module.items.iter().any(own) {
-        return;
+    if !module.items.iter().any(own) {
+        expand_items(module);
     }
+}
+
+/// `expand_io_params` also if the module declares `Io`, as std does.
+pub(super) fn expand_items(module: &mut Module) {
     for item in &mut module.items {
         match &mut item.kind {
             ItemKind::Fn(f) => expand(&[], &mut f.generics, &mut f.params),

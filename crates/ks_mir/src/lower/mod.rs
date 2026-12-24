@@ -193,6 +193,7 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
         suspends: Default::default(),
         task_fns: hir.task_fns,
         job_fns: hir.job_fns,
+        cell_fns: hir.cell_fns,
     };
     mir.suspends = suspend::suspends(&mir, hir.task_fns.map(|t| t.group_wait)).map_err(MirError::Program)?;
     Ok(mir)

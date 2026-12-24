@@ -1500,12 +1500,20 @@ impl<'c> LoanCheck<'c, '_, '_> {
             }
             _ => None,
         };
-        let locked = self.st.held.keys().find_map(|h| Some((h, lock_of(h)?)));
+        // Std containers only store what they get.
+        let in_std = callee.is_some_and(|f| self.ck.mono.fn_in_prelude(f));
+        // `Condvar.wait_on` unlocks the one it gets.
+        let unlocked = args.iter().filter(|a| in_std && self.std_item(&a.ty) == Some(LangItem::MutexGuard)).find_map(|a| {
+            match self.root(a.place.as_ref()?) {
+                (Root::Var(v), []) => Some(v),
+                _ => None,
+            }
+        });
+        let is_unlocked = |h: &Holder| matches!(h, Holder::Var(v) if Some(*v) == unlocked);
+        let locked = self.st.held.keys().filter(|h| !is_unlocked(h)).find_map(|h| Some((h, lock_of(h)?)));
         if locked.is_none() && !self.ck.in_drop {
             return Ok(());
         }
-        // Std containers only store what they get.
-        let in_std = callee.is_some_and(|f| self.ck.mono.fn_in_prelude(f));
         let io = (PRELUDE_MOD, "Io".to_string());
         let gets_io = |a: &AccessArg| {
             if in_std {

@@ -20,7 +20,7 @@
 // 24  the group, or 0 for a frame that a thread blocks on
 // 32  the address that `__task_run` gets
 // 40  the class of the block
-// 48  1 as soon as the frame of a blocked thread is done
+// 48  1 as soon as the frame of a blocked thread is done           56  the cell for the result, or 0
 //
 // The state is a sum of 1 (in a queue, or to be put there after this run) and 2 (runs), or it is 4 at
 // the end. A task that waits has 0.
@@ -833,6 +833,7 @@ fn __task_new(group: usize, size: usize, code: usize) -> usize {
     __set_word(t + 24usize, group)
     __set_word(t + 32usize, t + 64usize)
     __set_word(t + 40usize, class)
+    __set_word(t + 56usize, 0usize)
     let _ = __atomic_fetch_add[u32]((group & !1usize) + 8usize, 1u32, 0i32)
     t + 64usize
 }
@@ -841,6 +842,10 @@ fn __task_start(memory: usize) {
     let t = memory - 64usize
     let group = __word(t + 24usize)
     if group & 1usize == 0usize {
+        let cell = __word(t + 56usize)
+        if cell != 0usize {
+            __set_word(cell + 32usize, t)
+        }
         __group_job_start(__sched_state(), group, t)
         return
     }

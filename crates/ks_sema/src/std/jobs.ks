@@ -416,8 +416,13 @@ fn __group_job_start(s: usize, g: usize, t: usize) {
 
 fn __group_job_run(s: usize, w: usize, t: usize) {
     let g = __word(t + 24usize)
-    let _ = __task_run(__word(t + 16usize), t + 64usize, t)
-    __block_give(s, w, __word(t + 40usize), t)
+    let cell = __word(t + 56usize)
+    if cell == 0usize || __cell_claim(cell, 2u32) {
+        let _ = __task_run(__word(t + 16usize), t + 64usize, t)
+        __block_give(s, w, __word(t + 40usize), t)
+    } else {
+        __cell_leave(cell)
+    }
     let _ = __atomic_fetch_sub[u32](g + 8usize, 1u32, 2i32)
 }
 
@@ -443,14 +448,13 @@ fn __group_run_later(s: usize, w: usize, g: usize) {
     }
 }
 
-/// Waits for the tasks of a group, and helps with them.
-@noinline
-fn __jobs_wait(g: usize) {
+/// Helps with the tasks of a group until the `u32` at `at` is `end`.
+fn __jobs_run(g: usize, at: usize, end: u32) {
     let s = __sched_state()
     let w = __worker(s)
     let scope = __word(g + 24usize)
     var step = 0u32
-    while __atomic_load[u32](g + 8usize, 1i32) != 0u32 {
+    while __atomic_load[u32](at, 1i32) != end {
         if __atomic_load[usize](g + 16usize, 0i32) != 0usize {
             __group_run_later(s, w, g)
             step = 0u32
@@ -467,8 +471,15 @@ fn __jobs_wait(g: usize) {
             __thread_yield()
         }
     }
-    if scope != 0usize {
-        __scope_close(w)
+}
+
+/// Waits for the tasks of a group.
+@noinline
+fn __jobs_wait(g: usize) {
+    __jobs_run(g, g + 8usize, 0u32)
+    let s = __sched_state()
+    if __word(g + 24usize) != 0usize {
+        __scope_close(__worker(s))
     }
     let ours = __word(g + 32usize)
     if ours != 0usize {

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use ks_sema::{
     Builtin, CastKind, HirClosure, HirEnum, HirExternFn, HirMultiversion,
-    HirReferenceCheck, HirRequires, HirStruct, JobFns, LenEffect, LenFn, LangItem, RcAccessKind, SimdOp, TaskFns, Ty, TyTables,
+    HirReferenceCheck, HirRequires, HirStruct, CellFns, JobFns, LenEffect, LenFn, LangItem, RcAccessKind, SimdOp, TaskFns, Ty, TyTables,
 };
 use crate::passes::facts::State;
 use crate::passes::suspend::Suspends;
@@ -54,6 +54,8 @@ pub struct MirModule {
     pub task_fns: Option<TaskFns>,
     /// See `HirModule::job_fns`.
     pub job_fns: Option<JobFns>,
+    /// See `HirModule::cell_fns`.
+    pub cell_fns: Option<CellFns>,
 }
 
 impl MirModule {

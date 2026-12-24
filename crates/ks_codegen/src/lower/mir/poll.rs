@@ -19,7 +19,7 @@ use inkwell::attributes::AttributeLoc;
 use inkwell::basic_block::BasicBlock;
 use inkwell::module::Linkage;
 use inkwell::types::FunctionType;
-use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, PointerValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
 use inkwell::AddressSpace;
 
 use ks_mir::{
@@ -427,13 +427,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     /// Starts a task. Its memory holds what the closure captured, and its frame if it may wait. The frame
-    /// may not be known yet: the task may call the function that starts it.
+    /// may not be known yet: the task may call the function that starts it. Returns the cell for its
+    /// result, unless it returns `()`; its address is also the last word of the header of the task.
     pub(in crate::lower) fn start_task(
         &mut self,
         group: BasicValueEnum<'ctx>,
         closure_id: usize,
         env: BasicValueEnum<'ctx>,
-    ) -> Result<(), CodegenError> {
+    ) -> Result<Option<IntValue<'ctx>>, CodegenError> {
         let i64_t = self.ctx.i64_type();
         let waits = self.closure_waits(closure_id);
         let run = self.task_run_fn(closure_id)?;
@@ -459,8 +460,26 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let slot = self.in_frame(frame, CLOSURE_PARAM)?;
             self.builder.build_store(slot, at).map_err(b_err)?;
         }
+        let ret_ty = &self.mir.closures[closure_id].ret_ty;
+        let cell = if *ret_ty == Ty::Unit {
+            None
+        } else {
+            let (size, align) = self.size_align(ret_ty);
+            assert!(align <= 64, "the result of a task is aligned to 64 bytes");
+            let new = self.mir.cell_fns.expect("a task with a result").new;
+            let cell = self.call_std_fn(new, &[i64_t.const_int(size, false).into(), group.into()])?.expect("an address");
+            let slot = self.cell_slot(at)?;
+            self.builder.build_store(slot, cell).map_err(b_err)?;
+            Some(cell.into_int_value())
+        };
         self.call_std_fn(fns.task_start, &[mem.into()])?;
-        Ok(())
+        Ok(cell)
+    }
+
+    /// Where the header of a task has the address of the cell for its result.
+    fn cell_slot(&self, mem: PointerValue<'ctx>) -> Result<PointerValue<'ctx>, CodegenError> {
+        let back = self.ctx.i64_type().const_int(-8i64 as u64, true);
+        unsafe { self.builder.build_in_bounds_gep(self.ctx.i8_type(), mem, &[back], "cell.p").map_err(b_err) }
     }
 
     /// Runs a task: `(memory, task) -> done`. `emit_task_runs` gives it a body if the task may wait.
@@ -530,6 +549,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let mem = f.get_nth_param(0).expect("the memory").into_pointer_value();
         let task = f.get_nth_param(1).expect("the task").into_pointer_value();
         let bool_t = self.ctx.bool_type();
+        let ret_ty = &cls.ret_ty;
+        let has_result = *ret_ty != Ty::Unit;
+        let out = |this: &mut Self| -> Result<(BasicValueEnum<'ctx>, PointerValue<'ctx>), CodegenError> {
+            let slot = this.cell_slot(mem)?;
+            let cell = this.builder.build_load(this.ctx.i64_type(), slot, "cell").map_err(b_err)?;
+            let ptr_t = this.ctx.ptr_type(AddressSpace::default());
+            let at = this.builder.build_int_to_ptr(cell.into_int_value(), ptr_t, "cell.at").map_err(b_err)?;
+            Ok((cell, this.in_frame(at, 64)?))
+        };
+        let mut result = None;
         match frame {
             Some((layout, at)) => {
                 let frame = self.in_frame(mem, at)?;
@@ -540,16 +569,47 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder.position_at_end(wait);
                 self.builder.build_return(Some(&bool_t.const_zero())).map_err(b_err)?;
                 self.builder.position_at_end(done);
+                if let Some(from) = layout.result {
+                    let from = self.in_frame(frame, from)?;
+                    let (cell, to) = out(self)?;
+                    self.copy_value(to, from, self.size_align(ret_ty))?;
+                    result = Some((cell, to));
+                }
             }
             None => {
                 let mut args = vec![mem.into()];
+                if has_result {
+                    result = Some(out(self)?);
+                }
+                let by_pointer = super::super::types::ty_uses_sret(ret_ty, self.mir);
+                if let Some((_, to)) = result.filter(|_| by_pointer) {
+                    args.insert(0, to.into());
+                }
                 self.push_caller(cls.call_fn_id, &mut args)?;
                 let call_fn = self.resolve_mv_helper(cls.call_fn_id);
-                self.builder.build_call(call_fn, &args, "").map_err(b_err)?;
+                let call = self.builder.build_call(call_fn, &args, "").map_err(b_err)?;
+                if let Some((_, to)) = result.filter(|_| !by_pointer)
+                    && let Some(v) = call.try_as_basic_value().basic()
+                {
+                    self.builder.build_store(to, v).map_err(b_err)?;
+                }
             }
         }
         if !cls.once && self.mir.ty_needs_drop(&env_ty) {
             self.emit_drop_in_place(mem, &env_ty)?;
+        }
+        if let Some((cell, at)) = result {
+            let fns = self.mir.cell_fns.expect("a task with a result");
+            let unwanted = self.call_std_fn(fns.done, &[cell.into()])?.expect("a bool").into_int_value();
+            let (drop, end) = (self.ctx.append_basic_block(f, "unwanted"), self.ctx.append_basic_block(f, "over"));
+            self.builder.build_conditional_branch(unwanted, drop, end).map_err(b_err)?;
+            self.builder.position_at_end(drop);
+            if self.mir.ty_needs_drop(ret_ty) {
+                self.emit_drop_in_place(at, ret_ty)?;
+            }
+            self.call_std_fn(fns.give, &[cell.into()])?;
+            self.builder.build_unconditional_branch(end).map_err(b_err)?;
+            self.builder.position_at_end(end);
         }
         self.builder.build_return(Some(&bool_t.const_int(1, false))).map_err(b_err)?;
         Ok(())

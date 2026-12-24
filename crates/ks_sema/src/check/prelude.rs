@@ -18,6 +18,7 @@ pub const PRELUDE_FILES: &[(&str, &str)] = &[
     ("std/sort_vq.ks", include_str!("../std/sort_vq.ks")),
     ("std/matmul.ks", include_str!("../std/matmul.ks")),
     ("std/fmt.ks", include_str!("../std/fmt.ks")),
+    ("std/cells.ks", include_str!("../std/cells.ks")),
     ("std/sync.ks", include_str!("../std/sync.ks")),
     ("std/rc.ks", include_str!("../std/rc.ks")),
     ("std/region.ks", include_str!("../std/region.ks")),

@@ -127,7 +127,7 @@ pub(super) fn check_generic_bodies<'a>(
     let hidden = (mono.failed, mono.hidden.take());
     let sizes = (mono.structs.len(), mono.enums.len(), mono.closures.len(), mono.extern_fns.len());
     let multiversion = mono.multiversion_fns.len();
-    let std_fns = (mono.task_fns, mono.task_fns_found, mono.job_fns, mono.job_fns_found);
+    let std_fns = (mono.task_fns, mono.task_fns_found, mono.job_fns, mono.job_fns_found, mono.cell_fns);
     let mut builder = Builder { mono, stubs: Stubs::default() };
     let mut errors = Vec::new();
     for (idx, sm) in modules.iter().enumerate() {
@@ -159,7 +159,7 @@ pub(super) fn check_generic_bodies<'a>(
     mono.closures.truncate(sizes.2);
     mono.extern_fns.truncate(sizes.3);
     mono.multiversion_fns.truncate(multiversion);
-    (mono.task_fns, mono.task_fns_found, mono.job_fns, mono.job_fns_found) = std_fns;
+    (mono.task_fns, mono.task_fns_found, mono.job_fns, mono.job_fns_found, mono.cell_fns) = std_fns;
     for ids in [&mut mono.c_abi_fns, &mut mono.noinline_fns] {
         ids.retain(|id| *id < functions);
     }

@@ -824,8 +824,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let call_fn = self.resolve_mv_helper(call_fn_id);
         let env_ty = Ty::Struct(env_struct_id);
 
-        let env_ptr = if let Some(rt) = ret_ty {
-            let pkt_ty = self.ctx.struct_type(&[ptr_t.into(), ptr_t.into()], false);
+        let (env_ptr, cell) = if let Some(rt) = ret_ty {
+            let i64_t = self.ctx.i64_type();
+            let pkt_ty = self.ctx.struct_type(&[ptr_t.into(), ptr_t.into(), i64_t.into()], false);
+            let cell = self.builder.build_struct_gep(pkt_ty, arg, 2, "pkt.cell").map_err(b_err)?;
+            let cell = self.builder.build_load(i64_t, cell, "cell").map_err(b_err)?;
             let ep_gep = self
                 .builder
                 .build_struct_gep(pkt_ty, arg, 0, "pkt.env")
@@ -863,12 +866,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 }
             }
-            env_ptr
+            (env_ptr, Some(cell))
         } else {
             self.builder
                 .build_call(call_fn, &[arg.into()], "")
                 .map_err(b_err)?;
-            arg
+            (arg, None)
         };
 
         if !self.mir.closures[closure_id].once && self.mir.ty_needs_drop(&env_ty) {
@@ -886,6 +889,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 "",
             )
             .map_err(b_err)?;
+
+        if let Some(cell) = cell {
+            // The handle waits for the end of the thread, so it takes care of the cell and the result.
+            self.call_std_fn(self.mir.cell_fns.expect("a thread").done, &[cell.into()])?;
+        }
 
         #[cfg(windows)]
         {
@@ -1054,6 +1062,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::TaskPark => unreachable!("a wait ends its block"),
+            Builtin::ThreadBlocks => Ok(None),
             Builtin::TaskCurrent => Ok(Some(match &self.poll {
                 Some(p) => self.builder.build_ptr_to_int(p.task, self.ctx.i64_type(), "task").map_err(b_err)?.into(),
                 None => return Err(CodegenError("internal error: only a function that waits knows its task".into())),
@@ -1087,7 +1096,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::SchedState => {
                 let name = "__ks_sched_state";
                 let state = self.module.get_global(name).unwrap_or_else(|| {
-                    let ty = self.ctx.i64_type().array_type(512);
+                    let ty = self.ctx.i64_type().array_type(1024);
                     let g = self.module.add_global(ty, None, name);
                     g.set_linkage(Linkage::Private);
                     g.set_initializer(&ty.const_zero());

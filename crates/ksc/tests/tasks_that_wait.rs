@@ -81,6 +81,33 @@ fn threads_block_until_their_frame_is_done() {
     runs("threads", 4, "ok\n");
 }
 
+#[test]
+fn tasks_have_results() {
+    let part = "300 task 7 1 task 8 2.5 9\n494000\n";
+    runs("results", 6, &format!("{part}{part}46368 5 5\n0\n"));
+}
+
+#[test]
+fn a_thread_runs_the_task_it_waits_for() {
+    runs("nested_results", 6, "7657\n7650\n7659\n7652\n7653\n");
+}
+
+#[test]
+fn channels_conditions_and_threads_wake_tasks() {
+    let mut expected = String::new();
+    for cap in [1, 2, 7, 64, 0] {
+        for (s, r) in [(1, 1), (4, 1), (1, 4), (5, 5)] {
+            expected += &format!("{cap} {s} {r} {}\n", s * 150);
+        }
+    }
+    runs("channels", 10, &(expected + "200 570 1999000\n"));
+}
+
+#[test]
+fn a_group_outlives_a_move_to_another_worker() {
+    runs("moving_groups", 6, "8000\n");
+}
+
 #[cfg(windows)]
 #[test]
 fn a_hundred_connections_echo() {
@@ -125,6 +152,33 @@ fn what_cannot_wait_is_an_error() {
         "E0042",
         "`IocpIo.new()` is only allowed in `main`",
     );
+}
+
+#[test]
+fn what_blocks_the_thread_of_tasks_is_an_error() {
+    let with = |body: &str| format!("fn main() {{\n    let io = IocpIo.new()\n    io.sleep(Duration.from_millis(1u64))\n{body}\n}}\n");
+    fails("recv", &with("    let (tx, rx) = channel[i64](1usize)\n    let _ = rx.recv()"), "E0060", "`Receiver.recv` blocks the thread");
+    fails("join", &with("    let h = thread_spawn(fn() { 5 })\n    let _ = h.join()"), "E0060", "`JoinHandle.join` blocks the thread");
+    let below = "fn get(rx: Receiver[i64]) -> bool { rx.recv().is_ok() }\n".to_string();
+    fails("below", &(below + &with("    let (tx, rx) = channel[i64](1usize)\n    let _ = get(rx)")), "E0060", "`get` blocks the thread");
+    fails(
+        "second_lock",
+        &with("    let a = Mutex[i64].new(1)\n    let b = Mutex[i64].new(1)\n    let cv = Condvar.new()\n    let other = a.lock()\n    var guard = b.lock()\n    cv.wait_on(io, &guard)\n    io.println(f\"{other.value()}\")"),
+        "E0043",
+        "by `other`",
+    );
+}
+
+#[test]
+fn a_result_stays_with_who_started_the_task() {
+    let with = |body: &str| format!("fn main() {{\n    let s = \"abc\".to_string()\n    task_group g {{\n{body}\n    }}\n}}\n");
+    fails("borrowed_result", &with("        let t = g.start(fn() { s.as_str() })"), "E0006", "may not borrow");
+    fails("rc_result", &with("        let t = g.start(fn() { Rc[i64].new(5) })"), "E0033", "not `Sendable`");
+    fails("moved_handle", &with("        let t = g.start(fn() { 5 })\n        g.start(fn[move t]() { let _ = t.is_done() })"), "E0033", "`Task[i64]`");
+    let outside = "fn main() {\n    var ts = List[Task[i64]].new()\n    task_group g {\n        ts.push(g.start(fn() { 5 }))\n        g.start(fn() { let _ = ts.len() })\n    }\n}\n";
+    fails("shared_handle", outside, "E00", "");
+    let shared = "fn main() {\n    var ts = List[Task[i64]].new()\n    task_group g { ts.push(g.start(fn() { 5 })) }\n    task_group g { g.start(fn() { let _ = ts.len() }) }\n}\n";
+    fails("shared_handle_later", shared, "E0033", "is not `Sync`");
 }
 
 /// With `BlockingIo` the same code may recurse and wait anywhere.

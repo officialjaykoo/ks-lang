@@ -323,6 +323,7 @@ fn check_modules_inner(
     let mut prelude_mod = ks_syntax::parse(&prelude_src)
         .expect("internal error: failed to parse builtin prelude");
     prelude_mod.items.extend(crate::derive::tuple_impls());
+    io_params::expand_items(&mut prelude_mod);
     let stubs = std::cell::OnceCell::new();
     let mut mono = MonoContext::new();
 
@@ -484,6 +485,7 @@ fn check_modules_inner(
         struct_drops,
         enum_drops,
         job_fns: mono.job_fns,
+        cell_fns: mono.cell_fns,
         reference_checks,
         multiversion_fns: mono.multiversion_fns,
         len_fns: mono.len_fns,

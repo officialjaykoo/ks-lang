@@ -60,15 +60,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 args[0].span,
             ));
         }
-        if cls.ret_ty != Ty::Unit {
-            return Err(err(
-                format!(
-                    "data-race error: `task_group` task closure must return `()`, found `{}`",
-                    cls.ret_ty.display(&self.mono.structs, &self.mono.enums)
-                ),
-                args[0].span,
-            ));
-        }
+        let ty = if cls.ret_ty == Ty::Unit {
+            Ty::Unit
+        } else {
+            let name = cls.ret_ty.display(&self.mono.structs, &self.mono.enums).to_string();
+            if self.mono.ty_holds_view(&cls.ret_ty) {
+                return Err(err(
+                    format!("the result of a task may not borrow, and `{name}` does: return a value of its own, such as a `String` instead of a `Str`"),
+                    args[0].span,
+                ));
+            }
+            if !self.mono.ty_is_sendable(&cls.ret_ty) {
+                return Err(err(
+                    format!("data-race error: the result of a task has the type `{name}`, which is not `Sendable`"),
+                    args[0].span,
+                ));
+            }
+            self.mono.need_cell_fns(span)?;
+            Ty::Struct(self.mono.lang_struct(LangItem::Task, vec![cls.ret_ty.clone()], span)?)
+        };
         let group_decl_scope = match &group_expr.kind {
             HirExprKind::Place(p) => {
                 let root = crate::check::moves::place_root_local(p);
@@ -145,7 +155,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 closure_id: cid,
                 closure_expr: Box::new(c_expr),
             },
-            ty: Ty::Unit,
+            ty,
             span,
         })
     }

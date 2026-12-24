@@ -123,6 +123,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 args[0].span,
                             ));
                         }
+                        self.mono.need_cell_fns(span)?;
                         let handle_sid = self.mono.lang_struct(
                             LangItem::JoinHandle,
                             vec![cls.ret_ty.clone()],

@@ -74,6 +74,8 @@ struct Calls {
     /// The calls of each function: the block, the callee and the way.
     edges: Vec<Vec<(usize, usize, Edge)>>,
     parks: Vec<Vec<usize>>,
+    /// The functions that block their thread themselves.
+    blockers: Vec<bool>,
     /// The blocks that end a task group.
     group_ends: Vec<Vec<usize>>,
     /// The bodies of tasks that the function starts itself.
@@ -94,6 +96,7 @@ impl Calls {
         let mut out = Self {
             edges: (0..n).map(|_| Vec::new()).collect(),
             parks: vec![Vec::new(); n],
+            blockers: vec![false; n],
             group_ends: vec![Vec::new(); n],
             tasks: vec![Vec::new(); n],
             boxed: vec![Vec::new(); n],
@@ -126,6 +129,7 @@ impl Calls {
                         match callee {
                             MirCallee::Fn(g) => edge(*g, Edge::Direct),
                             MirCallee::Builtin(Builtin::TaskPark) => out.parks[f].push(b),
+                            MirCallee::Builtin(Builtin::ThreadBlocks) => out.blockers[f] = true,
                             MirCallee::Builtin(_) | MirCallee::ExternFn(_) | MirCallee::BoxedFn(_) => {}
                             MirCallee::MutElemAccess { closure_id, .. } => {
                                 edge(of(closure_id), Edge::Through("the closure of `with_mut` or `with_ref`"));
@@ -158,9 +162,9 @@ impl Calls {
         out
     }
 
-    /// For each function: it may wait. With the functions in which a task that may wait may start,
-    /// itself or in what it calls: the end of a group waits for them.
-    fn waiting(&self) -> (Vec<bool>, Vec<bool>) {
+    /// For each function: it may wait. A function does if a task that may wait may start in it, itself or
+    /// in what it calls, and it ends a group: that waits for them.
+    fn waiting(&self) -> Vec<bool> {
         let n = self.edges.len();
         let mut waits: Vec<bool> = self.parks.iter().map(|p| !p.is_empty()).collect();
         let mut starts = vec![false; n];
@@ -181,12 +185,45 @@ impl Calls {
                 }
             }
         }
-        (waits, starts)
+        waits
+    }
+
+    /// For each function: it may block its thread for long, itself or in what it calls. What a function
+    /// that `waits` calls is its own matter.
+    fn blocking(&self, waits: &[bool]) -> Vec<bool> {
+        let mut blocks = self.blockers.clone();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for f in (0..blocks.len()).filter(|&f| !waits[f]) {
+                if !blocks[f] && self.edges[f].iter().any(|(_, g, e)| !matches!(e, Edge::Root) && blocks[*g]) {
+                    blocks[f] = true;
+                    changed = true;
+                }
+            }
+        }
+        blocks
     }
 }
 
 fn error(mir: &MirModule, f: usize, code: &'static str, message: String, hint: &str, span: Span) -> ModuleError {
     ModuleError { mod_idx: mir.functions[f].mod_idx, code, message, hint: Some(hint.into()), span, fixes: Vec::new() }
+}
+
+/// The name of a function without the types that the instance is for. Not for methods of traits and
+/// closures, which have longer names.
+fn name_of(mir: &MirModule, f: usize) -> Option<String> {
+    let name = &mir.functions[f].name;
+    let small = |s: &str| s.starts_with(|c: char| c.is_ascii_lowercase());
+    match name.split_once("__") {
+        None => Some(name.clone()),
+        // A method: the type comes first.
+        Some((ty, rest)) if ty.starts_with(|c: char| c.is_ascii_uppercase()) => {
+            rest.split("__").next().filter(|m| small(m)).map(|m| format!("{ty}.{m}"))
+        }
+        Some((n, _)) if !n.is_empty() && !n[1..].starts_with(|c: char| c.is_ascii_digit()) => Some(n.into()),
+        _ => None,
+    }
 }
 
 /// Finds the functions that may wait. `group_end` is the function that waits for the tasks of a
@@ -196,7 +233,7 @@ pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, V
     if calls.parks.iter().all(Vec::is_empty) {
         return Ok(Suspends { fns: vec![None; mir.functions.len()], order: Vec::new() });
     }
-    let (waits, starts) = calls.waiting();
+    let waits = calls.waiting();
     let span_of = |f: usize, b: usize| mir.functions[f].body.blocks[b].terminator.as_ref().expect("terminated").span;
     let mut errors = Vec::new();
 
@@ -230,11 +267,23 @@ pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, V
         wrong(d, mir.functions[d].span, "a `drop`");
     }
 
+    let blocks = calls.blocking(&waits);
+    for (f, edges) in calls.edges.iter().enumerate().filter(|(f, _)| waits[*f]) {
+        for (b, g, _) in edges.iter().filter(|(_, g, e)| !matches!(e, Edge::Root) && blocks[*g] && !waits[*g]) {
+            let name = name_of(mir, *g).map_or("this call".into(), |n| format!("`{n}`"));
+            let hint = "wait with the `Io`: `recv_on(io)` and `send_on(io, v)` of a channel, `wait_on(io, &guard)` of a `Condvar`, `join_on(io)` of a thread; or do this in a thread of its own";
+            let message = format!("{name} blocks the thread, in a function that may wait for an `Io` without one");
+            errors.push(error(mir, f, "E0060", message, hint, span_of(f, *b)));
+        }
+    }
+
     // Callees first. A callee that is still open calls this function again.
     let next = |f: usize| -> Vec<(usize, usize)> {
         let mut out: Vec<(usize, usize)> =
             calls.edges[f].iter().filter(|(_, g, e)| matches!(e, Edge::Direct) && waits[*g]).map(|(b, g, _)| (*b, *g)).collect();
-        if starts[f] {
+        // Also a group whose tasks never wait: this function may, before the end of the group, and it may
+        // then go on in another worker. The groups of `std/jobs.ks` belong to one.
+        if waits[f] {
             out.extend(calls.group_ends[f].iter().filter_map(|&b| Some((b, group_end?))));
         }
         out
@@ -262,13 +311,8 @@ pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, V
                     work.push((g, out, 0));
                 }
                 1 => {
-                    let (f, name) = (*f, &mir.functions[g].name);
-                    // Without the types that the instance is for. Methods and closures have longer names.
-                    let name = match name.split_once("__") {
-                        None => format!("`{name}`"),
-                        Some((n, _)) if !n.is_empty() && !n[1..].starts_with(|c: char| c.is_ascii_digit()) => format!("`{n}`"),
-                        _ => "this function".into(),
-                    };
+                    let f = *f;
+                    let name = name_of(mir, g).map_or("this function".into(), |n| format!("`{n}`"));
                     let hint = "what a task needs while it waits lies in a frame of fixed size, so a function that gets an `Io` cannot call itself: use a loop with a list of what is left to do";
                     errors.push(error(mir, f, "E0058", format!("{name} calls itself and may wait for an `Io`"), hint, span_of(f, b)));
                 }

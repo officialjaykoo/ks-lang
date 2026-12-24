@@ -27,21 +27,37 @@ fn __ord_code(ord: Ordering) -> i32 {
 @lang(JoinHandle, owns_memory) pub type JoinHandle[T] {
     handle: usize,
     result_ptr: *T,
+    // Of `std/cells.ks`: done as soon as the result is there.
+    cell: usize,
 }
 
 unsafe impl[T: Sendable] Sendable for JoinHandle[T] {}
 unsafe impl[T: Sendable] Sync for JoinHandle[T] {}
 
 impl[T] JoinHandle[T] {
+    /// Waits until the thread has ended, and takes its result.
     pub fn join(move self) -> T {
+        __thread_blocks()
+        self.__end()
+    }
+
+    /// The same with `io`: a task that waits with an `IocpIo` leaves its thread to the others.
+    pub fn join_on(move self, io: Io) -> T {
+        __cell_wait(io, self.cell)
+        self.__end()
+    }
+
+    fn __end(move self) -> T {
         let h = self.handle
         let rp = self.result_ptr
+        let cell = self.cell
         self.handle = 0usize
         self.result_ptr = Ptr[T].null()
         __mem_forget[JoinHandle[T]](move self)
         if h != 0usize {
             __thread_join(h)
         }
+        __cell_give(cell)
         let val = __ptr_read[T](rp, 0usize)
         __ptr_dealloc[T](rp, 1usize)
         val
@@ -58,6 +74,7 @@ impl[T] Drop for JoinHandle[T] {
             __ptr_drop_in_place[T](self.result_ptr, 0usize)
             __ptr_dealloc[T](self.result_ptr, 1usize)
             self.result_ptr = Ptr[T].null()
+            __cell_give(self.cell)
         }
     }
 }
@@ -546,16 +563,28 @@ impl Condvar {
     pub fn notify_one(self) {
         let p = self.seq.get().addr()
         let _ = __atomic_fetch_add[u32](p, 1u32, 4i32)
-        __futex_wake_one(p)
+        __wake_one(p)
     }
 
     pub fn notify_all(self) {
         let p = self.seq.get().addr()
         let _ = __atomic_fetch_add[u32](p, 1u32, 4i32)
-        __futex_wake_all(p)
+        __wake_all(p)
+    }
+
+    /// `wait` with `io`: a task that waits with an `IocpIo` leaves its thread to the others. No other lock may
+    /// be held.
+    pub fn wait_on[T](self, io: Io, inout guard: MutexGuard[T]) {
+        let p = self.seq.get().addr()
+        let lk = guard.lock.addr()
+        let observed = __atomic_load[u32](p, 4i32)
+        __mutex_unlock(lk)
+        io.__wait_on(p, observed)
+        __mutex_lock(lk)
     }
 
     pub fn wait[T](self, inout guard: MutexGuard[T]) {
+        __thread_blocks()
         let p = self.seq.get().addr()
         let lk = guard.lock.addr()
         let observed = __atomic_load[u32](p, 4i32)
@@ -615,22 +644,19 @@ impl ChannelSleepers {
         let _ = __atomic_fetch_sub[u32](self.count.get().addr(), 1u32, 4i32)
     }
 
-    fn sleep(self, seen: u32) {
-        __futex_wait(self.seq.get().addr(), seen)
-    }
 
     fn wake_one(self) {
         if __atomic_load[u32](self.count.get().addr(), 4i32) != 0u32 {
             let p = self.seq.get().addr()
             let _ = __atomic_fetch_add[u32](p, 1u32, 4i32)
-            __futex_wake_one(p)
+            __wake_one(p)
         }
     }
 
     fn wake_all(self) {
         let p = self.seq.get().addr()
         let _ = __atomic_fetch_add[u32](p, 1u32, 4i32)
-        __futex_wake_all(p)
+        __wake_all(p)
     }
 }
 
@@ -672,12 +698,12 @@ trait ChannelQueue {
 }
 
 /// `claim_recv`, but sleeps while the channel is empty. False if it is also closed.
-fn __channel_wait_recv[Q: ChannelQueue](q: Q, sleepers: ChannelSleepers, inout at: usize, inout next: usize) -> bool {
+fn __channel_wait_recv[Q: ChannelQueue](io: Io, q: Q, sleepers: ChannelSleepers, inout at: usize, inout next: usize) -> bool {
     var got = q.claim_recv(&at, &next)
     var step = 0u32
     while got.is_blocked() {
         step += 1u32
-        if step <= 10u32 {
+        if step <= io.__patience() {
             __channel_pause(step)
             got = q.claim_recv(&at, &next)
             continue
@@ -685,7 +711,7 @@ fn __channel_wait_recv[Q: ChannelQueue](q: Q, sleepers: ChannelSleepers, inout a
         let seen = sleepers.enter()
         got = q.claim_recv(&at, &next)
         if got.is_blocked() {
-            sleepers.sleep(seen)
+            io.__wait_on(sleepers.seq.get().addr(), seen)
         }
         sleepers.leave()
     }
@@ -779,12 +805,12 @@ impl[T] ChannelRing[T] {
     }
 
     /// `claim_send`, but sleeps while the channel is full. False if it is closed.
-    fn wait_send(self, inout at: usize, inout next: usize) -> bool {
+    fn wait_send(self, io: Io, inout at: usize, inout next: usize) -> bool {
         var got = self.claim_send(&at, &next)
         var step = 0u32
         while got.is_blocked() {
             step += 1u32
-            if step <= 10u32 {
+            if step <= io.__patience() {
                 __channel_pause(step)
                 got = self.claim_send(&at, &next)
                 continue
@@ -792,7 +818,7 @@ impl[T] ChannelRing[T] {
             let seen = self.send_sleep.enter()
             got = self.claim_send(&at, &next)
             if got.is_blocked() {
-                self.send_sleep.sleep(seen)
+                io.__wait_on(self.send_sleep.seq.get().addr(), seen)
             }
             self.send_sleep.leave()
         }
@@ -1128,10 +1154,10 @@ fn __channel_list_send[T](shared: ChannelShared[T], move val: T) -> Result[(), S
     Ok(())
 }
 
-fn __channel_list_recv[T](shared: ChannelShared[T]) -> Result[T, RecvError] {
+fn __channel_list_recv[T](io: Io, shared: ChannelShared[T]) -> Result[T, RecvError] {
     var at = 0usize
     var next = 0usize
-    if !__channel_wait_recv[ChannelList[T]](shared.list, shared.ring.recv_sleep, &at, &next) {
+    if !__channel_wait_recv[ChannelList[T]](io, shared.list, shared.ring.recv_sleep, &at, &next) {
         return Err(RecvError.Disconnected)
     }
     Ok(shared.list.take(at, next))
@@ -1165,11 +1191,17 @@ impl[T] Sender[T] {
         Sender[T](shared: self.shared.clone(), active: true)
     }
 
+    /// Waits while a bounded channel is full.
     pub fn send(self, move val: T) -> Result[(), SendError] {
+        self.send_on(BlockingIo.new(), move val)
+    }
+
+    /// `send` with `io`: a task that waits with an `IocpIo` leaves its thread to the others.
+    pub fn send_on(self, io: Io, move val: T) -> Result[(), SendError] {
         if self.shared.__value().ring.cap > 0usize {
             var at = 0usize
             var next = 0usize
-            if !self.shared.__value().ring.wait_send(&at, &next) {
+            if !self.shared.__value().ring.wait_send(io, &at, &next) {
                 return Err(SendError.Disconnected)
             }
             self.shared.__value().ring.put(at, next, move val)
@@ -1204,16 +1236,22 @@ impl[T] Receiver[T] {
         Receiver[T](shared: self.shared.clone(), active: true)
     }
 
+    /// Waits while the channel is empty and not closed.
     pub fn recv(self) -> Result[T, RecvError] {
+        self.recv_on(BlockingIo.new())
+    }
+
+    /// `recv` with `io`: a task that waits with an `IocpIo` leaves its thread to the others.
+    pub fn recv_on(self, io: Io) -> Result[T, RecvError] {
         var at = 0usize
         var next = 0usize
         if self.shared.__value().ring.cap > 0usize {
-            if !__channel_wait_recv[ChannelRing[T]](self.shared.__value().ring, self.shared.__value().ring.recv_sleep, &at, &next) {
+            if !__channel_wait_recv[ChannelRing[T]](io, self.shared.__value().ring, self.shared.__value().ring.recv_sleep, &at, &next) {
                 return Err(RecvError.Disconnected)
             }
             return Ok(self.shared.__value().ring.take(at, next))
         }
-        __channel_list_recv[T](self.shared.__value())
+        __channel_list_recv[T](io, self.shared.__value())
     }
 
     pub fn try_recv(self) -> Result[T, TryRecvError] {

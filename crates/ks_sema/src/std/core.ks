@@ -298,6 +298,14 @@ pub trait Io {
 
     /// Waits for at least `time`.
     fn sleep(self, time: Duration)
+    // For the waits in std: until the `u32` at `at` may be something else than `seen`, until a task is done
+    // (`std/cells.ks`), and how long to look before a wait is worth it.
+    fn __wait_on(self, at: usize, seen: u32) {
+        __thread_blocks()
+        __futex_wait(at, seen)
+    }
+    fn __wait_task(self, cell: usize) { __cell_help(cell) }
+    fn __patience(self) -> u32 { 10u32 }
     fn now(self) -> Instant
 
     /// Starts to listen on `addr`. The system keeps up to `backlog` connections until they are

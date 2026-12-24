@@ -41,6 +41,9 @@ impl Io for IocpIo {
         __task_sleep(if nanos > !0usize - now { !0usize } else { now + nanos })
     }
     fn now(self) -> Instant { Instant(nanos: __clock().to_u64()) }
+    fn __wait_on(self, at: usize, seen: u32) { __lot_wait(at, seen) }
+    fn __wait_task(self, cell: usize) { __cell_wait(self, cell) }
+    fn __patience(self) -> u32 { 2u32 }
 
     fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { __iocp_listen(addr, backlog) }
     fn tcp_local_addr(self, listener: TcpListener) -> Result[SocketAddr, IoError] { __net_local_addr(listener) }

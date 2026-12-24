@@ -12,12 +12,16 @@ built in: thread functions
     par_num_threads() -> usize  // how many those are
 JoinHandle[T]  // a started thread
     join(move self) -> T  // waits for the thread; a drop waits too
+    join_on(move self, io: Io) -> T  // the same; a task leaves its thread to others
 ThreadScope  // in `thread_scope`
 TaskGroup  // in `task_group g { ... }`
 built in: ThreadScope
     spawn(self, f: fn())  // [A] starts a thread that can read the variables around it
 built in: TaskGroup
-    start(self, f: fn())  // [A] starts a task on the threads of `par for`
+    start(self, f: fn() -> T) -> Task[T]  // starts a task on the threads of `par for`; `()` if `f` returns nothing
+Task[T]  // a started task
+    wait(move self, io: Io) -> T  // waits for the task; a drop does not wait
+    is_done(self) -> bool  // true if `wait` would not wait
 Mutex[T]  // a value for one thread at a time
     new(move val: T) -> Mutex[T]  // unlocked
     lock(self) -> MutexGuard[T]  // waits; unlocks when the guard is dropped
@@ -37,14 +41,17 @@ RwLockReadGuard[T]  // a lock that is held to read
 Condvar  // waits for a change
     new() -> Condvar  // nobody waits
     wait[T](self, inout guard: MutexGuard[T])  // unlocks, sleeps, locks again; call it in a `while`
+    wait_on[T](self, io: Io, inout guard: MutexGuard[T])  // the same; a task leaves its thread to others
     notify_one(self)  // wakes one
     notify_all(self)  // wakes all
 Sender[T]  // the end of a channel that sends
     send(self, move val: T) -> Result[(), SendError]  // waits if it is full; [G] without a limit
+    send_on(self, io: Io, move val: T) -> Result[(), SendError]  // the same; a task leaves its thread to others
     close(inout self)  // ends the channel for all senders
     clone(self) -> Sender[T]  // one more
 Receiver[T]  // the end of a channel that receives
     recv(self) -> Result[T, RecvError]  // waits; an error when it is closed and empty
+    recv_on(self, io: Io) -> Result[T, RecvError]  // the same; a task leaves its thread to others
     try_recv(self) -> Result[T, TryRecvError]  // does not wait
     clone(self) -> Receiver[T]  // one more
 enum SendError: Disconnected  // all receivers are gone

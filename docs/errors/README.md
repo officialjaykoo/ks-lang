@@ -63,3 +63,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0057](E0057.md) | Placeholder in a plain string |
 | [E0058](E0058.md) | Function that may wait calls itself |
 | [E0059](E0059.md) | Wait where nothing can be interrupted |
+| [E0060](E0060.md) | Thread blocked in a function that waits |

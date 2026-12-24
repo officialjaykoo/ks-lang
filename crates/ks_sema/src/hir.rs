@@ -380,6 +380,8 @@ pub struct HirModule {
     pub task_fns: Option<TaskFns>,
     /// What std needs for `par for` and task groups, if the program has any.
     pub job_fns: Option<JobFns>,
+    /// Set if a thread or a task has a result.
+    pub cell_fns: Option<CellFns>,
     /// The indices, bounds of ranges and arguments with `checked` in front: the module as in `HirFn::mod_idx`,
     /// and where the expression behind the mark is.
     pub checked: HashSet<(Option<usize>, Span)>,
@@ -988,6 +990,9 @@ pub enum Builtin {
     CallC,
     /// The address of the memory of the scheduler, which is zero at the start.
     SchedState,
+    /// Does nothing. What calls it may block its thread for long, so a function that may wait without a
+    /// thread must not (E0060).
+    ThreadBlocks,
 }
 
 /// The functions of `std/tasks.ks` that code generation calls.
@@ -1008,6 +1013,15 @@ pub struct JobFns {
     pub group_new: usize,
     pub task_new: usize,
     pub task_start: usize,
+}
+
+/// The functions of `std/cells.ks` that code generation calls for the results of tasks and threads.
+#[derive(Debug, Clone, Copy)]
+pub struct CellFns {
+    pub new: usize,
+    /// True if nobody wants the result any more.
+    pub done: usize,
+    pub give: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -1120,7 +1134,7 @@ pub enum HirExprKind {
         closure_id: usize,
         closure_expr: Box<HirExpr>,
     },
-    /// Spawns a task onto a `task_group` running on the shared work-stealing pool.
+    /// Starts a task of a `task_group`. The type is `Task[T]`, or `()` if the closure returns nothing.
     TaskGroupSpawn {
         group_expr: Box<HirExpr>,
         closure_id: usize,

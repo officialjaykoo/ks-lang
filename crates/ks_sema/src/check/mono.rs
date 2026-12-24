@@ -178,6 +178,8 @@ pub(super) struct MonoContext<'a> {
     /// See `HirModule::job_fns`.
     pub(super) job_fns: Option<JobFns>,
     pub(super) job_fns_found: bool,
+    /// See `HirModule::cell_fns`.
+    pub(super) cell_fns: Option<CellFns>,
     /// See `HirModule::checked`.
     pub(super) checked: HashSet<(Option<usize>, Span)>,
     /// The arguments with `checked` in front: the callee, which parameter, the module, the mark.
@@ -343,6 +345,7 @@ impl<'a> MonoContext<'a> {
             task_fns_found: false,
             job_fns: None,
             job_fns_found: false,
+            cell_fns: None,
             checked: HashSet::new(),
             marked_args: Vec::new(),
             std_noinline: HashSet::new(),
@@ -1062,6 +1065,15 @@ impl<'a> MonoContext<'a> {
             task_new: find("__task_new")?,
             task_start: find("__task_start")?,
         });
+        Ok(())
+    }
+
+    /// The program has a thread or a task with a result.
+    pub(super) fn need_cell_fns(&mut self, span: Span) -> Result<(), SemaError> {
+        if self.cell_fns.is_none() {
+            let mut find = |name: &str| self.instantiate_fn(PRELUDE_MOD, name, Vec::new(), span);
+            self.cell_fns = Some(CellFns { new: find("__cell_new")?, done: find("__cell_done")?, give: find("__cell_give")? });
+        }
         Ok(())
     }
 

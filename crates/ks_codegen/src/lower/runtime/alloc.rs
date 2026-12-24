@@ -1818,6 +1818,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Builtin::TaskCurrent
             | Builtin::TaskRun
             | Builtin::SchedState
+            | Builtin::ThreadBlocks
             | Builtin::CallC
             | Builtin::ThreadYield
             | Builtin::FutexWakeAll

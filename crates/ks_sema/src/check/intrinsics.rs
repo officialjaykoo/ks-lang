@@ -117,6 +117,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__task_current"
             | "__task_run"
             | "__sched_state"
+            | "__thread_blocks"
             | "__call_c"
     )
 }
@@ -836,6 +837,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ),
             "__call_c" => (HirCallee::Builtin(Builtin::CallC), vec![(ParamConv::Let, Ty::Usize); 9], Ty::I32),
             "__sched_state" => (HirCallee::Builtin(Builtin::SchedState), vec![], Ty::Usize),
+            "__thread_blocks" => (HirCallee::Builtin(Builtin::ThreadBlocks), vec![], Ty::Unit),
             _ => unreachable!(),
         };
         Ok(res)

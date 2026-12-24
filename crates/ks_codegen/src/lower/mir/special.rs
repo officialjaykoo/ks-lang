@@ -598,10 +598,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .unwrap()
                     .into_pointer_value();
 
-                let pkt_ty = self.ctx.struct_type(&[ptr_t.into(), ptr_t.into()], false);
+                let pkt_ty = self.ctx.struct_type(&[ptr_t.into(), ptr_t.into(), i64_t.into()], false);
                 let pkt_size = pkt_ty
                     .size_of()
-                    .unwrap_or_else(|| i64_t.const_int(16, false));
+                    .unwrap_or_else(|| i64_t.const_int(24, false));
                 let pkt_ptr = self
                     .builder
                     .build_call(
@@ -624,6 +624,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 self.builder.build_store(ep_gep, env_ptr).map_err(b_err)?;
                 self.builder.build_store(rp_gep, res_ptr).map_err(b_err)?;
+                let zero = i64_t.const_zero();
+                let cell = self.call_std_fn(self.mir.cell_fns.expect("a thread").new, &[zero.into(), zero.into()])?;
+                let cell = cell.expect("an address");
+                let cell_gep = self.builder.build_struct_gep(pkt_ty, pkt_ptr, 2, "pkt.c").map_err(b_err)?;
+                self.builder.build_store(cell_gep, cell).map_err(b_err)?;
 
                 let tramp = self.emit_thread_trampoline(*closure_id, Some(ret_ty))?;
                 let tramp_ptr = tramp.as_global_value().as_pointer_value();
@@ -652,6 +657,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_insert_value(val, res_ptr, 1, "jh.r")
                     .map_err(b_err)?
                     .into_struct_value();
+                val = self.builder.build_insert_value(val, cell, 2, "jh.c").map_err(b_err)?.into_struct_value();
                 if let Some(dst) = destination {
                     let ptr =
                         self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
@@ -730,7 +736,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let tg = self.builder.build_extract_value(tg, 0, "tg.p").map_err(b_err)?.into_pointer_value();
                 let tg = self.builder.build_ptr_to_int(tg, self.ctx.i64_type(), "tg.a").map_err(b_err)?;
                 let env = self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                self.start_task(tg.into(), *closure_id, env)?;
+                let cell = self.start_task(tg.into(), *closure_id, env)?;
+                if let (Some(cell), Some(dst)) = (cell, destination) {
+                    // A `Task[T]` is the address of the result.
+                    let at = self.builder.build_int_add(cell, self.ctx.i64_type().const_int(64, false), "result.a").map_err(b_err)?;
+                    let at = self.builder.build_int_to_ptr(at, self.ctx.ptr_type(AddressSpace::default()), "result").map_err(b_err)?;
+                    let ptr = self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                    self.builder.build_store(ptr, at).map_err(b_err)?;
+                }
                 if let Some(t) = target {
                     self.builder.build_unconditional_branch(mir_bbs[t.0 as usize]).map_err(b_err)?;
                 }

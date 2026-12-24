@@ -49,7 +49,7 @@ lang_items! {
         Rc RcWeak Arc ArcWeak
         Mutex MutexGuard RwLock RwLockReadGuard RwLockWriteGuard Condvar
         AtomicI64 AtomicU64 AtomicUsize AtomicBool AtomicPtr
-        JoinHandle ThreadScope TaskGroup Sender Receiver
+        JoinHandle ThreadScope TaskGroup Task Sender Receiver
         MutElem DequeIter SliceIter SliceRevIter SliceMutIter SoaIter SoaRevIter
         Chars Lines Split
         MapIter MapIterMut MapKeys MapValues MapIntoIter
