@@ -279,14 +279,17 @@ static int ks_pool_try_pop_or_steal(int64_t self_id, const KsScope *within, KsTa
     return 0;
 }
 
+/* 0 if the deque of this worker is full. */
+static int ks_pool_try_submit(KsTask t) {
+    if (!ks_deque_push(&g_pool.deques[t_worker_id], t)) return 0;
+    atomic_fetch_add_explicit(&g_pool.queued_tasks, 1, memory_order_release);
+    ks_pool_wake_one_if_sleeping();
+    return 1;
+}
+
+/* For a part of a loop, which the caller waits for anyway: runs it if the deque is full. */
 static void ks_pool_submit(KsTask t) {
-    if (ks_deque_push(&g_pool.deques[t_worker_id], t)) {
-        atomic_fetch_add_explicit(&g_pool.queued_tasks, 1, memory_order_release);
-        ks_pool_wake_one_if_sleeping();
-    } else {
-        /* Deque full: execute inline so we never drop work or deadlock. */
-        ks_run(&t);
-    }
+    if (!ks_pool_try_submit(t)) ks_run(&t);
 }
 
 static void ks_worker_loop(int64_t id) {
@@ -434,23 +437,6 @@ static void ks_help_until_done(atomic_int *done, const KsScope *within) {
     int64_t self_id = t_worker_id;
     int spin = 0;
     while (!atomic_load_explicit(done, memory_order_acquire)) {
-        KsTask task;
-        if (ks_pool_try_pop_or_steal(self_id, within, &task)) {
-            ks_run(&task);
-            spin = 0;
-        } else if (spin < 64) {
-            ks_cpu_relax();
-            spin++;
-        } else {
-            ks_thread_yield();
-        }
-    }
-}
-
-static void ks_help_until_zero(atomic_int_fast64_t *pending, const KsScope *within) {
-    int64_t self_id = t_worker_id;
-    int spin = 0;
-    while (atomic_load_explicit(pending, memory_order_acquire) > 0) {
         KsTask task;
         if (ks_pool_try_pop_or_steal(self_id, within, &task)) {
             ks_run(&task);
@@ -744,17 +730,23 @@ void __ks_par_reduce(
  * task_group
  * ------------------------------------------------------------------------- */
 
+typedef struct KsTgItem KsTgItem;
+
+/* The body of a group may hold a lock that a task takes, so `__ks_tg_spawn` never runs a task. */
 typedef struct {
     atomic_int_fast64_t pending;
-    KsScope *scope; /* NULL if the group runs its tasks as they start */
+    /* Tasks that no deque took, the last one first. `__ks_tg_wait` sees to them. */
+    _Atomic(KsTgItem *) later;
+    KsScope *scope; /* NULL with one thread, or if none could be opened: all tasks are in `later` */
     int claimed_w0;
 } KsTaskGroup;
 
-typedef struct {
+struct KsTgItem {
     void (*fn)(void *);
     void *arg;
     KsTaskGroup *tg;
-} KsTgItem;
+    KsTgItem *next;
+};
 
 static void ks_tg_item_run(void *p) {
     KsTgItem *item = (KsTgItem *)p;
@@ -769,6 +761,7 @@ static void ks_tg_item_run(void *p) {
 uint64_t __ks_tg_create(void) {
     KsTaskGroup *tg = (KsTaskGroup *)ks_alloc(sizeof(KsTaskGroup));
     atomic_init(&tg->pending, 0);
+    atomic_init(&tg->later, NULL);
     tg->claimed_w0 = 0;
     tg->scope = ks_effective_threads() > 1 ? ks_scope_open(&tg->claimed_w0) : NULL;
     return (uint64_t)(uintptr_t)tg;
@@ -776,25 +769,59 @@ uint64_t __ks_tg_create(void) {
 
 void __ks_tg_spawn(uint64_t tg_addr, void (*fn)(void *), void *arg) {
     KsTaskGroup *tg = (KsTaskGroup *)(uintptr_t)tg_addr;
-    if (!tg->scope) {
-        fn(arg);
-        return;
-    }
     KsTgItem *item = (KsTgItem *)ks_alloc(sizeof(KsTgItem));
     item->fn = fn;
     item->arg = arg;
     item->tg = tg;
     atomic_fetch_add_explicit(&tg->pending, 1, memory_order_release);
-    KsTask t = { ks_tg_item_run, item, tg->scope };
-    ks_pool_submit(t);
+    if (tg->scope && ks_pool_try_submit((KsTask){ ks_tg_item_run, item, tg->scope })) return;
+    item->next = atomic_load_explicit(&tg->later, memory_order_relaxed);
+    while (!atomic_compare_exchange_weak_explicit(
+            &tg->later, &item->next, item, memory_order_release, memory_order_relaxed)) {
+    }
+}
+
+/* Runs the tasks in `later` in the order they started, or gives them to the pool. */
+static void ks_tg_run_later(KsTaskGroup *tg) {
+    KsTgItem *item = atomic_exchange_explicit(&tg->later, NULL, memory_order_acquire);
+    KsTgItem *first = NULL;
+    while (item) {
+        KsTgItem *next = item->next;
+        item->next = first;
+        first = item;
+        item = next;
+    }
+    while (first) {
+        KsTgItem *next = first->next;
+        KsTask t = { ks_tg_item_run, first, tg->scope };
+        if (!tg->scope) {
+            ks_tg_item_run(first);
+        } else if (!ks_pool_try_submit(t)) {
+            ks_run(&t);
+        }
+        first = next;
+    }
 }
 
 void __ks_tg_wait(uint64_t tg_addr) {
     KsTaskGroup *tg = (KsTaskGroup *)(uintptr_t)tg_addr;
     if (!tg) return;
-    if (tg->scope) {
-        ks_help_until_zero(&tg->pending, tg->scope);
-        ks_scope_close(tg->claimed_w0);
+    int spin = 0;
+    while (atomic_load_explicit(&tg->pending, memory_order_acquire) > 0) {
+        KsTask task;
+        if (atomic_load_explicit(&tg->later, memory_order_relaxed)) {
+            ks_tg_run_later(tg);
+            spin = 0;
+        } else if (tg->scope && ks_pool_try_pop_or_steal(t_worker_id, tg->scope, &task)) {
+            ks_run(&task);
+            spin = 0;
+        } else if (spin < 64) {
+            ks_cpu_relax();
+            spin++;
+        } else {
+            ks_thread_yield();
+        }
     }
+    if (tg->scope) ks_scope_close(tg->claimed_w0);
     free(tg);
 }
