@@ -72,7 +72,9 @@ fn test_tuples() {
 
 ## Fixed-size arrays
 
-Fixed-size arrays are written `Array[T, N]` (using brackets rather than `[T; N]`). Fill an array with `Array.filled(x)`. Indexing is bounds-checked (`panic=abort`), with checks eliminated when statically proven in range.
+Fixed-size arrays are written `Array[T, N]` (using brackets rather than `[T; N]`). Fill an array with `Array.filled(x)`. The length is `a.len()`, and `a[..]` is a `Slice` with more methods.
+
+An index has to be proven to be in range when the program is compiled; if it cannot, that is an error ([E0046](../errors/E0046.md)), not a check at run time. `a[checked i]` asks for the check. The same holds for lists and slices: [chapter 22](22-proofs-and-checked.md).
 
 ```ks
 @test

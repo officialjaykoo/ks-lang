@@ -7,7 +7,7 @@ KS-Lang replaces text/AST macros with `comptime`: pure KS-Lang code evaluated de
 Any pure function (arithmetic, control flow, arrays, structs, enums, tuples, `inout` helpers) can be called at compile time—no separate `const fn` keyword is required.
 
 - `comptime let NAME[: T] = expr` declares a module-level compile-time constant (usable in expressions, `Array[T, NAME]`, and `comptime` arguments).
-- An array constant is a lookup table: `TABLE[i]` with a runtime `i` reads it from read-only memory with a bounds check, and with a constant `i` it is the value itself (out of range is a compile error).
+- An array constant is a lookup table: `TABLE[i]` with a runtime `i` reads it from read-only memory, where `i` needs a proof or `checked`, and with a constant `i` it is the value itself (out of range is a compile error).
 - `comptime { ... }` evaluates a block at compile time and replaces it with a constant value (or runs compile-time `assert(...)` / `compile_error("...")` checks).
 - I/O and heap allocation are forbidden at comptime (`E0029`), and evaluation is bounded by 1,000,000 steps and 64 nested calls (`E0030`).
 

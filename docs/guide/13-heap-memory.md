@@ -45,7 +45,7 @@ fn test_drop_and_defer() {
 - `Box.new(val)` allocates a single value on the heap (`get()`, `set()`, `into_inner()`, `.copy()`).
 - `List[T]` is a growable heap array (`push`, `pop`, `get`, `first`, `last`, `set`, `insert`, `remove`, `swap_remove`, `swap`, `reverse`, `truncate`, `clear`, `reserve`, `shrink`, `extend_from_slice`, `copy`). `extend_from_slice(Slice[T])` (for `T: Copyable`) reserves once and bulk-copies (`memcpy` for plain-data `Copy` `T`).
 - `Deque[T]` is a ring buffer with fast changes at both ends (`push_back`, `push_front`, `pop_back`, `pop_front`, `front`, `back`, `get`, `value(i)`, `value_mut(i)`, `iter`, `clear`, `reserve`, `copy`), Rust's `VecDeque`.
-- `Slice[T]` and `SliceMut[T]` are **second-class views** obtained via `list.as_slice()`, `list.as_slice_mut()`, or sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, checking `a <= b <= len` once). `for x in slice` iterates with no per-element bounds checks. Slices can be passed to functions but not stored in structs/enums. A function may return a `Slice[T]` that borrows from a `let` or `inout` parameter.
+- `Slice[T]` and `SliceMut[T]` are **second-class views** obtained via `list.as_slice()`, `list.as_slice_mut()`, or sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`; the range needs a proof or `checked`, see [chapter 22](22-proofs-and-checked.md)). `for x in slice` iterates with no per-element bounds checks. Slices can be passed to functions but not stored in structs/enums. A function may return a `Slice[T]` that borrows from a `let` or `inout` parameter.
 
 ```ks
 fn sum_slice(s: Slice[i64]) -> i64 {
