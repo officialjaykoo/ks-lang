@@ -79,13 +79,13 @@ impl Mul for Meter {
 
 impl Div for Meter {
     fn div(self, rhs: Self) -> Self {
-        Meter(v: self.v / rhs.v)
+        Meter(v: self.v / checked rhs.v)
     }
 }
 
 impl Rem for Meter {
     fn rem(self, rhs: Self) -> Self {
-        Meter(v: self.v % rhs.v)
+        Meter(v: self.v % checked rhs.v)
     }
 }
 

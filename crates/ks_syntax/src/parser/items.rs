@@ -16,7 +16,7 @@ fn no_caller(message: &str, span: Span) -> ParseError {
     }
 }
 
-impl Parser {
+impl Parser<'_> {
     pub(super) fn parse_item(&mut self) -> Result<Item, ParseError> {
         let start = self.peek().span;
         let mut attrs: Vec<Attr> = Vec::new();
@@ -568,95 +568,11 @@ impl Parser {
         let mut assoc_types = Vec::new();
         let mut methods = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
-            if self.eat(&TokenKind::Type) {
-                let (assoc_name, _) = self.expect_ident()?;
-                assoc_types.push(assoc_name);
-                self.skip_newlines();
-                continue;
+            self.check_impl_end()?;
+            let at = self.pos;
+            if let Err(e) = self.parse_trait_method(&mut assoc_types, &mut methods) {
+                self.recover_method(at, e)?;
             }
-            let m_start = self.expect(TokenKind::Fn, "`fn`")?;
-            let (m_name, _) = self.expect_ident()?;
-            let m_generics = self.parse_generics()?;
-            self.expect(TokenKind::LParen, "`(`")?;
-            let mut params = Vec::new();
-            while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
-                let p_start = self.peek().span;
-                let conv = if self.eat(&TokenKind::Inout) {
-                    ParamConv::Inout
-                } else if self.eat(&TokenKind::Move) {
-                    ParamConv::Sink
-                } else if matches!(self.peek().kind, TokenKind::Sink) {
-                    let sp = self.bump().span;
-                    return Err(ParseError {
-                        code: "E0002",
-                        message: "`sink` parameter mode was renamed to `move`".into(),
-                        hint: Some("replace `sink x: T` / `sink self` with `move x: T` / `move self`".into()),
-                        span: sp,
-                        fixes: vec![crate::diag::Fix::single(
-                            "replace `sink` with `move`",
-                            crate::diag::Applicability::MachineApplicable,
-                            sp,
-                            "move",
-                        )],
-                    });
-                } else {
-                    ParamConv::Let
-                };
-                let (p_name, p_name_span) = self.expect_ident()?;
-                let (is_self, ty, p_span) = if p_name == "self" {
-                    let ty = TypeExpr {
-                        kind: TypeExprKind::Named {
-                            qualifier: None,
-                            name: "Self".to_string(),
-                            args: Vec::new(),
-                        },
-                        span: p_name_span,
-                    };
-                    (true, ty, p_start.merge(p_name_span))
-                } else {
-                    self.expect(TokenKind::Colon, "`:`")?;
-                    let ty = self.parse_type_expr()?;
-                    let p_span = p_start.merge(ty.span);
-                    (false, ty, p_span)
-                };
-                params.push(Param {
-                    conv,
-                    name: p_name,
-                    is_self,
-                    ty,
-                    span: p_span,
-                });
-                if !self.eat(&TokenKind::Comma) {
-                    break;
-                }
-            }
-            let mut m_end = self.expect(TokenKind::RParen, "`)`")?;
-            let ret_ty = if self.eat(&TokenKind::Arrow) {
-                let t = self.parse_type_expr()?;
-                m_end = t.span;
-                Some(t)
-            } else {
-                None
-            };
-            if let Some(cond) = self.parse_requires()? {
-                return Err(no_caller("a trait method cannot have `requires`", cond.span));
-            }
-            let default_body = if matches!(self.peek().kind, TokenKind::LBrace) {
-                let b = self.parse_block()?;
-                m_end = b.span;
-                Some(b)
-            } else {
-                None
-            };
-            methods.push(TraitMethod {
-                name: m_name,
-                generics: m_generics,
-                params,
-                ret_ty,
-                default_body,
-                span: m_start.merge(m_end),
-            });
-            self.skip_newlines();
         }
         let end = self.expect(TokenKind::RBrace, "`}`")?;
         Ok(TraitDef {
@@ -666,6 +582,100 @@ impl Parser {
             methods,
             span: start.merge(end),
         })
+    }
+
+    /// Parses one method or associated type.
+    fn parse_trait_method(&mut self, assoc_types: &mut Vec<String>, methods: &mut Vec<TraitMethod>) -> Result<(), ParseError> {
+        if self.eat(&TokenKind::Type) {
+            let (assoc_name, _) = self.expect_ident()?;
+            assoc_types.push(assoc_name);
+            self.skip_newlines();
+            return Ok(());
+        }
+        let m_start = self.expect(TokenKind::Fn, "`fn`")?;
+        let (m_name, _) = self.expect_ident()?;
+        let m_generics = self.parse_generics()?;
+        self.expect(TokenKind::LParen, "`(`")?;
+        let mut params = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+            let p_start = self.peek().span;
+            let conv = if self.eat(&TokenKind::Inout) {
+                ParamConv::Inout
+            } else if self.eat(&TokenKind::Move) {
+                ParamConv::Sink
+            } else if matches!(self.peek().kind, TokenKind::Sink) {
+                let sp = self.bump().span;
+                return Err(ParseError {
+                    code: "E0002",
+                    message: "`sink` parameter mode was renamed to `move`".into(),
+                    hint: Some("replace `sink x: T` / `sink self` with `move x: T` / `move self`".into()),
+                    span: sp,
+                    fixes: vec![crate::diag::Fix::single(
+                        "replace `sink` with `move`",
+                        crate::diag::Applicability::MachineApplicable,
+                        sp,
+                        "move",
+                    )],
+                });
+            } else {
+                ParamConv::Let
+            };
+            let (p_name, p_name_span) = self.expect_ident()?;
+            let (is_self, ty, p_span) = if p_name == "self" {
+                let ty = TypeExpr {
+                    kind: TypeExprKind::Named {
+                        qualifier: None,
+                        name: "Self".to_string(),
+                        args: Vec::new(),
+                    },
+                    span: p_name_span,
+                };
+                (true, ty, p_start.merge(p_name_span))
+            } else {
+                self.expect(TokenKind::Colon, "`:`")?;
+                let ty = self.parse_type_expr()?;
+                let p_span = p_start.merge(ty.span);
+                (false, ty, p_span)
+            };
+            params.push(Param {
+                conv,
+                name: p_name,
+                is_self,
+                ty,
+                span: p_span,
+            });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        let mut m_end = self.expect(TokenKind::RParen, "`)`")?;
+        let ret_ty = if self.eat(&TokenKind::Arrow) {
+            let t = self.parse_type_expr()?;
+            m_end = t.span;
+            Some(t)
+        } else {
+            None
+        };
+        if let Some(cond) = self.parse_requires()? {
+            return Err(no_caller("a trait method cannot have `requires`", cond.span));
+        }
+        let default_body = if matches!(self.peek().kind, TokenKind::LBrace) {
+            let b = self.parse_block()?;
+            m_end = b.span;
+            Some(b)
+        } else {
+            None
+        };
+        methods.push(TraitMethod {
+            name: m_name,
+            generics: m_generics,
+            params,
+            ret_ty,
+            default_body,
+            span: m_start.merge(m_end),
+        });
+        self.skip_newlines();
+        Ok(())
     }
 
     pub(super) fn parse_impl_def(&mut self) -> Result<ImplDef, ParseError> {
@@ -698,69 +708,11 @@ impl Parser {
         let mut assoc_types = Vec::new();
         let mut methods = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
-            if self.eat(&TokenKind::Type) {
-                let a_start = self.tokens[self.pos - 1].span;
-                let (aname, _) = self.expect_ident()?;
-                self.expect(TokenKind::Eq, "`=`")?;
-                let aty = self.parse_type_expr()?;
-                let aspan = a_start.merge(aty.span);
-                assoc_types.push((aname, aty, aspan));
-                self.skip_newlines();
-                continue;
+            self.check_impl_end()?;
+            let at = self.pos;
+            if let Err(e) = self.parse_impl_method(&mut assoc_types, &mut methods) {
+                self.recover_method(at, e)?;
             }
-            let mut m_relaxed = false;
-            let mut m_cold = false;
-            while self.eat(&TokenKind::At) {
-                let a_start = self.tokens[self.pos - 1].span;
-                let (aname, a_end) = self.expect_ident()?;
-                if aname == "relaxed" {
-                    let full_span = a_start.merge(a_end);
-                    return Err(ParseError {
-                        code: "E0002",
-                        message: "`@relaxed` was renamed to `@fast_math`".into(),
-                        hint: Some("replace `@relaxed` with `@fast_math`".into()),
-                        span: full_span,
-                        fixes: vec![crate::diag::Fix::single(
-                            "replace `@relaxed` with `@fast_math`",
-                            crate::diag::Applicability::MachineApplicable,
-                            full_span,
-                            "@fast_math",
-                        )],
-                    });
-                }
-                let given = if aname == "cold" { m_cold } else { m_relaxed };
-                if given
-                    && METHOD_ATTRS.contains(&aname.as_str())
-                    && let Some(e) = repeated_attr(&aname, a_start.merge(a_end))
-                {
-                    return Err(e);
-                }
-                if aname == "fast_math" {
-                    m_relaxed = true;
-                } else if aname == "cold" {
-                    if self.eat(&TokenKind::LParen) {
-                        return Err(ParseError {
-                            code: "E0002",
-                            message: "`@cold` takes no arguments".into(),
-                            hint: None,
-                            span: a_start.merge(a_end),
-                            fixes: Vec::new(),
-                        });
-                    }
-                    m_cold = true;
-                } else {
-                    let span = a_start.merge(a_end);
-                    return Err(unknown_attr("method attribute", &aname, METHOD_ATTRS, span));
-                }
-                self.skip_newlines();
-            }
-            let is_pub = self.eat(&TokenKind::Pub);
-            let is_unsafe = self.eat(&TokenKind::Unsafe);
-            let mut def = self.parse_fn(true, is_unsafe)?;
-            def.is_relaxed = m_relaxed;
-            def.is_cold = m_cold;
-            methods.push(ImplMethod { is_pub, def });
-            self.skip_newlines();
         }
         let end = self.expect(TokenKind::RBrace, "`}`")?;
         Ok(ImplDef {
@@ -775,6 +727,74 @@ impl Parser {
             methods,
             span: start.merge(end),
         })
+    }
+
+    /// Parses one method or associated type.
+    fn parse_impl_method(&mut self, assoc_types: &mut Vec<(String, TypeExpr, Span)>, methods: &mut Vec<ImplMethod>) -> Result<(), ParseError> {
+        if self.eat(&TokenKind::Type) {
+            let a_start = self.tokens[self.pos - 1].span;
+            let (aname, _) = self.expect_ident()?;
+            self.expect(TokenKind::Eq, "`=`")?;
+            let aty = self.parse_type_expr()?;
+            let aspan = a_start.merge(aty.span);
+            assoc_types.push((aname, aty, aspan));
+            self.skip_newlines();
+            return Ok(());
+        }
+        let mut m_relaxed = false;
+        let mut m_cold = false;
+        while self.eat(&TokenKind::At) {
+            let a_start = self.tokens[self.pos - 1].span;
+            let (aname, a_end) = self.expect_ident()?;
+            if aname == "relaxed" {
+                let full_span = a_start.merge(a_end);
+                return Err(ParseError {
+                    code: "E0002",
+                    message: "`@relaxed` was renamed to `@fast_math`".into(),
+                    hint: Some("replace `@relaxed` with `@fast_math`".into()),
+                    span: full_span,
+                    fixes: vec![crate::diag::Fix::single(
+                        "replace `@relaxed` with `@fast_math`",
+                        crate::diag::Applicability::MachineApplicable,
+                        full_span,
+                        "@fast_math",
+                    )],
+                });
+            }
+            let given = if aname == "cold" { m_cold } else { m_relaxed };
+            if given
+                && METHOD_ATTRS.contains(&aname.as_str())
+                && let Some(e) = repeated_attr(&aname, a_start.merge(a_end))
+            {
+                return Err(e);
+            }
+            if aname == "fast_math" {
+                m_relaxed = true;
+            } else if aname == "cold" {
+                if self.eat(&TokenKind::LParen) {
+                    return Err(ParseError {
+                        code: "E0002",
+                        message: "`@cold` takes no arguments".into(),
+                        hint: None,
+                        span: a_start.merge(a_end),
+                        fixes: Vec::new(),
+                    });
+                }
+                m_cold = true;
+            } else {
+                let span = a_start.merge(a_end);
+                return Err(unknown_attr("method attribute", &aname, METHOD_ATTRS, span));
+            }
+            self.skip_newlines();
+        }
+        let is_pub = self.eat(&TokenKind::Pub);
+        let is_unsafe = self.eat(&TokenKind::Unsafe);
+        let mut def = self.parse_fn(true, is_unsafe)?;
+        def.is_relaxed = m_relaxed;
+        def.is_cold = m_cold;
+        methods.push(ImplMethod { is_pub, def });
+        self.skip_newlines();
+        Ok(())
     }
 
     fn parse_opt_qualified_ident(&mut self) -> Result<(Option<String>, String), ParseError> {

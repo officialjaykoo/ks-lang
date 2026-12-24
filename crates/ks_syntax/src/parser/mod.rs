@@ -6,7 +6,7 @@ mod types;
 
 use crate::ast::Module;
 use crate::diag::{Applicability, Fix, TextEdit};
-use crate::lexer::{lex, Span, Token, TokenKind};
+use crate::lexer::{lex_all, LexError, Span, Token, TokenKind};
 
 #[derive(Debug, Clone)]
 pub struct ParseError {
@@ -17,41 +17,210 @@ pub struct ParseError {
     pub fixes: Vec<Fix>,
 }
 
+/// The first error only. See [`parse_all`].
 pub fn parse(src: &str) -> Result<Module, ParseError> {
-    let tokens = lex(src).map_err(|e| {
-        if src.get(e.span.start..e.span.end) == Some(";") {
-            ParseError {
-                code: "E0039",
-                message: "semicolons `;` are not used in KS-Lang".into(),
-                hint: Some("KS-Lang terminates statements with newlines; remove `;`".into()),
-                span: e.span,
-                fixes: vec![Fix::single(
-                    "remove `;`",
-                    Applicability::MachineApplicable,
-                    e.span,
-                    "",
-                )],
-            }
-        } else {
-            ParseError {
-                code: "E0001",
-                message: e.message,
-                hint: None,
-                span: e.span,
-                fixes: Vec::new(),
-            }
-        }
-    })?;
-    let mut parser = Parser { tokens, pos: 0 };
-    parser.parse_module()
+    let (module, errors) = parse_all(src);
+    errors.into_iter().next().map_or(Ok(module), Err)
 }
 
-pub(super) struct Parser {
+/// Parses all of `src`, and gives every error in the order of the source. What has an error is not
+/// in the module: it goes on at the next statement, method or item.
+pub fn parse_all(src: &str) -> (Module, Vec<ParseError>) {
+    let (tokens, lex_errors) = lex_all(src);
+    if let Some(quote) = lex_errors.iter().find(|e| src[e.span.start..].starts_with('"')) {
+        // Without its other quote, all text after some place is read the wrong way around.
+        return (Module { items: Vec::new() }, vec![lex_error(src, quote)]);
+    }
+    let mut parser = Parser { tokens, pos: 0, src, recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false };
+    let module = parser.parse_module();
+    let mut errors = parser.errors;
+    if !lex_errors.is_empty() {
+        // The parser may stop at what the lexer left out.
+        let same_line = |a: usize, b: usize| !src[a.min(b)..a.max(b)].contains('\n');
+        let is_semicolon = |e: &LexError| src[e.span.start..].starts_with(';');
+        errors.retain(|p| !lex_errors.iter().any(|l| !is_semicolon(l) && same_line(l.span.start, p.span.start)));
+        errors.retain(|p| !lex_errors.iter().any(|l| l.span.start == p.span.start));
+        errors.extend(lex_errors.iter().map(|e| lex_error(src, e)));
+    }
+    errors.sort_by_key(|e| (e.span.start, e.span.end));
+    errors.dedup_by_key(|e| e.span.start);
+    (module, errors)
+}
+
+fn lex_error(src: &str, e: &LexError) -> ParseError {
+    if src.get(e.span.start..e.span.end) == Some(";") {
+        ParseError {
+            code: "E0039",
+            message: "semicolons `;` are not used in KS-Lang".into(),
+            hint: Some("KS-Lang terminates statements with newlines; remove `;`".into()),
+            span: e.span,
+            fixes: vec![Fix::single("remove `;`", Applicability::MachineApplicable, e.span, "")],
+        }
+    } else {
+        ParseError { code: "E0001", message: e.message.clone(), hint: None, span: e.span, fixes: Vec::new() }
+    }
+}
+
+pub(super) struct Parser<'a> {
     pub(super) tokens: Vec<Token>,
     pub(super) pos: usize,
+    src: &'a str,
+    /// Goes on after an error, which is then in `errors`.
+    recovers: bool,
+    errors: Vec<ParseError>,
+    /// The length of `errors` at the start of the item.
+    item_errors: usize,
+    /// An item starts inside of a block: all blocks up to the item around them end here.
+    unwinding: bool,
 }
 
-impl Parser {
+impl Parser<'_> {
+    /// A parser for one expression, which stops at the first error.
+    pub(super) fn for_expr(tokens: Vec<Token>) -> Self {
+        Parser { tokens, pos: 0, src: "", recovers: false, errors: Vec::new(), item_errors: 0, unwinding: false }
+    }
+
+    /// A state for [`Parser::go_back`].
+    pub(super) fn here(&self) -> (usize, usize) {
+        (self.pos, self.errors.len())
+    }
+
+    pub(super) fn go_back(&mut self, (pos, errors): (usize, usize)) {
+        self.pos = pos;
+        self.errors.truncate(errors);
+        self.unwinding = false;
+    }
+
+    fn record(&mut self, e: ParseError) {
+        // After another error, brackets that do not match say nothing new.
+        let rest = &self.src[e.span.start..];
+        let is_bracket = self.unwinding
+            || rest.is_empty()
+            || [")", "]", "}", "=>", "else"].iter().any(|t| rest.starts_with(t))
+            || [")", "]", "}", "{", "("].iter().any(|t| e.message.starts_with(&format!("expected `{t}`")))
+            || e.message.starts_with("expected pattern");
+        if !is_bracket || self.errors.len() == self.item_errors {
+            self.errors.push(e);
+        }
+        self.unwinding = false;
+    }
+
+    fn kind_at(&self, i: usize) -> &TokenKind {
+        &self.tokens[i.min(self.tokens.len() - 1)].kind
+    }
+
+    /// If a function, type, impl or the like starts at token `i`, which no statement does.
+    fn declares(&self, i: usize) -> bool {
+        match self.kind_at(i) {
+            TokenKind::Fn => matches!(self.kind_at(i + 1), TokenKind::Ident(_)),
+            TokenKind::Unsafe => matches!(self.kind_at(i + 1), TokenKind::Fn | TokenKind::Impl),
+            TokenKind::Pub | TokenKind::Type | TokenKind::Enum | TokenKind::Impl | TokenKind::Trait | TokenKind::Use => true,
+            // Loops have attributes too.
+            TokenKind::At => {
+                let mut next = i + 2;
+                if matches!(self.kind_at(next), TokenKind::LParen) {
+                    while !matches!(self.kind_at(next), TokenKind::RParen | TokenKind::Eof) {
+                        next += 1;
+                    }
+                    next += 1;
+                }
+                while matches!(self.kind_at(next), TokenKind::Nl) {
+                    next += 1;
+                }
+                self.declares(next)
+            }
+            _ => false,
+        }
+    }
+
+    /// If an item starts at token `i`, at the start of a line. Those in a block are indented.
+    fn is_item(&self, i: usize) -> bool {
+        let start = self.tokens[i].span.start;
+        (self.declares(i) || matches!(self.kind_at(i), TokenKind::Extern | TokenKind::Comptime))
+            && (start == 0 || self.src.as_bytes()[start - 1] == b'\n')
+    }
+
+    fn is_first_in_line(&self) -> bool {
+        let before = self.tokens[self.pos - 1].span.end;
+        self.src[before..self.peek().span.start].contains('\n')
+    }
+
+    /// The error for an item that starts inside of a block.
+    pub(super) fn check_block_end(&mut self) -> Result<(), ParseError> {
+        if !self.recovers || !self.declares(self.pos) {
+            return Ok(());
+        }
+        self.unwinding = true;
+        let tok = self.peek();
+        Err(ParseError {
+            code: "E0002",
+            message: format!("expected `}}`, found `{:?}`", tok.kind),
+            hint: Some("a `}` is missing before this; functions and types cannot be declared in a block".into()),
+            span: tok.span,
+            fixes: Vec::new(),
+        })
+    }
+
+    /// After an error in the statement at token `at`, goes to the end of its line, or of the block.
+    pub(super) fn recover_stmt(&mut self, at: usize, e: ParseError) -> Result<(), ParseError> {
+        if !self.recovers || self.unwinding {
+            return Err(e);
+        }
+        self.record(e);
+        let error = self.pos;
+        self.pos = at;
+        let mut depth = 0usize;
+        loop {
+            match self.peek().kind {
+                TokenKind::Eof => return Ok(()),
+                TokenKind::RBrace if depth == 0 => return Ok(()),
+                TokenKind::Nl if depth == 0 && self.pos >= error => return Ok(()),
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace => depth -= 1,
+                _ if self.pos > at && self.is_item(self.pos) => return Ok(()),
+                _ => {}
+            }
+            self.pos += 1;
+        }
+    }
+
+    /// The error for an item that a method cannot be, inside of an impl or trait.
+    pub(super) fn check_impl_end(&mut self) -> Result<(), ParseError> {
+        match self.peek().kind {
+            TokenKind::Impl | TokenKind::Trait | TokenKind::Enum | TokenKind::Use => self.check_block_end(),
+            _ => Ok(()),
+        }
+    }
+
+    /// After an error in the method at token `at`, goes to the next one, or to the end of the impl.
+    pub(super) fn recover_method(&mut self, at: usize, e: ParseError) -> Result<(), ParseError> {
+        if !self.recovers || self.unwinding && self.is_item(self.pos) {
+            return Err(e);
+        }
+        if self.unwinding {
+            self.record(e);
+            return Ok(());
+        }
+        if self.declares(at) || self.errors.len() == self.item_errors {
+            self.record(e);
+        }
+        self.pos = at;
+        let mut depth = 0usize;
+        loop {
+            match self.peek().kind {
+                TokenKind::Eof => return Ok(()),
+                TokenKind::RBrace if depth == 0 => return Ok(()),
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace => depth -= 1,
+                _ if self.pos > at && self.declares(self.pos) && (depth == 0 && self.is_first_in_line() || self.is_item(self.pos)) => {
+                    return Ok(());
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+    }
+
     pub(super) fn peek(&self) -> &Token {
         &self.tokens[self.pos.min(self.tokens.len() - 1)]
     }
@@ -239,13 +408,30 @@ impl Parser {
         None
     }
 
-    fn parse_module(&mut self) -> Result<Module, ParseError> {
+    fn parse_module(&mut self) -> Module {
         let mut items = Vec::new();
         self.skip_newlines();
         while !matches!(self.peek().kind, TokenKind::Eof) {
-            items.push(self.parse_item()?);
-            self.skip_newlines();
+            let at = self.pos;
+            self.item_errors = self.errors.len();
+            match self.parse_item() {
+                Ok(item) => {
+                    items.push(item);
+                    self.skip_newlines();
+                    if self.errors.len() == self.item_errors {
+                        continue;
+                    }
+                    // Its last `}` may be the wrong one.
+                }
+                Err(e) => {
+                    self.record(e);
+                    self.pos = self.pos.max(at + 1);
+                }
+            }
+            while !matches!(self.peek().kind, TokenKind::Eof) && !self.is_item(self.pos) {
+                self.pos += 1;
+            }
         }
-        Ok(Module { items })
+        Module { items }
     }
 }

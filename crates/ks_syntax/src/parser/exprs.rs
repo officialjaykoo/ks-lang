@@ -3,7 +3,7 @@ use crate::lexer::{Span, TokenKind};
 
 use super::{ParseError, Parser};
 
-impl Parser {
+impl Parser<'_> {
     pub(super) fn parse_block(&mut self) -> Result<Block, ParseError> {
         let start = self.expect(TokenKind::LBrace, "`{`")?;
         self.skip_newlines();
@@ -11,7 +11,16 @@ impl Parser {
         let mut tail = None;
 
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
-            let stmt = self.parse_stmt()?;
+            self.check_block_end()?;
+            let at = self.pos;
+            let stmt = match self.parse_stmt() {
+                Ok(stmt) => stmt,
+                Err(e) => {
+                    self.recover_stmt(at, e)?;
+                    self.skip_newlines();
+                    continue;
+                }
+            };
             let had_nl = self.eat(&TokenKind::Nl);
             self.skip_newlines();
 
@@ -737,14 +746,14 @@ impl Parser {
                 let (field, f_span) = self.expect_ident()?;
                 let mut m_type_args = Vec::new();
                 if matches!(self.peek().kind, TokenKind::LBracket) {
-                    let saved = self.pos;
+                    let saved = self.here();
                     self.bump();
                     if let Ok((targs, _)) = self.parse_type_arg_list()
                         && matches!(self.peek().kind, TokenKind::LParen)
                     {
                         m_type_args = targs;
                     } else {
-                        self.pos = saved;
+                        self.go_back(saved);
                     }
                 }
                 if self.eat(&TokenKind::LParen) {
@@ -1003,7 +1012,7 @@ impl Parser {
                 // - PascalCase type name followed by `[...]` (e.g. `Pair[i64, f64](...)`, `Option[i64].None`)
                 // - lowercase fn name followed by `[...](...)` (e.g. `id[i64](42)`)
                 if matches!(self.peek().kind, TokenKind::LBracket) {
-                    let saved_pos = self.pos;
+                    let saved = self.here();
                     self.bump(); // consume `[`
                     match self.parse_type_arg_list() {
                         Ok((parsed_args, rbracket_span)) => {
@@ -1012,12 +1021,12 @@ impl Parser {
                                 type_args = parsed_args;
                                 end = rbracket_span;
                             } else {
-                                self.pos = saved_pos;
+                                self.go_back(saved);
                             }
                         }
                         Err(e) if is_pascal && e.code == "E0039" => return Err(e),
                         Err(_) => {
-                            self.pos = saved_pos;
+                            self.go_back(saved);
                         }
                     }
                 } else if is_pascal

@@ -6562,3 +6562,143 @@ fn print_writes_zero_bytes_and_long_lines() {
     let long: String = [510, 511, 512, 5000].map(|n| "a".repeat(n) + "\n").concat();
     assert_eq!(*out, format!("ab\0cd\nx\0y|\n{long}"));
 }
+
+/// The place and code of each error of `ksc check` for these files, where `main.ks` is the root.
+fn errors_of(name: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let dir = std::env::temp_dir().join(format!("ks_errors_{name}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, src) in files {
+        std::fs::write(dir.join(file), src).unwrap();
+    }
+    let args = ["check", "main.ks", "--error-format=json"];
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(args).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    let field = |line: &str, name: &str| {
+        let rest = line.split_once(&format!("\"{name}\":")).unwrap_or_else(|| panic!("{line}")).1;
+        rest.trim_start_matches('"').split([',', '"', '}']).next().unwrap().to_string()
+    };
+    let place = |l: &str| format!("{}:{} {}", field(l, "file").trim_end_matches(".ks"), field(l, "line_start"), field(l, "code"));
+    err.lines().map(place).collect()
+}
+
+/// Every mistake of all functions and modules in one run, in the order of the source, and nothing
+/// that only follows from one.
+#[test]
+fn one_run_shows_every_mistake_once() {
+    let main = r##"use util
+fn a() -> i64 {
+    let q: i64 = "text"
+    let r = q + 1
+    let s = nope(3)
+    let t = missing + missing
+    s + r + t + missing
+}
+fn index(xs: List[i64], i: usize) -> i64 { xs[i] }
+fn divide(a: i64, b: i64) -> i64 { a / b }
+fn after_a(xs: List[i64]) -> i64 { xs[a().wrapping_to_usize()] }
+fn eat(move v: List[i64]) -> usize { v.len() }
+fn moved() -> usize {
+    let v = List[i64].new()
+    let n = eat(move v)
+    let m = v.len()
+    n + m + v.len()
+}
+fn loan() {
+    var xs = List[i64].filled(3, 1)
+    for x in xs { xs.push(x) }
+}
+fn any[T: Copy](x: T) -> T {
+    let y: i64 = true
+    x
+}
+fn unknown(x: Nothing) -> i64 { 1 }
+fn main() {
+    let io = BlockingIo.new()
+    let k = any(1) + any(2) + unknown(1)
+    any(2.0)
+    any("s")
+    if k { io.println("a") }
+    let c = 1
+    c = 2
+    c += 1
+    while 3 { }
+    io.println(f"{a()} {index(List[i64].new(), 0)} {divide(1, 2)} {after_a(List[i64].new())} {moved()}")
+    loan()
+}
+"##;
+    let util = "pub fn helper(x: i64) {\n    let y = zzz\n    let w: bool = 1\n}\n";
+    let want = [
+        "main:3 E0006", "main:5 E0004", "main:6 E0003", "main:9 E0046", "main:10 E0048", "main:16 E0011", "main:21 E0041",
+        "main:24 E0006", "main:27 E0005", "main:35 E0008", "main:37 E0006", "util:2 E0003", "util:3 E0006",
+    ];
+    let got = errors_of("many", &[("main.ks", main), ("util.ks", util)]);
+    assert_eq!(got, want);
+}
+
+#[test]
+fn the_parser_goes_on_after_an_error() {
+    let main = r##"use util
+type P { x i64 }
+fn f(a: i64) -> i64 {
+    let mut x = 5;
+    let y = = 3
+    if a > 2 {
+        let z = * / 2
+        x += 1;
+    }
+    x
+}
+impl P {
+    fn m(self -> i64 { 1 }
+    fn n(self) -> i64 { let a = = 2 }
+}
+fn g() {
+    if true {
+        let a = 1
+fn h() -> i64 {
+    let q: List<i64> = 3
+    1
+}
+"##;
+    let want = [
+        "main:2 E0002", "main:4 E0039", "main:4 E0039", "main:5 E0002", "main:7 E0002", "main:8 E0039", "main:13 E0002",
+        "main:14 E0002", "main:19 E0002", "main:20 E0039", "util:1 E0002",
+    ];
+    assert_eq!(errors_of("parse", &[("main.ks", main), ("util.ks", "fn u( { }\n")]), want);
+    // One bracket too many or too few is one error.
+    let whole = "fn f(a: i64) -> i64 {\n    let g = [a, 2]\n    if a > 1 {\n        match a {\n            2 => { 1 },\n            _ => (3),\n        }\n    } else {\n        2\n    }\n}\nfn main() { let _ = f(1) }\n";
+    assert_eq!(errors_of("whole", &[("main.ks", whole)]), [""; 0]);
+    for (i, _) in whole.match_indices(['{', '}', '(', ')', '[', ']']) {
+        let src = format!("{}{}", &whole[..i], &whole[i + 1..]);
+        assert_eq!(errors_of("bracket", &[("main.ks", &src)]).len(), 1, "{src}");
+    }
+}
+
+#[test]
+fn many_errors_are_counted_and_fixed_in_one_pass() {
+    let dir = std::env::temp_dir().join(format!("ks_many_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ksc = |args: &[&str], rounds: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(args).env("KSC_FIX_MAX_ROUNDS", rounds).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let wrong: String = (0..60).map(|i| format!("fn wrong{i}() -> i64 {{ \"a\" }}\n")).collect();
+    std::fs::write(dir.join("t.ks"), wrong + "fn main() {}\n").unwrap();
+    let (_, text) = ksc(&["check", "t.ks"], "50");
+    assert!(text.ends_with("and 10 more errors\n") && text.matches("E0006").count() == 50, "{text}");
+    assert_eq!(ksc(&["check", "t.ks", "--error-format=json"], "50").1.lines().count(), 60);
+    std::fs::write(dir.join("t.ks"), "fn main() {\n    let mut a = 1;\n    let mut b = 2;\n    a += b;\n    b += a;\n}\n").unwrap();
+    let (ok, text) = ksc(&["fix", "t.ks"], "1");
+    assert!(ok && text.contains("applied 6 fix(es) to 1 file(s)"), "{text}");
+    let fixed = std::fs::read_to_string(dir.join("t.ks")).unwrap();
+    assert_eq!(fixed, "fn main() {\n    var a = 1\n    var b = 2\n    a += b\n    b += a\n}\n");
+    // Tests stop at an overflow, except with `off`.
+    let src = "@test\nfn grows() {\n    var x: u8 = 250u8\n    for i in 0..9 { x += 1u8 }\n    assert(x == 3u8)\n}\nfn main() {}\n";
+    std::fs::write(dir.join("t.ks"), src).unwrap();
+    let (ok, text) = ksc(&["test", "t.ks"], "1");
+    assert!(!ok && text.contains("t.ks:4:21: stopped: integer overflow in 255 + 1"), "{text}");
+    let (ok, text) = ksc(&["test", "--check-overflow=off", "t.ks"], "1");
+    assert!(ok, "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use ks_sema::{
-    Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirParam, HirStmt, LangItem, ModuleError, Ty,
+    Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirParam, HirStmt, LangItem, ModuleError, Rest, Ty,
 };
 use ks_syntax::{BinOp, ParamConv, Span};
 
@@ -216,6 +216,41 @@ pub fn unproven_accesses(hir: &HirModule, std: bool) -> Result<Vec<UnprovenAcces
         Ok(())
     })?;
     Ok(out)
+}
+
+/// The errors of the prover for a program with `errors`: only for functions that reach none of
+/// those, as nothing is known about what they do.
+pub fn unproven_in_rest(rest: &Rest, errors: &[ModuleError]) -> Vec<ModuleError> {
+    let hir = &rest.hir;
+    let Ok((bodies, _)) = lower_bodies(hir) else { return Vec::new() };
+    let mut callers = vec![Vec::new(); hir.functions.len()];
+    for body in &bodies {
+        for block in &body.blocks {
+            if let Some(TerminatorKind::Call { callee: MirCallee::Fn(id), .. }) = block.terminator.as_ref().map(|t| &t.kind) {
+                callers[*id].push(body.fn_id);
+            }
+        }
+    }
+    let mut unknown = rest.failed.clone();
+    let mut todo: Vec<usize> = (0..unknown.len()).filter(|&f| unknown[f]).collect();
+    while let Some(f) = todo.pop() {
+        for &caller in &callers[f] {
+            if !std::mem::replace(&mut unknown[caller], true) {
+                todo.push(caller);
+            }
+        }
+    }
+    let Ok(mut list) = unproven_accesses(hir, false) else { return Vec::new() };
+    list.retain(|u| !unknown[u.fn_id]);
+    let mut found = unproven_errors(hir, &list, true);
+    // The body of a closure or `par for` is a function, and may need what is around it.
+    let is_in = |(m, s): &(Option<usize>, Span), mod_idx: Option<usize>, at: Span| *m == mod_idx && s.start <= at.start && at.end <= s.end;
+    let is_unknown = |w: &(Option<usize>, Span)| {
+        let mut functions = hir.functions.iter().zip(&unknown);
+        errors.iter().any(|e| is_in(w, e.mod_idx, e.span)) || functions.any(|(f, &unknown)| unknown && is_in(w, f.mod_idx, f.span))
+    };
+    found.retain(|e| !rest.written.iter().any(|w| is_in(w, e.mod_idx, e.span) && is_unknown(w)));
+    found
 }
 
 struct LoopTarget {

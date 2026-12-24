@@ -44,18 +44,18 @@ fn expect_check_err(name: &str, src: &str, expected_substr: &str) {
 fn reference_matching_pair_passes_and_build_omits_harness() {
     let src = r#"
 fn add_plain(a: i64, b: i64) -> i64 {
-    a + b
+    a.wrapping_add(b)
 }
 
 @reference(add_plain)
 fn add_fast(a: i64, b: i64) -> i64 {
-    b + a
+    b.wrapping_add(a)
 }
 
 fn sum_slice_plain(xs: Slice[i64]) -> i64 {
     var acc: i64 = 0
     for i in 0usize..xs.len() {
-        acc = acc + xs[i]
+        acc = acc.wrapping_add(xs[i])
     }
     acc
 }
@@ -65,11 +65,11 @@ fn sum_slice_fast(xs: Slice[i64]) -> i64 {
     var acc: i64 = 0
     var i: usize = 0usize
     while i + 2usize <= xs.len() {
-        acc = acc + xs[i] + xs[i + 1usize]
+        acc = acc.wrapping_add(xs[i]).wrapping_add(xs[i + 1usize])
         i += 2usize
     }
     while i < xs.len() {
-        acc = acc + xs[i]
+        acc = acc.wrapping_add(xs[i])
         i += 1usize
     }
     acc

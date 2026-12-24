@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ks_syntax::{Attr, GenericParam, ItemKind, Module, ParamConv, Span};
+use ks_syntax::{Attr, GenericParam, Item, ItemKind, ParamConv, Span};
 
 use crate::hir::{BuiltinType, LangItem, LangKind, MvTarget, Ty, TypeFlags};
 
@@ -13,14 +13,14 @@ pub(super) fn register_module_items<'a>(
     mono: &mut MonoContext<'a>,
     mod_id: usize,
     mod_name: String,
-    module: &'a Module,
+    items: &'a [Item],
 ) -> Result<(), SemaError> {
     while mono.mod_scopes.len() <= mod_id {
         mono.mod_scopes.push(ModScope::new(String::new()));
     }
     mono.mod_scopes[mod_id].name = mod_name;
 
-    for item in &module.items {
+    for item in items {
         if mod_id != PRELUDE_MOD {
             check_declared_names(&item.kind, item.span)?;
         }
@@ -440,10 +440,10 @@ fn register_lang_item(
 pub(super) fn resolve_module_imports(
     mono: &mut MonoContext<'_>,
     mod_id: usize,
-    module: &Module,
+    items: &[Item],
     name_to_mod: &HashMap<String, usize>,
 ) -> Result<(), SemaError> {
-    for item in &module.items {
+    for item in items {
         let ItemKind::Use(segments) = &item.kind else {
             continue;
         };
@@ -503,9 +503,9 @@ pub(super) fn resolve_module_imports(
 pub(super) fn register_module_impls<'a>(
     mono: &mut MonoContext<'a>,
     mod_id: usize,
-    module: &'a Module,
+    items: &'a [Item],
 ) -> Result<(), SemaError> {
-    for item in &module.items {
+    for item in items {
         let ItemKind::Impl(imp) = &item.kind else {
             continue;
         };
@@ -543,9 +543,9 @@ pub(super) fn register_module_impls<'a>(
 pub(super) fn seed_concrete_roots<'a>(
     mono: &mut MonoContext<'a>,
     mod_id: usize,
-    module: &'a Module,
+    items: &'a [Item],
 ) -> Result<(), SemaError> {
-    for item in &module.items {
+    for item in items {
         match &item.kind {
             ItemKind::Type(t) if t.generics.is_empty() => {
                 mono.instantiate_struct(mod_id, &t.name, Vec::new(), t.span)?;
@@ -597,13 +597,16 @@ pub(super) fn seed_concrete_roots<'a>(
                     )?;
                     for m in &imp.methods {
                         if m.def.generics.is_empty() && !fn_has_fn_param(&m.def) {
-                            mono.instantiate_trait_method(
+                            let made = mono.instantiate_trait_method(
                                 &tkey,
                                 &target_ty,
                                 &m.def.name,
                                 Vec::new(),
                                 m.def.span,
-                            )?;
+                            );
+                            if let Err(e) = made {
+                                mono.record(mod_id, e);
+                            }
                         }
                     }
                 } else {
@@ -612,7 +615,7 @@ pub(super) fn seed_concrete_roots<'a>(
                             && !fn_has_fn_param(&m.def)
                             && !fn_has_comptime_param(&m.def)
                         {
-                            mono.instantiate_inherent_method(
+                            let made = mono.instantiate_inherent_method(
                                 mod_id,
                                 &target_key,
                                 &target_ty,
@@ -620,7 +623,10 @@ pub(super) fn seed_concrete_roots<'a>(
                                 &m.def.name,
                                 Vec::new(),
                                 m.def.span,
-                            )?;
+                            );
+                            if let Err(e) = made {
+                                mono.record(mod_id, e);
+                            }
                         }
                     }
                 }
@@ -634,10 +640,10 @@ pub(super) fn seed_concrete_roots<'a>(
 pub(super) fn eval_module_comptimes<'a>(
     mono: &mut MonoContext<'a>,
     mod_id: usize,
-    module: &'a Module,
+    items: &'a [Item],
 ) -> Result<(), SemaError> {
     let empty_subst = HashMap::new();
-    for item in &module.items {
+    for item in items {
         let is_pub = item.is_pub;
         match &item.kind {
             ItemKind::ComptimeConst { name, ty, value } => {
@@ -686,4 +692,23 @@ pub(super) fn fn_has_comptime_param(f: &ks_syntax::FnDef) -> bool {
     f.params
         .iter()
         .any(|p| p.conv == ks_syntax::ParamConv::Comptime)
+}
+
+/// Marks what `item` declares as wrong.
+pub(super) fn mark_broken(mono: &mut MonoContext<'_>, item: &Item) {
+    let names: Vec<&String> = match &item.kind {
+        ItemKind::Type(t) => vec![&t.name],
+        ItemKind::Enum(e) => vec![&e.name],
+        ItemKind::Trait(t) => vec![&t.name],
+        ItemKind::Fn(f) => vec![&f.name],
+        ItemKind::ExternFn(f) => vec![&f.name],
+        ItemKind::ComptimeConst { name, .. } => vec![name],
+        ItemKind::Use(path) => path.last().into_iter().collect(),
+        ItemKind::Impl(i) => {
+            let target = Ty::from_primitive_name(&i.target).is_none().then_some(&i.target);
+            target.into_iter().chain(&i.trait_name).chain(i.methods.iter().map(|m| &m.def.name)).collect()
+        }
+        ItemKind::ComptimeBlock(_) => Vec::new(),
+    };
+    mono.broken_names.extend(names.into_iter().cloned());
 }

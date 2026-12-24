@@ -143,7 +143,7 @@ impl Public {
     // 1. Missing module
     let missing_mod = tmp.join("missing_mod.ks");
     std::fs::write(&missing_mod, "use nope\nfn main() {}\n").unwrap();
-    let err = ks_sema::load_program(&missing_mod).err().expect("should fail missing module");
+    let err = ks_sema::load_program(&missing_mod).err().expect("should fail missing module").remove(0);
     assert!(
         err.message.contains("cannot find module `nope`"),
         "unexpected error: {}",
@@ -154,7 +154,7 @@ impl Public {
     let priv_fn = tmp.join("priv_fn.ks");
     std::fs::write(&priv_fn, "use libmod\nfn main() { let _ = libmod.secret() }\n").unwrap();
     let (mods, _) = ks_sema::into_source_modules(ks_sema::load_program(&priv_fn).unwrap());
-    let err = ks_sema::check_modules(&mods).expect_err("should reject private fn");
+    let err = ks_sema::check_modules(&mods).expect_err("should reject private fn").errors.remove(0);
     assert!(
         err.message.contains("is private"),
         "unexpected error: {}",
@@ -165,7 +165,7 @@ impl Public {
     let priv_type = tmp.join("priv_type.ks");
     std::fs::write(&priv_type, "use libmod.Hidden\nfn main() {}\n").unwrap();
     let (mods, _) = ks_sema::into_source_modules(ks_sema::load_program(&priv_type).unwrap());
-    let err = ks_sema::check_modules(&mods).expect_err("should reject private type import");
+    let err = ks_sema::check_modules(&mods).expect_err("should reject private type import").errors.remove(0);
     assert!(
         err.message.contains("is private"),
         "unexpected error: {}",
@@ -180,7 +180,7 @@ impl Public {
     )
     .unwrap();
     let (mods, _) = ks_sema::into_source_modules(ks_sema::load_program(&priv_method).unwrap());
-    let err = ks_sema::check_modules(&mods).expect_err("should reject private method");
+    let err = ks_sema::check_modules(&mods).expect_err("should reject private method").errors.remove(0);
     assert!(
         err.message.contains("is private"),
         "unexpected error: {}",
@@ -191,7 +191,7 @@ impl Public {
     let missing_item = tmp.join("missing_item.ks");
     std::fs::write(&missing_item, "use libmod.does_not_exist\nfn main() {}\n").unwrap();
     let (mods, _) = ks_sema::into_source_modules(ks_sema::load_program(&missing_item).unwrap());
-    let err = ks_sema::check_modules(&mods).expect_err("should reject missing item");
+    let err = ks_sema::check_modules(&mods).expect_err("should reject missing item").errors.remove(0);
     assert!(
         err.message.contains("no item `does_not_exist`"),
         "unexpected error: {}",

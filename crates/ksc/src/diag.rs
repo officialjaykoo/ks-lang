@@ -187,63 +187,72 @@ pub(crate) fn emit_mir_error(
     }
 }
 
+/// An error and the text of its file.
+pub(crate) struct Diagnostic<'a> {
+    pub(crate) path: &'a str,
+    pub(crate) src: Option<&'a str>,
+    pub(crate) code: &'a str,
+    pub(crate) message: &'a str,
+    pub(crate) hint: Option<&'a str>,
+    pub(crate) span: Option<ks_syntax::Span>,
+    pub(crate) fixes: &'a [ks_syntax::Fix],
+}
+
+impl<'a> Diagnostic<'a> {
+    pub(crate) fn of_load_error(e: &'a ks_sema::LoadError) -> Self {
+        Diagnostic {
+            path: &e.file_path,
+            src: e.src.as_deref(),
+            code: e.code,
+            message: &e.message,
+            hint: e.hint.as_deref(),
+            span: e.span,
+            fixes: &e.fixes,
+        }
+    }
+
+    pub(crate) fn of_module_error(e: &'a ks_sema::ModuleError, file_sources: &'a [(String, String)]) -> Self {
+        let (path, src, span) = match e.mod_idx.and_then(|idx| file_sources.get(idx)) {
+            Some((path, src)) => (path.as_str(), Some(src.as_str()), Some(e.span)),
+            None => match resolve_prelude_span(e.span) {
+                Some((path, src, span)) => (path, Some(src), Some(span)),
+                None => ("<prelude>", None, None),
+            },
+        };
+        Diagnostic { path, src, code: e.code, message: &e.message, hint: e.hint.as_deref(), span, fixes: &e.fixes }
+    }
+}
+
+/// More errors than this are only counted for a reader. A program gets them all with `json`.
+const MAX_SHOWN: usize = 50;
+
 pub(crate) fn emit_module_errors(
     error_format: ErrorFormat,
     file_sources: &[(String, String)],
     all: &[ks_sema::ModuleError],
 ) -> String {
-    all.iter().map(|e| emit_module_error(error_format, file_sources, e)).collect()
+    emit_all(error_format, all.iter().map(|e| Diagnostic::of_module_error(e, file_sources)))
 }
 
-pub(crate) fn emit_module_error(
-    error_format: ErrorFormat,
-    file_sources: &[(String, String)],
-    e: &ks_sema::ModuleError,
-) -> String {
-    if let Some(idx) = e.mod_idx
-        && let Some((path, src)) = file_sources.get(idx)
-    {
-        emit_diagnostic(
-            error_format,
-            path,
-            src,
-            e.code,
-            &e.message,
-            e.hint.as_deref(),
-            e.span,
-            &e.fixes,
-        );
-        return String::new();
+/// Prints the errors, except for text without a place in a source, which is the result.
+pub(crate) fn emit_all<'a>(error_format: ErrorFormat, all: impl ExactSizeIterator<Item = Diagnostic<'a>>) -> String {
+    let is_json = error_format == ErrorFormat::Json;
+    let shown = if is_json { all.len() } else { MAX_SHOWN };
+    let rest = all.len().saturating_sub(shown);
+    let mut without_place = Vec::new();
+    for d in all.take(shown) {
+        match (d.src, d.span) {
+            (Some(src), Some(span)) => emit_diagnostic(error_format, d.path, src, d.code, d.message, d.hint, span, d.fixes),
+            _ if is_json => {
+                eprintln!("{}", format_diagnostic_json(d.path, None, d.code, d.message, d.hint, None, d.fixes));
+            }
+            _ => without_place.push(format!("[{}] {}", d.code, d.message)),
+        }
     }
-    if let Some((std_path, std_src, local_span)) = resolve_prelude_span(e.span) {
-        emit_diagnostic(
-            error_format,
-            std_path,
-            std_src,
-            e.code,
-            &e.message,
-            e.hint.as_deref(),
-            local_span,
-            &e.fixes,
-        );
-        return String::new();
+    if rest > 0 {
+        eprintln!("and {rest} more error{}", if rest == 1 { "" } else { "s" });
     }
-    if error_format == ErrorFormat::Json {
-        eprintln!(
-            "{}",
-            format_diagnostic_json(
-                "<prelude>",
-                None,
-                e.code,
-                &e.message,
-                e.hint.as_deref(),
-                None,
-                &e.fixes,
-            )
-        );
-        return String::new();
-    }
-    format!("[{}] {}", e.code, e.message)
+    without_place.join("\n")
 }
 
 pub(crate) fn print_time_report(

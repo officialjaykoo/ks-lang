@@ -209,6 +209,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     fn par_variable(&mut self, name: &str, lent: &mut ParLent, span: Span) -> Result<Option<(HirPlace, bool)>, SemaError> {
         let local = |id, ty: &Ty| HirPlace { kind: HirPlaceKind::Local(id), ty: ty.clone(), span };
         if let Some(id) = self.lookup_local(name) {
+            if self.broken.contains(&id) {
+                return Err(super::recover::reported());
+            }
             self.check_not_moved(id, span)?;
             let l = &self.locals[id];
             return Ok(Some((local(id, &l.ty), l.mutable)));
@@ -848,6 +851,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             body_id: PAR_KERNEL_BODY,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
+            uses_broken: Default::default(),
+            broken: Default::default(),
+            forgiven: Default::default(),
         };
 
         let mut hir_params = Vec::with_capacity(sig_params.len());

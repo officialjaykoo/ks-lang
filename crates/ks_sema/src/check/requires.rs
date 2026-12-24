@@ -89,12 +89,17 @@ fn unreadable(message: impl Into<String>, span: Span) -> SemaError {
 
 /// Every `checked` in front of an argument has to be in front of one that its function requires
 /// something of.
-pub(super) fn check_marked_args(mono: &MonoContext<'_>) -> Result<(), ModuleError> {
+pub(super) fn check_marked_args(mono: &MonoContext<'_>) -> Vec<ModuleError> {
+    let mut errors = Vec::new();
     for (callee, param, module, span) in &mono.marked_args {
         if mono.requires.get(callee).into_iter().flatten().any(|r| r.is_about(*param)) {
             continue;
         }
-        return Err(ModuleError {
+        // What a function with an error requires may be unknown.
+        if mono.functions[*callee].is_none() {
+            continue;
+        }
+        errors.push(ModuleError {
             mod_idx: module.checked_sub(1),
             code: "E0047",
             message: "`checked` means nothing here: the function requires nothing of this argument".into(),
@@ -103,7 +108,7 @@ pub(super) fn check_marked_args(mono: &MonoContext<'_>) -> Result<(), ModuleErro
             fixes: Vec::new(),
         });
     }
-    Ok(())
+    errors
 }
 
 impl FnChecker<'_, '_> {

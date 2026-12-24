@@ -40,6 +40,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.local_decl_region.push(self.region_depth);
         self.local_decl_scope.push(self.scopes.len());
         self.address_locals.remove(&id);
+        self.broken.remove(&id);
+        self.forgiven.remove(&id);
         if name != "_" {
             self.scopes.last_mut().unwrap().insert(name, id);
         }
@@ -236,6 +238,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     pub(super) fn lookup_local(&self, name: &str) -> Option<usize> {
+        let id = self.find_local(name)?;
+        if self.broken.contains(&id) {
+            self.uses_broken.set(true);
+        }
+        Some(id)
+    }
+
+    /// `lookup_local` for a name that is not used there.
+    pub(super) fn find_local(&self, name: &str) -> Option<usize> {
         for scope in self.scopes.iter().rev() {
             if let Some(&id) = scope.get(name) {
                 return Some(id);

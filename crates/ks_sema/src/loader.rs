@@ -26,8 +26,9 @@ pub struct LoadError {
 
 /// Loads `root_file` and recursively resolves all `use` declarations relative to `root_file`'s
 /// parent directory. One `.ks` file = one module (`use foo` -> `foo.ks` or `foo/mod.ks`;
-/// `use foo.Item` -> loads `foo.ks` and imports `Item` during sema).
-pub fn load_program(root_file: &Path) -> Result<Vec<LoadedFile>, LoadError> {
+/// `use foo.Item` -> loads `foo.ks` and imports `Item` during sema). With an error in one file, the
+/// others are still read, and all errors are in the order of the files.
+pub fn load_program(root_file: &Path) -> Result<Vec<LoadedFile>, Vec<LoadError>> {
     load_program_with_overrides(root_file, &HashMap::new())
 }
 
@@ -35,7 +36,7 @@ pub fn load_program(root_file: &Path) -> Result<Vec<LoadedFile>, LoadError> {
 pub fn load_program_with_overrides(
     root_file: &Path,
     overrides: &HashMap<PathBuf, String>,
-) -> Result<Vec<LoadedFile>, LoadError> {
+) -> Result<Vec<LoadedFile>, Vec<LoadError>> {
     let root_dir = root_file
         .parent()
         .unwrap_or_else(|| Path::new("."))
@@ -47,6 +48,7 @@ pub fn load_program_with_overrides(
         .to_string();
 
     let mut files: Vec<LoadedFile> = Vec::new();
+    let mut errors: Vec<LoadError> = Vec::new();
     let mut loaded_by_name: HashMap<String, usize> = HashMap::new();
     let mut queue: VecDeque<(String, PathBuf)> = VecDeque::new();
 
@@ -57,17 +59,25 @@ pub fn load_program_with_overrides(
         let src = if let Some(overridden) = overrides.get(&path) {
             overridden.clone()
         } else {
-            std::fs::read_to_string(&path).map_err(|e| LoadError {
-                code: "E0020",
-                file_path: path.to_string_lossy().into_owned(),
-                src: None,
-                span: None,
-                hint: None,
-                message: format!("reading {}: {e}", path.display()),
-                fixes: Vec::new(),
-            })?
+            match std::fs::read_to_string(&path) {
+                Ok(src) => src,
+                Err(e) => {
+                    errors.push(LoadError {
+                        code: "E0020",
+                        file_path: path.to_string_lossy().into_owned(),
+                        src: None,
+                        span: None,
+                        hint: None,
+                        message: format!("reading {}: {e}", path.display()),
+                        fixes: Vec::new(),
+                    });
+                    continue;
+                }
+            }
         };
-        let ast = ks_syntax::parse(&src).map_err(|e| LoadError {
+        let (ast, parse_errors) = ks_syntax::parse_all(&src);
+        let in_file = errors.len();
+        errors.extend(parse_errors.into_iter().map(|e| LoadError {
             code: e.code,
             file_path: path.to_string_lossy().into_owned(),
             src: Some(src.clone()),
@@ -75,7 +85,7 @@ pub fn load_program_with_overrides(
             hint: e.hint,
             message: e.message,
             fixes: e.fixes,
-        })?;
+        }));
 
         for item in &ast.items {
             if let ItemKind::Use(segments) = &item.kind {
@@ -106,7 +116,7 @@ pub fn load_program_with_overrides(
                     }
                 }
                 let joined = segments.join(".");
-                return Err(LoadError {
+                errors.push(LoadError {
                     code: "E0020",
                     file_path: path.to_string_lossy().into_owned(),
                     src: Some(src.clone()),
@@ -118,6 +128,7 @@ pub fn load_program_with_overrides(
             }
         }
 
+        errors[in_file..].sort_by_key(|e| e.span.map(|s| s.start));
         files.push(LoadedFile {
             name: mod_name,
             path,
@@ -126,7 +137,7 @@ pub fn load_program_with_overrides(
         });
     }
 
-    Ok(files)
+    if errors.is_empty() { Ok(files) } else { Err(errors) }
 }
 
 fn resolve_mod_file(root_dir: &Path, segments: &[String]) -> Option<PathBuf> {

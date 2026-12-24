@@ -438,15 +438,35 @@ fn parse_int_lit(raw: &str, span: Span) -> Result<TokenKind, LexError> {
 
 /// Lexes KS-Lang source into tokens, applying the Go-style newline rule (SPEC §2).
 pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
+    let (tokens, errors) = lex_all(src);
+    errors.into_iter().next().map_or(Ok(tokens), Err)
+}
+
+/// Like [`lex`], but goes on after an error: a wrong literal has some other value in the tokens, a
+/// `;` ends the statement, and anything else is left out.
+pub(crate) fn lex_all(src: &str) -> (Vec<Token>, Vec<LexError>) {
     let mut out: Vec<Token> = Vec::new();
+    let mut errors = Vec::new();
     let mut depth: usize = 0; // tracks () and []
+    // The depth at each open `{`. A missing `)` ends with the block it is in.
+    let mut blocks: Vec<usize> = Vec::new();
 
     for (res, range) in RawToken::lexer(src).spanned() {
         let span = Span::new(range.start, range.end);
-        let raw = res.map_err(|_| LexError {
-            message: format!("unexpected token `{}`", &src[range.start..range.end]),
-            span,
-        })?;
+        let mut or = |r: Result<TokenKind, LexError>, other: TokenKind| {
+            r.unwrap_or_else(|e| {
+                errors.push(e);
+                other
+            })
+        };
+        let Ok(raw) = res else {
+            let text = &src[range.start..range.end];
+            errors.push(LexError { message: format!("unexpected token `{text}`"), span });
+            if text == ";" && depth == 0 && out.last().is_some_and(|t| t.kind.can_end_stmt()) {
+                out.push(Token { kind: TokenKind::Nl, span });
+            }
+            continue;
+        };
 
         if raw == RawToken::Newline {
             if depth == 0
@@ -469,9 +489,9 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
         {
             let dot = range.start + first.len();
             let (left, right) = (Span::new(range.start, dot), Span::new(dot + 1, range.end));
-            out.push(Token { kind: parse_int_lit(first, left)?, span: left });
+            out.push(Token { kind: or(parse_int_lit(first, left), TokenKind::IntLit(0, None)), span: left });
             out.push(Token { kind: TokenKind::Dot, span: Span::new(dot, dot + 1) });
-            out.push(Token { kind: parse_int_lit(second, right)?, span: right });
+            out.push(Token { kind: or(parse_int_lit(second, right), TokenKind::IntLit(0, None)), span: right });
             continue;
         }
 
@@ -521,13 +541,16 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 let val = clean.parse::<f64>().map_err(|e| LexError {
                     message: format!("invalid float literal `{s}`: {e}"),
                     span,
-                })?;
-                TokenKind::FloatLit(val, suffix)
+                });
+                or(val.map(|v| TokenKind::FloatLit(v, suffix)), TokenKind::FloatLit(0.0, None))
             }
-            RawToken::IntLit(s) => parse_int_lit(&s, span)?,
-            RawToken::StrLit(s) => TokenKind::StrLit(unescape_mapped(&s[1..s.len() - 1], range.start + 1, false)?.0),
+            RawToken::IntLit(s) => or(parse_int_lit(&s, span), TokenKind::IntLit(0, None)),
+            RawToken::StrLit(s) => {
+                let text = unescape_mapped(&s[1..s.len() - 1], range.start + 1, false);
+                or(text.map(|(text, _)| TokenKind::StrLit(text)), TokenKind::StrLit(String::new()))
+            },
             RawToken::FStrLit(s) => TokenKind::FStrLit(s[2..s.len() - 1].to_string()),
-            RawToken::CharLit(s) => TokenKind::CharLit(parse_char_lit(&s, span)?),
+            RawToken::CharLit(s) => or(parse_char_lit(&s, span).map(TokenKind::CharLit), TokenKind::CharLit(' ')),
             RawToken::Ident(s) => TokenKind::Ident(s),
             RawToken::Arrow => TokenKind::Arrow,
             RawToken::FatArrow => TokenKind::FatArrow,
@@ -583,8 +606,14 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 depth = depth.saturating_sub(1);
                 TokenKind::RBracket
             }
-            RawToken::LBrace => TokenKind::LBrace,
-            RawToken::RBrace => TokenKind::RBrace,
+            RawToken::LBrace => {
+                blocks.push(depth);
+                TokenKind::LBrace
+            }
+            RawToken::RBrace => {
+                depth = blocks.pop().unwrap_or(depth);
+                TokenKind::RBrace
+            }
         };
 
         // A line starting with `.` continues the previous line (multiline method chains).
@@ -600,5 +629,5 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
         kind: TokenKind::Eof,
         span: Span::new(eof_pos, eof_pos),
     });
-    Ok(out)
+    (out, errors)
 }

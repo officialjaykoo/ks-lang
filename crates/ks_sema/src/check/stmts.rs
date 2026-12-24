@@ -7,6 +7,7 @@ use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
 use super::moves::place_root_local;
+use super::recover::reported;
 use super::traits::binop_operator_trait;
 use super::{err, FnChecker, SemaError};
 
@@ -18,12 +19,32 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<HirBlock, SemaError> {
         self.scopes.push(HashMap::new());
         let mut stmts = Vec::with_capacity(block.stmts.len());
+        let recovers = self.recovers();
+        let mut failed = false;
         for s in &block.stmts {
-            self.check_stmt(s, &mut stmts)?;
+            if recovers {
+                failed |= self.check_stmt_or_recover(s, &mut stmts).is_err();
+            } else {
+                self.check_stmt(s, &mut stmts)?;
+            }
+        }
+        if failed {
+            if let Some(t) = &block.tail {
+                self.check_for_errors(t, expected, true);
+            }
+            self.scopes.pop();
+            return Err(reported());
         }
         let (tail, ty) = if let Some(t) = &block.tail {
-            let e = self.check_expr(t, expected)?;
-            let e = self.consume_if_non_copy(e)?;
+            let point = recovers.then(|| self.point());
+            let e = self.check_expr(t, expected).and_then(|e| self.consume_if_non_copy(e));
+            let e = match point {
+                Some(point) => self.settle(point, e, || format!("{t:?}")).map_err(|()| {
+                    self.scopes.pop();
+                    reported()
+                })?,
+                None => e?,
+            };
             let ty = e.ty.clone();
             (Some(Box::new(e)), ty)
         } else {
@@ -640,6 +661,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         match &expr.kind {
             ExprKind::Ident(name) => {
                 if let Some(id) = self.lookup_local(name) {
+                    if self.broken.contains(&id) {
+                        return Err(reported());
+                    }
                     if let Some((list_place, idx_local, _)) = self.soa_elem_bindings.get(&id).cloned()
                     {
                         return Ok(HirPlace {

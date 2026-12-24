@@ -1001,11 +1001,15 @@ impl<'a> MonoContext<'a> {
 
         let mut params = Vec::with_capacity(params_ast.len());
         for p in params_ast {
-            let ty = self.resolve_type(body_mod, &p.ty, &subst)?;
+            let ty = self.resolve_type(body_mod, &p.ty, &subst);
+            let ty = self.at_declaration(body_mod, span, ty)?;
             params.push((p.conv, ty));
         }
         let ret_ty = match ret_ast {
-            Some(t) => self.resolve_ret_type(body_mod, t, &subst)?,
+            Some(t) => {
+                let ty = self.resolve_ret_type(body_mod, t, &subst);
+                self.at_declaration(body_mod, span, ty)?
+            }
             None => Ty::Unit,
         };
 

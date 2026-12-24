@@ -452,12 +452,12 @@ fn ksc_fix_round_cap_prints_remaining_error_and_exits_nonzero() {
     let dir = test_dir("fix_round_cap");
     let ks_file = dir.join("two_fixes.ks");
 
-    // Needs 2 fixes (two trailing semicolons).
+    // Needs 2 rounds: types are checked once the file can be parsed.
     let src = "\
+fn eat(move v: List[i64]) -> usize { v.len() }
 fn main() {
-    let x = 1;
-    let y = 2;
-    assert(x + y == 3)
+    let v = List[i64].new();
+    assert(eat(v) == 0)
 }
 ";
     std::fs::write(&ks_file, src).unwrap();
@@ -474,8 +474,8 @@ fn main() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("applied 1 fix(es)") && stderr.contains("E0039"),
-        "expected 1 applied fix and remaining E0039 diagnostic on stderr:\n{stderr}"
+        stderr.contains("applied 1 fix(es)") && stderr.contains("E0009"),
+        "expected 1 applied fix and remaining E0009 diagnostic on stderr:\n{stderr}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

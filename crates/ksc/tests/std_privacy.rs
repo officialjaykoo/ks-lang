@@ -39,8 +39,8 @@ fn std_internals_are_private() {
     ];
     for (code, body) in cases {
         let src = format!(
-            "type W {{ xs: List[i64] }}\nimpl[T] List[T] {{ fn evil(inout self) {{ self.len = 9usize }} }}\n\
-             fn bump(inout n: usize) {{ n += 1usize }}\nfn main() {{\n{body}\n}}\n"
+            "type W {{ xs: List[i64] }}\nfn bump(inout n: usize) {{ n += 1usize }}\nfn main() {{\n{body}\n}}\n\
+             impl[T] List[T] {{ fn evil(inout self) {{ self.len = 9usize }} }}\n"
         );
         match check(&src) {
             Ok(()) => panic!("accepted:\n{src}"),

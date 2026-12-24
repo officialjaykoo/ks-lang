@@ -4,6 +4,7 @@ use ks_syntax::{Expr, FieldPattern, MatchArm, Pattern, PatternKind, Span};
 
 use crate::hir::*;
 
+use super::recover::reported;
 use super::prelude::prelude_variant;
 use super::{err, FnChecker, SemaError};
 
@@ -59,9 +60,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let saved_decl_reg = self.local_decl_region.clone();
             let saved_decl_scope = self.local_decl_scope.clone();
             let saved_scopes_len = self.scopes.len();
-            match self.check_match_arms(arms, &scr_ty, expected, false) {
+            let first_error_only = std::mem::replace(&mut self.mono.first_error_only, true);
+            let lent = self.check_match_arms(arms, &scr_ty, expected, false);
+            self.mono.first_error_only = first_error_only;
+            match lent {
                 Ok((hir_arms, result_ty)) => (raw_scr, hir_arms, result_ty),
-                Err(e) if e.message.contains("cannot move out of borrowed value") => {
+                Err(e) => {
+                    let moves = e.message.contains("cannot move out of borrowed value");
+                    if !moves && !self.recovers() {
+                        return Err(e);
+                    }
                     self.locals.truncate(saved_locals_len);
                     self.moved = saved_moved;
                     self.partial_moved = saved_partial;
@@ -69,12 +77,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.local_decl_region = saved_decl_reg;
                     self.local_decl_scope = saved_decl_scope;
                     self.scopes.truncate(saved_scopes_len);
+                    if !moves {
+                        // Once more, for the errors in all arms. A move may be fine or not.
+                        let hidden = std::mem::replace(&mut self.mono.hide_borrowed_moves, true);
+                        let again = self.check_match_arms(arms, &scr_ty, expected, false);
+                        self.mono.hide_borrowed_moves = hidden;
+                        return Err(again.err().unwrap_or(e));
+                    }
                     let scr = self.consume_if_non_copy(raw_scr)?;
                     let (hir_arms, result_ty) =
                         self.check_match_arms(arms, &scr_ty, expected, true)?;
                     (scr, hir_arms, result_ty)
                 }
-                Err(e) => return Err(e),
             }
         } else {
             let scr = self.consume_if_non_copy(raw_scr)?;
@@ -95,6 +109,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         })
     }
 
+    fn check_arm(
+        &mut self,
+        arm: &MatchArm,
+        scr_ty: &Ty,
+        pattern_owns: bool,
+        expected: Option<&Ty>,
+    ) -> Result<(HirPattern, HirExpr), SemaError> {
+        let pattern = self.check_pattern(&arm.pattern, scr_ty, pattern_owns)?;
+        let body = self.check_expr(&arm.body, expected)?;
+        Ok((pattern, self.consume_if_non_copy(body)?))
+    }
+
     fn check_match_arms(
         &mut self,
         arms: &[MatchArm],
@@ -109,6 +135,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         let mut hir_arms = Vec::with_capacity(arms.len());
         let mut result_ty: Option<Ty> = expected.cloned();
+        let recovers = self.recovers();
+        let mut failed = false;
 
         for arm in arms {
             if let Some((name, span)) = repeated_name(&arm.pattern, &mut HashSet::new()) {
@@ -119,9 +147,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.partial_moved[i] = saved_partial[i].clone();
             }
             self.scopes.push(HashMap::new());
-            let hir_pat = self.check_pattern(&arm.pattern, scr_ty, pattern_owns)?;
-            let body = self.check_expr(&arm.body, result_ty.as_ref())?;
-            let body = self.consume_if_non_copy(body)?;
+            let checked = if recovers {
+                let point = self.point();
+                let knows_type = !failed || expected.is_some();
+                let checked = self.check_arm(arm, scr_ty, pattern_owns, result_ty.as_ref()).map_err(|e| {
+                    let may_follow = !knows_type && matches!(e.code, "E0014" | "E0039" | "E0006" | "E0013");
+                    if may_follow { reported() } else { e }
+                });
+                self.settle(point, checked, || format!("{arm:?}")).map_err(|()| reported())
+            } else {
+                self.check_arm(arm, scr_ty, pattern_owns, result_ty.as_ref())
+            };
+            let (hir_pat, body) = match checked {
+                Ok(arm) => arm,
+                Err(e) if !recovers => return Err(e),
+                Err(_) => {
+                    failed = true;
+                    self.scopes.pop();
+                    continue;
+                }
+            };
             self.scopes.pop();
             let arm_partial_drops = self.snapshot_partial_drops();
 
@@ -168,6 +213,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             });
         }
 
+        if failed {
+            return Err(reported());
+        }
         self.moved[..saved_moved.len()].copy_from_slice(&merged_moved);
         if let Some(mp) = merged_partial {
             for (i, set) in mp.into_iter().enumerate() {

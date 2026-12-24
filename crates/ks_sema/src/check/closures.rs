@@ -129,6 +129,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // Explicit captures first (preserves declaration order).
         for cap in captures {
             if let Some(outer_id) = self.lookup_local(&cap.name) {
+                if self.broken.contains(&outer_id) {
+                    return Err(super::recover::reported());
+                }
                 self.check_not_moved(outer_id, cap.span)?;
                 let var_ty = self.locals[outer_id].ty.clone();
                 let kind = match cap.mode {
@@ -205,6 +208,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 continue;
             }
             if let Some(outer_id) = self.lookup_local(&name) {
+                if self.broken.contains(&outer_id) {
+                    return Err(super::recover::reported());
+                }
                 self.check_not_moved(outer_id, span)?;
                 let var_ty = self.locals[outer_id].ty.clone();
                 let kind = if self.mono.ty_is_copy(&var_ty) && !var_ty.is_aggregate() {
@@ -553,6 +559,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             body_id: closure_id + 1,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
+            uses_broken: Default::default(),
+            broken: Default::default(),
+            forgiven: Default::default(),
         };
         let mut hir_params = Vec::with_capacity(params.len() + 1);
         let env_local = child.add_local_with_drop(

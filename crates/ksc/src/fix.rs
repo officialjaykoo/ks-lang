@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
 
-use crate::diag::{emit_diagnostic, format_diagnostic_json, resolve_prelude_span, ErrorFormat};
+use crate::diag::{emit_all, Diagnostic, ErrorFormat};
+use crate::driver::all_errors;
 
 fn apply_fix_to_source(src: &str, fix: &ks_syntax::Fix) -> Option<String> {
     if fix.edits.is_empty() {
@@ -66,16 +68,6 @@ fn print_unified_diff(path: &Path, old: &str, new: &str) {
     }
 }
 
-struct RemainingDiag {
-    file_path: String,
-    src: Option<String>,
-    code: &'static str,
-    message: String,
-    hint: Option<String>,
-    span: Option<ks_syntax::Span>,
-    fixes: Vec<ks_syntax::Fix>,
-}
-
 fn pick_fix(fixes: &[ks_syntax::Fix], allow_maybe_incorrect: bool) -> Option<&ks_syntax::Fix> {
     fixes.iter().find(|f| {
         !f.edits.is_empty()
@@ -86,9 +78,33 @@ fn pick_fix(fixes: &[ks_syntax::Fix], allow_maybe_incorrect: bool) -> Option<&ks
     })
 }
 
-pub(crate) fn fix_cmd(args: &[String]) -> Result<(), String> {
-    use std::collections::HashMap;
+/// Applies a fix for each error that has one, in the order of the errors, except where it overlaps
+/// one before it. Gives the number of fixes, and the new text of each file.
+fn apply_all<'a>(all: &[Diagnostic<'a>], allow_maybe_incorrect: bool) -> (usize, HashMap<&'a str, String>) {
+    let mut files: HashMap<&str, (&str, ks_syntax::Fix)> = HashMap::new();
+    let mut count = 0;
+    for d in all {
+        // An error in std has no file to change.
+        let is_std = ks_sema::prelude_files().iter().any(|(name, _)| *name == d.path);
+        let (Some(src), Some(fix), false) = (d.src, pick_fix(d.fixes, allow_maybe_incorrect), is_std) else { continue };
+        if apply_fix_to_source(src, fix).is_none() {
+            continue;
+        }
+        let nothing = || (src, ks_syntax::Fix { edits: Vec::new(), ..fix.clone() });
+        let (_, together) = files.entry(d.path).or_insert_with(nothing);
+        let overlaps = |a: &ks_syntax::TextEdit| {
+            together.edits.iter().any(|b| a.span.start < b.span.end && b.span.start < a.span.end || a.span.start == b.span.start)
+        };
+        if !fix.edits.iter().any(overlaps) {
+            together.edits.extend(fix.edits.iter().cloned());
+            count += 1;
+        }
+    }
+    let updated = files.into_iter().filter_map(|(path, (src, fix))| Some((path, apply_fix_to_source(src, &fix)?)));
+    (count, updated.collect())
+}
 
+pub(crate) fn fix_cmd(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut dry_run = false;
     let mut allow_maybe_incorrect = false;
@@ -123,92 +139,40 @@ pub(crate) fn fix_cmd(args: &[String]) -> Result<(), String> {
     let mut originals: HashMap<PathBuf, String> = HashMap::new();
     let mut overrides: HashMap<PathBuf, String> = HashMap::new();
     let mut applied_fixes: usize = 0;
-    let mut remaining: Option<RemainingDiag> = None;
+    let mut load_errors = Vec::new();
+    let mut errors = Vec::new();
+    let mut file_sources = Vec::new();
 
+    // Each round finds what the errors before it did hide.
     for round in 0..=max_rounds {
-        let can_apply = round < max_rounds;
-        let loaded = match ks_sema::load_program_with_overrides(&input, &overrides) {
-            Ok(files) => files,
-            Err(e) => {
-                if can_apply
-                    && let (Some(src), Some(fix)) =
-                        (e.src.as_deref(), pick_fix(&e.fixes, allow_maybe_incorrect))
-                    && let Some(updated) = apply_fix_to_source(src, fix)
-                {
-                    let p = PathBuf::from(&e.file_path);
-                    originals.entry(p.clone()).or_insert_with(|| src.to_string());
-                    overrides.insert(p, updated);
-                    applied_fixes += 1;
-                    continue;
-                }
-                remaining = Some(RemainingDiag {
-                    file_path: e.file_path,
-                    src: e.src,
-                    code: e.code,
-                    message: e.message,
-                    hint: e.hint,
-                    span: e.span,
-                    fixes: e.fixes,
-                });
-                break;
+        (load_errors, errors) = (Vec::new(), Vec::new());
+        match ks_sema::load_program_with_overrides(&input, &overrides) {
+            Ok(files) => {
+                let (source_mods, sources) = ks_sema::into_source_modules(files);
+                file_sources = sources;
+                errors = match ks_sema::check_modules(&source_mods) {
+                    Ok(hir) => match ks_mir::unproven_accesses(&hir, false) {
+                        Ok(list) => ks_mir::unproven_errors(&hir, &list, true),
+                        Err(e) => return Err(format!("{e:?}")),
+                    },
+                    Err(failure) => all_errors(failure),
+                };
             }
-        };
-
-        let file_paths: Vec<PathBuf> = loaded.iter().map(|f| f.path.clone()).collect();
-        let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
-        match ks_sema::check_modules(&source_mods) {
-            Ok(_) => {
-                remaining = None;
-                break;
-            }
-            Err(e) => {
-                if let Some(idx) = e.mod_idx
-                    && let Some((path_str, src)) = file_sources.get(idx)
-                {
-                    if can_apply
-                        && let Some(fix) = pick_fix(&e.fixes, allow_maybe_incorrect)
-                        && let Some(updated) = apply_fix_to_source(src, fix)
-                    {
-                        let p = file_paths[idx].clone();
-                        originals.entry(p.clone()).or_insert_with(|| src.clone());
-                        overrides.insert(p, updated);
-                        applied_fixes += 1;
-                        continue;
-                    }
-                    remaining = Some(RemainingDiag {
-                        file_path: path_str.clone(),
-                        src: Some(src.clone()),
-                        code: e.code,
-                        message: e.message,
-                        hint: e.hint,
-                        span: Some(e.span),
-                        fixes: e.fixes,
-                    });
-                } else if let Some((std_path, std_src, local_span)) =
-                    resolve_prelude_span(e.span)
-                {
-                    remaining = Some(RemainingDiag {
-                        file_path: std_path.to_string(),
-                        src: Some(std_src.to_string()),
-                        code: e.code,
-                        message: e.message,
-                        hint: e.hint,
-                        span: Some(local_span),
-                        fixes: e.fixes,
-                    });
-                } else {
-                    remaining = Some(RemainingDiag {
-                        file_path: "<prelude>".to_string(),
-                        src: None,
-                        code: e.code,
-                        message: e.message,
-                        hint: e.hint,
-                        span: None,
-                        fixes: e.fixes,
-                    });
-                }
-                break;
-            }
+            Err(all) => load_errors = all,
+        }
+        if round == max_rounds {
+            break;
+        }
+        let all = diagnostics(&load_errors, &errors, &file_sources);
+        let (count, updated) = apply_all(&all, allow_maybe_incorrect);
+        if updated.is_empty() {
+            break;
+        }
+        applied_fixes += count;
+        for (path, text) in updated {
+            let old = all.iter().find(|d| d.path == path).and_then(|d| d.src).unwrap_or_default();
+            originals.entry(path.into()).or_insert_with(|| old.to_string());
+            overrides.insert(path.into(), text);
         }
     }
 
@@ -240,37 +204,15 @@ pub(crate) fn fix_cmd(args: &[String]) -> Result<(), String> {
         );
     }
 
-    if let Some(rem) = remaining {
-        if let (Some(src), Some(span)) = (rem.src.as_deref(), rem.span) {
-            emit_diagnostic(
-                error_format,
-                &rem.file_path,
-                src,
-                rem.code,
-                &rem.message,
-                rem.hint.as_deref(),
-                span,
-                &rem.fixes,
-            );
-            return Err(String::new());
-        }
-        if error_format == ErrorFormat::Json {
-            eprintln!(
-                "{}",
-                format_diagnostic_json(
-                    &rem.file_path,
-                    None,
-                    rem.code,
-                    &rem.message,
-                    rem.hint.as_deref(),
-                    None,
-                    &rem.fixes,
-                )
-            );
-            return Err(String::new());
-        }
-        return Err(format!("[{}] {}", rem.code, rem.message));
-    }
+    let remaining = diagnostics(&load_errors, &errors, &file_sources);
+    if remaining.is_empty() { Ok(()) } else { Err(emit_all(error_format, remaining.into_iter())) }
+}
 
-    Ok(())
+fn diagnostics<'a>(
+    load_errors: &'a [ks_sema::LoadError],
+    errors: &'a [ks_sema::ModuleError],
+    file_sources: &'a [(String, String)],
+) -> Vec<Diagnostic<'a>> {
+    let in_modules = errors.iter().map(|e| Diagnostic::of_module_error(e, file_sources));
+    load_errors.iter().map(Diagnostic::of_load_error).chain(in_modules).collect()
 }

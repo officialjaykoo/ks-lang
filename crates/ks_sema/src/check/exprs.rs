@@ -1262,7 +1262,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let saved_partial = self.partial_moved.clone();
         let prev_branch = self.in_runtime_branch;
         self.in_runtime_branch = true;
-        let tb = self.check_block(then_block, expected)?;
+        let tb = match self.check_block(then_block, expected) {
+            Ok(tb) => tb,
+            Err(e) => {
+                // The other branch has its own errors.
+                if e.is_reported()
+                    && let Some(other) = else_branch
+                {
+                    self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
+                    self.partial_moved[..saved_partial.len()].clone_from_slice(&saved_partial);
+                    self.check_for_errors(other, expected, expected.is_some());
+                }
+                return Err(e);
+            }
+        };
         let then_moved = self.moved.clone();
         let then_partial = self.partial_moved.clone();
 

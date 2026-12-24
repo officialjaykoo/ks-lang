@@ -3,10 +3,24 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::diag::{
-    emit_diagnostic, emit_mir_error, emit_module_error, emit_module_errors, format_diagnostic_json, print_time_report,
-    print_unproven, print_why_slow_report, ErrorFormat,
+    emit_all, emit_mir_error, emit_module_errors, print_time_report, print_unproven, print_why_slow_report, Diagnostic,
+    ErrorFormat,
 };
 use crate::link::{link, LinkOpts};
+
+fn emit_load_errors(error_format: ErrorFormat, all: &[ks_sema::LoadError]) -> String {
+    emit_all(error_format, all.iter().map(Diagnostic::of_load_error))
+}
+
+/// The errors of a check, with those of the prover for the functions that are fine.
+pub(crate) fn all_errors(failure: ks_sema::Failure) -> Vec<ks_sema::ModuleError> {
+    let mut errors = failure.errors;
+    if let Some(rest) = failure.rest {
+        errors.extend(ks_mir::unproven_in_rest(&rest, &errors));
+        ks_sema::sort_errors(&mut errors);
+    }
+    errors
+}
 
 #[allow(clippy::too_many_arguments)]
 fn compile_file(
@@ -27,52 +41,19 @@ fn compile_file(
 ) -> Result<Vec<(String, String, usize)>, String> {
     let t_total = time_report.then(std::time::Instant::now);
     let obj = exe.with_extension("o");
-    let loaded = match ks_sema::load_program(input) {
-        Ok(files) => files,
-        Err(e) => {
-            if let (Some(src), Some(span)) = (e.src.as_deref(), e.span) {
-                emit_diagnostic(
-                    error_format,
-                    &e.file_path,
-                    src,
-                    e.code,
-                    &e.message,
-                    e.hint.as_deref(),
-                    span,
-                    &e.fixes,
-                );
-                return Err(String::new());
-            }
-            if error_format == ErrorFormat::Json {
-                eprintln!(
-                    "{}",
-                    format_diagnostic_json(
-                        &e.file_path,
-                        None,
-                        e.code,
-                        &e.message,
-                        e.hint.as_deref(),
-                        None,
-                        &e.fixes,
-                    )
-                );
-                return Err(String::new());
-            }
-            return Err(format!("[{}] {}", e.code, e.message));
-        }
-    };
+    let loaded = ks_sema::load_program(input).map_err(|all| emit_load_errors(error_format, &all))?;
     let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
     let load_parse_dur = t_total.map(|t| t.elapsed());
 
     let (hir, sema_timings) = if time_report {
         match ks_sema::check_modules_timed(&source_mods) {
             Ok((h, t)) => (h, Some(t)),
-            Err(e) => return Err(emit_module_error(error_format, &file_sources, &e)),
+            Err(e) => return Err(emit_module_errors(error_format, &file_sources, &all_errors(e))),
         }
     } else {
         match ks_sema::check_modules(&source_mods) {
             Ok(h) => (h, None),
-            Err(e) => return Err(emit_module_error(error_format, &file_sources, &e)),
+            Err(e) => return Err(emit_module_errors(error_format, &file_sources, &all_errors(e))),
         }
     };
 
@@ -391,7 +372,7 @@ pub(crate) fn test_cmd(args: &[String]) -> Result<(), String> {
     let mut target_cpu = ks_codegen::TargetCpu::Native;
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
-    let mut overflow = ks_codegen::OverflowMode::Wrap;
+    let mut overflow = ks_codegen::OverflowMode::Stop;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -576,40 +557,7 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
     }
     let input = input.ok_or("missing input `.ks` file")?;
 
-    let loaded = match ks_sema::load_program(&input) {
-        Ok(files) => files,
-        Err(e) => {
-            if let (Some(src), Some(span)) = (e.src.as_deref(), e.span) {
-                emit_diagnostic(
-                    error_format,
-                    &e.file_path,
-                    src,
-                    e.code,
-                    &e.message,
-                    e.hint.as_deref(),
-                    span,
-                    &e.fixes,
-                );
-                return Err(String::new());
-            }
-            if error_format == ErrorFormat::Json {
-                eprintln!(
-                    "{}",
-                    format_diagnostic_json(
-                        &e.file_path,
-                        None,
-                        e.code,
-                        &e.message,
-                        e.hint.as_deref(),
-                        None,
-                        &e.fixes,
-                    )
-                );
-                return Err(String::new());
-            }
-            return Err(format!("[{}] {}", e.code, e.message));
-        }
-    };
+    let loaded = ks_sema::load_program(&input).map_err(|all| emit_load_errors(error_format, &all))?;
     let (source_mods, file_sources) = ks_sema::into_source_modules(loaded);
     match ks_sema::check_modules(&source_mods) {
         Ok(hir) => {
@@ -633,6 +581,6 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        Err(e) => Err(emit_module_error(error_format, &file_sources, &e)),
+        Err(e) => Err(emit_module_errors(error_format, &file_sources, &all_errors(e))),
     }
 }

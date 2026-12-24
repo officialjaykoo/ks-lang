@@ -1507,7 +1507,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<Ty, SemaError> {
         let saved_moved = self.moved.clone();
         let saved_partial = self.partial_moved.clone();
+        let first_error_only = std::mem::replace(&mut self.mono.first_error_only, true);
         let res = check(self).map(|e| e.ty);
+        self.mono.first_error_only = first_error_only;
         self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
         for i in 0..saved_partial.len() {
             self.partial_moved[i] = saved_partial[i].clone();

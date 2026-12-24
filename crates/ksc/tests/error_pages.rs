@@ -97,10 +97,16 @@ fn check_source(case_id: &str, src: &str) -> Result<(), (&'static str, String)> 
 
     let root_file = tmp_dir.join("main.ks");
     let res = match ks_sema::load_program(&root_file) {
-        Err(e) => Err((e.code, e.message)),
+        Err(mut all) => {
+            let e = all.remove(0);
+            Err((e.code, e.message))
+        }
         Ok(loaded) => {
             let (mods, _) = ks_sema::into_source_modules(loaded);
-            let hir = ks_sema::check_modules(&mods).map_err(|e| (e.code, e.message));
+            let hir = ks_sema::check_modules(&mods).map_err(|mut failure| {
+                let e = failure.errors.remove(0);
+                (e.code, e.message)
+            });
             hir.and_then(|hir| check_mir(&hir))
         }
     };

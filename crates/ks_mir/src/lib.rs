@@ -17,7 +17,7 @@ pub use ks_sema::{
     HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, LangItem, MvTarget,
     RcAccessKind, SimdOp, Ty, TyTables,
 };
-pub use lower::{lower_and_verify, lower_module, unproven_accesses, unproven_errors, MirError, MirLowerError};
+pub use lower::{lower_and_verify, lower_module, unproven_accesses, unproven_errors, unproven_in_rest, MirError, MirLowerError};
 pub use passes::alias::{list_elems_reach, ty_has_interior_mutability};
 pub use passes::unproven::UnprovenAccess;
 pub use pretty::{format_mir_body, format_mir_module};

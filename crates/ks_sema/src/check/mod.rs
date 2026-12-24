@@ -17,6 +17,7 @@ mod par;
 mod patterns;
 mod places;
 mod prelude;
+mod recover;
 mod reference;
 mod regions;
 mod requires;
@@ -27,7 +28,7 @@ mod vec_for;
 
 use std::collections::{HashMap, HashSet};
 
-use ks_syntax::{Fix, Module, ParamConv, Span};
+use ks_syntax::{Fix, Item, Module, ParamConv, Span};
 
 use crate::hir::*;
 
@@ -229,6 +230,12 @@ struct FnChecker<'a, 'm> {
     /// Virtual SoA mutable-element iterator bindings from `for m in ps.iter_mut()`:
     /// maps `local_id -> (list_place, idx_local)`.
     soa_mut_iter_bindings: HashMap<usize, (HirPlace, usize)>,
+    /// The current statement looked up a name whose declaration failed.
+    uses_broken: std::cell::Cell<bool>,
+    /// The locals of such names.
+    broken: HashSet<usize>,
+    /// Locals whose moves say nothing any more: there was an error about one, or a new value failed.
+    forgiven: HashSet<usize>,
 }
 
 /// Single-module entry point (backwards compatible with existing tests).
@@ -237,13 +244,39 @@ pub fn check_module(module: &Module) -> Result<HirModule, SemaError> {
         name: "main".into(),
         ast: module.clone(),
     }];
-    check_modules(&wrapped).map_err(|e| SemaError {
-        code: e.code,
-        message: e.message,
-        hint: e.hint,
-        span: e.span,
-        fixes: e.fixes,
+    check_modules(&wrapped).map_err(|failure| {
+        let e = failure.errors.into_iter().next().expect("a failure has an error");
+        SemaError { code: e.code, message: e.message, hint: e.hint, span: e.span, fixes: e.fixes }
     })
+}
+
+/// Why a program has no HIR.
+#[derive(Debug, Clone)]
+pub struct Failure {
+    /// Every mistake that was found, once, in the order of the source.
+    pub errors: Vec<ModuleError>,
+    /// The functions without an error, for the checks that need MIR.
+    pub rest: Option<Box<Rest>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Rest {
+    /// The functions in `failed` never return here.
+    pub hir: HirModule,
+    /// For each function, if it has an error.
+    pub failed: Vec<bool>,
+    /// The functions in the source, with their module. Those of `hir` may be a part of one.
+    pub written: Vec<(Option<usize>, Span)>,
+}
+
+/// Puts errors in the order of the source, and leaves out a second one at the same place.
+pub fn sort_errors(errors: &mut Vec<ModuleError>) {
+    if errors.iter().any(|e| e.mod_idx.is_some()) {
+        // An error inside std says little next to those in the program.
+        errors.retain(|e| e.mod_idx.is_some());
+    }
+    errors.sort_by_key(|e| (e.mod_idx, e.span.start, e.span.end));
+    errors.dedup_by_key(|e| (e.mod_idx, e.span.start, e.span.end));
 }
 
 /// Wall-clock timings for semantic analysis phases (populated only when requested).
@@ -254,14 +287,14 @@ pub struct SemaTimings {
 }
 
 /// Multi-file entry point: `modules[0]` is the root module, `modules[1..]` are imported modules.
-pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, ModuleError> {
+pub fn check_modules(modules: &[SourceModule]) -> Result<HirModule, Failure> {
     check_modules_inner(modules, None)
 }
 
 /// Same as [`check_modules`], also recording wall-clock phase timings.
 pub fn check_modules_timed(
     modules: &[SourceModule],
-) -> Result<(HirModule, SemaTimings), ModuleError> {
+) -> Result<(HirModule, SemaTimings), Failure> {
     let mut timings = SemaTimings::default();
     let hir = check_modules_inner(modules, Some(&mut timings))?;
     Ok((hir, timings))
@@ -270,7 +303,7 @@ pub fn check_modules_timed(
 fn check_modules_inner(
     modules: &[SourceModule],
     timings: Option<&mut SemaTimings>,
-) -> Result<HirModule, ModuleError> {
+) -> Result<HirModule, Failure> {
     let t_sema = timings.as_ref().map(|_| std::time::Instant::now());
     let prelude_src = prelude::prelude_source();
     let prelude_mod = ks_syntax::parse(&prelude_src)
@@ -278,75 +311,61 @@ fn check_modules_inner(
     let stubs = std::cell::OnceCell::new();
     let mut mono = MonoContext::new();
 
-    let to_mod_err = |mod_id: usize, e: SemaError| ModuleError {
-        mod_idx: if mod_id == PRELUDE_MOD {
-            None
-        } else {
-            Some(mod_id - 1)
-        },
-        code: e.code,
-        message: e.message,
-        hint: e.hint,
-        span: e.span,
-        fixes: e.fixes,
-    };
-
     // Expand `@derive(...)` attributes into AST `impl` blocks before registration.
     let mut expanded_mods: Vec<SourceModule> = Vec::with_capacity(modules.len());
     for (idx, sm) in modules.iter().enumerate() {
-        let mid = idx + 1;
-        let mut expanded_ast =
-            crate::derive::expand_derives(&sm.ast).map_err(|e| to_mod_err(mid, e))?;
-        io_params::expand_io_params(&mut expanded_ast);
-        expanded_mods.push(SourceModule {
-            name: sm.name.clone(),
-            ast: expanded_ast,
-        });
+        let (mut ast, errors) = crate::derive::expand_derives(&sm.ast);
+        for (item, e) in errors {
+            mono.record(idx + 1, e);
+            items::mark_broken(&mut mono, &sm.ast.items[item]);
+        }
+        io_params::expand_io_params(&mut ast);
+        expanded_mods.push(SourceModule { name: sm.name.clone(), ast });
     }
     let modules = &expanded_mods;
 
     // Pass 1: register top-level items in prelude (mod 0) and user modules (1..=N).
-    items::register_module_items(&mut mono, PRELUDE_MOD, "prelude".into(), &prelude_mod)
-        .map_err(|e| to_mod_err(PRELUDE_MOD, e))?;
-    mono.check_lang_items().map_err(|e| to_mod_err(PRELUDE_MOD, e))?;
+    let std_is_right = "internal error: a wrong item in the builtin prelude";
+    items::register_module_items(&mut mono, PRELUDE_MOD, "prelude".into(), &prelude_mod.items).expect(std_is_right);
+    mono.check_lang_items().expect(std_is_right);
 
     let mut name_to_mod: HashMap<String, usize> = HashMap::new();
     for (idx, sm) in modules.iter().enumerate() {
-        let mid = idx + 1;
-        name_to_mod.insert(sm.name.clone(), mid);
-        items::register_module_items(&mut mono, mid, sm.name.clone(), &sm.ast)
-            .map_err(|e| to_mod_err(mid, e))?;
+        name_to_mod.insert(sm.name.clone(), idx + 1);
+        // Also for a module without items.
+        items::register_module_items(&mut mono, idx + 1, sm.name.clone(), &[]).expect(std_is_right);
+        each_item(&mut mono, idx + 1, sm, |mono, mod_id, item| {
+            items::register_module_items(mono, mod_id, sm.name.clone(), item)
+        });
     }
 
     // Pass 2: resolve `use` imports and check item visibility.
     for (idx, sm) in modules.iter().enumerate() {
-        let mid = idx + 1;
-        items::resolve_module_imports(&mut mono, mid, &sm.ast, &name_to_mod)
-            .map_err(|e| to_mod_err(mid, e))?;
+        each_item(&mut mono, idx + 1, sm, |mono, mod_id, item| items::resolve_module_imports(mono, mod_id, item, &name_to_mod));
     }
 
     // Pass 3: register impl blocks (inherent and `impl Trait for Type`, enforcing coherence & orphan rule).
-    items::register_module_impls(&mut mono, PRELUDE_MOD, &prelude_mod)
-        .map_err(|e| to_mod_err(PRELUDE_MOD, e))?;
+    items::register_module_impls(&mut mono, PRELUDE_MOD, &prelude_mod.items).expect(std_is_right);
     for (idx, sm) in modules.iter().enumerate() {
-        let mid = idx + 1;
-        items::register_module_impls(&mut mono, mid, &sm.ast).map_err(|e| to_mod_err(mid, e))?;
+        each_item(&mut mono, idx + 1, sm, items::register_module_impls);
     }
 
     // Pass 3.5: evaluate module-level `comptime let` constants and `comptime { ... }` blocks.
     for (idx, sm) in modules.iter().enumerate() {
-        let mid = idx + 1;
-        items::eval_module_comptimes(&mut mono, mid, &sm.ast).map_err(|e| to_mod_err(mid, e))?;
+        each_item(&mut mono, idx + 1, sm, items::eval_module_comptimes);
     }
+    let all_declared = mono.broken_names.is_empty();
 
     // Pass 4: seed concrete roots from all user modules.
     for (idx, sm) in modules.iter().enumerate() {
-        let mid = idx + 1;
-        items::seed_concrete_roots(&mut mono, mid, &sm.ast).map_err(|e| to_mod_err(mid, e))?;
+        each_item(&mut mono, idx + 1, sm, items::seed_concrete_roots);
     }
 
     // Validate `@reference(...)` equivalence checks and collect root-module checks.
-    let reference_checks = reference::resolve_reference_checks(&mut mono)?;
+    let reference_checks = reference::resolve_reference_checks(&mut mono).unwrap_or_else(|e| {
+        mono.errors.push(e);
+        Vec::new()
+    });
 
     // Pass 5: drain the monomorphization worklist, instantiating `Drop.drop` impls
     // for all reachable structs/enums until a fixpoint is reached.
@@ -356,7 +375,8 @@ fn check_modules_inner(
     let drop_trait_key = mono.lang_key(LangItem::Drop);
 
     loop {
-        comptime_eval::drain_worklist(&mut mono)?;
+        // The errors are in `mono`.
+        let _ = comptime_eval::drain_worklist(&mut mono);
 
         // Instantiate `Drop.drop` for any newly created concrete structs and enums.
         let mut added_drop = false;
@@ -366,7 +386,10 @@ fn check_modules_inner(
             let span = Span::new(0, 0);
             let drop_fid = mono
                 .instantiate_trait_method(&drop_trait_key, &ty, "drop", Vec::new(), span)
-                .map_err(|e| to_mod_err(mono.struct_origin[sid].0, e))?
+                .unwrap_or_else(|e| {
+                    mono.record(mono.struct_origin[sid].0, e);
+                    None
+                })
                 .map(|(fid, _)| fid);
             if drop_fid.is_some() {
                 added_drop = true;
@@ -379,7 +402,10 @@ fn check_modules_inner(
             let span = Span::new(0, 0);
             let drop_fid = mono
                 .instantiate_trait_method(&drop_trait_key, &ty, "drop", Vec::new(), span)
-                .map_err(|e| to_mod_err(mono.enum_origin[eid].0, e))?
+                .unwrap_or_else(|e| {
+                    mono.record(mono.enum_origin[eid].0, e);
+                    None
+                })
                 .map(|(fid, _)| fid);
             if drop_fid.is_some() {
                 added_drop = true;
@@ -391,13 +417,26 @@ fn check_modules_inner(
         }
     }
 
-    requires::check_marked_args(&mono)?;
-    generic_bodies::check_generic_bodies(&mut mono, modules, &stubs)?;
+    let marked = requires::check_marked_args(&mono);
+    mono.errors.extend(marked);
+    // The bounds of a generic body may name what is not declared.
+    if all_declared {
+        let found = generic_bodies::check_generic_bodies(&mut mono, modules, &stubs);
+        mono.errors.extend(found);
+    }
+    mono.errors.retain(|e| !e.code.is_empty());
 
-    let mut functions: Vec<HirFn> = mono
-        .functions
+    let mut errors = std::mem::take(&mut mono.errors);
+    let failed: Vec<bool> = mono.functions.iter().map(Option::is_none).collect();
+    if errors.is_empty() && failed.contains(&true) {
+        // Nothing may be left out without a reason.
+        panic!("internal error: a function has no body, and there is no error");
+    }
+    let types_are_whole = mono.broken_structs.is_empty() && mono.broken_enums.is_empty() && all_declared;
+    let mut functions: Vec<HirFn> = std::mem::take(&mut mono.functions)
         .into_iter()
-        .map(|f| f.expect("monomorphized function body missing"))
+        .enumerate()
+        .map(|(id, f)| f.unwrap_or_else(|| without_body(id, &mono.fn_sigs[id])))
         .collect();
     for fid in &mono.c_abi_fns {
         if let Some(f) = functions.get_mut(*fid) {
@@ -411,7 +450,7 @@ fn check_modules_inner(
         t.monomorphization = now.saturating_duration_since(tm);
     }
 
-    Ok(HirModule {
+    let hir = HirModule {
         structs: mono.structs,
         enums: mono.enums,
         functions,
@@ -429,5 +468,59 @@ fn check_modules_inner(
         requires: mono.requires,
         len_effects: mono.len_effects,
         bit_ops: mono.bit_ops,
-    })
+    };
+    if errors.is_empty() {
+        return Ok(hir);
+    }
+    sort_errors(&mut errors);
+    let written = recover::written_functions(modules);
+    recover::keep_first_of_each_mistake(&mut errors, &written);
+    Err(Failure { errors, rest: types_are_whole.then(|| Box::new(Rest { hir, failed, written })) })
+}
+
+/// Runs `check` for each item of the module, and records the errors.
+fn each_item<'a>(
+    mono: &mut MonoContext<'a>,
+    mod_id: usize,
+    module: &'a SourceModule,
+    check: impl Fn(&mut MonoContext<'a>, usize, &'a [Item]) -> Result<(), SemaError>,
+) {
+    for item in &module.ast.items {
+        if let Err(e) = check(mono, mod_id, std::slice::from_ref(item)) {
+            mono.record(mod_id, e);
+            items::mark_broken(mono, item);
+        }
+    }
+}
+
+/// Stands for a function with an error. It never returns.
+fn without_body(id: usize, sig: &FnSig) -> HirFn {
+    let block = |stmts| HirBlock { stmts, tail: None, ty: Ty::Unit, partial_drops: Vec::new() };
+    let mut body = block(vec![HirStmt::Loop { body: block(Vec::new()), breaks: false }]);
+    let ret_ty = if sig.ret_ty == Ty::Never { Ty::Unit } else { sig.ret_ty.clone() };
+    body.ty = ret_ty.clone();
+    let name = |i: usize| format!("_{i}");
+    let param = |(i, (conv, ty)): (usize, &(ParamConv, Ty))| HirParam { conv: *conv, name: name(i), ty: ty.clone(), local_id: i };
+    let local = |(i, (conv, ty)): (usize, &(ParamConv, Ty))| HirLocal {
+        name: name(i),
+        ty: ty.clone(),
+        mutable: *conv != ParamConv::Let,
+        is_param_ptr: *conv == ParamConv::Inout || ty.is_aggregate(),
+        needs_drop: false,
+    };
+    HirFn {
+        name: format!("__failed_{id}"),
+        mod_idx: None,
+        span: Span::new(0, 0),
+        is_test: false,
+        export_name: None,
+        is_c_abi: false,
+        has_shared_ref_param: false,
+        relaxed: false,
+        is_cold: false,
+        params: sig.params.iter().enumerate().map(param).collect(),
+        ret_ty,
+        locals: sig.params.iter().enumerate().map(local).collect(),
+        body,
+    }
 }

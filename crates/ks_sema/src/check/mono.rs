@@ -9,6 +9,8 @@ use ks_syntax::{
 
 use crate::hir::*;
 
+use super::recover::reported;
+use super::ModuleError;
 use super::modules::{is_visible, ModScope, ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::places::place_ret_ty;
 use super::{err, FnSig, SemaError};
@@ -99,6 +101,19 @@ pub(super) struct ReferenceSpec<'a> {
 /// Demand-driven monomorphization collector (inspired by `rustc_monomorphize::collector`).
 pub(super) struct MonoContext<'a> {
     pub(super) mod_scopes: Vec<ModScope>,
+
+    /// Every error so far, in the order they were found.
+    pub(super) errors: Vec<ModuleError>,
+    /// The check returns its first error and records none: it may run again in another way.
+    pub(super) first_error_only: bool,
+    /// The check runs only for the errors besides moves out of borrowed values.
+    pub(super) hide_borrowed_moves: bool,
+    /// The names of items whose declaration is wrong. What mentions one is not reported.
+    pub(super) broken_names: HashSet<String>,
+    pub(super) broken_structs: HashSet<usize>,
+    pub(super) broken_enums: HashSet<usize>,
+    /// The bodies with errors, by module and start.
+    pub(super) failed_bodies: HashSet<(usize, usize)>,
 
     pub(super) type_defs: HashMap<(usize, String), (bool, &'a TypeDef)>,
     pub(super) type_is_repr_c: HashSet<(usize, String)>,
@@ -262,6 +277,13 @@ impl<'a> MonoContext<'a> {
     pub(super) fn new() -> Self {
         Self {
             mod_scopes: Vec::new(),
+            errors: Vec::new(),
+            first_error_only: false,
+            hide_borrowed_moves: false,
+            broken_names: HashSet::new(),
+            broken_structs: HashSet::new(),
+            broken_enums: HashSet::new(),
+            failed_bodies: HashSet::new(),
             type_defs: HashMap::new(),
             type_is_repr_c: HashSet::new(),
             type_is_soa: HashSet::new(),
@@ -775,13 +797,18 @@ impl<'a> MonoContext<'a> {
     ) -> Result<usize, SemaError> {
         let key = (mod_id, name.to_string(), type_args.clone());
         if let Some(&id) = self.struct_insts.get(&key) {
-            return Ok(id);
+            return if self.broken_structs.contains(&id) { Err(reported()) } else { Ok(id) };
         }
         self.open_types += 1;
         let id = self.declare_struct(mod_id, name, type_args, span);
         self.open_types -= 1;
-        self.finish_marker_checks()?;
-        id
+        let id = self.finish_marker_checks().and(id);
+        if id.is_err()
+            && let Some(&id) = self.struct_insts.get(&key)
+        {
+            self.broken_structs.insert(id);
+        }
+        self.at_declaration(mod_id, span, id)
     }
 
     fn declare_struct(
@@ -906,13 +933,18 @@ impl<'a> MonoContext<'a> {
     ) -> Result<usize, SemaError> {
         let key = (mod_id, name.to_string(), type_args.clone());
         if let Some(&id) = self.enum_insts.get(&key) {
-            return Ok(id);
+            return if self.broken_enums.contains(&id) { Err(reported()) } else { Ok(id) };
         }
         self.open_types += 1;
         let id = self.declare_enum(mod_id, name, type_args, span);
         self.open_types -= 1;
-        self.finish_marker_checks()?;
-        id
+        let id = self.finish_marker_checks().and(id);
+        if id.is_err()
+            && let Some(&id) = self.enum_insts.get(&key)
+        {
+            self.broken_enums.insert(id);
+        }
+        self.at_declaration(mod_id, span, id)
     }
 
     fn declare_enum(
@@ -983,6 +1015,17 @@ impl<'a> MonoContext<'a> {
     }
 
     pub(super) fn instantiate_fn(
+        &mut self,
+        mod_id: usize,
+        name: &str,
+        type_args: Vec<Ty>,
+        span: Span,
+    ) -> Result<usize, SemaError> {
+        let found = self.instantiate_fn_here(mod_id, name, type_args, span);
+        self.at_declaration(mod_id, span, found)
+    }
+
+    fn instantiate_fn_here(
         &mut self,
         mod_id: usize,
         name: &str,
@@ -1276,6 +1319,18 @@ impl<'a> MonoContext<'a> {
         comptime_param_vals: Vec<(String, crate::comptime::ComptimeVal)>,
         span: Span,
     ) -> Result<usize, SemaError> {
+        let found = self.instantiate_fn_with_comptime_here(mod_id, name, type_args, comptime_param_vals, span);
+        self.at_declaration(mod_id, span, found)
+    }
+
+    fn instantiate_fn_with_comptime_here(
+        &mut self,
+        mod_id: usize,
+        name: &str,
+        type_args: Vec<Ty>,
+        comptime_param_vals: Vec<(String, crate::comptime::ComptimeVal)>,
+        span: Span,
+    ) -> Result<usize, SemaError> {
         let mut key_args = type_args.clone();
         for (_, v) in &comptime_param_vals {
             key_args.push(Ty::Comptime(Box::new(v.clone())));
@@ -1505,11 +1560,15 @@ impl<'a> MonoContext<'a> {
 
         let mut params = Vec::with_capacity(m.def.params.len());
         for p in &m.def.params {
-            let ty = self.resolve_type(impl_mod, &p.ty, &subst)?;
+            let ty = self.resolve_type(impl_mod, &p.ty, &subst);
+            let ty = self.at_declaration(impl_mod, span, ty)?;
             params.push((p.conv, ty));
         }
         let ret_ty = match &m.def.ret_ty {
-            Some(t) => self.resolve_ret_type(impl_mod, t, &subst)?,
+            Some(t) => {
+                let ty = self.resolve_ret_type(impl_mod, t, &subst);
+                self.at_declaration(impl_mod, span, ty)?
+            }
             None => Ty::Unit,
         };
         if impl_mod != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {

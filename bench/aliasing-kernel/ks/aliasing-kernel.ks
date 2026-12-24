@@ -90,7 +90,7 @@ fn main() {
     }
 
     par for (g, slot) in results.chunks_mut(1usize) {
-        let seed = 0x9E3779B97F4A7C15u64.bit_xor(g.to_u64() * 0x517CC1B727220A95u64)
+        let seed = 0x9E3779B97F4A7C15u64.bit_xor(g.to_u64().wrapping_mul(0x517CC1B727220A95u64))
         slot[0usize] = run_graph(seed, num_nodes, num_edges, iters)
     }
 

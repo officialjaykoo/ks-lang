@@ -11,50 +11,53 @@ use crate::check::{err, SemaError};
 const SUPPORTED_DERIVES: &[&str] = &["Eq", "Ord", "Hash", "Show", "Debug", "Copyable"];
 
 /// Expands all `@derive(...)` attributes in a module into appended `ItemKind::Impl` items.
-pub fn expand_derives(module: &Module) -> Result<Module, SemaError> {
+pub fn expand_derives(module: &Module) -> (Module, Vec<(usize, SemaError)>) {
     let mut out_items = module.items.clone();
     let mut generated: Vec<Item> = Vec::new();
-
-    for item in &module.items {
-        for attr in &item.attrs {
-            if attr.name != "derive" {
-                continue;
-            }
-            if attr.args.is_empty() {
-                return Err(err(
-                    "`@derive` requires at least one trait name (e.g. `@derive(Eq, Debug)`)",
-                    attr.span,
-                ));
-            }
-            for trait_name in &attr.args {
-                if !SUPPORTED_DERIVES.contains(&trait_name.as_str()) {
-                    return Err(err(
-                        format!(
-                            "unknown `@derive` trait `{trait_name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`)"
-                        ),
-                        attr.span,
-                    ));
-                }
-                match &item.kind {
-                    ItemKind::Type(tdef) => {
-                        generated.push(derive_for_struct(tdef, trait_name, attr.span));
-                    }
-                    ItemKind::Enum(edef) => {
-                        generated.push(derive_for_enum(edef, trait_name, attr.span));
-                    }
-                    _ => {
-                        return Err(err(
-                            "`@derive` is only supported on `type` structs and `enum` definitions",
-                            attr.span,
-                        ));
-                    }
-                }
+    let mut errors = Vec::new();
+    for (i, item) in module.items.iter().enumerate() {
+        for attr in item.attrs.iter().filter(|a| a.name == "derive") {
+            if let Err(e) = expand_derive(item, attr, &mut generated) {
+                errors.push((i, e));
             }
         }
     }
-
     out_items.extend(generated);
-    Ok(Module { items: out_items })
+    (Module { items: out_items }, errors)
+}
+
+fn expand_derive(item: &Item, attr: &Attr, generated: &mut Vec<Item>) -> Result<(), SemaError> {
+    if attr.args.is_empty() {
+        return Err(err(
+            "`@derive` requires at least one trait name (e.g. `@derive(Eq, Debug)`)",
+            attr.span,
+        ));
+    }
+    for trait_name in &attr.args {
+        if !SUPPORTED_DERIVES.contains(&trait_name.as_str()) {
+            return Err(err(
+                format!(
+                    "unknown `@derive` trait `{trait_name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`)"
+                ),
+                attr.span,
+            ));
+        }
+        match &item.kind {
+            ItemKind::Type(tdef) => {
+                generated.push(derive_for_struct(tdef, trait_name, attr.span));
+            }
+            ItemKind::Enum(edef) => {
+                generated.push(derive_for_enum(edef, trait_name, attr.span));
+            }
+            _ => {
+                return Err(err(
+                    "`@derive` is only supported on `type` structs and `enum` definitions",
+                    attr.span,
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

@@ -121,23 +121,31 @@ pub(super) fn check_generic_bodies<'a>(
     mono: &mut MonoContext<'a>,
     modules: &'a [SourceModule],
     stubs: &'a OnceCell<Stubs>,
-) -> Result<(), ModuleError> {
+) -> Vec<ModuleError> {
     let functions = mono.functions.len();
     let sizes = (mono.structs.len(), mono.enums.len(), mono.closures.len(), mono.extern_fns.len());
     let (multiversion, uses_par_pool) = (mono.multiversion_fns.len(), mono.uses_par_pool);
     let mut builder = Builder { mono, stubs: Stubs::default() };
+    let mut errors = Vec::new();
     for (idx, sm) in modules.iter().enumerate() {
-        builder.collect(idx + 1, &sm.ast).map_err(|e| in_module(idx + 1, e))?;
+        builder.collect(idx + 1, &sm.ast, &mut errors);
     }
     let found = builder.stubs;
     if found.bodies.is_empty() {
-        return Ok(());
+        return errors;
     }
     let stubs = stubs.get_or_init(|| found);
 
-    declare(mono, stubs)?;
-    for body in &stubs.bodies {
-        check_body(mono, modules, body)?;
+    match declare(mono, stubs) {
+        Ok(()) => {
+            // Those of the functions in use are for the caller.
+            let known = std::mem::take(&mut mono.errors);
+            for body in &stubs.bodies {
+                errors.extend(check_body(mono, modules, body));
+            }
+            mono.errors = known;
+        }
+        Err(e) => errors.push(e),
     }
     mono.functions.truncate(functions);
     mono.structs.truncate(sizes.0);
@@ -153,7 +161,7 @@ pub(super) fn check_generic_bodies<'a>(
     mono.len_fns.retain(|id, _| *id < functions);
     mono.len_effects.retain(|id, _| *id < functions);
     mono.bit_ops.retain(|id, _| *id < functions);
-    Ok(())
+    errors
 }
 
 fn in_module(mod_id: usize, e: SemaError) -> ModuleError {
@@ -168,16 +176,16 @@ fn in_module(mod_id: usize, e: SemaError) -> ModuleError {
 }
 
 impl Builder<'_, '_> {
-    fn collect(&mut self, mod_id: usize, module: &Module) -> Result<(), SemaError> {
+    fn collect(&mut self, mod_id: usize, module: &Module, errors: &mut Vec<ModuleError>) {
         for (item, it) in module.items.iter().enumerate() {
-            match &it.kind {
-                ItemKind::Fn(f) => self.collect_fn(mod_id, f)?,
-                ItemKind::Impl(imp) => self.collect_impl(mod_id, item, imp)?,
-                ItemKind::Trait(t) if t.generics.is_empty() => self.collect_trait(mod_id, t)?,
-                _ => {}
-            }
+            let collected = match &it.kind {
+                ItemKind::Fn(f) => self.collect_fn(mod_id, f),
+                ItemKind::Impl(imp) => self.collect_impl(mod_id, item, imp),
+                ItemKind::Trait(t) if t.generics.is_empty() => self.collect_trait(mod_id, t),
+                _ => Ok(()),
+            };
+            errors.extend(collected.err().filter(|e| !e.is_reported()).map(|e| in_module(mod_id, e)));
         }
-        Ok(())
     }
 
     fn collect_fn(&mut self, mod_id: usize, f: &FnDef) -> Result<(), SemaError> {
@@ -538,22 +546,21 @@ fn declare<'a>(mono: &mut MonoContext<'a>, stubs: &'a Stubs) -> Result<(), Modul
     Ok(())
 }
 
-fn check_body<'a>(
-    mono: &mut MonoContext<'a>,
-    modules: &'a [SourceModule],
-    body: &GenericBody,
-) -> Result<(), ModuleError> {
+/// The errors in `body`. None if it has one from a use already.
+fn check_body<'a>(mono: &mut MonoContext<'a>, modules: &'a [SourceModule], body: &GenericBody) -> Vec<ModuleError> {
     let mut first = None;
     for kind in &body.tries {
-        match try_body(mono, modules, body, kind) {
-            Ok(()) => return Ok(()),
-            Err(e) => first = first.or(Some(e)),
-        }
+        let errors = try_body(mono, modules, body, kind);
         mono.worklist.clear();
+        if errors.is_empty() {
+            return errors;
+        }
+        first.get_or_insert(errors);
     }
-    let Some(mut e) = first else {
-        return Ok(());
-    };
+    first.into_iter().flatten().map(|e| for_any_type(e, body)).collect()
+}
+
+fn for_any_type(mut e: ModuleError, body: &GenericBody) -> ModuleError {
     e.message = without_numbers(&e.message);
     if e.mod_idx.is_none() {
         // The place in std says nothing to a user.
@@ -573,25 +580,36 @@ fn check_body<'a>(
             "a generic function may use only what its bounds promise, whatever types it is used with; here {bounds}{advice}"
         ));
     }
-    Err(e)
+    e
 }
 
-fn try_body<'a>(
-    mono: &mut MonoContext<'a>,
-    modules: &'a [SourceModule],
-    body: &GenericBody,
-    kind: &BodyKind,
-) -> Result<(), ModuleError> {
+/// The errors with these stand-ins: all in the body itself, or the first one elsewhere.
+fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &'a [SourceModule], body: &GenericBody, kind: &BodyKind) -> Vec<ModuleError> {
+    mono.errors.clear();
     if let Err(e) = mono.queue_body(modules, body, kind) {
-        let e = in_module(body.mod_id, e);
-        return if depends_on_values(&e) { Ok(()) } else { Err(e) };
+        mono.record(body.mod_id, e);
     }
-    while let Err(e) = super::comptime_eval::drain_worklist(mono) {
-        if !depends_on_values(&e) {
-            return Err(e);
-        }
+    let Some(span) = mono.worklist.back().map(|t| t.body.block().span) else {
+        mono.errors.retain(|e| !depends_on_values(e));
+        mono.errors.truncate(1);
+        return std::mem::take(&mut mono.errors);
+    };
+    if mono.failed_bodies.contains(&(body.mod_id, span.start)) {
+        return Vec::new();
     }
-    Ok(())
+    let _ = super::comptime_eval::drain_worklist(mono);
+    let failed = (body.mod_id, span.start);
+    // The next try, and a later body, start without what this one found.
+    mono.failed_bodies.remove(&failed);
+    let mut errors = std::mem::take(&mut mono.errors);
+    errors.retain(|e| !depends_on_values(e));
+    let is_inside = |e: &ModuleError| e.mod_idx == body.mod_id.checked_sub(1) && span.start <= e.span.start && e.span.end <= span.end;
+    if errors.iter().any(is_inside) {
+        errors.retain(is_inside);
+    } else {
+        errors.truncate(1);
+    }
+    errors
 }
 
 /// `T` for each `T#12` in `message`.

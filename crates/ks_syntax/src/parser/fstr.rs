@@ -162,7 +162,7 @@ fn parse_embedded_expr(src: &str, at: impl Fn(Span) -> Span) -> Result<Expr, Par
     for t in &mut tokens {
         t.span = at(t.span);
     }
-    let mut parser = Parser { tokens, pos: 0 };
+    let mut parser = Parser::for_expr(tokens);
     let expr = parser.parse_expr().map_err(|e| ParseError {
         code: "E0027",
         message: format!("invalid expression in f-string placeholder: {}", e.message),

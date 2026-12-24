@@ -4,10 +4,10 @@
 // Single-threaded mode: run with KS_THREADS=1 (matches RAYON_NUM_THREADS=1).
 
 fn splitmix64(inout state: u64) -> u64 {
-    state = state + 0x9E3779B97F4A7C15u64
+    state = state.wrapping_add(0x9E3779B97F4A7C15u64)
     var z = state
-    z = z.bit_xor(z.shr(30u64)) * 0xBF58476D1CE4E5B9u64
-    z = z.bit_xor(z.shr(27u64)) * 0x94D049BB133111EBu64
+    z = z.bit_xor(z.shr(30u64)).wrapping_mul(0xBF58476D1CE4E5B9u64)
+    z = z.bit_xor(z.shr(27u64)).wrapping_mul(0x94D049BB133111EBu64)
     z.bit_xor(z.shr(31u64))
 }
 
@@ -65,7 +65,7 @@ fn main() {
                 assert(prev <= v)
                 prev = v
                 let gidx = (start + i).to_u64()
-                h = h + v * (gidx + 1u64)
+                h = h.wrapping_add(v.wrapping_mul(gidx.wrapping_add(1u64)))
             }
             non_empty[b] = true
             first_vals[b] = bucket[0usize]
@@ -87,7 +87,7 @@ fn main() {
                 assert(max_v <= first_vals[b])
             }
             max_v = last_vals[b]
-            checksum = checksum + hashes[b]
+            checksum = checksum.wrapping_add(hashes[b])
         }
     }
 

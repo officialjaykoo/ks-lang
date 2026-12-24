@@ -2,9 +2,9 @@
 // KS-Lang: `par for` parallel frontier + `List[AtomicI64]` (same direct layout as Rust-safe), zero unsafe.
 
 fn splitmix64(x_in: u64) -> u64 {
-    var x = x_in + 0x9E3779B97F4A7C15u64
-    x = x.bit_xor(x.shr(30u64)) * 0xBF58476D1CE4E5B9u64
-    x = x.bit_xor(x.shr(27u64)) * 0x94D049BB133111EBu64
+    var x = x_in.wrapping_add(0x9E3779B97F4A7C15u64)
+    x = x.bit_xor(x.shr(30u64)).wrapping_mul(0xBF58476D1CE4E5B9u64)
+    x = x.bit_xor(x.shr(27u64)).wrapping_mul(0x94D049BB133111EBu64)
     x.bit_xor(x.shr(31u64))
 }
 
@@ -39,10 +39,10 @@ fn main() {
     for u in 0usize..num_nodes {
         let start = offsets[u]
         let end = offsets[u + 1usize]
-        let base = u.to_u64() * 16u64 + 0x12345678u64
+        let base = u.to_u64().wrapping_mul(16u64).wrapping_add(0x12345678u64)
         let deg = end - start
         for k in 0usize..deg {
-            let h = splitmix64(base + k.to_u64())
+            let h = splitmix64(base.wrapping_add(k.to_u64()))
             let v = (h.to_usize() % num_nodes).wrapping_to_u32()
             edges.push(v)
         }
@@ -149,7 +149,7 @@ fn main() {
             if d >= 0 {
                 total_visited += 1
                 total_dist_sum += d
-                total_weighted = total_weighted + i.to_u64() * d.wrapping_to_u64()
+                total_weighted = total_weighted.wrapping_add(i.to_u64().wrapping_mul(d.wrapping_to_u64()))
             }
             i += 1usize
         }

@@ -245,12 +245,13 @@ pub enum OverflowMode {
 }
 
 impl OverflowMode {
-    /// `--check-overflow` or `--check-overflow=all`.
+    /// `--check-overflow`, `--check-overflow=all` or `--check-overflow=off`.
     pub fn parse_flag(flag: &str) -> Result<Self, String> {
         match flag {
             "--check-overflow" => Ok(OverflowMode::Stop),
             "--check-overflow=all" => Ok(OverflowMode::StopInStd),
-            _ => Err(format!("unknown flag `{flag}`: there are `--check-overflow` and `--check-overflow=all`")),
+            "--check-overflow=off" => Ok(OverflowMode::Wrap),
+            _ => Err(format!("unknown flag `{flag}`: there is `--check-overflow`, with `=all` or `=off`")),
         }
     }
 }
