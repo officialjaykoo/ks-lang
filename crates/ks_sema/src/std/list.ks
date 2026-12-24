@@ -188,17 +188,7 @@ impl[T] List[T] {
     }
 
     pub fn reverse(inout self) {
-        let n = self.len()
-        if n <= 1usize {
-            return
-        }
-        var lo: usize = 0usize
-        var hi = n - 1usize
-        while lo < hi {
-            self.swap(lo, hi)
-            lo += 1usize
-            hi -= 1usize
-        }
+        __reverse[T](self.ptr, self.len)
     }
 }
 

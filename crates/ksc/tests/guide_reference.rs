@@ -37,6 +37,10 @@ fn bracketed(s: &str) -> (&str, &str) {
 /// Where a `T` can have any type, `impl[T]` says nothing. `impl[T: Ord]` does. What the keys of every `Map` and
 /// `Set` have to be is said once in the chapter.
 fn bounds(generics: &str) -> String {
+    // The trait that only `u8` has.
+    if generics == "[T: __Byte]" {
+        return "[T = u8] ".into();
+    }
     if generics.contains(':') && !generics.contains(": Hash + Eq") { format!("{generics} ") } else { String::new() }
 }
 

@@ -46,12 +46,16 @@ Slice[T], SliceMut[T]  // views of a list or array: to read, to write to
     iter(self) -> SliceIter[T]  // `for x in s` does the same
     as_ptr(self) -> *T  // for `unsafe` code
 Slice[T]
+    [T = u8] find_byte(self, b: u8) -> Option[usize]  // the index of the first `b`; 32 bytes at a time
     is Eq, Ord
 SliceMut[T]
     [T: Copy] copy_from_slice(self, other: Slice[T]) requires other.len() == self.len()  // copies all of `other` here; for a length from data, `assert` that they are equal
     as_slice(self) -> Slice[T]  // to read only
     swap(inout self, i: usize, j: usize) requires i < self.len() && j < self.len()  // swaps two elements; needs a `var`, as the sorts do
     split_at_mut(self, mid: usize) -> (SliceMut[T], SliceMut[T]) requires mid <= self.len()  // two parts to write to at once
+    reverse(self)  // the last element first; bytes 32 at a time
+    [T = u8] map_bytes(self, table: Array[u8, 256])  // `table[b]` in place of each byte `b`; from 256 bytes on 32 at a time, fastest if the table changes few of the blocks `16 * k..16 * k + 16`, as one for letters does
+    [T = u8] reverse_map_bytes(self, table: Array[u8, 256])  // `map_bytes` and `reverse` in one pass, faster than both
     iter_mut(inout self) -> SliceMutIter[T]  // gives `MutElem[T]`
     [T: Ord] sort(inout self)  // [A] all sorts as for `List`
     [T: Ord] sort_unstable(inout self)  // [A] as for `List`

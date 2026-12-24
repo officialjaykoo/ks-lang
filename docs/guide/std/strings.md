@@ -66,6 +66,9 @@ Bytes  // a growable list of bytes
     pop(inout self) -> Option[u8]  // takes the last one
     get(self, idx: usize) -> Option[u8]  // `None` out of range
     set(inout self, idx: usize, b: u8) requires idx < self.len()  // changes a byte
+    reverse(inout self)  // the last byte first
+    map_bytes(inout self, table: Array[u8, 256])  // `table[b]` in place of each byte `b`
+    reverse_map_bytes(inout self, table: Array[u8, 256])  // both in one pass
     clear(inout self)  // empties it, keeps the memory
     as_slice(self) -> Slice[u8]  // a view
     as_slice_mut(inout self) -> SliceMut[u8]  // a view to write to

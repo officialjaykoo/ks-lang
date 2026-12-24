@@ -95,24 +95,6 @@ fn __io_stdin_read(to: *u8, room: usize) -> Result[usize, IoError] {
     }
 }
 
-/// The index of the first `b` from `from` on, or `len` if there is none.
-fn __io_find_byte(p: *u8, from: usize, len: usize, b: u8) -> usize {
-    let s = __slice_from_raw[u8](p, len)
-    let wanted = Simd[u8, 32].splat(b)
-    var i = from
-    while i + 32usize <= len {
-        let hits = (Simd[u8, 32].load(s, i) == wanted).to_bitmask()
-        if hits != 0u64 {
-            return i + hits.trailing_zeros().to_usize()
-        }
-        i += 32usize
-    }
-    while i < len && __ptr_read[u8](p, i) != b {
-        i += 1usize
-    }
-    i
-}
-
 /// Puts the next line in `line`, without its end, which is a line feed or a carriage return and a
 /// line feed. `false` if the input was at its end already.
 fn __io_read_line(inout line: List[u8]) -> Result[bool, IoError] {
@@ -137,7 +119,7 @@ fn __io_read_line(inout line: List[u8]) -> Result[bool, IoError] {
                 break
             }
         }
-        let end = __io_find_byte(bytes, pos, len, 10u8)
+        let end = __bytes_find(bytes, pos, len, 10u8)
         line.extend_from_slice(__slice_from_raw[u8](__ptr_offset[u8](bytes, pos), end - pos))
         if end < len {
             pos = end + 1usize
