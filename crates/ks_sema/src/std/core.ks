@@ -292,11 +292,6 @@ fn __collect_args() -> List[String] {
     out
 }
 
-// Takes over the buffer the read intrinsics allocate. `cap` is the size they allocated.
-fn __take_io_buf(raw: Str, cap: usize) -> List[u8] {
-    List[u8](ptr: __str_raw_ptr(raw), len: __str_len(raw), cap: cap)
-}
-
 extern "C" fn fflush(file: *u8) -> i32
 
 pub type BlockingIo {
@@ -337,25 +332,15 @@ impl Io for BlockingIo {
     }
 
     fn write_file(self, path: Str, content: Str) -> Result[(), IoError] {
-        if __io_write_file(path, content) {
-            Ok(())
-        } else {
-            Err(IoError.Failed)
-        }
+        __io_write_file(path, content.as_bytes())
     }
 
     fn read_file(self, path: Str) -> Result[String, IoError] {
-        match __io_read_file(path) {
-            Ok(raw) => __io_string(__take_io_buf(raw, __str_len(raw) + 1usize)),
-            Err(e) => Err(e),
-        }
+        __io_string(__io_read_file(path)?)
     }
 
     fn read_line(self) -> Result[String, IoError] {
-        match __io_read_line() {
-            Ok(raw) => __io_string(__take_io_buf(raw, 4096usize)),
-            Err(e) => Err(e),
-        }
+        __io_string(__io_read_line()?)
     }
 
     fn args(self) -> List[String] {
@@ -363,19 +348,11 @@ impl Io for BlockingIo {
     }
 
     fn write_file_bytes(self, path: Str, data: Slice[u8]) -> Result[(), IoError] {
-        let raw = __str_from_parts(__slice_ptr[u8](data), data.len())
-        if __io_write_file(path, raw) {
-            Ok(())
-        } else {
-            Err(IoError.Failed)
-        }
+        __io_write_file(path, data)
     }
 
     fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError] {
-        match __io_read_file(path) {
-            Ok(raw) => Ok(Bytes(data: __take_io_buf(raw, __str_len(raw) + 1usize))),
-            Err(e) => Err(e),
-        }
+        Ok(Bytes(data: __io_read_file(path)?))
     }
 
     fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { __net_listen(addr, backlog) }

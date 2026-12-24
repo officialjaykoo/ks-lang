@@ -189,37 +189,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         vec![(ParamConv::Let, Ty::Str)],
                         Ty::Unit,
                     ),
-                    "__io_write_file" => (
-                        HirCallee::Builtin(Builtin::IoWriteFile),
-                        vec![(ParamConv::Let, Ty::Str), (ParamConv::Let, Ty::Str)],
-                        Ty::Bool,
-                    ),
-                    "__io_read_file" => {
-                        let io_err = self.mono.lang_enum(LangItem::IoError, Vec::new(), span)?;
-                        let res_ty = self.mono.lang_enum(
-                            LangItem::Result,
-                            vec![Ty::Str, Ty::Enum(io_err)],
-                            span,
-                        )?;
-                        (
-                            HirCallee::Builtin(Builtin::IoReadFile),
-                            vec![(ParamConv::Let, Ty::Str)],
-                            Ty::Enum(res_ty),
-                        )
-                    }
-                    "__io_read_line" => {
-                        let io_err = self.mono.lang_enum(LangItem::IoError, Vec::new(), span)?;
-                        let res_ty = self.mono.lang_enum(
-                            LangItem::Result,
-                            vec![Ty::Str, Ty::Enum(io_err)],
-                            span,
-                        )?;
-                        (
-                            HirCallee::Builtin(Builtin::IoReadLine),
-                            vec![],
-                            Ty::Enum(res_ty),
-                        )
-                    }
                     callee if is_prelude_intrinsic(callee) => {
                         self.resolve_prelude_intrinsic(callee, type_args, span)?
                     }

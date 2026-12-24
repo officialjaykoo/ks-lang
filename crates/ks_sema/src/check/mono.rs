@@ -1721,7 +1721,7 @@ enum RuntimeExternSig {
     },
 }
 
-/// Returns the LLVM C ABI signature of symbols declared internally by `ks_codegen`.
+/// Returns the LLVM C ABI signature of symbols that `ks_codegen` or std declares.
 fn runtime_extern_sig(name: &str) -> Option<RuntimeExternSig> {
     use CAbiTy::*;
     use RuntimeExternSig::*;
@@ -1742,17 +1742,13 @@ fn runtime_extern_sig(name: &str) -> Option<RuntimeExternSig> {
             ret: I64,
             desc: "fread(*u8, usize, usize, *u8) -> usize",
         },
-        "fseek" => Fixed {
-            params: &[Ptr, I64, I32],
-            ret: I32,
-            desc: "fseek(*u8, i64, i32) -> i32",
-        },
-        "ftell" => Fixed { params: &[Ptr], ret: I64, desc: "ftell(*u8) -> i64" },
+        "ferror" => Fixed { params: &[Ptr], ret: I32, desc: "ferror(*u8) -> i32" },
         "fclose" => Fixed { params: &[Ptr], ret: I32, desc: "fclose(*u8) -> i32" },
         "fflush" => Fixed { params: &[Ptr], ret: I32, desc: "fflush(*u8) -> i32" },
         "malloc" => Fixed { params: &[I64], ret: Ptr, desc: "malloc(usize) -> *u8" },
         "realloc" => Fixed { params: &[Ptr, I64], ret: Ptr, desc: "realloc(*u8, usize) -> *u8" },
         "free" => Fixed { params: &[Ptr], ret: Void, desc: "free(*u8) -> ()" },
+        #[cfg(not(windows))]
         "getchar" => Fixed { params: &[], ret: I32, desc: "getchar() -> i32" },
         #[cfg(windows)]
         "_write" => Fixed { params: &[I32, Ptr, I32], ret: I32, desc: "_write(i32, *u8, i32) -> i32" },

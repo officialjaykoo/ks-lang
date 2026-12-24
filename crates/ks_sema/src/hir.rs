@@ -818,9 +818,6 @@ pub enum Builtin {
     ColdPath,
     IoPrint,
     IoPrintln,
-    IoWriteFile,
-    IoReadFile,
-    IoReadLine,
     // Prelude-only raw memory & allocator intrinsics (Stage 2 M1)
     MemAlloc(Ty),
     MemRealloc(Ty),

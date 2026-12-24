@@ -59,24 +59,6 @@ pub fn build_module<'ctx>(
         None,
     );
     let strlen = module.add_function("strlen", i64_t.fn_type(&[ptr_t.into()], false), None);
-    let fopen = module.add_function("fopen", ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false), None);
-    let fwrite = module.add_function(
-        "fwrite",
-        i64_t.fn_type(&[ptr_t.into(), i64_t.into(), i64_t.into(), ptr_t.into()], false),
-        None,
-    );
-    let fread = module.add_function(
-        "fread",
-        i64_t.fn_type(&[ptr_t.into(), i64_t.into(), i64_t.into(), ptr_t.into()], false),
-        None,
-    );
-    let fseek = module.add_function(
-        "fseek",
-        i32_t.fn_type(&[ptr_t.into(), i64_t.into(), i32_t.into()], false),
-        None,
-    );
-    let ftell = module.add_function("ftell", i64_t.fn_type(&[ptr_t.into()], false), None);
-    let fclose = module.add_function("fclose", i32_t.fn_type(&[ptr_t.into()], false), None);
     let fflush = module.add_function("fflush", i32_t.fn_type(&[ptr_t.into()], false), None);
     let malloc = module.add_function("malloc", ptr_t.fn_type(&[i64_t.into()], false), None);
     let realloc = module.add_function(
@@ -85,7 +67,6 @@ pub fn build_module<'ctx>(
         None,
     );
     let free = module.add_function("free", ctx.void_type().fn_type(&[ptr_t.into()], false), None);
-    let getchar = module.add_function("getchar", i32_t.fn_type(&[], false), None);
     let llvm_sqrt_f64 =
         module.add_function("llvm.sqrt.f64", f64_t.fn_type(&[f64_t.into()], false), None);
     let llvm_cttz_i32 = module.add_function(
@@ -292,19 +273,11 @@ pub fn build_module<'ctx>(
         printf,
         snprintf,
         strlen,
-        fopen,
-        fwrite,
-        fread,
-        fseek,
-        ftell,
-        fclose,
         flush_before_trap,
-        malloc,
         free,
         alloc_fns,
         sync_fns,
         pool_fns,
-        getchar,
         llvm_sqrt_f64,
         llvm_cttz_i32,
         llvm_trap,
@@ -442,19 +415,11 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) printf: FunctionValue<'ctx>,
     pub(super) snprintf: FunctionValue<'ctx>,
     pub(super) strlen: FunctionValue<'ctx>,
-    pub(super) fopen: FunctionValue<'ctx>,
-    pub(super) fwrite: FunctionValue<'ctx>,
-    pub(super) fread: FunctionValue<'ctx>,
-    pub(super) fseek: FunctionValue<'ctx>,
-    pub(super) ftell: FunctionValue<'ctx>,
-    pub(super) fclose: FunctionValue<'ctx>,
     pub(super) flush_before_trap: FunctionValue<'ctx>,
-    pub(super) malloc: FunctionValue<'ctx>,
     pub(super) free: FunctionValue<'ctx>,
     pub(super) alloc_fns: AllocFns<'ctx>,
     pub(super) sync_fns: SyncFns<'ctx>,
     pub(super) pool_fns: PoolFns<'ctx>,
-    pub(super) getchar: FunctionValue<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
     pub(super) llvm_cttz_i32: FunctionValue<'ctx>,
     pub(super) llvm_trap: FunctionValue<'ctx>,

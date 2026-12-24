@@ -537,13 +537,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         }
                     }
                     let bargs: super::BuiltinArgs<'_, 'ctx> = &eval_args;
-                    let ret_ty = destination.map(|d| d.ty.clone()).unwrap_or(Ty::Unit);
-                    let res = match other {
-                        Builtin::IoWriteFile => self.lower_io_write_file(bargs)?,
-                        Builtin::IoReadFile => self.lower_io_read_file(bargs, &ret_ty)?,
-                        Builtin::IoReadLine => self.lower_io_read_line(&ret_ty)?,
-                        _ => self.lower_stage2_builtin(other, bargs)?,
-                    };
+                    let res = self.lower_stage2_builtin(other, bargs)?;
                     if let (Some(dst), Some(val)) = (destination, res) {
                         let ptr = self.mir_place_ptr(
                             dst,
