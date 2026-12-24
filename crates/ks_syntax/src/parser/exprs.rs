@@ -347,6 +347,17 @@ impl Parser<'_> {
         self.expect(TokenKind::For, "`for`")?;
         let mut width: Option<usize> = None;
         if self.eat(&TokenKind::LParen) {
+            if let TokenKind::IntLit(n, _) = self.peek().kind {
+                let span = self.peek().span;
+                let at = Span { start: span.start, end: span.start };
+                return Err(ParseError {
+                    code: "E0002",
+                    message: "the width of `vector for` is given by name".into(),
+                    hint: Some(format!("write `vector for(width: {n})`; valid widths are 2, 4, 8, or 16")),
+                    span,
+                    fixes: vec![crate::diag::Fix::single("add `width: `", crate::diag::Applicability::MachineApplicable, at, "width: ")],
+                });
+            }
             let (opt_name, opt_span) = self.expect_ident()?;
             if opt_name != "width" {
                 return Err(ParseError {
@@ -515,6 +526,7 @@ impl Parser<'_> {
             end = e.span;
             Some(Box::new(e))
         } else {
+            self.if_end = end.end;
             None
         };
         Ok(Expr {
@@ -1158,6 +1170,20 @@ impl Parser<'_> {
                 span: tok.span,
                 fixes: Vec::new(),
             }),
+            TokenKind::Else => {
+                let between = self.src.get(self.if_end..tok.span.start).filter(|t| t.trim().is_empty());
+                let fix = between.map(|_| {
+                    let gap = Span { start: self.if_end, end: tok.span.start };
+                    crate::diag::Fix::single("put `else` behind the `}`", crate::diag::Applicability::MachineApplicable, gap, " ")
+                });
+                Err(ParseError {
+                    code: "E0002",
+                    message: "`else` without an `if` before it".into(),
+                    hint: Some("`else` must follow the closing brace of its `if` on the same line: `} else {`".into()),
+                    span: tok.span,
+                    fixes: fix.into_iter().collect(),
+                })
+            }
             _ => Err(ParseError {
                 code: "E0002",
                 message: format!("expected expression, found `{:?}`", tok.kind),

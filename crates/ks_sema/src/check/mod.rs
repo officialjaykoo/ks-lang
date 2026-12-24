@@ -24,6 +24,7 @@ mod requires;
 mod soa;
 mod same;
 mod silent;
+mod similar;
 mod stmts;
 mod traits;
 mod vec_for;

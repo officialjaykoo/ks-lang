@@ -4,7 +4,7 @@ use crate::hir::*;
 
 use crate::check::mono::MonoContext;
 use crate::check::moves::place_root_local;
-use crate::check::{err, FnChecker, SemaError};
+use crate::check::{err, similar, FnChecker, SemaError};
 
 /// Validates a `Simd[T, N]` or `Mask[T, N]` element type and lane count.
 pub(in crate::check) fn validate_simd_params(
@@ -263,14 +263,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 })
             }
-            _ => Err(err(
-                format!(
-                    "no associated function `{method}` on `Simd[{}, {}]`",
-                    elem.display(&self.mono.structs, &self.mono.enums),
-                    len
-                ),
-                span,
-            )),
+            _ => {
+                let on = format!("Simd[{}, {len}]", self.show(&elem));
+                let mut e = err(format!("no associated function `{method}` on `{on}`"), span);
+                e.hint = Some(similar::hint(method, &on, similar::SIMD_FUNCTIONS));
+                Err(e)
+            }
         }
     }
 
@@ -613,13 +611,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 })
             }
-            _ => Err(err(
-                format!(
-                    "no method `{method}` on `{}`",
-                    vec_ty.display(&self.mono.structs, &self.mono.enums)
-                ),
-                span,
-            )),
+            _ => {
+                let on = self.show(&vec_ty);
+                let mut e = err(format!("no method `{method}` on `{on}`"), span);
+                e.hint = Some(similar::hint(method, &on, similar::SIMD_METHODS));
+                Err(e)
+            }
         }
     }
 
@@ -708,13 +705,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 })
             }
-            _ => Err(err(
-                format!(
-                    "no method `{method}` on `{}`",
-                    mask_ty.display(&self.mono.structs, &self.mono.enums)
-                ),
-                span,
-            )),
+            _ => {
+                let on = self.show(&mask_ty);
+                let mut e = err(format!("no method `{method}` on `{on}`"), span);
+                e.hint = Some(similar::hint(method, &on, similar::MASK_METHODS));
+                Err(e)
+            }
         }
     }
 

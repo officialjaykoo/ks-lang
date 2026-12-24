@@ -1,5 +1,6 @@
 mod handles;
 mod iter_dispatch;
+pub(super) use iter_dispatch::ITER_METHODS;
 mod ptr;
 pub(super) mod simd;
 mod soa;
@@ -282,7 +283,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let (fn_mod, fn_name) = self
             .mono
             .resolve_fn_target(self.mod_id, qualifier, callee, span)?
-            .ok_or_else(|| err(format!("undefined function `{callee}`"), span))?;
+            .ok_or_else(|| {
+                let mut e = err(format!("undefined function `{callee}`"), span);
+                e.hint = self.function_hint(callee).or(e.hint);
+                e
+            })?;
         self.check_not_program_start(fn_mod, &fn_name, span)?;
         let (_, _, def) = self.mono.fn_defs[&(fn_mod, fn_name.clone())];
         if def.is_unsafe && !self.in_unsafe {
@@ -670,14 +675,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     }
                     let mut val = self.check_expr(&arg.expr, Some(pty))?;
                     if &val.ty != pty {
-                        return Err(err(
-                            format!(
-                                "argument type mismatch: expected `{}`, found `{}`",
-                                pty.display(&self.mono.structs, &self.mono.enums),
-                                val.ty.display(&self.mono.structs, &self.mono.enums)
-                            ),
-                            arg.span,
-                        ));
+                        return Err(self.mismatch("argument type mismatch", pty, &val.ty, &arg.expr, arg.span));
                     }
                     if let HirExprKind::Place(ref place) = val.kind {
                         self.check_call_place_move(place, arg.span)?;
@@ -724,14 +722,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (ParamConv::Let, _) => {
                     let val = self.check_expr(&arg.expr, Some(pty))?;
                     if &val.ty != pty {
-                        return Err(err(
-                            format!(
-                                "argument type mismatch: expected `{}`, found `{}`",
-                                pty.display(&self.mono.structs, &self.mono.enums),
-                                val.ty.display(&self.mono.structs, &self.mono.enums)
-                            ),
-                            arg.span,
-                        ));
+                        return Err(self.mismatch("argument type mismatch", pty, &val.ty, &arg.expr, arg.span));
                     }
                     hir_args.push(HirArg::Value(val));
                 }
@@ -862,6 +853,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 );
             }
+            return Err(self.no_function_on(&tk, method, &[], span));
         }
 
         // 1b. `Box.new(closure)` or `Box[fn(..)].new(closure)` -> `Box[fn(..)]`
@@ -955,6 +947,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.try_check_assoc_fn(tmod, &tname_owned, type_args, method, args, expected, span)?
             {
                 return Ok(res);
+            }
+            let is_local = matches!(&base.kind, ExprKind::Ident(name) if self.lookup_local(name).is_some());
+            if !is_local && method != "drop" {
+                let variants: Vec<&str> = match self.mono.enum_defs.get(&(tmod, tname_owned.clone())) {
+                    Some((_, def)) => def.variants.iter().map(|v| v.name.as_str()).collect(),
+                    None => Vec::new(),
+                };
+                return Err(self.no_function_on(&TargetKey::Named(tmod, tname_owned), method, &variants, span));
             }
         }
 
@@ -1293,10 +1293,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Err(e);
         }
         let mut e = err(format!("unknown method `.{method}()`"), span);
+        e.hint = self.method_hint(&recv_ty, method).or(e.hint);
         if matches!(method, "get" | "set" | "read_with" | "with_mut")
             && let Ty::Struct(sid) = recv_ty
         {
-            e.hint = match self.mono.structs[sid].lang {
+            let of_guard = match self.mono.structs[sid].lang {
                 Some(LangItem::RwLockReadGuard) => {
                     Some("a read guard's value is the place `g.value()`".to_string())
                 }
@@ -1306,6 +1307,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ),
                 _ => None,
             };
+            e.hint = of_guard.or(e.hint);
         }
         Err(e)
     }

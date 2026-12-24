@@ -66,7 +66,7 @@ pub(crate) fn repeated_attr(name: &str, span: Span) -> Option<ParseError> {
 }
 
 /// Edits that turn `a` into `b`; swapping two neighbours is one edit.
-fn edit_distance(a: &str, b: &str) -> usize {
+pub fn edit_distance(a: &str, b: &str) -> usize {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let mut d = vec![vec![0; b.len() + 1]; a.len() + 1];
     for i in 0..=a.len() {

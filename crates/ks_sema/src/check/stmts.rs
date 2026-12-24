@@ -144,14 +144,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 if let Some(exp) = &expected
                     && &val.ty != exp
                 {
-                    return Err(err(
-                        format!(
-                            "type mismatch: expected `{}`, found `{}`",
-                            exp.display(&self.mono.structs, &self.mono.enums),
-                            val.ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        value.span,
-                    ));
+                    return Err(self.mismatch("type mismatch", exp, &val.ty, value, value.span));
                 }
                 let local_id = self.add_local(name.clone(), val.ty.clone(), *mutable, false);
                 self.note_address(local_id, &val);
@@ -186,14 +179,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 if let Some(exp) = &expected
                     && &val.ty != exp
                 {
-                    return Err(err(
-                        format!(
-                            "type mismatch: expected `{}`, found `{}`",
-                            exp.display(&self.mono.structs, &self.mono.enums),
-                            val.ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        value.span,
-                    ));
+                    return Err(self.mismatch("type mismatch", exp, &val.ty, value, value.span));
                 }
                 let Ty::Tuple(elem_tys) = val.ty.clone() else {
                     return Err(err(
@@ -1412,13 +1398,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.mono
                 .instantiate_trait_method(&iter_trait, &iter_ty, "next", Vec::new(), iter_expr.span)?
         else {
-            return Err(err(
-                format!(
-                    "type `{}` does not implement trait `Iter` (required by `for ... in`)",
-                    iter_ty.display(&self.mono.structs, &self.mono.enums)
-                ),
-                iter_expr.span,
-            ));
+            return Err(self.not_a_loop(iter_expr, &iter_ty));
         };
         let opt_ty = self.mono.fn_sigs[next_fid].ret_ty.clone();
         let Ty::Enum(opt_eid) = opt_ty else {

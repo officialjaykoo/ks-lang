@@ -12,6 +12,7 @@ mod lent_elements;
 mod messages;
 mod parallel;
 mod proofs;
+mod similar_names;
 mod values;
 
 use std::process::Command;

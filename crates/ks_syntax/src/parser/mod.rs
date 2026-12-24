@@ -31,7 +31,7 @@ pub fn parse_all(src: &str) -> (Module, Vec<ParseError>) {
         // Without its other quote, all text after some place is read the wrong way around.
         return (Module { items: Vec::new() }, vec![lex_error(src, quote)]);
     }
-    let mut parser = Parser { tokens, pos: 0, src, recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false };
+    let mut parser = Parser { tokens, pos: 0, src, recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX };
     let module = parser.parse_module();
     let mut errors = parser.errors;
     if !lex_errors.is_empty() {
@@ -72,12 +72,14 @@ pub(super) struct Parser<'a> {
     item_errors: usize,
     /// An item starts inside of a block: all blocks up to the item around them end here.
     unwinding: bool,
+    /// The end of the last `if` without `else`.
+    if_end: usize,
 }
 
 impl Parser<'_> {
     /// A parser for one expression, which stops at the first error.
     pub(super) fn for_expr(tokens: Vec<Token>) -> Self {
-        Parser { tokens, pos: 0, src: "", recovers: false, errors: Vec::new(), item_errors: 0, unwinding: false }
+        Parser { tokens, pos: 0, src: "", recovers: false, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX }
     }
 
     /// A state for [`Parser::go_back`].

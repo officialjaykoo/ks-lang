@@ -579,11 +579,14 @@ fn for_any_type(mut e: ModuleError, body: &GenericBody) -> ModuleError {
     }
     // These do not depend on the types.
     let is_silent = ("E0049"..="E0056").contains(&e.code);
-    if !body.bounds.is_empty() && !is_silent {
+    // `io: Io` makes a function generic too, but few errors in one are about that.
+    let is_generic = body.bounds.iter().any(|b| !b.trim_end_matches('`').ends_with(": Io"));
+    if is_generic && !is_silent {
         let bounds = body.bounds.join(", ");
         let advice = match (e.code, e.hint) {
             ("E0011", _) => "; write `T: Copy` if only values that own nothing are meant, or take a `move` parameter".to_string(),
             (code, Some(hint)) if hint.contains("SimdElem") || matches!(code, "E0009" | "E0042" | "E0043" | "E0044" | "E0045") => format!("; {hint}"),
+            ("E0004", Some(hint)) => format!("; {hint}"),
             _ => String::new(),
         };
         e.hint = Some(format!(

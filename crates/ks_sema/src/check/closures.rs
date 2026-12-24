@@ -823,14 +823,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 for (arg, pty) in args.iter().zip(params.iter()) {
                     let v = self.check_expr(&arg.expr, Some(pty))?;
                     if &v.ty != pty {
-                        return Err(err(
-                            format!(
-                                "argument type mismatch: expected `{}`, found `{}`",
-                                pty.display(&self.mono.structs, &self.mono.enums),
-                                v.ty.display(&self.mono.structs, &self.mono.enums)
-                            ),
-                            arg.span,
-                        ));
+                        return Err(self.mismatch("argument type mismatch", pty, &v.ty, &arg.expr, arg.span));
                     }
                     hir_args.push(v);
                 }

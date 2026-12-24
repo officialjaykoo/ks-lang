@@ -322,6 +322,22 @@ impl<'a> Names<'a> {
         })
     }
 
+    /// How the sum `by` can be 0, though something above 0 is added in it.
+    fn zero_sum(&self, by: &Operand) -> Option<String> {
+        let (BinOp::Add, a, b) = self.arithmetic(by)? else { return None };
+        let number = |op: &Operand| self.operand(op, 0).parse::<i128>().ok().filter(|n| *n > 0);
+        let (a, n) = number(b).map(|n| (a, n)).or_else(|| number(a).map(|n| (b, n)))?;
+        let a = self.operand(a, 0);
+        if a.contains(NO_NAME) {
+            return None;
+        }
+        Some(if by.ty().is_signed_int() {
+            format!("`{a} + {n}` is 0 if `{a}` is -{n}: `{a} >= 0` and an upper bound of `{a}` prove that it is not")
+        } else {
+            format!("`{a} + {n}` can wrap around to 0, if `{a}` is that large: an upper bound of `{a}`, like `assert({a} < 1000)`, proves that it does not")
+        })
+    }
+
     /// The local that `op` is a copy of.
     fn source(&self, op: &Operand) -> Option<LocalId> {
         let mut local = whole_local(op)?;
@@ -525,7 +541,7 @@ fn find(
         let goals: Vec<Option<Fact>> = goals.into_iter().map(Some).collect();
         let text = names.operand(by, 0);
         let text = if text.contains(' ') { format!("({text})") } else { text };
-        add(s.span, "divide", format!("{text} != 0"), note, names.known(&goals, state), None, None);
+        add(s.span, "divide", format!("{text} != 0"), note, names.known(&goals, state), names.zero_sum(by), None);
     });
 
     for s in body.blocks.iter().enumerate().filter(|(b, _)| facts.at_entry(*b).is_some()).flat_map(|(_, b)| &b.statements) {

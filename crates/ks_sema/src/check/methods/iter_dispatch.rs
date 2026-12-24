@@ -890,9 +890,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 }
 
 fn is_iter_method(method: &str) -> bool {
-    matches!(
-        method,
-        "map" | "filter" | "enumerate" | "zip" | "take" | "skip" | "chain" | "fold" | "sum" | "count" | "any"
-            | "all" | "find" | "collect"
-    )
+    ITER_METHODS.contains(&method)
 }
+
+/// What the compiler gives every `Iter`.
+pub(in crate::check) const ITER_METHODS: &[&str] = &[
+    "map", "filter", "enumerate", "zip", "take", "skip", "chain", "fold", "sum", "count", "any", "all", "find", "collect",
+];

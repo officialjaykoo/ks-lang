@@ -56,6 +56,8 @@ fn unproven_error(hir: &HirModule, u: &UnprovenAccess) -> ModuleError {
         _ => "",
     };
     let mut hint = match (u.note, u.known.as_slice()) {
+        // It says why, and what is known is only that the divisor is this sum.
+        (None, _) if u.kind == "divide" && u.rewrite.is_some() => String::new(),
         (Some(note), []) => format!("{note}. "),
         (None, []) => "nothing is known here about these numbers. ".into(),
         (note, known) => {
