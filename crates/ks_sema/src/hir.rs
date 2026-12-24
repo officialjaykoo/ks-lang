@@ -1240,6 +1240,8 @@ pub enum SimdOp {
     ReduceMax,
     Shuffle(Vec<usize>),
     TableLookup,
+    /// `pshufb`: 0 for an index with the highest bit set, and else its lowest 4 bits count.
+    TableLookupFast,
     MaskAny,
     MaskAll,
     MaskSelect,

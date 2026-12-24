@@ -326,6 +326,18 @@ fn look32(t: Slice[u8], x: Slice[u8]) -> List[u8] requires t.len() >= 32 && x.le
     for k in 0usize..8 { table.table_lookup_16(Simd[u8, 32].load(x, k * 32)).store(&out, checked k * 32) }
     out
 }
+fn fast16(t: Slice[u8], x: Slice[u8]) -> List[u8] requires t.len() >= 32 && x.len() >= 256 {
+    var out = List[u8].filled(256, 0u8)
+    let table = Simd[u8, 16].load(t, 0)
+    for k in 0usize..16 { table.table_lookup_16_fast(Simd[u8, 16].load(x, k * 16)).store(&out, checked k * 16) }
+    out
+}
+fn fast32(t: Slice[u8], x: Slice[u8]) -> List[u8] requires t.len() >= 32 && x.len() >= 256 {
+    var out = List[u8].filled(256, 0u8)
+    let table = Simd[u8, 32].load(t, 0)
+    for k in 0usize..8 { table.table_lookup_16_fast(Simd[u8, 32].load(x, k * 32)).store(&out, checked k * 32) }
+    out
+}
 fn main() {
     var t = List[u8].filled(32, 0u8)
     for i in 0..t.len() { t[i] = (i * 37 + 11).wrapping_to_u8() }
@@ -337,7 +349,12 @@ fn main() {
         assert(t.len() >= 32)
         let a = look16(t[..], x[..])
         let b = look32(t[..], x[..])
+        let c = fast16(t[..], x[..])
+        let d = fast32(t[..], x[..])
         for i in 0..x.len() {
+            let low = if x[i] < 128u8 { (x[i] % 16u8).to_usize() } else { 16usize }
+            assert(c[checked i] == expected(t[..], low, 0))
+            assert(d[checked i] == expected(t[..], low, i % 32))
             assert(a[checked i] == expected(t[..], x[i].to_usize(), 0))
             assert(b[checked i] == expected(t[..], x[i].to_usize(), i % 32))
         }

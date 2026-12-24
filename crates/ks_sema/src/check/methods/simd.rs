@@ -600,11 +600,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 })
             }
-            "table_lookup_16" => {
+            "table_lookup_16" | "table_lookup_16_fast" => {
                 if elem != Ty::U8 || (len != 16 && len != 32) {
                     return Err(err(
                         format!(
-                            "`Simd.table_lookup_16` is only supported on `Simd[u8, 16]` and `Simd[u8, 32]`, found `{}`",
+                            "`Simd.{method}` is only supported on `Simd[u8, 16]` and `Simd[u8, 32]`, found `{}`",
                             vec_ty.display(&self.mono.structs, &self.mono.enums)
                         ),
                         span,
@@ -613,17 +613,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 if args.len() != 1 {
                     return Err(err(
                         format!(
-                            "`Simd.table_lookup_16` expects 1 index vector argument, got {}",
+                            "`Simd.{method}` expects 1 index vector argument, got {}",
                             args.len()
                         ),
                         span,
                     ));
                 }
+                let op = if method == "table_lookup_16" { SimdOp::TableLookup } else { SimdOp::TableLookupFast };
                 let idx = self.check_expr(&args[0].expr, Some(&vec_ty))?;
                 if idx.ty != vec_ty {
                     return Err(err(
                         format!(
-                            "`Simd.table_lookup_16` expects `{}`, found `{}`",
+                            "`Simd.{method}` expects `{}`, found `{}`",
                             vec_ty.display(&self.mono.structs, &self.mono.enums),
                             idx.ty.display(&self.mono.structs, &self.mono.enums)
                         ),
@@ -632,7 +633,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 Ok(HirExpr {
                     kind: HirExprKind::SimdOp {
-                        op: SimdOp::TableLookup,
+                        op,
                         args: vec![recv, idx],
                     },
                     ty: vec_ty,

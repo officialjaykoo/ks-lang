@@ -29,6 +29,7 @@ built in: Simd[T, N]  // a vector of `N` numbers
     reduce_max(self) -> T  // the largest lane
     shuffle(self, i0: usize, i1: usize, ...) -> Simd[T, N]  // lane `k` is the old lane `ik`; `N` constants
     table_lookup_16(self, idx: Simd[u8, N]) -> Simd[u8, N]  // `u8` with 16 or 32 lanes; looks up in each 16 bytes, 0 for 16 and above
+    table_lookup_16_fast(self, idx: Simd[u8, N]) -> Simd[u8, N]  // the same for 0 to 15 and for 128 and above, but 16 to 127 count as their lowest 4 bits; one instruction. Take it if no index is from 16 to 127, and else `table_lookup_16`
 built in: Mask[T, N]  // a `bool` for each lane of a `Simd`
     any(self) -> bool  // at least one lane is true
     all(self) -> bool  // all are
@@ -59,5 +60,7 @@ fn test_simd() {
     }
     let table = Simd[u8, 16].splat(7u8)
     assert(table.table_lookup_16(Simd[u8, 16].splat(16u8)).reduce_max() == 0u8)
+    assert(table.table_lookup_16_fast(Simd[u8, 16].splat(16u8)).reduce_min() == 7u8)
+    assert(table.table_lookup_16_fast(Simd[u8, 16].splat(128u8)).reduce_max() == 0u8)
 }
 ```

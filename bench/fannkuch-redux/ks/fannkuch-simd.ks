@@ -135,10 +135,10 @@ fn fannkuchredux(n: usize) -> (i64, i64) {
                         rounds = rounds - minus_one
                         for i in 0usize..4usize {
                             idle[i] = idle[i] + (first[i] == zero).select(minus_one, zero)
-                            // Lanes behind `first` stay. For them `first - lane` is above 15, which looks up 0.
+                            // Lanes behind `first` stay. For them `first - lane` is above 240, which looks up 0.
                             let stay = (lane <= first[i]).select(zero, perm[i])
-                            let flipped = perm[i].table_lookup_16(first[i] - lane)
-                            first[i] = perm[i].table_lookup_16(first[i])
+                            let flipped = perm[i].table_lookup_16_fast(first[i] - lane)
+                            first[i] = perm[i].table_lookup_16_fast(first[i])
                             perm[i] = flipped | stay
                         }
                     }

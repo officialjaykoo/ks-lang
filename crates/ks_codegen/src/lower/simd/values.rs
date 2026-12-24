@@ -917,8 +917,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?
                     .into())
             }
-            SimdOp::TableLookup => {
+            SimdOp::TableLookup | SimdOp::TableLookupFast => {
                 // Per-16-byte-half lookup: for lane i, half = i & !15; if idx[i] < 16 -> tbl[half + idx[i]], else 0.
+                // The fast one is `pshufb`: if idx[i] < 128 -> tbl[half + (idx[i] & 15)], else 0.
+                let fast = matches!(op, SimdOp::TableLookupFast);
                 let Ty::Simd { len, .. } = res_ty else {
                     unreachable!()
                 };
@@ -932,8 +934,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     // `pshufb` gives 0 for an index with the highest bit set, and else takes the lowest 4
                     // bits. With 0x70 added, but at most 0xff, 0 to 15 keep these, and all above have the
                     // highest one.
-                    let add = self.splat_basic(i8_t.const_int(0x70, false).into(), w)?;
-                    let idx = self.simd_intrinsic_binary(&format!("llvm.uadd.sat.v{w}i8"), vty, idx, add, "tbl.idx")?;
+                    let idx = if fast {
+                        idx
+                    } else {
+                        let add = self.splat_basic(i8_t.const_int(0x70, false).into(), w)?;
+                        self.simd_intrinsic_binary(&format!("llvm.uadd.sat.v{w}i8"), vty, idx, add, "tbl.idx")?
+                    };
                     if w == 32 && self.has_avx2 {
                         return Ok(self.simd_intrinsic_binary("llvm.x86.avx2.pshuf.b", vty, tbl, idx, "simd.tbl")?.into());
                     }
@@ -955,7 +961,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 } else {
                     // Portable fallback with identical per-16-byte-half semantics.
                     let mut out = vty.const_zero();
-                    let limit = i8_t.const_int(16, false);
+                    let limit = i8_t.const_int(if fast { 128 } else { 16 }, false);
                     for i in 0..*len {
                         let half_base = (i & !15) as u64;
                         let lane_i = i32_t.const_int(i as u64, false);
