@@ -378,3 +378,33 @@ fn aliasing_kernel_prefetch_matches_the_plain_program() {
     };
     assert_eq!(run("aliasing-kernel"), run("aliasing-kernel-prefetch"));
 }
+
+/// `par-sort-data` asserts the order itself. With random data it prints the line of `par-sort`, and the
+/// sorted keys and the sorted keys after swaps have the same line.
+#[test]
+fn par_sort_data_sorts_each_kind() {
+    let root = repo_root();
+    let tmp = std::env::temp_dir().join("ks_par_sort_data_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let build = |name: &str| {
+        let src = root.join(format!("bench/par-sort/ks/{name}.ks"));
+        let exe = tmp.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+            .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+            .status()
+            .expect("run ksc");
+        assert!(status.success(), "ksc build {name}.ks failed");
+        exe
+    };
+    let run = |exe: &std::path::Path, args: &[&str]| {
+        let out = Command::new(exe).args(args).output().expect("run par-sort");
+        assert!(out.status.success(), "{args:?}");
+        out.stdout
+    };
+    let (plain, data) = (build("par-sort"), build("par-sort-data"));
+    for n in ["1", "300", "50000"] {
+        assert_eq!(run(&plain, &[n]), run(&data, &[n, "random"]));
+        assert_eq!(run(&data, &[n, "sorted"]), run(&data, &[n, "nearly-sorted"]));
+        run(&data, &[n, "duplicates"]);
+    }
+}
