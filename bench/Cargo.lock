@@ -392,6 +392,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "graph-bfs-rust-best"
+version = "0.1.0"
+
+[[package]]
 name = "graph-bfs-rust-safe"
 version = "0.1.0"
 dependencies = [

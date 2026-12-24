@@ -151,6 +151,33 @@ fn spectral_norm_simd_matches_the_plain_program() {
     }
 }
 
+/// The same line as the plain program: sizes around a word of 64 nodes and a part of 16384.
+#[test]
+fn graph_bfs_dir_matches_the_plain_program() {
+    let root = repo_root();
+    let tmp = std::env::temp_dir().join("ks_graph_bfs_dir_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let build = |name: &str, cpu: &str| {
+        let src = root.join(format!("bench/graph-bfs/ks/{name}.ks"));
+        let exe = tmp.join(format!("{name}-{cpu}{}", std::env::consts::EXE_SUFFIX));
+        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+            .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
+            .status()
+            .expect("run ksc");
+        assert!(status.success(), "ksc build {name}.ks failed");
+        exe
+    };
+    let plain = build("graph-bfs", "native");
+    for cpu in ["native", "x86-64"] {
+        let dir = build("graph-bfs-dir", cpu);
+        for n in (1..=5).chain([63, 64, 65, 300, 16383, 16384, 16385, 50000]) {
+            let run = |exe: &std::path::Path| Command::new(exe).args([&n.to_string(), "7"]).output().expect("run graph-bfs");
+            let (a, b) = (run(&plain), run(&dir));
+            assert!(a.status.success() && b.status.success() && a.stdout == b.stdout, "{cpu}, n = {n}");
+        }
+    }
+}
+
 #[test]
 fn compile_and_run_fannkuch_redux_matches_reference() {
     let root = repo_root();
