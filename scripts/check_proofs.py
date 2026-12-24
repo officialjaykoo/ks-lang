@@ -54,6 +54,7 @@ def report(log):
 
 BENCH_ARGS = {
     'nbody': ['1000'], 'nbody-simd': ['1000'], 'spectral-norm': ['100'], 'fannkuch-redux': ['7'],
+    'fannkuch-simd': ['7'],
     'k-nucleotide': ['bench/k-nucleotide/input_25k.fasta'], 'fasta-revcomp': ['1000'],
     'json': ['bench/json/input_1k.json', '1'], 'mandelbrot': ['200'], 'matmul': ['256'], 'par-sort': ['100000'],
     'binary-trees': ['10'], 'graph-bfs': ['50000', '4'], 'aliasing-kernel': ['5'], 'thread-contention': ['200000'],

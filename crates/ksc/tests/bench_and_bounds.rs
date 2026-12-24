@@ -70,6 +70,28 @@ fn compile_and_run_spectral_norm_matches_reference() {
     );
 }
 
+/// `n` below 6 takes one permutation at a time. The expected output is that of Rust-best.
+#[test]
+fn fannkuch_simd_matches_reference_for_small_and_large_n() {
+    let root = repo_root();
+    let src = root.join("bench/fannkuch-redux/ks/fannkuch-simd.ks");
+    let tmp = std::env::temp_dir().join("ks_fannkuch_simd_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    for cpu in ["native", "x86-64"] {
+        let exe = tmp.join(format!("fannkuch-simd-{cpu}{}", std::env::consts::EXE_SUFFIX));
+        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+            .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
+            .status()
+            .expect("run ksc");
+        assert!(status.success(), "ksc build fannkuch-simd.ks failed");
+        for (n, checksum, flips) in [(1, 0, 0), (2, -1, 1), (3, 2, 2), (4, 4, 4), (5, 11, 7), (6, 49, 10), (7, 228, 16), (8, 1616, 22)] {
+            let out = Command::new(&exe).arg(n.to_string()).output().expect("run fannkuch-simd");
+            let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+            assert_eq!(text, format!("{checksum}\nPfannkuchen({n}) = {flips}\n"), "{cpu}, n = {n}");
+        }
+    }
+}
+
 #[test]
 fn compile_and_run_fannkuch_redux_matches_reference() {
     let root = repo_root();
