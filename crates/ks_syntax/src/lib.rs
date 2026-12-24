@@ -9,4 +9,4 @@ pub mod parser;
 pub use ast::*;
 pub use diag::{json_escape, lookup_error, Applicability, ErrorInfo, Fix, TextEdit, ERROR_CATALOG};
 pub use lexer::{lex, Span, Token, TokenKind};
-pub use parser::{parse, parse_all, ParseError};
+pub use parser::{parse, parse_all, placeholder_expr, ParseError};

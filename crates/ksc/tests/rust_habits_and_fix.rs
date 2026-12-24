@@ -547,3 +547,34 @@ fn main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rust_const_and_str_are_fixed() {
+    assert_rust_habit_fixable(
+        "rust_const",
+        "const MAX: i64 = 10\npub const fn sq(x: i64) -> i64 { x * x }\nfn main() {\n    BlockingIo.new().println(f\"{MAX + sq(3)}\")\n}\n",
+        "comptime let MAX: i64 = 10",
+        "19",
+    );
+    assert_rust_habit_fixable(
+        "rust_ref_str",
+        "fn size(s: &str) -> usize { s.byte_len() }\nfn main() {\n    let n = size(\"abc\")\n    BlockingIo.new().println(f\"{n}\")\n}\n",
+        "replace `&str` with `Str`",
+        "3",
+    );
+}
+
+#[test]
+fn rust_if_let_and_reference_types_get_a_hint() {
+    for (name, src, hint) in [
+        ("if_let", "fn main() {\n    let o: Option[i64] = Some(3)\n    if let Some(v) = o { assert(v == 3) }\n}\n", "match value { Some(x) =>"),
+        ("else_if_let", "fn main() {\n    let o: Option[i64] = Some(3)\n    if false { } else if let Some(v) = o { assert(v == 3) }\n}\n", "match value { Some(x) =>"),
+        ("while_let", "fn main() {\n    var o = List[i64].filled(3, 1)\n    while let Some(v) = o.pop() { assert(v == 1) }\n}\n", "loop { match value"),
+        ("local_const", "fn main() {\n    const N: i64 = 3\n    assert(N == 3)\n}\n", "write `let`"),
+        ("ref_mut", "fn f(x: &mut i64) { x = 1 }\nfn main() { }\n", "inout name: T"),
+        ("ref_slice", "fn f(x: &[i64]) -> usize { x.len() }\nfn main() { }\n", "Slice[T]"),
+        ("ref_other", "fn f(x: &i64) -> i64 { x }\nfn main() { }\n", "write `T`"),
+    ] {
+        assert_rust_habit_hint_only(&format!("rust_{name}"), src, hint);
+    }
+}

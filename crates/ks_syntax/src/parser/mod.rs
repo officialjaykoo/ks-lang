@@ -4,6 +4,8 @@ mod items;
 mod patterns;
 mod types;
 
+pub use fstr::placeholder_expr;
+
 use crate::ast::Module;
 use crate::diag::{Applicability, Fix, TextEdit};
 use crate::lexer::{lex_all, LexError, Span, Token, TokenKind};

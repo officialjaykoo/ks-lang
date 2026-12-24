@@ -7,6 +7,27 @@ impl Parser<'_> {
     pub(super) fn parse_type_expr(&mut self) -> Result<TypeExpr, ParseError> {
         let tok = self.peek().clone();
         match tok.kind {
+            TokenKind::Amp => {
+                let next = self.peek_at(1).clone();
+                let span = tok.span.merge(next.span);
+                let (message, hint, fixes) = match &next.kind {
+                    TokenKind::Ident(s) if s == "str" => (
+                        "Rust `&str` is written `Str` in KS-Lang",
+                        "replace `&str` with `Str`",
+                        vec![crate::diag::Fix::single("replace `&str` with `Str`", crate::diag::Applicability::MachineApplicable, span, "Str")],
+                    ),
+                    TokenKind::Ident(s) if s == "mut" => (
+                        "KS-Lang has no `&mut T` type",
+                        "a function that changes its argument declares `inout name: T`; `&` stands only at the call, `f(&x)`",
+                        Vec::new(),
+                    ),
+                    TokenKind::LBracket => {
+                        ("KS-Lang has no `&[T]` type", "a view of elements is `Slice[T]`, and `xs[..]` makes one", Vec::new())
+                    }
+                    _ => ("KS-Lang has no `&T` type", "write `T`: a parameter is borrowed unless it says `move`", Vec::new()),
+                };
+                Err(ParseError { code: "E0039", message: message.into(), hint: Some(hint.into()), span, fixes })
+            }
             TokenKind::Let | TokenKind::Inout => Err(ParseError {
                 code: "E0002",
                 message: "`let T` and `inout T` are not types: they are only allowed after `->` of a named function or method, which then returns a place".into(),

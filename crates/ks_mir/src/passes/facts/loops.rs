@@ -14,11 +14,13 @@ pub(super) const MAX_STEP: i128 = 1 << 20;
 
 /// The main loop of a `vector for`, which goes from `start` to `split` in steps of `width`:
 /// `split = start + (max(end - start, 0) & -width)`. In a round `split - counter` is above zero and
-/// a multiple of `width`, and `split` is not after `end`, so `counter + width <= end`.
+/// a multiple of `width`, and `split` is not after `end`, so `counter + width <= end`. After
+/// the loop `start <= split`.
 pub(super) struct Stride {
     pub(super) header: usize,
     pub(super) counter: LocalId,
     pub(super) split: LocalId,
+    pub(super) start: Operand,
     pub(super) end: Operand,
     pub(super) width: i128,
 }
@@ -93,7 +95,7 @@ impl<'a> Facts<'a> {
         // In the loop only the counter changes, by one step in one place.
         let mut steps = 0;
         let mut others = false;
-        let fixed = [Some(split_id), Some(counter_id), whole_local(&end)];
+        let fixed = [Some(split_id), Some(counter_id), whole_local(&start), whole_local(&end)];
         let mut look = |change: Change| others |= fixed.iter().flatten().any(|id| change.is_local(*id));
         for block in blocks.iter().map(|b| &body.blocks[*b]) {
             for s in &block.statements {
@@ -109,7 +111,7 @@ impl<'a> Facts<'a> {
             block.terminator.iter().for_each(|t| self.locals.terminator_changes(&t.kind, &mut look));
         }
         let named = self.locals.names.iter().any(|(name, of)| [*name, of.local].iter().any(|l| fixed.contains(&Some(*l))));
-        (steps == 1 && !others && !named).then_some(Stride { header, counter: counter_id, split: split_id, end, width })
+        (steps == 1 && !others && !named).then_some(Stride { header, counter: counter_id, split: split_id, start, end, width })
     }
 
     /// For the first block of each loop, the numbers that the loop steps up (`true`) or down.

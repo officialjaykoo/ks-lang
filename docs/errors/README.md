@@ -60,3 +60,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0054](E0054.md) | Value used with itself |
 | [E0055](E0055.md) | Shift too far |
 | [E0056](E0056.md) | Lock guard dropped at once |
+| [E0057](E0057.md) | Placeholder in a plain string |

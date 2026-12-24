@@ -60,12 +60,13 @@ impl Lanes<'_> {
         }
     }
 
-    /// `iv`, `iv + offset` or `offset + iv`. The checker accepts no other index that differs
+    /// `iv`, `iv + offset`, `offset + iv` or `iv - offset`. The checker accepts no other index that differs
     /// between lanes.
     fn is_unit_stride(&self, index: &HirExpr) -> bool {
         let is_iv = |e: &HirExpr| local_of(e) == Some(self.iv);
         is_iv(index)
             || matches!(&index.kind, HirExprKind::Binary { op: BinOp::Add, lhs, rhs } if is_iv(lhs) || is_iv(rhs))
+            || matches!(&index.kind, HirExprKind::Binary { op: BinOp::Sub, lhs, .. } if is_iv(lhs))
     }
 
     fn is_read_later(&self, id: usize) -> bool {
@@ -452,6 +453,11 @@ impl<'a> MirBuilder<'a> {
         let safe = is_safe_index(index) && !has_index(base);
         let done = (!safe).then(|| self.enter_if_any(mask.clone(), span));
         let (place, first) = self.lower_stride(base, index, false)?;
+        // The index of a lane that is not active may be below zero, as that of `xs[i - 1]`.
+        let below_zero = matches!(index.kind, HirExprKind::Binary { op: BinOp::Sub, .. });
+        if below_zero && let Operand::Copy(first) = &first {
+            self.wraps.insert(first.local);
+        }
         let to = Ty::Usize;
         let first = self.temp(to.clone(), Rvalue::Cast { kind: CastKind::Truncated, operand: first, to }, span);
         // If the elements of all lanes are in the container, one load reads them, and what is in the
@@ -493,12 +499,20 @@ impl<'a> MirBuilder<'a> {
             if lane == 0 {
                 self.set(idx, first.clone(), span);
             } else {
-                // An index that wraps around is out of bounds, as in an unmasked load.
+                // An index that wraps around is out of bounds, as in an unmasked load, unless it was
+                // below zero in the first lane.
                 let usize_op = |n: i128| Operand::Const(int_const(n, &Ty::Usize));
                 let at = self.binary(BinOp::Add, first.clone(), usize_op(lane as i128), Ty::Usize, span);
-                let wraps = self.binary(BinOp::Lt, at.clone(), first.clone(), Ty::Bool, span);
-                let at = self.select(wraps, usize_op(-1), at, span);
-                self.set(idx, at, span);
+                if below_zero {
+                    if let Operand::Copy(at) = &at {
+                        self.wraps.insert(at.local);
+                    }
+                    self.set(idx, at, span);
+                } else {
+                    let wraps = self.binary(BinOp::Lt, at.clone(), first.clone(), Ty::Bool, span);
+                    let at = self.select(wraps, usize_op(-1), at, span);
+                    self.set(idx, at, span);
+                }
             }
             let mut slot = place.clone();
             slot.projection.push(PlaceElem::Index(idx));

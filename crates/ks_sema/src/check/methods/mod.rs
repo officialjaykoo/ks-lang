@@ -1072,6 +1072,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         {
             return self.check_thread_scope_spawn(base, &recv_ty, args, span);
         }
+        if let [CallArg { expr: Expr { kind: ExprKind::StrLit(text), span: at, .. }, .. }] = args
+            && (method == "write_format" || self.is_print_call(&recv_ty, method))
+        {
+            self.check_no_placeholder(text, *at)?;
+        }
         if method == "write_format" {
             let str_sid = self
                 .mono

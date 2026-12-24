@@ -130,6 +130,104 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && self.mono.trait_impls.contains_key(&((PRELUDE_MOD, "Io".to_string()), target))
     }
 
+    /// The text of a plain string may not look like an f-string whose `f` was forgotten: with
+    /// `{expr}` whose names are all in scope.
+    pub(super) fn check_no_placeholder(&mut self, text: &str, span: Span) -> Result<(), SemaError> {
+        if !text.contains('{') || text.contains('\\') {
+            return Ok(());
+        }
+        let bytes = text.as_bytes();
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] != b'{' {
+                i += 1;
+                continue;
+            }
+            match bytes.get(i + 1) {
+                Some(b'{') => {
+                    i += 2;
+                    continue;
+                }
+                Some(b) if !b.is_ascii_whitespace() => {}
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            }
+            let mut depth = 0;
+            let end = bytes[i..].iter().position(|b| {
+                match b {
+                    b'{' => depth += 1,
+                    b'}' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            });
+            if let Some(len) = end
+                && let Some(expr) = ks_syntax::placeholder_expr(&text[i..=i + len])
+                && self.names_in_scope(&expr, span)?
+            {
+                found.push((i, i + len));
+                i += len;
+            }
+            i += 1;
+        }
+        let Some(&(from, to)) = found.first() else {
+            return Ok(());
+        };
+        // Where the braces are is known only if the literal has no escapes.
+        let plain = span.end - span.start == text.len() + 2;
+        let others: Vec<usize> = (0..bytes.len())
+            .filter(|&i| matches!(bytes[i], b'{' | b'}') && !found.iter().any(|&(a, b)| (a..=b).contains(&i)))
+            .collect();
+        // `{{` may be meant as one brace or as two.
+        let fixes = if others.is_empty() || plain && !text.contains("{{") {
+            let insert = |at: usize, text: &str| ks_syntax::TextEdit {
+                span: Span::new(at, at),
+                replacement: text.into(),
+                label: "write `f` and double the other braces".into(),
+            };
+            let mut edits = vec![insert(span.start, "f")];
+            edits.extend(others.iter().map(|&i| insert(span.start + 1 + i, &text[i..=i])));
+            vec![ks_syntax::Fix {
+                label: "make it an f-string".into(),
+                applicability: ks_syntax::Applicability::MachineApplicable,
+                edits,
+            }]
+        } else {
+            Vec::new()
+        };
+        Err(SemaError {
+            code: "E0057",
+            message: format!("`{}` stands in a plain string, so it is not replaced by a value", &text[from..=to]),
+            hint: Some(
+                "write `f\"...\"` to put the value there; to have the braces in the text on purpose, double them in an f-string: `f\"{{x}}\"`"
+                    .into(),
+            ),
+            span,
+            fixes,
+        })
+    }
+
+    /// True if `e` uses names, and each is a variable, a constant or a function that `e` calls.
+    fn names_in_scope(&mut self, e: &Expr, span: Span) -> Result<bool, SemaError> {
+        let mut names = Vec::new();
+        super::closures::collect_free_vars_expr(e, &mut Default::default(), &mut names);
+        let is_name = matches!(e.kind, ks_syntax::ExprKind::Ident(_));
+        for n in &names {
+            let known = self.lookup_local(n).is_some()
+                || self.capture_map.contains_key(n)
+                || matches!(self.subst.get(n), Some(Ty::Comptime(_)))
+                || self.mono.lookup_comptime_const(self.mod_id, None, n, span)?.is_some()
+                || !is_name && self.mono.resolve_fn_target(self.mod_id, None, n, span)?.is_some();
+            if !known {
+                return Ok(false);
+            }
+        }
+        Ok(!names.is_empty())
+    }
+
     /// Lowers `io.println(f"...")` to writes into a line on the stack, so nothing is allocated.
     pub(super) fn check_print_format(
         &mut self,

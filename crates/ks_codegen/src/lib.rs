@@ -116,6 +116,10 @@ impl TargetCpu {
         matches!(self, Self::X86_64V3 | Self::X86_64V4)
     }
 
+    pub fn has_ssse3(self) -> bool {
+        matches!(self, Self::X86_64V2 | Self::X86_64V3 | Self::X86_64V4)
+    }
+
     pub fn has_avx512(self) -> bool {
         matches!(self, Self::X86_64V4)
     }
@@ -337,7 +341,6 @@ pub fn emit_module(
             }
         }
     }
-    module.set_triple(&tm.get_triple());
     module.set_data_layout(&tm.get_target_data().get_data_layout());
     module
         .verify()
@@ -388,7 +391,11 @@ pub fn emit_module(
 
 /// Returns `true` if LLVM's target feature string enables AVX2.
 pub fn target_has_avx2(features: &str) -> bool {
-    features.split(',').any(|f| f.trim() == "+avx2")
+    has_feature(features, "+avx2")
+}
+
+pub(crate) fn has_feature(features: &str, name: &str) -> bool {
+    features.split(',').any(|f| f.trim() == name)
 }
 
 /// Lowers and runs `default<O3>` with an explicit `has_avx2` override (for tests).
@@ -439,7 +446,6 @@ pub fn emit_ir_with_avx2_override(
             func.add_attribute(inkwell::attributes::AttributeLoc::Function, feat_attr);
         }
     }
-    module.set_triple(&tm.get_triple());
     module.set_data_layout(&tm.get_target_data().get_data_layout());
     module
         .verify()

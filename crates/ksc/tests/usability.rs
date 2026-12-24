@@ -337,3 +337,45 @@ fn main() {
     rejects("print_struct", "@derive(Show)\ntype P { x: i64 }\nfn main() { BlockingIo.new().println(f\"{P(x: 1)}\") }\n", "E0027", "cannot be printed without allocating its text");
     rejects("bare", "fn main() { let s = f\"a\" }\n", "E0027", "cannot be used directly as a value");
 }
+
+#[test]
+fn a_plain_string_with_a_placeholder_is_an_error() {
+    let program = |line: &str| {
+        format!(
+            "comptime let LIMIT: i64 = 7\nfn twice(x: i64) -> i64 {{ x * 2 }}\nfn main() {{\n    let io = BlockingIo.new()\n    \
+             var s = String.new()\n    s.push_str(\"s\")\n    let x = 5\n    let _ = x\n    {line}\n}}\n"
+        )
+    };
+    for (i, line) in [
+        r#"io.println("{x}")"#,
+        r#"io.print("a {x:>3}")"#,
+        r#"io.eprintln("{twice(x + 1)}")"#,
+        r#"io.eprint("{LIMIT}")"#,
+        r#"io.println("{nope} {s.byte_len()}")"#,
+        r#"io.println("{\"a\": {x}}")"#,
+        r#"s.write_format("{x}")"#,
+    ]
+    .iter()
+    .enumerate()
+    {
+        rejects(&format!("placeholder_{i}"), &program(line), "E0057", "stands in a plain string");
+    }
+    // Text with braces that is not one.
+    let text = r#"{\"a\": 1} {} {3} { x } {x: 1} a { color: red } a{color:red} {nope} {nope.x} {twice} {{x}} ${ {"#;
+    let printed = text.replace("\\\"", "\"");
+    prints("placeholder_text", &program(&format!("io.println(\"{text}\")\n    io.println(f\"{{{{x}}}} {{x}}\")")), &format!("{printed}\n{{x}} 5\n"));
+}
+
+#[test]
+fn ksc_fix_makes_a_plain_string_an_f_string() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ks_usability_fix_placeholder");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("t.ks");
+    let src = "fn main() {\n    let x = 5\n    BlockingIo.new().println(\"{x} set {1, 2} {nope} {x:>3}\")\n}\n";
+    std::fs::write(&file, src).unwrap();
+    let run = |cmd: &str| std::process::Command::new(env!("CARGO_BIN_EXE_ksc")).arg(cmd).arg(&file).output().unwrap();
+    assert!(run("fix").status.success());
+    let fixed = std::fs::read_to_string(&file).unwrap();
+    assert!(fixed.contains(r#"println(f"{x} set {{1, 2}} {{nope}} {x:>3}")"#), "{fixed}");
+    assert_eq!(String::from_utf8_lossy(&run("run").stdout).trim_end(), "5 set {1, 2} {nope}   5");
+}

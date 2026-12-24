@@ -609,3 +609,105 @@ fn main() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn ksc(tag: &str, args: &[&str], src: &str) -> (bool, String) {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_vec_for_{tag}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("t.ks");
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).arg(&file).output().unwrap();
+    let text = [out.stdout, out.stderr].map(|b| String::from_utf8_lossy(&b).into_owned()).concat();
+    (out.status.success(), text)
+}
+
+#[test]
+fn a_vector_for_reads_elements_before_the_current_one() {
+    let src = r#"fn plain(xs: Slice[i64], n: usize) -> List[i64] requires n <= xs.len() {
+    var out = List[i64].filled(n, 0)
+    let m = out.len()
+    vector for i in 1..m {
+        out[i] = xs[checked i] - xs[checked i - 1]
+    }
+    out
+}
+fn proven(xs: Slice[i64]) -> List[i64] {
+    var out = List[i64].filled(xs.len(), 0)
+    vector for(width: 8) i in 1..xs.len() {
+        out[checked i] = xs[i] * 3 - xs[i - 1]
+    }
+    out
+}
+fn cond(xs: Slice[i64]) -> List[i64] {
+    var out = List[i64].filled(xs.len(), 0)
+    vector for(width: 8) i in 1..xs.len() {
+        var v = 9
+        if xs[i] > 5 { v = xs[i] * 3 - xs[i - 1] }
+        out[checked i] = v
+    }
+    out
+}
+fn unsure(xs: Slice[i64]) -> List[i64] {
+    var out = List[i64].filled(xs.len(), 0)
+    vector for(width: 8) i in 0..xs.len() {
+        var v = 9
+        if i >= 1 { v = xs[i] * 3 - xs[checked i - 1] }
+        out[checked i] = v
+    }
+    out
+}
+fn two(xs: Slice[i64], k: usize) -> List[i64] {
+    var out = List[i64].filled(xs.len(), 0)
+    vector for i in k..xs.len() {
+        out[checked i] = xs[i] + xs[i - k]
+    }
+    out
+}
+fn main() {
+    let io = BlockingIo.new()
+    for n in 1usize..40 {
+        var xs = List[i64].with_capacity(n)
+        for i in 0..n { xs.push((i * i % 13).wrapping_to_i64()) }
+        let a = plain(xs[..], n)
+        let b = proven(xs[..])
+        let c = cond(xs[..])
+        let d = two(xs[..], 3)
+        let e = unsure(xs[..])
+        assert(e[checked 0] == 9)
+        for i in 1..n {
+            let (p, q) = (xs[i - 1], xs[i])
+            assert(a[checked i] == q - p)
+            assert(b[checked i] == q * 3 - p)
+            assert(c[checked i] == (if q > 5 { q * 3 - p } else { 9 }))
+            assert(e[checked i] == q * 3 - p)
+            if i >= 3 { assert(d[checked i] == q + xs[i - 3]) }
+        }
+    }
+    io.println("ok")
+}
+"#;
+    for args in [&["run"][..], &["run", "--check-overflow"]] {
+        let (ok, text) = ksc("before", args, src);
+        assert!(ok && text.contains("ok"), "{args:?}: {text}");
+    }
+}
+
+#[test]
+fn a_vector_for_rejects_reads_before_the_start_and_of_other_lanes() {
+    let carried = "loop-carried dependency on `xs`";
+    for (tag, body, code, message) in [
+        ("start", "for i in 0..n { o[checked i] = xs[i - 1] }", "E0046", "`i - 1` wraps if `i < 1`"),
+        ("start_2", "for i in 1..n { o[checked i] = xs[i - 2] }", "E0046", "`i - 2` wraps if `i < 2`"),
+        ("back", "for i in 1..n { xs[i] = xs[i - 1] }", "E0036", carried),
+        ("ahead", "for i in 0..n { xs[i] = xs[checked i + 1] }", "E0036", carried),
+        ("write_ahead", "for i in 0..n { xs[checked i + 1] = xs[i] }", "E0036", carried),
+        ("write_back", "for i in 1..n { xs[i - 1] = xs[i] }", "E0036", "on store to `xs`"),
+        ("reversed", "for i in 1..n { o[checked i] = xs[n - i] }", "E0036", "requires unit-stride"),
+    ] {
+        let src = format!(
+            "fn f(inout xs: List[i64], inout o: List[i64]) {{\n    let n = xs.len()\n    vector {body}\n}}\n\
+             fn main() {{\n    var a = List[i64].filled(9, 1)\n    var b = a.copy()\n    f(&a, &b)\n}}\n"
+        );
+        let (ok, text) = ksc(tag, &["build", "--error-format=json"], &src);
+        assert!(!ok && text.contains(code) && text.contains(message), "{tag}: {text}");
+    }
+}

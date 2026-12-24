@@ -61,10 +61,15 @@ enum OffsetKey {
     Unary(ks_syntax::UnaryOp, Box<OffsetKey>),
     Binary(ks_syntax::BinOp, Box<OffsetKey>, Box<OffsetKey>),
     Cast(Box<OffsetKey>, Ty),
+    /// `iv - off`, which only reads may use.
+    Minus(Box<OffsetKey>),
     Opaque,
 }
 
 fn extract_offset_key(expr: &HirExpr) -> OffsetKey {
+    let of = |parts: &[&OffsetKey], key: OffsetKey| {
+        if parts.contains(&&OffsetKey::Opaque) { OffsetKey::Opaque } else { key }
+    };
     match &expr.kind {
         HirExprKind::UsizeLit(0) | HirExprKind::IntLit(0) => OffsetKey::Zero,
         HirExprKind::UsizeLit(k) => OffsetKey::Const(*k),
@@ -73,14 +78,17 @@ fn extract_offset_key(expr: &HirExpr) -> OffsetKey {
             kind: HirPlaceKind::Local(id),
             ..
         }) => OffsetKey::Local(*id),
-        HirExprKind::Unary { op, expr: e } => OffsetKey::Unary(*op, Box::new(extract_offset_key(e))),
-        HirExprKind::Binary { op, lhs, rhs } => OffsetKey::Binary(
-            *op,
-            Box::new(extract_offset_key(lhs)),
-            Box::new(extract_offset_key(rhs)),
-        ),
+        HirExprKind::Unary { op, expr: e } => {
+            let e = extract_offset_key(e);
+            of(&[&e], OffsetKey::Unary(*op, Box::new(e.clone())))
+        }
+        HirExprKind::Binary { op, lhs, rhs } => {
+            let (l, r) = (extract_offset_key(lhs), extract_offset_key(rhs));
+            of(&[&l, &r], OffsetKey::Binary(*op, Box::new(l.clone()), Box::new(r.clone())))
+        }
         HirExprKind::Cast { expr: e, to, .. } => {
-            OffsetKey::Cast(Box::new(extract_offset_key(e)), to.clone())
+            let e = extract_offset_key(e);
+            of(&[&e], OffsetKey::Cast(Box::new(e.clone()), to.clone()))
         }
         _ => OffsetKey::Opaque,
     }
@@ -91,7 +99,7 @@ fn extract_offset_key(expr: &HirExpr) -> OffsetKey {
 enum IndexPattern {
     /// Does not depend on `iv` or any varying local (uniform across all lanes).
     Uniform,
-    /// Unit stride in `iv`: `iv`, `base + iv`, or `iv + base` where `base` is uniform.
+    /// Unit stride in `iv`: `iv`, `base + iv`, `iv + base` or `iv - base` where `base` is uniform.
     UnitStride(OffsetKey),
     /// Anything else (non-unit stride, indirect/gather, reversed, etc.).
     Unsupported,
@@ -202,6 +210,15 @@ fn classify_index(expr: &HirExpr, iv: usize, varying: &HashSet<usize>) -> IndexP
             } else {
                 IndexPattern::Unsupported
             }
+        }
+        HirExprKind::Binary { op: ks_syntax::BinOp::Sub, lhs, rhs }
+            if matches!(&lhs.kind, HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(id), .. }) if *id == iv)
+                && !expr_uses_any_local(rhs, varying) =>
+        {
+            IndexPattern::UnitStride(match extract_offset_key(rhs) {
+                key @ (OffsetKey::Zero | OffsetKey::Opaque) => key,
+                key => OffsetKey::Minus(Box::new(key)),
+            })
         }
         _ => IndexPattern::Unsupported,
     }
@@ -453,7 +470,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 target.span,
                             ));
                         }
-                        let IndexPattern::UnitStride(write_off) = classify_index(index, iv, varying) else {
+                                                let pat = classify_index(index, iv, varying);
+                        let is_minus = matches!(index.kind, HirExprKind::Binary { op: ks_syntax::BinOp::Sub, .. });
+                        let (IndexPattern::UnitStride(write_off), false) = (pat, is_minus) else {
                             return Err(vec_err(
                                 format!(
                                     "`vector for` requires unit-stride index (`{}` or `base + {}`) on store to `{}`",

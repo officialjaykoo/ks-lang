@@ -307,3 +307,57 @@ fn main() {
 "#;
     run_ok("soa_sort_string_key_and_closure", ok_src, &["--count-allocs"]);
 }
+
+#[test]
+fn table_lookup_16_gives_the_same_for_every_index_on_every_cpu() {
+    let src = r#"
+fn expected(t: Slice[u8], i: usize, at: usize) -> u8 {
+    if i < 16 { t[checked at / 16 * 16 + i] } else { 0u8 }
+}
+fn look16(t: Slice[u8], x: Slice[u8]) -> List[u8] requires t.len() >= 32 && x.len() >= 256 {
+    var out = List[u8].filled(256, 0u8)
+    let table = Simd[u8, 16].load(t, 0)
+    for k in 0usize..16 { table.table_lookup_16(Simd[u8, 16].load(x, k * 16)).store(&out, checked k * 16) }
+    out
+}
+fn look32(t: Slice[u8], x: Slice[u8]) -> List[u8] requires t.len() >= 32 && x.len() >= 256 {
+    var out = List[u8].filled(256, 0u8)
+    let table = Simd[u8, 32].load(t, 0)
+    for k in 0usize..8 { table.table_lookup_16(Simd[u8, 32].load(x, k * 32)).store(&out, checked k * 32) }
+    out
+}
+fn main() {
+    var t = List[u8].filled(32, 0u8)
+    for i in 0..t.len() { t[i] = (i * 37 + 11).wrapping_to_u8() }
+    // Each index value comes to each lane.
+    for turn in 0usize..32 {
+        var x = List[u8].filled(256, 0u8)
+        for i in 0..x.len() { x[i] = (i + turn).wrapping_to_u8() }
+        assert(x.len() >= 256)
+        assert(t.len() >= 32)
+        let a = look16(t[..], x[..])
+        let b = look32(t[..], x[..])
+        for i in 0..x.len() {
+            assert(a[checked i] == expected(t[..], x[i].to_usize(), 0))
+            assert(b[checked i] == expected(t[..], x[i].to_usize(), i % 32))
+        }
+    }
+}
+"#;
+    run_ok("lookup_native", src, &[]);
+    for cpu in ["x86-64", "x86-64-v2", "x86-64-v3"] {
+        if cfg!(target_arch = "x86_64") {
+            run_ok(&format!("lookup_{cpu}"), src, &[&format!("--target-cpu={cpu}")]);
+        }
+    }
+    if cfg!(target_arch = "x86_64") {
+        for (cpu, name) in [("x86-64", ""), ("x86-64-v2", "ssse3.pshuf.b"), ("x86-64-v3", "avx2.pshuf.b")] {
+            let tag = format!("lookup_ir_{cpu}");
+            run_ok(&tag, src, &["--emit-llvm", &format!("--target-cpu={cpu}")]);
+            let ir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_sms_{tag}")).join(format!("{tag}.ll"));
+            let ir = std::fs::read_to_string(ir).unwrap();
+            assert_eq!(ir.contains("pshuf.b"), !name.is_empty(), "{cpu}");
+            assert!(ir.contains(name), "{cpu}");
+        }
+    }
+}

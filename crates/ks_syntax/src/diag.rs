@@ -151,6 +151,7 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0054", "Value used with itself"),
     error_entry!("E0055", "Shift too far"),
     error_entry!("E0056", "Lock guard dropped at once"),
+    error_entry!("E0057", "Placeholder in a plain string"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

@@ -47,6 +47,8 @@ pub fn build_module<'ctx>(
     overflow: crate::OverflowMode,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
+    // Lowering asks for it to choose instructions.
+    module.set_triple(&inkwell::targets::TargetMachine::get_default_triple());
     let builder = ctx.create_builder();
     let ptr_t = ctx.ptr_type(AddressSpace::default());
     let i32_t = ctx.i32_type();
@@ -305,6 +307,7 @@ pub fn build_module<'ctx>(
         noalias_md_kind: ctx.get_kind_id("noalias"),
         prof_md_kind: ctx.get_kind_id("prof"),
         has_avx2,
+        has_ssse3: target_cpu.has_ssse3() || crate::has_feature(base_features, "+ssse3"),
         sort_dispatch,
         cur_mv_clone: None,
         mv_helper_clones: HashMap::new(),
@@ -453,6 +456,8 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) noalias_md_kind: u32,
     pub(super) prof_md_kind: u32,
     pub(super) has_avx2: bool,
+    /// Of the whole program; a clone with AVX2 has it too.
+    pub(super) has_ssse3: bool,
     pub(super) sort_dispatch: bool,
     pub(super) cur_mv_clone: Option<simd::MvCloneCtx>,
     pub(super) mv_helper_clones: HashMap<(usize, String), FunctionValue<'ctx>>,

@@ -3,6 +3,16 @@ use crate::lexer::{lex, unescape_mapped, Span, TokenKind};
 
 use super::{ParseError, Parser};
 
+/// The expression of `text`, if all of it is one placeholder of an f-string: `{expr}` or
+/// `{expr:spec}`.
+pub fn placeholder_expr(text: &str) -> Option<Expr> {
+    let parts = parse_fstr_parts(text, Span::new(0, text.len() + 3)).ok()?;
+    match <[FStrPart; 1]>::try_from(parts) {
+        Ok([FStrPart::Placeholder { expr, .. }]) => Some(expr),
+        _ => None,
+    }
+}
+
 /// `inner` is the text between the quotes, as written in the source; `span` is the whole literal.
 pub(super) fn parse_fstr_parts(inner: &str, span: Span) -> Result<Vec<FStrPart>, ParseError> {
     // A placeholder may have the char `'\''`.

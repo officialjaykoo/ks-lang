@@ -381,7 +381,8 @@ impl<'a> Facts<'a> {
                         let is = |op: &Operand, id: LocalId| whole_local(op) == Some(id);
                         let stride = self.strides.iter().find(|s| s.header == block && is(lhs, s.counter) && is(rhs, s.split));
                         let end = stride.and_then(|s| Some(at_most(&a, &self.number(&s.end)?, -s.width)));
-                        ([less].into_iter().chain(end).collect(), vec![not_less])
+                        let start = stride.and_then(|s| Some(at_most(&self.number(&s.start)?, &b, 0)));
+                        ([less].into_iter().chain(end).collect(), [not_less].into_iter().chain(start).collect())
                     }
                     BinOp::Le => (vec![not_greater], vec![greater]),
                     BinOp::Gt => (vec![greater], vec![not_greater]),

@@ -46,6 +46,17 @@ impl Parser<'_> {
 
     pub(super) fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
         let start = self.peek().span;
+        if matches!(&self.peek().kind, TokenKind::Ident(s) if s == "const")
+            && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+        {
+            return Err(ParseError {
+                code: "E0039",
+                message: "KS-Lang has no `const` in a function".into(),
+                hint: Some("write `let`, or put `comptime let NAME: T = ...` outside the function".into()),
+                span: start,
+                fixes: Vec::new(),
+            });
+        }
         match self.peek().kind {
             TokenKind::Let | TokenKind::Var => {
                 let mutable = matches!(self.bump().kind, TokenKind::Var);
@@ -163,6 +174,11 @@ impl Parser<'_> {
             }
             TokenKind::While => {
                 self.bump();
+                self.no_let_condition(
+                    start,
+                    "while",
+                    "use `loop` with `match`: `loop { match value { Some(x) => { ... }, _ => break } }`",
+                )?;
                 let cond = self.parse_expr()?;
                 let body = self.parse_block()?;
                 let span = start.merge(body.span);
@@ -507,8 +523,23 @@ impl Parser<'_> {
         })
     }
 
+    /// `if let` and `while let` of Rust; the peeked token is after `if` or `while`.
+    fn no_let_condition(&self, start: Span, word: &str, hint: &str) -> Result<(), ParseError> {
+        if self.peek().kind != TokenKind::Let {
+            return Ok(());
+        }
+        Err(ParseError {
+            code: "E0039",
+            message: format!("KS-Lang has no `{word} let`"),
+            hint: Some(hint.into()),
+            span: start.merge(self.peek().span),
+            fixes: Vec::new(),
+        })
+    }
+
     fn parse_if(&mut self) -> Result<Expr, ParseError> {
         let start = self.expect(TokenKind::If, "`if`")?;
+        self.no_let_condition(start, "if", "use `match`: `match value { Some(x) => { ... }, _ => { ... } }`")?;
         let cond = self.parse_expr()?;
         let then_block = self.parse_block()?;
         let mut end = then_block.span;

@@ -140,7 +140,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// `v`, which LLVM may not take apart. On x86 it would join the two conditions of `float_pick`, and
     /// so replace `minpd` with a comparison, an `or` and a blend.
     fn keep_apart(&self, v: BasicValueEnum<'ctx>) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-        if !cfg!(target_arch = "x86_64") {
+        if !self.module.get_triple().as_str().to_string_lossy().starts_with("x86_64") {
             return Ok(v);
         }
         let (name, len) = match v {
@@ -856,29 +856,31 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let i8_t = self.ctx.i8_type();
                 let w = *len as u32;
                 let vty = i8_t.vec_type(w);
-                let triple = self.module.get_triple().as_str().to_string_lossy().into_owned();
-                let is_x86 = triple.starts_with("x86_64") || triple.starts_with("i686");
-                if is_x86 && self.has_avx2 && (*len == 16 || *len == 32) {
-                    // Force idx >= 16 to 0x80 so pshufb zeroes out-of-range lanes (matching portable fallback).
-                    let lim_v = self.splat_basic(i8_t.const_int(16, false).into(), w)?;
-                    let oob = self
-                        .builder
-                        .build_int_compare(IntPredicate::UGE, idx, lim_v, "tbl.oob")
-                        .map_err(b_err)?;
-                    let hi_v = self.splat_basic(i8_t.const_int(0x80, false).into(), w)?;
-                    let safe_idx = self
-                        .builder
-                        .build_select(oob, hi_v, idx, "tbl.sidx")
-                        .map_err(b_err)?
-                        .into_vector_value();
-                    let intr = if *len == 16 {
-                        "llvm.x86.ssse3.pshuf.b.128"
-                    } else {
-                        "llvm.x86.avx2.pshuf.b"
+                let is_x86 = self.module.get_triple().as_str().to_string_lossy().starts_with("x86_64");
+                if is_x86 && (self.has_avx2 || self.has_ssse3) {
+                    // `pshufb` gives 0 for an index with the highest bit set, and else takes the lowest 4
+                    // bits. With 0x70 added, but at most 0xff, 0 to 15 keep these, and all above have the
+                    // highest one.
+                    let add = self.splat_basic(i8_t.const_int(0x70, false).into(), w)?;
+                    let idx = self.simd_intrinsic_binary(&format!("llvm.uadd.sat.v{w}i8"), vty, idx, add, "tbl.idx")?;
+                    if w == 32 && self.has_avx2 {
+                        return Ok(self.simd_intrinsic_binary("llvm.x86.avx2.pshuf.b", vty, tbl, idx, "simd.tbl")?.into());
+                    }
+                    let lanes = |from: u32, to: u32| {
+                        VectorType::const_vector(&(from..to).map(|i| i32_t.const_int(i.into(), false)).collect::<Vec<_>>())
                     };
-                    Ok(self
-                        .simd_intrinsic_binary(intr, vty, tbl, safe_idx, "simd.tbl")?
-                        .into())
+                    let look_up = |from: u32| {
+                        let half = |v: VectorValue<'ctx>| {
+                            self.builder.build_shuffle_vector(v, vty.get_poison(), lanes(from, from + 16), "tbl.half").map_err(b_err)
+                        };
+                        self.simd_intrinsic_binary("llvm.x86.ssse3.pshuf.b.128", i8_t.vec_type(16), half(tbl)?, half(idx)?, "simd.tbl")
+                    };
+                    let low = look_up(0)?;
+                    if w == 16 {
+                        return Ok(low.into());
+                    }
+                    let both = self.builder.build_shuffle_vector(low, look_up(16)?, lanes(0, 32), "simd.tbl");
+                    Ok(both.map_err(b_err)?.into())
                 } else {
                     // Portable fallback with identical per-16-byte-half semantics.
                     let mut out = vty.const_zero();

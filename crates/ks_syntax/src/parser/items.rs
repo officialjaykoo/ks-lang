@@ -198,6 +198,27 @@ impl Parser<'_> {
                     (ItemKind::ComptimeBlock(b), end)
                 }
             }
+            TokenKind::Ident(s) if s == "const" && self.peek_at(1).kind == TokenKind::Fn => {
+                let sp = self.peek().span;
+                let word = Span::new(sp.start, self.peek_at(1).span.start);
+                return Err(ParseError {
+                    code: "E0039",
+                    message: "KS-Lang has no `const fn`".into(),
+                    hint: Some("write a plain `fn`: any function without effects also runs at compile time".into()),
+                    span: sp,
+                    fixes: vec![crate::diag::Fix::single("remove `const`", crate::diag::Applicability::MachineApplicable, word, "")],
+                });
+            }
+            TokenKind::Ident(s) if s == "const" => {
+                let sp = self.peek().span;
+                return Err(ParseError {
+                    code: "E0039",
+                    message: "Rust `const` is written `comptime let` in KS-Lang".into(),
+                    hint: Some("replace `const` with `comptime let`, as in `comptime let MAX: i64 = 10`".into()),
+                    span: sp,
+                    fixes: vec![crate::diag::Fix::single("replace `const` with `comptime let`", crate::diag::Applicability::MachineApplicable, sp, "comptime let")],
+                });
+            }
             TokenKind::Ident(s) if s == "struct" => {
                 let sp = self.peek().span;
                 return Err(ParseError {

@@ -60,8 +60,8 @@ Rejected with [E0036](../errors/E0036.md):
 | Rejected | Instead |
 |---|---|
 | changing a variable from outside, as in `sum += xs[i]` | `Simd` (below), or `par for ... reduce` |
-| `xs[2 * i]`, `xs[n - 1 - i]`, `xs[i - 1]`, `xs[idx[i]]` | only `xs[i]`, `xs[i + k]` and `xs[k]`, with `k` the same in all lanes |
-| reading `xs[i]` while writing `xs[i + 1]` | write to another list |
+| `xs[2 * i]`, `xs[n - 1 - i]`, `xs[idx[i]]` | only `xs[i]`, `xs[i + k]`, `xs[k]` and, to read, `xs[i - k]`, with `k` the same in all lanes; for `xs[i - k]` start the range at `k` or later |
+| reading `xs[i]` while writing `xs[i + 1]`, or `xs[i - 1]` while writing `xs[i]` | write to another list |
 | `xs[i] = v` inside `if` or `while` | set a local there, store after it |
 | calls of functions, methods and closures | write the code into the loop |
 | `ps[i].x` | one list for each field |

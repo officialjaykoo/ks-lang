@@ -645,6 +645,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let base_ptr =
                     self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let len_val = match &place.ty {
+                    Ty::Array { len, .. } => self.ctx.i64_type().const_int(*len as u64, false).into(),
                     Ty::Slice(_) | Ty::SliceMut(_) => {
                         let fat_ty = self.fat_ptr_type();
                         let fat = self
