@@ -1702,50 +1702,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Builtin::TaskGroupWait => self.lower_pool_builtin(builtin, args),
             Builtin::SimdHasAvx2
             | Builtin::PopcntU32
-            | Builtin::SimdLoadU64x4
-            | Builtin::SimdStoreU64x4
-            | Builtin::SimdLoadI64x4
-            | Builtin::SimdStoreI64x4
             | Builtin::SimdLoadU32x8
             | Builtin::SimdStoreU32x8
-            | Builtin::SimdLoadI32x8
-            | Builtin::SimdStoreI32x8
-            | Builtin::SimdSplatU64x4
-            | Builtin::SimdSplatI64x4
-            | Builtin::SimdSplatU32x8
-            | Builtin::SimdSplatI32x8
-            | Builtin::SimdCmpLtU64x4
-            | Builtin::SimdCmpLtI64x4
-            | Builtin::SimdCmpLtU32x8
-            | Builtin::SimdCmpLtI32x8
-            | Builtin::SimdBlendU64x4
-            | Builtin::SimdBlendI64x4
-            | Builtin::SimdBlendU32x8
-            | Builtin::SimdBlendI32x8
-            | Builtin::SimdPermuteU64x4
-            | Builtin::SimdPermuteI64x4
-            | Builtin::SimdPermuteU32x8
-            | Builtin::SimdPermuteI32x8
-            | Builtin::SimdMovemaskU64x4
-            | Builtin::SimdMovemaskI64x4
-            | Builtin::SimdMovemaskU32x8
-            | Builtin::SimdMovemaskI32x8
-            | Builtin::SimdMinU64x4
-            | Builtin::SimdMaxU64x4
-            | Builtin::SimdMinI64x4
-            | Builtin::SimdMaxI64x4
-            | Builtin::SimdMinU32x8
-            | Builtin::SimdMaxU32x8
-            | Builtin::SimdMinI32x8
-            | Builtin::SimdMaxI32x8
-            | Builtin::SimdCompressStoreU64x4
-            | Builtin::SimdCompressStoreI64x4
-            | Builtin::SimdCompressStoreU32x8
-            | Builtin::SimdCompressStoreI32x8
-            | Builtin::SimdCompressStoreRightU64x4
-            | Builtin::SimdCompressStoreRightI64x4
-            | Builtin::SimdCompressStoreRightU32x8
-            | Builtin::SimdCompressStoreRightI32x8 => self.lower_simd_builtin(builtin, args),
+            | Builtin::SimdPermuteU32x8 => self.lower_simd_builtin(builtin, args),
             _ => unreachable!("unexpected builtin in lower_stage2_builtin: {builtin:?}"),
         }
     }

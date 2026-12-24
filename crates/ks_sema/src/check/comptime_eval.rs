@@ -181,6 +181,22 @@ fn eval_error(mono: &MonoContext<'_>, e: SemaError) -> SemaError {
     if mono.failed_bodies.is_empty() { e } else { reported() }
 }
 
+/// Whether evaluating the expression takes no function body: numbers and operators on them.
+fn is_arithmetic(e: &HirExpr) -> bool {
+    match &e.kind {
+        HirExprKind::IntLit(_)
+        | HirExprKind::U8Lit(_)
+        | HirExprKind::UsizeLit(_)
+        | HirExprKind::IntVal(_)
+        | HirExprKind::FloatLit(_)
+        | HirExprKind::BoolLit(_)
+        | HirExprKind::CharLit(_) => true,
+        HirExprKind::Unary { expr, .. } | HirExprKind::Cast { expr, .. } => is_arithmetic(expr),
+        HirExprKind::Binary { lhs, rhs, .. } => is_arithmetic(lhs) && is_arithmetic(rhs),
+        _ => false,
+    }
+}
+
 /// Evaluates an expression at compile time using only `subst` (comptime generics/params)
 /// and module-level `comptime let` constants.
 pub(super) fn eval_comptime_expr(
@@ -237,7 +253,11 @@ pub(super) fn eval_comptime_expr(
     };
     mono.first_error_only = first_error_only;
     let hir_expr = hir_expr?;
-    drain_worklist(mono)?;
+    // Checking the waiting functions here nests them in the one that is being checked, and those
+    // that they ask for in them: a deep stack for a chain of generic functions with `4usize * N`.
+    if !is_arithmetic(&hir_expr) {
+        drain_worklist(mono)?;
+    }
     let mut locals = Vec::new();
     let mut eval = ComptimeEval::new(&mono.functions, &mono.fn_is_prelude);
     let val = eval.eval_expr(&hir_expr, &mut locals).map_err(|e| eval_error(mono, e))?;

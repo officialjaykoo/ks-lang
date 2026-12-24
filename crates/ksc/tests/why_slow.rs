@@ -892,7 +892,6 @@ fn main() {
     q.value_mut(0) = q[0] + 1
     a.as_slice_mut().swap(0, 1)
     let _ = a.as_slice_mut().split_at_mut(1)
-    let _ = __simd_selftest_avx2()
     var d = List[i64].filled(3, 1)
     d.sort_unstable()
     d.sort()
@@ -902,10 +901,13 @@ fn main() {
     fl.sort_unstable()
     var e = List[u32].filled(3, 1u32)
     e.sort_unstable()
-    __avx2_sort_list_u32(&e)
+    e.sort()
     var f = List[i32].filled(3, 1i32)
     f.sort_unstable()
-    __avx2_sort_list_i32(&f)
+    var fv = f.as_slice_mut()
+    __vq_sort_part_i32(&fv, 0, 3, 1)
+    var g = List[f32].filled(3, 1.0f32)
+    g.sort_unstable()
     io.println(f"{a[0]} {d[0]} {e[0]} {f[0]}")
 }
 "#;
