@@ -434,3 +434,102 @@ fn main() {
         "expected all_ok:<checksum>, got:\n{stdout}"
     );
 }
+
+// The sort of `std/sort_vq.ks` against ipnsort: every length from 0 to 1000 with every pattern, the
+// keys next to the sorted part, the extreme keys, and the heapsort that takes over at the limit.
+#[test]
+fn vq_sort_matches_ipnsort() {
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let dir = std::env::temp_dir().join(format!("ks_vq_sort_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_path = dir.join("main.ks");
+    std::fs::write(
+        &src_path,
+        r#"
+fn next(inout state: u64) -> u64 {
+    state = state.wrapping_add(0x9E3779B97F4A7C15u64)
+    var z = state
+    z = z.bit_xor(z.shr(30u64)).wrapping_mul(0xBF58476D1CE4E5B9u64)
+    z = z.bit_xor(z.shr(27u64)).wrapping_mul(0x94D049BB133111EBu64)
+    z.bit_xor(z.shr(31u64))
+}
+
+fn key(pattern: usize, i: u64, n: u64, r: u64) -> u64 {
+    match pattern {
+        0usize => r,
+        1usize => i * 3u64,
+        2usize => (n - i) * 3u64,
+        3usize => r % 5u64,
+        4usize => i % 37u64,
+        5usize => 42u64,
+        6usize => if i < n / 2u64 { i } else { n - i },
+        7usize => if r % 3u64 == 0u64 { 0u64 } else if r % 3u64 == 1u64 { 18446744073709551615u64 } else { 9223372036854775807u64 + r % 4u64 },
+        // Sorted but for one key.
+        _ => if i == n / 2u64 { r } else { i * 1000003u64 },
+    }
+}
+
+fn check(pattern: usize, n: usize, limit: usize, inout rng: u64) {
+    var a = List[u64].with_capacity(n + 2usize)
+    a.push(77u64)
+    for i in 0usize..n {
+        let r = next(&rng)
+        a.push(key(pattern, i.to_u64(), n.to_u64(), r))
+    }
+    a.push(78u64)
+    var s = List[i64].with_capacity(n + 2usize)
+    for i in 0usize..a.len() { s.push(a[i].wrapping_to_i64()) }
+    var u_want = List[u64].with_capacity(n)
+    var s_want = List[i64].with_capacity(n)
+    for i in 0usize..a.len() {
+        if i > 0usize && i <= n {
+            u_want.push(a[i])
+            s_want.push(s[i])
+        }
+    }
+    var u_list = u_want.copy()
+    var s_list = s_want.copy()
+    u_want.sort_unstable_by(fn(x: u64, y: u64) => x < y)
+    s_want.sort_unstable_by(fn(x: i64, y: i64) => x < y)
+
+    var whole = s.as_slice_mut()
+    __vq_sort_part_i64(&whole, 1usize, n, limit)
+    assert(s.len() == n + 2usize && s_want.len() == n)
+    assert(s[0usize] == 77i64 && s[n + 1usize] == 78i64)
+    for i in 0usize..n { assert(s[i + 1usize] == s_want[i]) }
+
+    __vq_sort_list_u64(&u_list)
+    var view = s_list.as_slice_mut()
+    __vq_sort_slicemut_i64(&view)
+    assert(u_list.len() == n && s_list.len() == n && u_want.len() == n)
+    for i in 0usize..n {
+        assert(u_list[i] == u_want[i])
+        assert(s_list[i] == s_want[i])
+    }
+}
+
+fn main() {
+    var rng = 1u64
+    for pattern in 0usize..9usize {
+        for n in 0usize..1001usize { check(pattern, n, 100usize, &rng) }
+        for limit in 0usize..6usize { check(pattern, 3000usize, limit, &rng) }
+        check(pattern, 50000usize, 100usize, &rng)
+    }
+    BlockingIo.new().println("ok")
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(ksc)
+        .args(["run", src_path.to_str().unwrap()])
+        .output()
+        .expect("run ksc run");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "ok",
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
