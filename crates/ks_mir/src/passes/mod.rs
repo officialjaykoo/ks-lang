@@ -14,6 +14,7 @@ pub mod lengths;
 pub mod par;
 pub mod soa;
 pub mod state_machine;
+pub mod switches;
 pub mod unproven;
 pub mod versioning;
 

@@ -224,7 +224,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .builder
                         .build_conditional_branch(cond, ok_bb, fail_bb)
                         .map_err(b_err)?;
-                    self.attach_branch_weights(br, 2000, 1);
+                    self.attach_branch_weights(br, &[2000, 1]);
                     self.builder.position_at_end(fail_bb);
                     self.emit_stop(&self.assert_reason(), &[])?;
                     Ok(())

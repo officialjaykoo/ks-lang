@@ -367,18 +367,24 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         let then_cold = cold_targets.contains(&then_id);
                         let else_cold = cold_targets.contains(otherwise);
                         if then_cold && !else_cold {
-                            self.attach_branch_weights(br, 1, 2000);
+                            self.attach_branch_weights(br, &[1, 2000]);
                         } else if else_cold && !then_cold {
-                            self.attach_branch_weights(br, 2000, 1);
+                            self.attach_branch_weights(br, &[2000, 1]);
                         }
                     } else {
                         let cases: Vec<_> = targets
                             .iter()
                             .map(|&(v, tid)| (make_const(v), mir_bbs[tid.0 as usize]))
                             .collect();
-                        self.builder
+                        let switch = self
+                            .builder
                             .build_switch(discr_val, ow_bb, &cases)
                             .map_err(b_err)?;
+                        if !cold_targets.is_empty() {
+                            let to = std::iter::once(otherwise).chain(targets.iter().map(|(_, t)| t));
+                            let weights: Vec<u32> = to.map(|t| if cold_targets.contains(t) { 1 } else { 2000 }).collect();
+                            self.attach_branch_weights(switch, &weights);
+                        }
                     }
                 }
                 TerminatorKind::Call {

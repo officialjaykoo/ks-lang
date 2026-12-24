@@ -411,7 +411,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .builder
                         .build_conditional_branch(in_bounds, ok_bb, oob_bb)
                         .map_err(b_err)?;
-                    self.attach_branch_weights(br, 2000, 1);
+                    self.attach_branch_weights(br, &[2000, 1]);
                     self.builder.position_at_end(oob_bb);
                     self.claiming(Self::in_bounds(*unchecked), |l| {
                         if l.in_hot_loop() {

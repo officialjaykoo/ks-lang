@@ -189,7 +189,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let end_bb = self.ctx.append_basic_block(fn_val, "simd.reduced");
         let is_worst = self.float_compare(FloatPredicate::OEQ, parts[0], worst.into())?.into_int_value();
         let br = self.builder.build_conditional_branch(is_worst, none_bb, end_bb).map_err(b_err)?;
-        self.attach_branch_weights(br, 1, 2000);
+        self.attach_branch_weights(br, &[1, 2000]);
         self.builder.position_at_end(none_bb);
         let same = self.builder.build_float_compare(FloatPredicate::OEQ, all, worst_lanes, "simd.worst").map_err(b_err)?;
         let bits = self.ctx.custom_width_int_type(std::num::NonZeroU32::new(lanes).expect("lanes")).expect("a type");
@@ -337,7 +337,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let ok_bb = self.ctx.append_basic_block(fn_val, "div.ok");
         let zero_bb = self.ctx.append_basic_block(fn_val, "div.by0");
         let br = self.builder.build_conditional_branch(is_zero, zero_bb, ok_bb).map_err(b_err)?;
-        self.attach_branch_weights(br, 1, 2000);
+        self.attach_branch_weights(br, &[1, 2000]);
         self.builder.position_at_end(zero_bb);
         self.emit_stop("division by zero", &[])?;
         self.builder.position_at_end(ok_bb);

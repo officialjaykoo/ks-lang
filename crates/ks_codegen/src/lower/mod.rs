@@ -509,19 +509,17 @@ pub(super) fn add_param_attrs<'ctx>(
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    /// Attaches `!prof !{!"branch_weights", i32 true_w, i32 false_w}` to a conditional branch.
+    /// Attaches `!prof !{!"branch_weights", ...}`: the weights of the true and the false side of a
+    /// conditional branch, or of the default and each case of a switch.
     pub(super) fn attach_branch_weights(
         &self,
         br: inkwell::values::InstructionValue<'ctx>,
-        true_w: u32,
-        false_w: u32,
+        weights: &[u32],
     ) {
         let i32_t = self.ctx.i32_type();
-        let md = self.ctx.metadata_node(&[
-            self.ctx.metadata_string("branch_weights").into(),
-            i32_t.const_int(true_w as u64, false).into(),
-            i32_t.const_int(false_w as u64, false).into(),
-        ]);
+        let mut parts = vec![self.ctx.metadata_string("branch_weights").into()];
+        parts.extend(weights.iter().map(|&w| inkwell::values::BasicMetadataValueEnum::from(i32_t.const_int(w as u64, false))));
+        let md = self.ctx.metadata_node(&parts);
         let _ = br.set_metadata(md, self.prof_md_kind);
     }
 

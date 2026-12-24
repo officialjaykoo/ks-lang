@@ -129,7 +129,8 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
         return Err(MirError::Program(errors));
     }
     let mut functions = Vec::with_capacity(hir.functions.len());
-    for ((fn_id, f), body) in hir.functions.iter().enumerate().zip(bodies) {
+    for ((fn_id, f), mut body) in hir.functions.iter().enumerate().zip(bodies) {
+        crate::passes::switches::merge_switches(&mut body);
         let param = |p: &HirParam| MirParam {
             conv: p.conv,
             name: p.name.clone(),

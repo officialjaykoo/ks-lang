@@ -394,7 +394,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let ok_bb = self.ctx.append_basic_block(fn_val, &format!("{name}.ok"));
         let stop_bb = self.ctx.append_basic_block(fn_val, &format!("{name}.stop"));
         let br = self.builder.build_conditional_branch(ok, ok_bb, stop_bb).map_err(b_err)?;
-        self.attach_branch_weights(br, 2000, 1);
+        self.attach_branch_weights(br, &[2000, 1]);
         self.builder.position_at_end(stop_bb);
         self.emit_stop(reason, numbers)?;
         self.builder.position_at_end(ok_bb);

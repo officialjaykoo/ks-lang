@@ -181,3 +181,80 @@ fn main() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// A chain of tests that LLVM would cut into several switches is one switch.
+#[test]
+fn a_match_with_many_arms_is_one_switch() {
+    let tmp = std::env::temp_dir().join("ks_test_many_arms");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let lines = |f: &dyn Fn(usize) -> String| (0..150).map(f).collect::<Vec<_>>().join("\n");
+    let ints = lines(&|i| format!("            {i} => {{ sum = sum * 3 + {} }}", i * 7 + 1));
+    let variants = lines(&|i| format!("    V{i},"));
+    let enums = lines(&|i| format!("        Op.V{i} => {}", i * 5 + 2));
+    let few = (0..20).map(|i| format!("        {i} => {}", i * i)).collect::<Vec<_>>().join("\n");
+    let src = format!(
+        r#"
+type Ins {{ op: i64, arg: i64 }}
+
+enum Op {{
+{variants}
+}}
+
+fn ints(code: Slice[Ins]) -> i64 {{
+    var pc = 0usize
+    var sum = 0
+    while pc < code.len() {{
+        match code[pc].op {{
+{ints}
+            _ => {{ sum += code[pc].arg }}
+        }}
+        pc += 1
+    }}
+    sum
+}}
+
+fn enums(op: Op) -> i64 {{
+    match op {{
+{enums}
+    }}
+}}
+
+fn few(n: i64) -> i64 {{
+    match n {{
+{few}
+        _ => -1
+    }}
+}}
+
+fn main() {{
+    let io = BlockingIo.new()
+    var code = List[Ins].new()
+    for op in [0, 7, 63, 64, 65, 149, 150, -1][..] {{
+        code.push(Ins(op: op, arg: 1000))
+    }}
+    io.println(f"{{ints(code[..])}} {{enums(Op.V0)}} {{enums(Op.V64)}} {{enums(Op.V149)}} {{few(19)}} {{few(20)}}")
+}}
+"#
+    );
+    let ks = tmp.join("many.ks");
+    std::fs::write(&ks, src).unwrap();
+
+    let mir = Command::new(ksc_bin()).args(["check", ks.to_str().unwrap(), "--emit-mir"]).output().unwrap();
+    assert!(mir.status.success(), "{}", String::from_utf8_lossy(&mir.stderr));
+    let mir = String::from_utf8_lossy(&mir.stdout);
+    let largest = |name: &str| {
+        let body = mir.split(&format!("fn {name}(")).nth(1).unwrap().split("\nfn ").next().unwrap();
+        body.lines().filter(|l| l.contains("switchInt(")).map(|l| l.matches(": bb").count() - 1).max().unwrap()
+    };
+    assert_eq!(largest("ints"), 150);
+    assert!(largest("enums") >= 149, "{}", largest("enums"));
+    assert_eq!(largest("few"), 1, "LLVM does this one by itself");
+
+    let run = Command::new(ksc_bin()).args(["run", ks.to_str().unwrap()]).output().unwrap();
+    let ops = [0i64, 7, 63, 64, 65, 149];
+    let sum = ops.iter().fold(0i64, |sum, op| sum * 3 + op * 7 + 1) + 2000;
+    let want = format!("{sum} 2 322 747 361 -1");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), want, "{}", String::from_utf8_lossy(&run.stderr));
+}

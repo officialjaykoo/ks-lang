@@ -385,7 +385,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let ok_bb = self.ctx.append_basic_block(fn_val, "alloc.ok");
         let big_bb = self.ctx.append_basic_block(fn_val, "alloc.big");
         let br = self.builder.build_conditional_branch(fits, ok_bb, big_bb).map_err(b_err)?;
-        self.attach_branch_weights(br, 2000, 1);
+        self.attach_branch_weights(br, &[2000, 1]);
         self.builder.position_at_end(big_bb);
         self.emit_stop("an allocation of %llu elements with %llu bytes each is too large", &[count, size])?;
         self.builder.position_at_end(ok_bb);
