@@ -1,4 +1,5 @@
-// Usage: http [port] [workers]. Port 0 lets the system choose.
+// Usage: http [port] [workers]. Port 0 lets the system choose. Without `workers` each connection is a
+// task on an `IocpIo`; with it, that many threads serve one connection each.
 
 use http
 use server
@@ -7,8 +8,8 @@ fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     let port = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(8080usize) } else { 8080usize }
-    let workers = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(8usize) } else { 8usize }
-    assert(port <= 65535usize && workers > 0usize)
+    let workers = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(0usize) } else { 0usize }
+    assert(port <= 65535usize)
 
     var router = server.Router.new()
     router.add("GET", "/plaintext", Box.new(fn(req: http.Request, out: SliceMut[u8]) -> server.Reply {
@@ -32,5 +33,9 @@ fn main() {
     let line = f"listening on {addr}".to_string()
     io.println(line.as_str())
     io.flush()
-    server.serve(io, listener, router, workers)
+    if workers > 0usize {
+        server.serve(io, listener, router, workers)
+    } else {
+        server.serve_tasks(IocpIo.new(), listener, router)
+    }
 }

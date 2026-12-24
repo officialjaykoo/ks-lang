@@ -1,5 +1,6 @@
 //! `examples/http/main.ks` and its Rust counterpart `bench/http/rust_safe` answer the same requests
-//! with the same bytes, and the KS server allocates nothing per request.
+//! with the same bytes, and the KS server allocates nothing per request. The KS server has two forms:
+//! threads, and with no number of workers a task for each connection.
 //!
 //! Windows only: `BlockingIo` has no sockets elsewhere yet.
 #![cfg(windows)]
@@ -154,7 +155,7 @@ fn both_servers_answer_with_the_same_bytes() {
         ("body too large", with("Content-Length: 20000\r\n") + &long, refused("413 Content Too Large")),
     ];
 
-    let servers = [("KS", start(ks_exe(), 2)), ("Rust", start(rust_exe(), 2))];
+    let servers = [("KS", start(ks_exe(), 2)), ("KS tasks", start(ks_exe(), 0)), ("Rust", start(rust_exe(), 2))];
     let mut wrong = String::new();
     for (name, input, want) in &cases {
         // Whole, in pieces, and for short inputs byte by byte.
@@ -200,8 +201,8 @@ fn get(s: &mut BufReader<TcpStream>, path: &str) -> String {
 /// All workers use the router at the same time; more connections than workers wait for their turn.
 #[test]
 fn many_connections_at_once() {
-    for exe in [ks_exe(), rust_exe()] {
-        let server = start(exe, 4);
+    for (exe, workers) in [(ks_exe(), 4), (ks_exe(), 0), (rust_exe(), 4)] {
+        let server = start(exe, workers);
         std::thread::scope(|s| {
             for _ in 0..12 {
                 s.spawn(|| {
@@ -214,6 +215,31 @@ fn many_connections_at_once() {
                 });
             }
         });
+    }
+}
+
+/// Connections that say nothing, or stop inside a request, keep no thread of the task form: the others
+/// are served at once, and the silent ones still work afterwards.
+#[test]
+fn silent_connections_block_nobody() {
+    let server = start(ks_exe(), 0);
+    let mut silent: Vec<_> = (0..500).map(|_| BufReader::new(connect(server.addr))).collect();
+    for c in silent.iter_mut().step_by(2) {
+        write!(c.get_mut(), "GET /json HT").unwrap();
+    }
+    let begin = std::time::Instant::now();
+    for _ in 0..20 {
+        let mut c = BufReader::new(connect(server.addr));
+        for _ in 0..20 {
+            assert_eq!(get(&mut c, "/plaintext"), "Hello, World!");
+        }
+    }
+    // The read timeout of the server is 10 seconds: nobody waited for one.
+    assert!(begin.elapsed() < Duration::from_secs(8), "{:?}", begin.elapsed());
+    for (i, c) in silent.iter_mut().enumerate() {
+        let rest = if i % 2 == 0 { "TP/1.1\r\nHost: a\r\n\r\n" } else { "GET /json HTTP/1.1\r\nHost: a\r\n\r\n" };
+        write!(c.get_mut(), "{rest}").unwrap();
+        assert_eq!(read_reply(c), "{\"message\":\"Hello, World!\"}");
     }
 }
 
@@ -264,6 +290,17 @@ fn requests_and_connections_allocate_nothing() {
         assert_eq!(read_reply(&mut c), "Bad Request");
     }
     assert_eq!(allocs(), before);
+    drop(server);
+
+    // With tasks a connection makes its buffers, and its requests allocate nothing.
+    let server = start(&exe, 0);
+    let mut c = BufReader::new(connect(server.addr));
+    let before = get(&mut c, "/allocs");
+    for _ in 0..200 {
+        get(&mut c, "/plaintext");
+        get(&mut c, "/json");
+    }
+    assert_eq!(get(&mut c, "/allocs"), before);
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }

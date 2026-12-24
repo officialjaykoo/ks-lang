@@ -1,8 +1,13 @@
-// An HTTP/1.1 server on threads: every worker accepts connections from the one listener and serves
-// one connection at a time. A worker makes its buffers once, so a request allocates nothing.
+// An HTTP/1.1 server, in two forms with the same code for a connection.
 //
+// `serve_tasks` starts a task for each connection. With an `IocpIo` a silent connection costs its
+// buffers and no thread, so there may be thousands.
+//
+// `serve` has threads: every worker accepts connections from the one listener and serves one at a time.
 // A connection that is open but silent keeps its worker busy until the read timeout ends it, so have
 // at least as many workers as connections that stay open.
+//
+// A worker or a connection makes its buffers once, so a request allocates nothing.
 
 use http
 
@@ -72,6 +77,30 @@ pub fn serve[I: Io + Sync](io: I, listener: TcpListener, router: Router, workers
             })
         }
     })
+}
+
+/// Serves each connection from `listener` in a task of its own. Returns when `io` can accept no more and
+/// the last connection has ended.
+pub fn serve_tasks[I: Io + Sync](io: I, listener: TcpListener, router: Router) {
+    task_group g {
+        loop {
+            match io.tcp_accept(listener) {
+                Ok(stream) => g.start(fn[move stream]() {
+                    var buf = List[u8].filled(buffer_len(), 0u8)
+                    var body = List[u8].filled(buffer_len(), 0u8)
+                    var headers = List[http.Header].with_capacity(max_headers())
+                    var out = Bytes.with_capacity(buffer_len() + 256usize)
+                    // An error or a timeout ends this connection only.
+                    let _ = serve_connection(io, stream, router, &buf, &body, &headers, &out)
+                }),
+                Err(IoError.ConnectionReset) => {},
+                Err(_) => {
+                    io.eprintln("the server cannot accept connections any more")
+                    break
+                },
+            }
+        }
+    }
 }
 
 fn work(io: Io, listener: TcpListener, router: Router) -> Result[(), IoError] {
