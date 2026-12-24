@@ -134,6 +134,64 @@ fn main() {
     );
 }
 
+/// A loop-carried value fits one 256-bit register (`set_llvm_tuning_flags` in `ks_codegen`).
+fn assert_no_wide_f64_phi(ir: &str) {
+    for line in ir.lines() {
+        assert!(
+            !line.contains("phi <8 x double>") && !line.contains("phi <16 x double>"),
+            "loop-carried value wider than a register: {line}"
+        );
+    }
+}
+
+/// Four independent biquad filters: 8 loop-carried `f64`, which LLVM's own limit joins into
+/// wide phis (2.3x slower).
+#[test]
+fn loop_carried_floats_stay_in_one_register() {
+    let tmp = std::env::temp_dir().join("ks_loop_carried_floats_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let src = tmp.join("biquad.ks");
+    let exe = tmp.join(if cfg!(windows) { "biquad.exe" } else { "biquad" });
+    std::fs::write(
+        &src,
+        r#"
+// Four second-order filters in a row
+type S { z1: f64, z2: f64 }
+fn tick(inout st: Array[S, 4], x: f64) -> f64 {
+    var y = x
+    for i in 0..4 {
+        let o = 0.2 * y + st[i].z1
+        st[i].z1 = 0.4 * y + 0.5 * o + st[i].z2
+        st[i].z2 = 0.2 * y - 0.3 * o
+        y = o
+    }
+    y
+}
+fn main() {
+    let io = BlockingIo.new()
+    let args = io.args()
+    let n = args[checked 1].try_parse_i64().unwrap()
+    var st: Array[S, 4] = Array.filled(S(z1: 0.0, z2: 0.0))
+    var sum = 0.0
+    var x = 0.5
+    for _ in 0..n {
+        x = 3.7 * x * (1.0 - x)
+        sum += tick(&st, x)
+    }
+    io.println(f"{sum:.6}".to_string().as_str())
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), "--emit-llvm"])
+        .status()
+        .expect("run ksc build --emit-llvm");
+    assert!(status.success(), "ksc build biquad.ks --emit-llvm failed");
+    let ir = std::fs::read_to_string(exe.with_extension("ll")).expect("read biquad.ll");
+    assert_no_wide_f64_phi(&ir);
+}
+
 #[test]
 fn nbody_proven_bounds_and_full_unroll() {
     let root = repo_root();
@@ -160,8 +218,14 @@ fn nbody_proven_bounds_and_full_unroll() {
     // (only stdlib alloc/List helpers used by io.args() may contain trap).
     for line in ir.lines() {
         assert!(
-            !line.contains("oob") && !line.contains("bounds.fail"),
+            // `simd.oob` is a `Simd` load in std's text functions; nbody.ks uses no `Simd`.
+            line.contains("simd.oob") || !line.contains("oob") && !line.contains("bounds.fail"),
             "unexpected array bounds check in nbody IR: {line}"
+        );
+        // Every pair is flat code: no body is found by a loop index (56 = size of `Body`).
+        assert!(
+            !(line.contains(" = mul ") && line.ends_with(", 56")),
+            "nbody's step is not fully unrolled: {line}"
         );
     }
     assert!(
@@ -172,6 +236,7 @@ fn nbody_proven_bounds_and_full_unroll() {
         ir.contains("add nuw") || ir.contains("add nsw"),
         "expected non-wrapping `nuw`/`nsw` loop induction increment in nbody IR"
     );
+    assert_no_wide_f64_phi(&ir);
 
     let expected = std::fs::read(root.join("bench/nbody/expected.txt")).unwrap();
     let run_out = Command::new(&exe).arg("1000").output().expect("run nbody 1000");

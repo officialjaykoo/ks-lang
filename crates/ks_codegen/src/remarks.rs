@@ -141,6 +141,30 @@ pub fn format_remarks_json(remarks: &[OptRemark]) -> String {
     out
 }
 
+static INIT_TUNING_FLAGS: Once = Once::new();
+
+/// Two LLVM limits, changed for every KS program (`PassBuilderOptions` has no setting for them).
+/// Neither changes a result: no floating-point operation is reordered.
+///
+/// - SLP may join loop-carried values into one phi only up to a 256-bit register: 4 lanes of
+///   `f64`, times the 2 ways into a loop. LLVM's own limit lets it build `<16 x double>` phis,
+///   which are split again into registers, with shuffles and spills on every turn (2.3x slower on
+///   four biquad filters, 1.2x on a 4-body step).
+/// - A loop with a constant trip count is fully unrolled up to a size of 350, not 300: a struct
+///   copied out of an array and back counts each field's load and store.
+pub(crate) fn set_llvm_tuning_flags() {
+    INIT_TUNING_FLAGS.call_once(|| {
+        let args = [
+            c"ksc".as_ptr(),
+            c"-slp-phi-vectorization-budget=8".as_ptr(),
+            c"-unroll-threshold=350".as_ptr(),
+        ];
+        unsafe {
+            LLVMParseCommandLineOptions(args.len() as c_int, args.as_ptr(), std::ptr::null());
+        }
+    });
+}
+
 static INIT_REMARK_FLAGS: Once = Once::new();
 
 pub(crate) fn enable_llvm_remark_flags() {

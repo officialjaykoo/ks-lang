@@ -352,6 +352,7 @@ pub fn emit_module(
         Vec::new()
     };
     let t_opt = collect_timings.then(Instant::now);
+    remarks::set_llvm_tuning_flags();
     let opts = PassBuilderOptions::create();
     opts.set_loop_vectorization(true);
     opts.set_loop_slp_vectorization(true);
@@ -450,6 +451,7 @@ pub fn emit_ir_with_avx2_override(
     module
         .verify()
         .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    remarks::set_llvm_tuning_flags();
     let opts = PassBuilderOptions::create();
     opts.set_loop_vectorization(true);
     opts.set_loop_slp_vectorization(true);
@@ -530,6 +532,7 @@ pub fn emit_smoke(obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
     module
         .verify()
         .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    remarks::set_llvm_tuning_flags();
     let opts = PassBuilderOptions::create();
     opts.set_loop_vectorization(true);
     opts.set_loop_slp_vectorization(true);
