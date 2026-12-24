@@ -160,6 +160,7 @@ impl<'a> MirBuilder<'a> {
                 let Some(r) = self.lower_expr(rhs)? else {
                     return Ok(None);
                 };
+                self.mark_range(expr.span, &[rhs]);
                 let tmp = self.new_raw_temp(expr.ty.clone(), expr.span);
                 let dst = Place::from_local(tmp, expr.ty.clone());
                 self.push_stmt(
@@ -1207,6 +1208,12 @@ impl<'a> MirBuilder<'a> {
                 let number = |n: i128| Operand::Const(MirConst::UInt { val: n as u128, ty: Ty::Usize });
                 let compare = |op, lhs, rhs| Rvalue::BinaryOp { op, lhs, rhs, relaxed: false, nonzero: None };
                 let condition = match f.comparison() {
+                    // `n != 0`
+                    Some((Some(a), None)) if a.is_zero => {
+                        let n = self.required_number(a, values, span)?;
+                        let zero = Operand::Const(super::vec_for::int_const(0, n.ty()));
+                        compare(BinOp::Ne, n, zero)
+                    }
                     Some((Some(a), Some(b))) => {
                         let op = if f.max < 0 { BinOp::Lt } else { BinOp::Le };
                         compare(op, self.required_number(a, values, span)?, self.required_number(b, values, span)?)

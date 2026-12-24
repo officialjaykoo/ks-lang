@@ -355,7 +355,7 @@ pub enum Rvalue {
         lhs: Operand,
         rhs: Operand,
         relaxed: bool,
-        /// Why an integer division has no check that `rhs` is not 0. It is above 0 then.
+        /// Why an integer division has no check that `rhs` is not 0.
         nonzero: Option<Why>,
     },
     UnaryOp {
@@ -590,13 +590,16 @@ pub enum Why {
 pub enum Term {
     /// Two `usize` locals multiplied, without overflow. The smaller one is first.
     Product(LocalId, LocalId),
-    /// The value of a `usize` or `u64` local.
+    /// The value of a local with an unsigned type of up to 64 bits.
     Local(LocalId),
     Len(Container),
     /// The value of a `usize` field.
     Field(Container),
-    /// The value of an `i64` local. The only term that may be below zero.
+    /// The value of a local with a signed type of up to 64 bits. The only term that may be below zero.
     Signed(LocalId),
+    /// 1 if this local, which is a `Signed` one, is zero, and 0 if not. So `<= 0` says that it is
+    /// not zero, whatever its sign.
+    IsZero(LocalId),
 }
 
 impl Term {
@@ -608,7 +611,7 @@ impl Term {
     pub fn as_local(&self) -> Option<LocalId> {
         match self {
             Term::Local(id) | Term::Signed(id) => Some(*id),
-            Term::Product(..) | Term::Len(_) | Term::Field(_) => None,
+            Term::Product(..) | Term::Len(_) | Term::Field(_) | Term::IsZero(_) => None,
         }
     }
 
@@ -616,7 +619,7 @@ impl Term {
     pub fn roots(&self) -> [LocalId; 2] {
         match self {
             Term::Product(a, b) => [*a, *b],
-            Term::Local(id) | Term::Signed(id) => [*id; 2],
+            Term::Local(id) | Term::Signed(id) | Term::IsZero(id) => [*id; 2],
             Term::Len(c) | Term::Field(c) => [c.local; 2],
         }
     }
@@ -631,7 +634,7 @@ impl Term {
                     std::mem::swap(a, b);
                 }
             }
-            Term::Local(id) | Term::Signed(id) => f(id),
+            Term::Local(id) | Term::Signed(id) | Term::IsZero(id) => f(id),
             Term::Len(c) | Term::Field(c) => f(&mut c.local),
         }
     }
@@ -705,6 +708,8 @@ pub enum Source {
     Nest(usize),
     /// This fact, which holds, multiplied with the local.
     Times(LocalId, Box<Fact>),
+    /// The number is above zero, or below it, as these steps show, so it is not zero.
+    Sign(Arc<[Step]>),
     /// Added up from these, before a variable in them changed.
     Sum(Arc<[Step]>),
 }
@@ -726,13 +731,18 @@ pub struct Proof {
 }
 
 impl Proof {
+    /// True if it shows that a divisor is above zero, and not only that it is not zero.
+    pub fn is_positive(&self) -> bool {
+        self.goal.max < 0 && matches!(self.goal.terms.as_slice(), [(t, -1)] if !matches!(t, Term::IsZero(_)))
+    }
+
     /// True if it relies on arithmetic, on `requires` or on an index that passed its check. LLVM sees conditions,
     /// but does not follow these around a loop.
     pub fn is_deep(&self) -> bool {
         fn any(steps: &[Step]) -> bool {
             steps.iter().any(|s| match &s.source {
                 Source::Index(_) | Source::Computed(..) | Source::Requires | Source::Outside => true,
-                Source::Sum(steps) => any(steps),
+                Source::Sum(steps) | Source::Sign(steps) => any(steps),
                 _ => false,
             })
         }

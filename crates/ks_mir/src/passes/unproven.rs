@@ -9,7 +9,7 @@ use std::sync::Arc;
 use ks_sema::{HirModule, LangItem, LenEffect, Ty};
 use ks_syntax::{BinOp, Span};
 
-use super::bounds::{divisor, divisor_goal, for_each_division, for_each_call, for_each_call_check, has_required, for_each_index, for_each_range, goal, why_unchecked, Prover};
+use super::bounds::{divisor, for_each_division, for_each_call, for_each_call_check, has_required, for_each_index, for_each_range, goal, why_unchecked, Prover};
 use super::cfg::Cfg;
 use super::facts::{whole_local, Facts, State};
 use super::soa::type_after;
@@ -230,8 +230,15 @@ impl<'a> Names<'a> {
 
     /// `None` if it is about something that has no name in the program.
     fn fact(&self, fact: &Fact) -> Option<String> {
+        if let [(Term::IsZero(id), 1)] = fact.terms.as_slice() {
+            let name = self.local(*id, 0);
+            return (fact.max == 0 && !name.contains(NO_NAME)).then(|| format!("{name} != 0"));
+        }
+        if fact.terms.iter().any(|(t, _)| matches!(t, Term::IsZero(_))) {
+            return None;
+        }
         let term = |t: &Term| match t {
-            Term::Local(id) | Term::Signed(id) => self.local(*id, 0),
+            Term::Local(id) | Term::Signed(id) | Term::IsZero(id) => self.local(*id, 0),
             Term::Product(a, b) => format!("{} * {}", self.local(*a, 0), self.local(*b, 0)),
             Term::Len(c) => format!("{}.len()", self.container(c)),
             Term::Field(c) => self.container(c),
@@ -498,19 +505,27 @@ fn find(
         }
     });
 
-    for_each_division(body, &facts, &mut |(b, at), goal, state| {
-        if goal.as_ref().is_some_and(|goal| facts.prove_all(goal, state)) {
+    for_each_division(body, &facts, &mut |(b, at), goals, state| {
+        if goals.iter().any(|goal| facts.prove_all(goal, state)) {
             return;
         }
         let s = &body.blocks[b].statements[at];
         let by = divisor(&s.kind).expect("a division");
-        let note = match divisor_goal(by, &facts) {
-            None if !matches!(by.ty(), Ty::Usize | Ty::U64 | Ty::I64) => Some("numbers of this type are not followed"),
-            None if whole_local(by).is_some_and(|l| facts.locals.is_shared(l)) => Some("the number may change through a pointer"),
-            None => Some("this number is not followed"),
-            Some(_) => limit(state),
+        let note = if facts.number(by) == Some((None, 0)) {
+            Some("the divisor is always 0")
+        } else if !goals.is_empty() {
+            limit(state)
+        } else if by.ty().int_bits() == Some(128) {
+            Some("numbers with 128 bits are not followed")
+        } else if whole_local(by).is_some_and(|l| facts.locals.is_shared(l)) {
+            Some("the number may change through a pointer")
+        } else {
+            Some("elements, and fields and captured numbers of other types than `usize`, are not followed: put the number in a variable first")
         };
-        add(s.span, "divide", format!("{} != 0", names.operand(by, 0)), note, names.known(&[goal], state), None, None);
+        let goals: Vec<Option<Fact>> = goals.into_iter().map(Some).collect();
+        let text = names.operand(by, 0);
+        let text = if text.contains(' ') { format!("({text})") } else { text };
+        add(s.span, "divide", format!("{text} != 0"), note, names.known(&goals, state), None, None);
     });
 
     for s in body.blocks.iter().enumerate().filter(|(b, _)| facts.at_entry(*b).is_some()).flat_map(|(_, b)| &b.statements) {

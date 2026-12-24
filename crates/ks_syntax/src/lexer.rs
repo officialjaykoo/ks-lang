@@ -340,19 +340,7 @@ fn parse_char_lit(raw: &str, span: Span) -> Result<char, LexError> {
     let mut chars = inner.chars();
     let ch = match chars.next() {
         Some('\\') => match chars.next() {
-            Some('n') => '\n',
-            Some('t') => '\t',
-            Some('r') => '\r',
-            Some('0') => '\0',
-            Some('\\') => '\\',
-            Some('\'') => '\'',
-            Some('"') => '"',
-            Some(other) => {
-                return Err(LexError {
-                    message: format!("unknown escape `\\{other}` in char literal"),
-                    span,
-                });
-            }
+            Some(c) => escape(c).ok_or_else(|| unknown_escape(c, span))?,
             None => {
                 return Err(LexError {
                     message: "unterminated escape in char literal".into(),
@@ -377,32 +365,43 @@ fn parse_char_lit(raw: &str, span: Span) -> Result<char, LexError> {
     Ok(ch)
 }
 
-fn unescape_str(raw: &str) -> String {
-    unescape_mapped(&raw[1..raw.len() - 1]).0
+/// What `\c` stands for, in every kind of literal.
+fn escape(c: char) -> Option<char> {
+    Some(match c {
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        '0' => '\0',
+        '\\' | '\'' | '"' => c,
+        _ => return None,
+    })
 }
 
-/// The text `inner` stands for, and for each byte of it (and its end) the offset in `inner`.
-pub(crate) fn unescape_mapped(inner: &str) -> (String, Vec<usize>) {
+fn unknown_escape(c: char, span: Span) -> LexError {
+    let message = format!("unknown escape `\\{}`: there are `\\n`, `\\t`, `\\r`, `\\0`, `\\\\`, `\\'` and `\\\"`", c.escape_debug());
+    LexError { message, span }
+}
+
+/// The text `inner` stands for, and for each byte of it (and its end) the offset in `inner`, which
+/// starts at `start` in the source. A `\'` stays as it is with `keep_quotes`.
+pub(crate) fn unescape_mapped(inner: &str, start: usize, keep_quotes: bool) -> Result<(String, Vec<usize>), LexError> {
     let mut out = String::with_capacity(inner.len());
     let mut at = Vec::with_capacity(inner.len() + 1);
-    let mut chars = inner.char_indices().peekable();
+    let mut chars = inner.char_indices();
     while let Some((i, c)) = chars.next() {
-        let escaped = match (c, chars.peek()) {
-            ('\\', Some((_, 'n'))) => Some('\n'),
-            ('\\', Some((_, 't'))) => Some('\t'),
-            ('\\', Some((_, 'r'))) => Some('\r'),
-            ('\\', Some((_, '\\'))) => Some('\\'),
-            ('\\', Some((_, '"'))) => Some('"'),
-            _ => None,
+        let c = match (c, chars.as_str().chars().next()) {
+            ('\\', Some(next)) if !(keep_quotes && next == '\'') => {
+                chars.next();
+                let span = Span::new(start + i, start + i + 1 + next.len_utf8());
+                escape(next).ok_or_else(|| unknown_escape(next, span))?
+            }
+            _ => c,
         };
-        if escaped.is_some() {
-            chars.next();
-        }
-        out.push(escaped.unwrap_or(c));
+        out.push(c);
         at.resize(out.len(), i);
     }
     at.push(inner.len());
-    (out, at)
+    Ok((out, at))
 }
 
 fn parse_int_lit(raw: &str, span: Span) -> Result<TokenKind, LexError> {
@@ -526,7 +525,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 TokenKind::FloatLit(val, suffix)
             }
             RawToken::IntLit(s) => parse_int_lit(&s, span)?,
-            RawToken::StrLit(s) => TokenKind::StrLit(unescape_str(&s)),
+            RawToken::StrLit(s) => TokenKind::StrLit(unescape_mapped(&s[1..s.len() - 1], range.start + 1, false)?.0),
             RawToken::FStrLit(s) => TokenKind::FStrLit(s[2..s.len() - 1].to_string()),
             RawToken::CharLit(s) => TokenKind::CharLit(parse_char_lit(&s, span)?),
             RawToken::Ident(s) => TokenKind::Ident(s),

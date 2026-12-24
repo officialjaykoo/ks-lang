@@ -216,7 +216,7 @@ pub trait Io {
     fn write_file_bytes(self, path: Str, data: Slice[u8]) -> Result[(), IoError]
     fn read_file(self, path: Str) -> Result[String, IoError]
     fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError]
-    fn read_line(self) -> Result[String, IoError]
+    fn read_line(self) -> Result[Option[String], IoError]
     fn write_bytes(self, data: Slice[u8])
     fn args(self) -> List[String]
 
@@ -339,8 +339,11 @@ impl Io for BlockingIo {
         __io_string(__io_read_file(path)?)
     }
 
-    fn read_line(self) -> Result[String, IoError] {
-        __io_string(__io_read_line()?)
+    fn read_line(self) -> Result[Option[String], IoError] {
+        match __io_read_line()? {
+            Some(buf) => Ok(Some(__io_string(move buf)?)),
+            None => Ok(None),
+        }
     }
 
     fn args(self) -> List[String] {

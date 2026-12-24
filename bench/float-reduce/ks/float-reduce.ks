@@ -31,6 +31,7 @@ fn main() {
 
     var total_dot = 0.0
     var total_sq = 0.0
+    assert(n != 0usize)
     for it in 0usize..iters {
         let a_sl = a.as_slice()
         let b_sl = b.as_slice()

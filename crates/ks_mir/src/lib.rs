@@ -437,7 +437,7 @@ fn step(inout r: Ring) -> i64 {
     r.buf[r.at - 1]
 }
 fn again(xs: Slice[i64], i: usize) -> i64 { xs[checked i] + xs[i / 2] + xs[i] }
-fn rest(xs: Slice[i64], i: usize) -> i64 { xs[i % xs.len()] }
+fn rest(xs: Slice[i64], i: usize) -> i64 { xs[i % checked xs.len()] }
 fn byte(t: Array[i64, 256], b: u8) -> i64 { t[b.to_usize()] }
 fn sum_wraps(xs: Slice[i64], i: usize) -> i64 {
     if i + 1 < xs.len() { xs[checked i] } else { 0 }

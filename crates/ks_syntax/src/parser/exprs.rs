@@ -211,7 +211,8 @@ impl Parser {
                 };
                 if let Some(op) = assign_op {
                     self.bump();
-                    let value = self.parse_expr()?;
+                    let checked = if matches!(op, AssignOp::DivAssign | AssignOp::RemAssign) { self.eat_checked() } else { None };
+                    let value = Self::marked(checked, self.parse_expr()?);
                     let span = expr.span.merge(value.span);
                     Ok(Stmt {
                         kind: StmtKind::Assign {
@@ -548,14 +549,17 @@ impl Parser {
         })
     }
 
-    /// `checked` in front of an index or an argument, which keeps the check at run time. Anywhere
+    /// `checked` in front of an index, an argument or a divisor, which keeps the check at run time. Anywhere
     /// else, and where nothing that it could mark comes next, it is a name.
     fn eat_checked(&mut self) -> Option<Span> {
         if !matches!(&self.peek().kind, TokenKind::Ident(s) if s == "checked") {
             return None;
         }
         let next = &self.peek_at(1).kind;
-        let ends = matches!(next, TokenKind::RBracket | TokenKind::RParen | TokenKind::Comma);
+        let ends = matches!(
+            next,
+            TokenKind::RBracket | TokenKind::RParen | TokenKind::RBrace | TokenKind::LBrace | TokenKind::Comma | TokenKind::Nl | TokenKind::Eof
+        );
         let is_name = ends
             || matches!(next, TokenKind::Dot | TokenKind::DotDot | TokenKind::LBracket)
             || Self::binop_prec(next).is_some();
@@ -603,7 +607,8 @@ impl Parser {
                 break;
             }
             self.bump();
-            let rhs = self.parse_binary(prec + 1)?;
+            let checked = if matches!(op, BinOp::Div | BinOp::Rem) { self.eat_checked() } else { None };
+            let rhs = Self::marked(checked, self.parse_binary(prec + 1)?);
             let span = lhs.span.merge(rhs.span);
             lhs = Expr {
                 kind: ExprKind::Binary {

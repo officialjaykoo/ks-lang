@@ -147,9 +147,25 @@ pub(super) fn divisor(s: &StatementKind) -> Option<&Operand> {
     }
 }
 
-/// What a divisor has to be. One below zero is fine too, but has a check.
-pub(super) fn divisor_goal(by: &Operand, facts: &Facts<'_>) -> Option<Fact> {
-    Some(at_most(&(None, 0), &facts.number(by)?, -1))
+/// What a divisor has to be, where one of these is enough. That it is above zero is the first, as
+/// the division is simpler then. Empty if it cannot be followed.
+pub(super) fn divisor_goals(by: &Operand, facts: &Facts<'_>) -> Vec<Fact> {
+    let Some(by) = facts.number(by) else { return Vec::new() };
+    let mut goals = vec![at_most(&(None, 0), &by, -1)];
+    match &by {
+        (Some(t), 0) if t.is_signed() => goals.push(not_zero(t)),
+        (None, ..0) => goals = vec![Fact::new([], 0)],
+        _ => {}
+    }
+    goals
+}
+
+/// `t != 0`
+pub(super) fn not_zero(t: &Term) -> Fact {
+    match t {
+        Term::Signed(id) => Fact::new([(Term::IsZero(*id), 1)], 0),
+        t => Fact::new([(t.clone(), -1)], -1),
+    }
 }
 
 fn why_nonzero(s: &StatementKind) -> Option<Why> {
@@ -164,19 +180,19 @@ fn has_divisor(body: &MirBody, proven: bool) -> bool {
     all.any(|s| divisor(&s.kind).is_some() && why_nonzero(&s.kind).is_some() == proven)
 }
 
-/// Calls `f` for each integer division that can run: its block and statement, the goal, and what
-/// holds there.
+/// Calls `f` for each integer division that can run: its block and statement, the goals of which
+/// one is enough, and what holds there.
 pub(super) fn for_each_division(
     body: &MirBody,
     facts: &Facts<'_>,
-    f: &mut dyn FnMut((usize, usize), Option<Fact>, &State),
+    f: &mut dyn FnMut((usize, usize), Vec<Fact>, &State),
 ) {
     for (b, block) in body.blocks.iter().enumerate() {
         let Some(last) = block.statements.iter().rposition(|s| divisor(&s.kind).is_some()) else { continue };
         let Some(mut state) = facts.at_entry(b).cloned() else { continue };
         for (at, s) in block.statements[..=last].iter().enumerate() {
             if let Some(by) = divisor(&s.kind) {
-                f((b, at), divisor_goal(by, facts), &state);
+                f((b, at), divisor_goals(by, facts), &state);
             }
             facts.statement(b, &s.kind, &mut state);
         }
@@ -348,10 +364,17 @@ impl Prover<'_> {
         Some(steps)
     }
 
+    /// Steps to `t != 0` for a signed number: `chain` knows its sign.
+    fn sign(&self, goal: &Fact) -> Option<Vec<Step>> {
+        let [(Term::IsZero(id), 1)] = goal.terms.as_slice() else { return None };
+        let steps = [-1, 1].into_iter().find_map(|sign| self.chain(&Fact::new([(Term::Signed(*id), sign)], -1)))?;
+        (goal.max >= 0).then(|| vec![Step { times: 1, fact: not_zero(&Term::Signed(*id)), source: Source::Sign(steps.into()) }])
+    }
+
     /// `prove`, with so much for the second try.
     fn prove_with(&self, goal: &Fact, fuel: usize) -> Option<Vec<Step>> {
         if is_simple(&goal.terms) {
-            if let Some(steps) = self.chain(goal) {
+            if let Some(steps) = self.chain(goal).or_else(|| self.sign(goal)) {
                 return Some(steps);
             }
             // Nothing else can lead there.
@@ -372,7 +395,7 @@ impl Prover<'_> {
     /// `prove` with one try, for the many questions that come up on the way.
     pub(super) fn prove_once(&self, goal: &Fact) -> Option<Vec<Step>> {
         if is_simple(&goal.terms) {
-            let chain = self.chain(goal);
+            let chain = self.chain(goal).or_else(|| self.sign(goal));
             if chain.is_some() || self.facts.roots.is_empty() && !self.state.has_others() {
                 return chain;
             }
@@ -831,11 +854,9 @@ pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
     }
     let mut divisors = Vec::new();
     if has_divisors {
-        for_each_division(body, &facts, &mut |at, goal, state| {
-            let Some(goal) = goal else { return };
-            if let Some(steps) = (Prover { facts: &facts, state, extra: Vec::new() }).prove(&goal) {
-                divisors.push((at, Proof { goal, steps }));
-            }
+        for_each_division(body, &facts, &mut |at, goals, state| {
+            let prover = Prover { facts: &facts, state, extra: Vec::new() };
+            divisors.extend(goals.into_iter().find_map(|goal| Some((at, Proof { steps: prover.prove(&goal)?, goal }))));
         });
     }
     let unproven = if has_calls { prove_calls(body, &facts, cx) } else { Vec::new() };
@@ -1005,6 +1026,11 @@ fn holds(step: &Step, facts: &Facts<'_>, state: &State) -> bool {
         (Source::Constant, [(Term::Local(l) | Term::Signed(l), factor)]) => {
             facts.locals.constant(*l).is_some_and(|c| i128::from(*factor) * c <= step.fact.max)
         }
+        (Source::Sign(steps), [(Term::IsZero(id), 1)]) => {
+            let sum = steps.iter().fold(Fact::new([], 0), |sum, s| sum.plus(s.times, &s.fact));
+            let has_sign = matches!(sum.terms.as_slice(), [(Term::Signed(of), 1 | -1)] if of == id) && sum.max < 0;
+            step.fact.max >= 0 && has_sign && steps.iter().all(|s| s.times >= 1 && holds(s, facts, state))
+        }
         (Source::Times(by, fact), _) => {
             state.has(fact) && multiply(fact, *by, &facts.roots, state).as_ref() == Some(&step.fact)
         }
@@ -1079,10 +1105,10 @@ pub fn check(body: &MirBody, functions: &[MirFn], cx: Cx<'_>, around: &mut Aroun
         });
     }
     if has_divisors {
-        for_each_division(body, &facts, &mut |(b, at), goal, state| {
+        for_each_division(body, &facts, &mut |(b, at), goals, state| {
             let Some(Why::Proof(id)) = why_nonzero(&body.blocks[b].statements[at].kind) else { return };
             let error = match body.proofs.get(id) {
-                Some(proof) => wrong(proof, goal, &facts, state, &|_| false),
+                Some(proof) => wrong(proof, goals.into_iter().find(|goal| *goal == proof.goal), &facts, state, &|_| false),
                 None => Some("does not exist".into()),
             };
             if let Some(e) = error {

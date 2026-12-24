@@ -5896,7 +5896,7 @@ fn integer_division_is_defined() {
         r##"
 === by zero | trap after start
 fn f(xs: Slice[i64], n: i64) -> i64 { var s = 0
-    for i in 0usize..xs.len() { s += xs[i] / n }
+    for i in 0usize..xs.len() { s += xs[i] / checked n }
     s }
 fn main() { let io = BlockingIo.new()
     io.println("start")
@@ -5908,7 +5908,7 @@ fn main() {
     let io = BlockingIo.new()
     io.println("start")
     let z = io.args().len() - 1usize
-    let r = 7usize % z
+    let r = 7usize % checked z
     io.println("no")
 }
 === compound | trap after start
@@ -5916,12 +5916,12 @@ fn main() { let io = BlockingIo.new()
     io.println("start")
     let z = io.args().len().wrapping_to_i32() - 1i32
     var a = 9i32
-    a /= z
+    a /= checked z
     var b = 9i32
-    b %= z
+    b %= checked z
     io.println(f"{a} {b}") }
 === index into an empty list | trap after start
-fn pick(xs: Slice[i64], i: usize) -> i64 { xs[i % xs.len()] }
+fn pick(xs: Slice[i64], i: usize) -> i64 { xs[i % checked xs.len()] }
 fn main() { let io = BlockingIo.new()
     io.println("start")
     let xs = List[i64].new()
@@ -5930,7 +5930,7 @@ fn main() { let io = BlockingIo.new()
 fn main() { let io = BlockingIo.new()
     let m = 0 - io.args().len().wrapping_to_i64()
     let big = (0 - 9223372036854775807) + m
-    let q = big / m
+    let q = big / checked m
     let r = big % m
     io.println(f"{q} {r}") }
 === least number, small types | -128 0 -2147483648 0
@@ -5938,11 +5938,11 @@ fn main() {
     let io = BlockingIo.new()
     let m = 0 - io.args().len().wrapping_to_i64()
     let (a, b) = (0i8 - 127i8 - 1i8, 0i32 - 2147483647i32 - 1i32)
-    io.println(f"{a / m.wrapping_to_i8()} {a % m.wrapping_to_i8()} {b / m.wrapping_to_i32()} {b % m.wrapping_to_i32()}")
+    io.println(f"{a / checked m.wrapping_to_i8()} {a % checked m.wrapping_to_i8()} {b / checked m.wrapping_to_i32()} {b % checked m.wrapping_to_i32()}")
 }
 === vector for | trap after -2147483648 -2147483648
 fn f(inout out: List[i32], a: List[i32], b: List[i32]) requires a.len() == out.len() && b.len() == out.len() {
-    vector for i in 0usize..out.len() { out[i] = a[i] / b[i] + a[i] % b[i] }
+    vector for i in 0usize..out.len() { out[i] = a[i] / checked b[i] + a[i] % checked b[i] }
 }
 fn main() {
     let io = BlockingIo.new()
@@ -5960,19 +5960,19 @@ fn main() {
 "##);
 }
 
-/// What `check --unproven` says about divisions: these are the ones with a check. They are no error.
+/// What `check --unproven` says about divisions: these are the ones with a check. A `checked` keeps it.
 #[test]
 fn a_proven_divisor_has_no_check() {
-    let src = r##"fn plain(a: usize, n: usize) -> usize { a / n }
+    let src = r##"fn plain(a: usize, n: usize) -> usize { a / checked n }
 fn branch(a: usize, n: usize) -> usize { if n != 0usize { a / n } else { 0usize } }
 fn known(a: i64, n: i64) -> i64 {
     assert(n > 0)
     a % n
 }
-fn twice(a: usize, n: usize) -> usize { a / n + a % n }
+fn twice(a: usize, n: usize) -> usize { a / checked n + a % n }
 fn list(xs: List[i64], i: usize) -> i64 { if xs.is_empty() { 0 } else { xs[i % xs.len()] } }
 fn number(a: i64) -> i64 { a / 7 }
-fn small(a: i32, n: i32) -> i32 { a / n }
+fn small(a: i32, n: i32) -> i32 { a / checked n }
 fn main() {
     var xs = List[i64].filled(3usize, 1)
     xs[checked 2usize] = 3
@@ -5991,9 +5991,8 @@ fn main() {
     let list = run(&["check", "--unproven", "t.ks"]);
     let output = run(&["run", "t.ks"]);
     let _ = std::fs::remove_dir_all(&dir);
-    let lines: Vec<&str> = list.lines().filter(|l| l.contains("divide")).filter_map(|l| l.split(':').nth(1)).collect();
     // The second division of `twice` is after the check of the first one.
-    assert_eq!(lines, ["1", "7", "10"], "{list}");
+    assert_eq!(list.trim(), "runtime checks left: 0, and 3 with `checked`");
     assert_eq!(output.trim(), "13 1 3 1 4");
 }
 
@@ -6144,9 +6143,10 @@ fn build_and_run(name: &str, src: &str, runs: &[(&[u8], &str)]) -> Vec<String> {
 fn read_line_returns_the_whole_line() {
     let src = r##"fn main() {
     let io = BlockingIo.new()
-    for i in 0..7 {
+    for i in 0..8 {
         match io.read_line() {
-            Ok(s) => io.println(f"{s.byte_len()} {s.count_chars()}"),
+            Ok(Some(s)) => io.println(f"{s.byte_len()} {s.count_chars()}"),
+            Ok(None) => io.println("end"),
             Err(IoError.InvalidUtf8) => io.println("not UTF-8"),
             Err(_) => io.println("failed"),
         }
@@ -6162,7 +6162,7 @@ fn read_line_returns_the_whole_line() {
     input.extend("é\nx\0y\n\u{e9}".as_bytes());
     input.extend(b"\xff\nlast");
     let out = build_and_run("read_line", src, &[(&input, "1")]);
-    assert_eq!(out[0], "4095 4095\n100000 100000\n0 0\n4096 4095\n3 3\nnot UTF-8\n4 4\n");
+    assert_eq!(out[0], "4095 4095\n100000 100000\n0 0\n4096 4095\n3 3\nnot UTF-8\n4 4\nend\n");
 }
 
 #[test]
@@ -6268,4 +6268,158 @@ fn main() {
 "##;
     let out = build_and_run("group_lock", src, &[(b"", "1"), (b"", "2"), (b"", "8")]);
     assert_eq!(out, ["3 30000 30000\n0 1 2 3\n", "3 30000 30000\n", "3 30000 30000\n"]);
+}
+
+/// `n != 0` is enough for a divisor of every type up to 64 bits, and `checked` keeps the check.
+#[test]
+fn a_divisor_is_proven_or_checked() {
+    check_cases(r##"
+=== proven | -3 3 -4 -6 9 -3,4 -4 0,-1 -1 -1 0,4 0,1024819115206086200
+fn q64(a: i64, n: i64) -> i64 requires n != 0 { a / n }
+fn q32(a: u32, n: u32) -> u32 requires n != 0 { a % n }
+fn q8(a: i8, n: i8) -> i8 requires 0 != n { a / n }
+
+fn gcd(a: i64, b: i64) -> i64 {
+    var x = a
+    var y = b
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    x
+}
+
+fn fixed(a: i32, d: i32) -> i32 {
+    var by = d
+    if by == 0 { by = 1 }
+    a / by
+}
+
+fn early(a: u8, d: u8) -> u8 {
+    if d == 0 { return 0 }
+    a / d
+}
+
+fn cast(a: i64, d: i32) -> i64 {
+    if d == 0 { return 0 }
+    a / d.to_i64()
+}
+
+fn compound(a: i64, d: i64) -> i64 {
+    var x = a
+    assert(d != 0)
+    x /= d
+    x %= d
+    x
+}
+
+fn vector(inout xs: List[i64], d: i64) {
+    if d == 0 { return }
+    vector for i in 0..xs.len() {
+        xs[i] = xs[i] / d
+    }
+}
+
+fn vector_checked(inout xs: List[i64], d: i64) {
+    vector for i in 0..xs.len() {
+        xs[i] /= checked d
+    }
+}
+
+fn index8(xs: List[i64], i: u8) -> i64 {
+    if i.to_usize() < xs.len() { xs[i.to_usize()] } else { 0 }
+}
+
+fn index32(xs: List[i64], i: i32) -> i64 {
+    if i >= 0 && i.wrapping_to_usize() < xs.len() { xs[i.wrapping_to_usize()] } else { 0 }
+}
+
+fn main() {
+    BlockingIo.new().println(f"{q64(7, -2)} {q32(7, 4)} {q8(-9, 2)} {gcd(48, -18)} {fixed(9, 0)} {fixed(9, -3)}")
+    BlockingIo.new().println(f"{early(9, 2)} {cast(9, -2)} {compound(29, 5)}")
+    var xs = List[i64].filled(9, 12)
+    vector(&xs, -5)
+    vector_checked(&xs, 2)
+    BlockingIo.new().println(f"{xs[checked 0]} {xs[checked 8]} {index8(xs, 3)} {index32(xs, -1)}")
+    let checked: i64 = 3
+    let z = 12 / checked
+    BlockingIo.new().println(f"{z} {12 % checked}")
+    var big: i64 = -9223372036854775807
+    big -= 1
+    let n = 0 - xs.len().wrapping_to_i64()
+    BlockingIo.new().println(f"{big / checked n}")
+}
+=== nothing known | E0048
+fn f(a: i64, n: i64) -> i64 { a / n }
+fn main() { let _ = f(1, 2) }
+=== may be zero | E0048
+fn f(a: i64, n: i64) -> i64 { if n >= -3 { a % n } else { 0 } }
+fn main() { let _ = f(1, 2) }
+=== a sum that may wrap | E0048
+fn f(a: i32, n: i32) -> i32 { if n >= 0i32 { a / (n + 1i32) } else { 0i32 } }
+fn main() { let _ = f(1i32, 2i32) }
+=== a sum that may wrap, u8 | E0048
+fn f(a: u8, n: u8) -> u8 { a / (n + 1u8) }
+fn main() { let _ = f(1u8, 2u8) }
+=== a cast that cuts bits off | E0048
+fn f(a: u8, n: i64) -> u8 { if n != 0 { a / n.wrapping_to_u8() } else { 0u8 } }
+fn main() { let _ = f(1u8, 256) }
+=== changed after the check | E0048
+fn f(a: i64, n: i64) -> i64 { var d = n
+    if d != 0 { d -= 1
+        return a / d }
+    0 }
+fn main() { let _ = f(1, 2) }
+=== compound | E0048
+fn f(a: u32, n: u32) -> u32 { var x = a
+    x /= n
+    x }
+fn main() { let _ = f(1u32, 2u32) }
+=== vector for | E0048
+fn f(inout xs: List[i64], n: i64) { vector for i in 0..xs.len() { xs[i] = xs[i] % n } }
+fn main() { }
+=== vector for over a fixed number | E0048
+fn f(inout xs: Array[i64, 8], n: i64) { vector for i in 0..8 { xs[i] = xs[i] % n } }
+fn main() { }
+=== vector for with a condition | ok
+fn f(inout xs: Array[i64, 8], n: i64) { vector for i in 0..8 { let e = xs[i]
+    var q = 0
+    if e != 0 { q = n / e }
+    xs[i] = q } }
+fn main() { BlockingIo.new().println("ok") }
+=== a call that does not show it | E0046
+fn f(a: i32, n: i32) -> i32 requires n != 0 { a / n }
+fn main() { let _ = f(1i32, BlockingIo.new().args().len().wrapping_to_i32()) }
+=== a checked call | trap
+fn f(a: i32, n: i32) -> i32 requires n != 0 { a / n }
+fn main() { let _ = f(1i32, checked BlockingIo.new().args().len().wrapping_to_i32() - 1i32) }
+=== checked for floats | E0047
+fn main() { let x = BlockingIo.new().args().len().to_f64()
+    let _ = 1.0 / checked x }
+=== checked for floats, compound | E0047
+fn main() { var x = BlockingIo.new().args().len().to_f64()
+    x /= checked x }
+"##);
+}
+
+#[test]
+fn escapes_in_literals() {
+    check_cases(r##"
+=== known | 3 0 97,3 0,true true,'"
+fn main() { let io = BlockingIo.new()
+    let s = "\0a\\"
+    io.println(f"{s.byte_len()} {s.as_bytes()[checked 0usize]} {s.as_bytes()[checked 1usize]}")
+    let t = f"\0{1}\\".to_string()
+    io.println(f"{t.byte_len()} {t.as_str().as_bytes()[checked 0usize]}")
+    let (a, b) = ('\'', '\0')
+    io.println(f"{a == '\''} {b == '\0'}")
+    io.println("\'\"") }
+=== string | E0001
+fn main() { let s = "a\d" }
+=== format string | E0001
+fn main() { let s = f"a\d{1}".to_string() }
+=== char | E0001
+fn main() { let s = '\d' }
+"##);
 }

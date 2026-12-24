@@ -30,7 +30,7 @@ fn main() {
         total.store(sum, Ordering.Relaxed)
     } else {
         let pairs = threads / 2
-        let each = messages / pairs
+        let each = messages / checked pairs
         thread_scope(fn(s: ThreadScope) {
             for _ in 0..pairs {
                 s.spawn(fn[move each]() {

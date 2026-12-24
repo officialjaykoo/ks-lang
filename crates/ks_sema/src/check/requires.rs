@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use ks_syntax::{BinOp, Expr, Span};
 
 use crate::hir::*;
+use crate::iter_index::literal;
 use crate::ModuleError;
 
 use super::mono::MonoContext;
@@ -80,7 +81,7 @@ fn unreadable(message: impl Into<String>, span: Span) -> SemaError {
     e.code = "E0047";
     e.hint = Some(
         "use comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()` and numbers, \
-         with `+`, `-` and `*` by a number; check anything else in the body"
+         with `+`, `-` and `*` by a number, or `n != 0` for an integer parameter; check anything else in the body"
             .into(),
     );
     e
@@ -137,6 +138,10 @@ impl FnChecker<'_, '_> {
             self.conditions(lhs, params, out)?;
             return self.conditions(rhs, params, out);
         }
+        if let Some(requires) = self.not_zero(*op, lhs, rhs, params)? {
+            out.push(requires);
+            return Ok(());
+        }
         let symbol = symbol(*op).filter(|_| cond.ty == Ty::Bool);
         let symbol = symbol.ok_or_else(|| unreadable("the compiler cannot prove this kind of condition", cond.span))?;
         let (a, a_text) = self.linear(lhs, params)?;
@@ -166,6 +171,22 @@ impl FnChecker<'_, '_> {
         };
         out.push(HirRequires { text, facts });
         Ok(())
+    }
+
+    /// `n != 0` for a parameter of another type than `usize`.
+    fn not_zero(&self, op: BinOp, lhs: &HirExpr, rhs: &HirExpr, params: &[HirParam]) -> Result<Option<HirRequires>, SemaError> {
+        let n = match (&lhs.kind, &rhs.kind) {
+            (HirExprKind::Place(p), _) if literal(rhs) == Some(0) => p,
+            (_, HirExprKind::Place(p)) if literal(lhs) == Some(0) => p,
+            _ => return Ok(None),
+        };
+        let is_followed = n.ty != Ty::Usize && n.ty.is_int() && n.ty.int_bits().is_some_and(|bits| bits <= 64);
+        if op != BinOp::Ne || !is_followed || !matches!(n.kind, HirPlaceKind::Local(_)) {
+            return Ok(None);
+        }
+        let (mut term, text) = self.param_place(n, false, params)?;
+        term.is_zero = true;
+        Ok(Some(HirRequires { text: format!("{text} != 0"), facts: vec![HirFact { terms: vec![(term, 1)], max: 0 }] }))
     }
 
     /// The value of `e`, and how to write it.
@@ -231,7 +252,7 @@ impl FnChecker<'_, '_> {
         match &p.kind {
             HirPlaceKind::Local(id) => match params.iter().position(|p| p.local_id == *id) {
                 Some(param) => {
-                    Ok((HirTerm { param, fields: Vec::new(), is_len }, params[param].name.clone()))
+                    Ok((HirTerm { param, fields: Vec::new(), is_len, is_zero: false }, params[param].name.clone()))
                 }
                 None => Err(unreadable("`requires` can only be about parameters", p.span)),
             },

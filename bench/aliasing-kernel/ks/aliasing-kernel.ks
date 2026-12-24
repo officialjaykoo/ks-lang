@@ -36,6 +36,7 @@ fn run_graph(seed: u64, num_nodes: usize, num_edges: usize, iters: usize) -> f64
 
     var edges = List[Edge].with_capacity(num_edges)
     var rng: u64 = seed
+    assert(num_nodes != 0usize)
     for _ in 0usize..num_edges {
         rng = rng.bit_xor(rng.shl(13u64))
         rng = rng.bit_xor(rng.shr(7u64))

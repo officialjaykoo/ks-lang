@@ -583,7 +583,7 @@ impl<'a> MirBuilder<'a> {
     }
 }
 
-fn int_const(val: i128, ty: &Ty) -> MirConst {
+pub(super) fn int_const(val: i128, ty: &Ty) -> MirConst {
     if ty.is_unsigned_int() {
         MirConst::UInt { val: val as u64 as u128, ty: ty.clone() }
     } else {

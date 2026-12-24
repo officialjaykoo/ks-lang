@@ -18,14 +18,14 @@ fn main() {
 
     thread_scope(fn(s: ThreadScope) {
         for t in 0..num_threads {
-            let start = (t * total_ops) / num_threads
-            let end = ((t + 1) * total_ops) / num_threads
+            let start = (t * total_ops) / checked num_threads
+            let end = ((t + 1) * total_ops) / checked num_threads
             s.spawn(fn[move start, move end]() {
                 for op in start..end {
                     for _ in 0..atomics_per_op {
                         let _ = counter.fetch_add(1, Ordering.Relaxed)
                     }
-                    let key = op % num_keys
+                    let key = op % checked num_keys
                     var g = map_mu.lock()
                     g.value_mut().update(key, 0, fn(v) => v + 1)
                 }

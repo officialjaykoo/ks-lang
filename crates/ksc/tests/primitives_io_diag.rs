@@ -176,7 +176,7 @@ fn ksc_run_blocking_io_stdin_and_println() {
         r#"
 fn main() {
     let io = BlockingIo.new()
-    let line = io.read_line().unwrap()
+    let line = io.read_line().unwrap().unwrap()
     io.println(line.as_str())
 }
 "#,

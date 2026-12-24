@@ -58,6 +58,7 @@ fn main() {
     var total_weighted: u64 = 0u64
     var total_levels: i64 = 0
 
+    assert(num_nodes != 0usize)
     for src in 0usize..num_sources {
         let reset_chunks = (num_nodes + 4095usize) / 4096usize
         par for c in 0usize..reset_chunks {

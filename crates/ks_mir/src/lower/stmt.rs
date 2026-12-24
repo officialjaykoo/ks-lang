@@ -242,6 +242,7 @@ impl<'a> MirBuilder<'a> {
                             AssignOp::ShrAssign => BinOp::Shr,
                             AssignOp::Assign => unreachable!(),
                         };
+                        self.mark_range(target.span, &[value]);
                         let lhs = Operand::Copy(dst.clone());
                         let rv = Rvalue::BinaryOp {
                             op: bin,

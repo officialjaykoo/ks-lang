@@ -61,8 +61,9 @@ fn __io_write_file(path: Str, data: Slice[u8]) -> Result[(), IoError] {
     result
 }
 
-/// Up to the next line feed, which is left out, or the end of the input.
-fn __io_read_line() -> Result[List[u8], IoError] {
+/// Up to the next line feed, which is left out, or the end of the input. `None` if the input was
+/// at its end already.
+fn __io_read_line() -> Result[Option[List[u8]], IoError] {
     var buf = List[u8].with_capacity(128usize)
     let file = __io_lock_stdin()
     var c = __io_next_byte(file)
@@ -70,7 +71,13 @@ fn __io_read_line() -> Result[List[u8], IoError] {
         buf.push(c.wrapping_to_u8())
         c = __io_next_byte(file)
     }
-    let result: Result[List[u8], IoError] = if c < 0i32 && __io_stdin_failed(file) { Err(__io_error()) } else { Ok(move buf) }
+    let result: Result[Option[List[u8]], IoError] = if c < 0i32 && __io_stdin_failed(file) {
+        Err(__io_error())
+    } else if c < 0i32 && buf.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(move buf))
+    }
     __io_unlock_stdin(file)
     result
 }

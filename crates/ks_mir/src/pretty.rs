@@ -128,6 +128,7 @@ impl fmt::Display for Fact {
             match term {
                 Term::Product(a, b) => write!(f, "_{} * _{}", a.0, b.0)?,
                 Term::Local(id) | Term::Signed(id) => write!(f, "_{}", id.0)?,
+                Term::IsZero(id) => write!(f, "zero(_{})", id.0)?,
                 Term::Len(c) => write!(f, "len({c})")?,
                 Term::Field(c) => write!(f, "{c}")?,
             }
@@ -157,6 +158,7 @@ impl fmt::Display for Step {
             Source::Computed(b, steps) if steps.is_empty() => write!(f, "arithmetic in bb{}", b.0),
             Source::Computed(b, steps) => write!(f, "arithmetic in bb{} without overflow [{}]", b.0, list(steps)),
             Source::Index(b) => write!(f, "index in bb{}", b.0),
+            Source::Sign(steps) => write!(f, "sign [{}]", list(steps)),
             Source::Sum(steps) => write!(f, "[{}]", list(steps)),
         }
     }

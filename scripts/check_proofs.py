@@ -266,6 +266,8 @@ class Gen:
                 + [f'{inner}}}', f'{inner}s', f'{pad}}}', f'{pad}s = s + {g}({self.num(env, 1)})']
         if r.random() < 0.05 and size > 1 and env['own'] and not env['fixed'] and not env['par']:
             return self.capture(env, pad)
+        if r.random() < 0.1:
+            return self.divide(env, pad)
         if k < 0.3 or size <= 0:
             return [self.access(env, pad)]
         if k < 0.4:
@@ -327,6 +329,45 @@ class Gen:
             return [f'{pad}if {to} < 64usize {{', f'{inner}let {v}s = par for {v} in {low}..{to} reduce(+: 0) {{', f'{inner}    var s = 0'] \
                 + self.block(env2, inner + '    ', size) + [f'{inner}    s', f'{inner}}}', f'{inner}s = s + {v}s', f'{pad}}}']
         return [self.access(env, pad)]
+
+    def divide(self, env, pad):
+        """Divisions by a number of any type, and an index from it."""
+        r = self.r
+        ty = r.choice(['usize', 'i64', 'i64', 'u64', 'i32', 'u32', 'i16', 'u16', 'i8', 'u8'])
+        d, e = self.fresh('d'), self.fresh('d')
+
+        def value():
+            x, of = r.choice([(r.choice(env['nums']), 'usize'), (r.choice(env['ints']), 'i64'), (self.num(env, 1), 'usize'), (self.int(env), 'i64')])
+            return f'({x}){"" if ty == of else f".wrapping_to_{ty}()"}'
+
+        def n(k):
+            return f'{k}{ty}'
+
+        op = r.choice(['+', '-', '*', '/', '%', '>>', '&'])
+        by = r.choice([1, 2, 3, 7]) if op in '/%>>' or r.random() < 0.7 else None
+        out = [f'{pad}var {d} = {value()}', f'{pad}let {e} = {d} {op} {n(by) if by else value()}']
+        x = r.choice([d, d, e])
+        k = r.random()
+        if k < 0.25:
+            out.append(f'{pad}if {d} == {n(0)} {{ {d} = {n(r.choice([1, 2, 5]))} }}')
+        elif k < 0.35:
+            out.append(f'{pad}while {d} > {n(r.choice([3, 100]))} {{ {d} = {d} / {n(2)} }}')
+        elif k < 0.45:
+            out.append(f'{pad}{d} -= {n(1)}')
+        of = [ty] + [t for t in ('i64', 'u64', 'i32', 'u32', 'i8', 'u8') if t != ty]
+        if r.random() < 0.4:
+            to, y = r.choice(of[1:]), self.fresh('d')
+            out.append(f'{pad}let {y} = {x}.wrapping_to_{to}()')
+            x, ty = y, to
+        test = r.choice([f'{x} != {n(0)}', f'{x} != {n(0)}', f'!({x} == {n(0)})', f'{n(0)} < {x}', f'{x} > {n(3)}', f'{x} >= {n(0)}', f'{x} < {n(5)}', f'{d} != {e}'])
+        inner = pad + '    '
+        self.count += 2
+        whole = f'({value()} {r.choice("/%")} {x})' + ('' if ty == 'i64' else '.wrapping_to_i64()')
+        i = x + ('' if ty == 'usize' else '.wrapping_to_usize()')
+        xs = r.choice(env['lists'])
+        low = '' if ty[0] == 'u' else f'{x} >= {n(0)} && '
+        return out + [f'{pad}if {test} {{', ('divide', self.count, inner, f's = s + {whole}', f'{x} != {n(0)}', None), f'{pad}}}',
+                      ('index', self.count - 1, pad, f's = s + {xs}[{i}]', f'{low}{i} < {xs}.len()', None)]
 
     def capture(self, env, pad, stale=False):
         """A closure over a list and a struct that change after a call. It is made again after the
@@ -448,7 +489,7 @@ def generate(job):
                 slow = f'{path}-{i}-slow.ks'
                 shutil.copy(path + '.ks', slow)
                 return seed, [], f'the check of {slow} takes too long', 0, 0, 0, 0
-            unproven = re.search(r'E0046[\s\S]*?\.ks:(\d+):', c.stderr)
+            unproven = re.search(r'E004[68][\s\S]*?\.ks:(\d+):', c.stderr)
             if c.returncode and not (unproven and lines[int(unproven[1]) - 1][1]):
                 dropped += 1
                 if keep:

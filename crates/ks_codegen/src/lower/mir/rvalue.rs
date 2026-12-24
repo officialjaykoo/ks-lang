@@ -81,10 +81,19 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             MirConst::Bool(b) => Ok(self.ctx.bool_type().const_int(u64::from(*b), false).into()),
             MirConst::Char(ch) => Ok(self.ctx.i32_type().const_int(*ch as u64, false).into()),
             MirConst::Str(s) => {
-                let g = self
-                    .builder
-                    .build_global_string_ptr(s, "mir.str")
-                    .map_err(b_err)?;
+                let g = if s.contains('\0') {
+                    // The builder takes a C string, which ends there.
+                    let bytes = self.ctx.const_string(s.as_bytes(), true);
+                    let g = self.module.add_global(bytes.get_type(), None, "mir.str");
+                    g.set_linkage(inkwell::module::Linkage::Private);
+                    g.set_constant(true);
+                    g.set_unnamed_addr(true);
+                    g.set_alignment(1);
+                    g.set_initializer(&bytes);
+                    g
+                } else {
+                    self.builder.build_global_string_ptr(s, "mir.str").map_err(b_err)?
+                };
                 let len = self.ctx.i64_type().const_int(s.len() as u64, false);
                 self.build_fat_ptr(g.as_pointer_value(), len)
             }
@@ -221,8 +230,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             self.claiming(claim, |l| l.emit_divisor_check(ri.into()))?;
                             self.check_proofs(*nonzero, 1, Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val })?;
                         }
-                        // A proven divisor is above zero.
-                        if !unsigned && !is_proven {
+                        let is_positive = matches!(nonzero, Some(Why::Proof(id)) if mir.proofs[*id].is_positive());
+                        if !unsigned && !is_positive {
                             by = self.emit_safe_divisor(ri.into())?;
                         }
                     }

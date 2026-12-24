@@ -51,3 +51,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0045](E0045.md) | `Io` kept in a `Box[fn]` |
 | [E0046](E0046.md) | Condition not proven |
 | [E0047](E0047.md) | Invalid `requires` or `checked` |
+| [E0048](E0048.md) | Divisor not proven |

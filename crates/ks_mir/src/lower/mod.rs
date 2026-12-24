@@ -47,11 +47,12 @@ impl From<MirLowerError> for MirError {
     }
 }
 
-/// `E0046` for one of the accesses that `unproven_accesses` found.
+/// `E0046`, or `E0048` for a division, for one of the accesses that `unproven_accesses` found.
 fn unproven_error(hir: &HirModule, u: &UnprovenAccess) -> ModuleError {
     let why = match u.kind {
         "requires" => ", which this call requires",
         "call" => ", which this call needs",
+        "divide" => ", which this division needs",
         _ => "",
     };
     let mut hint = match (u.note, u.known.as_slice()) {
@@ -69,12 +70,13 @@ fn unproven_error(hir: &HirModule, u: &UnprovenAccess) -> ModuleError {
     hint += match u.kind {
         "index" => ". If the index comes from data, `[checked i]` checks it when the program runs",
         "slice" => ". If the range comes from data, `[checked a..b]` checks it when the program runs",
+        "divide" => ". If the divisor comes from data, `/ checked n` or `% checked n` checks it when the program runs",
         "simd" => ". If the index comes from data, `checked` in front of it checks it when the program runs",
         _ => ". If it comes from data, `checked` in front of the argument checks it when the program runs",
     };
     ModuleError {
         mod_idx: hir.functions[u.fn_id].mod_idx,
-        code: "E0046",
+        code: if u.kind == "divide" { "E0048" } else { "E0046" },
         message: format!("cannot prove `{}`{why}", u.missing),
         hint: Some(hint),
         span: u.span,
@@ -85,8 +87,7 @@ fn unproven_error(hir: &HirModule, u: &UnprovenAccess) -> ModuleError {
 /// The errors for `list`, in the order of the program. Without `accesses`, only for calls that
 /// nothing checks. Instances of a generic function have the same ones.
 pub fn unproven_errors(hir: &HirModule, list: &[UnprovenAccess], accesses: bool) -> Vec<ModuleError> {
-    // A division that nothing proves has a check, and is no error yet.
-    let wrong = |u: &&UnprovenAccess| !u.is_meant && u.kind != "divide" && (accesses || u.kind == "requires");
+    let wrong = |u: &&UnprovenAccess| !u.is_meant && (accesses || u.kind == "requires");
     let mut found: Vec<&UnprovenAccess> = list.iter().filter(wrong).collect();
     let place = |u: &UnprovenAccess| (hir.functions[u.fn_id].mod_idx, u.span.start, u.span.end);
     found.sort_by_key(|u| place(u));
@@ -374,7 +375,8 @@ impl<'a> MirBuilder<'a> {
         !self.hir.checked.is_empty() && self.hir.checked.contains(&(self.hir.functions[self.fn_id].mod_idx, e.span))
     }
 
-    /// Remembers that the access at `span` has a range or an index with `checked` in front.
+    /// Remembers that the access or division at `span` has a range, an index or a divisor with
+    /// `checked` in front.
     fn mark_range(&mut self, span: Span, bounds: &[&HirExpr]) {
         if bounds.iter().any(|e| self.is_checked(e)) {
             self.checked_ranges.insert(span);

@@ -5,7 +5,14 @@ use super::{ParseError, Parser};
 
 /// `inner` is the text between the quotes, as written in the source; `span` is the whole literal.
 pub(super) fn parse_fstr_parts(inner: &str, span: Span) -> Result<Vec<FStrPart>, ParseError> {
-    let (raw, at) = unescape_mapped(inner);
+    // A placeholder may have the char `'\''`.
+    let (raw, at) = unescape_mapped(inner, span.start + 2, true).map_err(|e| ParseError {
+        code: "E0001",
+        message: e.message,
+        hint: None,
+        span: e.span,
+        fixes: Vec::new(),
+    })?;
     let raw = raw.as_str();
     // Source position of the bytes `from..to` of `raw`; the literal starts with `f"`.
     let src_span =
@@ -127,6 +134,8 @@ pub(super) fn parse_fstr_parts(inner: &str, span: Span) -> Result<Vec<FStrPart>,
                     fixes: Vec::new(),
                 });
             }
+            // One that was written as `\\` is two bytes long there.
+            b'\\' if at[i + 1] - at[i] == 1 => i += 1,
             _ => {
                 let ch = raw[i..].chars().next().unwrap();
                 lit.push(ch);

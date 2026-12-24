@@ -142,6 +142,7 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0045", "`Io` kept in a `Box[fn]`"),
     error_entry!("E0046", "Condition not proven"),
     error_entry!("E0047", "Invalid `requires` or `checked`"),
+    error_entry!("E0048", "Divisor not proven"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

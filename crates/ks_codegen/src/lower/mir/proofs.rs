@@ -236,6 +236,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 return self.builder.build_int_s_extend(v, wide, "fact.wide").map_err(b_err);
             }
             Term::Local(id) => self.local_value(*id, at)?,
+            Term::IsZero(id) => {
+                let v = self.local_value(*id, at)?;
+                self.builder.build_int_compare(IntPredicate::EQ, v, v.get_type().const_zero(), "fact.zero").map_err(b_err)?
+            }
             Term::Field(c) => {
                 let place = self.container_place(c, at)?;
                 self.place_value(&place, at)?

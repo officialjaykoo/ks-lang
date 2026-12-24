@@ -17,8 +17,8 @@ fn main() {
 
     thread_scope(fn(s: ThreadScope) {
         for t in 0..num_threads {
-            let start = (t * total_ops) / num_threads
-            let end = ((t + 1) * total_ops) / num_threads
+            let start = (t * total_ops) / checked num_threads
+            let end = ((t + 1) * total_ops) / checked num_threads
             s.spawn(fn[move start, move end]() {
                 var local_sum: i64 = 0
                 for op in start..end {

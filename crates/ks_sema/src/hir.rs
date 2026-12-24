@@ -472,7 +472,7 @@ impl HirFact {
     }
 }
 
-/// A `usize` in a parameter, or the length of a list or slice there.
+/// A `usize` in a parameter, the length of a list or slice there, or whether a parameter is zero.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct HirTerm {
     /// Which parameter.
@@ -480,6 +480,8 @@ pub struct HirTerm {
     /// The way from the parameter to it.
     pub fields: Vec<usize>,
     pub is_len: bool,
+    /// 1 if the parameter, which is any integer, is zero, and 0 if not.
+    pub is_zero: bool,
 }
 
 impl HirModule {

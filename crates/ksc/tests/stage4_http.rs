@@ -274,7 +274,7 @@ fn header_lines() {
     check("GET / HTTP/1.1\r\n: b\r\n\r\n", "BadHeaderName")
     check("GET / HTTP/1.1\r\nA : b\r\n\r\n", "BadHeaderName")
     // The first fault counts, also when the end of the line is known before the name.
-    check("GET / HTTP/1.1\r\nA\u{1}: b\u{1}\r\n\r\n", "BadHeaderName")
+    check("GET / HTTP/1.1\r\nA\0: b\0\r\n\r\n", "BadHeaderName")
     check("GET / HTTP/1.1\r\nA\r\n\r\n", "BadHeaderName")
     check("GET / HTTP/1.1\r\nA: b\r\n c\r\n\r\n", "BadHeaderName")
     check("GET / HTTP/1.1\r\nA: b\rc\r\n\r\n", "BadLineEnd")

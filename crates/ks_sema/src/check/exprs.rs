@@ -1076,6 +1076,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 .or_else(|| self.infer_int_hint(rhs))
         };
         let l = self.check_expr(lhs, hint.as_ref())?;
+        if let ExprKind::Checked(_) = rhs.kind
+            && !l.ty.is_int()
+        {
+            return Err(unused_checked(rhs.span));
+        }
         let is_short_circuit = matches!(op, BinOp::And | BinOp::Or);
         let saved_partial = if is_short_circuit {
             Some(self.partial_moved.clone())
@@ -1497,12 +1502,13 @@ fn drops_marks(ty: &Ty, want: &Ty) -> bool {
     }
 }
 
-/// `checked` in front of an argument that no check is about.
-fn unused_checked(span: Span) -> SemaError {
-    let mut e = err("`checked` means nothing here: nothing about this argument is checked", span);
+/// `checked` in front of an argument or a divisor that no check is about.
+pub(super) fn unused_checked(span: Span) -> SemaError {
+    let mut e = err("`checked` means nothing here: nothing about this value is checked", span);
     e.code = "E0047";
     e.hint = Some(
-        "remove `checked`; in a call it is for the index of `Simd` loads and stores, and for what a function requires something of"
+        "remove `checked`; in a call it is for the index of `Simd` loads and stores, and for what a function requires something of, \
+         and after `/` and `%` for integers"
             .into(),
     );
     e

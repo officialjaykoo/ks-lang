@@ -13,10 +13,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
-use ks_sema::{Builtin, HirFact, LangItem, LenEffect, Ty, TyTables};
+use ks_sema::{Builtin, HirFact, HirTerm, LangItem, LenEffect, Ty, TyTables};
 use ks_syntax::{BinOp, ParamConv, UnaryOp};
 
-use super::bounds::{divisor, divisor_goal, goal, has_len, range_goals, Prover};
+use super::bounds::{divisor, divisor_goals, goal, has_len, not_zero, range_goals, Prover};
 use super::cfg::Cfg;
 use super::soa::type_after;
 use super::{par, Cx};
@@ -72,7 +72,7 @@ fn cancel(a: &Step, fa: i64, b: &Step, fb: i64) -> Option<(Fact, [Step; 2])> {
 #[derive(Debug, Default, Clone)]
 pub(super) struct Roots {
     of: Vec<LocalId>,
-    /// The locals that are `i64`. A product has one only if it is not below zero.
+    /// The locals with a signed type. A product has one only if it is not below zero.
     signed: Vec<bool>,
 }
 
@@ -584,7 +584,7 @@ impl Change {
     fn affects(&self, term: &Term) -> bool {
         match term {
             Term::Product(a, b) => self.is_local(*a) || self.is_local(*b),
-            Term::Local(id) | Term::Signed(id) => self.is_local(*id),
+            Term::Local(id) | Term::Signed(id) | Term::IsZero(id) => self.is_local(*id),
             Term::Len(c) => self.resizes(c),
             Term::Field(c) => self.resizes(c) || matches!(self, Change::Scalars(l) if *l == c.local),
         }
@@ -606,7 +606,8 @@ pub struct Locals<'a> {
     cx: Cx<'a>,
     /// `usize` or `u64`.
     is_usize: Vec<bool>,
-    is_i64: Vec<bool>,
+    /// The smallest and the largest number in the local, if it is one that can be followed.
+    ranges: Vec<Option<(i128, i128)>>,
     is_scalar: Vec<bool>,
     /// Something else may write the local through a pointer at any time, so nothing is known.
     shared: Vec<bool>,
@@ -647,6 +648,23 @@ fn captured(body: &MirBody) -> BTreeMap<LocalId, Place> {
         }
     }
     found.into_iter().filter(|(_, (_, n))| *n == 1).map(|(id, (place, _))| (id, place)).collect()
+}
+
+/// The smallest and the largest number of a type that facts can be about.
+fn range(ty: &Ty) -> Option<(i128, i128)> {
+    let bits = ty.int_bits().filter(|bits| ty.is_int() && *bits <= 64)?;
+    Some(if ty.is_signed_int() { (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) } else { (0, (1 << bits) - 1) })
+}
+
+/// The value of a number that can be followed.
+fn constant(c: &MirConst) -> Option<i128> {
+    let (val, ty) = match c {
+        MirConst::UInt { val, ty } => (i128::try_from(*val).ok()?, ty),
+        MirConst::Int { val, ty } => (*val, ty),
+        _ => return None,
+    };
+    let (low, high) = range(ty)?;
+    (low..=high).contains(&val).then_some(val)
 }
 
 fn is_scalar(ty: &Ty) -> bool {
@@ -707,16 +725,11 @@ impl<'a> Locals<'a> {
                 shared[p.local.0 as usize] = any;
             }
         }
-        let constants = par::constants(body).into_iter().map(|c| match c {
-            Some(MirConst::UInt { val, ty: Ty::Usize | Ty::U64 }) => i128::try_from(val).ok(),
-            Some(MirConst::Int { val, ty: Ty::Usize | Ty::U64 }) if val >= 0 => Some(val),
-            Some(MirConst::Int { val, ty: Ty::I64 }) => Some(val),
-            _ => None,
-        });
+        let constants = par::constants(body).into_iter().map(|c| constant(&c?));
         Self {
             cx,
             is_usize: body.locals.iter().map(|l| matches!(l.ty, Ty::Usize | Ty::U64)).collect(),
-            is_i64: body.locals.iter().map(|l| l.ty == Ty::I64).collect(),
+            ranges: body.locals.iter().map(|l| range(&l.ty)).collect(),
             is_scalar: body.locals.iter().map(|l| is_scalar(&l.ty)).collect(),
             shared,
             names,
@@ -1180,10 +1193,9 @@ impl<'a> Facts<'a> {
         };
         let first = body.locals.len() as u32;
         let inner = |id: LocalId| LocalId(first + id.0);
-        let number = |p: LocalId| match kernel.locals[p.0 as usize].ty {
-            Ty::Usize | Ty::U64 => Some((Some(Term::Local(inner(p))), 0)),
-            Ty::I64 => Some((Some(Term::Signed(inner(p))), 0)),
-            _ => None,
+        let number = |p: LocalId| {
+            let (low, _) = range(&kernel.locals[p.0 as usize].ty)?;
+            Some((Some(if low < 0 { Term::Signed(inner(p)) } else { Term::Local(inner(p)) }), 0))
         };
         let [low, high, captures @ ..] = kernel.params.as_slice() else { return None };
         // The kernel gets a part of the loop, and never an empty one.
@@ -1236,7 +1248,7 @@ impl<'a> Facts<'a> {
         let mut roots = self.roots.clone();
         if !roots.is_empty() {
             roots.of.extend((0..kernel.locals.len() as u32).map(|i| LocalId(first + i)));
-            roots.signed.extend(kernel.locals.iter().map(|l| l.ty == Ty::I64));
+            roots.signed.extend(kernel.locals.iter().map(|l| l.ty.is_signed_int()));
         }
         let inner = |id: LocalId| LocalId(first + id.0);
         // The list that a capture is, or points to.
@@ -1305,6 +1317,10 @@ impl<'a> Facts<'a> {
     /// `fact`, which is about parameters, for a call with `args`. `None` if it is about something
     /// that cannot be followed.
     pub fn about(&self, fact: &HirFact, args: &[MirArg]) -> Option<Fact> {
+        if let [(HirTerm { param, is_zero: true, .. }, _)] = fact.terms.as_slice() {
+            let MirArg::Operand(n) = &args[*param] else { return None };
+            return self.differs_from_zero(&self.number(n)?);
+        }
         fact.terms.iter().try_fold(Fact::new([], fact.max), |sum, (term, factor)| {
             let place = match &args[term.param] {
                 MirArg::Operand(op) if term.fields.is_empty() && !term.is_len => {
@@ -1354,7 +1370,7 @@ impl<'a> Facts<'a> {
                     }
                     _ => Vec::new(),
                 };
-                let numbers = ops.into_iter().filter(|op| matches!(op.ty(), Ty::Usize | Ty::U64 | Ty::I64)).filter_map(whole_local);
+                let numbers = ops.into_iter().filter(|op| range(op.ty()).is_some()).filter_map(whole_local);
                 numbers.for_each(|id| self.used[id.0 as usize] = true);
             }
             let mut index = |p: &Place| {
@@ -1373,7 +1389,7 @@ impl<'a> Facts<'a> {
                     StatementKind::Assign(_, Rvalue::SimdLoad { idx, .. }) | StatementKind::SimdStore { idx, .. } => {
                         vec![idx]
                     }
-                    s if divisor(s).is_some_and(|by| matches!(by.ty(), Ty::Usize | Ty::U64 | Ty::I64)) => divisor(s).into_iter().collect(),
+                    s if divisor(s).is_some_and(|by| range(by.ty()).is_some()) => divisor(s).into_iter().collect(),
                     StatementKind::Assign(_, Rvalue::Aggregate { kind: AggregateKind::Struct(_) | AggregateKind::Closure(_), operands, .. }) => {
                         operands.iter().filter(|op| *op.ty() == Ty::Usize).collect()
                     }
@@ -1449,7 +1465,7 @@ impl<'a> Facts<'a> {
                     {
                         mark(&mut self.used, &Operand::Copy(dst.clone()));
                     }
-                    Rvalue::UnaryOp { op: UnaryOp::Neg, operand, .. } if self.used[d] && dst.ty == Ty::I64 => {
+                    Rvalue::UnaryOp { op: UnaryOp::Neg, operand, .. } if self.used[d] && dst.ty.is_signed_int() => {
                         mark(&mut self.used, operand);
                     }
                     Rvalue::Select { cond, on_true, on_false } if self.used[d] => {
@@ -1457,9 +1473,9 @@ impl<'a> Facts<'a> {
                         mark(&mut self.used, on_true);
                         mark(&mut self.used, on_false);
                     }
-                    // Loops over `i64` count for an index through a cast.
+                    // Other numbers count for an index through a cast.
                     Rvalue::Cast { operand, .. }
-                        if self.used[d] && [&dst.ty, operand.ty()].iter().all(|ty| matches!(ty, Ty::Usize | Ty::U64 | Ty::I64)) =>
+                        if self.used[d] && [&dst.ty, operand.ty()].iter().all(|ty| range(ty).is_some()) =>
                     {
                         mark(&mut self.used, operand);
                     }
@@ -1627,8 +1643,8 @@ impl<'a> Facts<'a> {
             }
             id
         };
-        let roots = (0..body.locals.len()).map(|i| if self.locals.is_usize[i] || self.locals.is_i64[i] { root(i) } else { LocalId(i as u32) });
-        self.roots = Roots { of: roots.collect(), signed: self.locals.is_i64.clone() };
+        let roots = (0..body.locals.len()).map(|i| if self.locals.ranges[i].is_some() { root(i) } else { LocalId(i as u32) });
+        self.roots = Roots { of: roots.collect(), signed: body.locals.iter().map(|l| l.ty.is_signed_int()).collect() };
     }
 
     /// True if something here may say that a product is not too large. If all there is is one row times
@@ -1905,6 +1921,7 @@ impl<'a> Facts<'a> {
                     && let Some(t) = self.local(dst.local)
                     && !found.contains(&t)
                 {
+                    found.extend(t.is_signed().then_some(Term::IsZero(dst.local)));
                     found.push(t);
                 }
             }
@@ -2144,10 +2161,7 @@ impl<'a> Facts<'a> {
 
     pub fn number(&self, op: &Operand) -> Option<Sum> {
         match op {
-            Operand::Const(MirConst::UInt { val, ty: Ty::Usize | Ty::U64 }) => Some((None, i128::try_from(*val).ok()?)),
-            Operand::Const(MirConst::Int { val, ty: Ty::Usize | Ty::U64 }) if *val >= 0 => Some((None, *val)),
-            Operand::Const(MirConst::Int { val, ty: Ty::I64 }) => Some((None, *val)),
-            Operand::Const(_) => None,
+            Operand::Const(c) => Some((None, constant(c)?)),
             Operand::Copy(p) | Operand::Move(p) => {
                 let t = self.term(p)?;
                 match t.as_local().and_then(|id| self.locals.constant(id)) {
@@ -2166,16 +2180,29 @@ impl<'a> Facts<'a> {
         if !self.used[id.0 as usize] || self.locals.is_shared(id) {
             return None;
         }
-        match id.0 as usize {
-            i if self.locals.is_usize[i] => Some(Term::Local(id)),
-            i if self.locals.is_i64[i] => Some(Term::Signed(id)),
+        let (low, _) = self.locals.ranges[id.0 as usize]?;
+        Some(if low < 0 { Term::Signed(id) } else { Term::Local(id) })
+    }
+
+    /// The smallest and the largest value of the type that `t` has. A local of a kernel, which is not
+    /// one of this body (see `around`), counts as one with 64 bits.
+    fn range(&self, t: &Term) -> (i128, i128) {
+        let wide = if t.is_signed() { (i64::MIN.into(), i64::MAX.into()) } else { (0, u64::MAX.into()) };
+        t.as_local().and_then(|id| *self.locals.ranges.get(id.0 as usize)?).unwrap_or(wide)
+    }
+
+    /// `n != 0`
+    fn differs_from_zero(&self, n: &Sum) -> Option<Fact> {
+        match n {
+            (Some(t), 0) => Some(not_zero(t)),
+            (None, n) => Some(Fact::new([], if *n == 0 { -1 } else { 0 })),
             _ => None,
         }
     }
 
     fn follows(&self, t: &Term) -> bool {
         match t {
-            Term::Product(..) | Term::Local(_) | Term::Signed(_) => t.roots().iter().all(|id| self.local(*id).is_some()),
+            Term::Product(..) | Term::Local(_) | Term::Signed(_) | Term::IsZero(_) => t.roots().iter().all(|id| self.local(*id).is_some()),
             Term::Len(c) | Term::Field(c) => !self.locals.is_shared(c.local),
         }
     }
@@ -2208,8 +2235,8 @@ impl<'a> Facts<'a> {
             state.learn(goal, Source::Index(BasicBlockId(block as u32)));
             self.settle(block, state);
         }
-        // A signed divisor may still be below zero.
-        if let Some(goal) = divisor(s).filter(|by| *by.ty() != Ty::I64).and_then(|by| divisor_goal(by, self))
+        // A signed divisor may still be below zero, which the last goal says.
+        if let Some(goal) = divisor(s).and_then(|by| divisor_goals(by, self).pop())
             && !goal.terms.is_empty()
         {
             state.learn(goal, Source::Index(BasicBlockId(block as u32)));
@@ -2267,24 +2294,30 @@ impl<'a> Facts<'a> {
                     self.computed(&x, BinOp::Sub, &zero, operand, block, state);
                     None
                 }
-                Rvalue::Cast { operand, .. } if matches!(operand.ty(), Ty::Usize | Ty::U64 | Ty::I64) => {
-                    self.converted(&x, operand, block, state);
-                    None
-                }
+                Rvalue::Cast { operand, .. } if same(operand) => None,
                 Rvalue::Cast { operand, .. } => {
-                    let max = match operand.ty() {
-                        Ty::U8 => u32::from(u8::MAX),
-                        Ty::U16 => u32::from(u16::MAX),
-                        Ty::U32 => u32::MAX,
-                        _ => return,
-                    };
-                    let source = Source::Computed(BasicBlockId(block as u32), Arc::new([]));
-                    state.learn(Fact::new([(x, 1)], max.into()), source);
-                    return;
+                    if self.number(operand).is_some() {
+                        self.converted(&x, operand, block, state);
+                    } else if let Some((0, max)) = range(operand.ty())
+                        && max < self.range(&x).1
+                    {
+                        let source = Source::Computed(BasicBlockId(block as u32), Arc::new([]));
+                        state.learn(Fact::new([(x.clone(), 1)], max), source);
+                    }
+                    None
                 }
                 _ => None,
             };
             if let Some(y) = value {
+                let is_not_zero = match &y {
+                    (Some(t), 0) => state.has(&not_zero(t)),
+                    // Where ways meet, others may only know this.
+                    (None, n) => *n != 0 && dst.projection.is_empty() && self.varies[dst.local.0 as usize],
+                    _ => false,
+                };
+                if x.is_signed() && is_not_zero {
+                    state.learn(not_zero(&x), Source::Assign(BasicBlockId(block as u32)));
+                }
                 self.learn_equal(&(Some(x), 0), &y, block, state);
             }
         } else if dst.projection.is_empty() && self.flags[dst.local.0 as usize] {
@@ -2322,7 +2355,7 @@ impl<'a> Facts<'a> {
         } else if matches!(ty, Ty::Struct(_)) {
             let is_inside = |t: &&Term| match t {
                 Term::Len(c) | Term::Field(c) => c.local == from.local && c.fields.starts_with(&from.fields),
-                Term::Product(..) | Term::Local(_) | Term::Signed(_) => false,
+                Term::Product(..) | Term::Local(_) | Term::Signed(_) | Term::IsZero(_) => false,
             };
             let inside: BTreeSet<Term> =
                 state.facts.keys().flat_map(|terms| terms.iter()).map(|(t, _)| t).filter(is_inside).cloned().collect();
@@ -2334,7 +2367,7 @@ impl<'a> Facts<'a> {
                 let x = match &y {
                     Term::Len(c) => Term::Len(moved(c)),
                     Term::Field(c) => Term::Field(moved(c)),
-                    Term::Product(..) | Term::Local(_) | Term::Signed(_) => continue,
+                    Term::Product(..) | Term::Local(_) | Term::Signed(_) | Term::IsZero(_) => continue,
                 };
                 self.learn_equal(&(Some(x), 0), &(Some(y), 0), block, state);
             }
@@ -2429,8 +2462,8 @@ impl<'a> Facts<'a> {
         let c = match t {
             Term::Product(..) => return None,
             Term::Len(c) => c,
-            Term::Signed(_) => return Some(i64::MAX.into()),
-            Term::Local(_) | Term::Field(_) => return Some(u64::MAX.into()),
+            Term::IsZero(_) => return Some(1),
+            Term::Signed(_) | Term::Local(_) | Term::Field(_) => return Some(self.range(t).1),
         };
         let mut p = Place::from_local(c.local, Ty::Unit);
         p.projection = c.fields.iter().map(|f| PlaceElem::Field(*f)).collect();
@@ -2481,7 +2514,7 @@ impl<'a> Facts<'a> {
                 continue;
             }
             let steps = if open.minus {
-                self.exact(&open.a, &open.b, true, false, state)
+                self.exact(&open.a, &open.b, true, &x, state)
             } else {
                 // A sum that wrapped is less than each of its parts.
                 let sum = (Some(x), 0);
@@ -2511,7 +2544,7 @@ impl<'a> Facts<'a> {
             return Vec::new();
         }
         let minus = *op == BinOp::Sub;
-        let exact = self.exact(&(Some(x.clone()), 0), &by, minus, x.is_signed(), state);
+        let exact = self.exact(&(Some(x.clone()), 0), &by, minus, &x, state);
         // It may be anything, and not only smaller or larger.
         if x.is_signed() && exact.is_none() {
             return Vec::new();
@@ -2550,6 +2583,7 @@ impl<'a> Facts<'a> {
             BinOp::Lt => Some(at_most(&a, &b, -1)),
             BinOp::Le => Some(at_most(&a, &b, 0)),
             BinOp::Ge => Some(at_most(&b, &a, 0)),
+            BinOp::Ne if b == (None, 0) => self.differs_from_zero(&a),
             _ => None,
         }
     }
@@ -2573,16 +2607,18 @@ impl<'a> Facts<'a> {
         Prover { facts: self, state, extra: Vec::new() }.prove(goal).is_some()
     }
 
-    /// Steps that show that `a + b`, or `a - b` if `minus`, does not wrap. `signed`: they are `i64`.
-    fn exact(&self, a: &Sum, b: &Sum, minus: bool, signed: bool, state: &State) -> Option<Vec<Step>> {
-        if signed {
+    /// Steps that show that `a + b`, or `a - b` if `minus`, does not wrap. `x`, the
+    /// result, has the same type.
+    fn exact(&self, a: &Sum, b: &Sum, minus: bool, x: &Term, state: &State) -> Option<Vec<Step>> {
+        let (smallest, largest) = self.range(x);
+        if x.is_signed() {
             let zero = (None, 0);
             let value = at_most(a, &zero, 0).plus(if minus { -1 } else { 1 }, &at_most(b, &zero, 0));
             // `at_most` has the number on the other side.
             let change = if minus { -b.1 } else { b.1 };
-            let upper = Fact { max: value.max + i128::from(i64::MAX), ..value.clone() };
+            let upper = Fact { max: value.max + largest, ..value.clone() };
             let below = Fact::new([], 0).plus(-1, &value);
-            let lower = Fact { max: below.max - i128::from(i64::MIN), ..below };
+            let lower = Fact { max: below.max - smallest, ..below };
             // A step up cannot get too small, nor one down too large.
             let mut steps = Vec::new();
             if b.0.is_some() || change > 0 {
@@ -2597,7 +2633,7 @@ impl<'a> Facts<'a> {
             at_most(b, a, 0)
         } else {
             let terms = a.0.iter().chain(&b.0).map(|t| (t.clone(), 1));
-            Fact::new(terms, i128::from(u64::MAX) - a.1 - b.1)
+            Fact::new(terms, largest - a.1 - b.1)
         };
         // The start of a row is a product, and may take both searches to see that the row fits.
         if goal.terms.len() < 2 || minus {
@@ -2606,28 +2642,39 @@ impl<'a> Facts<'a> {
         Prover { facts: self, state, extra: Vec::new() }.prove_fits(&goal)
     }
 
-    /// What `x = value as T` says about `x`, between `usize`, `u64` and `i64`.
+    /// What `x = value as T` says about `x`.
     fn converted(&self, x: &Term, value: &Operand, block: usize, state: &mut State) {
-        let Some(y) = self.number(value) else { return };
+        let (Some(y), Some((from_low, from_high))) = (self.number(value), range(value.ty())) else { return };
+        let (low, high) = self.range(x);
         let (zero, x_sum) = ((None, 0), (Some(x.clone()), 0));
-        let from_signed = *value.ty() == Ty::I64;
-        let fits = match (from_signed, x.is_signed()) {
-            (true, false) => at_most(&zero, &y, 0),
-            (false, true) => at_most(&y, &zero, i64::MAX.into()),
-            _ => at_most(&zero, &zero, 0),
-        };
+        let from_signed = from_low < 0;
         let at = BasicBlockId(block as u32);
-        let steps = self.prove(&fits, state);
-        // A number below zero gets a large one, and a large one gets below zero.
-        let (always, exact) = if x.is_signed() {
-            (at_most(&x_sum, &y, 0), at_most(&y, &x_sum, 0))
-        } else {
-            (at_most(&y, &x_sum, 0), at_most(&x_sum, &y, 0))
-        };
-        state.learn(always, Source::Computed(at, Arc::new([])));
-        if let Some(steps) = steps {
-            let steps: Arc<[Step]> = steps.into();
-            state.learn(exact, Source::Computed(at, steps.clone()));
+        let too_small = (from_low < low).then(|| at_most(&zero, &y, -low));
+        let too_large = (from_high > high).then(|| at_most(&y, &zero, high));
+        let steps = [too_small, too_large].into_iter().flatten().try_fold(Vec::new(), |mut steps, fits| {
+            steps.extend(self.prove(&fits, state)?);
+            Some(steps)
+        });
+        // Bits that are cut off, or that become the sign, only make a number smaller. One below zero
+        // gets larger if its type loses the sign and no bits.
+        let is_wide = high - low >= from_high - from_low;
+        let is_less = !from_signed || steps.is_some();
+        let is_more = from_signed && low == 0 && is_wide || steps.is_some();
+        let is_exact = steps.is_some();
+        let steps: Arc<[Step]> = steps.unwrap_or_default().into();
+        for (fact, holds) in [(at_most(&x_sum, &y, 0), is_less), (at_most(&y, &x_sum, 0), is_more)] {
+            if holds {
+                state.learn(fact, Source::Computed(at, steps.clone()));
+            }
+        }
+        // No other number has the same bits.
+        if let (Some(t), 0) = &y
+            && is_wide
+            && let Some(steps) = self.prove(&not_zero(t), state)
+        {
+            state.learn(not_zero(x), Source::Computed(at, steps.into()));
+        }
+        if is_exact {
             // It is a factor only if this is known about it alone.
             if x.is_signed() && !from_signed && !self.roots.is_empty() {
                 state.learn(at_most(&zero, &x_sum, 0), Source::Computed(at, steps));
@@ -2639,6 +2686,8 @@ impl<'a> Facts<'a> {
     fn computed(&self, x: &Term, op: BinOp, lhs: &Operand, rhs: &Operand, block: usize, state: &mut State) {
         let (a, b) = (self.number(lhs), self.number(rhs));
         let signed = x.is_signed();
+        let (_, largest) = self.range(x);
+        let bits = i128::BITS - largest.leading_zeros();
         if signed && !matches!(op, BinOp::Add | BinOp::Sub) {
             return;
         }
@@ -2651,10 +2700,12 @@ impl<'a> Facts<'a> {
             (BinOp::Shl | BinOp::Shr, Operand::Const(MirConst::Int { val, .. })) => Some((None, *val)),
             _ => b,
         };
+        // Only the lower bits of the number of bits count, so with more than there are it is another one.
+        let b = b.filter(|b| !matches!(op, BinOp::Shl | BinOp::Shr) || b.0.is_none() && (0..bits.into()).contains(&b.1));
         // The upper bits of any number.
         let learn_top = |learn: &mut dyn FnMut(Fact, Vec<Step>)| {
-            if let (BinOp::Shr, Some((None, by @ 0..64))) = (op, &b) {
-                learn(at_most(&x, &(None, 0), i128::from(u64::MAX) >> by), Vec::new());
+            if let (BinOp::Shr, Some((None, by))) = (op, &b) {
+                learn(at_most(&x, &(None, 0), largest >> by), Vec::new());
             }
         };
         match (op, &a, &b) {
@@ -2663,7 +2714,7 @@ impl<'a> Facts<'a> {
                 let open = Open { a: a.clone(), b: b.clone(), minus };
                 let x = x.0.as_ref().expect("a term");
                 let (always, unwrapped) = open.facts(x);
-                let exact = self.exact(a, b, minus, signed, state);
+                let exact = self.exact(a, b, minus, x, state);
                 if !signed {
                     state.learn(always.clone(), Source::Computed(BasicBlockId(block as u32), Arc::new([])));
                 }
@@ -2689,9 +2740,9 @@ impl<'a> Facts<'a> {
             (BinOp::Mul | BinOp::Shl, Some(a), Some((None, by))) | (BinOp::Mul, Some((None, by)), Some(a)) => {
                 let Some(by) = factor(op, *by) else { return };
                 let zero = (None, 0);
-                // `by * a <= 0`, and then `by * a <= usize::MAX`
+                // `by * a <= 0`, and then `by * a <= largest`
                 let times = Fact::new([], 0).plus(by, &at_most(a, &zero, 0));
-                let goal = Fact { max: times.max + i128::from(u64::MAX), terms: times.terms.clone() };
+                let goal = Fact { max: times.max + largest, terms: times.terms.clone() };
                 if let Some(steps) = self.prove(&goal, state) {
                     let steps: Arc<[Step]> = steps.into();
                     let upper = at_most(&x, &zero, 0).plus(-1, &times);
@@ -2701,7 +2752,7 @@ impl<'a> Facts<'a> {
                     }
                 }
             }
-            (BinOp::Mul, Some((Some(Term::Local(a)), 0)), Some((Some(Term::Local(b)), 0))) if !self.roots.is_empty() => {
+            (BinOp::Mul, Some((Some(Term::Local(a)), 0)), Some((Some(Term::Local(b)), 0))) if !self.roots.is_empty() && bits == 64 => {
                 let all = Fact::new([(product(*a, *b, &self.roots), 1)], 0);
                 learn(at_most(&x, &(None, 0), 0).plus(-1, &all), Vec::new());
                 let fits = Fact { max: u64::MAX.into(), ..all.clone() };
@@ -2787,7 +2838,13 @@ impl<'a> Facts<'a> {
                 // If one is known not to be more than the other, and they differ, it is less.
                 let differ = || {
                     let sides = [(&not_greater, &less), (&not_less, &greater)];
-                    sides.into_iter().filter(|(f, _)| self.prove(f, state).is_some()).map(|(_, f)| f.clone()).collect()
+                    let known = sides.into_iter().filter(|(f, _)| self.prove(f, state).is_some()).map(|(_, f)| f.clone());
+                    // A signed number may be on either side of zero.
+                    let signed = match (&a, &b) {
+                        ((Some(t), 0), (None, 0)) | ((None, 0), (Some(t), 0)) if t.is_signed() => Some(not_zero(t)),
+                        _ => None,
+                    };
+                    known.chain(signed).collect()
                 };
                 let (yes, no) = match op {
                     BinOp::Lt => {

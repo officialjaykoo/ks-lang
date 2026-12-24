@@ -276,6 +276,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.check_expr(value, Some(&place.ty))?
                 };
                 let val = self.consume_if_non_copy(val)?;
+                if let ExprKind::Checked(_) = value.kind
+                    && matches!(op, AssignOp::DivAssign | AssignOp::RemAssign)
+                    && !place.ty.is_int()
+                {
+                    return Err(super::exprs::unused_checked(value.span));
+                }
                 if is_user_compound {
                     if val.ty != place.ty {
                         return Err(err(

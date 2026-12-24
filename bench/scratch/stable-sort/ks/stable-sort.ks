@@ -50,7 +50,7 @@ fn gen_key(pattern: i32, i: usize, n: usize, inout rng: u64) -> u64 {
         (n - 1usize - i).to_u64()
     } else if pattern == 5i32 {
         let block_len = (n + 15usize) / 16usize
-        let blk = i / block_len
+        let blk = i / checked block_len
         let pos = i % block_len
         (pos * 16usize + (15usize - blk)).to_u64()
     } else {
@@ -68,7 +68,7 @@ fn run_u64(pattern: i32, n: usize) -> (u64, f64) {
         let swaps = n / 100usize
         let nu = n.to_u64()
         for _ in 0usize..swaps {
-            let a = (splitmix64(&rng) % nu).to_usize()
+            let a = (splitmix64(&rng) % checked nu).to_usize()
             let b = (splitmix64(&rng) % nu).to_usize()
             let tmp = xs[a]
             xs[a] = xs[b]

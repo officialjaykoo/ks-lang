@@ -1242,8 +1242,8 @@ impl<'a> MonoContext<'a> {
         if !indices.is_empty() {
             let params = &self.functions[fn_id].as_ref().expect("made above").params;
             let below_len = |&param: &usize| {
-                let index = HirTerm { param, fields: Vec::new(), is_len: false };
-                let len = HirTerm { param: 0, fields: Vec::new(), is_len: true };
+                let index = HirTerm { param, fields: Vec::new(), is_len: false, is_zero: false };
+                let len = HirTerm { param: 0, fields: Vec::new(), is_len: true, is_zero: false };
                 let text = format!("{} < self.len()", params[param].name);
                 HirRequires { text, facts: vec![HirFact { terms: vec![(index, 1), (len, -1)], max: -1 }] }
             };
