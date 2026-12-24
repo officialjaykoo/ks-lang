@@ -19,6 +19,7 @@ built in: Simd[T, N]  // a vector of `N` numbers
     abs(self) -> Simd[T, N]  // in each lane
     sqrt(self) -> Simd[T, N]  // floats only
     approx_recip_sqrt(self) -> Simd[f64, N]  // `f64` only; `1 / sqrt(x)` to about 10 digits (relative error under 2e-10), for `x` from 1.2e-38 to 3.4e38 (the range of `f32`; outside it the result is meaningless, and NaN for 0); the last digits may differ between CPUs
+    approx_recip(self) -> Simd[f64, N]  // `f64` only; `1 / x` to about 10 digits (relative error under 1e-10), for `x` and `-x` from 1.2e-38 to 8.5e37 (the range of `f32`; outside it the result is meaningless, 0 for a larger `x` and NaN for 0); faster than a division; the last digits may differ between CPUs
     floor(self) -> Simd[T, N]  // floats only
     ceil(self) -> Simd[T, N]  // floats only
     round(self) -> Simd[T, N]  // floats only; halves away from zero
@@ -53,6 +54,8 @@ fn test_simd() {
     assert(b.shuffle(3, 2, 1, 0).get(0) == -4.0)
     let half = Simd[f64, 4].splat(4.0).approx_recip_sqrt()
     assert((half - Simd[f64, 4].splat(0.5)).abs().reduce_max() < 1e-10)
+    let fifth = Simd[f64, 4].splat(-5.0).approx_recip()
+    assert((fifth + Simd[f64, 4].splat(0.2)).abs().reduce_max() < 1e-10)
     let up = b > one
     assert(up.any() && !up.all() && up.to_bitmask() == 4u64 && up.select(b, one).sum() == 6.0)
     unsafe {

@@ -842,3 +842,37 @@ fn main() {
         "`Simd.approx_recip_sqrt` requires the element type `f64`",
     );
 }
+
+#[test]
+fn simd_approx_recip() {
+    let src = r#"
+fn check[comptime N: usize](x: f64) {
+    let one = Simd[f64, N].splat(1.0)
+    let v = Simd[f64, N].splat(x)
+    assert((v.approx_recip() * v - one).abs().reduce_max() < 1.0e-10)
+    assert(((-v).approx_recip() * v + one).abs().reduce_max() < 1.0e-10)
+}
+fn main() {
+    var x = 1.2e-38
+    while x < 8.5e37 {
+        check[2](x)
+        check[4](x)
+        check[8](x)
+        x *= 1.0137
+    }
+    check[4](8.5e37)
+    let r = Simd[f64, 8].from(1.0, -2.0, 4.0, 8.0, 16.0, 32.0, -64.0, 128.0).approx_recip()
+    let exact = Simd[f64, 8].from(1.0, -0.5, 0.25, 0.125, 0.0625, 0.03125, -0.015625, 0.0078125)
+    assert((r - exact).abs().reduce_max() < 1.0e-10)
+}
+"#;
+    with_temp_ks("approx_recip", src, |src_path, _| {
+        let out = run_ksc(&["run", src_path.to_str().unwrap()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    });
+    expect_check_err(
+        "approx_recip_f32",
+        "fn main() {\n    let _r = Simd[f32, 4].splat(1.0f32).approx_recip()\n}\n",
+        "`Simd.approx_recip` requires the element type `f64`",
+    );
+}

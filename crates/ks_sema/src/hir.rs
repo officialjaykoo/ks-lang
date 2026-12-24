@@ -1234,6 +1234,7 @@ pub enum SimdOp {
     Sqrt,
     /// `1 / sqrt(x)` to about 10 digits, `f64` lanes only.
     ApproxRecipSqrt,
+    ApproxRecip,
     MulAdd,
     Floor,
     Ceil,
