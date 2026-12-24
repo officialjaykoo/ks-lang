@@ -13,6 +13,7 @@ extern "C" fn sem_timedwait(sem: *u8, until: *i64) -> i32
 extern "C" fn sem_wait(sem: *u8) -> i32
 extern "C" fn clock_gettime(clock: i32, now: *i64) -> i32
 extern "C" fn usleep(micros: u32) -> i32
+extern "C" fn sysconf(name: i32) -> i64
 extern "C" fn getenv(name: *u8) -> *u8
 
 fn __at(at: usize) -> *u8 {
@@ -42,12 +43,16 @@ fn __slot_new() -> usize {
     key.to_usize()
 }
 
+fn __slot_set(slot: usize, w: usize) {
+    let _ = unsafe { pthread_setspecific(slot.wrapping_to_u32(), __at(w)) }
+}
+
 fn __slot_get(slot: usize) -> usize { unsafe { pthread_getspecific(slot.wrapping_to_u32()) }.addr() }
 
 fn __worker_main(arg: *u8) -> *u8 {
     let s = __sched_state()
-    let _ = unsafe { pthread_setspecific(__word(s + 40usize).wrapping_to_u32(), arg) }
-    __worker_loop(s, arg.addr())
+    __slot_set(__word(s + 40usize), arg.addr())
+    __worker_loop(s, arg.addr(), 0usize)
     arg
 }
 
@@ -59,25 +64,42 @@ fn __worker_start(w: usize) {
     let _ = unsafe { pthread_detach(id) }
 }
 
-/// See the same function for Windows.
-fn __sched_seed() -> usize {
-    let text = unsafe { getenv(__str_raw_ptr("KS_RANDOM_SCHEDULE\0")) }
-    var seed = 0usize
+/// See the same functions for Windows.
+fn __sched_seed() -> usize { __env_number("KS_RANDOM_SCHEDULE\0") }
+
+fn __env_number(name: Str) -> usize {
+    let text = unsafe { getenv(__str_raw_ptr(name)) }
+    var number = 0usize
     var i = 0usize
     while !text.is_null() && __ptr_read[u8](text, i) >= 48u8 && __ptr_read[u8](text, i) <= 57u8 {
-        seed = seed.wrapping_mul(10usize).wrapping_add((__ptr_read[u8](text, i) - 48u8).to_usize())
+        number = number.wrapping_mul(10usize).wrapping_add((__ptr_read[u8](text, i) - 48u8).to_usize())
         i += 1usize
     }
-    seed
+    number
 }
 
+fn __cpus() -> usize {
+    let n = unsafe { sysconf(84i32) }
+    if n < 1i64 { 1usize } else { n.wrapping_to_usize() }
+}
+
+// A port: a semaphore, 64 a lock, 72 and 80 how many messages were sent and taken, 128 a ring of them,
+// each a key and what it is about. There are never more messages than threads that sleep, plus one for
+// each thread that waits for a frame.
 fn __port_new() -> usize {
-    let port = __lines_new(64usize)
+    let port = __lines_new(128usize + 1024usize * 16usize)
     let _ = unsafe { sem_init(__at(port), 0i32, 0u32) }
     port
 }
 
-fn __port_poke(port: usize) {
+fn __port_poke(port: usize, key: usize, about: usize) {
+    __spin_lock(port + 64usize)
+    let n = __word(port + 72usize)
+    __set_word(port + 72usize, n + 1usize)
+    let slot = port + 128usize + (n & 1023usize) * 16usize
+    __set_word(slot, key)
+    __set_word(slot + 8usize, about)
+    __spin_unlock(port + 64usize)
     let _ = unsafe { sem_post(__at(port)) }
 }
 
@@ -97,7 +119,13 @@ fn __port_wait(port: usize, entries: usize, max: usize, millis: u32) -> usize {
     if got != 0i32 {
         return 0usize
     }
-    __set_word(entries, 1usize)
+    __spin_lock(port + 64usize)
+    let n = __word(port + 80usize)
+    __set_word(port + 80usize, n + 1usize)
+    let slot = port + 128usize + (n & 1023usize) * 16usize
+    __set_word(entries, __word(slot))
+    __set_word(entries + 8usize, __word(slot + 8usize))
+    __spin_unlock(port + 64usize)
     1usize
 }
 

@@ -483,7 +483,7 @@ fn check_modules_inner(
         closures: mono.closures,
         struct_drops,
         enum_drops,
-        uses_par_pool: mono.uses_par_pool,
+        job_fns: mono.job_fns,
         reference_checks,
         multiversion_fns: mono.multiversion_fns,
         len_fns: mono.len_fns,

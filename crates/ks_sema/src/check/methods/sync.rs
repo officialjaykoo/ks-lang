@@ -13,7 +13,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         args: &[CallArg],
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        self.mono.uses_par_pool = true;
+        self.mono.need_job_fns(span)?;
         if args.len() != 1 {
             return Err(err(
                 format!(

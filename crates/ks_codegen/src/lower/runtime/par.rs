@@ -1,139 +1,28 @@
 use inkwell::module::Linkage;
 use inkwell::types::BasicType;
-use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue};
+use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_mir::{Builtin, ParReduce};
+use ks_mir::ParReduce;
 use ks_syntax::ParamConv;
 
 use super::{b_err, Lowerer};
 use crate::CodegenError;
 
-#[derive(Clone, Copy)]
-pub(in crate::lower) struct PoolFns<'ctx> {
-    pub(in crate::lower) set_threads: FunctionValue<'ctx>,
-    pub(in crate::lower) num_threads: FunctionValue<'ctx>,
-    pub(in crate::lower) par_for: FunctionValue<'ctx>,
-    pub(in crate::lower) par_reduce: FunctionValue<'ctx>,
-    pub(in crate::lower) tg_create: FunctionValue<'ctx>,
-    pub(in crate::lower) tg_spawn: FunctionValue<'ctx>,
-    pub(in crate::lower) tg_wait: FunctionValue<'ctx>,
-}
-
-pub(in crate::lower) fn declare_pool_fns<'ctx>(
-    ctx: &'ctx inkwell::context::Context,
-    module: &inkwell::module::Module<'ctx>,
-) -> PoolFns<'ctx> {
-    let ptr_t = ctx.ptr_type(AddressSpace::default());
-    let i64_t = ctx.i64_type();
-    let void_t = ctx.void_type();
-
-    let set_threads = module.add_function(
-        "__ks_pool_set_threads",
-        void_t.fn_type(&[i64_t.into()], false),
-        None,
-    );
-    let num_threads =
-        module.add_function("__ks_pool_num_threads", i64_t.fn_type(&[], false), None);
-    let par_for = module.add_function(
-        "__ks_par_for",
-        void_t.fn_type(
-            &[
-                i64_t.into(),
-                i64_t.into(),
-                i64_t.into(),
-                ptr_t.into(),
-                ptr_t.into(),
-            ],
-            false,
-        ),
-        None,
-    );
-    let par_reduce = module.add_function(
-        "__ks_par_reduce",
-        void_t.fn_type(
-            &[
-                i64_t.into(),
-                i64_t.into(),
-                i64_t.into(),
-                ptr_t.into(),
-                ptr_t.into(),
-                ptr_t.into(),
-                ptr_t.into(),
-                i64_t.into(),
-                i64_t.into(),
-            ],
-            false,
-        ),
-        None,
-    );
-    let tg_create = module.add_function("__ks_tg_create", i64_t.fn_type(&[], false), None);
-    let tg_spawn = module.add_function(
-        "__ks_tg_spawn",
-        void_t.fn_type(&[i64_t.into(), ptr_t.into(), ptr_t.into()], false),
-        None,
-    );
-    let tg_wait =
-        module.add_function("__ks_tg_wait", void_t.fn_type(&[i64_t.into()], false), None);
-
-    PoolFns {
-        set_threads,
-        num_threads,
-        par_for,
-        par_reduce,
-        tg_create,
-        tg_spawn,
-        tg_wait,
-    }
-}
-
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    pub(in crate::lower) fn lower_pool_builtin(
-        &mut self,
-        builtin: &Builtin,
-        args: super::BuiltinArgs<'_, 'ctx>,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
-        match builtin {
-            Builtin::ParSetThreads => {
-                let n = self.eval_builtin_val(args, 0)?;
-                self.builder
-                    .build_call(self.pool_fns.set_threads, &[n.into()], "")
-                    .map_err(b_err)?;
-                Ok(None)
-            }
-            Builtin::ParNumThreads => {
-                let c = self
-                    .builder
-                    .build_call(self.pool_fns.num_threads, &[], "nt")
-                    .map_err(b_err)?;
-                Ok(c.try_as_basic_value().basic())
-            }
-            Builtin::TaskGroupNew => {
-                let c = self
-                    .builder
-                    .build_call(self.pool_fns.tg_create, &[], "tg")
-                    .map_err(b_err)?;
-                Ok(c.try_as_basic_value().basic())
-            }
-            Builtin::TaskGroupWait => {
-                let v = self.eval_builtin_val(args, 0)?;
-                self.builder
-                    .build_call(self.pool_fns.tg_wait, &[v.into()], "")
-                    .map_err(b_err)?;
-                Ok(None)
-            }
-            _ => unreachable!("unexpected builtin in lower_pool_builtin"),
-        }
+    /// A pointer as the number that the functions of `std/jobs.ks` take.
+    fn word_of(&self, p: PointerValue<'ctx>) -> Result<BasicMetadataValueEnum<'ctx>, CodegenError> {
+        Ok(self.builder.build_ptr_to_int(p, self.ctx.i64_type(), "word").map_err(b_err)?.into())
     }
 
     pub(in crate::lower) fn emit_par_for_values(
         &mut self,
         [lo_val, hi_val, grain_val]: [BasicValueEnum<'ctx>; 3],
         env_struct_id: usize,
-        env_alloca: inkwell::values::PointerValue<'ctx>,
+        env_alloca: PointerValue<'ctx>,
         num_caps: usize,
         kernel_fn_id: usize,
-        reduce: Option<(inkwell::values::PointerValue<'ctx>, &ParReduce)>,
+        reduce: Option<(PointerValue<'ctx>, &ParReduce)>,
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
@@ -261,23 +150,18 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             };
 
             let acc_size = acc_llvm_ty.size_of().unwrap_or_else(|| i64_t.const_int(8, false));
-            self.builder
-                .build_call(
-                    self.pool_fns.par_reduce,
-                    &[
-                        lo_val.into(),
-                        hi_val.into(),
-                        grain_val.into(),
-                        chunk_fn.as_global_value().as_pointer_value().into(),
-                        comb_wrap.as_global_value().as_pointer_value().into(),
-                        rctx.into(),
-                        out_acc.into(),
-                        acc_size.into(),
-                        i64_t.const_int(self.ty_align(aty) as u64, false).into(),
-                    ],
-                    "",
-                )
-                .map_err(b_err)?;
+            let args = [
+                lo_val.into(),
+                hi_val.into(),
+                grain_val.into(),
+                self.word_of(chunk_fn.as_global_value().as_pointer_value())?,
+                self.word_of(comb_wrap.as_global_value().as_pointer_value())?,
+                self.word_of(rctx)?,
+                self.word_of(out_acc)?,
+                acc_size.into(),
+                i64_t.const_int(self.ty_align(aty) as u64, false).into(),
+            ];
+            self.call_std_fn(self.mir.job_fns.expect("a `par for`").par_reduce, &args)?;
             // `init` counts once, whatever parts the pool made.
             let (lo, hi) = (lo_val.into_int_value(), hi_val.into_int_value());
             let runs = self.builder.build_int_compare(IntPredicate::NE, lo, hi, "par.ran").map_err(b_err)?;
@@ -344,19 +228,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 f
             };
 
-            self.builder
-                .build_call(
-                    self.pool_fns.par_for,
-                    &[
-                        lo_val.into(),
-                        hi_val.into(),
-                        grain_val.into(),
-                        chunk_fn.as_global_value().as_pointer_value().into(),
-                        env_alloca.into(),
-                    ],
-                    "",
-                )
-                .map_err(b_err)?;
+            let args = [
+                lo_val.into(),
+                hi_val.into(),
+                grain_val.into(),
+                self.word_of(chunk_fn.as_global_value().as_pointer_value())?,
+                self.word_of(env_alloca)?,
+            ];
+            self.call_std_fn(self.mir.job_fns.expect("a `par for`").par_for, &args)?;
             Ok(None)
         }
     }

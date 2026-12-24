@@ -11,6 +11,7 @@ extern "C" fn GetQueuedCompletionStatusEx(port: *u8, entries: *u8, max: u32, n: 
 extern "C" fn QueryPerformanceCounter(n: *u64) -> i32
 extern "C" fn QueryPerformanceFrequency(n: *u64) -> i32
 extern "C" fn Sleep(millis: u32)
+extern "C" fn GetSystemInfo(info: *u8)
 extern "C" fn GetEnvironmentVariableA(name: *u8, buf: *u8, size: u32) -> u32
 
 fn __at(at: usize) -> *u8 {
@@ -43,12 +44,16 @@ fn __thread_sleep(nanos: u64) {
 
 fn __slot_new() -> usize { unsafe { TlsAlloc() }.to_usize() }
 
+fn __slot_set(slot: usize, w: usize) {
+    let _ = unsafe { TlsSetValue(slot.wrapping_to_u32(), __at(w)) }
+}
+
 fn __slot_get(slot: usize) -> usize { unsafe { TlsGetValue(slot.wrapping_to_u32()) }.addr() }
 
 fn __worker_main(arg: *u8) -> u32 {
     let s = __sched_state()
-    let _ = unsafe { TlsSetValue(__word(s + 40usize).wrapping_to_u32(), arg) }
-    __worker_loop(s, arg.addr())
+    __slot_set(__word(s + 40usize), arg.addr())
+    __worker_loop(s, arg.addr(), 0usize)
     0u32
 }
 
@@ -62,17 +67,26 @@ fn __worker_start(w: usize) {
 
 /// `KS_RANDOM_SCHEDULE=N` runs the tasks of a program in an order that follows from chance, and wakes
 /// them when nothing has happened. It finds code that relies on an order.
-fn __sched_seed() -> usize {
-    let name = "KS_RANDOM_SCHEDULE\0"
+fn __sched_seed() -> usize { __env_number("KS_RANDOM_SCHEDULE\0") }
+
+/// The number that a variable of the environment starts with, or 0.
+fn __env_number(name: Str) -> usize {
     var text: Array[u8, 24] = Array.filled(0u8)
     let n = unsafe { GetEnvironmentVariableA(__str_raw_ptr(name), ptr_of(&text).cast[u8](), 24u32) }.to_usize()
-    var seed = 0usize
+    var number = 0usize
     for i in 0usize..24usize {
-        if i < n && text[i] >= 48u8 && text[i] <= 57u8 {
-            seed = seed.wrapping_mul(10usize).wrapping_add((text[i] - 48u8).to_usize())
+        if i >= n || text[i] < 48u8 || text[i] > 57u8 {
+            break
         }
+        number = number.wrapping_mul(10usize).wrapping_add((text[i] - 48u8).to_usize())
     }
-    seed
+    number
+}
+
+fn __cpus() -> usize {
+    var info: Array[u32, 12] = Array.filled(0u32)
+    unsafe { GetSystemInfo(ptr_of(&info).cast[u8]()) }
+    info[8].to_usize()
 }
 
 fn __port_new() -> usize {
@@ -83,9 +97,9 @@ fn __port_new() -> usize {
     port.addr()
 }
 
-/// Sends a worker to look for work: the key 1.
-fn __port_poke(port: usize) {
-    if unsafe { PostQueuedCompletionStatus(__at(port), 0u32, 1usize, __at(0usize)) } == 0i32 {
+/// Sends a message to one of the threads that wait. The key 0 is for the operations of the system.
+fn __port_poke(port: usize, key: usize, about: usize) {
+    if unsafe { PostQueuedCompletionStatus(__at(port), 0u32, key, __at(about)) } == 0i32 {
         __abort("the completion port for tasks failed")
     }
 }

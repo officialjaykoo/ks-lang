@@ -362,7 +362,6 @@ pub struct HirModule {
     /// Optional `Drop.drop` function id for each concrete `HirEnum`.
     pub enum_drops: Vec<Option<usize>>,
     /// True if the program uses `par for`, `task_group`, or `par_set_threads`/`par_num_threads`.
-    pub uses_par_pool: bool,
     /// `@reference(...)` equivalence checks from the root module (only lowered in `test_mode`).
     pub reference_checks: Vec<HirReferenceCheck>,
     /// `@multiversion(...)` functions lowered with runtime CPU dispatch when baseline lacks targets.
@@ -379,6 +378,8 @@ pub struct HirModule {
     pub noinline_fns: HashSet<usize>,
     /// What std needs to run tasks that wait, if the program has any.
     pub task_fns: Option<TaskFns>,
+    /// What std needs for `par for` and task groups, if the program has any.
+    pub job_fns: Option<JobFns>,
     /// The indices, bounds of ranges and arguments with `checked` in front: the module as in `HirFn::mod_idx`,
     /// and where the expression behind the mark is.
     pub checked: HashSet<(Option<usize>, Span)>,
@@ -974,10 +975,7 @@ pub enum Builtin {
     AtomicFetchSub(Ty),
     AtomicCmpXchg(Ty),
     // Work-stealing pool & task_group builtins (Stage 2 M7)
-    ParSetThreads,
-    ParNumThreads,
     TaskGroupNew,
-    TaskGroupWait,
     // Tasks that wait without a thread (Stage 4.4)
     /// The task that runs waits until something wakes it, or sooner. The only place where a function
     /// that may wait gives up its thread.
@@ -1000,6 +998,14 @@ pub struct TaskFns {
     pub group_new: usize,
     /// Waits, as a task, for the tasks of a group.
     pub group_wait: usize,
+}
+
+/// The functions of `std/jobs.ks` that code generation calls, and the two for the start of any task.
+#[derive(Debug, Clone, Copy)]
+pub struct JobFns {
+    pub par_for: usize,
+    pub par_reduce: usize,
+    pub group_new: usize,
     pub task_new: usize,
     pub task_start: usize,
 }

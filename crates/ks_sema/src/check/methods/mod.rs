@@ -48,16 +48,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         Ty::F64,
                     ),
                     "par_set_threads" => {
-                        self.mono.uses_par_pool = true;
+                        let set = self.mono.instantiate_fn(PRELUDE_MOD, "__pool_set_threads", Vec::new(), span)?;
                         (
-                            HirCallee::Builtin(Builtin::ParSetThreads),
+                            HirCallee::Fn(set),
                             vec![(ParamConv::Let, Ty::Usize)],
                             Ty::Unit,
                         )
                     }
                     "par_num_threads" => {
-                        self.mono.uses_par_pool = true;
-                        (HirCallee::Builtin(Builtin::ParNumThreads), vec![], Ty::Usize)
+                        let get = self.mono.instantiate_fn(PRELUDE_MOD, "__pool_num_threads", Vec::new(), span)?;
+                        (HirCallee::Fn(get), vec![], Ty::Usize)
                     }
                     "thread_spawn" => {
                         if args.len() != 1 {

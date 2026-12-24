@@ -184,7 +184,6 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
         enum_drops: hir.enum_drops.clone(),
         extern_fns: hir.extern_fns.clone(),
         link_libs: hir.link_libs.clone(),
-        uses_par_pool: hir.uses_par_pool,
         reference_checks: hir.reference_checks.clone(),
         multiversion_fns: hir.multiversion_fns.clone(),
         len_fns: hir.len_fns.clone(),
@@ -193,6 +192,7 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
         bit_ops: hir.bit_ops.clone(),
         suspends: Default::default(),
         task_fns: hir.task_fns,
+        job_fns: hir.job_fns,
     };
     mir.suspends = suspend::suspends(&mir, hir.task_fns.map(|t| t.group_wait)).map_err(MirError::Program)?;
     Ok(mir)

@@ -1,5 +1,4 @@
 use inkwell::basic_block::BasicBlock;
-use inkwell::module::Linkage;
 use inkwell::values::{BasicMetadataValueEnum, FunctionValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
@@ -727,112 +726,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 closure_id,
                 env,
             } => {
-                let ptr_t = self.ctx.ptr_type(AddressSpace::default());
-                let i64_t = self.ctx.i64_type();
-                let void_t = self.ctx.void_type();
-                if self.mir.task_fns.is_some() {
-                    // The address of a group on the scheduler in std is odd.
-                    let tg = self.lower_mir_operand(group, mir, mir_locals, borrow_ptr_slots, fn_val)?.into_struct_value();
-                    let tg = self.builder.build_extract_value(tg, 0, "tg.p").map_err(b_err)?.into_pointer_value();
-                    let tg = self.builder.build_ptr_to_int(tg, i64_t, "tg.a").map_err(b_err)?;
-                    let next = mir_bbs[target.expect("starting a task returns").0 as usize];
-                    let other = (!self.closure_waits(*closure_id)).then(|| self.ctx.append_basic_block(fn_val, "tg.pool"));
-                    if let Some(other) = other {
-                        let ours = self.ctx.append_basic_block(fn_val, "tg.std");
-                        let odd = self.builder.build_int_truncate(tg, self.ctx.bool_type(), "tg.odd").map_err(b_err)?;
-                        self.builder.build_conditional_branch(odd, ours, other).map_err(b_err)?;
-                        self.builder.position_at_end(ours);
-                    }
-                    let env = self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                    self.start_waiting_task(tg.into(), *closure_id, env)?;
-                    self.builder.build_unconditional_branch(next).map_err(b_err)?;
-                    let Some(other) = other else { return Ok(()) };
-                    self.builder.position_at_end(other);
-                }
-                let cls = &self.mir.closures[*closure_id];
-                let env_ty = Ty::Struct(cls.env_struct_id);
-                let env_size = self.ty_size_i64(&env_ty);
-                let env_align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
-                let env_ptr = self
-                    .builder
-                    .build_call(
-                        self.alloc_fns.alloc,
-                        &[env_size.into(), env_align.into(), self.stop_place()?.into()],
-                        "tgenv.p",
-                    )
-                    .map_err(b_err)?
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_pointer_value();
-                let env_val =
-                    self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                self.builder.build_store(env_ptr, env_val).map_err(b_err)?;
-
-                let tramp_name = self.mv_trampoline_name(format!("__ks_tg_tramp_{closure_id}"));
-                let tramp = if let Some(existing) = self.module.get_function(&tramp_name) {
-                    existing
-                } else {
-                    let f = self.module.add_function(
-                        &tramp_name,
-                        void_t.fn_type(&[ptr_t.into()], false),
-                        Some(Linkage::Private),
-                    );
-                    self.stamp_mv_attrs_if_active(f);
-                    let saved_bb = self.builder.get_insert_block();
-                    let saved_dbg = self.builder.get_current_debug_location();
-                    self.builder.unset_current_debug_location();
-                    let entry = self.ctx.append_basic_block(f, "entry");
-                    self.builder.position_at_end(entry);
-                    let arg = f.get_nth_param(0).unwrap().into_pointer_value();
-                    let call_fn = self.resolve_mv_helper(cls.call_fn_id);
-                    self.builder
-                        .build_call(call_fn, &[arg.into()], "")
-                        .map_err(b_err)?;
-                    if !cls.once && self.mir.ty_needs_drop(&env_ty) {
-                        self.emit_drop_in_place(arg, &env_ty)?;
-                    }
-                    self.builder
-                        .build_call(
-                            self.alloc_fns.dealloc,
-                            &[arg.into(), env_size.into(), env_align.into()],
-                            "",
-                        )
-                        .map_err(b_err)?;
-                    self.builder.build_return(None).map_err(b_err)?;
-                    if let Some(bb) = saved_bb {
-                        self.builder.position_at_end(bb);
-                    }
-                    if let Some(loc) = saved_dbg {
-                        self.builder.set_current_debug_location(loc);
-                    }
-                    f
-                };
-
-                let tg_val = self
-                    .lower_mir_operand(group, mir, mir_locals, borrow_ptr_slots, fn_val)?
-                    .into_struct_value();
-                let tg_ptr = self
-                    .builder
-                    .build_extract_value(tg_val, 0, "tg.p")
-                    .map_err(b_err)?
-                    .into_pointer_value();
-                let tg_addr = self
-                    .builder
-                    .build_ptr_to_int(tg_ptr, i64_t, "tg.a")
-                    .map_err(b_err)?;
-                let tramp_ptr = tramp.as_global_value().as_pointer_value();
-                self.builder
-                    .build_call(
-                        self.pool_fns.tg_spawn,
-                        &[tg_addr.into(), tramp_ptr.into(), env_ptr.into()],
-                        "",
-                    )
-                    .map_err(b_err)?;
+                let tg = self.lower_mir_operand(group, mir, mir_locals, borrow_ptr_slots, fn_val)?.into_struct_value();
+                let tg = self.builder.build_extract_value(tg, 0, "tg.p").map_err(b_err)?.into_pointer_value();
+                let tg = self.builder.build_ptr_to_int(tg, self.ctx.i64_type(), "tg.a").map_err(b_err)?;
+                let env = self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                self.start_task(tg.into(), *closure_id, env)?;
                 if let Some(t) = target {
-                    self.builder
-                        .build_unconditional_branch(mir_bbs[t.0 as usize])
-                        .map_err(b_err)?;
+                    self.builder.build_unconditional_branch(mir_bbs[t.0 as usize]).map_err(b_err)?;
                 }
                 Ok(())
             }

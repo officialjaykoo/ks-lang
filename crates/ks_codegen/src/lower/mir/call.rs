@@ -305,72 +305,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                     Ok(())
                 }
-                Builtin::ParSetThreads => {
-                    let MirArg::Operand(op) = &args[0] else {
-                        unreachable!();
-                    };
-                    let n = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                    self.builder
-                        .build_call(self.pool_fns.set_threads, &[n.into()], "")
-                        .map_err(b_err)?;
-                    if let Some(t) = target {
-                        self.builder
-                            .build_unconditional_branch(mir_bbs[t.0 as usize])
-                            .map_err(b_err)?;
-                    }
-                    Ok(())
-                }
-                Builtin::ParNumThreads => {
-                    let c = self
-                        .builder
-                        .build_call(self.pool_fns.num_threads, &[], "nt")
-                        .map_err(b_err)?
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap();
-                    if let Some(dst) = destination {
-                        let ptr =
-                            self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                        self.builder.build_store(ptr, c).map_err(b_err)?;
-                    }
-                    if let Some(t) = target {
-                        self.builder
-                            .build_unconditional_branch(mir_bbs[t.0 as usize])
-                            .map_err(b_err)?;
-                    }
-                    Ok(())
-                }
                 Builtin::TaskGroupNew => {
-                    let c = match self.new_waiting_group()? {
-                        Some(group) => group,
-                        None => self
-                            .builder
-                            .build_call(self.pool_fns.tg_create, &[], "tg")
-                            .map_err(b_err)?
-                            .try_as_basic_value()
-                            .basic()
-                            .unwrap(),
-                    };
+                    let c = self.new_group()?;
                     if let Some(dst) = destination {
                         let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(ptr, c).map_err(b_err)?;
                     }
-                    if let Some(t) = target {
-                        self.builder
-                            .build_unconditional_branch(mir_bbs[t.0 as usize])
-                            .map_err(b_err)?;
-                    }
-                    Ok(())
-                }
-                Builtin::TaskGroupWait => {
-                    let MirArg::Operand(op) = &args[0] else {
-                        unreachable!();
-                    };
-                    let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                    self.builder
-                        .build_call(self.pool_fns.tg_wait, &[v.into()], "")
-                        .map_err(b_err)?;
                     if let Some(t) = target {
                         self.builder
                             .build_unconditional_branch(mir_bbs[t.0 as usize])

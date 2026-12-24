@@ -104,12 +104,12 @@ fn __timer_add(s: usize, node: usize) {
     if n == __word(s + 472usize) {
         let more = if n == 0usize { 64usize } else { n * 2usize }
         let old = __word(s + 456usize)
-        let heap = __ptr_alloc[usize](more)
+        let heap = __words_new(more * 8usize)
         if n > 0usize {
-            __ptr_copy_nonoverlapping[usize](Ptr[usize].from_addr(old), heap, n)
-            __ptr_dealloc[usize](Ptr[usize].from_addr(old), n)
+            __ptr_copy_nonoverlapping[usize](Ptr[usize].from_addr(old), Ptr[usize].from_addr(heap), n)
+            unsafe { free(Ptr[u8].from_addr(old)) }
         }
-        __set_word(s + 456usize, heap.addr())
+        __set_word(s + 456usize, heap)
         __set_word(s + 472usize, more)
     }
     __set_word(s + 464usize, n + 1usize)

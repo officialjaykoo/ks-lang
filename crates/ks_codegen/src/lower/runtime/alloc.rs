@@ -1835,10 +1835,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Builtin::AtomicFetchAdd(_)
             | Builtin::AtomicFetchSub(_)
             | Builtin::AtomicCmpXchg(_) => self.lower_sync_builtin(builtin, args),
-            Builtin::ParSetThreads
-            | Builtin::ParNumThreads
-            | Builtin::TaskGroupNew
-            | Builtin::TaskGroupWait => self.lower_pool_builtin(builtin, args),
+            Builtin::TaskGroupNew => unreachable!("a call of its own"),
             Builtin::SimdHasAvx2
             | Builtin::PopcntU32
             | Builtin::SimdLoadU32x8

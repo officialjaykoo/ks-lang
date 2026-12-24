@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use ks_sema::{
     Builtin, CastKind, HirClosure, HirEnum, HirExternFn, HirMultiversion,
-    HirReferenceCheck, HirRequires, HirStruct, LenEffect, LenFn, LangItem, RcAccessKind, SimdOp, TaskFns, Ty, TyTables,
+    HirReferenceCheck, HirRequires, HirStruct, JobFns, LenEffect, LenFn, LangItem, RcAccessKind, SimdOp, TaskFns, Ty, TyTables,
 };
 use crate::passes::facts::State;
 use crate::passes::suspend::Suspends;
@@ -36,7 +36,6 @@ pub struct MirModule {
     pub extern_fns: Vec<HirExternFn>,
     pub link_libs: Vec<String>,
     /// The program needs the thread pool runtime.
-    pub uses_par_pool: bool,
     /// `@reference(...)` checks, which only `ksc test` runs.
     pub reference_checks: Vec<HirReferenceCheck>,
     /// `@multiversion(...)` functions.
@@ -53,6 +52,8 @@ pub struct MirModule {
     pub suspends: Suspends,
     /// See `HirModule::task_fns`.
     pub task_fns: Option<TaskFns>,
+    /// See `HirModule::job_fns`.
+    pub job_fns: Option<JobFns>,
 }
 
 impl MirModule {

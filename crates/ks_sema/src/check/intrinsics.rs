@@ -113,8 +113,6 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__atomic_fetch_add"
             | "__atomic_fetch_sub"
             | "__atomic_cmpxchg"
-            | "__tg_create"
-            | "__tg_wait"
             | "__task_park"
             | "__task_current"
             | "__task_run"
@@ -824,18 +822,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         (ParamConv::Let, Ty::I32),
                     ],
                     Ty::Tuple(vec![Ty::Bool, t]),
-                )
-            }
-            "__tg_create" => {
-                self.mono.uses_par_pool = true;
-                (HirCallee::Builtin(Builtin::TaskGroupNew), vec![], Ty::Usize)
-            }
-            "__tg_wait" => {
-                self.mono.uses_par_pool = true;
-                (
-                    HirCallee::Builtin(Builtin::TaskGroupWait),
-                    vec![(ParamConv::Let, Ty::Usize)],
-                    Ty::Unit,
                 )
             }
             "__task_park" => {

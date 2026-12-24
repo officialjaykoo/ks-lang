@@ -31,9 +31,6 @@ pub fn reference_case_count(check: &ks_mir::MirReferenceCheck) -> usize {
 /// The value the smoke program prints: `sum_to(100)`.
 pub const SMOKE_EXPECTED_OUTPUT: &str = "5050";
 
-/// Portable C11 work-stealing thread pool runtime source, linked when `mir.uses_par_pool` is true.
-pub const KS_POOL_C_SOURCE: &str = include_str!("runtime/ks_pool.c");
-
 #[derive(Debug)]
 pub struct CodegenError(String);
 

@@ -77,7 +77,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        self.mono.uses_par_pool = true;
+        self.mono.need_job_fns(span)?;
         let tg_sid = self
             .mono
             .lang_struct(LangItem::TaskGroup, Vec::new(), span)?;
@@ -136,7 +136,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        self.mono.uses_par_pool = true;
+        self.mono.need_job_fns(span)?;
 
         // 1–2. Resolve iteration domain and optional grain size.
         let mut lent = ParLent::default();

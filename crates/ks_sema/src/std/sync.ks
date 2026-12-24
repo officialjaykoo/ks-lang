@@ -103,7 +103,7 @@ pub fn thread_scope(f: fn(ThreadScope)) {
 impl Drop for TaskGroup {
     fn drop(inout self) {
         if !self.ptr.is_null() {
-            __tg_wait(self.ptr.addr())
+            __jobs_wait(self.ptr.addr())
             self.ptr = Ptr[u8].null()
         }
     }

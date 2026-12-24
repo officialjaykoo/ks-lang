@@ -121,7 +121,6 @@ fn compile_file(
     let merged = LinkOpts {
         lib_dirs: link_opts.lib_dirs.clone(),
         libs: all_libs,
-        uses_par_pool: mir.uses_par_pool,
         keep_debug_info: debug != ks_codegen::DebugInfoLevel::None,
     };
     let t_link = time_report.then(std::time::Instant::now);

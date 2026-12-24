@@ -24,7 +24,7 @@ use ks_syntax::ParamConv;
 
 use crate::CodegenError;
 
-use self::runtime::{AllocFns, PoolFns, SyncFns};
+use self::runtime::{AllocFns, SyncFns};
 
 pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
     CodegenError(format!("LLVM IR builder error: {e}"))
@@ -158,7 +158,6 @@ pub fn build_module<'ctx>(
     )?;
     let sync_fns =
         runtime::emit_sync_fns(ctx, &module, &builder, malloc, free, stop_fn)?;
-    let pool_fns = runtime::declare_pool_fns(ctx, &module);
 
     // Private globals for CLI arguments
     let g_argc = module.add_global(i32_t, None, "__ks_argc");
@@ -299,7 +298,6 @@ pub fn build_module<'ctx>(
         free,
         alloc_fns,
         sync_fns,
-        pool_fns,
         llvm_sqrt_f64,
         llvm_cttz_i32,
         llvm_cttz_i64,
@@ -453,7 +451,6 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) free: FunctionValue<'ctx>,
     pub(super) alloc_fns: AllocFns<'ctx>,
     pub(super) sync_fns: SyncFns<'ctx>,
-    pub(super) pool_fns: PoolFns<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
     pub(super) llvm_cttz_i32: FunctionValue<'ctx>,
     pub(super) llvm_cttz_i64: FunctionValue<'ctx>,
@@ -502,7 +499,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     /// The frames of the functions that may wait, as far as they are done.
     pub(super) frames: HashMap<usize, mir::poll::FrameLayout<'ctx>>,
     /// The closures that start as tasks of the scheduler in std.
-    pub(super) task_runs: Vec<usize>,
+    pub(super) task_runs: Vec<(usize, FunctionValue<'ctx>)>,
 }
 
 /// False with `KSC_NO_ALIAS_FACTS=1` in the environment of the compiler: LLVM is then told nothing

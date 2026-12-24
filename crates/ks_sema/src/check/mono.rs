@@ -136,7 +136,6 @@ pub(super) struct MonoContext<'a> {
     pub(super) extern_symbol_sigs: HashMap<String, (Vec<Ty>, Ty)>,
     pub(super) link_libs: Vec<String>,
     pub(super) c_abi_fns: HashSet<usize>,
-    pub(super) uses_par_pool: bool,
     /// Module-level `comptime let` constants: `(mod_id, name) -> (is_pub, ty, val)`.
     pub(super) comptime_consts: HashMap<(usize, String), (bool, Ty, crate::comptime::ComptimeVal)>,
     /// Names of module-level `comptime let` declarations registered in Pass 1 (for visibility checks).
@@ -175,7 +174,10 @@ pub(super) struct MonoContext<'a> {
     pub(super) region_fns: Option<(usize, usize)>,
     /// See `HirModule::task_fns`.
     pub(super) task_fns: Option<TaskFns>,
-    task_fns_found: bool,
+    pub(super) task_fns_found: bool,
+    /// See `HirModule::job_fns`.
+    pub(super) job_fns: Option<JobFns>,
+    pub(super) job_fns_found: bool,
     /// See `HirModule::checked`.
     pub(super) checked: HashSet<(Option<usize>, Span)>,
     /// The arguments with `checked` in front: the callee, which parameter, the module, the mark.
@@ -313,7 +315,6 @@ impl<'a> MonoContext<'a> {
             extern_symbol_sigs: HashMap::new(),
             link_libs: Vec::new(),
             c_abi_fns: HashSet::new(),
-            uses_par_pool: false,
             comptime_consts: HashMap::new(),
             comptime_const_vis: HashMap::new(),
             impl_defs: HashMap::new(),
@@ -340,6 +341,8 @@ impl<'a> MonoContext<'a> {
             region_fns: None,
             task_fns: None,
             task_fns_found: false,
+            job_fns: None,
+            job_fns_found: false,
             checked: HashSet::new(),
             marked_args: Vec::new(),
             std_noinline: HashSet::new(),
@@ -1042,6 +1045,20 @@ impl<'a> MonoContext<'a> {
             block_on: find("__block_on")?,
             group_new: find("__group_new")?,
             group_wait: find("__group_wait")?,
+        });
+        self.need_job_fns(span)
+    }
+
+    /// The program has a `par for` or a task group.
+    pub(super) fn need_job_fns(&mut self, span: Span) -> Result<(), SemaError> {
+        if std::mem::replace(&mut self.job_fns_found, true) {
+            return Ok(());
+        }
+        let mut find = |name: &str| self.instantiate_fn(PRELUDE_MOD, name, Vec::new(), span);
+        self.job_fns = Some(JobFns {
+            par_for: find("__par_for")?,
+            par_reduce: find("__par_reduce")?,
+            group_new: find("__jobs_new")?,
             task_new: find("__task_new")?,
             task_start: find("__task_start")?,
         });
@@ -1859,21 +1876,6 @@ fn runtime_extern_sig(name: &str) -> Option<RuntimeExternSig> {
             ret: Ptr,
             desc: "__ks_realloc(*u8, usize, usize, usize) -> *u8",
         },
-        "__ks_pool_set_threads" => Fixed { params: &[I64], ret: Void, desc: "__ks_pool_set_threads(i64) -> ()" },
-        "__ks_pool_num_threads" => Fixed { params: &[], ret: I64, desc: "__ks_pool_num_threads() -> i64" },
-        "__ks_par_for" => Fixed {
-            params: &[I64, I64, I64, Ptr, Ptr],
-            ret: Void,
-            desc: "__ks_par_for(i64, i64, i64, *u8, *u8) -> ()",
-        },
-        "__ks_par_reduce" => Fixed {
-            params: &[I64, I64, I64, Ptr, Ptr, Ptr, Ptr, I64, I64],
-            ret: Void,
-            desc: "__ks_par_reduce(i64, i64, i64, *u8, *u8, *u8, *u8, i64, i64) -> ()",
-        },
-        "__ks_tg_create" => Fixed { params: &[], ret: I64, desc: "__ks_tg_create() -> i64" },
-        "__ks_tg_spawn" => Fixed { params: &[I64, Ptr, Ptr], ret: Void, desc: "__ks_tg_spawn(i64, *u8, *u8) -> ()" },
-        "__ks_tg_wait" => Fixed { params: &[I64], ret: Void, desc: "__ks_tg_wait(i64) -> ()" },
         _ => return None,
     })
 }

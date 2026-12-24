@@ -27,6 +27,7 @@ pub const PRELUDE_FILES: &[(&str, &str)] = &[
     ("std/io_windows.ks", include_str!("../std/io_windows.ks")),
     #[cfg(not(windows))]
     ("std/io_other.ks", include_str!("../std/io_other.ks")),
+    ("std/jobs.ks", include_str!("../std/jobs.ks")),
     ("std/tasks.ks", include_str!("../std/tasks.ks")),
     #[cfg(windows)]
     ("std/tasks_windows.ks", include_str!("../std/tasks_windows.ks")),

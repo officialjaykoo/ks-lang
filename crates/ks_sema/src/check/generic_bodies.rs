@@ -126,7 +126,8 @@ pub(super) fn check_generic_bodies<'a>(
     // A body that fails with some stand-ins may be right.
     let hidden = (mono.failed, mono.hidden.take());
     let sizes = (mono.structs.len(), mono.enums.len(), mono.closures.len(), mono.extern_fns.len());
-    let (multiversion, uses_par_pool) = (mono.multiversion_fns.len(), mono.uses_par_pool);
+    let multiversion = mono.multiversion_fns.len();
+    let std_fns = (mono.task_fns, mono.task_fns_found, mono.job_fns, mono.job_fns_found);
     let mut builder = Builder { mono, stubs: Stubs::default() };
     let mut errors = Vec::new();
     for (idx, sm) in modules.iter().enumerate() {
@@ -158,7 +159,7 @@ pub(super) fn check_generic_bodies<'a>(
     mono.closures.truncate(sizes.2);
     mono.extern_fns.truncate(sizes.3);
     mono.multiversion_fns.truncate(multiversion);
-    mono.uses_par_pool = uses_par_pool;
+    (mono.task_fns, mono.task_fns_found, mono.job_fns, mono.job_fns_found) = std_fns;
     for ids in [&mut mono.c_abi_fns, &mut mono.noinline_fns] {
         ids.retain(|id| *id < functions);
     }

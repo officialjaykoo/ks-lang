@@ -1,10 +1,13 @@
-// The scheduler for tasks that wait without a thread.
+// The scheduler: for tasks that wait without a thread, and for the jobs of `std/jobs.ks`.
 //
 // A task that waits is a frame of fixed size (`ks_mir::passes::suspend`). `__task_run` runs it until it
 // is done or has to wait, on any of the workers. After Tokio and Go: each worker has a queue of its
 // own that others steal from, one queue takes what other threads start, and only a few workers look
 // for work at a time. Workers without work sleep in the completion port of the system, so that a
 // finished read or write wakes one of them without a detour.
+//
+// A thread that has to wait for a task, a loop or a group becomes a worker until then. So a program
+// never waits for a worker that another thread keeps, and `KS_THREADS` counts the thread of `main`.
 //
 // Blocks of memory for tasks and groups are used again, but never given back to the system. So a
 // late `__task_wake` of a task that is gone touches no foreign memory: at worst it wakes another task
@@ -26,16 +29,21 @@
 // of the group; 16 the task that waits at the end.
 
 // The state of the scheduler, which starts as zeros:
-//   0  1 while it starts, 2 from then on
-//   8  the workers         16  how many        24  the port         32  the seed for random schedules
-//  40  the slot of the worker in the storage of a thread
-//  64  how many workers look for work
-// 128  how many workers sleep, or are about to
+//   0  1 while it starts, 2 from then on       4  the same for its threads
+//   8  1 as soon as there is a task that may wait
+//  16  how many workers there are for jobs     24  the port         32  the seed for random schedules
+//  40  the slot of the worker in the storage of a thread            48  the first place for other threads
+//  64  how many workers look for tasks
+// 128  how many workers sleep, minus how many were woken and do not know it yet
 // 192  the queue for all: lock, 200 first, 208 last, 216 length
 // 256  the free blocks: lock, 264 one list for each class
 // 448  the timers: lock, 456 the heap, 464 length, 472 capacity, 480 the first deadline, 488 the
 //      deadline up to which a worker sleeps at most (std/time.ks)
 // 496  1 as soon as a stream has a limit for how long it waits (std/iocp.ks); 504 and 512 are its calls
+// 520  what `par_set_threads` set             528  what the system or `KS_THREADS` says
+// 576  how many jobs are in the deques        640  how many workers have no work
+// 704  how many places for workers are in use
+// 1024 the address of the worker at each of 128 places               2048  1 for each that a thread is
 
 // A worker:
 //   0  how many tasks were taken out of its queue        64  how many were put in
@@ -43,6 +51,12 @@
 // 144  random numbers    152  a counter of runs
 // 192  free blocks of each class: the first, and how many
 // 512  its queue
+// 2560 its jobs: how many were taken by others                       2624  how many were put in
+// 2688 the scope of the job that it runs     2696  how many scopes it has open
+// 2704 1 if there was a job since it slept   2752  its jobs, 24 bytes each      101056  its scopes
+
+extern "C" fn malloc(size: usize) -> *u8
+extern "C" fn free(at: *u8)
 
 @align(64)
 type __TaskLine {
@@ -57,13 +71,27 @@ fn __set_word(at: usize, v: usize) {
     __ptr_write[usize](Ptr[usize].from_addr(at), 0usize, v)
 }
 
+/// Memory of the scheduler, which `alloc_count` does not count: much of it stays for the next tasks.
+fn __words_new(bytes: usize) -> usize {
+    let at = unsafe { malloc(bytes) }.addr()
+    if at == 0usize {
+        __abort("out of memory")
+    }
+    at
+}
+
+/// The same for good, aligned to 64 bytes.
+fn __lines_alloc(bytes: usize) -> usize {
+    (__words_new(bytes + 63usize) + 63usize) & !63usize
+}
+
 fn __lines_new(bytes: usize) -> usize {
-    let at = __ptr_alloc[__TaskLine]((bytes + 63usize) / 64usize).addr()
+    let at = __lines_alloc(bytes)
     __mem_zero[u8](at, bytes)
     at
 }
 
-/// The scheduler, which starts with its first task.
+/// The scheduler, without its threads.
 fn __sched() -> usize {
     let s = __sched_state()
     if __atomic_load[u32](s, 1i32) != 2u32 {
@@ -80,22 +108,117 @@ fn __sched_start(s: usize) {
         }
         return
     }
-    let n = par_num_threads()
-    let workers = __lines_new(n * 2560usize)
-    __set_word(s + 8usize, workers)
-    __set_word(s + 16usize, n)
     __set_word(s + 24usize, __port_new())
     __set_word(s + 32usize, __sched_seed())
     __set_word(s + 40usize, __slot_new())
     __atomic_store[usize](s + 480usize, !0usize, 0i32)
     __atomic_store[usize](s + 488usize, !0usize, 0i32)
-    for i in 0usize..n {
-        __set_word(workers + i * 2560usize + 144usize, i.wrapping_mul(0x9E37_79B9_7F4A_7C15usize) + 1usize)
-    }
+    __atomic_store[usize](s + 704usize, 1usize, 0i32)
     __atomic_store[u32](s, 2u32, 2i32)
-    for i in 0usize..n {
-        __worker_start(workers + i * 2560usize)
+}
+
+/// Starts the threads. The first worker is the thread that waits, so it needs none.
+fn __sched_threads(s: usize) {
+    if __atomic_load[u32](s + 4usize, 1i32) != 2u32 {
+        __sched_threads_start(s)
     }
+}
+
+@noinline
+fn __sched_threads_start(s: usize) {
+    if !__atomic_cmpxchg[u32](s + 4usize, 0u32, 1u32, 4i32, 4i32).0 {
+        while __atomic_load[u32](s + 4usize, 1i32) != 2u32 {
+            __thread_yield()
+        }
+        return
+    }
+    let n = __threads(s)
+    // With `KS_THREADS=1` there is still one that waits for the system while the first is busy.
+    let places = if n < 2usize { 2usize } else { n }
+    __set_word(s + 16usize, n)
+    __set_word(s + 48usize, places)
+    __atomic_store[usize](s + 704usize, places, 4i32)
+    for i in 1usize..places {
+        __atomic_store[u32](s + 2048usize + i * 8usize, 1u32, 0i32)
+        let _ = __place_worker(s, i)
+    }
+    __atomic_store[u32](s + 4usize, 2u32, 2i32)
+    for i in 1usize..places {
+        __worker_start(__slot_worker(s, i))
+    }
+}
+
+/// For the first task that may wait.
+@noinline
+fn __sched_tasks(s: usize) {
+    __sched_threads(s)
+    __atomic_store[u32](s + 8usize, 1u32, 4i32)
+}
+
+fn __threads(s: usize) -> usize {
+    let set = __atomic_load[usize](s + 520usize, 1i32)
+    if set != 0usize {
+        return set
+    }
+    let known = __atomic_load[usize](s + 528usize, 0i32)
+    if known != 0usize { known } else { __threads_find(s) }
+}
+
+@noinline
+fn __threads_find(s: usize) -> usize {
+    let wish = __env_number("KS_THREADS\0")
+    let n = if wish != 0usize { wish } else { __cpus() }
+    let n = if n < 1usize { 1usize } else if n > 128usize { 128usize } else { n }
+    __atomic_store[usize](s + 528usize, n, 0i32)
+    n
+}
+
+fn __pool_num_threads() -> usize { __threads(__sched_state()) }
+
+fn __pool_set_threads(n: usize) {
+    __atomic_store[usize](__sched_state() + 520usize, if n > 128usize { 128usize } else { n }, 2i32)
+}
+
+// Places for workers: first the one for a thread that waits, then those of our own threads, and more
+// for other threads that wait.
+
+fn __slot_worker(s: usize, i: usize) -> usize {
+    __atomic_load[usize](s + 1024usize + i * 8usize, 1i32)
+}
+
+/// The worker at a place, which this thread has for itself.
+fn __place_worker(s: usize, i: usize) -> usize {
+    let known = __slot_worker(s, i)
+    if known != 0usize {
+        return known
+    }
+    let w = __lines_alloc(117504usize)
+    __mem_zero[u8](w, 2752usize)
+    __set_word(w + 144usize, i.wrapping_mul(0xBF58_476D_1CE4_E5B9usize) ^ 0x9E37_79B9_7F4A_7C15usize)
+    __set_word(w + 160usize, i)
+    __atomic_store[usize](s + 1024usize + i * 8usize, w, 2i32)
+    w
+}
+
+/// Makes this thread the worker at place `i`. 0 if another one is.
+fn __slot_claim(s: usize, i: usize) -> usize {
+    let taken = s + 2048usize + i * 8usize
+    if __atomic_load[u32](taken, 0i32) != 0u32 || __atomic_swap[u32](taken, 1u32, 4i32) != 0u32 {
+        return 0usize
+    }
+    let w = __place_worker(s, i)
+    var used = __atomic_load[usize](s + 704usize, 0i32)
+    while used <= i {
+        used = __atomic_cmpxchg[usize](s + 704usize, used, i + 1usize, 4i32, 0i32).1
+    }
+    __slot_set(__word(s + 40usize), w)
+    w
+}
+
+/// This thread is no worker any more. Its deque is empty: all of its loops and groups have ended.
+fn __slot_leave(s: usize, w: usize) {
+    __slot_set(__word(s + 40usize), 0usize)
+    __atomic_store[u32](s + 2048usize + __word(w + 160usize) * 8usize, 0u32, 2i32)
 }
 
 /// The worker that this thread is, or 0.
@@ -186,7 +309,7 @@ fn __block_take_far(s: usize, w: usize, class: usize) -> usize {
         __spin_unlock(s + 256usize)
     }
     let bytes = if class == 17usize { 64usize } else { 128usize << class.wrapping_to_u32() }
-    let at = __ptr_alloc[__TaskLine](bytes / 64usize).addr()
+    let at = __lines_alloc(bytes)
     __mem_zero[u8](at, 64usize)
     at
 }
@@ -312,14 +435,41 @@ fn __queue_steal(from: usize, w: usize) -> usize {
     first
 }
 
-/// There is a new task in a queue: wakes a worker, unless one looks for work already.
+/// Wakes a worker that sleeps, if there is one.
+fn __sched_poke(s: usize, key: usize) -> bool {
+    var asleep = __atomic_load[u32](s + 128usize, 0i32)
+    while asleep.wrapping_to_i32() > 0i32 {
+        let swapped = __atomic_cmpxchg[u32](s + 128usize, asleep, asleep - 1u32, 4i32, 0i32)
+        if swapped.0 {
+            __port_poke(__word(s + 24usize), key, 0usize)
+            return true
+        }
+        asleep = swapped.1
+    }
+    false
+}
+
+/// There is a new task in a queue: wakes a worker, unless one looks for tasks already.
 fn __sched_notify(s: usize) {
     __atomic_fence(4i32)
-    if __atomic_load[u32](s + 64usize, 0i32) == 0u32 && __atomic_load[u32](s + 128usize, 0i32) != 0u32 {
-        // It counts as looking for work from now on.
-        if __atomic_cmpxchg[u32](s + 64usize, 0u32, 1u32, 4i32, 0i32).0 {
-            __port_poke(__word(s + 24usize))
+    while __atomic_load[u32](s + 64usize, 0i32) == 0u32 && __atomic_load[u32](s + 128usize, 0i32).wrapping_to_i32() > 0i32 {
+        // The worker counts as looking for tasks from now on.
+        if !__atomic_cmpxchg[u32](s + 64usize, 0u32, 1u32, 4i32, 0i32).0 || __sched_poke(s, 1usize) {
+            return
         }
+        // Nobody sleeps any more. But another thread may have relied on the one that looks.
+        let _ = __atomic_fetch_sub[u32](s + 64usize, 1u32, 4i32)
+        if !__sched_has_work(s) {
+            return
+        }
+    }
+}
+
+/// There is a new job in a deque.
+fn __jobs_notify(s: usize) {
+    __atomic_fence(4i32)
+    if __atomic_load[u32](s + 128usize, 0i32).wrapping_to_i32() > 0i32 {
+        let _ = __sched_poke(s, 2usize)
     }
 }
 
@@ -370,25 +520,48 @@ fn __task_wake(t: usize) {
 
 // Workers
 
-fn __worker_loop(s: usize, w: usize) {
-    loop {
+/// Runs tasks and jobs until the `u32` at `done` is not 0, or for good if `done` is 0.
+fn __worker_loop(s: usize, w: usize, done: usize) {
+    while done == 0usize || __atomic_load[u32](done, 1i32) == 0u32 {
+        if __atomic_load[usize](s + 576usize, 0i32) != 0usize {
+            let job = __job_find(s, w, 0usize)
+            if job.kind != 0usize {
+                __set_word(w + 2704usize, 1usize)
+                __job_run(s, w, job)
+                continue
+            }
+        }
         let runs = __word(w + 152usize).wrapping_add(1usize)
         __set_word(w + 152usize, runs)
         var t = 0usize
         if runs % 61usize == 0usize {
             // Now and then the others get their turn, however much this worker has to do.
-            if __sched_events(s, 0u32) {
-                // That was for one that sleeps: this one has work.
-                let _ = __atomic_fetch_sub[u32](s + 64usize, 1u32, 4i32)
-                __sched_notify(s)
-            }
-            let _ = __timers_run(s)
+            __sched_look(s)
             t = __inject_take(s)
         }
         if t == 0usize {
-            t = __worker_find(s, w)
+            t = __worker_find(s, w, done)
         }
-        __worker_run(s, w, t)
+        if t != 0usize {
+            __worker_run(s, w, t)
+        }
+    }
+}
+
+/// A worker that is busy sees to the port and the clock.
+@noinline
+fn __sched_look(s: usize) {
+    let woken = __sched_events(s, 0u32, 0usize)
+    let _ = __timers_run(s)
+    if woken == 0usize {
+        return
+    }
+    // That was for others, which still sleep.
+    let _ = __atomic_fetch_add[u32](s + 128usize, ((woken & 255usize) + (woken >> 8u32)).wrapping_to_u32(), 4i32)
+    let _ = __atomic_fetch_sub[u32](s + 64usize, (woken & 255usize).wrapping_to_u32(), 4i32)
+    __sched_notify(s)
+    if __atomic_load[usize](s + 576usize, 4i32) != 0usize {
+        __jobs_notify(s)
     }
 }
 
@@ -414,10 +587,13 @@ fn __task_end(s: usize, w: usize, t: usize) {
     if group == 0usize {
         __atomic_store[u32](t + 48usize, 1u32, 4i32)
         __futex_wake_all(t + 48usize)
+        if __atomic_load[u32](t + 52usize, 4i32) != 0u32 {
+            __port_poke(__word(s + 24usize), 3usize, t)
+        }
         return
     }
     __block_give(s, w, __word(t + 40usize), t)
-    __group_leave(group)
+    __group_leave(group - 1usize)
 }
 
 /// Work of this worker or for all.
@@ -435,12 +611,11 @@ fn __worker_next(s: usize, w: usize) -> usize {
 }
 
 fn __worker_steal(s: usize, w: usize, all: bool) -> usize {
-    let workers = __word(s + 8usize)
-    let n = __word(s + 16usize)
+    let n = __atomic_load[usize](s + 704usize, 0i32)
     var i = __random(w) % checked n
     for _ in 0usize..n {
-        let from = workers + i * 2560usize
-        if from != w {
+        let from = __slot_worker(s, i)
+        if from != w && from != 0usize {
             let t = __queue_steal(from, w)
             if t != 0usize {
                 return t
@@ -463,66 +638,109 @@ fn __sched_has_work(s: usize) -> bool {
     if __atomic_load[usize](s + 216usize, 4i32) != 0usize {
         return true
     }
-    let workers = __word(s + 8usize)
-    for i in 0usize..__word(s + 16usize) {
-        let w = workers + i * 2560usize
-        if __atomic_load[usize](w, 4i32) != __atomic_load[usize](w + 64usize, 4i32) {
+    for i in 0usize..__atomic_load[usize](s + 704usize, 4i32) {
+        let w = __slot_worker(s, i)
+        if w != 0usize && __atomic_load[usize](w, 4i32) != __atomic_load[usize](w + 64usize, 4i32) {
             return true
         }
     }
     false
 }
 
-/// The next task. Sleeps until there is one.
-fn __worker_find(s: usize, w: usize) -> usize {
+/// The next task. Sleeps until there is one, or returns 0 if there is a job or `done` is set.
+fn __worker_find(s: usize, w: usize, done: usize) -> usize {
+    var t = __worker_next(s, w)
+    if t != 0usize {
+        return t
+    }
+    let _ = __atomic_fetch_add[u32](s + 640usize, 1u32, 0i32)
     var looks = false
     var kept_time = false
     loop {
-        var t = __worker_next(s, w)
-        if t == 0usize && !looks && 2u32 * __atomic_load[u32](s + 64usize, 0i32) < __word(s + 16usize).wrapping_to_u32() {
-            let _ = __atomic_fetch_add[u32](s + 64usize, 1u32, 4i32)
-            looks = true
-        }
-        if t == 0usize && looks {
-            for round in 0u32..8u32 {
-                t = __worker_steal(s, w, round == 7u32)
-                if t != 0usize {
-                    break
+        if t == 0usize && __atomic_load[u32](s + 8usize, 0i32) != 0u32 {
+            if !looks && 2u32 * __atomic_load[u32](s + 64usize, 0i32) < __word(s + 48usize).wrapping_to_u32() {
+                let _ = __atomic_fetch_add[u32](s + 64usize, 1u32, 4i32)
+                looks = true
+            }
+            if looks {
+                for round in 0u32..8u32 {
+                    t = __worker_steal(s, w, round == 7u32)
+                    if t != 0usize || __worker_called(s, done) {
+                        break
+                    }
+                    __channel_pause(round)
                 }
-                __channel_pause(round)
             }
         }
         if looks {
             looks = false
-            // The last one that looked for work and found some sends another: there may be more.
-            if __atomic_fetch_sub[u32](s + 64usize, 1u32, 4i32) == 1u32 && t != 0usize {
+            // The last one that looked for tasks and found some sends another: there may be more.
+            if __atomic_fetch_sub[u32](s + 64usize, 1u32, 4i32) == 1u32 && __sched_has_work(s) {
                 __sched_notify(s)
             }
         }
-        if t != 0usize {
-            if kept_time && __atomic_load[usize](s + 480usize, 4i32) != !0usize {
-                // Another one has to wait for the next deadline now.
-                __sched_notify(s)
-            }
-            return t
+        if t != 0usize || __worker_called(s, done) {
+            break
         }
-        // Whoever puts a task into a queue after this check sees that a worker sleeps.
+        // One loop often follows another.
+        if __word(w + 2704usize) != 0usize && __worker_spin(s, done) {
+            break
+        }
+        __set_word(w + 2704usize, 0usize)
+        // Whoever puts something into a queue after these checks sees that a worker sleeps.
         let _ = __atomic_fetch_add[u32](s + 128usize, 1u32, 4i32)
+        if done != 0usize {
+            __atomic_store[u32](done + 4usize, 1u32, 4i32)
+        }
         __atomic_fence(4i32)
         let millis = __timers_run(s)
-        if __atomic_load[usize](w + 128usize, 0i32) == 0usize && !__sched_has_work(s) {
+        var woken = 0usize
+        if __atomic_load[usize](w + 128usize, 0i32) == 0usize && !__sched_has_work(s) && !__worker_called(s, done) {
             let deadline = __atomic_load[usize](s + 480usize, 4i32)
             if millis != !0u32 && __keep_deadline(s, deadline) {
                 kept_time = true
-                looks = __sched_events(s, millis)
+                woken = __sched_events(s, millis, done)
                 let _ = __atomic_cmpxchg[usize](s + 488usize, deadline, !0usize, 4i32, 0i32)
             } else {
-                looks = __sched_events(s, !0u32)
+                woken = __sched_events(s, !0u32, done)
             }
             let _ = __timers_run(s)
         }
-        let _ = __atomic_fetch_sub[u32](s + 128usize, 1u32, 4i32)
+        let tasks = woken & 255usize
+        let all = tasks + (woken >> 8u32)
+        let _ = __atomic_fetch_add[u32](s + 128usize, all.wrapping_to_u32().wrapping_sub(1u32), 4i32)
+        looks = tasks != 0usize
+        for i in 1usize..all {
+            // One thread got the calls for several.
+            if i < tasks {
+                let _ = __atomic_fetch_sub[u32](s + 64usize, 1u32, 4i32)
+            } else if __atomic_load[usize](s + 576usize, 4i32) != 0usize {
+                __jobs_notify(s)
+            }
+        }
+        t = __worker_next(s, w)
     }
+    let _ = __atomic_fetch_sub[u32](s + 640usize, 1u32, 0i32)
+    if kept_time && __atomic_load[usize](s + 480usize, 4i32) != !0usize {
+        // Another one has to wait for the next deadline now.
+        __sched_notify(s)
+    }
+    t
+}
+
+/// True if there is a job, or `done` is set.
+fn __worker_called(s: usize, done: usize) -> bool {
+    __atomic_load[usize](s + 576usize, 4i32) != 0usize || (done != 0usize && __atomic_load[u32](done, 4i32) != 0u32)
+}
+
+fn __worker_spin(s: usize, done: usize) -> bool {
+    for i in 0u32..160u32 {
+        if i < 128u32 { __spin_hint() } else { __thread_yield() }
+        if __worker_called(s, done) {
+            return true
+        }
+    }
+    false
 }
 
 /// True if this worker has to wake up at `deadline`, since no other one does by then. So one of them
@@ -539,28 +757,48 @@ fn __keep_deadline(s: usize, deadline: usize) -> bool {
     }
 }
 
-/// Takes what the port of the system has, and wakes the tasks that waited for it. Waits up to `millis` for something. True if the worker was sent to look for work.
-fn __sched_events(s: usize, millis: u32) -> bool {
+/// Takes what the port of the system has, and wakes the tasks that waited for it. Waits up to `millis`
+/// for something. Returns how often a worker was sent to look for tasks, plus 256 times how often one
+/// was sent to look for jobs.
+fn __sched_events(s: usize, millis: u32, done: usize) -> usize {
     var events: Array[usize, 128] = Array.filled(0usize)
     let at = ptr_of(&events).addr()
     let n = __port_wait(__word(s + 24usize), at, 32usize, millis)
-    var looks = false
+    var woken = 0usize
     for i in 0usize..n {
         let e = at + i * 32usize
-        if __word(e) == 1usize {
-            looks = true
-        } else {
+        let key = __word(e)
+        if key == 0usize {
             __task_wake(__port_finish(e))
+        } else if key == 1usize {
+            woken += 1usize
+        } else if key == 2usize {
+            woken += 256usize
+        } else {
+            __pass_on(s, __word(e + 8usize), done)
         }
     }
-    looks
+    woken
+}
+
+/// The frame of a thread that waits is done, and the thread sleeps at the port: `t` is its task. If this
+/// is another thread, it sends the message again and stays away until the right one has it.
+@noinline
+fn __pass_on(s: usize, t: usize, done: usize) {
+    if t + 48usize != done && __atomic_load[u32](t + 52usize, 4i32) != 0u32 {
+        __port_poke(__word(s + 24usize), 3usize, t)
+        __thread_sleep(1000000u64)
+    }
 }
 
 // Groups and tasks. Code generation calls these five.
 
-/// The number of a group is its address plus 1, which tells it from the groups of the pool.
+/// The number of a group whose tasks may wait is its address plus 1. The others are in `std/jobs.ks`.
 fn __group_new() -> usize {
     let s = __sched()
+    if __atomic_load[u32](s + 8usize, 0i32) == 0u32 {
+        __sched_tasks(s)
+    }
     let g = __block_take(s, __worker(s), 17usize)
     __atomic_store[usize](g + 16usize, 0usize, 0i32)
     __atomic_store[u32](g + 8usize, 1u32, 0i32)
@@ -591,17 +829,21 @@ fn __task_new(group: usize, size: usize, code: usize) -> usize {
     let s = __sched_state()
     let class = __block_class(size)
     let t = __block_take(s, __worker(s), class)
-    let g = group - 1usize
     __set_word(t + 16usize, code)
-    __set_word(t + 24usize, g)
+    __set_word(t + 24usize, group)
     __set_word(t + 32usize, t + 64usize)
     __set_word(t + 40usize, class)
-    let _ = __atomic_fetch_add[u32](g + 8usize, 1u32, 0i32)
+    let _ = __atomic_fetch_add[u32]((group & !1usize) + 8usize, 1u32, 0i32)
     t + 64usize
 }
 
 fn __task_start(memory: usize) {
     let t = memory - 64usize
+    let group = __word(t + 24usize)
+    if group & 1usize == 0usize {
+        __group_job_start(__sched_state(), group, t)
+        return
+    }
     __atomic_store[u32](t + 8usize, 1u32, 2i32)
     __sched_put(__sched_state(), t)
 }
@@ -610,12 +852,21 @@ fn __task_start(memory: usize) {
 @noinline
 fn __block_on(code: usize, frame: usize) {
     let s = __sched()
+    __sched_tasks(s)
+    let own = __worker(s)
+    var w = own
+    var place = 0usize
+    while w == 0usize && place < 128usize {
+        w = __slot_claim(s, place)
+        place = if place == 0usize { __word(s + 48usize) } else { place + 1usize }
+    }
     let t = __block_take(s, 0usize, 0usize)
     __set_word(t + 16usize, code)
     __set_word(t + 24usize, 0usize)
     __set_word(t + 32usize, frame)
     __set_word(t + 40usize, 0usize)
     __atomic_store[u32](t + 48usize, 0u32, 0i32)
+    __atomic_store[u32](t + 52usize, 0u32, 0i32)
     let _ = __atomic_swap[u32](t + 8usize, 2u32, 4i32)
     if __task_run(code, frame, t) {
         let _ = __atomic_swap[u32](t + 8usize, 4u32, 4i32)
@@ -624,11 +875,33 @@ fn __block_on(code: usize, frame: usize) {
             let _ = __atomic_swap[u32](t + 8usize, 1u32, 4i32)
             __sched_put(s, t)
         }
+        if w != 0usize {
+            __worker_loop(s, w, t + 48usize)
+        }
         while __atomic_load[u32](t + 48usize, 1i32) == 0u32 {
             __futex_wait(t + 48usize, 0u32)
         }
+        __atomic_store[u32](t + 52usize, 0u32, 4i32)
+    }
+    if own == 0usize && w != 0usize {
+        __worker_clear(s, w)
+        __slot_leave(s, w)
     }
     __block_give(s, 0usize, 0usize, t)
+}
+
+/// Gives the tasks of a worker that ends to the others.
+fn __worker_clear(s: usize, w: usize) {
+    var t = __worker_next(s, w)
+    while t != 0usize {
+        __inject(s, t)
+        __sched_notify(s)
+        // Not those that are in the queue for all already.
+        t = __atomic_swap[usize](w + 128usize, 0usize, 4i32)
+        if t == 0usize {
+            t = __queue_take(w)
+        }
+    }
 }
 
 /// Lets the other tasks run first.

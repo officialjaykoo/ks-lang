@@ -376,7 +376,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let code = self.builder.build_ptr_to_int(code, i64_t, "code").map_err(b_err)?;
         let at = self.builder.build_ptr_to_int(frame, i64_t, "frame.a").map_err(b_err)?;
         let block_on = self.mir.task_fns.expect("a function waits").block_on;
-        self.call_task_fn(block_on, &[code.into(), at.into()])?;
+        self.call_std_fn(block_on, &[code.into(), at.into()])?;
         let ty = &f.ret_ty;
         let result: Option<BasicValueEnum<'ctx>> = match layout.result {
             None => None,
@@ -397,8 +397,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
-    /// Calls one of `TaskFns`, which take and return numbers.
-    fn call_task_fn(
+    /// Calls one of `TaskFns` or `JobFns`, which take and return numbers.
+    pub(in crate::lower) fn call_std_fn(
         &mut self,
         id: usize,
         args: &[BasicMetadataValueEnum<'ctx>],
@@ -409,41 +409,49 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(call.try_as_basic_value().basic())
     }
 
-    /// The address of a new group, if the function that code is made for ends its groups by waiting as
-    /// a task. The tasks of such a group run on the scheduler in std, and its address is odd.
-    pub(in crate::lower) fn new_waiting_group(&mut self) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+    /// The address of a new group. It is odd if the function that code is made for ends its groups by
+    /// waiting as a task: `std/tasks.ks` has those groups, and `std/jobs.ks` the others.
+    pub(in crate::lower) fn new_group(&mut self) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         let ends = |s: &ks_mir::SuspendPoint| matches!(s.callee, SuspendCallee::GroupEnd(_));
-        if !self.poll.as_ref().is_some_and(|p| p.suspend.points.iter().any(ends)) {
-            return Ok(None);
-        }
-        let id = self.mir.task_fns.expect("a function waits").group_new;
-        self.call_task_fn(id, &[])
+        let id = if self.poll.as_ref().is_some_and(|p| p.suspend.points.iter().any(ends)) {
+            self.mir.task_fns.expect("a function waits").group_new
+        } else {
+            self.mir.job_fns.expect("a group").group_new
+        };
+        Ok(self.call_std_fn(id, &[])?.expect("an address"))
     }
 
-    /// True if the task may wait, so that its group is one of `new_waiting_group`.
+    /// True if the task may wait, so that its group is one of those with an odd address.
     pub(in crate::lower) fn closure_waits(&self, closure_id: usize) -> bool {
         self.mir.suspends.get(self.mir.closures[closure_id].call_fn_id).is_some()
     }
 
-    /// Starts a task on the scheduler in std. Its memory holds what the closure captured, and its frame.
-    /// The frame may not be known yet: the task may call the function that starts it.
-    pub(in crate::lower) fn start_waiting_task(
+    /// Starts a task. Its memory holds what the closure captured, and its frame if it may wait. The frame
+    /// may not be known yet: the task may call the function that starts it.
+    pub(in crate::lower) fn start_task(
         &mut self,
         group: BasicValueEnum<'ctx>,
         closure_id: usize,
         env: BasicValueEnum<'ctx>,
     ) -> Result<(), CodegenError> {
         let i64_t = self.ctx.i64_type();
-        let run = self.task_run_fn(closure_id);
-        let fns = self.mir.task_fns.expect("a function waits");
+        let waits = self.closure_waits(closure_id);
+        let run = self.task_run_fn(closure_id)?;
+        let fns = self.mir.job_fns.expect("a group");
         let code = self.builder.build_ptr_to_int(run.as_global_value().as_pointer_value(), i64_t, "code").map_err(b_err)?;
-        let size = self.task_const(closure_id, "size").as_pointer_value();
-        let size = self.builder.build_load(i64_t, size, "size").map_err(b_err)?;
-        let mem = self.call_task_fn(fns.task_new, &[group.into(), size.into(), code.into()])?;
+        let size = if waits {
+            let size = self.task_const(closure_id, "size").as_pointer_value();
+            self.builder.build_load(i64_t, size, "size").map_err(b_err)?.into_int_value()
+        } else {
+            let (size, align) = self.size_align(&Ty::Struct(self.mir.closures[closure_id].env_struct_id));
+            assert!(align <= 64, "the memory of a task is aligned to 64 bytes");
+            i64_t.const_int(size, false)
+        };
+        let mem = self.call_std_fn(fns.task_new, &[group.into(), size.into(), code.into()])?;
         let mem = mem.expect("an address").into_int_value();
         let at = self.builder.build_int_to_ptr(mem, self.ctx.ptr_type(AddressSpace::default()), "task.m").map_err(b_err)?;
         self.builder.build_store(at, env).map_err(b_err)?;
-        if self.closure_waits(closure_id) {
+        if waits {
             let frame_at = self.task_const(closure_id, "frame").as_pointer_value();
             let frame_at = self.builder.build_load(i64_t, frame_at, "frame.at").map_err(b_err)?.into_int_value();
             let frame = unsafe { self.builder.build_in_bounds_gep(self.ctx.i8_type(), at, &[frame_at], "frame").map_err(b_err)? };
@@ -451,17 +459,33 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let slot = self.in_frame(frame, CLOSURE_PARAM)?;
             self.builder.build_store(slot, at).map_err(b_err)?;
         }
-        self.call_task_fn(fns.task_start, &[mem.into()])?;
+        self.call_std_fn(fns.task_start, &[mem.into()])?;
         Ok(())
     }
 
-    /// Runs a task: `(memory, task) -> done`. `emit_task_runs` gives it a body.
-    fn task_run_fn(&mut self, closure_id: usize) -> FunctionValue<'ctx> {
+    /// Runs a task: `(memory, task) -> done`. `emit_task_runs` gives it a body if the task may wait.
+    fn task_run_fn(&mut self, closure_id: usize) -> Result<FunctionValue<'ctx>, CodegenError> {
+        let waits = self.closure_waits(closure_id);
         let name = format!("__ks_task_{closure_id}");
-        self.module.get_function(&name).unwrap_or_else(|| {
-            self.task_runs.push(closure_id);
-            self.module.add_function(&name, self.poll_fn_type(), Some(Linkage::Private))
-        })
+        let name = if waits { name } else { self.mv_trampoline_name(name) };
+        if let Some(f) = self.module.get_function(&name) {
+            return Ok(f);
+        }
+        let f = self.module.add_function(&name, self.poll_fn_type(), Some(Linkage::Private));
+        if waits {
+            self.task_runs.push((closure_id, f));
+            return Ok(f);
+        }
+        self.stamp_mv_attrs_if_active(f);
+        let saved = (self.builder.get_insert_block(), self.builder.get_current_debug_location());
+        self.emit_task_run(f, closure_id, None)?;
+        if let Some(bb) = saved.0 {
+            self.builder.position_at_end(bb);
+        }
+        if let Some(loc) = saved.1 {
+            self.builder.set_current_debug_location(loc);
+        }
+        Ok(f)
     }
 
     /// A number about the memory of a task, which `emit_task_runs` sets.
@@ -475,20 +499,19 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         })
     }
 
-    /// What `start_waiting_task` left open, when all frames are known.
+    /// What `start_task` left open, when all frames are known.
     pub(in crate::lower) fn emit_task_runs(&mut self) -> Result<(), CodegenError> {
-        while let Some(closure_id) = self.task_runs.pop() {
+        while let Some((closure_id, run)) = self.task_runs.pop() {
             let cls = &self.mir.closures[closure_id];
             let (mut end, mut align) = self.size_align(&Ty::Struct(cls.env_struct_id));
-            let layout = self.frames.get(&cls.call_fn_id).cloned();
-            let frame_at = layout.as_ref().map_or(0, |l| place(&mut end, &mut align, (l.size, l.align)));
+            let layout = self.frames[&cls.call_fn_id].clone();
+            let frame_at = place(&mut end, &mut align, (layout.size, layout.align));
             assert!(align <= 64, "the memory of a task is aligned to 64 bytes");
-            assert!(layout.as_ref().is_none_or(|l| l.params == [CLOSURE_PARAM]), "a task gets what it captured");
+            assert!(layout.params == [CLOSURE_PARAM], "a task gets what it captured");
             for (what, v) in [("size", end), ("frame", frame_at)] {
                 self.task_const(closure_id, what).set_initializer(&self.ctx.i64_type().const_int(v, false));
             }
-            let run = self.task_run_fn(closure_id);
-            self.emit_task_run(run, closure_id, layout.as_ref().map(|l| (l, frame_at)))?;
+            self.emit_task_run(run, closure_id, Some((&layout, frame_at)))?;
         }
         Ok(())
     }
@@ -521,7 +544,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             None => {
                 let mut args = vec![mem.into()];
                 self.push_caller(cls.call_fn_id, &mut args)?;
-                self.builder.build_call(self.fn_values[cls.call_fn_id], &args, "").map_err(b_err)?;
+                let call_fn = self.resolve_mv_helper(cls.call_fn_id);
+                self.builder.build_call(call_fn, &args, "").map_err(b_err)?;
             }
         }
         if !cls.once && self.mir.ty_needs_drop(&env_ty) {
