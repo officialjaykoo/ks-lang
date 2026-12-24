@@ -96,6 +96,7 @@ fn compile_file(
         &mir,
         mod_name,
         &obj,
+        emit_llvm,
         test_mode,
         test_mode || count_allocs,
         sort_dispatch,

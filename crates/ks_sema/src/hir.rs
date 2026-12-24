@@ -141,6 +141,24 @@ impl Ty {
         self.is_int() || self.is_float()
     }
 
+    /// What `__ty_sort_kind` says: which sort of std fits keys of this type. 0 for none.
+    pub fn sort_kind(&self) -> u8 {
+        match self {
+            Ty::Bool => 1,
+            Ty::U8 => 2,
+            Ty::I8 => 3,
+            Ty::U16 => 4,
+            Ty::I16 => 5,
+            Ty::U32 => 6,
+            Ty::I32 => 7,
+            Ty::U64 | Ty::Usize => 8,
+            Ty::I64 | Ty::Isize => 9,
+            Ty::F32 => 10,
+            Ty::F64 => 11,
+            _ => 0,
+        }
+    }
+
     pub fn is_simd_elem(&self) -> bool {
         matches!(
             self,

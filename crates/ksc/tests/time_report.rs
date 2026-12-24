@@ -78,3 +78,46 @@ fn main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Functions that are called once are not all joined into `main`, as LLVM would do whatever their size.
+#[test]
+fn a_large_program_does_not_become_one_function() {
+    use std::fmt::Write;
+    let dir = std::env::temp_dir().join(format!("ks_call_trees_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut src = String::new();
+    for f in 0..30 {
+        writeln!(src, "fn step{f}(start: u64) -> u64 {{\n    var x = start").unwrap();
+        for i in 0..400 {
+            writeln!(src, "    x = x.wrapping_mul({}u64) ^ (x >> {}u64)", 2 * (f * 400 + i) + 3, i % 31 + 1).unwrap();
+        }
+        src.push_str("    x\n}\n");
+    }
+    src.push_str("fn main() {\n    var x = env.args().len().to_u64()\n");
+    for f in 0..30 {
+        writeln!(src, "    x = step{f}(x)").unwrap();
+    }
+    src.push_str("    BlockingIo.new().println(f\"{x}\")\n}\n");
+    let file = dir.join("large.ks");
+    std::fs::write(&file, src).unwrap();
+    let exe = dir.join("large.exe");
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["build", "--emit-llvm", file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let ir = std::fs::read_to_string(dir.join("large.ll")).unwrap();
+    let apart = ir.lines().filter(|l| l.starts_with("define") && l.contains("step")).count();
+    assert!((1..30).contains(&apart), "{apart} of the 30 functions are left");
+
+    let mut x: u64 = 1;
+    for f in 0..30u64 {
+        for i in 0..400u64 {
+            x = x.wrapping_mul(2 * (f * 400 + i) + 3) ^ (x >> (i % 31 + 1));
+        }
+    }
+    let run = Command::new(&exe).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), x.to_string());
+    let _ = std::fs::remove_dir_all(&dir);
+}

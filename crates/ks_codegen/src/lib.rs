@@ -17,6 +17,7 @@ use inkwell::targets::{
 use inkwell::{AddressSpace, IntPredicate, OptimizationLevel};
 use ks_mir::MirModule;
 
+mod call_trees;
 mod lower;
 mod remarks;
 
@@ -281,12 +282,14 @@ pub struct SmokeOutput {
 }
 
 /// Lowers a verified `MirModule` to LLVM IR, runs `default<O3>,lto<O3>` for `target_cpu` and writes
-/// a native object file to `obj_path`. With `test_mode`, `main` runs all `@test` functions.
+/// a native object file to `obj_path`. With `test_mode`, `main` runs all `@test` functions. The IR is
+/// only in the result with `with_ir`: as text, that of a large program takes a while.
 #[allow(clippy::too_many_arguments)]
 pub fn emit_module(
     mir: &MirModule,
     module_name: &str,
     obj_path: &Path,
+    with_ir: bool,
     test_mode: bool,
     count_allocs: bool,
     sort_dispatch: bool,
@@ -345,6 +348,7 @@ pub fn emit_module(
     module
         .verify()
         .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+    call_trees::split(&ctx, &module);
     let ir_gen_dur = t_ir.map(|t| t.elapsed());
     let largest_fns = if collect_timings {
         collect_largest_fns(&module, 10)
@@ -371,7 +375,7 @@ pub fn emit_module(
     let llvm_opt_dur = t_opt.map(|t| t.elapsed());
     // Before the object file: writing it changes the module (LLVM merges stack slots in it), and
     // the text would then no longer be the same program.
-    let ir = module.print_to_string().to_string();
+    let ir = if with_ir { module.print_to_string().to_string() } else { String::new() };
     let t_obj = collect_timings.then(Instant::now);
     tm.write_to_file(&module, FileType::Object, obj_path)
         .map_err(|e| err("writing object file", e.to_string_lossy()))?;

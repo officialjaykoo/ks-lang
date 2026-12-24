@@ -798,6 +798,7 @@ impl<'a> ComptimeEval<'a> {
                 }
             }
             Builtin::ColdPath => Ok(Flow::Val(ComptimeVal::Unit)),
+            Builtin::TySortKind(ty) => Ok(Flow::Val(ComptimeVal::Int { val: i128::from(ty.sort_kind()), ty: Ty::I32 })),
             Builtin::CompileError => {
                 let msg = match vals.first() {
                     Some(ComptimeVal::Str(s)) => s.clone(),

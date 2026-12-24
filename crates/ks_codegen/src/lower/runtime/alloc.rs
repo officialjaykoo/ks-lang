@@ -760,20 +760,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(self.ctx.bool_type().const_int(u64::from(is), false).into()))
             }
             Builtin::TySortKind(ty) => {
-                let kind: u64 = match ty {
-                    Ty::Bool => 1,
-                    Ty::U8 => 2,
-                    Ty::I8 => 3,
-                    Ty::U16 => 4,
-                    Ty::I16 => 5,
-                    Ty::U32 => 6,
-                    Ty::I32 => 7,
-                    Ty::U64 | Ty::Usize => 8,
-                    Ty::I64 | Ty::Isize => 9,
-                    Ty::F32 => 10,
-                    Ty::F64 => 11,
-                    _ => 0,
-                };
+                let kind = u64::from(ty.sort_kind());
                 Ok(Some(self.ctx.i32_type().const_int(kind, false).into()))
             }
             Builtin::SortDispatchEnabled => Ok(Some(

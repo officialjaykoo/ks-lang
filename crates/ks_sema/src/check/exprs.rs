@@ -1487,7 +1487,8 @@ fn hir_expr_is_pure_const(e: &HirExpr) -> bool {
         | HirExprKind::FloatLit(_)
         | HirExprKind::CharLit(_)
         | HirExprKind::StrLit(_)
-        | HirExprKind::UnitLit => true,
+        | HirExprKind::UnitLit
+        | HirExprKind::Call { callee: HirCallee::Builtin(Builtin::TySortKind(_)), .. } => true,
         HirExprKind::Unary { expr, .. } => hir_expr_is_pure_const(expr),
         HirExprKind::Binary { lhs, rhs, .. } => {
             hir_expr_is_pure_const(lhs) && hir_expr_is_pure_const(rhs)

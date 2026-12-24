@@ -325,7 +325,8 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
         }
 
         // Direct driftsort on small `Copy` `T` (matches Rust `slice::sort_by_key`).
-        if kkind == 10i32 || kkind == 11i32 {
+        // Known to the compiler, so that only one of the two sorts is made.
+        if __ty_sort_kind[K]() >= 10i32 {
             __driftsort_by[T](ptr, len, fn(a: T, b: T) => __sort_key_encode[K](key(a)) < __sort_key_encode[K](key(b)))
         } else {
             __driftsort_by[T](ptr, len, fn(a: T, b: T) => key(a) < key(b))
@@ -431,7 +432,7 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
         cached.push((move k, i))
         i += 1usize
     }
-    if kkind == 10i32 || kkind == 11i32 {
+    if __ty_sort_kind[K]() >= 10i32 {
         cached.sort_by(fn(a: (K, usize), b: (K, usize)) => __sort_key_encode[K](a.0) < __sort_key_encode[K](b.0))
     } else {
         cached.sort_by(fn(a: (K, usize), b: (K, usize)) => a.0 < b.0)
@@ -609,7 +610,7 @@ fn __soa_sort_key_perm[K: Ord](keys_ptr: usize, perm_ptr: usize, len: usize) -> 
         cached.push((move k, i))
         i += 1usize
     }
-    if kkind == 10i32 || kkind == 11i32 {
+    if __ty_sort_kind[K]() >= 10i32 {
         cached.sort_by(fn(a: (K, usize), b: (K, usize)) => __sort_key_encode[K](a.0) < __sort_key_encode[K](b.0))
     } else {
         cached.sort_by(fn(a: (K, usize), b: (K, usize)) => a.0 < b.0)
