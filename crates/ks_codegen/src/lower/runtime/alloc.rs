@@ -1554,10 +1554,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 Ok(Some(mask32.into()))
             }
-            Builtin::CtzU32 | Builtin::CtzU64 => {
+            Builtin::CtzU32 | Builtin::CtzU64 | Builtin::ClzU64 => {
                 let x = self.eval_builtin_val(args, 0)?.into_int_value();
-                let is_64 = matches!(builtin, Builtin::CtzU64);
-                let (cttz, zero_is_poison) = if is_64 { (self.llvm_cttz_i64, false) } else { (self.llvm_cttz_i32, true) };
+                let (cttz, zero_is_poison) = match builtin {
+                    Builtin::ClzU64 => (self.llvm_ctlz_i64, false),
+                    Builtin::CtzU64 => (self.llvm_cttz_i64, false),
+                    _ => (self.llvm_cttz_i32, true),
+                };
                 let res = self
                     .builder
                     .build_call(

@@ -171,10 +171,7 @@ impl Iter for Lines {
             return None
         }
         let start = self.idx
-        var end = start
-        while end < self.len && __ptr_read[u8](self.ptr, end) != 10u8 {
-            end += 1usize
-        }
+        let end = __bytes_find(self.ptr, start, self.len, 10u8)
         let next_idx = if end < self.len { end + 1usize } else { end }
         var line_end = end
         if line_end > start && __ptr_read[u8](self.ptr, line_end - 1usize) == 13u8 {
@@ -205,19 +202,14 @@ impl Iter for Split {
             return Some(__str_from_raw(__ptr_offset[u8](self.ptr, self.idx), self.len - self.idx))
         }
         let start = self.idx
-        let rem = __str_from_raw(__ptr_offset[u8](self.ptr, start), self.len - start)
-        let sep = __str_from_raw(self.sep_ptr, self.sep_len)
-        match rem.find(sep) {
-            Some(pos) => {
-                self.idx = start + pos + self.sep_len
-                Some(__str_from_raw(__ptr_offset[u8](self.ptr, start), pos))
-            }
-            None => {
-                self.done = true
-                self.idx = self.len
-                Some(__str_from_raw(__ptr_offset[u8](self.ptr, start), self.len - start))
-            }
+        let end = __bytes_search(self.ptr, start, self.len, self.sep_ptr, self.sep_len)
+        if end < self.len {
+            self.idx = end + self.sep_len
+        } else {
+            self.done = true
+            self.idx = self.len
         }
+        Some(__str_from_raw(__ptr_offset[u8](self.ptr, start), end - start))
     }
 }
 

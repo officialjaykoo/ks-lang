@@ -922,6 +922,7 @@ pub enum Builtin {
     CtzU32,
     /// 64 for 0.
     CtzU64,
+    ClzU64,
     PopcntU32,
     // Internal AVX2 SIMD builtins for stdlib (Stage 3.6; prelude-only)
     SimdHasAvx2,

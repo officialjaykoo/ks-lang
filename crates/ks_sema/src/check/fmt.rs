@@ -43,7 +43,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .iter()
             .map(|p| match p {
                 FStrPart::Literal(s) => s.len() as u64,
-                FStrPart::Placeholder { .. } => 16,
+                FStrPart::Placeholder { .. } => 24,
             })
             .sum::<u64>()
             .max(16);

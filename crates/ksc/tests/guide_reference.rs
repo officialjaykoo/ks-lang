@@ -41,6 +41,9 @@ fn bounds(generics: &str) -> String {
     if generics == "[T: __Byte]" {
         return "[T = u8] ".into();
     }
+    if generics == "[T: __Text]" {
+        return "[T = Str or String] ".into();
+    }
     if generics.contains(':') && !generics.contains(": Hash + Eq") { format!("{generics} ") } else { String::new() }
 }
 
@@ -114,7 +117,7 @@ fn from_std() -> Entries {
                     let (generics, rest) = if rest.starts_with('[') { bracketed(rest) } else { ("", rest) };
                     let target = rest.trim().trim_end_matches('}').trim_end_matches(['{', ' ']);
                     match target.split_once(" for ") {
-                        Some((of, ty)) if !ty.starts_with("__") && !of.starts_with("Channel") && of != "Drop" => {
+                        Some((of, ty)) if !ty.starts_with("__") && !of.starts_with("__") && !of.starts_with("Channel") && of != "Drop" => {
                             if !is_primitive(ty) && ty != "BlockingIo" {
                                 out.insert((ty.into(), format!("is {of}")));
                             }

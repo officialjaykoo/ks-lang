@@ -17,13 +17,9 @@ impl Bytes {
 
     pub fn from_slice(s: Slice[u8]) -> Bytes {
         let n = s.len()
-        var out = List[u8].with_capacity(n)
-        var i: usize = 0usize
-        while i < n {
-            out.push(s[i])
-            i += 1usize
-        }
-        Bytes(data: out)
+        var out = Bytes.with_capacity(n)
+        out.push_slice(s)
+        out
     }
 
     pub fn len(self) -> usize {
@@ -97,17 +93,7 @@ impl Copyable for Bytes {
 
 impl Eq for Bytes {
     fn eq(self, rhs: Bytes) -> bool {
-        if self.data.len() != rhs.data.len() {
-            return false
-        }
-        var i: usize = 0usize
-        while i < self.data.len() {
-            if self.data[i] != rhs.data[i] {
-                return false
-            }
-            i += 1usize
-        }
-        true
+        self.data.len == rhs.data.len && __bytes_equal(self.data.ptr, rhs.data.ptr, self.data.len)
     }
 }
 
@@ -210,9 +196,37 @@ fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
     let s = __slice_from_parts[u8](ptr, len)
     var i: usize = 0usize
 
+    // Short text, mostly ASCII. The last word overlaps the one before.
+    if len < 32usize {
+        var at: usize = 0usize
+        while at + 8usize <= len && __mem_read_u64_unaligned(ptr, at) & 0x8080808080808080u64 == 0u64 {
+            at += 8usize
+        }
+        if at + 8usize > len && len >= 8usize && __mem_read_u64_unaligned(ptr, len - 8usize) & 0x8080808080808080u64 == 0u64 {
+            return true
+        }
+        if len < 16usize {
+            while at < len {
+                let next = __is_utf8_valid_scalar_step(ptr, len, at)
+                if next > len {
+                    return false
+                }
+                at = next
+            }
+            return true
+        }
+    }
+
     // 1. 32-byte SIMD ASCII fast path
     let high_32 = Simd[u8, 32].splat(0x80u8)
     let zero_32 = Simd[u8, 32].splat(0u8)
+    while i + 128usize <= len {
+        let v = Simd[u8, 32].load(s, i) | Simd[u8, 32].load(s, i + 32usize) | Simd[u8, 32].load(s, i + 64usize) | Simd[u8, 32].load(s, i + 96usize)
+        if ((v & high_32) != zero_32).any() {
+            break
+        }
+        i += 128usize
+    }
     while i + 32usize <= len {
         let v = Simd[u8, 32].load(s, i)
         if ((v & high_32) != zero_32).any() {
@@ -641,16 +655,7 @@ impl Str {
         if plen > __str_len(self) {
             return false
         }
-        let sp = __str_ptr(self)
-        let pp = __str_ptr(prefix)
-        var i: usize = 0usize
-        while i < plen {
-            if __mem_read[u8](sp, i) != __mem_read[u8](pp, i) {
-                return false
-            }
-            i += 1usize
-        }
-        true
+        __bytes_equal(__str_raw_ptr(self), __str_raw_ptr(prefix), plen)
     }
 
     pub fn ends_with(self, suffix: Str) -> bool {
@@ -659,17 +664,7 @@ impl Str {
         if xlen > slen {
             return false
         }
-        let off = slen - xlen
-        let sp = __str_ptr(self)
-        let xp = __str_ptr(suffix)
-        var i: usize = 0usize
-        while i < xlen {
-            if __mem_read[u8](sp, off + i) != __mem_read[u8](xp, i) {
-                return false
-            }
-            i += 1usize
-        }
-        true
+        __bytes_equal(__ptr_offset[u8](__str_raw_ptr(self), slen - xlen), __str_raw_ptr(suffix), xlen)
     }
 
     pub fn find(self, needle: Str) -> Option[usize] {
@@ -678,29 +673,8 @@ impl Str {
         if nlen == 0usize {
             return Some(0usize)
         }
-        if nlen > slen {
-            return None
-        }
-        let sp = __str_ptr(self)
-        let np = __str_ptr(needle)
-        let limit = slen - nlen
-        var i: usize = 0usize
-        while i <= limit {
-            var j: usize = 0usize
-            var matched = true
-            while j < nlen {
-                if __mem_read[u8](sp, i + j) != __mem_read[u8](np, j) {
-                    matched = false
-                    break
-                }
-                j += 1usize
-            }
-            if matched {
-                return Some(i)
-            }
-            i += 1usize
-        }
-        None
+        let at = __bytes_search(__str_raw_ptr(self), 0usize, slen, __str_raw_ptr(needle), nlen)
+        if at < slen { Some(at) } else { None }
     }
 
     pub fn contains(self, needle: Str) -> bool {
@@ -714,36 +688,13 @@ impl Eq for Str {
         if len != __str_len(rhs) {
             return false
         }
-        let p1 = __str_ptr(self)
-        let p2 = __str_ptr(rhs)
-        var i: usize = 0usize
-        while i < len {
-            if __mem_read[u8](p1, i) != __mem_read[u8](p2, i) {
-                return false
-            }
-            i += 1usize
-        }
-        true
+        __bytes_equal(__str_raw_ptr(self), __str_raw_ptr(rhs), len)
     }
 }
 
 impl Ord for Str {
     fn lt(self, rhs: Str) -> bool {
-        let l1 = __str_len(self)
-        let l2 = __str_len(rhs)
-        let n = if l1 < l2 { l1 } else { l2 }
-        let p1 = __str_ptr(self)
-        let p2 = __str_ptr(rhs)
-        var i: usize = 0usize
-        while i < n {
-            let b1 = __mem_read[u8](p1, i)
-            let b2 = __mem_read[u8](p2, i)
-            if b1 != b2 {
-                return b1 < b2
-            }
-            i += 1usize
-        }
-        l1 < l2
+        __bytes_less(__str_raw_ptr(self), __str_len(self), __str_raw_ptr(rhs), __str_len(rhs))
     }
 }
 
@@ -755,6 +706,36 @@ impl Hash for Str {
 
 @lang(String, owns_memory) pub type String {
     buf: List[u8],
+}
+
+/// Apart, so that `String.push` is small enough to be inlined.
+@noinline
+fn __push_wide(inout s: String, cp: u32) {
+    s.buf.reserve(4usize)
+    if cp < 0x800u32 {
+        let b0 = __bit_or_u8(0xC0u8, __bit_shr_u64(cp.to_u64(), 6u64).wrapping_to_u8())
+        let b1 = __bit_or_u8(0x80u8, __bit_and_u8(cp.wrapping_to_u8(), 0x3Fu8))
+        s.buf.push(b0)
+        s.buf.push(b1)
+    } else if cp < 0x10000u32 {
+        let u = cp.to_u64()
+        let b0 = __bit_or_u8(0xE0u8, __bit_shr_u64(u, 12u64).wrapping_to_u8())
+        let b1 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 6u64).wrapping_to_u8(), 0x3Fu8))
+        let b2 = __bit_or_u8(0x80u8, __bit_and_u8(u.wrapping_to_u8(), 0x3Fu8))
+        s.buf.push(b0)
+        s.buf.push(b1)
+        s.buf.push(b2)
+    } else {
+        let u = cp.to_u64()
+        let b0 = __bit_or_u8(0xF0u8, __bit_shr_u64(u, 18u64).wrapping_to_u8())
+        let b1 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 12u64).wrapping_to_u8(), 0x3Fu8))
+        let b2 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 6u64).wrapping_to_u8(), 0x3Fu8))
+        let b3 = __bit_or_u8(0x80u8, __bit_and_u8(u.wrapping_to_u8(), 0x3Fu8))
+        s.buf.push(b0)
+        s.buf.push(b1)
+        s.buf.push(b2)
+        s.buf.push(b3)
+    }
 }
 
 impl String {
@@ -837,29 +818,8 @@ impl String {
         let cp = c.to_u32()
         if cp < 0x80u32 {
             self.buf.push(cp.wrapping_to_u8())
-        } else if cp < 0x800u32 {
-            let b0 = __bit_or_u8(0xC0u8, __bit_shr_u64(cp.to_u64(), 6u64).wrapping_to_u8())
-            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(cp.wrapping_to_u8(), 0x3Fu8))
-            self.buf.push(b0)
-            self.buf.push(b1)
-        } else if cp < 0x10000u32 {
-            let u = cp.to_u64()
-            let b0 = __bit_or_u8(0xE0u8, __bit_shr_u64(u, 12u64).wrapping_to_u8())
-            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 6u64).wrapping_to_u8(), 0x3Fu8))
-            let b2 = __bit_or_u8(0x80u8, __bit_and_u8(u.wrapping_to_u8(), 0x3Fu8))
-            self.buf.push(b0)
-            self.buf.push(b1)
-            self.buf.push(b2)
         } else {
-            let u = cp.to_u64()
-            let b0 = __bit_or_u8(0xF0u8, __bit_shr_u64(u, 18u64).wrapping_to_u8())
-            let b1 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 12u64).wrapping_to_u8(), 0x3Fu8))
-            let b2 = __bit_or_u8(0x80u8, __bit_and_u8(__bit_shr_u64(u, 6u64).wrapping_to_u8(), 0x3Fu8))
-            let b3 = __bit_or_u8(0x80u8, __bit_and_u8(u.wrapping_to_u8(), 0x3Fu8))
-            self.buf.push(b0)
-            self.buf.push(b1)
-            self.buf.push(b2)
-            self.buf.push(b3)
+            __push_wide(&self, cp)
         }
     }
 

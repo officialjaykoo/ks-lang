@@ -7,7 +7,7 @@
 - `i64.try_next(bytes, &at)` reads the next number of many. At `None`, `at` is `bytes.len()` if there was no more, otherwise it is where a number was expected.
 - `i64.try_parse(bytes)` takes all of `bytes` as one number. For a `Str` or `String`: `s.try_parse_i64()`.
 
-Both are `None` for a number that does not fit, and `usize` for one with a `-`. There is none for floats. For many numbers, `try_next` is faster than `split` and `try_parse`.
+Both are `None` for a number that does not fit, and `usize` for one with a `-`. For floats there is `f64.try_parse(bytes)`, or `s.try_parse_f64()`: the nearest `f64`. For many numbers, `try_next` is faster than `split` and `try_parse`.
 
 ```ks
 type Stats { count: usize, sum: i64 }

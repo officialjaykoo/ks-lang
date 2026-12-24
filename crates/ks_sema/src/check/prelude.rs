@@ -7,6 +7,7 @@ pub const PRELUDE_FILES: &[(&str, &str)] = &[
     ("std/deque.ks", include_str!("../std/deque.ks")),
     ("std/bytes_string.ks", include_str!("../std/bytes_string.ks")),
     ("std/bytes_simd.ks", include_str!("../std/bytes_simd.ks")),
+    ("std/text.ks", include_str!("../std/text.ks")),
     ("std/map_set.ks", include_str!("../std/map_set.ks")),
     ("std/iter.ks", include_str!("../std/iter.ks")),
     ("std/iter_containers.ks", include_str!("../std/iter_containers.ks")),

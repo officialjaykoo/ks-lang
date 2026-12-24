@@ -41,13 +41,8 @@ fn __fmt_u64_base(val: u64, base: u64, upper: bool, inout buf: String) {
 }
 
 fn __fmt_i64(val: i64, inout buf: String) {
-    if val < 0 {
-        buf.push('-')
-        let mag = __wrapping_add_u64(__bit_xor_u64(val.wrapping_to_u64(), 0xFFFFFFFFFFFFFFFFu64), 1u64)
-        __fmt_u64_base(mag, 10u64, false, &buf)
-    } else {
-        __fmt_u64_base(val.wrapping_to_u64(), 10u64, false, &buf)
-    }
+    let bits = val.wrapping_to_u64()
+    __fmt_decimal(if val < 0 { 0u64.wrapping_sub(bits) } else { bits }, val < 0, &buf)
 }
 
 fn __fmt_u128_base(val: u128, base: u128, upper: bool, inout buf: String) {
@@ -79,44 +74,19 @@ fn __fmt_u128_base(val: u128, base: u128, upper: bool, inout buf: String) {
     }
 }
 
-fn __fmt_u128(val: u128, inout buf: String) {
-    if val == 0u128 {
-        buf.push('0')
+fn __fmt_i128(val: i128, inout buf: String) {
+    let bits = val.wrapping_to_u128()
+    __fmt_u128(if val < 0i128 { 0u128 - bits } else { bits }, val < 0i128, &buf)
+}
+
+// `prec` is -1 for up to 6 digits in all.
+fn __fmt_f64(val: f64, prec: i32, inout buf: String) {
+    if prec >= 0i32 && __fmt_fixed(val, prec.wrapping_to_usize(), &buf) {
         return
     }
-    var tmp: Array[u8, 40] = Array.filled(0u8)
-    var n: usize = 0usize
-    var v = val
-    while v > 0u128 {
-        let d = (v % 10u128).wrapping_to_u8()
-        tmp[checked n] = 48u8 + d
-        n += 1usize
-        v = v / 10u128
-    }
-    buf.buf.reserve(n)
-    var i = n
-    while i > 0usize {
-        i -= 1usize
-        buf.buf.push(tmp[i])
-    }
-}
-
-fn __fmt_i128(val: i128, inout buf: String) {
-    if val < 0i128 {
-        buf.push('-')
-        let mag = 0u128 - val.wrapping_to_u128()
-        __fmt_u128(mag, &buf)
-    } else {
-        __fmt_u128(val.wrapping_to_u128(), &buf)
-    }
-}
-
-fn __fmt_f64(val: f64, prec: i32, inout buf: String) {
+    // At most 13 characters: `-1.23457e-308`.
     buf.buf.reserve(64usize)
-    let dst = __ptr_offset[u8](buf.buf.ptr, buf.buf.len).addr()
-    let written = __fmt_f64_buf(val, prec, dst, 64usize)
-    let actual = if written < 63usize { written } else { 63usize }
-    buf.buf.len += actual
+    buf.buf.len += __fmt_f64_buf(val, -1i32, __ptr_offset[u8](buf.buf.ptr, buf.buf.len).addr(), 64usize)
 }
 
 fn __fmt_escaped_char_inner(c: char, quote_double: bool, inout buf: String) {
@@ -315,6 +285,13 @@ fn __line_base[I: Io](io: I, inout line: __Line, v: u128, base: u128, upper: boo
 }
 
 fn __line_float[I: Io](io: I, inout line: __Line, v: f64, prec: i32, width: usize, align: u8, fill: char) {
+    if prec > 100i32 || v > 1e80 || v < -1e80 {
+        // It may not fit in the memory below. What is not a number does.
+        var text = String.new()
+        __fmt_f64(v, prec, &text)
+        __line_padded[I](io, &line, text.as_str(), width, align, fill)
+        return
+    }
     var mem: Array[u8, 192] = Array.filled(0u8)
     var part = __line_part(&mem)
     __fmt_f64(v, prec, &part)
@@ -393,37 +370,37 @@ impl Debug for i128 {
 }
 
 impl Show for u8 {
-    fn show(self, inout buf: String) { __fmt_u64_base(self.to_u64(), 10u64, false, &buf) }
+    fn show(self, inout buf: String) { __fmt_decimal(self.to_u64(), false, &buf) }
 }
 impl Debug for u8 {
     fn debug(self, inout buf: String) { self.show(&buf) }
 }
 impl Show for u16 {
-    fn show(self, inout buf: String) { __fmt_u64_base(self.to_u64(), 10u64, false, &buf) }
+    fn show(self, inout buf: String) { __fmt_decimal(self.to_u64(), false, &buf) }
 }
 impl Debug for u16 {
     fn debug(self, inout buf: String) { self.show(&buf) }
 }
 impl Show for u32 {
-    fn show(self, inout buf: String) { __fmt_u64_base(self.to_u64(), 10u64, false, &buf) }
+    fn show(self, inout buf: String) { __fmt_decimal(self.to_u64(), false, &buf) }
 }
 impl Debug for u32 {
     fn debug(self, inout buf: String) { self.show(&buf) }
 }
 impl Show for u64 {
-    fn show(self, inout buf: String) { __fmt_u64_base(self, 10u64, false, &buf) }
+    fn show(self, inout buf: String) { __fmt_decimal(self, false, &buf) }
 }
 impl Debug for u64 {
     fn debug(self, inout buf: String) { self.show(&buf) }
 }
 impl Show for usize {
-    fn show(self, inout buf: String) { __fmt_u64_base(self.to_u64(), 10u64, false, &buf) }
+    fn show(self, inout buf: String) { __fmt_decimal(self.to_u64(), false, &buf) }
 }
 impl Debug for usize {
     fn debug(self, inout buf: String) { self.show(&buf) }
 }
 impl Show for u128 {
-    fn show(self, inout buf: String) { __fmt_u128(self, &buf) }
+    fn show(self, inout buf: String) { __fmt_u128(self, false, &buf) }
 }
 impl Debug for u128 {
     fn debug(self, inout buf: String) { self.show(&buf) }

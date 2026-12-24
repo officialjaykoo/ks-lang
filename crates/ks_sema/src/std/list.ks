@@ -7,6 +7,12 @@
 unsafe impl[T: Sendable] Sendable for List[T] {}
 unsafe impl[T: Sync] Sync for List[T] {}
 
+/// The first capacity of a list that grows: 4 elements, and no less than 16 bytes.
+fn __least_cap[T]() -> usize {
+    let size = __mem_size_of[T]()
+    if size == 1usize { 16usize } else if size == 2usize { 8usize } else { 4usize }
+}
+
 impl[T] List[T] {
     pub fn new() -> List[T] {
         List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)
@@ -50,22 +56,27 @@ impl[T] List[T] {
     }
 
     pub fn reserve(inout self, additional: usize) {
-        if additional <= self.cap - self.len {
-            return
+        if additional > self.cap - self.len {
+            self.make_room(additional)
         }
+    }
+
+    @cold
+    fn make_room(inout self, additional: usize) {
         let max_usize = 18446744073709551615usize
         if additional > max_usize - self.len {
             __abort("the length of a `List` is too large")
         }
         let needed = self.len + additional
-        // Rust Vec growth policy: start at 4 (or needed), then double.
+        // Rust Vec growth policy: start at 4 (or needed), then double. But 16 bytes at least.
         var new_cap = if self.cap > max_usize / 2usize {
             needed
         } else {
             self.cap * 2usize
         }
-        if new_cap < 4usize {
-            new_cap = 4usize
+        let least = __least_cap[T]()
+        if new_cap < least {
+            new_cap = least
         }
         if new_cap < needed {
             new_cap = needed
@@ -81,8 +92,9 @@ impl[T] List[T] {
     @cold
     fn grow(inout self) {
         var new_cap = self.cap * 2usize
-        if new_cap < 4usize {
-            new_cap = 4usize
+        let least = __least_cap[T]()
+        if new_cap < least {
+            new_cap = least
         }
         if self.cap == 0usize {
             self.ptr = __ptr_alloc[T](new_cap)

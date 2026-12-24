@@ -79,6 +79,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__simd_match_u8x16"
             | "__ctz_u32"
             | "__ctz_u64"
+            | "__clz_u64"
             | "__popcnt_u32"
             | "__simd_has_avx2"
             | "__simd_load_u32x8"
@@ -633,6 +634,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 Ty::U32,
             ),
             "__ctz_u64" => (HirCallee::Builtin(Builtin::CtzU64), vec![(ParamConv::Let, Ty::U64)], Ty::U64),
+            "__clz_u64" => (HirCallee::Builtin(Builtin::ClzU64), vec![(ParamConv::Let, Ty::U64)], Ty::U64),
             "__popcnt_u32" => (
                 HirCallee::Builtin(Builtin::PopcntU32),
                 vec![(ParamConv::Let, Ty::U32)],

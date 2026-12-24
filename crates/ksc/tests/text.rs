@@ -1,0 +1,340 @@
+//! Numbers to and from text, and comparing, searching and replacing text, against Rust: a KS program and
+//! the test go through the same pseudo-random values and must write the same lines.
+
+use std::fmt::Write;
+use std::process::Command;
+
+const SRC: &str = r#"
+fn next(inout s: u64) -> u64 {
+    s = s.wrapping_add(0x9E3779B97F4A7C15u64)
+    var z = s
+    z = (z ^ (z >> 30u64)).wrapping_mul(0xBF58476D1CE4E5B9u64)
+    z = (z ^ (z >> 27u64)).wrapping_mul(0x94D049BB133111EBu64)
+    z ^ (z >> 31u64)
+}
+
+fn from_bits(b: u64) -> f64 {
+    let v = b
+    unsafe { ptr_of(&v).cast[f64]().read() }
+}
+
+fn to_bits(x: f64) -> u64 {
+    let v = x
+    unsafe { ptr_of(&v).cast[u64]().read() }
+}
+
+// Few different letters, so that parts are often equal.
+fn letters(inout s: u64, n: u64) -> String {
+    var out = String.new()
+    for _ in 0u64..n { out.push_str(if next(&s) % 5u64 == 0u64 { "b" } else { "a" }) }
+    out
+}
+
+fn integers(inout s: u64, inout out: String) {
+    for _ in 0..3000 {
+        let v = next(&s) >> (next(&s) % 64u64)
+        let i = v.wrapping_to_i64()
+        out.write_format(f"{v} {i} {0i64.wrapping_sub(i)} {v.wrapping_to_i32()} {v.wrapping_to_u16()} {v.wrapping_to_i8()} ")
+        let w = (v.to_u128() << 64u128) | next(&s).to_u128()
+        out.write_format(f"{w} {w.wrapping_to_i128()} [{i:>24}]\n")
+    }
+    var p = 1u64
+    for _ in 0..20 {
+        out.write_format(f"{p} {p.wrapping_sub(1u64)} {0i64.wrapping_sub(p.wrapping_to_i64())}\n")
+        p = p.wrapping_mul(10u64)
+    }
+    out.write_format(f"{-9223372036854775807 - 1} {18446744073709551615u64} {340282366920938463463374607431768211455u128}\n")
+}
+
+fn fixed(x: f64, inout out: String) {
+    out.write_format(f"{x:.0} {x:.1} {x:.2} {x:.3} {x:.6} {x:.9} {x:.15} {x:.17} {x:.18} {x:.30}\n")
+}
+
+fn floats(inout s: u64, inout out: String) {
+    for _ in 0..3000 {
+        let bits = next(&s)
+        // Any size, then what is common, then ties.
+        fixed(from_bits(if bits >> 52u64 & 2047u64 == 2047u64 { 0u64 } else { bits }), &out)
+        fixed((bits >> 20u64).to_f64() / 1000000.0, &out)
+        fixed((bits >> 50u64).to_f64() / 64.0 - 100.0, &out)
+        fixed((bits >> 40u64).to_f64() / 1048576.0 / 1048576.0, &out)
+    }
+    let values = [0.0, -0.0, 0.5, 1.5, 2.5, 0.25, 0.75, 9.995, 0.9999999999, 99.5, -0.001, 18446744073709549568.0, 18446744073709551616.0, 1e300, 5e-324]
+    for x in values[..] {
+        fixed(x, &out)
+    }
+}
+
+fn parse(t: Str, inout out: String) {
+    match t.try_parse_f64() {
+        Some(x) => out.write_format(f"{to_bits(x):x}\n"),
+        None => out.write_format(f"none {t}\n"),
+    }
+}
+
+fn numbers(inout s: u64, inout out: String) {
+    for _ in 0..20000 {
+        let digits = next(&s) >> (next(&s) % 64u64)
+        let e = (next(&s) % 60u64).wrapping_to_i64() - 30
+        parse(f"{digits}e{e}".to_string().as_str(), &out)
+        parse(f"-{digits % 1000000u64}.{next(&s) >> (next(&s) % 64u64)}".to_string().as_str(), &out)
+        parse(f"{digits}.{next(&s) % 100u64}E+{next(&s) % 320u64}".to_string().as_str(), &out)
+        // Halfway between two values, and next to it.
+        let half = (next(&s) >> 10u64) | 0x20000000000001u64
+        parse(f"{half}".to_string().as_str(), &out)
+        parse(f"{half}.5".to_string().as_str(), &out)
+        parse(f"{(half >> 1u64).to_f64() / 1024.0:.10}".to_string().as_str(), &out)
+    }
+    for i in 0u64..2000u64 {
+        // Halfway between two large values, one less and one more.
+        let half = ((next(&s) >> 10u64) | 0x20000000000001u64).to_u128() << (next(&s) % 70u64).to_u128()
+        parse(f"{half - 1u128}".to_string().as_str(), &out)
+        parse(f"{half}".to_string().as_str(), &out)
+        parse(f"{half}.000000000000000000000000000001".to_string().as_str(), &out)
+        // Tiny ones, some with fewer bits than others, with all their digits and with some.
+        let x = from_bits(next(&s) >> (2u64 + next(&s) % 60u64) & 0x007FFFFFFFFFFFFFu64)
+        if i % 8u64 == 0u64 { parse(f"{x:.1074}".to_string().as_str(), &out) }
+        parse(f"{x:.330}".to_string().as_str(), &out)
+        parse(f"{next(&s)}{next(&s)}e-{340u64 + next(&s) % 30u64}".to_string().as_str(), &out)
+        parse(f"{next(&s)}{next(&s)}e{265u64 + next(&s) % 10u64}".to_string().as_str(), &out)
+    }
+    let values = ["", "-", ".", "+.", "1.", ".5", "+7", "1e", "1e+", "e5", "1e5x", "0x10", "1_0", "--1", "0", "-0", "0e999", "inf", "-Infinity", "NaN", "nano",
+        "1e400", "1e-400", "4.9e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "1.7976931348623157e308", "1.7976931348623159e308",
+        "9007199254740993", "9007199254740993.0000000000000000000000000001", "100000000000000000000000000000000", "0.000000000000000000000000001",
+        "1e99999999999999999999", "123456789012345678901234567890e-10", "12345678", "1234567.8", "12 3", "1.2.3", "18446744073709551615", "99999999999999999999"]
+    for t in values[..] {
+        parse(t, &out)
+    }
+    assert(" 1.5\n".try_parse_f64().unwrap() == 1.5 && "x".to_string().try_parse_f64().is_none())
+}
+
+fn texts(inout s: u64, inout out: String) {
+    for i in 0u64..6000u64 {
+        let t = letters(&s, next(&s) % 140u64)
+        let w = letters(&s, 1u64 + next(&s) % (1u64 + i % 40u64))
+        let at = match t.find(w.as_str()) { Some(k) => k, None => 999usize }
+        out.write_format(f"{at} {t.contains(w.as_str())} {t.starts_with(w.as_str())} {t.ends_with(w.as_str())} {t < w} {w < t} {t == w} ")
+        for part in t.split(w.as_str()) { out.write_format(f"{part}|") }
+        let changed = t.replaced(w.as_str(), "-+-")
+        out.write_format(f" {changed}\n")
+        // Equal but for one byte.
+        let u = t.copy()
+        assert(u == t && !(u < t) && u.as_bytes() == t.as_bytes())
+        if t.byte_len() > 0usize {
+            let k = next(&s).to_usize() % checked t.byte_len()
+            var b = Bytes.from_slice(t.as_bytes())
+            b.set(checked k, 99u8)
+            let changed = String.try_from_utf8(move b).unwrap()
+            assert(!(changed == t) && t < changed && !(changed < t))
+        }
+    }
+    assert("aXbX".replaced("X", "") == "ab".to_string() && "ab".replaced("", "x") == "ab".to_string() && "".replaced("a", "b").is_empty())
+    var words = List[Str].new()
+    words.push("a")
+    words.push("")
+    words.push("bc")
+    let (some, none) = (words.joined(", "), List[String].new().joined("x").byte_len())
+    let umlauts = List.filled(3usize, "ä".to_string()).joined("")
+    out.write_format(f"{some} {none} {umlauts}\n")
+    var lines = 0
+    for line in "a\r\nbc\n\n0123456789012345678901234567890123456789\nlast".lines() {
+        lines += 1
+        out.write_format(f"<{line}>")
+    }
+    assert(lines == 5)
+}
+
+fn characters(inout s: u64, inout out: String) {
+    var all = String.new()
+    var ascii = String.new()
+    for i in 0u64..4000u64 {
+        // Lengths of 1 to 4 bytes each.
+        let c = (next(&s) % (if i % 4u64 == 0u64 { 0x7Fu64 } else if i % 4u64 == 1u64 { 0x7FFu64 } else if i % 4u64 == 2u64 { 0xD7FFu64 } else { 0x10FFFFu64 })).wrapping_to_u32()
+        match c.try_to_char() { Some(c) => all.push(c), None => {} }
+        ascii.push('x')
+        // Every length, with a wrong byte or without.
+        let bytes = ascii.as_bytes()
+        let n = (i % 300u64).to_usize()
+        if n <= bytes.len() {
+            assert(Str.try_from_utf8(bytes[..n]).is_ok())
+            if n > 0usize {
+                var bad = Bytes.from_slice(bytes[..n])
+                bad.set(checked next(&s).to_usize() % n, (128u64 + next(&s) % 128u64).wrapping_to_u8())
+                assert(Str.try_from_utf8(bad.as_slice()).is_err())
+            }
+        }
+    }
+    let bytes = all.as_bytes()
+    var good = 0
+    for from in 0usize..400usize {
+        for n in 0usize..40usize {
+            if Str.try_from_utf8(bytes[checked from..from + n]).is_ok() { good += 1 }
+        }
+    }
+    out.write_format(f"{all.byte_len()} {good}\n{all}\n")
+}
+
+fn main() {
+    var s = 11u64
+    var out = String.new()
+    integers(&s, &out)
+    floats(&s, &out)
+    numbers(&s, &out)
+    texts(&s, &out)
+    characters(&s, &out)
+    BlockingIo.new().print(out.as_str())
+    // Without a buffer that grows.
+    BlockingIo.new().println(f"{1e300:.1} {-1.5:.120} {2.5:>8.1}")
+}
+"#;
+
+fn next(s: &mut u64) -> u64 {
+    *s = s.wrapping_add(0x9E3779B97F4A7C15);
+    let mut z = *s;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+    z ^ (z >> 31)
+}
+
+fn letters(s: &mut u64, n: u64) -> String {
+    (0..n).map(|_| if next(s) % 5 == 0 { 'b' } else { 'a' }).collect()
+}
+
+fn fixed(x: f64, out: &mut String) {
+    writeln!(out, "{x:.0} {x:.1} {x:.2} {x:.3} {x:.6} {x:.9} {x:.15} {x:.17} {x:.18} {x:.30}").unwrap();
+}
+
+fn parse(t: &str, out: &mut String) {
+    match t.parse::<f64>() {
+        Ok(x) => writeln!(out, "{:x}", x.to_bits()).unwrap(),
+        Err(_) => writeln!(out, "none {t}").unwrap(),
+    }
+}
+
+fn expected() -> String {
+    let s = &mut 11u64;
+    let mut out = String::new();
+    for _ in 0..3000 {
+        let v = next(s) >> (next(s) % 64);
+        let i = v as i64;
+        write!(out, "{v} {i} {} {} {} {} ", 0i64.wrapping_sub(i), v as i32, v as u16, v as i8).unwrap();
+        let w = ((v as u128) << 64) | next(s) as u128;
+        writeln!(out, "{w} {} [{i:>24}]", w as i128).unwrap();
+    }
+    let mut p = 1u64;
+    for _ in 0..20 {
+        writeln!(out, "{p} {} {}", p.wrapping_sub(1), 0i64.wrapping_sub(p as i64)).unwrap();
+        p = p.wrapping_mul(10);
+    }
+    writeln!(out, "{} {} {}", i64::MIN, u64::MAX, u128::MAX).unwrap();
+
+    for _ in 0..3000 {
+        let bits = next(s);
+        fixed(f64::from_bits(if (bits >> 52) & 2047 == 2047 { 0 } else { bits }), &mut out);
+        fixed((bits >> 20) as f64 / 1000000.0, &mut out);
+        fixed((bits >> 50) as f64 / 64.0 - 100.0, &mut out);
+        fixed((bits >> 40) as f64 / 1048576.0 / 1048576.0, &mut out);
+    }
+    for x in [
+        0.0, -0.0, 0.5, 1.5, 2.5, 0.25, 0.75, 9.995, 0.9999999999, 99.5, -0.001, 18446744073709549568.0, 18446744073709551616.0, 1e300, 5e-324,
+    ] {
+        fixed(x, &mut out);
+    }
+
+    for _ in 0..20000 {
+        let digits = next(s) >> (next(s) % 64);
+        let e = (next(s) % 60) as i64 - 30;
+        parse(&format!("{digits}e{e}"), &mut out);
+        parse(&format!("-{}.{}", digits % 1000000, next(s) >> (next(s) % 64)), &mut out);
+        parse(&format!("{digits}.{}E+{}", next(s) % 100, next(s) % 320), &mut out);
+        let half = (next(s) >> 10) | 0x20000000000001;
+        parse(&format!("{half}"), &mut out);
+        parse(&format!("{half}.5"), &mut out);
+        parse(&format!("{:.10}", (half >> 1) as f64 / 1024.0), &mut out);
+    }
+    for i in 0..2000 {
+        let half = (((next(s) >> 10) | 0x20000000000001) as u128) << (next(s) % 70);
+        parse(&format!("{}", half - 1), &mut out);
+        parse(&format!("{half}"), &mut out);
+        parse(&format!("{half}.000000000000000000000000000001"), &mut out);
+        let x = f64::from_bits((next(s) >> (2 + next(s) % 60)) & 0x007FFFFFFFFFFFFF);
+        if i % 8 == 0 {
+            parse(&format!("{x:.1074}"), &mut out);
+        }
+        parse(&format!("{x:.330}"), &mut out);
+        parse(&format!("{}{}e-{}", next(s), next(s), 340 + next(s) % 30), &mut out);
+        parse(&format!("{}{}e{}", next(s), next(s), 265 + next(s) % 10), &mut out);
+    }
+    for t in [
+        "", "-", ".", "+.", "1.", ".5", "+7", "1e", "1e+", "e5", "1e5x", "0x10", "1_0", "--1", "0", "-0", "0e999", "inf", "-Infinity", "NaN", "nano",
+        "1e400", "1e-400", "4.9e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "1.7976931348623157e308", "1.7976931348623159e308",
+        "9007199254740993", "9007199254740993.0000000000000000000000000001", "100000000000000000000000000000000", "0.000000000000000000000000001",
+        "1e99999999999999999999", "123456789012345678901234567890e-10", "12345678", "1234567.8", "12 3", "1.2.3", "18446744073709551615", "99999999999999999999",
+    ] {
+        parse(t, &mut out);
+    }
+
+    for i in 0..6000u64 {
+        let n = next(s) % 140;
+        let t = letters(s, n);
+        let n = 1 + next(s) % (1 + i % 40);
+        let w = letters(s, n);
+        let at = t.find(&w).unwrap_or(999);
+        write!(out, "{at} {} {} {} {} {} {} ", t.contains(&w), t.starts_with(&w), t.ends_with(&w), t < w, w < t, t == w).unwrap();
+        for part in t.split(&w) {
+            write!(out, "{part}|").unwrap();
+        }
+        writeln!(out, " {}", t.replace(&w, "-+-")).unwrap();
+        if !t.is_empty() {
+            next(s);
+        }
+    }
+    writeln!(out, "a, , bc 0 äää").unwrap();
+    out.push_str("<a><bc><><0123456789012345678901234567890123456789><last>");
+
+    let mut all = String::new();
+    for i in 0..4000u64 {
+        let c = (next(s) % [0x7F, 0x7FF, 0xD7FF, 0x10FFFF][i as usize % 4]) as u32;
+        all.extend(char::from_u32(c));
+        let n = i % 300;
+        if n <= i + 1 && n > 0 {
+            next(s);
+            next(s);
+        }
+    }
+    let mut good = 0;
+    for from in 0..400 {
+        for n in 0..40 {
+            good += std::str::from_utf8(&all.as_bytes()[from..from + n]).is_ok() as u32;
+        }
+    }
+    writeln!(out, "{} {good}\n{all}", all.len()).unwrap();
+    writeln!(out, "{:.1} {:.120} {:>8.1}", 1e300, -1.5, 2.5).unwrap();
+    out
+}
+
+#[test]
+fn text_functions_do_what_those_of_rust_do() {
+    let dir = std::env::temp_dir().join(format!("ks_text_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("text.ks");
+    std::fs::write(&src, SRC).unwrap();
+    let expected = expected();
+    for cpu in ["native", "x86-64-v2"] {
+        let exe = dir.join(format!("text_{cpu}{}", std::env::consts::EXE_SUFFIX));
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+            .args(["build", &format!("--target-cpu={cpu}"), src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let run = Command::new(&exe).output().unwrap();
+        assert!(run.status.success(), "{cpu}: {}", String::from_utf8_lossy(&run.stderr));
+        let found = String::from_utf8_lossy(&run.stdout);
+        // Not one text of a megabyte in the message.
+        for (i, (a, b)) in found.lines().zip(expected.lines()).enumerate() {
+            assert_eq!(a, b, "{cpu}: line {i}");
+        }
+        assert_eq!(found.len(), expected.len(), "{cpu}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

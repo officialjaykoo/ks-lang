@@ -33,6 +33,7 @@ List[T]  // a growable array
     sort_unstable_by(inout self, cmp: fn(T, T) -> bool)  // equal ones in any order
     sort_by_key[K: Ord](inout self, key: fn(T) -> K)  // [A] stable
     [T: Ord] binary_search(self, target: T) -> Result[usize, usize]  // sorted list: `Ok(where it is)` or `Err(where it belongs)`
+    [T = Str or String] joined(self, sep: Str) -> String  // [A] one text of all, with `sep` between them
     iter(self) -> SliceIter[T]  // `for x in xs` does the same
     iter_mut(inout self) -> SliceMutIter[T]  // gives `MutElem[T]`
     into_iter(move self) -> ListIntoIter[T]  // gives the elements themselves

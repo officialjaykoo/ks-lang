@@ -12,6 +12,7 @@ Str, String  // text: a view, an owner
     to_string(self) -> String  // [A] a copy
     try_parse_i64(self) -> Option[i64]  // like `i64.try_parse`
     try_parse_usize(self) -> Option[usize]  // like `usize.try_parse`
+    try_parse_f64(self) -> Option[f64]  // like `f64.try_parse`
     trim(self) -> Str  // without white space at both ends
     trim_start(self) -> Str  // at the start
     trim_end(self) -> Str  // at the end
@@ -19,6 +20,7 @@ Str, String  // text: a view, an owner
     ends_with(self, suffix: Str) -> bool  // compares the end
     find(self, needle: Str) -> Option[usize]  // the byte where it first starts
     contains(self, needle: Str) -> bool  // it is somewhere
+    replaced(self, from: Str, to: Str) -> String  // [A] a copy with `to` in place of each `from`; the same text if `from` is empty
     chars(self) -> Chars  // gives `char`
     bytes(self) -> SliceIter[u8]  // gives `u8`
     lines(self) -> Lines  // gives `Str`, without line ends

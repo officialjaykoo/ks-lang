@@ -19,40 +19,6 @@ fn __sort_lt_ptr[T](a_ptr: usize, b_ptr: usize, cmp: fn(T, T) -> bool) -> bool {
     res
 }
 
-fn __clz_u64(x_in: u64) -> u8 {
-    if x_in == 0u64 {
-        return 64u8
-    }
-    var x = x_in
-    var n: u8 = 0u8
-    if (x & 0xFFFFFFFF00000000u64) == 0u64 {
-        n += 32u8
-        x = x << 32u64
-    }
-    if (x & 0xFFFF000000000000u64) == 0u64 {
-        n += 16u8
-        x = x << 16u64
-    }
-    if (x & 0xFF00000000000000u64) == 0u64 {
-        n += 8u8
-        x = x << 8u64
-    }
-    if (x & 0xF000000000000000u64) == 0u64 {
-        n += 4u8
-        x = x << 4u64
-    }
-    if (x & 0xC000000000000000u64) == 0u64 {
-        n += 2u8
-        x = x << 2u64
-    }
-    if (x & 0x8000000000000000u64) == 0u64 {
-        n += 1u8
-    }
-    n
-}
-
-// --- shared/mod.rs: find_existing_run ---
-
 fn __find_existing_run[T](v_ptr: usize, len: usize, cmp: fn(T, T) -> bool) -> (usize, bool) {
     if len < 2usize {
         return (len, false)
@@ -635,7 +601,7 @@ fn __merge_tree_scale_factor(n: usize) -> u64 {
 fn __merge_tree_depth(left: usize, mid: usize, right: usize, scale_factor: u64) -> u8 {
     let x = left.to_u64() + mid.to_u64()
     let y = mid.to_u64() + right.to_u64()
-    __clz_u64((scale_factor * x) ^ (scale_factor * y))
+    __clz_u64((scale_factor * x) ^ (scale_factor * y)).wrapping_to_u8()
 }
 
 fn __sqrt_approx(n: usize) -> usize {
