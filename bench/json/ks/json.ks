@@ -412,8 +412,8 @@ fn main() {
     let args = io.args()
     assert(args.len() >= 2usize)
     let iters = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(1usize) } else { 1usize }
-    let raw = io.read_file(args[1usize].as_str()).unwrap()
-    let raw_slice = raw.as_bytes()
+    let raw = io.read_file_bytes(args[1usize].as_str()).unwrap()
+    let raw_slice = raw.as_slice()
 
     var last_stats = Stats(
         objects: 0u64,
