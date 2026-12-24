@@ -92,6 +92,35 @@ fn fannkuch_simd_matches_reference_for_small_and_large_n() {
     }
 }
 
+/// The same bytes as the plain program: each start of the generator modulo 4, short last lines, and more than a block.
+#[test]
+fn fasta_revcomp_simd_matches_the_plain_program() {
+    let root = repo_root();
+    let tmp = std::env::temp_dir().join("ks_fasta_revcomp_simd_test");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let build = |name: &str, cpu: &str| {
+        let src = root.join(format!("bench/fasta-revcomp/ks/{name}.ks"));
+        let exe = tmp.join(format!("{name}-{cpu}{}", std::env::consts::EXE_SUFFIX));
+        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+            .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
+            .status()
+            .expect("run ksc");
+        assert!(status.success(), "ksc build {name}.ks failed");
+        exe
+    };
+    let plain = build("fasta-revcomp", "native");
+    for cpu in ["native", "x86-64"] {
+        let simd = build("fasta-revcomp-simd", cpu);
+        for n in (0..=30).chain([59, 60, 61, 1000, 3889, 50001]) {
+            for mode in ["revcomp", "fasta"] {
+                let run = |exe: &std::path::Path| Command::new(exe).args([&n.to_string(), mode]).output().expect("run fasta-revcomp");
+                let (a, b) = (run(&plain), run(&simd));
+                assert!(b.status.success() && a.stdout == b.stdout, "{cpu}, n = {n}, {mode}");
+            }
+        }
+    }
+}
+
 #[test]
 fn compile_and_run_fannkuch_redux_matches_reference() {
     let root = repo_root();

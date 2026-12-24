@@ -204,6 +204,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fasta-revcomp-rust-best"
+version = "0.1.0"
+
+[[package]]
 name = "fasta-revcomp-rust-safe"
 version = "0.1.0"
 

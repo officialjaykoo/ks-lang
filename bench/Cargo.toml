@@ -13,6 +13,7 @@ members = [
     "aliasing-kernel/rust_safe",
     "k-nucleotide/rust_safe",
     "k-nucleotide/rust_std",
+    "fasta-revcomp/rust_best",
     "fasta-revcomp/rust_safe",
     "json/rust_best",
     "json/rust_safe",
