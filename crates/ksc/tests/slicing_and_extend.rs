@@ -388,3 +388,24 @@ fn split_at_mut_aborts_past_the_end() {
         "fn main() {\n    var xs = List[i64].filled(2usize, 1)\n    let (a, b) = xs.as_slice_mut().split_at_mut(checked 3usize)\n    a[checked 0usize] = 1\n}\n",
     );
 }
+
+/// `prefetch` takes any index without a proof, also of an empty list, and changes nothing.
+#[test]
+fn prefetch_takes_any_index() {
+    let src = r#"
+fn main() {
+    let xs = List[u32].filled(1000, 7u32)
+    var a: Array[(u64, u64), 8] = Array.filled((1u64, 2u64))
+    let none = List[String].new()
+    for i in [0usize, 999, 1000, 1 << 40, 1 << 63, 18446744073709551615][..] {
+        xs.prefetch(i)
+        xs[10..20].prefetch(i)
+        a[..].prefetch(i)
+        none.prefetch(i)
+    }
+    a[0] = (3u64, 4u64)
+    assert(xs[checked 999] == 7u32 && a[0].1 == 4u64 && a[7].1 == 2u64 && none.is_empty())
+}
+"#;
+    run_ks("prefetch_any_index", src);
+}

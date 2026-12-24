@@ -2,7 +2,7 @@
 
 Things from other languages that KS-Lang and its std do not have.
 
-- In std: random numbers, a clock and dates, regular expressions, JSON, a priority queue, a sorted map, prefetching, a search for one byte (`memchr`), numbers from or to bytes (`from_le_bytes`), `black_box`.
+- In std: random numbers, a clock and dates, regular expressions, JSON, a priority queue, a sorted map, a search for one byte (`memchr`), numbers from or to bytes (`from_le_bytes`), `black_box`.
 - In the language: macros, guaranteed tail calls, `goto` and labels on loops, inheritance, exceptions, default values for parameters.
 - For `Simd`: a conversion to another element type.
 
@@ -22,4 +22,4 @@ fn test_smaller() {
 }
 ```
 
-<!-- also: random, rand, clock, time, date, regex, json, priority-queue, BinaryHeap, sorted-map, prefetch, memchr, from_le_bytes, black_box, macros, tail-call, become, goto, label, inheritance, widen -->
+<!-- also: random, rand, clock, time, date, regex, json, priority-queue, BinaryHeap, sorted-map, memchr, from_le_bytes, black_box, macros, tail-call, become, goto, label, inheritance, widen -->

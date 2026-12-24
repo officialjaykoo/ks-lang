@@ -39,6 +39,7 @@ List[T]  // a growable array
     as_slice(self) -> Slice[T]  // like `xs[..]`
     as_slice_mut(inout self) -> SliceMut[T]  // a view to write to
     as_ptr(self) -> *T  // for `unsafe` code
+    prefetch(self, i: usize)  // starts to load element `i` into the cache; never stops, whatever `i` is, so it needs no proof. For random access to more memory than the caches hold, some elements ahead; for an array `a`, `a[..].prefetch(i)`
     is Copyable, Show, Debug, Index
 Slice[T], SliceMut[T]  // views of a list or array: to read, to write to
     len(self) -> usize  // the number of elements
@@ -46,6 +47,7 @@ Slice[T], SliceMut[T]  // views of a list or array: to read, to write to
     iter(self) -> SliceIter[T]  // `for x in s` does the same
     as_ptr(self) -> *T  // for `unsafe` code
 Slice[T]
+    prefetch(self, i: usize)  // as for `List`
     [T = u8] find_byte(self, b: u8) -> Option[usize]  // the index of the first `b`; 32 bytes at a time
     is Eq, Ord
 SliceMut[T]

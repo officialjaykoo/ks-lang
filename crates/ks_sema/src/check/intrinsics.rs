@@ -21,6 +21,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__ptr_copy_nonoverlapping"
             | "__ptr_copy"
             | "__ptr_offset"
+            | "__ptr_prefetch"
             | "__place_at"
             | "__lend"
             | "__str_raw_ptr"
@@ -268,6 +269,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     HirCallee::Builtin(Builtin::PtrOffsetUsize(t)),
                     vec![(ParamConv::Let, pt.clone()), (ParamConv::Let, Ty::Usize)],
                     pt,
+                )
+            }
+            "__ptr_prefetch" => {
+                let t = one_ty(self)?;
+                let pt = Ty::Ptr(Box::new(t.clone()));
+                (
+                    HirCallee::Builtin(Builtin::PtrPrefetch(t)),
+                    vec![(ParamConv::Let, pt), (ParamConv::Let, Ty::Usize)],
+                    Ty::Unit,
                 )
             }
             "__str_raw_ptr" => (

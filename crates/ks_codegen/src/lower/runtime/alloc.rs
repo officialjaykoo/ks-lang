@@ -1056,6 +1056,22 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(None)
             }
+            Builtin::PtrPrefetch(ty) => {
+                let base = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let idx = self.eval_builtin_val(args, 1)?.into_int_value();
+                let elem_ty = self.lower_ty(ty);
+                // Not `inbounds`: the index may be out of range, and the address may wrap.
+                let at = unsafe { self.builder.build_gep(elem_ty, base, &[idx], "pf.at").map_err(b_err)? };
+                let i32_t = self.ctx.i32_type();
+                let prefetch = self.module.get_function("llvm.prefetch.p0").unwrap_or_else(|| {
+                    let params = [ptr_t.into(), i32_t.into(), i32_t.into(), i32_t.into()];
+                    self.module.add_function("llvm.prefetch.p0", self.ctx.void_type().fn_type(&params, false), None)
+                });
+                // To read, into all caches, data.
+                let how = [0, 3, 1].map(|n| i32_t.const_int(n, false).into());
+                self.builder.build_call(prefetch, &[at.into(), how[0], how[1], how[2]], "").map_err(b_err)?;
+                Ok(None)
+            }
             Builtin::PtrOffsetUsize(ty) => {
                 let base_ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
                 let idx = self.eval_builtin_val(args, 1)?.into_int_value();

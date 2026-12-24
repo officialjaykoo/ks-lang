@@ -606,6 +606,11 @@ impl[T] Slice[T] {
     pub fn as_ptr(self) -> *T {
         __slice_raw_ptr[T](self)
     }
+
+    /// Starts to load element `i` into the cache; for `i` out of range it does nothing useful, and no harm.
+    pub fn prefetch(self, i: usize) {
+        __ptr_prefetch[T](__slice_raw_ptr[T](self), i)
+    }
 }
 
 impl[T] SliceMut[T] {

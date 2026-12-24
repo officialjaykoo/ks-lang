@@ -44,6 +44,11 @@ impl[T] List[T] {
         self.ptr
     }
 
+    /// Starts to load element `i` into the cache; for `i` out of range it does nothing useful, and no harm.
+    pub fn prefetch(self, i: usize) {
+        __ptr_prefetch[T](self.ptr, i)
+    }
+
     pub fn reserve(inout self, additional: usize) {
         if additional <= self.cap - self.len {
             return

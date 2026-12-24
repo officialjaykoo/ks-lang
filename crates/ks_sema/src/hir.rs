@@ -847,6 +847,8 @@ pub enum Builtin {
     DeallocCount,
     // Prelude-only provenance-preserving pointer intrinsics (Stage 3 M1)
     PtrAlloc(Ty),
+    /// Loads the cache line of element `i` of a pointer, which may lie anywhere: it never faults.
+    PtrPrefetch(Ty),
     /// `PtrAlloc` with every byte 0.
     PtrAllocZeroed(Ty),
     PtrRealloc(Ty),
