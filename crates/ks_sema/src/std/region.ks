@@ -7,6 +7,9 @@
 // Types with non-trivial `Drop` are statically rejected from region allocation (`E0035`),
 // and any region-allocated value/view escaping `r` is statically rejected (`E0035`).
 
+// In a loop, the compiler makes the region once and calls `__reset` at the end of each round, so that
+// the next one finds its memory (`ks_mir/src/passes/regions.rs`).
+
 type RegionChunk {
     ptr: *u8,
     cap: usize,
@@ -65,7 +68,8 @@ impl Region {
     }
 
     pub fn chunk_count(self) -> usize {
-        let cur = if self.cur_cap > 0usize { 1usize } else { 0usize }
+        // A chunk that an earlier round of a loop left does not count until it is used.
+        let cur = if self.cur_off > 0usize { 1usize } else { 0usize }
         cur + self.old_chunks.len()
     }
 
@@ -115,6 +119,43 @@ impl Region {
             return __ptr_offset[u8](self.cur_ptr, start)
         }
         self.bump_alloc_slow(size, a)
+    }
+
+    // Empties the region and keeps its largest chunk, which is the last one: rounds that need as much
+    // as this one allocate nothing.
+    fn __reset(inout self) {
+        if self.old_chunks.len() > 0usize || self.cur_cap > 65536usize && self.cur_off < self.cur_cap / 4usize {
+            self.trim()
+        }
+        self.cur_off = 0usize
+    }
+
+    // A chunk above 64 KB goes if the round used less than a quarter of it. A round that filled it
+    // comes before each time that happens, so it is never more work than to free it every round.
+    @cold
+    fn trim(inout self) {
+        if self.old_chunks.len() == 0usize {
+            self.free_current()
+            return
+        }
+        self.free_old()
+        self.old_chunks.clear()
+    }
+
+    fn free_current(inout self) {
+        __mem_dealloc_raw(self.cur_ptr, self.cur_cap, self.cur_align)
+        self.cur_ptr = Ptr[u8].null()
+        self.cur_off = 0usize
+        self.cur_cap = 0usize
+    }
+
+    fn free_old(self) {
+        var i: usize = 0usize
+        while i < self.old_chunks.len() {
+            let c = self.old_chunks[i]
+            __mem_dealloc_raw(c.ptr, c.cap, c.align)
+            i += 1usize
+        }
     }
 
     pub fn alloc[T](inout self, move val: T) -> RegionBox[T] {
@@ -175,17 +216,9 @@ impl Region {
 impl Drop for Region {
     fn drop(inout self) {
         if self.cur_cap > 0usize {
-            __mem_dealloc_raw(self.cur_ptr, self.cur_cap, self.cur_align)
-            self.cur_ptr = Ptr[u8].null()
-            self.cur_off = 0usize
-            self.cur_cap = 0usize
+            self.free_current()
         }
-        var i: usize = 0usize
-        while i < self.old_chunks.len() {
-            let c = self.old_chunks[i]
-            __mem_dealloc_raw(c.ptr, c.cap, c.align)
-            i += 1usize
-        }
+        self.free_old()
     }
 }
 

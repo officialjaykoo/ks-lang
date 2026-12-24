@@ -171,6 +171,8 @@ pub(super) struct MonoContext<'a> {
     /// See `HirModule::requires`.
     pub(super) requires: HashMap<usize, Vec<HirRequires>>,
     pub(super) noinline_fns: HashSet<usize>,
+    /// See `HirModule::region_fns`.
+    pub(super) region_fns: Option<(usize, usize)>,
     /// See `HirModule::checked`.
     pub(super) checked: HashSet<(Option<usize>, Span)>,
     /// The arguments with `checked` in front: the callee, which parameter, the module, the mark.
@@ -332,6 +334,7 @@ impl<'a> MonoContext<'a> {
             bit_ops: HashMap::new(),
             requires: HashMap::new(),
             noinline_fns: HashSet::new(),
+            region_fns: None,
             checked: HashSet::new(),
             marked_args: Vec::new(),
             std_noinline: HashSet::new(),

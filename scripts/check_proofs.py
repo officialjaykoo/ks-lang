@@ -647,6 +647,8 @@ def loan_program(job):
 def loans(ksc, count, first):
     d = tempfile.mkdtemp(prefix='ks-loans-')
     flags = oracle(d)
+    # Memory that a region keeps for the next round never faults.
+    os.environ['KSC_NO_REGION_REUSE'] = '1'
     holes = good = 0
     codes = collections.Counter()
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:

@@ -1434,18 +1434,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .lang_struct(LangItem::Region, Vec::new(), span)?;
         let reg_ty = Ty::Struct(reg_sid);
         let tk = self.mono.lang_target(LangItem::Region);
-        let (new_fid, _) = self
-            .mono
-            .instantiate_inherent_method(
-                PRELUDE_MOD,
-                &tk,
-                &reg_ty,
-                Vec::new(),
-                "__new",
-                Vec::new(),
-                span,
-            )?
-            .ok_or_else(|| err("missing internal `Region.__new`", span))?;
+        let mut internal = |name: &str| {
+            self.mono
+                .instantiate_inherent_method(PRELUDE_MOD, &tk, &reg_ty, Vec::new(), name, Vec::new(), span)?
+                .map(|(id, _)| id)
+                .ok_or_else(|| err(format!("missing internal `Region.{name}`"), span))
+        };
+        let (new_fid, reset_fid) = (internal("__new")?, internal("__reset")?);
+        self.mono.region_fns = Some((new_fid, reset_fid));
 
         self.region_depth += 1;
         self.opens_region = true;

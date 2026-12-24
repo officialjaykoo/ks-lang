@@ -487,6 +487,7 @@ fn check_modules_inner(
         reference_checks,
         multiversion_fns: mono.multiversion_fns,
         len_fns: mono.len_fns,
+        region_fns: mono.region_fns,
         noinline_fns: mono.noinline_fns,
         checked: mono.checked,
         requires: mono.requires,

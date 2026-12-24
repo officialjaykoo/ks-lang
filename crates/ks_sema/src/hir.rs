@@ -355,6 +355,8 @@ pub struct HirModule {
     pub len_effects: HashMap<usize, LenEffect>,
     /// The methods of `u64` in std that are an operator.
     pub bit_ops: HashMap<usize, BinOp>,
+    /// `Region.__new` and `Region.__reset`, if the program opens a region.
+    pub region_fns: Option<(usize, usize)>,
     /// Functions that std keeps out of line.
     pub noinline_fns: HashSet<usize>,
     /// The indices, bounds of ranges and arguments with `checked` in front: the module as in `HirFn::mod_idx`,

@@ -3,7 +3,7 @@
 //! Hosts the bounds checks that are not needed (`bounds`), from what is known about indices and
 //! lengths (`facts`, `lengths`) and in copies of loop nests (`versioning`), the list of the others (`unproven`),
 //! memory facts for optimizations (`alias`), array accesses of `@soa` elements (`soa`), constant
-//! captures of `par for` (`par`), direct state-machine jump threading (`state_machine`), and serves as the
+//! captures of `par for` (`par`), the memory of regions in loops (`regions`), direct state-machine jump threading (`state_machine`), and serves as the
 //! extension point for future CFG/copy/async passes.
 
 pub mod alias;
@@ -12,6 +12,7 @@ pub mod cfg;
 pub mod facts;
 pub mod lengths;
 pub mod par;
+pub mod regions;
 pub mod soa;
 pub mod state_machine;
 pub mod switches;
