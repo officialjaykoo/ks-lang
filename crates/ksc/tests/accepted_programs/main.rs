@@ -7,6 +7,7 @@ mod borrows;
 mod closures;
 mod effects;
 mod generics;
+mod input_output;
 mod lent_elements;
 mod messages;
 mod parallel;

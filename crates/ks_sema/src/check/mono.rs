@@ -1816,8 +1816,10 @@ fn runtime_extern_sig(name: &str) -> Option<RuntimeExternSig> {
         "malloc" => Fixed { params: &[I64], ret: Ptr, desc: "malloc(usize) -> *u8" },
         "realloc" => Fixed { params: &[Ptr, I64], ret: Ptr, desc: "realloc(*u8, usize) -> *u8" },
         "free" => Fixed { params: &[Ptr], ret: Void, desc: "free(*u8) -> ()" },
+        #[cfg(windows)]
+        "_read" => Fixed { params: &[I32, Ptr, I32], ret: I32, desc: "_read(i32, *u8, u32) -> i32" },
         #[cfg(not(windows))]
-        "getchar" => Fixed { params: &[], ret: I32, desc: "getchar() -> i32" },
+        "read" => Fixed { params: &[I32, Ptr, I64], ret: I64, desc: "read(i32, *u8, usize) -> isize" },
         #[cfg(windows)]
         "_write" => Fixed { params: &[I32, Ptr, I32], ret: I32, desc: "_write(i32, *u8, i32) -> i32" },
         #[cfg(not(windows))]

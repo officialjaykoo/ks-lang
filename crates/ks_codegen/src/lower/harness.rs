@@ -60,7 +60,7 @@ pub(super) fn emit_entry_point<'ctx>(
         );
         let entry = ctx.append_basic_block(c_main, "entry");
         builder.position_at_end(entry);
-        emit_windows_binary_stdout(ctx, module, builder)?;
+        emit_windows_binary_streams(ctx, module, builder)?;
         emit_init_hash_seed(ctx, module, builder, g_hash_seed)?;
 
         let argc = c_main.get_nth_param(0).unwrap();
@@ -114,7 +114,7 @@ pub(super) fn emit_entry_point<'ctx>(
         );
         let entry = ctx.append_basic_block(c_main, "entry");
         builder.position_at_end(entry);
-        emit_windows_binary_stdout(ctx, module, builder)?;
+        emit_windows_binary_streams(ctx, module, builder)?;
         emit_init_hash_seed(ctx, module, builder, g_hash_seed)?;
 
         let argc = c_main.get_nth_param(0).unwrap();
@@ -207,7 +207,7 @@ fn emit_init_hash_seed<'ctx>(
     Ok(())
 }
 
-fn emit_windows_binary_stdout<'ctx>(
+fn emit_windows_binary_streams<'ctx>(
     ctx: &'ctx Context,
     module: &Module<'ctx>,
     builder: &Builder<'ctx>,
@@ -215,22 +215,16 @@ fn emit_windows_binary_stdout<'ctx>(
     #[cfg(windows)]
     {
         let i32_t = ctx.i32_type();
-        // Put stdout (fd 1) in binary mode (_O_BINARY = 0x8000) so `\n` is not translated to `\r\n`.
+        // Put stdin and stdout in binary mode (_O_BINARY = 0x8000): their bytes stay as they are.
         let setmode = module.add_function(
             "_setmode",
             i32_t.fn_type(&[i32_t.into(), i32_t.into()], false),
             None,
         );
-        builder
-            .build_call(
-                setmode,
-                &[
-                    i32_t.const_int(1, false).into(),
-                    i32_t.const_int(0x8000, false).into(),
-                ],
-                "",
-            )
-            .map_err(b_err)?;
+        for file in [0, 1] {
+            let args = [i32_t.const_int(file, false).into(), i32_t.const_int(0x8000, false).into()];
+            builder.build_call(setmode, &args, "").map_err(b_err)?;
+        }
     }
     #[cfg(not(windows))]
     {

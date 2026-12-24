@@ -266,14 +266,25 @@ pub trait Io {
     fn println(self, s: Str)
     fn eprint(self, s: Str)
     fn eprintln(self, s: Str)
-    /// Writes out what `print` and `println` have kept back. If the output is a file or a pipe, that
+    /// Writes out what `print`, `println` and `write_bytes` have kept back. If the output is a file or a pipe, that
     /// may be everything since the start; it is written at the end of the program at the latest.
     fn flush(self)
     fn write_file(self, path: Str, content: Str) -> Result[(), IoError]
     fn write_file_bytes(self, path: Str, data: Slice[u8]) -> Result[(), IoError]
     fn read_file(self, path: Str) -> Result[String, IoError]
     fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError]
+    /// The next line of the standard input, without its end (`\n` or `\r\n`), or `None` at the end of
+    /// the input. A line that is not UTF-8 is `Err(InvalidUtf8)`, and the next call goes on after it.
     fn read_line(self) -> Result[Option[String], IoError]
+    /// `read_line` into `line`, whose memory is used again. `false` at the end of the input. `line` is
+    /// empty after `false` and after an error.
+    fn read_line_into(self, inout line: String) -> Result[bool, IoError]
+    /// The same for a line of any bytes.
+    fn read_line_bytes_into(self, inout line: Bytes) -> Result[bool, IoError]
+    /// All that is left of the standard input. If it is not UTF-8, it is lost: use `read_all_bytes`.
+    fn read_all(self) -> Result[String, IoError]
+    fn read_all_bytes(self) -> Result[Bytes, IoError]
+    /// Writes to the same buffer as `print` and `println`.
     fn write_bytes(self, data: Slice[u8])
     fn args(self) -> List[String]
 
@@ -349,6 +360,14 @@ fn __collect_args() -> List[String] {
     out
 }
 
+fn __io_line_into(inout line: List[u8]) -> Result[bool, IoError] {
+    let found = __io_read_line(&line)
+    if found.is_err() {
+        line.clear()
+    }
+    found
+}
+
 extern "C" fn fflush(file: *u8) -> i32
 
 pub type BlockingIo {
@@ -385,7 +404,8 @@ impl Io for BlockingIo {
     }
 
     fn write_bytes(self, data: Slice[u8]) {
-        __io_write_bytes(__slice_ptr[u8](data), data.len())
+        // `print` writes by length, and does not look at the bytes.
+        __io_print(__str_from_raw(__slice_raw_ptr[u8](data), data.len()))
     }
 
     fn write_file(self, path: Str, content: Str) -> Result[(), IoError] {
@@ -397,10 +417,29 @@ impl Io for BlockingIo {
     }
 
     fn read_line(self) -> Result[Option[String], IoError] {
-        match __io_read_line()? {
-            Some(buf) => Ok(Some(__io_string(move buf)?)),
-            None => Ok(None),
+        var line = List[u8].new()
+        if __io_read_line(&line)? { Ok(Some(__io_string(move line)?)) } else { Ok(None) }
+    }
+
+    fn read_line_into(self, inout line: String) -> Result[bool, IoError] {
+        let found = __io_line_into(&line.buf)?
+        if !__is_utf8_valid(line.buf.ptr.addr(), line.buf.len) {
+            line.clear()
+            return Err(IoError.InvalidUtf8)
         }
+        Ok(found)
+    }
+
+    fn read_line_bytes_into(self, inout line: Bytes) -> Result[bool, IoError] {
+        __io_line_into(&line.data)
+    }
+
+    fn read_all(self) -> Result[String, IoError] {
+        __io_string(__io_read_all()?)
+    }
+
+    fn read_all_bytes(self) -> Result[Bytes, IoError] {
+        Ok(Bytes(data: __io_read_all()?))
     }
 
     fn args(self) -> List[String] {

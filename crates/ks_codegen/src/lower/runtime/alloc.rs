@@ -13,6 +13,9 @@ use super::super::alias_facts;
 use super::super::stop::StopFn;
 use super::{b_err, Lowerer};
 
+/// The size of the buffer of the standard input: 128 bytes of state, and `__io_stdin_size` in `std/io.ks`.
+const STDIN_BUF: u32 = 128 + 65536;
+
 /// Swappable allocator hooks emitted into the LLVM module.
 /// Stage 3 can swap the underlying calls (e.g. mimalloc) in this single place.
 pub(in crate::lower) struct AllocFns<'ctx> {
@@ -1233,7 +1236,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(Some(val))
             }
-            Builtin::IoWriteBytes | Builtin::IoWriteStderrBytes => {
+            Builtin::IoWriteStderrBytes => {
                 let addr = self.eval_builtin_val(args, 0)?.into_int_value();
                 let total_len = self.eval_builtin_val(args, 1)?.into_int_value();
                 let base_ptr = self
@@ -1241,12 +1244,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .build_int_to_ptr(addr, ptr_t, "wb.p")
                     .map_err(b_err)?;
                 let i32_t = self.ctx.i32_type();
-                let fd_num = if matches!(builtin, Builtin::IoWriteStderrBytes) {
-                    2
-                } else {
-                    1
-                };
-                let fd1 = i32_t.const_int(fd_num, false);
+                let stderr = i32_t.const_int(2, false);
                 let fn_val = self.current_fn();
                 let entry_bb = self.builder.get_insert_block().unwrap();
                 let loop_bb = self.ctx.append_basic_block(fn_val, "wb.loop");
@@ -1292,7 +1290,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .builder
                         .build_call(
                             self.os_write,
-                            &[fd1.into(), cur_ptr.into(), chunk_i32.into()],
+                            &[stderr.into(), cur_ptr.into(), chunk_i32.into()],
                             "wb.w",
                         )
                         .map_err(b_err)?
@@ -1309,7 +1307,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .builder
                     .build_call(
                         self.os_write,
-                        &[fd1.into(), cur_ptr.into(), chunk.into()],
+                        &[stderr.into(), cur_ptr.into(), chunk.into()],
                         "wb.w",
                     )
                     .map_err(b_err)?
@@ -1341,6 +1339,19 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                 self.builder.position_at_end(done_bb);
                 Ok(None)
+            }
+            Builtin::IoStdinBuf => {
+                let name = "__ks_stdin";
+                let buf = self.module.get_global(name).unwrap_or_else(|| {
+                    let ty = self.ctx.i8_type().array_type(STDIN_BUF);
+                    let g = self.module.add_global(ty, None, name);
+                    g.set_linkage(Linkage::Private);
+                    g.set_alignment(64);
+                    g.set_initializer(&ty.const_zero());
+                    g
+                });
+                let addr = self.builder.build_ptr_to_int(buf.as_pointer_value(), i64_t, "stdin.a").map_err(b_err)?;
+                Ok(Some(addr.into()))
             }
             Builtin::HashSeed => {
                 let seed = self

@@ -261,6 +261,102 @@ fn __is_ascii_ws(b: u8) -> bool {
     b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
 }
 
+/// The decimal number at `from`, and the index after its last digit. `None` without a digit, or if
+/// it does not fit.
+fn __scan_u64(p: *u8, from: usize, n: usize) -> Option[(u64, usize)] {
+    var i = from
+    while i < n && __ptr_read[u8](p, i) == 48u8 {
+        i += 1usize
+    }
+    // 19 digits always fit.
+    let safe = if i < n && n - i > 19usize { i + 19usize } else { n }
+    var value = 0u64
+    while i < safe {
+        let digit = __ptr_read[u8](p, i).wrapping_sub(48u8)
+        if digit > 9u8 {
+            break
+        }
+        value = value * 10u64 + digit.to_u64()
+        i += 1usize
+    }
+    if i == safe && i < n {
+        let digit = __ptr_read[u8](p, i).wrapping_sub(48u8)
+        if digit <= 9u8 {
+            if value > 1844674407370955161u64 || (value == 1844674407370955161u64 && digit > 5u8) {
+                return None
+            }
+            value = value * 10u64 + digit.to_u64()
+            i += 1usize
+            if i < n && __ptr_read[u8](p, i).wrapping_sub(48u8) <= 9u8 {
+                return None
+            }
+        }
+    }
+    if i == from { None } else { Some((value, i)) }
+}
+
+/// `__scan_u64` after an optional sign.
+fn __scan_i64(p: *u8, from: usize, n: usize) -> Option[(i64, usize)] {
+    let sign = if from < n { __ptr_read[u8](p, from) } else { 0u8 }
+    let is_negative = sign == 45u8
+    let (value, end) = __scan_u64(p, if is_negative || sign == 43u8 { from + 1usize } else { from }, n)?
+    if is_negative {
+        if value <= 9223372036854775808u64 { Some((0u64.wrapping_sub(value).wrapping_to_i64(), end)) } else { None }
+    } else if value <= 9223372036854775807u64 {
+        Some((value.wrapping_to_i64(), end))
+    } else {
+        None
+    }
+}
+
+fn __skip_plus(p: *u8, at: usize, n: usize) -> usize {
+    if at < n && __ptr_read[u8](p, at) == 43u8 { at + 1usize } else { at }
+}
+
+fn __skip_ascii_ws(p: *u8, from: usize, n: usize) -> usize {
+    var i = from
+    while i < n && __is_ascii_ws(__ptr_read[u8](p, i)) {
+        i += 1usize
+    }
+    i
+}
+
+/// The number of all of `s`, with spaces around it or not, or one of the numbers in it.
+impl i64 {
+    pub fn try_parse(s: Slice[u8]) -> Option[i64] {
+        let (p, n) = (__slice_raw_ptr[u8](s), s.len())
+        let (value, end) = __scan_i64(p, __skip_ascii_ws(p, 0usize, n), n)?
+        if __skip_ascii_ws(p, end, n) == n { Some(value) } else { None }
+    }
+
+    /// Skips spaces and line ends from `at` on, reads a number, and moves `at` behind it. `None` if
+    /// there is none that fits: `at` is then where one was expected, or `s.len()` at the end.
+    pub fn try_next(s: Slice[u8], inout at: usize) -> Option[i64] {
+        let (p, n) = (__slice_raw_ptr[u8](s), s.len())
+        at = __skip_ascii_ws(p, at, n)
+        let (value, end) = __scan_i64(p, at, n)?
+        at = end
+        Some(value)
+    }
+}
+
+impl usize {
+    pub fn try_parse(s: Slice[u8]) -> Option[usize] {
+        let (p, n) = (__slice_raw_ptr[u8](s), s.len())
+        let (value, end) = __scan_u64(p, __skip_plus(p, __skip_ascii_ws(p, 0usize, n), n), n)?
+        if __skip_ascii_ws(p, end, n) == n { Some(value.to_usize()) } else { None }
+    }
+
+    /// See `i64.try_next`.
+    pub fn try_next(s: Slice[u8], inout at: usize) -> Option[usize] {
+        let (p, n) = (__slice_raw_ptr[u8](s), s.len())
+        at = __skip_ascii_ws(p, at, n)
+        let (value, end) = __scan_u64(p, __skip_plus(p, at, n), n)?
+        at = end
+        Some(value.to_usize())
+    }
+}
+
 impl Str {
     pub fn try_from_utf8(s: Slice[u8]) -> Result[Str, Utf8Error] {
         let p = __slice_ptr[u8](s)
@@ -297,82 +393,11 @@ impl Str {
     }
 
     pub fn try_parse_i64(self) -> Option[i64] {
-        let s = self.trim()
-        let len = __str_len(s)
-        if len == 0usize {
-            return None
-        }
-        let ptr = __str_ptr(s)
-        var i: usize = 0usize
-        var neg = false
-        let first = __mem_read[u8](ptr, 0usize)
-        if first == 45u8 {
-            neg = true
-            i = 1usize
-        } else if first == 43u8 {
-            i = 1usize
-        }
-        if i >= len {
-            return None
-        }
-        var acc: u64 = 0u64
-        while i < len {
-            let b = __mem_read[u8](ptr, i)
-            if b < 48u8 || b > 57u8 {
-                return None
-            }
-            let d = (b - 48u8).to_u64()
-            if acc > 922337203685477580u64 {
-                return None
-            }
-            acc = acc * 10u64 + d
-            if !neg && acc > 9223372036854775807u64 {
-                return None
-            }
-            if neg && acc > 9223372036854775808u64 {
-                return None
-            }
-            i += 1usize
-        }
-        if neg {
-            if acc == 9223372036854775808u64 {
-                Some(-9223372036854775807 - 1)
-            } else {
-                Some(-acc.wrapping_to_i64())
-            }
-        } else {
-            Some(acc.wrapping_to_i64())
-        }
+        i64.try_parse(self.as_bytes())
     }
 
     pub fn try_parse_usize(self) -> Option[usize] {
-        let s = self.trim()
-        let len = __str_len(s)
-        if len == 0usize {
-            return None
-        }
-        let ptr = __str_ptr(s)
-        var i: usize = 0usize
-        if __mem_read[u8](ptr, 0usize) == 43u8 {
-            i = 1usize
-            if i >= len {
-                return None
-            }
-        }
-        var acc: usize = 0usize
-        while i < len {
-            let b = __mem_read[u8](ptr, i)
-            if b < 48u8 || b > 57u8 {
-                return None
-            }
-            let d = (b - 48u8).to_usize()
-            if acc > 1844674407370955161usize || (acc == 1844674407370955161usize && d > 5usize) {
-                return None
-            }
-            acc = acc * 10usize + d
-            i += 1usize
-        }
-        Some(acc)
+        usize.try_parse(self.as_bytes())
     }
 
     pub fn count_chars(self) -> usize {

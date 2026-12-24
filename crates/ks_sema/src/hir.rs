@@ -942,7 +942,7 @@ pub enum Builtin {
     SimdCompressStoreRightU32x8,
     SimdCompressStoreRightI32x8,
     MemReadU64Unaligned,
-    IoWriteBytes,
+    IoStdinBuf,
     IoWriteStderrBytes,
     // Seeded foldhash intrinsics (Stage 2)
     HashSeed,

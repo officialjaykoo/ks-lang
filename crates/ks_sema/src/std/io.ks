@@ -61,23 +61,127 @@ fn __io_write_file(path: Str, data: Slice[u8]) -> Result[(), IoError] {
     result
 }
 
-/// Up to the next line feed, which is left out, or the end of the input. `None` if the input was
-/// at its end already.
-fn __io_read_line() -> Result[Option[List[u8]], IoError] {
-    var buf = List[u8].with_capacity(128usize)
-    let file = __io_lock_stdin()
-    var c = __io_next_byte(file)
-    while c >= 0i32 && c != 10i32 {
-        buf.push(c.wrapping_to_u8())
-        c = __io_next_byte(file)
+// --- Standard input ---
+// One buffer for the whole program, in memory that is there from the start: `pos` and `len` (the
+// bytes from `pos` to `len` are not read yet), a lock at byte 64, and the bytes at 128. It is not the
+// `stdin` of C, whose buffer cannot be searched, and whose `fread` waits until all of it is full.
+
+/// Must be what `__io_stdin_buf` gives in the compiler.
+fn __io_stdin_size() -> usize { 65536usize }
+
+fn __io_stdin_lock() -> *usize {
+    let input = __io_stdin_buf()
+    __mutex_lock(input + 64usize)
+    Ptr[usize].from_addr(input)
+}
+
+fn __io_stdin_unlock(input: *usize) { __mutex_unlock(input.addr() + 64usize) }
+
+fn __io_stdin_bytes(input: *usize) -> *u8 { __ptr_offset[u8](input.cast[u8](), 128usize) }
+
+/// What is there, at most `room` bytes, or 0 at the end of the input.
+fn __io_stdin_read(to: *u8, room: usize) -> Result[usize, IoError] {
+    // `read` of Windows and of Linux both take at least this much.
+    let most = if room < 0x40000000usize { room } else { 0x40000000usize }
+    loop {
+        let n = __io_read_fd(0i32, to, most)
+        if n >= 0 {
+            return Ok(n.wrapping_to_usize())
+        }
+        // 4 is `EINTR`: a signal came before there was anything to read.
+        if __io_errno() != 4i32 {
+            return Err(__io_error())
+        }
     }
-    let result: Result[Option[List[u8]], IoError] = if c < 0i32 && __io_stdin_failed(file) {
-        Err(__io_error())
-    } else if c < 0i32 && buf.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(move buf))
+}
+
+/// The index of the first `b` from `from` on, or `len` if there is none.
+fn __io_find_byte(p: *u8, from: usize, len: usize, b: u8) -> usize {
+    let s = __slice_from_raw[u8](p, len)
+    let wanted = Simd[u8, 32].splat(b)
+    var i = from
+    while i + 32usize <= len {
+        let hits = (Simd[u8, 32].load(s, i) == wanted).to_bitmask()
+        if hits != 0u64 {
+            return i + hits.trailing_zeros().to_usize()
+        }
+        i += 32usize
     }
-    __io_unlock_stdin(file)
-    result
+    while i < len && __ptr_read[u8](p, i) != b {
+        i += 1usize
+    }
+    i
+}
+
+/// Puts the next line in `line`, without its end, which is a line feed or a carriage return and a
+/// line feed. `false` if the input was at its end already.
+fn __io_read_line(inout line: List[u8]) -> Result[bool, IoError] {
+    line.clear()
+    let input = __io_stdin_lock()
+    let bytes = __io_stdin_bytes(input)
+    var pos = __ptr_read[usize](input, 0usize)
+    var len = __ptr_read[usize](input, 1usize)
+    var found: Result[bool, IoError] = Ok(true)
+    loop {
+        if pos == len {
+            pos = 0usize
+            len = 0usize
+            match __io_stdin_read(bytes, __io_stdin_size()) {
+                Ok(n) => { len = n }
+                Err(e) => { found = Err(e) }
+            }
+            if len == 0usize {
+                if found.is_ok() {
+                    found = Ok(line.len > 0usize)
+                }
+                break
+            }
+        }
+        let end = __io_find_byte(bytes, pos, len, 10u8)
+        line.extend_from_slice(__slice_from_raw[u8](__ptr_offset[u8](bytes, pos), end - pos))
+        if end < len {
+            pos = end + 1usize
+            if line.len > 0usize && __ptr_read[u8](line.ptr, line.len - 1usize) == 13u8 {
+                line.len -= 1usize
+            }
+            break
+        }
+        pos = len
+    }
+    __ptr_write[usize](input, 0usize, pos)
+    __ptr_write[usize](input, 1usize, len)
+    __io_stdin_unlock(input)
+    found
+}
+
+/// Everything that is not read yet.
+fn __io_read_all() -> Result[List[u8], IoError] {
+    let input = __io_stdin_lock()
+    let bytes = __io_stdin_bytes(input)
+    let pos = __ptr_read[usize](input, 0usize)
+    let there = __ptr_read[usize](input, 1usize) - pos
+    __ptr_write[usize](input, 0usize, 0usize)
+    __ptr_write[usize](input, 1usize, 0usize)
+    // One byte more shows the end of a file.
+    var out = List[u8].with_capacity(there + __io_stdin_left() + 1usize)
+    out.extend_from_slice(__slice_from_raw[u8](__ptr_offset[u8](bytes, pos), there))
+    var failed: Option[IoError] = None
+    loop {
+        if out.len == out.cap {
+            out.reserve(if out.cap < __io_stdin_size() { __io_stdin_size() } else { out.cap })
+        }
+        match __io_stdin_read(__ptr_offset[u8](out.ptr, out.len), out.cap - out.len) {
+            Ok(0usize) => { break }
+            Ok(n) => { out.len += n }
+            Err(e) => {
+                failed = Some(e)
+                break
+            }
+        }
+    }
+    __io_stdin_unlock(input)
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(move out),
+    }
 }

@@ -3,7 +3,8 @@
 extern "C" fn __errno_location() -> *i32
 extern "C" fn fseeko(file: *u8, by: i64, from: i32) -> i32
 extern "C" fn ftello(file: *u8) -> i64
-extern "C" fn getchar() -> i32
+extern "C" fn read(file: i32, to: *u8, room: usize) -> i64
+extern "C" fn lseek(file: i32, by: i64, from: i32) -> i64
 
 fn __io_errno() -> i32 { unsafe { __errno_location().read() } }
 
@@ -16,16 +17,15 @@ fn __io_file_size(file: *u8) -> i64 {
     if unsafe { fseeko(file, 0, 0i32) } == 0i32 { size } else { 0 }
 }
 
-/// `stdin` is a variable of the C library here, which this file cannot name. `getchar` takes the
-/// lock itself, and only if there are other threads. The null pointer stands for the stream.
-fn __io_lock_stdin() -> *u8 {
-    unsafe { __errno_location().write(0i32) }
-    Ptr[u8].null()
+fn __io_read_fd(file: i32, to: *u8, room: usize) -> i64 { unsafe { read(file, to, room) } }
+
+/// How many bytes a file as standard input has left. 0 if it is no file: `lseek` fails for a pipe.
+fn __io_stdin_left() -> usize {
+    let at = unsafe { lseek(0i32, 0, 1i32) }
+    if at < 0 {
+        return 0usize
+    }
+    let size = unsafe { lseek(0i32, 0, 2i32) }
+    let _ = unsafe { lseek(0i32, at, 0i32) }
+    if at < size && size < 0x10000000000 { (size - at).wrapping_to_usize() } else { 0usize }
 }
-
-fn __io_unlock_stdin(file: *u8) {}
-
-fn __io_next_byte(file: *u8) -> i32 { unsafe { getchar() } }
-
-/// `getchar` sets `errno` if it fails, and not at the end.
-fn __io_stdin_failed(file: *u8) -> bool { __io_errno() != 0i32 }

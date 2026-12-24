@@ -3,10 +3,9 @@
 extern "C" fn _errno() -> *i32
 extern "C" fn _fseeki64(file: *u8, by: i64, from: i32) -> i32
 extern "C" fn _ftelli64(file: *u8) -> i64
-extern "C" fn __acrt_iob_func(index: u32) -> *u8
-extern "C" fn _lock_file(file: *u8)
-extern "C" fn _unlock_file(file: *u8)
-extern "C" fn _fgetc_nolock(file: *u8) -> i32
+extern "C" fn _read(file: i32, to: *u8, room: u32) -> i32
+extern "C" fn _filelengthi64(file: i32) -> i64
+extern "C" fn _telli64(file: i32) -> i64
 
 fn __io_errno() -> i32 { unsafe { _errno().read() } }
 
@@ -19,15 +18,11 @@ fn __io_file_size(file: *u8) -> i64 {
     if unsafe { _fseeki64(file, 0, 0i32) } == 0i32 { size } else { 0 }
 }
 
-/// One lock for a whole line: a lock for each byte takes longer than the byte.
-fn __io_lock_stdin() -> *u8 {
-    let file = unsafe { __acrt_iob_func(0u32) }
-    unsafe { _lock_file(file) }
-    file
+fn __io_read_fd(file: i32, to: *u8, room: usize) -> i64 { unsafe { _read(file, to, room.wrapping_to_u32()) }.to_i64() }
+
+/// How many bytes a file as standard input has left. 0 if it is no file: a pipe has no size.
+fn __io_stdin_left() -> usize {
+    let size = unsafe { _filelengthi64(0i32) }
+    let at = if size > 0 { unsafe { _telli64(0i32) } } else { -1 }
+    if at >= 0 && at < size && size < 0x10000000000 { (size - at).wrapping_to_usize() } else { 0usize }
 }
-
-fn __io_unlock_stdin(file: *u8) { unsafe { _unlock_file(file) } }
-
-fn __io_next_byte(file: *u8) -> i32 { unsafe { _fgetc_nolock(file) } }
-
-fn __io_stdin_failed(file: *u8) -> bool { unsafe { ferror(file) } != 0i32 }

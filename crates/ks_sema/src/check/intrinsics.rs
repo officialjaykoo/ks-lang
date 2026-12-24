@@ -122,7 +122,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__simd_compress_store_right_u32x8"
             | "__simd_compress_store_right_i32x8"
             | "__mem_read_u64_unaligned"
-            | "__io_write_bytes"
+            | "__io_stdin_buf"
             | "__io_write_stderr_bytes"
             | "__hash_seed"
             | "__folded_mul_u64"
@@ -913,11 +913,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
                 Ty::U64,
             ),
-            "__io_write_bytes" => (
-                HirCallee::Builtin(Builtin::IoWriteBytes),
-                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
+            "__io_stdin_buf" => (HirCallee::Builtin(Builtin::IoStdinBuf), vec![], Ty::Usize),
             "__io_write_stderr_bytes" => (
                 HirCallee::Builtin(Builtin::IoWriteStderrBytes),
                 vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
