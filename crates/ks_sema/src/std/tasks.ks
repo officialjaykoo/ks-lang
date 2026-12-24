@@ -41,6 +41,7 @@
 //      deadline up to which a worker sleeps at most (std/time.ks)
 // 496  1 as soon as a stream has a limit for how long it waits (std/iocp.ks); 504 and 512 are its calls
 // 520  what `par_set_threads` set             528  what the system or `KS_THREADS` says
+// 536  what alarms need of the system, or 1 if it has none (__port_alarm); 544 and 552 belong to it
 // 576  how many jobs are in the deques        640  how many workers have no work
 // 704  how many places for workers are in use
 // 1024 the address of the worker at each of 128 places               2048  1 for each that a thread is
@@ -48,7 +49,7 @@
 // A worker:
 //   0  how many tasks were taken out of its queue        64  how many were put in
 // 128  the task that runs next, if something woke it       136  how often in a row that happened
-// 144  random numbers    152  a counter of runs
+// 144  random numbers    152  a counter of runs     160  its place     168 and 176  its alarm (__port_alarm)
 // 192  free blocks of each class: the first, and how many
 // 512  its queue
 // 2560 its jobs: how many were taken by others                       2624  how many were put in
@@ -655,7 +656,6 @@ fn __worker_find(s: usize, w: usize, done: usize) -> usize {
     }
     let _ = __atomic_fetch_add[u32](s + 640usize, 1u32, 0i32)
     var looks = false
-    var kept_time = false
     loop {
         if t == 0usize && __atomic_load[u32](s + 8usize, 0i32) != 0u32 {
             if !looks && 2u32 * __atomic_load[u32](s + 64usize, 0i32) < __word(s + 48usize).wrapping_to_u32() {
@@ -667,6 +667,14 @@ fn __worker_find(s: usize, w: usize, done: usize) -> usize {
                     t = __worker_steal(s, w, round == 7u32)
                     if t != 0usize || __worker_called(s, done) {
                         break
+                    }
+                    if round & 1u32 == 1u32 {
+                        // An answer from the network often comes by now.
+                        __sched_look(s)
+                        t = __worker_next(s, w)
+                        if t != 0usize {
+                            break
+                        }
                     }
                     __channel_pause(round)
                 }
@@ -698,8 +706,10 @@ fn __worker_find(s: usize, w: usize, done: usize) -> usize {
         if __atomic_load[usize](w + 128usize, 0i32) == 0usize && !__sched_has_work(s) && !__worker_called(s, done) {
             let deadline = __atomic_load[usize](s + 480usize, 4i32)
             if millis != !0u32 && __keep_deadline(s, deadline) {
-                kept_time = true
-                woken = __sched_events(s, millis, done)
+                // The system is some milliseconds late with `millis`, but not with an alarm. Any of the
+                // workers may get that.
+                let is_over = __port_alarm(s, w, deadline)
+                woken = __sched_events(s, if is_over { 0u32 } else { millis }, done)
                 let _ = __atomic_cmpxchg[usize](s + 488usize, deadline, !0usize, 4i32, 0i32)
             } else {
                 woken = __sched_events(s, !0u32, done)
@@ -721,7 +731,8 @@ fn __worker_find(s: usize, w: usize, done: usize) -> usize {
         t = __worker_next(s, w)
     }
     let _ = __atomic_fetch_sub[u32](s + 640usize, 1u32, 0i32)
-    if kept_time && __atomic_load[usize](s + 480usize, 4i32) != !0usize {
+    let deadline = __atomic_load[usize](s + 480usize, 4i32)
+    if deadline < __atomic_load[usize](s + 488usize, 4i32) {
         // Another one has to wait for the next deadline now.
         __sched_notify(s)
     }
@@ -774,6 +785,9 @@ fn __sched_events(s: usize, millis: u32, done: usize) -> usize {
             woken += 1usize
         } else if key == 2usize {
             woken += 256usize
+        } else if key == 4usize {
+            // The alarm of a worker that may still sleep. Whoever sleeps next waits for the next deadline.
+            __atomic_store[usize](s + 488usize, !0usize, 4i32)
         } else {
             __pass_on(s, __word(e + 8usize), done)
         }

@@ -129,4 +129,7 @@ fn __port_wait(port: usize, entries: usize, max: usize, millis: u32) -> usize {
     1usize
 }
 
+/// Not needed: `sem_timedwait` is exact.
+fn __port_alarm(s: usize, w: usize, when: usize) -> bool { false }
+
 fn __port_finish(event: usize) -> usize { 0usize }

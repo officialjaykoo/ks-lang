@@ -56,7 +56,7 @@ fn __timer_node(s: usize, i: usize) -> usize {
 
 fn __timer_set(s: usize, i: usize, node: usize) {
     __set_word(__word(s + 456usize) + i * 8usize, node)
-    __set_word(node + 16usize, i + 1usize)
+    __atomic_store[usize](node + 16usize, i + 1usize, 0i32)
 }
 
 // Moves the node that belongs at `at` up or down to where the order holds.
@@ -124,8 +124,14 @@ fn __timer_add(s: usize, node: usize) {
 }
 
 /// Does nothing if the time has come already.
-@noinline
 fn __timer_remove(s: usize, node: usize) {
+    if __atomic_load[usize](node + 16usize, 1i32) != 0usize {
+        __timer_remove_early(s, node)
+    }
+}
+
+@noinline
+fn __timer_remove_early(s: usize, node: usize) {
     __spin_lock(s + 448usize)
     let at = __word(node + 16usize)
     if at != 0usize {
@@ -140,7 +146,8 @@ fn __timer_take(s: usize, at: usize) {
     let node = __timer_node(s, at)
     let last = __timer_node(s, n)
     __set_word(s + 464usize, n)
-    __set_word(node + 16usize, 0usize)
+    // From here on the node may be gone: its task does not take the lock any more.
+    __atomic_store[usize](node + 16usize, 0usize, 2i32)
     if last != node {
         __timer_settle(s, at, last)
     }
@@ -160,17 +167,23 @@ fn __timers_run(s: usize) -> u32 {
             return if millis > 86400000usize { 86400000u32 } else { millis.wrapping_to_u32() }
         }
         __spin_lock(s + 448usize)
-        var t = 0usize
-        if __word(s + 464usize) != 0usize {
+        // Some at once, so that the workers do not wait for the lock all the time.
+        var due: Array[usize, 32] = Array.filled(0usize)
+        var n = 0usize
+        while n < 32usize && __word(s + 464usize) != 0usize {
             let node = __timer_node(s, 0usize)
-            if __word(node) <= now {
-                t = __word(node + 8usize)
-                __timer_take(s, 0usize)
-                __timer_show_first(s)
+            if __word(node) > now {
+                break
             }
+            due[checked n] = __word(node + 8usize)
+            n += 1usize
+            __timer_take(s, 0usize)
         }
+        __timer_show_first(s)
         __spin_unlock(s + 448usize)
-        __task_wake(t)
+        for i in 0usize..n {
+            __task_wake(due[checked i])
+        }
     }
 }
 

@@ -98,6 +98,15 @@ fn __job_pop(s: usize, w: usize, within: usize) -> __Job {
     job
 }
 
+/// Takes the task `t` out of the deque of worker `w`, which this thread is, if it is the newest job there.
+fn __job_take_back(s: usize, w: usize, t: usize) -> bool {
+    let b = __atomic_load[i64](w + 2624usize, 0i32).wrapping_sub(1i64)
+    if __atomic_load[i64](w + 2560usize, 0i32) > b || __atomic_load[usize](__job_slot(w, b) + 8usize, 0i32) != t {
+        return false
+    }
+    __job_pop(s, w, 0usize).kind != 0usize
+}
+
 /// The oldest job of another worker, if it lies in `within`.
 fn __job_steal(s: usize, from: usize, within: usize) -> __Job {
     let top = __atomic_load[i64](from + 2560usize, 1i32)

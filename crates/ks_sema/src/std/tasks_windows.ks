@@ -12,6 +12,10 @@ extern "C" fn QueryPerformanceCounter(n: *u64) -> i32
 extern "C" fn QueryPerformanceFrequency(n: *u64) -> i32
 extern "C" fn Sleep(millis: u32)
 extern "C" fn GetSystemInfo(info: *u8)
+extern "C" fn GetModuleHandleA(name: *u8) -> *u8
+extern "C" fn GetProcAddress(module: *u8, name: *u8) -> *u8
+extern "C" fn CreateWaitableTimerExW(security: *u8, name: *u8, flags: u32, access: u32) -> *u8
+extern "C" fn SetWaitableTimer(timer: *u8, due: *i64, period: i32, done: *u8, arg: *u8, resume: i32) -> i32
 extern "C" fn GetEnvironmentVariableA(name: *u8, buf: *u8, size: u32) -> u32
 
 fn __at(at: usize) -> *u8 {
@@ -109,6 +113,83 @@ fn __port_wait(port: usize, entries: usize, max: usize, millis: u32) -> usize {
     var n = 0u32
     let got = unsafe { GetQueuedCompletionStatusEx(__at(port), __at(entries), max.wrapping_to_u32(), ptr_of(&n), millis, 0i32) }
     if got == 0i32 { 0usize } else { n.to_usize() }
+}
+
+// An alarm: a timer of high resolution that sends a message with the key 4 to the port. After Go, whose
+// netpoll_windows.go does the same. Without it a wait of 1 ms ends at the next tick of the system, which
+// may be 16 ms away. Each worker has a timer and the packet that ties it to the port.
+
+fn __ntdll(name: Str) -> usize {
+    let module = unsafe { GetModuleHandleA(__str_raw_ptr("ntdll.dll\0")) }
+    if module.is_null() { 0usize } else { unsafe { GetProcAddress(module, __str_raw_ptr(name)) }.addr() }
+}
+
+/// Finds the calls, which older systems do not have.
+@cold
+fn __alarm_calls(s: usize) -> usize {
+    let create = __ntdll("NtCreateWaitCompletionPacket\0")
+    let tie = __ntdll("NtAssociateWaitCompletionPacket\0")
+    let cancel = __ntdll("NtCancelWaitCompletionPacket\0")
+    __atomic_store[usize](s + 544usize, tie, 0i32)
+    __atomic_store[usize](s + 552usize, cancel, 0i32)
+    let found = if create == 0usize || tie == 0usize || cancel == 0usize { 1usize } else { create }
+    __atomic_store[usize](s + 536usize, found, 2i32)
+    found
+}
+
+/// Makes the alarm of worker `w`. If that fails, it has none.
+@cold
+fn __alarm_new(w: usize, create: usize) {
+    __set_word(w + 168usize, 1usize)
+    let timer = unsafe { CreateWaitableTimerExW(__at(0usize), __at(0usize), 2u32, 0x100003u32) }
+    if timer.is_null() {
+        return
+    }
+    var packet = 0usize
+    let _ = __call_c(create, ptr_of(&packet).addr(), 0x10000000usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize)
+    if packet == 0usize {
+        let _ = unsafe { CloseHandle(timer) }
+        return
+    }
+    __set_word(w + 176usize, packet)
+    __set_word(w + 168usize, timer.addr())
+}
+
+/// Lets a message come at `when`, if the system can do that. True if it is that late already.
+fn __port_alarm(s: usize, w: usize, when: usize) -> bool {
+    let now = __clock()
+    if when <= now {
+        return true
+    }
+    // For longer times some milliseconds do not matter, as for the limits of streams.
+    if when - now > 1000000000usize {
+        return false
+    }
+    let known = __atomic_load[usize](s + 536usize, 1i32)
+    let create = if known != 0usize { known } else { __alarm_calls(s) }
+    if create == 1usize {
+        return false
+    }
+    if __word(w + 168usize) == 0usize {
+        __alarm_new(w, create)
+    }
+    let timer = __word(w + 168usize)
+    if timer == 1usize {
+        return false
+    }
+    // The last alarm may still be to come. It fails while another thread is taking its message.
+    let status = __call_c(__atomic_load[usize](s + 552usize, 0i32), __word(w + 176usize), 1usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize)
+    if status != 0i32 && status != -1073741536i32 {
+        return false
+    }
+    var due = 0i64 - ((when - now + 99usize) / 100usize).wrapping_to_i64()
+    if unsafe { SetWaitableTimer(__at(timer), ptr_of(&due), 0i32, __at(0usize), __at(0usize), 0i32) } == 0i32 {
+        return false
+    }
+    var is_over = 0usize
+    let port = __word(s + 24usize)
+    let tied = __call_c(__atomic_load[usize](s + 544usize, 0i32), __word(w + 176usize), port, timer, 4usize, 0usize, 0usize, 0usize, ptr_of(&is_over).addr())
+    tied == 0i32 && is_over != 0usize
 }
 
 // An operation that the system does, in the frame of the task that waits for it:

@@ -43,6 +43,7 @@ members = [
     "float-reduce/rust_best",
     "particles/rust_safe",
     "particles/rust_best",
+    "tasks/rust",
 ]
 
 [profile.release]

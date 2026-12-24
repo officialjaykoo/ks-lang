@@ -107,9 +107,9 @@ fn __wake_all(at: usize) {
 // something waits for it, 2 it is done, 3 it runs and nobody wants the result.
 //
 // 32 the task, if it is one of `std/jobs.ks`. The thread that waits for it may run it, wherever it lies in
-// a deque: 48 is 1 if that thread has begun, and 2 if a worker that took the task has. After a 1 the worker
-// finds a task that needs nothing but its end. 52 is 1 as soon as the first of the two is through, and the
-// second gives the memory back.
+// a deque. If it is the newest there, the thread takes it out. Otherwise 48 is 1 if that thread has begun,
+// and 2 if a worker that took the task has. After a 1 the worker finds a task that needs nothing but its
+// end. 52 is 1 as soon as the first of the two is through, and the second gives the memory back.
 
 @noinline
 fn __cell_new(size: usize, group: usize) -> usize {
@@ -185,18 +185,31 @@ fn __cell_help(cell: usize) {
     }
     let group = __word(cell + 24usize)
     if group & 1usize == 0usize {
-        if __cell_claim(cell, 1u32) {
-            let t = __word(cell + 32usize)
-            let w = __worker(__sched_state())
-            let scope = __word(group + 24usize)
+        let s = __sched_state()
+        let w = __worker(s)
+        let t = __word(cell + 32usize)
+        let scope = __word(group + 24usize)
+        // Mostly it is the task that this thread started last. Then nobody else meets it any more.
+        var ours = scope != 0usize && w != 0usize && __job_take_back(s, w, t)
+        if ours || __cell_claim(cell, 1u32) {
+            if !ours {
+                // Once claimed, the task does not come into the list again, so it is first there only if
+                // it always was.
+                ours = __atomic_load[usize](group + 16usize, 0i32) == t && __atomic_cmpxchg[usize](group + 16usize, t, __word(t), 4i32, 0i32).0
+            }
             if scope == 0usize || w == 0usize {
                 let _ = __task_run(__word(t + 16usize), t + 64usize, t)
-                return
+            } else {
+                let outer = __word(w + 2688usize)
+                __set_word(w + 2688usize, scope)
+                let _ = __task_run(__word(t + 16usize), t + 64usize, t)
+                __set_word(w + 2688usize, outer)
             }
-            let outer = __word(w + 2688usize)
-            __set_word(w + 2688usize, scope)
-            let _ = __task_run(__word(t + 16usize), t + 64usize, t)
-            __set_word(w + 2688usize, outer)
+            if ours {
+                __atomic_store[u32](cell + 48usize, 0u32, 0i32)
+                __block_give(s, w, __word(t + 40usize), t)
+                let _ = __atomic_fetch_sub[u32](group + 8usize, 1u32, 2i32)
+            }
             return
         }
         __jobs_run(group, cell + 8usize, 2u32)
