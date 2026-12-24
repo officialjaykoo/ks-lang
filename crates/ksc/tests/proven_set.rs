@@ -118,3 +118,99 @@ fn one_step_too_far_is_not_proven() {
         assert_eq!(unproven(name, case, 1).lines().last(), Some("runtime checks left: 1"), "{name}");
     }
 }
+
+/// Functions and whether everything in them is proven. If not, what the message says. Each is called
+/// with numbers around the ends of the list and of `usize`, so a wrong proof would read past it.
+const WRITTEN: &[(&str, &str, Option<&str>)] = &[
+    // The same expression twice.
+    ("sum_twice", "if i + 1 < xs.len() { s += xs[i + 1] }", None),
+    ("sum_in_loop", "var k = 0usize\n while k + 1 < xs.len() { s += xs[k + 1]\n k += 1 }", None),
+    ("sum_of_two", "if i + h < xs.len() { s += xs[i + h] }", None),
+    ("sum_named", "let j = i + 1\n if j < xs.len() { s += xs[i + 1] }", None),
+    ("nested", "if i * 3 + h < xs.len() { s += xs[i * 3 + h] }", None),
+    ("product", "if i * 3 < xs.len() { s += xs[i * 3] }", None),
+    ("shift_and_mask", "if (i << 2) & 63 < xs.len() { s += xs[(i << 2) & 63] }", None),
+    ("cast", "if (x ^ 1).wrapping_to_usize() < xs.len() { s += 1 }\n if (x + 1).wrapping_to_usize() < xs.len() { s += xs[(x + 1).wrapping_to_usize()] }", None),
+    ("early", "if i + 1 >= xs.len() { return 0 }\n s += xs[i + 1]", None),
+    ("lengths", "if i < xs.len() - h { s += 1 }\n if xs.len() - h < xs.len() { s += xs[xs.len() - h] }", None),
+    ("changed", "var k = i\n if k + 1 < xs.len() { k += 1\n s += xs[k + 1] }", Some("k + 1 < xs.len()")),
+    ("changed_after", "var k = i\n if k + 1 < xs.len() { s += xs[k + 1]\n k += 1\n s += xs[k + 1] }", Some("k + 1 < xs.len()")),
+    ("changed_on_one_way", "var k = i\n if k + 1 < xs.len() { if h > 2 { k += 1 }\n s += xs[k + 1] }", Some("k + 1 < xs.len()")),
+    ("changed_in_loop", "var k = i\n if k + 1 < xs.len() { for r in 0..h { s += xs[k + 1]\n k += 1 } }", Some("k + 1 < xs.len()")),
+    ("changed_list", "var ys = xs.copy()\n if i + 1 < ys.len() { let _ = ys.pop()\n s += ys[i + 1] }", Some("i + 1 < ys.len()")),
+    ("other_sum", "if i + 1 < xs.len() { s += xs[i + 2] }", Some("i + 2 < xs.len()")),
+    ("wrapped_part", "if i + 1 < xs.len() { s += xs[i] }", Some("`i + 1` may wrap")),
+    ("wrapped_smaller", "if i + 2 < xs.len() { s += xs[i + 1] }", Some("i + 1 < xs.len()")),
+    ("narrow", "let n = i.wrapping_to_u32()\n if (n + 1).wrapping_to_usize() < xs.len() { s += xs[n.wrapping_to_usize() + 1] }", Some("< xs.len()")),
+    // A mask that is not below zero.
+    ("mask", "let t = List[i64].filled(16, 1)\n s += t[(x & 15).wrapping_to_usize()]", None),
+    ("mask_first", "let t = List[i64].filled(16, 1)\n s += t[(15 & x).wrapping_to_usize()]", None),
+    ("mask_array", "var t: Array[i64, 16] = Array.filled(1)\n s += t[(x & 15).wrapping_to_usize()]", None),
+    ("mask_assigned", "let t = List[i64].filled(16, 1)\n var k = x\n k &= 15\n s += t[k.wrapping_to_usize()]", None),
+    ("mask_by_number", "let t = List[i64].filled(16, 1)\n let m = x.wrapping_to_i32()\n if m >= 0 && m < 16 { s += t[(-m & m).wrapping_to_usize()] }", None),
+    ("mask_too_wide", "let t = List[i64].filled(16, 1)\n s += t[(x & 16).wrapping_to_usize()]", Some("< t.len()")),
+    ("mask_below_zero", "let t = List[i64].filled(16, 1)\n s += t[(x & -16).wrapping_to_usize()]", Some("< t.len()")),
+    ("mask_by_any", "let t = List[i64].filled(16, 1)\n if x < 16 { s += t[(x & (0 - x)).wrapping_to_usize()] }", Some("< t.len()")),
+    // Two halves.
+    ("half", "let m = xs.len() / 2\n for k in 0..m { s += xs[m + k] }", None),
+    ("half_turned", "let m = xs.len() / 2\n for k in 0..m { s += xs[k + m] }", None),
+    ("half_condition", "if h <= xs.len() / 2 && i < h { s += xs[h + i] }", None),
+    ("half_bounded", "if h <= xs.len() && 2 * h <= xs.len() && i < h { s += xs[h + i] }", None),
+    ("last_third", "let m = xs.len() / 3\n for k in 0..m { s += xs[k] + xs[2 * m + k] }", None),
+    ("half_wraps", "if 2 * h <= xs.len() && i < h { s += xs[h + i] }", Some("`2 * h` may wrap, so comparing it proves nothing about `h`: write `h <= xs.len() / 2`")),
+    ("half_wraps_turned", "if xs.len() >= h * 2 && i < h { s += xs[i + h] }", Some("`h * 2` may wrap")),
+    ("half_too_far", "let m = xs.len() / 2\n for k in 0..m { s += xs[m + k + 1] }", Some("< xs.len()")),
+    ("half_equal", "let m = xs.len() / 2\n if i <= m { s += xs[m + i] }", Some("m + i < xs.len()")),
+];
+
+#[test]
+fn what_is_written_twice_masked_or_halved() {
+    let dir = std::env::temp_dir().join(format!("ks_written_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut wrong = Vec::new();
+    let head = |name: &str, code: &str| format!("fn {name}(xs: List[i64], i: usize, h: usize, x: i64) -> i64 {{\n var s = 0\n {code}\n s\n}}\n");
+    let ksc = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).env("NO_COLOR", "1").output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (mut all, mut calls) = (String::new(), String::new());
+    for (name, code, message) in WRITTEN {
+        let file = dir.join(format!("{name}.ks"));
+        let text = head(name, code);
+        std::fs::write(&file, format!("{text}fn main() {{ let xs = List[i64].filled(9, 1)\n assert({name}(xs, 1, 1, 1) >= 0) }}\n")).unwrap();
+        let (ok, said) = ksc(&["check", file.to_str().unwrap()]);
+        let as_wanted = match message {
+            None => ok,
+            Some(message) => !ok && said.contains("E0046") && said.contains(message),
+        };
+        if !as_wanted {
+            wrong.push(format!("{name}: {code}\n{said}"));
+        }
+        if message.is_none() {
+            all += &text;
+            calls += &format!(" t += {name}(xs, i, h, x)\n");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // What is proven runs with every number that may wrap, and each proof is checked.
+    let file = dir.join("all.ks");
+    let exe = dir.join("all.exe");
+    let main = format!(
+        "fn main() {{\n let one = env.args().len()\n var near = List[usize].new()\n for k in 0usize..12usize {{ near.push(k * one)\n near.push(0usize - k * one)\n \
+         near.push((1usize << 63) + k * one)\n near.push((1usize << 63) - k * one)\n near.push(0usize - (1usize << 62) + k * one) }}\n var t = 0\n \
+         for n in 0usize..11usize {{ let xs = List[i64].filled(n * one, 1)\n for i in near {{ for h in near {{ let x = i.wrapping_to_i64()\n{calls} }} }} }}\n \
+         assert(t > 0)\n}}\n"
+    );
+    std::fs::write(&file, all + &main).unwrap();
+    let log = dir.join("false.txt");
+    let built = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["build", file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+        .env("KSC_CHECK_PROOFS", &log)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let run = Command::new(&exe).env("KSC_CHECK_PROOFS", &log).output().unwrap();
+    let said = format!("{}{}", std::fs::read_to_string(&log).unwrap_or_default(), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && said.is_empty(), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

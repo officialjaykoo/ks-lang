@@ -384,7 +384,17 @@ impl Prover<'_> {
         }
         // Temporary values come late, and lead to a product that the others are compared with.
         let again = || self.search(goal, true, fuel);
-        self.look(goal).or_else(|| if self.facts.roots.is_empty() { None } else { again() })
+        let found = self.look(goal);
+        if found.is_some() {
+            return found;
+        }
+        // `h + i` with `i < h` is below `2 * h`, which `h` alone does not lead to: `i` has to go first.
+        let doubles = || self.state.all().any(|(terms, ..)| terms.iter().any(|(_, factor)| factor.abs() > 1));
+        match self.facts.roots.is_empty() {
+            false => again(),
+            true if doubles() => self.search(goal, true, FUEL),
+            true => None,
+        }
     }
 
     /// `prove` for whether a sum wraps, which is asked for every sum.

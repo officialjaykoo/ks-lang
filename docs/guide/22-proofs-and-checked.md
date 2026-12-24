@@ -20,7 +20,7 @@ From the cheapest on:
 2. **Loop bound:** `for i in 0..xs.len() { xs[i] }`. In `for i in 1..xs.len()`, both `xs[i]` and `xs[i - 1]` are proven.
 3. **One `assert` before the loop** ties lengths together: `assert(ys.len() == xs.len())`.
 4. **Cut the slice first:** after `let part = xs[checked a..][checked ..n]`, `part[i]` is proven for `i < n`. One check, none in the loop.
-5. **Mask or remainder:** `t[k & 15]` and `t[k % 16]` for an unsigned `k` and 16 elements; `t[k % n]` with `n = t.len()` after `n > 0`. Convert a signed number first: `x.wrapping_to_usize() & 15`.
+5. **Mask or remainder:** `t[k & 15]` and `t[k % 16]` for an unsigned `k` and 16 elements; `t[k % n]` with `n = t.len()` after `n > 0`. A mask works for a signed number too: `t[(x & 15).wrapping_to_usize()]`. A remainder does not, as it may be below zero.
 6. **`if i < xs.len() { ... }`** where the index may really be outside.
 7. **`requires`:** the caller proves it. For small functions called in loops.
 
@@ -84,7 +84,6 @@ fn test_proofs() {
 |---|---|---|
 | `if i + 1 < xs.len() { xs[i] }` | `i + 1` may wrap to 0 | `if xs.len() >= 1 && i < xs.len() - 1` |
 | `if a + n <= xs.len() { xs[a..a + n] }` | `a + n` may wrap | `if a <= xs.len() && n <= xs.len() - a` |
-| `if i + 1 < xs.len() { xs[i + 1] }` | the sum is made twice | `let j = i + 1`, then `if j < xs.len() { xs[j] }` |
 | `xs[xs.len() - 1]` | the list may be empty | `if xs.len() > 0`, or `xs.last()` |
 | `for c in 0..rows[r].len() { rows[r][c] }` | lengths of elements are not followed | `let row = rows[r][..]`, then `row[c]` |
 | `self.xs[i]` after `i < self.count()` | results of calls are not followed | `i < self.xs.len()` |

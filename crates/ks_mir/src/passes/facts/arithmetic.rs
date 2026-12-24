@@ -190,6 +190,23 @@ impl<'a> Facts<'a> {
         let signed = x.is_signed();
         let (_, largest) = self.range(x);
         let bits = i128::BITS - largest.leading_zeros();
+        if signed && op == BinOp::BitAnd {
+            // One side that is not below zero has no sign bit, so the result has none, nor a bit that
+            // this side has not.
+            for side in [&a, &b].into_iter().flatten() {
+                let zero = (None, 0);
+                match side {
+                    (None, most) => self.masked(x, *most, block, state),
+                    side => {
+                        let Some(steps) = self.prove(&at_most(&zero, side, 0), state) else { continue };
+                        let source = Source::Computed(BasicBlockId(block as u32), steps.into());
+                        let x = (Some(x.clone()), 0);
+                        state.learn(at_most(&x, side, 0), source.clone());
+                        state.learn(at_most(&zero, &x, 0), source);
+                    }
+                }
+            }
+        }
         if signed && !matches!(op, BinOp::Add | BinOp::Sub) {
             return;
         }
@@ -283,6 +300,17 @@ impl<'a> Facts<'a> {
             }
             _ => {}
         }
+    }
+
+    /// `x` has only bits that `mask` has. One below zero has the sign bit.
+    pub(super) fn masked(&self, x: &Term, mask: i128, block: usize, state: &mut State) {
+        if mask < 0 {
+            return;
+        }
+        let source = Source::Computed(BasicBlockId(block as u32), Arc::new([]));
+        let (x, zero) = ((Some(x.clone()), 0), (None, 0));
+        state.learn(at_most(&x, &zero, mask), source.clone());
+        state.learn(at_most(&zero, &x, 0), source);
     }
 
     /// True if `flag` cannot be `value`: that would say something that is known to be wrong.

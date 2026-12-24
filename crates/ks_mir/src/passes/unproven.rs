@@ -11,7 +11,7 @@ use ks_syntax::{BinOp, Span};
 
 use super::bounds::{divisor, for_each_division, for_each_call, for_each_call_check, has_required, for_each_index, for_each_range, goal, why_unchecked, Prover};
 use super::cfg::Cfg;
-use super::facts::{whole_local, Facts, State};
+use super::facts::{at_most, whole_local, Facts, State};
 use super::soa::type_after;
 use super::Cx;
 use crate::ir::*;
@@ -284,7 +284,9 @@ impl<'a> Names<'a> {
 
     /// What to write instead, if one of `numbers` is computed in a way that may wrap, which is why
     /// the usual condition does not prove it.
-    fn rewrite(&self, numbers: &[&Operand]) -> Option<String> {
+    ///
+    /// `fits` says if a number is known to be at most something.
+    fn rewrite(&self, numbers: &[&Operand], fits: &dyn Fn(&Operand, i128) -> bool) -> Option<String> {
         let text = |op: &Operand| self.operand(op, 0);
         let is_plain = |op: &Operand| !text(op).contains(NO_NAME);
         let mut look: Vec<&Operand> = numbers.to_vec();
@@ -309,7 +311,45 @@ impl<'a> Names<'a> {
             }
             look = parts;
         }
-        // `i + 2 < len` was compared, and says nothing about `i`.
+        self.wrapped_sum(numbers).or_else(|| self.wrapped_double(numbers, fits))
+    }
+
+    /// `2 * h <= len` was compared, which says nothing about `h` if `2 * h` may wrap.
+    fn wrapped_double(&self, numbers: &[&Operand], fits: &dyn Fn(&Operand, i128) -> bool) -> Option<String> {
+        let mut wanted: Vec<LocalId> = Vec::new();
+        for op in numbers {
+            wanted.extend(self.source(op));
+            if let Some((BinOp::Add, a, b)) = self.arithmetic(op) {
+                wanted.extend([a, b].into_iter().filter_map(|op| self.source(op)));
+            }
+        }
+        let number = |op: &Operand| match op {
+            Operand::Const(MirConst::Int { val, .. }) => Some(*val),
+            Operand::Const(MirConst::UInt { val, .. }) => i128::try_from(*val).ok(),
+            _ => None,
+        };
+        self.defs.iter().find_map(|d| {
+            let Def::Value(Rvalue::BinaryOp { op: op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), lhs, rhs, .. }) = d else { return None };
+            let (small, large) = if matches!(op, BinOp::Lt | BinOp::Le) { (lhs, rhs) } else { (rhs, lhs) };
+            let (BinOp::Mul, a, b) = self.arithmetic(small)? else { return None };
+            let (h, by) = number(b).map(|n| (a, n)).or_else(|| number(a).map(|n| (b, n)))?;
+            let is_wanted = self.source(h).is_some_and(|h| wanted.contains(&h));
+            if by < 2 || !is_wanted || *h.ty() != Ty::Usize || fits(h, i128::from(u64::MAX) / by) {
+                return None;
+            }
+            let (product, h, len) = (self.operand(small, 0), self.operand(h, 0), self.operand(large, 0));
+            if [&product, &h, &len].iter().any(|text| text.contains(NO_NAME)) {
+                return None;
+            }
+            let len = if len.contains(' ') { format!("({len})") } else { len };
+            Some(format!("`{product}` may wrap, so comparing it proves nothing about `{h}`: write `{h} <= {len} / {by}`"))
+        })
+    }
+
+    /// `i + 2 < len` was compared, which says nothing about `i` if `i + 2` may wrap.
+    fn wrapped_sum(&self, numbers: &[&Operand]) -> Option<String> {
+        let text = |op: &Operand| self.operand(op, 0);
+        let is_plain = |op: &Operand| !text(op).contains(NO_NAME);
         let wanted: Vec<LocalId> = numbers.iter().filter_map(|op| self.source(op)).collect();
         self.defs.iter().find_map(|d| {
             let Def::Value(Rvalue::BinaryOp { op: op @ (BinOp::Lt | BinOp::Le), lhs, rhs, .. }) = d else { return None };
@@ -415,6 +455,9 @@ fn find(
     let facts = Facts::new(body, &cfg, cx, true);
     let limit = |state: &State| facts.hit_limit(state).then_some(LIMIT);
     let names = Names::new(hir, body);
+    let is_at_most = |op: &Operand, most: i128, state: &State| {
+        facts.number(op).is_some_and(|n| facts.prove_all(&at_most(&n, &(None, 0), most), state))
+    };
     for_each_call_check(body, &facts, &mut |_, check, s, goal, state| {
         if goal.as_ref().is_some_and(|goal| facts.prove(goal, state).is_some()) {
             return;
@@ -435,7 +478,7 @@ fn find(
         let is_followed = goal.is_some() && measured.is_none_or(|p| facts.place_len(p).is_some());
         let note = (!is_followed).then(|| why_not(&facts, measured, &numbers)).or_else(|| limit(state));
         let known = names.known(&[goal], state);
-        let rewrite = names.rewrite(&numbers);
+        let rewrite = names.rewrite(&numbers, &|op, most| is_at_most(op, most, state));
         out.push(UnprovenAccess { fn_id: body.fn_id, span: s.span, kind: "call", missing, note, known, rewrite, is_meant: check.is_meant });
     });
     for_each_call(body, &facts, cx, &mut |_, span, requires, goals, state| {
@@ -474,7 +517,7 @@ fn find(
             Some(s) => s.span,
             None => block.terminator.as_ref().expect("an index in it").span,
         };
-        add(span, "index", format!("{} < {len}", names.local(index, 0)), note, names.known(&[goal], state), names.rewrite(&[&index_op]), Some(index));
+        add(span, "index", format!("{} < {len}", names.local(index, 0)), note, names.known(&[goal], state), names.rewrite(&[&index_op], &|op, most| is_at_most(op, most, state)), Some(index));
     });
 
     for_each_range(body, &facts, &mut |(b, at), goals, state| {
@@ -516,7 +559,7 @@ fn find(
         }
         if !missing.is_empty() {
             // Only the end of a range is compared with a length.
-            let rewrite = if missing.iter().any(|m| m.contains(".len()")) { names.rewrite(&numbers) } else { None };
+            let rewrite = if missing.iter().any(|m| m.contains(".len()")) { names.rewrite(&numbers, &|op, most| is_at_most(op, most, state)) } else { None };
             add(s.span, kind, missing.join(" and "), note.or_else(|| limit(state)), names.known(&goals, state), rewrite, None);
         }
     });

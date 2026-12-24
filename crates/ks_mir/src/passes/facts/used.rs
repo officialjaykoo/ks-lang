@@ -114,9 +114,18 @@ impl<'a> Facts<'a> {
                 self.flags[f.0 as usize] = true;
             }
         }
+        let groups = self.find_repeats(body);
         let mut changed = true;
         while changed {
             changed = false;
+            for group in &groups {
+                if group.iter().any(|id| self.used[id.0 as usize]) {
+                    for id in group {
+                        changed |= !std::mem::replace(&mut self.used[id.0 as usize], true);
+                        self.repeats[id.0 as usize] = group.iter().copied().filter(|other| other != id).collect();
+                    }
+                }
+            }
             let mut mark = |set: &mut Vec<bool>, op: &Operand| {
                 if let Some(id) = whole_local(op) {
                     changed |= !std::mem::replace(&mut set[id.0 as usize], true);
@@ -337,7 +346,13 @@ impl<'a> Facts<'a> {
                         }
                     });
                 });
-                dst.into_iter().for_each(|d| set[b].insert(d));
+                if let Some(d) = dst {
+                    // It is compared with what the same expression was before.
+                    for id in self.repeats[d.0 as usize].iter().filter(|id| !set[b].contains(**id)) {
+                        read[b].insert(*id);
+                    }
+                    set[b].insert(d);
+                }
             }
             if let Some(t) = &block.terminator {
                 let dst = match &t.kind {
@@ -353,7 +368,13 @@ impl<'a> Facts<'a> {
                         }
                     });
                 });
-                dst.into_iter().for_each(|d| set[b].insert(d));
+                if let Some(d) = dst {
+                    // It is compared with what the same expression was before.
+                    for id in self.repeats[d.0 as usize].iter().filter(|id| !set[b].contains(**id)) {
+                        read[b].insert(*id);
+                    }
+                    set[b].insert(d);
+                }
             }
             always.iter().for_each(|id| read[b].insert(*id));
         }

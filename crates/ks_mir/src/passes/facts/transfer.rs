@@ -141,9 +141,20 @@ impl<'a> Facts<'a> {
                     let value = if never(true) { Some(on_false) } else { never(false).then_some(on_true) };
                     value.filter(|op| !same(op)).and_then(|op| self.number(op))
                 }
-                Rvalue::BinaryOp { lhs, rhs, .. } if same(lhs) || same(rhs) => None,
+                Rvalue::BinaryOp { op, lhs, rhs, .. } if same(lhs) || same(rhs) => {
+                    // `x &= 15`
+                    if *op == BinOp::BitAnd
+                        && let Some((None, most)) = [lhs, rhs].into_iter().filter_map(|op| self.number(op)).find(|n| n.0.is_none())
+                    {
+                        self.masked(&x, most, block, state);
+                    }
+                    None
+                }
                 Rvalue::BinaryOp { op, lhs, rhs, .. } => {
                     self.computed(&x, *op, lhs, rhs, block, state);
+                    if dst.projection.is_empty() {
+                        self.repeated(dst.local, Some(*op), lhs, Some(rhs), block, state);
+                    }
                     None
                 }
                 Rvalue::UnaryOp { op: UnaryOp::Neg, operand, .. } if !same(operand) => {
@@ -160,6 +171,9 @@ impl<'a> Facts<'a> {
                     {
                         let source = Source::Computed(BasicBlockId(block as u32), Arc::new([]));
                         state.learn(Fact::new([(x.clone(), 1)], max), source);
+                    }
+                    if dst.projection.is_empty() {
+                        self.repeated(dst.local, None, operand, None, block, state);
                     }
                     None
                 }
@@ -309,6 +323,7 @@ impl<'a> Facts<'a> {
                 && [lhs, rhs].iter().all(|op| whole_local(op) != Some(d.local))
             {
                 self.computed(&x, op, lhs, rhs, block, &mut state);
+                self.repeated(d.local, Some(op), lhs, Some(rhs), block, &mut state);
             }
             if let Some(d) = destination
                 && d.projection.is_empty()

@@ -121,6 +121,20 @@ impl<'a> Facts<'a> {
         state.when.clear();
         state.known.clear();
         state.open.clear();
+        state.same.clear();
+        // Without these there is more room for what the kernel may need.
+        let mut read = Vec::new();
+        let mut look = |p: &Place| p.each_local(&mut |id| read.push(id));
+        match (at.statement, &body.blocks[block].terminator) {
+            (Some(s), _) => statements[s].kind.each_place(&mut look),
+            (None, Some(t)) => t.kind.each_place(&mut look),
+            _ => {}
+        }
+        for id in (0..body.locals.len() as u32).map(LocalId) {
+            if self.unnamed[id.0 as usize] && !self.repeats[id.0 as usize].is_empty() && !read.contains(&id) {
+                state.forget(&Change::Local(id), &self.roots);
+            }
+        }
         // Behind the locals of this body come those of the kernel.
         let first = body.locals.len() as u32;
         let mut roots = self.roots.clone();

@@ -589,7 +589,7 @@ pub enum Why {
 }
 
 /// A number that facts are about.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Term {
     /// Two `usize` locals multiplied, without overflow. The smaller one is first.
     Product(LocalId, LocalId),

@@ -7,6 +7,7 @@ use crate::ir::*;
 
 use super::locals::{Change, LocalSet};
 use super::products::{Roots, times};
+use super::repeats::Expr;
 
 pub(super) type Terms = Vec<(Term, i64)>;
 
@@ -67,6 +68,8 @@ pub struct State {
     pub(super) known: BTreeMap<LocalId, bool>,
     /// Numbers that are a sum or a difference which may have wrapped.
     pub(super) open: BTreeMap<Term, Open>,
+    /// What the locals of `Facts::repeats` were computed from.
+    pub(super) same: BTreeMap<Term, Expr>,
 }
 
 /// `a + b`, or `a - b` if `minus`.
@@ -237,6 +240,7 @@ impl State {
     }
 
     pub(super) fn forget(&mut self, change: &Change, roots: &Roots) {
+        self.same.retain(|x, expr| !change.affects(x) && ![&expr.a.0, &expr.b.0].into_iter().flatten().any(|t| change.affects(t)));
         // Most locals are in no fact.
         let is_there = |terms: &Terms| terms.iter().any(|(t, _)| change.affects(t));
         if !self.facts.keys().chain(self.when.keys().map(|(_, _, terms)| terms)).any(|terms| is_there(terms)) {
@@ -352,6 +356,7 @@ impl State {
         let terms = self.facts.keys().chain(self.when.keys().map(|(_, _, terms)| terms));
         let is_live = |t: &Term| t.roots().iter().all(|id| live.contains(*id));
         self.open.retain(|x, open| is_live(x) && [&open.a.0, &open.b.0].into_iter().flatten().all(is_live));
+        self.same.retain(|x, expr| is_live(x) && [&expr.a.0, &expr.b.0].into_iter().flatten().all(is_live));
         let mut dead: Vec<LocalId> = terms.flat_map(|terms| terms.iter()).flat_map(|(t, _)| t.roots()).filter(|id| !live.contains(*id)).collect();
         dead.sort_unstable();
         dead.dedup();
@@ -381,6 +386,8 @@ impl State {
         }
         out.open = first.open.clone();
         out.open.retain(|x, open| rest.iter().all(|s| s.open.get(x) == Some(open)));
+        out.same = first.same.clone();
+        out.same.retain(|x, expr| rest.iter().all(|s| s.same.get(x) == Some(expr)));
         // Where the flag has the other value, everything holds "if it has this one".
         let mut maybe: BTreeSet<(LocalId, bool, Arc<Terms>)> =
             states.iter().flat_map(|s| s.when.keys().cloned()).collect();
@@ -417,6 +424,7 @@ impl State {
         other.facts.iter().all(|(terms, (max, _))| known(terms, *max))
             && other.known.iter().all(|(flag, value)| self.known.get(flag) == Some(value))
             && other.open.iter().all(|(x, open)| self.open.get(x) == Some(open))
+            && other.same.iter().all(|(x, expr)| self.same.get(x) == Some(expr))
             && other.when.iter().all(|(key, (max, _))| {
                 self.known.get(&key.0) == Some(&!key.1)
                     || self.when.get(key).is_some_and(|(have, _)| have <= max)
@@ -450,7 +458,7 @@ impl State {
     /// Takes away from `self` what `new` does not say. True if anything changed. With `strict`, a
     /// fact that gets weaker goes, unless it still says that something is at most something else.
     pub(super) fn shrink(&mut self, new: &State, strict: bool) -> bool {
-        let size = |s: &Self| (s.facts.len(), s.when.len(), s.known.len(), s.open.len());
+        let size = |s: &Self| (s.facts.len(), s.when.len(), s.known.len(), s.open.len(), s.same.len());
         let before = size(self);
         let mut weaker = false;
         let mut keep = |max: &mut i128, now: Option<i128>| match now {
@@ -469,6 +477,7 @@ impl State {
         });
         self.known.retain(|k, v| new.known.get(k) == Some(v));
         self.open.retain(|x, open| new.open.get(x) == Some(open));
+        self.same.retain(|x, expr| new.same.get(x) == Some(expr));
         weaker || before != size(self)
     }
 }

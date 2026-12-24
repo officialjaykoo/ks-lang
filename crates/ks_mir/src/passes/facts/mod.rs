@@ -14,6 +14,7 @@ mod entry;
 mod locals;
 mod loops;
 mod products;
+mod repeats;
 mod sizes;
 mod solve;
 mod state;
@@ -56,6 +57,8 @@ pub struct Facts<'a> {
     unnamed: Vec<bool>,
     /// The locals that get a value in more than one place.
     varies: Vec<bool>,
+    /// For each local, the others in its group of `find_repeats`.
+    repeats: Vec<Vec<LocalId>>,
     /// See `find_pairs`.
     pairs: Vec<(Term, Term)>,
     strides: Vec<Stride>,
@@ -86,6 +89,7 @@ impl<'a> Facts<'a> {
             flags: vec![false; body.locals.len()],
             unnamed: body.locals.iter().map(|l| l.name.is_none()).collect(),
             varies: vec![false; body.locals.len()],
+            repeats: vec![Vec::new(); body.locals.len()],
             pairs: Vec::new(),
             strides: Vec::new(),
             roots: Roots::default(),
