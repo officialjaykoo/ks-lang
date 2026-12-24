@@ -382,6 +382,7 @@ fn ascii(bytes: Slice[u8]) -> Str {
 }
 
 /// `bytes` as text; `None` if they are not UTF-8.
+@cold
 fn text(bytes: Slice[u8]) -> Option[Str] {
     match Str.try_from_utf8(bytes) {
         Ok(s) => Some(s),

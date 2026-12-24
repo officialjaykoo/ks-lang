@@ -314,14 +314,36 @@ fn __scan_u64(p: *u8, from: usize, n: usize) -> Option[(u64, usize)] {
     while i < n && __ptr_read[u8](p, i) == 48u8 {
         i += 1usize
     }
-    // 19 digits always fit.
-    let safe = if i < n && n - i > 19usize { i + 19usize } else { n }
+    let start = i
     var value = 0u64
-    let pow10: Array[u64, 8] = [1u64, 10u64, 100u64, 1000u64, 10000u64, 100000u64, 1000000u64, 10000000u64]
-    while i + 8usize <= safe {
+    // One by one, as most numbers are short and the processor guesses how many digits there are.
+    let short = if n - i >= 13usize { i + 5usize } else { n }
+    while i < short {
+        let digit = __ptr_read[u8](p, i).wrapping_sub(48u8)
+        if digit > 9u8 {
+            return if i == from { None } else { Some((value, i)) }
+        }
+        value = value * 10u64 + digit.to_u64()
+        i += 1usize
+    }
+    if short < n {
+        return __scan_u64_long(p, start, n, value)
+    }
+    if i == from { None } else { Some((value, i)) }
+}
+
+/// Goes on behind the first 5 digits, which are `first`. The one at `start` is not 0.
+@noinline
+fn __scan_u64_long(p: *u8, start: usize, n: usize, first: u64) -> Option[(u64, usize)] {
+    var i = start + 5usize
+    var value = first
+    // 19 digits always fit.
+    let safe = if n - start > 19usize { start + 19usize } else { n }
+    if i + 8usize <= safe {
+        let pow10: Array[u64, 8] = [1u64, 10u64, 100u64, 1000u64, 10000u64, 100000u64, 1000000u64, 10000000u64]
         let (digits, count) = __mem_read_u64_unaligned(p.addr(), i).leading_digits()
         if count < 8usize {
-            return if i + count == from { None } else { Some((value * pow10[count] + digits, i + count)) }
+            return Some((value * pow10[count & 7usize] + digits, i + count))
         }
         value = value * 100000000u64 + digits
         i += 8usize
@@ -329,12 +351,12 @@ fn __scan_u64(p: *u8, from: usize, n: usize) -> Option[(u64, usize)] {
     while i < safe {
         let digit = __ptr_read[u8](p, i).wrapping_sub(48u8)
         if digit > 9u8 {
-            break
+            return Some((value, i))
         }
         value = value * 10u64 + digit.to_u64()
         i += 1usize
     }
-    if i == safe && i < n {
+    if i < n {
         let digit = __ptr_read[u8](p, i).wrapping_sub(48u8)
         if digit <= 9u8 {
             if value > 1844674407370955161u64 || (value == 1844674407370955161u64 && digit > 5u8) {
@@ -347,7 +369,7 @@ fn __scan_u64(p: *u8, from: usize, n: usize) -> Option[(u64, usize)] {
             }
         }
     }
-    if i == from { None } else { Some((value, i)) }
+    Some((value, i))
 }
 
 /// `__scan_u64` after an optional sign.
@@ -374,6 +396,9 @@ fn __skip_ascii_ws(p: *u8, from: usize, n: usize) -> usize {
         return from
     }
     var i = from + 1usize
+    if i >= n || !__is_ascii_ws(__ptr_read[u8](p, i)) {
+        return i
+    }
     if i + 16usize <= n && (Simd[u8, 16].load(__slice_from_parts[u8](p.addr(), n), i) == Simd[u8, 16].splat(32u8)).all() {
         return __skip_ascii_ws_far(p, i + 16usize, n)
     }
@@ -421,7 +446,7 @@ impl u64 {
         let x = self ^ 0x3030303030303030u64
         // The top bit of each byte that is no digit. A carry only goes to the bytes behind one.
         let others = (x.wrapping_add(0x7676767676767676u64) | x) & 0x8080808080808080u64
-        let count = others.trailing_zeros().to_u64() >> 3u64
+        let count = __ctz_u64(others) >> 3u64
         // The digits to the end of the word, with zeros in front. Two steps, as all 64 bits may go.
         let half = 32u64 - 4u64 * count
         let d = (x << half) << half

@@ -321,7 +321,7 @@ impl Parser {
         let start = if is_negative { at + 1 } else { at }
         if start + 48 <= s.len() {
             let v = Simd[u8, 32].load(s, checked start) - Simd[u8, 32].splat(48u8)
-            let others = (v > Simd[u8, 32].splat(9u8)).to_bitmask() | 0x100000000u64
+            let others = (v > Simd[u8, 32].splat(9u8)).to_bitmask() | 0x80000000u64
             let n = others.trailing_zeros().to_usize()
             let dot = start + n
             let after = s[checked dot]

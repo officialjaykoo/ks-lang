@@ -85,6 +85,40 @@ fn parse_primitives_and_numbers() {
     }
 }
 
+fn assert_f64(src: Str, expected: f64) {
+    // Near the end of the text, and with room behind it for the 32-byte steps.
+    let long = f"[{src},\"                                                                \"]".to_string()
+    let d = unwrap_doc(src)
+    let l = unwrap_doc(long.as_str())
+    match (d.as_f64(0), l.as_f64(1)) {
+        (Some(a), Some(b)) => assert(a == expected && b == expected),
+        _ => assert(false),
+    }
+}
+
+@test
+fn parse_numbers_like_serde_json() {
+    assert_f64("0.1", 0.1)
+    assert_f64("-65.613616999999977", -65.613616999999977)
+    assert_f64("75771.563414839", 75771.563414839)
+    assert_f64("12345678.12345678", 12345678.12345678)
+    assert_f64("8128657070499962283", 8128657070499962283.0)
+    assert_f64("12345678901234567890123", 1.2345678901234568e22)
+    assert_f64("1e22", 1.0e22)
+    assert_f64("5e-324", 5.0e-324)
+    assert_f64("1e-400", 0.0)
+    assert_f64("0e999999999999", 0.0)
+    assert_f64("1.7976931348623157e308", 1.7976931348623157e308)
+    let max = unwrap_doc("-9223372036854775807")
+    assert_some_i64(max.as_i64(0), -9223372036854775807)
+    let too_big = unwrap_doc("9223372036854775808")
+    assert(too_big.tag(0) == tag_float())
+    match parse_json_str("1e999") {
+        Ok(_) => assert(false),
+        Err(e) => assert(e.code == 24),
+    }
+}
+
 @test
 fn parse_strings_simd_long_and_escapes_and_surrogates() {
     // > 64 bytes plain string exercises the 32B SIMD string scanner
@@ -402,11 +436,19 @@ fn whole_numbers() {
     let text = "1844674407370955161598"
     var want = 0u64
     for n in 1usize..21 {
+        // At the end of the text, and with room behind for the 8-byte steps.
         want = want * 10u64 + (text.as_bytes()[checked n - 1] - 48u8).to_u64()
         let part = Str.try_from_utf8(text.as_bytes()[checked ..n]).unwrap()
         assert(part.try_parse_usize().unwrap() == want.to_usize())
         let more = f"{part}x ".to_string()
         assert(more.try_parse_usize().is_none())
+        let list = f"000{part}, -7            ".to_string()
+        var at = 0usize
+        assert(usize.try_next(list.as_bytes(), &at).unwrap() == want.to_usize() && at == n + 3)
+        at += 1
+        assert(i64.try_next(list.as_bytes(), &at).unwrap() == -7 && at == n + 7)
+        at = 0
+        assert(i64.try_next(list.as_bytes(), &at).is_some() == (want <= 9223372036854775807u64))
     }
     assert("18446744073709551616".try_parse_usize().is_none())
     assert("184467440737095516150".try_parse_usize().is_none())

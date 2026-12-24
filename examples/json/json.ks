@@ -2,7 +2,7 @@
 //
 // Combines all three Stage 4.1 pillars:
 //   1. SIMD UTF-8 validation (`Str.try_from_utf8` -> 32B ASCII + 16B Keiser-Lemire)
-//   2. 32-byte SIMD plain-string scanning (`Simd[u8, 32]`)
+//   2. 32-byte SIMD scans of strings, white space and digits (`Str.find_quote`, `Str.skip_ascii_ws`)
 //   3. `loop { match state { ... } }` compiled via MIR Direct State-Machine Jumps
 //
 // Zero per-node heap allocations: values live in a flat Tape (`List[JsonNode]`)
@@ -172,20 +172,6 @@ impl JsonDoc {
     }
 }
 
-fn skip_ws(bytes: Slice[u8], start: usize) -> usize {
-    let n = bytes.len()
-    var i = start
-    while i < n {
-        let c = bytes[i]
-        if c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 {
-            i += 1usize
-        } else {
-            break
-        }
-    }
-    i
-}
-
 fn hex_digit(c: u8) -> i64 {
     if c >= 48u8 && c <= 57u8 {
         return (c - 48u8).to_i64()
@@ -231,68 +217,63 @@ fn push_utf8_codepoint(inout out: Bytes, cp: i64) {
     }
 }
 
-/// Scans a JSON string starting at the opening `"` (`pos`).
-/// Uses 32-byte SIMD to skip plain unescaped runs and returns `(next_pos, node)`.
+/// The first `"`, `\` or control character from `start` on, or `bytes.len()`.
+fn special_at(bytes: Slice[u8], start: usize) -> usize {
+    var i = start
+    while i + 32usize <= bytes.len() {
+        let v = Simd[u8, 32].load(bytes, checked i)
+        let hit = ((v == Simd[u8, 32].splat(34u8)) | (v == Simd[u8, 32].splat(92u8)) | (v < Simd[u8, 32].splat(0x20u8))).to_bitmask()
+        if hit != 0u64 {
+            return i + hit.trailing_zeros().to_usize()
+        }
+        i += 32usize
+    }
+    while i < bytes.len() && bytes[i] != 34u8 && bytes[i] != 92u8 && bytes[i] >= 0x20u8 {
+        i += 1usize
+    }
+    i
+}
+
+/// Scans a JSON string starting at the opening `"` (`pos`) and returns `(next_pos, node)`.
 fn parse_string(
+    bytes: Slice[u8],
+    start_pos: usize,
+    inout unescaped: Bytes,
+) -> Result[(usize, JsonNode), JsonError] {
+    let content_start = start_pos + 1usize
+    let (end, is_plain) = Str.find_quote(bytes, content_start)
+    if is_plain && end < bytes.len() {
+        return Ok((end + 1usize, JsonNode(tag: tag_str_raw(), a: content_start.to_u64(), b: (end - content_start).to_u64())))
+    }
+    parse_other_string(bytes, start_pos, &unescaped)
+}
+
+/// Any string: with escapes, characters that are not ASCII, or an error.
+@cold
+fn parse_other_string(
     bytes: Slice[u8],
     start_pos: usize,
     inout unescaped: Bytes,
 ) -> Result[(usize, JsonNode), JsonError] {
     let n = bytes.len()
     let content_start = start_pos + 1usize
-    var i = content_start
-
-    // Fast path: scan 32 bytes at a time for `"`, `\`, or control chars (< 0x20)
-    let quote_32 = Simd[u8, 32].splat(34u8)
-    let bs_32 = Simd[u8, 32].splat(92u8)
-    let ctrl_32 = Simd[u8, 32].splat(0x20u8)
-    while i + 32usize <= n {
-        let v = unsafe { Simd[u8, 32].load_unchecked(bytes, i) }
-        let hit = (v == quote_32) | (v == bs_32) | (v < ctrl_32)
-        if hit.any() {
-            break
-        }
-        i += 32usize
+    var i = special_at(bytes, content_start)
+    if i < n && bytes[i] == 34u8 {
+        return Ok((i + 1usize, JsonNode(tag: tag_str_raw(), a: content_start.to_u64(), b: (i - content_start).to_u64())))
     }
 
-    // Scalar scan until closing `"` or first `\`
-    while i < n {
-        let c = bytes[i]
-        if c == 34u8 {
-            let raw_len = i - content_start
-            return Ok((i + 1usize, JsonNode(tag: tag_str_raw(), a: content_start.to_u64(), b: raw_len.to_u64())))
-        }
-        if c == 92u8 {
-            break
-        }
-        if c < 0x20u8 {
-            return Err(JsonError(pos: i, code: 10))
-        }
-        i += 1usize
-    }
-    if i >= n {
-        return Err(JsonError(pos: start_pos, code: 11))
-    }
-
-    // Slow path: string contains escape sequences — copy prefix + unescape into `unescaped`
+    // The string has escapes: its text without them goes to `unescaped`.
     let esc_start = unescaped.len()
-    if i > content_start {
-        unescaped.push_slice(bytes[content_start..i])
-    }
-
+    var from = content_start
     while i < n {
+        unescaped.push_slice(bytes[checked from..i])
         let c = bytes[i]
         if c == 34u8 {
             let esc_len = unescaped.len() - esc_start
             return Ok((i + 1usize, JsonNode(tag: tag_str_esc(), a: esc_start.to_u64(), b: esc_len.to_u64())))
         }
-        if c < 0x20u8 {
-            return Err(JsonError(pos: i, code: 10))
-        }
         if c != 92u8 {
-            unescaped.push(c)
-            i += 1usize
-            continue
+            return Err(JsonError(pos: i, code: 10))
         }
         i += 1usize
         if i >= n {
@@ -350,134 +331,227 @@ fn parse_string(
         } else {
             return Err(JsonError(pos: i, code: 16))
         }
+        from = i
+        i = special_at(bytes, i)
     }
     Err(JsonError(pos: start_pos, code: 11))
 }
 
-fn pow10_f64(exp: i64) -> f64 {
-    var e = exp
-    var neg = false
-    if e < 0 {
-        neg = true
-        e = -e
-    }
-    var base: f64 = 10.0
-    var acc: f64 = 1.0
-    while e > 0 {
-        if (e & 1) != 0 {
-            acc = acc * base
-        }
-        base = base * base
-        e = e >> 1
-    }
-    if neg {
-        1.0 / acc
-    } else {
-        acc
-    }
+comptime let POW10_U64: Array[u64, 19] = [
+    1u64, 10u64, 100u64, 1000u64, 10000u64, 100000u64, 1000000u64, 10000000u64, 100000000u64, 1000000000u64,
+    10000000000u64, 100000000000u64, 1000000000000u64, 10000000000000u64, 100000000000000u64,
+    1000000000000000u64, 10000000000000000u64, 100000000000000000u64, 1000000000000000000u64,
+]
+
+comptime let POW10: Array[f64, 309] = [
+    1.0e0, 1.0e1, 1.0e2, 1.0e3, 1.0e4, 1.0e5, 1.0e6, 1.0e7, 1.0e8, 1.0e9,
+    1.0e10, 1.0e11, 1.0e12, 1.0e13, 1.0e14, 1.0e15, 1.0e16, 1.0e17, 1.0e18, 1.0e19,
+    1.0e20, 1.0e21, 1.0e22, 1.0e23, 1.0e24, 1.0e25, 1.0e26, 1.0e27, 1.0e28, 1.0e29,
+    1.0e30, 1.0e31, 1.0e32, 1.0e33, 1.0e34, 1.0e35, 1.0e36, 1.0e37, 1.0e38, 1.0e39,
+    1.0e40, 1.0e41, 1.0e42, 1.0e43, 1.0e44, 1.0e45, 1.0e46, 1.0e47, 1.0e48, 1.0e49,
+    1.0e50, 1.0e51, 1.0e52, 1.0e53, 1.0e54, 1.0e55, 1.0e56, 1.0e57, 1.0e58, 1.0e59,
+    1.0e60, 1.0e61, 1.0e62, 1.0e63, 1.0e64, 1.0e65, 1.0e66, 1.0e67, 1.0e68, 1.0e69,
+    1.0e70, 1.0e71, 1.0e72, 1.0e73, 1.0e74, 1.0e75, 1.0e76, 1.0e77, 1.0e78, 1.0e79,
+    1.0e80, 1.0e81, 1.0e82, 1.0e83, 1.0e84, 1.0e85, 1.0e86, 1.0e87, 1.0e88, 1.0e89,
+    1.0e90, 1.0e91, 1.0e92, 1.0e93, 1.0e94, 1.0e95, 1.0e96, 1.0e97, 1.0e98, 1.0e99,
+    1.0e100, 1.0e101, 1.0e102, 1.0e103, 1.0e104, 1.0e105, 1.0e106, 1.0e107, 1.0e108, 1.0e109,
+    1.0e110, 1.0e111, 1.0e112, 1.0e113, 1.0e114, 1.0e115, 1.0e116, 1.0e117, 1.0e118, 1.0e119,
+    1.0e120, 1.0e121, 1.0e122, 1.0e123, 1.0e124, 1.0e125, 1.0e126, 1.0e127, 1.0e128, 1.0e129,
+    1.0e130, 1.0e131, 1.0e132, 1.0e133, 1.0e134, 1.0e135, 1.0e136, 1.0e137, 1.0e138, 1.0e139,
+    1.0e140, 1.0e141, 1.0e142, 1.0e143, 1.0e144, 1.0e145, 1.0e146, 1.0e147, 1.0e148, 1.0e149,
+    1.0e150, 1.0e151, 1.0e152, 1.0e153, 1.0e154, 1.0e155, 1.0e156, 1.0e157, 1.0e158, 1.0e159,
+    1.0e160, 1.0e161, 1.0e162, 1.0e163, 1.0e164, 1.0e165, 1.0e166, 1.0e167, 1.0e168, 1.0e169,
+    1.0e170, 1.0e171, 1.0e172, 1.0e173, 1.0e174, 1.0e175, 1.0e176, 1.0e177, 1.0e178, 1.0e179,
+    1.0e180, 1.0e181, 1.0e182, 1.0e183, 1.0e184, 1.0e185, 1.0e186, 1.0e187, 1.0e188, 1.0e189,
+    1.0e190, 1.0e191, 1.0e192, 1.0e193, 1.0e194, 1.0e195, 1.0e196, 1.0e197, 1.0e198, 1.0e199,
+    1.0e200, 1.0e201, 1.0e202, 1.0e203, 1.0e204, 1.0e205, 1.0e206, 1.0e207, 1.0e208, 1.0e209,
+    1.0e210, 1.0e211, 1.0e212, 1.0e213, 1.0e214, 1.0e215, 1.0e216, 1.0e217, 1.0e218, 1.0e219,
+    1.0e220, 1.0e221, 1.0e222, 1.0e223, 1.0e224, 1.0e225, 1.0e226, 1.0e227, 1.0e228, 1.0e229,
+    1.0e230, 1.0e231, 1.0e232, 1.0e233, 1.0e234, 1.0e235, 1.0e236, 1.0e237, 1.0e238, 1.0e239,
+    1.0e240, 1.0e241, 1.0e242, 1.0e243, 1.0e244, 1.0e245, 1.0e246, 1.0e247, 1.0e248, 1.0e249,
+    1.0e250, 1.0e251, 1.0e252, 1.0e253, 1.0e254, 1.0e255, 1.0e256, 1.0e257, 1.0e258, 1.0e259,
+    1.0e260, 1.0e261, 1.0e262, 1.0e263, 1.0e264, 1.0e265, 1.0e266, 1.0e267, 1.0e268, 1.0e269,
+    1.0e270, 1.0e271, 1.0e272, 1.0e273, 1.0e274, 1.0e275, 1.0e276, 1.0e277, 1.0e278, 1.0e279,
+    1.0e280, 1.0e281, 1.0e282, 1.0e283, 1.0e284, 1.0e285, 1.0e286, 1.0e287, 1.0e288, 1.0e289,
+    1.0e290, 1.0e291, 1.0e292, 1.0e293, 1.0e294, 1.0e295, 1.0e296, 1.0e297, 1.0e298, 1.0e299,
+    1.0e300, 1.0e301, 1.0e302, 1.0e303, 1.0e304, 1.0e305, 1.0e306, 1.0e307, 1.0e308
+]
+
+// The byte at `at`, or 0 behind the end, which is no part of any number.
+fn byte_at(s: Slice[u8], at: usize) -> u8 {
+    if at < s.len() { s[at] } else { 0u8 }
 }
 
-/// Parses an RFC 8259 number starting at `start_pos`.
+// Whether `significand * 10 + digit` is a `u64`.
+fn fits(significand: u64, digit: u64) -> bool {
+    significand < 1844674407370955161u64 || (significand == 1844674407370955161u64 && digit <= 5u64)
+}
+
+fn is_digit(b: u8) -> bool {
+    b.wrapping_sub(48u8) <= 9u8
+}
+
+// The number that the digits in `s[at..at + n]` are, up to 18 of them.
+fn digits(s: Slice[u8], at: usize, n: usize) -> u64 {
+    let (first, _) = u64.from_le_bytes(s, checked at).leading_digits()
+    if n <= 8 { first } else { more_digits(s, at + 8, n - 8, first) }
+}
+
+@cold
+fn more_digits(s: Slice[u8], at: usize, n: usize, first: u64) -> u64 {
+    let pow10 = POW10_U64
+    let (second, _) = u64.from_le_bytes(s, checked at).leading_digits()
+    if n <= 8 {
+        return first * pow10[checked n] + second
+    }
+    let (third, _) = u64.from_le_bytes(s, checked at + 8).leading_digits()
+    (first * 100000000u64 + second) * pow10[checked n - 8] + third
+}
+
+// `significand * 10^exponent` in the way `serde_json` computes it. Up to 2^53 and 10^22 that is the
+// closest `f64`. Infinite if it is too big.
+fn to_float(significand: u64, exponent: i64) -> f64 {
+    let pow10 = POW10
+    var f = significand.to_f64()
+    var e = exponent
+    while e < -308 && f != 0.0 {
+        f = f / 1.0e308
+        e += 308
+    }
+    if f == 0.0 {
+        return f
+    }
+    if e < 0 {
+        return f / pow10[checked (-e).wrapping_to_usize()]
+    }
+    if e > 308 { 1.0 / 0.0 } else { f * pow10[checked e.wrapping_to_usize()] }
+}
+
+/// Parses an RFC 8259 number starting at `start_pos`. One mask gives both ends of up to 18 digits,
+/// with a point or not; the rest is for `parse_long_number`.
 fn parse_number(
     bytes: Slice[u8],
     start_pos: usize,
     inout ints: List[i64],
     inout floats: List[f64],
 ) -> Result[(usize, JsonNode), JsonError] {
-    let n = bytes.len()
-    var i = start_pos
-    var neg = false
-    if i < n && bytes[i] == 45u8 {
-        neg = true
-        i += 1usize
-    }
-    if i >= n {
-        return Err(JsonError(pos: start_pos, code: 20))
-    }
-
-    var mant: u64 = 0u64
-    var digits: usize = 0usize
-    var overflow_int = false
-
-    let first = bytes[i]
-    if first == 48u8 {
-        i += 1usize
-        if i < n && bytes[i] >= 48u8 && bytes[i] <= 57u8 {
-            // Leading zero followed by digit (e.g. `01`) is invalid in RFC 8259
-            return Err(JsonError(pos: i, code: 21))
-        }
-    } else if first >= 49u8 && first <= 57u8 {
-        while i < n && bytes[i] >= 48u8 && bytes[i] <= 57u8 {
-            let d = (bytes[i] - 48u8).to_u64()
-            if digits < 18usize {
-                mant = mant * 10u64 + d
-                digits += 1usize
-            } else {
-                overflow_int = true
+    let is_negative = byte_at(bytes, start_pos) == 45u8
+    let start = if is_negative { start_pos + 1 } else { start_pos }
+    if start + 48 <= bytes.len() {
+        let v = Simd[u8, 32].load(bytes, checked start) - Simd[u8, 32].splat(48u8)
+        let others = (v > Simd[u8, 32].splat(9u8)).to_bitmask() | 0x80000000u64
+        let n = others.trailing_zeros().to_usize()
+        let dot = start + n
+        let after = bytes[checked dot]
+        // One zero at the start is a digit, but no more follow it.
+        if (n >= 1) & (n <= 18) & ((n == 1) | (bytes[checked start] != 48u8)) {
+            if after == 46u8 {
+                let end = start + (others & (others - 1u64)).trailing_zeros().to_usize()
+                let m = end - dot - 1
+                if (m >= 1) & (n + m <= 18) & ((byte_at(bytes, end) | 32u8) != 101u8) {
+                    let pow10 = POW10
+                    let scale = POW10_U64
+                    let all = digits(bytes, start, n) * scale[checked m] + digits(bytes, dot + 1, m)
+                    let f = all.wrapping_to_i64().to_f64() / pow10[checked m]
+                    let idx = floats.len()
+                    floats.push(if is_negative { -f } else { f })
+                    return Ok((end, JsonNode(tag: tag_float(), a: idx.to_u64(), b: 0u64)))
+                }
+            } else if (after | 32u8) != 101u8 {
+                let value = digits(bytes, start, n).wrapping_to_i64()
+                let idx = ints.len()
+                ints.push(if is_negative { 0 - value } else { value })
+                return Ok((dot, JsonNode(tag: tag_int(), a: idx.to_u64(), b: 0u64)))
             }
-            i += 1usize
         }
-    } else {
-        return Err(JsonError(pos: i, code: 20))
     }
+    parse_long_number(bytes, start_pos, &ints, &floats)
+}
 
+@cold
+fn parse_long_number(
+    bytes: Slice[u8],
+    start_pos: usize,
+    inout ints: List[i64],
+    inout floats: List[f64],
+) -> Result[(usize, JsonNode), JsonError] {
+    var i = start_pos
+    let is_negative = byte_at(bytes, i) == 45u8
+    if is_negative {
+        i += 1
+    }
+    if !is_digit(byte_at(bytes, i)) {
+        return Err(JsonError(pos: if i < bytes.len() { i } else { start_pos }, code: 20))
+    }
+    if bytes[checked i] == 48u8 && is_digit(byte_at(bytes, i + 1)) {
+        // Leading zero followed by digit (e.g. `01`) is invalid in RFC 8259
+        return Err(JsonError(pos: i + 1, code: 21))
+    }
+    // The digits that fit in a `u64`; the ones behind them count only for the exponent.
+    var significand = 0u64
+    var exponent = 0
+    var is_full = false
     var is_float = false
-    var frac_exp: i64 = 0
-    if i < n && bytes[i] == 46u8 {
+    while is_digit(byte_at(bytes, i)) {
+        let digit = (byte_at(bytes, i) - 48u8).to_u64()
+        if is_full || !fits(significand, digit) {
+            is_full = true
+            exponent += 1
+        } else {
+            significand = significand * 10u64 + digit
+        }
+        i += 1
+    }
+    if byte_at(bytes, i) == 46u8 {
         is_float = true
-        i += 1usize
-        if i >= n || bytes[i] < 48u8 || bytes[i] > 57u8 {
+        i += 1
+        if !is_digit(byte_at(bytes, i)) {
             return Err(JsonError(pos: i, code: 22))
         }
-        while i < n && bytes[i] >= 48u8 && bytes[i] <= 57u8 {
-            let d = (bytes[i] - 48u8).to_u64()
-            if digits < 18usize {
-                mant = mant * 10u64 + d
-                digits += 1usize
-                frac_exp -= 1
+        while is_digit(byte_at(bytes, i)) {
+            let digit = (byte_at(bytes, i) - 48u8).to_u64()
+            if is_full || !fits(significand, digit) {
+                is_full = true
+            } else {
+                significand = significand * 10u64 + digit
+                exponent -= 1
             }
-            i += 1usize
+            i += 1
         }
     }
-
-    var exp_val: i64 = 0
-    if i < n && (bytes[i] == 101u8 || bytes[i] == 69u8) {
+    if (byte_at(bytes, i) | 32u8) == 101u8 {
         is_float = true
-        i += 1usize
-        var exp_neg = false
-        if i < n && (bytes[i] == 43u8 || bytes[i] == 45u8) {
-            exp_neg = bytes[i] == 45u8
-            i += 1usize
+        i += 1
+        let sign = byte_at(bytes, i)
+        if sign == 43u8 || sign == 45u8 {
+            i += 1
         }
-        if i >= n || bytes[i] < 48u8 || bytes[i] > 57u8 {
+        if !is_digit(byte_at(bytes, i)) {
             return Err(JsonError(pos: i, code: 23))
         }
-        while i < n && bytes[i] >= 48u8 && bytes[i] <= 57u8 {
-            let d = (bytes[i] - 48u8).to_i64()
-            if exp_val < 10000 {
-                exp_val = exp_val * 10 + d
+        var e = 0
+        while is_digit(byte_at(bytes, i)) {
+            if e < 100000000000 {
+                e = e * 10 + (byte_at(bytes, i) - 48u8).to_i64()
             }
-            i += 1usize
+            i += 1
         }
-        if exp_neg {
-            exp_val = -exp_val
-        }
+        exponent += if sign == 45u8 { -e } else { e }
     }
 
-    if !is_float && !overflow_int {
-        let v = if neg { 0 - mant.wrapping_to_i64() } else { mant.wrapping_to_i64() }
+    // Numbers without a point that are no `i64` are floats.
+    if !is_float && !is_full && significand <= 9223372036854775807u64 {
+        let value = significand.wrapping_to_i64()
         let idx = ints.len()
-        ints.push(v)
+        ints.push(if is_negative { 0 - value } else { value })
         return Ok((i, JsonNode(tag: tag_int(), a: idx.to_u64(), b: 0u64)))
     }
-
-    let total_exp = frac_exp + exp_val
-    var fv = mant.to_f64() * pow10_f64(total_exp)
-    if neg {
-        fv = -fv
+    let f = to_float(significand, exponent)
+    if f > 1.7976931348623157e308 {
+        return Err(JsonError(pos: start_pos, code: 24))
     }
     let idx = floats.len()
-    floats.push(fv)
+    floats.push(if is_negative { -f } else { f })
     Ok((i, JsonNode(tag: tag_float(), a: idx.to_u64(), b: 0u64)))
 }
 
@@ -501,13 +575,13 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
     var unescaped = Bytes.new()
     var stack = List[ContainerFrame].with_capacity(32usize)
 
-    var pos = skip_ws(bytes, 0usize)
+    var pos = Str.skip_ascii_ws(bytes, 0usize)
     var state = ParseState.Value
 
     loop {
         match state {
             ParseState.Value => {
-                pos = skip_ws(bytes, pos)
+                pos = Str.skip_ascii_ws(bytes, pos)
                 if pos >= n {
                     return Err(JsonError(pos: pos, code: 2))
                 }
@@ -583,7 +657,7 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
             }
 
             ParseState.ObjFirstKey => {
-                pos = skip_ws(bytes, pos)
+                pos = Str.skip_ascii_ws(bytes, pos)
                 if pos >= n {
                     return Err(JsonError(pos: pos, code: 6))
                 }
@@ -602,7 +676,7 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
             }
 
             ParseState.ObjKey => {
-                pos = skip_ws(bytes, pos)
+                pos = Str.skip_ascii_ws(bytes, pos)
                 if pos >= n || bytes[pos] != 34u8 {
                     return Err(JsonError(pos: pos, code: 7))
                 }
@@ -618,7 +692,7 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
             }
 
             ParseState.ObjColon => {
-                pos = skip_ws(bytes, pos)
+                pos = Str.skip_ascii_ws(bytes, pos)
                 if pos >= n || bytes[pos] != 58u8 {
                     return Err(JsonError(pos: pos, code: 8))
                 }
@@ -627,7 +701,7 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
             }
 
             ParseState.ArrFirst => {
-                pos = skip_ws(bytes, pos)
+                pos = Str.skip_ascii_ws(bytes, pos)
                 if pos >= n {
                     return Err(JsonError(pos: pos, code: 6))
                 }
@@ -653,7 +727,7 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
                     let frame = stack[top_idx]
                     let new_count = frame.count + 1u64
                     stack.set(top_idx, ContainerFrame(kind: frame.kind, node_idx: frame.node_idx, count: new_count))
-                    pos = skip_ws(bytes, pos)
+                    pos = Str.skip_ascii_ws(bytes, pos)
                     if pos >= n {
                         return Err(JsonError(pos: pos, code: 6))
                     }
@@ -698,7 +772,7 @@ pub fn parse_json_str(src: Str) -> Result[JsonDoc, JsonError] {
         }
     }
 
-    pos = skip_ws(bytes, pos)
+    pos = Str.skip_ascii_ws(bytes, pos)
     if pos != n {
         return Err(JsonError(pos: pos, code: 30))
     }

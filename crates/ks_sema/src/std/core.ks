@@ -190,6 +190,11 @@ impl u64 {
     /// The number of zero bits below the lowest one; 64 for 0. For a `Mask.to_bitmask()`, that is
     /// the first lane that is set.
     pub fn trailing_zeros(self) -> u32 {
+        // Most masks have up to 32 lanes: a count of 32 bits keeps what is computed from them narrow.
+        let low = self.wrapping_to_u32()
+        if low != 0u32 {
+            return __ctz_u32(low)
+        }
         __ctz_u64(self).wrapping_to_u32()
     }
 
