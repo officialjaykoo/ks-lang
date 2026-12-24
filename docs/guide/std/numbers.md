@@ -14,6 +14,8 @@ i8, i16, i32, i64, isize
     wrapping_neg(self) -> Self  // the same for unary `-`
 u64
     trailing_zeros(self) -> u32  // zero bits below the lowest one; 64 for 0
+    from_le_bytes(s: Slice[u8], at: usize) -> Self requires at + 8 <= s.len()  // `s[at..at + 8]` as one number, the first byte lowest
+    leading_digits(self) -> (Self, usize)  // for 8 bytes of text: the number its first digits make, and how many there are
     count_ones(self) -> u32  // the number of one bits; one instruction (`popcnt`)
     bit_xor(self, rhs: Self) -> Self  // `^`
 u64, u8
@@ -46,6 +48,10 @@ functions
 fn test_numbers() {
     assert(7u8.to_i64() == 7 && 300.try_to_u8().is_none() && 300.wrapping_to_u32() == 300u32)
     assert(7u64.count_ones() == 3u32)
+    let (n, digits) = u64.from_le_bytes("x=2024;y".as_bytes(), 0).leading_digits()
+    assert(n == 0u64 && digits == 0)
+    let (year, len) = u64.from_le_bytes("x=2024;y=1".as_bytes(), 2).leading_digits()
+    assert(year == 2024u64 && len == 4)
     assert(sqrt(2.25).truncated_to_i32() == 1i32)
     if alloc_count() == 0 {
         cold_path()

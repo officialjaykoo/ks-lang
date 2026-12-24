@@ -273,3 +273,124 @@ fn reject_invalid_rfc8259_inputs_and_invalid_utf8() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// The parser of the benchmark: the same counts, and the same inputs refused, as `serde_json`.
+#[test]
+fn bench_json_parser_accepts_what_serde_json_does() {
+    let tmp = std::env::temp_dir().join("ks_test_bench_json");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bench/json/ks/json.ks");
+    let exe = tmp.join("json.exe");
+    let build = Command::new(ksc_bin()).args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()]).output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let file = tmp.join("in.json");
+    let run = |json: &[u8]| {
+        std::fs::write(&file, json).unwrap();
+        let out = Command::new(&exe).arg(&file).output().unwrap();
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    // Near the end of the input, and with room behind it for the 32-byte steps.
+    let both = |json: &[u8]| {
+        let padded = [json, &[b' '; 64]].concat();
+        let (short, long) = (run(json), run(&padded));
+        assert_eq!(short, long, "{}", String::from_utf8_lossy(json));
+        short
+    };
+    let mixed = "{\"a\": [1, -2.50, 1e3, 0, 12345678901234567890123, 1234567.7654321], \"\u{3b1}\u{3b2}\\n\\u00e9\\ud83d\\ude00\":\n{\"t\": true, \"f\": false, \"n\": null, \"e\": [], \"o\": {}}}";
+    assert_eq!(both(mixed.as_bytes()).unwrap(), "objects=3 arrays=2 strings=7 numbers=6 bools=2 nulls=1 str_bytes=17");
+    let long = format!("[\"{}\\\"{}\u{d55c}\"]", "x".repeat(40), "y".repeat(70));
+    assert_eq!(both(long.as_bytes()).unwrap(), "objects=0 arrays=1 strings=1 numbers=0 bools=0 nulls=0 str_bytes=114");
+    for depth in [127, 128] {
+        let json = "[".repeat(depth) + &"]".repeat(depth);
+        assert_eq!(both(json.as_bytes()).is_some(), depth == 127, "{depth}");
+    }
+    for ok in ["-9223372036854775809", "1e-400", "0e999999999999", "\"\u{1f600}\"", " [ ] ", "0.0", "-0"] {
+        assert!(both(ok.as_bytes()).is_some(), "{ok}");
+    }
+    let bad: [&[u8]; 28] = [
+        b"", b" ", b"01", b"-", b"1.", b".5", b"1e", b"1e+", b"+1", b"1.2.3", b"1e999", b"[1,]", b"[1 2]", b"[1}", b"{\"a\"}", b"{\"a\":1,}",
+        b"{1:2}", b"tru", b"nulL", b"\"a", b"\"\\x\"", b"\"\\ud800\"", b"\"\\udc00\"", b"\"\n\"", b"\"\xce\"", b"[\"abc\xed\xa0\x80\"]", b"[\"\\n\xce\"]", b"1 \xc3\xa9",
+    ];
+    for json in bad {
+        assert_eq!(both(json), None, "{}", String::from_utf8_lossy(json));
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// `ksc test` also checks for overflow.
+#[test]
+fn std_pieces_of_a_text_scanner() {
+    let tmp = std::env::temp_dir().join("ks_test_text_scanner");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let src = r#"
+@test
+fn digits() {
+    let text = "90817263".as_bytes()
+    for other in 0..256 {
+        let stop = other.wrapping_to_u8()
+        for n in 0usize..9 {
+            var bytes: Array[u8, 8] = Array.filled(stop)
+            var want = 0u64
+            for i in 0usize..n {
+                bytes[checked i] = text[checked i]
+                want = want * 10u64 + (text[checked i] - 48u8).to_u64()
+            }
+            if stop < 48u8 || stop > 57u8 {
+                let (value, count) = u64.from_le_bytes(bytes[..], 0).leading_digits()
+                assert(value == want && count == n)
+            }
+        }
+    }
+}
+
+fn is_next(b: u8) -> bool { b >= 128u8 && b < 192u8 }
+
+// By the table of the Unicode standard: how many of `c` are one character, or 0.
+fn char_len(c: Array[u8, 4]) -> usize {
+    let (a, b) = (c[0], c[1])
+    if a < 128u8 { return 1 }
+    if a >= 0xC2u8 && a <= 0xDFu8 && is_next(b) { return 2 }
+    let low = if a == 0xE0u8 { 0xA0u8 } else if a == 0xF0u8 { 0x90u8 } else { 0x80u8 }
+    let high = if a == 0xEDu8 { 0x9Fu8 } else if a == 0xF4u8 { 0x8Fu8 } else { 0xBFu8 }
+    if b < low || b > high || !is_next(c[2]) { return 0 }
+    if a >= 0xE0u8 && a <= 0xEFu8 { return 3 }
+    if a >= 0xF0u8 && a <= 0xF4u8 && is_next(c[3]) { return 4 }
+    0
+}
+
+@test
+fn utf8() {
+    let seconds: Array[u8, 10] = [0x41u8, 0x7Fu8, 0x80u8, 0x8Fu8, 0x90u8, 0x9Fu8, 0xA0u8, 0xBFu8, 0xC2u8, 0xFFu8]
+    let others: Array[u8, 4] = [0x41u8, 0x80u8, 0xBFu8, 0xC2u8]
+    for lead in 0xC0..0x100 {
+        let a = lead.wrapping_to_u8()
+        for b in seconds[..] {
+            for c in others[..] {
+                for d in others[..] {
+                    let bytes: Array[u8, 4] = [a, b, c, d]
+                    let n = char_len(bytes)
+                    let k = if n == 0 { 4usize } else { n }
+                    // Over the borders of the 16- and 32-byte steps.
+                    for at in 28usize..40 {
+                        var text: Array[u8, 80] = Array.filled(97u8)
+                        for i in 0usize..k {
+                            text[checked at + i] = bytes[checked i]
+                        }
+                        assert(Str.try_from_utf8(text[..]).is_ok() == (n != 0))
+                        let errors = Str.utf8_errors(text[..], 16)
+                        let more = Str.utf8_errors(text[..], 48)
+                        assert(((errors | more) == 0u64) == (n != 0))
+                    }
+                }
+            }
+        }
+    }
+}
+"#;
+    let ks = tmp.join("scan.ks");
+    std::fs::write(&ks, src).unwrap();
+    let out = Command::new(ksc_bin()).args(["test", ks.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}

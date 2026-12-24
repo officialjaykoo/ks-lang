@@ -168,6 +168,44 @@ fn __is_utf8_valid_scalar_step(ptr: usize, len: usize, i: usize) -> usize {
     len + 1usize
 }
 
+/// The lookup method of Keiser and Lemire (arXiv 2010.03090) for `s[i..i + 32]`: a bit for each byte
+/// that cannot follow the ones before it, also if it ends a character too early.
+fn __utf8_errors_32(s: Slice[u8], i: usize) -> u64 requires i >= 3usize && i + 32usize <= s.len() {
+    let high = Simd[u8, 32].splat(0x80u8)
+    let zero = Simd[u8, 32].splat(0u8)
+    let cur = Simd[u8, 32].load(s, i)
+    if ((cur & high) == zero).all() && s[i - 1usize] < 0xC0u8 && s[i - 2usize] < 0xE0u8 && s[i - 3usize] < 0xF0u8 {
+        return 0u64
+    }
+    let first_high = Simd[u8, 32].from(
+        0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8,
+        0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x21u8, 0x01u8, 0x15u8, 0x49u8,
+        0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8, 0x02u8,
+        0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x21u8, 0x01u8, 0x15u8, 0x49u8,
+    )
+    let first_low = Simd[u8, 32].from(
+        0xE7u8, 0xA3u8, 0x83u8, 0x83u8, 0x8Bu8, 0xCBu8, 0xCBu8, 0xCBu8,
+        0xCBu8, 0xCBu8, 0xCBu8, 0xCBu8, 0xCBu8, 0xDBu8, 0xCBu8, 0xCBu8,
+        0xE7u8, 0xA3u8, 0x83u8, 0x83u8, 0x8Bu8, 0xCBu8, 0xCBu8, 0xCBu8,
+        0xCBu8, 0xCBu8, 0xCBu8, 0xCBu8, 0xCBu8, 0xDBu8, 0xCBu8, 0xCBu8,
+    )
+    let second_high = Simd[u8, 32].from(
+        0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8,
+        0xE6u8, 0xAEu8, 0xBAu8, 0xBAu8, 0x01u8, 0x01u8, 0x01u8, 0x01u8,
+        0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8,
+        0xE6u8, 0xAEu8, 0xBAu8, 0xBAu8, 0x01u8, 0x01u8, 0x01u8, 0x01u8,
+    )
+    let prev1 = Simd[u8, 32].load(s, i - 1usize)
+    let prev2 = Simd[u8, 32].load(s, i - 2usize)
+    let prev3 = Simd[u8, 32].load(s, i - 3usize)
+    let e1 = first_high.table_lookup_16(prev1 >> 4u8)
+    let e2 = first_low.table_lookup_16(prev1 & Simd[u8, 32].splat(0x0Fu8))
+    let e3 = second_high.table_lookup_16(cur >> 4u8)
+    let is_34 = (prev2 >= Simd[u8, 32].splat(0xE0u8)) | (prev3 >= Simd[u8, 32].splat(0xF0u8))
+    let err = (e1 & e2 & e3) ^ is_34.select(high, zero)
+    (err != zero).to_bitmask()
+}
+
 fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
     let s = __slice_from_parts[u8](ptr, len)
     var i: usize = 0usize
@@ -195,8 +233,16 @@ fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
         i = next
     }
 
-    // 2. 16-byte SIMD Keiser-Lemire lookup validation for non-ASCII stretches
-    if i >= 3usize && i + 16usize <= len {
+    // 2. Lookup validation for text that is not all ASCII: 32 bytes at a time, then 16
+    if i >= 3usize {
+        while i + 32usize <= len {
+            if __utf8_errors_32(s, i) != 0u64 {
+                return false
+            }
+            i += 32usize
+        }
+    }
+    if i >= 3usize {
         let high_16 = Simd[u8, 16].splat(0x80u8)
         let zero_16 = Simd[u8, 16].splat(0u8)
         let low_mask = Simd[u8, 16].splat(0x0Fu8)
@@ -237,11 +283,11 @@ fn __is_utf8_valid(ptr: usize, len: usize) -> bool {
         }
 
         // Rewind past any incomplete multi-byte lead at the end of the last SIMD chunk
-        if i >= 1usize && __mem_read[u8](ptr, i - 1usize) >= 0xC0u8 {
+        if __mem_read[u8](ptr, i - 1usize) >= 0xC0u8 {
             i -= 1usize
-        } else if i >= 2usize && __mem_read[u8](ptr, i - 2usize) >= 0xE0u8 {
+        } else if __mem_read[u8](ptr, i - 2usize) >= 0xE0u8 {
             i -= 2usize
-        } else if i >= 3usize && __mem_read[u8](ptr, i - 3usize) >= 0xF0u8 {
+        } else if __mem_read[u8](ptr, i - 3usize) >= 0xF0u8 {
             i -= 3usize
         }
     }
@@ -321,6 +367,29 @@ fn __skip_ascii_ws(p: *u8, from: usize, n: usize) -> usize {
     i
 }
 
+impl u64 {
+    /// The 8 bytes from `at` on as one number; the first byte is the lowest.
+    pub fn from_le_bytes(s: Slice[u8], at: usize) -> u64 requires at + 8 <= s.len() {
+        __mem_read_u64_unaligned(__slice_ptr[u8](s), at)
+    }
+
+    /// For 8 bytes of text from `from_le_bytes`: the number that the digits at the start are, and how
+    /// many there are, 0 to 8.
+    pub fn leading_digits(self) -> (u64, usize) {
+        let x = self ^ 0x3030303030303030u64
+        // The top bit of each byte that is no digit. A carry only goes to the bytes behind one.
+        let others = (x.wrapping_add(0x7676767676767676u64) | x) & 0x8080808080808080u64
+        let count = others.trailing_zeros().to_u64() >> 3u64
+        // The digits to the end of the word, with zeros in front. Two steps, as all 64 bits may go.
+        let half = 32u64 - 4u64 * count
+        let d = (x << half) << half
+        let pairs = d.wrapping_mul(10u64).wrapping_add(d >> 8u64)
+        let low = (pairs & 0x000000FF000000FFu64).wrapping_mul(0x000F424000000064u64)
+        let high = ((pairs >> 16u64) & 0x000000FF000000FFu64).wrapping_mul(0x0000271000000001u64)
+        (low.wrapping_add(high) >> 32u64, count.to_usize())
+    }
+}
+
 /// The number of all of `s`, with spaces around it or not, or one of the numbers in it.
 impl i64 {
     pub fn try_parse(s: Slice[u8]) -> Option[i64] {
@@ -365,6 +434,13 @@ impl Str {
             return Err(Utf8Error.InvalidUtf8)
         }
         Ok(__str_from_parts(p, n))
+    }
+
+    /// For code that looks at 32 bytes at a time anyway: bit `k` is set if `s[at + k]` cannot come
+    /// next in UTF-8. A character that is cut off sets the bit of the byte behind it, so look one
+    /// byte further than the text. `at` is where a character starts, or the next block.
+    pub fn utf8_errors(s: Slice[u8], at: usize) -> u64 requires at >= 3 && at + 32 <= s.len() {
+        __utf8_errors_32(s, at)
     }
 
     /// `s` as text without a check. It must be valid UTF-8.

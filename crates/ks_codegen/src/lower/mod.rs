@@ -73,6 +73,11 @@ pub fn build_module<'ctx>(
     let free = module.add_function("free", ctx.void_type().fn_type(&[ptr_t.into()], false), None);
     let llvm_sqrt_f64 =
         module.add_function("llvm.sqrt.f64", f64_t.fn_type(&[f64_t.into()], false), None);
+    let llvm_cttz_i64 = module.add_function(
+        "llvm.cttz.i64",
+        i64_t.fn_type(&[i64_t.into(), ctx.bool_type().into()], false),
+        None,
+    );
     let llvm_cttz_i32 = module.add_function(
         "llvm.cttz.i32",
         i32_t.fn_type(&[i32_t.into(), ctx.bool_type().into()], false),
@@ -292,6 +297,7 @@ pub fn build_module<'ctx>(
         pool_fns,
         llvm_sqrt_f64,
         llvm_cttz_i32,
+        llvm_cttz_i64,
         stops,
         overflow,
         os_write,
@@ -433,6 +439,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) pool_fns: PoolFns<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
     pub(super) llvm_cttz_i32: FunctionValue<'ctx>,
+    pub(super) llvm_cttz_i64: FunctionValue<'ctx>,
     pub(super) stops: stop::Stops<'ctx>,
     pub(super) overflow: crate::OverflowMode,
     pub(super) os_write: FunctionValue<'ctx>,

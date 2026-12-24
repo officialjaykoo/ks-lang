@@ -190,12 +190,7 @@ impl u64 {
     /// The number of zero bits below the lowest one; 64 for 0. For a `Mask.to_bitmask()`, that is
     /// the first lane that is set.
     pub fn trailing_zeros(self) -> u32 {
-        let low = self.wrapping_to_u32()
-        if low != 0u32 {
-            return __ctz_u32(low)
-        }
-        let high = (self >> 32u64).wrapping_to_u32()
-        if high != 0u32 { 32u32 + __ctz_u32(high) } else { 64u32 }
+        __ctz_u64(self).wrapping_to_u32()
     }
 
     /// The number of one bits. LLVM makes `popcnt` of it.

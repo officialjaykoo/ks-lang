@@ -26,6 +26,7 @@ Str, String  // text: a view, an owner
     is Eq, Ord, Hash, Show, Debug
 Str
     try_from_utf8(s: Slice[u8]) -> Result[Str, Utf8Error]  // a view of bytes as text
+    utf8_errors(s: Slice[u8], at: usize) -> u64 requires at >= 3 && at + 32 <= s.len()  // for scanners: bit `k` is set if `s[at + k]` cannot come next in UTF-8; a character that is cut off sets the bit behind it
     unsafe from_utf8_unchecked(s: Slice[u8]) -> Str  // without the check
 String
     new() -> String  // empty

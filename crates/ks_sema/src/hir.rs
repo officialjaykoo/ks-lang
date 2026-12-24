@@ -894,6 +894,8 @@ pub enum Builtin {
     // Performance tuning intrinsics (Stage 2 bench point 1 tuning)
     SimdMatchU8x16,
     CtzU32,
+    /// 64 for 0.
+    CtzU64,
     PopcntU32,
     // Internal AVX2 SIMD builtins for stdlib (Stage 3.6; prelude-only)
     SimdHasAvx2,

@@ -8,41 +8,153 @@ type Stats {
     str_bytes: u64,
 }
 
-fn build_str_table() -> Array[u8, 256] {
-    // 0 = normal byte, 1 = '"' (end), 2 = '\' (escape), 3 = invalid control (< 0x20)
+// What an escape stands for: `\\n` is 10. 0 = not a simple escape.
+fn build_escape_table() -> Array[u8, 256] {
     var t: Array[u8, 256] = Array.filled(0u8)
-    for i in 0..32 {
-        t[i] = 3u8
-    }
-    t[34usize] = 1u8
-    t[92usize] = 2u8
+    t[34] = 34u8
+    t[47] = 47u8
+    t[92] = 92u8
+    t[98] = 8u8
+    t[102] = 12u8
+    t[110] = 10u8
+    t[114] = 13u8
+    t[116] = 9u8
     t
 }
 
-comptime let STR_CLASS: Array[u8, 256] = build_str_table()
+comptime let ESCAPE: Array[u8, 256] = build_escape_table()
 
-fn build_pow10_table() -> Array[f64, 23] {
-    var t: Array[f64, 23] = Array.filled(1.0)
-    var v: f64 = 1.0
-    for i in 0..23 {
-        t[i] = v
-        v = v * 10.0
+// The value of a hex digit, 255 for other bytes.
+fn build_hex_table() -> Array[u8, 256] {
+    var t: Array[u8, 256] = Array.filled(255u8)
+    for i in 0usize..10 {
+        t[48 + i] = i.wrapping_to_u8()
+    }
+    for i in 0usize..6 {
+        t[65 + i] = (10 + i).wrapping_to_u8()
+        t[97 + i] = (10 + i).wrapping_to_u8()
     }
     t
 }
 
-comptime let POW10: Array[f64, 23] = build_pow10_table()
+comptime let HEX: Array[u8, 256] = build_hex_table()
+
+// Powers of ten for the digits behind the point of a short number.
+comptime let SCALE: Array[i64, 8] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000]
+
+comptime let POW10: Array[f64, 309] = [
+    1.0e0, 1.0e1, 1.0e2, 1.0e3, 1.0e4, 1.0e5, 1.0e6, 1.0e7, 1.0e8, 1.0e9,
+    1.0e10, 1.0e11, 1.0e12, 1.0e13, 1.0e14, 1.0e15, 1.0e16, 1.0e17, 1.0e18, 1.0e19,
+    1.0e20, 1.0e21, 1.0e22, 1.0e23, 1.0e24, 1.0e25, 1.0e26, 1.0e27, 1.0e28, 1.0e29,
+    1.0e30, 1.0e31, 1.0e32, 1.0e33, 1.0e34, 1.0e35, 1.0e36, 1.0e37, 1.0e38, 1.0e39,
+    1.0e40, 1.0e41, 1.0e42, 1.0e43, 1.0e44, 1.0e45, 1.0e46, 1.0e47, 1.0e48, 1.0e49,
+    1.0e50, 1.0e51, 1.0e52, 1.0e53, 1.0e54, 1.0e55, 1.0e56, 1.0e57, 1.0e58, 1.0e59,
+    1.0e60, 1.0e61, 1.0e62, 1.0e63, 1.0e64, 1.0e65, 1.0e66, 1.0e67, 1.0e68, 1.0e69,
+    1.0e70, 1.0e71, 1.0e72, 1.0e73, 1.0e74, 1.0e75, 1.0e76, 1.0e77, 1.0e78, 1.0e79,
+    1.0e80, 1.0e81, 1.0e82, 1.0e83, 1.0e84, 1.0e85, 1.0e86, 1.0e87, 1.0e88, 1.0e89,
+    1.0e90, 1.0e91, 1.0e92, 1.0e93, 1.0e94, 1.0e95, 1.0e96, 1.0e97, 1.0e98, 1.0e99,
+    1.0e100, 1.0e101, 1.0e102, 1.0e103, 1.0e104, 1.0e105, 1.0e106, 1.0e107, 1.0e108, 1.0e109,
+    1.0e110, 1.0e111, 1.0e112, 1.0e113, 1.0e114, 1.0e115, 1.0e116, 1.0e117, 1.0e118, 1.0e119,
+    1.0e120, 1.0e121, 1.0e122, 1.0e123, 1.0e124, 1.0e125, 1.0e126, 1.0e127, 1.0e128, 1.0e129,
+    1.0e130, 1.0e131, 1.0e132, 1.0e133, 1.0e134, 1.0e135, 1.0e136, 1.0e137, 1.0e138, 1.0e139,
+    1.0e140, 1.0e141, 1.0e142, 1.0e143, 1.0e144, 1.0e145, 1.0e146, 1.0e147, 1.0e148, 1.0e149,
+    1.0e150, 1.0e151, 1.0e152, 1.0e153, 1.0e154, 1.0e155, 1.0e156, 1.0e157, 1.0e158, 1.0e159,
+    1.0e160, 1.0e161, 1.0e162, 1.0e163, 1.0e164, 1.0e165, 1.0e166, 1.0e167, 1.0e168, 1.0e169,
+    1.0e170, 1.0e171, 1.0e172, 1.0e173, 1.0e174, 1.0e175, 1.0e176, 1.0e177, 1.0e178, 1.0e179,
+    1.0e180, 1.0e181, 1.0e182, 1.0e183, 1.0e184, 1.0e185, 1.0e186, 1.0e187, 1.0e188, 1.0e189,
+    1.0e190, 1.0e191, 1.0e192, 1.0e193, 1.0e194, 1.0e195, 1.0e196, 1.0e197, 1.0e198, 1.0e199,
+    1.0e200, 1.0e201, 1.0e202, 1.0e203, 1.0e204, 1.0e205, 1.0e206, 1.0e207, 1.0e208, 1.0e209,
+    1.0e210, 1.0e211, 1.0e212, 1.0e213, 1.0e214, 1.0e215, 1.0e216, 1.0e217, 1.0e218, 1.0e219,
+    1.0e220, 1.0e221, 1.0e222, 1.0e223, 1.0e224, 1.0e225, 1.0e226, 1.0e227, 1.0e228, 1.0e229,
+    1.0e230, 1.0e231, 1.0e232, 1.0e233, 1.0e234, 1.0e235, 1.0e236, 1.0e237, 1.0e238, 1.0e239,
+    1.0e240, 1.0e241, 1.0e242, 1.0e243, 1.0e244, 1.0e245, 1.0e246, 1.0e247, 1.0e248, 1.0e249,
+    1.0e250, 1.0e251, 1.0e252, 1.0e253, 1.0e254, 1.0e255, 1.0e256, 1.0e257, 1.0e258, 1.0e259,
+    1.0e260, 1.0e261, 1.0e262, 1.0e263, 1.0e264, 1.0e265, 1.0e266, 1.0e267, 1.0e268, 1.0e269,
+    1.0e270, 1.0e271, 1.0e272, 1.0e273, 1.0e274, 1.0e275, 1.0e276, 1.0e277, 1.0e278, 1.0e279,
+    1.0e280, 1.0e281, 1.0e282, 1.0e283, 1.0e284, 1.0e285, 1.0e286, 1.0e287, 1.0e288, 1.0e289,
+    1.0e290, 1.0e291, 1.0e292, 1.0e293, 1.0e294, 1.0e295, 1.0e296, 1.0e297, 1.0e298, 1.0e299,
+    1.0e300, 1.0e301, 1.0e302, 1.0e303, 1.0e304, 1.0e305, 1.0e306, 1.0e307, 1.0e308
+]
+
+// `serde_json` stops at this depth too.
+comptime let MAX_DEPTH: usize = 127
+
+// The byte at `at`, or 0 behind the end, which is no part of any JSON token.
+fn byte_at(s: Slice[u8], at: usize) -> u8 {
+    if at < s.len() { s[at] } else { 0u8 }
+}
+
+fn skip_ws(s: Slice[u8], at: usize) -> usize {
+    var pos = at
+    while pos < s.len() && (s[pos] == 32u8 || s[pos] == 9u8 || s[pos] == 10u8 || s[pos] == 13u8) {
+        pos += 1
+    }
+    pos
+}
+
+// The next byte that is not white space. Compact input has none, so that is asked first.
+fn next_token(s: Slice[u8], at: usize) -> usize {
+    if byte_at(s, at) > 32u8 { at } else { skip_ws(s, at) }
+}
+
+// Behind the byte `b`, with white space in front of it or not. Stops the program without it.
+fn behind(s: Slice[u8], at: usize, b: u8) -> usize {
+    if byte_at(s, at) == b {
+        return at + 1
+    }
+    let pos = skip_ws(s, at)
+    assert(byte_at(s, pos) == b)
+    pos + 1
+}
+
+fn is_digit(b: u8) -> bool {
+    b.wrapping_sub(48u8) <= 9u8
+}
+
+fn parse_hex4(s: Slice[u8], at: usize) -> u32 {
+    let hex = HEX
+    let a = hex[byte_at(s, at).to_usize()].to_u32()
+    let b = hex[byte_at(s, at + 1).to_usize()].to_u32()
+    let c = hex[byte_at(s, at + 2).to_usize()].to_u32()
+    let d = hex[byte_at(s, at + 3).to_usize()].to_u32()
+    assert((a | b | c | d) < 16u32)
+    (a << 12u32) | (b << 8u32) | (c << 4u32) | d
+}
+
+// `significand * 10^exponent` in the way `serde_json` computes it, so that both get the same bits.
+// Up to 2^53 and 10^22 that is the closest `f64`.
+fn to_float(significand: u64, exponent: i64) -> f64 {
+    let pow10 = POW10
+    var f = significand.to_f64()
+    var e = exponent
+    while e < -308 && f != 0.0 {
+        f = f / 1.0e308
+        e += 308
+    }
+    if f == 0.0 {
+        return f
+    }
+    assert(e <= 308)
+    if e < 0 {
+        return f / pow10[checked (-e).wrapping_to_usize()]
+    }
+    f = f * pow10[checked e.wrapping_to_usize()]
+    assert(f <= 1.7976931348623157e308)
+    f
+}
 
 type Parser {
-    pos: usize,
     stats: Stats,
-    scratch: Bytes,
+    // The last number, so that no conversion is left out.
+    number: f64,
+    scratch: List[u8],
 }
 
+// Every `parse_` function starts at a position and returns the one behind what it read.
+// UTF-8 is checked in the strings: the grammar has no other place for bytes above 127.
 impl Parser {
     fn new() -> Parser {
         Parser(
-            pos: 0usize,
             stats: Stats(
                 objects: 0u64,
                 arrays: 0u64,
@@ -52,356 +164,310 @@ impl Parser {
                 nulls: 0u64,
                 str_bytes: 0u64,
             ),
-            scratch: Bytes.with_capacity(256usize),
+            number: 0.0,
+            scratch: List[u8].filled(256, 0u8),
         )
     }
 
-    fn skip_ws(inout self, s: Slice[u8]) {
-        var pos = self.pos
-        let len = s.len()
-        while pos < len {
-            let b = s[pos]
-            if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
-                pos += 1usize
-            } else {
-                break
-            }
-        }
-        self.pos = pos
-    }
-
-    fn parse_hex4(inout self, s: Slice[u8]) -> u32 {
-        let len = s.len()
-        var pos = self.pos
-        assert(pos + 4usize <= len)
-        var acc: u32 = 0u32
-        var i: usize = 0usize
-        while i < 4usize {
-            let b = s[checked pos]
-            pos += 1usize
-            let d: u32 = if b >= 48u8 && b <= 57u8 {
-                (b - 48u8).to_u32()
-            } else if b >= 65u8 && b <= 70u8 {
-                (b - 55u8).to_u32()
-            } else if b >= 97u8 && b <= 102u8 {
-                (b - 87u8).to_u32()
-            } else {
-                assert(false)
-            }
-            acc = acc * 16u32 + d
-            i += 1usize
-        }
-        self.pos = pos
-        acc
-    }
-
-    fn push_utf8(inout self, cp: u32) {
-        if cp < 0x80u32 {
-            self.scratch.push(cp.wrapping_to_u8())
-        } else if cp < 0x800u32 {
-            self.scratch.push((0xC0u32 + cp / 64u32).wrapping_to_u8())
-            self.scratch.push((0x80u32 + cp % 64u32).wrapping_to_u8())
-        } else if cp < 0x10000u32 {
-            self.scratch.push((0xE0u32 + cp / 4096u32).wrapping_to_u8())
-            self.scratch.push((0x80u32 + (cp / 64u32) % 64u32).wrapping_to_u8())
-            self.scratch.push((0x80u32 + cp % 64u32).wrapping_to_u8())
-        } else {
-            self.scratch.push((0xF0u32 + cp / 262144u32).wrapping_to_u8())
-            self.scratch.push((0x80u32 + (cp / 4096u32) % 64u32).wrapping_to_u8())
-            self.scratch.push((0x80u32 + (cp / 64u32) % 64u32).wrapping_to_u8())
-            self.scratch.push((0x80u32 + cp % 64u32).wrapping_to_u8())
-        }
-    }
-
-    fn parse_string_escaped(inout self, s: Slice[u8], start: usize, first_esc: usize) requires first_esc <= s.len() {
-        let len = s.len()
-        let str_class = STR_CLASS
-        self.scratch.clear()
-        if first_esc > start {
-            self.scratch.push_slice(s[start..first_esc])
-        }
-        var pos = first_esc
-        var chunk_start = first_esc
-        while pos < len {
-            let b = s[pos]
-            let cls = str_class[b.to_usize()]
-            if cls == 0u8 {
-                pos += 1usize
-            } else if cls == 1u8 {
-                if pos > chunk_start {
-                    self.scratch.push_slice(s[chunk_start..pos])
+    // `at` is behind the opening quote.
+    fn parse_string(inout self, s: Slice[u8], at: usize) -> usize {
+        if at + 32 <= s.len() {
+            let v = Simd[u8, 32].load(s, checked at)
+            let quotes = (v == Simd[u8, 32].splat(34u8)).to_bitmask()
+            let others = ((v == Simd[u8, 32].splat(92u8)) | (v < Simd[u8, 32].splat(32u8))).to_bitmask()
+            // A quote, and nothing else in front of the first one.
+            if quotes != 0u64 && ((quotes - 1u64) & others) == 0u64 {
+                let n = quotes.trailing_zeros().to_usize()
+                let high = (v >= Simd[u8, 32].splat(128u8)).to_bitmask()
+                if (high & (quotes - 1u64)) != 0u64 {
+                    if at >= 3 {
+                        // Up to the quote: it is wrong there if a character is cut off.
+                        assert((Str.utf8_errors(s, checked at) & (quotes ^ (quotes - 1u64))) == 0u64)
+                    } else {
+                        assert(Str.try_from_utf8(s[checked at..at + n]).is_ok())
+                    }
                 }
-                self.pos = pos + 1usize
                 self.stats.strings += 1u64
-                self.stats.str_bytes += self.scratch.len().to_u64()
-                return
-            } else if cls == 2u8 {
-                if pos > chunk_start {
-                    self.scratch.push_slice(s[chunk_start..pos])
+                self.stats.str_bytes += n.to_u64()
+                return at + n + 1
+            }
+        }
+        self.parse_long_string(s, at)
+    }
+
+    // Any string: the text with its escapes replaced goes to `scratch`.
+    @cold
+    fn parse_long_string(inout self, s: Slice[u8], at: usize) -> usize {
+        let escape = ESCAPE
+        var pos = at
+        var out = 0usize
+        // The next `left` bytes were looked at: a bit for each one that is not plain text.
+        var special = 0u64
+        var left = 0usize
+        var is_ascii = true
+        loop {
+            if self.scratch.len() < out + 40 {
+                let more = self.scratch.len()
+                self.scratch.extend_from_slice(List[u8].filled(more, 0u8)[..])
+            }
+            if pos + 32 <= s.len() {
+                let v = Simd[u8, 32].load(s, checked pos)
+                v.store(&self.scratch, checked out)
+                if left == 0 {
+                    is_ascii = is_ascii & (v < Simd[u8, 32].splat(128u8)).all()
+                    special = ((v == Simd[u8, 32].splat(34u8)) | (v == Simd[u8, 32].splat(92u8)) | (v < Simd[u8, 32].splat(32u8))).to_bitmask()
+                    left = 32
                 }
-                pos += 1usize
-                assert(pos < len)
-                let esc = s[pos]
-                pos += 1usize
-                if esc == 34u8 {
-                    self.scratch.push(34u8)
-                } else if esc == 92u8 {
-                    self.scratch.push(92u8)
-                } else if esc == 47u8 {
-                    self.scratch.push(47u8)
-                } else if esc == 98u8 {
-                    self.scratch.push(8u8)
-                } else if esc == 102u8 {
-                    self.scratch.push(12u8)
-                } else if esc == 110u8 {
-                    self.scratch.push(10u8)
-                } else if esc == 114u8 {
-                    self.scratch.push(13u8)
-                } else if esc == 116u8 {
-                    self.scratch.push(9u8)
-                } else if esc == 117u8 {
-                    self.pos = pos
-                    var cp = self.parse_hex4(s)
-                    pos = self.pos
-                    if cp >= 0xD800u32 && cp <= 0xDBFFu32 {
-                        assert(pos + 2usize <= len && s[checked pos] == 92u8 && s[checked pos + 1usize] == 117u8)
-                        self.pos = pos + 2usize
-                        let low = self.parse_hex4(s)
-                        pos = self.pos
+                if special == 0u64 {
+                    pos += left
+                    out += left
+                    left = 0
+                    continue
+                }
+                let n = special.trailing_zeros().to_usize()
+                pos += n
+                out += n
+                // Behind an escape of two bytes.
+                left = if n + 2 < left { left - n - 2 } else { 0 }
+                special = (special >> n.to_u64()) >> 2u64
+            }
+            let b = byte_at(s, pos)
+            pos += 1
+            if b == 92u8 {
+                let e = byte_at(s, pos)
+                pos += 1
+                let c = escape[e.to_usize()]
+                if c != 0u8 {
+                    self.scratch[checked out] = c
+                    out += 1
+                } else {
+                    assert(e == 117u8)
+                    left = 0
+                    var cp = parse_hex4(s, pos)
+                    pos += 4
+                    if (cp & 0xF800u32) == 0xD800u32 {
+                        assert(cp < 0xDC00u32 && byte_at(s, pos) == 92u8 && byte_at(s, pos + 1) == 117u8)
+                        let low = parse_hex4(s, pos + 2)
+                        pos += 6
                         assert(low >= 0xDC00u32 && low <= 0xDFFFu32)
-                        cp = 0x10000u32 + ((cp - 0xD800u32) * 1024u32) + (low - 0xDC00u32)
-                    } else {
-                        assert(!(cp >= 0xDC00u32 && cp <= 0xDFFFu32))
+                        cp = 0x10000u32 + ((cp - 0xD800u32) << 10u32) + (low - 0xDC00u32)
                     }
-                    self.push_utf8(cp)
-                } else {
-                    assert(false)
+                    out = self.put_char(cp, out)
                 }
-                chunk_start = pos
-            } else {
-                assert(false)
-            }
-        }
-        assert(false)
-    }
-
-    fn parse_string(inout self, s: Slice[u8]) {
-        let len = s.len()
-        var pos = self.pos
-        assert(pos < len && s[pos] == 34u8)
-        pos += 1usize
-        let start = pos
-        let str_class = STR_CLASS
-        while pos < len {
-            let b = s[pos]
-            let cls = str_class[b.to_usize()]
-            if cls == 0u8 {
-                pos += 1usize
-            } else if cls == 1u8 {
-                self.pos = pos + 1usize
+            } else if b == 34u8 {
                 self.stats.strings += 1u64
-                self.stats.str_bytes += (pos - start).to_u64()
-                return
-            } else if cls == 2u8 {
-                self.parse_string_escaped(s, start, pos)
-                return
+                self.stats.str_bytes += out.to_u64()
+                // An escape is no part of a character, so the text can be checked as it is written.
+                assert(is_ascii || Str.try_from_utf8(s[checked at..pos - 1]).is_ok())
+                return pos
             } else {
-                assert(false)
+                assert(b >= 32u8)
+                is_ascii = is_ascii & (b < 128u8)
+                self.scratch[checked out] = b
+                out += 1
+                left = 0
             }
         }
-        assert(false)
     }
 
-    fn parse_number(inout self, s: Slice[u8]) {
-        let len = s.len()
-        var pos = self.pos
-        var neg = false
-        if pos < len && s[pos] == 45u8 {
-            neg = true
-            pos += 1usize
+    // Writes `cp` as UTF-8 to `scratch`.
+    fn put_char(inout self, cp: u32, at: usize) -> usize {
+        if cp < 0x80u32 {
+            self.scratch[checked at] = cp.wrapping_to_u8()
+            return at + 1
         }
-        assert(pos < len)
-        var significand: u64 = 0u64
-        var overflow = false
-        let first = s[pos]
-        if first == 48u8 {
-            pos += 1usize
-        } else {
-            assert(first >= 49u8 && first <= 57u8)
-            significand = (first - 48u8).to_u64()
-            pos += 1usize
-            while pos < len {
-                let d = s[pos]
-                if d >= 48u8 && d <= 57u8 {
-                    let digit = (d - 48u8).to_u64()
-                    if significand <= 1844674407370955161u64 {
-                        significand = significand * 10u64 + digit
-                    } else {
-                        overflow = true
+        if cp < 0x800u32 {
+            self.scratch[checked at] = (0xC0u32 | (cp >> 6u32)).wrapping_to_u8()
+            self.scratch[checked at + 1] = (0x80u32 | (cp & 63u32)).wrapping_to_u8()
+            return at + 2
+        }
+        if cp < 0x10000u32 {
+            self.scratch[checked at] = (0xE0u32 | (cp >> 12u32)).wrapping_to_u8()
+            self.scratch[checked at + 1] = (0x80u32 | ((cp >> 6u32) & 63u32)).wrapping_to_u8()
+            self.scratch[checked at + 2] = (0x80u32 | (cp & 63u32)).wrapping_to_u8()
+            return at + 3
+        }
+        self.scratch[checked at] = (0xF0u32 | (cp >> 18u32)).wrapping_to_u8()
+        self.scratch[checked at + 1] = (0x80u32 | ((cp >> 12u32) & 63u32)).wrapping_to_u8()
+        self.scratch[checked at + 2] = (0x80u32 | ((cp >> 6u32) & 63u32)).wrapping_to_u8()
+        self.scratch[checked at + 3] = (0x80u32 | (cp & 63u32)).wrapping_to_u8()
+        at + 4
+    }
+
+    // Up to 7 digits, with a point and up to 7 more or not. One mask gives both ends, so that the next
+    // position does not wait for two loads. The rest is for `parse_long_number`.
+    fn parse_number(inout self, s: Slice[u8], at: usize) -> usize {
+        let is_negative = byte_at(s, at) == 45u8
+        let start = if is_negative { at + 1 } else { at }
+        if start + 32 <= s.len() {
+            let v = Simd[u8, 16].load(s, checked start) - Simd[u8, 16].splat(48u8)
+            let others = (v > Simd[u8, 16].splat(9u8)).to_bitmask() | 0x10000u64
+            let n = others.trailing_zeros().to_usize()
+            let dot = start + n
+            let after = s[checked dot]
+            // One zero at the start is a digit, but no more follow it.
+            if (n >= 1) & (n < 8) & ((n == 1) | (s[checked start] != 48u8)) {
+                let (whole, _) = u64.from_le_bytes(s, checked start).leading_digits()
+                if after == 46u8 {
+                    let end = start + (others & (others - 1u64)).trailing_zeros().to_usize()
+                    let m = end - dot - 1
+                    if (m >= 1) & (m < 8) & (end < start + 16) & ((byte_at(s, end) | 32u8) != 101u8) {
+                        let (part, _) = u64.from_le_bytes(s, checked dot + 1).leading_digits()
+                        let scale = SCALE[m & 7]
+                        let f = (whole.wrapping_to_i64() * scale + part.wrapping_to_i64()).to_f64() / scale.to_f64()
+                        self.number = if is_negative { -f } else { f }
+                        self.stats.numbers += 1u64
+                        return end
                     }
-                    pos += 1usize
-                } else {
-                    break
+                } else if (after | 32u8) != 101u8 {
+                    let f = whole.wrapping_to_i64().to_f64()
+                    self.number = if is_negative { -f } else { f }
+                    self.stats.numbers += 1u64
+                    return dot
                 }
             }
         }
+        self.parse_long_number(s, at)
+    }
+
+    @cold
+    fn parse_long_number(inout self, s: Slice[u8], at: usize) -> usize {
+        var pos = at
+        let is_negative = byte_at(s, pos) == 45u8
+        if is_negative {
+            pos += 1
+        }
+        assert(is_digit(byte_at(s, pos)))
+        assert(byte_at(s, pos) != 48u8 || !is_digit(byte_at(s, pos + 1)))
+        // The digits that fit in a `u64`; the ones behind them count only for the exponent.
+        var significand = 0u64
+        var exponent = 0
+        var is_full = false
         var is_float = false
-        var frac_digits: i64 = 0
-        if pos < len && s[pos] == 46u8 {
-            is_float = true
-            pos += 1usize
-            assert(pos < len && s[pos] >= 48u8 && s[pos] <= 57u8)
-            while pos < len {
-                let d = s[pos]
-                if d >= 48u8 && d <= 57u8 {
-                    let digit = (d - 48u8).to_u64()
-                    if significand <= 900719925474099u64 {
-                        significand = significand * 10u64 + digit
-                        frac_digits += 1
-                    }
-                    pos += 1usize
-                } else {
-                    break
-                }
-            }
-        }
-        var exp_val: i64 = 0
-        if pos < len && (s[pos] == 101u8 || s[pos] == 69u8) {
-            is_float = true
-            pos += 1usize
-            var exp_neg = false
-            if pos < len && (s[pos] == 43u8 || s[pos] == 45u8) {
-                exp_neg = s[pos] == 45u8
-                pos += 1usize
-            }
-            assert(pos < len && s[pos] >= 48u8 && s[pos] <= 57u8)
-            while pos < len {
-                let d = s[pos]
-                if d >= 48u8 && d <= 57u8 {
-                    if exp_val < 10000 {
-                        exp_val = exp_val * 10 + (d - 48u8).to_i64()
-                    }
-                    pos += 1usize
-                } else {
-                    break
-                }
-            }
-            if exp_neg {
-                exp_val = -exp_val
-            }
-        }
-        if is_float || overflow {
-            let pow10 = POW10
-            var fv: f64 = significand.to_f64()
-            var total_exp = exp_val - frac_digits
-            if total_exp >= 0 {
-                while total_exp > 22 {
-                    fv = fv * 1.0e22
-                    total_exp -= 22
-                }
-                fv = fv * pow10[total_exp.wrapping_to_usize()]
+        while is_digit(byte_at(s, pos)) {
+            let digit = (byte_at(s, pos) - 48u8).to_u64()
+            if is_full || significand > (18446744073709551615u64 - digit) / 10u64 {
+                is_full = true
+                is_float = true
+                exponent += 1
             } else {
-                var neg_exp = -total_exp
-                assert(neg_exp > 0)
-                while neg_exp > 22 {
-                    fv = fv / 1.0e22
-                    neg_exp -= 22
-                }
-                fv = fv / pow10[neg_exp.wrapping_to_usize()]
+                significand = significand * 10u64 + digit
             }
-            if neg {
-                fv = -fv
-            }
-            assert(fv == fv)
-        } else if neg {
-            assert(significand <= 9223372036854775808u64)
+            pos += 1
         }
-        self.pos = pos
+        if byte_at(s, pos) == 46u8 {
+            is_float = true
+            pos += 1
+            assert(is_digit(byte_at(s, pos)))
+            while is_digit(byte_at(s, pos)) {
+                let digit = (byte_at(s, pos) - 48u8).to_u64()
+                if is_full || significand > (18446744073709551615u64 - digit) / 10u64 {
+                    is_full = true
+                } else {
+                    significand = significand * 10u64 + digit
+                    exponent -= 1
+                }
+                pos += 1
+            }
+        }
+        if (byte_at(s, pos) | 32u8) == 101u8 {
+            is_float = true
+            pos += 1
+            let sign = byte_at(s, pos)
+            if sign == 43u8 || sign == 45u8 {
+                pos += 1
+            }
+            assert(is_digit(byte_at(s, pos)))
+            var e = 0
+            while is_digit(byte_at(s, pos)) {
+                if e < 100000000000 {
+                    e = e * 10 + (byte_at(s, pos) - 48u8).to_i64()
+                }
+                pos += 1
+            }
+            exponent += if sign == 45u8 { -e } else { e }
+        }
+        let f = if is_float { to_float(significand, exponent) } else { significand.to_f64() }
+        self.number = if is_negative { -f } else { f }
         self.stats.numbers += 1u64
+        pos
     }
 
-    fn parse_array(inout self, s: Slice[u8]) {
-        let len = s.len()
-        self.pos += 1usize
-        self.stats.arrays += 1u64
-        self.skip_ws(s)
-        if self.pos < len && s[self.pos] == 93u8 {
-            self.pos += 1usize
-            return
-        }
+    // `at` is where the key starts. Returns where its value does.
+    fn parse_key(inout self, s: Slice[u8], at: usize) -> usize {
+        behind(s, self.parse_string(s, behind(s, at, 34u8)), 58u8)
+    }
+
+    fn parse_value(inout self, s: Slice[u8], at: usize) -> usize {
+        var pos = at
+        // The array or object that `pos` is in, and the ones around it: `true` for an object.
+        var in_object = false
+        var outer: Array[bool, 128] = Array.filled(false)
+        var depth = 0usize
         loop {
-            self.parse_value(s)
-            self.skip_ws(s)
-            assert(self.pos < len)
-            let b = s[self.pos]
-            if b == 44u8 {
-                self.pos += 1usize
-                self.skip_ws(s)
-            } else if b == 93u8 {
-                self.pos += 1usize
-                return
-            } else {
-                assert(false)
+            var b = byte_at(s, pos)
+            if b <= 32u8 {
+                pos = skip_ws(s, pos)
+                b = byte_at(s, pos)
             }
-        }
-    }
-
-    fn parse_object(inout self, s: Slice[u8]) {
-        let len = s.len()
-        self.pos += 1usize
-        self.stats.objects += 1u64
-        self.skip_ws(s)
-        if self.pos < len && s[self.pos] == 125u8 {
-            self.pos += 1usize
-            return
-        }
-        loop {
-            self.parse_string(s)
-            self.skip_ws(s)
-            assert(self.pos < len && s[self.pos] == 58u8)
-            self.pos += 1usize
-            self.skip_ws(s)
-            self.parse_value(s)
-            self.skip_ws(s)
-            assert(self.pos < len)
-            let b = s[self.pos]
-            if b == 44u8 {
-                self.pos += 1usize
-                self.skip_ws(s)
-            } else if b == 125u8 {
-                self.pos += 1usize
-                return
+            if b == 34u8 {
+                pos = self.parse_string(s, pos + 1)
+            } else if b == 123u8 || b == 91u8 {
+                assert(depth < MAX_DEPTH)
+                outer[depth & 127] = in_object
+                depth += 1
+                in_object = b == 123u8
+                pos = next_token(s, pos + 1)
+                if in_object {
+                    self.stats.objects += 1u64
+                    if byte_at(s, pos) != 125u8 {
+                        pos = self.parse_key(s, pos)
+                        continue
+                    }
+                } else {
+                    self.stats.arrays += 1u64
+                    if byte_at(s, pos) != 93u8 {
+                        continue
+                    }
+                }
+                // Empty: closed below.
+            } else if b == 116u8 {
+                assert(byte_at(s, pos + 1) == 114u8 && byte_at(s, pos + 2) == 117u8 && byte_at(s, pos + 3) == 101u8)
+                self.stats.bools += 1u64
+                pos += 4
+            } else if b == 102u8 {
+                assert(byte_at(s, pos + 1) == 97u8 && byte_at(s, pos + 2) == 108u8 && byte_at(s, pos + 3) == 115u8 && byte_at(s, pos + 4) == 101u8)
+                self.stats.bools += 1u64
+                pos += 5
+            } else if b == 110u8 {
+                assert(byte_at(s, pos + 1) == 117u8 && byte_at(s, pos + 2) == 108u8 && byte_at(s, pos + 3) == 108u8)
+                self.stats.nulls += 1u64
+                pos += 4
             } else {
-                assert(false)
+                pos = self.parse_number(s, pos)
             }
-        }
-    }
-
-    fn parse_value(inout self, s: Slice[u8]) {
-        let len = s.len()
-        self.skip_ws(s)
-        assert(self.pos < len)
-        let b = s[self.pos]
-        if b == 123u8 {
-            self.parse_object(s)
-        } else if b == 91u8 {
-            self.parse_array(s)
-        } else if b == 34u8 {
-            self.parse_string(s)
-        } else if b == 116u8 {
-            assert(self.pos + 4usize <= len && s[self.pos + 1usize] == 114u8 && s[self.pos + 2usize] == 117u8 && s[self.pos + 3usize] == 101u8)
-            self.pos += 4usize
-            self.stats.bools += 1u64
-        } else if b == 102u8 {
-            assert(self.pos + 5usize <= len && s[self.pos + 1usize] == 97u8 && s[self.pos + 2usize] == 108u8 && s[self.pos + 3usize] == 115u8 && s[self.pos + 4usize] == 101u8)
-            self.pos += 5usize
-            self.stats.bools += 1u64
-        } else if b == 110u8 {
-            assert(self.pos + 4usize <= len && s[self.pos + 1usize] == 117u8 && s[self.pos + 2usize] == 108u8 && s[self.pos + 3usize] == 108u8)
-            self.pos += 4usize
-            self.stats.nulls += 1u64
-        } else {
-            self.parse_number(s)
+            // Behind a value: the next one, or the end of what it is in.
+            loop {
+                if depth == 0 {
+                    return pos
+                }
+                var c = byte_at(s, pos)
+                if c <= 32u8 {
+                    pos = skip_ws(s, pos)
+                    c = byte_at(s, pos)
+                }
+                pos += 1
+                if c == 44u8 {
+                    if in_object {
+                        pos = self.parse_key(s, pos)
+                    }
+                    break
+                }
+                let end = if in_object { 125u8 } else { 93u8 }
+                assert(c == end)
+                depth -= 1
+                in_object = outer[depth & 127]
+            }
         }
     }
 }
@@ -425,14 +491,10 @@ fn main() {
     )
     var it: usize = 0usize
     while it < iters {
-        // Zero-copy UTF-8 validation via SWAR fast path (no 103 MB copy per iteration).
-        let text = Str.try_from_utf8(raw_slice).unwrap()
-        let bytes = text.as_bytes()
-
         var p = Parser.new()
-        p.parse_value(bytes)
-        p.skip_ws(bytes)
-        assert(p.pos == bytes.len())
+        let end = p.parse_value(raw_slice, 0)
+        assert(next_token(raw_slice, end) == raw_slice.len())
+        assert(p.number == p.number)
         last_stats = p.stats
         it += 1usize
     }
