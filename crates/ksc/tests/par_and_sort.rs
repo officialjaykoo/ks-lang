@@ -1417,7 +1417,8 @@ fn main() {
     // Signed ranges still start below zero.
     let s = par for i in -3..4 reduce(+: 0) { i * i }
     assert(s == 28)
-    let s = par for i in 4..-3 reduce(+: 0) { 1 }
+    let below = -3
+    let s = par for i in 4..below reduce(+: 0) { 1 }
     assert(s == 0)
 }
 ";

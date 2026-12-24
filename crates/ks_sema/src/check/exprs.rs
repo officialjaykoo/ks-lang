@@ -257,7 +257,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 method,
                 type_args,
                 args,
-            } => self.check_marked(args, |this, args| this.check_method_call(base, method, type_args, args, expected, span)),
+            } => {
+                let e = self.check_marked(args, |this, args| this.check_method_call(base, method, type_args, args, expected, span))?;
+                if matches!(method.as_str(), "shl" | "shr")
+                    && let HirExprKind::Call { args: given, .. } = &e.kind
+                    && let ([HirArg::Value(x), HirArg::Value(by)], [written]) = (&given[..], &args[..])
+                {
+                    self.check_shift(&x.ty, &written.expr, by)?;
+                }
+                Ok(e)
+            }
             ExprKind::CallValue { callee, args } => self.check_call_value(callee, args, span),
             ExprKind::Unary { op, expr: inner } => self.check_unary(*op, inner, expected, span),
             ExprKind::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, expected, span),
@@ -1116,6 +1125,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
         }
+        if is_shift {
+            self.check_shift(&l.ty, rhs, &r)?;
+        }
         if l.ty.is_simd() || l.ty.is_mask() {
             return self.check_simd_binary(op, l, r, span);
         }
@@ -1188,6 +1200,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
 
+        self.check_compared(op, &l, &r, span)?;
         // Primitives keep direct LLVM lowering.
         let ty = match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
@@ -1303,6 +1316,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             Some(e) => {
                 let exp_else = if then_div { expected } else { Some(&tb.ty) };
                 let he = self.check_expr(e, exp_else)?;
+                self.check_conditions(&c, &he)?;
                 let else_div = super::stmts::hir_expr_diverges(&he);
                 if !then_div && !else_div && he.ty != tb.ty {
                     self.in_runtime_branch = prev_branch;

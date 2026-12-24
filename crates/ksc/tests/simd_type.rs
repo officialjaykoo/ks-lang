@@ -164,11 +164,12 @@ fn main() {
     assert((u8_max + Simd[u8, 16].splat(1u8)).get(0) == 0u8)
 
     // Shifts masked to bit_width - 1 (both scalar and vector RHS, including width and width + 1):
+    let (w8, w32) = (8u8, 32u32)
     let bits = Simd[u32, 4].from(1u32, 2u32, 4u32, 8u32)
-    assert((bits << 32u32).get(0) == 1u32)
-    assert((bits << 33u32).get(0) == 2u32)
-    assert((bits >> 32u32).get(3) == 8u32)
-    assert((bits >> 33u32).get(3) == 4u32)
+    assert((bits << w32).get(0) == 1u32)
+    assert((bits << (w32 + 1u32)).get(0) == 2u32)
+    assert((bits >> w32).get(3) == 8u32)
+    assert((bits >> (w32 + 1u32)).get(3) == 4u32)
     let sh_vec = Simd[u32, 4].from(32u32, 33u32, 34u32, 35u32)
     let shl_v = bits << sh_vec
     assert(shl_v.get(0) == 1u32)
@@ -176,8 +177,8 @@ fn main() {
     assert(shl_v.get(2) == 16u32)
     assert(shl_v.get(3) == 64u32)
     let b8 = Simd[u8, 4].from(1u8, 2u8, 4u8, 8u8)
-    assert((b8 << 8u8).get(0) == 1u8)
-    assert((b8 << 9u8).get(0) == 2u8)
+    assert((b8 << w8).get(0) == 1u8)
+    assert((b8 << (w8 + 1u8)).get(0) == 2u8)
 
     // table_lookup_16 on u8x16: idx < 16 reads tbl[idx], idx >= 16 (including 16..127 and >=128) -> 0
     let tbl16 = Simd[u8, 16].from(

@@ -114,6 +114,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) broken_enums: HashSet<usize>,
     /// The bodies with errors, by module and start.
     pub(super) failed_bodies: HashSet<(usize, usize)>,
+    /// The bodies whose check failed, with their module.
+    pub(super) failed_at: Vec<(Option<usize>, Span)>,
     /// Some check failed. There must be an error then, if need be `hidden`.
     pub(super) failed: bool,
     /// The first error that was left out because it follows from another.
@@ -288,6 +290,7 @@ impl<'a> MonoContext<'a> {
             broken_structs: HashSet::new(),
             broken_enums: HashSet::new(),
             failed_bodies: HashSet::new(),
+            failed_at: Vec::new(),
             failed: false,
             hidden: None,
             type_defs: HashMap::new(),

@@ -247,7 +247,9 @@ pub fn unproven_in_rest(rest: &Rest, errors: &[ModuleError]) -> Vec<ModuleError>
     let is_in = |(m, s): &(Option<usize>, Span), mod_idx: Option<usize>, at: Span| *m == mod_idx && s.start <= at.start && at.end <= s.end;
     let is_unknown = |w: &(Option<usize>, Span)| {
         let mut functions = hir.functions.iter().zip(&unknown);
-        errors.iter().any(|e| is_in(w, e.mod_idx, e.span)) || functions.any(|(f, &unknown)| unknown && is_in(w, f.mod_idx, f.span))
+        errors.iter().any(|e| is_in(w, e.mod_idx, e.span))
+            || rest.failed_at.iter().any(|(m, at)| is_in(w, *m, *at))
+            || functions.any(|(f, &unknown)| unknown && is_in(w, f.mod_idx, f.span))
     };
     found.retain(|e| !rest.written.iter().any(|w| is_in(w, e.mod_idx, e.span) && is_unknown(w)));
     found

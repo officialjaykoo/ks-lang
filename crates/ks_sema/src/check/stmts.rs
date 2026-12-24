@@ -155,10 +155,20 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 let local_id = self.add_local(name.clone(), val.ty.clone(), *mutable, false);
                 self.note_address(local_id, &val);
-                out.push(HirStmt::Let {
+                let ty = val.ty.clone();
+                let bind = HirStmt::Let {
                     local_id,
                     value: val,
-                });
+                };
+                if name != "_" {
+                    out.push(bind);
+                    return Ok(());
+                }
+                // A guard that has a name already may be dropped early.
+                if !is_place(value) && self.holds_guard(&ty) {
+                    return Err(self.guard_dropped(&ty, stmt.span));
+                }
+                self.discard(bind, &ty, stmt.span, out);
             }
             StmtKind::TupleBinding {
                 mutable,
@@ -234,14 +244,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ty: ety.clone(),
                         span: stmt.span,
                     };
-                    out.push(HirStmt::Let {
+                    let bind = HirStmt::Let {
                         local_id: elem_local,
                         value: HirExpr {
                             kind: HirExprKind::Place(place),
-                            ty: ety,
+                            ty: ety.clone(),
                             span: stmt.span,
                         },
-                    });
+                    };
+                    if is_wild {
+                        self.discard(bind, &ety, stmt.span, out);
+                    } else {
+                        out.push(bind);
+                    }
                 }
             }
             StmtKind::Assign { target, op, value } => {
@@ -330,6 +345,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 } else {
                     self.check_expr(value, Some(&place.ty))?
                 };
+                if *op == AssignOp::Assign {
+                    self.check_not_same(&place, &val, stmt.span)?;
+                } else if is_shift_assign {
+                    self.check_shift(&place.ty, value, &val)?;
+                }
                 let val = self.consume_if_non_copy(val)?;
                 if let ExprKind::Checked(_) = value.kind
                     && matches!(op, AssignOp::DivAssign | AssignOp::RemAssign)
@@ -637,6 +657,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if s.ty != e.ty && e.ty.is_int() && matches!(start.kind, ExprKind::IntLit(_, None)) {
             s = self.check_expr(start, Some(&e.ty))?;
         }
+        self.check_range((start, &s), (end, &e))?;
         Ok((s, e))
     }
 
@@ -1712,6 +1733,15 @@ pub(super) fn hir_expr_diverges(e: &HirExpr) -> bool {
             else_branch: Some(eb),
             ..
         } => hir_block_diverges(then_block) && hir_expr_diverges(eb),
+        _ => false,
+    }
+}
+
+fn is_place(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Ident(_) => true,
+        ExprKind::Move(e) => is_place(e),
+        ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. } => is_place(base),
         _ => false,
     }
 }

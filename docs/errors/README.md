@@ -57,3 +57,6 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0051](E0051.md) | Code that never runs |
 | [E0052](E0052.md) | Variable never read |
 | [E0053](E0053.md) | Number out of range |
+| [E0054](E0054.md) | Value used with itself |
+| [E0055](E0055.md) | Shift too far |
+| [E0056](E0056.md) | Lock guard dropped at once |

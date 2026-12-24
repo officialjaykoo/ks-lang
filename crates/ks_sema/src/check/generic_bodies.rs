@@ -122,7 +122,7 @@ pub(super) fn check_generic_bodies<'a>(
     modules: &'a [SourceModule],
     stubs: &'a OnceCell<Stubs>,
 ) -> Vec<ModuleError> {
-    let functions = mono.functions.len();
+    let (functions, failed_at) = (mono.functions.len(), mono.failed_at.len());
     // A body that fails with some stand-ins may be right.
     let hidden = (mono.failed, mono.hidden.take());
     let sizes = (mono.structs.len(), mono.enums.len(), mono.closures.len(), mono.extern_fns.len());
@@ -152,6 +152,7 @@ pub(super) fn check_generic_bodies<'a>(
     }
     (mono.failed, mono.hidden) = hidden;
     mono.functions.truncate(functions);
+    mono.failed_at.truncate(failed_at);
     mono.structs.truncate(sizes.0);
     mono.enums.truncate(sizes.1);
     mono.closures.truncate(sizes.2);
@@ -576,7 +577,9 @@ fn for_any_type(mut e: ModuleError, body: &GenericBody) -> ModuleError {
         e.fixes.clear();
         e.message = format!("a std function used here needs more than the bounds promise: {}", e.message);
     }
-    if !body.bounds.is_empty() {
+    // These do not depend on the types.
+    let is_silent = ("E0049"..="E0056").contains(&e.code);
+    if !body.bounds.is_empty() && !is_silent {
         let bounds = body.bounds.join(", ");
         let advice = match (e.code, e.hint) {
             ("E0011", _) => "; write `T: Copy` if only values that own nothing are meant, or take a `move` parameter".to_string(),

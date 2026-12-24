@@ -148,6 +148,9 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0051", "Code that never runs"),
     error_entry!("E0052", "Variable never read"),
     error_entry!("E0053", "Number out of range"),
+    error_entry!("E0054", "Value used with itself"),
+    error_entry!("E0055", "Shift too far"),
+    error_entry!("E0056", "Lock guard dropped at once"),
 ];
 
 pub fn lookup_error(code: &str) -> Option<&'static ErrorInfo> {

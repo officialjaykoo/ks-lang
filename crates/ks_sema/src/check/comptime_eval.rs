@@ -21,6 +21,7 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), SemaError
         let (mod_id, span, from) = (task.mod_id, task.body.block().span, mono.errors.len());
         if let Err(e) = check_function(mono, task) {
             mono.record(mod_id, e);
+            mono.failed_at.push((mod_id.checked_sub(1), span));
             result = Err(reported());
         }
         mono.keep_first_instance(from, mod_id, span);
@@ -35,6 +36,7 @@ fn check_function(mono: &mut MonoContext<'_>, task: MonoTask<'_>) -> Result<(), 
     let task_mod = task.mod_id;
     let may_make_io = super::io_params::starts_program(mono, task_mod, &task.body);
     let in_drop = mono.is_drop_body(&task.body);
+    let varies = matches!(task.body, super::mono::MonoBody::TraitDefault(_)) || task.subst.keys().any(|k| k != "Self");
     let mut checker = FnChecker {
         mono,
         mod_id: task_mod,
@@ -73,6 +75,7 @@ fn check_function(mono: &mut MonoContext<'_>, task: MonoTask<'_>) -> Result<(), 
         read: Vec::new(),
         assigned: Default::default(),
         skips_branch: false,
+        varies,
     };
     // Only non-comptime parameters exist in the runtime HIR signature;
     // `ParamConv::Comptime` parameters are already bound in `task.subst`.
@@ -224,6 +227,7 @@ pub(super) fn eval_comptime_expr(
             read: Vec::new(),
             assigned: Default::default(),
             skips_branch: false,
+            varies: subst.keys().any(|k| k != "Self"),
         };
         checker.check_expr(expr, expected)
     };
@@ -284,6 +288,7 @@ pub(super) fn eval_comptime_block(
             read: Vec::new(),
             assigned: Default::default(),
             skips_branch: false,
+            varies: subst.keys().any(|k| k != "Self"),
         };
         checker.check_block(block, expected)
     };

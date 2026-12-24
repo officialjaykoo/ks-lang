@@ -130,7 +130,8 @@ fn test_bitwise_operators() {
     assert((1 | 6 ^ 3 << 2) == 11)
     assert(!0u8 == 255u8)
     assert((-8i32) >> 1u8 == -4i32)
-    assert(1u32 << 32u8 == 1u32)
+    let width = 32u8
+    assert(1u32 << width == 1u32) // Only the amount modulo 32 counts; `1u32 << 32u8` is an error.
 
     var flags: u32 = 0x0Fu32
     flags |= 0xA0u32

@@ -424,3 +424,41 @@ fn print_writes_zero_bytes_and_long_lines() {
     let long: String = [510, 511, 512, 5000].map(|n| "a".repeat(n) + "\n").concat();
     assert_eq!(*out, format!("ab\0cd\nx\0y|\n{long}"));
 }
+
+/// `_` keeps nothing: what it gets is dropped at once, as after a call that is a statement.
+#[test]
+fn an_ignored_value_is_dropped_at_once() {
+    check_cases(r##"=== discard | 1,2,3,5,1,2,none,4
+type D { n: i64, last: Arc[AtomicI64] }
+impl Drop for D { fn drop(inout self) { self.last.get().store(self.n, Ordering.SeqCst) } }
+fn make(n: i64, last: Arc[AtomicI64]) -> D { D(n: n, last: last.copy()) }
+fn main() {
+    let io = BlockingIo.new()
+    let last = Arc[AtomicI64].new(AtomicI64.new(0))
+    let _ = make(1, last)
+    io.println(f"{last.get().load(Ordering.SeqCst)}")
+    let d = make(2, last)
+    let _ = d
+    io.println(f"{last.get().load(Ordering.SeqCst)}")
+    let (_, e) = (make(3, last), make(4, last))
+    io.println(f"{last.get().load(Ordering.SeqCst)}")
+    let _ = { make(5, last) }
+    io.println(f"{last.get().load(Ordering.SeqCst)}")
+    for i in 1..4 {
+        match i {
+            3 => break,
+            _ => {}
+        }
+        io.println(f"{i}")
+    }
+    match e.n { 1 => return, _ => io.println("none") }
+    io.println(f"{e.n}")
+}
+=== discard_moves | E0011
+fn main() {
+    let s = "a".to_string()
+    let _ = s
+    BlockingIo.new().println(s.as_str())
+}
+"##);
+}

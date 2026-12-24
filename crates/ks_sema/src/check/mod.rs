@@ -22,6 +22,7 @@ mod reference;
 mod regions;
 mod requires;
 mod soa;
+mod same;
 mod silent;
 mod stmts;
 mod traits;
@@ -243,6 +244,8 @@ struct FnChecker<'a, 'm> {
     assigned: HashSet<usize>,
     /// A branch was left out because its condition is known at compile time.
     skips_branch: bool,
+    /// This is one copy of a generic body, or of the default body of a trait method.
+    varies: bool,
 }
 
 /// Single-module entry point (backwards compatible with existing tests).
@@ -272,6 +275,8 @@ pub struct Rest {
     pub hir: HirModule,
     /// For each function, if it has an error.
     pub failed: Vec<bool>,
+    /// The bodies with an error, with their module.
+    pub failed_at: Vec<(Option<usize>, Span)>,
     /// The functions in the source, with their module. Those of `hir` may be a part of one.
     pub written: Vec<(Option<usize>, Span)>,
 }
@@ -434,6 +439,7 @@ fn check_modules_inner(
     mono.errors.retain(|e| !e.code.is_empty());
 
     let mut errors = std::mem::take(&mut mono.errors);
+    let failed_at = std::mem::take(&mut mono.failed_at);
     let failed: Vec<bool> = mono.functions.iter().map(Option::is_none).collect();
     if errors.is_empty() && (mono.failed || failed.contains(&true)) {
         // Never accepts a program after a failed check, and never rejects one without an error.
@@ -489,7 +495,7 @@ fn check_modules_inner(
     sort_errors(&mut errors);
     let written = recover::written_functions(modules);
     recover::keep_first_of_each_mistake(&mut errors, &written);
-    Err(Failure { errors, rest: types_are_whole.then(|| Box::new(Rest { hir, failed, written })) })
+    Err(Failure { errors, rest: types_are_whole.then(|| Box::new(Rest { hir, failed, failed_at, written })) })
 }
 
 /// Runs `check` for each item of the module, and records the errors.

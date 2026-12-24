@@ -358,6 +358,20 @@ fn a_statement_that_does_nothing_is_an_error() {
         ("for i in 0..5 { let x = x + i }", &["2 E0052"]),
         ("while x < 5 { let (x, _) = (x + 1, 2) }", &["2 E0052"]),
         ("var p = (1, 2)\np.0 = x", &["2 E0052"]),
+        // A value with itself.
+        ("x = x\nxs[0] = xs[0]", &["2 E0054", "3 E0054"]),
+        ("if x == x { x = 2 }\nwhile xs[0] < xs[0] { x = 2 }", &["2 E0054", "3 E0054"]),
+        // A condition that was false, and empty ranges.
+        ("if x == 1 { x = 2 } else if x == 2 { x = 3 } else if x == 1 { x = 4 }", &["2 E0051"]),
+        ("let s = \"a\"\nif s == \"b\" { x = 2 } else if s == \"b\" { x = 3 }", &["3 E0051"]),
+        ("let y = 3\nif y == 1 { x = 2 } else if xs.pop().is_some() { x = 3 } else if y == 1 { x = 4 }", &["3 E0051"]),
+        ("for i in 10..0 { x += i }\nfor i in 0..-1 { x += i }", &["2 E0051", "3 E0051"]),
+        ("par for i in 3usize..1usize { let _ = i }", &["2 E0051"]),
+        // Shifts.
+        ("let a = 1u8 << 8\nlet b = 1u64.shr(64u64)\nx <<= 64\nx = x >> -1", &["2 E0055", "3 E0055", "4 E0055", "5 E0055"]),
+        // Lock guards.
+        ("let m = Mutex[i64].new(1)\nlet _ = m.lock()\nm.lock()\nlet _ = m.try_lock()", &["3 E0056", "4 E0056", "5 E0056"]),
+        ("let r = RwLock[i64].new(1)\nlet _ = r.read()\nlet _ = r.write()", &["3 E0056", "4 E0056"]),
         // Numbers that do not fit.
         ("let a: u8 = 256\nlet b = -129i8\nlet c = 9223372036854775808", &["2 E0053", "3 E0053", "4 E0053"]),
     ];
@@ -381,6 +395,11 @@ fn a_statement_that_does_nothing_is_an_error() {
         "x = 2 // a comment\nx = 3",
         "let y = (match x {\n1 => 2\n_ => 3 })\nassert(y == 2)\nmatch x { 1 => { return }, _ => {} }",
         "var p = (1, 2)\np.0 = x\nassert(p.0 == 1)",
+        "let f = 1.0\nassert(!(f != f))\nxs = List[i64].filled(3, 1)\nxs[checked 0] = xs[checked 1]",
+        "for i in 0..0 { x += i }\nlet n = 0\nfor i in 5..n { x += i }\nx = x << 63\nx = x << (n + 64)",
+        "if x == 1 { x = 2 } else if xs.pop().is_some() { x = 3 } else if x == 2 { x = 4 } else if x == 1 { x = 5 }",
+        "if xs.len() == 1 { x = 2 } else if xs.pop().is_some() { x = 3 } else if xs.len() == 1 { x = 4 }",
+        "let m = Mutex[i64].new(1)\nlet g = m.lock()\nlet _ = g\nlet _h = m.lock()",
     ];
     for body in right {
         assert_eq!(errors_of("does_something", &[("main.ks", &program(body))]), [""; 0], "{body}");
@@ -397,4 +416,37 @@ fn a_fix_never_hides_a_failure() {
     let fixed = std::fs::read_to_string(dir.join("t.ks")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(fixed, src.replace("    xs.pop()", "    let _ = xs.pop()"), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// What is wrong in one copy of a generic body may be right in another.
+#[test]
+fn a_generic_body_is_wrong_only_for_every_type() {
+    let right = "fn is_nan[T: SimdElem](x: T) -> bool { x != x }\n\
+        fn up[comptime N: usize](x: u64) -> u64 {\n    var y = if N < 64usize { x << N } else { 0u64 }\n    for i in 3usize..N { y += 1u64 }\n    y\n}\n\
+        trait Same { fn same(self) -> bool\n fn twice(self) -> bool { self.same() } }\n\
+        fn main() { assert(is_nan[i64](1) || is_nan[f64](1.0) || up[1](1u64) + up[70](1u64) > 0u64) }\n";
+    assert_eq!(errors_of("generic_right", &[("main.ks", right)]), [""; 0]);
+    let wrong = "fn f[T: Copy](x: T, n: i64) -> T {\n    if n == n { return x }\n    assert(n << 64 == 3)\n    for i in 9..1 { }\n    x\n}\n\
+        fn main() { assert(f(1, 2) == 1 && f(1.0, 2) == 1.0) }\n";
+    let got = errors_of("generic_wrong", &[("main.ks", wrong)]);
+    assert!(got.contains(&"main:4 E0051".to_string()), "{got:?}");
+    let got = errors_of("generic_wrong2", &[("main.ks", &wrong.replace("9..1", "1..9"))]);
+    assert_eq!(got, ["main:2 E0054", "main:3 E0055"]);
+}
+
+/// An unknown type in a signature says nothing about the proofs in the functions that call it.
+#[test]
+fn an_unknown_type_in_a_signature_is_one_error() {
+    let src = r#"fn mix(x: Nope) -> usize { 1usize }
+fn main() {
+    let n = env.args().len()
+    var xs = List[i64].filled(n, 1)
+    for i in 0..n { let k = mix(3u64) }
+    par for c in 0usize..n { let _ = xs[c + 1usize] }
+    let f = fn[&xs](i: usize) -> i64 { xs[i] }
+    xs.push(f(0usize))
+}
+fn g(xs: List[i64], i: usize) -> i64 { xs[i] }
+"#;
+    assert_eq!(errors_of("unknown_signature", &[("main.ks", src)]), ["main:1 E0005", "main:10 E0046"]);
 }

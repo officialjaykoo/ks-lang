@@ -11,7 +11,7 @@ use super::closures::collect_free_vars_expr;
 use super::stmts::hir_expr_diverges;
 use super::{FnChecker, SemaError};
 
-fn silent(code: &'static str, message: String, hint: &str, span: Span) -> SemaError {
+pub(super) fn silent(code: &'static str, message: String, hint: &str, span: Span) -> SemaError {
     SemaError { code, message, hint: Some(hint.into()), span, fixes: Vec::new() }
 }
 
@@ -28,6 +28,9 @@ impl FnChecker<'_, '_> {
     pub(super) fn check_used(&self, written: &Expr, e: &HirExpr) -> Result<(), SemaError> {
         if matches!(e.ty, Ty::Unit | Ty::Never) || hir_expr_diverges(e) {
             return Ok(());
+        }
+        if self.holds_guard(&e.ty) {
+            return Err(self.guard_dropped(&e.ty, written.span));
         }
         let ty = e.ty.display(&self.mono.structs, &self.mono.enums);
         if matches!(e.ty, Ty::Enum(id) if self.mono.enums[id].lang == Some(LangItem::Result)) {

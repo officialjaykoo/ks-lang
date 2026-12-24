@@ -225,7 +225,8 @@ fn main() {
     let e = par for i in 0..1000 reduce(fn(a: i64, b: i64) -> i64 { a + b }: 10) { if i >= 0 { continue }
         i }
     let f = par for i in 5..5 reduce(+: 7) { i }
-    let g = par for i in 5..2 reduce(neg: 7.5) { 1.0 }
+    let two = 2
+    let g = par for i in 5..two reduce(neg: 7.5) { 1.0 }
     let h = par for i in 1..11 reduce(*: 2) { i }
     let k = par for i in 0..100 reduce(+: 0.5f32) { 1.0f32 }
     let m = par for i in 0..100 reduce(+: 3u8) { 2u8 }
@@ -259,7 +260,8 @@ fn main() {
     let e = par for i in 0..1000 reduce(fn(a: i64, b: i64) -> i64 { a + b }: 10) { if i >= 0 { continue }
         i }
     let f = par for i in 5..5 reduce(+: 7) { i }
-    let g = par for i in 5..2 reduce(neg: 7.5) { 1.0 }
+    let two = 2
+    let g = par for i in 5..two reduce(neg: 7.5) { 1.0 }
     let h = par for i in 1..11 reduce(*: 2) { i }
     let k = par for i in 0..100 reduce(+: 0.5f32) { 1.0f32 }
     let m = par for i in 0..100 reduce(+: 3u8) { 2u8 }

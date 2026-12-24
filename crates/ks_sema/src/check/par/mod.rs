@@ -857,6 +857,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             read: Vec::new(),
             assigned: Default::default(),
             skips_branch: false,
+            varies: self.varies,
         };
 
         let mut hir_params = Vec::with_capacity(sig_params.len());

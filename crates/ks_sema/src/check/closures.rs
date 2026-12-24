@@ -567,6 +567,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             read: Vec::new(),
             assigned: Default::default(),
             skips_branch: false,
+            varies: self.varies,
         };
         let mut hir_params = Vec::with_capacity(params.len() + 1);
         let env_local = child.add_local_with_drop(

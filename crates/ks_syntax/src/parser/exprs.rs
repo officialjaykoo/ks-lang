@@ -309,7 +309,7 @@ impl Parser<'_> {
                 self.bump();
                 if matches!(
                     self.peek().kind,
-                    TokenKind::Nl | TokenKind::RBrace | TokenKind::Eof
+                    TokenKind::Nl | TokenKind::RBrace | TokenKind::Comma | TokenKind::Eof
                 ) {
                     Ok(Expr {
                         kind: ExprKind::Return(None),
