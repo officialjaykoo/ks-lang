@@ -366,6 +366,7 @@ fn check_modules_inner(
     }
 
     // Pass 3.5: evaluate module-level `comptime let` constants and `comptime { ... }` blocks.
+    items::eval_module_comptimes(&mut mono, PRELUDE_MOD, &prelude_mod.items).expect(std_is_right);
     for (idx, sm) in modules.iter().enumerate() {
         each_item(&mut mono, idx + 1, sm, items::eval_module_comptimes);
     }

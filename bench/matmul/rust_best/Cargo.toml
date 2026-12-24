@@ -1,0 +1,7 @@
+[package]
+name = "matmul-rust-best"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gemm = { version = "0.19", default-features = false, features = ["std"] }

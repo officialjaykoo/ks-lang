@@ -37,6 +37,7 @@ built in: functions
     cold_path()  // this branch is rare
     compile_error(message: Str)  // a compile error where a `comptime` condition leads to it
 functions
+    matmul_add(m: usize, k: usize, n: usize, a: Slice[f64], a_stride: usize, b: Slice[f64], b_stride: usize, c: SliceMut[f64], c_stride: usize, inout work: List[f64])  // [G] adds A * B to C, for A of `m` rows and `k` columns, B `k` x `n`, C `m` x `n`; `c[i * c_stride + j]` is row `i`, column `j`; stops the program if a slice is too short; one thread, a fused multiply-add where the CPU has it, so the last digits may differ from a plain loop. `work` is room to work in, at most 8.6 MB: start with an empty list and pass the same one again, then nothing allocates
     swap[T](inout a: T, inout b: T)  // swaps two variables
     hash_unseeded_u64(x: u64) -> u64  // the same hash in every run
     alloc_count() -> usize  // allocations so far, in `ksc test` or with `--count-allocs`; else 0
@@ -56,6 +57,16 @@ fn test_numbers() {
     if alloc_count() == 0 {
         cold_path()
     }
+}
+
+@test
+fn test_matmul() {
+    let a = [1.0, 2.0, 3.0, 4.0]
+    let b = [5.0, 6.0, 7.0, 8.0]
+    var c = List[f64].filled(4, 0.0)
+    var work = List[f64].new()
+    matmul_add(2, 2, 2, a[..], 2, b[..], 2, c.as_slice_mut(), 2, &work)
+    assert(c[..] == [19.0, 22.0, 43.0, 50.0][..])
 }
 
 fn half(comptime n: i64) -> i64 {

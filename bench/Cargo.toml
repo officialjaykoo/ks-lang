@@ -18,6 +18,7 @@ members = [
     "json/rust_safe",
     "http/loadgen",
     "http/rust_safe",
+    "matmul/rust_best",
     "matmul/rust_safe",
     "par-sort/rust_safe",
     "binary-trees/rust_safe",
