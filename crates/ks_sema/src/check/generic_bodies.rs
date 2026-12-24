@@ -123,6 +123,8 @@ pub(super) fn check_generic_bodies<'a>(
     stubs: &'a OnceCell<Stubs>,
 ) -> Vec<ModuleError> {
     let functions = mono.functions.len();
+    // A body that fails with some stand-ins may be right.
+    let hidden = (mono.failed, mono.hidden.take());
     let sizes = (mono.structs.len(), mono.enums.len(), mono.closures.len(), mono.extern_fns.len());
     let (multiversion, uses_par_pool) = (mono.multiversion_fns.len(), mono.uses_par_pool);
     let mut builder = Builder { mono, stubs: Stubs::default() };
@@ -132,6 +134,7 @@ pub(super) fn check_generic_bodies<'a>(
     }
     let found = builder.stubs;
     if found.bodies.is_empty() {
+        (mono.failed, mono.hidden) = hidden;
         return errors;
     }
     let stubs = stubs.get_or_init(|| found);
@@ -147,6 +150,7 @@ pub(super) fn check_generic_bodies<'a>(
         }
         Err(e) => errors.push(e),
     }
+    (mono.failed, mono.hidden) = hidden;
     mono.functions.truncate(functions);
     mono.structs.truncate(sizes.0);
     mono.enums.truncate(sizes.1);
@@ -191,8 +195,10 @@ impl Builder<'_, '_> {
     fn collect_fn(&mut self, mod_id: usize, f: &FnDef) -> Result<(), SemaError> {
         let is_comptime = fn_has_comptime_param(f) || f.generics.iter().any(|g| g.is_comptime);
         let used = self.used_args(mod_id, &f.name);
-        // A use checks the body, unless a type parameter hides what its type can do.
-        if !has_type_param(&f.generics) && (!is_comptime || used.is_some()) {
+        // A use checks the body, unless a type parameter hides what its type can do. A function that
+        // depends on nothing is checked without a use.
+        let depends = is_comptime || fn_has_fn_param(f);
+        if !has_type_param(&f.generics) && (!depends || used.is_some()) {
             return Ok(());
         }
         if fn_has_comptime_param(f) && fn_has_fn_param(f) {
@@ -244,7 +250,8 @@ impl Builder<'_, '_> {
             let is_comptime = fn_has_comptime_param(def)
                 || imp.generics.iter().chain(&def.generics).any(|g| g.is_comptime);
             let generic = has_type_param(&imp.generics) || has_type_param(&def.generics);
-            if !generic && (!is_comptime || used_method.is_some()) {
+            let depends = is_comptime || fn_has_fn_param(def);
+            if !generic && (!depends || used_method.is_some()) {
                 continue;
             }
             let Some(mut choices) = self.choices(mod_id, &imp.generics, used.as_deref())? else {

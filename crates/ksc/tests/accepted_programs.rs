@@ -6702,3 +6702,34 @@ fn many_errors_are_counted_and_fixed_in_one_pass() {
     assert!(ok, "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A body that nothing uses is checked, and a name declared twice in one list is an error.
+#[test]
+fn nothing_wrong_is_silent() {
+    let cases = [
+        ("fn two(f: fn(i64) -> i64) -> i64 { nope }", "E0003"),
+        ("type P { x: i64 }\nimpl P { fn two(self, f: fn(i64) -> i64) -> i64 { nope } }", "E0003"),
+        ("fn two(f: fn(i64) -> Nope) -> i64 { let a = f(1)\n a }\nfn g() -> i64 { two(fn(k: i64) => k) }", "E0005"),
+        ("trait T { fn a(self) -> i64\n fn a(self) -> bool }", "E0007"),
+        ("trait T { type O }\ntype P { x: i64 }\nimpl T for P { type O = i64\n type O = bool }", "E0007"),
+        ("enum E { A, B, A }", "E0007"),
+        ("fn f(x: i64, x: i64) -> i64 { x }", "E0007"),
+        ("fn f[T, T](x: T) -> i64 { 1 }", "E0007"),
+        ("fn f() { let g = fn(a: i64, a: i64) => a }", "E0007"),
+        ("fn f() { let (p, p) = (1, 2) }", "E0007"),
+    ];
+    for (src, code) in cases {
+        let got = errors_of("silent", &[("main.ks", &format!("{src}\nfn main() {{}}\n"))]);
+        assert!(got.len() == 1 && got[0].ends_with(code), "wants {code}, got {got:?}: {src}");
+    }
+    // A module without `main` is right, but not a program.
+    let dir = std::env::temp_dir().join(format!("ks_no_main_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.ks"), "fn f() {}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "--error-format=json"]).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.lines().count() == 1 && err.contains("E0004"), "{err}");
+    let right = "fn two(f: fn(i64) -> i64, _: i64, _: i64) -> i64 { f(1) }\nfn main() { let (_, _) = (1, 2) }\n";
+    assert_eq!(errors_of("silent_ok", &[("main.ks", right)]), [""; 0]);
+}

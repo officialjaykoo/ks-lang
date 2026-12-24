@@ -79,15 +79,22 @@ impl MonoContext<'_> {
     pub(super) fn record(&mut self, mod_id: usize, e: SemaError) {
         let follows = has_word(&e.message, &self.broken_names);
         let is_retry = self.hide_borrowed_moves && e.message.contains("cannot move out of borrowed value");
-        if !e.is_reported() && !follows && !is_retry {
-            self.errors.push(ModuleError {
-                mod_idx: if mod_id == PRELUDE_MOD { None } else { Some(mod_id - 1) },
-                code: e.code,
-                message: e.message,
-                hint: e.hint,
-                span: e.span,
-                fixes: e.fixes,
-            });
+        self.failed = true;
+        if e.is_reported() {
+            return;
+        }
+        let e = ModuleError {
+            mod_idx: if mod_id == PRELUDE_MOD { None } else { Some(mod_id - 1) },
+            code: e.code,
+            message: e.message,
+            hint: e.hint,
+            span: e.span,
+            fixes: e.fixes,
+        };
+        if follows || is_retry {
+            self.hidden.get_or_insert(e);
+        } else {
+            self.errors.push(e);
         }
     }
 

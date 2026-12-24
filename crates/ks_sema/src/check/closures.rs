@@ -101,6 +101,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             None => exp_ret.cloned(),
         };
 
+        super::items::check_names("parameter", params.iter().map(|p| (p.name.as_str(), p.span)))?;
+
         // 2. Collect free variables referenced in the closure body.
         let mut bound: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
         let mut free_vars: Vec<String> = Vec::new();

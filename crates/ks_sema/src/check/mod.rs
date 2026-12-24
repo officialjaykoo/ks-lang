@@ -428,9 +428,16 @@ fn check_modules_inner(
 
     let mut errors = std::mem::take(&mut mono.errors);
     let failed: Vec<bool> = mono.functions.iter().map(Option::is_none).collect();
-    if errors.is_empty() && failed.contains(&true) {
-        // Nothing may be left out without a reason.
-        panic!("internal error: a function has no body, and there is no error");
+    if errors.is_empty() && (mono.failed || failed.contains(&true)) {
+        // Never accepts a program after a failed check, and never rejects one without an error.
+        errors.push(mono.hidden.take().unwrap_or_else(|| ModuleError {
+            mod_idx: Some(0),
+            code: "E0001",
+            message: "internal error: this program failed a check that gave no error".into(),
+            hint: Some("this is a bug in the compiler; please report the program".into()),
+            span: Span::new(0, 0),
+            fixes: Vec::new(),
+        }));
     }
     let types_are_whole = mono.broken_structs.is_empty() && mono.broken_enums.is_empty() && all_declared;
     let mut functions: Vec<HirFn> = std::mem::take(&mut mono.functions)

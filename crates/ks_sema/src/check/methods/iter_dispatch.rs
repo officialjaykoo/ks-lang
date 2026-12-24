@@ -208,9 +208,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let checked = self.check_callable_arg(def_mod, params, ret, &arg.expr, def_subst)?;
             let checked = self.consume_if_non_copy(checked)?;
             self.infer_from_callable(&def.generics, params, ret, &checked.ty, def_subst);
-            // A type still unknown here is reported by the caller.
-            if let Ok(expected) = self.mono.resolve_type(def_mod, &p.ty, def_subst) {
-                self.verify_callable_matches(&checked.ty, &expected, arg.span)?;
+            match self.mono.resolve_type(def_mod, &p.ty, def_subst) {
+                Ok(expected) => self.verify_callable_matches(&checked.ty, &expected, arg.span)?,
+                Err(e) if e.code == "E0005" && def.generics.iter().all(|g| def_subst.contains_key(&g.name)) => {
+                    return self.mono.at_declaration(def_mod, arg.span, Err(e));
+                }
+                // A type parameter still unknown here is reported by the caller.
+                Err(_) => {}
             }
             overrides.push((param_offset + arg_i, checked.ty.clone()));
             prechecked.insert(arg_i, checked);

@@ -133,6 +133,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ty,
                 value,
             } => {
+                super::items::check_names("name", names.iter().map(|n| (n.as_str(), stmt.span)))?;
                 let expected = match ty {
                     Some(t) => Some(self.mono.resolve_type(self.mod_id, t, self.subst)?),
                     None => None,

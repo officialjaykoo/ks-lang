@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ks_syntax::{Attr, GenericParam, Item, ItemKind, ParamConv, Span};
+use ks_syntax::{Attr, GenericParam, Item, ItemKind, Param, ParamConv, Span};
 
 use crate::hir::{BuiltinType, LangItem, LangKind, MvTarget, Ty, TypeFlags};
 
@@ -23,6 +23,7 @@ pub(super) fn register_module_items<'a>(
     for item in items {
         if mod_id != PRELUDE_MOD {
             check_declared_names(&item.kind, item.span)?;
+            check_no_name_twice(&item.kind)?;
         }
         let is_pub = item.is_pub;
         let mut is_repr_c = false;
@@ -393,6 +394,48 @@ fn check_declared_names(item: &ItemKind, span: Span) -> Result<(), SemaError> {
         }
         ItemKind::ComptimeConst { name, .. } => check(name, span),
         ItemKind::ExternFn(_) | ItemKind::Use(_) | ItemKind::ComptimeBlock(_) => Ok(()),
+    }
+}
+
+/// Rejects a name that is declared twice in one list, where one of the two would win silently.
+pub(super) fn check_names<'n>(what: &str, names: impl IntoIterator<Item = (&'n str, Span)>) -> Result<(), SemaError> {
+    let mut seen = std::collections::HashSet::new();
+    for (name, span) in names {
+        if name != "_" && !seen.insert(name) {
+            return Err(err(format!("duplicate {what} `{name}`"), span));
+        }
+    }
+    Ok(())
+}
+
+fn check_no_name_twice(item: &ItemKind) -> Result<(), SemaError> {
+    let generics = |all: &[&[GenericParam]]| {
+        check_names("type parameter", all.iter().flat_map(|g| g.iter()).map(|g| (g.name.as_str(), g.span)))
+    };
+    let params = |params: &[Param]| check_names("parameter", params.iter().map(|p| (p.name.as_str(), p.span)));
+    match item {
+        ItemKind::Type(t) => generics(&[&t.generics]),
+        ItemKind::Enum(e) => {
+            generics(&[&e.generics])?;
+            check_names("variant", e.variants.iter().map(|v| (v.name.as_str(), v.span)))
+        }
+        ItemKind::Trait(t) => {
+            check_names("associated type", t.assoc_types.iter().map(|a| (a.as_str(), t.span)))?;
+            check_names("method", t.methods.iter().map(|m| (m.name.as_str(), m.span)))?;
+            t.methods.iter().try_for_each(|m| generics(&[&t.generics, &m.generics]).and_then(|()| params(&m.params)))
+        }
+        ItemKind::Impl(i) => {
+            check_names("associated type", i.assoc_types.iter().map(|(a, _, span)| (a.as_str(), *span)))?;
+            i.methods.iter().try_for_each(|m| {
+                generics(&[&i.generics, &m.def.generics])?;
+                params(&m.def.params)
+            })
+        }
+        ItemKind::Fn(f) => {
+            generics(&[&f.generics])?;
+            params(&f.params)
+        }
+        ItemKind::ExternFn(_) | ItemKind::ComptimeConst { .. } | ItemKind::Use(_) | ItemKind::ComptimeBlock(_) => Ok(()),
     }
 }
 

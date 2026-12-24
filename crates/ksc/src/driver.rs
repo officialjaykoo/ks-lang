@@ -57,6 +57,25 @@ fn compile_file(
         }
     };
 
+    let is_main = |item: &ks_syntax::Item| match &item.kind {
+        ks_syntax::ItemKind::Fn(f) => f.name == "main" || item.attrs.iter().any(|a| a.args.iter().any(|arg| arg == "main")),
+        _ => false,
+    };
+    if !test_mode && link_opts.libs.is_empty() && !source_mods.iter().any(|m| m.ast.items.iter().any(is_main)) {
+        // Else the linker would say it, in its own words.
+        let (path, message) = (input.to_string_lossy(), format!("undefined function `main` in {}", input.display()));
+        let hint = "a program starts at `fn main()`; `ksc check` and `ksc test` need none";
+        let e = Diagnostic {
+            path: &path,
+            src: None,
+            code: "E0004",
+            message: &message,
+            hint: Some(hint),
+            span: None,
+            fixes: &[],
+        };
+        return Err(emit_all(error_format, [e].into_iter()));
+    }
     let mod_name = input
         .file_stem()
         .and_then(|s| s.to_str())
