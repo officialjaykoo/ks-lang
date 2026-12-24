@@ -173,7 +173,7 @@ try {
         $pinned = $false
         $jsonPath = [System.IO.Path]::GetTempFileName()
         try {
-            if ($parMode -eq "env") {
+            if ($parMode -eq "env" -or $parMode -eq "none") {
                 $env:RAYON_NUM_THREADS = "$numThreads"
                 $env:KS_THREADS = "$numThreads"
             }

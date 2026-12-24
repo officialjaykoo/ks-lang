@@ -698,7 +698,8 @@ fn emit_seq_buffer<'a, 'ctx>(
             .builder
             .build_int_mul(elem_size, len_v, "ref.bytes")
             .map_err(b_err)?;
-        let align_v = i64_t.const_int(16, false);
+        // A `List` frees it.
+        let align_v = super::runtime::elems_align(lowerer.builder, total_bytes, i64_t.const_int(16, false))?;
         lowerer
             .builder
             .build_call(lowerer.alloc_fns.alloc, &[total_bytes.into(), align_v.into(), lowerer.stop_place()?.into()], "ref.buf")
