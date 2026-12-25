@@ -1,0 +1,12 @@
+[package]
+name = "parser-rust"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+logos = "0.15"
+mimalloc = { version = "0.1.52", default-features = false, optional = true }
+
+[features]
+# Counts allocations, and says so in the output of `bench`.
+count = []

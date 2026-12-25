@@ -44,6 +44,7 @@ members = [
     "particles/rust_safe",
     "particles/rust_best",
     "tasks/rust",
+    "parser/rust",
 ]
 
 [profile.release]

@@ -1,0 +1,157 @@
+//! The Rust side of the parser race: the unchanged sources of `crates/ks_syntax`.
+//!
+//!     parser-rust dump LIST          tokens, tree and errors of each file that LIST names, one path on a line
+//!     parser-rust bench LIST ROUNDS  the time of each phase, over all files, ROUNDS times
+//!
+//! The sources are modules here and not a dependency, to stop between the lexer and the parser, which
+//! the crate does not offer: `lexer::lex_all` gives the parser the tokens that are already there.
+#![allow(dead_code, unused_imports)]
+
+#[path = "../../../../crates/ks_syntax/src/ast.rs"]
+mod ast;
+#[path = "../../../../crates/ks_syntax/src/attrs.rs"]
+mod attrs;
+#[path = "../../../../crates/ks_syntax/src/diag.rs"]
+mod diag;
+#[path = "../../../../crates/ks_syntax/src/parser/mod.rs"]
+mod parser;
+#[path = "../../../../crates/ks_syntax/src/lexer.rs"]
+mod real_lexer;
+
+mod lexer {
+    pub(crate) use crate::real_lexer::*;
+
+    type Lexed = (Vec<Token>, Vec<LexError>);
+
+    thread_local! {
+        static READY: std::cell::Cell<Option<Lexed>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// The next `lex_all` gives this.
+    pub(crate) fn prepare(lexed: Lexed) {
+        READY.set(Some(lexed));
+    }
+
+    pub(crate) fn lex_all(src: &str) -> Lexed {
+        READY.take().unwrap_or_else(|| crate::real_lexer::lex_all(src))
+    }
+}
+
+pub(crate) use lexer::Span;
+
+use std::hint::black_box;
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+#[cfg(all(feature = "mimalloc", not(feature = "count")))]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[cfg(feature = "count")]
+mod count {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    pub struct Counting;
+    pub static CALLS: AtomicU64 = AtomicU64::new(0);
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            CALLS.fetch_add(1, Relaxed);
+            unsafe { System.alloc(l) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            unsafe { System.dealloc(p, l) }
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+            CALLS.fetch_add(1, Relaxed);
+            unsafe { System.realloc(p, l, n) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOC: Counting = Counting;
+}
+
+fn alloc_count() -> u64 {
+    #[cfg(feature = "count")]
+    return count::CALLS.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "count"))]
+    0
+}
+
+fn dump(path: &str, src: &str, out: &mut impl Write) -> std::io::Result<()> {
+    writeln!(out, "== {path}")?;
+    let (tokens, lex_errors) = lexer::lex_all(src);
+    for t in &tokens {
+        writeln!(out, "{t:?}")?;
+    }
+    for e in &lex_errors {
+        writeln!(out, "{e:?}")?;
+    }
+    let (module, errors) = parser::parse_all(src);
+    for item in &module.items {
+        writeln!(out, "{item:?}")?;
+    }
+    for e in &errors {
+        writeln!(out, "{e:?}")?;
+    }
+    Ok(())
+}
+
+fn bench(files: &[(String, String)], rounds: usize) {
+    let (mut lex, mut parse, mut free) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
+    let (mut lex_allocs, mut parse_allocs) = (0, 0);
+    let (mut tokens, mut items, mut errors) = (0, 0, 0);
+    for _ in 0..rounds {
+        for (_, src) in files {
+            let a0 = alloc_count();
+            let t0 = Instant::now();
+            let lexed = black_box(lexer::lex_all(black_box(src)));
+            let t1 = Instant::now();
+            let a1 = alloc_count();
+            tokens += lexed.0.len();
+            lexer::prepare(lexed);
+            let t2 = Instant::now();
+            let parsed = black_box(parser::parse_all(src));
+            let t3 = Instant::now();
+            let a2 = alloc_count();
+            items += parsed.0.items.len();
+            errors += parsed.1.len();
+            let t4 = Instant::now();
+            drop(parsed);
+            let t5 = Instant::now();
+            lex += t1 - t0;
+            parse += t3 - t2;
+            free += t5 - t4;
+            lex_allocs += a1 - a0;
+            parse_allocs += a2 - a1;
+        }
+    }
+    println!("lex_ns={} parse_ns={} free_ns={}", lex.as_nanos(), parse.as_nanos(), free.as_nanos());
+    println!("tokens={tokens} items={items} errors={errors}");
+    println!("lex_allocs={lex_allocs} parse_allocs={parse_allocs}");
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let list = std::fs::read_to_string(&args[2]).expect("cannot read the list");
+    let files: Vec<(String, String)> = list
+        .lines()
+        .map(|p| (p.to_string(), std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}"))))
+        .collect();
+    match args[1].as_str() {
+        "dump" => {
+            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+            for (path, src) in &files {
+                dump(path, src, &mut out).unwrap();
+            }
+        }
+        "bench" => bench(&files, args[3].parse().unwrap()),
+        "sizes" => {
+            use std::mem::size_of;
+            println!("Token {} Expr {} Stmt {} TypeExpr {} Item {} ParseError {}", size_of::<lexer::Token>(), size_of::<ast::Expr>(), size_of::<ast::Stmt>(), size_of::<ast::TypeExpr>(), size_of::<ast::Item>(), size_of::<parser::ParseError>());
+        }
+        other => panic!("unknown command {other}"),
+    }
+}
