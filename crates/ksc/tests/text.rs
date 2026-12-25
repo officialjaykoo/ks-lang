@@ -174,6 +174,41 @@ fn characters(inout s: u64, inout out: String) {
     out.write_format(f"{all.byte_len()} {good}\n{all}\n")
 }
 
+// Texts of all lengths that are integers, or nearly.
+fn wholes(inout s: u64, inout out: String) {
+    let others: Array[Str, 12] = [" ", "+", "-", "/", ":", "0", "a", "\n", "é", ".", "\t", "€"]
+    for i in 0u64..40000u64 {
+        var t = String.new()
+        match next(&s) % 8u64 {
+            0u64 => t.push_str("-"),
+            1u64 => t.push_str("+"),
+            2u64 => t.push_str(" -"),
+            3u64 => t.push_str("00"),
+            _ => {},
+        }
+        let n = i % 23u64
+        let bad = next(&s) % 60u64
+        for k in 0u64..n {
+            if k == bad {
+                t.push_str(others[checked (next(&s) % 12u64).to_usize()])
+            } else {
+                t.write_format(f"{next(&s) % 10u64}")
+            }
+        }
+        if next(&s) % 9u64 == 0u64 { t.push_str(" \n") }
+        whole(t.as_str(), &out)
+    }
+    let edges: Array[Str, 11] = ["9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809", "18446744073709551615", "18446744073709551616", "-", "+", "+-1", "-0", ""]
+    for t in edges[..] {
+        whole(t, &out)
+    }
+}
+
+fn whole(t: Str, inout out: String) {
+    match t.try_parse_i64() { Some(v) => out.write_format(f"{v} "), None => out.push_str("none ") }
+    match t.try_parse_usize() { Some(v) => out.write_format(f"{v}\n"), None => out.push_str("none\n") }
+}
+
 fn main() {
     var s = 11u64
     var out = String.new()
@@ -185,6 +220,9 @@ fn main() {
     BlockingIo.new().print(out.as_str())
     // Without a buffer that grows.
     BlockingIo.new().println(f"{1e300:.1} {-1.5:.120} {2.5:>8.1}")
+    var more = String.new()
+    wholes(&s, &more)
+    BlockingIo.new().print(more.as_str())
 }
 "#;
 
@@ -208,6 +246,18 @@ fn parse(t: &str, out: &mut String) {
     match t.parse::<f64>() {
         Ok(x) => writeln!(out, "{:x}", x.to_bits()).unwrap(),
         Err(_) => writeln!(out, "none {t}").unwrap(),
+    }
+}
+
+fn whole(t: &str, out: &mut String) {
+    let t = t.trim_matches([' ', '\t', '\r', '\n']);
+    match t.parse::<i64>() {
+        Ok(v) => write!(out, "{v} ").unwrap(),
+        Err(_) => out.push_str("none "),
+    }
+    match t.parse::<usize>() {
+        Ok(v) => writeln!(out, "{v}").unwrap(),
+        Err(_) => out.push_str("none\n"),
     }
 }
 
@@ -310,6 +360,29 @@ fn expected() -> String {
     }
     writeln!(out, "{} {good}\n{all}", all.len()).unwrap();
     writeln!(out, "{:.1} {:.120} {:>8.1}", 1e300, -1.5, 2.5).unwrap();
+
+    let others = [" ", "+", "-", "/", ":", "0", "a", "\n", "é", ".", "\t", "€"];
+    for i in 0..40000u64 {
+        let mut t = String::from(["-", "+", " -", "00", "", "", "", ""][next(s) as usize % 8]);
+        let bad = next(s) % 60;
+        for k in 0..i % 23 {
+            if k == bad {
+                t.push_str(others[next(s) as usize % 12]);
+            } else {
+                write!(t, "{}", next(s) % 10).unwrap();
+            }
+        }
+        if next(s) % 9 == 0 {
+            t.push_str(" \n");
+        }
+        whole(&t, &mut out);
+    }
+    for t in [
+        "9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809", "18446744073709551615", "18446744073709551616", "-", "+",
+        "+-1", "-0", "",
+    ] {
+        whole(t, &mut out);
+    }
     out
 }
 

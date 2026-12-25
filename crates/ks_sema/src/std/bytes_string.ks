@@ -400,6 +400,96 @@ fn __scan_i64(p: *u8, from: usize, n: usize) -> Option[(i64, usize)] {
     }
 }
 
+/// The number that 8 digits are. Not text, but their values 0 to 9; the first is the lowest byte.
+fn __join_digits(d: u64) -> u64 {
+    let pairs = d.wrapping_mul(10u64).wrapping_add(d >> 8u64)
+    let low = (pairs & 0x000000FF000000FFu64).wrapping_mul(0x000F424000000064u64)
+    let high = ((pairs >> 16u64) & 0x000000FF000000FFu64).wrapping_mul(0x0000271000000001u64)
+    low.wrapping_add(high) >> 32u64
+}
+
+/// The top bit of each byte of `d` that is above 9. A carry only goes to the bytes behind one.
+fn __above_nine(d: u64) -> u64 {
+    (d.wrapping_add(0x7676767676767676u64) | d) & 0x8080808080808080u64
+}
+
+fn __read_4(p: *u8, at: usize) -> u64 {
+    let low = __ptr_read[u8](p, at).to_u64() | (__ptr_read[u8](p, at + 1usize).to_u64() << 8u64)
+    let high = __ptr_read[u8](p, at + 2usize).to_u64() | (__ptr_read[u8](p, at + 3usize).to_u64() << 8u64)
+    low | (high << 16u64)
+}
+
+/// The number that all of the text from `from` to `n` is, if that is 1 to 19 digits. The length is
+/// known, so nothing is guessed digit by digit: words from both ends, which may overlap.
+fn __whole_u64(p: *u8, from: usize, n: usize) -> Option[u64] {
+    let count = n - from
+    if count >= 8usize {
+        return __whole_u64_long(p, from, n)
+    }
+    if count >= 4usize {
+        let empty = (8usize * (8usize - count)).to_u64()
+        let text = (__read_4(p, from) << empty) | (__read_4(p, n - 4usize) << 32u64)
+        let digits = text ^ (0x3030303030303030u64 << empty)
+        return if __above_nine(digits) != 0u64 { None } else { Some(__join_digits(digits)) }
+    }
+    if count == 0usize {
+        return None
+    }
+    let last = __ptr_read[u8](p, n - 1usize).wrapping_sub(48u8)
+    if count == 1usize {
+        return if last > 9u8 { None } else { Some(last.to_u64()) }
+    }
+    // The second one is the last one of two.
+    let first = __ptr_read[u8](p, from).wrapping_sub(48u8)
+    let second = __ptr_read[u8](p, from + 1usize).wrapping_sub(48u8)
+    if first > 9u8 || second > 9u8 || last > 9u8 {
+        return None
+    }
+    let two = first.to_u64() * 10u64 + second.to_u64()
+    Some(if count == 2usize { two } else { two * 10u64 + last.to_u64() })
+}
+
+/// `__whole_u64` for 8 bytes of text and more. Not inline, so that the code for short numbers is small.
+@noinline
+fn __whole_u64_long(p: *u8, from: usize, n: usize) -> Option[u64] {
+    let zeros = 0x3030303030303030u64
+    let count = n - from
+    if count > 19usize {
+        return None
+    }
+    let start = __mem_read_u64_unaligned(p.addr(), from) ^ zeros
+    let last = __mem_read_u64_unaligned(p.addr(), n - 8usize) ^ zeros
+    if count > 16usize {
+        let middle = __mem_read_u64_unaligned(p.addr(), n - 16usize) ^ zeros
+        let first = start << (8usize * (24usize - count)).to_u64()
+        if (__above_nine(last) | __above_nine(middle) | __above_nine(first)) != 0u64 {
+            return None
+        }
+        let top = __join_digits(first) * 100000000u64 + __join_digits(middle)
+        return Some(top * 100000000u64 + __join_digits(last))
+    }
+    // Two steps, as all 64 bits may go.
+    let half = (4usize * (16usize - count)).to_u64()
+    let first = (start << half) << half
+    if (__above_nine(last) | __above_nine(first)) != 0u64 {
+        return None
+    }
+    Some(__join_digits(first) * 100000000u64 + __join_digits(last))
+}
+
+/// A number with spaces around it, more digits, or none.
+@noinline
+fn __parse_i64_slow(p: *u8, n: usize) -> Option[i64] {
+    let (value, end) = __scan_i64(p, __skip_ascii_ws(p, 0usize, n), n)?
+    if __skip_ascii_ws(p, end, n) == n { Some(value) } else { None }
+}
+
+@noinline
+fn __parse_usize_slow(p: *u8, n: usize) -> Option[usize] {
+    let (value, end) = __scan_u64(p, __skip_plus(p, __skip_ascii_ws(p, 0usize, n), n), n)?
+    if __skip_ascii_ws(p, end, n) == n { Some(value.to_usize()) } else { None }
+}
+
 fn __skip_plus(p: *u8, at: usize, n: usize) -> usize {
     if at < n && __ptr_read[u8](p, at) == 43u8 { at + 1usize } else { at }
 }
@@ -458,16 +548,10 @@ impl u64 {
     /// many there are, 0 to 8.
     pub fn leading_digits(self) -> (u64, usize) {
         let x = self ^ 0x3030303030303030u64
-        // The top bit of each byte that is no digit. A carry only goes to the bytes behind one.
-        let others = (x.wrapping_add(0x7676767676767676u64) | x) & 0x8080808080808080u64
-        let count = __ctz_u64(others) >> 3u64
+        let count = __ctz_u64(__above_nine(x)) >> 3u64
         // The digits to the end of the word, with zeros in front. Two steps, as all 64 bits may go.
         let half = 32u64 - 4u64 * count
-        let d = (x << half) << half
-        let pairs = d.wrapping_mul(10u64).wrapping_add(d >> 8u64)
-        let low = (pairs & 0x000000FF000000FFu64).wrapping_mul(0x000F424000000064u64)
-        let high = ((pairs >> 16u64) & 0x000000FF000000FFu64).wrapping_mul(0x0000271000000001u64)
-        (low.wrapping_add(high) >> 32u64, count.to_usize())
+        (__join_digits((x << half) << half), count.to_usize())
     }
 }
 
@@ -475,8 +559,19 @@ impl u64 {
 impl i64 {
     pub fn try_parse(s: Slice[u8]) -> Option[i64] {
         let (p, n) = (__slice_raw_ptr[u8](s), s.len())
-        let (value, end) = __scan_i64(p, __skip_ascii_ws(p, 0usize, n), n)?
-        if __skip_ascii_ws(p, end, n) == n { Some(value) } else { None }
+        let sign = if n > 0usize { __ptr_read[u8](p, 0usize) } else { 0u8 }
+        // Numbers, as the signs of a list of numbers are hard to guess.
+        let is_negative = (sign == 45u8).to_u8().to_u64()
+        let from = is_negative.to_usize() + (sign == 43u8).to_u8().to_usize()
+        match __whole_u64(p, from, n) {
+            Some(value) => {
+                if value > 9223372036854775807u64 + is_negative {
+                    return None
+                }
+                Some((value ^ 0u64.wrapping_sub(is_negative)).wrapping_add(is_negative).wrapping_to_i64())
+            },
+            None => __parse_i64_slow(p, n),
+        }
     }
 
     /// Skips spaces and line ends from `at` on, reads a number, and moves `at` behind it. `None` if
@@ -493,8 +588,10 @@ impl i64 {
 impl usize {
     pub fn try_parse(s: Slice[u8]) -> Option[usize] {
         let (p, n) = (__slice_raw_ptr[u8](s), s.len())
-        let (value, end) = __scan_u64(p, __skip_plus(p, __skip_ascii_ws(p, 0usize, n), n), n)?
-        if __skip_ascii_ws(p, end, n) == n { Some(value.to_usize()) } else { None }
+        match __whole_u64(p, __skip_plus(p, 0usize, n), n) {
+            Some(value) => Some(value.to_usize()),
+            None => __parse_usize_slow(p, n),
+        }
     }
 
     /// See `i64.try_next`.
