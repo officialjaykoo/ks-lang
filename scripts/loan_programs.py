@@ -10,6 +10,7 @@ What a view shows is hashed when it is made, and every use compares the hash (`a
 that shows something else is found even if its memory was not freed.
 """
 import random
+import re
 
 HEAD = '''use std.rc.Rc
 type G { xs: List[i64], ss: List[String], t: String, n: i64 }
@@ -454,8 +455,11 @@ class Gen:
         head = r.choice([f'for {x} in 0..3 {{', f'for {x} in 0..2 {{', 'while s % 3 != 0 && rnd(&r) {'])
         body = self.block(inner, pad + '    ', 4)
         if r.random() < 0.3:
-            body.insert(r.randint(0, len(body)) if all(not l.startswith(pad + '     ') and not l.strip().startswith('}') for l in body) else len(body),
-                        f'{pad}    if rnd(&r) {{ {r.choice(["break", "continue"])} }}')
+            at = r.randint(0, len(body)) if all(not l.startswith(pad + '     ') and not l.strip().startswith('}') for l in body) else len(body)
+            # Not between a write through a view and its new hash, or the old hash is compared later.
+            while at < len(body) and re.match(r' *d\d+ = ', body[at]):
+                at += 1
+            body.insert(at, f'{pad}    if rnd(&r) {{ {r.choice(["break", "continue"])} }}')
         # The next round uses the views from outside again.
         for v in [v for v in sc.views if not v.stale][-2:]:
             if r.random() < 0.5:
