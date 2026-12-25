@@ -98,12 +98,21 @@ fn __net_set_nodelay(stream: TcpStream, on: bool) -> Result[(), IoError] {
     __net_set_option(stream, 6i32, 1i32, if on { 1u32 } else { 0u32 })
 }
 
+/// The system keeps the limit, but only for calls that block. `IocpIo` asks for it before a wait once
+/// this has noted that there is one, whichever `Io` set it. That does not start the scheduler.
+fn __net_set_timeout(stream: TcpStream, name: i32, millis: u32) -> Result[(), IoError] {
+    if millis != 0u32 {
+        __atomic_store[usize](__sched_state() + 496usize, 1usize, 0i32)
+    }
+    __net_set_option(stream, 0xFFFFi32, name, millis)
+}
+
 fn __net_set_read_timeout(stream: TcpStream, millis: u32) -> Result[(), IoError] {
-    __net_set_option(stream, 0xFFFFi32, 0x1006i32, millis)
+    __net_set_timeout(stream, 0x1006i32, millis)
 }
 
 fn __net_set_write_timeout(stream: TcpStream, millis: u32) -> Result[(), IoError] {
-    __net_set_option(stream, 0xFFFFi32, 0x1005i32, millis)
+    __net_set_timeout(stream, 0x1005i32, millis)
 }
 
 fn __net_shutdown_write(stream: TcpStream) -> Result[(), IoError] {

@@ -39,7 +39,7 @@
 // 256  the free blocks: lock, 264 one list for each class
 // 448  the timers: lock, 456 the heap, 464 length, 472 capacity, 480 the first deadline, 488 the
 //      deadline up to which a worker sleeps at most (std/time.ks)
-// 496  1 as soon as a stream has a limit for how long it waits (std/iocp.ks); 504 and 512 are its calls
+// 496  1 as soon as a stream has a limit for how long it waits (std/net_windows.ks); 504 and 512 are calls of std/iocp.ks
 // 520  what `par_set_threads` set             528  what the system or `KS_THREADS` says
 // 536  what alarms need of the system, or 1 if it has none (__port_alarm); 544 and 552 belong to it
 // 576  how many workers have an open loop or group of jobs            640  how many workers have no work

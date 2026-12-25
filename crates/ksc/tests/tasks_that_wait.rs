@@ -130,6 +130,13 @@ fn reads_time_out_and_refusals_are_told() {
     runs("timeouts", 1, "timeouts 20\nrefused\n");
 }
 
+/// Whichever `Io` set the limit, and not once it is off again.
+#[cfg(windows)]
+#[test]
+fn a_limit_of_blocking_io_holds_for_tasks() {
+    runs("mixed_timeouts", 1, "read timed out on time\nwrite timed out on time\nread 1\n");
+}
+
 #[test]
 fn what_cannot_wait_is_an_error() {
     fails(
