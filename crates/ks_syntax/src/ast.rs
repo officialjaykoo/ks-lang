@@ -541,7 +541,9 @@ pub enum ExprKind {
     CharLit(char),
     UnitLit,
     Ident(String),
+    /// `List[i64]` and `math.Vec2[i64]`, in front of a `.`.
     TypeApp {
+        qualifier: Option<String>,
         name: String,
         type_args: Vec<TypeArg>,
     },

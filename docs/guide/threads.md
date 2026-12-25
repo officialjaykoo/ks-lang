@@ -7,6 +7,7 @@ For loops over data, `par for` is simpler and starts no threads of its own: [par
 `thread_spawn` starts a thread with a closure that owns all it captures. That and its result must be `Sendable` (E0033): pointers, views and lock guards are not. `join()` waits for the result; dropping the handle waits too.
 
 ```ks
+use std.thread.thread_spawn
 fn main() {
     var nums = List[i64].new()
     nums.push(10)
@@ -29,6 +30,10 @@ fn main() {
 Threads of a `thread_scope` end before it returns, so they can read the variables around them. They cannot change them (E0033): share an atomic or a lock, see [atomics](atomics.md) and [locks](locks.md).
 
 ```ks
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     let counter = AtomicI64.new(0)
     let shared_label = String.from_str("worker")

@@ -1,5 +1,7 @@
-use std.io
-use std.time
+use std.io.IocpIo
+use std.thread.thread_scope
+use std.thread.thread_spawn
+use std.time.Duration
 fn waits(io: Io) { io.sleep(Duration.from_millis(1u64)) }
 fn main() {
     let io = IocpIo.new()

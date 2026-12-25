@@ -11,6 +11,14 @@ fn condvar_and_channels_work_across_threads() {
     std::fs::create_dir_all(&tmp).unwrap();
 
     let src = r#"
+use std.sync.AtomicI64
+use std.sync.AtomicUsize
+use std.sync.Condvar
+use std.sync.Mutex
+use std.sync.Ordering
+use std.sync.TryRecvError
+use std.sync.channel
+use std.thread.thread_scope
 @test
 fn condvar_notify_one_handoff() {
     let mu = Mutex[bool].new(false)

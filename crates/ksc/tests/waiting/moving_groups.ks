@@ -1,5 +1,7 @@
-use std.io
-use std.time
+use std.sync.Ordering
+use std.time.Duration
+use std.io.IocpIo
+use std.sync.AtomicI64
 // The body of a group waits between the starts of tasks that never wait, so the function goes on in
 // another worker before the group ends.
 fn one(io: Io, sum: AtomicI64, id: i64) {

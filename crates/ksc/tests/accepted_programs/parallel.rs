@@ -280,6 +280,9 @@ fn nested_parallel_work_finishes() {
     check_cases(
         r##"
 === threads outside the pool | 0 0 0
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.thread.thread_spawn
 fn burn(n: i64) -> i64 { par for(grain: 1) i in 0..n reduce(+: 0) { 1 } }
 fn other(r: i64) -> i64 {
     var bad = 0
@@ -302,6 +305,9 @@ fn main() {
     BlockingIo.new().println(f"{a} {b} {bad.load(Ordering.Relaxed)}")
 }
 === those one after the other | 0 0 0
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.thread.thread_spawn
 fn burn(n: i64) -> i64 { par for(grain: 1) i in 0..n reduce(+: 0) { 1 } }
 fn other(r: i64) -> i64 {
     var bad = 0
@@ -324,6 +330,7 @@ fn main() {
     BlockingIo.new().println(f"{a} {b} {bad.load(Ordering.Relaxed)}")
 }
 === a lock around a loop | 30000
+use std.sync.Mutex
 fn main() {
     par_set_threads(8usize)
     let m = Mutex.new(0)
@@ -341,6 +348,9 @@ fn main() {
     BlockingIo.new().println(f"{v}")
 }
 === groups and loops in groups | ok
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.thread.thread_spawn
 fn inner(c: AtomicI64) {
     par for(grain: 1) j in 0..20 { let _ = c.fetch_add(1, Ordering.Relaxed) }
     task_group k { for q in 0..3 { k.start(fn() { let _ = c.fetch_add(1, Ordering.Relaxed) }) } }
@@ -366,6 +376,10 @@ fn main() {
   BlockingIo.new().println("ok")
 }
 === a lock around a group, and another loop that needs it | 3000 24000
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+use std.thread.thread_scope
 fn other(m: Mutex[i64], n: AtomicI64) {
     for r in 0..300 {
         par for(grain: 1) i in 0..20 {
@@ -470,6 +484,9 @@ fn main() { let io = BlockingIo.new()
         q() + p.a - 3 } }
     io.println(f"{nested()}") }
 === nested parallel work | 140000 4498500 4498500
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.thread.thread_spawn
 fn slow() { var z = 0.0
  for i in 0..3000000 { z = z + i.wrapping_to_f64() * 0.5 }
  assert(z > 1.0) }
@@ -515,6 +532,7 @@ fn main() { var xs = List[i64].filled(9usize, 0)
     var f = fn[&xs]() { par for(grain: 1) p in xs.chunks_mut(2usize) { p[checked 0usize] = xs[checked 1usize] } }
     f() }
 === not Sync | E0034
+use std.rc.Rc
 fn main() { let r = Rc.new(1)
     let f = fn() -> i64 { par for(grain: 1) i in 0..100 reduce(+: 0) { i * r.get() } }
     let z = f() }
@@ -535,7 +553,11 @@ fn main() { var n = 1
 /// and with more of them than a deque holds too.
 #[test]
 fn a_group_body_may_hold_a_lock_that_its_tasks_take() {
-    let src = r##"fn work(n: i64) -> i64 {
+    let src = r##"use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+use std.thread.thread_spawn
+fn work(n: i64) -> i64 {
     let m = Mutex.new(0)
     let done = AtomicI64.new(0)
     task_group g {

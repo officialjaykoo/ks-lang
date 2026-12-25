@@ -1,3 +1,8 @@
+use std.sync.Ordering
+use std.thread.ThreadScope
+use std.sync.AtomicU64
+use std.sync.channel
+use std.thread.thread_scope
 // Channel benchmark in KS-Lang: one bounded channel (1024 slots) shared by all threads.
 // Same workload as Rust-safe: `threads / 2` producers send u64s, `threads / 2` consumers sum
 // them. With 1 thread, that thread fills the channel and drains it, over and over.

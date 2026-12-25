@@ -1,4 +1,4 @@
-use std.matmul
+use std.matmul.matmul_add
 // Dense f64 matrix multiply with std's `matmul_add` (packing and an AVX2/FMA microkernel), one
 // thread. Same input and output as matmul.ks; judged against the same Rust-safe, with the `gemm`
 // crate as Rust-best.

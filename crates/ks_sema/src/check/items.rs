@@ -4,7 +4,7 @@ use ks_syntax::{GenericParam, Item, ItemKind, Param, ParamConv, Span};
 
 use crate::hir::{BuiltinType, MvTarget, Ty};
 
-use super::modules::TargetKey;
+use super::modules::{ImportedMod, TargetKey, PRELUDE_MOD};
 use super::mono::MonoContext;
 use super::{err, SemaError};
 
@@ -431,14 +431,18 @@ pub(super) fn resolve_module_imports(
             continue;
         }
         if segments[0] == "std" {
-            let module = super::modules::std_module(segments, item.span)?;
-            mono.mod_scopes[mod_id].std_mods.push(module);
+            let (module, name) = super::modules::std_import(segments, item.span)?;
+            let scope = &mut mono.mod_scopes[mod_id];
+            match name {
+                None => drop(scope.imported_mods.insert(module.to_string(), ImportedMod::Std(module))),
+                Some(name) => drop(scope.imported_items.insert(name.to_string(), (PRELUDE_MOD, name.to_string()))),
+            }
             continue;
         }
         let full = segments.join(".");
         if let Some(&target_mod) = name_to_mod.get(&full) {
             let alias = segments.last().unwrap().clone();
-            mono.mod_scopes[mod_id].imported_mods.insert(alias, target_mod);
+            mono.mod_scopes[mod_id].imported_mods.insert(alias, ImportedMod::Own(target_mod));
             continue;
         }
         if segments.len() >= 2 {

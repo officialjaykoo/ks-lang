@@ -186,6 +186,7 @@ fn main() {
     io.println(f"{k}")
 }
 === get_deque | a,bb,a,bb,0
+use std.collections.Deque
 fn main() {
     let io = BlockingIo.new()
     var q = Deque[String].new()
@@ -218,6 +219,9 @@ fn main() {
     io.println(f"{k}")
 }
 === get_handles | 12345,0
+use std.mem.Pool
+use std.rc.Rc
+use std.sync.Arc
 fn main() {
     let io = BlockingIo.new()
     let b = Box.new("1".to_string())
@@ -367,6 +371,7 @@ fn main() {
     }
 }
 === get_stale_rc | E0041
+use std.rc.Rc
 fn main() {
     let io = BlockingIo.new()
     var r = Rc.new("2".to_string())
@@ -375,6 +380,7 @@ fn main() {
     io.println(s)
 }
 === get_stale_pool | E0041
+use std.mem.Pool
 fn main() {
     let io = BlockingIo.new()
     var p = Pool[String].new()
@@ -552,6 +558,7 @@ fn main() {
     io.println(e.unwrap())
 }
 === idx_deque_temp | a,0
+use std.collections.Deque
 fn mk() -> List[String] {
     var xs = List[String].new()
     xs.push("a".to_string())
@@ -582,6 +589,7 @@ fn mk() -> List[String] {
 fn main() { let xs = mk()
     let s = xs.index(0usize) }
 === idx_deque_own | E0011
+use std.collections.Deque
 fn q() -> Deque[String] { Deque[String].new() }
 fn main() { let s = q()[0] }
 === soa_get2 | 4,1,true
@@ -852,6 +860,7 @@ fn main() {
     xs.get(0usize).unwrap().push('c')
 }
 === acc_scope | 1
+use std.thread.thread_scope
 fn mk() -> List[String] {
     var xs = List[String].new()
     xs.push("a".to_string())
@@ -866,6 +875,7 @@ fn main() {
     })
 }
 === acc_print | a,a,0
+use std.rc.Rc
 fn mk() -> List[String] {
     var xs = List[String].new()
     xs.push("a".to_string())
@@ -1100,6 +1110,7 @@ fn main() {
     for p in w.all().ps { io.println(f"{p.x}") }
 }
 === lent_for_lock | 6
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     let m = Mutex.new(List[i64].new())
@@ -1185,6 +1196,8 @@ fn main() {
         assert(p.is_empty()) }
 }
 === atomics | 64
+use std.sync.AtomicI64
+use std.sync.Ordering
 fn main() {
     var ps = List[AtomicI64].new()
     for i in 0..64 { ps.push(AtomicI64.new(0)) }
@@ -1195,6 +1208,7 @@ fn main() {
     BlockingIo.new().println(f"{s}")
 }
 === mutexes | 3
+use std.sync.Mutex
 fn main() {
     let ps = [Mutex.new(0), Mutex.new(0), Mutex.new(0)]
     par for(grain: 1) m in ps { var g = m.lock()
@@ -1214,6 +1228,7 @@ fn callbacks_get_the_elements_themselves() {
     check_cases(
         r##"
 === retain Mutex | 51
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     var xs = List[Mutex[String]].new()
@@ -1228,6 +1243,7 @@ fn main() {
     io.println(f"{n}")
 }
 === sort_by Mutex | 51
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     var xs = List[Mutex[String]].new()
@@ -1242,6 +1258,8 @@ fn main() {
     io.println(f"{n}")
 }
 === retain atomic | 10
+use std.sync.AtomicI64
+use std.sync.Ordering
 fn main() {
     let io = BlockingIo.new()
     var xs = List[AtomicI64].new()
@@ -1263,6 +1281,8 @@ fn main() {
     BlockingIo.new().println(f"{xs.len()} {xs[checked 4usize].as_str()[checked 0usize..1usize]}")
 }
 === all sorts | true 1,true 1,true 1,true 1
+use std.sync.AtomicI64
+use std.sync.Ordering
 type K { hits: AtomicI64, id: i64 }
 impl Eq for K { fn eq(self, o: K) -> bool { self.id == o.id } }
 impl Ord for K {

@@ -76,6 +76,7 @@ fn rc_pool_regionbox_lock_receiver_during_closure() {
     expect_compile_err(
         "rc_get_mut_capture_self",
         r#"
+use std.rc.Rc
 fn main() {
     var rc = Rc.new(String.from_str("hello"))
     let _ = rc.get_mut(fn[&rc](inout s) {
@@ -90,6 +91,7 @@ fn main() {
     expect_compile_err(
         "pool_with_mut_capture_self",
         r#"
+use std.mem.Pool
 fn main() {
     var pool = Pool[i64].new()
     let h = pool.insert(10)
@@ -207,6 +209,7 @@ fn main() {
 
     // Reading an invalid `RegionId` must abort cleanly instead of dereferencing null.
     let invalid_id_src = r#"
+use std.mem.RegionId
 fn main() {
     region r {
         let bad: RegionId[i64] = RegionId[i64].invalid()

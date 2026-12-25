@@ -10,6 +10,15 @@ fn ksc_test_with_mir_executes_closures_boxed_fn_iterators_region_pool_rc_arc_and
     std::fs::write(
         &src_path,
         r#"
+use std.mem.Pool
+use std.rc.Rc
+use std.sync.Arc
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+use std.thread.ThreadScope
+use std.thread.thread_scope
+use std.thread.thread_spawn
 fn apply_twice(x: i64, f: fn(i64) -> i64) -> i64 {
     f(f(x))
 }

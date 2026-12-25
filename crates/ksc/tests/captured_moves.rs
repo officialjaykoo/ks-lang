@@ -19,7 +19,8 @@ fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
     (out.status.success(), text.replace("\r\n", "\n"))
 }
 
-const HEAD: &str = r#"extern "C" fn putchar(c: i32) -> i32
+const HEAD: &str = r#"use std.thread.thread_spawn
+extern "C" fn putchar(c: i32) -> i32
 fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 type D { n: i64 }
 impl Drop for D { fn drop(inout self) { show(f"drop {self.n}\n".to_string().as_str()) } }

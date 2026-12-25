@@ -8,6 +8,8 @@
 - Owners that point to each other are never freed: use a weak pointer in one direction. For graphs, a pool is simpler: [pools](pools.md).
 
 ```ks
+use std.rc.Rc
+use std.rc.RcWeak
 fn main() {
     var a = Rc.new(List[i64].new())
     assert(a.strong_count() == 1usize)
@@ -46,6 +48,9 @@ fn main() {
 Shared by threads, with a lock to change it:
 
 ```ks
+use std.sync.Arc
+use std.sync.Mutex
+use std.thread.thread_spawn
 fn main() {
     let counter = Arc.new(Mutex.new(0i64))
     let w = counter.downgrade()

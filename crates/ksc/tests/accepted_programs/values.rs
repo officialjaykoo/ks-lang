@@ -208,6 +208,7 @@ fn main() {
     io.println(f"{s} {xs.capacity()}")
 }
 === deque | trap after start
+use std.collections.Deque
 fn main() {
     let io = BlockingIo.new()
     io.println("start")
@@ -232,6 +233,7 @@ fn main() {
     io.println(f"{xs.len()}")
 }
 === channel | trap after start
+use std.sync.channel
 fn main() {
     let io = BlockingIo.new()
     io.println("start")
@@ -429,6 +431,9 @@ fn print_writes_zero_bytes_and_long_lines() {
 #[test]
 fn an_ignored_value_is_dropped_at_once() {
     check_cases(r##"=== discard | 1,2,3,5,1,2,none,4
+use std.sync.Arc
+use std.sync.AtomicI64
+use std.sync.Ordering
 type D { n: i64, last: Arc[AtomicI64] }
 impl Drop for D { fn drop(inout self) { self.last.get().store(self.n, Ordering.SeqCst) } }
 fn make(n: i64, last: Arc[AtomicI64]) -> D { D(n: n, last: last.copy()) }

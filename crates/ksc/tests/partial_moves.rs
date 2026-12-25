@@ -114,6 +114,9 @@ fn partial_move_std_containers_accept_moved_values() {
     run_ks_count_allocs(
         "std_containers",
         r#"
+use std.mem.Pool
+use std.rc.Rc
+use std.sync.Arc
 type Point {
     x: i64,
     y: i64,

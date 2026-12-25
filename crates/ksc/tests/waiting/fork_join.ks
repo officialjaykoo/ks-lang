@@ -1,5 +1,7 @@
-use std.io
-use std.time
+use std.sync.Ordering
+use std.time.Duration
+use std.io.IocpIo
+use std.sync.AtomicI64
 fn fib[I: Io + Sync](io: I, n: i64, out: AtomicI64) {
     if n < 2 {
         io.sleep(Duration.from_nanos(1u64))

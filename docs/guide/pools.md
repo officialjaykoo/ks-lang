@@ -5,6 +5,8 @@
 `insert` returns a small handle, which can be copied and stored. The slot of a removed value is used again without an allocation. An old handle to it is noticed: `get` returns `None`. All methods: [`Pool`](std/owners.md).
 
 ```ks
+use std.mem.Handle
+use std.mem.Pool
 type Node {
     value: i64,
     next: Option[Handle[Node]],

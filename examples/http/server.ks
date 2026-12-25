@@ -9,7 +9,10 @@
 //
 // A worker or a connection makes its buffers once, so a request allocates nothing.
 
-use std.net
+use std.thread.ThreadScope
+use std.thread.thread_scope
+use std.net.TcpListener
+use std.net.TcpStream
 use http
 
 /// What a handler wrote.

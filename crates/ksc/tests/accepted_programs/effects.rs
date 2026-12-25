@@ -79,18 +79,21 @@ fn an_address_does_not_cross_threads() {
     check_cases(
         r##"
 === addr_spawn | E0033
+use std.thread.thread_spawn
 fn main() {
     var x = 1
     let a = ptr_of(&x).addr()
     let h = thread_spawn(fn[move a]() -> usize => a)
 }
 === addr_scope | E0033
+use std.thread.thread_scope
 fn main() {
     var x = 1
     let a = ptr_of(&x).addr() + 8usize
     thread_scope(fn(s) { s.spawn(fn() { let b = a }) })
 }
 === addr_struct | E0033
+use std.thread.thread_scope
 type W { a: usize, n: i64 }
 fn main() {
     var x = 1
@@ -111,6 +114,7 @@ fn main() {
     task_group g { g.start(fn() { let b = a }) }
 }
 === addr_ok | 1
+use std.thread.thread_spawn
 type W { a: usize }
 unsafe impl Sendable for W {}
 unsafe impl Sync for W {}
@@ -188,6 +192,7 @@ fn no_lock_is_held_during_an_io_call() {
     check_cases(
         r##"
 === mx_ok | 2,3,4,free,5,w,6,7
+use std.sync.Mutex
 type Log[I: Io] { io: I }
 fn say(io: Io, n: i64) { io.println(f"{n}") }
 fn add(m: Mutex[i64], n: i64) -> i64 { let g = m.lock()
@@ -228,6 +233,7 @@ fn main() {
     log.io.println("7")
 }
 === mx_named | E0043
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     let m = Mutex.new(1)
@@ -236,6 +242,7 @@ fn main() {
     let n = g.value()
 }
 === mx_unused | E0043
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     let m = Mutex.new(1)
@@ -243,12 +250,14 @@ fn main() {
     io.println("x")
 }
 === mx_temp | E0043
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     let m = Mutex.new(1)
     io.println(f"{m.lock().value()}")
 }
 === mx_helper | E0043
+use std.sync.Mutex
 fn say(io: Io, n: i64) { io.println(f"{n}") }
 fn main() {
     let io = BlockingIo.new()
@@ -257,6 +266,7 @@ fn main() {
     say(io, g.value())
 }
 === mx_field | E0043
+use std.sync.Mutex
 type Log[I: Io] { io: I }
 impl[I: Io] Log[I] { fn say(self) { self.io.println("x") } }
 fn main() {
@@ -266,6 +276,7 @@ fn main() {
     log.say()
 }
 === mx_try | E0043
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     let m = Mutex.new(1)
@@ -275,12 +286,14 @@ fn main() {
     }
 }
 === mx_if | E0043
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     let m = Mutex.new(1)
     if m.lock().value() == 1 { io.println("x") }
 }
 === mx_closure | E0043
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     let m = Mutex.new(1)
@@ -289,6 +302,7 @@ fn main() {
     f()
 }
 === mx_called | E0043
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     let m = Mutex.new(1)
@@ -297,6 +311,8 @@ fn main() {
     f()
 }
 === mx_param | E0043
+use std.sync.Mutex
+use std.sync.MutexGuard
 fn say(io: Io, g: MutexGuard[i64]) { io.println("x") }
 fn main() {
     let io = BlockingIo.new()
@@ -304,6 +320,7 @@ fn main() {
     say(io, m.lock())
 }
 === mx_tuple | E0043
+use std.sync.Mutex
 fn main() {
     let io = BlockingIo.new()
     let m = Mutex.new(1)
@@ -311,6 +328,7 @@ fn main() {
     io.println("x")
 }
 === rw_ok | 1,2,3,4
+use std.sync.RwLock
 fn get(l: RwLock[i64]) -> i64 { let g = l.read()
     g.value() }
 fn main() {
@@ -332,6 +350,7 @@ fn main() {
     io.println(f"{get(l)}")
 }
 === rw_read | E0043
+use std.sync.RwLock
 fn main() {
     let io = BlockingIo.new()
     let l = RwLock.new(1)
@@ -339,6 +358,7 @@ fn main() {
     io.println("x")
 }
 === rw_write | E0043
+use std.sync.RwLock
 fn main() {
     let io = BlockingIo.new()
     let l = RwLock.new(1)
@@ -346,12 +366,14 @@ fn main() {
     io.println("x")
 }
 === rw_temp | E0043
+use std.sync.RwLock
 fn main() {
     let io = BlockingIo.new()
     let l = RwLock.new(1)
     io.println(f"{l.read().value()}")
 }
 === rw_tuple | E0043
+use std.sync.RwLock
 fn main() {
     let io = BlockingIo.new()
     let l = RwLock.new(1)
@@ -359,12 +381,15 @@ fn main() {
     io.println("x")
 }
 === rw_for | E0043
+use std.sync.RwLock
 fn main() {
     let io = BlockingIo.new()
     let l = RwLock.new([1, 2])
     for x in l.read().value()[..] { io.println(f"{x}") }
 }
 === rw_param | E0043
+use std.sync.RwLock
+use std.sync.RwLockWriteGuard
 fn say(io: Io, g: RwLockWriteGuard[i64]) { io.println("x") }
 fn main() {
     let io = BlockingIo.new()
@@ -397,6 +422,7 @@ fn main() {
     }
 }
 === rg_push_id | E0035
+use std.mem.RegionId
 fn main() {
     var ids = List[RegionId[i64]].new()
     region r {
@@ -473,6 +499,8 @@ fn main() {
     }
 }
 === rg_atomic | E0035
+use std.sync.AtomicPtr
+use std.sync.Ordering
 fn main() {
     let a = AtomicPtr[i64].new(Ptr[i64].null())
     region r {
@@ -500,6 +528,7 @@ fn f() -> Option[i64] {
 }
 fn main() { let r = f() }
 === rg_inner_to_outer | E0035
+use std.mem.RegionId
 type Node { next: RegionId[i64] }
 fn main() {
     region a {
@@ -510,6 +539,8 @@ fn main() {
     }
 }
 === rg_ok_tree | 26
+use std.mem.Region
+use std.mem.RegionId
 type Node { l: RegionId[Node], r: RegionId[Node], v: i64 }
 fn mk(inout r: Region, d: i64) -> RegionId[Node] {
     if d == 0 { return RegionId[Node].invalid() }
@@ -528,6 +559,7 @@ fn main() {
     BlockingIo.new().println(f"{s}")
 }
 === rg_ok_copy | 6
+use std.mem.RegionId
 fn main() {
     let io = BlockingIo.new()
     var out = List[i64].new()
@@ -577,6 +609,7 @@ fn main() {
     var xs = List[BlockingIo].new()
     let l = Log(io: move xs, lines: 1) }
 === dr_ok_drop | 1
+use std.sync.Mutex
 type Log[I: Io] { io: I, lines: i64, gone: Mutex[i64] }
 impl[I: Io] Log[I] { fn close(move self) { self.io.println(f"{self.lines}") } }
 impl[I: Io] Drop for Log[I] { fn drop(inout self) {
@@ -594,6 +627,7 @@ fn an_address_does_not_cross_threads_through_calls() {
     check_cases(
         r##"
 === ad_call_result | E0033
+use std.thread.thread_spawn
 fn base(p: *i64) -> usize { p.addr() }
 fn main() {
     var x = 1
@@ -601,6 +635,7 @@ fn main() {
     let h = thread_spawn(fn[move a]() -> usize => a)
 }
 === ad_call_through | E0033
+use std.thread.thread_spawn
 fn shift(a: usize) -> usize { a + 8usize }
 fn main() {
     var x = 1
@@ -608,6 +643,7 @@ fn main() {
     let h = thread_spawn(fn[move a]() -> usize => a)
 }
 === ad_list_push | E0033
+use std.thread.thread_scope
 fn main() {
     var x = 1
     var xs = List[usize].new()
@@ -615,6 +651,7 @@ fn main() {
     thread_scope(fn(s) { s.spawn(fn() { let b = xs[0] }) })
 }
 === ad_inout_out | E0033
+use std.thread.thread_spawn
 fn save(inout to: usize, p: *i64) { to = p.addr() }
 fn main() {
     var x = 1
@@ -623,6 +660,7 @@ fn main() {
     let h = thread_spawn(fn[move a]() -> usize => a)
 }
 === ad_option_try | E0033
+use std.thread.thread_spawn
 fn some(p: *i64) -> Option[usize] { Some(p.addr()) }
 fn go() -> Option[usize] {
     var x = 1
@@ -639,6 +677,7 @@ fn main() {
     par for i in 0..10 { let b = xs[0] }
 }
 === ad_closure_store | E0033
+use std.thread.thread_spawn
 fn main() {
     var x = 1
     var a = 0usize
@@ -648,6 +687,7 @@ fn main() {
     let h = thread_spawn(fn[move a]() -> usize => a)
 }
 === ad_ok_len | 2
+use std.thread.thread_spawn
 fn twice(n: usize) -> usize { n * 2usize }
 fn low(a: usize) -> bool { a % 8usize == 0usize }
 fn main() {
@@ -693,12 +733,14 @@ impl Drop for L { fn drop(inout self) { let f = 1
  self.f(self.io) } }
 fn main() { let l = L(io: BlockingIo.new(), f: Box.new(fn(io: BlockingIo) { io.println("x") })) }
 === b_lock | E0043
+use std.sync.Mutex
 fn main() { let io = BlockingIo.new()
  let f: Box[fn(BlockingIo)] = Box.new(fn(io: BlockingIo) { io.println("x") })
  let m = Mutex.new(1)
  let g = m.lock()
  f(io) }
 === b_map | E0043
+use std.sync.Mutex
 fn main() { let io = BlockingIo.new()
  let m = Mutex.new(1)
  let g = m.lock()

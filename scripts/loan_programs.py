@@ -11,7 +11,8 @@ that shows something else is found even if its memory was not freed.
 """
 import random
 
-HEAD = '''type G { xs: List[i64], ss: List[String], t: String, n: i64 }
+HEAD = '''use std.rc.Rc
+type G { xs: List[i64], ss: List[String], t: String, n: i64 }
 type K { s: Str, n: i64 }
 enum E { A(Str), B(i64) }
 fn dl(xs: Slice[i64]) -> i64 {

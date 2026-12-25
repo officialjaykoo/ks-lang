@@ -5,6 +5,8 @@
 `g.start(...)` puts a task on the threads of `par for`; the block waits for all of them. Groups can be nested. What a task may capture is as in a `thread_scope` ([threads](threads.md)), and what it captured cannot be changed, moved or dropped before the block ends (E0033). Do not hold a lock around a group whose tasks take it.
 
 ```ks
+use std.sync.AtomicI64
+use std.sync.Ordering
 fn main() {
     let total = AtomicI64.new(0)
 
@@ -49,9 +51,9 @@ fn main() {
 With `IocpIo` (Windows), a task that waits for the network, for `io.sleep`, for another task or for the end of a group gives its thread to other tasks, so thousands of them can wait at once. The code is the same as for `BlockingIo`: whatever takes `io: Io` may wait. To share `io` with tasks, ask for `Sync` too.
 
 ```ks
-use std.io
-use std.time
 
+use std.io.IocpIo
+use std.time.Duration
 fn nap_all[I: Io + Sync](io: I) {
     task_group g {
         for _ in 0..1000 {

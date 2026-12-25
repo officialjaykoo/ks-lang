@@ -345,7 +345,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 if let Some(mn) = mod_name {
                     let target_mod = self
                         .mono
-                        .lookup_imported_mod(self.mod_id, mn)
+                        .lookup_imported_mod(self.mod_id, mn, &orig_enum_name, pat.span)?
                         .ok_or_else(|| err(format!("unknown module `{mn}`"), pat.span))?;
                     if target_mod != orig_mod {
                         return Err(err(
@@ -470,7 +470,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let (orig_mod, orig_name) = (self.mono.struct_origin[sid].0, self.mono.struct_origin[sid].1.clone());
         let same_module = match module {
             Some(m) => {
-                let found = self.mono.lookup_imported_mod(self.mod_id, m);
+                let found = self.mono.lookup_imported_mod(self.mod_id, m, name, pat.span)?;
                 found.ok_or_else(|| err(format!("unknown module `{m}`"), pat.span))? == orig_mod
             }
             None => true,

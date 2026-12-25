@@ -1,5 +1,8 @@
-use std.io
-use std.time
+use std.sync.Ordering
+use std.time.Duration
+use std.io.IocpIo
+use std.sync.AtomicI64
+use std.task.Task
 // Many tasks.
 // Usage: many-tasks start <n>  n tasks with a result each, 1000 at a time
 //        many-tasks sleep <n>  n tasks that all sleep at the same time

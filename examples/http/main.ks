@@ -1,8 +1,9 @@
 // Usage: http [port] [workers]. Port 0 lets the system choose. Without `workers` each connection is a
 // task on an `IocpIo`; with it, that many threads serve one connection each.
 
-use std.io
-use std.net
+use std.io.IocpIo
+use std.net.SocketAddr
+use std.thread.thread_spawn
 use http
 use server
 

@@ -49,6 +49,7 @@ fn thread_spawn_and_join_values() {
     let out = run_ks(
         "spawn_join",
         r#"
+use std.thread.thread_spawn
 fn main() {
     let base: i64 = 100
     var xs = List[i64].new()
@@ -85,6 +86,11 @@ fn scoped_threads_atomics_and_mutex_contention() {
     let out = run_ks(
         "scoped_mutex_atomic",
         r#"
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     let counter = AtomicI64.new(0)
     let mu = Mutex.new(0i64)
@@ -135,6 +141,14 @@ fn rwlock_and_all_atomic_types() {
     let out = run_ks(
         "rwlock_atomics",
         r#"
+use std.sync.AtomicBool
+use std.sync.AtomicPtr
+use std.sync.AtomicU64
+use std.sync.AtomicUsize
+use std.sync.Ordering
+use std.sync.RwLock
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     let rw = RwLock.new(10i64)
     let readers_done = AtomicUsize.new(0usize)
@@ -199,6 +213,7 @@ fn rejection_data_race_safety_e0033() {
     expect_err(
         "send_raw_ptr",
         r#"
+use std.thread.thread_spawn
 fn main() {
     var x: i64 = 1
     let p = ptr_of(&x)
@@ -213,6 +228,7 @@ fn main() {
     expect_err(
         "spawn_borrow_outer",
         r#"
+use std.thread.thread_spawn
 fn main() {
     let x: i64 = 42
     let h = thread_spawn(fn() -> i64 { x })
@@ -226,6 +242,8 @@ fn main() {
     expect_err(
         "scope_mut_capture",
         r#"
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     var x: i64 = 0
     thread_scope(fn(s: ThreadScope) {
@@ -240,6 +258,8 @@ fn main() {
     expect_err(
         "scope_share_raw_ptr",
         r#"
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     var x: i64 = 1
     let p = ptr_of(&x)
@@ -255,6 +275,7 @@ fn main() {
     expect_err(
         "mutex_of_raw_ptr",
         r#"
+use std.sync.Mutex
 fn main() {
     let m = Mutex.new(Ptr[u8].null())
     let _ = m
@@ -267,6 +288,8 @@ fn main() {
     expect_err(
         "mutex_guard_escape",
         r#"
+use std.sync.Mutex
+use std.sync.MutexGuard
 fn bad(m: Mutex[i64]) -> MutexGuard[i64] {
     m.lock()
 }
@@ -279,6 +302,9 @@ fn main() {}
 #[test]
 fn futex_mutex_high_contention_and_inline_fast_path() {
     let src = r#"
+use std.sync.Mutex
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     let mu = Mutex.new(0i64)
     let mu2 = Mutex.new(0i64)
@@ -369,6 +395,8 @@ fn main() {
 #[test]
 fn mutex_64_byte_alignment_stack_struct_and_heap() {
     let src = r#"
+use std.sync.Arc
+use std.sync.Mutex
 type Holder {
     tag: u8,
     mu: Mutex[i64],

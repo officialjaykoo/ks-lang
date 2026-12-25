@@ -216,7 +216,8 @@ drop b"##);
 
 #[test]
 fn deque_and_option_take() {
-    prints("deque", r##"extern "C" fn putchar(c: i32) -> i32
+    prints("deque", r##"use std.collections.Deque
+extern "C" fn putchar(c: i32) -> i32
 fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 type D { n: i64 }
 impl Drop for D { fn drop(inout self) { show(f"drop {self.n}\n".to_string().as_str()) } }
@@ -260,7 +261,8 @@ a
 drop 1
 drop 3
 drop 22"##);
-    rejects("iter_push", r##"fn main() { var q: Deque[i64] = Deque.new()
+    rejects("iter_push", r##"use std.collections.Deque
+fn main() { var q: Deque[i64] = Deque.new()
   q.push_back(1)
   for x in q.iter() { q.push_back(x) } }
 "##, "E0041", "but `q` changed");

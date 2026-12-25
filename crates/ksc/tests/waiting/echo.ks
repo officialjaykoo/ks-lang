@@ -1,5 +1,9 @@
-use std.io
-use std.net
+use std.sync.Ordering
+use std.io.IocpIo
+use std.net.SocketAddr
+use std.net.TcpStream
+use std.sync.AtomicI64
+use std.sync.AtomicU64
 fn serve_one(io: Io, s: TcpStream) -> Result[usize, IoError] {
     var buf = List[u8].filled(100usize, 0u8)
     var total = 0usize

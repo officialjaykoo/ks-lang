@@ -1,3 +1,5 @@
+use std.mem.Region
+use std.mem.RegionId
 // Problem 10: binary-trees (Benchmarks Game).
 // KS-Lang: per-node `Region.alloc_id` bump allocation + `par for`, zero unsafe.
 

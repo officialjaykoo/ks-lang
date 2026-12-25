@@ -89,7 +89,8 @@ fn main() {
     io.println(f"{first(arr[..])}".to_string().as_str())
 }
 "#, "115 115\n4 14 42\nabcd\nnew\n7 80 80\n77 0\n77 154 308\n1 20\n1\n"),
-    ("evaluated_once", r#"type V { a: i64 }
+    ("evaluated_once", r#"use std.sync.Mutex
+type V { a: i64 }
 impl Add for V {
  fn add(self, rhs: V) -> V { V(a: self.a + rhs.a) } }
 extern "C" fn putchar(c: i32) -> i32
@@ -428,7 +429,8 @@ fn main() { let h = mk()
  par for i in 0usize..4usize { out[i] = h.n_ref() + h.l()[checked i] }
  say(BlockingIo.new(), f"{out[3usize]}".to_string()) }
 "#, "6\n"),
-    ("region", r#"type H { xs: List[i64], n: i64, s: String }
+    ("region", r#"use std.mem.RegionBox
+type H { xs: List[i64], n: i64, s: String }
 impl H {
     fn at(inout self, i: usize) -> inout i64 requires i < self.xs.len() { self.xs[i] }
     fn n_ref(self) -> let i64 { self.n }
@@ -616,6 +618,9 @@ fn main() { let k = K }"##),
 }
 
 const WAIT: &str = r#"
+use std.sync.Condvar
+use std.sync.Mutex
+use std.thread.thread_scope
 @cold fn wait_for(m: Mutex[i64], cv: Condvar, want: i64) -> i64 {
     var g = m.lock()
     while g.value() < want { cv.wait[i64](&g) }

@@ -1,4 +1,6 @@
-use std.io
+use std.io.IocpIo
+use std.thread.JoinHandle
+use std.thread.thread_spawn
 // Threads that are joined on every way, so that no end of a value has to wait for one.
 fn both(io: Io, flag: bool) -> i64 {
     let h = thread_spawn(fn() { 5 })

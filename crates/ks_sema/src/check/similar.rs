@@ -180,7 +180,7 @@ impl FnChecker<'_, '_> {
     pub(super) fn function_hint(&self, name: &str) -> Option<String> {
         let imported = self.mono.mod_scopes[self.mod_id].imported_items.keys().map(String::as_str);
         let own = self.mono.fn_defs.own().filter(|((module, _), _)| *module == self.mod_id).map(|((_, n), _)| n.as_str());
-        let std = std_index::decls().iter().filter(|d| d.kind == Kind::Fn && d.is_pub && self.mono.has_std_mod(self.mod_id, d.module));
+        let std = std_index::decls().iter().filter(|d| d.kind == Kind::Fn && d.is_pub);
         let known: Vec<&str> = own.chain(std.map(|d| d.name)).chain(imported).filter(|n| !n.starts_with("__")).collect();
         let close = closest(name, &known);
         (!close.is_empty()).then(|| format!("did you mean {}?", quoted(&close, " or ")))

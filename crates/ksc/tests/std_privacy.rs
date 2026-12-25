@@ -39,7 +39,7 @@ fn std_internals_are_private() {
     ];
     for (code, body) in cases {
         let src = format!(
-            "type W {{ xs: List[i64] }}\nfn bump(inout n: usize) {{ n += 1usize }}\nfn main() {{\n{body}\n}}\n\
+            "use std.mem.Handle\nuse std.mem.Pool\nuse std.mem.Region\nuse std.mem.RegionId\nuse std.rc.Rc\nuse std.sync.Mutex\nuse std.sync.MutexGuard\ntype W {{ xs: List[i64] }}\nfn bump(inout n: usize) {{ n += 1usize }}\nfn main() {{\n{body}\n}}\n\
              impl[T] List[T] {{ fn evil(inout self) {{ self.len = 9usize }} }}\n"
         );
         match check(&src) {

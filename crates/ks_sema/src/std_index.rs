@@ -4,7 +4,7 @@
 //! So a program pays for the parts of std that it reaches and for no others, however large std gets,
 //! and the compiler finds its own helpers (the scheduler behind `par for`, the sorts behind methods of
 //! slices) the same way as everything else. Which names a program may write is another question:
-//! those of `std.core`, and those of the modules in its `use` lines. See `MonoContext::std_decl`.
+//! those of `std.core`, and what its `use` lines name. See `MonoContext::std_decl`.
 //!
 //! What is parsed stays for the life of the process, for all programs it checks.
 

@@ -1,6 +1,9 @@
-use std.io
-use std.time
-use std.net
+use std.net.TcpStream
+use std.sync.Ordering
+use std.time.Duration
+use std.io.IocpIo
+use std.net.SocketAddr
+use std.sync.AtomicI64
 fn quiet(io: Io, addr: SocketAddr) -> Result[u64, IoError] {
     let s = io.tcp_connect(addr)?
     io.tcp_set_read_timeout(s, 40u32)?

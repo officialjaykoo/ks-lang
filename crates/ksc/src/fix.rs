@@ -15,6 +15,8 @@ fn apply_fix_to_source(src: &str, fix: &ks_syntax::Fix) -> Option<String> {
             .start
             .cmp(&a.span.start)
             .then_with(|| b.span.end.cmp(&a.span.end))
+            // Several new lines at one place are in the order of the alphabet.
+            .then_with(|| b.replacement.cmp(&a.replacement))
     });
     let mut out = src.to_string();
     let mut prev_start = usize::MAX;
@@ -92,8 +94,12 @@ fn apply_all<'a>(all: &[Diagnostic<'a>], allow_maybe_incorrect: bool) -> (usize,
         }
         let nothing = || (src, ks_syntax::Fix { edits: Vec::new(), ..fix.clone() });
         let (_, together) = files.entry(d.path).or_insert_with(nothing);
+        let is_new_line = |e: &ks_syntax::TextEdit| e.span.start == e.span.end && e.replacement.ends_with('\n');
         let overlaps = |a: &ks_syntax::TextEdit| {
-            together.edits.iter().any(|b| a.span.start < b.span.end && b.span.start < a.span.end || a.span.start == b.span.start)
+            together.edits.iter().any(|b| {
+                a.span.start < b.span.end && b.span.start < a.span.end
+                    || a.span.start == b.span.start && !(is_new_line(a) && is_new_line(b) && a.replacement != b.replacement)
+            })
         };
         if !fix.edits.iter().any(overlaps) {
             together.edits.extend(fix.edits.iter().cloned());

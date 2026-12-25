@@ -17,6 +17,13 @@ impl<'a> MonoContext<'a> {
         impl_mod: usize,
         imp: &'a ImplDef,
     ) -> Result<(), SemaError> {
+        let (trait_key, target_key) = self.check_trait_impl(impl_mod, imp)?;
+        self.impls.add_of_trait(trait_key, target_key, (impl_mod, imp));
+        Ok(())
+    }
+
+    /// Compares an `impl` with its trait, and gives the trait and the type.
+    pub(super) fn check_trait_impl(&self, impl_mod: usize, imp: &ImplDef) -> Result<((usize, String), TargetKey), SemaError> {
         let trait_name = imp.trait_name.as_deref().unwrap();
         let trait_key =
             self.resolve_trait_target(impl_mod, imp.trait_mod.as_deref(), trait_name, imp.span)?;
@@ -76,7 +83,7 @@ impl<'a> MonoContext<'a> {
         }
 
         // Coherence: at most one impl per (trait, type) pair globally.
-        if self.impls.has_trait(&trait_key, &target_key) {
+        if impl_mod != PRELUDE_MOD && self.impls.has_trait(&trait_key, &target_key) {
             return Err(err(
                 format!(
                     "conflicting implementations of trait `{}` for type `{}`",
@@ -170,8 +177,7 @@ impl<'a> MonoContext<'a> {
             }
         }
 
-        self.impls.add_of_trait(trait_key, target_key, (impl_mod, imp));
-        Ok(())
+        Ok((trait_key, target_key))
     }
 
     /// `Sendable` and `Sync` are implemented with `unsafe impl`, for every instance of the type,

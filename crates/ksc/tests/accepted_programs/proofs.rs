@@ -420,6 +420,7 @@ fn main() { f(1) }
 === no one calls `main` | E0047
 fn main() requires 1 < 2 {}
 === methods of a trait, also through a type parameter | 3 5 1 9
+use std.collections.Deque
 trait Get { fn get(self, i: usize) -> i64 }
 type A { cells: List[i64] }
 impl Get for A { fn get(self, i: usize) -> i64 requires i < self.cells.len() { self.cells[i] } }
@@ -561,6 +562,8 @@ fn main() {
     let _ = m[checked 1]
 }
 === `checked` on `Simd` loads and stores | 10,6,3 7
+use std.sync.AtomicI64
+use std.sync.Ordering
 type Table { value: i64 }
 impl Table {
     fn load(self, a: i64, b: i64) -> i64 { self.value + a + b }
@@ -601,6 +604,8 @@ type Table { value: i64 }
 impl Table { fn load(self, a: i64, b: i64) -> i64 { self.value + a + b } }
 fn main() { let _ = Table(value: 0).load(1, checked 2) }
 === `checked` on an atomic store | E0047
+use std.sync.AtomicI64
+use std.sync.Ordering
 fn main() { AtomicI64.new(0).store(1, checked Ordering.Relaxed) }
 === `checked` on a load without a check | E0047
 fn main() {
@@ -863,6 +868,7 @@ fn main() {
     BlockingIo.new().println(f"{s}")
 }
 === a deque that lost one | trap
+use std.collections.Deque
 fn main() {
     let n = env.args().len() + 3
     var q = Deque[i64].new()

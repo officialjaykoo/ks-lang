@@ -1,3 +1,6 @@
+use std.sync.Ordering
+use std.sync.AtomicI64
+use std.sync.AtomicU64
 // Groups of tasks that do not wait, in each other, with results that are waited for out of order or dropped,
 // and with loops in them.
 fn fib[I: Io + Sync](io: I, n: i64) -> i64 {

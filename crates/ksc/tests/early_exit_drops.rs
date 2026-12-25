@@ -126,7 +126,9 @@ fn main() {
 
 #[test]
 fn moved_lock_guard_unlocks_on_exit() {
-    let src = r#"fn may(ok: bool) -> Result[i64, i64] { if ok { Ok(1) } else { Err(3) } }
+    let src = r#"use std.sync.Mutex
+use std.sync.MutexGuard
+fn may(ok: bool) -> Result[i64, i64] { if ok { Ok(1) } else { Err(3) } }
 fn put(move g: MutexGuard[i64], n: i64) -> i64 { g.value() + n }
 fn add(m: Mutex[i64], ok: bool) -> Result[i64, i64] {
     let g = m.lock()

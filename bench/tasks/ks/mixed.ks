@@ -1,5 +1,7 @@
-use std.io
-use std.time
+use std.sync.Ordering
+use std.time.Duration
+use std.io.IocpIo
+use std.sync.AtomicU64
 // Tasks that compute for a while, sleep, and compute again.
 // Usage: mixed <tasks> <rounds>
 fn work(seed: u64) -> u64 {

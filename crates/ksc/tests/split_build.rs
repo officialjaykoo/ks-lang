@@ -46,6 +46,8 @@ fn build_and_run(dir: &Path, split: &str, more: &[&str]) -> (String, usize) {
 }
 
 const SHAPES: &str = r#"
+use std.sync.Arc
+use std.sync.Mutex
 pub type Noisy { name: String, log: Arc[Mutex[List[String]]] }
 
 impl Drop for Noisy {
@@ -78,6 +80,8 @@ pub fn rare(x: i64) -> i64 { x * 3 }
 "#;
 
 const WORK: &str = r#"
+use std.sync.Arc
+use std.sync.Mutex
 use shapes
 
 pub fn total(n: usize) -> i64 {
@@ -95,6 +99,8 @@ pub fn boxed(by: i64, log: Arc[Mutex[List[String]]]) -> Box[fn(i64) -> i64] {
 "#;
 
 const MAIN: &str = r#"
+use std.sync.Arc
+use std.sync.Mutex
 use shapes
 use work
 

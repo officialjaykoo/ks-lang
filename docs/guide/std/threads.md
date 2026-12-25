@@ -5,9 +5,9 @@ The methods of locks and atomics take `self`, so no `var` is needed to share one
 ```text
 functions
     thread_scope(f: fn(ThreadScope))  // [A] waits for all threads started in it
+    thread_spawn[T: Sendable](f: fn() -> T) -> JoinHandle[T]  // [A] starts a thread with a `fn[move x]() { ... }`
     channel[T](cap: usize) -> (Sender[T], Receiver[T])  // [A] room for `cap` values; 0: no limit
 built in: thread functions
-    thread_spawn(f: fn() -> T) -> JoinHandle[T]  // [A] starts a thread with a `fn[move x]() { ... }`
     par_set_threads(n: usize)  // threads for `par for` and `task_group`
     par_num_threads() -> usize  // how many those are
 JoinHandle[T]  // a started thread
@@ -82,6 +82,11 @@ AtomicI64, AtomicU64, AtomicUsize
 ```
 
 ```ks
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.thread.ThreadScope
+use std.thread.thread_scope
+use std.thread.thread_spawn
 @test
 fn test_threads() {
     par_set_threads(2usize)

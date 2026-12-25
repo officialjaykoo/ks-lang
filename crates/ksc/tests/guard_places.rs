@@ -18,13 +18,17 @@ fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
     (out.status.success(), text.replace("\r\n", "\n"))
 }
 
-const DROPPER: &str = r#"type D { n: i64, hits: Arc[AtomicI64] }
+const DROPPER: &str = r#"use std.sync.Arc
+use std.sync.AtomicI64
+use std.sync.Ordering
+type D { n: i64, hits: Arc[AtomicI64] }
 impl Drop for D { fn drop(inout self) { let _ = self.hits.with_ref(fn(h) => h.fetch_add(self.n, Ordering.SeqCst)) } }
 "#;
 
 #[test]
 fn guards_and_boxes_give_places() {
-    let src = r#"type P { x: i64, xs: List[i64] }
+    let src = r#"use std.sync.RwLock
+type P { x: i64, xs: List[i64] }
 fn bump(inout x: i64) { x += 100 }
 fn size(p: P) -> usize { p.xs.len() }
 fn main() {
@@ -69,7 +73,11 @@ fn main() {
 /// `set`, an overwriting assignment, `swap` and the box itself each drop a value once.
 #[test]
 fn replaced_values_are_dropped_once() {
-    let src = format!("{DROPPER}{}", r#"fn main() {
+    let src = format!("{DROPPER}{}", r#"use std.sync.Arc
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.sync.RwLock
+fn main() {
     let hits = Arc.new(AtomicI64.new(0))
     {
         let mk = fn(n: i64) => D(n: n, hits: hits.clone())
@@ -91,7 +99,7 @@ fn replaced_values_are_dropped_once() {
 
 #[test]
 fn misuse_is_rejected() {
-    let head = "type P { x: i64, s: String }\nfn main() {\n    let rw = RwLock.new(P(x: 1, s: \"a\".to_string()))\n";
+    let head = "use std.sync.RwLock\ntype P { x: i64, s: String }\nfn main() {\n    let rw = RwLock.new(P(x: 1, s: \"a\".to_string()))\n";
     for (tag, code, body) in [
         ("read_guard_write", "E0008", "let g = rw.read()\n    g.value().x = 2"),
         ("read_guard_mut", "E0004", "var g = rw.read()\n    g.value_mut().x = 2"),
@@ -110,7 +118,12 @@ fn misuse_is_rejected() {
 /// Many senders and receivers on a small buffer: every value arrives or is dropped, once.
 #[test]
 fn channels_deliver_each_value_once() {
-    let src = format!("{DROPPER}{}", r#"fn main() {
+    let src = format!("{DROPPER}{}", r#"use std.sync.Arc
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.sync.channel
+use std.thread.thread_scope
+fn main() {
     let io = BlockingIo.new()
     let hits = Arc.new(AtomicI64.new(0))
     let caps = [0usize, 1usize, 3usize]
@@ -174,7 +187,12 @@ fn channels_deliver_each_value_once() {
 /// Values that are never received are dropped once.
 #[test]
 fn blocked_channel_threads_wake_up() {
-    let src = format!("{DROPPER}{}", r#"fn pause() {
+    let src = format!("{DROPPER}{}", r#"use std.sync.Arc
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.sync.channel
+use std.thread.thread_scope
+fn pause() {
     var x = AtomicI64.new(0)
     for i in 0..3000000 { let _ = x.fetch_add(1, Ordering.SeqCst) }
 }
@@ -269,7 +287,12 @@ fn main() {
 /// receivers wake up, and a close that races with senders loses no value.
 #[test]
 fn unbounded_channel_blocks() {
-    let src = format!("{DROPPER}{}", r#"fn main() {
+    let src = format!("{DROPPER}{}", r#"use std.sync.Arc
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.sync.channel
+use std.thread.thread_scope
+fn main() {
     let io = BlockingIo.new()
     let hits = Arc.new(AtomicI64.new(0))
     var put: i64 = 0

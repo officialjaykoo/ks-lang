@@ -30,6 +30,8 @@ fn escapes(name: &str, src: &str) {
 
 /// `fill` puts `n` numbers that depend on `seed` into the region, one by one, and adds them up.
 const FILL: &str = r#"
+use std.mem.Region
+use std.mem.RegionId
 fn fill(inout r: Region, n: i64, seed: i64) -> i64 {
     var head = RegionId[Link].invalid()
     for i in 0..n {
@@ -492,6 +494,6 @@ fn nothing_keeps_a_value_for_the_next_round() {
         ("same_round", "for i in 0..3 { let id = region r { r.alloc_id(i) }\n assert(id.is_valid()) }"),
         ("break_out", "var last = RegionId[i64].invalid()\n    loop { region r { last = r.alloc_id(1)\n break } }\n    assert(last.is_valid())"),
     ] {
-        escapes(name, &format!("fn main() {{\n    {body}\n}}\n"));
+        escapes(name, &format!("use std.mem.RegionId\nfn main() {{\n    {body}\n}}\n"));
     }
 }

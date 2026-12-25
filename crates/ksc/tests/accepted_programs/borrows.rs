@@ -206,6 +206,8 @@ fn main() {
     }
 }
 === withmut_field | 7
+use std.rc.Rc
+use std.sync.Mutex
 type W { m: Mutex[i64], n: i64 }
 type P { a: Rc[i64], n: i64 }
 fn main() {
@@ -216,6 +218,7 @@ fn main() {
     io.println(f"{n}")
 }
 === rc_makemut | E0040
+use std.rc.Rc
 fn main() {
     var a = Rc.new(3)
     a.make_mut(fn[&a](inout x) { a = Rc.new(4) })
@@ -476,6 +479,7 @@ fn main() { let io = BlockingIo.new()
  let s = t(xs.as_slice())[checked 0].copy()
  io.println(s.as_str()) }
 === t_deque | E0011
+use std.collections.Deque
 fn mk() -> Deque[String] { var xs = Deque[String].new()
  xs.push_back("a".to_string())
  xs }
@@ -555,6 +559,7 @@ fn main() {
     io.println(f"{s}!")
 }
 === copy_deque_use | a,1,0
+use std.collections.Deque
 fn main() {
     let io = BlockingIo.new()
     var q = Deque[String].new()
@@ -565,18 +570,21 @@ fn main() {
     io.println(f"{alloc_count() - n}")
 }
 === copy_deque | E0011
+use std.collections.Deque
 fn main() {
     var q = Deque[String].new()
     q.push_back("a".to_string())
     let s = q[0]
 }
 === copy_deque_set | E0008
+use std.collections.Deque
 fn main() {
     var q = Deque[String].new()
     q.push_back("a".to_string())
     q[0] = "b".to_string()
 }
 === copy_deque_part | b,1
+use std.collections.Deque
 fn main() {
     let io = BlockingIo.new()
     var q = Deque[(String, i64)].new()
@@ -634,6 +642,7 @@ fn main() {
     let get = fn[&m]() -> String => m
 }
 === copy_match_part | a,1
+use std.collections.Deque
 fn main() {
     let io = BlockingIo.new()
     var q = Deque[String].new()
@@ -676,6 +685,7 @@ fn loops_run_over_views_of_temporaries() {
     check_cases(
         r##"
 === tmp_ok | 1,2,a,b,0a,1b,2,3,5,8,x,y,3,a
+use std.sync.Mutex
 fn names() -> List[String] { var l = List[String].new()
     l.push("a".to_string())
     l.push("b".to_string())
@@ -701,6 +711,9 @@ fn main() {
     io.println(first().as_str())
 }
 === tmp_drop | 1 0,2 0,after 1,1 1,end 2
+use std.sync.Arc
+use std.sync.AtomicI64
+use std.sync.Ordering
 type Noisy { drops: Arc[AtomicI64], l: List[i64] }
 impl Drop for Noisy { fn drop(inout self) { let _ = self.drops.get().fetch_add(1, Ordering.SeqCst) } }
 impl Noisy { fn all(self) -> Slice[i64] { self.l[..] } }
@@ -718,6 +731,8 @@ fn main() {
     io.println(f"end {drops.get().load(Ordering.SeqCst)}")
 }
 === tmp_once | a,b,1
+use std.sync.AtomicI64
+use std.sync.Ordering
 type Names { l: List[String], calls: AtomicI64 }
 impl Names { fn get(self) -> let List[String] { let _ = self.calls.fetch_add(1, Ordering.SeqCst)
     self.l } }
@@ -760,6 +775,8 @@ fn methods_that_change_a_new_value() {
     check_cases(
         r##"
 === recv_guards | 10,6,abc,2
+use std.sync.Mutex
+use std.sync.RwLock
 fn main() {
     let io = BlockingIo.new()
     let l = RwLock.new(1)
@@ -783,6 +800,9 @@ fn main() {
     io.println(f"{last}")
 }
 === recv_drops | 1 1,2 12,1 12,none 1215
+use std.sync.Arc
+use std.sync.AtomicI64
+use std.sync.Ordering
 type D { n: i64, log: Arc[AtomicI64] }
 impl Drop for D { fn drop(inout self) { let old = self.log.get().load(Ordering.SeqCst)
     self.log.get().store(old * 10 + self.n, Ordering.SeqCst) } }
@@ -854,6 +874,7 @@ fn main() {
     let n = mk(o.as_str()).touch(change(&o))
 }
 === recv_io | E0043
+use std.sync.Mutex
 fn put(inout xs: List[i64], io: BlockingIo) { io.println("x") }
 type L { xs: List[i64] }
 impl L { fn put(inout self, io: BlockingIo) { io.println("x") } }
@@ -863,6 +884,7 @@ fn main() {
     m.lock().value_mut().put(io)
 }
 === recv_read_guard | E0004
+use std.sync.RwLock
 fn main() {
     let l = RwLock.new(1)
     l.read().value_mut() = 4
@@ -931,6 +953,7 @@ fn main() {
     let a = f()
 }
 === thread_literal | 3,2
+use std.thread.thread_spawn
 fn main() {
     let io = BlockingIo.new()
     let s = "abc"
@@ -943,6 +966,7 @@ fn main() {
     io.println(f"{k}")
 }
 === thread_borrowed | E0033
+use std.thread.thread_spawn
 fn main() {
     let o = "abc".to_string()
     let s = o.as_str()
@@ -950,6 +974,7 @@ fn main() {
     let n = t.join()
 }
 === thread_param | E0033
+use std.thread.thread_spawn
 fn go(s: Str) { let t = thread_spawn(fn[move s]() -> usize => s.byte_len())
     let n = t.join() }
 fn main() { go("a") }

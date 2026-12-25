@@ -29,6 +29,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         ))
     }
 
+    /// True if `name.x` is about an imported module: a local of that name comes first.
+    pub(super) fn names_module(&self, name: &str) -> bool {
+        self.mono.is_imported_mod(self.mod_id, name) && self.lookup_local(name).is_none() && !self.capture_map.contains_key(name)
+    }
+
     pub(super) fn check_call(
         &mut self,
         qualifier: Option<&str>,
@@ -39,8 +44,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         let mut prechecked: HashMap<usize, HirExpr> = HashMap::new();
+        let is_spawn = callee == "thread_spawn"
+            && matches!(self.mono.resolve_fn_target(self.mod_id, qualifier, callee, span)?, Some((PRELUDE_MOD, _)));
         let (hir_callee, param_sigs, ret_ty): (HirCallee, Vec<(ParamConv, Ty)>, Ty) =
-            if qualifier.is_none() {
+            if qualifier.is_none() || is_spawn {
                 match callee {
                     "sqrt" => (
                         HirCallee::Builtin(Builtin::Sqrt),
@@ -59,7 +66,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         let get = self.mono.instantiate_fn(PRELUDE_MOD, "__pool_num_threads", Vec::new(), span)?;
                         (HirCallee::Fn(get), vec![], Ty::Usize)
                     }
-                    "thread_spawn" => {
+                    "thread_spawn" if is_spawn => {
                         if args.len() != 1 {
                             return Err(err(
                                 format!("`thread_spawn` expects 1 closure argument, got {}", args.len()),
@@ -770,7 +777,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && name == "env"
             && method == "args"
             && self.lookup_local("env").is_none()
-            && self.mono.lookup_imported_mod(self.mod_id, "env").is_none()
+            && !self.mono.is_imported_mod(self.mod_id, "env")
         {
             if !args.is_empty() {
                 return Err(err("`env.args()` takes no arguments", span));
@@ -811,6 +818,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // 1p. `Ptr[T].null()` / `Ptr[T].from_addr(addr)`
         if let ExprKind::TypeApp {
+            qualifier: None,
             name,
             type_args: ptr_targs,
         } = &base.kind
@@ -822,6 +830,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // 1s. `Simd[T, N].splat(...)`, `.from(...)`, `.load(...)`, `.load_unchecked(...)`
         if let ExprKind::TypeApp {
+            qualifier: None,
             name,
             type_args: simd_targs,
         } = &base.kind
@@ -861,7 +870,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // 1b. `Box.new(closure)` or `Box[fn(..)].new(closure)` -> `Box[fn(..)]`
         if method == "new" && args.len() == 1 {
             let is_box_fn = match &base.kind {
-                ExprKind::TypeApp { name, type_args: ta } if self.names_box(name, span)? && ta.len() == 1 => {
+                ExprKind::TypeApp { qualifier: None, name, type_args: ta } if self.names_box(name, span)? && ta.len() == 1 => {
                     matches!(&ta[0], TypeArg::Type(t) if matches!(t.kind, ks_syntax::TypeExprKind::Fn { .. }))
                 }
                 ExprKind::Ident(name) if self.names_box(name, span)? => {
@@ -892,7 +901,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // 2. Module-qualified function call or struct literal: `math.add(1, 2)` or `math.Point(x: 1, y: 2)`
         if let ExprKind::Ident(mname) = &base.kind
-            && self.mono.lookup_imported_mod(self.mod_id, mname).is_some()
+            && self.names_module(mname)
         {
             let all_named = !args.is_empty() && args.iter().all(|a| a.name.is_some());
             if all_named {
@@ -904,23 +913,23 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span: a.span,
                     })
                     .collect();
-                return self.check_struct_lit(Some(mname), method, &[], &fields, expected, span);
+                return self.check_struct_lit(Some(mname), method, type_args, &fields, expected, span);
             }
-            return self.check_call(Some(mname), method, &[], args, expected, span);
+            return self.check_call(Some(mname), method, type_args, args, expected, span);
         }
 
         // 3. Qualified enum variant constructor: `Shape.Circle(...)`, `Option[i64].Some(5)`, `math.Shape.Circle(...)`
         let static_target: Option<(Option<&str>, &str, &[TypeArg])> = match &base.kind {
             ExprKind::Ident(name) => Some((None, name.as_str(), &[])),
-            ExprKind::TypeApp { name, type_args } => {
-                Some((None, name.as_str(), type_args.as_slice()))
+            ExprKind::TypeApp { qualifier, name, type_args } => {
+                Some((qualifier.as_deref(), name.as_str(), type_args.as_slice()))
             }
             ExprKind::Field {
                 base: mod_base,
                 field: tname,
             } => {
                 if let ExprKind::Ident(mname) = &mod_base.kind
-                    && self.mono.lookup_imported_mod(self.mod_id, mname).is_some()
+                    && self.names_module(mname)
                 {
                     Some((Some(mname.as_str()), tname.as_str(), &[]))
                 } else {

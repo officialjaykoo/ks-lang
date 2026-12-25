@@ -53,6 +53,8 @@ fn subslicing_iteration_nested_empty_and_mut() {
     let out = run_ks(
         "subslicing_core",
         r#"
+use std.sync.AtomicI64
+use std.sync.Ordering
 fn sum_slice(s: Slice[u32]) -> u64 {
     var total: u64 = 0u64
     for v in s {

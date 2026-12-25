@@ -1,3 +1,8 @@
+use std.sync.Ordering
+use std.thread.ThreadScope
+use std.sync.Arc
+use std.sync.AtomicI64
+use std.thread.thread_scope
 // Problem 14: Arc clone/drop contention across threads (KS-Lang, zero unsafe).
 // Usage: arc-contention <total_ops> <num_threads>
 

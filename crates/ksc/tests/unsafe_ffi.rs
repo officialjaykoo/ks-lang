@@ -99,6 +99,8 @@ fn libc_extern_c_and_cstring() {
     let out = run_ks(
         "libc_cstring",
         r#"
+use std.ffi.CString
+use std.ffi.cstr_to_string
 extern "C" fn strlen(s: *u8) -> usize
 extern "C" fn abs(x: i32) -> i32
 extern "C" fn memcmp(a: *u8, b: *u8, n: usize) -> i32

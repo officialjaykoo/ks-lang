@@ -17,6 +17,7 @@ fn main() {
 === shown_nested | E0006 & found `Map[String, List[Option[i64]]]`
 fn main() { let x: i64 = Map[String, List[Option[i64]]].new() }
 === shown_guard | E0024 & a guard borrows its lock & `RwLockReadGuard[i64]`
+use std.sync.RwLockReadGuard
 type H { g: RwLockReadGuard[i64] }
 fn main() {}
 === shown_soa | E0037 & `@soa` `List[P]` & ps[i].field & "file":"t.ks"
@@ -60,7 +61,7 @@ fn ksc_test_shows_the_failing_line() {
             "test bad ... FAILED at t.ks:4:5",
         ),
         (
-            "@test\nfn bad() {\n    let t = thread_spawn(fn() {\n        assert(false)\n    })\n    t.join()\n}\n",
+            "@test\nfn bad() {\n    let t = thread_spawn(fn() {\n        assert(false)\n    })\n    t.join()\n}\nuse std.thread.thread_spawn\n",
             "test bad ... FAILED at t.ks:6:9",
         ),
         (
@@ -103,6 +104,7 @@ fn main() {
     if k == 11 { thread_spawn(fn() { assert(false) }).join() }
     if k == 12 { xs.reserve(1usize << 59usize) }
 }
+use std.thread.thread_spawn
 "##;
     let wants = [
         ("1", "t.ks:8:17: stopped: assert failed: k > 5 && n % 2usize == 0usize"),
@@ -376,7 +378,7 @@ fn a_statement_that_does_nothing_is_an_error() {
         ("let a: u8 = 256\nlet b = -129i8\nlet c = 9223372036854775808", &["2 E0053", "3 E0053", "4 E0053"]),
     ];
     let program = |body: &str| {
-        format!("fn main() {{ var x = 1\n{body}\nassert(x != xs.len().wrapping_to_i64()) }}\n")
+        format!("fn main() {{ var x = 1\n{body}\nassert(x != xs.len().wrapping_to_i64()) }}\nuse std.sync.Mutex\nuse std.sync.RwLock\n")
             .replacen("var x = 1\n", "var x = 1; var xs = List[i64].new()\n", 1)
             .replace("; ", "\n")
             + "fn r(n: i64) -> Result[i64, i64] { if n > 0 { Ok(n) } else { Err(n) } }\n"

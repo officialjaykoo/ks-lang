@@ -1,6 +1,8 @@
-use std.io
-use std.net
-use std.time
+use std.time.Duration
+use std.io.IocpIo
+use std.net.SocketAddr
+use std.net.TcpListener
+use std.time.Instant
 // The limits are set with `BlockingIo` only, and the waits are those of `IocpIo`.
 fn on_time[I: Io](io: I, start: Instant) -> bool {
     let n = io.now().since(start).as_millis()

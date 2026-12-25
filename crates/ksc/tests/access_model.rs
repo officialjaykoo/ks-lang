@@ -2,6 +2,10 @@
 //! an accepted twin that does the same thing safely.
 
 const PRELUDE: &str = r#"
+use std.mem.Pool
+use std.rc.Rc
+use std.sync.Mutex
+use std.sync.MutexGuard
 type Named { name: String, n: i64 }
 fn list() -> List[i64] { List[i64].filled(8usize, 1) }
 fn text() -> String { "abc".to_string() }
@@ -439,6 +443,9 @@ fn moves_inside_one_call() {
 #[test]
 fn running_tasks_hold_what_they_capture() {
     const HELPERS: &str = r#"
+use std.task.TaskGroup
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn go(s: ThreadScope, v: Slice[i64]) { s.spawn(fn() { assert(v[checked 0usize] == 1) }) }
 fn start(g: TaskGroup, v: Slice[i64]) { g.start(fn() { assert(v[checked 0usize] == 1) }) }
 fn with(s: ThreadScope, f: fn(ThreadScope)) { f(s) }

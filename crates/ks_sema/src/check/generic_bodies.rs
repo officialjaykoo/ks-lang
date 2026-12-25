@@ -20,7 +20,7 @@ use crate::comptime::ComptimeVal;
 use crate::hir::*;
 
 use super::items::{fn_has_comptime_param, fn_has_fn_param};
-use super::modules::{SourceModule, TargetKey};
+use super::modules::TargetKey;
 use super::mono::MonoContext;
 use super::{FnSig, ModuleError, SemaError};
 
@@ -118,11 +118,11 @@ struct Builder<'b, 'a> {
     type_uses: [Uses; 2],
 }
 
-/// Checks every generic body of the user's modules. Leaves the functions and types in `mono` as
+/// Checks every generic body of `modules`, which have their numbers. Leaves the functions and types in `mono` as
 /// they were.
 pub(super) fn check_generic_bodies<'a>(
     mono: &mut MonoContext<'a>,
-    modules: &'a [SourceModule],
+    modules: &[(usize, &'a Module)],
     stubs: &'a OnceCell<Stubs>,
 ) -> Vec<ModuleError> {
     let (functions, failed_at) = (mono.functions.len(), mono.failed_at.len());
@@ -133,8 +133,8 @@ pub(super) fn check_generic_bodies<'a>(
     let std_fns = (mono.task_fns, mono.task_fns_found, mono.job_fns, mono.job_fns_found, mono.cell_fns);
     let mut builder = Builder { mono, stubs: Stubs::default(), fn_uses: Uses::default(), type_uses: Default::default() };
     let mut errors = Vec::new();
-    for (idx, sm) in modules.iter().enumerate() {
-        builder.collect(idx + 1, &sm.ast, &mut errors);
+    for (mod_id, module) in modules {
+        builder.collect(*mod_id, module, &mut errors);
     }
     let found = builder.stubs;
     if found.bodies.is_empty() {
@@ -585,7 +585,7 @@ fn declare<'a>(mono: &mut MonoContext<'a>, stubs: &'a Stubs) -> Result<(), Modul
 }
 
 /// The errors in `body`. None if it has one from a use already.
-fn check_body<'a>(mono: &mut MonoContext<'a>, modules: &'a [SourceModule], body: &GenericBody) -> Vec<ModuleError> {
+fn check_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], body: &GenericBody) -> Vec<ModuleError> {
     let mut first = None;
     for kind in &body.tries {
         let errors = try_body(mono, modules, body, kind);
@@ -627,7 +627,7 @@ fn for_any_type(mut e: ModuleError, body: &GenericBody) -> ModuleError {
 }
 
 /// The errors with these stand-ins: all in the body itself, or the first one elsewhere.
-fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &'a [SourceModule], body: &GenericBody, kind: &BodyKind) -> Vec<ModuleError> {
+fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], body: &GenericBody, kind: &BodyKind) -> Vec<ModuleError> {
     mono.errors.clear();
     if let Err(e) = mono.queue_body(modules, body, kind) {
         mono.record(body.mod_id, e);
@@ -699,7 +699,7 @@ impl<'a> MonoContext<'a> {
     }
 
     /// Puts `body` on the worklist, with stand-ins for its type parameters.
-    fn queue_body(&mut self, modules: &'a [SourceModule], body: &GenericBody, kind: &BodyKind) -> Result<(), SemaError> {
+    fn queue_body(&mut self, modules: &[(usize, &'a Module)], body: &GenericBody, kind: &BodyKind) -> Result<(), SemaError> {
         let (mod_id, span) = (body.mod_id, body.span);
         match kind {
             BodyKind::Fn { name, args, comptime } => {
@@ -723,7 +723,8 @@ impl<'a> MonoContext<'a> {
                 }
             }
             BodyKind::Method { item, method, outer, args, comptime } => {
-                let ItemKind::Impl(imp) = &modules[mod_id - 1].ast.items[*item].kind else {
+                let module: &'a Module = modules.iter().find(|(id, _)| *id == mod_id).expect("the module of the body").1;
+                let ItemKind::Impl(imp) = &module.items[*item].kind else {
                     unreachable!("collected from an impl");
                 };
                 let def = &imp.methods[*method].def;

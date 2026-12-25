@@ -17,14 +17,27 @@ pub(super) struct Defs<'a, V> {
     kind: Kind,
     /// Parses it if it is new.
     of_std: fn(&str) -> Option<&'a V>,
+    /// For tests that put the files of another platform in front of those of this one.
+    #[cfg(test)]
+    std_is_last: bool,
 }
 
 impl<'a, V> Defs<'a, V> {
     pub(super) fn new(kind: Kind, of_std: fn(&str) -> Option<&'a V>) -> Self {
-        Self { own: HashMap::new(), kind, of_std }
+        Self {
+            own: HashMap::new(),
+            kind,
+            of_std,
+            #[cfg(test)]
+            std_is_last: false,
+        }
     }
 
     pub(super) fn get(&self, key: &Key) -> Option<&V> {
+        #[cfg(test)]
+        if self.std_is_last && let Some(own) = self.own.get(key) {
+            return Some(own);
+        }
         let std = if key.0 == PRELUDE_MOD { (self.of_std)(&key.1) } else { None };
         std.or_else(|| self.own.get(key))
     }
@@ -39,6 +52,11 @@ impl<'a, V> Defs<'a, V> {
 
     pub(super) fn insert_first(&mut self, key: Key, value: V) {
         self.own.entry(key).or_insert(value);
+    }
+
+    #[cfg(test)]
+    pub(super) fn std_comes_last(&mut self) {
+        self.std_is_last = true;
     }
 
     /// Those of the program.

@@ -61,6 +61,10 @@ fn test_enum_align_and_closure() {
 #[test]
 fn concurrent_os_threads_running_par_for_reduce_do_not_race_on_deque0() {
     let src = r#"
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.thread.ThreadScope
+use std.thread.thread_scope
 @test
 fn test_concurrent_external_par_for() {
     let total = AtomicI64.new(0)

@@ -791,12 +791,19 @@ impl Parser<'_> {
                 if matches!(self.peek().kind, TokenKind::LBracket) {
                     let saved = self.here();
                     self.bump();
-                    if let Ok((targs, _)) = self.parse_type_arg_list()
-                        && matches!(self.peek().kind, TokenKind::LParen)
-                    {
-                        m_type_args = targs;
-                    } else {
-                        self.go_back(saved);
+                    match (self.parse_type_arg_list(), &expr.kind) {
+                        (Ok((targs, _)), _) if matches!(self.peek().kind, TokenKind::LParen) => m_type_args = targs,
+                        // `math.Vec2[i64].new()`
+                        (Ok((type_args, end)), ExprKind::Ident(module))
+                            if matches!(self.peek().kind, TokenKind::Dot)
+                                && field.starts_with(|c: char| c.is_ascii_uppercase())
+                                && !self.is_table_index(&field, &type_args) =>
+                        {
+                            let kind = ExprKind::TypeApp { qualifier: Some(module.clone()), name: field, type_args };
+                            expr = Expr { kind, span: expr.span.merge(end) };
+                            continue;
+                        }
+                        _ => self.go_back(saved),
                     }
                 }
                 if self.eat(&TokenKind::LParen) {
@@ -1184,7 +1191,7 @@ impl Parser<'_> {
                     }
                 } else if !type_args.is_empty() {
                     Ok(Expr {
-                        kind: ExprKind::TypeApp { name, type_args },
+                        kind: ExprKind::TypeApp { qualifier: None, name, type_args },
                         span: tok.span.merge(end),
                     })
                 } else {

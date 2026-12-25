@@ -36,6 +36,8 @@ Each name works with `ksc doc`.
 - C: `unsafe`, `c-calls`, `c-callbacks`, `c-export`
 - Several files: `modules`
 
+Some names of std need a line at the top of the file: `use std.sync.Mutex` gives `Mutex`, `use std.sync` gives `sync.Mutex`. `ksc doc NAME` shows the line, the error of a missing one names it, and `ksc fix` adds it.
+
 Not in std: random numbers, a clock, JSON and more (`ksc doc missing`).
 
 ## The syntax in one program

@@ -1,3 +1,8 @@
+use std.sync.Ordering
+use std.thread.ThreadScope
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.thread.thread_scope
 // Thread contention benchmark in KS-Lang (Stage 2: thread_scope, AtomicI64, Mutex[Map]).
 // Same workload as Rust-safe: multiple scoped threads updating one shared AtomicI64
 // counter and one shared Mutex[Map[i64, i64]].

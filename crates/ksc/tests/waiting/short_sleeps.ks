@@ -1,5 +1,7 @@
-use std.io
-use std.time
+use std.sync.Ordering
+use std.time.Duration
+use std.io.IocpIo
+use std.sync.AtomicI64
 // Tasks with short sleeps of all lengths, among others that keep the workers busy.
 fn work(n: i64) -> i64 {
     var x = n

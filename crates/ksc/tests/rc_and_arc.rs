@@ -58,6 +58,10 @@ fn rc_drop_counts_weak_upgrade_and_cow_make_mut() {
     let out = run_ks(
         "rc_lifecycle_cow",
         r#"
+use std.rc.Rc
+use std.rc.RcWeak
+use std.sync.AtomicI64
+use std.sync.Ordering
 type Tracked {
     val: i64,
     drops: *AtomicI64,
@@ -182,6 +186,13 @@ fn arc_multithread_mutex_weak_and_cow() {
     let out = run_ks(
         "arc_threads",
         r#"
+use std.sync.Arc
+use std.sync.ArcWeak
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+use std.thread.JoinHandle
+use std.thread.thread_spawn
 fn main() {
     // 1. Arc[Mutex[i64]] shared across unscoped `thread_spawn` workers
     let shared_mu = Arc.new(Mutex.new(0i64))
@@ -260,6 +271,8 @@ fn e0033_and_e0034_reject_rc_across_threads_and_par_for() {
     expect_err(
         "rc_thread_spawn",
         r#"
+use std.rc.Rc
+use std.thread.thread_spawn
 fn main() {
     let r = Rc.new(42)
     let h = thread_spawn(fn[move r]() -> i64 { r.get() })
@@ -273,6 +286,9 @@ fn main() {
     expect_err(
         "rc_thread_scope",
         r#"
+use std.rc.Rc
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     let r = Rc.new(42)
     thread_scope(fn(s: ThreadScope) {
@@ -287,6 +303,7 @@ fn main() {
     expect_err(
         "rc_par_for",
         r#"
+use std.rc.Rc
 fn main() {
     let r = Rc.new(42)
     let _ = par for i in 0..10 reduce(+: 0) {
@@ -301,6 +318,8 @@ fn main() {
     expect_err(
         "rcweak_thread_spawn",
         r#"
+use std.rc.Rc
+use std.thread.thread_spawn
 fn main() {
     let r = Rc.new(42)
     let w = r.downgrade()
@@ -315,6 +334,9 @@ fn main() {
     expect_err(
         "arc_of_rc_thread_spawn",
         r#"
+use std.rc.Rc
+use std.sync.Arc
+use std.thread.thread_spawn
 fn main() {
     let a = Arc.new(Rc.new(42))
     let h = thread_spawn(fn[move a]() -> usize { a.strong_count() })
@@ -336,6 +358,8 @@ fn rc_arc_ir_aliasing_noalias_and_overflow_abort() {
     let ll_path: PathBuf = exe_path.with_extension("ll");
 
     let src = r#"
+use std.rc.Rc
+use std.sync.Arc
 fn read_rc_param(r: Rc[List[i64]]) -> i64 {
     r.with_ref(fn(xs) => xs.len().wrapping_to_i64())
 }
@@ -407,6 +431,8 @@ fn rc_and_arc_over_aligned_type_has_aligned_value_offset() {
     let out = run_ks(
         "rc_arc_align32",
         r#"
+use std.rc.Rc
+use std.sync.Arc
 @align(32)
 type Simd8 {
     lanes: Array[f64, 4],

@@ -126,12 +126,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             ExprKind::Try(inner) => self.check_try_expr(inner, span),
             ExprKind::Ident(name) => self.check_ident_expr(expr, name, expected, span),
-            ExprKind::TypeApp { name, type_args } => {
+            ExprKind::TypeApp { qualifier, name, type_args } => {
                 // Uppercase comptime constant array indexing (`SQUARES[5usize]`) parses as `TypeApp`.
                 if type_args.len() == 1
                     && let Some((Ty::Array { elem, len }, crate::comptime::ComptimeVal::Array(elems))) =
                         self.mono
-                            .lookup_comptime_const(self.mod_id, None, name, span)?
+                            .lookup_comptime_const(self.mod_id, qualifier.as_deref(), name, span)?
                 {
                     let idx_opt = match &type_args[0] {
                         TypeArg::ConstInt(n, _) => Some(*n as usize),
@@ -882,7 +882,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ),
             ));
         }
-        if let Some((fn_mod, fn_name)) = self.mono.resolve_fn_target(self.mod_id, None, name, span)? {
+        if let Some(found) = self.check_fn_value(None, name, expected, span)? {
+            return Ok(found);
+        }
+        Err(err(format!("undefined variable `{name}`"), span))
+    }
+
+    /// The function `name` as a value, or `None` if there is none or it has type parameters.
+    fn check_fn_value(&mut self, qualifier: Option<&str>, name: &str, expected: Option<&Ty>, span: Span) -> Result<Option<HirExpr>, SemaError> {
+        if let Some((fn_mod, fn_name)) = self.mono.resolve_fn_target(self.mod_id, qualifier, name, span)? {
             let (_, _, def) = self.mono.fn_defs[&(fn_mod, fn_name.clone())];
             if def.generics.is_empty() {
                 self.check_not_program_start(fn_mod, &fn_name, span)?;
@@ -915,11 +923,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ));
                     }
                     self.mono.c_abi_fns.insert(fid);
-                    return Ok(HirExpr {
+                    return Ok(Some(HirExpr {
                         kind: HirExprKind::CFnPtr(fid),
                         ty: expected.unwrap().clone(),
                         span,
-                    });
+                    }));
                 }
                 if def.is_unsafe {
                     return Err(err(
@@ -942,14 +950,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ));
                 }
                 self.mono.name_fn_item(fid, fn_mod, &fn_name);
-                return Ok(HirExpr {
+                return Ok(Some(HirExpr {
                     kind: HirExprKind::FnItemLit(fid),
                     ty: Ty::FnItem(fid),
                     span,
-                });
+                }));
             }
         }
-        Err(err(format!("undefined variable `{name}`"), span))
+        Ok(None)
     }
 
     fn check_field_expr(
@@ -962,12 +970,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<HirExpr, SemaError> {
         // 0. Module-qualified comptime constant: `mod.CONST`
         if let ExprKind::Ident(mname) = &base.kind
-            && self.lookup_local(mname).is_none()
-            && let Some((cty, cval)) =
-                self.mono
-                    .lookup_comptime_const(self.mod_id, Some(mname), field, span)?
+            && self.names_module(mname)
         {
-            return Ok(cval.to_hir_expr(&cty, span));
+            if let Some((cty, cval)) = self.mono.lookup_comptime_const(self.mod_id, Some(mname), field, span)? {
+                return Ok(cval.to_hir_expr(&cty, span));
+            }
+            if let Some(found) = self.check_fn_value(Some(mname), field, expected, span)? {
+                return Ok(found);
+            }
         }
         // 1. `mod.Enum.Variant` or `Enum.Variant` or `Enum[T].Variant`
         let enum_target: Option<(usize, String, &[TypeArg])> = match &base.kind {
@@ -980,9 +990,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     None
                 }
             }
-            ExprKind::TypeApp { name, type_args } => {
+            ExprKind::TypeApp { qualifier, name, type_args } => {
                 if let Some(ResolvedTypeTarget::Enum(em, en)) =
-                    self.mono.resolve_type_target(self.mod_id, None, name, base.span)?
+                    self.mono.resolve_type_target(self.mod_id, qualifier.as_deref(), name, base.span)?
                 {
                     Some((em, en, type_args.as_slice()))
                 } else {
@@ -994,7 +1004,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 field: ename,
             } => {
                 if let ExprKind::Ident(mname) = &mod_base.kind
-                    && self.mono.lookup_imported_mod(self.mod_id, mname).is_some()
+                    && self.names_module(mname)
                 {
                     if let Some(ResolvedTypeTarget::Enum(em, en)) = self.mono.resolve_type_target(
                         self.mod_id,

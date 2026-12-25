@@ -46,6 +46,8 @@ fn main() {
         }
         source.push_str(&text);
         if !modules.contains(&module) {
+            let line = format!("use std.{module}\n");
+            assert!(ks_syntax::parse(&line).is_ok(), "`{module}` is a word of the language, so `use` cannot name it");
             modules.push(module);
         }
     }

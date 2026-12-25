@@ -20,7 +20,7 @@ fn socket_addresses_parse_and_show() {
     let out = run_ks(
         "addr",
         r#"
-use std.net
+use std.net.SocketAddr
 fn main() {
     let io = BlockingIo.new()
     let cases = ["0.0.0.0:0", "127.0.0.1:8080", "255.255.255.255:65535", "10.0.200.1:80"]
@@ -51,7 +51,9 @@ fn echo_over_loopback() {
     let out = run_ks(
         "echo",
         r#"
-use std.net
+use std.net.SocketAddr
+use std.net.TcpListener
+use std.thread.thread_spawn
 fn accept(x: i64) -> i64 { x + 1 }
 fn send(x: i64) -> i64 { x * 2 }
 fn recv(x: i64) -> i64 { x * 3 }
@@ -119,7 +121,7 @@ fn errors_and_drops() {
     let out = run_ks(
         "errors",
         r#"
-use std.net
+use std.net.SocketAddr
 fn main() {
     let io = BlockingIo.new()
     let any = SocketAddr.v4(127u8, 0u8, 0u8, 1u8, 0u16)
@@ -162,7 +164,7 @@ fn timeouts_and_shutdown() {
     let out = run_ks(
         "timeouts",
         r#"
-use std.net
+use std.net.SocketAddr
 fn main() {
     let io = BlockingIo.new()
     let listener = io.tcp_listen(SocketAddr.v4(127u8, 0u8, 0u8, 1u8, 0u16), 1u32).unwrap()

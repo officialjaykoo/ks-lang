@@ -114,9 +114,11 @@ fn main() { let io = BlockingIo.new()
  l.push(2)
  let k = each(l, fn(x) => x) }
 === g_spawn | E0033
+use std.thread.thread_spawn
 fn s[T](move x: T) { let h = thread_spawn(fn[move x]() -> i64 => 1) }
 fn main() { s(1) }
 === g_spawn_ok | 1
+use std.thread.thread_spawn
 fn s[T: Sendable](move x: T) -> i64 { let h = thread_spawn(fn[move x]() -> i64 => 1)
  h.join() }
 fn main() { BlockingIo.new().println(f"{s(1)}") }
@@ -222,14 +224,17 @@ fn main() { let q = two(P(a: 1, b: 2))
  push2(&ys, 1)
  BlockingIo.new().println(f"{q.0.a + q.1.b}") }
 === std_region | E0035
+use std.mem.Region
 fn f[T](inout r: Region, move x: T) { let b = r.alloc(move x) }
 fn main() { }
 === std_region_ok | 5
+use std.mem.Region
 fn f[T: Copy](inout r: Region, x: T) -> T { let b = r.alloc(move x)
  b.with_ref(fn(v) => v) }
 fn main() { region r { let k = f(&r, 5)
  BlockingIo.new().println(f"{k}") } }
 === std_mutex | E0033
+use std.sync.Mutex
 fn f[T](move x: T) { let m = Mutex.new(move x) }
 fn main() { }
 "##,

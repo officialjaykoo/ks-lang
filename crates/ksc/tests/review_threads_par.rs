@@ -92,6 +92,8 @@ fn main() {
     expect_compile_err(
         "scope_borrow_inner_local",
         r#"
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     thread_scope(fn(s: ThreadScope) {
         let xs = List[i64].filled(16usize, 9)
@@ -110,6 +112,7 @@ fn guard_value_cannot_be_changed_while_a_closure_holds_the_guard() {
     expect_compile_err(
         "mutex_guard_moved_into_closure",
         r#"
+use std.sync.Mutex
 fn add(inout s: String, f: fn()) {
     f()
     s.push_str("!")
@@ -126,6 +129,7 @@ fn main() {
     expect_compile_err(
         "rwlock_guard_captured_by_closure",
         r#"
+use std.sync.RwLock
 fn add(inout s: String, f: fn()) {
     f()
     s.push_str("!")
@@ -145,6 +149,8 @@ fn map_and_set_into_iter_with_rc_rejected_across_threads() {
     expect_compile_err(
         "map_into_iter_rc_not_sendable",
         r#"
+use std.rc.Rc
+use std.thread.thread_spawn
 fn main() {
     var m = Map[i64, Rc[i64]].new()
     let it = m.into_iter()
@@ -164,6 +170,8 @@ fn main() {
     expect_compile_err(
         "set_into_iter_rc_not_sendable",
         r#"
+use std.rc.Rc
+use std.thread.thread_spawn
 type RcKey {
     r: Rc[i64],
 }

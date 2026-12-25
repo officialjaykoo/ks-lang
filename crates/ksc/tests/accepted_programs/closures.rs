@@ -84,6 +84,8 @@ fn main() {
     let n = g(s.as_str())
 }
 === box_mutex | E0033
+use std.sync.Arc
+use std.sync.Mutex
 fn main() {
     let m = Arc.new(Mutex.new("x"))
     let f: Box[fn() -> i64] = Box.new(fn[move m]() -> i64 => 1)
@@ -95,6 +97,7 @@ fn main() {
     let f: Box[fn() -> i64] = Box.new(fn[move v]() -> i64 => v[0])
 }
 === spawn_str | E0033
+use std.thread.thread_spawn
 fn main() {
     let o = "x".to_string()
     let v = o.as_str()
@@ -242,6 +245,11 @@ fn boxed_functions_can_be_shared_between_threads() {
     check_cases(
         r##"
 === bs_ok | 4000,7,9,a,5
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.thread.ThreadScope
+use std.thread.thread_scope
+use std.thread.thread_spawn
 type R { fs: List[Box[fn(i64) -> i64 + Sync]] }
 fn add(k: i64) -> Box[fn(i64) -> i64 + Sendable + Sync] { Box.new(fn[move k](x: i64) -> i64 => x + k) }
 fn main() {
@@ -284,16 +292,21 @@ fn main() {
     io.println(f"{g()}")
 }
 === bs_unmarked | E0033
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     let f: Box[fn() -> i64] = Box.new(fn() -> i64 => 1)
     thread_scope(fn(s: ThreadScope) { s.spawn(fn() { let _ = f() }) })
 }
 === bs_send_is_not_sync | E0033
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     let f: Box[fn() -> i64 + Sendable] = Box.new(fn() -> i64 => 1)
     thread_scope(fn(s: ThreadScope) { s.spawn(fn() { let _ = f() }) })
 }
 === bs_sync_is_not_send | E0033
+use std.thread.thread_spawn
 fn main() {
     let f: Box[fn() -> i64 + Sync] = Box.new(fn() -> i64 => 1)
     let h = thread_spawn(fn[move f]() -> i64 => f())
@@ -323,11 +336,13 @@ fn main() {
     let f: Box[fn() -> i64 + Sync] = Box.new(c)
 }
 === bs_rc | E0033
+use std.rc.Rc
 fn main() {
     let r = Rc.new(1)
     let f: Box[fn() + Sync] = Box.new(fn[move r]() { let _ = r.clone() })
 }
 === bs_rc_send | E0033
+use std.rc.Rc
 fn main() {
     let r = Rc.new(1)
     let f: Box[fn() + Sendable] = Box.new(fn[move r]() { let _ = r.clone() })
@@ -509,6 +524,8 @@ fn main() {
     BlockingIo.new().println(f"{a} {g(49999usize)}")
 }
 === an atomic written | E0041
+use std.sync.AtomicI64
+use std.sync.Ordering
 fn main() {
     var xs = List[AtomicI64].new()
     for i in 0..4 { xs.push(AtomicI64.new(i)) }

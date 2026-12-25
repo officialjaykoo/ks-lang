@@ -850,7 +850,9 @@ fn main() {
 #[test]
 fn std_has_no_access_that_is_not_proven_or_marked() {
     let src = r#"
-use std.net
+use std.collections.Deque
+use std.net.SocketAddr
+use std.thread.thread_scope
 @soa type P { x: f64, y: i64 }
 @derive(Copyable) type K { a: i64 }
 fn main() {
@@ -1015,6 +1017,7 @@ fn main() {
 #[test]
 fn lengths_are_followed_through_removals_and_sorts() {
     let src = "\
+use std.collections.Deque
 @soa type P { k: u64, v: u64 }
 fn ends(xs: List[i64], b: Bytes, q: Deque[i64]) -> i64 {
     if xs.is_empty() || b.is_empty() || q.is_empty() { return 0 }
@@ -1202,6 +1205,7 @@ fn main() {
 #[test]
 fn a_deque_keeps_its_length_through_push_and_pop() {
     let src = "\
+use std.collections.Deque
 fn main() {
     let n = env.args().len()
     var q = Deque[i64].new()

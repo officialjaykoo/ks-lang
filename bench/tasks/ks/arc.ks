@@ -1,5 +1,8 @@
-use std.io
-use std.time
+use std.sync.Ordering
+use std.time.Duration
+use std.io.IocpIo
+use std.sync.Arc
+use std.sync.AtomicI64
 // Tasks that clone and drop an `Arc`, with a wait now and then.
 // Usage: arc shared <clones>  64 tasks, all with the same Arc
 //        arc own <clones>     64 tasks, each with an Arc of its own

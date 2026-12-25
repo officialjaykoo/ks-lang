@@ -1,4 +1,7 @@
-use std.io
+use std.sync.Ordering
+use std.io.IocpIo
+use std.sync.AtomicI64
+use std.sync.channel
 // Values through channels between tasks.
 // Usage: channels many <messages>   four senders, one receiver, room for 100
 //        channels pairs <messages>  1000 pairs of tasks that answer each other, room for 1

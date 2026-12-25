@@ -195,7 +195,11 @@ impl Docs {
             out += &format!("  {:<14} {}\n", t.name, t.summary);
         }
         out += "\nTypes:\n";
-        let line = |e: &Entry| format!("  {:<14} {}\n", e.types.join(", "), e.note);
+        let line = |e: &Entry| {
+            let path = ks_sema::std_path(&e.types[0]);
+            let module = path.as_deref().and_then(|p| p.rsplit_once('.')).map_or(String::new(), |(module, _)| format!(" ({module})"));
+            format!("  {:<14} {}{module}\n", e.types.join(", "), e.note)
+        };
         let (traits, types): (Vec<&Entry>, Vec<&Entry>) =
             self.entries.iter().filter(|e| !e.types.is_empty() && !e.note.is_empty()).partition(|e| e.head.starts_with("trait "));
         out.extend(types.into_iter().map(line));
@@ -359,6 +363,12 @@ fn look_up(docs: &Docs, arg: &str, printed: &mut Printed) -> Result<String, Stri
         return Err(format!("`{arg}` is an error code: `ksc explain {arg}`"));
     }
     let arg = arg.split('(').next().unwrap();
+    // `std.sync` is a module, and `std.sync.Mutex` is `Mutex`.
+    let arg = match arg.strip_prefix("std.").map(|rest| (rest, rest.split_once('.'))) {
+        Some((module, None)) => return ks_sema::std_module_names(module).map(|names| names + "\n").ok_or_else(|| unknown(docs, arg)),
+        Some((_, Some((_, name)))) => name,
+        None => arg,
+    };
     // `List[i64].push` is `List.push`.
     let (ty, method) = match arg.rsplit_once('.') {
         Some((ty, method)) => (ty, Some(method)),
@@ -408,6 +418,7 @@ fn look_up(docs: &Docs, arg: &str, printed: &mut Printed) -> Result<String, Stri
             for (sig, note) in e.lines.iter().filter(|(sig, _)| !sig.starts_with("is ") && name_of(sig) == arg) {
                 out += &if e.types.is_empty() { with_note(sig, note) } else { with_note(&format!("{}: {sig}", e.types.join(", ")), note) };
                 if e.types.is_empty() {
+                    out += &use_line(arg);
                     out += &docs.example("", sig).unwrap_or_default();
                 }
             }
@@ -446,13 +457,18 @@ fn look_up(docs: &Docs, arg: &str, printed: &mut Printed) -> Result<String, Stri
         heads = with_note(ty, docs.of_type(ty).map(|e| e.note.as_str()).find(|n| !n.is_empty()).unwrap_or(""));
     }
     printed.marks |= lines.contains("[A]") || lines.contains("[G]");
-    let mut out = heads + &lines;
+    let mut out = heads + &use_line(ty) + &lines;
     for about in abouts {
         if printed.abouts.insert(about) && !docs.abouts[about].is_empty() {
             out += &format!("\n{}\n", docs.abouts[about]);
         }
     }
     Ok(out)
+}
+
+/// For a name that is in a module of std.
+fn use_line(name: &str) -> String {
+    ks_sema::std_path(name).map_or(String::new(), |path| format!("  needs the line `use {path}`\n"))
 }
 
 fn unknown(docs: &Docs, name: &str) -> String {

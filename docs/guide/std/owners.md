@@ -81,6 +81,8 @@ Handle[T]  // a value in a pool
 ```
 
 ```ks
+use std.mem.Pool
+use std.rc.Rc
 @test
 fn test_owners() {
     var a = Rc.new(1)

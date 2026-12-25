@@ -164,6 +164,9 @@ fn task_group_fork_join_and_nested() {
     let out = run_ks(
         "task_group",
         r#"
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
 fn main() {
     par_set_threads(4usize)
     let counter = AtomicI64.new(0)
@@ -272,6 +275,8 @@ fn par_for_keeps_the_pointer_of_a_list_of_atomics_in_a_register() {
     let src = dir.join("bins.ks");
     let exe = dir.join(if cfg!(windows) { "bins.exe" } else { "bins" });
     let text = r#"
+use std.sync.AtomicU64
+use std.sync.Ordering
 fn main() {
     // The program has one argument, its name, but the compiler does not know that.
     let n = 2048usize * env.args().len()
@@ -394,6 +399,7 @@ fn main() {
     expect_err(
         "tg_escape",
         r#"
+use std.task.TaskGroup
 fn bad() -> TaskGroup {
     task_group g {
         return g
@@ -519,6 +525,8 @@ fn par_for_chunks_mut_32_bands_splits_and_computes_correctly() {
     let out = run_ks(
         "par_chunks_mut_32_bands",
         r#"
+use std.sync.AtomicI64
+use std.sync.Ordering
 fn main() {
     par_set_threads(4usize)
     assert(par_num_threads() == 4usize)

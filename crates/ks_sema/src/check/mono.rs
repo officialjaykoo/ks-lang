@@ -726,9 +726,12 @@ impl<'a> MonoContext<'a> {
         span: Span,
     ) -> Result<Option<(Ty, crate::comptime::ComptimeVal)>, SemaError> {
         if let Some(q) = qualifier {
-            let Some(target_mod) = self.lookup_imported_mod(from_mod, q) else {
+            let Some(target_mod) = self.lookup_imported_mod(from_mod, q, name, span)? else {
                 return Ok(None);
             };
+            if target_mod == PRELUDE_MOD {
+                self.eval_std_const(name)?;
+            }
             if let Some((is_pub, ty, val)) = self.comptime_consts.get(&(target_mod, name.to_string())) {
                 self.check_visibility(from_mod, target_mod, *is_pub, "comptime constant", name, span)?;
                 return Ok(Some((ty.clone(), val.clone())));
@@ -741,10 +744,13 @@ impl<'a> MonoContext<'a> {
         if let Some((_, ty, val)) = self.comptime_consts.get(&(from_mod, name.to_string())) {
             return Ok(Some((ty.clone(), val.clone())));
         }
-        if let Some((target_mod, orig_name)) = self.mod_scopes[from_mod].imported_items.get(name)
-            && let Some((_, ty, val)) = self.comptime_consts.get(&(*target_mod, orig_name.clone()))
-        {
-            return Ok(Some((ty.clone(), val.clone())));
+        if let Some((target_mod, orig_name)) = self.mod_scopes[from_mod].imported_items.get(name).cloned() {
+            if target_mod == PRELUDE_MOD {
+                self.eval_std_const(&orig_name)?;
+            }
+            if let Some((_, ty, val)) = self.comptime_consts.get(&(target_mod, orig_name)) {
+                return Ok(Some((ty.clone(), val.clone())));
+            }
         }
         Ok(None)
     }

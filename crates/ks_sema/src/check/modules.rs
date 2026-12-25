@@ -74,14 +74,20 @@ pub(super) fn use_at(module: &Module) -> usize {
     first.map_or(0, |i| i.span.start)
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ImportedMod {
+    /// A file of the program.
+    Own(usize),
+    /// `use std.net` -> `Std("net")`.
+    Std(&'static str),
+}
+
 pub(super) struct ModScope {
     pub(super) name: String,
-    /// Imported module alias -> `mod_id` (e.g. `use math` -> `"math" -> 2`).
-    pub(super) imported_mods: HashMap<String, usize>,
+    /// Imported module alias -> the module (e.g. `use math` -> `"math" -> Own(2)`).
+    pub(super) imported_mods: HashMap<String, ImportedMod>,
     /// Imported item alias -> `(owner_mod_id, item_name)` (e.g. `use math.add` -> `"add" -> (2, "add")`).
     pub(super) imported_items: HashMap<String, (usize, String)>,
-    /// The modules of std in its `use` lines: `use std.net` -> `"net"`.
-    pub(super) std_mods: Vec<&'static str>,
     /// Where a new `use` line goes.
     pub(super) use_at: usize,
 }
@@ -92,7 +98,6 @@ impl ModScope {
             name,
             imported_mods: HashMap::new(),
             imported_items: HashMap::new(),
-            std_mods: Vec::new(),
             use_at: 0,
         }
     }
@@ -104,8 +109,8 @@ pub(super) enum ResolvedTypeTarget {
     Enum(usize, String),
 }
 
-/// The module that `use std.x` names.
-pub(super) fn std_module(path: &[String], span: Span) -> Result<&'static str, SemaError> {
+/// What `use std.x` and `use std.x.Name` name: the module, and the item.
+pub(super) fn std_import(path: &[String], span: Span) -> Result<(&'static str, Option<&'static str>), SemaError> {
     let modules = || std_index::modules().iter().filter(|m| **m != std_index::CORE);
     let list = || modules().map(|m| format!("`std.{m}`")).collect::<Vec<_>>().join(", ");
     let wrong = |message: String, hint: String| {
@@ -114,22 +119,63 @@ pub(super) fn std_module(path: &[String], span: Span) -> Result<&'static str, Se
         e.hint = Some(hint);
         e
     };
-    let Some(name) = path.get(1) else {
-        return Err(wrong("`use std` names no module".into(), format!("write one line for each module you need; std has {}", list())));
+    // The name is somewhere else than the line says.
+    let elsewhere = |message: String, name: &str| {
+        let d = public(name)?;
+        let line = format!("use {}", path_of(d));
+        if d.module == std_index::CORE {
+            return Some(wrong(format!("`{name}` is always there, without a `use` line"), "remove this line".into()));
+        }
+        let mut e = wrong(message, format!("write `{line}`"));
+        e.fixes.push(Fix::single(format!("write `{line}`"), Applicability::MachineApplicable, span, line));
+        Some(e)
     };
+    let Some(name) = path.get(1) else {
+        return Err(wrong("`use std` names no module".into(), format!("std has {}", list())));
+    };
+    let last = path.last().expect("it starts with `std`");
     if name == std_index::CORE {
         return Err(wrong("the names of `std.core` are always there".into(), "remove this line".into()));
     }
     let Some(module) = modules().find(|m| *m == name) else {
-        return Err(wrong(format!("std has no module `{name}`"), format!("std has {}; everything else in it needs no `use`", list())));
+        let message = format!("std has no module `{name}`");
+        return Err(elsewhere(message.clone(), last)
+            .unwrap_or_else(|| wrong(message, format!("std has {}; everything else in it needs no `use`", list()))));
     };
-    if path.len() > 2 {
-        let line = format!("use std.{name}");
-        let mut e = wrong(format!("`{line}` brings in all names of the module, and there is no `use` for one of them"), format!("write `{line}`"));
-        e.fixes.push(Fix::single(format!("write `{line}`"), Applicability::MachineApplicable, span, line));
-        return Err(e);
+    if path.len() == 2 {
+        return Ok((module, None));
     }
-    Ok(module)
+    if let Some(d) = public(last).filter(|d| d.module == *module && path.len() == 3) {
+        return Ok((module, Some(d.name)));
+    }
+    let message = format!("no item `{}` in module `std.{module}`", path[2..].join("."));
+    Err(elsewhere(message.clone(), last).unwrap_or_else(|| wrong(message, names_in(module))))
+}
+
+/// The public item of std with this name. There are no two, whatever their kinds and modules.
+fn public(name: &str) -> Option<&'static Decl> {
+    const KINDS: [Kind; 6] = [Kind::Type, Kind::Fn, Kind::Enum, Kind::Trait, Kind::Const, Kind::ExternFn];
+    KINDS.iter().find_map(|kind| std_index::find(*kind, name).filter(|d| d.is_pub))
+}
+
+/// What a `use` line needs for this name of std, like `std.sync.Mutex`; `None` for names that are always there.
+pub fn std_path(name: &str) -> Option<String> {
+    public(name).filter(|d| d.module != std_index::CORE).map(path_of)
+}
+
+/// Says which names a module of std has, for `ksc doc`.
+pub fn std_module_names(module: &str) -> Option<String> {
+    let is_module = module != std_index::CORE && std_index::modules().contains(&module);
+    is_module.then(|| names_in(module))
+}
+
+fn path_of(d: &Decl) -> String {
+    format!("std.{}.{}", d.module, d.name)
+}
+
+fn names_in(module: &str) -> String {
+    let names = std_index::decls().iter().filter(|d| d.is_pub && d.module == module).map(|d| format!("`{}`", d.name));
+    format!("`std.{module}` has {}", names.collect::<Vec<_>>().join(", "))
 }
 
 /// Whether code in `from_mod` may name an item of `owner_mod`. The standard library follows the same
@@ -164,7 +210,7 @@ impl<'a> MonoContext<'a> {
         let Some(d) = std_index::find(kind, name).filter(|d| is_visible(from_mod, PRELUDE_MOD, d.is_pub)) else {
             return Ok(None);
         };
-        if self.has_std_mod(from_mod, d.module) {
+        if from_mod == PRELUDE_MOD || d.module == std_index::CORE {
             return Ok(Some(d));
         }
         if self.extern_fn_defs.contains_key(&(from_mod, name.to_string())) {
@@ -173,23 +219,42 @@ impl<'a> MonoContext<'a> {
         Err(self.missing_use(from_mod, d, span))
     }
 
-    /// Whether `from_mod` may write the public names of this module of std.
-    pub(super) fn has_std_mod(&self, from_mod: usize, module: &str) -> bool {
-        from_mod == PRELUDE_MOD || module == std_index::CORE || self.mod_scopes[from_mod].std_mods.contains(&module)
-    }
-
     fn missing_use(&self, from_mod: usize, d: &Decl, span: Span) -> SemaError {
-        let line = format!("use std.{}", d.module);
-        let at = Span::new(self.mod_scopes[from_mod].use_at, self.mod_scopes[from_mod].use_at);
+        let line = format!("use {}", path_of(d));
+        let scope = &self.mod_scopes[from_mod];
+        let at = Span::new(scope.use_at, scope.use_at);
         let fix = Fix::single(format!("add `{line}`"), Applicability::MachineApplicable, at, format!("{line}\n"));
-        let mut e = err_with_fix(format!("`{}` is in the module `std.{}`, which this file does not use", d.name, d.module), span, fix);
+        let mut e = err_with_fix(format!("`{}` is in the module `std.{}`, and no `use` line of this file names it", d.name, d.module), span, fix);
         e.code = "E0020";
-        e.hint = Some(format!("add the line `{line}` at the top of the file"));
+        let alias = scope.imported_mods.iter().find(|(_, m)| matches!(m, ImportedMod::Std(m) if *m == d.module));
+        let or = alias.map_or(String::new(), |(alias, _)| format!(", or write `{alias}.{}`", d.name));
+        e.hint = Some(format!("add the line `{line}` at the top of the file{or}"));
         e
     }
 
-    pub(super) fn lookup_imported_mod(&self, from_mod: usize, alias: &str) -> Option<usize> {
-        self.mod_scopes[from_mod].imported_mods.get(alias).copied()
+    /// The module that `alias.name` looks into. For one of std, `name` is a public item of it.
+    pub(super) fn lookup_imported_mod(&self, from_mod: usize, alias: &str, name: &str, span: Span) -> Result<Option<usize>, SemaError> {
+        let module = match self.mod_scopes[from_mod].imported_mods.get(alias) {
+            None => return Ok(None),
+            Some(ImportedMod::Own(m)) => return Ok(Some(*m)),
+            Some(ImportedMod::Std(module)) => *module,
+        };
+        match public(name) {
+            Some(d) if d.module == module => Ok(Some(PRELUDE_MOD)),
+            found => {
+                let mut e = err(format!("no item `{name}` in module `std.{module}`"), span);
+                e.hint = Some(match found {
+                    Some(d) if d.module == std_index::CORE => format!("`{name}` is always there: write it without `{alias}.`"),
+                    Some(d) => format!("it is `{}`", path_of(d)),
+                    None => names_in(module),
+                });
+                Err(e)
+            }
+        }
+    }
+
+    pub(super) fn is_imported_mod(&self, from_mod: usize, alias: &str) -> bool {
+        self.mod_scopes[from_mod].imported_mods.contains_key(alias)
     }
 
     pub(super) fn resolve_type_target(
@@ -200,7 +265,7 @@ impl<'a> MonoContext<'a> {
         span: Span,
     ) -> Result<Option<ResolvedTypeTarget>, SemaError> {
         if let Some(q) = qualifier {
-            let Some(target_mod) = self.lookup_imported_mod(from_mod, q) else {
+            let Some(target_mod) = self.lookup_imported_mod(from_mod, q, name, span)? else {
                 return Ok(None);
             };
             if let Some(&(is_pub, _)) = self.type_defs.get(&(target_mod, name.to_string())) {
@@ -255,7 +320,7 @@ impl<'a> MonoContext<'a> {
         span: Span,
     ) -> Result<Option<(usize, String)>, SemaError> {
         if let Some(q) = qualifier {
-            let Some(target_mod) = self.lookup_imported_mod(from_mod, q) else {
+            let Some(target_mod) = self.lookup_imported_mod(from_mod, q, name, span)? else {
                 return Ok(None);
             };
             if let Some(&(is_pub, _, _)) = self.fn_defs.get(&(target_mod, name.to_string())) {
@@ -291,7 +356,7 @@ impl<'a> MonoContext<'a> {
         span: Span,
     ) -> Result<Option<(usize, String)>, SemaError> {
         if let Some(q) = qualifier {
-            let Some(target_mod) = self.lookup_imported_mod(from_mod, q) else {
+            let Some(target_mod) = self.lookup_imported_mod(from_mod, q, name, span)? else {
                 return Ok(None);
             };
             if let Some(&(is_pub, _)) = self.extern_fn_defs.get(&(target_mod, name.to_string())) {
@@ -323,7 +388,7 @@ impl<'a> MonoContext<'a> {
     ) -> Result<(usize, String), SemaError> {
         if let Some(q) = qualifier {
             let target_mod = self
-                .lookup_imported_mod(from_mod, q)
+                .lookup_imported_mod(from_mod, q, name, span)?
                 .ok_or_else(|| err(format!("unknown module `{q}`"), span))?;
             if let Some(&(is_pub, _)) = self.trait_defs.get(&(target_mod, name.to_string())) {
                 self.check_visibility(from_mod, target_mod, is_pub, "trait", name, span)?;

@@ -2,6 +2,8 @@
 //! it captured (E0026). In return, calling a closure parameter leaves no borrow in it.
 
 const PRELUDE: &str = r#"
+use std.mem.Pool
+use std.rc.Rc
 type Named { name: Str, n: i64 }
 fn text() -> String { "a string that is long enough for the heap".to_string() }
 fn texts() -> List[String] {

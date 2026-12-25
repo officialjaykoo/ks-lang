@@ -1,3 +1,5 @@
+use std.sync.Ordering
+use std.sync.AtomicI64
 // Problem 11: Graph BFS (CSR graph, deterministic generator, level-synchronous BFS).
 // KS-Lang: `par for` parallel frontier + `List[AtomicI64]` (same direct layout as Rust-safe), zero unsafe.
 

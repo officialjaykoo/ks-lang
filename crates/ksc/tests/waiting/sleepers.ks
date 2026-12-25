@@ -1,5 +1,7 @@
-use std.time
-use std.io
+use std.sync.Ordering
+use std.time.Duration
+use std.io.IocpIo
+use std.sync.AtomicI64
 fn main() {
     let io = IocpIo.new()
     let done = AtomicI64.new(0)

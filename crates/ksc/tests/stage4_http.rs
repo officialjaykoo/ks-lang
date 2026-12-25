@@ -313,7 +313,9 @@ fn header_limit() {
 #[test]
 fn requests_over_a_loopback_connection() {
     let main = r#"
-use std.net
+use std.net.SocketAddr
+use std.net.TcpStream
+use std.thread.thread_spawn
 fn serve(io: Io, stream: TcpStream) -> Result[usize, IoError] {
     var buf = List[u8].filled(256usize, 0u8)
     var headers = List[Header].with_capacity(8usize)

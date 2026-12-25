@@ -5,6 +5,8 @@
 A signature can have primitives, `*T`, `@c` structs, function pointers and `()`. For a list or string pass `.as_ptr()` and its length, or a `CString` where C expects a zero byte at the end.
 
 ```ks
+use std.ffi.CString
+use std.ffi.cstr_to_string
 extern "C" fn strlen(s: *u8) -> usize
 extern "C" fn abs(x: i32) -> i32
 

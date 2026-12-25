@@ -21,6 +21,7 @@ fn accepts(src: &str) {
 }
 
 const CELL: &str = r#"
+use std.cell.UnsafeCell
 type Cell { v: UnsafeCell[i64] }
 impl Cell {
     fn new(x: i64) -> Cell { Cell(v: UnsafeCell[i64].new(x)) }
@@ -30,6 +31,14 @@ impl Cell {
 "#;
 
 const NEED: &str = r#"
+use std.mem.Pool
+use std.mem.RegionId
+use std.rc.Rc
+use std.sync.Arc
+use std.sync.AtomicBool
+use std.sync.Condvar
+use std.sync.Mutex
+use std.sync.RwLock
 fn send[T: Sendable](move x: T) {}
 fn share[T: Sync](x: T) {}
 "#;
@@ -53,6 +62,11 @@ fn user_written_lock_and_cell_work() {
 }
 
 const LOCK: &str = r#"
+use std.cell.UnsafeCell
+use std.sync.AtomicBool
+use std.sync.Ordering
+use std.thread.ThreadScope
+use std.thread.thread_scope
 type SpinLock[T] {
     held: AtomicBool,
     data: UnsafeCell[T],
@@ -131,6 +145,7 @@ fn a_type_with_a_raw_pointer_needs_an_unsafe_impl() {
     let shared = |extra: &str| {
         format!(
             r#"
+use std.thread.thread_spawn
 type Shared[T] {{ ptr: *T }}
 {extra}
 impl[T] Shared[T] {{ fn is_null(self) -> bool {{ self.ptr.is_null() }} }}
@@ -189,7 +204,7 @@ fn markers_follow_from_the_fields() {
 
 #[test]
 fn a_cell_cannot_be_shared_copied_or_read_without_unsafe() {
-    let main = |body: &str| format!("{CELL}fn main() {{\n    var c = Cell.new(1)\n{body}\n}}");
+    let main = |body: &str| format!("{CELL}use std.thread.ThreadScope\nuse std.thread.thread_scope\nfn main() {{\n    var c = Cell.new(1)\n{body}\n}}");
     rejects(
         &main("    thread_scope(fn(s: ThreadScope) {\n        s.spawn(fn() { c.set(2) })\n    })"),
         "E0033",
@@ -206,11 +221,11 @@ fn a_cell_cannot_be_shared_copied_or_read_without_unsafe() {
 #[test]
 fn bounds_of_unsafe_impls_are_checked() {
     let node = |field: &str| {
-        format!("type Node {{ next: Option[Arc[Mutex[Node]]]{field} }}\nfn main() {{ let n = Node(next: None) }}")
+        format!("use std.sync.Arc\nuse std.sync.Mutex\ntype Node {{ next: Option[Arc[Mutex[Node]]]{field} }}\nfn main() {{ let n = Node(next: None) }}")
     };
     accepts(&node(""));
     rejects(&node(", p: *u8"), "E0033", "not `Sendable`");
-    let lock = "type L[T] { v: UnsafeCell[T] }\nunsafe impl[T: Sendable] Sync for L[T] {}\n";
+    let lock = "use std.cell.UnsafeCell\ntype L[T] { v: UnsafeCell[T] }\nunsafe impl[T: Sendable] Sync for L[T] {}\n";
     let main = |v: &str| format!("{lock}{NEED}fn main() {{\n    let l = L(v: UnsafeCell.new({v}))\n    share(l)\n}}");
     accepts(&main("1"));
     rejects(&main("Rc.new(1)"), "E0033", "not `Sync`");
@@ -218,7 +233,7 @@ fn bounds_of_unsafe_impls_are_checked() {
 
 #[test]
 fn unsafe_impl_is_only_for_whole_types_and_marker_traits() {
-    let t = "type P[T] { p: *T }\ntype Q[A, B] { a: *A, b: *B }\ntype R { p: *u8 }\nfn main() {}\n";
+    let t = "use std.rc.Rc\ntype P[T] { p: *T }\ntype Q[A, B] { a: *A, b: *B }\ntype R { p: *u8 }\nfn main() {}\n";
     let bad = [
         ("impl Sendable for R {}", "E0031", "cannot check `impl Sendable for R`"),
         ("unsafe impl Show for R {\n    fn to_string(self) -> String { String.new() }\n}", "E0016", "only for `Sendable` and `Sync`"),
@@ -242,6 +257,9 @@ fn interior_mutability_follows_from_the_fields() {
     let attrs = |field: &str, value: &str| {
         let src = format!(
             r#"
+use std.cell.UnsafeCell
+use std.sync.Arc
+use std.sync.AtomicI64
 type Inner {{ x: {field}, y: i64 }}
 type V {{ a: i64, i: Inner }}
 fn bump(n: i64, d: V) -> i64 {{ if n > 1000 {{ bump(n / 2, d) }} else {{ d.a + d.i.y }} }}

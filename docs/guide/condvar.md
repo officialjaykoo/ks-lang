@@ -5,6 +5,10 @@
 Call `wait` in a `while` that tests the condition.
 
 ```ks
+use std.sync.Condvar
+use std.sync.Mutex
+use std.thread.ThreadScope
+use std.thread.thread_scope
 fn main() {
     let mu = Mutex[bool].new(false)
     let cv = Condvar.new()

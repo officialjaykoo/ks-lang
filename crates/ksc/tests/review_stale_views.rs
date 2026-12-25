@@ -2,6 +2,11 @@
 //! (`get_mut`, `with_mut`, ...) whose closure can change the container itself (E0040, E0041).
 
 const PRELUDE: &str = r#"
+use std.mem.Pool
+use std.rc.Rc
+use std.sync.Arc
+use std.sync.Mutex
+use std.sync.RwLock
 type S { a: List[i64], b: List[i64], n: i64 }
 type Named { name: String, n: i64 }
 fn list() -> List[i64] { List[i64].filled(8usize, 1) }

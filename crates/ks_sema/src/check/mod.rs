@@ -25,6 +25,8 @@ mod soa;
 mod same;
 mod silent;
 mod similar;
+#[cfg(test)]
+mod std_test;
 mod stmts;
 mod tables;
 mod traits;
@@ -41,6 +43,7 @@ pub use self::prelude::{prelude_files, prelude_source};
 pub use self::similar::name_suggestion;
 pub(crate) use self::io_params::expand_items as expand_std_io;
 pub(crate) use self::modules::PRELUDE_MOD;
+pub use self::modules::{std_module_names, std_path};
 use self::mono::MonoContext;
 
 #[derive(Debug, Clone)]
@@ -429,7 +432,8 @@ fn check_modules_inner(
     mono.errors.extend(marked);
     // The bounds of a generic body may name what is not declared.
     if all_declared {
-        let found = generic_bodies::check_generic_bodies(&mut mono, modules, &stubs);
+        let numbered: Vec<_> = modules.iter().enumerate().map(|(idx, sm)| (idx + 1, &sm.ast)).collect();
+        let found = generic_bodies::check_generic_bodies(&mut mono, &numbered, &stubs);
         mono.errors.extend(found);
     }
     mono.errors.retain(|e| !e.code.is_empty());

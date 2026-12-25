@@ -224,6 +224,7 @@ fn main() {
     expect_err(
         "escape_outer_scope",
         r#"
+use std.thread.thread_scope
 fn main() {
     thread_scope(fn(scope) {
         region r {
@@ -259,6 +260,9 @@ fn region_parallel_interaction_and_sendable_rules() {
     let out = run_ks(
         "region_par_ok",
         r#"
+use std.sync.AtomicI64
+use std.sync.Ordering
+use std.thread.thread_scope
 fn main() {
     let res = region r {
         var sl = r.alloc_slice(200usize, 0i64)
@@ -303,6 +307,7 @@ fn main() {
     expect_err(
         "region_not_sync_scope",
         r#"
+use std.thread.thread_scope
 fn main() {
     region r {
         let b = r.alloc(10i64)
@@ -321,6 +326,7 @@ fn main() {
     expect_err(
         "region_box_not_sendable",
         r#"
+use std.thread.thread_spawn
 fn main() {
     region r {
         let b = r.alloc(10i64)
@@ -340,6 +346,8 @@ fn pool_reuse_stale_handles_drops_and_alloc_counts() {
     let out = run_ks(
         "pool_full",
         r#"
+use std.mem.Handle
+use std.mem.Pool
 type DropCounter {
     id: i64,
     counter: *i64,
@@ -443,6 +451,9 @@ fn region_and_pool_ir_noalias_check() {
     let ir = emit_ir(
         "noalias_check",
         r#"
+use std.mem.Handle
+use std.mem.Pool
+use std.mem.RegionBox
 type Pair {
     a: i64,
     b: i64,
@@ -579,6 +590,8 @@ fn region_alloc_id_recursive_tree_and_drop_rejection() {
     let out = run_ks(
         "region_alloc_id_tree",
         r#"
+use std.mem.Region
+use std.mem.RegionId
 @derive(Copyable)
 type Node {
     left: RegionId[Node],
@@ -656,6 +669,8 @@ fn region_id_self_referential_struct_cycle_guard() {
     let out = run_ks(
         "region_id_self_ref",
         r#"
+use std.mem.Region
+use std.mem.RegionId
 @derive(Copyable)
 type ChainNode {
     next: RegionId[ChainNode],
