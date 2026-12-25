@@ -3,7 +3,8 @@
 //
 // Each operation lies in the frame of the task that waits for it, together with the buffer for as long
 // as the call borrows it. So a wait must not end before the system is done with both, not even after a
-// timeout: that only asks the system to stop.
+// timeout or if the task is canceled: that only asks the system to stop. If the operation was faster, its
+// result counts.
 
 extern "C" fn SetFileCompletionNotificationModes(file: usize, flags: u8) -> i32
 extern "C" fn CancelIoEx(file: usize, op: *u8) -> i32
@@ -48,9 +49,17 @@ fn __iocp_wait(socket: usize, op: usize, status: i32, limit: i32) -> Result[usiz
             }
         }
         while __atomic_load[u32](op + 48usize, 1i32) == 0u32 {
+            if __cancels() && __canceled(__task_current()) {
+                return __iocp_stop(socket, op)
+            }
             __task_park()
         }
     }
+    __iocp_result(socket, op)
+}
+
+/// The system is done with `op`.
+fn __iocp_result(socket: usize, op: usize) -> Result[usize, IoError] {
     if __word(op) == 0usize {
         return Ok(__word(op + 8usize))
     }
@@ -60,6 +69,17 @@ fn __iocp_wait(socket: usize, op: usize, status: i32, limit: i32) -> Result[usiz
         return Err(__net_error())
     }
     Ok(n.to_usize())
+}
+
+/// Asks the system to give up `op`, and waits until it has. It may be faster with the result.
+fn __iocp_stop(socket: usize, op: usize) -> Result[usize, IoError] {
+    let _ = unsafe { CancelIoEx(socket, __at(op)) }
+    while __atomic_load[u32](op + 48usize, 1i32) == 0u32 { __task_park() }
+    match __iocp_result(socket, op) {
+        // What the system says of an operation that was given up.
+        Err(IoError.TimedOut) => Err(IoError.Canceled),
+        r => r,
+    }
 }
 
 /// Waits for `op`, but asks the system to give up at `when`.
@@ -73,9 +93,17 @@ fn __iocp_wait_until(s: usize, socket: usize, op: usize, when: usize) {
             let _ = unsafe { CancelIoEx(socket, __at(op)) }
             break
         }
+        if __cancels() && __canceled(__word(op + 32usize)) {
+            break
+        }
         __task_park()
     }
     __timer_remove(s, at)
+}
+
+/// An error if the task is canceled: then it begins nothing.
+fn __iocp_check() -> Result[(), IoError] {
+    if __canceled_here() { Err(IoError.Canceled) } else { Ok(()) }
 }
 
 fn __iocp_op(t: usize) -> Array[usize, 7] {
@@ -83,6 +111,7 @@ fn __iocp_op(t: usize) -> Array[usize, 7] {
 }
 
 fn __iocp_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
+    if __cancels() { __iocp_check()? }
     if !stream.evented {
         __iocp_join_late(stream.socket)
     }
@@ -95,6 +124,7 @@ fn __iocp_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
 }
 
 fn __iocp_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
+    if __cancels() { __iocp_check()? }
     if !stream.evented {
         __iocp_join_late(stream.socket)
     }
@@ -129,6 +159,7 @@ fn __iocp_update(socket: usize, name: i32, other: usize) -> Result[(), IoError] 
 }
 
 fn __iocp_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
+    if __cancels() { __iocp_check()? }
     if !listener.evented {
         __iocp_join_late(listener.socket)
     }
@@ -147,6 +178,7 @@ fn __iocp_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
 }
 
 fn __iocp_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
+    if __cancels() { __iocp_check()? }
     let stream = TcpStream(socket: __net_socket()?, evented: true)
     let call = __iocp_call(__sched_state() + 512usize, stream.socket, [0x4660_DDF3_25A2_07B9u64, 0x3E06_748C_E576_E98Eu64])?
     __iocp_join(stream.socket)?

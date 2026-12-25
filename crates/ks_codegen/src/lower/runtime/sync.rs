@@ -1062,6 +1062,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(None)
             }
             Builtin::TaskPark => unreachable!("a wait ends its block"),
+            Builtin::Cancels => unreachable!("a constant in the MIR"),
             Builtin::ThreadBlocks => Ok(None),
             Builtin::TaskCurrent => Ok(Some(match &self.poll {
                 Some(p) => self.builder.build_ptr_to_int(p.task, self.ctx.i64_type(), "task").map_err(b_err)?.into(),

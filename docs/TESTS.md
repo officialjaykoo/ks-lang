@@ -73,6 +73,7 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `stage4_imgproc.rs` — Stage 4.2 PPM (`P6`) image processing CLI (`examples/imgproc`), float literal suffixes (`f32`/`f64`), `BlockingIo.read_file_bytes`/`write_file_bytes`, `@soa` `Pixel`, `@fast_math` color filters, and 2D `vector for` `blur`/`sobel` SIMD IR.
 - `stage4_json.rs` — Stage 4.1 RFC 8259 flat-arena Tape JSON parser (`examples/json`), zero-copy string slices, UTF-16 surrogate unescaping, nesting depth limits, and direct state-machine jump IR.
 - `state_machine_jumps.rs` — MIR `state_machine` pass threading constant-state `loop { match state { ... } }` transitions directly to target arm blocks (zero central-switch back-edges).
+- `tasks_that_wait.rs` — `IocpIo` and tasks that wait: frames, timers, results, channels, sockets, canceling (SPEC §9.3; `cancel_*` also with `BlockingIo`), and the errors E0043 and E0058 to E0060. The programs are in `tests/waiting`, and run with random schedules and several numbers of threads
 - `threads_and_sync.rs` — `thread_spawn`, `thread_scope`, `Sendable`/`Sync` (`E0033`), `Mutex`/`RwLock` (changed in place with `value_mut`), and `Atomic*` operations.
 - `time_report.rs` — `ksc build --time-report` phase timings and slowest/largest function listing.
 - `traits.rs` — `trait` declarations, default methods, associated types, generic bounds, operator traits (`Add`..`Ord`), coherence (`E0017`), and orphan rule (`E0018`).

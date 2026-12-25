@@ -33,7 +33,7 @@ fn compiles(name: &str, files: &[(&str, &str)]) {
 
 #[test]
 fn a_missing_use_is_named_and_ksc_fix_adds_it() {
-    let text = "fn wait(io: Io, time: Duration) { io.sleep(time) }\n\
+    let text = "fn wait(io: Io, time: Duration) { let _ = io.sleep(time) }\n\
                 fn main() {\n    let io = BlockingIo.new()\n    let to = SocketAddr.v4(127u8, 0u8, 0u8, 1u8, 80u16)\n    \
                 wait(io, Duration.from_nanos(1u64))\n    let xs = Deque[i64].new()\n    let h = thread_spawn(fn() -> i64 { 1 })\n    \
                 assert(to.port() == 80u16)\n}\n";

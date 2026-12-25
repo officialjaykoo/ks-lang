@@ -40,7 +40,7 @@ fn fib[I: Io + Sync](io: I, n: i64) -> i64 {
 
 fn slow[I: Io + Sync](io: I) -> i64 {
     task_group g {
-        let a = g.start(fn() { io.sleep(Duration.from_millis(20u64))
+        let a = g.start(fn() { let _ = io.sleep(Duration.from_millis(20u64))
             5
         })
         let done = a.is_done()

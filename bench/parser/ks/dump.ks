@@ -474,6 +474,7 @@ impl Debug for ExprKind {
             ExprKind.Block(b) => one("Block", b, &buf),
             ExprKind.Unsafe(b) => one("Unsafe", b, &buf),
             ExprKind.Relaxed(b) => one("Relaxed", b, &buf),
+            ExprKind.CancelShield(b) => one("CancelShield", b, &buf),
             ExprKind.Comptime(b) => one("Comptime", b, &buf),
             ExprKind.ParFor(idx_var, variable, iter, grain, reduce, body) => {
                 first("ParFor", "idx_var", idx_var, &buf)

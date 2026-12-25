@@ -11,6 +11,7 @@ extern "C" fn GetQueuedCompletionStatusEx(port: *u8, entries: *u8, max: u32, n: 
 extern "C" fn QueryPerformanceCounter(n: *u64) -> i32
 extern "C" fn QueryPerformanceFrequency(n: *u64) -> i32
 extern "C" fn Sleep(millis: u32)
+extern "C" fn WaitOnAddress(at: *u8, seen: *u8, size: usize, millis: u32) -> i32
 extern "C" fn GetSystemInfo(info: *u8)
 extern "C" fn GetModuleHandleA(name: *u8) -> *u8
 extern "C" fn GetProcAddress(module: *u8, name: *u8) -> *u8
@@ -44,6 +45,14 @@ fn __thread_sleep(nanos: u64) {
         unsafe { Sleep(part.wrapping_to_u32()) }
         left -= part
     }
+}
+
+/// `__futex_wait`, but for about `nanos` at most.
+fn __futex_wait_for(at: usize, seen: u32, nanos: usize) {
+    var word = seen
+    let millis = (nanos - 1usize) / 1000000usize + 1usize
+    let part = if millis > 86400000usize { 86400000u32 } else { millis.wrapping_to_u32() }
+    let _ = unsafe { WaitOnAddress(__at(at), ptr_of(&word).cast[u8](), 4usize, part) }
 }
 
 fn __slot_new() -> usize { unsafe { TlsAlloc() }.to_usize() }

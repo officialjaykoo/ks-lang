@@ -46,6 +46,13 @@ impl Instant {
     }
 }
 
+/// What the clock shows after `time`, or the latest time it can.
+fn __clock_after(time: Duration) -> usize {
+    let now = __clock()
+    let nanos = time.nanos.to_usize()
+    if nanos > !0usize - now { !0usize } else { now + nanos }
+}
+
 // The timers: a heap of the addresses of nodes, which lie in the frames of the tasks that wait. A node:
 //  0  when, on the clock of `__clock`     8  the task     16  its place in the heap plus 1, or 0
 // Words 448 to 503 of the scheduler; 488 is the time up to which a worker sleeps at most.
@@ -188,17 +195,25 @@ fn __timers_run(s: usize) -> u32 {
 }
 
 /// Lets the task wait until the clock shows `when`.
-fn __task_sleep(when: usize) {
+fn __task_sleep(when: usize) -> Result[(), IoError] {
+    if __cancels() && __canceled(__task_current()) {
+        return Err(IoError.Canceled)
+    }
     var node: Array[usize, 3] = [when, __task_current(), 0usize]
     let at = ptr_of(&node).addr()
     let s = __sched_state()
     if __clock() >= when {
         __task_yield()
-        return
+        return Ok(())
     }
     __timer_add(s, at)
     while __clock() < when {
+        if __cancels() && __canceled(__task_current()) {
+            __timer_remove(s, at)
+            return Err(IoError.Canceled)
+        }
         __task_park()
     }
     __timer_remove(s, at)
+    Ok(())
 }

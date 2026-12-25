@@ -41,13 +41,27 @@ fn output(exe: &Path, seed: usize, threads: usize) -> String {
     String::from_utf8(out.stdout).expect("text")
 }
 
-fn runs(name: &str, seeds: usize, expected: &str) {
-    let src = dir(name).join("main.ks");
+fn text(name: &str) -> String {
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/waiting").join(format!("{name}.ks"));
-    std::fs::copy(from, &src).expect("the program");
+    std::fs::read_to_string(from).expect("the program")
+}
+
+fn runs(name: &str, seeds: usize, expected: &str) {
+    runs_with(name, &text(name), seeds, &[0, 1, 2], expected);
+}
+
+/// The program with `BlockingIo`. With one thread, tasks that need each other to go on would stop.
+fn runs_blocking(name: &str, seeds: usize, threads: &[usize], expected: &str) {
+    let text = text(name).replace("\r\n", "\n").replace("use std.io.IocpIo\n", "").replace("IocpIo.new()", "BlockingIo.new()");
+    runs_with(&format!("{name}_blocking"), &text, seeds, threads, expected);
+}
+
+fn runs_with(name: &str, text: &str, seeds: usize, threads: &[usize], expected: &str) {
+    let src = dir(name).join("main.ks");
+    std::fs::write(&src, text).expect("the program");
     let exe = build(name, &src, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
     for seed in 0..seeds {
-        for threads in [0, 1, 2] {
+        for &threads in threads {
             assert_eq!(output(&exe, seed, threads), expected, "{name} with seed {seed} and {threads} threads");
         }
     }
@@ -128,6 +142,38 @@ fn channels_conditions_and_threads_wake_tasks() {
 }
 
 #[test]
+fn every_wait_with_an_io_ends_if_its_task_is_canceled() {
+    runs("cancel_waits", 6, "93333333 123\n");
+    runs_blocking("cancel_waits", 3, &[0, 1, 2], "93333333 123\n");
+    runs("cancel_own_io", 3, "true\ntrue true\ntrue\n");
+}
+
+#[test]
+fn errors_cancel_the_rest_of_a_group_and_cleanup_is_shielded() {
+    let expected = "try -6\nreturn -5\nok 6\nbreak 20\nchild -900\nclean true 1131 7\nticks 60 loops 2000\nbody 1 -3\n";
+    runs("cancel_groups", 6, expected);
+    runs_blocking("cancel_groups", 6, &[0, 1, 2], expected);
+}
+
+#[test]
+fn a_cancel_that_meets_the_end_of_a_wait_loses_nothing() {
+    runs("cancel_races", 10, "ok\n");
+    runs_blocking("cancel_races", 6, &[0, 2], "ok\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_canceled_read_ends_after_the_system_is_done_with_its_buffer() {
+    runs("cancel_sockets", 8, "ends 1111\nraces 150\naccepts 20\n");
+}
+
+#[test]
+fn a_task_without_a_result_has_no_handle() {
+    let body = "fn main() {\n    let io = IocpIo.new()\n    task_group g {\n        let t = g.start(fn() { let _ = io.sleep(Duration.from_millis(1u64)) })\n        t.cancel()\n    }\n}\n";
+    fails("no_handle", body, "E0004", "let the closure that `g.start` gets return a value");
+}
+
+#[test]
 fn a_group_outlives_a_move_to_another_worker() {
     runs("moving_groups", 6, "8000\n");
 }
@@ -155,31 +201,31 @@ fn a_limit_of_blocking_io_holds_for_tasks() {
 fn what_cannot_wait_is_an_error() {
     fails(
         "recursion",
-        "fn a(io: Io, n: i64) {\n    io.sleep(Duration.from_millis(1u64))\n    b(io, n)\n}\nfn b(io: Io, n: i64) { if n > 0 { a(io, n - 1) } }\nfn main() { a(IocpIo.new(), 3) }\n",
+        "fn a(io: Io, n: i64) {\n    let _ = io.sleep(Duration.from_millis(1u64))\n    b(io, n)\n}\nfn b(io: Io, n: i64) { if n > 0 { a(io, n - 1) } }\nfn main() { a(IocpIo.new(), 3) }\n",
         "E0058",
         "calls itself and may wait",
     );
     fails(
         "par_for",
-        "fn main() {\n    let io = IocpIo.new()\n    par for i in 0..10 { io.sleep(Duration.from_millis(1u64)) }\n}\n",
+        "fn main() {\n    let io = IocpIo.new()\n    par for i in 0..10 { let _ = io.sleep(Duration.from_millis(1u64)) }\n}\n",
         "E0059",
         "the body of a `par for`",
     );
     fails(
         "boxed",
-        "fn main() {\n    let f: Box[fn(IocpIo) -> ()] = Box.new(fn(io: IocpIo) { io.sleep(Duration.from_millis(1u64)) })\n    f(IocpIo.new())\n}\n",
+        "fn main() {\n    let f: Box[fn(IocpIo) -> ()] = Box.new(fn(io: IocpIo) { let _ = io.sleep(Duration.from_millis(1u64)) })\n    f(IocpIo.new())\n}\n",
         "E0059",
         "a `Box[fn]`",
     );
     fails(
         "lock_in_option",
-        "fn main() {\n    let io = IocpIo.new()\n    let mu = Mutex[i64].new(1)\n    let o = mu.try_lock()\n    task_group g { g.start(fn() { io.sleep(Duration.from_millis(1u64)) }) }\n    io.println(f\"{o.is_some()}\")\n}\n",
+        "fn main() {\n    let io = IocpIo.new()\n    let mu = Mutex[i64].new(1)\n    let o = mu.try_lock()\n    task_group g { g.start(fn() { let _ = io.sleep(Duration.from_millis(1u64)) }) }\n    io.println(f\"{o.is_some()}\")\n}\n",
         "E0043",
         "at the end of a `task_group`",
     );
     fails(
         "not_in_main",
-        "fn f() { IocpIo.new().sleep(Duration.from_millis(1u64)) }\nfn main() { f() }\n",
+        "fn f() { let _ = IocpIo.new().sleep(Duration.from_millis(1u64)) }\nfn main() { f() }\n",
         "E0042",
         "`IocpIo.new()` is only allowed in `main`",
     );
@@ -187,14 +233,14 @@ fn what_cannot_wait_is_an_error() {
 
 #[test]
 fn what_blocks_the_thread_of_tasks_is_an_error() {
-    let with = |body: &str| format!("fn main() {{\n    let io = IocpIo.new()\n    io.sleep(Duration.from_millis(1u64))\n{body}\n}}\n");
+    let with = |body: &str| format!("fn main() {{\n    let io = IocpIo.new()\n    let _ = io.sleep(Duration.from_millis(1u64))\n{body}\n}}\n");
     fails("recv", &with("    let (tx, rx) = channel[i64](1usize)\n    let _ = rx.recv()"), "E0060", "`Receiver.recv` blocks the thread");
     fails("join", &with("    let h = thread_spawn(fn() { 5 })\n    let _ = h.join()"), "E0060", "`JoinHandle.join` blocks the thread");
     let below = "fn get(rx: Receiver[i64]) -> bool { rx.recv().is_ok() }\n".to_string();
     fails("below", &(below + &with("    let (tx, rx) = channel[i64](1usize)\n    let _ = get(rx)")), "E0060", "`get` blocks the thread");
     fails(
         "second_lock",
-        &with("    let a = Mutex[i64].new(1)\n    let b = Mutex[i64].new(1)\n    let cv = Condvar.new()\n    let other = a.lock()\n    var guard = b.lock()\n    cv.wait_on(io, &guard)\n    io.println(f\"{other.value()}\")"),
+        &with("    let a = Mutex[i64].new(1)\n    let b = Mutex[i64].new(1)\n    let cv = Condvar.new()\n    let other = a.lock()\n    var guard = b.lock()\n    let _ = cv.wait_on(io, &guard)\n    io.println(f\"{other.value()}\")"),
         "E0043",
         "by `other`",
     );
@@ -203,7 +249,7 @@ fn what_blocks_the_thread_of_tasks_is_an_error() {
 #[test]
 fn threads_are_joined_before_the_end_of_their_handles() {
     runs("joined_threads", 6, "5 6 108 7 9 0\n");
-    let start = "fn main() {\n    let io = IocpIo.new()\n    io.sleep(Duration.from_millis(1u64))\n";
+    let start = "fn main() {\n    let io = IocpIo.new()\n    let _ = io.sleep(Duration.from_millis(1u64))\n";
     let list = "    var hs = List[JoinHandle[i64]].new()\n    hs.push(thread_spawn(fn() { 5 }))\n";
     for (name, body, says) in [
         ("forgotten", "    let h = thread_spawn(fn() { 5 })", "the end of `h`"),
@@ -212,7 +258,7 @@ fn threads_are_joined_before_the_end_of_their_handles() {
         ("overwritten", "    var h = thread_spawn(fn() { 5 })\n    h = thread_spawn(fn() { 5 })\n    let _ = h.join_on(io)", "the end of `h`"),
         ("in_option", "    let h = Some(thread_spawn(fn() { 5 }))", "the end of `h`"),
         ("in_box", "    let h = thread_spawn(fn() { 5 })\n    let f = Box.new(fn[move h]() -> i64 { 3 })", "the end of `f`"),
-        ("in_task", "    let h = thread_spawn(fn() { 5 })\n    task_group g { g.start(fn[move h]() { io.sleep(Duration.from_millis(1u64)) }) }", "the end of this task"),
+        ("in_task", "    let h = thread_spawn(fn() { 5 })\n    task_group g { g.start(fn[move h]() { let _ = io.sleep(Duration.from_millis(1u64)) }) }", "the end of this task"),
         ("scope", "    thread_scope(fn(s) { s.spawn(fn() { let x = 1 }) })", "`thread_scope` blocks the thread"),
     ] {
         fails(name, &format!("{start}{body}\n}}\n"), "E0060", says);
@@ -238,7 +284,7 @@ fn a_result_stays_with_who_started_the_task() {
 #[test]
 fn blocking_io_has_no_such_limits() {
     let src = dir("blocking").join("main.ks");
-    let text = "use std.time.Duration\nfn a(io: Io, n: i64) {\n    io.sleep(Duration.from_millis(1u64))\n    if n > 0 { a(io, n - 1) }\n}\nfn main() {\n    let io = BlockingIo.new()\n    a(io, 3)\n    par for i in 0..4 { a(io, i) }\n    io.println(\"done\")\n}\n";
+    let text = "use std.time.Duration\nfn a(io: Io, n: i64) {\n    let _ = io.sleep(Duration.from_millis(1u64))\n    if n > 0 { a(io, n - 1) }\n}\nfn main() {\n    let io = BlockingIo.new()\n    a(io, 3)\n    par for i in 0..4 { a(io, i) }\n    io.println(\"done\")\n}\n";
     std::fs::write(&src, text).expect("the program");
     let exe = build("blocking", &src, &[]).expect("builds");
     assert_eq!(output(&exe, 0, 0), "done\n");

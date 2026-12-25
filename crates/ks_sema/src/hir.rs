@@ -382,6 +382,8 @@ pub struct HirModule {
     pub job_fns: Option<JobFns>,
     /// Set if a thread or a task has a result.
     pub cell_fns: Option<CellFns>,
+    /// Something in the program cancels tasks: `Builtin::Cancels`.
+    pub cancels: bool,
     /// The indices, bounds of ranges and arguments with `checked` in front: the module as in `HirFn::mod_idx`,
     /// and where the expression behind the mark is.
     pub checked: HashSet<(Option<usize>, Span)>,
@@ -984,6 +986,8 @@ pub enum Builtin {
     TaskPark,
     /// The address of the task that runs. Only in functions that may wait.
     TaskCurrent,
+    /// True if the program can cancel a task. Known when it is built, so that it costs the others nothing.
+    Cancels,
     /// Calls the code at an address with a frame and its task: true if it is done.
     TaskRun,
     /// Calls a C function at an address with eight words. Its result is an `i32`.
@@ -1026,7 +1030,7 @@ impl Builtin {
             | Builtin::MutexTryLock | Builtin::MutexUnlock | Builtin::FutexWait | Builtin::FutexWakeOne | Builtin::SpinHint
             | Builtin::ThreadYield | Builtin::FutexWakeAll | Builtin::RwLockNew | Builtin::RwLockRead | Builtin::RwLockWrite
             | Builtin::RwLockUnlockRead | Builtin::RwLockUnlockWrite | Builtin::RwLockFree | Builtin::AtomicFence
-            | Builtin::TaskGroupNew | Builtin::TaskPark | Builtin::TaskCurrent | Builtin::TaskRun | Builtin::CallC
+            | Builtin::TaskGroupNew | Builtin::TaskPark | Builtin::TaskCurrent | Builtin::Cancels | Builtin::TaskRun | Builtin::CallC
             | Builtin::SchedState | Builtin::ThreadBlocks => Vec::new(),
         }
     }

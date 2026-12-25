@@ -98,6 +98,7 @@ pub enum TokenKind {
     Par,
     TaskGroup,
     Region,
+    CancelShield,
     True,
     False,
 
@@ -168,8 +169,6 @@ fn reserved_name(name: Str) -> Option[Str] {
         "select"
     } else if name == "timeout" {
         "timeout"
-    } else if name == "cancel_shield" {
-        "cancel_shield"
     } else if name == "ensures" {
         "ensures"
     } else if name == "async" {
@@ -271,6 +270,7 @@ impl TokenKind {
             TokenKind.Par => "par",
             TokenKind.TaskGroup => "task_group",
             TokenKind.Region => "region",
+            TokenKind.CancelShield => "cancel_shield",
             TokenKind.True => "true",
             TokenKind.False => "false",
             TokenKind.Ident(name) => return reserved_name(name.as_str()),
@@ -495,6 +495,7 @@ fn keyword(word: Str) -> Option[TokenKind] {
         99u8 => {
             if word == "continue" { return Some(TokenKind.Continue) }
             if word == "comptime" { return Some(TokenKind.Comptime) }
+            if word == "cancel_shield" { return Some(TokenKind.CancelShield) }
         }
         100u8 => if word == "defer" { return Some(TokenKind.Defer) }
         101u8 => {

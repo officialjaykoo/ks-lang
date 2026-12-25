@@ -1310,6 +1310,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         let mut e = err(format!("unknown method `.{method}()`"), span);
         e.hint = self.method_hint(&recv_ty, method).or(e.hint);
+        if recv_ty == Ty::Unit && matches!(method, "wait" | "cancel" | "is_done") {
+            e.hint = Some("only a task with a result has a `Task`: let the closure that `g.start` gets return a value".into());
+        }
         if matches!(method, "get" | "set" | "read_with" | "with_mut")
             && let Ty::Struct(sid) = recv_ty
         {

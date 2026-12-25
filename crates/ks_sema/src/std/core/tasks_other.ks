@@ -37,6 +37,13 @@ fn __thread_sleep(nanos: u64) {
     }
 }
 
+/// Sleeps for up to 10 ms if the word at `at` is `seen`: the caller looks again.
+fn __futex_wait_for(at: usize, seen: u32, nanos: usize) {
+    if __atomic_load[u32](at, 4i32) == seen {
+        __thread_sleep(if nanos < 10000000usize { nanos.to_u64() } else { 10000000u64 })
+    }
+}
+
 fn __slot_new() -> usize {
     var key = 0u32
     let _ = unsafe { pthread_key_create(ptr_of(&key), __at(0usize)) }

@@ -453,7 +453,7 @@ fn a_field_is_private_to_its_module_without_pub() {
 
 #[test]
 fn a_match_on_io_error_has_an_arm_for_others() {
-    let kinds = ["NotFound", "PermissionDenied", "Failed", "AddrInUse", "ConnectionRefused", "ConnectionReset", "TimedOut", "Unsupported", "InvalidUtf8"];
+    let kinds = ["NotFound", "PermissionDenied", "Failed", "AddrInUse", "ConnectionRefused", "ConnectionReset", "TimedOut", "Unsupported", "InvalidUtf8", "Canceled"];
     let arms = |open: &str, close: &str| kinds.map(|k| format!("        {open}IoError.{k}{close} => 1,\n")).concat();
     let (plain, nested) = (arms("", ""), arms("Err(", ")"));
     check_cases(&format!(r##"

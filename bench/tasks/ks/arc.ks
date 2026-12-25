@@ -19,7 +19,7 @@ fn run[I: Io + Sync](io: I, is_shared: bool, clones: i64) -> i64 {
                         let other = mine.clone()
                         n += other.get()
                     }
-                    io.sleep(Duration.from_nanos(0u64))
+                    let _ = io.sleep(Duration.from_nanos(0u64))
                 }
                 let _ = sum.fetch_add(n, Ordering.Relaxed)
             })

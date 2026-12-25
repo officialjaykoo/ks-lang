@@ -649,6 +649,8 @@ pub enum ExprKind {
         name: String,
         body: Block,
     },
+    /// `cancel_shield { ... }`: a wait in it goes on although the task is canceled.
+    CancelShield(Block),
     Return(Option<Box<Expr>>),
     Break,
     Continue,

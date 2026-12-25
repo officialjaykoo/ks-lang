@@ -140,7 +140,7 @@ fn test_all() {
 
 - A new line ends a statement; there is no `;`. An operator at the end of a line continues it, one at the start of the next does not. `{` and `else` stay on the line before.
 - Integer literals are `i64` unless the context says otherwise. Indices and lengths are `usize`. Nothing converts by itself: `x.to_f64()`, `n.wrapping_to_usize()` (`ksc doc numbers`).
-- Words you cannot use as names: `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout comptime defer errdefer unsafe extern par vector task_group region self Self true false`, and for later `select timeout cancel_shield ensures async await as const static where yield try mod dyn macro`.
+- Words you cannot use as names: `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout comptime defer errdefer unsafe extern par vector task_group region cancel_shield self Self true false`, and for later `select timeout ensures async await as const static where yield try mod dyn macro`.
 
 ## How values are passed
 

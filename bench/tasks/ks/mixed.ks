@@ -22,7 +22,7 @@ fn all[I: Io + Sync](io: I, tasks: i64, rounds: i64) -> u64 {
                 var x = i.wrapping_to_u64() + 1u64
                 for _ in 0..rounds {
                     x = work(x)
-                    io.sleep(Duration.from_millis(1u64))
+                    let _ = io.sleep(Duration.from_millis(1u64))
                 }
                 let _ = sum.fetch_add(x, Ordering.Relaxed)
             })

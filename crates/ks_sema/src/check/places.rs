@@ -47,6 +47,7 @@ pub(super) fn is_control_flow(kind: &ExprKind) -> bool {
             | ExprKind::Block(_)
             | ExprKind::Unsafe(_)
             | ExprKind::Relaxed(_)
+            | ExprKind::CancelShield(_)
             | ExprKind::Return(_)
             | ExprKind::Break
             | ExprKind::Continue

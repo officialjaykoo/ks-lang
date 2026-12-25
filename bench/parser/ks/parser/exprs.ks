@@ -350,6 +350,12 @@ impl Parser {
                 let span = start.merge(body.span)
                 Ok(Expr(kind: ExprKind.TaskGroup(name: name, body: body), span: span))
             }
+            TokenKind.CancelShield => {
+                let _ = self.bump()
+                let b = self.parse_block()?
+                let span = start.merge(b.span)
+                Ok(Expr(kind: ExprKind.CancelShield(b), span: span))
+            }
             TokenKind.Region => {
                 let _ = self.bump()
                 let (name, _) = self.expect_ident()?

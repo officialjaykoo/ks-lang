@@ -91,6 +91,8 @@ pub enum RawToken {
     TaskGroup,
     #[token("region")]
     Region,
+    #[token("cancel_shield")]
+    CancelShield,
     #[token("true")]
     True,
     #[token("false")]
@@ -245,6 +247,7 @@ pub enum TokenKind {
     Par,
     TaskGroup,
     Region,
+    CancelShield,
     True,
     False,
 
@@ -523,6 +526,7 @@ pub(crate) fn lex_all(src: &str) -> (Vec<Token>, Vec<LexError>) {
             RawToken::Par => TokenKind::Par,
             RawToken::TaskGroup => TokenKind::TaskGroup,
             RawToken::Region => TokenKind::Region,
+            RawToken::CancelShield => TokenKind::CancelShield,
             RawToken::True => TokenKind::True,
             RawToken::False => TokenKind::False,
             RawToken::FloatLit(s) => {
@@ -664,11 +668,12 @@ impl TokenKind {
             TokenKind::Par => "par",
             TokenKind::TaskGroup => "task_group",
             TokenKind::Region => "region",
+            TokenKind::CancelShield => "cancel_shield",
             TokenKind::True => "true",
             TokenKind::False => "false",
             TokenKind::Ident(name) => {
-                const NAMES: [&str; 18] = [
-                    "self", "Self", "vector", "select", "timeout", "cancel_shield", "ensures", "async", "await", "as",
+                const NAMES: [&str; 17] = [
+                    "self", "Self", "vector", "select", "timeout", "ensures", "async", "await", "as",
                     "const", "static", "where", "yield", "try", "mod", "dyn", "macro",
                 ];
                 NAMES.into_iter().find(|word| word == name)?

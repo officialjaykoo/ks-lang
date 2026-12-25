@@ -21,7 +21,8 @@ trait Io  // stdin, stdout, files, TCP: the methods of `io`
     read_line_into(self, inout line: String) -> Result[bool, IoError]  // [G] the same as text
     read_line(self) -> Result[Option[String], IoError]  // [A] a new `String` for each line; `None` at the end
     args(self) -> List[String]  // [A] the program and its arguments
-    sleep(self, time: Duration)  // waits for at least that long
+    sleep(self, time: Duration) -> Result[(), IoError]  // waits for at least that long; the only error is `Canceled`
+    check_canceled(self) -> Result[(), IoError]  // `Canceled` if this task is canceled, for long work
     now(self) -> Instant  // the time of a clock that never goes back
     read_file(self, path: Str) -> Result[String, IoError]  // [A] a whole file as text
     read_file_bytes(self, path: Str) -> Result[Bytes, IoError]  // [A] a whole file
@@ -57,5 +58,5 @@ SocketAddr  // an address for TCP
     is Eq, Show
 TcpListener  // from `tcp_listen`
 TcpStream  // from `tcp_connect` and `tcp_accept`
-enum IoError: NotFound, PermissionDenied, Failed, AddrInUse, ConnectionRefused, ConnectionReset, TimedOut, Unsupported, InvalidUtf8  // why I/O failed
+enum IoError: NotFound, PermissionDenied, Failed, AddrInUse, ConnectionRefused, ConnectionReset, TimedOut, Unsupported, InvalidUtf8, Canceled  // why I/O failed
 ```

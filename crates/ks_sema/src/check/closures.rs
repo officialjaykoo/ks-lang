@@ -1041,7 +1041,7 @@ pub(super) fn free_vars(block: &Block, bound: &[&str]) -> Vec<String> {
     out
 }
 
-fn collect_free_vars_block(block: &Block, bound: &mut HashSet<String>, out: &mut Vec<String>) {
+pub(super) fn collect_free_vars_block(block: &Block, bound: &mut HashSet<String>, out: &mut Vec<String>) {
     let mut local_bound = bound.clone();
     for s in &block.stmts {
         collect_free_vars_stmt(s, &mut local_bound, out);
@@ -1214,7 +1214,8 @@ pub(super) fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, o
         ExprKind::Block(b)
         | ExprKind::Comptime(b)
         | ExprKind::Unsafe(b)
-        | ExprKind::Relaxed(b) => collect_free_vars_block(b, bound, out),
+        | ExprKind::Relaxed(b)
+        | ExprKind::CancelShield(b) => collect_free_vars_block(b, bound, out),
         ExprKind::TaskGroup { name, body } | ExprKind::Region { name, body } => {
             let mut inner = bound.clone();
             inner.insert(name.clone());

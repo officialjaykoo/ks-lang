@@ -667,7 +667,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     fn check_deferred(&mut self, body: &Block, what: &str, span: ks_syntax::Span) -> Result<HirBlock, SemaError> {
         let saved_partial = self.partial_moved.clone();
         let prev = std::mem::replace(&mut self.in_defer, true);
-        let res = self.check_block(body, Some(&Ty::Unit));
+        // `?` is not allowed in there, so a wait must be able to end.
+        let res = if self.uses_io(body) {
+            self.check_shielded(body, Some(&Ty::Unit), span)
+        } else {
+            self.check_block(body, Some(&Ty::Unit))
+        };
         self.in_defer = prev;
         let hb = res?;
         self.check_tail_used(body, &hb)?;
@@ -1722,7 +1727,8 @@ fn expr_uses_var_as_index(expr: &Expr, var: &str) -> bool {
         ExprKind::Block(b)
         | ExprKind::Comptime(b)
         | ExprKind::Unsafe(b)
-        | ExprKind::Relaxed(b) => block_uses_var_as_index(b, var),
+        | ExprKind::Relaxed(b)
+        | ExprKind::CancelShield(b) => block_uses_var_as_index(b, var),
         ExprKind::TaskGroup { body, .. }
         | ExprKind::Region { body, .. }
         | ExprKind::ParFor { body, .. }

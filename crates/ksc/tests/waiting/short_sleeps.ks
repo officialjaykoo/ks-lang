@@ -18,7 +18,7 @@ fn sleeps[I: Io + Sync](io: I, n: i64) -> (i64, i64) {
                 for r in 0..8 {
                     let want = Duration.from_micros(((i * 37 + r * 211) % 2500).wrapping_to_u64())
                     let begin = io.now()
-                    io.sleep(want)
+                    let _ = io.sleep(want)
                     if io.now().since(begin) < want { let _ = early.fetch_add(1, Ordering.Relaxed) }
                     if (i + r) % 5 == 0 { let _ = early.fetch_add(work(i) & 2, Ordering.Relaxed) }
                 }

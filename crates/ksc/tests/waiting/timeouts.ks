@@ -35,7 +35,7 @@ fn test[I: Io + Sync](io: I) -> Result[(), IoError] {
                     Err(e) => {},
                 }
             }
-            io.sleep(Duration.from_millis(200u64))
+            let _ = io.sleep(Duration.from_millis(200u64))
         })
     }
     io.println(f"timeouts {ok.load(Ordering.Relaxed)}")

@@ -26,7 +26,7 @@ fn sleep_all[I: Io + Sync](io: I, n: i64, times: i64, millis: u64) -> i64 {
     task_group g {
         for i in 0..n {
             g.start(fn[move i]() {
-                for _ in 0..times { io.sleep(Duration.from_millis(millis)) }
+                for _ in 0..times { let _ = io.sleep(Duration.from_millis(millis)) }
                 let _ = sum.fetch_add(i, Ordering.Relaxed)
             })
         }

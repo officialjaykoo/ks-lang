@@ -22,7 +22,7 @@ type Slow { by: i64 }
 type Fast { by: i64 }
 impl Step for Slow {
     fn step(self, io: Io, x: i64) -> i64 {
-        io.sleep(Duration.from_millis(1u64))
+        let _ = io.sleep(Duration.from_millis(1u64))
         x + self.by
     }
 }
@@ -38,14 +38,14 @@ fn twice[S: Step](io: Io, s: S, x: i64) -> i64 {
 
 fn sum_slowly(io: Io, xs: Slice[i64], inout total: i64) {
     for i in 0..xs.len() {
-        if i % 5 == 0 { io.sleep(Duration.from_nanos(1000u64)) }
+        if i % 5 == 0 { let _ = io.sleep(Duration.from_nanos(1000u64)) }
         total += xs[i]
     }
 }
 
 fn first_even(io: Io, xs: List[i64]) -> Option[i64] {
     for x in xs {
-        io.sleep(Duration.from_nanos(0u64))
+        let _ = io.sleep(Duration.from_nanos(0u64))
         if x % 2 == 0 { return Some(x) }
     }
     None
@@ -53,7 +53,7 @@ fn first_even(io: Io, xs: List[i64]) -> Option[i64] {
 
 fn failing(io: Io, n: i64) -> Result[String, IoError] {
     let s = f"n{n}".to_string()
-    io.sleep(Duration.from_nanos(10u64))
+    let _ = io.sleep(Duration.from_nanos(10u64))
     if n > 2 { return Err(IoError.TimedOut) }
     Ok(s)
 }
@@ -92,9 +92,9 @@ fn println_all[I: Io + Sync](io: I) {
     let log = Arc.new(Mutex[List[String]].new(List[String].new()))
     {
         let a = Loud(name: "a".to_string(), log: log.clone())
-        io.sleep(Duration.from_millis(1u64))
+        let _ = io.sleep(Duration.from_millis(1u64))
         let b = Loud(name: "b".to_string(), log: log.clone())
-        io.sleep(Duration.from_millis(1u64))
+        let _ = io.sleep(Duration.from_millis(1u64))
     }
     let done = AtomicI64.new(0)
     task_group g {
@@ -103,7 +103,7 @@ fn println_all[I: Io + Sync](io: I) {
             g.start(fn[move i, move who]() {
                 var acc = 0
                 for k in 0..10 {
-                    io.sleep(Duration.from_nanos(((i * k) % 7).try_to_u64().unwrap()))
+                    let _ = io.sleep(Duration.from_nanos(((i * k) % 7).try_to_u64().unwrap()))
                     acc += k * i
                 }
                 let _ = done.fetch_add(acc, Ordering.Relaxed)

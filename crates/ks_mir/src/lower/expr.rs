@@ -315,6 +315,9 @@ impl<'a> MirBuilder<'a> {
                     self.terminate(TerminatorKind::Abort(reason), expr.span);
                     return Ok(None);
                 }
+                if matches!(callee, HirCallee::Builtin(Builtin::Cancels)) {
+                    return Ok(Some(Operand::Const(MirConst::Bool(self.hir.cancels))));
+                }
                 let mir_callee = match callee {
                     HirCallee::Fn(id) => MirCallee::Fn(*id),
                     HirCallee::ExternFn(id) => MirCallee::ExternFn(*id),
@@ -998,6 +1001,19 @@ impl<'a> MirBuilder<'a> {
         }
     }
 
+    /// The value of a condition that depends on `Builtin::Cancels`. What only canceling needs is left out here,
+    /// before a wait keeps it in its frame.
+    fn known(&self, cond: &HirExpr) -> Option<bool> {
+        match &cond.kind {
+            HirExprKind::Call { callee: HirCallee::Builtin(Builtin::Cancels), .. } => Some(self.hir.cancels),
+            HirExprKind::Binary { op: BinOp::And, lhs, rhs } => match self.known(lhs)? {
+                true => self.known(rhs),
+                false => Some(false),
+            },
+            _ => None,
+        }
+    }
+
     fn lower_short_circuit(
         &mut self,
         op: BinOp,
@@ -1005,6 +1021,11 @@ impl<'a> MirBuilder<'a> {
         rhs: &'a HirExpr,
         span: Span,
     ) -> Result<Option<Operand>, MirLowerError> {
+        match (op, self.known(lhs)) {
+            (BinOp::And, Some(true)) => return self.lower_expr(rhs),
+            (BinOp::And, Some(false)) => return Ok(Some(Operand::Const(MirConst::Bool(false)))),
+            _ => {}
+        }
         let Some(l) = self.lower_expr(lhs)? else {
             return Ok(None);
         };
@@ -1099,6 +1120,13 @@ impl<'a> MirBuilder<'a> {
         to_return: bool,
         span: Span,
     ) -> Result<Option<Operand>, MirLowerError> {
+        match (self.known(cond), else_branch) {
+            (Some(true), _) => return self.lower_block_inner(then_block, false, false, to_return),
+            (Some(false), None) => return Ok(None),
+            (Some(false), Some(e)) if to_return => return self.lower_to_return(e).map(|()| None),
+            (Some(false), Some(e)) => return self.lower_expr(e),
+            (None, _) => {}
+        }
         let Some(c) = self.lower_expr(cond)? else {
             return Ok(None);
         };

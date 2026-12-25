@@ -4,10 +4,14 @@
 // ---------------------------------------------------------------------------
 pub enum SendError {
     Disconnected,
+    // The task that waited was canceled, and the value is dropped.
+    Canceled,
 }
 
 pub enum RecvError {
     Disconnected,
+    // The task that waited was canceled. It has taken no value.
+    Canceled,
 }
 
 pub enum TryRecvError {
@@ -47,7 +51,6 @@ impl ChannelSleepers {
         let _ = __atomic_fetch_sub[u32](self.count.get().addr(), 1u32, 4i32)
     }
 
-
     fn wake_one(self) {
         if __atomic_load[u32](self.count.get().addr(), 4i32) != 0u32 {
             let p = self.seq.get().addr()
@@ -83,6 +86,7 @@ enum ChannelTry {
     Done,
     Blocked,
     Closed,
+    Canceled,
 }
 
 impl ChannelTry {
@@ -93,6 +97,15 @@ impl ChannelTry {
     fn is_blocked(self) -> bool {
         match self { ChannelTry.Blocked => true, _ => false }
     }
+
+    /// Why there is no value.
+    fn recv_error(self) -> RecvError {
+        match self { ChannelTry.Canceled => RecvError.Canceled, _ => RecvError.Disconnected }
+    }
+
+    fn send_error(self) -> SendError {
+        match self { ChannelTry.Canceled => SendError.Canceled, _ => SendError.Disconnected }
+    }
 }
 
 trait ChannelQueue {
@@ -100,8 +113,13 @@ trait ChannelQueue {
     fn claim_recv(self, inout at: usize, inout next: usize) -> ChannelTry
 }
 
-/// `claim_recv`, but sleeps while the channel is empty. False if it is also closed.
-fn __channel_wait_recv[Q: ChannelQueue](io: Io, q: Q, sleepers: ChannelSleepers, inout at: usize, inout next: usize) -> bool {
+/// `claim_recv`, but sleeps while the channel is empty. Only with `may_stop` can that be canceled.
+fn __channel_wait_recv[Q: ChannelQueue](
+    io: Io, may_stop: bool, q: Q, sleepers: ChannelSleepers, inout at: usize, inout next: usize,
+) -> ChannelTry {
+    if __cancels() && may_stop && __canceled_here() {
+        return ChannelTry.Canceled
+    }
     var got = q.claim_recv(&at, &next)
     var step = 0u32
     while got.is_blocked() {
@@ -114,11 +132,16 @@ fn __channel_wait_recv[Q: ChannelQueue](io: Io, q: Q, sleepers: ChannelSleepers,
         let seen = sleepers.enter()
         got = q.claim_recv(&at, &next)
         if got.is_blocked() {
-            io.__wait_on(sleepers.seq.get().addr(), seen)
+            // Only after another look at the queue: what woke this task may have been a value.
+            if __cancels() && may_stop && __canceled_here() {
+                got = ChannelTry.Canceled
+            } else {
+                let _ = io.__wait_on(sleepers.seq.get().addr(), seen, __cancels() && may_stop)
+            }
         }
         sleepers.leave()
     }
-    got.is_done()
+    got
 }
 
 type ChannelRing[T] {
@@ -207,8 +230,11 @@ impl[T] ChannelRing[T] {
         ChannelTry.Blocked
     }
 
-    /// `claim_send`, but sleeps while the channel is full. False if it is closed.
-    fn wait_send(self, io: Io, inout at: usize, inout next: usize) -> bool {
+    /// `claim_send`, but sleeps while the channel is full. Only with `may_stop` can that be canceled.
+    fn wait_send(self, io: Io, may_stop: bool, inout at: usize, inout next: usize) -> ChannelTry {
+        if __cancels() && may_stop && __canceled_here() {
+            return ChannelTry.Canceled
+        }
         var got = self.claim_send(&at, &next)
         var step = 0u32
         while got.is_blocked() {
@@ -221,11 +247,15 @@ impl[T] ChannelRing[T] {
             let seen = self.send_sleep.enter()
             got = self.claim_send(&at, &next)
             if got.is_blocked() {
-                io.__wait_on(self.send_sleep.seq.get().addr(), seen)
+                if __cancels() && may_stop && __canceled_here() {
+                    got = ChannelTry.Canceled
+                } else {
+                    let _ = io.__wait_on(self.send_sleep.seq.get().addr(), seen, __cancels() && may_stop)
+                }
             }
             self.send_sleep.leave()
         }
-        got.is_done()
+        got
     }
 
     fn put(self, at: usize, next: usize, move val: T) {
@@ -557,11 +587,12 @@ fn __channel_list_send[T](shared: ChannelShared[T], move val: T) -> Result[(), S
     Ok(())
 }
 
-fn __channel_list_recv[T](io: Io, shared: ChannelShared[T]) -> Result[T, RecvError] {
+fn __channel_list_recv[T](io: Io, may_stop: bool, shared: ChannelShared[T]) -> Result[T, RecvError] {
     var at = 0usize
     var next = 0usize
-    if !__channel_wait_recv[ChannelList[T]](io, shared.list, shared.ring.recv_sleep, &at, &next) {
-        return Err(RecvError.Disconnected)
+    let got = __channel_wait_recv[ChannelList[T]](io, may_stop, shared.list, shared.ring.recv_sleep, &at, &next)
+    if !got.is_done() {
+        return Err(got.recv_error())
     }
     Ok(shared.list.take(at, next))
 }
@@ -596,16 +627,28 @@ impl[T] Sender[T] {
 
     /// Waits while a bounded channel is full.
     pub fn send(self, move val: T) -> Result[(), SendError] {
-        self.send_on(BlockingIo.new(), move val)
+        if self.shared.__value().ring.cap > 0usize {
+            var at = 0usize
+            var next = 0usize
+            let got = self.shared.__value().ring.wait_send(BlockingIo.new(), false, &at, &next)
+            if !got.is_done() {
+                return Err(got.send_error())
+            }
+            self.shared.__value().ring.put(at, next, move val)
+            return Ok(())
+        }
+        __channel_list_send[T](self.shared.__value(), move val)
     }
 
     /// `send` with `io`: a task that waits with an `IocpIo` leaves its thread to the others.
+    /// Only this one can be canceled.
     pub fn send_on(self, io: Io, move val: T) -> Result[(), SendError] {
         if self.shared.__value().ring.cap > 0usize {
             var at = 0usize
             var next = 0usize
-            if !self.shared.__value().ring.wait_send(io, &at, &next) {
-                return Err(SendError.Disconnected)
+            let got = self.shared.__value().ring.wait_send(io, true, &at, &next)
+            if !got.is_done() {
+                return Err(got.send_error())
             }
             self.shared.__value().ring.put(at, next, move val)
             return Ok(())
@@ -641,20 +684,35 @@ impl[T] Receiver[T] {
 
     /// Waits while the channel is empty and not closed.
     pub fn recv(self) -> Result[T, RecvError] {
-        self.recv_on(BlockingIo.new())
+        var at = 0usize
+        var next = 0usize
+        if self.shared.__value().ring.cap > 0usize {
+            let got = __channel_wait_recv[ChannelRing[T]](
+                BlockingIo.new(), false, self.shared.__value().ring, self.shared.__value().ring.recv_sleep, &at, &next,
+            )
+            if !got.is_done() {
+                return Err(got.recv_error())
+            }
+            return Ok(self.shared.__value().ring.take(at, next))
+        }
+        __channel_list_recv[T](BlockingIo.new(), false, self.shared.__value())
     }
 
     /// `recv` with `io`: a task that waits with an `IocpIo` leaves its thread to the others.
+    /// Only this one can be canceled.
     pub fn recv_on(self, io: Io) -> Result[T, RecvError] {
         var at = 0usize
         var next = 0usize
         if self.shared.__value().ring.cap > 0usize {
-            if !__channel_wait_recv[ChannelRing[T]](io, self.shared.__value().ring, self.shared.__value().ring.recv_sleep, &at, &next) {
-                return Err(RecvError.Disconnected)
+            let got = __channel_wait_recv[ChannelRing[T]](
+                io, true, self.shared.__value().ring, self.shared.__value().ring.recv_sleep, &at, &next,
+            )
+            if !got.is_done() {
+                return Err(got.recv_error())
             }
             return Ok(self.shared.__value().ring.take(at, next))
         }
-        __channel_list_recv[T](io, self.shared.__value())
+        __channel_list_recv[T](io, true, self.shared.__value())
     }
 
     pub fn try_recv(self) -> Result[T, TryRecvError] {
@@ -675,7 +733,7 @@ impl[T] Receiver[T] {
                 }
             }
             ChannelTry.Blocked => Err(TryRecvError.Empty),
-            ChannelTry.Closed => Err(TryRecvError.Disconnected),
+            _ => Err(TryRecvError.Disconnected),
         }
     }
 }

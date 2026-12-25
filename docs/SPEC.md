@@ -17,7 +17,7 @@ The syntax follows no existing language. It is held to four tests:
 - **Comments:** `//` to end of line; `///` is a doc comment. There are no block comments, which keeps the lexer trivially LL(1).
 - **No semicolons.** A newline ends a statement when the last token on the line can end an expression: an identifier, a literal, `)`, `]`, `}`, `?`, or one of `return`, `break`, `continue`. Newlines are ignored inside `( )` and `[ ]`. A line starting with `.` continues the previous line (so method chains can be split across lines). A line cannot continue the previous expression by starting with a binary operator; put the operator at the end of the line instead (Go-style).
 - An opening `{` must be on the same line as the construct it belongs to (`fn`, `if`, `for`, `match`, `type`, ...); on a later line it is an error (`E0002`), which `ksc fix` corrects. A `{` that starts a block of its own, as after `=>`, `=` or at the start of a statement, opens nothing else and may be on any line.
-- **Keywords** (minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer ensures self Self true false`. No declaration can have one of these names (`E0002`); after a `.` they are names, as in `mask.select(a, b)`. `select`, `cancel_shield`, `timeout` and `ensures` have no use yet. Nor do `async await as const static where yield try mod dyn macro`, which are kept for later and cannot be declared either. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
+- **Keywords** (minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer ensures self Self true false`. No declaration can have one of these names (`E0002`); after a `.` they are names, as in `mask.select(a, b)`. `select`, `timeout` and `ensures` have no use yet. Nor do `async await as const static where yield try mod dyn macro`, which are kept for later and cannot be declared either. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
 - **Reserved type names.** A program cannot declare a type, enum, trait, associated type, function, comptime constant or type parameter with the name of a built-in type (`i64`, `Str`, `Slice`, `Array`, `Simd`, `Ptr`, ...) or `Self` (`E0007`), nor with `f16`, `bf16`, `f128`, `i256` or `u256`, which are kept for later. `Some`, `None`, `Ok` and `Err` always mean the variants of std: no item, parameter or variable can have these names, only a variant of an enum. Std types that are not built in, such as `List`, can be shadowed.
 - **Names of the program come first.** In code of a program, a name means the program's own declaration if there is one, and only then the one of std. This holds for types, traits and functions, and for methods: first the program's own methods of the type, then the methods of the program's own traits, then std's. Code of std sees only std's names. So std can get new items, methods and default methods, and no program changes or breaks. `.copy()` and `.drop()` belong to the language and mean `Copyable` and `Drop`; no other method with `self` can have these names (`E0007`). Two traits of the program with the same method on one type are still ambiguous.
 - **In a generic body the bounds decide.** With `T: Q`, `t.go()` is the `go` of `Q`, also if the type in use has a method, a field or another trait with a `go` of its own. Two bounds with the same method are ambiguous (`E0006`).
@@ -271,7 +271,7 @@ The default is value semantics. There is no GC and no default reference counting
 - Recoverable errors use `Result[T, E]` and `?`. There are no exceptions.
 - Panics abort. There is no unwinding and there are no destructors on panic paths. `assert(cond: bool)` aborts on `false`. `@test` functions take no parameters and return `()` and are executed by `ksc test`.
 - Out-of-memory aborts.
-- **`defer`:** `defer { ... }` or `defer stmt` runs in reverse order when the enclosing block exits — on normal exit, `?`, `return`, `break`, and task cancellation (§9). It does not run on panic (`panic = abort`). `?` and `return` are not allowed inside `defer`.
+- **`defer`:** `defer { ... }` or `defer stmt` runs in reverse order when the enclosing block exits — on normal exit, `?`, `return` and `break`. Canceling a task is no exit of its own: a wait returns an error (§9). A `defer` or `errdefer` that uses an `Io` runs in a `cancel_shield`, so its waits work in a canceled task too. It does not run on panic (`panic = abort`). `?` and `return` are not allowed inside `defer`.
 - **`errdefer`:** `errdefer { ... }` runs only when the enclosing block exits with `Err` (Zig-style).
 
 ## 9. Async
@@ -279,10 +279,10 @@ The default is value semantics. There is no GC and no default reference counting
 I/O is passed in as a parameter, and tasks compile to fixed-size state machines. This avoids function coloring without heap allocation.
 
 1. **No function coloring (suspend-marker rule).** There is no `async fn` or `async` keyword. Only functions that take `io: Io` (directly or through a generic `Io` parameter) may suspend; the compiler uses that parameter as the suspend marker. The same code runs synchronously (`BlockingIo`) or on an event loop (`IocpIo`, and later `UringIo`/`EpollIo`/`KqueueIo`). This is the approach Zig adopted in 2025.
-2. **Starting tasks.** Inside a `task_group`, `g.start(f, args)` means "may run concurrently" and `g.start_concurrent(f, args)` means "must run concurrently". All tasks are awaited at block end. Stage 1 checks whether choosing the wrong one can be caught at compile time.
+2. **Starting tasks.** Inside a `task_group`, `g.start(f)` means that `f` may run at the same time as the rest. All tasks are awaited at block end. With `BlockingIo` a program may only rely on what also works if each task runs where it is waited for, or at the end of its group.
 3. **State machines.** Each task becomes a frame whose size is fixed at compile time. The frame is placed inside the `task_group`'s scope and never moves, so there is no heap allocation per task and no need for Rust's `Pin`.
 4. **Borrowing.** Tasks cannot leave their scope, so they borrow outer variables directly. Unlike Rust, there is no `'static` requirement and so no forced `Arc`. Exclusivity still holds: two tasks cannot mutate the same value at the same time.
-5. **Cancellation.** A task is canceled only at an await point. When it is canceled, `defer` blocks and destructors always run, and I/O is allowed during cleanup.
+5. **Cancellation.** To cancel a task is to ask it to stop; nothing ends it from outside. Its waits return the error `Canceled`, and `?` carries that out like any other error, so `defer` blocks and destructors run as always. See §9.3.
 6. **Recursion.** A recursive async call is a compile error, because its frame size cannot be fixed. Use an explicit `Box` if needed.
 7. **Rejected approaches.** Go-style per-task stacks (hidden allocation), and effect handlers (stack-switching cost, still research). References: [Zig's new async plan (LWN)](https://lwn.net/Articles/1046084/), [Rust 2026 async roadmap](https://goals.rust-lang.org/2026/roadmap-just-add-async.html).
 
@@ -294,16 +294,16 @@ These follow the naming rules (§5): a noun is O(1), and a verb does work. Every
 |---|---|---|
 | Interface | `Io` | Trait responsible for I/O and running tasks. Functions that do I/O take `io: Io`, which is short for `[I: Io](io: I)`; `Io` is the only trait that can be written as a parameter type. `BlockingIo.new()` is allowed only in `main` and `@test` functions, and closures in them (`E0042`). |
 | Task group | `task_group g { }` | Waits for all tasks at block end |
-| Starting | `g.start(f, args)`, `g.start_concurrent(f, args)` | May run concurrently / must run concurrently. Both return `Task[T]`. |
-| Task | `Task[T]`: `t.wait()`, `t.cancel()`, `t.is_done()` | Wait for the result, request cancellation, check whether done (O(1)) |
-| Group operations | `g.wait_next()`, `g.wait_all()`, `g.cancel_all()` | First task to finish, wait for all, cancel all |
-| Cancellation | `io.check_canceled()`, error `Canceled`, `cancel_shield { }` | Check for cancellation, the cancellation error, protect cleanup code from cancellation |
-| Time | `io.sleep(d)`, `io.now()`, `timeout(d) { }`, types `Duration`, `Instant`, error `TimedOut` | `now` is a system call, but it is short, so it is allowed as a noun (exception) |
-| Files | `File`, `Dir`: `f.read(&buf)`, `f.read_at(&buf, pos)`, `f.write(bytes)`, `f.write_all(bytes)`, `f.write_at(bytes, pos)`, `f.stat()` | Size is `f.stat().size`, not `f.size()`, so a system call never hides behind a noun |
-| Network | `TcpListener`, `TcpStream`, `UdpSocket`, `SocketAddr`: `l.accept()`, `s.connect(addr)`, `s.read(&buf)`, `s.write(bytes)` | The same verbs as files |
-| Communication | `channel[T](cap) -> (Sender[T], Receiver[T])`: `send(move v)`, `recv()`, `try_recv()`, `close()`, `clone()` (implemented for OS threads; `select { }` planned for Stage 4.4) | Bounded (`cap > 0`) / unbounded (`cap == 0`) MPMC channels passing moved values |
-| Synchronization | `Mutex[T]`, `RwLock[T]`, `Condvar`, `Atomic*` (`Ordering`) | Current implementations block the OS thread; resolving async task suspension vs. OS-thread blocking is a Stage 4.4 prerequisite (`docs/ROADMAP.md`) |
-| Errors | `IoError` enum | `Failed` (current `BlockingIo`), with `NotFound`, `PermissionDenied`, `WouldBlock`, `Canceled`, `TimedOut`, ... planned for Stage 4.3–4.4 |
+| Starting | `g.start(f)` | May run concurrently. Returns a `Task[T]`, or `()` if `f` returns nothing. |
+| Task | `Task[T]`: `t.wait(io)`, `t.cancel()`, `t.is_done()` | Wait for the result, ask it to stop, check whether it is done |
+| Group operations | `g.cancel_all()`; planned: `g.wait_next(io)`, `g.wait_all(io)` | Ask all to stop; the first task that finishes, wait for all |
+| Cancellation | `io.check_canceled()`, error `Canceled`, `cancel_shield { }` | Error if the task is canceled, the error of the waits, a block whose waits go on (§9.3) |
+| Time | `io.sleep(d)`, `io.now()`, planned: `timeout(d) { }`, types `Duration`, `Instant`, error `TimedOut` | `now` is a system call, but it is short, so it is allowed as a noun (exception) |
+| Files | Planned: `File`, `Dir`: `f.read(&buf)`, `f.read_at(&buf, pos)`, `f.write(bytes)`, `f.write_all(bytes)`, `f.write_at(bytes, pos)`, `f.stat()` | Size is `f.stat().size`, not `f.size()`, so a system call never hides behind a noun |
+| Network | `TcpListener`, `TcpStream`, `SocketAddr`: `io.tcp_listen(addr, backlog)`, `io.tcp_accept(l)`, `io.tcp_connect(addr)`, `io.tcp_read(s, buf)`, `io.tcp_write(s, data)`, `io.tcp_close(move s)`; planned: `UdpSocket` | |
+| Communication | `channel[T](cap) -> (Sender[T], Receiver[T])`: `send(move v)`, `recv()`, `send_on(io, move v)`, `recv_on(io)`, `try_recv()`, `close()`, `clone()`; planned: `select { }` | Bounded (`cap > 0`) / unbounded (`cap == 0`) MPMC channels passing moved values |
+| Synchronization | `Mutex[T]`, `RwLock[T]`, `Condvar`, `Atomic*` (`Ordering`) | Locks block the thread; `cv.wait_on(io, &guard)` waits with an `Io` |
+| Errors | `IoError` enum | `NotFound`, `PermissionDenied`, `Failed`, `AddrInUse`, `ConnectionRefused`, `ConnectionReset`, `TimedOut`, `Unsupported`, `InvalidUtf8`, `Canceled`. A later std can have more |
 
 ### 9.2 Backends
 
@@ -311,7 +311,7 @@ Each platform has its own `Io` implementation, and `default_io()` picks the fast
 
 | Type | Platform | Mechanism | Stage |
 |---|---|---|---|
-| `BlockingIo` | all | Plain blocking calls. `start` runs inline, `start_concurrent` uses a thread pool. Benchmark baseline. | 1 |
+| `BlockingIo` | all | Plain blocking calls; tasks run on the threads of `par for`, or where they are waited for. Benchmark baseline. | 1 |
 | `IocpIo` | Windows | Completion notification, for files and sockets (first evented backend, chosen first for the Windows dev laptop). Metadata operations such as rename and delete have no async form and go to a thread pool. | 4.4 |
 | `UringIo` | Linux | io_uring. Batches system calls to reduce their number. | TBD (no stage yet) |
 | `EpollIo` | Linux | Fallback where io_uring is disabled (some containers) | TBD (no stage yet) |
@@ -320,6 +320,21 @@ Each platform has its own `Io` implementation, and `default_io()` picks the fast
 *(Note: `WasiIo` and embedded custom `Io` were dropped when WASM/embedded were removed from scope in `docs/DECISIONS.md`.)*
 
 Candidates: Windows IoRing is mostly for file reads and writes, so it is added only if a benchmark shows it beats IOCP. The network-only RIO has the same condition.
+
+### 9.3 Canceling
+
+1. **What is asked.** `t.cancel()` cancels one task, `g.cancel_all()` all tasks of a group and those that start in it later. Both also reach every task below, take no `Io`, and wait for nothing: the end of the group still waits. `cancel_all` does not cancel the body of the group, which is no task of it. A task that is done, or canceled already, does not change.
+2. **What a wait does.** In a canceled task a wait with an `Io` that has not begun does nothing and returns `Canceled`. One that has begun ends early with `Canceled`, or with its result if that is there by then: never both, and nothing is lost. This holds for every wait until the task ends, so an ignored `Canceled` comes back at the next wait.
+3. **Which waits.** `io.sleep` and the network calls return `Err(IoError.Canceled)`, `cv.wait_on` too, and then the lock is held again. `recv_on` returns `RecvError.Canceled` and takes no value. `send_on` returns `SendError.Canceled` and drops the value, as it does if the channel is closed. A stream whose read or write was canceled can only be closed safely, as after a timeout. Whatever takes no `Io` (`recv`, `send`, `wait`, `join`, locks) is not canceled, nor are threads and the body of a `par for`, nor is what does not wait: `now`, output, files, `tcp_listen`, `tcp_close`, a `send_on` without a limit.
+4. **Waiting for a task** cannot be canceled, because the task borrows from the function that waits: `t.wait(io)` and the end of a group always wait to the end, and `t.wait` returns what the task returned. A canceled task that waits for another cancels that one, so this is short. `join_on` waits for a thread, which cannot be canceled.
+5. **Failures.** What a task returns is a value, also an error, and stops nothing by itself. But if an error leaves the block of a group (`?`, or `return Err(..)`: exactly when an `errdefer` in the block would run), the other tasks are canceled before the group waits for them. Every other way out only waits, also if the value of the block is an `Err`.
+6. **Cleanup.** The waits in `cancel_shield { }` behave as if the task were not canceled, also in the tasks that start inside. It is an expression with the value of its block, and ends on every way out. A `defer` or `errdefer` that uses an `Io` is in a shield by itself, as `?` is not allowed there and a wait that fails would go unnoticed.
+7. **Long work** without a wait looks for itself: `io.check_canceled()?`.
+8. **An `Io` of a program.** A method that waits starts with `self.check_canceled()?`. It may end early with `Canceled`, but only when nothing uses its arguments any more, and returns the result if it has it. A method that hands its wait to another `Io` needs nothing.
+9. **`BlockingIo`** cannot interrupt a network call that has begun; the cancel counts at the next wait. It ends sleeps and waits for channels, condvars and tasks early.
+10. **Cost.** A program without `cancel`, `cancel_all` and a group that an error can leave has no code for any of this: that is known when it is built.
+
+`timeout(d) { }` and `select { }` need no change to these rules: a timeout is a cancel by a timer for one block, at whose end `Canceled` becomes `TimedOut`, and `select` waits in several places and takes itself out of the others, as a canceled wait does.
 
 ## 10. Strings
 
@@ -423,5 +438,6 @@ The three items originally left open are all decided. Only benchmark-gated candi
 - **MPMC Channels:** `channel[T](cap: usize) -> (Sender[T], Receiver[T])`. `cap > 0` creates a bounded channel with backpressure: a lock-free ring of stamped slots, where a thread that finds it full or empty retries briefly and then sleeps on a futex. `cap == 0` creates an unbounded channel: a lock-free list of blocks of 31 values, whose `send` never waits for a receiver.
   - `Sender[T]` (`Sendable + Sync` iff `T: Sendable`): `clone() -> Sender[T]`, `send(move val: T) -> Result[(), SendError]`, `close(inout self)`. Dropping the last active `Sender` automatically closes the channel and wakes waiting receivers.
   - `Receiver[T]` (`Sendable + Sync` iff `T: Sendable`): `clone() -> Receiver[T]`, `recv() -> Result[T, RecvError]`, `try_recv() -> Result[T, TryRecvError]`. Dropping the last active `Receiver` closes the channel and wakes blocked senders.
-  - Error enums: `SendError.Disconnected`, `RecvError.Disconnected`, `TryRecvError.Empty`, `TryRecvError.Disconnected`.
+  - `send_on(io, move val)` and `recv_on(io)` wait with an `Io`, and only these can be canceled (§9).
+  - Error enums: `SendError.Disconnected`, `SendError.Canceled`, `RecvError.Disconnected`, `RecvError.Canceled`, `TryRecvError.Empty`, `TryRecvError.Disconnected`.
 

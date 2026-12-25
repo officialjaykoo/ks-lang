@@ -146,7 +146,7 @@ pub fn place_may_exit(p: &HirPlace) -> bool {
     }
 }
 
-fn block_may_exit(b: &HirBlock) -> bool {
+pub(crate) fn block_may_exit(b: &HirBlock) -> bool {
     b.stmts.iter().any(stmt_may_exit) || b.tail.as_deref().is_some_and(may_exit)
 }
 

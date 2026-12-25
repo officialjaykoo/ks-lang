@@ -35,14 +35,10 @@ impl Io for IocpIo {
     fn read_all_bytes(self) -> Result[Bytes, IoError] { BlockingIo.new().read_all_bytes() }
     fn args(self) -> List[String] { __collect_args() }
 
-    fn sleep(self, time: Duration) {
-        let now = __clock()
-        let nanos = time.nanos.to_usize()
-        __task_sleep(if nanos > !0usize - now { !0usize } else { now + nanos })
-    }
+    fn sleep(self, time: Duration) -> Result[(), IoError] { __task_sleep(__clock_after(time)) }
     fn now(self) -> Instant { Instant(nanos: __clock().to_u64()) }
-    fn __wait_on(self, at: usize, seen: u32) { __lot_wait(at, seen) }
-    fn __wait_task(self, cell: usize) { __cell_wait(self, cell) }
+    fn __wait_on(self, at: usize, seen: u32, may_stop: bool) -> bool { __lot_wait(at, seen, may_stop) }
+    fn __wait_task(self, cell: usize) { __cell_wait_task(self, cell) }
     fn __patience(self) -> u32 { 2u32 }
 
     fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { __iocp_listen(addr, backlog) }

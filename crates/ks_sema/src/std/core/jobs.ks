@@ -171,6 +171,12 @@ fn __job_find(s: usize, w: usize, within: usize) -> __Job {
 }
 
 fn __job_run(s: usize, w: usize, job: __Job) {
+    if __cancels() && job.kind != 3usize && __task_here() != 0usize {
+        let t = __task_away()
+        __job_run(s, w, job)
+        __task_back(t)
+        return
+    }
     let outer = __word(w + 2688usize)
     __set_word(w + 2688usize, job.scope)
     // The loop or group of the job is open, so what the job opens needs not be counted for the others.
@@ -236,6 +242,12 @@ fn __scope_close(s: usize, w: usize) {
 @noinline
 fn __par_for(start: usize, end: usize, grain: usize, code: usize, env: usize) {
     if start == end {
+        return
+    }
+    if __cancels() && __task_here() != 0usize {
+        let t = __task_away()
+        __par_for(start, end, grain, code, env)
+        __task_back(t)
         return
     }
     let s = __sched_state()
@@ -319,6 +331,12 @@ fn __par_reduce(
     start: usize, end: usize, grain: usize, code: usize, join: usize, env: usize, out: usize, size: usize, align: usize,
 ) {
     if start == end {
+        return
+    }
+    if __cancels() && __task_here() != 0usize {
+        let t = __task_away()
+        __par_reduce(start, end, grain, code, join, env, out, size, align)
+        __task_back(t)
         return
     }
     let s = __sched_state()
@@ -425,7 +443,7 @@ fn __fold_run(s: usize, w: usize, at: usize) {
 // 24  where tasks go: 0 to the list at 0, 1 to the deques, 2 (a single thread) to the list at 32
 // 28  1 if this thread is a worker only for the group
 // 32  tasks of the thread of the group, the last one first     40  the worker that this thread is, or 0
-// 48  the scope
+// 48  the scope      64  see `std/core/cancel.ks`
 
 @noinline
 fn __jobs_new() -> usize {
@@ -452,6 +470,9 @@ fn __jobs_new() -> usize {
     if w != 0usize && n > 1usize {
         __scope_new(w, g + 48usize)
         __jobs_open(s, w)
+    }
+    if __cancels() {
+        __group_open(g)
     }
     g
 }
@@ -514,7 +535,7 @@ fn __group_job_run(s: usize, w: usize, t: usize) {
     let g = __word(t + 24usize)
     let cell = __word(t + 56usize)
     if cell == 0usize || __cell_claim(cell, 2u32) {
-        let _ = __task_run(__word(t + 16usize), t + 64usize, t)
+        __job_task_run(t)
         __block_give(s, w, __word(t + 40usize), t)
     } else {
         __cell_leave(cell)
@@ -549,6 +570,16 @@ fn __group_run_later(s: usize, w: usize, g: usize) {
     }
 }
 
+/// `__group_run_later`, if there are such tasks.
+fn __group_hand_out(s: usize, w: usize, g: usize) -> bool {
+    // Only the thread of the group may look at its own list.
+    let any = (w != 0usize && w == __word(g + 40usize) && __word(g + 32usize) != 0usize) || __atomic_load[usize](g, 0i32) != 0usize
+    if any {
+        __group_run_later(s, w, g)
+    }
+    any
+}
+
 /// Helps with the tasks of a group until a result is in `cell`, or if that is 0, until all are done.
 fn __jobs_run(s: usize, w: usize, g: usize, cell: usize) {
     let scope = __group_scope(g)
@@ -561,9 +592,7 @@ fn __jobs_run(s: usize, w: usize, g: usize, cell: usize) {
         } else if __atomic_load[u32](g + 8usize, 1i32).wrapping_add(__atomic_load[u32](g + 12usize, 0i32)) == 0u32 {
             return
         }
-        // Only the thread of the group may look at its own list.
-        if (w != 0usize && w == __word(g + 40usize) && __word(g + 32usize) != 0usize) || __atomic_load[usize](g, 0i32) != 0usize {
-            __group_run_later(s, w, g)
+        if __group_hand_out(s, w, g) {
             step = 0u32
             continue
         }
@@ -586,6 +615,9 @@ fn __jobs_wait(g: usize) {
     let s = __sched_state()
     let w = __word(g + 40usize)
     __jobs_run(s, w, g, 0usize)
+    if __cancels() {
+        __group_close(g)
+    }
     if __group_scope(g) != 0usize {
         __jobs_close(s, w)
     }

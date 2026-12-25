@@ -51,7 +51,7 @@ fn meet[I: Io + Sync](io: I) -> i64 {
             g.start(fn[move me]() {
                 for round in 0..40 {
                     var guard = turn.lock()
-                    while guard.value() % 5 != me { cv.wait_on(io, &guard) }
+                    while guard.value() % 5 != me { let _ = cv.wait_on(io, &guard) }
                     guard.value_mut() += 1
                     cv.notify_all()
                 }

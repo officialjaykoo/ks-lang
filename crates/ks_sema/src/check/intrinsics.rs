@@ -115,6 +115,8 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__atomic_cmpxchg"
             | "__task_park"
             | "__task_current"
+            | "__cancels"
+            | "__uses_cancel"
             | "__task_run"
             | "__sched_state"
             | "__thread_blocks"
@@ -827,6 +829,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (HirCallee::Builtin(Builtin::TaskPark), vec![], Ty::Unit)
             }
             "__task_current" => (HirCallee::Builtin(Builtin::TaskCurrent), vec![], Ty::Usize),
+            "__cancels" => (HirCallee::Builtin(Builtin::Cancels), vec![], Ty::Bool),
+            "__uses_cancel" => {
+                self.mono.cancels = true;
+                (HirCallee::Builtin(Builtin::ColdPath), vec![], Ty::Unit)
+            }
             "__task_run" => (
                 HirCallee::Builtin(Builtin::TaskRun),
                 vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],

@@ -1,6 +1,7 @@
 mod addresses;
 mod arg_names;
 mod bound_calls;
+mod cancel;
 mod closures;
 mod comptime_eval;
 mod copies;
@@ -517,6 +518,7 @@ fn check_program(
         enum_drops,
         job_fns: mono.job_fns,
         cell_fns: mono.cell_fns,
+        cancels: mono.cancels,
         reference_checks,
         multiversion_fns: mono.multiversion_fns,
         len_fns: mono.len_fns,

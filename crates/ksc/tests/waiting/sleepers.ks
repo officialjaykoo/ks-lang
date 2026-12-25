@@ -9,7 +9,7 @@ fn main() {
         task_group g {
             for i in 0..100 {
                 g.start(fn[move i]() { 
-                   io.sleep(Duration.from_nanos(5u64))
+                   let _ = io.sleep(Duration.from_nanos(5u64))
                    let _ = done.fetch_add(i, Ordering.Relaxed) })
             }
         }
@@ -19,7 +19,7 @@ fn main() {
         task_group g {
             for i in 0..100 {
                 g.start(fn[move i]() { 
-                   io.sleep(Duration.from_millis(2u64))
+                   let _ = io.sleep(Duration.from_millis(2u64))
                    let _ = done.fetch_add(i, Ordering.Relaxed) })
             }
         }

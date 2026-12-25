@@ -430,6 +430,7 @@ pub enum ExprKind {
     VectorFor(variable: String, start: Box[Expr], end: Box[Expr], width: Option[usize], body: Block),
     TaskGroup(name: String, body: Block),
     Region(name: String, body: Block),
+    CancelShield(Block),
     Return(Option[Box[Expr]]),
     Break,
     Continue,

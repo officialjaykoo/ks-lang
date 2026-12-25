@@ -46,11 +46,11 @@ fn client[I: Io, B: Io](io: I, b: B, addr: SocketAddr, what: i64) -> Result[(), 
 fn server[I: Io](io: I, l: TcpListener, what: i64) -> Result[(), IoError] {
     let s = io.tcp_accept(l)?
     if what == 2 {
-        io.sleep(Duration.from_millis(200u64))
+        let _ = io.sleep(Duration.from_millis(200u64))
         let byte = List[u8].filled(1usize, 7u8)
         let _ = io.tcp_write(s, byte.as_slice())?
     }
-    io.sleep(Duration.from_millis(1200u64))
+    let _ = io.sleep(Duration.from_millis(1200u64))
     Ok(())
 }
 fn test[I: Io + Sync, B: Io + Sync](io: I, b: B, what: i64) -> Result[(), IoError] {

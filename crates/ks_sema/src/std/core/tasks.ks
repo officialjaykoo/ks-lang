@@ -15,7 +15,7 @@
 
 // A block, at these offsets. What the task captured, and its frame, start at 64.
 //  0  the next block in a queue or free list
-//  8  state: see below
+//  8  state: see below      12  its flags (`std/core/cancel.ks`, which also has more at the end of the block)
 // 16  the code for `__task_run`
 // 24  the group, or 0 for a frame that a thread blocks on
 // 32  the address that `__task_run` gets
@@ -42,6 +42,7 @@
 // 496  1 as soon as a stream has a limit for how long it waits (std/net/net_windows.ks); 504 and 512 are calls of std/io/iocp_windows.ks
 // 520  what `par_set_threads` set             528  what the system or `KS_THREADS` says
 // 536  what alarms need of the system, or 1 if it has none (__port_alarm); 544 and 552 belong to it
+// 560  the slot for the task in the storage of a thread, plus 1, if the program cancels tasks
 // 576  how many workers have an open loop or group of jobs            640  how many workers have no work
 // 704  how many places for workers are in use
 // 1024 the address of the worker at each of 128 places               2048  1 for each that a thread is
@@ -113,6 +114,9 @@ fn __sched_start(s: usize) {
     __set_word(s + 24usize, __port_new())
     __set_word(s + 32usize, __sched_seed())
     __set_word(s + 40usize, __slot_new())
+    if __cancels() {
+        __atomic_store[usize](s + 560usize, __slot_new() + 1usize, 2i32)
+    }
     __atomic_store[usize](s + 480usize, !0usize, 0i32)
     __atomic_store[usize](s + 488usize, !0usize, 0i32)
     __atomic_store[usize](s + 704usize, 1usize, 0i32)
@@ -310,7 +314,7 @@ fn __block_take_far(s: usize, w: usize, class: usize) -> usize {
         }
         __spin_unlock(s + 256usize)
     }
-    let bytes = if class == 17usize { 64usize } else { 128usize << class.wrapping_to_u32() }
+    let bytes = if class == 17usize { if __cancels() { 128usize } else { 64usize } } else { 128usize << class.wrapping_to_u32() }
     let at = __lines_alloc(bytes)
     __mem_zero[u8](at, 64usize)
     at
@@ -570,7 +574,7 @@ fn __sched_look(s: usize) {
 fn __worker_run(s: usize, w: usize, t: usize) {
     let state = t + 8usize
     let _ = __atomic_swap[u32](state, 2u32, 4i32)
-    if __task_run(__word(t + 16usize), __word(t + 32usize), t) {
+    if __task_run_as(__word(t + 16usize), __word(t + 32usize), t) {
         __task_end(s, w, t)
         return
     }
@@ -593,6 +597,9 @@ fn __task_end(s: usize, w: usize, t: usize) {
             __port_poke(__word(s + 24usize), 3usize, t)
         }
         return
+    }
+    if __cancels() {
+        __task_unlink(t)
     }
     __block_give(s, w, __word(t + 40usize), t)
     __group_leave(group - 1usize)
@@ -817,6 +824,9 @@ fn __group_new() -> usize {
     let g = __block_take(s, __worker(s), 17usize)
     __atomic_store[usize](g + 16usize, 0usize, 0i32)
     __atomic_store[u32](g + 8usize, 1u32, 0i32)
+    if __cancels() {
+        __group_open(g)
+    }
     g + 1usize
 }
 
@@ -835,6 +845,9 @@ fn __group_wait(group: usize) {
             __task_park()
         }
     }
+    if __cancels() {
+        __group_close(g)
+    }
     let s = __sched_state()
     __block_give(s, __worker(s), 17usize, g)
 }
@@ -842,7 +855,7 @@ fn __group_wait(group: usize) {
 /// Memory for a task of `size` bytes, which `code` runs.
 fn __task_new(group: usize, size: usize, code: usize) -> usize {
     let s = __sched_state()
-    let class = __block_class(size)
+    let class = __block_class(if __cancels() { size + 32usize } else { size })
     let w = __worker(s)
     let t = __block_take(s, w, class)
     __set_word(t + 16usize, code)
@@ -863,6 +876,13 @@ fn __task_new(group: usize, size: usize, code: usize) -> usize {
 fn __task_start(memory: usize) {
     let t = memory - 64usize
     let group = __word(t + 24usize)
+    if __cancels() {
+        let cell = __word(t + 56usize)
+        if cell != 0usize {
+            __set_word(cell + 32usize, t)
+        }
+        __task_link(t)
+    }
     if group & 1usize == 0usize {
         let cell = __word(t + 56usize)
         if cell != 0usize {
@@ -894,8 +914,11 @@ fn __block_on(code: usize, frame: usize) {
     __set_word(t + 40usize, 0usize)
     __atomic_store[u32](t + 48usize, 0u32, 0i32)
     __atomic_store[u32](t + 52usize, 0u32, 0i32)
+    if __cancels() {
+        __atomic_store[u32](t + 12usize, 0u32, 0i32)
+    }
     let _ = __atomic_swap[u32](t + 8usize, 2u32, 4i32)
-    if __task_run(code, frame, t) {
+    if __task_run_as(code, frame, t) {
         let _ = __atomic_swap[u32](t + 8usize, 4u32, 4i32)
     } else {
         if !__atomic_cmpxchg[u32](t + 8usize, 2u32, 0u32, 4i32, 0i32).0 {

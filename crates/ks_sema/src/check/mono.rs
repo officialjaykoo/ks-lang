@@ -189,6 +189,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) job_fns_found: bool,
     /// See `HirModule::cell_fns`.
     pub(super) cell_fns: Option<CellFns>,
+    /// See `HirModule::cancels`.
+    pub(super) cancels: bool,
     /// See `HirModule::checked`.
     pub(super) checked: HashSet<(Option<usize>, Span)>,
     /// The arguments with `checked` in front: the callee, which parameter, the module, the mark.
@@ -357,6 +359,7 @@ impl<'a> MonoContext<'a> {
             noinline_fns: HashSet::new(),
             region_fns: None,
             task_fns: None,
+            cancels: false,
             task_fns_found: false,
             job_fns: None,
             job_fns_found: false,

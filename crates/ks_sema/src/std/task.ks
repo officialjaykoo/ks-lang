@@ -2,6 +2,15 @@
     ptr: *u8,
 }
 
+impl TaskGroup {
+    /// Asks all tasks of the group to stop, also those that start from now on, and all tasks below them: their
+    /// waits with an `Io` return `Canceled`. This does not wait for them; the end of the group does.
+    pub fn cancel_all(self) {
+        __uses_cancel()
+        __group_cancel(self.ptr.addr() & !1usize)
+    }
+}
+
 impl Drop for TaskGroup {
     fn drop(inout self) {
         if !self.ptr.is_null() {
@@ -18,7 +27,15 @@ impl Drop for TaskGroup {
 }
 
 impl[T] Task[T] {
-    /// Waits until the task is done, and takes its result.
+    /// Asks the task to stop, and all tasks below it: their waits with an `Io` return `Canceled`. This does not
+    /// wait for it, and `wait` still returns whatever the task makes of that.
+    pub fn cancel(self) {
+        __uses_cancel()
+        __cell_cancel(self.at.addr() - 64usize)
+    }
+
+    /// Waits until the task is done, and takes its result. This cannot be canceled, but a canceled task
+    /// cancels the one it waits for.
     pub fn wait(move self, io: Io) -> T {
         let at = self.at
         __mem_forget[Task[T]](move self)

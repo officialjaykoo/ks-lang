@@ -267,8 +267,16 @@ impl Hash for bool {
     Unsupported,
     // The text is not UTF-8. `read_file_bytes` reads it as it is.
     InvalidUtf8,
+    // The task that waited was canceled. What it waited for has not happened.
+    Canceled,
 }
 
+/// What a program does with the world around it, and how it waits. A program may have an `Io` of its own.
+///
+/// What a method that waits must do for a task that is canceled: a wait that has not begun returns
+/// `Err(Canceled)`, as `self.check_canceled()?` at its start does. One that has begun may end early with
+/// that error, but not before nothing uses its arguments any more. If it has its result by then, it returns
+/// the result. A method that leaves its waits to another `Io` needs none of this.
 pub trait Io {
     fn print(self, s: Str)
     fn println(self, s: Str)
@@ -296,13 +304,19 @@ pub trait Io {
     fn write_bytes(self, data: Slice[u8])
     fn args(self) -> List[String]
 
-    /// Waits for at least `time`.
-    fn sleep(self, time: Duration)
+    /// Waits for at least `time`. The only error is `Canceled`.
+    fn sleep(self, time: Duration) -> Result[(), IoError]
+    /// `Err(Canceled)` if the task that calls this is canceled, and not in a `cancel_shield`. For long
+    /// work without a wait.
+    fn check_canceled(self) -> Result[(), IoError] {
+        if __canceled_here() { Err(IoError.Canceled) } else { Ok(()) }
+    }
     // For the waits in std: until the `u32` at `at` may be something else than `seen`, until a task is done
-    // (`std/core/cells.ks`), and how long to look before a wait is worth it.
-    fn __wait_on(self, at: usize, seen: u32) {
+    // (`std/core/cells.ks`), and how long to look before a wait is worth it. With `may_stop` the first is false
+    // if the task was canceled, and the word only counts changes: whoever cancels adds to it.
+    fn __wait_on(self, at: usize, seen: u32, may_stop: bool) -> bool {
         __thread_blocks()
-        __futex_wait(at, seen)
+        __thread_wait_on(at, seen, may_stop)
     }
     fn __wait_task(self, cell: usize) { __cell_help(cell) }
     fn __patience(self) -> u32 { 10u32 }
@@ -324,7 +338,7 @@ pub trait Io {
     /// With `on`, small writes go out at once instead of waiting for the last one to arrive.
     fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError]
     /// A `tcp_read` that has waited for `millis` fails with `TimedOut`. 0, as at the start: no limit.
-    /// After a timeout the only safe thing to do with a stream is to close it.
+    /// After a timeout, or if the task was canceled, the only safe thing to do with a stream is to close it.
     fn tcp_set_read_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError]
     /// The same for a `tcp_write` that waits because the other side does not read.
     fn tcp_set_write_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError]
@@ -474,7 +488,7 @@ impl Io for BlockingIo {
         Ok(Bytes(data: __io_read_file(path)?))
     }
 
-    fn sleep(self, time: Duration) { __thread_sleep(time.nanos) }
+    fn sleep(self, time: Duration) -> Result[(), IoError] { __thread_sleep_for(time) }
 
     fn now(self) -> Instant { Instant(nanos: __clock().to_u64()) }
 
@@ -482,13 +496,27 @@ impl Io for BlockingIo {
 
     fn tcp_local_addr(self, listener: TcpListener) -> Result[SocketAddr, IoError] { __net_local_addr(listener) }
 
-    fn tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError] { __net_accept(listener) }
+    // Nothing interrupts the next four once they have begun.
 
-    fn tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError] { __net_connect(addr) }
+    fn tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError] {
+        self.check_canceled()?
+        __net_accept(listener)
+    }
 
-    fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] { __net_read(stream, buf) }
+    fn tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError] {
+        self.check_canceled()?
+        __net_connect(addr)
+    }
 
-    fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] { __net_write(stream, data) }
+    fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
+        self.check_canceled()?
+        __net_read(stream, buf)
+    }
+
+    fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
+        self.check_canceled()?
+        __net_write(stream, data)
+    }
 
     fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError] { __net_set_nodelay(stream, on) }
 

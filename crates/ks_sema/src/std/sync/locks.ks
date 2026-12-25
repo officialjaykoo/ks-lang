@@ -211,14 +211,16 @@ impl Condvar {
     }
 
     /// `wait` with `io`: a task that waits with an `IocpIo` leaves its thread to the others. No other lock may
-    /// be held.
-    pub fn wait_on[T](self, io: Io, inout guard: MutexGuard[T]) {
+    /// be held. Only this one can be canceled, and then the lock is held again too.
+    pub fn wait_on[T](self, io: Io, inout guard: MutexGuard[T]) -> Result[(), IoError] {
+        io.check_canceled()?
         let p = self.seq.get().addr()
         let lk = guard.lock.addr()
         let observed = __atomic_load[u32](p, 4i32)
         __mutex_unlock(lk)
-        io.__wait_on(p, observed)
+        let is_woken = io.__wait_on(p, observed, true)
         __mutex_lock(lk)
+        if is_woken { Ok(()) } else { Err(IoError.Canceled) }
     }
 
     pub fn wait[T](self, inout guard: MutexGuard[T]) {

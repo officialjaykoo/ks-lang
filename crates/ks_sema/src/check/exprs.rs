@@ -314,6 +314,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 })
             }
+            ExprKind::CancelShield(b) => {
+                let hb = self.check_shielded(b, expected, span)?;
+                let ty = hb.ty.clone();
+                Ok(HirExpr { kind: HirExprKind::Block(hb), ty, span })
+            }
             ExprKind::Relaxed(b) => {
                 let prev = self.in_relaxed;
                 self.in_relaxed = true;

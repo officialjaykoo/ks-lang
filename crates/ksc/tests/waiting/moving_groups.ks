@@ -9,7 +9,7 @@ fn one(io: Io, sum: AtomicI64, id: i64) {
         task_group g {
             for i in 0..8 {
                 g.start(fn() { let _ = sum.fetch_add(1, Ordering.Relaxed) })
-                if i % 3 == id % 3 { io.sleep(Duration.from_micros(1u64)) }
+                if i % 3 == id % 3 { let _ = io.sleep(Duration.from_micros(1u64)) }
             }
             let last = g.start(fn[move id]() { id })
             assert(last.wait(io) == id)

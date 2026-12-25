@@ -57,7 +57,7 @@ use std.time.Duration
 fn nap_all[I: Io + Sync](io: I) {
     task_group g {
         for _ in 0..1000 {
-            g.start(fn() { io.sleep(Duration.from_millis(5u64)) })
+            g.start(fn() { let _ = io.sleep(Duration.from_millis(5u64)) })
         }
     }
 }
@@ -72,6 +72,40 @@ fn main() {
 
 The other waits have a method that takes the `io`: `recv_on(io)` and `send_on(io, v)` of [channels](channels.md), `wait_on(io, &guard)` of a [condvar](condvar.md) and `join_on(io)` of [threads](threads.md). Those without it block the thread, so a function that waits may not call them (E0060).
 
+## Canceling
+
+`t.cancel()` asks a task to stop, `g.cancel_all()` all tasks of a group. Then their waits with an `Io` return the error `Canceled`, also every later one, and `?` carries it out. The group still waits until they have ended. If an error leaves the block of a group (`?` or `return Err(..)`), that cancels its other tasks.
+
+```ks
+use std.time.Duration
+
+// Works until it is canceled.
+fn count(io: Io) -> i64 {
+    var n = 0
+    while io.sleep(Duration.from_millis(1u64)).is_ok() { n += 1 }
+    let saved = cancel_shield { io.sleep(Duration.from_millis(1u64)) }
+    assert(saved.is_ok())
+    n
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    task_group g {
+        let counter = g.start(fn() => count(io))
+        let work = g.start(fn() => io.sleep(Duration.from_millis(10u64)).is_ok())
+        assert(work.wait(io))
+        counter.cancel()
+        assert(counter.wait(io) >= 0)
+    }
+}
+```
+
+- Waits inside `cancel_shield { ... }` go on as if nothing were canceled. A `defer` or `errdefer` that uses an `Io` is shielded by itself.
+- Long work without a wait calls `io.check_canceled()?` now and then.
+- What takes no `io` is not canceled: `recv()`, `send(v)`, `join()`, locks. `t.wait(io)` waits to the end, but cancels the task it waits for if its own is canceled.
+- Only a task whose closure returns a value has a `Task`, so return one to cancel or wait for a single task.
+- After a canceled read or write, close the stream. `BlockingIo` cannot interrupt a network call that has begun.
+
 A function that waits cannot call itself (E0058), and the body of a `par for` cannot wait (E0059). Files, the console and the locks still block the thread, so no lock may be held during a wait (E0043).
 
-<!-- also: task, tasks, fork, async, await -->
+<!-- also: task, tasks, fork, async, await, cancel, canceled, cancel_shield -->

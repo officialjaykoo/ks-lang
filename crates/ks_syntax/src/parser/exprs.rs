@@ -318,6 +318,12 @@ impl Parser<'_> {
                     span,
                 })
             }
+            TokenKind::CancelShield => {
+                self.bump();
+                let b = self.parse_block()?;
+                let span = start.merge(b.span);
+                Ok(Expr { kind: ExprKind::CancelShield(b), span })
+            }
             TokenKind::Region => {
                 self.bump();
                 let (name, _) = self.expect_ident()?;

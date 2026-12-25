@@ -7,6 +7,7 @@ use ks_syntax::{
     AssignOp, BinOp, Block, Expr, ExprKind, ParamConv, ParIter, ParReduce, ParReduceOp, Span,
 };
 
+use crate::effects::block_may_exit;
 use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
@@ -106,7 +107,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }],
                 order: Vec::new(),
             },
-            ty: tg_ty,
+            ty: tg_ty.clone(),
             span,
         };
         let let_stmt = HirStmt::Let {
@@ -117,6 +118,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut hb = self.check_block(body, expected)?;
         self.scopes.pop();
         let ret_ty = hb.ty.clone();
+        // An error that leaves the group cancels its tasks, as with an `errdefer`: nobody gets their results.
+        if self.returns_result() && block_may_exit(&hb) {
+            let run = self.cancel_group(tg_local, tg_ty, span)?;
+            hb.stmts.insert(0, HirStmt::ErrDefer(run));
+        }
         hb.stmts.insert(0, let_stmt);
         Ok(HirExpr {
             kind: HirExprKind::Block(hb),

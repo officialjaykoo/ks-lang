@@ -1719,6 +1719,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Builtin::SpinHint
             | Builtin::TaskPark
             | Builtin::TaskCurrent
+            | Builtin::Cancels
             | Builtin::TaskRun
             | Builtin::SchedState
             | Builtin::ThreadBlocks
