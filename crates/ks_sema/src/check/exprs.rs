@@ -941,6 +941,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
+                self.mono.name_fn_item(fid, fn_mod, &fn_name);
                 return Ok(HirExpr {
                     kind: HirExprKind::FnItemLit(fid),
                     ty: Ty::FnItem(fid),

@@ -484,7 +484,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         let env_struct_id = self.mono.structs.len();
-        let env_name = format!("__ClosureEnv_{closure_id}");
+        let label = self.mono.label();
+        let env_name = format!("__ClosureEnv_{label}");
         self.mono.structs.push(HirStruct {
             name: env_name.clone(),
             shown: env_name.clone(),
@@ -501,7 +502,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .push((PRELUDE_MOD, env_name, Vec::new()));
 
         let call_fn_id = self.mono.fn_sigs.len();
-        let fn_name = format!("__closure_{closure_id}");
+        let fn_name = format!("__closure_{label}");
         let mut sig_params = Vec::with_capacity(param_tys.len() + 1);
         sig_params.push((ParamConv::Inout, Ty::Struct(env_struct_id)));
         for (p, pt) in params.iter().zip(param_tys.iter()) {
@@ -527,6 +528,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         });
         self.mono.closure_captures.push(captures_by_field(&capture_map));
         self.mono.closure_regions.push(Vec::new());
+        self.mono.closure_labels.push(label);
 
         // 5. Type-check the closure body in a child FnChecker.
         let mut child = FnChecker {

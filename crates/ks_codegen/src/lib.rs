@@ -20,9 +20,11 @@ use inkwell::{AddressSpace, IntPredicate, OptimizationLevel};
 use ks_mir::MirModule;
 
 mod call_trees;
+mod key;
 mod lower;
 mod parts;
 mod remarks;
+mod store;
 
 pub use remarks::{format_remarks_json, OptRemark, WhySlowMode};
 
@@ -272,6 +274,8 @@ pub struct CodegenTimings {
     pub wall: Duration,
     /// The modules that a large program is split into, and the threads that work on them.
     pub modules: usize,
+    /// Those of them whose objects are from an earlier build.
+    pub reused: usize,
     pub threads: usize,
     /// Top 10 functions by pre-optimization LLVM IR instruction count: `(llvm_name, inst_count)`.
     pub largest_fns: Vec<(String, usize)>,
@@ -352,7 +356,7 @@ pub fn emit_module(
     // These are options of all of LLVM, so they are set before there are threads.
     remarks::set_llvm_tuning_flags(plan.is_some());
     let mut out = match plan {
-        None => build.emit(None, obj_path)?,
+        None => build.emit(None, obj_path, None)?,
         Some(plan) => build.emit_parts(&plan, obj_path)?,
     };
     if let Some(t) = &mut out.timings {
@@ -372,9 +376,12 @@ impl Build<'_> {
         let next = AtomicUsize::new(0);
         let done: Mutex<Vec<Option<Result<SmokeOutput, CodegenError>>>> = Mutex::new((0..n).map(|_| None).collect());
         let threads = std::thread::available_parallelism().map_or(1, usize::from).min(n);
+        let store = store::Store::open().zip(store::compiler_id());
+        let (_, cpu, features) = target_machine_for(self.target_cpu)?;
+        let machine = (cpu, features);
         let work = || {
             while let Some(&p) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
-                let out = self.emit(Some((plan, p)), &objects[p]);
+                let out = self.reuse_or_emit(plan, p, &objects[p], &machine, store.as_ref());
                 if out.is_err() {
                     next.store(n, Ordering::Relaxed);
                 }
@@ -387,6 +394,9 @@ impl Build<'_> {
             }
             Ok(())
         })?;
+        if let Some((store, _)) = &store {
+            store.trim();
+        }
 
         let mut all = SmokeOutput { ir: String::new(), timings: None, remarks: Vec::new(), objects };
         let mut sum = CodegenTimings { modules: n, threads, ..CodegenTimings::default() };
@@ -398,6 +408,7 @@ impl Build<'_> {
             sum.ir_gen += t.ir_gen;
             sum.llvm_opt += t.llvm_opt;
             sum.obj_emit += t.obj_emit;
+            sum.reused += t.reused;
             sum.largest_fns.extend(t.largest_fns);
         }
         if self.collect_timings {
@@ -407,8 +418,43 @@ impl Build<'_> {
         Ok(all)
     }
 
+    /// Makes the object file of a part, or takes it from an earlier build.
+    fn reuse_or_emit(&self, plan: &parts::Plan, p: usize, object: &Path, machine: &(String, String), store: Option<&(store::Store, key::Id)>) -> Result<SmokeOutput, CodegenError> {
+        let write = |bytes: &[u8]| std::fs::write(object, bytes).map_err(|e| err("writing object file", e));
+        let part = Some((plan, p));
+        let Some((store, (key, cover))) = store.and_then(|(store, compiler)| Some((store, key::key(self, machine, compiler, plan, p)?))) else {
+            return self.emit(part, object, None);
+        };
+        let kept = store.get(&key);
+        let is_checked = store::is_checked();
+        // The IR is not kept.
+        if let Some(bytes) = kept.as_ref().filter(|_| !self.with_ir && !is_checked) {
+            write(bytes)?;
+            let timings = self.collect_timings.then(|| CodegenTimings { reused: 1, ..CodegenTimings::default() });
+            return Ok(SmokeOutput { ir: String::new(), timings, remarks: Vec::new(), objects: Vec::new() });
+        }
+        let mut out = self.emit(part, object, Some(&cover))?;
+        let made = std::fs::read(object).map_err(|e| err("reading object file", e))?;
+        if is_checked {
+            let name = |f: usize| &self.mir.functions[f].name;
+            if let Some(f) = cover.missed() {
+                return Err(CodegenError(format!("the key of part {p} does not have `{}`", name(f))));
+            }
+            if kept.as_ref().is_some_and(|kept| *kept != made) {
+                return Err(CodegenError(format!("the kept object of part {p}, with `{}`, is not the same", plan.parts[p].functions.first().map_or("", |&f| name(f)))));
+            }
+            if let Some(t) = &mut out.timings {
+                t.reused = usize::from(kept.is_some());
+            }
+        }
+        if cover.missed().is_none() && kept.is_none() {
+            store.put(&key, made);
+        }
+        Ok(out)
+    }
+
     /// Makes the object file of the program, or of a part of it.
-    fn emit(&self, part: Option<(&parts::Plan, usize)>, obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
+    fn emit(&self, part: Option<(&parts::Plan, usize)>, obj_path: &Path, cover: Option<&key::Cover>) -> Result<SmokeOutput, CodegenError> {
         let t_ir = Instant::now();
         let (tm, cpu, features) = target_machine_for(self.target_cpu)?;
         let has_avx2 = match self.target_cpu {
@@ -432,6 +478,7 @@ impl Build<'_> {
             self.overflow,
             &self.facts,
             part,
+            cover,
         )?;
         let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
         let feat_attr = ctx.create_string_attribute("target-features", &features);
@@ -487,6 +534,7 @@ impl Build<'_> {
             obj_emit: t_obj.elapsed(),
             wall: Duration::ZERO,
             modules: 1,
+            reused: 0,
             threads: 1,
             largest_fns,
         });
@@ -525,6 +573,7 @@ pub fn emit_ir_with_avx2_override(
         &[],
         OverflowMode::Wrap,
         &lower::StopFacts::new(mir, &[], false),
+        None,
         None,
     )?;
     let tm = host_target_machine()?;
@@ -587,6 +636,7 @@ pub fn emit_unoptimized_ir(mir: &MirModule, module_name: &str) -> Result<String,
         &[],
         OverflowMode::Wrap,
         &lower::StopFacts::new(mir, &[], false),
+        None,
         None,
     )?;
     module

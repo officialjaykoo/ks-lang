@@ -23,6 +23,7 @@ use inkwell::{AddressSpace, GlobalVisibility};
 use ks_mir::{ListRoot, MirFn, MirModule, Ty};
 use ks_syntax::ParamConv;
 
+use crate::key::Cover;
 use crate::parts::Plan;
 use crate::CodegenError;
 
@@ -52,6 +53,7 @@ pub fn build_module<'ctx>(
     overflow: crate::OverflowMode,
     facts: &StopFacts,
     part: Option<(&Plan, usize)>,
+    cover: Option<&Cover>,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     // Lowering asks for it to choose instructions.
@@ -189,6 +191,7 @@ pub fn build_module<'ctx>(
         types: &llvm_types,
         facts,
         part,
+        cover,
         values: RefCell::new(vec![None; mir.functions.len()]),
         open: RefCell::default(),
     };
@@ -424,6 +427,8 @@ pub(in crate::lower) struct Fns<'a, 'ctx> {
     facts: &'a StopFacts,
     /// The part of the program that the module is for, if it is not all of it.
     part: Option<(&'a Plan, usize)>,
+    /// What the key of the part has.
+    cover: Option<&'a Cover>,
     values: RefCell<Vec<Option<FunctionValue<'ctx>>>>,
     /// The functions of a part that need a body.
     open: RefCell<VecDeque<usize>>,
@@ -441,7 +446,11 @@ impl<'ctx> Fns<'_, 'ctx> {
         if let Some((plan, part)) = self.part {
             symbol = plan.symbols.get(&id).map(String::as_str);
             let is_shared = symbol.is_some() || f.export_name.is_some();
-            if !is_shared || plan.part_of[id].is_none_or(|p| p == part) {
+            let is_made = !is_shared || plan.part_of[id].is_none_or(|p| p == part);
+            if let Some(cover) = self.cover {
+                cover.uses(id, is_made);
+            }
+            if is_made {
                 self.open.borrow_mut().push_back(id);
             }
         }

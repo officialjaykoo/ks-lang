@@ -268,7 +268,7 @@ impl Place {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PlaceElem {
     Field(usize),
     TupleIndex(usize),
@@ -350,7 +350,7 @@ pub enum MirSliceBase {
     Operand(Operand),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CheckedU64Op {
     Add,
     Sub,
@@ -585,7 +585,7 @@ pub enum TerminatorKind {
 }
 
 /// Why an access has no bounds check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Why {
     /// It follows from known facts: an index into `MirBody::proofs`. A range has two proofs there,
     /// one after the other: that it starts before its end, and that it ends in the container.

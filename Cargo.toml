@@ -18,6 +18,12 @@ ariadne = "0.5"
 # LLVM 23.1 through inkwell; LLVM is linked statically into ksc.
 # Only the x86 target is compiled in for now; add aarch64/webassembly when stages need them.
 inkwell = { version = "0.11", default-features = false, features = ["llvm23-1-force-static", "target-x86"] }
+# Keys of the objects that are kept from build to build.
+sha2 = { version = "0.11", default-features = false }
+
+# Hashes the whole compiler, also in tests.
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

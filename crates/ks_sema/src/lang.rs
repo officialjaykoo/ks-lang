@@ -77,7 +77,7 @@ impl LangItem {
 }
 
 /// What the compiler may assume about a struct beyond its fields.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct TypeFlags {
     /// May change behind a shared reference. Only `UnsafeCell`; other types get it from their fields.
     pub interior: bool,

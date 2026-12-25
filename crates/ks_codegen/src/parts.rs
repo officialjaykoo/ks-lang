@@ -28,6 +28,8 @@ const COPIED: usize = 200;
 pub(crate) struct Part {
     /// The functions that are only in this part, or that the others call here.
     pub(crate) functions: Vec<usize>,
+    /// The functions without a part that this one gets a copy of.
+    pub(crate) copies: Vec<usize>,
     /// Those of the part that may wait, also copies: each after the ones it calls.
     pub(crate) waiting: Vec<usize>,
     size: usize,
@@ -349,6 +351,9 @@ impl<'a> Planner<'a> {
             part.functions.iter().for_each(|&f| part_of[f] = Some(p));
             let is_here = |f: &usize| part_of[*f] == Some(p) || copied.get(p).is_some_and(|c| c.contains(f));
             part.waiting = mir.suspends.order.iter().copied().filter(is_here).collect();
+            part.copies = copied.get(p).into_iter().flatten().copied().collect();
+            // Numbers would be in another order after an edit elsewhere.
+            part.copies.sort_by_key(|&f| self.place(f));
         }
         let main = self.main.and_then(|f| part_of[f]).unwrap_or(0);
         let mut shared: HashSet<usize> = (0..n).filter(|&f| owned[f] && (mir.suspends.get(f).is_some() || !ties[f].is_empty())).collect();

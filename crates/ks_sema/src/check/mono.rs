@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ks_syntax::{
     BinOp, FnMarks,
@@ -198,6 +199,14 @@ pub(super) struct MonoContext<'a> {
     pub(super) closure_captures: Vec<Vec<(String, super::moves::CaptureRoot)>>,
     /// For each closure, how many `region` blocks are around each of its locals.
     pub(super) closure_regions: Vec<Vec<usize>>,
+    /// For each closure, what its names end with.
+    pub(super) closure_labels: Vec<String>,
+    /// What stands for the functions that are values in the names of instances.
+    pub(super) fn_item_labels: HashMap<usize, String>,
+    /// How many labels start with each name. See `label`.
+    pub(super) labels: HashMap<String, usize>,
+    /// The name of the function that is checked.
+    pub(super) current_fn: String,
     pub(super) worklist: VecDeque<MonoTask<'a>>,
     pub(super) reference_specs: Vec<ReferenceSpec<'a>>,
     pub(super) multiversion_fns: Vec<HirMultiversion>,
@@ -356,6 +365,10 @@ impl<'a> MonoContext<'a> {
             closures: Vec::new(),
             closure_captures: Vec::new(),
             closure_regions: Vec::new(),
+            closure_labels: Vec::new(),
+            fn_item_labels: HashMap::new(),
+            labels: HashMap::new(),
+            current_fn: "comptime".into(),
             worklist: VecDeque::new(),
             reference_specs: Vec::new(),
             multiversion_fns: Vec::new(),
@@ -388,8 +401,11 @@ impl<'a> MonoContext<'a> {
                 format!("cfn_{}_r_{}", ps.join("_"), self.mangle_ty(ret))
             }
             Ty::CapturePtr { ty, .. } => format!("cptr_{}", self.mangle_ty(ty)),
-            Ty::Closure(id) => format!("cls_{id}"),
-            Ty::FnItem(id) => format!("fni_{id}"),
+            Ty::Closure(id) => format!("cls_{}", self.closure_labels[*id]),
+            Ty::FnItem(id) => match self.fn_item_labels.get(id) {
+                Some(label) => format!("fni_{label}"),
+                None => format!("fni_{id}"),
+            },
             Ty::FnSig { params, ret } => {
                 let ps: Vec<String> = params.iter().map(|p| self.mangle_ty(p)).collect();
                 format!("fn_{}_r_{}", ps.join("_"), self.mangle_ty(ret))
@@ -430,6 +446,38 @@ impl<'a> MonoContext<'a> {
         } else {
             let parts: Vec<String> = args.iter().map(|t| self.mangle_ty(t)).collect();
             format!("{base}__{}", parts.join("__"))
+        }
+    }
+
+    /// A name for a part of the function that is checked: `main.0`, `main.1`. A number for the
+    /// whole program would rename the closures of all later functions when one is added, and
+    /// with that build the modules they are in again.
+    pub(super) fn label(&mut self) -> String {
+        let name = self.current_fn.clone();
+        self.label_of(&name)
+    }
+
+    fn label_of(&mut self, name: &str) -> String {
+        const LONGEST: usize = 80;
+        let mut base = name.to_string();
+        // Names of instances hold those of closures, whose names hold those of instances.
+        if name.len() > LONGEST {
+            let mut hash = DefaultHasher::new();
+            name.hash(&mut hash);
+            base = name.chars().take(LONGEST / 2).collect();
+            base.push_str(&format!(".{:016x}", hash.finish()));
+        }
+        let n = self.labels.entry(base.clone()).or_default();
+        *n += 1;
+        format!("{base}.{}", *n - 1)
+    }
+
+    /// Names a function that becomes a value.
+    pub(super) fn name_fn_item(&mut self, fn_id: usize, mod_id: usize, name: &str) {
+        if !self.fn_item_labels.contains_key(&fn_id) {
+            let name = self.mod_prefixed_name(mod_id, name);
+            let label = self.label_of(&format!("fn.{name}"));
+            self.fn_item_labels.insert(fn_id, label);
         }
     }
 

@@ -109,6 +109,7 @@ fn a_large_program_does_not_become_one_function() {
             Some(v) => ksc.env("KSC_SPLIT", v),
             None => ksc.env_remove("KSC_SPLIT"),
         };
+        ksc.env("KSC_CACHE", "0");
         let args = ["build", "--emit-llvm", "--time-report", file.to_str().unwrap(), "-o", exe.to_str().unwrap()];
         let out = ksc.args(args).output().unwrap();
         let report = String::from_utf8_lossy(&out.stderr).into_owned();

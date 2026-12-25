@@ -831,7 +831,7 @@ pub fn in_order<'a>(fields: &'a [HirExpr], order: &[usize]) -> Vec<(usize, &'a H
     order.iter().map(|&i| (i, &fields[i])).collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CastKind {
     Normal,
     Wrapping,
@@ -993,6 +993,43 @@ pub enum Builtin {
     /// Does nothing. What calls it may block its thread for long, so a function that may wait without a
     /// thread must not (E0060).
     ThreadBlocks,
+}
+
+impl Builtin {
+    /// The types it is for.
+    pub fn tys(&self) -> Vec<&Ty> {
+        match self {
+            Builtin::PtrCast(from, to) => vec![from, to],
+            Builtin::MemAlloc(ty) | Builtin::MemRealloc(ty) | Builtin::MemDealloc(ty) | Builtin::MemRead(ty) | Builtin::MemWrite(ty)
+            | Builtin::MemDropInPlace(ty) | Builtin::MemForget(ty) | Builtin::MemCopyNonoverlapping(ty) | Builtin::MemCopy(ty)
+            | Builtin::MemZero(ty) | Builtin::MemSizeOf(ty) | Builtin::MemAlignOf(ty) | Builtin::TyIsCopy(ty)
+            | Builtin::IsZeroBits(ty) | Builtin::TyIsInterior(ty) | Builtin::TySortKind(ty) | Builtin::SortKeyEncode(ty)
+            | Builtin::PtrAlloc(ty) | Builtin::PtrPrefetch(ty) | Builtin::PtrAllocZeroed(ty) | Builtin::PtrRealloc(ty)
+            | Builtin::PtrDealloc(ty) | Builtin::PtrReadAt(ty) | Builtin::PtrWriteAt(ty) | Builtin::PtrDropInPlace(ty)
+            | Builtin::PtrCopyNonoverlapping(ty) | Builtin::PtrCopy(ty) | Builtin::PtrOffsetUsize(ty) | Builtin::SliceFromRaw(ty)
+            | Builtin::SliceMutFromRaw(ty) | Builtin::SliceRawPtr(ty) | Builtin::SliceMutRawPtr(ty) | Builtin::SliceFromParts(ty)
+            | Builtin::SliceMutFromParts(ty) | Builtin::SlicePtr(ty) | Builtin::SliceLen(ty) | Builtin::SliceMutPtr(ty)
+            | Builtin::SliceMutLen(ty) | Builtin::PtrNull(ty) | Builtin::PtrFromAddr(ty) | Builtin::PtrAddr(ty)
+            | Builtin::PtrIsNull(ty) | Builtin::PtrRead(ty) | Builtin::PtrWrite(ty) | Builtin::PtrOffset(ty) | Builtin::PtrOf(ty)
+            | Builtin::SyncAddrOf(ty) | Builtin::AtomicLoad(ty) | Builtin::AtomicStore(ty) | Builtin::AtomicSwap(ty)
+            | Builtin::AtomicFetchAdd(ty) | Builtin::AtomicFetchSub(ty) | Builtin::AtomicCmpXchg(ty) => vec![ty],
+            Builtin::Sqrt | Builtin::Assert | Builtin::ColdPath | Builtin::IoPrint | Builtin::IoPrintln
+            | Builtin::SortDispatchEnabled | Builtin::MemAllocRaw | Builtin::MemDeallocRaw | Builtin::AllocCount
+            | Builtin::DeallocCount | Builtin::StrRawPtr | Builtin::StrFromRaw | Builtin::StrPtr | Builtin::StrLen
+            | Builtin::StrFromParts | Builtin::BitAndU64 | Builtin::BitOrU64 | Builtin::BitXorU64 | Builtin::BitShlU64
+            | Builtin::BitShrU64 | Builtin::WrappingMulU64 | Builtin::WrappingAddU64 | Builtin::BitAndU8 | Builtin::BitOrU8
+            | Builtin::BitShlU8 | Builtin::BitShrU8 | Builtin::BitAndBool | Builtin::BitOrBool | Builtin::BoolToU8 | Builtin::Abort
+            | Builtin::FmtF64Buf | Builtin::IoArgc | Builtin::IoArgvAt | Builtin::CompileError | Builtin::SimdMatchU8x16
+            | Builtin::CtzU32 | Builtin::CtzU64 | Builtin::ClzU64 | Builtin::PopcntU32 | Builtin::SimdHasAvx2 | Builtin::SimdLoadU32x8
+            | Builtin::SimdStoreU32x8 | Builtin::SimdPermuteU32x8 | Builtin::MemReadU64Unaligned | Builtin::IoStdinBuf
+            | Builtin::IoWriteStderrBytes | Builtin::HashSeed | Builtin::FoldedMulU64 | Builtin::ThreadJoin | Builtin::MutexLock
+            | Builtin::MutexTryLock | Builtin::MutexUnlock | Builtin::FutexWait | Builtin::FutexWakeOne | Builtin::SpinHint
+            | Builtin::ThreadYield | Builtin::FutexWakeAll | Builtin::RwLockNew | Builtin::RwLockRead | Builtin::RwLockWrite
+            | Builtin::RwLockUnlockRead | Builtin::RwLockUnlockWrite | Builtin::RwLockFree | Builtin::AtomicFence
+            | Builtin::TaskGroupNew | Builtin::TaskPark | Builtin::TaskCurrent | Builtin::TaskRun | Builtin::CallC
+            | Builtin::SchedState | Builtin::ThreadBlocks => Vec::new(),
+        }
+    }
 }
 
 /// The functions of `std/tasks.ks` that code generation calls.
@@ -1288,7 +1325,7 @@ pub enum HirExprKind {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SimdOp {
     Splat,
     From,

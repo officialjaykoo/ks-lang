@@ -301,6 +301,7 @@ pub(crate) fn print_time_report(
     if cg.modules > 1 {
         let (modules, threads, wall) = (cg.modules, cg.threads, cg.wall.as_secs_f64() * 1000.0);
         eprintln!("The three phases of LLVM are sums over {modules} modules on {threads} threads. All of it took {wall:.1} ms.");
+        eprintln!("The objects of {} modules are from an earlier build.", cg.reused);
     }
     eprintln!();
     eprintln!("Top {} largest LLVM IR functions (pre-opt):", cg.largest_fns.len());

@@ -3,6 +3,9 @@
     python scripts/big_programs.py gen DIR LINES..     DIR/LINES/ks/*.ks and DIR/LINES/rust/src/*.rs, with about LINES lines each
     python scripts/big_programs.py time DIR ROUNDS KSC[=LABEL].. -- LINES..
         builds each of them with each compiler and with `cargo build --release`, in turns, and checks that all print the same
+    python scripts/big_programs.py edit DIR ROUNDS KSC[=LABEL].. -- LINES..
+        changes one function in both languages, then builds and checks (`ksc check`, `cargo check`) with what the
+        builds before left, again in turns
 
 The same arguments always give the same programs. A file has about 500 lines, in Rust a module, as
 rustc splits a crate by modules. `time` prints the shortest and the middle time, and the peak memory
@@ -11,6 +14,7 @@ of the largest process.
 import ctypes
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -864,6 +868,46 @@ def compare(base, rounds, compilers, sizes):
         print(f'{size}: ' + ('same output' if len(outputs) == 1 else 'DIFFERENT OUTPUT'), flush=True)
 
 
+def change_function(root, number):
+    """Puts a new constant into a function of the second file, in both languages."""
+    for file, line in [('ks/part1.ks', r'(row\.push\(j\.wrapping_to_i64\(\) \* )\d+'), ('rust/src/part1.rs', r'(row\.push\(j as i64 \* )\d+')]:
+        with open(f'{root}/{file}', encoding='utf-8') as f:
+            text, found = re.subn(line, rf'\g<1>{number}', f.read(), count=1)
+        if not found:
+            sys.exit(f'{root}/{file} has no line to change')
+        with open(f'{root}/{file}', 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+
+
+def compare_edits(base, rounds, compilers, sizes):
+    for size in sizes:
+        root = os.path.abspath(f'{base}/{size}')
+        rust = f'{root}/rust'
+        jobs = {('build', 'cargo'): ['cargo', 'build', '--release', '--offline'], ('check', 'cargo'): ['cargo', 'check', '--offline']}
+        exes = [f'{rust}/target/release/big.exe']
+        for at, compiler in enumerate(compilers):
+            path, _, label = compiler.partition('=')
+            exes.append(f'{root}/out{at}.exe')
+            jobs['build', label or path] = [os.path.abspath(path), 'build', f'{root}/ks/main.ks', '-o', exes[-1]]
+            jobs['check', label or path] = [os.path.abspath(path), 'check', f'{root}/ks/main.ks']
+        names = list(jobs)
+        results = {name: [] for name in names}
+        same = True
+        for i in range(rounds + 1):
+            change_function(root, 1000 + i)
+            for name in names if i % 2 == 0 else reversed(names):
+                wall = timed(jobs[name], rust)[0]
+                # The first is not after an edit.
+                if i:
+                    results[name].append(wall)
+            same &= len({subprocess.run([exe], capture_output=True).stdout.replace(b'\r', b'') for exe in exes}) == 1
+        middle = {name: sorted(all)[rounds // 2] for name, all in results.items()}
+        for (what, name), all in results.items():
+            mid = middle[what, name]
+            print(f'{size} {what} {name}: min {min(all):.2f} mid {mid:.2f} s, Rust / this {middle[what, "cargo"] / mid:.2f}', flush=True)
+        print(f'{size}: ' + ('same output' if same else 'DIFFERENT OUTPUT'), flush=True)
+
+
 if __name__ == '__main__':
     match sys.argv[1:]:
         case ['gen', out, *sizes] if sizes:
@@ -872,5 +916,8 @@ if __name__ == '__main__':
         case ['time', base, rounds, *rest] if '--' in rest:
             at = rest.index('--')
             compare(base, int(rounds), rest[:at], rest[at + 1:])
+        case ['edit', base, rounds, *rest] if '--' in rest:
+            at = rest.index('--')
+            compare_edits(base, int(rounds), rest[:at], rest[at + 1:])
         case _:
             sys.exit(__doc__)

@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::builder::Builder;
@@ -28,6 +29,9 @@ use super::{b_err, Lowerer};
 /// The most bytes of a reason, and of the whole line.
 const REASON_SIZE: u32 = 512;
 const LINE_SIZE: u32 = 1024;
+
+/// How an `assert` starts in the source.
+const ASSERT: &str = "assert(";
 
 struct SourceFile {
     path: String,
@@ -61,6 +65,25 @@ impl StopFacts {
             has_caller: functions_with_caller(mir, check_all),
             hot: hot_blocks(mir),
         }
+    }
+
+    /// Adds to a key what the callers of a function know about it.
+    pub(crate) fn call_key(&self, f: usize, to: &mut impl Hasher) {
+        self.has_caller[f].hash(to);
+    }
+
+    /// Adds what is known about the body of a function to a key.
+    pub(crate) fn key(&self, f: usize, to: &mut impl Hasher) {
+        self.hot[f].hash(to);
+    }
+
+    /// Adds all that a program may say about a place in the source file with this number. That is in
+    /// `stop_place`, `assert_reason` and the debug info, and nothing for std.
+    pub(crate) fn place_key(&self, file: Option<usize>, span: ks_syntax::Span, to: &mut impl Hasher) {
+        let Some(file) = file.and_then(|i| self.files.get(i)) else { return };
+        file.lines.line_col(span.start).hash(to);
+        let text = file.text.get(span.start..span.end).unwrap_or("");
+        text.starts_with(ASSERT).then_some(text).hash(to);
     }
 }
 
@@ -386,7 +409,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         };
         let span = self.code_at.get();
         let text = file.text.get(span.start..span.end).unwrap_or("");
-        let Some(condition) = text.strip_prefix("assert(").and_then(|t| t.strip_suffix(')')) else {
+        let Some(condition) = text.strip_prefix(ASSERT).and_then(|t| t.strip_suffix(')')) else {
             // The compiler made it, for the loop there.
             return "what this loop needs does not hold".into();
         };

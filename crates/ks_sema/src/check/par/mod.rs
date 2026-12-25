@@ -34,7 +34,8 @@ pub(in crate::check) struct ParLent {
 }
 
 struct ParEnvPlan {
-    par_id: usize,
+    /// What the names of its functions end with.
+    label: String,
     env_struct_id: usize,
     captures: Vec<ParCapture>,
     slice_src_cap_idx: Option<usize>,
@@ -146,7 +147,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut env = self.check_par_captures(idx_var, var, body, &mut domain, &mut lent, span)?;
 
         // 5. Handle optional reduction (`reduce(op: init)`) and `__par_combine_N`.
-        let reduce = self.check_par_reduce(env.par_id, reduce_ast, expected)?;
+        let reduce = self.check_par_reduce(&env.label, reduce_ast, expected)?;
 
         // 6. Build `__par_kernel_N(lo, hi, caps..., [init, inout out_acc])`, check it for races, and
         // lower to HIR.
@@ -548,8 +549,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         // The fields are filled in once the body is checked (`finish_par_env`).
-        let par_id = self.mono.structs.len();
-        let env_name = format!("__ParEnv_{par_id}");
+        let env_struct_id = self.mono.structs.len();
+        let label = self.mono.label();
+        let env_name = format!("__ParEnv_{label}");
         self.mono.structs.push(HirStruct {
             name: env_name.clone(),
             shown: env_name.clone(),
@@ -566,8 +568,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             .push((PRELUDE_MOD, env_name, Vec::new()));
 
         Ok(ParEnvPlan {
-            par_id,
-            env_struct_id: par_id,
+            label,
+            env_struct_id,
             captures,
             slice_src_cap_idx,
             chunk_cap_indices,
@@ -670,7 +672,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     fn check_par_reduce(
         &mut self,
-        par_id: usize,
+        label: &str,
         reduce_ast: Option<&ParReduce>,
         expected: Option<&Ty>,
     ) -> Result<ParReducePlan, SemaError> {
@@ -778,7 +780,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             Some(_) => (Ty::Tuple(vec![Ty::Bool, acc_ty.clone()]), some_part(true, hinit)),
             None => (acc_ty.clone(), hinit),
         };
-        let comb_id = self.build_par_combine_fn(par_id, &red.op, &acc_ty, &part_ty, custom_fn, red.span)?;
+        let comb_id = self.build_par_combine_fn(label, &red.op, &acc_ty, &part_ty, custom_fn, red.span)?;
         Ok(ParReducePlan {
             reduce_init_hir: Some(Box::new(init)),
             combine_fn_id: Some(comb_id),
@@ -801,7 +803,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<(usize, Vec<HirExpr>), SemaError> {
         let kernel_fn_id = self.mono.fn_sigs.len();
-        let kernel_name = format!("__par_kernel_{}", env.par_id);
+        let kernel_name = format!("__par_kernel_{}", env.label);
         let mut sig_params: Vec<(ParamConv, Ty)> = Vec::new();
         // Those of a `usize` range may be above `i64::MAX`.
         let bound_ty = domain.start.ty.clone();
@@ -1210,7 +1212,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     fn build_par_combine_fn(
         &mut self,
-        par_id: usize,
+        label: &str,
         op: &ParReduceOp,
         acc_ty: &Ty,
         part_ty: &Ty,
@@ -1218,7 +1220,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<usize, SemaError> {
         let comb_id = self.mono.fn_sigs.len();
-        let name = format!("__par_combine_{par_id}");
+        let name = format!("__par_combine_{label}");
         self.mono.fn_sigs.push(FnSig {
             params: vec![
                 (ParamConv::Inout, part_ty.clone()),

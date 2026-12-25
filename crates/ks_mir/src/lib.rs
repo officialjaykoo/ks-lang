@@ -12,10 +12,10 @@ pub mod verify;
 pub use ir::*;
 /// The types MIR shares with `ks_sema`, so that code generation depends on MIR alone.
 pub use ks_sema::{
-    Builtin, CastKind, HirClosure as MirClosure, HirEnum as MirEnum, HirExternFn as MirExternFn,
+    Builtin, CastKind, CellFns, HirClosure as MirClosure, HirEnum as MirEnum, HirExternFn as MirExternFn,
     HirMultiversion as MirMultiversion, HirRefTy as MirRefTy, HirRefVal as MirRefVal,
-    HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, LangItem, MvTarget,
-    RcAccessKind, SimdOp, Ty, TyTables,
+    HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, HirVariant as MirVariant, JobFns, LangItem, MvTarget,
+    RcAccessKind, SimdOp, TaskFns, Ty, TyTables,
 };
 pub use lower::{lower_and_verify, lower_module, unproven_accesses, unproven_errors, unproven_in_rest, MirError, MirLowerError};
 pub use passes::alias::{list_elems_reach, ty_has_interior_mutability};
