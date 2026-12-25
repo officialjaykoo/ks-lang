@@ -175,6 +175,28 @@ fn what_blocks_the_thread_of_tasks_is_an_error() {
 }
 
 #[test]
+fn threads_are_joined_before_the_end_of_their_handles() {
+    runs("joined_threads", 6, "5 6 108 7 9 0\n");
+    let start = "fn main() {\n    let io = IocpIo.new()\n    io.sleep(Duration.from_millis(1u64))\n";
+    let list = "    var hs = List[JoinHandle[i64]].new()\n    hs.push(thread_spawn(fn() { 5 }))\n";
+    for (name, body, says) in [
+        ("forgotten", "    let h = thread_spawn(fn() { 5 })", "the end of `h`"),
+        ("discarded", "    let _ = thread_spawn(fn() { 5 })", "the end of `_`"),
+        ("one_way", "    let h = thread_spawn(fn() { 5 })\n    if io.args().len() > 1usize { return }\n    let _ = h.join_on(io)", "the end of `h`"),
+        ("overwritten", "    var h = thread_spawn(fn() { 5 })\n    h = thread_spawn(fn() { 5 })\n    let _ = h.join_on(io)", "the end of `h`"),
+        ("in_option", "    let h = Some(thread_spawn(fn() { 5 }))", "the end of `h`"),
+        ("in_box", "    let h = thread_spawn(fn() { 5 })\n    let f = Box.new(fn[move h]() -> i64 { 3 })", "the end of `f`"),
+        ("in_task", "    let h = thread_spawn(fn() { 5 })\n    task_group g { g.start(fn[move h]() { io.sleep(Duration.from_millis(1u64)) }) }", "the end of this task"),
+        ("scope", "    thread_scope(fn(s) { s.spawn(fn() { let x = 1 }) })", "`thread_scope` blocks the thread"),
+    ] {
+        fails(name, &format!("{start}{body}\n}}\n"), "E0060", says);
+    }
+    fails("in_list", &format!("{start}{list}}}\n"), "E0060", "the end of `hs`");
+    fails("break", &format!("{start}{list}    for h in hs.into_iter() {{\n        let _ = h.join_on(io)\n        break\n    }}\n}}\n"), "E0060", "the end of this value");
+    fails("below", &format!("fn f() {{ let h = thread_spawn(fn() {{ 5 }}) }}\n{start}    f()\n}}\n"), "E0060", "`f` blocks the thread");
+}
+
+#[test]
 fn a_result_stays_with_who_started_the_task() {
     let with = |body: &str| format!("fn main() {{\n    let s = \"abc\".to_string()\n    task_group g {{\n{body}\n    }}\n}}\n");
     fails("borrowed_result", &with("        let t = g.start(fn() { s.as_str() })"), "E0006", "may not borrow");

@@ -4,11 +4,13 @@
 //! lengths (`facts`, `lengths`) and in copies of loop nests (`versioning`), the list of the others (`unproven`),
 //! memory facts for optimizations (`alias`), array accesses of `@soa` elements (`soa`), constant
 //! captures of `par for` (`par`), the memory of regions in loops (`regions`), direct state-machine jump threading
-//! (`state_machine`), and the functions that may wait (`suspend`).
+//! (`state_machine`), the functions that may wait (`suspend`), and what the ends of values
+//! call (`drops`).
 
 pub mod alias;
 pub mod bounds;
 pub mod cfg;
+pub mod drops;
 pub mod facts;
 pub mod lengths;
 pub mod par;

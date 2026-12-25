@@ -11,11 +11,12 @@
 //! captures that are `Sendable` or `Sync`, and the owner of what it borrows cannot touch it before
 //! the group ends.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ks_sema::{Builtin, LangItem, ModuleError, Ty};
 use ks_syntax::{ParamConv, Span};
 
+use super::drops::{drop_fns, live_drops};
 use crate::ir::*;
 
 /// What a function that may wait needs for it.
@@ -82,6 +83,9 @@ struct Calls {
     tasks: Vec<Vec<usize>>,
     /// The closures that the function puts into boxes.
     boxed: Vec<Vec<usize>>,
+    /// The ends of values in each function: the block, and the `drop` functions that this calls. If it is a
+    /// call, that is in std, and drops values behind a pointer.
+    drops: Vec<Vec<(usize, Vec<usize>)>>,
     /// The functions that something outside the program may call, and what that is.
     outside: Vec<(usize, usize, Span, &'static str)>,
 }
@@ -100,13 +104,16 @@ impl Calls {
             group_ends: vec![Vec::new(); n],
             tasks: vec![Vec::new(); n],
             boxed: vec![Vec::new(); n],
+            drops: vec![Vec::new(); n],
             outside: Vec::new(),
         };
         let of = |closure: &usize| mir.closures[*closure].call_fn_id;
+        let mut in_boxes = HashSet::new();
         for (f, func) in mir.functions.iter().enumerate() {
             for (b, block) in func.body.blocks.iter().enumerate() {
                 for s in &block.statements {
                     if let StatementKind::Assign(_, Rvalue::BoxClosure { closure_id, .. }) = &s.kind {
+                        in_boxes.insert(*closure_id);
                         out.boxed[f].push(of(closure_id));
                         out.outside.push((f, of(closure_id), s.span, "a `Box[fn]`"));
                     }
@@ -159,6 +166,35 @@ impl Calls {
                 }
             }
         }
+        let mut known: HashMap<&Ty, Vec<usize>> = HashMap::new();
+        for (f, func) in mir.functions.iter().enumerate() {
+            for (b, block) in func.body.blocks.iter().enumerate() {
+                let mut tys: Vec<&Ty> = Vec::new();
+                match block.terminator.as_ref().map(|t| &t.kind) {
+                    Some(TerminatorKind::Drop { place, .. }) => tys.push(&place.ty),
+                    Some(TerminatorKind::Call { callee, .. }) => match callee {
+                        MirCallee::Builtin(Builtin::PtrDropInPlace(ty) | Builtin::MemDropInPlace(ty)) => tys.push(ty),
+                        // The end of a task drops what its closure has, and its result if nobody wants it.
+                        MirCallee::TaskGroupSpawn { closure_id, .. } => {
+                            let task = &mir.closures[*closure_id];
+                            tys.push(&mir.functions[task.call_fn_id].ret_ty);
+                            if !task.once {
+                                tys.extend(mir.structs[task.env_struct_id].fields.iter().map(|(_, t)| t));
+                            }
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+                let mut fns: Vec<usize> =
+                    tys.iter().flat_map(|&ty| known.entry(ty).or_insert_with(|| drop_fns(mir, ty, &in_boxes)).clone()).collect();
+                fns.sort_unstable();
+                fns.dedup();
+                if !fns.is_empty() {
+                    out.drops[f].push((b, fns));
+                }
+            }
+        }
         out
     }
 
@@ -190,19 +226,44 @@ impl Calls {
 
     /// For each function: it may block its thread for long, itself or in what it calls. What a function
     /// that `waits` calls is its own matter.
-    fn blocking(&self, waits: &[bool]) -> Vec<bool> {
+    ///
+    /// Also returns the blocks of all functions where the end of a value does.
+    fn blocking(&self, mir: &MirModule, waits: &[bool]) -> (Vec<bool>, Vec<Vec<usize>>) {
         let mut blocks = self.blockers.clone();
+        let mut live: HashMap<usize, Vec<bool>> = HashMap::new();
+        let mut drops_of = |f: usize, blocks: &[bool]| -> Vec<usize> {
+            let mut out: Vec<usize> = self.drops[f].iter().filter(|(_, fns)| fns.iter().any(|&d| blocks[d])).map(|d| d.0).collect();
+            if !out.is_empty() {
+                let body = &mir.functions[f].body;
+                let live = live.entry(f).or_insert_with(|| live_drops(mir, body, &pinned(body)));
+                out.retain(|&b| match body.blocks[b].terminator.as_ref().map(|t| &t.kind) {
+                    Some(TerminatorKind::Drop { .. }) => live[b],
+                    // The task drops these itself.
+                    Some(TerminatorKind::Call { callee: MirCallee::TaskGroupSpawn { closure_id, .. }, .. }) => {
+                        waits[mir.closures[*closure_id].call_fn_id]
+                    }
+                    _ => true,
+                });
+            }
+            out
+        };
+        let spawns = |f: usize, b: usize| {
+            let t = mir.functions[f].body.blocks[b].terminator.as_ref();
+            matches!(t.map(|t| &t.kind), Some(TerminatorKind::Call { callee: MirCallee::TaskGroupSpawn { .. }, .. }))
+        };
         let mut changed = true;
         while changed {
             changed = false;
             for f in (0..blocks.len()).filter(|&f| !waits[f]) {
-                if !blocks[f] && self.edges[f].iter().any(|(_, g, e)| !matches!(e, Edge::Root) && blocks[*g]) {
+                let calls = |blocks: &[bool]| self.edges[f].iter().any(|(_, g, e)| !matches!(e, Edge::Root) && blocks[*g]);
+                if !blocks[f] && (calls(&blocks) || drops_of(f, &blocks).iter().any(|&b| !spawns(f, b))) {
                     blocks[f] = true;
                     changed = true;
                 }
             }
         }
-        blocks
+        let ends = (0..blocks.len()).map(|f| drops_of(f, &blocks)).map(|bs| bs.into_iter().collect()).collect();
+        (blocks, ends)
     }
 }
 
@@ -267,13 +328,35 @@ pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, V
         wrong(d, mir.functions[d].span, "a `drop`");
     }
 
-    let blocks = calls.blocking(&waits);
+    let (blocks, ends) = calls.blocking(mir, &waits);
     for (f, edges) in calls.edges.iter().enumerate().filter(|(f, _)| waits[*f]) {
         for (b, g, _) in edges.iter().filter(|(_, g, e)| !matches!(e, Edge::Root) && blocks[*g] && !waits[*g]) {
             let name = name_of(mir, *g).map_or("this call".into(), |n| format!("`{n}`"));
             let hint = "wait with the `Io`: `recv_on(io)` and `send_on(io, v)` of a channel, `wait_on(io, &guard)` of a `Condvar`, `join_on(io)` of a thread; or do this in a thread of its own";
             let message = format!("{name} blocks the thread, in a function that may wait for an `Io` without one");
             errors.push(error(mir, f, "E0060", message, hint, span_of(f, *b)));
+        }
+    }
+    for (f, blocks) in ends.iter().enumerate() {
+        for &b in blocks {
+            let body = &mir.functions[f].body;
+            let kind = body.blocks[b].terminator.as_ref().map(|t| &t.kind);
+            let (what, hint) = match kind {
+                Some(TerminatorKind::Call { callee: MirCallee::TaskGroupSpawn { .. }, .. }) => {
+                    ("the end of this task".into(), "a thread that nobody joined is joined there: call `join_on(io)` in the task")
+                }
+                _ if waits[f] => {
+                    let name = match kind {
+                        Some(TerminatorKind::Drop { place, .. }) => body.locals[place.local.0 as usize].name.as_deref(),
+                        _ => None,
+                    };
+                    let what = name.filter(|n| !n.starts_with("__")).map_or("the end of this value".into(), |n| format!("the end of `{n}`"));
+                    (what, "a thread that nobody joined is joined there: call `join_on(io)` before, on every way that leads there, also before a `return`, `?` or `break`")
+                }
+                _ => continue,
+            };
+            let message = format!("{what} may wait for a thread, and it blocks this one, in a function that may wait for an `Io` without one");
+            errors.push(error(mir, f, "E0060", message, hint, span_of(f, b)));
         }
     }
 

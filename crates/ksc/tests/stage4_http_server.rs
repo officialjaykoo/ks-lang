@@ -254,8 +254,8 @@ fn requests_and_connections_allocate_nothing() {
         std::fs::copy(example.join(f), dir.join(f)).unwrap();
     }
     let main = std::fs::read_to_string(example.join("main.ks")).unwrap().replace("\r\n", "\n");
-    let listen = "    let listener = match";
-    assert_eq!(main.matches(listen).count(), 1);
+    let end = "    router\n}\n";
+    assert_eq!(main.matches(end).count(), 1);
     let route = r#"    router.add("GET", "/allocs", Box.new(fn(req: http.Request, out: SliceMut[u8]) -> server.Reply {
         var n = alloc_count()
         for i in 0usize..20usize {
@@ -265,7 +265,7 @@ fn requests_and_connections_allocate_nothing() {
         server.Reply(status: 200u16, content_type: "text/plain", len: 20usize)
     }))
 "#;
-    std::fs::write(dir.join("main.ks"), main.replace(listen, &format!("{route}{listen}"))).unwrap();
+    std::fs::write(dir.join("main.ks"), main.replace(end, &format!("{route}{end}"))).unwrap();
     let exe = dir.join("server.exe");
     run(Command::new(env!("CARGO_BIN_EXE_ksc"))
         .args(["build", "--count-allocs", "-o"])

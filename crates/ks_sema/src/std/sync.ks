@@ -67,6 +67,7 @@ impl[T] JoinHandle[T] {
 impl[T] Drop for JoinHandle[T] {
     fn drop(inout self) {
         if self.handle != 0usize {
+            __thread_blocks()
             __thread_join(self.handle)
             self.handle = 0usize
         }
@@ -94,6 +95,7 @@ impl ThreadScope {
 impl Drop for ThreadScope {
     fn drop(inout self) {
         if !self.handles_ptr.is_null() {
+            __thread_blocks()
             let xs = __ptr_read[List[usize]](self.handles_ptr, 0usize)
             var i: usize = 0usize
             while i < xs.len() {
