@@ -17,7 +17,7 @@ pub fn add_doubled(a: i64, b: i64) -> i64 {
     helper(a) + helper(b)
 }
 
-pub type Vec2 { x: i64, y: i64 }
+pub type Vec2 { pub x: i64, pub y: i64 }
 
 impl Vec2 {
     pub fn dot(self, other: Vec2) -> i64 {

@@ -91,6 +91,12 @@ impl Parser<'_> {
                     span: tok.span.merge(end),
                 })
             }
+            // `Self.Circle(r)`
+            TokenKind::Ident(ref name)
+                if tok.kind.reserved_word().is_some() && !(name == "Self" && self.peek_at(1).kind == TokenKind::Dot) =>
+            {
+                Err(self.no_name())
+            }
             TokenKind::Ident(name) => {
                 self.bump();
                 if name == "_" {

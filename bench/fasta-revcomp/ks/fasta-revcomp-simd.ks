@@ -225,8 +225,7 @@ fn revcomp_32(v: Simd[u8, 32], t: Complement) -> Simd[u8, 32] {
 
 // The 64 letters before `text[end]`, reversed and complemented, to `out[at..]`.
 fn revcomp_64(text: Slice[u8], end: usize, inout out: SliceMut[u8], at: usize, t: Complement)
-    requires end >= 64usize && end <= text.len() && at + 64usize <= out.len()
-{
+    requires end >= 64usize && end <= text.len() && at + 64usize <= out.len() {
     revcomp_32(Simd[u8, 32].load(text, end - 32usize), t).store(&out, at)
     revcomp_32(Simd[u8, 32].load(text, end - 64usize), t).store(&out, at + 32usize)
 }

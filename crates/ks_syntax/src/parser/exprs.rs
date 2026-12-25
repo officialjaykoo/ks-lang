@@ -4,8 +4,14 @@ use crate::lexer::{Span, TokenKind};
 use super::{ParseError, Parser};
 
 impl Parser<'_> {
+    /// The block of a construct: a function, `if`, `for`, `unsafe` and so on.
     pub(super) fn parse_block(&mut self) -> Result<Block, ParseError> {
-        let start = self.expect(TokenKind::LBrace, "`{`")?;
+        let start = self.open_brace()?;
+        self.parse_block_rest(start)
+    }
+
+    /// A block after its `{`.
+    fn parse_block_rest(&mut self, start: Span) -> Result<Block, ParseError> {
         self.skip_newlines();
         let mut stmts = Vec::new();
         let mut tail = None;
@@ -275,7 +281,8 @@ impl Parser<'_> {
                 })
             }
             TokenKind::LBrace => {
-                let b = self.parse_block()?;
+                self.bump();
+                let b = self.parse_block_rest(start)?;
                 let span = b.span;
                 Ok(Expr {
                     kind: ExprKind::Block(b),
@@ -573,7 +580,7 @@ impl Parser<'_> {
     fn parse_match(&mut self) -> Result<Expr, ParseError> {
         let start = self.expect(TokenKind::Match, "`match`")?;
         let scrutinee = self.parse_expr()?;
-        self.expect(TokenKind::LBrace, "`{`")?;
+        self.open_brace()?;
         self.skip_newlines();
         let mut arms = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
@@ -786,7 +793,7 @@ impl Parser<'_> {
                     };
                     continue;
                 }
-                let (field, f_span) = self.expect_ident()?;
+                let (field, f_span) = self.expect_name()?;
                 let mut m_type_args = Vec::new();
                 if matches!(self.peek().kind, TokenKind::LBracket) {
                     let saved = self.here();
@@ -1052,6 +1059,10 @@ impl Parser<'_> {
                     kind: ExprKind::ArrayLit(elems),
                     span: tok.span.merge(end),
                 })
+            }
+            // `self` and `Self` are values and types that are there; nothing can have the other words as its name.
+            TokenKind::Ident(ref name) if !matches!(name.as_str(), "self" | "Self") && tok.kind.reserved_word().is_some() => {
+                Err(self.no_name())
             }
             TokenKind::Ident(name) => {
                 self.bump();

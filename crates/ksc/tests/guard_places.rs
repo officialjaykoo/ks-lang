@@ -73,10 +73,7 @@ fn main() {
 /// `set`, an overwriting assignment, `swap` and the box itself each drop a value once.
 #[test]
 fn replaced_values_are_dropped_once() {
-    let src = format!("{DROPPER}{}", r#"use std.sync.Arc
-use std.sync.AtomicI64
-use std.sync.Ordering
-use std.sync.RwLock
+    let src = format!("{DROPPER}{}", r#"use std.sync.RwLock
 fn main() {
     let hits = Arc.new(AtomicI64.new(0))
     {
@@ -118,10 +115,7 @@ fn misuse_is_rejected() {
 /// Many senders and receivers on a small buffer: every value arrives or is dropped, once.
 #[test]
 fn channels_deliver_each_value_once() {
-    let src = format!("{DROPPER}{}", r#"use std.sync.Arc
-use std.sync.AtomicI64
-use std.sync.Ordering
-use std.sync.channel
+    let src = format!("{DROPPER}{}", r#"use std.sync.channel
 use std.thread.thread_scope
 fn main() {
     let io = BlockingIo.new()
@@ -187,10 +181,7 @@ fn main() {
 /// Values that are never received are dropped once.
 #[test]
 fn blocked_channel_threads_wake_up() {
-    let src = format!("{DROPPER}{}", r#"use std.sync.Arc
-use std.sync.AtomicI64
-use std.sync.Ordering
-use std.sync.channel
+    let src = format!("{DROPPER}{}", r#"use std.sync.channel
 use std.thread.thread_scope
 fn pause() {
     var x = AtomicI64.new(0)
@@ -287,10 +278,7 @@ fn main() {
 /// receivers wake up, and a close that races with senders loses no value.
 #[test]
 fn unbounded_channel_blocks() {
-    let src = format!("{DROPPER}{}", r#"use std.sync.Arc
-use std.sync.AtomicI64
-use std.sync.Ordering
-use std.sync.channel
+    let src = format!("{DROPPER}{}", r#"use std.sync.channel
 use std.thread.thread_scope
 fn main() {
     let io = BlockingIo.new()

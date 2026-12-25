@@ -283,7 +283,7 @@ fn main() {{
 
 #[test]
 fn built_in_type_names_cannot_be_declared() {
-    let names = ["Slice", "SliceMut", "Array", "Simd", "Mask", "Ptr", "Str", "i64", "bool", "char", "Self"];
+    let names = ["Slice", "SliceMut", "Array", "Simd", "Mask", "Ptr", "Str", "i64", "bool", "char"];
     for name in names {
         for item in [
             format!("type {name} {{ a: i64 }}"),

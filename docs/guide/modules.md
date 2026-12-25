@@ -2,7 +2,7 @@
 
 Several files: `use` and `pub`.
 
-One `.ks` file is one module. `use math` looks for `math.ks` or `math/mod.ks`, and `use geo.shapes` for `geo/shapes.ks`, from the directory of the file given to `ksc`. All is private to its file without `pub` (E0021).
+One `.ks` file is one module. `use math` looks for `math.ks` or `math/mod.ks`, and `use geo.shapes` for `geo/shapes.ks`, from the directory of the file given to `ksc`. All is private to its file without `pub` (E0021), also each field of a type. A type with a private field can only be created in its own file. Two `use` lines cannot bring in the same name (E0007); your own names come before those of std.
 
 `math.ks`:
 
@@ -16,8 +16,8 @@ pub fn add_scaled(a: i64, b: i64) -> i64 {
 }
 
 pub type Vec2 {
-    x: i64,
-    y: i64,
+    pub x: i64,
+    pub y: i64,
 }
 
 impl Vec2 {

@@ -108,6 +108,8 @@ enum BodyKind {
     Method { item: usize, method: usize, outer: Vec<Arg>, args: Vec<Arg>, comptime: Vec<(usize, Ty)> },
     /// A default method of a trait, for a `Self` with only that trait.
     Default { trait_key: (usize, String), method: String, this: Arg, args: Vec<Arg> },
+    /// The fields of a type or enum that nothing uses.
+    Type { name: String, args: Vec<Arg> },
 }
 
 struct Builder<'b, 'a> {
@@ -129,6 +131,7 @@ pub(super) fn check_generic_bodies<'a>(
     // A body that fails with some stand-ins may be right.
     let hidden = (mono.failed, mono.hidden.take());
     let sizes = (mono.structs.len(), mono.enums.len(), mono.closures.len(), mono.extern_fns.len());
+    let sized = mono.sized;
     let multiversion = mono.multiversion_fns.len();
     let std_fns = (mono.task_fns, mono.task_fns_found, mono.job_fns, mono.job_fns_found, mono.cell_fns);
     let mut builder = Builder { mono, stubs: Stubs::default(), fn_uses: Uses::default(), type_uses: Default::default() };
@@ -159,6 +162,7 @@ pub(super) fn check_generic_bodies<'a>(
     mono.failed_at.truncate(failed_at);
     mono.structs.truncate(sizes.0);
     mono.enums.truncate(sizes.1);
+    mono.sized = sized;
     mono.closures.truncate(sizes.2);
     mono.extern_fns.truncate(sizes.3);
     mono.multiversion_fns.truncate(multiversion);
@@ -191,6 +195,8 @@ impl Builder<'_, '_> {
                 ItemKind::Fn(f) => self.collect_fn(mod_id, f),
                 ItemKind::Impl(imp) => self.collect_impl(mod_id, item, imp),
                 ItemKind::Trait(t) if t.generics.is_empty() => self.collect_trait(mod_id, t),
+                ItemKind::Type(t) => self.collect_type(mod_id, &t.name, &t.generics, t.span),
+                ItemKind::Enum(e) => self.collect_type(mod_id, &e.name, &e.generics, e.span),
                 _ => Ok(()),
             };
             errors.extend(collected.err().filter(|e| !e.is_reported()).map(|e| in_module(mod_id, e)));
@@ -231,6 +237,21 @@ impl Builder<'_, '_> {
                 BodyKind::Fn { name: f.name.clone(), args, comptime }
             };
             self.add_body(mod_id, group.into_iter().map(kind).collect(), f.span, &[&f.generics]);
+        }
+        Ok(())
+    }
+
+    fn collect_type(&mut self, mod_id: usize, name: &str, generics: &[GenericParam], span: Span) -> Result<(), SemaError> {
+        // One without parameters is checked where it is declared.
+        if generics.is_empty() || self.used_type_args(mod_id, name).is_some() {
+            return Ok(());
+        }
+        let Some(choices) = self.choices(mod_id, generics, None)? else {
+            return Ok(());
+        };
+        for group in combine(&choices) {
+            let kind = |args| BodyKind::Type { name: name.to_string(), args };
+            self.add_body(mod_id, group.into_iter().map(kind).collect(), span, &[]);
         }
         Ok(())
     }
@@ -632,6 +653,10 @@ fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], bod
     if let Err(e) = mono.queue_body(modules, body, kind) {
         mono.record(body.mod_id, e);
     }
+    if matches!(kind, BodyKind::Type { .. }) {
+        // `Mutex[T]` in a field needs a `T` that is `Sendable`, which each use of the type is checked for.
+        mono.errors.retain(|e| e.code != "E0033");
+    }
     let Some(span) = mono.worklist.back().map(|t| t.body.block().span) else {
         mono.errors.retain(|e| !depends_on_values(e));
         mono.errors.truncate(1);
@@ -702,6 +727,14 @@ impl<'a> MonoContext<'a> {
     fn queue_body(&mut self, modules: &[(usize, &'a Module)], body: &GenericBody, kind: &BodyKind) -> Result<(), SemaError> {
         let (mod_id, span) = (body.mod_id, body.span);
         match kind {
+            BodyKind::Type { name, args } => {
+                let args = self.stub_tys(args, span)?;
+                if self.type_defs.contains_key(&(mod_id, name.clone())) {
+                    self.instantiate_struct(mod_id, name, args, span)?;
+                } else {
+                    self.instantiate_enum(mod_id, name, args, span)?;
+                }
+            }
             BodyKind::Fn { name, args, comptime } => {
                 let args = self.stub_tys(args, span)?;
                 let (_, _, def) = self.fn_defs[&(mod_id, name.clone())];

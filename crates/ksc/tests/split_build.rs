@@ -48,7 +48,7 @@ fn build_and_run(dir: &Path, split: &str, more: &[&str]) -> (String, usize) {
 const SHAPES: &str = r#"
 use std.sync.Arc
 use std.sync.Mutex
-pub type Noisy { name: String, log: Arc[Mutex[List[String]]] }
+pub type Noisy { pub name: String, pub log: Arc[Mutex[List[String]]] }
 
 impl Drop for Noisy {
     fn drop(inout self) {
@@ -317,7 +317,7 @@ fn parts_that_did_not_change_are_used_again() {
         ("a small function that is copied", "facts", "x * 2 + 1", "x * 2 + 5"),
         ("a constant", "facts", "SCALE: i64 = 3", "SCALE: i64 = 4"),
         ("the layout of a struct", "facts", "a: i64, b: f64 }", "b: f64, a: i64 }"),
-        ("a field", "shapes", "Noisy { name", "Noisy { extra: Array[i64, 3], name"),
+        ("a field", "shapes", "Noisy { pub name", "Noisy { pub extra: Array[i64, 3], pub name"),
         ("the text of an `assert`", "facts", "p.a < 1000", "p.a < 1001"),
         ("a text", "main", "a b a c b a", "a b a c b b"),
         ("a closure", "shapes", "fn(c) => c + 1", "fn(c) => c + 2"),

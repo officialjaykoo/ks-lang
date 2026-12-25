@@ -129,8 +129,14 @@ fn is_callable(kind: ExprKind) -> bool {
 }
 
 impl Parser {
+    // The block of a construct: a function, `if`, `for`, `unsafe` and so on.
     pub fn parse_block(inout self) -> Result[Block, ParseError] {
-        let start = self.expect(TokenKind.LBrace, "`{`")?
+        let start = self.open_brace()?
+        self.parse_block_rest(start)
+    }
+
+    // A block after its `{`.
+    fn parse_block_rest(inout self, start: Span) -> Result[Block, ParseError] {
         self.skip_newlines()
         var stmts = List[Stmt].new()
         var tail: Option[Box[Expr]] = None
@@ -325,7 +331,8 @@ impl Parser {
                 Ok(Expr(kind: ExprKind.Move(Box.new(move inner)), span: span))
             }
             TokenKind.LBrace => {
-                let b = self.parse_block()?
+                let _ = self.bump()
+                let b = self.parse_block_rest(start)?
                 let span = b.span
                 Ok(Expr(kind: ExprKind.Block(b), span: span))
             }
@@ -554,7 +561,7 @@ impl Parser {
     fn parse_match(inout self) -> Result[Expr, ParseError] {
         let start = self.expect(TokenKind.Match, "`match`")?
         let scrutinee = self.parse_expr()?
-        let _ = self.expect(TokenKind.LBrace, "`{`")?
+        let _ = self.open_brace()?
         self.skip_newlines()
         var arms = List[MatchArm].new()
         while !self.at_end(TokenKind.RBrace) {
@@ -701,7 +708,7 @@ impl Parser {
             let span = base.span.merge(self.bump_span())
             return Ok(Expr(kind: ExprKind.TupleIndex(base: Box.new(move base), index: index.unwrap()), span: span))
         }
-        let (field, f_span) = self.expect_ident()?
+        let (field, f_span) = self.expect_name()?
         var m_type_args = List[TypeArg].new()
         if self.at(TokenKind.LBracket) {
             let saved = self.here()
@@ -872,7 +879,14 @@ impl Parser {
                 let end = self.expect(TokenKind.RBracket, "`]`")?
                 Ok(Expr(kind: ExprKind.ArrayLit(elems), span: tok.span.merge(end)))
             }
-            TokenKind.Ident(name) => self.parse_name(move name, tok.span),
+            TokenKind.Ident(name) => {
+                // `self` and `Self` are values and types that are there; nothing can have the other words as
+                // its name.
+                if name.as_str() != "self" && name.as_str() != "Self" && self.peek().kind.reserved_word().is_some() {
+                    return Err(self.no_name())
+                }
+                self.parse_name(move name, tok.span)
+            }
             TokenKind.Pipe => Err(no_pipe_closure(tok.span)),
             TokenKind.OrOr => Err(no_pipe_closure(tok.span)),
             TokenKind.Else => Err(self.lone_else(tok.span)),

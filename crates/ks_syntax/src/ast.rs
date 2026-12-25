@@ -172,6 +172,8 @@ pub enum RetPlace {
 
 #[derive(Debug, Clone)]
 pub struct FieldDef {
+    /// Never set for the payload of a variant: that is as public as its enum.
+    pub is_pub: bool,
     pub name: String,
     pub ty: TypeExpr,
     pub span: Span,

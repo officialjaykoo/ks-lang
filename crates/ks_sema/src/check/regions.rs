@@ -408,7 +408,7 @@ impl<'c> RegionCheck<'c, '_, '_> {
                 self.call(&args, Some((ret, *out)));
             }
             AccessOp::Branch(arms) => arms.iter().for_each(|a| self.ops(a)),
-            AccessOp::Loop(body) => self.ops(body),
+            AccessOp::Loop(body) | AccessOp::Deferred { ops: body, .. } => self.ops(body),
             AccessOp::End { local, keep, span } => {
                 let region = self.regions.iter().position(|r| r.local == *local && r.body == self.body);
                 if let (Some(region), Some(keep)) = (region, keep) {
@@ -423,6 +423,7 @@ impl<'c> RegionCheck<'c, '_, '_> {
             | AccessOp::Lend { .. }
             | AccessOp::Escape { .. }
             | AccessOp::Held { .. }
+            | AccessOp::Succeeds
             | AccessOp::Drop { .. }
             | AccessOp::Break
             | AccessOp::Continue

@@ -76,7 +76,7 @@ fn a_use_gives_the_module_or_the_name_and_nothing_else() {
 /// The same syntax for a module of the program.
 #[test]
 fn a_module_of_the_program_works_the_same() {
-    let shapes = "pub type P[T] { v: T }\nimpl[T] P[T] { pub fn new(move v: T) -> P[T] { P[T](v: v) } }\n\
+    let shapes = "pub type P[T] { pub v: T }\nimpl[T] P[T] { pub fn new(move v: T) -> P[T] { P[T](v: v) } }\n\
                   pub fn twice(x: i64) -> i64 { x * 2 }\npub fn same[T](move x: T) -> T { x }\n";
     let main = "use shapes\nfn apply(f: fn(i64) -> i64) -> i64 { f(3) }\n\
                 @test\nfn t() {\n    let p = shapes.P[i64].new(3)\n    let q = shapes.P[i64](v: 4)\n    \
@@ -99,19 +99,17 @@ fn each_file_has_its_own_use_lines() {
     compiles("files", &[("main.ks", main), ("other.ks", &format!("use std.time.Duration\n{other}"))]);
 }
 
-/// What the program declares comes before what it imports, from std and from its own modules, and of
-/// two imports of one name the last one counts. A local comes before a module.
+/// What the program declares comes before what it imports, from std and from its own modules. A local
+/// comes before a module.
 #[test]
 fn names_of_the_program_come_first() {
     let text = "type Duration { days: i64 }\nfn matmul_add(a: i64) -> i64 { a + 1 }\n\
                 @test\nfn t() {\n    let d = Duration(days: 3)\n    assert(matmul_add(d.days) == 4)\n}\n";
     compiles("own", &[("main.ks", text)]);
     compiles("own_and_use", &[("main.ks", &format!("use std.time.Duration\nuse std.matmul.matmul_add\n{text}"))]);
-    let other = "pub type Duration { days: i64 }\npub fn matmul_add(a: i64) -> i64 { a + 2 }\n";
+    let other = "pub type Duration { pub days: i64 }\npub fn matmul_add(a: i64) -> i64 { a + 2 }\n";
     compiles("own_and_own_use", &[("main.ks", &format!("use other.Duration\nuse other.matmul_add\n{text}")), ("other.ks", other)]);
-    let last = "use std.time.Duration\nuse other.Duration\n@test\nfn t() { assert(Duration(days: 3).days == 3) }\n";
-    compiles("last_use", &[("main.ks", last), ("other.ks", other)]);
-    let module = "use std.time\nuse time\n@test\nfn t() { assert(time.Duration(days: 3).days == 3) }\n";
+    let module = "use time\n@test\nfn t() { assert(time.Duration(days: 3).days == 3) }\n";
     compiles("module_name", &[("main.ks", module), ("time.ks", other)]);
     let local = "use std.io\nuse std.time\nfn say(io: Io, time: time.Duration) {\n    \
                  let f = fn() -> u64 { time.as_millis() }\n    if f() != time.as_millis() { io.println(\"no\") }\n}\n\

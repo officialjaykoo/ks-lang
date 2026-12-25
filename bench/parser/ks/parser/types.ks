@@ -267,7 +267,7 @@ impl Parser {
                 } else {
                     return Err(ParseError.plain(Code.E0002, "closure capture must start with `&` or `move`".to_string(), c_start))
                 }
-                let (name, c_end) = self.expect_ident()?
+                let (name, c_end) = self.expect_ident_or_self()?
                 captures.push(ClosureCapture(mode: mode, name: name, span: c_start.merge(c_end)))
                 if !self.eat(TokenKind.Comma) {
                     break

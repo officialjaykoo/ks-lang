@@ -10,6 +10,10 @@ use super::{err, err_with_fix, SemaError};
 
 pub const PRELUDE_MOD: usize = 0;
 
+/// In front of a name in code that the compiler wrote: it is that of std, whatever the program
+/// declares. A name in a source has no `.`.
+pub(crate) const OF_STD: &str = "std.";
+
 /// A parsed module with its canonical dotted name (e.g. `"main"`, `"math"`, `"util.vec"`).
 pub struct SourceModule {
     pub name: String,
@@ -66,6 +70,11 @@ impl TargetKey {
             TargetKey::Primitive(_) | TargetKey::Slice | TargetKey::SliceMut | TargetKey::Tuple(_) | TargetKey::Array => true,
         }
     }
+}
+
+/// The module that `name`, written in `from_mod`, is looked up from, and the name. See `OF_STD`.
+pub(super) fn side(from_mod: usize, name: &str) -> (usize, &str) {
+    name.strip_prefix(OF_STD).map_or((from_mod, name), |name| (PRELUDE_MOD, name))
 }
 
 /// Where a new `use` line goes: in front of the first one, or at the start of the file.
@@ -283,6 +292,7 @@ impl<'a> MonoContext<'a> {
             ));
         }
 
+        let (from_mod, name) = side(from_mod, name);
         // 1. Current module
         if self.type_defs.contains_key(&(from_mod, name.to_string())) {
             return Ok(Some(ResolvedTypeTarget::Struct(from_mod, name.to_string())));
@@ -310,6 +320,13 @@ impl<'a> MonoContext<'a> {
         }
 
         Ok(None)
+    }
+
+    /// True if the program declares a function that `name` means in `from_mod`, or if `from_mod` is std.
+    pub(super) fn declares_fn(&self, from_mod: usize, name: &str) -> bool {
+        let is_fn = |key: &(usize, String)| self.fn_defs.contains_key(key) || self.extern_fn_defs.contains_key(key);
+        is_fn(&(from_mod, name.to_string()))
+            || self.mod_scopes[from_mod].imported_items.get(name).is_some_and(|key| key.0 != PRELUDE_MOD && is_fn(key))
     }
 
     pub(super) fn resolve_fn_target(
@@ -373,7 +390,7 @@ impl<'a> MonoContext<'a> {
         {
             return Ok(Some((*owner_mod, orig_name.clone())));
         }
-        if self.std_decl(from_mod, Kind::ExternFn, name, span)?.is_some() {
+        if !self.declares_fn(from_mod, name) && self.std_decl(from_mod, Kind::ExternFn, name, span)?.is_some() {
             return Ok(Some((PRELUDE_MOD, name.to_string())));
         }
         Ok(None)
@@ -401,6 +418,7 @@ impl<'a> MonoContext<'a> {
             ));
         }
 
+        let (from_mod, name) = side(from_mod, name);
         if self.trait_defs.contains_key(&(from_mod, name.to_string())) {
             return Ok((from_mod, name.to_string()));
         }

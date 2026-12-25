@@ -634,6 +634,9 @@ pub(crate) fn lex_all(src: &str) -> (Vec<Token>, Vec<LexError>) {
 
 impl TokenKind {
     /// The word itself, if it cannot be used as a name.
+    ///
+    /// Those that are an `Ident` are found by the parser: `self` and `Self` name something, `vector`
+    /// starts a loop, `Mask` has a method `select`, and the others are kept free for later.
     pub fn reserved_word(&self) -> Option<&'static str> {
         Some(match self {
             TokenKind::Fn => "fn",
@@ -668,6 +671,10 @@ impl TokenKind {
             TokenKind::Region => "region",
             TokenKind::True => "true",
             TokenKind::False => "false",
+            TokenKind::Ident(name) => {
+                const NAMES: [&str; 7] = ["self", "Self", "vector", "select", "timeout", "cancel_shield", "ensures"];
+                NAMES.into_iter().find(|word| word == name)?
+            }
             _ => return None,
         })
     }

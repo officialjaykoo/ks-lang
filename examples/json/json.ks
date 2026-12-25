@@ -19,8 +19,8 @@ pub fn tag_array() -> u8 { 6u8 }
 pub fn tag_object() -> u8 { 7u8 }
 
 pub type JsonError {
-    pos: usize,
-    code: i64,
+    pub pos: usize,
+    pub code: i64,
 }
 
 pub type JsonNode {

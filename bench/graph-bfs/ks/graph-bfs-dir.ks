@@ -133,8 +133,7 @@ fn top_down(g: Graph, inout queue: List[u32], inout visited: List[u64], lo: usiz
 
 // Puts the nodes with an edge from a visited one into `next`, and returns how many they are.
 fn bottom_up(back: Graph, visited: List[u64], inout next: List[u64], inout dist: List[u8], depth: u8) -> usize
-    requires next.len() == visited.len()
-{
+    requires next.len() == visited.len() {
     var count = 0usize
     for w in 0usize..visited.len() {
         var todo = !visited[w]

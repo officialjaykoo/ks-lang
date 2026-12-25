@@ -306,27 +306,86 @@ impl Parser<'_> {
         }
     }
 
+    /// The name of something that the program declares, or that it can have declared.
     pub(super) fn expect_ident(&mut self) -> Result<(String, Span), ParseError> {
-        let tok = self.peek().clone();
-        match tok.kind {
-            TokenKind::Ident(name) => {
-                self.bump();
-                Ok((name, tok.span))
-            }
-            _ => {
-                let word = tok.kind.reserved_word();
-                Err(ParseError {
-                    code: "E0002",
-                    message: match word {
-                        Some(word) => format!("expected identifier, found `{word}`"),
-                        None => format!("expected identifier, found `{:?}`", tok.kind),
-                    },
-                    hint: word.map(|word| format!("`{word}` is a reserved word of KS-Lang; use another name")),
-                    span: tok.span,
-                    fixes: Vec::new(),
-                })
-            }
+        match self.peek().kind.reserved_word() {
+            None => self.expect_name(),
+            Some(_) => Err(self.no_name()),
         }
+    }
+
+    /// Like [`expect_ident`](Self::expect_ident), but also `self`: for parameters and captures.
+    pub(super) fn expect_ident_or_self(&mut self) -> Result<(String, Span), ParseError> {
+        match self.peek().kind.reserved_word() {
+            None | Some("self") => self.expect_name(),
+            Some(_) => Err(self.no_name()),
+        }
+    }
+
+    /// The name after a `.`, which may also be a word like `select`, as in `mask.select(a, b)`.
+    pub(super) fn expect_name(&mut self) -> Result<(String, Span), ParseError> {
+        let tok = self.peek().clone();
+        let TokenKind::Ident(name) = tok.kind else {
+            return Err(self.no_name());
+        };
+        self.bump();
+        Ok((name, tok.span))
+    }
+
+    /// The error for a token where a name is expected.
+    pub(super) fn no_name(&self) -> ParseError {
+        let tok = self.peek();
+        let word = tok.kind.reserved_word();
+        ParseError {
+            code: "E0002",
+            message: match word {
+                Some(word) => format!("expected identifier, found `{word}`"),
+                None => format!("expected identifier, found `{:?}`", tok.kind),
+            },
+            hint: word.map(|word| format!("`{word}` is a reserved word of KS-Lang; use another name")),
+            span: tok.span,
+            fixes: Vec::new(),
+        }
+    }
+
+    /// If a `{` comes next, on this line or another one.
+    pub(super) fn at_brace(&self) -> bool {
+        let next = (0..).find(|i| !matches!(self.peek_at(*i).kind, TokenKind::Nl)).unwrap_or(0);
+        self.peek_at(next).kind == TokenKind::LBrace
+    }
+
+    /// The `{` of a construct, which is on the line of the token before it (SPEC §2). On another line it is
+    /// an error, but the parser goes on, so that `ksc fix` can move every one at once.
+    pub(super) fn open_brace(&mut self) -> Result<Span, ParseError> {
+        if !self.at_brace() {
+            return self.expect(TokenKind::LBrace, "`{`");
+        }
+        let before = (0..self.pos).rev().map(|i| &self.tokens[i]).find(|t| t.kind != TokenKind::Nl);
+        let end = before.map_or(0, |t| t.span.end);
+        self.skip_newlines();
+        let brace = self.expect(TokenKind::LBrace, "`{`")?;
+        let gap = self.src.get(end..brace.start).unwrap_or("");
+        if gap.contains('\n') {
+            let edit = |span, replacement: &str| TextEdit { span, replacement: replacement.into(), label: "move the `{`".into() };
+            let edits = if gap.trim().is_empty() {
+                vec![edit(Span::new(end, brace.start), " ")]
+            } else {
+                // A comment is in between.
+                vec![edit(Span::new(end, end), " {"), edit(brace, "")]
+            };
+            let e = ParseError {
+                code: "E0002",
+                message: "a `{` must be on the line of what it opens".into(),
+                hint: Some("move the `{` to the end of the line before it".into()),
+                span: brace,
+                fixes: vec![Fix { label: "move the `{` to the end of the line before it".into(), applicability: Applicability::MachineApplicable, edits }],
+            };
+            if !self.recovers {
+                return Err(e);
+            }
+            self.errors.push(e);
+        }
+        Ok(brace)
     }
 
     /// Recognizes Rust `::` path separator and returns an `E0039` diagnostic with a fix to `.`.

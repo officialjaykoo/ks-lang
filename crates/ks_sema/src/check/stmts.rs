@@ -6,10 +6,28 @@ use crate::effects::may_write;
 use crate::hir::*;
 
 use super::modules::PRELUDE_MOD;
-use super::moves::place_root_local;
+use super::moves::{join_moved, place_root_local, LoopFrame};
 use super::recover::reported;
 use super::traits::binop_operator_trait;
 use super::{err, FnChecker, SemaError};
+
+#[derive(Clone, Copy)]
+enum LoopKind<'e> {
+    /// The locals from `bound` on get new values in every iteration.
+    For { bound: usize },
+    While(&'e Expr),
+    Loop,
+}
+
+struct CheckedLoop {
+    cond: Option<HirExpr>,
+    body: HirBlock,
+    /// A `break` leaves it.
+    breaks: bool,
+    /// See `LoopFrame`.
+    left: Vec<bool>,
+    next: Vec<bool>,
+}
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn check_block(
@@ -85,30 +103,77 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         })
     }
 
-    pub(super) fn check_loop_block(
-        &mut self,
-        body: &Block,
-        expected: Option<&Ty>,
-    ) -> Result<HirBlock, SemaError> {
-        Ok(self.check_loop_body(body, expected)?.0)
+    /// The body of a `for`. The locals from `bound` on get new values in every iteration.
+    pub(super) fn check_for_body(&mut self, body: &Block, bound: usize) -> Result<HirBlock, SemaError> {
+        Ok(self.check_loop(LoopKind::For { bound }, body)?.body)
     }
 
-    /// The body of a loop, and whether a `break` in it leaves the loop.
-    fn check_loop_body(
-        &mut self,
-        body: &Block,
-        expected: Option<&Ty>,
-    ) -> Result<(HirBlock, bool), SemaError> {
-        let entry = self.partial_moved.clone();
-        self.loop_entry_partial.push(entry);
-        self.loop_breaks.push(false);
-        let res = self.check_block(body, expected);
-        let entry = self.loop_entry_partial.pop().unwrap();
-        let breaks = self.loop_breaks.pop().unwrap();
+    /// Checks a loop as often as its iterations differ in what is moved at their start: once, or a
+    /// second time with what the first one may have moved.
+    fn check_loop(&mut self, kind: LoopKind, body: &Block) -> Result<CheckedLoop, SemaError> {
+        let bound = match kind {
+            LoopKind::For { bound } => bound,
+            _ => self.locals.len(),
+        };
+        let start = self.locals_state();
+        let moved_by_loop = self.moved_by_loop.clone();
+        let mut entry = self.moved.clone();
+        let mut checked = self.check_iteration(kind, body);
+        if let Ok(c) = &checked {
+            let news: Vec<usize> = (0..bound).filter(|&i| !entry[i] && c.next[i]).collect();
+            if !news.is_empty() {
+                self.go_back(start);
+                for &i in &news {
+                    entry[i] = true;
+                    self.moved[i] = true;
+                    self.partial_moved[i].clear();
+                }
+                self.moved_by_loop.extend(news);
+                checked = self.check_iteration(kind, body);
+            }
+        }
+        self.moved_by_loop = moved_by_loop;
+        let checked = checked?;
+        for i in 0..entry.len() {
+            self.moved[i] = match kind {
+                LoopKind::For { .. } => entry[i] || checked.next[i] || checked.left[i],
+                LoopKind::While(_) | LoopKind::Loop => checked.left[i],
+            };
+        }
+        Ok(checked)
+    }
+
+    fn check_iteration(&mut self, kind: LoopKind, body: &Block) -> Result<CheckedLoop, SemaError> {
+        let known = self.moved.len();
+        let mut left = vec![false; known];
+        let cond = match kind {
+            LoopKind::While(cond) => {
+                let entry = self.partial_moved.clone();
+                let c = self.check_expr(cond, Some(&Ty::Bool))?;
+                if c.ty != Ty::Bool {
+                    return Err(err("`while` condition must be `bool`", cond.span));
+                }
+                self.check_loop_partial_moves(&entry, cond.span)?;
+                left.copy_from_slice(&self.moved[..known]);
+                Some(c)
+            }
+            _ => None,
+        };
+        self.loops.push(LoopFrame {
+            entry_partial: self.partial_moved.clone(),
+            breaks: false,
+            left,
+            next: vec![false; known],
+        });
+        let res = self.check_block(body, Some(&Ty::Unit));
+        let mut frame = self.loops.pop().unwrap();
         let hb = res?;
         self.check_tail_used(body, &hb)?;
-        self.check_loop_partial_moves(&entry, body.span)?;
-        Ok((hb, breaks))
+        self.check_loop_partial_moves(&frame.entry_partial, body.span)?;
+        if !hir_block_diverges(&hb) {
+            join_moved(&mut frame.next, &self.moved);
+        }
+        Ok(CheckedLoop { cond, body: hb, breaks: frame.breaks, left: frame.left, next: frame.next })
     }
 
     pub(super) fn check_stmt(
@@ -536,7 +601,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 self.scopes.push(HashMap::new());
                 let var_local = self.add_local(var.clone(), loop_ty, false, false);
-                let hir_body = self.check_loop_block(body, Some(&Ty::Unit))?;
+                let hir_body = self.check_for_body(body, var_local)?;
                 self.scopes.pop();
                 out.push(HirStmt::For {
                     var_local,
@@ -554,42 +619,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.check_for_iter(bindings, *is_tuple, iter, body, stmt.span, out)?;
             }
             StmtKind::While { cond, body } => {
-                let cond_entry = self.partial_moved.clone();
-                let c = self.check_expr(cond, Some(&Ty::Bool))?;
-                if c.ty != Ty::Bool {
-                    return Err(err("`while` condition must be `bool`", cond.span));
-                }
-                self.check_loop_partial_moves(&cond_entry, cond.span)?;
-                let b = self.check_loop_block(body, Some(&Ty::Unit))?;
-                out.push(HirStmt::While { cond: c, body: b });
+                let checked = self.check_loop(LoopKind::While(cond), body)?;
+                let cond = checked.cond.expect("a `while` has a condition");
+                out.push(HirStmt::While { cond, body: checked.body });
             }
             StmtKind::Loop { body } => {
-                let (body, breaks) = self.check_loop_body(body, Some(&Ty::Unit))?;
-                out.push(HirStmt::Loop { body, breaks });
+                let checked = self.check_loop(LoopKind::Loop, body)?;
+                out.push(HirStmt::Loop { body: checked.body, breaks: checked.breaks });
             }
             // The function was checked with it (`check_requires`).
             StmtKind::Requires(_) => {}
-            StmtKind::Defer(body) => {
-                let saved_partial = self.partial_moved.clone();
-                let prev = self.in_defer;
-                self.in_defer = true;
-                let res = self.check_block(body, Some(&Ty::Unit));
-                self.in_defer = prev;
-                let hb = res?;
-                self.check_tail_used(body, &hb)?;
-                for (i, saved_set) in saved_partial.iter().enumerate() {
-                    if self.partial_moved[i] != *saved_set {
-                        return Err(err(
-                            format!(
-                                "cannot partially move field of `{}` inside `defer`",
-                                self.locals[i].name
-                            ),
-                            stmt.span,
-                        ));
-                    }
-                }
-                out.push(HirStmt::Defer(hb));
-            }
+            StmtKind::Defer(body) => out.push(HirStmt::Defer(self.check_deferred(body, "defer", stmt.span)?)),
             StmtKind::ErrDefer(body) => {
                 let is_result_ret = matches!(
                     self.ret_ty,
@@ -602,25 +642,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         stmt.span,
                     ));
                 }
-                let saved_partial = self.partial_moved.clone();
-                let prev = self.in_defer;
-                self.in_defer = true;
-                let res = self.check_block(body, Some(&Ty::Unit));
-                self.in_defer = prev;
-                let hb = res?;
-                self.check_tail_used(body, &hb)?;
-                for (i, saved_set) in saved_partial.iter().enumerate() {
-                    if self.partial_moved[i] != *saved_set {
-                        return Err(err(
-                            format!(
-                                "cannot partially move field of `{}` inside `errdefer`",
-                                self.locals[i].name
-                            ),
-                            stmt.span,
-                        ));
-                    }
-                }
-                out.push(HirStmt::ErrDefer(hb));
+                out.push(HirStmt::ErrDefer(self.check_deferred(body, "errdefer", stmt.span)?));
             }
             StmtKind::Expr(e) => {
                 let value = self.check_expr(e, None)?;
@@ -629,6 +651,26 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
         Ok(())
+    }
+
+    /// The block of a `defer`. That what it uses is still there when it runs is a part of
+    /// `check_loans`.
+    fn check_deferred(&mut self, body: &Block, what: &str, span: ks_syntax::Span) -> Result<HirBlock, SemaError> {
+        let saved_partial = self.partial_moved.clone();
+        let prev = std::mem::replace(&mut self.in_defer, true);
+        let res = self.check_block(body, Some(&Ty::Unit));
+        self.in_defer = prev;
+        let hb = res?;
+        self.check_tail_used(body, &hb)?;
+        for (i, saved_set) in saved_partial.iter().enumerate() {
+            if self.partial_moved[i] != *saved_set {
+                return Err(err(
+                    format!("cannot partially move field of `{}` inside `{what}`", self.locals[i].name),
+                    span,
+                ));
+            }
+        }
+        Ok(hb)
     }
 
     /// The two ends of a range. A plain number at the start takes the type of the end.
@@ -898,7 +940,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let is_soa_list = self.mono.structs[list_sid].soa_elem.is_some();
             let len_expr = self.check_method_call(
                 iter_expr,
-                "len",
+                "std.len",
                 &[],
                 &[],
                 Some(&Ty::Usize),
@@ -918,7 +960,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.soa_elem_bindings
                     .insert(elem_local, (base_place.clone(), idx_local, false));
             }
-            let hb_res = self.check_loop_block(body, Some(&Ty::Unit));
+            let hb_res = self.check_for_body(body, idx_local);
             if is_soa_list {
                 self.soa_elem_bindings.remove(&elem_local);
             }
@@ -991,6 +1033,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && base_place.root_call().is_none()
             && let Ty::Struct(list_sid) = base_place.ty
             && let Some(elem_sid) = self.mono.structs[list_sid].soa_elem
+            && self.mono.program_method(self.mod_id, &base_place.ty, method).is_none()
         {
             let elem_ty = Ty::Struct(elem_sid);
                 if method == "iter_mut" {
@@ -1006,7 +1049,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 let len_expr = self.check_method_call(
                     base,
-                    "len",
+                    "std.len",
                     &[],
                     &[],
                     Some(&Ty::Usize),
@@ -1044,7 +1087,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.soa_elem_bindings
                         .insert(elem_local, (base_place, idx_local, false));
                 }
-                let hb_res = self.check_block(body, Some(&Ty::Unit));
+                let hb_res = self.check_for_body(body, idx_local);
                 if method == "iter_mut" {
                     self.soa_mut_iter_bindings.remove(&elem_local);
                 } else {
@@ -1092,13 +1135,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             };
             if let Some(elem_ty) = elem_ty_opt
                 && !self.mono.ty_is_copy(&elem_ty)
+                && self.mono.program_method(self.mod_id, &recv.ty, method).is_none()
                 && let HirExprKind::Place(base_place) = recv.kind
                 // The loop would run the call again in every iteration.
                 && base_place.root_call().is_none()
             {
                 let len_expr = self.check_method_call(
                     base,
-                    "len",
+                    "std.len",
                     &[],
                     &[],
                     Some(&Ty::Usize),
@@ -1131,7 +1175,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     ty: elem_ty,
                     span: iter_expr.span,
                 };
-                let hb = self.check_loop_block(body, Some(&Ty::Unit))?;
+                let hb = self.check_for_body(body, idx_local)?;
                 self.scopes.pop();
                 let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 2);
                 loop_stmts.push(hold);
@@ -1169,7 +1213,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         {
             let kind = ExprKind::MethodCall {
                 base: Box::new(iter_expr.clone()),
-                method: "iter".into(),
+                method: "std.iter".into(),
                 type_args: Vec::new(),
                 args: Vec::new(),
             };
@@ -1363,7 +1407,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
 
-            let hb = self.check_loop_block(body, Some(&Ty::Unit))?;
+            let hb = self.check_for_body(body, idx_local)?;
             self.scopes.pop();
             loop_stmts.extend(hb.stmts);
             stmts.push(HirStmt::For {
@@ -1492,7 +1536,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 });
             }
         }
-        let mut hir_body = self.check_loop_block(body, Some(&Ty::Unit))?;
+        let mut hir_body = self.check_for_body(body, item_local)?;
         self.scopes.pop();
         if !arm_stmts.is_empty() {
             arm_stmts.append(&mut hir_body.stmts);

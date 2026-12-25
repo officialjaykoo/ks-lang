@@ -152,6 +152,10 @@ pub enum AccessOp {
     Spawn { scope: Path, task: Val },
     /// Runs a `par for` kernel on the values it captures, all iterations at the same time.
     ParFor { captures: Vec<AccessArg>, span: Span },
+    /// The block of a `defer`, or of an `errdefer` if `on_err`, where it runs.
+    Deferred { ops: Vec<AccessOp>, on_err: bool },
+    /// The function returns an `Ok` from here: no `errdefer` runs.
+    Succeeds,
     /// Runs exactly one of the lists.
     Branch(Vec<Vec<AccessOp>>),
     /// Repeats until a `Break`.
@@ -235,7 +239,8 @@ fn build<'h>(
     let mut b = Builder::new(cx, locals, par);
     let owned = params.iter().filter(|p| p.conv == ParamConv::Sink);
     b.cleanups.extend(owned.map(|p| Cleanup::Local(p.local_id)));
-    let val = b.block(body);
+    b.note_successes(body.tail.as_deref());
+    let val = b.block_until(body, ErrDefers::Maybe);
     b.cleanup(0, Some(val), ErrDefers::Maybe, span);
     let span = body.tail.as_ref().map_or(span, |t| t.span);
     b.ops.push(AccessOp::Exit { val: Some(val), ty: body.ty.clone(), span });
@@ -280,6 +285,8 @@ struct Builder<'c, 'h> {
     receivers: Vec<(usize, Val, &'h Ty, Span)>,
     /// Index local and source position of each `iter_mut()` loop over an `@soa` list so far.
     soa_loops: Vec<(usize, usize)>,
+    /// The `Ok(..)` expressions that are the result of the function.
+    successes: HashSet<*const HirExpr>,
 }
 
 impl<'c, 'h> Builder<'c, 'h> {
@@ -294,6 +301,7 @@ impl<'c, 'h> Builder<'c, 'h> {
             loops: Vec::new(),
             receivers: Vec::new(),
             soa_loops: Vec::new(),
+            successes: HashSet::new(),
         }
     }
 
@@ -429,15 +437,19 @@ impl<'c, 'h> Builder<'c, 'h> {
                 Cleanup::Temps(from) => self.end_temps(from, keep),
                 Cleanup::Pending(val, ty, span) => self.ops.push(AccessOp::Drop { val, ty: ty.clone(), span }),
                 Cleanup::Held(val, span) => self.ops.push(AccessOp::Held { val, span }),
-                Cleanup::Defer(b) => self.deferred(b, &leaving[..i]),
-                Cleanup::ErrDefer(b) => match err {
-                    ErrDefers::Never => {}
-                    ErrDefers::Always => self.deferred(b, &leaving[..i]),
-                    ErrDefers::Maybe => {
-                        let ops = self.list(|s| s.deferred(b, &leaving[..i]));
-                        self.ops.push(AccessOp::Branch(vec![ops, Vec::new()]));
+                Cleanup::Defer(b) => {
+                    let ops = self.list(|s| s.deferred(b, &leaving[..i]));
+                    self.ops.push(AccessOp::Deferred { ops, on_err: false });
+                }
+                Cleanup::ErrDefer(b) => {
+                    let ops = self.list(|s| s.deferred(b, &leaving[..i]));
+                    let run = AccessOp::Deferred { ops, on_err: true };
+                    match err {
+                        ErrDefers::Never => {}
+                        ErrDefers::Always => self.ops.push(run),
+                        ErrDefers::Maybe => self.ops.push(AccessOp::Branch(vec![vec![run], Vec::new()])),
                     }
-                },
+                }
             }
         }
         self.cleanups.extend(leaving);
@@ -470,7 +482,32 @@ impl<'c, 'h> Builder<'c, 'h> {
         self.ops.push(AccessOp::EndTemps { from, keep });
     }
 
+    /// Notes where `result`, a result of the function, is an `Ok(..)`.
+    fn note_successes(&mut self, result: Option<&HirExpr>) {
+        let Some(e) = result else {
+            return;
+        };
+        match &e.kind {
+            HirExprKind::EnumLit { enum_id, variant_idx: 0, .. }
+                if self.cx.enums[*enum_id].lang == Some(LangItem::Result) =>
+            {
+                self.successes.insert(e);
+            }
+            HirExprKind::Block(b) | HirExprKind::Relaxed(b) => self.note_successes(b.tail.as_deref()),
+            HirExprKind::If { then_block, else_branch, .. } => {
+                self.note_successes(then_block.tail.as_deref());
+                self.note_successes(else_branch.as_deref());
+            }
+            HirExprKind::Match { arms, .. } => arms.iter().for_each(|a| self.note_successes(Some(&a.body))),
+            _ => {}
+        }
+    }
+
     fn block(&mut self, b: &'h HirBlock) -> Val {
+        self.block_until(b, ErrDefers::Never)
+    }
+
+    fn block_until(&mut self, b: &'h HirBlock, err: ErrDefers) -> Val {
         let depth = self.cleanups.len();
         for s in &b.stmts {
             self.stmt(s);
@@ -481,7 +518,7 @@ impl<'c, 'h> Builder<'c, 'h> {
             Some(t) => (self.expr(t), t.span),
             None => (self.new_val(), Span::new(0, 0)),
         };
-        self.cleanup(depth, Some(val), ErrDefers::Never, span);
+        self.cleanup(depth, Some(val), err, span);
         self.cleanups.truncate(depth);
         self.receivers.retain(|r| r.1 < from);
         val
@@ -854,7 +891,11 @@ impl<'c, 'h> Builder<'c, 'h> {
             | HirExprKind::TupleLit(fields)
             | HirExprKind::SimdOp { args: fields, .. } => self.all(fields, &e.ty),
             HirExprKind::StructLit { fields, order, .. } | HirExprKind::EnumLit { fields, order, .. } => {
-                self.owned(in_order(fields, order), &e.ty)
+                let val = self.owned(in_order(fields, order), &e.ty);
+                if self.successes.contains(&std::ptr::from_ref(e)) {
+                    self.ops.push(AccessOp::Succeeds);
+                }
+                val
             }
             HirExprKind::BoxClosure { closure_id, closure_expr: x } => {
                 let val = self.expr(x);
@@ -1026,6 +1067,7 @@ impl<'c, 'h> Builder<'c, 'h> {
             }
             HirExprKind::Block(b) | HirExprKind::Relaxed(b) => self.block(b),
             HirExprKind::Return { value, .. } => {
+                self.note_successes(value.as_deref());
                 let (val, ty) = match value {
                     Some(v) => (self.expr(v), v.ty.clone()),
                     None => (self.new_val(), Ty::Unit),

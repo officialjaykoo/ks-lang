@@ -7,11 +7,13 @@
 
 After a `:` in the braces:
 
-- `?`: debug output, with quotes and escapes
+- `?`: debug output, with quotes, and escapes for quotes and control characters
 - `x`, `X`, `b`: hex and binary
 - `.N`: digits after the point
 - `[fill][<|>|^][0][width]`: left, right or centered, up to a width
 - `{{` and `}}` are braces.
+
+`{x}` of a float is the shortest text that reads back as the same number: `0.1 + 0.2` gives `0.30000000000000004`, and `3.0` gives `3`. Write `{x:.2}` for a fixed number of digits.
 
 `{x}` uses the trait `Show`, `{x:?}` uses `Debug`: [derive](derive.md) writes them for your types.
 

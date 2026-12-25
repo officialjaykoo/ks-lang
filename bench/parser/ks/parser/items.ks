@@ -438,7 +438,7 @@ impl Parser {
             } else {
                 ParamConv.Let
             }
-            let (p_name, p_name_span) = self.expect_ident()?
+            let (p_name, p_name_span) = self.expect_ident_or_self()?
             let is_self = p_name.as_str() == "self"
             let ty = if is_self {
                 if !in_impl {
@@ -516,16 +516,14 @@ impl Parser {
         }
         self.skip_newlines()
         let _ = self.bump()
-        let cond = self.parse_expr()?
-        self.skip_newlines()
-        Ok(Some(cond))
+        Ok(Some(self.parse_expr()?))
     }
 
     pub fn parse_enum_def(inout self) -> Result[EnumDef, ParseError] {
         let start = self.expect(TokenKind.Enum, "`enum`")?
         let (name, _) = self.expect_ident()?
         let generics = self.parse_generics()?
-        let _ = self.expect(TokenKind.LBrace, "`{`")?
+        let _ = self.open_brace()?
         self.skip_newlines()
         var variants = List[VariantDef].new()
         while !self.at_end(TokenKind.RBrace) {
@@ -537,11 +535,11 @@ impl Parser {
                 while !self.at_end(TokenKind.RParen) {
                     // Support both named `Circle(r: f64)` and positional `Some(i64)` fields.
                     if self.peek().kind.is_ident() && self.peek_at(1).kind == TokenKind.Colon {
-                        fields.push(self.parse_field()?)
+                        fields.push(self.parse_field(false)?)
                     } else {
                         let ty = self.parse_type_expr()?
                         let f_span = ty.span
-                        fields.push(FieldDef(name: f"_{idx}".to_string(), ty: ty, span: f_span))
+                        fields.push(FieldDef(is_pub: false, name: f"_{idx}".to_string(), ty: ty, span: f_span))
                     }
                     idx += 1
                     if !self.eat(TokenKind.Comma) {
@@ -560,20 +558,22 @@ impl Parser {
         Ok(EnumDef(name: name, generics: generics, variants: variants, span: start.merge(end)))
     }
 
-    // `name: T`
-    fn parse_field(inout self) -> Result[FieldDef, ParseError] {
-        let (name, start) = self.expect_ident()?
+    // `name: T`, and `pub name: T` in a type.
+    fn parse_field(inout self, in_type: bool) -> Result[FieldDef, ParseError] {
+        let start = self.peek().span
+        let is_pub = in_type && self.eat(TokenKind.Pub)
+        let (name, _) = self.expect_ident()?
         let _ = self.expect(TokenKind.Colon, "`:`")?
         let ty = self.parse_type_expr()?
         let span = start.merge(ty.span)
-        Ok(FieldDef(name: name, ty: ty, span: span))
+        Ok(FieldDef(is_pub: is_pub, name: name, ty: ty, span: span))
     }
 
     pub fn parse_trait_def(inout self) -> Result[TraitDef, ParseError] {
         let start = self.expect(TokenKind.Trait, "`trait`")?
         let (name, _) = self.expect_ident()?
         let generics = self.parse_generics()?
-        let _ = self.expect(TokenKind.LBrace, "`{`")?
+        let _ = self.open_brace()?
         self.skip_newlines()
         var assoc_types = List[String].new()
         var methods = List[TraitMethod].new()
@@ -614,7 +614,7 @@ impl Parser {
             Some(cond) => return Err(no_caller("a trait method cannot have `requires`", cond.span))
             None => {}
         }
-        let default_body = if self.at(TokenKind.LBrace) {
+        let default_body = if self.at_brace() {
             let b = self.parse_block()?
             end = b.span
             Some(b)
@@ -662,7 +662,7 @@ impl Parser {
             target_args = for_args
         }
 
-        let _ = self.expect(TokenKind.LBrace, "`{`")?
+        let _ = self.open_brace()?
         self.skip_newlines()
         var assoc_types = List[(String, TypeExpr, Span)].new()
         var methods = List[ImplMethod].new()
@@ -760,11 +760,11 @@ impl Parser {
         let start = self.expect(TokenKind.Type, "`type`")?
         let (name, _) = self.expect_ident()?
         let generics = self.parse_generics()?
-        let _ = self.expect(TokenKind.LBrace, "`{`")?
+        let _ = self.open_brace()?
         self.skip_newlines()
         var fields = List[FieldDef].new()
         while !self.at_end(TokenKind.RBrace) {
-            fields.push(self.parse_field()?)
+            fields.push(self.parse_field(true)?)
             if !self.eat(TokenKind.Comma) {
                 self.expect_line_end("a field", " or a `,`")?
             }

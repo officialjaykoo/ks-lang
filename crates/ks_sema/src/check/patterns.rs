@@ -6,7 +6,10 @@ use crate::hir::*;
 
 use super::recover::reported;
 use super::prelude::prelude_variant;
-use super::{err, FnChecker, SemaError};
+use super::{err, FnChecker, SemaError, PRELUDE_MOD};
+
+/// A variant that a later std may add, in what `FnChecker::uncovered` finds.
+const NOT_YET: &str = "_ of std";
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn check_match(
@@ -53,13 +56,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             // if all arms only read the bound payload, no move/copy/drop occurs and the
             // local stays live (including across loop iterations). If any arm moves a
             // pattern binding, roll back and consume the local instead.
-            let saved_locals_len = self.locals.len();
-            let saved_moved = self.moved.clone();
-            let saved_partial = self.partial_moved.clone();
-            let saved_borrowed = self.borrowed.clone();
-            let saved_decl_reg = self.local_decl_region.clone();
-            let saved_decl_scope = self.local_decl_scope.clone();
-            let saved_scopes_len = self.scopes.len();
+            let before = self.locals_state();
             let first_error_only = std::mem::replace(&mut self.mono.first_error_only, true);
             let lent = self.check_match_arms(arms, &scr_ty, expected, false);
             self.mono.first_error_only = first_error_only;
@@ -70,13 +67,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     if !moves && !self.recovers() {
                         return Err(e);
                     }
-                    self.locals.truncate(saved_locals_len);
-                    self.moved = saved_moved;
-                    self.partial_moved = saved_partial;
-                    self.borrowed = saved_borrowed;
-                    self.local_decl_region = saved_decl_reg;
-                    self.local_decl_scope = saved_decl_scope;
-                    self.scopes.truncate(saved_scopes_len);
+                    self.go_back(before);
                     if !moves {
                         // Once more, for the errors in all arms. A move may be fine or not.
                         let hidden = std::mem::replace(&mut self.mono.hide_borrowed_moves, true);
@@ -204,8 +195,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
             }
 
-            for i in 0..saved_moved.len() {
-                merged_moved[i] |= self.moved[i];
+            // An arm that leaves says nothing about what comes after the `match`.
+            if !arm_div {
+                for i in 0..saved_moved.len() {
+                    merged_moved[i] |= self.moved[i];
+                }
             }
             hir_arms.push(HirMatchArm {
                 pattern: hir_pat,
@@ -518,9 +512,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     /// SPEC §3: a non-exhaustive match is a compile error.
     fn check_exhaustiveness(&self, scr_ty: &Ty, arms: &[HirMatchArm], span: Span) -> Result<(), SemaError> {
         let rows: Vec<Vec<&HirPattern>> = arms.iter().map(|a| vec![&a.pattern]).collect();
-        let Some(missing) = self.uncovered(std::slice::from_ref(scr_ty), &rows) else {
+        let Some(mut missing) = self.uncovered(std::slice::from_ref(scr_ty), &rows) else {
             return Ok(());
         };
+        let can_grow = missing[0].contains(NOT_YET) || matches!(scr_ty, Ty::Enum(id) if self.can_grow(&self.mono.enums[*id]));
+        missing[0] = missing[0].replace(NOT_YET, "_");
         let message = match scr_ty {
             Ty::Bool => "non-exhaustive `match` on `bool`".to_string(),
             Ty::Enum(eid) => {
@@ -539,7 +535,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             _ if missing[0] != "_" => format!("non-exhaustive `match`: missing `{}`", missing[0]),
             _ => "non-exhaustive `match`: add a wildcard `_ => ...` arm".to_string(),
         };
-        Err(err(message, span))
+        let mut e = err(message, span);
+        if can_grow {
+            e.hint = Some("a later std can have more kinds of `IoError`: write an arm for all others, as in `_ => ...`".into());
+        }
+        Err(e)
+    }
+
+    /// Std can add variants to this enum, so a `match` of a program on it needs a `_` arm.
+    pub(super) fn can_grow(&self, def: &HirEnum) -> bool {
+        self.mod_id != PRELUDE_MOD && def.lang == Some(LangItem::IoError)
     }
 
     /// Values of the types `tys` that no row matches, written as one pattern for each column
@@ -599,6 +604,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         }
                         join(head, tail)
                     })
+                })
+                .or_else(|| {
+                    let unknown = self.can_grow(edef).then(|| specialized(&[], &|_| false))??;
+                    Some(join(NOT_YET.into(), unknown.1))
                 })
             }
             Ty::Tuple(subs) => {

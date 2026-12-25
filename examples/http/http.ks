@@ -28,15 +28,15 @@ pub type Header {
 }
 
 pub type Request {
-    method: Str,
-    target: Str,
+    pub method: Str,
+    pub target: Str,
     /// 1 for HTTP/1.1, 0 for HTTP/1.0.
-    minor_version: u8,
+    pub minor_version: u8,
     /// The client wants to send another request on this connection.
-    keep_alive: bool,
+    pub keep_alive: bool,
     /// HTTP/1.1 requires exactly one `Host`; HTTP/1.0 may leave it out. A server has to answer 400
     /// if this is false.
-    has_one_host: bool,
+    pub has_one_host: bool,
     /// Bytes up to the body.
     head_len: usize,
     content_length: usize,

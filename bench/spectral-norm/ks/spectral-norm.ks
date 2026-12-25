@@ -33,8 +33,7 @@ fn eval_at_times_u(u: Slice[f64], inout atu: SliceMut[f64], n: usize) requires n
 }
 
 fn eval_ata_times_u(u: List[f64], inout v: List[f64], inout tmp: List[f64], n: usize)
-    requires n <= u.len() && n <= v.len() && n <= tmp.len()
-{
+    requires n <= u.len() && n <= v.len() && n <= tmp.len() {
     var tmp_m = tmp.as_slice_mut()
     eval_a_times_u(u.as_slice(), &tmp_m, n)
     var v_m = v.as_slice_mut()

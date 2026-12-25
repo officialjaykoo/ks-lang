@@ -366,7 +366,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ExprKind::Region { name, body } => self.check_region(name, body, expected, span),
             ExprKind::Return(val) => self.check_return(val.as_deref(), span),
             ExprKind::Break => {
-                if self.body_id == PAR_KERNEL_BODY && self.loop_entry_partial.is_empty() {
+                if self.body_id == PAR_KERNEL_BODY && self.loops.is_empty() {
                     return Err(err(
                         "par for error: `break` is not allowed to exit a `par for` loop",
                         span,
@@ -378,12 +378,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
-                if let Some(entry) = self.loop_entry_partial.last() {
-                    self.check_loop_partial_moves(entry, span)?;
-                }
-                if let Some(breaks) = self.loop_breaks.last_mut() {
-                    *breaks = true;
-                }
+                self.leave_iteration(true, span)?;
                 let partial_drops = self.snapshot_partial_drops();
                 Ok(HirExpr {
                     kind: HirExprKind::Break { partial_drops },
@@ -398,9 +393,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
-                if let Some(entry) = self.loop_entry_partial.last() {
-                    self.check_loop_partial_moves(entry, span)?;
-                }
+                self.leave_iteration(false, span)?;
                 let partial_drops = self.snapshot_partial_drops();
                 Ok(HirExpr {
                     kind: HirExprKind::Continue { partial_drops },

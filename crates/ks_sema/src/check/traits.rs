@@ -5,7 +5,7 @@ use ks_syntax::{Applicability, BinOp, Fix, GenericParam, ImplDef, Param, Span, T
 use crate::hir::{LangItem, Ty};
 
 use super::modules::{TargetKey, PRELUDE_MOD};
-use super::mono::{MonoBody, MonoContext, MonoTask};
+use super::mono::{MonoBody, MonoContext, MonoTask, ProgramMethod};
 use super::prelude::primitive_implements_prelude_trait;
 use super::{err, err_with_fix, FnSig, SemaError};
 
@@ -786,7 +786,7 @@ impl<'a> MonoContext<'a> {
                 let Some(owner) = subst.get(&gp.name).cloned() else {
                     continue;
                 };
-                let found = self.resolve_assoc_type(&owner, &a.name, span)?;
+                let found = self.resolve_assoc_type(from_mod, &owner, &a.name, span)?;
                 let shown = |mono: &Self, t: &Ty| t.display(&mono.structs, &mono.enums);
                 if let Some(want) = &a.equals {
                     let want = self.resolve_type(from_mod, want, subst)?;
@@ -864,6 +864,7 @@ impl<'a> MonoContext<'a> {
 
     pub(super) fn resolve_assoc_type(
         &mut self,
+        from_mod: usize,
         ty: &Ty,
         assoc_name: &str,
         span: Span,
@@ -880,7 +881,9 @@ impl<'a> MonoContext<'a> {
                 span,
             ));
         };
-        let found = self.impls.traits_of(&tk).iter().find_map(|key| {
+        let has_it = |key: &(usize, String)| self.trait_defs[key].1.assoc_types.iter().any(|n| n == assoc_name);
+        let traits = of_one_side(from_mod, self.impls.traits_of(&tk).into_iter().filter(has_it).collect());
+        let found = traits.iter().find_map(|key| {
             let (imod, imp) = self.impls.of_trait(key, &tk)?;
             let (_, aty, _) = imp.assoc_types.iter().find(|(n, _, _)| n == assoc_name)?;
             Some((imod, imp, aty))
@@ -1037,12 +1040,13 @@ impl<'a> MonoContext<'a> {
 
     pub(super) fn find_trait_method_for_ty(
         &mut self,
+        from_mod: usize,
         recv_ty: &Ty,
         method_name: &str,
         method_args: Vec<Ty>,
         span: Span,
     ) -> Result<Option<(usize, bool)>, SemaError> {
-        let mut matches = self.traits_with_method(recv_ty, method_name);
+        let mut matches = self.traits_with_method(from_mod, recv_ty, method_name);
         if matches.is_empty() {
             return Ok(None);
         }
@@ -1061,13 +1065,14 @@ impl<'a> MonoContext<'a> {
         self.instantiate_trait_method(&matches[0], recv_ty, method_name, method_args, span)
     }
 
-    /// The traits that `ty` implements and that have the method.
-    fn traits_with_method(&self, ty: &Ty, method_name: &str) -> Vec<(usize, String)> {
+    /// The traits that `ty` implements and that have the method: those of the program if there are
+    /// any, or else those of std. In std, only those of std.
+    pub(super) fn traits_with_method(&self, from_mod: usize, ty: &Ty, method_name: &str) -> Vec<(usize, String)> {
         let Some(tk) = TargetKey::from_ty(ty, self) else {
             return Vec::new();
         };
         let has_it = |key: &(usize, String)| self.trait_defs[key].1.methods.iter().any(|m| m.name == method_name);
-        self.impls.traits_of(&tk).into_iter().filter(has_it).collect()
+        of_one_side(from_mod, self.impls.traits_of(&tk).into_iter().filter(has_it).collect())
     }
 
     /// Module, type parameters, parameters and return type of the method that `x.method_name()`
@@ -1085,10 +1090,12 @@ impl<'a> MonoContext<'a> {
             known.extend(imp.generics.iter().map(|g| g.name.clone()).zip(self.target_type_args(ty)));
             known
         };
-        if let Some((module, imp, m)) = self.inherent_method(from_mod, &tk, method_name) {
+        if self.program_method(from_mod, ty, method_name) != Some(ProgramMethod::OfTrait)
+            && let Some((module, imp, m)) = self.inherent_method(from_mod, &tk, method_name)
+        {
             return Some((module, &m.def.generics, &m.def.params, &m.def.ret_ty, known(imp)));
         }
-        let [key] = &self.traits_with_method(ty, method_name)[..] else {
+        let [key] = &self.traits_with_method(from_mod, ty, method_name)[..] else {
             return None;
         };
         let (module, imp) = self.impls.of_trait(key, &tk)?;
@@ -1098,6 +1105,13 @@ impl<'a> MonoContext<'a> {
         let tm = self.trait_defs[key].1.methods.iter().find(|m| m.name == method_name)?;
         Some((key.0, &tm.generics, &tm.params, &tm.ret_ty, known(imp)))
     }
+}
+
+/// The traits of the program among `traits`, or else those of std. In std, only those of std.
+fn of_one_side(from_mod: usize, mut traits: Vec<(usize, String)>) -> Vec<(usize, String)> {
+    let of_program = from_mod != PRELUDE_MOD && traits.iter().any(|t| t.0 != PRELUDE_MOD);
+    traits.retain(|t| (t.0 != PRELUDE_MOD) == of_program);
+    traits
 }
 
 /// `unsafe impl` where a plain `impl` is meant.

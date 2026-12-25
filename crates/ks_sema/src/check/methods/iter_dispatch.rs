@@ -366,7 +366,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if !is_iter_method(method) {
             return Ok(None);
         }
-        let item_ty = self.mono.resolve_assoc_type(recv_ty, "Item", span)?;
+        let item_ty = self.mono.resolve_assoc_type(PRELUDE_MOD, recv_ty, "Item", span)?;
         let recv_hir = self.check_expr(base, Some(recv_ty))?;
         let recv_hir = self.consume_if_non_copy(recv_hir)?;
 
@@ -548,7 +548,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         args[0].span,
                     ));
                 }
-                let other_item = self.mono.resolve_assoc_type(&other_ty, "Item", args[0].span)?;
+                let other_item = self.mono.resolve_assoc_type(PRELUDE_MOD, &other_ty, "Item", args[0].span)?;
                 if other_item != item_ty {
                     return Err(err(
                         format!(

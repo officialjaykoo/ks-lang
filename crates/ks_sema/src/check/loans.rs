@@ -155,6 +155,9 @@ enum Holder {
 struct State {
     live: bool,
     held: BTreeMap<Holder, Loans>,
+    /// The parts of variables that were moved out, by where, and whether this function may still
+    /// return an error.
+    moved: BTreeMap<(CaptureRoot, Vec<Step>), (Span, bool)>,
 }
 
 impl State {
@@ -170,6 +173,14 @@ impl State {
         let mut grew = false;
         for (holder, loans) in &other.held {
             grew |= join_loans(self.held.entry(*holder).or_default(), loans);
+        }
+        for (part, &(span, may_fail)) in &other.moved {
+            let have = self.moved.entry(part.clone()).or_insert_with(|| {
+                grew = true;
+                (span, may_fail)
+            });
+            grew |= may_fail && !have.1;
+            have.1 |= may_fail;
         }
         grew
     }
@@ -325,6 +336,8 @@ struct LoanCheck<'c, 'a, 'm> {
     at: Span,
     /// The call being checked is a `par for`.
     par_call: bool,
+    /// The block of a `defer` runs, or of an `errdefer` if true.
+    deferred: Option<bool>,
 }
 
 /// One use of a captured value by a `par for` body.
@@ -396,7 +409,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<Option<Vec<ParAccess>>, SemaError> {
         let mut check = LoanCheck {
             ck: self,
-            st: State { live: true, held: BTreeMap::new() },
+            st: State { live: true, ..State::default() },
             frames: Vec::new(),
             loops: Vec::new(),
             bodies: HashMap::new(),
@@ -414,6 +427,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             made_in: HashMap::new(),
             at: Span::new(0, 0),
             par_call: false,
+            deferred: None,
         };
         check.bodies.insert(self.body_id, Body { locals: &self.locals, ops: Rc::new(ops) });
         if self.mono.closures_hold_str {
@@ -1204,8 +1218,14 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 if let Some(out) = out {
                     self.set_val(*out, loans);
                 }
+                match kind {
+                    AccessKind::Consume if !self.ck.mono.ty_is_copy(ty) => self.move_out(path, *span),
+                    AccessKind::Modify => self.put_back(path),
+                    _ => {}
+                }
             }
             AccessOp::Borrow { path, exclusive, out } => {
+                self.check_deferred_use(path)?;
                 let kind = if *exclusive { LoanKind::Exclusive } else { LoanKind::Shared };
                 let loans = self.view_of(path, kind);
                 self.set_val(*out, loans);
@@ -1228,6 +1248,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 }
                 let loans = self.val(*val);
                 self.set(Holder::Var(var), loans);
+                self.st.moved.retain(|(v, _), _| *v != var);
             }
             AccessOp::Store { path, val } => {
                 for t in self.targets(path).into_iter().filter(|t| !t.weak) {
@@ -1312,6 +1333,13 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 result?;
                 self.set_val(*out, loans);
             }
+            AccessOp::Deferred { ops, on_err } => {
+                let outer = self.deferred.replace(*on_err);
+                let result = self.run(ops);
+                self.deferred = outer;
+                result?;
+            }
+            AccessOp::Succeeds => self.st.moved.values_mut().for_each(|m| m.1 = false),
             AccessOp::Branch(arms) => {
                 let entry = self.st.clone();
                 let mut end = State::default();
@@ -1352,6 +1380,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 }
                 self.end_value(Root::Var(var), &local.ty, How::Dropped);
                 self.st.held.remove(&Holder::Var(var));
+                self.st.moved.retain(|(v, _), _| *v != var);
             }
             AccessOp::EndTemps { from, keep } => {
                 let body = self.body();
@@ -1378,6 +1407,41 @@ impl<'c> LoanCheck<'c, '_, '_> {
         Ok(())
     }
 
+    fn move_out(&mut self, path: &Path, span: Span) {
+        if let (Root::Var(v), steps) = self.root(path)
+            && !steps.iter().any(|s| matches!(s, Step::Deref | Step::Index(_)))
+        {
+            self.st.moved.insert((v, steps.to_vec()), (span, true));
+        }
+    }
+
+    fn put_back(&mut self, path: &Path) {
+        if let (Root::Var(v), steps) = self.root(path) {
+            self.st.moved.retain(|(m, part), _| *m != v || !part.starts_with(steps));
+        }
+    }
+
+    /// The order of the source says nothing about what a `defer` uses: it runs later. All other
+    /// uses of moved values are found before this.
+    fn check_deferred_use(&self, path: &Path) -> Result<(), SemaError> {
+        let (Some(on_err), (Root::Var(v), steps)) = (self.deferred, self.root(path)) else {
+            return Ok(());
+        };
+        for ((m, part), &(span, may_fail)) in &self.st.moved {
+            if *m == v && (may_fail || !on_err) && (part.starts_with(steps) || steps.starts_with(part)) {
+                let name = self.source_name(Root::Var(v));
+                let what = if on_err { "an `errdefer`" } else { "a `defer`" };
+                return Err(Self::error(
+                    "E0011",
+                    format!("{name} is moved here, but {what} above uses it when its block ends"),
+                    "move a `.copy()` of it, or do what the `defer` does where it is needed",
+                    span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Loans follow views, and the element pointers of a `for` loop.
     fn tracks(&self, ty: &Ty) -> bool {
         matches!(ty, Ty::Ptr(_)) || self.holds_view(ty)
@@ -1390,6 +1454,9 @@ impl<'c> LoanCheck<'c, '_, '_> {
         ty: &Ty,
         span: Span,
     ) -> Result<Loans, SemaError> {
+        if kind != AccessKind::Modify || !path.steps.is_empty() {
+            self.check_deferred_use(path)?;
+        }
         let (root, steps) = self.root(path);
         let whole = steps.is_empty();
         let indirect = path.through_view()
@@ -1868,7 +1935,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 })
             }
             AccessOp::Branch(arms) => arms.iter().any(|a| self.writes_field(a, field)),
-            AccessOp::Loop(body) => self.writes_field(body, field),
+            AccessOp::Loop(body) | AccessOp::Deferred { ops: body, .. } => self.writes_field(body, field),
             _ => false,
         })
     }

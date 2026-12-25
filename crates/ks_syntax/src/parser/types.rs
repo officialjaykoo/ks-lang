@@ -283,7 +283,7 @@ impl Parser<'_> {
                         fixes: Vec::new(),
                     });
                 };
-                let (name, c_end) = self.expect_ident()?;
+                let (name, c_end) = self.expect_ident_or_self()?;
                 captures.push(ClosureCapture {
                     mode,
                     name,

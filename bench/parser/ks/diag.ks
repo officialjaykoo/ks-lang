@@ -14,17 +14,17 @@ pub enum Applicability {
 // One byte-span text replacement within a diagnostic fix.
 @derive(Debug)
 pub type TextEdit {
-    span: Span,
-    replacement: String,
-    label: String,
+    pub span: Span,
+    pub replacement: String,
+    pub label: String,
 }
 
 // A structured fix suggestion attached to a compiler diagnostic.
 @derive(Debug)
 pub type Fix {
-    label: String,
-    applicability: Applicability,
-    edits: List[TextEdit],
+    pub label: String,
+    pub applicability: Applicability,
+    pub edits: List[TextEdit],
 }
 
 impl Fix {

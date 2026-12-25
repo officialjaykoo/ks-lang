@@ -6,7 +6,9 @@
 
 use ks_syntax::*;
 
-use crate::check::{err, SemaError};
+use std::collections::HashSet;
+
+use crate::check::{err, SemaError, OF_STD};
 
 pub(crate) const SUPPORTED_DERIVES: &[&str] = &["Eq", "Ord", "Hash", "Show", "Debug", "Copyable"];
 
@@ -15,9 +17,10 @@ pub fn expand_derives(module: &Module) -> (Module, Vec<(usize, SemaError)>) {
     let mut out_items = module.items.clone();
     let mut generated: Vec<Item> = Vec::new();
     let mut errors = Vec::new();
+    let names = names_of(module);
     for (i, item) in module.items.iter().enumerate() {
         for attr in item.attrs.iter().filter(|a| a.name == "derive") {
-            if let Err(e) = expand_derive(item, attr, &mut generated) {
+            if let Err(e) = expand_derive(item, attr, &names, &mut generated) {
                 errors.push((i, e));
             }
         }
@@ -26,7 +29,37 @@ pub fn expand_derives(module: &Module) -> (Module, Vec<(usize, SemaError)>) {
     (Module { items: out_items }, errors)
 }
 
-fn expand_derive(item: &Item, attr: &Attr, generated: &mut Vec<Item>) -> Result<(), SemaError> {
+/// The names that the module declares and imports.
+fn names_of(module: &Module) -> HashSet<&str> {
+    let name = |item| match item {
+        &ItemKind::Type(TypeDef { ref name, .. })
+        | &ItemKind::Enum(EnumDef { ref name, .. })
+        | &ItemKind::Trait(TraitDef { ref name, .. }) => Some(name.as_str()),
+        &ItemKind::Use(ref path) => path.last().map(String::as_str),
+        _ => None,
+    };
+    module.items.iter().filter_map(|i| name(&i.kind)).collect()
+}
+
+/// `item` with `std.` in front of the names of std that the module uses for something else.
+fn with_std_names(mut item: Item, names: &HashSet<&str>) -> Item {
+    let rename = |name: &mut String| {
+        if names.contains(name.as_str()) {
+            name.insert_str(0, OF_STD);
+        }
+    };
+    if let ItemKind::Impl(imp) = &mut item.kind {
+        imp.trait_name.iter_mut().for_each(rename);
+        for p in imp.methods.iter_mut().flat_map(|m| &mut m.def.params) {
+            if let TypeExprKind::Named { name, .. } = &mut p.ty.kind {
+                rename(name);
+            }
+        }
+    }
+    item
+}
+
+fn expand_derive(item: &Item, attr: &Attr, names: &HashSet<&str>, generated: &mut Vec<Item>) -> Result<(), SemaError> {
     if attr.args.is_empty() {
         return Err(err(
             "`@derive` requires at least one trait name (e.g. `@derive(Eq, Debug)`)",
@@ -44,10 +77,10 @@ fn expand_derive(item: &Item, attr: &Attr, generated: &mut Vec<Item>) -> Result<
         }
         match &item.kind {
             ItemKind::Type(tdef) => {
-                generated.push(derive_for_struct(tdef, trait_name, attr.span));
+                generated.push(with_std_names(derive_for_struct(tdef, trait_name, names, attr.span), names));
             }
             ItemKind::Enum(edef) => {
-                generated.push(derive_for_enum(edef, trait_name, attr.span));
+                generated.push(with_std_names(derive_for_enum(edef, trait_name, names, attr.span), names));
             }
             _ => {
                 return Err(err(
@@ -185,14 +218,14 @@ fn stmt_expr(expr: Expr) -> Stmt {
 fn stmt_push_str(lit: &str, span: Span) -> Stmt {
     stmt_expr(e_method(
         e_ident("buf", span),
-        "push_str",
+        "std.push_str",
         vec![arg_val(e_str(lit, span))],
         span,
     ))
 }
 
 fn stmt_fmt_call(target: Expr, debug: bool, span: Span) -> Stmt {
-    let m = if debug { "debug" } else { "show" };
+    let m = if debug { "std.debug" } else { "std.show" };
     stmt_expr(e_method(
         target,
         m,
@@ -221,15 +254,16 @@ fn param(conv: ParamConv, name: &str, ty_name: &str, span: Span) -> Param {
     }
 }
 
-fn build_impl_generics(generics: &[GenericParam], extra_bounds: &[&str], span: Span) -> (Vec<GenericParam>, Vec<TypeArg>) {
+fn build_impl_generics(generics: &[GenericParam], extra_bounds: &[&str], names: &HashSet<&str>, span: Span) -> (Vec<GenericParam>, Vec<TypeArg>) {
     let mut impl_gens = Vec::with_capacity(generics.len());
     let mut target_args = Vec::with_capacity(generics.len());
     for g in generics {
         let mut gp = g.clone();
         if !gp.is_comptime {
             for &b in extra_bounds {
-                if !gp.bounds.iter().any(|eb| eb == b) {
-                    gp.bounds.push(b.to_string());
+                let b = if names.contains(b) { format!("{OF_STD}{b}") } else { b.to_string() };
+                if !gp.bounds.contains(&b) {
+                    gp.bounds.push(b);
                 }
             }
         }
@@ -273,12 +307,12 @@ fn wrap_impl(
 // Struct derives
 // ---------------------------------------------------------------------------
 
-fn derive_for_struct(tdef: &TypeDef, trait_name: &str, span: Span) -> Item {
+fn derive_for_struct(tdef: &TypeDef, trait_name: &str, names: &HashSet<&str>, span: Span) -> Item {
     let bounds: &[&str] = match trait_name {
         "Ord" => &["Eq", "Ord"],
         other => &[other],
     };
-    let (impl_gens, target_args) = build_impl_generics(&tdef.generics, bounds, span);
+    let (impl_gens, target_args) = build_impl_generics(&tdef.generics, bounds, names, span);
     let method = match trait_name {
         "Eq" => derive_struct_eq(tdef, span),
         "Ord" => derive_struct_ord(tdef, span),
@@ -310,10 +344,10 @@ pub(crate) fn tuple_impl(n: usize, trait_name: &str) -> Item {
     let tdef = TypeDef {
         name: format!("({n})"),
         generics: (0..n).map(generic).collect(),
-        fields: (0..n).map(|i| FieldDef { name: i.to_string(), ty: ty_named(&part(i), span), span }).collect(),
+        fields: (0..n).map(|i| FieldDef { is_pub: false, name: i.to_string(), ty: ty_named(&part(i), span), span }).collect(),
         span,
     };
-    derive_for_struct(&tdef, trait_name, span)
+    derive_for_struct(&tdef, trait_name, &HashSet::new(), span)
 }
 
 fn derive_struct_eq(tdef: &TypeDef, span: Span) -> FnDef {
@@ -401,9 +435,9 @@ fn derive_struct_hash(tdef: &TypeDef, span: Span) -> FnDef {
         span,
     }];
     for f in &tdef.fields {
-        let fh = e_method(e_field(e_ident("self", span), &f.name, span), "hash", Vec::new(), span);
+        let fh = e_method(e_field(e_ident("self", span), &f.name, span), "std.hash", Vec::new(), span);
         let comb = e_call(
-            "__hash_combine",
+            "std.__hash_combine",
             vec![arg_val(e_ident("__h", span)), arg_val(fh)],
             span,
         );
@@ -505,7 +539,7 @@ fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
             name: f.name.clone(),
             value: e_method(
                 e_field(e_ident("self", span), &f.name, span),
-                "copy",
+                "std.copy",
                 Vec::new(),
                 span,
             ),
@@ -540,12 +574,12 @@ fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
 // Enum derives
 // ---------------------------------------------------------------------------
 
-fn derive_for_enum(edef: &EnumDef, trait_name: &str, span: Span) -> Item {
+fn derive_for_enum(edef: &EnumDef, trait_name: &str, names: &HashSet<&str>, span: Span) -> Item {
     let bounds: &[&str] = match trait_name {
         "Ord" => &["Eq", "Ord"],
         other => &[other],
     };
-    let (impl_gens, target_args) = build_impl_generics(&edef.generics, bounds, span);
+    let (impl_gens, target_args) = build_impl_generics(&edef.generics, bounds, names, span);
     let method = match trait_name {
         "Eq" => derive_enum_eq(edef, span),
         "Ord" => derive_enum_ord(edef, span),
@@ -841,7 +875,7 @@ fn derive_enum_hash(edef: &EnumDef, span: Span) -> FnDef {
                 name: "__h".into(),
                 ty: Some(ty_named("u64", span)),
                 value: e_call(
-                    "__hash_combine",
+                    "std.__hash_combine",
                     vec![
                         arg_val(e_u64(0xcbf29ce484222325, span)),
                         arg_val(e_u64(idx as u128, span)),
@@ -852,9 +886,9 @@ fn derive_enum_hash(edef: &EnumDef, span: Span) -> FnDef {
             span,
         }];
         for a in &a_names {
-            let fh = e_method(e_ident(a, span), "hash", Vec::new(), span);
+            let fh = e_method(e_ident(a, span), "std.hash", Vec::new(), span);
             let comb = e_call(
-                "__hash_combine",
+                "std.__hash_combine",
                 vec![arg_val(e_ident("__h", span)), arg_val(fh)],
                 span,
             );
@@ -975,7 +1009,7 @@ fn derive_enum_copyable(edef: &EnumDef, span: Span) -> FnDef {
         } else {
             let args = a_names
                 .iter()
-                .map(|a| arg_val(e_method(e_ident(a, span), "copy", Vec::new(), span)))
+                .map(|a| arg_val(e_method(e_ident(a, span), "std.copy", Vec::new(), span)))
                 .collect();
             e_method(e_ident(&edef.name, span), &v.name, args, span)
         };

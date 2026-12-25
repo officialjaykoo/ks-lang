@@ -2,7 +2,7 @@
 
 use text
 
-pub type Span { start: usize, end: usize }
+pub type Span { pub start: usize, pub end: usize }
 
 impl Span {
     pub fn new(start: usize, end: usize) -> Span {
@@ -26,7 +26,7 @@ impl Debug for Span {
 // The type behind a number, as in `10usize`. A type of its own, as std has no `copy` and no `==` for an
 // `Option[String]`.
 @derive(Show)
-pub type Suffix { name: Option[String] }
+pub type Suffix { pub name: Option[String] }
 
 impl Suffix {
     pub fn none() -> Suffix {
@@ -57,8 +57,8 @@ impl Eq for Suffix {
 
 @derive(Copyable, Debug)
 pub type Token {
-    kind: TokenKind,
-    span: Span,
+    pub kind: TokenKind,
+    pub span: Span,
 }
 
 @derive(Copyable, Eq, Show)
@@ -156,6 +156,27 @@ pub enum TokenKind {
     RBrace,
 }
 
+// The word itself, if it is a name to the lexer but cannot be declared.
+fn reserved_name(name: Str) -> Option[Str] {
+    Some(if name == "self" {
+        "self"
+    } else if name == "Self" {
+        "Self"
+    } else if name == "vector" {
+        "vector"
+    } else if name == "select" {
+        "select"
+    } else if name == "timeout" {
+        "timeout"
+    } else if name == "cancel_shield" {
+        "cancel_shield"
+    } else if name == "ensures" {
+        "ensures"
+    } else {
+        return None
+    })
+}
+
 impl TokenKind {
     fn can_end_stmt(self) -> bool {
         match self {
@@ -194,6 +215,9 @@ impl TokenKind {
     }
 
     // The word itself, if it cannot be used as a name.
+    //
+    // Those that are an `Ident` are found by the parser: `self` and `Self` name something, `vector`
+    // starts a loop, `Mask` has a method `select`, and the others are kept free for later.
     pub fn reserved_word(self) -> Option[Str] {
         Some(match self {
             TokenKind.Fn => "fn",
@@ -228,14 +252,15 @@ impl TokenKind {
             TokenKind.Region => "region",
             TokenKind.True => "true",
             TokenKind.False => "false",
+            TokenKind.Ident(name) => return reserved_name(name.as_str()),
             _ => return None
         })
     }
 }
 
 pub type LexError {
-    message: String,
-    span: Span,
+    pub message: String,
+    pub span: Span,
 }
 
 // What `\c` stands for, in every kind of literal.

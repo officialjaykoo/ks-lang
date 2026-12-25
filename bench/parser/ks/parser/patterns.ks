@@ -66,6 +66,11 @@ impl Parser {
                 Ok(Pattern(kind: PatternKind.Tuple(pats), span: tok.span.merge(end)))
             }
             TokenKind.Ident(name) => {
+                // `Self.Circle(r)`
+                let is_path = name.as_str() == "Self" && self.peek_at(1).kind == TokenKind.Dot
+                if self.peek().kind.reserved_word().is_some() && !is_path {
+                    return Err(self.no_name())
+                }
                 let _ = self.bump()
                 if name.as_str() == "_" {
                     return Ok(Pattern(kind: PatternKind.Wildcard, span: tok.span))

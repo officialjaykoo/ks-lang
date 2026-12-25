@@ -68,8 +68,7 @@ fn times(u: Slice[f64], inout out: SliceMut[f64], n: usize, transposed: bool) re
 }
 
 fn eval_ata_times_u(u: List[f64], inout v: List[f64], inout tmp: List[f64], n: usize)
-    requires n <= v.len() && n <= tmp.len()
-{
+    requires n <= v.len() && n <= tmp.len() {
     var tmp_m = tmp.as_slice_mut()
     times(u.as_slice(), &tmp_m, n, false)
     var v_m = v.as_slice_mut()

@@ -24,6 +24,7 @@ mod requires;
 mod soa;
 mod same;
 mod silent;
+mod sizes;
 mod similar;
 #[cfg(test)]
 mod std_test;
@@ -42,7 +43,7 @@ pub use self::modules::SourceModule;
 pub use self::prelude::{prelude_files, prelude_source};
 pub use self::similar::name_suggestion;
 pub(crate) use self::io_params::expand_items as expand_std_io;
-pub(crate) use self::modules::PRELUDE_MOD;
+pub(crate) use self::modules::{OF_STD, PRELUDE_MOD};
 pub use self::modules::{std_module_names, std_path};
 use self::mono::MonoContext;
 
@@ -202,8 +203,10 @@ struct FnChecker<'a, 'm> {
     /// Per-local set of moved field-index paths (e.g. `[0]` for `p.a`, `[0, 1]` for `p.a.b`).
     /// Empty for locals with no partial field moves.
     partial_moved: Vec<HashSet<Vec<usize>>>,
-    /// Stack of `partial_moved` snapshots taken at entry to enclosing loops.
-    loop_entry_partial: Vec<Vec<HashSet<Vec<usize>>>>,
+    /// The loops around the current statement.
+    loops: Vec<moves::LoopFrame>,
+    /// Locals that an earlier iteration of a loop around the current statement may have moved.
+    moved_by_loop: HashSet<usize>,
     /// The closure literal checked next is started exactly once, as a thread or a task.
     starts_once: bool,
     /// The closure literal checked next must not change its captured values.
@@ -213,8 +216,6 @@ struct FnChecker<'a, 'm> {
     moved_captures: bool,
     /// This is `main`, a test, or a closure in one.
     may_make_io: bool,
-    /// For each loop around the current statement: whether a `break` leaves it.
-    loop_breaks: Vec<bool>,
     borrowed: Vec<bool>,
     /// How many `region` blocks are around the current statement, and around each local.
     region_depth: usize,
@@ -353,6 +354,7 @@ fn check_modules_inner(
 
     // Pass 2: resolve `use` imports and check item visibility.
     for (idx, sm) in modules.iter().enumerate() {
+        items::check_brought_in_once(&mut mono, idx + 1, &sm.ast.items);
         each_item(&mut mono, idx + 1, sm, |mono, mod_id, item| items::resolve_module_imports(mono, mod_id, item, &name_to_mod));
     }
 

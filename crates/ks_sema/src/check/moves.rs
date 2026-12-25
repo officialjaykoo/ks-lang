@@ -7,6 +7,35 @@ use crate::hir::*;
 
 use super::{err, FnChecker, SemaError};
 
+/// A loop around the current statement.
+pub(super) struct LoopFrame {
+    /// `partial_moved` at its start.
+    pub(super) entry_partial: Vec<HashSet<Vec<usize>>>,
+    /// A `break` leaves it.
+    pub(super) breaks: bool,
+    /// What may be moved where the loop is left, by a `break` or by the condition of a `while`.
+    pub(super) left: Vec<bool>,
+    /// What may be moved at the start of the next iteration.
+    pub(super) next: Vec<bool>,
+}
+
+/// See `FnChecker::go_back`.
+pub(super) struct LocalsState {
+    count: usize,
+    moved: Vec<bool>,
+    partial_moved: Vec<HashSet<Vec<usize>>>,
+    borrowed: Vec<bool>,
+    decl_region: Vec<usize>,
+    decl_scope: Vec<usize>,
+    scopes: usize,
+}
+
+pub(super) fn join_moved(into: &mut [bool], moved: &[bool]) {
+    for (a, b) in into.iter_mut().zip(moved) {
+        *a |= b;
+    }
+}
+
 impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn add_local(
         &mut self,
@@ -73,6 +102,51 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         Ok(())
+    }
+
+    fn moved_error(&self, local_id: usize, span: Span) -> SemaError {
+        let name = &self.locals[local_id].name;
+        if !self.moved_by_loop.contains(&local_id) {
+            return err(format!("use of moved value `{name}`"), span);
+        }
+        let mut e = err(format!("use of moved value `{name}`: an earlier iteration of the loop moved it"), span);
+        e.hint = Some(format!("move `{name}.copy()`, or give `{name}` a new value before the next iteration"));
+        e
+    }
+
+    /// Checks a `break` or `continue`, and notes what is moved there.
+    pub(super) fn leave_iteration(&mut self, breaks: bool, span: Span) -> Result<(), SemaError> {
+        let Some(mut frame) = self.loops.pop() else {
+            return Ok(());
+        };
+        let checked = self.check_loop_partial_moves(&frame.entry_partial, span);
+        join_moved(if breaks { &mut frame.left } else { &mut frame.next }, &self.moved);
+        frame.breaks |= breaks;
+        self.loops.push(frame);
+        checked
+    }
+
+    pub(super) fn locals_state(&self) -> LocalsState {
+        LocalsState {
+            count: self.locals.len(),
+            moved: self.moved.clone(),
+            partial_moved: self.partial_moved.clone(),
+            borrowed: self.borrowed.clone(),
+            decl_region: self.local_decl_region.clone(),
+            decl_scope: self.local_decl_scope.clone(),
+            scopes: self.scopes.len(),
+        }
+    }
+
+    /// Forgets all locals since `state`, to check the same code again.
+    pub(super) fn go_back(&mut self, state: LocalsState) {
+        self.locals.truncate(state.count);
+        self.moved = state.moved;
+        self.partial_moved = state.partial_moved;
+        self.borrowed = state.borrowed;
+        self.local_decl_region = state.decl_region;
+        self.local_decl_scope = state.decl_scope;
+        self.scopes.truncate(state.scopes);
     }
 
     pub(super) fn format_field_path(&self, local_id: usize, path: &[usize]) -> String {
@@ -262,10 +336,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn check_not_moved(&self, local_id: usize, span: Span) -> Result<(), SemaError> {
         if self.moved[local_id] {
-            return Err(err(
-                format!("use of moved value `{}`", self.locals[local_id].name),
-                span,
-            ));
+            return Err(self.moved_error(local_id, span));
         }
         if !self.partial_moved[local_id].is_empty() {
             let mut paths: Vec<&Vec<usize>> = self.partial_moved[local_id].iter().collect();
@@ -292,10 +363,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Ok(());
         };
         if self.moved[root] {
-            return Err(err(
-                format!("use of moved value `{}`", self.locals[root].name),
-                span,
-            ));
+            return Err(self.moved_error(root, span));
         }
         if self.partial_moved[root].is_empty() {
             return Ok(());

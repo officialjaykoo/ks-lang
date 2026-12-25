@@ -23,11 +23,11 @@ use parser.types
 pub enum Code { E0001, E0002, E0027, E0039, E0047, E0050 }
 
 pub type ParseError {
-    code: Code,
-    message: String,
-    hint: Option[String],
-    span: Span,
-    fixes: List[Fix],
+    pub code: Code,
+    pub message: String,
+    pub hint: Option[String],
+    pub span: Span,
+    pub fixes: List[Fix],
 }
 
 impl ParseError {
@@ -133,10 +133,10 @@ fn lex_error(src: Str, message: Str, span: Span) -> ParseError {
 }
 
 pub type Parser {
-    tokens: List[Token],
-    pos: usize,
+    pub tokens: List[Token],
+    pub pos: usize,
     // Not a `Str`: with one, no method that changes the parser can take a temporary argument.
-    src: String,
+    pub src: String,
     // Goes on after an error, which is then in `errors`.
     recovers: bool,
     errors: List[ParseError],
@@ -145,7 +145,7 @@ pub type Parser {
     // An item starts inside of a block: all blocks up to the item around them end here.
     unwinding: bool,
     // The end of the last `if` without `else`.
-    if_end: usize,
+    pub if_end: usize,
 }
 
 impl Parser {
@@ -391,19 +391,91 @@ impl Parser {
         }
     }
 
+    // The name of something that the program declares, or that it can have declared.
     pub fn expect_ident(inout self) -> Result[(String, Span), ParseError] {
+        match self.peek().kind.reserved_word() {
+            None => self.expect_name(),
+            Some(_) => Err(self.no_name()),
+        }
+    }
+
+    // Like `expect_ident`, but also `self`: for parameters and captures.
+    pub fn expect_ident_or_self(inout self) -> Result[(String, Span), ParseError] {
+        match self.peek().kind.reserved_word() {
+            None => self.expect_name(),
+            Some(word) => if word == "self" { self.expect_name() } else { Err(self.no_name()) },
+        }
+    }
+
+    // The name after a `.`, which may also be a word like `select`, as in `mask.select(a, b)`.
+    pub fn expect_name(inout self) -> Result[(String, Span), ParseError] {
         let tok = self.peek().copy()
         match move tok.kind {
             TokenKind.Ident(name) => {
                 let _ = self.bump()
                 Ok((name, tok.span))
             }
-            _ => Err(self.no_ident()),
+            _ => Err(self.no_name()),
         }
     }
 
-    // The error for the next token, which is no name.
-    fn no_ident(self) -> ParseError {
+    // If a `{` comes next, on this line or another one.
+    pub fn at_brace(self) -> bool {
+        var next = 0usize
+        while self.peek_at(next).kind == TokenKind.Nl {
+            next += 1
+        }
+        self.peek_at(next).kind == TokenKind.LBrace
+    }
+
+    // The `{` of a construct, which is on the line of the token before it (SPEC §2). On another line it is
+    // an error, but the parser goes on, so that `ksc fix` can move every one at once.
+    pub fn open_brace(inout self) -> Result[Span, ParseError] {
+        if !self.at_brace() {
+            return self.expect(TokenKind.LBrace, "`{`")
+        }
+        var before = self.pos
+        while before > 0 && self.token_at(before - 1).kind == TokenKind.Nl {
+            before -= 1
+        }
+        let end = if before > 0 { self.token_at(before - 1).span.end } else { 0usize }
+        self.skip_newlines()
+        let brace = self.expect(TokenKind.LBrace, "`{`")?
+        if self.src.byte_len() == 0 {
+            return Ok(brace)
+        }
+        let gap = self.src[checked end..brace.start]
+        if gap.contains("\n") {
+            var edits = List[TextEdit].new()
+            if gap.trim().is_empty() {
+                edits.push(TextEdit(span: Span.new(end, brace.start), replacement: " ".to_string(), label: "move the `{`".to_string()))
+            } else {
+                // A comment is in between.
+                edits.push(TextEdit(span: Span.new(end, end), replacement: " {".to_string(), label: "move the `{`".to_string()))
+                edits.push(TextEdit(span: brace, replacement: "".to_string(), label: "move the `{`".to_string()))
+            }
+            let fix = Fix(
+                label: "move the `{` to the end of the line before it".to_string(),
+                applicability: Applicability.MachineApplicable,
+                edits: edits,
+            )
+            let e = ParseError(
+                code: Code.E0002,
+                message: "a `{` must be on the line of what it opens".to_string(),
+                hint: Some("move the `{` to the end of the line before it".to_string()),
+                span: brace,
+                fixes: diag.one_fix(move fix),
+            )
+            if !self.recovers {
+                return Err(e)
+            }
+            self.errors.push(move e)
+        }
+        Ok(brace)
+    }
+
+    // The error for the next token, where a name is expected.
+    pub fn no_name(self) -> ParseError {
         let span = self.peek().span
         match self.peek().kind.reserved_word() {
             Some(word) => ParseError.with_hint(

@@ -132,7 +132,6 @@ impl MonoContext<'_> {
 pub(super) struct Point {
     scopes: usize,
     loops: usize,
-    entries: usize,
     region_depth: usize,
     modes: [bool; 6],
     moved: Vec<bool>,
@@ -150,8 +149,7 @@ impl FnChecker<'_, '_> {
     pub(super) fn point(&self) -> Point {
         Point {
             scopes: self.scopes.len(),
-            loops: self.loop_breaks.len(),
-            entries: self.loop_entry_partial.len(),
+            loops: self.loops.len(),
             region_depth: self.region_depth,
             modes: [
                 self.in_defer,
@@ -182,8 +180,7 @@ impl FnChecker<'_, '_> {
             Err(e) => e,
         };
         self.scopes.truncate(point.scopes);
-        self.loop_breaks.truncate(point.loops);
-        self.loop_entry_partial.truncate(point.entries);
+        self.loops.truncate(point.loops);
         self.region_depth = point.region_depth;
         [
             self.in_defer,

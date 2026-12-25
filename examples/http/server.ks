@@ -17,10 +17,10 @@ use http
 
 /// What a handler wrote.
 pub type Reply {
-    status: u16,
-    content_type: Str,
+    pub status: u16,
+    pub content_type: Str,
     /// Bytes of the body at the start of the buffer that the handler got.
-    len: usize,
+    pub len: usize,
 }
 
 type Route {

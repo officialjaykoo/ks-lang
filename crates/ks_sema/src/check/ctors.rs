@@ -110,9 +110,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let sid = self
                 .mono
                 .instantiate_struct(smod, &sname, resolved_args, span)?;
-            if let Some(f) = fields.first() {
-                self.check_field_visible(sid, &f.name, span)?;
+            for f in fields {
+                self.check_field_visible(sid, &f.name, f.span)?;
             }
+            self.check_can_create(sid, span)?;
             let expected_fields = self.mono.structs[sid].fields.clone();
             let (ordered, order) = self.check_named_fields(&sname, &expected_fields, fields, span)?;
             return Ok(HirExpr {
@@ -210,17 +211,49 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.check_variant_call(eid, vidx, args, span)
     }
 
-    /// Fields of std types are private to std: they hold addresses and lengths that its `unsafe`
+    /// The first of the fields in `names` that this module cannot use: one without `pub` of a type of
+    /// another module. All those of std are private: they hold addresses and lengths that its `unsafe`
     /// code trusts.
+    fn hidden_field(&self, sid: usize, mut has_name: impl FnMut(&str) -> bool) -> Option<&'a ks_syntax::FieldDef> {
+        let (owner, name, _) = &self.mono.struct_origin[sid];
+        if matches!(self.mod_id, PRELUDE_MOD) || self.mod_id == *owner {
+            return None;
+        }
+        let (_, def) = self.mono.type_defs.get(&(*owner, name.clone()))?;
+        def.fields.iter().find(|f| !f.is_pub && has_name(&f.name))
+    }
+
+    /// `x.field`, and `field` in a literal or a pattern, need a field that this module can use.
     pub(super) fn check_field_visible(&self, sid: usize, field: &str, span: Span) -> Result<(), SemaError> {
-        let s = &self.mono.structs[sid];
-        let owner = self.mono.struct_origin[sid].0;
-        if self.mod_id == PRELUDE_MOD || owner != PRELUDE_MOD || !s.fields.iter().any(|(n, _)| n == field) {
+        if self.hidden_field(sid, |name| name == field).is_none() {
             return Ok(());
         }
-        let name = self.mono.struct_origin[sid].1.clone();
-        let mut e = err(format!("field `{field}` of the std type `{name}` is private"), span);
-        e.hint = Some(format!("create and use `{name}` only through its functions and methods"));
+        let (owner, name, _) = &self.mono.struct_origin[sid];
+        if *owner == PRELUDE_MOD {
+            let mut e = err(format!("field `{field}` of the std type `{name}` is private"), span);
+            e.hint = Some(format!("create and use `{name}` only through its functions and methods"));
+            return Err(e);
+        }
+        let module = &self.mono.mod_scopes[*owner].name;
+        let mut e = err(format!("field `{field}` of `{name}` in module `{module}` is private"), span);
+        e.hint = Some(format!("write `pub {field}: ...` in the declaration of `{name}`, or use a method of `{name}`"));
+        Err(e)
+    }
+
+    /// `P(x: 1)` gives every field a value, so all of them must be ones that this module can use.
+    fn check_can_create(&self, sid: usize, span: Span) -> Result<(), SemaError> {
+        let Some(hidden) = self.hidden_field(sid, |_| true) else {
+            return Ok(());
+        };
+        let (owner, name, _) = &self.mono.struct_origin[sid];
+        if *owner == PRELUDE_MOD {
+            let mut e = err(format!("field `{}` of the std type `{name}` is private", hidden.name), span);
+            e.hint = Some(format!("create and use `{name}` only through its functions and methods"));
+            return Err(e);
+        }
+        let module = &self.mono.mod_scopes[*owner].name;
+        let mut e = err(format!("`{name}` in module `{module}` cannot be created here: its field `{}` is private", hidden.name), span);
+        e.hint = Some(format!("call a function of `{module}` that returns a `{name}`, or write `pub` in front of the fields of `{name}`"));
         Err(e)
     }
 
@@ -415,14 +448,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<Option<HirExpr>, SemaError> {
         let tk = TargetKey::Named(tmod, tname.to_string());
-        let mut found = None;
-        for (impl_mod, imp) in self.mono.impls.with_method(&tk, method) {
-            if let Some(m) = imp.methods.iter().find(|m| m.def.name == method) {
-                found = Some((impl_mod, imp, m));
-                break;
-            }
-        }
-        let Some((impl_mod, imp, m)) = found else {
+        let Some((impl_mod, imp, m)) = self.mono.inherent_method(self.mod_id, &tk, method) else {
             return Ok(None);
         };
         if m.def.params.first().is_some_and(|p| p.is_self) {

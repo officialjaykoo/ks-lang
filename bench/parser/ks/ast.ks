@@ -5,23 +5,23 @@ use lexer.Suffix
 
 @derive(Debug)
 pub type Module {
-    items: List[Item],
+    pub items: List[Item],
 }
 
 pub type Attr {
-    name: String,
-    args: List[String],
+    pub name: String,
+    pub args: List[String],
     // Expression arguments (used by `@reference_case(e1, e2, ...)`).
-    expr_args: List[Expr],
-    span: Span,
+    pub expr_args: List[Expr],
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type Item {
-    attrs: List[Attr],
-    is_pub: bool,
-    kind: ItemKind,
-    span: Span,
+    pub attrs: List[Attr],
+    pub is_pub: bool,
+    pub kind: ItemKind,
+    pub span: Span,
 }
 
 pub enum ItemKind {
@@ -38,85 +38,85 @@ pub enum ItemKind {
 
 @derive(Debug)
 pub type ExternFnDef {
-    abi: String,
-    name: String,
-    params: List[Param],
-    ret_ty: Option[TypeExpr],
-    span: Span,
+    pub abi: String,
+    pub name: String,
+    pub params: List[Param],
+    pub ret_ty: Option[TypeExpr],
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type TraitMethod {
-    name: String,
-    generics: List[GenericParam],
-    params: List[Param],
-    ret_ty: Option[TypeExpr],
-    default_body: Option[Block],
-    span: Span,
+    pub name: String,
+    pub generics: List[GenericParam],
+    pub params: List[Param],
+    pub ret_ty: Option[TypeExpr],
+    pub default_body: Option[Block],
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type TraitDef {
-    name: String,
-    generics: List[GenericParam],
-    assoc_types: List[String],
-    methods: List[TraitMethod],
-    span: Span,
+    pub name: String,
+    pub generics: List[GenericParam],
+    pub assoc_types: List[String],
+    pub methods: List[TraitMethod],
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type VariantDef {
-    name: String,
-    fields: List[FieldDef],
-    span: Span,
+    pub name: String,
+    pub fields: List[FieldDef],
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type EnumDef {
-    name: String,
-    generics: List[GenericParam],
-    variants: List[VariantDef],
-    span: Span,
+    pub name: String,
+    pub generics: List[GenericParam],
+    pub variants: List[VariantDef],
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type ImplMethod {
-    is_pub: bool,
-    def: FnDef,
+    pub is_pub: bool,
+    pub def: FnDef,
 }
 
 @derive(Debug)
 pub type ImplDef {
-    is_unsafe: bool,
-    generics: List[GenericParam],
-    trait_mod: Option[String],
-    trait_name: Option[String],
-    target_mod: Option[String],
-    target: String,
-    target_args: List[TypeArg],
-    assoc_types: List[(String, TypeExpr, Span)],
-    methods: List[ImplMethod],
-    span: Span,
+    pub is_unsafe: bool,
+    pub generics: List[GenericParam],
+    pub trait_mod: Option[String],
+    pub trait_name: Option[String],
+    pub target_mod: Option[String],
+    pub target: String,
+    pub target_args: List[TypeArg],
+    pub assoc_types: List[(String, TypeExpr, Span)],
+    pub methods: List[ImplMethod],
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type GenericParam {
-    is_comptime: bool,
-    name: String,
-    const_ty: Option[TypeExpr],
-    bounds: List[String],
+    pub is_comptime: bool,
+    pub name: String,
+    pub const_ty: Option[TypeExpr],
+    pub bounds: List[String],
     // What the rest of the list says about associated types: `I.Item: Show` or `I.Item = i64`.
-    assoc: List[AssocBound],
-    span: Span,
+    pub assoc: List[AssocBound],
+    pub span: Span,
 }
 
 // What a generic parameter list asks of an associated type of one of its parameters.
 @derive(Debug)
 pub type AssocBound {
-    name: String,
-    bounds: List[String],
-    equals: Option[TypeExpr],
-    span: Span,
+    pub name: String,
+    pub bounds: List[String],
+    pub equals: Option[TypeExpr],
+    pub span: Span,
 }
 
 @derive(Eq, Show)
@@ -124,26 +124,26 @@ pub enum ParamConv { Let, Inout, Sink, Comptime }
 
 @derive(Debug)
 pub type Param {
-    conv: ParamConv,
-    name: String,
-    is_self: bool,
-    ty: TypeExpr,
-    span: Span,
+    pub conv: ParamConv,
+    pub name: String,
+    pub is_self: bool,
+    pub ty: TypeExpr,
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type FnDef {
-    is_unsafe: bool,
-    is_relaxed: bool,
-    is_cold: bool,
-    name: String,
-    generics: List[GenericParam],
-    params: List[Param],
-    ret_ty: Option[TypeExpr],
+    pub is_unsafe: bool,
+    pub is_relaxed: bool,
+    pub is_cold: bool,
+    pub name: String,
+    pub generics: List[GenericParam],
+    pub params: List[Param],
+    pub ret_ty: Option[TypeExpr],
     // Set for `-> let T` and `-> inout T`: the function returns a place, not a value.
-    ret_place: Option[RetPlace],
-    body: Block,
-    span: Span,
+    pub ret_place: Option[RetPlace],
+    pub body: Block,
+    pub span: Span,
 }
 
 impl FnDef {
@@ -167,30 +167,32 @@ pub enum RetPlace {
 
 @derive(Debug)
 pub type FieldDef {
-    name: String,
-    ty: TypeExpr,
-    span: Span,
+    // Never set for the payload of a variant: that is as public as its enum.
+    pub is_pub: bool,
+    pub name: String,
+    pub ty: TypeExpr,
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type TypeDef {
-    name: String,
-    generics: List[GenericParam],
-    fields: List[FieldDef],
-    span: Span,
+    pub name: String,
+    pub generics: List[GenericParam],
+    pub fields: List[FieldDef],
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type TypeExpr {
-    kind: TypeExprKind,
-    span: Span,
+    pub kind: TypeExprKind,
+    pub span: Span,
 }
 
 // The marker traits that a `Box[fn() + Sendable + Sync]` promises for the closure in it.
 @derive(Debug)
 pub type FnMarks {
-    sendable: bool,
-    sync: bool,
+    pub sendable: bool,
+    pub sync: bool,
 }
 
 pub enum TypeExprKind {
@@ -209,15 +211,15 @@ pub enum TypeArg {
 }
 
 pub type Block {
-    stmts: List[Stmt],
-    tail: Option[Box[Expr]],
-    span: Span,
+    pub stmts: List[Stmt],
+    pub tail: Option[Box[Expr]],
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type Stmt {
-    kind: StmtKind,
-    span: Span,
+    pub kind: StmtKind,
+    pub span: Span,
 }
 
 @derive(Eq, Show)
@@ -253,8 +255,8 @@ pub enum StmtKind {
 
 @derive(Debug)
 pub type Expr {
-    kind: ExprKind,
-    span: Span,
+    pub kind: ExprKind,
+    pub span: Span,
 }
 
 @derive(Eq, Show)
@@ -268,10 +270,10 @@ pub enum ArgMark { None, Inout, Move }
 
 @derive(Debug)
 pub type CallArg {
-    name: Option[String],
-    mark: ArgMark,
-    expr: Expr,
-    span: Span,
+    pub name: Option[String],
+    pub mark: ArgMark,
+    pub expr: Expr,
+    pub span: Span,
 }
 
 @derive(Eq, Show)
@@ -279,37 +281,37 @@ pub enum CaptureMode { Inout, Move }
 
 @derive(Debug)
 pub type ClosureCapture {
-    mode: CaptureMode,
-    name: String,
-    span: Span,
+    pub mode: CaptureMode,
+    pub name: String,
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type ClosureParam {
-    is_inout: bool,
-    name: String,
-    ty: Option[TypeExpr],
-    span: Span,
+    pub is_inout: bool,
+    pub name: String,
+    pub ty: Option[TypeExpr],
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type FieldInit {
-    name: String,
-    value: Expr,
-    span: Span,
+    pub name: String,
+    pub value: Expr,
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type MatchArm {
-    pattern: Pattern,
-    body: Expr,
-    span: Span,
+    pub pattern: Pattern,
+    pub body: Expr,
+    pub span: Span,
 }
 
 @derive(Debug)
 pub type Pattern {
-    kind: PatternKind,
-    span: Span,
+    pub kind: PatternKind,
+    pub span: Span,
 }
 
 pub enum PatternKind {
@@ -327,22 +329,22 @@ pub enum PatternKind {
 // `pattern` or `field: pattern`.
 @derive(Debug)
 pub type FieldPattern {
-    field: Option[String],
-    pattern: Pattern,
+    pub field: Option[String],
+    pub pattern: Pattern,
 }
 
 @derive(Eq, Show)
 pub enum FmtAlign { Default, Left, Right, Center }
 
 pub type FmtSpec {
-    debug: bool,
-    lower_hex: bool,
-    upper_hex: bool,
-    binary: bool,
-    align: FmtAlign,
-    fill: char,
-    width: Option[usize],
-    precision: Option[usize],
+    pub debug: bool,
+    pub lower_hex: bool,
+    pub upper_hex: bool,
+    pub binary: bool,
+    pub align: FmtAlign,
+    pub fill: char,
+    pub width: Option[usize],
+    pub precision: Option[usize],
 }
 
 impl FmtSpec {
@@ -374,9 +376,9 @@ pub enum ParReduceOp {
 }
 
 pub type ParReduce {
-    op: ParReduceOp,
-    init: Box[Expr],
-    span: Span,
+    pub op: ParReduceOp,
+    pub init: Box[Expr],
+    pub span: Span,
 }
 
 pub enum ParIter {

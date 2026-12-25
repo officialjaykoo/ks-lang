@@ -249,6 +249,7 @@ pub(super) fn register_module_items<'a>(
                 if mono.trait_defs.contains_key(&key) {
                     return Err(err(format!("duplicate trait `{}`", tr.name), tr.span));
                 }
+                mono.impls.add_program_trait(tr);
                 mono.trait_defs.insert(key, (is_pub, tr));
             }
             ItemKind::Fn(f) => {
@@ -416,6 +417,38 @@ fn check_no_name_twice(item: &ItemKind) -> Result<(), SemaError> {
     }
 }
 
+/// Two `use` lines with the same last name, where one of the two would win silently.
+fn name_brought_in_twice(name: &str, first: &[String], second: &[String], span: Span) -> SemaError {
+    let (first, second) = (first.join("."), second.join("."));
+    if first == second {
+        let fix = ks_syntax::Fix::single("remove this line", ks_syntax::Applicability::MachineApplicable, span, "");
+        let mut e = super::err_with_fix(format!("duplicate `use {second}`"), span, fix);
+        e.hint = Some("remove this line".into());
+        return e;
+    }
+    let mut e = err(format!("duplicate name `{name}`: `use {first}` brings it in too"), span);
+    e.hint = Some(match second.rsplit_once('.') {
+        Some((module, _)) if module != "std" => {
+            let alias = module.rsplit('.').next().unwrap_or(module);
+            format!("keep one of the two lines; for the other, write `use {module}` and then `{alias}.{name}`")
+        }
+        _ => "keep one of the two lines, or rename the module".into(),
+    });
+    e
+}
+
+/// Each `use` line of a module brings in a name of its own.
+pub(super) fn check_brought_in_once(mono: &mut MonoContext<'_>, mod_id: usize, items: &[Item]) {
+    let mut brought_in: HashMap<&str, &[String]> = HashMap::new();
+    for item in items {
+        let ItemKind::Use(segments) = &item.kind else { continue };
+        let Some(name) = segments.last() else { continue };
+        if let Some(first) = brought_in.insert(name, segments) {
+            mono.record(mod_id, name_brought_in_twice(name, first, segments, item.span));
+        }
+    }
+}
+
 /// Pass 2: resolve `use` declarations across modules and enforce `pub` visibility on item imports.
 pub(super) fn resolve_module_imports(
     mono: &mut MonoContext<'_>,
@@ -427,9 +460,6 @@ pub(super) fn resolve_module_imports(
         let ItemKind::Use(segments) = &item.kind else {
             continue;
         };
-        if segments.is_empty() {
-            continue;
-        }
         if segments[0] == "std" {
             let (module, name) = super::modules::std_import(segments, item.span)?;
             let scope = &mut mono.mod_scopes[mod_id];

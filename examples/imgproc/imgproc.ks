@@ -14,13 +14,13 @@ pub type Pixel {
 }
 
 pub type Image {
-    width: usize,
-    height: usize,
+    pub width: usize,
+    pub height: usize,
     pixels: List[Pixel],
 }
 
 pub type ImgError {
-    code: i64,
+    pub code: i64,
 }
 
 fn clamp01_f32(x: f32) -> f32 {

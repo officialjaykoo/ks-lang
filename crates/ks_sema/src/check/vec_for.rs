@@ -276,7 +276,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let locals_before = self.locals.len();
         self.scopes.push(HashMap::new());
         let var_local = self.add_local(var.to_string(), loop_ty, false, false);
-        let hir_body = self.check_loop_block(body, Some(&Ty::Unit))?;
+        let hir_body = self.check_for_body(body, var_local)?;
         self.scopes.pop();
 
         let is_place = |l: &&HirLocal| l.name.starts_with(PLACE_LOCAL);

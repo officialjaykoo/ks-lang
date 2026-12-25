@@ -1,9 +1,9 @@
 //! The tables of declarations: those of the program, and those of std behind them (see `std_index`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Index;
 
-use ks_syntax::ImplDef;
+use ks_syntax::{ImplDef, TraitDef};
 
 use crate::std_index::{self, Kind};
 
@@ -83,6 +83,8 @@ pub(super) struct Impls<'a> {
     inherent: HashMap<TargetKey, Vec<ImplIn<'a>>>,
     /// `impl Trait for Type`
     of_traits: HashMap<TargetKey, Vec<(Key, ImplIn<'a>)>>,
+    /// The methods of the program: those of its `impl Type` blocks and of its traits.
+    program_names: HashSet<&'a str>,
 }
 
 /// The name that the index of std has for a type.
@@ -100,7 +102,19 @@ fn std_impls(target: &TargetKey) -> &'static [std_index::Impl] {
 
 impl<'a> Impls<'a> {
     pub(super) fn add_inherent(&mut self, target: TargetKey, block: ImplIn<'a>) {
+        if block.0 != PRELUDE_MOD {
+            self.program_names.extend(block.1.methods.iter().map(|m| m.def.name.as_str()));
+        }
         self.inherent.entry(target).or_default().push(block);
+    }
+
+    pub(super) fn add_program_trait(&mut self, def: &'a TraitDef) {
+        self.program_names.extend(def.methods.iter().map(|m| m.name.as_str()));
+    }
+
+    /// False if the program declares no method of this name, for any type.
+    pub(super) fn program_has(&self, method: &str) -> bool {
+        self.program_names.contains(method)
     }
 
     pub(super) fn add_of_trait(&mut self, of: Key, target: TargetKey, block: ImplIn<'a>) {
@@ -111,7 +125,8 @@ impl<'a> Impls<'a> {
         }
     }
 
-    /// The `impl Type` blocks with this method, those of std first.
+    /// The `impl Type` blocks with this method, those of std first. See `MonoContext::inherent_method`
+    /// for the one that a call means.
     pub(super) fn with_method(&self, target: &TargetKey, method: &str) -> Vec<ImplIn<'a>> {
         let std = std_impls(target).iter().filter(|i| i.of.is_none() && i.methods.iter().any(|m| m.name == method));
         let own = self.inherent.get(target).into_iter().flatten().filter(|(_, i)| i.methods.iter().any(|m| m.def.name == method));

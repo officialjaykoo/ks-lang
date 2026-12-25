@@ -64,3 +64,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0058](E0058.md) | Function that may wait calls itself |
 | [E0059](E0059.md) | Wait where nothing can be interrupted |
 | [E0060](E0060.md) | Thread blocked in a function that waits |
+| [E0061](E0061.md) | Type that contains itself |

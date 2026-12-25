@@ -283,6 +283,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 } = &src_ast.kind
                     && (method == "chunks_mut" || method == "split_at_offsets_mut")
                     && type_args.is_empty()
+                    && !self.calls_own_method(base, method)
                 {
                     let plan = self.check_par_chunk_iter(base, method, args, lent, src_ast.span)?;
                     let start_zero = HirExpr {
@@ -833,13 +834,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             locals: Vec::new(),
             moved: Vec::new(),
             partial_moved: Vec::new(),
-            loop_entry_partial: Vec::new(),
+            loops: Vec::new(),
+            moved_by_loop: Default::default(),
             starts_once: false,
             freezes_captures: false,
             may_move_captures: false,
             moved_captures: false,
             may_make_io: self.may_make_io,
-            loop_breaks: Vec::new(),
             borrowed: Vec::new(),
             region_depth: self.region_depth,
             local_decl_region: Vec::new(),

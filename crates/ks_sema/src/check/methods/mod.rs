@@ -15,7 +15,8 @@ use crate::comptime::ComptimeVal;
 use crate::hir::*;
 
 use super::intrinsics::{is_prelude_intrinsic, parse_numeric_cast};
-use super::modules::{ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
+use super::modules::{side, ResolvedTypeTarget, TargetKey, OF_STD, PRELUDE_MOD};
+use super::mono::{MonoContext, ProgramMethod};
 use super::moves::{place_root_local, try_expr_root_local};
 use super::{err, FnChecker, SemaError};
 
@@ -46,9 +47,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut prechecked: HashMap<usize, HirExpr> = HashMap::new();
         let is_spawn = callee == "thread_spawn"
             && matches!(self.mono.resolve_fn_target(self.mod_id, qualifier, callee, span)?, Some((PRELUDE_MOD, _)));
+        // What the program declares comes before the functions of std that the compiler knows.
+        let is_own = self.mod_id != PRELUDE_MOD && qualifier.is_none() && self.names_function(callee);
         let (hir_callee, param_sigs, ret_ty): (HirCallee, Vec<(ParamConv, Ty)>, Ty) =
             if qualifier.is_none() || is_spawn {
-                match callee {
+                match if is_own { "" } else { callee } {
                     "sqrt" => (
                         HirCallee::Builtin(Builtin::Sqrt),
                         vec![(ParamConv::Let, Ty::F64)],
@@ -251,6 +254,23 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         )
     }
 
+    /// True if `base.method(..)` calls a method that the program declares.
+    pub(super) fn calls_own_method(&mut self, base: &Expr, method: &str) -> bool {
+        self.mono.impls.program_has(method)
+            && self.peek_expr_type(base).is_ok_and(|ty| self.mono.program_method(self.mod_id, &ty, method).is_some())
+    }
+
+    /// True if `name(..)` calls a local, or a function that the program declares.
+    fn names_function(&self, name: &str) -> bool {
+        let ty = match self.lookup_local(name) {
+            Some(id) => Some(&self.locals[id].ty),
+            None => self.capture_map.get(name).map(|c| &c.ty),
+        };
+        let ty = if let Some(Ty::CapturePtr { ty, .. }) = ty { Some(&**ty) } else { ty };
+        matches!(ty, Some(Ty::Closure(_) | Ty::FnItem(_) | Ty::BoxedFn { .. } | Ty::CFn { .. }))
+            || self.mono.declares_fn(self.mod_id, name)
+    }
+
     fn resolve_user_fn_call(
         &mut self,
         qualifier: Option<&str>,
@@ -260,9 +280,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<(HirCallee, Vec<(ParamConv, Ty)>, Ty, HashMap<usize, HirExpr>, Vec<CallArg>), SemaError> {
+        let (from, callee) = side(self.mod_id, callee);
         if let Some((ef_mod, ef_name)) =
             self.mono
-                .resolve_extern_fn_target(self.mod_id, qualifier, callee, span)?
+                .resolve_extern_fn_target(from, qualifier, callee, span)?
         {
             if !type_args.is_empty() {
                 return Err(err(
@@ -290,7 +311,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         let (fn_mod, fn_name) = self
             .mono
-            .resolve_fn_target(self.mod_id, qualifier, callee, span)?
+            .resolve_fn_target(from, qualifier, callee, span)?
             .ok_or_else(|| {
                 let mut e = err(format!("undefined function `{callee}`"), span);
                 e.hint = self.function_hint(callee).or(e.hint);
@@ -501,13 +522,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     /// method takes none.
     fn infer_method_type_args(
         &mut self,
+        from: usize,
         recv_ty: &Ty,
         method: &str,
         args: &[CallArg],
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<Option<Vec<Ty>>, SemaError> {
-        let Some((def_mod, generics, params, ret, known)) = self.mono.method_signature(self.mod_id, recv_ty, method) else {
+        let Some((def_mod, generics, params, ret, known)) = self.mono.method_signature(from, recv_ty, method) else {
             return Ok(None);
         };
         if generics.is_empty() || !params.first().is_some_and(|p| p.is_self) {
@@ -759,6 +781,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        let (from, method) = side(self.mod_id, method);
         // 0. `f"...".to_string()` — compile-time f-string lowering into a single `String` buffer
         if let ExprKind::FStr(parts) = &base.kind {
             if method == "to_string" && args.is_empty() && type_args.is_empty() {
@@ -920,6 +943,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // 3. Qualified enum variant constructor: `Shape.Circle(...)`, `Option[i64].Some(5)`, `math.Shape.Circle(...)`
         let static_target: Option<(Option<&str>, &str, &[TypeArg])> = match &base.kind {
+            // Values come first, as in `check_ident_expr`.
+            ExprKind::Ident(name) | ExprKind::TypeApp { qualifier: None, name, .. }
+                if self.lookup_local(name).is_some()
+                    || self.capture_map.contains_key(name)
+                    || self.mono.comptime_const_vis.contains_key(&(self.mod_id, name.clone())) =>
+            {
+                None
+            }
             ExprKind::Ident(name) => Some((None, name.as_str(), &[])),
             ExprKind::TypeApp { qualifier, name, type_args } => {
                 Some((qualifier.as_deref(), name.as_str(), type_args.as_slice()))
@@ -959,8 +990,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             {
                 return Ok(res);
             }
-            let is_local = matches!(&base.kind, ExprKind::Ident(name) if self.lookup_local(name).is_some());
-            if !is_local && method != "drop" {
+            if method != "drop" {
                 let variants: Vec<&str> = match self.mono.enum_defs.get(&(tmod, tname_owned.clone())) {
                     Some((_, def)) => def.variants.iter().map(|v| v.name.as_str()).collect(),
                     None => Vec::new(),
@@ -1008,7 +1038,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
 
-        // 5. Numeric conversion methods (SPEC §3: to_T, try_to_T, wrapping_to_T, truncated_to_T)
+        // 5. What the program declares comes before all of std, which can then grow.
+        if from != PRELUDE_MOD && self.mono.impls.program_has(method) {
+            let recv_ty = self.peek_expr_type(base)?;
+            if self.mono.program_method(from, &recv_ty, method).is_some()
+                && !has_callable_field(self.mono, &recv_ty, method)
+                && let Some(called) = self.check_declared_method(from, base, &recv_ty, method, type_args, args, expected, span)?
+            {
+                return Ok(called);
+            }
+        }
+
+        // 5b. Numeric conversion methods (SPEC §3: to_T, try_to_T, wrapping_to_T, truncated_to_T)
         if let Some((mode, to)) = parse_numeric_cast(method)
             && !(method == "to_u8" && matches!(self.peek_expr_type(base), Ok(Ty::Bool)))
         {
@@ -1173,110 +1214,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ));
             }
         }
-        if let Some(tk) = TargetKey::from_ty(&recv_ty, self.mono) {
-            let target_args = self.mono.target_type_args(&recv_ty);
-            // Check if inherent method has `fn(...)` parameters requiring callable monomorphization.
-            for (impl_mod, imp) in self.mono.impls.with_method(&tk, method) {
-                if let Some(m) = imp.methods.iter().find(|m| m.def.name == method)
-                    && m.def.params.first().is_some_and(|p| p.is_self)
-                    && (super::items::fn_has_fn_param(&m.def)
-                        || super::items::fn_has_comptime_param(&m.def))
-                {
-                    let mut def_subst = HashMap::new();
-                    def_subst.insert("Self".into(), recv_ty.clone());
-                    for (gp, ty) in imp.generics.iter().zip(target_args.iter()) {
-                        def_subst.insert(gp.name.clone(), ty.clone());
-                    }
-                    let generics = &m.def.generics;
-                    if type_args.is_empty() {
-                        let (params, ret) = (&m.def.params[1..], &m.def.ret_ty);
-                        def_subst = self
-                            .infer_type_args(impl_mod, generics, def_subst, params, ret, args, expected)?;
-                    } else {
-                        let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
-                        let known = def_subst.clone();
-                        let given = self.add_io_type_args(impl_mod, generics, known, &m.def.params[1..], args, given)?;
-                        if given.len() != generics.len() {
-                            let (want, got) = (generics.len(), given.len());
-                            let msg = format!("method `{method}` expects {want} type argument(s), got {got}");
-                            return Err(err(msg, span));
-                        }
-                        def_subst.extend(generics.iter().map(|g| g.name.clone()).zip(given));
-                    }
-                    let (overrides, pc, args) = if super::items::fn_has_comptime_param(&m.def) {
-                        let (vals, rest) =
-                            self.method_comptime_args(impl_mod, &m.def, 1, args, &mut def_subst, span)?;
-                        (vals, HashMap::new(), rest)
-                    } else {
-                        let (overrides, pc) =
-                            self.resolve_fn_param_overrides(impl_mod, &m.def, &mut def_subst, args, 1)?;
-                        (overrides, pc, args.to_vec())
-                    };
-                    let method_args =
-                        type_args_in_order(generics, &def_subst, method, &format!("x.{method}"), span)?;
-                    if let Some((fid, true)) = self.mono.instantiate_inherent_method_with_overrides(
-                        self.mod_id,
-                        &tk,
-                        &recv_ty,
-                        target_args.clone(),
-                        method,
-                        method_args,
-                        overrides,
-                        span,
-                    )? {
-                        return self.check_instance_method_prechecked(
-                            base, &recv_ty, method, fid, &args, pc, span,
-                        );
-                    }
-                    break;
-                }
-            }
-            if let Some(by_str) = self.str_lookup(&recv_ty, &target_args, method, args)
-                && let Some((fid, true)) = self.mono.instantiate_inherent_method(
-                    PRELUDE_MOD,
-                    &tk,
-                    &recv_ty,
-                    target_args.clone(),
-                    by_str,
-                    Vec::new(),
-                    span,
-                )?
-            {
-                return self.check_instance_method(base, &recv_ty, method, fid, args, span);
-            }
-            let method_type_args = if type_args.is_empty() {
-                self.infer_method_type_args(&recv_ty, method, args, expected, span)?.unwrap_or_default()
-            } else {
-                let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
-                match self.mono.method_signature(self.mod_id, &recv_ty, method) {
-                    Some((def_mod, generics, params, _, known)) if params.first().is_some_and(|p| p.is_self) => {
-                        self.add_io_type_args(def_mod, generics, known, &params[1..], args, given)?
-                    }
-                    _ => given,
-                }
-            };
-            if let Some((fid, true)) = self.mono.instantiate_inherent_method(
-                self.mod_id,
-                &tk,
-                &recv_ty,
-                target_args,
-                method,
-                method_type_args.clone(),
-                span,
-            )? {
-                return self.check_instance_method(base, &recv_ty, method, fid, args, span);
-            }
-            if let Some(iter_res) =
-                self.try_check_iter_method(base, &recv_ty, method, type_args, args, expected, span)?
-            {
-                return Ok(iter_res);
-            }
-            if let Some((fid, true)) = self
-                .mono
-                .find_trait_method_for_ty(&recv_ty, method, method_type_args, span)?
-            {
-                return self.check_instance_method(base, &recv_ty, method, fid, args, span);
-            }
+        if let Some(called) = self.check_declared_method(from, base, &recv_ty, method, type_args, args, expected, span)? {
+            return Ok(called);
         }
 
         if let Ty::Array { len, .. } = recv_ty
@@ -1333,6 +1272,129 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Err(e)
     }
 
+    /// `x.method()` with a method that an `impl` block or a trait declares, looked up from the module
+    /// `from`. `None` if there is none. See `MonoContext::program_method` for the order.
+    #[allow(clippy::too_many_arguments)]
+    fn check_declared_method(
+        &mut self,
+        from: usize,
+        base: &Expr,
+        recv_ty: &Ty,
+        method: &str,
+        type_args: &[TypeArg],
+        args: &[CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<Option<HirExpr>, SemaError> {
+        let Some(tk) = TargetKey::from_ty(recv_ty, self.mono) else {
+            return Ok(None);
+        };
+        let target_args = self.mono.target_type_args(recv_ty);
+        let of_program = self.mono.program_method(from, recv_ty, method);
+        let is_inherent = of_program != Some(ProgramMethod::OfTrait);
+        // Check if inherent method has `fn(...)` parameters requiring callable monomorphization.
+        if is_inherent
+            && let Some((impl_mod, imp, m)) = self.mono.inherent_method(from, &tk, method)
+            && m.def.params.first().is_some_and(|p| p.is_self)
+            && (super::items::fn_has_fn_param(&m.def) || super::items::fn_has_comptime_param(&m.def))
+        {
+            let mut def_subst = HashMap::new();
+            def_subst.insert("Self".into(), recv_ty.clone());
+            for (gp, ty) in imp.generics.iter().zip(target_args.iter()) {
+                def_subst.insert(gp.name.clone(), ty.clone());
+            }
+            let generics = &m.def.generics;
+            if type_args.is_empty() {
+                let (params, ret) = (&m.def.params[1..], &m.def.ret_ty);
+                def_subst = self
+                    .infer_type_args(impl_mod, generics, def_subst, params, ret, args, expected)?;
+            } else {
+                let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
+                let known = def_subst.clone();
+                let given = self.add_io_type_args(impl_mod, generics, known, &m.def.params[1..], args, given)?;
+                if given.len() != generics.len() {
+                    let (want, got) = (generics.len(), given.len());
+                    let msg = format!("method `{method}` expects {want} type argument(s), got {got}");
+                    return Err(err(msg, span));
+                }
+                def_subst.extend(generics.iter().map(|g| g.name.clone()).zip(given));
+            }
+            let (overrides, pc, args) = if super::items::fn_has_comptime_param(&m.def) {
+                let (vals, rest) =
+                    self.method_comptime_args(impl_mod, &m.def, 1, args, &mut def_subst, span)?;
+                (vals, HashMap::new(), rest)
+            } else {
+                let (overrides, pc) =
+                    self.resolve_fn_param_overrides(impl_mod, &m.def, &mut def_subst, args, 1)?;
+                (overrides, pc, args.to_vec())
+            };
+            let method_args =
+                type_args_in_order(generics, &def_subst, method, &format!("x.{method}"), span)?;
+            if let Some((fid, true)) = self.mono.instantiate_inherent_method_with_overrides(
+                from,
+                &tk,
+                recv_ty,
+                target_args.clone(),
+                method,
+                method_args,
+                overrides,
+                span,
+            )? {
+                return self.check_instance_method_prechecked(base, recv_ty, method, fid, &args, pc, span).map(Some);
+            }
+        }
+        if of_program.is_none()
+            && let Some(by_str) = self.str_lookup(recv_ty, &target_args, method, args)
+            && let Some((fid, true)) = self.mono.instantiate_inherent_method(
+                PRELUDE_MOD,
+                &tk,
+                recv_ty,
+                target_args.clone(),
+                by_str,
+                Vec::new(),
+                span,
+            )?
+        {
+            return self.check_instance_method(base, recv_ty, method, fid, args, span).map(Some);
+        }
+        let method_type_args = if type_args.is_empty() {
+            self.infer_method_type_args(from, recv_ty, method, args, expected, span)?.unwrap_or_default()
+        } else {
+            let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
+            match self.mono.method_signature(from, recv_ty, method) {
+                Some((def_mod, generics, params, _, known)) if params.first().is_some_and(|p| p.is_self) => {
+                    self.add_io_type_args(def_mod, generics, known, &params[1..], args, given)?
+                }
+                _ => given,
+            }
+        };
+        if is_inherent
+            && let Some((fid, true)) = self.mono.instantiate_inherent_method(
+            from,
+            &tk,
+            recv_ty,
+            target_args,
+            method,
+            method_type_args.clone(),
+            span,
+        )? {
+            return self.check_instance_method(base, recv_ty, method, fid, args, span).map(Some);
+        }
+        if of_program.is_none()
+            && let Some(iter_res) =
+            self.try_check_iter_method(base, recv_ty, method, type_args, args, expected, span)?
+        {
+            return Ok(Some(iter_res));
+        }
+        if let Some((fid, true)) = self
+            .mono
+            .find_trait_method_for_ty(from, recv_ty, method, method_type_args, span)?
+        {
+            return self.check_instance_method(base, recv_ty, method, fid, args, span).map(Some);
+        }
+        Ok(None)
+    }
+
     /// `a.len()` or `a.is_empty()` for a fixed array: a constant, unless `a` has code to run.
     fn array_len(&mut self, base: &Expr, len: usize, method: &str, span: Span) -> Result<HirExpr, SemaError> {
         let mut root = base;
@@ -1342,7 +1404,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if !matches!(root.kind, ExprKind::Ident(_)) {
             let kind = ExprKind::Slice { base: Box::new(base.clone()), start: None, end: None };
             let view = Expr { kind, span: base.span };
-            return self.check_method_call(&view, method, &[], &[], None, span);
+            return self.check_method_call(&view, &format!("{OF_STD}{method}"), &[], &[], None, span);
         }
         self.check_place(base)?;
         let (kind, ty) = match method {
@@ -1560,4 +1622,12 @@ pub(super) fn type_args_in_order(
         })
     };
     generics.iter().map(find).collect()
+}
+
+/// `x.name(..)` calls the function in the field `name`, not a method.
+fn has_callable_field(mono: &MonoContext<'_>, ty: &Ty, name: &str) -> bool {
+    let Ty::Struct(sid) = ty else {
+        return false;
+    };
+    mono.structs[*sid].fields.iter().any(|(n, t)| n == name && matches!(t, Ty::Closure(_) | Ty::FnItem(_) | Ty::BoxedFn { .. }))
 }

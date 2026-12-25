@@ -430,7 +430,7 @@ impl Parser<'_> {
             } else {
                 ParamConv::Let
             };
-            let (p_name, p_name_span) = self.expect_ident()?;
+            let (p_name, p_name_span) = self.expect_ident_or_self()?;
             let (is_self, ty, p_span) = if p_name == "self" {
                 if !in_impl {
                     return Err(ParseError {
@@ -512,16 +512,14 @@ impl Parser<'_> {
         }
         self.skip_newlines();
         self.bump();
-        let cond = self.parse_expr()?;
-        self.skip_newlines();
-        Ok(Some(cond))
+        Ok(Some(self.parse_expr()?))
     }
 
     pub(super) fn parse_enum_def(&mut self) -> Result<EnumDef, ParseError> {
         let start = self.expect(TokenKind::Enum, "`enum`")?;
         let (name, _) = self.expect_ident()?;
         let generics = self.parse_generics()?;
-        self.expect(TokenKind::LBrace, "`{`")?;
+        self.open_brace()?;
         self.skip_newlines();
         let mut variants = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
@@ -540,6 +538,7 @@ impl Parser<'_> {
                         let ty = self.parse_type_expr()?;
                         let f_span = f_start.merge(ty.span);
                         fields.push(FieldDef {
+                            is_pub: false,
                             name: f_name,
                             ty,
                             span: f_span,
@@ -548,6 +547,7 @@ impl Parser<'_> {
                         let ty = self.parse_type_expr()?;
                         let f_span = ty.span;
                         fields.push(FieldDef {
+                            is_pub: false,
                             name: format!("_{idx}"),
                             ty,
                             span: f_span,
@@ -583,7 +583,7 @@ impl Parser<'_> {
         let start = self.expect(TokenKind::Trait, "`trait`")?;
         let (name, _) = self.expect_ident()?;
         let generics = self.parse_generics()?;
-        self.expect(TokenKind::LBrace, "`{`")?;
+        self.open_brace()?;
         self.skip_newlines();
         let mut assoc_types = Vec::new();
         let mut methods = Vec::new();
@@ -641,7 +641,7 @@ impl Parser<'_> {
             } else {
                 ParamConv::Let
             };
-            let (p_name, p_name_span) = self.expect_ident()?;
+            let (p_name, p_name_span) = self.expect_ident_or_self()?;
             let (is_self, ty, p_span) = if p_name == "self" {
                 let ty = TypeExpr {
                     kind: TypeExprKind::Named {
@@ -680,7 +680,7 @@ impl Parser<'_> {
         if let Some(cond) = self.parse_requires()? {
             return Err(no_caller("a trait method cannot have `requires`", cond.span));
         }
-        let default_body = if matches!(self.peek().kind, TokenKind::LBrace) {
+        let default_body = if self.at_brace() {
             let b = self.parse_block()?;
             m_end = b.span;
             Some(b)
@@ -725,7 +725,7 @@ impl Parser<'_> {
                 (None, None, first_mod, first_name, first_args)
             };
 
-        self.expect(TokenKind::LBrace, "`{`")?;
+        self.open_brace()?;
         self.skip_newlines();
         let mut assoc_types = Vec::new();
         let mut methods = Vec::new();
@@ -835,15 +835,18 @@ impl Parser<'_> {
         let start = self.expect(TokenKind::Type, "`type`")?;
         let (name, _) = self.expect_ident()?;
         let generics = self.parse_generics()?;
-        self.expect(TokenKind::LBrace, "`{`")?;
+        self.open_brace()?;
         self.skip_newlines();
         let mut fields = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
-            let (f_name, f_start) = self.expect_ident()?;
+            let start = self.peek().span;
+            let is_pub = self.eat(&TokenKind::Pub);
+            let (f_name, _) = self.expect_ident()?;
             self.expect(TokenKind::Colon, "`:`")?;
             let ty = self.parse_type_expr()?;
-            let f_span = f_start.merge(ty.span);
+            let f_span = start.merge(ty.span);
             fields.push(FieldDef {
+                is_pub,
                 name: f_name,
                 ty,
                 span: f_span,

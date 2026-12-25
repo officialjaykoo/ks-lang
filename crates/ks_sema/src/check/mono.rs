@@ -92,6 +92,13 @@ pub(super) struct MonoTask<'a> {
     pub(super) subst: HashMap<String, Ty>,
 }
 
+/// See `MonoContext::program_method`.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ProgramMethod {
+    Inherent,
+    OfTrait,
+}
+
 pub(super) struct ReferenceSpec<'a> {
     pub(super) mod_id: usize,
     pub(super) fast_name: String,
@@ -188,6 +195,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) marked_args: Vec<(usize, usize, usize, Span)>,
     /// How many types are being declared, whose fields may still be missing.
     pub(super) open_types: usize,
+    /// The types that `check_sizes` has seen.
+    pub(super) sized: super::sizes::SizedTypes,
     /// Marker traits to check again when no type is open: trait, type, use, position.
     pub(super) marker_checks: RefCell<Vec<(LangItem, Ty, String, Span)>>,
     pub(super) closures: Vec<HirClosure>,
@@ -349,6 +358,7 @@ impl<'a> MonoContext<'a> {
             checked: HashSet::new(),
             marked_args: Vec::new(),
             open_types: 0,
+            sized: Default::default(),
             marker_checks: RefCell::new(Vec::new()),
             closures: Vec::new(),
             closures_hold_str: false,
@@ -548,7 +558,7 @@ impl<'a> MonoContext<'a> {
                 if let Some(q) = qualifier
                     && let Some(base_ty) = subst.get(q).cloned()
                 {
-                    return self.resolve_assoc_type(&base_ty, name, ty.span);
+                    return self.resolve_assoc_type(from_mod, &base_ty, name, ty.span);
                 }
                 if qualifier.is_none()
                     && let Some(t) = subst.get(name)
@@ -886,7 +896,8 @@ impl<'a> MonoContext<'a> {
         self.open_types += 1;
         let id = self.declare_struct(mod_id, name, type_args, span);
         self.open_types -= 1;
-        let id = self.finish_marker_checks().and(id);
+        let sized = if self.open_types == 0 { self.check_sizes() } else { Ok(()) };
+        let id = sized.and(self.finish_marker_checks()).and(id);
         if id.is_err()
             && let Some(&id) = self.struct_insts.get(&key)
         {
@@ -917,6 +928,7 @@ impl<'a> MonoContext<'a> {
                 span,
             ));
         }
+        self.check_ends(mod_id, name, def.span)?;
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
         if matches!(self.lang_of(mod_id, name), Some(LangItem::Mutex | LangItem::RwLock)) {
             let place = format!("cannot be wrapped in `{name}[T]`");
@@ -1025,7 +1037,8 @@ impl<'a> MonoContext<'a> {
         self.open_types += 1;
         let id = self.declare_enum(mod_id, name, type_args, span);
         self.open_types -= 1;
-        let id = self.finish_marker_checks().and(id);
+        let sized = if self.open_types == 0 { self.check_sizes() } else { Ok(()) };
+        let id = sized.and(self.finish_marker_checks()).and(id);
         if id.is_err()
             && let Some(&id) = self.enum_insts.get(&key)
         {
@@ -1056,6 +1069,7 @@ impl<'a> MonoContext<'a> {
                 span,
             ));
         }
+        self.check_ends(mod_id, name, def.span)?;
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {
@@ -1536,15 +1550,22 @@ impl<'a> MonoContext<'a> {
         Ok(fn_id)
     }
 
-    /// The method of an `impl Type` block; one that `from_mod` may call if there is one.
+    /// The method of an `impl Type` block; one that `from_mod` may call if there is one. Those of the
+    /// program come first, so that a new method of std changes no program. Std knows only its own.
     pub(super) fn inherent_method(
         &self,
         from_mod: usize,
         target_key: &TargetKey,
         method_name: &str,
     ) -> Option<(usize, &'a ImplDef, &'a ks_syntax::ImplMethod)> {
+        let mut blocks = self.impls.with_method(target_key, method_name);
+        if from_mod == PRELUDE_MOD {
+            blocks.retain(|(impl_mod, _)| *impl_mod == PRELUDE_MOD);
+        } else {
+            blocks.sort_by_key(|(impl_mod, _)| *impl_mod == PRELUDE_MOD);
+        }
         let mut found = None;
-        for (impl_mod, imp) in self.impls.with_method(target_key, method_name) {
+        for (impl_mod, imp) in blocks {
             if let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name) {
                 if is_visible(from_mod, impl_mod, m.is_pub) {
                     return Some((impl_mod, imp, m));
@@ -1553,6 +1574,22 @@ impl<'a> MonoContext<'a> {
             }
         }
         found
+    }
+
+    /// Whether `x.method_name()`, written in `from_mod`, calls a method that the program declares.
+    pub(super) fn program_method(&self, from_mod: usize, ty: &Ty, method_name: &str) -> Option<ProgramMethod> {
+        if from_mod == PRELUDE_MOD || !self.impls.program_has(method_name) {
+            return None;
+        }
+        let target_key = TargetKey::from_ty(ty, self)?;
+        if let Some((impl_mod, _, m)) = self.inherent_method(from_mod, &target_key, method_name)
+            && impl_mod != PRELUDE_MOD
+            && is_visible(from_mod, impl_mod, m.is_pub)
+        {
+            return Some(ProgramMethod::Inherent);
+        }
+        let traits = self.traits_with_method(from_mod, ty, method_name);
+        traits.iter().any(|t| t.0 != PRELUDE_MOD).then_some(ProgramMethod::OfTrait)
     }
 
     /// Remembers what the compiler knows about the method of a std type.
@@ -1616,6 +1653,7 @@ impl<'a> MonoContext<'a> {
     ) -> Result<Option<(usize, bool)>, SemaError> {
         if let Ty::Struct(list_sid) = target_ty
             && let Some(elem_sid) = self.structs[*list_sid].soa_elem
+            && self.program_method(from_mod, target_ty, method_name).is_none()
         {
             if let Some(res) =
                 self.instantiate_soa_list_method(*list_sid, elem_sid, method_name, span)?

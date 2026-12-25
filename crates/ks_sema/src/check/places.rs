@@ -146,7 +146,7 @@ impl FnChecker<'_, '_> {
     pub(super) fn deque_element(&mut self, base: &Expr, index: &Expr, span: Span) -> Result<HirPlace, SemaError> {
         let arg = CallArg { name: None, mark: ArgMark::None, expr: index.clone(), span: index.span };
         let base = Box::new(base.clone());
-        let kind = ExprKind::MethodCall { base, method: "value".into(), type_args: Vec::new(), args: vec![arg] };
+        let kind = ExprKind::MethodCall { base, method: "std.value".into(), type_args: Vec::new(), args: vec![arg] };
         let HirExprKind::Place(place) = self.check_expr(&Expr { kind, span }, None)?.kind else {
             unreachable!("`Deque.value` returns a place");
         };
@@ -186,7 +186,7 @@ impl FnChecker<'_, '_> {
         let value = base.clone();
         let list = Box::new(expr(ExprKind::Ident(local.clone())));
         let arg = CallArg { name: None, mark: ArgMark::None, expr: index.clone(), span: index.span };
-        let take = ExprKind::MethodCall { base: list, method: "swap_remove".into(), type_args: Vec::new(), args: vec![arg] };
+        let take = ExprKind::MethodCall { base: list, method: "std.swap_remove".into(), type_args: Vec::new(), args: vec![arg] };
         let binding = StmtKind::Binding { mutable: true, name: local, ty: None, value };
         Ok(Some(expr(ExprKind::Block(Block {
             stmts: vec![Stmt { kind: binding, span: base.span }],

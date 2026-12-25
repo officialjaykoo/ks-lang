@@ -309,8 +309,7 @@ fn calls_prove_what_functions_require() {
 type Grid { w: usize, h: usize, cells: List[i64] }
 impl Grid {
     fn at(self, x: usize, y: usize) -> i64
-        requires x < self.w && y < self.h && self.cells.len() >= 1
-    {
+        requires x < self.w && y < self.h && self.cells.len() >= 1 {
         self.cells[checked y * self.w + x]
     }
 }
@@ -1185,7 +1184,7 @@ fn compound(a: i64, d: i64) -> i64 {
     x
 }
 
-fn vector(inout xs: List[i64], d: i64) {
+fn vectored(inout xs: List[i64], d: i64) {
     if d == 0 { return }
     vector for i in 0..xs.len() {
         xs[i] = xs[i] / d
@@ -1210,7 +1209,7 @@ fn main() {
     BlockingIo.new().println(f"{q64(7, -2)} {q32(7, 4)} {q8(-9, 2)} {gcd(48, -18)} {fixed(9, 0)} {fixed(9, -3)}")
     BlockingIo.new().println(f"{early(9, 2)} {cast(9, -2)} {compound(29, 5)}")
     var xs = List[i64].filled(9, 12)
-    vector(&xs, -5)
+    vectored(&xs, -5)
     vector_checked(&xs, 2)
     BlockingIo.new().println(f"{xs[checked 0]} {xs[checked 8]} {index8(xs, 3)} {index32(xs, -1)}")
     let checked: i64 = 3
