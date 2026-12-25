@@ -1,4 +1,4 @@
-// The `Io` for tasks that wait without a thread. `std/iocp.ks` has its network.
+// The `Io` for tasks that wait without a thread. `std/io/iocp_windows.ks` has its network.
 
 /// An `Io` for programs that wait for many things at once: a task that waits for the network, for
 /// the clock, for a channel or for other tasks leaves its thread to the others. Files, the standard

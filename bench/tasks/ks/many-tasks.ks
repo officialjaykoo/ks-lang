@@ -1,3 +1,5 @@
+use std.io
+use std.time
 // Many tasks.
 // Usage: many-tasks start <n>  n tasks with a result each, 1000 at a time
 //        many-tasks sleep <n>  n tasks that all sleep at the same time

@@ -850,6 +850,7 @@ fn main() {
 #[test]
 fn std_has_no_access_that_is_not_proven_or_marked() {
     let src = r#"
+use std.net
 @soa type P { x: f64, y: i64 }
 @derive(Copyable) type K { a: i64 }
 fn main() {

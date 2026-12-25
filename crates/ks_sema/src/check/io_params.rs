@@ -37,7 +37,7 @@ pub(super) fn expand_io_params(module: &mut Module) {
 }
 
 /// `expand_io_params` also if the module declares `Io`, as std does.
-pub(super) fn expand_items(module: &mut Module) {
+pub(crate) fn expand_items(module: &mut Module) {
     for item in &mut module.items {
         match &mut item.kind {
             ItemKind::Fn(f) => expand(&[], &mut f.generics, &mut f.params),

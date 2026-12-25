@@ -5,6 +5,7 @@ use ks_syntax::{Applicability, Expr, ExprKind, Fix, Span};
 
 use crate::hir::{HirExpr, LangItem, Ty};
 
+use crate::std_index::{self, Kind};
 use super::modules::{is_visible, TargetKey};
 use super::{err, FnChecker, SemaError};
 
@@ -127,14 +128,12 @@ impl FnChecker<'_, '_> {
     fn names_on(&self, tk: &TargetKey, ty: Option<&Ty>, on_value: bool) -> Vec<&str> {
         let mono = &self.mono;
         let mut names = Vec::new();
-        for (module, imp) in mono.impl_defs.get(tk).into_iter().flatten() {
-            for m in &imp.methods {
-                if m.def.params.first().is_some_and(|p| p.is_self) == on_value && is_visible(self.mod_id, *module, m.is_pub) {
-                    names.push(m.def.name.as_str());
-                }
+        for (module, name, is_pub, has_self) in mono.impls.methods(tk) {
+            if has_self == on_value && is_visible(self.mod_id, module, is_pub) {
+                names.push(name);
             }
         }
-        for (key, _) in mono.trait_impls.keys().filter(|(_, target)| target == tk) {
+        for key in &mono.impls.traits_of(tk) {
             if *key == mono.lang_key(LangItem::Drop) {
                 continue;
             }
@@ -180,8 +179,9 @@ impl FnChecker<'_, '_> {
 
     pub(super) fn function_hint(&self, name: &str) -> Option<String> {
         let imported = self.mono.mod_scopes[self.mod_id].imported_items.keys().map(String::as_str);
-        let own = self.mono.fn_defs.iter().filter(|((module, _), d)| is_visible(self.mod_id, *module, d.0) && [self.mod_id, super::modules::PRELUDE_MOD].contains(module));
-        let known: Vec<&str> = own.map(|((_, n), _)| n.as_str()).chain(imported).filter(|n| !n.starts_with("__")).collect();
+        let own = self.mono.fn_defs.own().filter(|((module, _), _)| *module == self.mod_id).map(|((_, n), _)| n.as_str());
+        let std = std_index::decls().iter().filter(|d| d.kind == Kind::Fn && d.is_pub && self.mono.has_std_mod(self.mod_id, d.module));
+        let known: Vec<&str> = own.chain(std.map(|d| d.name)).chain(imported).filter(|n| !n.starts_with("__")).collect();
         let close = closest(name, &known);
         (!close.is_empty()).then(|| format!("did you mean {}?", quoted(&close, " or ")))
     }

@@ -11,4 +11,4 @@ pub use diag::{
     error_topic, json_escape, lookup_error, Applicability, ErrorInfo, Fix, TextEdit, ERROR_CATALOG, ERROR_TOPICS,
 };
 pub use lexer::{lex, Span, Token, TokenKind};
-pub use parser::{parse, parse_all, placeholder_expr, ParseError};
+pub use parser::{parse, parse_all, parse_part, placeholder_expr, ParseError};

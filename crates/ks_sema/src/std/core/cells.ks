@@ -102,12 +102,12 @@ fn __wake_all(at: usize) {
     __futex_wake_all(at)
 }
 
-// A cell is a block of `std/tasks.ks` for the result of a task, which starts at 64, or only for the end of
+// A cell is a block of `std/core/tasks.ks` for the result of a task, which starts at 64, or only for the end of
 // a thread. 24 the group of the task, 40 the class of the block, and 8 its state: 0 it runs, 1 it runs and
 // something waits for it, 2 it is done, 3 it runs and nobody wants the result, 5 the thread
 // that waits for it runs it, so no other one looks at this.
 //
-// 32 the task, if it is one of `std/jobs.ks`. The thread that waits for it may run it, wherever it lies in
+// 32 the task, if it is one of `std/core/jobs.ks`. The thread that waits for it may run it, wherever it lies in
 // a deque. If it is the newest there, the thread takes it out. Otherwise 48 is 1 if that thread has begun,
 // and 2 if a worker that took the task has. After a 1 the worker finds a task that needs nothing but its
 // end. 52 is 1 as soon as the first of the two is through, and the second gives the memory back.

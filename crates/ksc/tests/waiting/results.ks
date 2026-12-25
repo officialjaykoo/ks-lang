@@ -1,3 +1,5 @@
+use std.io
+use std.time
 fn label(i: i64) -> String { f"task {i}".to_string() }
 
 fn results(io: Io) {

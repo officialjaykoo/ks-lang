@@ -1,3 +1,5 @@
+use std.io
+use std.net
 fn serve_one(io: Io, s: TcpStream) -> Result[usize, IoError] {
     var buf = List[u8].filled(100usize, 0u8)
     var total = 0usize

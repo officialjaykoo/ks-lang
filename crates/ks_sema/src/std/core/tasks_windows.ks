@@ -1,4 +1,4 @@
-// What `std/tasks.ks` needs of the system: threads, their storage and a completion port.
+// What `std/core/tasks.ks` needs of the system: threads, their storage and a completion port.
 
 extern "C" fn CreateThread(security: *u8, stack: usize, start: extern "C" fn(*u8) -> u32, arg: *u8, flags: u32, id: *u32) -> *u8
 extern "C" fn CloseHandle(handle: *u8) -> i32

@@ -1,3 +1,5 @@
+use std.io
+use std.time
 // Tasks with short sleeps of all lengths, among others that keep the workers busy.
 fn work(n: i64) -> i64 {
     var x = n

@@ -5,6 +5,7 @@ use std::process::Command;
 #[test]
 fn matmul_add_matches_the_plain_loop() {
     let src = r#"
+use std.matmul
 fn filled(rows: usize, stride: usize, seed: usize) -> List[f64] {
     var xs = List[f64].with_capacity(rows * stride)
     for i in 0usize..rows * stride {
@@ -83,7 +84,7 @@ fn test_work_is_used_again() {
         assert!(out.status.success(), "{target}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }
     // A slice that is too short stops the program.
-    let short = "fn main() {\n    let a = [1.0, 2.0, 3.0]\n    var c = List[f64].filled(4, 0.0)\n    var w = List[f64].new()\n    matmul_add(2, 2, 2, a[..], 2, a[..], 2, c.as_slice_mut(), 2, &w)\n}\n";
+    let short = "use std.matmul\nfn main() {\n    let a = [1.0, 2.0, 3.0]\n    var c = List[f64].filled(4, 0.0)\n    var w = List[f64].new()\n    matmul_add(2, 2, 2, a[..], 2, a[..], 2, c.as_slice_mut(), 2, &w)\n}\n";
     let out = run("short.ks", short, &["run"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && !stderr.contains("[E"), "too short, but it ran, or it did not compile: {stderr}");

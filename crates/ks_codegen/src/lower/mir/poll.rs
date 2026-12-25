@@ -410,7 +410,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     /// The address of a new group. It is odd if the function that code is made for ends its groups by
-    /// waiting as a task: `std/tasks.ks` has those groups, and `std/jobs.ks` the others.
+    /// waiting as a task: `std/core/tasks.ks` has those groups, and `std/core/jobs.ks` the others.
     pub(in crate::lower) fn new_group(&mut self) -> Result<BasicValueEnum<'ctx>, CodegenError> {
         let ends = |s: &ks_mir::SuspendPoint| matches!(s.callee, SuspendCallee::GroupEnd(_));
         let id = if self.poll.as_ref().is_some_and(|p| p.suspend.points.iter().any(ends)) {

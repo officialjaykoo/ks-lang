@@ -1,3 +1,5 @@
+use std.io
+use std.time
 fn waits(io: Io) { io.sleep(Duration.from_millis(1u64)) }
 fn main() {
     let io = IocpIo.new()

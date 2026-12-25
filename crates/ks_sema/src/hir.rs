@@ -1032,7 +1032,7 @@ impl Builtin {
     }
 }
 
-/// The functions of `std/tasks.ks` that code generation calls.
+/// The functions of `std/core/tasks.ks` that code generation calls.
 #[derive(Debug, Clone, Copy)]
 pub struct TaskFns {
     /// Runs a frame and blocks the thread until it is done.
@@ -1042,7 +1042,7 @@ pub struct TaskFns {
     pub group_wait: usize,
 }
 
-/// The functions of `std/jobs.ks` that code generation calls, and the two for the start of any task.
+/// The functions of `std/core/jobs.ks` that code generation calls, and the two for the start of any task.
 #[derive(Debug, Clone, Copy)]
 pub struct JobFns {
     pub par_for: usize,
@@ -1052,7 +1052,7 @@ pub struct JobFns {
     pub task_start: usize,
 }
 
-/// The functions of `std/cells.ks` that code generation calls for the results of tasks and threads.
+/// The functions of `std/core/cells.ks` that code generation calls for the results of tasks and threads.
 #[derive(Debug, Clone, Copy)]
 pub struct CellFns {
     pub new: usize,

@@ -1,3 +1,5 @@
+use std.time
+use std.io
 fn main() {
     let io = IocpIo.new()
     let done = AtomicI64.new(0)

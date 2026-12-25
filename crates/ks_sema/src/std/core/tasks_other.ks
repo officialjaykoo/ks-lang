@@ -1,4 +1,4 @@
-// What `std/tasks.ks` needs of the system: threads, their storage and something to sleep on. There is
+// What `std/core/tasks.ks` needs of the system: threads, their storage and something to sleep on. There is
 // no evented `Io` on this platform yet, so the port is only a counter that wakes a worker.
 
 extern "C" fn pthread_create(id: *u64, attr: *u8, start: extern "C" fn(*u8) -> *u8, arg: *u8) -> i32

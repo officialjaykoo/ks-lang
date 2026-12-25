@@ -2,7 +2,7 @@
 //
 // A loop is split in two as long as others may take the second half, after Rayon and "Lazy Binary
 // Splitting" (Tzannes et al.): the halves lie on the stack of the thread that splits, and each worker
-// has a deque of them (Chase and Lev). The workers are those of `std/tasks.ks`. The thread that starts
+// has a deque of them (Chase and Lev). The workers are those of `std/core/tasks.ks`. The thread that starts
 // a loop is one of them until the loop ends.
 //
 // A thread that waits for a loop or a group may only help with jobs inside it: the code around the wait

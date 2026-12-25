@@ -1,3 +1,5 @@
+use std.io
+use std.time
 // Tasks that clone and drop an `Arc`, with a wait now and then.
 // Usage: arc shared <clones>  64 tasks, all with the same Arc
 //        arc own <clones>     64 tasks, each with an Arc of its own

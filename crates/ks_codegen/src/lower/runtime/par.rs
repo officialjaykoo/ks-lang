@@ -11,7 +11,7 @@ use crate::lower::alias_facts;
 use crate::CodegenError;
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    /// A pointer as the number that the functions of `std/jobs.ks` take.
+    /// A pointer as the number that the functions of `std/core/jobs.ks` take.
     fn word_of(&self, p: PointerValue<'ctx>) -> Result<BasicMetadataValueEnum<'ctx>, CodegenError> {
         Ok(self.builder.build_ptr_to_int(p, self.ctx.i64_type(), "word").map_err(b_err)?.into())
     }

@@ -27,7 +27,7 @@ fn __ord_code(ord: Ordering) -> i32 {
 @lang(JoinHandle, owns_memory) pub type JoinHandle[T] {
     handle: usize,
     result_ptr: *T,
-    // Of `std/cells.ks`: done as soon as the result is there.
+    // Of `std/core/cells.ks`: done as soon as the result is there.
     cell: usize,
 }
 

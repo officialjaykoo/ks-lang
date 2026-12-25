@@ -49,6 +49,9 @@ fn main() {
 With `IocpIo` (Windows), a task that waits for the network, for `io.sleep`, for another task or for the end of a group gives its thread to other tasks, so thousands of them can wait at once. The code is the same as for `BlockingIo`: whatever takes `io: Io` may wait. To share `io` with tasks, ask for `Sync` too.
 
 ```ks
+use std.io
+use std.time
+
 fn nap_all[I: Io + Sync](io: I) {
     task_group g {
         for _ in 0..1000 {

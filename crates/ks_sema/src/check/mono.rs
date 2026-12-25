@@ -12,6 +12,8 @@ use crate::hir::*;
 
 use super::recover::reported;
 use super::ModuleError;
+use crate::std_index::{self, Kind};
+use super::tables::{Defs, Impls};
 use super::modules::{is_visible, ModScope, ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::places::place_ret_ty;
 use super::{err, FnSig, SemaError};
@@ -122,16 +124,16 @@ pub(super) struct MonoContext<'a> {
     /// The first error that was left out because it follows from another.
     pub(super) hidden: Option<ModuleError>,
 
-    pub(super) type_defs: HashMap<(usize, String), (bool, &'a TypeDef)>,
+    pub(super) type_defs: Defs<'a, (bool, &'a TypeDef)>,
     pub(super) type_is_repr_c: HashSet<(usize, String)>,
     pub(super) type_is_soa: HashSet<(usize, String)>,
     pub(super) type_align: HashMap<(usize, String), u32>,
-    pub(super) enum_defs: HashMap<(usize, String), (bool, &'a EnumDef)>,
-    pub(super) trait_defs: HashMap<(usize, String), (bool, &'a TraitDef)>,
-    pub(super) fn_defs: HashMap<(usize, String), (bool, bool, &'a FnDef)>,
+    pub(super) enum_defs: Defs<'a, (bool, &'a EnumDef)>,
+    pub(super) trait_defs: Defs<'a, (bool, &'a TraitDef)>,
+    pub(super) fn_defs: Defs<'a, (bool, bool, &'a FnDef)>,
     pub(super) fn_export_names: HashMap<(usize, String), String>,
     pub(super) fn_multiversion: HashMap<(usize, String), Vec<MvTarget>>,
-    pub(super) extern_fn_defs: HashMap<(usize, String), (bool, &'a ExternFnDef)>,
+    pub(super) extern_fn_defs: Defs<'a, (bool, &'a ExternFnDef)>,
     pub(super) extern_fns: Vec<HirExternFn>,
     pub(super) extern_fn_insts: HashMap<(usize, String), usize>,
     pub(super) extern_symbol_sigs: HashMap<String, (Vec<Ty>, Ty)>,
@@ -141,10 +143,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) comptime_consts: HashMap<(usize, String), (bool, Ty, crate::comptime::ComptimeVal)>,
     /// Names of module-level `comptime let` declarations registered in Pass 1 (for visibility checks).
     pub(super) comptime_const_vis: HashMap<(usize, String), bool>,
-    pub(super) impl_defs: HashMap<TargetKey, Vec<(usize, &'a ImplDef)>>,
-    pub(super) trait_impls: HashMap<((usize, String), TargetKey), (usize, &'a ImplDef)>,
-    /// The traits in `trait_impls` by the type.
-    pub(super) traits_of: HashMap<TargetKey, Vec<(usize, String)>>,
+    pub(super) impls: Impls<'a>,
     /// Per-module unqualified user enum variant name -> owning enum name (for suggestion diagnostics).
     pub(super) user_variant_owner: HashMap<(usize, String), String>,
 
@@ -187,11 +186,6 @@ pub(super) struct MonoContext<'a> {
     pub(super) checked: HashSet<(Option<usize>, Span)>,
     /// The arguments with `checked` in front: the callee, which parameter, the module, the mark.
     pub(super) marked_args: Vec<(usize, usize, usize, Span)>,
-    /// Std functions marked `@noinline`.
-    pub(super) std_noinline: HashSet<String>,
-    pub(super) lang_items: HashMap<LangItem, LangDef>,
-    /// The `@lang` items by the name std gives them.
-    pub(super) lang_by_name: HashMap<String, LangItem>,
     /// How many types are being declared, whose fields may still be missing.
     pub(super) open_types: usize,
     /// Marker traits to check again when no type is open: trait, type, use, position.
@@ -220,25 +214,13 @@ pub(super) struct MonoContext<'a> {
     pub(super) stand_in_assoc: HashMap<(Ty, String), Ty>,
 }
 
-/// A std item marked `@lang`.
-pub(super) struct LangDef {
-    pub(super) name: String,
-    pub(super) flags: TypeFlags,
-}
-
 impl<'a> MonoContext<'a> {
-    pub(super) fn add_trait_impl(&mut self, trait_key: (usize, String), target: TargetKey, imp: (usize, &'a ImplDef)) {
-        if self.trait_impls.insert((trait_key.clone(), target.clone()), imp).is_none() {
-            self.traits_of.entry(target).or_default().push(trait_key);
-        }
-    }
-
     /// The std item called `name` in module `mod_id`, if the compiler knows it.
     pub(super) fn lang_of(&self, mod_id: usize, name: &str) -> Option<LangItem> {
         if mod_id != PRELUDE_MOD {
             return None;
         }
-        self.lang_by_name.get(name).copied()
+        std_index::lang_named(name)
     }
 
     /// True for the `drop` of a user's `impl Drop`.
@@ -247,8 +229,8 @@ impl<'a> MonoContext<'a> {
             return false;
         };
         f.name == "drop"
-            && self.trait_impls.iter().any(|((t, _), (module, imp))| {
-                *module != PRELUDE_MOD
+            && self.impls.own_of_traits().any(|(t, (module, imp))| {
+                module != PRELUDE_MOD
                     && imp.methods.iter().any(|m| std::ptr::eq(&m.def, *f))
                     && self.trait_lang(t) == Some(LangItem::Drop)
             })
@@ -260,7 +242,7 @@ impl<'a> MonoContext<'a> {
 
     /// The module and name of `item`.
     pub(super) fn lang_key(&self, item: LangItem) -> (usize, String) {
-        (PRELUDE_MOD, self.lang_items[&item].name.clone())
+        (PRELUDE_MOD, std_index::lang_item(item).0.to_string())
     }
 
     pub(super) fn lang_target(&self, item: LangItem) -> TargetKey {
@@ -290,16 +272,8 @@ impl<'a> MonoContext<'a> {
 
     /// Records instance `fn_id` of the function `name` if std marks it `@noinline`.
     pub(super) fn note_noinline(&mut self, mod_id: usize, name: &str, fn_id: usize) {
-        if mod_id == PRELUDE_MOD && self.std_noinline.contains(name) {
+        if mod_id == PRELUDE_MOD && std_index::find(Kind::Fn, name).is_some_and(|d| d.is_noinline) {
             self.noinline_fns.insert(fn_id);
-        }
-    }
-
-    /// Std must declare every item the compiler knows.
-    pub(super) fn check_lang_items(&self) -> Result<(), SemaError> {
-        match LangItem::ALL.iter().find(|i| !self.lang_items.contains_key(i)) {
-            Some(i) => Err(err(format!("std has no `@lang({})` item", i.text()), Span::new(0, 0))),
-            None => Ok(()),
         }
     }
 
@@ -329,16 +303,16 @@ impl<'a> MonoContext<'a> {
             failed_at: Vec::new(),
             failed: false,
             hidden: None,
-            type_defs: HashMap::new(),
+            type_defs: Defs::new(Kind::Type, std_index::type_def),
             type_is_repr_c: HashSet::new(),
             type_is_soa: HashSet::new(),
             type_align: HashMap::new(),
-            enum_defs: HashMap::new(),
-            trait_defs: HashMap::new(),
-            fn_defs: HashMap::new(),
+            enum_defs: Defs::new(Kind::Enum, std_index::enum_def),
+            trait_defs: Defs::new(Kind::Trait, std_index::trait_def),
+            fn_defs: Defs::new(Kind::Fn, std_index::fn_def),
             fn_export_names: HashMap::new(),
             fn_multiversion: HashMap::new(),
-            extern_fn_defs: HashMap::new(),
+            extern_fn_defs: Defs::new(Kind::ExternFn, std_index::extern_fn_def),
             extern_fns: Vec::new(),
             extern_fn_insts: HashMap::new(),
             extern_symbol_sigs: HashMap::new(),
@@ -346,9 +320,7 @@ impl<'a> MonoContext<'a> {
             c_abi_fns: HashSet::new(),
             comptime_consts: HashMap::new(),
             comptime_const_vis: HashMap::new(),
-            impl_defs: HashMap::new(),
-            trait_impls: HashMap::new(),
-            traits_of: HashMap::new(),
+            impls: Impls::default(),
             user_variant_owner: HashMap::new(),
             structs: Vec::new(),
             struct_insts: HashMap::new(),
@@ -376,9 +348,6 @@ impl<'a> MonoContext<'a> {
             cell_fns: None,
             checked: HashSet::new(),
             marked_args: Vec::new(),
-            std_noinline: HashSet::new(),
-            lang_items: HashMap::new(),
-            lang_by_name: HashMap::new(),
             open_types: 0,
             marker_checks: RefCell::new(Vec::new()),
             closures: Vec::new(),
@@ -750,7 +719,7 @@ impl<'a> MonoContext<'a> {
     }
 
     pub(super) fn lookup_comptime_const(
-        &self,
+        &mut self,
         from_mod: usize,
         qualifier: Option<&str>,
         name: &str,
@@ -766,6 +735,9 @@ impl<'a> MonoContext<'a> {
             }
             return Ok(None);
         }
+        if from_mod == PRELUDE_MOD {
+            self.eval_std_const(name)?;
+        }
         if let Some((_, ty, val)) = self.comptime_consts.get(&(from_mod, name.to_string())) {
             return Ok(Some((ty.clone(), val.clone())));
         }
@@ -775,6 +747,21 @@ impl<'a> MonoContext<'a> {
             return Ok(Some((ty.clone(), val.clone())));
         }
         Ok(None)
+    }
+
+    /// Has the constant `name` of std in `comptime_consts`, if there is one.
+    fn eval_std_const(&mut self, name: &str) -> Result<(), SemaError> {
+        if std_index::find(Kind::Const, name).is_none() || self.comptime_consts.contains_key(&(PRELUDE_MOD, name.to_string())) {
+            return Ok(());
+        }
+        let item = std_index::constant(name).expect("the index has it");
+        // As if it were there from the start: with no function that waits for its check.
+        let worklist = std::mem::take(&mut self.worklist);
+        let current_fn = std::mem::replace(&mut self.current_fn, "comptime".into());
+        let found = super::items::eval_module_comptimes(self, PRELUDE_MOD, std::slice::from_ref(item));
+        self.worklist.extend(worklist);
+        self.current_fn = current_fn;
+        found
     }
 
     pub(super) fn resolve_array_len(
@@ -954,8 +941,11 @@ impl<'a> MonoContext<'a> {
         } else {
             None
         };
-        let align = self.type_align.get(&(mod_id, name.to_string())).copied();
-        let flags = lang.map_or_else(TypeFlags::default, |item| self.lang_items[&item].flags);
+        let align = match mod_id {
+            PRELUDE_MOD => std_index::find(Kind::Type, name).and_then(|d| d.align),
+            _ => self.type_align.get(&(mod_id, name.to_string())).copied(),
+        };
+        let flags = lang.map_or_else(TypeFlags::default, |item| std_index::lang_item(item).1);
         let base = self.mod_prefixed_name(mod_id, name);
         let mangled = self.mangle_name(&base, &type_args);
         let shown = self.shown_name(mod_id, name, &type_args);
@@ -1548,7 +1538,7 @@ impl<'a> MonoContext<'a> {
         method_name: &str,
     ) -> Option<(usize, &'a ImplDef, &'a ks_syntax::ImplMethod)> {
         let mut found = None;
-        for &(impl_mod, imp) in self.impl_defs.get(target_key)? {
+        for (impl_mod, imp) in self.impls.with_method(target_key, method_name) {
             if let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name) {
                 if is_visible(from_mod, impl_mod, m.is_pub) {
                     return Some((impl_mod, imp, m));

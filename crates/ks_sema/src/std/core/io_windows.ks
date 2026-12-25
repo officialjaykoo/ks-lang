@@ -1,4 +1,4 @@
-// What `std/io.ks` needs of the C library: UCRT.
+// What `std/core/io.ks` needs of the C library: UCRT.
 
 extern "C" fn _errno() -> *i32
 extern "C" fn _fseeki64(file: *u8, by: i64, from: i32) -> i32

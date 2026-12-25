@@ -1,3 +1,5 @@
+use std.io
+use std.time
 type Loud {
     name: String,
     log: Arc[Mutex[List[String]]],

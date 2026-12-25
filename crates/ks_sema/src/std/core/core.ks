@@ -299,7 +299,7 @@ pub trait Io {
     /// Waits for at least `time`.
     fn sleep(self, time: Duration)
     // For the waits in std: until the `u32` at `at` may be something else than `seen`, until a task is done
-    // (`std/cells.ks`), and how long to look before a wait is worth it.
+    // (`std/core/cells.ks`), and how long to look before a wait is worth it.
     fn __wait_on(self, at: usize, seen: u32) {
         __thread_blocks()
         __futex_wait(at, seen)

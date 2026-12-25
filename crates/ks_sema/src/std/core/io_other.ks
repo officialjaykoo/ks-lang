@@ -1,4 +1,4 @@
-// What `std/io.ks` needs of the C library: glibc and musl on 64 bits.
+// What `std/core/io.ks` needs of the C library: glibc and musl on 64 bits.
 
 extern "C" fn __errno_location() -> *i32
 extern "C" fn fseeko(file: *u8, by: i64, from: i32) -> i32

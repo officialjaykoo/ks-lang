@@ -1,5 +1,5 @@
 // The network for `IocpIo`, whose waits leave the thread to other tasks. The system tells the
-// completion port of the scheduler (`std/tasks.ks`) when an operation is done.
+// completion port of the scheduler (`std/core/tasks.ks`) when an operation is done.
 //
 // Each operation lies in the frame of the task that waits for it, together with the buffer for as long
 // as the call borrows it. So a wait must not end before the system is done with both, not even after a

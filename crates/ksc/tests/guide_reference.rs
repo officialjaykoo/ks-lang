@@ -93,8 +93,11 @@ fn shown(sig: &str, ty: &str) -> String {
 /// The public types, functions and traits of the sources of std.
 fn from_std() -> Entries {
     let mut out = Entries::new();
-    let dir = root().join("crates/ks_sema/src/std");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    let mut files = vec![root().join("crates/ks_sema/src/std")];
+    while let Some(i) = files.iter().position(|p| p.is_dir()) {
+        let dir = files.swap_remove(i);
+        files.extend(std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()));
+    }
     files.sort();
     for file in files {
         let text = read(file);

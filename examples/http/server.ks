@@ -9,6 +9,7 @@
 //
 // A worker or a connection makes its buffers once, so a request allocates nothing.
 
+use std.net
 use http
 
 /// What a handler wrote.

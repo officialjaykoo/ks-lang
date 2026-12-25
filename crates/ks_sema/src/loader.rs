@@ -97,7 +97,8 @@ pub fn load_program_with_overrides(
 
         for item in &ast.items {
             if let ItemKind::Use(segments) = &item.kind {
-                if segments.is_empty() {
+                // Those of std have no file, and the check looks at them.
+                if segments.is_empty() || segments[0] == "std" {
                     continue;
                 }
                 // 1. Try full path as a module (`use a.b` -> `a/b.ks` or `a/b/mod.ks`).

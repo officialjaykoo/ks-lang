@@ -579,7 +579,7 @@ fn declare<'a>(mono: &mut MonoContext<'a>, stubs: &'a Stubs) -> Result<(), Modul
         mono.stand_ins.insert(sid);
     }
     for i in &stubs.impls {
-        mono.add_trait_impl(i.trait_key.clone(), i.target.clone(), (i.trait_key.0, &i.imp));
+        mono.impls.add_of_trait(i.trait_key.clone(), i.target.clone(), (i.trait_key.0, &i.imp));
     }
     Ok(())
 }

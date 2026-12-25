@@ -1167,61 +1167,59 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if let Some(tk) = TargetKey::from_ty(&recv_ty, self.mono) {
             let target_args = self.mono.target_type_args(&recv_ty);
             // Check if inherent method has `fn(...)` parameters requiring callable monomorphization.
-            if let Some(impls) = self.mono.impl_defs.get(&tk).cloned() {
-                for (impl_mod, imp) in impls {
-                    if let Some(m) = imp.methods.iter().find(|m| m.def.name == method)
-                        && m.def.params.first().is_some_and(|p| p.is_self)
-                        && (super::items::fn_has_fn_param(&m.def)
-                            || super::items::fn_has_comptime_param(&m.def))
-                    {
-                        let mut def_subst = HashMap::new();
-                        def_subst.insert("Self".into(), recv_ty.clone());
-                        for (gp, ty) in imp.generics.iter().zip(target_args.iter()) {
-                            def_subst.insert(gp.name.clone(), ty.clone());
-                        }
-                        let generics = &m.def.generics;
-                        if type_args.is_empty() {
-                            let (params, ret) = (&m.def.params[1..], &m.def.ret_ty);
-                            def_subst = self
-                                .infer_type_args(impl_mod, generics, def_subst, params, ret, args, expected)?;
-                        } else {
-                            let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
-                            let known = def_subst.clone();
-                            let given = self.add_io_type_args(impl_mod, generics, known, &m.def.params[1..], args, given)?;
-                            if given.len() != generics.len() {
-                                let (want, got) = (generics.len(), given.len());
-                                let msg = format!("method `{method}` expects {want} type argument(s), got {got}");
-                                return Err(err(msg, span));
-                            }
-                            def_subst.extend(generics.iter().map(|g| g.name.clone()).zip(given));
-                        }
-                        let (overrides, pc, args) = if super::items::fn_has_comptime_param(&m.def) {
-                            let (vals, rest) =
-                                self.method_comptime_args(impl_mod, &m.def, 1, args, &mut def_subst, span)?;
-                            (vals, HashMap::new(), rest)
-                        } else {
-                            let (overrides, pc) =
-                                self.resolve_fn_param_overrides(impl_mod, &m.def, &mut def_subst, args, 1)?;
-                            (overrides, pc, args.to_vec())
-                        };
-                        let method_args =
-                            type_args_in_order(generics, &def_subst, method, &format!("x.{method}"), span)?;
-                        if let Some((fid, true)) = self.mono.instantiate_inherent_method_with_overrides(
-                            self.mod_id,
-                            &tk,
-                            &recv_ty,
-                            target_args.clone(),
-                            method,
-                            method_args,
-                            overrides,
-                            span,
-                        )? {
-                            return self.check_instance_method_prechecked(
-                                base, &recv_ty, method, fid, &args, pc, span,
-                            );
-                        }
-                        break;
+            for (impl_mod, imp) in self.mono.impls.with_method(&tk, method) {
+                if let Some(m) = imp.methods.iter().find(|m| m.def.name == method)
+                    && m.def.params.first().is_some_and(|p| p.is_self)
+                    && (super::items::fn_has_fn_param(&m.def)
+                        || super::items::fn_has_comptime_param(&m.def))
+                {
+                    let mut def_subst = HashMap::new();
+                    def_subst.insert("Self".into(), recv_ty.clone());
+                    for (gp, ty) in imp.generics.iter().zip(target_args.iter()) {
+                        def_subst.insert(gp.name.clone(), ty.clone());
                     }
+                    let generics = &m.def.generics;
+                    if type_args.is_empty() {
+                        let (params, ret) = (&m.def.params[1..], &m.def.ret_ty);
+                        def_subst = self
+                            .infer_type_args(impl_mod, generics, def_subst, params, ret, args, expected)?;
+                    } else {
+                        let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
+                        let known = def_subst.clone();
+                        let given = self.add_io_type_args(impl_mod, generics, known, &m.def.params[1..], args, given)?;
+                        if given.len() != generics.len() {
+                            let (want, got) = (generics.len(), given.len());
+                            let msg = format!("method `{method}` expects {want} type argument(s), got {got}");
+                            return Err(err(msg, span));
+                        }
+                        def_subst.extend(generics.iter().map(|g| g.name.clone()).zip(given));
+                    }
+                    let (overrides, pc, args) = if super::items::fn_has_comptime_param(&m.def) {
+                        let (vals, rest) =
+                            self.method_comptime_args(impl_mod, &m.def, 1, args, &mut def_subst, span)?;
+                        (vals, HashMap::new(), rest)
+                    } else {
+                        let (overrides, pc) =
+                            self.resolve_fn_param_overrides(impl_mod, &m.def, &mut def_subst, args, 1)?;
+                        (overrides, pc, args.to_vec())
+                    };
+                    let method_args =
+                        type_args_in_order(generics, &def_subst, method, &format!("x.{method}"), span)?;
+                    if let Some((fid, true)) = self.mono.instantiate_inherent_method_with_overrides(
+                        self.mod_id,
+                        &tk,
+                        &recv_ty,
+                        target_args.clone(),
+                        method,
+                        method_args,
+                        overrides,
+                        span,
+                    )? {
+                        return self.check_instance_method_prechecked(
+                            base, &recv_ty, method, fid, &args, pc, span,
+                        );
+                    }
+                    break;
                 }
             }
             if let Some(by_str) = self.str_lookup(&recv_ty, &target_args, method, args)

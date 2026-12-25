@@ -76,8 +76,7 @@ impl<'a> MonoContext<'a> {
         }
 
         // Coherence: at most one impl per (trait, type) pair globally.
-        let coh_key = (trait_key.clone(), target_key.clone());
-        if self.trait_impls.contains_key(&coh_key) {
+        if self.impls.has_trait(&trait_key, &target_key) {
             return Err(err(
                 format!(
                     "conflicting implementations of trait `{}` for type `{}`",
@@ -171,8 +170,7 @@ impl<'a> MonoContext<'a> {
             }
         }
 
-        let (trait_key, target) = coh_key;
-        self.add_trait_impl(trait_key, target, (impl_mod, imp));
+        self.impls.add_of_trait(trait_key, target_key, (impl_mod, imp));
         Ok(())
     }
 
@@ -331,7 +329,7 @@ impl<'a> MonoContext<'a> {
         visited: &mut Vec<((usize, String), Ty)>,
     ) -> Option<bool> {
         let tk = TargetKey::from_ty(ty, self)?;
-        let &(impl_mod, imp) = self.trait_impls.get(&(trait_key.clone(), tk))?;
+        let (impl_mod, imp) = self.impls.of_trait(trait_key, &tk)?;
         if imp.generics.is_empty() {
             return Some(true);
         }
@@ -351,7 +349,7 @@ impl<'a> MonoContext<'a> {
     /// The type argument and the bound that keep an existing `impl` of the trait from covering `ty`.
     pub(super) fn unmet_impl_bound(&self, trait_key: &(usize, String), ty: &Ty) -> Option<(Ty, String)> {
         let tk = TargetKey::from_ty(ty, self)?;
-        let &(impl_mod, imp) = self.trait_impls.get(&(trait_key.clone(), tk))?;
+        let (impl_mod, imp) = self.impls.of_trait(trait_key, &tk)?;
         let args = self.target_type_args(ty);
         imp.generics.iter().zip(args.iter()).filter(|(g, _)| !g.is_comptime).find_map(|(g, arg)| {
             let unmet = g.bounds.iter().find(|bound| {
@@ -382,7 +380,7 @@ impl<'a> MonoContext<'a> {
     pub(super) fn ty_has_own_drop(&self, ty: &Ty) -> bool {
         let drop_key = self.lang_key(LangItem::Drop);
         if let Some(tk) = TargetKey::from_ty(ty, self) {
-            self.trait_impls.contains_key(&(drop_key, tk))
+            self.impls.has_trait(&drop_key, &tk)
         } else {
             false
         }
@@ -410,11 +408,11 @@ impl<'a> MonoContext<'a> {
             // It may stand for a type that owns something, unless its bounds say no.
             Ty::Struct(id) if self.stand_ins.contains(id) => {
                 let copy_key = self.lang_key(LangItem::Copy);
-                !TargetKey::from_ty(ty, self).is_some_and(|tk| self.trait_impls.contains_key(&(copy_key, tk)))
+                !TargetKey::from_ty(ty, self).is_some_and(|tk| self.impls.has_trait(&copy_key, &tk))
             }
             Ty::Struct(id) => {
                 if let Some(tk) = TargetKey::from_ty(ty, self)
-                    && self.trait_impls.contains_key(&(drop_key.clone(), tk))
+                    && self.impls.has_trait(&drop_key, &tk)
                 {
                     return true;
                 }
@@ -429,7 +427,7 @@ impl<'a> MonoContext<'a> {
             }
             Ty::Enum(id) => {
                 if let Some(tk) = TargetKey::from_ty(ty, self)
-                    && self.trait_impls.contains_key(&(drop_key.clone(), tk))
+                    && self.impls.has_trait(&drop_key, &tk)
                 {
                     return true;
                 }
@@ -876,8 +874,8 @@ impl<'a> MonoContext<'a> {
                 span,
             ));
         };
-        let found = self.traits_of.get(&tk).into_iter().flatten().find_map(|key| {
-            let &(imod, imp) = self.trait_impls.get(&(key.clone(), tk.clone()))?;
+        let found = self.impls.traits_of(&tk).iter().find_map(|key| {
+            let (imod, imp) = self.impls.of_trait(key, &tk)?;
             let (_, aty, _) = imp.assoc_types.iter().find(|(n, _, _)| n == assoc_name)?;
             Some((imod, imp, aty))
         });
@@ -924,7 +922,7 @@ impl<'a> MonoContext<'a> {
         let Some(tk) = TargetKey::from_ty(target_ty, self) else {
             return Ok(None);
         };
-        let Some(&(impl_mod, imp)) = self.trait_impls.get(&(trait_key.clone(), tk)) else {
+        let Some((impl_mod, imp)) = self.impls.of_trait(trait_key, &tk) else {
             return Ok(None);
         };
         let (_, tdef) = self.trait_defs[trait_key];
@@ -1063,7 +1061,7 @@ impl<'a> MonoContext<'a> {
             return Vec::new();
         };
         let has_it = |key: &(usize, String)| self.trait_defs[key].1.methods.iter().any(|m| m.name == method_name);
-        self.traits_of.get(&tk).into_iter().flatten().filter(|key| has_it(key)).cloned().collect()
+        self.impls.traits_of(&tk).into_iter().filter(has_it).collect()
     }
 
     /// Module, type parameters, parameters and return type of the method that `x.method_name()`
@@ -1087,7 +1085,7 @@ impl<'a> MonoContext<'a> {
         let [key] = &self.traits_with_method(ty, method_name)[..] else {
             return None;
         };
-        let &(module, imp) = self.trait_impls.get(&(key.clone(), tk))?;
+        let (module, imp) = self.impls.of_trait(key, &tk)?;
         if let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name) {
             return Some((module, &m.def.generics, &m.def.params, &m.def.ret_ty, known(imp)));
         }

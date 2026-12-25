@@ -1,16 +1,16 @@
 // Modern standard-library sorting for `SliceMut[T]` and `List[T]`:
 // - Unstable (`sort_unstable`, `sort_unstable_by`): ipnsort ported from Rust's
 //   `core::slice::sort::unstable` (dual-licensed MIT / Apache-2.0, Lukas Bergdoll &
-//   Orson Peters) in `std/sort_unstable.ks`.
+//   Orson Peters) in `std/core/sort_unstable.ks`.
 // - Numbers of 32 and 64 bits, stable or not, with AVX2: a vectorized quicksort after Google
-//   Highway's vqsort in `std/sort_vq.ks`.
+//   Highway's vqsort in `std/core/sort_vq.ks`.
 // - Stable (`sort`, `sort_by`): driftsort ported from Rust's
 //   `core::slice::sort::stable` (`drift.rs`, `merge.rs`, `quicksort.rs`,
 //   `smallsort.rs`, `mod.rs`; dual-licensed MIT / Apache-2.0, Lukas Bergdoll &
-//   Orson Peters) in `std/sort_stable.ks`. Adaptive natural runs + branchless stable
+//   Orson Peters) in `std/core/sort_stable.ks`. Adaptive natural runs + branchless stable
 //   quicksort with equal-element fast path + bidirectional merge + stable sorting
 //   networks.
-// - Counting sort, LSD radix sort, and run probes live in `std/sort_radix.ks`.
+// - Counting sort, LSD radix sort, and run probes live in `std/core/sort_radix.ks`.
 // All inner loops use prelude memory intrinsics so there are zero bounds checks.
 
 // `cmp` and `key` get the elements in place where they may change them through a `Mutex` or an

@@ -365,7 +365,7 @@ pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, V
         let mut out: Vec<(usize, usize)> =
             calls.edges[f].iter().filter(|(_, g, e)| matches!(e, Edge::Direct) && waits[*g]).map(|(b, g, _)| (*b, *g)).collect();
         // Also a group whose tasks never wait: this function may, before the end of the group, and it may
-        // then go on in another worker. The groups of `std/jobs.ks` belong to one.
+        // then go on in another worker. The groups of `std/core/jobs.ks` belong to one.
         if waits[f] {
             out.extend(calls.group_ends[f].iter().filter_map(|&b| Some((b, group_end?))));
         }

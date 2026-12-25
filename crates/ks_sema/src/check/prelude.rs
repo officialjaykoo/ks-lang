@@ -1,66 +1,13 @@
 use crate::hir::{LangItem, Ty};
 
-pub const PRELUDE_FILES: &[(&str, &str)] = &[
-    ("std/core.ks", include_str!("../std/core.ks")),
-    ("std/box.ks", include_str!("../std/box.ks")),
-    ("std/list.ks", include_str!("../std/list.ks")),
-    ("std/deque.ks", include_str!("../std/deque.ks")),
-    ("std/bytes_string.ks", include_str!("../std/bytes_string.ks")),
-    ("std/bytes_simd.ks", include_str!("../std/bytes_simd.ks")),
-    ("std/text.ks", include_str!("../std/text.ks")),
-    ("std/map_set.ks", include_str!("../std/map_set.ks")),
-    ("std/iter.ks", include_str!("../std/iter.ks")),
-    ("std/iter_containers.ks", include_str!("../std/iter_containers.ks")),
-    ("std/sort_unstable.ks", include_str!("../std/sort_unstable.ks")),
-    ("std/sort_stable.ks", include_str!("../std/sort_stable.ks")),
-    ("std/sort_radix.ks", include_str!("../std/sort_radix.ks")),
-    ("std/sort.ks", include_str!("../std/sort.ks")),
-    ("std/sort_vq.ks", include_str!("../std/sort_vq.ks")),
-    ("std/matmul.ks", include_str!("../std/matmul.ks")),
-    ("std/fmt.ks", include_str!("../std/fmt.ks")),
-    ("std/cells.ks", include_str!("../std/cells.ks")),
-    ("std/sync.ks", include_str!("../std/sync.ks")),
-    ("std/rc.ks", include_str!("../std/rc.ks")),
-    ("std/region.ks", include_str!("../std/region.ks")),
-    ("std/pool.ks", include_str!("../std/pool.ks")),
-    ("std/io.ks", include_str!("../std/io.ks")),
-    #[cfg(windows)]
-    ("std/io_windows.ks", include_str!("../std/io_windows.ks")),
-    #[cfg(not(windows))]
-    ("std/io_other.ks", include_str!("../std/io_other.ks")),
-    ("std/jobs.ks", include_str!("../std/jobs.ks")),
-    ("std/tasks.ks", include_str!("../std/tasks.ks")),
-    #[cfg(windows)]
-    ("std/tasks_windows.ks", include_str!("../std/tasks_windows.ks")),
-    #[cfg(not(windows))]
-    ("std/tasks_other.ks", include_str!("../std/tasks_other.ks")),
-    ("std/time.ks", include_str!("../std/time.ks")),
-    ("std/evented.ks", include_str!("../std/evented.ks")),
-    ("std/net.ks", include_str!("../std/net.ks")),
-    #[cfg(windows)]
-    ("std/net_windows.ks", include_str!("../std/net_windows.ks")),
-    #[cfg(windows)]
-    ("std/iocp.ks", include_str!("../std/iocp.ks")),
-    #[cfg(not(windows))]
-    ("std/net_other.ks", include_str!("../std/net_other.ks")),
-];
-
-/// Returns the individual `(name, source)` entries that make up the builtin prelude.
+/// The files of the standard library with their text.
 pub fn prelude_files() -> &'static [(&'static str, &'static str)] {
-    PRELUDE_FILES
+    crate::std_index::files()
 }
 
-/// Built-in prelude parsed as ordinary KS-Lang generic types, enums, traits, and impl blocks.
-/// Only `Some`, `None`, `Ok`, `Err` may be written unqualified in expressions and patterns.
-pub fn prelude_source() -> String {
-    let mut out = String::new();
-    for (idx, (_, src)) in PRELUDE_FILES.iter().enumerate() {
-        if idx > 0 {
-            out.push('\n');
-        }
-        out.push_str(src);
-    }
-    out
+/// All of them, with a line break between two. Spans of the standard library count from its start.
+pub fn prelude_source() -> &'static str {
+    crate::std_index::SOURCE
 }
 
 /// Returns `(enum, variant_idx)` if `name` is one of the four prelude variants

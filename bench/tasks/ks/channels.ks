@@ -1,3 +1,4 @@
+use std.io
 // Values through channels between tasks.
 // Usage: channels many <messages>   four senders, one receiver, room for 100
 //        channels pairs <messages>  1000 pairs of tasks that answer each other, room for 1

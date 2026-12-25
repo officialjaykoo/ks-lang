@@ -26,6 +26,7 @@ mod same;
 mod silent;
 mod similar;
 mod stmts;
+mod tables;
 mod traits;
 mod vec_for;
 
@@ -38,7 +39,8 @@ use crate::hir::*;
 pub use self::modules::SourceModule;
 pub use self::prelude::{prelude_files, prelude_source};
 pub use self::similar::name_suggestion;
-use self::modules::PRELUDE_MOD;
+pub(crate) use self::io_params::expand_items as expand_std_io;
+pub(crate) use self::modules::PRELUDE_MOD;
 use self::mono::MonoContext;
 
 #[derive(Debug, Clone)]
@@ -319,11 +321,6 @@ fn check_modules_inner(
     timings: Option<&mut SemaTimings>,
 ) -> Result<HirModule, Failure> {
     let t_sema = timings.as_ref().map(|_| std::time::Instant::now());
-    let prelude_src = prelude::prelude_source();
-    let mut prelude_mod = ks_syntax::parse(&prelude_src)
-        .expect("internal error: failed to parse builtin prelude");
-    prelude_mod.items.extend(crate::derive::tuple_impls());
-    io_params::expand_items(&mut prelude_mod);
     let stubs = std::cell::OnceCell::new();
     let mut mono = MonoContext::new();
 
@@ -340,19 +337,15 @@ fn check_modules_inner(
     }
     let modules = &expanded_mods;
 
-    // Pass 1: register top-level items in prelude (mod 0) and user modules (1..=N).
-    let std_is_right = "internal error: a wrong item in the builtin prelude";
-    items::register_module_items(&mut mono, PRELUDE_MOD, "prelude".into(), &prelude_mod.items).expect(std_is_right);
-    mono.check_lang_items().expect(std_is_right);
+    // Pass 1: register top-level items in user modules (1..=N). Those of std, module 0, are found
+    // when something asks for them.
+    mono.mod_scopes.push(modules::ModScope::new("prelude".into()));
 
     let mut name_to_mod: HashMap<String, usize> = HashMap::new();
     for (idx, sm) in modules.iter().enumerate() {
         name_to_mod.insert(sm.name.clone(), idx + 1);
-        // Also for a module without items.
-        items::register_module_items(&mut mono, idx + 1, sm.name.clone(), &[]).expect(std_is_right);
-        each_item(&mut mono, idx + 1, sm, |mono, mod_id, item| {
-            items::register_module_items(mono, mod_id, sm.name.clone(), item)
-        });
+        mono.mod_scopes.push(modules::ModScope { use_at: modules::use_at(&sm.ast), ..modules::ModScope::new(sm.name.clone()) });
+        each_item(&mut mono, idx + 1, sm, items::register_module_items);
     }
 
     // Pass 2: resolve `use` imports and check item visibility.
@@ -361,13 +354,11 @@ fn check_modules_inner(
     }
 
     // Pass 3: register impl blocks (inherent and `impl Trait for Type`, enforcing coherence & orphan rule).
-    items::register_module_impls(&mut mono, PRELUDE_MOD, &prelude_mod.items).expect(std_is_right);
     for (idx, sm) in modules.iter().enumerate() {
         each_item(&mut mono, idx + 1, sm, items::register_module_impls);
     }
 
     // Pass 3.5: evaluate module-level `comptime let` constants and `comptime { ... }` blocks.
-    items::eval_module_comptimes(&mut mono, PRELUDE_MOD, &prelude_mod.items).expect(std_is_right);
     for (idx, sm) in modules.iter().enumerate() {
         each_item(&mut mono, idx + 1, sm, items::eval_module_comptimes);
     }

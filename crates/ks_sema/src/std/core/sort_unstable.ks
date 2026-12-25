@@ -1,6 +1,6 @@
 // Unstable ipnsort for `SliceMut[T]` and `List[T]`.
 // Ported from Rust's `core::slice::sort::unstable` (dual-licensed MIT / Apache-2.0,
-// Lukas Bergdoll & Orson Peters). Shared helpers live in `std/sort.ks`.
+// Lukas Bergdoll & Orson Peters). Shared helpers live in `std/core/sort.ks`.
 
 // ---------------------------------------------------------------------------
 // Unstable ipnsort (ported from Rust's `core::slice::sort::unstable`, MIT/Apache-2.0)

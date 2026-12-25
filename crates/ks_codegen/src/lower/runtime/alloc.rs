@@ -13,7 +13,7 @@ use super::super::alias_facts;
 use super::super::stop::StopFn;
 use super::{b_err, Lowerer};
 
-/// The size of the buffer of the standard input: 128 bytes of state, and `__io_stdin_size` in `std/io.ks`.
+/// The size of the buffer of the standard input: 128 bytes of state, and `__io_stdin_size` in `std/core/io.ks`.
 const STDIN_BUF: u32 = 128 + 65536;
 
 /// Swappable allocator hooks emitted into the LLVM module.

@@ -8,7 +8,7 @@ use ks_syntax::*;
 
 use crate::check::{err, SemaError};
 
-const SUPPORTED_DERIVES: &[&str] = &["Eq", "Ord", "Hash", "Show", "Debug", "Copyable"];
+pub(crate) const SUPPORTED_DERIVES: &[&str] = &["Eq", "Ord", "Hash", "Show", "Debug", "Copyable"];
 
 /// Expands all `@derive(...)` attributes in a module into appended `ItemKind::Impl` items.
 pub fn expand_derives(module: &Module) -> (Module, Vec<(usize, SemaError)>) {
@@ -294,29 +294,26 @@ fn derive_for_struct(tdef: &TypeDef, trait_name: &str, span: Span) -> Item {
 /// Tuples with more parts than this have no `Eq`, `Ord` and `Hash`, and only `Copy` ones can be copied.
 pub(crate) const MAX_TUPLE: usize = 12;
 
-/// The impls for tuples, as `@derive` writes them for a type with the fields `0`, `1` and so on.
-pub(crate) fn tuple_impls() -> Vec<Item> {
+/// The `impl` of a trait for tuples of `n` parts, as `@derive` writes it for a type with the fields
+/// `0`, `1` and so on.
+pub(crate) fn tuple_impl(n: usize, trait_name: &str) -> Item {
     let span = Span::new(0, 0);
-    let mut out = Vec::new();
-    for n in 1..=MAX_TUPLE {
-        let part = |i: usize| format!("T{i}");
-        let generic = |i| GenericParam {
-            is_comptime: false,
-            name: part(i),
-            const_ty: None,
-            bounds: Vec::new(),
-            assoc: Vec::new(),
-            span,
-        };
-        let tdef = TypeDef {
-            name: format!("({n})"),
-            generics: (0..n).map(generic).collect(),
-            fields: (0..n).map(|i| FieldDef { name: i.to_string(), ty: ty_named(&part(i), span), span }).collect(),
-            span,
-        };
-        out.extend(SUPPORTED_DERIVES.iter().map(|t| derive_for_struct(&tdef, t, span)));
-    }
-    out
+    let part = |i: usize| format!("T{i}");
+    let generic = |i| GenericParam {
+        is_comptime: false,
+        name: part(i),
+        const_ty: None,
+        bounds: Vec::new(),
+        assoc: Vec::new(),
+        span,
+    };
+    let tdef = TypeDef {
+        name: format!("({n})"),
+        generics: (0..n).map(generic).collect(),
+        fields: (0..n).map(|i| FieldDef { name: i.to_string(), ty: ty_named(&part(i), span), span }).collect(),
+        span,
+    };
+    derive_for_struct(&tdef, trait_name, span)
 }
 
 fn derive_struct_eq(tdef: &TypeDef, span: Span) -> FnDef {

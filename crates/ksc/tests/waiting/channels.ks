@@ -1,3 +1,4 @@
+use std.io
 fn end[T](move x: T) {}
 type Ticket { id: i64, name: String }
 fn sums[I: Io + Sync](io: I, cap: usize, senders: i64, receivers: i64, each: i64) -> i64 {

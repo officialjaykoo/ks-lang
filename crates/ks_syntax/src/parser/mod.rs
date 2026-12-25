@@ -25,6 +25,21 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
     errors.into_iter().next().map_or(Ok(module), Err)
 }
 
+/// Parses the items in `start..end` of `src`, with their places in `src`.
+pub fn parse_part(src: &str, start: usize, end: usize) -> Result<Module, ParseError> {
+    let (mut tokens, lex_errors) = lex_all(&src[start..end]);
+    for t in &mut tokens {
+        t.span = Span::new(start + t.span.start, start + t.span.end);
+    }
+    if let Some(e) = lex_errors.first() {
+        let span = Span::new(start + e.span.start, start + e.span.end);
+        return Err(lex_error(src, &LexError { message: e.message.clone(), span }));
+    }
+    let mut parser = Parser { tokens, pos: 0, src, recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX };
+    let module = parser.parse_module();
+    parser.errors.into_iter().next().map_or(Ok(module), Err)
+}
+
 /// Parses all of `src`, and gives every error in the order of the source. What has an error is not
 /// in the module: it goes on at the next statement, method or item.
 pub fn parse_all(src: &str) -> (Module, Vec<ParseError>) {

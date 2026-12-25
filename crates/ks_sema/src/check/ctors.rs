@@ -415,11 +415,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<Option<HirExpr>, SemaError> {
         let tk = TargetKey::Named(tmod, tname.to_string());
-        let Some(impls) = self.mono.impl_defs.get(&tk).cloned() else {
-            return Ok(None);
-        };
         let mut found = None;
-        for (impl_mod, imp) in impls {
+        for (impl_mod, imp) in self.mono.impls.with_method(&tk, method) {
             if let Some(m) = imp.methods.iter().find(|m| m.def.name == method) {
                 found = Some((impl_mod, imp, m));
                 break;

@@ -127,7 +127,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return false;
         };
         matches!(method, "print" | "println" | "eprint" | "eprintln")
-            && self.mono.trait_impls.contains_key(&((PRELUDE_MOD, "Io".to_string()), target))
+            && self.mono.impls.has_trait(&(PRELUDE_MOD, "Io".to_string()), &target)
     }
 
     /// The text of a plain string may not look like an f-string whose `f` was forgotten: with

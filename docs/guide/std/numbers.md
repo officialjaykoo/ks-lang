@@ -47,6 +47,8 @@ functions
 ```
 
 ```ks
+use std.matmul
+
 @test
 fn test_numbers() {
     assert(7u8.to_i64() == 7 && 300.try_to_u8().is_none() && 300.wrapping_to_u32() == 300u32)

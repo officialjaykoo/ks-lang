@@ -1,30 +1,22 @@
 use std::collections::{HashMap, HashSet};
 
-use ks_syntax::{Attr, GenericParam, Item, ItemKind, Param, ParamConv, Span};
+use ks_syntax::{GenericParam, Item, ItemKind, Param, ParamConv, Span};
 
-use crate::hir::{BuiltinType, LangItem, LangKind, MvTarget, Ty, TypeFlags};
+use crate::hir::{BuiltinType, MvTarget, Ty};
 
-use super::modules::{ModScope, TargetKey, PRELUDE_MOD};
-use super::mono::{LangDef, MonoContext};
+use super::modules::TargetKey;
+use super::mono::MonoContext;
 use super::{err, SemaError};
 
 /// Pass 1: register all top-level items (types, enums, traits, functions) per module.
 pub(super) fn register_module_items<'a>(
     mono: &mut MonoContext<'a>,
     mod_id: usize,
-    mod_name: String,
     items: &'a [Item],
 ) -> Result<(), SemaError> {
-    while mono.mod_scopes.len() <= mod_id {
-        mono.mod_scopes.push(ModScope::new(String::new()));
-    }
-    mono.mod_scopes[mod_id].name = mod_name;
-
     for item in items {
-        if mod_id != PRELUDE_MOD {
-            check_declared_names(&item.kind, item.span)?;
-            check_no_name_twice(&item.kind)?;
-        }
+        check_declared_names(&item.kind, item.span)?;
+        check_no_name_twice(&item.kind)?;
         let is_pub = item.is_pub;
         let mut is_repr_c = false;
         let mut is_soa = false;
@@ -211,20 +203,7 @@ pub(super) fn register_module_items<'a>(
                 }
                 // Already expanded.
                 "derive" => {}
-                name if mod_id != PRELUDE_MOD => {
-                    return Err(err(
-                        format!("only the standard library may use `@{name}`"),
-                        a.span,
-                    ));
-                }
-                "lang" => register_lang_item(mono, a, &item.kind)?,
-                "noinline" => {
-                    let ItemKind::Fn(f) = &item.kind else {
-                        return Err(err("`@noinline` is only supported on `fn` definitions", a.span));
-                    };
-                    mono.std_noinline.insert(f.name.clone());
-                }
-                name => return Err(err(format!("unhandled attribute `@{name}`"), a.span)),
+                name => return Err(err(format!("only the standard library may use `@{name}`"), a.span)),
             }
         }
         match &item.kind {
@@ -258,12 +237,10 @@ pub(super) fn register_module_items<'a>(
                 if mono.type_defs.contains_key(&key) || mono.enum_defs.contains_key(&key) {
                     return Err(err(format!("duplicate type `{}`", e.name), e.span));
                 }
-                if mod_id != PRELUDE_MOD {
-                    for v in &e.variants {
-                        mono.user_variant_owner
-                            .entry((mod_id, v.name.clone()))
-                            .or_insert_with(|| e.name.clone());
-                    }
+                for v in &e.variants {
+                    mono.user_variant_owner
+                        .entry((mod_id, v.name.clone()))
+                        .or_insert_with(|| e.name.clone());
                 }
                 mono.enum_defs.insert(key, (is_pub, e));
             }
@@ -341,7 +318,7 @@ pub(super) fn register_module_items<'a>(
                 }
                 // Identical duplicate `extern "C" fn` declarations are allowed; conflicting
                 // signatures are checked in `check_and_instantiate_extern_fn_def` (E0038).
-                mono.extern_fn_defs.entry(key).or_insert((is_pub, ef));
+                mono.extern_fn_defs.insert_first(key, (is_pub, ef));
             }
             ItemKind::ComptimeConst { name, .. } => {
                 let key = (mod_id, name.clone());
@@ -439,46 +416,6 @@ fn check_no_name_twice(item: &ItemKind) -> Result<(), SemaError> {
     }
 }
 
-/// Registers the std item marked with `@lang(Item, flag, ...)`.
-fn register_lang_item(
-    mono: &mut MonoContext<'_>,
-    attr: &Attr,
-    kind: &ItemKind,
-) -> Result<(), SemaError> {
-    let bad = |msg: String| Err(err(format!("`@lang`: {msg}"), attr.span));
-    let (name, found) = match kind {
-        ItemKind::Type(t) => (&t.name, LangKind::Struct),
-        ItemKind::Enum(e) => (&e.name, LangKind::Enum),
-        ItemKind::Trait(t) => (&t.name, LangKind::Trait),
-        _ => return bad("expected a `type`, `enum` or `trait`".into()),
-    };
-    let Some((first, rest)) = attr.args.split_first() else {
-        return bad("expected `(Item, flag, ...)`".into());
-    };
-    let Some(item) = LangItem::parse(first) else {
-        return bad(format!("the compiler knows no item `{first}`"));
-    };
-    if item.kind() != found {
-        return bad(format!("`{first}` is not a {found:?}"));
-    }
-    let mut flags = TypeFlags::default();
-    for flag in rest {
-        match flags.get_mut(flag) {
-            Some(set) if !*set && found == LangKind::Struct => *set = true,
-            _ => return bad(format!("bad or repeated flag `{flag}`")),
-        }
-    }
-    if flags.owns_memory && (flags.second_class || flags.region_ref) {
-        return bad("a view does not own its memory".into());
-    }
-    let def = LangDef { name: name.clone(), flags };
-    if mono.lang_items.insert(item, def).is_some() {
-        return bad(format!("`{first}` is declared twice"));
-    }
-    mono.lang_by_name.insert(name.clone(), item);
-    Ok(())
-}
-
 /// Pass 2: resolve `use` declarations across modules and enforce `pub` visibility on item imports.
 pub(super) fn resolve_module_imports(
     mono: &mut MonoContext<'_>,
@@ -491,6 +428,11 @@ pub(super) fn resolve_module_imports(
             continue;
         };
         if segments.is_empty() {
+            continue;
+        }
+        if segments[0] == "std" {
+            let module = super::modules::std_module(segments, item.span)?;
+            mono.mod_scopes[mod_id].std_mods.push(module);
             continue;
         }
         let full = segments.join(".");
@@ -573,10 +515,7 @@ pub(super) fn register_module_impls<'a>(
                 &imp.target,
                 imp.span,
             )?;
-            mono.impl_defs
-                .entry(target_key)
-                .or_default()
-                .push((mod_id, imp));
+            mono.impls.add_inherent(target_key, (mod_id, imp));
         }
     }
     Ok(())

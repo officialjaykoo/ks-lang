@@ -1,3 +1,5 @@
+use std.io
+use std.time
 // The body of a group waits between the starts of tasks that never wait, so the function goes on in
 // another worker before the group ends.
 fn one(io: Io, sum: AtomicI64, id: i64) {

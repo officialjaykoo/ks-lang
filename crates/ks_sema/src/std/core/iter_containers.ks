@@ -60,7 +60,7 @@ impl[T] List[T] {
     }
 
     // Iterative quicksort with insertion sort for small subarrays (O(n log n), in-place).
-    // `sort`, `sort_by`, `sort_unstable`, `sort_unstable_by` live in `std/sort.ks`.
+    // `sort`, `sort_by`, `sort_unstable`, `sort_unstable_by` live in `std/core/sort.ks`.
 }
 
 impl[T: Ord] List[T] {
