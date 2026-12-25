@@ -125,73 +125,81 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
-        .args([
-            "build",
-            "--emit-llvm",
-            ks_file.to_str().unwrap(),
-            "-o",
-            exe_file.to_str().unwrap(),
-        ])
-        .output()
-        .expect("run ksc build --emit-llvm");
-    assert!(
-        build_out.status.success(),
-        "relaxed float build failed:\nstderr: {}",
-        String::from_utf8_lossy(&build_out.stderr)
-    );
+    // Wide vectors allow more, so the IR for AVX-512 is looked at on every machine. The program that
+    // runs is the last one, for this machine.
+    for cpu in ["x86-64-v4", "native"] {
+        let ksc = env!("CARGO_BIN_EXE_ksc");
+        let build_out = Command::new(ksc)
+            .args([
+                "build",
+                "--emit-llvm",
+                &format!("--target-cpu={cpu}"),
+                ks_file.to_str().unwrap(),
+                "-o",
+                exe_file.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run ksc build --emit-llvm");
+        assert!(
+            build_out.status.success(),
+            "relaxed float build failed:\nstderr: {}",
+            String::from_utf8_lossy(&build_out.stderr)
+        );
 
-    let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");
+        let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");
 
-    let strict_sum = extract_ir_fn(&ir, "sum_strict");
-    let relaxed_sum = extract_ir_fn(&ir, "sum_relaxed");
-    let strict_dot = extract_ir_fn(&ir, "dot_strict");
-    let relaxed_dot = extract_ir_fn(&ir, "dot_relaxed");
+        let strict_sum = extract_ir_fn(&ir, "sum_strict");
+        let relaxed_sum = extract_ir_fn(&ir, "sum_relaxed");
+        let strict_dot = extract_ir_fn(&ir, "dot_strict");
+        let relaxed_dot = extract_ir_fn(&ir, "dot_relaxed");
 
-    // Strict loops must NOT emit reassoc or vector FP reductions
-    assert!(
-        !strict_sum.contains("reassoc") && !strict_sum.contains("vector.reduce.fadd"),
-        "`sum_strict` must remain strict IEEE FP:\n{strict_sum}"
-    );
-    assert!(
-        !strict_dot.contains("reassoc") && !strict_dot.contains("vector.reduce.fadd"),
-        "`dot_strict` must remain strict IEEE FP:\n{strict_dot}"
-    );
+        // Strict loops add one element after the other: no `reassoc`, and no vector accumulator.
+        // `vector.reduce.fadd` without `reassoc` adds in order, so it is allowed: LLVM uses it for
+        // CPUs with AVX-512.
+        for (label, body) in [("sum_strict", &strict_sum), ("dot_strict", &strict_dot)] {
+            let vector_accumulator = body.lines().any(|l| {
+                l.contains("x double>") && (l.contains(" phi <") || l.contains(" fadd ") || l.contains("fmuladd") || l.contains("llvm.fma"))
+            });
+            assert!(
+                !body.contains("reassoc") && !vector_accumulator,
+                "`{label}` must remain strict IEEE FP:\n{body}"
+            );
+        }
 
-    // Relaxed loops must vectorize with multiple vector accumulators and NO nnan/ninf
-    for (label, body) in [("sum_relaxed", &relaxed_sum), ("dot_relaxed", &relaxed_dot)] {
-        assert!(
-            body.contains("reassoc") && body.contains("contract"),
-            "`{label}` must emit `reassoc contract` FMF:\n{body}"
-        );
-        assert!(
-            !body.contains("nnan") && !body.contains("ninf"),
-            "`{label}` must NEVER emit `nnan` or `ninf`:\n{body}"
-        );
-        let vec_acc_ops = body
-            .lines()
-            .filter(|l| {
-                (l.contains("fadd reassoc") || l.contains("fmuladd") || l.contains("fma"))
-                    && l.contains("x double>")
-            })
-            .count();
-        assert!(
-            vec_acc_ops >= 2,
-            "`{label}` must vectorize with multiple vector accumulators (found {vec_acc_ops}):\n{body}"
-        );
-        let vec_acc_phis = body
-            .lines()
-            .filter(|l| l.contains("phi <") && l.contains("x double>"))
-            .count();
-        assert!(
-            vec_acc_phis >= 2,
-            "`{label}` must have multiple vector accumulator PHIs (found {vec_acc_phis}):\n{body}"
-        );
-        assert!(
-            body.contains("vector.body"),
-            "`{label}` must emit a vectorized loop body:\n{body}"
-        );
+        // Relaxed loops must vectorize with multiple vector accumulators and NO nnan/ninf
+        for (label, body) in [("sum_relaxed", &relaxed_sum), ("dot_relaxed", &relaxed_dot)] {
+            assert!(
+                body.contains("reassoc") && body.contains("contract"),
+                "`{label}` must emit `reassoc contract` FMF:\n{body}"
+            );
+            assert!(
+                !body.contains("nnan") && !body.contains("ninf"),
+                "`{label}` must NEVER emit `nnan` or `ninf`:\n{body}"
+            );
+            let vec_acc_ops = body
+                .lines()
+                .filter(|l| {
+                    (l.contains("fadd reassoc") || l.contains("fmuladd") || l.contains("fma"))
+                        && l.contains("x double>")
+                })
+                .count();
+            assert!(
+                vec_acc_ops >= 2,
+                "`{label}` must vectorize with multiple vector accumulators (found {vec_acc_ops}):\n{body}"
+            );
+            let vec_acc_phis = body
+                .lines()
+                .filter(|l| l.contains("phi <") && l.contains("x double>"))
+                .count();
+            assert!(
+                vec_acc_phis >= 2,
+                "`{label}` must have multiple vector accumulator PHIs (found {vec_acc_phis}):\n{body}"
+            );
+            assert!(
+                body.contains("vector.body"),
+                "`{label}` must emit a vectorized loop body:\n{body}"
+            );
+        }
     }
 
     let run_out = Command::new(&exe_file).output().expect("run relaxed exe");
