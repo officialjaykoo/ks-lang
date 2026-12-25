@@ -5,7 +5,9 @@
 //! pipeline for the host CPU, and writing a native object file.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use inkwell::context::Context;
@@ -19,6 +21,7 @@ use ks_mir::MirModule;
 
 mod call_trees;
 mod lower;
+mod parts;
 mod remarks;
 
 pub use remarks::{format_remarks_json, OptRemark, WhySlowMode};
@@ -258,12 +261,18 @@ impl OverflowMode {
     }
 }
 
-/// Wall-clock timings and pre-opt IR size stats for LLVM codegen (populated only when requested).
+/// Timings and pre-opt IR size stats for LLVM codegen (populated only when requested).
 #[derive(Debug, Default, Clone)]
 pub struct CodegenTimings {
+    /// This and the next two are added up over all modules.
     pub ir_gen: Duration,
     pub llvm_opt: Duration,
     pub obj_emit: Duration,
+    /// How long all of it took.
+    pub wall: Duration,
+    /// The modules that a large program is split into, and the threads that work on them.
+    pub modules: usize,
+    pub threads: usize,
     /// Top 10 functions by pre-optimization LLVM IR instruction count: `(llvm_name, inst_count)`.
     pub largest_fns: Vec<(String, usize)>,
 }
@@ -276,11 +285,31 @@ pub struct SmokeOutput {
     pub timings: Option<CodegenTimings>,
     /// Captured LLVM optimization remarks (non-empty when `--why-slow` is enabled).
     pub remarks: Vec<OptRemark>,
+    /// The object files that make up the program.
+    pub objects: Vec<PathBuf>,
 }
 
-/// Lowers a verified `MirModule` to LLVM IR, runs `default<O3>,lto<O3>` for `target_cpu` and writes
-/// a native object file to `obj_path`. With `test_mode`, `main` runs all `@test` functions. The IR is
-/// only in the result with `with_ir`: as text, that of a large program takes a while.
+/// What the modules of a program have in common.
+struct Build<'a> {
+    mir: &'a MirModule,
+    module_name: &'a str,
+    with_ir: bool,
+    test_mode: bool,
+    count_allocs: bool,
+    sort_dispatch: bool,
+    collect_timings: bool,
+    debug: DebugInfoLevel,
+    why_slow: WhySlowMode,
+    target_cpu: TargetCpu,
+    source_files: &'a [(String, String)],
+    overflow: OverflowMode,
+    facts: lower::StopFacts,
+}
+
+/// Lowers a verified `MirModule` to LLVM IR, optimizes it for `target_cpu` and writes a native object
+/// file to `obj_path`. A large program is split into parts instead, which become object files next to
+/// it: see `SmokeOutput::objects`. With `test_mode`, `main` runs all `@test` functions. The IR is only
+/// in the result with `with_ir`: as text, that of a large program takes a while.
 #[allow(clippy::too_many_arguments)]
 pub fn emit_module(
     mir: &MirModule,
@@ -297,101 +326,172 @@ pub fn emit_module(
     source_files: &[(String, String)],
     overflow: OverflowMode,
 ) -> Result<SmokeOutput, CodegenError> {
-    let t_ir = collect_timings.then(Instant::now);
-    let (tm, cpu, features) = target_machine_for(target_cpu)?;
-    let has_avx2 = match target_cpu {
-        TargetCpu::Native => target_has_avx2(&features),
-        other => other.has_avx2(),
-    };
-    let effective_debug = if why_slow.is_enabled() && debug == DebugInfoLevel::None {
-        DebugInfoLevel::LinesOnly
-    } else {
-        debug
-    };
+    let start = Instant::now();
     if why_slow.is_enabled() {
         remarks::enable_llvm_remark_flags();
     }
-    let ctx = Context::create();
-    let module = lower::build_module(
-        &ctx,
+    let debug = if why_slow.is_enabled() && debug == DebugInfoLevel::None { DebugInfoLevel::LinesOnly } else { debug };
+    let facts = lower::StopFacts::new(mir, source_files, overflow == OverflowMode::StopInStd);
+    let build = Build {
         mir,
         module_name,
+        with_ir,
         test_mode,
         count_allocs,
-        has_avx2,
         sort_dispatch,
-        effective_debug,
+        collect_timings,
+        debug,
+        why_slow,
         target_cpu,
-        &cpu,
-        &features,
         source_files,
         overflow,
-    )?;
-    let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
-    let feat_attr = ctx.create_string_attribute("target-features", &features);
-    for func in module.get_functions() {
-        if func.count_basic_blocks() > 0 {
-            let fname = func.get_name().to_string_lossy();
-            if fname.contains(".__mv_") {
-                continue;
+        facts,
+    };
+    // The remarks are about the whole program.
+    let plan = if why_slow.is_enabled() { None } else { parts::plan(mir, test_mode) };
+    // These are options of all of LLVM, so they are set before there are threads.
+    remarks::set_llvm_tuning_flags(plan.is_some());
+    let mut out = match plan {
+        None => build.emit(None, obj_path)?,
+        Some(plan) => build.emit_parts(&plan, obj_path)?,
+    };
+    if let Some(t) = &mut out.timings {
+        t.wall = start.elapsed();
+    }
+    Ok(out)
+}
+
+/// The stack of a thread that runs LLVM, some of whose passes are recursive.
+const STACK: usize = 64 << 20;
+
+impl Build<'_> {
+    fn emit_parts(&self, plan: &parts::Plan, obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
+        let n = plan.parts.len();
+        let objects: Vec<PathBuf> = (0..n).map(|p| obj_path.with_extension(format!("{p}.o"))).collect();
+        let order = plan.by_size();
+        let next = AtomicUsize::new(0);
+        let done: Mutex<Vec<Option<Result<SmokeOutput, CodegenError>>>> = Mutex::new((0..n).map(|_| None).collect());
+        let threads = std::thread::available_parallelism().map_or(1, usize::from).min(n);
+        let work = || {
+            while let Some(&p) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let out = self.emit(Some((plan, p)), &objects[p]);
+                if out.is_err() {
+                    next.store(n, Ordering::Relaxed);
+                }
+                done.lock().expect("no panic")[p] = Some(out);
             }
-            func.add_attribute(inkwell::attributes::AttributeLoc::Function, cpu_attr);
-            if !features.is_empty() {
-                func.add_attribute(inkwell::attributes::AttributeLoc::Function, feat_attr);
+        };
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, work).map_err(|e| err("starting a thread", e))?;
+            }
+            Ok(())
+        })?;
+
+        let mut all = SmokeOutput { ir: String::new(), timings: None, remarks: Vec::new(), objects };
+        let mut sum = CodegenTimings { modules: n, threads, ..CodegenTimings::default() };
+        // After an error the parts that nobody started are missing.
+        for out in done.into_inner().expect("no panic").into_iter().flatten() {
+            let out = out.inspect_err(|_| all.objects.iter().for_each(|o| drop(std::fs::remove_file(o))))?;
+            all.ir.push_str(&out.ir);
+            let Some(t) = out.timings else { continue };
+            sum.ir_gen += t.ir_gen;
+            sum.llvm_opt += t.llvm_opt;
+            sum.obj_emit += t.obj_emit;
+            sum.largest_fns.extend(t.largest_fns);
+        }
+        if self.collect_timings {
+            sort_largest(&mut sum.largest_fns);
+            all.timings = Some(sum);
+        }
+        Ok(all)
+    }
+
+    /// Makes the object file of the program, or of a part of it.
+    fn emit(&self, part: Option<(&parts::Plan, usize)>, obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
+        let t_ir = Instant::now();
+        let (tm, cpu, features) = target_machine_for(self.target_cpu)?;
+        let has_avx2 = match self.target_cpu {
+            TargetCpu::Native => target_has_avx2(&features),
+            other => other.has_avx2(),
+        };
+        let ctx = Context::create();
+        let module = lower::build_module(
+            &ctx,
+            self.mir,
+            self.module_name,
+            self.test_mode,
+            self.count_allocs,
+            has_avx2,
+            self.sort_dispatch,
+            self.debug,
+            self.target_cpu,
+            &cpu,
+            &features,
+            self.source_files,
+            self.overflow,
+            &self.facts,
+            part,
+        )?;
+        let cpu_attr = ctx.create_string_attribute("target-cpu", &cpu);
+        let feat_attr = ctx.create_string_attribute("target-features", &features);
+        for func in module.get_functions() {
+            if func.count_basic_blocks() > 0 {
+                let fname = func.get_name().to_string_lossy();
+                if fname.contains(".__mv_") {
+                    continue;
+                }
+                func.add_attribute(inkwell::attributes::AttributeLoc::Function, cpu_attr);
+                if !features.is_empty() {
+                    func.add_attribute(inkwell::attributes::AttributeLoc::Function, feat_attr);
+                }
             }
         }
-    }
-    module.set_data_layout(&tm.get_target_data().get_data_layout());
-    module
-        .verify()
-        .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
-    call_trees::split(&ctx, &module);
-    let ir_gen_dur = t_ir.map(|t| t.elapsed());
-    let largest_fns = if collect_timings {
-        collect_largest_fns(&module, 10)
-    } else {
-        Vec::new()
-    };
-    let t_opt = collect_timings.then(Instant::now);
-    remarks::set_llvm_tuning_flags();
-    let opts = PassBuilderOptions::create();
-    opts.set_loop_vectorization(true);
-    opts.set_loop_slp_vectorization(true);
-    opts.set_loop_unrolling(true);
-    opts.set_loop_interleaving(true);
-    let remark_cap = why_slow
-        .is_enabled()
-        .then(|| remarks::RemarkCapture::start(&ctx, &module, source_files));
-    module
-        .run_passes("default<O3>,lto<O3>", &tm, opts)
-        .map_err(|e| err("running O3+LTO pipeline", e.to_string_lossy()))?;
-    let remarks = match remark_cap {
-        Some(cap) => cap.finish(&module, why_slow, mir, source_files),
-        None => Vec::new(),
-    };
-    let llvm_opt_dur = t_opt.map(|t| t.elapsed());
-    // Before the object file: writing it changes the module (LLVM merges stack slots in it), and
-    // the text would then no longer be the same program.
-    let ir = if with_ir { module.print_to_string().to_string() } else { String::new() };
-    let t_obj = collect_timings.then(Instant::now);
-    tm.write_to_file(&module, FileType::Object, obj_path)
-        .map_err(|e| err("writing object file", e.to_string_lossy()))?;
-    let obj_emit_dur = t_obj.map(|t| t.elapsed());
-    let timings = if collect_timings {
-        Some(CodegenTimings {
-            ir_gen: ir_gen_dur.unwrap_or_default(),
-            llvm_opt: llvm_opt_dur.unwrap_or_default(),
-            obj_emit: obj_emit_dur.unwrap_or_default(),
+        module.set_data_layout(&tm.get_target_data().get_data_layout());
+        module
+            .verify()
+            .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
+        call_trees::split(&ctx, &module);
+        let ir_gen = t_ir.elapsed();
+        let largest_fns = if self.collect_timings { collect_largest_fns(&module) } else { Vec::new() };
+        let t_opt = Instant::now();
+        let opts = PassBuilderOptions::create();
+        opts.set_loop_vectorization(true);
+        opts.set_loop_slp_vectorization(true);
+        opts.set_loop_unrolling(true);
+        opts.set_loop_interleaving(true);
+        let remark_cap = self
+            .why_slow
+            .is_enabled()
+            .then(|| remarks::RemarkCapture::start(&ctx, &module, self.source_files));
+        // The second pipeline finds a little more in small kernels. In a large program it takes a
+        // quarter of the time, much of it for loops that it unrolls once more.
+        let passes = if part.is_some() { "default<O3>" } else { "default<O3>,lto<O3>" };
+        module
+            .run_passes(passes, &tm, opts)
+            .map_err(|e| err("running O3 pipeline", e.to_string_lossy()))?;
+        let remarks = match remark_cap {
+            Some(cap) => cap.finish(&module, self.why_slow, self.mir, self.source_files),
+            None => Vec::new(),
+        };
+        let llvm_opt = t_opt.elapsed();
+        // Before the object file: writing it changes the module (LLVM merges stack slots in it), and
+        // the text would then no longer be the same program.
+        let ir = if self.with_ir { module.print_to_string().to_string() } else { String::new() };
+        let t_obj = Instant::now();
+        tm.write_to_file(&module, FileType::Object, obj_path)
+            .map_err(|e| err("writing object file", e.to_string_lossy()))?;
+        let timings = self.collect_timings.then(|| CodegenTimings {
+            ir_gen,
+            llvm_opt,
+            obj_emit: t_obj.elapsed(),
+            wall: Duration::ZERO,
+            modules: 1,
+            threads: 1,
             largest_fns,
-        })
-    } else {
-        None
-    };
-    Ok(SmokeOutput {
-        ir,
-        timings,
-        remarks,
-    })
+        });
+        Ok(SmokeOutput { ir, timings, remarks, objects: vec![obj_path.to_path_buf()] })
+    }
 }
 
 /// Returns `true` if LLVM's target feature string enables AVX2.
@@ -424,6 +524,8 @@ pub fn emit_ir_with_avx2_override(
         "",
         &[],
         OverflowMode::Wrap,
+        &lower::StopFacts::new(mir, &[], false),
+        None,
     )?;
     let tm = host_target_machine()?;
     let cpu = TargetMachine::get_host_cpu_name().to_string_lossy().into_owned();
@@ -455,7 +557,7 @@ pub fn emit_ir_with_avx2_override(
     module
         .verify()
         .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
-    remarks::set_llvm_tuning_flags();
+    remarks::set_llvm_tuning_flags(false);
     let opts = PassBuilderOptions::create();
     opts.set_loop_vectorization(true);
     opts.set_loop_slp_vectorization(true);
@@ -484,6 +586,8 @@ pub fn emit_unoptimized_ir(mir: &MirModule, module_name: &str) -> Result<String,
         "",
         &[],
         OverflowMode::Wrap,
+        &lower::StopFacts::new(mir, &[], false),
+        None,
     )?;
     module
         .verify()
@@ -491,7 +595,7 @@ pub fn emit_unoptimized_ir(mir: &MirModule, module_name: &str) -> Result<String,
     Ok(module.print_to_string().to_string())
 }
 
-fn collect_largest_fns(module: &Module<'_>, limit: usize) -> Vec<(String, usize)> {
+fn collect_largest_fns(module: &Module<'_>) -> Vec<(String, usize)> {
     let mut sizes: Vec<(String, usize)> = Vec::new();
     for func in module.get_functions() {
         if func.count_basic_blocks() == 0 {
@@ -508,9 +612,13 @@ fn collect_largest_fns(module: &Module<'_>, limit: usize) -> Vec<(String, usize)
         let name = func.get_name().to_string_lossy().into_owned();
         sizes.push((name, count));
     }
-    sizes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    sizes.truncate(limit);
+    sort_largest(&mut sizes);
     sizes
+}
+
+fn sort_largest(sizes: &mut Vec<(String, usize)>) {
+    sizes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    sizes.truncate(10);
 }
 
 /// Builds the smoke module, verifies it, runs `default<O3>` for the host CPU
@@ -536,7 +644,7 @@ pub fn emit_smoke(obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
     module
         .verify()
         .map_err(|e| err("module verification failed", e.to_string_lossy()))?;
-    remarks::set_llvm_tuning_flags();
+    remarks::set_llvm_tuning_flags(false);
     let opts = PassBuilderOptions::create();
     opts.set_loop_vectorization(true);
     opts.set_loop_slp_vectorization(true);
@@ -551,5 +659,6 @@ pub fn emit_smoke(obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
         ir: module.print_to_string().to_string(),
         timings: None,
         remarks: Vec::new(),
+        objects: vec![obj_path.to_path_buf()],
     })
 }

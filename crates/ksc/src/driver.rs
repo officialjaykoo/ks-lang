@@ -91,7 +91,9 @@ fn compile_file(
     } else {
         ks_codegen::WhySlowMode::OFF
     };
+    let t_mir = time_report.then(std::time::Instant::now);
     let mir = ks_mir::lower_and_verify(&hir).map_err(|e| emit_mir_error(error_format, &file_sources, e))?;
+    let mir_dur = t_mir.map(|t| t.elapsed());
     let output = ks_codegen::emit_module(
         &mir,
         mod_name,
@@ -124,13 +126,16 @@ fn compile_file(
         keep_debug_info: debug != ks_codegen::DebugInfoLevel::None,
     };
     let t_link = time_report.then(std::time::Instant::now);
-    link(&obj, exe, &merged)?;
-    if let (Some(total_start), Some(load_parse), Some(sema_t), Some(cg_t), Some(link_start)) =
-        (t_total, load_parse_dur, sema_timings, output.timings.as_ref(), t_link)
+    let linked = link(&output.objects, exe, &merged);
+    // The objects of a program that was split are only of use here.
+    output.objects.iter().filter(|&o| *o != obj).for_each(|o| drop(std::fs::remove_file(o)));
+    linked?;
+    if let (Some(total_start), Some(load_parse), Some(sema_t), Some(mir_dur), Some(cg_t), Some(link_start)) =
+        (t_total, load_parse_dur, sema_timings, mir_dur, output.timings.as_ref(), t_link)
     {
         let link_dur = link_start.elapsed();
         let total_dur = total_start.elapsed();
-        print_time_report(input, load_parse, sema_t, cg_t, link_dur, total_dur);
+        print_time_report(input, load_parse, sema_t, mir_dur, cg_t, link_dur, total_dur);
     }
     if why_slow.is_enabled() {
         print_why_slow_report(input, &output.remarks);

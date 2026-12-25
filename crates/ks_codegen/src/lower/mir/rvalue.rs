@@ -121,7 +121,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             MirConst::Unit | MirConst::FnItem(_) => Ok(self.ctx.i8_type().const_zero().into()),
             MirConst::CFnPtr(fid) => {
-                Ok(self.fn_values[*fid].as_global_value().as_pointer_value().into())
+                Ok(self.fns.get(*fid).as_global_value().as_pointer_value().into())
             }
         }
     }

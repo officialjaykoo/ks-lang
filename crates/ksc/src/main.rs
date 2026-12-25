@@ -125,5 +125,5 @@ fn smoke(args: &[String]) -> Result<(), String> {
         let ll = exe.with_extension("ll");
         std::fs::write(&ll, output.ir).map_err(|e| format!("writing {}: {e}", ll.display()))?;
     }
-    link(&obj, &exe, &LinkOpts::default())
+    link(&[obj], &exe, &LinkOpts::default())
 }

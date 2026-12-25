@@ -35,16 +35,33 @@ struct SourceFile {
     lines: LineTable,
 }
 
-pub(in crate::lower) struct Stops<'ctx> {
+pub(in crate::lower) struct Stops<'a, 'ctx> {
     report: FunctionValue<'ctx>,
     trap: FunctionValue<'ctx>,
-    files: Vec<SourceFile>,
-    /// The strings that are in the program already.
+    facts: &'a StopFacts,
+    /// The strings that are in the module already.
     texts: RefCell<HashMap<String, PointerValue<'ctx>>>,
+}
+
+/// What is known about the whole program. All its modules use the same.
+pub(crate) struct StopFacts {
+    files: Vec<SourceFile>,
     /// For each function, if its last parameter is the place of its caller.
     pub(in crate::lower) has_caller: Vec<bool>,
     /// For each function, and each of its blocks, if it is in a hot loop.
     hot: Vec<Vec<bool>>,
+}
+
+impl StopFacts {
+    /// With `check_all`, integer overflow stops the program in std too.
+    pub(crate) fn new(mir: &MirModule, source_files: &[(String, String)], check_all: bool) -> Self {
+        let file = |(path, text): &(String, String)| SourceFile { path: path.clone(), text: text.clone(), lines: LineTable::new(text) };
+        StopFacts {
+            files: source_files.iter().map(file).collect(),
+            has_caller: functions_with_caller(mir, check_all),
+            hot: hot_blocks(mir),
+        }
+    }
 }
 
 /// `__ks_stop` and what comes after it, for the functions of the runtime.
@@ -138,17 +155,9 @@ pub(in crate::lower) fn emit_stop_fn<'ctx>(
     Ok(StopFn { report, trap: calls.trap })
 }
 
-impl<'ctx> Stops<'ctx> {
-    pub(in crate::lower) fn new(stop: StopFn<'ctx>, mir: &MirModule, source_files: &[(String, String)], check_all: bool) -> Self {
-        let file = |(path, text): &(String, String)| SourceFile { path: path.clone(), text: text.clone(), lines: LineTable::new(text) };
-        Stops {
-            report: stop.report,
-            trap: stop.trap,
-            files: source_files.iter().map(file).collect(),
-            texts: RefCell::default(),
-            has_caller: functions_with_caller(mir, check_all),
-            hot: hot_blocks(mir),
-        }
+impl<'a, 'ctx> Stops<'a, 'ctx> {
+    pub(in crate::lower) fn new(stop: StopFn<'ctx>, facts: &'a StopFacts) -> Self {
+        Stops { report: stop.report, trap: stop.trap, facts, texts: RefCell::default() }
     }
 }
 
@@ -311,10 +320,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// The place in the program that code is made for: in std, that of the caller if it is known.
     pub(super) fn stop_place(&self) -> Result<PointerValue<'ctx>, CodegenError> {
         let Some(f) = self.code_fn else { return self.stop_text("the runtime".into()) };
-        if self.stops.has_caller[f.fn_id] && self.fn_values[f.fn_id] == self.current_fn() {
+        if self.stops.facts.has_caller[f.fn_id] && self.fns.get(f.fn_id) == self.current_fn() {
             return Ok(self.current_fn().get_last_param().expect("the place of the caller").into_pointer_value());
         }
-        let place = match f.mod_idx.and_then(|i| self.stops.files.get(i)) {
+        let place = match f.mod_idx.and_then(|i| self.stops.facts.files.get(i)) {
             Some(file) => {
                 let (line, col) = file.lines.line_col(self.code_at.get().start);
                 format!("{}:{line}:{col}", file.path)
@@ -327,7 +336,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     /// Adds what a call of this function needs besides the arguments in the program.
     pub(super) fn push_caller(&self, id: usize, args: &mut Vec<BasicMetadataValueEnum<'ctx>>) -> Result<(), CodegenError> {
-        if self.stops.has_caller[id] {
+        if self.stops.facts.has_caller[id] {
             args.push(self.stop_place()?.into());
         }
         Ok(())
@@ -345,7 +354,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// even in a cold block: LLVM then keeps the check in the loop, and unrolls less.
     pub(super) fn in_hot_loop(&self) -> bool {
         let block = self.code_block.get();
-        self.code_fn.is_some_and(|f| self.stops.hot[f.fn_id].get(block).copied().unwrap_or(true))
+        self.code_fn.is_some_and(|f| self.stops.facts.hot[f.fn_id].get(block).copied().unwrap_or(true))
     }
 
     /// Stops because `idx` is not less than `len`.
@@ -372,7 +381,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Why an `assert` at this place fails, with what is in it.
     pub(super) fn assert_reason(&self) -> String {
         const MOST: usize = 120;
-        let Some(file) = self.code_fn.and_then(|f| f.mod_idx).and_then(|i| self.stops.files.get(i)) else {
+        let Some(file) = self.code_fn.and_then(|f| f.mod_idx).and_then(|i| self.stops.facts.files.get(i)) else {
             return "assert failed".into();
         };
         let span = self.code_at.get();

@@ -197,7 +197,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             borrow_ptr_slots,
                             fn_val,
                         )?;
-                        let uniq_fn = self.fn_values[*is_unique_fn];
+                        let uniq_fn = self.fns.get(*is_unique_fn);
                         let mut uniq_args = vec![rc_ptr.into()];
                         self.push_caller(*is_unique_fn, &mut uniq_args)?;
                         let is_uniq = self
@@ -321,7 +321,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             borrow_ptr_slots,
                             fn_val,
                         )?;
-                        let mu_fn = self.fn_values[*make_unique_fn];
+                        let mu_fn = self.fns.get(*make_unique_fn);
                         let mut mu_args = vec![rc_ptr.into()];
                         self.push_caller(*make_unique_fn, &mut mu_args)?;
                         self.builder
@@ -714,7 +714,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                 let scope_ptr =
                     self.mir_place_ptr(scope, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                let push_fn = self.fn_values[*push_fn_id];
+                let push_fn = self.fns.get(*push_fn_id);
                 let mut push_args = vec![scope_ptr.into(), os_handle.into()];
                 self.push_caller(*push_fn_id, &mut push_args)?;
                 self.builder

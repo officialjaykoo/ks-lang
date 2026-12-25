@@ -227,6 +227,16 @@ fn __sort_dispatch[T: Ord](ptr: usize, len: usize, stable: bool) {
     }
 }
 
+// Keys with the places of their elements. One function for each type of key: with the closures in
+// the functions that call this, each `sort_by_key` of a program would have its own copy of the sort.
+fn __sort_pairs[K: Ord](inout pairs: List[(K, usize)]) {
+    if __ty_sort_kind[K]() >= 10i32 {
+        pairs.sort_by(fn(a: (K, usize), b: (K, usize)) => __sort_key_encode[K](a.0) < __sort_key_encode[K](b.0))
+    } else {
+        pairs.sort_by(fn(a: (K, usize), b: (K, usize)) => a.0 < b.0)
+    }
+}
+
 // Stable `sort_by_key`:
 // - Small `Copy` element types (`<= 16` bytes): sorts elements directly without a
 //   `(key, index)` buffer or gather pass (direct 11-bit LSD radix sort for primitive
@@ -432,11 +442,7 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
         cached.push((move k, i))
         i += 1usize
     }
-    if __ty_sort_kind[K]() >= 10i32 {
-        cached.sort_by(fn(a: (K, usize), b: (K, usize)) => __sort_key_encode[K](a.0) < __sort_key_encode[K](b.0))
-    } else {
-        cached.sort_by(fn(a: (K, usize), b: (K, usize)) => a.0 < b.0)
-    }
+    __sort_pairs[K](&cached)
     let cached_ptr = cached.ptr.addr()
     let scratch_v = __mem_alloc[T](len)
     i = 0usize
@@ -610,11 +616,7 @@ fn __soa_sort_key_perm[K: Ord](keys_ptr: usize, perm_ptr: usize, len: usize) -> 
         cached.push((move k, i))
         i += 1usize
     }
-    if __ty_sort_kind[K]() >= 10i32 {
-        cached.sort_by(fn(a: (K, usize), b: (K, usize)) => __sort_key_encode[K](a.0) < __sort_key_encode[K](b.0))
-    } else {
-        cached.sort_by(fn(a: (K, usize), b: (K, usize)) => a.0 < b.0)
-    }
+    __sort_pairs[K](&cached)
     let cached_ptr = cached.ptr.addr()
     i = 0usize
     while i < len {

@@ -45,7 +45,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 active_s.push(*sid);
                 if let Some(drop_fid) = self.mir.struct_drops[*sid] {
                     self.builder
-                        .build_call(self.fn_values[drop_fid], &[ptr.into()], "")
+                        .build_call(self.fns.get(drop_fid), &[ptr.into()], "")
                         .map_err(b_err)?;
                 }
                 let fields: Vec<Ty> = self.mir.structs[*sid]
@@ -73,7 +73,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 active_e.push(*eid);
                 if let Some(drop_fid) = self.mir.enum_drops[*eid] {
                     self.builder
-                        .build_call(self.fn_values[drop_fid], &[ptr.into()], "")
+                        .build_call(self.fns.get(drop_fid), &[ptr.into()], "")
                         .map_err(b_err)?;
                 }
                 let variants = &self.mir.enums[*eid].variants;

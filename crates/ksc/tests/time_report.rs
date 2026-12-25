@@ -79,7 +79,8 @@ fn main() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Functions that are called once are not all joined into `main`, as LLVM would do whatever their size.
+/// Functions that are called once are not all joined into `main`, as LLVM would do whatever their size:
+/// in one module, and split into parts as such a program is by default.
 #[test]
 fn a_large_program_does_not_become_one_function() {
     use std::fmt::Write;
@@ -102,14 +103,26 @@ fn a_large_program_does_not_become_one_function() {
     let file = dir.join("large.ks");
     std::fs::write(&file, src).unwrap();
     let exe = dir.join("large.exe");
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["build", "--emit-llvm", file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let build = |split: Option<&str>| {
+        let mut ksc = Command::new(env!("CARGO_BIN_EXE_ksc"));
+        match split {
+            Some(v) => ksc.env("KSC_SPLIT", v),
+            None => ksc.env_remove("KSC_SPLIT"),
+        };
+        let args = ["build", "--emit-llvm", "--time-report", file.to_str().unwrap(), "-o", exe.to_str().unwrap()];
+        let out = ksc.args(args).output().unwrap();
+        let report = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{report}");
+        let run = Command::new(&exe).output().unwrap();
+        (report, String::from_utf8_lossy(&run.stdout).trim().to_string())
+    };
+    let (report, one_module) = build(Some("0"));
+    assert!(!report.contains("sums over"), "{report}");
     let ir = std::fs::read_to_string(dir.join("large.ll")).unwrap();
     let apart = ir.lines().filter(|l| l.starts_with("define") && l.contains("step")).count();
     assert!((1..30).contains(&apart), "{apart} of the 30 functions are left");
+    let (report, in_parts) = build(None);
+    assert!(report.contains("sums over"), "{report}");
 
     let mut x: u64 = 1;
     for f in 0..30u64 {
@@ -117,7 +130,6 @@ fn a_large_program_does_not_become_one_function() {
             x = x.wrapping_mul(2 * (f * 400 + i) + 3) ^ (x >> (i % 31 + 1));
         }
     }
-    let run = Command::new(&exe).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), x.to_string());
+    assert_eq!([one_module, in_parts], [x.to_string(), x.to_string()]);
     let _ = std::fs::remove_dir_all(&dir);
 }

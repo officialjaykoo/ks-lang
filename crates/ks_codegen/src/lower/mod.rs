@@ -8,20 +8,22 @@ mod runtime;
 mod simd;
 mod types;
 
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::builder::Builder;
 use inkwell::context::Context;
+use inkwell::comdat::ComdatSelectionKind;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue};
-use inkwell::AddressSpace;
+use inkwell::{AddressSpace, GlobalVisibility};
 
 use ks_mir::{ListRoot, MirFn, MirModule, Ty};
 use ks_syntax::ParamConv;
 
+use crate::parts::Plan;
 use crate::CodegenError;
 
 use self::runtime::{AllocFns, SyncFns};
@@ -30,6 +32,9 @@ pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
     CodegenError(format!("LLVM IR builder error: {e}"))
 }
 
+pub(crate) use stop::StopFacts;
+
+/// Lowers the program, or with `part` only that part of it.
 #[allow(clippy::too_many_arguments)]
 pub fn build_module<'ctx>(
     ctx: &'ctx Context,
@@ -45,6 +50,8 @@ pub fn build_module<'ctx>(
     base_features: &str,
     source_files: &[(String, String)],
     overflow: crate::OverflowMode,
+    facts: &StopFacts,
+    part: Option<(&Plan, usize)>,
 ) -> Result<Module<'ctx>, CodegenError> {
     let module = ctx.create_module(name);
     // Lowering asks for it to choose instructions.
@@ -175,82 +182,26 @@ pub fn build_module<'ctx>(
     // Build LLVM struct and enum types
     let llvm_types = types::build_llvm_types(ctx, mir);
 
-    // Declare all functions
-    let nounwind_id = Attribute::get_named_enum_kind_id("nounwind");
-    let cold_id = Attribute::get_named_enum_kind_id("cold");
-    let noinline_id = Attribute::get_named_enum_kind_id("noinline");
-    let stops = stop::Stops::new(stop_fn, mir, source_files, overflow == crate::OverflowMode::StopInStd);
-    let mut fn_values: Vec<FunctionValue<'ctx>> = Vec::with_capacity(mir.functions.len());
-    let mut main_fn_val: Option<FunctionValue<'ctx>> = None;
-
-    for f in &mir.functions {
-        let has_sret = types::fn_uses_sret(f, mir);
-        let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
-            Vec::with_capacity(f.params.len() + usize::from(has_sret));
-        if has_sret {
-            param_tys.push(ptr_t.into());
-        }
-        for p in &f.params {
-            if !f.is_c_abi && (matches!(p.conv, ParamConv::Inout) || p.ty.is_aggregate()) {
-                param_tys.push(ptr_t.into());
-            } else {
-                param_tys.push(
-                    types::lower_basic_ty(ctx, &p.ty, mir, &llvm_types.structs, &llvm_types.enums)
-                        .into(),
-                );
-            }
-        }
-
-        if stops.has_caller[f.fn_id] {
-            param_tys.push(ptr_t.into());
-        }
-
-        let fn_type = if has_sret || f.ret_ty == Ty::Unit {
-            ctx.void_type().fn_type(&param_tys, false)
-        } else {
-            types::lower_basic_ty(ctx, &f.ret_ty, mir, &llvm_types.structs, &llvm_types.enums)
-                .fn_type(&param_tys, false)
-        };
-
-        let renamed;
-        let (llvm_name, linkage) = if let Some(ref exp) = f.export_name {
-            (exp.as_str(), Linkage::External)
-        } else if f.name == "main" {
-            ("__ks_main", Linkage::Private)
-        } else if mir.extern_fns.iter().any(|e| e.name == f.name) {
-            // Calls of the C function must not end up here.
-            renamed = format!("{}.ks", f.name);
-            (renamed.as_str(), Linkage::Private)
-        } else {
-            (f.name.as_str(), Linkage::Private)
-        };
-        let fn_val = module.add_function(llvm_name, fn_type, Some(linkage));
-        fn_val.add_attribute(
-            AttributeLoc::Function,
-            ctx.create_enum_attribute(nounwind_id, 0),
-        );
-        if f.is_cold {
-            fn_val.add_attribute(
-                AttributeLoc::Function,
-                ctx.create_enum_attribute(cold_id, 0),
-            );
-            fn_val.add_attribute(
-                AttributeLoc::Function,
-                ctx.create_enum_attribute(noinline_id, 0),
-            );
-        } else if f.noinline {
-            fn_val.add_attribute(
-                AttributeLoc::Function,
-                ctx.create_enum_attribute(noinline_id, 0),
-            );
-        }
-
-        add_param_attrs(ctx, f, fn_val, has_sret);
-
-        if f.name == "main" {
-            main_fn_val = Some(fn_val);
-        }
-        fn_values.push(fn_val);
+    let fns = Fns {
+        ctx,
+        module: &module,
+        mir,
+        types: &llvm_types,
+        facts,
+        part,
+        values: RefCell::new(vec![None; mir.functions.len()]),
+        open: RefCell::default(),
+    };
+    if part.is_none() {
+        (0..mir.functions.len()).for_each(|id| {
+            fns.get(id);
+        });
+    } else {
+        // Before the C functions, one of which may be a function of the program with this name.
+        let is_import = |f: &&MirFn| f.export_name.as_ref().is_some_and(|name| mir.extern_fns.iter().any(|e| e.name == *name));
+        mir.functions.iter().filter(is_import).for_each(|f| {
+            fns.get(f.fn_id);
+        });
     }
 
     // Declare user `extern "C" fn` imports (reusing existing libc declarations when present).
@@ -288,7 +239,7 @@ pub fn build_module<'ctx>(
         struct_field_indices: &llvm_types.struct_field_indices,
         enum_types: &llvm_types.enums,
         variant_types: &llvm_types.variants,
-        fn_values: &fn_values,
+        fns: &fns,
         extern_fn_values: &extern_fn_values,
         env_drop_fns: HashMap::new(),
         printf,
@@ -302,7 +253,7 @@ pub fn build_module<'ctx>(
         llvm_cttz_i32,
         llvm_cttz_i64,
         llvm_ctlz_i64,
-        stops,
+        stops: stop::Stops::new(stop_fn, facts),
         overflow,
         os_write,
         g_argc,
@@ -335,76 +286,228 @@ pub fn build_module<'ctx>(
         task_runs: Vec::new(),
     };
 
-    let is_x86_64 = cfg!(target_arch = "x86_64");
-    let mv_map: HashMap<usize, &[ks_mir::MvTarget]> = mir
-        .multiversion_fns
-        .iter()
-        .map(|m| (m.fn_id, m.targets.as_slice()))
-        .collect();
+    let versions: HashMap<usize, &[ks_mir::MvTarget]> = mir.multiversion_fns.iter().map(|m| (m.fn_id, m.targets.as_slice())).collect();
     let mut cpu_level_fn: Option<FunctionValue<'ctx>> = None;
+    let mut lower = |lowerer: &mut Lowerer<'_, 'ctx>, id: usize| -> Result<(), CodegenError> {
+        let mir = lowerer.mir;
+        let active = versions.get(&id).map(|req| simd::active_mv_targets(req, target_cpu, cfg!(target_arch = "x86_64")));
+        let Some(active) = active.filter(|a| !a.is_empty()) else {
+            return lowerer.lower_plain_fn(id);
+        };
+        let level = match cpu_level_fn {
+            Some(existing) => existing,
+            None => *cpu_level_fn.insert(simd::emit_x86_cpu_level_fn(lowerer)?),
+        };
+        simd::lower_multiversion_fn(lowerer, id, &mir.functions[id], fns.get(id), &active, base_cpu, base_features, level)
+    };
 
-    for &idx in &mir.suspends.order {
-        let suspend = mir.suspends.get(idx).expect("in the list");
-        lowerer.lower_waiting_fn(&mir.functions[idx], suspend, fn_values[idx])?;
+    let waiting = part.map_or(&mir.suspends.order, |(plan, p)| &plan.parts[p].waiting);
+    for &id in waiting {
+        let suspend = mir.suspends.get(id).expect("in the list");
+        lowerer.lower_waiting_fn(&mir.functions[id], suspend, fns.get(id))?;
     }
-    for (idx, f) in mir.functions.iter().enumerate() {
-        if mir.suspends.get(idx).is_some() {
-            continue;
+    let has_entry = part.is_none_or(|(plan, p)| plan.main == p);
+    match part {
+        None => {
+            for id in (0..mir.functions.len()).filter(|&id| mir.suspends.get(id).is_none()) {
+                lower(&mut lowerer, id)?;
+            }
+            lowerer.emit_task_runs()?;
         }
-        if let Some(req) = mv_map.get(&idx) {
-            let active = simd::active_mv_targets(req, target_cpu, is_x86_64);
-            if !active.is_empty() {
-                let lvl_fn = match cpu_level_fn {
-                    Some(existing) => existing,
-                    None => {
-                        let f_lvl = simd::emit_x86_cpu_level_fn(&lowerer)?;
-                        cpu_level_fn = Some(f_lvl);
-                        f_lvl
+        Some((plan, p)) => {
+            plan.parts[p].functions.iter().for_each(|&id| {
+                fns.get(id);
+            });
+            if test_mode && has_entry {
+                (0..mir.functions.len()).filter(|&id| mir.functions[id].is_test).for_each(|id| {
+                    fns.get(id);
+                });
+                mir.reference_checks.iter().flat_map(|c| [c.fast_fn_id, c.ref_fn_id]).for_each(|id| {
+                    fns.get(id);
+                });
+            }
+            // What a function calls is only known when it is lowered.
+            loop {
+                let Some(id) = fns.open.borrow_mut().pop_front() else {
+                    if lowerer.task_runs.is_empty() {
+                        break;
                     }
+                    lowerer.emit_task_runs()?;
+                    continue;
                 };
-                simd::lower_multiversion_fn(
-                    &mut lowerer,
-                    idx,
-                    f,
-                    fn_values[idx],
-                    &active,
-                    base_cpu,
-                    base_features,
-                    lvl_fn,
-                )?;
-                continue;
+                if mir.suspends.get(id).is_none() {
+                    lower(&mut lowerer, id)?;
+                } else if !waiting.contains(&id) {
+                    return Err(CodegenError(format!("`{}` may wait, and its part does not know", mir.functions[id].name)));
+                }
             }
         }
-        lowerer.lower_mir_fn(f, &f.body, fn_values[idx])?;
     }
-    lowerer.emit_task_runs()?;
 
     if let Some(ref dbg) = lowerer.debug {
         dbg.finalize();
     }
 
-    let ref_runners = if test_mode && !mir.reference_checks.is_empty() {
-        reference::emit_reference_runners(&mut lowerer)?
-    } else {
-        Vec::new()
-    };
-
-    harness::emit_entry_point(
-        ctx,
-        &module,
-        &builder,
-        mir,
-        &fn_values,
-        main_fn_val,
-        printf,
-        g_argc,
-        g_argv,
-        g_hash_seed,
-        lowerer.test_failure.as_ref(),
-        &ref_runners,
-    )?;
+    if has_entry {
+        let ref_runners = if test_mode && !mir.reference_checks.is_empty() {
+            reference::emit_reference_runners(&mut lowerer)?
+        } else {
+            Vec::new()
+        };
+        let main = mir.functions.iter().rposition(|f| f.name == "main");
+        let main = main.filter(|_| !test_mode).map(|id| fns.get(id));
+        harness::emit_entry_point(
+            ctx,
+            &module,
+            &builder,
+            mir,
+            &fns,
+            main,
+            printf,
+            g_argc,
+            g_argv,
+            g_hash_seed,
+            lowerer.test_failure.as_ref(),
+            &ref_runners,
+        )?;
+    }
+    if part.is_some() {
+        share_state(&module)?;
+    }
 
     Ok(module)
+}
+
+/// Variables of the runtime that all modules of a program have in common.
+const SHARED_STATE: [&str; 8] = [
+    "__ks_argc",
+    "__ks_argv",
+    "__ks_hash_seed",
+    "__ks_test_name",
+    "__ks_alloc_calls",
+    "__ks_dealloc_calls",
+    "__ks_stdin",
+    "__ks_sched_state",
+];
+
+/// Those that hold what each module may find out for itself.
+const OWN_STATE: [&str; 2] = ["__ks_cpu_level_cache", "__ks_mv_ptr_"];
+
+/// Every module that uses a variable of the runtime defines it, and the linker keeps one of them.
+fn share_state(module: &Module<'_>) -> Result<(), CodegenError> {
+    for g in module.get_globals() {
+        if g.is_constant() || g.get_initializer().is_none() {
+            continue;
+        }
+        let name = g.get_name().to_string_lossy().into_owned();
+        if SHARED_STATE.contains(&name.as_str()) {
+            g.set_linkage(Linkage::LinkOnceODR);
+            g.set_visibility(GlobalVisibility::Hidden);
+            if !cfg!(target_os = "macos") {
+                let comdat = module.get_or_insert_comdat(&name);
+                comdat.set_selection_kind(ComdatSelectionKind::Any);
+                g.set_comdat(comdat);
+            }
+        } else if !OWN_STATE.iter().any(|own| name.starts_with(own)) {
+            return Err(CodegenError(format!("the variable `{name}` would exist once in each part of the program")));
+        }
+    }
+    Ok(())
+}
+
+/// The functions of the program, as far as the module knows them.
+pub(in crate::lower) struct Fns<'a, 'ctx> {
+    ctx: &'ctx Context,
+    module: &'a Module<'ctx>,
+    mir: &'a MirModule,
+    types: &'a types::LlvmTypes<'ctx>,
+    facts: &'a StopFacts,
+    /// The part of the program that the module is for, if it is not all of it.
+    part: Option<(&'a Plan, usize)>,
+    values: RefCell<Vec<Option<FunctionValue<'ctx>>>>,
+    /// The functions of a part that need a body.
+    open: RefCell<VecDeque<usize>>,
+}
+
+impl<'ctx> Fns<'_, 'ctx> {
+    /// The function with this number. A part gets it when it first asks for it: what it does not share
+    /// with other parts has its body here.
+    pub(in crate::lower) fn get(&self, id: usize) -> FunctionValue<'ctx> {
+        if let Some(f) = self.values.borrow()[id] {
+            return f;
+        }
+        let f = &self.mir.functions[id];
+        let mut symbol = None;
+        if let Some((plan, part)) = self.part {
+            symbol = plan.symbols.get(&id).map(String::as_str);
+            let is_shared = symbol.is_some() || f.export_name.is_some();
+            if !is_shared || plan.part_of[id].is_none_or(|p| p == part) {
+                self.open.borrow_mut().push_back(id);
+            }
+        }
+        let f = self.declare(f, symbol);
+        self.values.borrow_mut()[id] = Some(f);
+        f
+    }
+
+    /// `symbol` is what other modules call it, if they do.
+    fn declare(&self, f: &MirFn, symbol: Option<&str>) -> FunctionValue<'ctx> {
+        let (ctx, mir) = (self.ctx, self.mir);
+        let ptr_t = ctx.ptr_type(AddressSpace::default());
+        let basic = |ty: &Ty| types::lower_basic_ty(ctx, ty, mir, &self.types.structs, &self.types.enums);
+        let has_sret = types::fn_uses_sret(f, mir);
+        let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::with_capacity(f.params.len() + usize::from(has_sret));
+        if has_sret {
+            param_tys.push(ptr_t.into());
+        }
+        for p in &f.params {
+            if !f.is_c_abi && (matches!(p.conv, ParamConv::Inout) || p.ty.is_aggregate()) {
+                param_tys.push(ptr_t.into());
+            } else {
+                param_tys.push(basic(&p.ty).into());
+            }
+        }
+        if self.facts.has_caller[f.fn_id] {
+            param_tys.push(ptr_t.into());
+        }
+        let fn_type = if has_sret || f.ret_ty == Ty::Unit {
+            ctx.void_type().fn_type(&param_tys, false)
+        } else {
+            basic(&f.ret_ty).fn_type(&param_tys, false)
+        };
+
+        let renamed;
+        let (llvm_name, linkage) = if let Some(ref exp) = f.export_name {
+            (exp.as_str(), Linkage::External)
+        } else if let Some(symbol) = symbol {
+            (symbol, Linkage::External)
+        } else if f.name == "main" {
+            ("__ks_main", Linkage::Private)
+        } else if mir.extern_fns.iter().any(|e| e.name == f.name) {
+            // Calls of the C function must not end up here.
+            renamed = format!("{}.ks", f.name);
+            (renamed.as_str(), Linkage::Private)
+        } else {
+            (f.name.as_str(), Linkage::Private)
+        };
+        let fn_val = self.module.add_function(llvm_name, fn_type, Some(linkage));
+        if symbol.is_some() {
+            fn_val.as_global_value().set_visibility(GlobalVisibility::Hidden);
+        }
+        let add = |name: &str| {
+            let id = Attribute::get_named_enum_kind_id(name);
+            fn_val.add_attribute(AttributeLoc::Function, ctx.create_enum_attribute(id, 0));
+        };
+        add("nounwind");
+        if f.is_cold {
+            add("cold");
+        }
+        if f.is_cold || f.noinline {
+            add("noinline");
+        }
+        add_param_attrs(ctx, f, fn_val, has_sret);
+        fn_val
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -441,7 +544,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) struct_field_indices: &'a [Vec<u32>],
     pub(super) enum_types: &'a [StructType<'ctx>],
     pub(super) variant_types: &'a [Vec<StructType<'ctx>>],
-    pub(super) fn_values: &'a [FunctionValue<'ctx>],
+    pub(super) fns: &'a Fns<'a, 'ctx>,
     pub(super) extern_fn_values: &'a [FunctionValue<'ctx>],
     pub(super) env_drop_fns: HashMap<usize, FunctionValue<'ctx>>,
     pub(super) printf: FunctionValue<'ctx>,
@@ -455,7 +558,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) llvm_cttz_i32: FunctionValue<'ctx>,
     pub(super) llvm_cttz_i64: FunctionValue<'ctx>,
     pub(super) llvm_ctlz_i64: FunctionValue<'ctx>,
-    pub(super) stops: stop::Stops<'ctx>,
+    pub(super) stops: stop::Stops<'a, 'ctx>,
     pub(super) overflow: crate::OverflowMode,
     pub(super) os_write: FunctionValue<'ctx>,
     pub(super) g_argc: GlobalValue<'ctx>,
@@ -537,6 +640,11 @@ pub(super) fn add_param_attrs<'ctx>(
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
+    fn lower_plain_fn(&mut self, id: usize) -> Result<(), CodegenError> {
+        let f = &self.mir.functions[id];
+        self.lower_mir_fn(f, &f.body, self.fns.get(id))
+    }
+
     /// Attaches `!prof !{!"branch_weights", ...}`: the weights of the true and the false side of a
     /// conditional branch, or of the default and each case of a switch.
     pub(super) fn attach_branch_weights(

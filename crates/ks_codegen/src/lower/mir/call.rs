@@ -100,7 +100,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let callee_fv = if self.cur_mv_clone.is_some() && is_closure() {
                     self.resolve_mv_helper(*fid)
                 } else {
-                    self.fn_values[*fid]
+                    self.fns.get(*fid)
                 };
                 let call = self
                     .builder

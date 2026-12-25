@@ -40,7 +40,7 @@ pub(super) fn emit_entry_point<'ctx>(
     module: &Module<'ctx>,
     builder: &Builder<'ctx>,
     mir: &MirModule,
-    fn_values: &[FunctionValue<'ctx>],
+    fns: &super::Fns<'_, 'ctx>,
     main_fn_val: Option<FunctionValue<'ctx>>,
     printf: FunctionValue<'ctx>,
     g_argc: GlobalValue<'ctx>,
@@ -85,7 +85,7 @@ pub(super) fn emit_entry_point<'ctx>(
         for (idx, f) in mir.functions.iter().enumerate() {
             if f.is_test {
                 failure.start(builder, &f.name)?;
-                builder.build_call(fn_values[idx], &[], "").map_err(b_err)?;
+                builder.build_call(fns.get(idx), &[], "").map_err(b_err)?;
                 let msg = format!("test {} ... ok\n", f.name);
                 let g = builder
                     .build_global_string_ptr(&msg, "tmsg")

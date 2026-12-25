@@ -152,13 +152,22 @@ static INIT_TUNING_FLAGS: Once = Once::new();
 ///   four biquad filters, 1.2x on a 4-body step).
 /// - A loop with a constant trip count is fully unrolled up to a size of 350, not 300: a struct
 ///   copied out of an array and back counts each field's load and store.
-pub(crate) fn set_llvm_tuning_flags() {
+///
+/// With `is_large`, for a program that is split into parts:
+/// - A loop with a constant trip count above 16 is not fully unrolled. LLVM also does it if there is
+///   another loop in it, as in `iter.filter(..).take(20).sum()`: that gives 20 loops, whose start
+///   depends on the end of the one before, and Loop Strength Reduction and `IndVarSimplify` took a
+///   fifth of the build for them.
+pub(crate) fn set_llvm_tuning_flags(is_large: bool) {
     INIT_TUNING_FLAGS.call_once(|| {
-        let args = [
+        let mut args = vec![
             c"ksc".as_ptr(),
             c"-slp-phi-vectorization-budget=8".as_ptr(),
             c"-unroll-threshold=350".as_ptr(),
         ];
+        if is_large {
+            args.push(c"-unroll-full-max-count=16".as_ptr());
+        }
         unsafe {
             LLVMParseCommandLineOptions(args.len() as c_int, args.as_ptr(), std::ptr::null());
         }

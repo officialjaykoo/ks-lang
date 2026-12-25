@@ -249,6 +249,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// True for an array of more than `MAX_ARRAY_BY_ELEMENT` bytes, and for what has one in it.
+    fn has_large_array(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Array { .. } => ty_abi_size_align(ty, self.mir).0 > MAX_ARRAY_BY_ELEMENT,
+            Ty::Struct(s) => self.mir.structs[*s].fields.iter().any(|(_, t)| self.has_large_array(t)),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.has_large_array(t)),
+            _ => false,
+        }
+    }
+
     pub(super) fn lower_mir_assign_into(
         &mut self,
         dst_place: &Place,
@@ -263,7 +273,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         match rv {
             // One copy instead of a load and a store for each element.
             Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
-                if matches!(src.ty, Ty::Array { .. }) && ty_abi_size_align(&src.ty, self.mir).0 > MAX_ARRAY_BY_ELEMENT =>
+                if self.has_large_array(&src.ty) =>
             {
                 let src_ptr = self.mir_place_ptr(src, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let align = llvm_natural_align(dst_ty, self.mir);

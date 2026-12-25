@@ -430,8 +430,8 @@ fn emit_ref_case_fn<'a, 'ctx>(
         .build_return(Some(&i32_t.const_int(1, false)))
         .map_err(b_err)?;
 
-    let fast_fn_val = lowerer.fn_values[check.fast_fn_id];
-    let ref_fn_val = lowerer.fn_values[check.ref_fn_id];
+    let fast_fn_val = lowerer.fns.get(check.fast_fn_id);
+    let ref_fn_val = lowerer.fns.get(check.ref_fn_id);
     let fast_sret = types::fn_uses_sret(&lowerer.mir.functions[check.fast_fn_id], lowerer.mir);
     let ref_sret = types::fn_uses_sret(&lowerer.mir.functions[check.ref_fn_id], lowerer.mir);
 

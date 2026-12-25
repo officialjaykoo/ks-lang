@@ -405,7 +405,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
         let mut args = args.to_vec();
         self.push_caller(id, &mut args)?;
-        let call = self.builder.build_call(self.fn_values[id], &args, "").map_err(b_err)?;
+        let call = self.builder.build_call(self.fns.get(id), &args, "").map_err(b_err)?;
         Ok(call.try_as_basic_value().basic())
     }
 

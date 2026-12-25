@@ -269,6 +269,7 @@ pub(crate) fn print_time_report(
     input: &Path,
     load_parse: std::time::Duration,
     sema: ks_sema::SemaTimings,
+    mir: std::time::Duration,
     cg: &ks_codegen::CodegenTimings,
     link_dur: std::time::Duration,
     total: std::time::Duration,
@@ -283,10 +284,11 @@ pub(crate) fn print_time_report(
     };
     eprintln!("=== ksc time report ({}) ===", input.display());
     eprintln!("{:<28} {:>10} {:>7}", "Phase", "Time (ms)", "%");
-    let rows: [(&str, std::time::Duration); 7] = [
+    let rows: [(&str, std::time::Duration); 8] = [
         ("module loading + parsing", load_parse),
         ("semantic check", sema.semantic_check),
         ("monomorphization", sema.monomorphization),
+        ("MIR and proofs", mir),
         ("LLVM IR generation", cg.ir_gen),
         ("LLVM optimization pipeline", cg.llvm_opt),
         ("object emission", cg.obj_emit),
@@ -296,6 +298,10 @@ pub(crate) fn print_time_report(
         eprintln!("{:<28} {:>10.1} {:>6.1}%", name, dur.as_secs_f64() * 1000.0, pct(dur));
     }
     eprintln!("{:<28} {:>10.1} {:>6.1}%", "total", total_ms, 100.0);
+    if cg.modules > 1 {
+        let (modules, threads, wall) = (cg.modules, cg.threads, cg.wall.as_secs_f64() * 1000.0);
+        eprintln!("The three phases of LLVM are sums over {modules} modules on {threads} threads. All of it took {wall:.1} ms.");
+    }
     eprintln!();
     eprintln!("Top {} largest LLVM IR functions (pre-opt):", cg.largest_fns.len());
     for (i, (name, count)) in cg.largest_fns.iter().enumerate() {

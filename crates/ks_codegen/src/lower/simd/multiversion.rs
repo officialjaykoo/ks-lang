@@ -128,7 +128,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// queuing it to be lowered once the enclosing clone finishes.
     pub(in crate::lower) fn resolve_mv_helper(&mut self, fid: usize) -> FunctionValue<'ctx> {
         let Some(mv) = self.cur_mv_clone.clone() else {
-            return self.fn_values[fid];
+            return self.fns.get(fid);
         };
         let key = (fid, mv.suffix.clone());
         if let Some(&existing) = self.mv_helper_clones.get(&key) {
