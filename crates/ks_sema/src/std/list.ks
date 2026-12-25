@@ -13,6 +13,17 @@ fn __least_cap[T]() -> usize {
     if size == 1usize { 16usize } else if size == 2usize { 8usize } else { 4usize }
 }
 
+/// Memory for twice as many elements, with the old ones in it, and for how many. By value, so that the
+/// list of a loop that calls `push` can stay in registers.
+@cold
+fn __grown[T](ptr: *T, cap: usize) -> (*T, usize) {
+    let twice = cap * 2usize
+    let least = __least_cap[T]()
+    let new_cap = if twice < least { least } else { twice }
+    let new = if cap == 0usize { __ptr_alloc[T](new_cap) } else { __ptr_realloc[T](ptr, cap, new_cap) }
+    (new, new_cap)
+}
+
 impl[T] List[T] {
     pub fn new() -> List[T] {
         List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)
@@ -89,19 +100,10 @@ impl[T] List[T] {
         self.cap = new_cap
     }
 
-    @cold
     fn grow(inout self) {
-        var new_cap = self.cap * 2usize
-        let least = __least_cap[T]()
-        if new_cap < least {
-            new_cap = least
-        }
-        if self.cap == 0usize {
-            self.ptr = __ptr_alloc[T](new_cap)
-        } else {
-            self.ptr = __ptr_realloc[T](self.ptr, self.cap, new_cap)
-        }
-        self.cap = new_cap
+        let (ptr, cap) = __grown[T](self.ptr, self.cap)
+        self.ptr = ptr
+        self.cap = cap
     }
 
     pub fn push(inout self, move val: T) {
