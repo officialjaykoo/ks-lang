@@ -6,10 +6,28 @@ use crate::diag::{
     emit_all, emit_mir_error, emit_module_errors, print_time_report, print_unproven, print_why_slow_report, Diagnostic,
     ErrorFormat,
 };
-use crate::link::{link, LinkOpts};
+use crate::link::{find_profile_runtime, link, LinkOpts};
 
 fn emit_load_errors(error_format: ErrorFormat, all: &[ks_sema::LoadError]) -> String {
     emit_all(error_format, all.iter().map(Diagnostic::of_load_error))
+}
+
+/// `--pgo=train` or `--pgo=use`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PgoMode {
+    Off,
+    Train,
+    Use,
+}
+
+impl PgoMode {
+    fn parse_flag(flag: &str) -> Result<Self, String> {
+        match flag {
+            "--pgo=train" => Ok(Self::Train),
+            "--pgo=use" => Ok(Self::Use),
+            _ => Err(format!("unknown flag `{flag}`: build with `--pgo=train`, run the program on typical input, then build with `--pgo=use`")),
+        }
+    }
 }
 
 /// The errors of a check, with those of the prover for the functions that are fine.
@@ -37,6 +55,7 @@ fn compile_file(
     target_cpu: ks_codegen::TargetCpu,
     error_format: ErrorFormat,
     overflow: ks_codegen::OverflowMode,
+    pgo_mode: PgoMode,
     link_opts: &LinkOpts,
 ) -> Result<Vec<(String, String, usize)>, String> {
     let t_total = time_report.then(std::time::Instant::now);
@@ -94,6 +113,24 @@ fn compile_file(
     let t_mir = time_report.then(std::time::Instant::now);
     let mir = ks_mir::lower_and_verify(&hir).map_err(|e| emit_mir_error(error_format, &file_sources, e))?;
     let mir_dur = t_mir.map(|t| t.elapsed());
+    let mut is_warned = false;
+    // Two builds with the same of all this have the same functions.
+    let options = format!("{debug:?} {target_cpu:?} {overflow:?} {count_allocs} {sort_dispatch}");
+    let source: Vec<&str> = file_sources.iter().map(|(_, text)| text.as_str()).chain([options.as_str()]).collect();
+    let folder = if pgo_mode == PgoMode::Off { None } else { Some(ks_codegen::ProfileFolder::of(exe).map_err(|e| e.to_string())?) };
+    let pgo = match &folder {
+        None => ks_codegen::Pgo::Off,
+        Some(folder) if pgo_mode == PgoMode::Train => {
+            find_profile_runtime()?;
+            folder.train()
+        }
+        Some(folder) => {
+            let (pgo, warnings) = folder.read(&source).map_err(|e| e.to_string())?;
+            warnings.iter().for_each(|w| eprintln!("warning: {w}"));
+            is_warned = !warnings.is_empty();
+            pgo
+        }
+    };
     let output = ks_codegen::emit_module(
         &mir,
         mod_name,
@@ -108,8 +145,15 @@ fn compile_file(
         target_cpu,
         &file_sources,
         overflow,
+        &pgo,
     )
     .map_err(|e| e.to_string())?;
+    if output.stale > 0 && !is_warned {
+        eprintln!("warning: {} functions do not match the profile and are optimized without it. Build with `--pgo=train` and run it again", output.stale);
+    }
+    if let Some(folder) = folder.filter(|_| pgo_mode == PgoMode::Train) {
+        folder.start(&source).map_err(|e| e.to_string())?;
+    }
     if emit_llvm {
         let ll = exe.with_extension("ll");
         std::fs::write(&ll, output.ir).map_err(|e| format!("writing {}: {e}", ll.display()))?;
@@ -124,6 +168,7 @@ fn compile_file(
         lib_dirs: link_opts.lib_dirs.clone(),
         libs: all_libs,
         keep_debug_info: debug != ks_codegen::DebugInfoLevel::None,
+        counts: pgo_mode == PgoMode::Train,
     };
     let t_link = time_report.then(std::time::Instant::now);
     let linked = link(&output.objects, exe, &merged);
@@ -176,6 +221,7 @@ pub(crate) fn build(args: &[String]) -> Result<(), String> {
     let mut error_format = ErrorFormat::Human;
     let mut link_opts = LinkOpts::default();
     let mut overflow = ks_codegen::OverflowMode::Wrap;
+    let mut pgo = PgoMode::Off;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -190,6 +236,7 @@ pub(crate) fn build(args: &[String]) -> Result<(), String> {
             "--no-sort-dispatch" => sort_dispatch = false,
             "--time-report" => time_report = true,
             s if s.starts_with("--check-overflow") => overflow = ks_codegen::OverflowMode::parse_flag(s)?,
+            s if s.starts_with("--pgo") => pgo = PgoMode::parse_flag(s)?,
             "--target-cpu" => {
                 let v = it.next().ok_or("`--target-cpu` needs a value")?;
                 target_cpu = ks_codegen::TargetCpu::parse_flag(v)?;
@@ -245,6 +292,7 @@ pub(crate) fn build(args: &[String]) -> Result<(), String> {
         target_cpu,
         error_format,
         overflow,
+        pgo,
         &link_opts,
     )?;
     Ok(())
@@ -375,6 +423,7 @@ pub(crate) fn run_cmd(args: &[String]) -> Result<(), String> {
         target_cpu,
         error_format,
         overflow,
+        PgoMode::Off,
         &link_opts,
     )?;
     let status = Command::new(&exe)
@@ -450,6 +499,7 @@ pub(crate) fn test_cmd(args: &[String]) -> Result<(), String> {
         target_cpu,
         error_format,
         overflow,
+        PgoMode::Off,
         &link_opts,
     )?;
     let status = Command::new(&exe)

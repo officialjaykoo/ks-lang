@@ -11,3 +11,6 @@ llvm-sys = "231"
 ks_mir.workspace = true
 ks_syntax.workspace = true
 sha2.workspace = true
+
+[build-dependencies]
+cc = "1"

@@ -19,7 +19,7 @@ use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
 use sha2::{Digest, Sha256};
 
 use crate::parts::Plan;
-use crate::{Build, TargetCpu};
+use crate::{Build, Pgo, TargetCpu};
 
 pub(crate) type Id = [u8; 32];
 
@@ -51,7 +51,7 @@ impl Cover {
 pub(crate) fn key(build: &Build<'_>, machine: &(String, String), compiler: &Id, plan: &Plan, p: usize) -> Option<(Id, Cover)> {
     // `with_ir` and `collect_timings` do not change the object, and `why_slow` has no parts.
     let Build {
-        mir, module_name, with_ir: _, test_mode, count_allocs, sort_dispatch, collect_timings: _, debug, why_slow: _, target_cpu, source_files, overflow, facts: _,
+        mir, module_name, with_ir: _, test_mode, count_allocs, sort_dispatch, collect_timings: _, debug, why_slow: _, target_cpu, source_files, overflow, pgo, facts: _,
     } = *build;
     let part = &plan.parts[p];
     let made: HashSet<usize> = part.functions.iter().chain(&part.copies).chain(&part.waiting).copied().collect();
@@ -75,6 +75,13 @@ pub(crate) fn key(build: &Build<'_>, machine: &(String, String), compiler: &Id, 
     variables.hash(&mut k);
     (module_name, test_mode, count_allocs, sort_dispatch, is_entry).hash(&mut k);
     (discriminant(&debug), discriminant(&target_cpu), discriminant(&overflow)).hash(&mut k);
+    discriminant(pgo).hash(&mut k);
+    match pgo {
+        Pgo::Off => {}
+        // It is in the object.
+        Pgo::Train(name) => name.hash(&mut k),
+        Pgo::Use(profile) => profile.id.hash(&mut k),
+    }
     if debug != crate::DebugInfoLevel::None {
         source_files.iter().for_each(|(path, _)| path.hash(&mut k));
     }

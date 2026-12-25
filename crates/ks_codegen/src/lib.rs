@@ -23,9 +23,11 @@ mod call_trees;
 mod key;
 mod lower;
 mod parts;
+mod pgo;
 mod remarks;
 mod store;
 
+pub use pgo::{Pgo, ProfileFolder};
 pub use remarks::{format_remarks_json, OptRemark, WhySlowMode};
 
 /// Returns the deterministic number of input cases generated for a `@reference` check.
@@ -291,6 +293,8 @@ pub struct SmokeOutput {
     pub remarks: Vec<OptRemark>,
     /// The object files that make up the program.
     pub objects: Vec<PathBuf>,
+    /// Functions that are not the same as in the profile, but for those in parts of an earlier build.
+    pub stale: usize,
 }
 
 /// What the modules of a program have in common.
@@ -307,6 +311,7 @@ struct Build<'a> {
     target_cpu: TargetCpu,
     source_files: &'a [(String, String)],
     overflow: OverflowMode,
+    pgo: &'a Pgo,
     facts: lower::StopFacts,
 }
 
@@ -329,6 +334,7 @@ pub fn emit_module(
     target_cpu: TargetCpu,
     source_files: &[(String, String)],
     overflow: OverflowMode,
+    pgo: &Pgo,
 ) -> Result<SmokeOutput, CodegenError> {
     let start = Instant::now();
     if why_slow.is_enabled() {
@@ -349,6 +355,7 @@ pub fn emit_module(
         target_cpu,
         source_files,
         overflow,
+        pgo,
         facts,
     };
     // The remarks are about the whole program.
@@ -398,12 +405,13 @@ impl Build<'_> {
             store.trim();
         }
 
-        let mut all = SmokeOutput { ir: String::new(), timings: None, remarks: Vec::new(), objects };
+        let mut all = SmokeOutput { ir: String::new(), timings: None, remarks: Vec::new(), objects, stale: 0 };
         let mut sum = CodegenTimings { modules: n, threads, ..CodegenTimings::default() };
         // After an error the parts that nobody started are missing.
         for out in done.into_inner().expect("no panic").into_iter().flatten() {
             let out = out.inspect_err(|_| all.objects.iter().for_each(|o| drop(std::fs::remove_file(o))))?;
             all.ir.push_str(&out.ir);
+            all.stale += out.stale;
             let Some(t) = out.timings else { continue };
             sum.ir_gen += t.ir_gen;
             sum.llvm_opt += t.llvm_opt;
@@ -431,7 +439,7 @@ impl Build<'_> {
         if let Some(bytes) = kept.as_ref().filter(|_| !self.with_ir && !is_checked) {
             write(bytes)?;
             let timings = self.collect_timings.then(|| CodegenTimings { reused: 1, ..CodegenTimings::default() });
-            return Ok(SmokeOutput { ir: String::new(), timings, remarks: Vec::new(), objects: Vec::new() });
+            return Ok(SmokeOutput { ir: String::new(), timings, remarks: Vec::new(), objects: Vec::new(), stale: 0 });
         }
         let mut out = self.emit(part, object, Some(&cover))?;
         let made = std::fs::read(object).map_err(|e| err("reading object file", e))?;
@@ -514,9 +522,12 @@ impl Build<'_> {
         // The second pipeline finds a little more in small kernels. In a large program it takes a
         // quarter of the time, much of it for loops that it unrolls once more.
         let passes = if part.is_some() { "default<O3>" } else { "default<O3>,lto<O3>" };
-        module
-            .run_passes(passes, &tm, opts)
-            .map_err(|e| err("running O3 pipeline", e.to_string_lossy()))?;
+        let stale = pgo::run_passes(self.pgo, &module, passes, &tm)?;
+        if stale.is_none() {
+            module
+                .run_passes(passes, &tm, opts)
+                .map_err(|e| err("running O3 pipeline", e.to_string_lossy()))?;
+        }
         let remarks = match remark_cap {
             Some(cap) => cap.finish(&module, self.why_slow, self.mir, self.source_files),
             None => Vec::new(),
@@ -538,7 +549,7 @@ impl Build<'_> {
             threads: 1,
             largest_fns,
         });
-        Ok(SmokeOutput { ir, timings, remarks, objects: vec![obj_path.to_path_buf()] })
+        Ok(SmokeOutput { ir, timings, remarks, objects: vec![obj_path.to_path_buf()], stale: stale.unwrap_or(0) })
     }
 }
 
@@ -710,5 +721,6 @@ pub fn emit_smoke(obj_path: &Path) -> Result<SmokeOutput, CodegenError> {
         timings: None,
         remarks: Vec::new(),
         objects: vec![obj_path.to_path_buf()],
+        stale: 0,
     })
 }
