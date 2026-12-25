@@ -11,6 +11,8 @@ use super::{err, FnChecker, SemaError};
 pub(super) struct LoopFrame {
     /// `partial_moved` at its start.
     pub(super) entry_partial: Vec<HashSet<Vec<usize>>>,
+    /// `partial_moved` where the loop is left, once there is such a place.
+    pub(super) left_partial: Option<Vec<HashSet<Vec<usize>>>>,
     /// A `break` leaves it.
     pub(super) breaks: bool,
     /// What may be moved where the loop is left, by a `break` or by the condition of a `while`.
@@ -119,7 +121,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let Some(mut frame) = self.loops.pop() else {
             return Ok(());
         };
-        let checked = self.check_loop_partial_moves(&frame.entry_partial, span);
+        let checked = if breaks {
+            self.check_exit_partial_moves(&mut frame, span)
+        } else {
+            self.check_loop_partial_moves(&frame.entry_partial, span)
+        };
         join_moved(if breaks { &mut frame.left } else { &mut frame.next }, &self.moved);
         frame.breaks |= breaks;
         self.loops.push(frame);
@@ -458,6 +464,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
         out
+    }
+
+    /// Which fields are moved after the loop has to be known, so every way out has to agree.
+    fn check_exit_partial_moves(&self, frame: &mut LoopFrame, span: Span) -> Result<(), SemaError> {
+        let now = &self.partial_moved[..frame.entry_partial.len()];
+        let left = frame.left_partial.get_or_insert_with(|| now.to_vec());
+        let Some(i) = (0..now.len()).find(|&i| now[i] != left[i]) else {
+            return Ok(());
+        };
+        let name = &self.locals[i].name;
+        Err(err(format!("cannot partially move field of `{name}` at only some of the places that leave the loop"), span))
     }
 
     pub(super) fn check_loop_partial_moves(

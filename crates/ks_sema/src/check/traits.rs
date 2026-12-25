@@ -47,6 +47,9 @@ impl<'a> MonoContext<'a> {
         }
 
         self.check_marker_impl(&trait_key, &target_key, imp)?;
+        if impl_mod != PRELUDE_MOD {
+            self.check_covers_type(imp, &target_key)?;
+        }
         if let Some(a) = imp.generics.iter().flat_map(|g| &g.assoc).next() {
             let mut e = err("bounds on associated types cannot decide which types an `impl` of a trait covers".to_string(), a.span);
             e.code = "E0016";
@@ -120,6 +123,11 @@ impl<'a> MonoContext<'a> {
 
         // Validate required methods and signatures.
         for im in &imp.methods {
+            if im.is_pub && impl_mod != PRELUDE_MOD {
+                let mut e = err("`pub` has no meaning on a method of a trait: who sees the trait can call it".to_string(), im.def.span);
+                (e.code, e.hint) = ("E0002", Some("remove `pub`".into()));
+                return Err(e);
+            }
             let Some(tm) = tdef.methods.iter().find(|tm| tm.name == im.def.name) else {
                 return Err(err(
                     format!("method `{}` is not a member of trait `{}`", im.def.name, tdef.name),
@@ -212,6 +220,61 @@ impl<'a> MonoContext<'a> {
         parts.iter().any(|t| self.uses_io(t, in_closures, seen))
     }
 
+    /// True if the target of `imp` is written with one type parameter of the `impl` for each of its own, in order.
+    fn covers_type(&self, imp: &ImplDef, target_key: &TargetKey) -> bool {
+        let declared = match target_key {
+            TargetKey::Named(m, n) => {
+                let key = (*m, n.clone());
+                self.type_defs
+                    .get(&key)
+                    .map(|(_, t)| t.generics.len())
+                    .or_else(|| self.enum_defs.get(&key).map(|(_, e)| e.generics.len()))
+            }
+            TargetKey::Slice | TargetKey::SliceMut => Some(1),
+            TargetKey::Primitive(_) => Some(0),
+            TargetKey::Tuple(_) | TargetKey::Array => None,
+        };
+        let same = |(arg, gp): (&TypeArg, &GenericParam)| {
+            matches!(arg, TypeArg::Type(t) if matches!(
+                &t.kind,
+                TypeExprKind::Named { qualifier: None, name, args } if *name == gp.name && args.is_empty()
+            ))
+        };
+        declared == Some(imp.generics.len())
+            && imp.target_args.len() == imp.generics.len()
+            && imp.target_args.iter().zip(&imp.generics).all(same)
+    }
+
+    /// An `impl` belongs to a type with whatever arguments: `impl Q for List[i64]` would be there for a
+    /// `List[bool]` too.
+    pub(super) fn check_covers_type(&self, imp: &ImplDef, target_key: &TargetKey) -> Result<(), SemaError> {
+        if self.covers_type(imp, target_key) {
+            return Ok(());
+        }
+        let target = target_key.display_name();
+        let of = imp.trait_name.as_ref().map(|t| format!("{t} for ")).unwrap_or_default();
+        let TargetKey::Named(owner, name) = target_key else {
+            let mut e = err(format!("an `impl` is for every `{target}`, not for one with certain type arguments"), imp.span);
+            (e.code, e.hint) = ("E0016", Some(format!("write `impl[T] {of}{target}[T] {{ ... }}`")));
+            return Err(e);
+        };
+        let key = (*owner, name.clone());
+        let declared = self.type_defs.get(&key).map(|(_, t)| &t.generics).or_else(|| self.enum_defs.get(&key).map(|(_, e)| &e.generics));
+        let declared = declared.map_or(&[][..], |g| g);
+        let names = |with_type: bool| {
+            let one = |g: &GenericParam| if with_type && g.is_comptime { format!("comptime {}: usize", g.name) } else { g.name.clone() };
+            declared.iter().map(one).collect::<Vec<_>>().join(", ")
+        };
+        let mut e = err(format!("an `impl` is for every `{target}`, not for one with certain type arguments"), imp.span);
+        e.code = "E0016";
+        e.hint = Some(if declared.is_empty() {
+            format!("`{target}` has no type parameters: write `impl {of}{target} {{ ... }}`")
+        } else {
+            format!("write `impl[{}] {of}{target}[{}] {{ ... }}`, with bounds if the methods need them", names(true), names(false))
+        });
+        Err(e)
+    }
+
     fn check_marker_impl(
         &self,
         trait_key: &(usize, String),
@@ -245,26 +308,7 @@ impl<'a> MonoContext<'a> {
             ));
             return Err(e);
         }
-        let declared = match target_key {
-            TargetKey::Named(m, n) => {
-                let key = (*m, n.clone());
-                self.type_defs
-                    .get(&key)
-                    .map(|(_, t)| t.generics.len())
-                    .or_else(|| self.enum_defs.get(&key).map(|(_, e)| e.generics.len()))
-            }
-            _ => None,
-        };
-        let same = |(arg, gp): (&TypeArg, &GenericParam)| {
-            matches!(arg, TypeArg::Type(t) if matches!(
-                &t.kind,
-                TypeExprKind::Named { qualifier: None, name, args } if *name == gp.name && args.is_empty()
-            ))
-        };
-        let covers_all = declared == Some(imp.generics.len())
-            && imp.target_args.len() == imp.generics.len()
-            && imp.target_args.iter().zip(&imp.generics).all(same);
-        if !covers_all {
+        if !self.covers_type(imp, target_key) {
             let mut e = err(
                 format!("`unsafe impl {name} for {target}` must name the type parameters of `{target}` in order"),
                 imp.span,
@@ -1053,14 +1097,19 @@ impl<'a> MonoContext<'a> {
         if matches.len() > 1 {
             matches.sort();
             let names: Vec<&str> = matches.iter().map(|(_, n)| n.as_str()).collect();
-            return Err(err(
+            let mut e = err(
                 format!(
                     "ambiguous trait method `{method_name}` on `{}`: implemented by multiple traits ({})",
                     recv_ty.display(&self.structs, &self.enums),
                     names.join(", ")
                 ),
                 span,
+            );
+            e.hint = Some(format!(
+                "rename one of the methods, or call it in a function with only one of the bounds: `fn f[T: {}](x: T) {{ x.{method_name}(..) }}`",
+                names[0]
             ));
+            return Err(e);
         }
         self.instantiate_trait_method(&matches[0], recv_ty, method_name, method_args, span)
     }
@@ -1071,6 +1120,9 @@ impl<'a> MonoContext<'a> {
         let Some(tk) = TargetKey::from_ty(ty, self) else {
             return Vec::new();
         };
+        if let Some(of) = self.trait_of_call(from_mod, &tk, method_name) {
+            return vec![of.clone()];
+        }
         let has_it = |key: &(usize, String)| self.trait_defs[key].1.methods.iter().any(|m| m.name == method_name);
         of_one_side(from_mod, self.impls.traits_of(&tk).into_iter().filter(has_it).collect())
     }

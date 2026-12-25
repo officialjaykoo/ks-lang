@@ -6,6 +6,7 @@
 - `inout self` changes the value in place. The call has no `&`: `p.translate(1, 2)`, but `p` must be a `var` or `inout`.
 - `move self` uses the value up.
 - Without `self` it is called on the type: `Point.new(2, 3)`.
+- Arguments have no names: only fields do, as in `Point(x: 2, y: 3)`.
 
 Type parameters of a method are inferred; `x.m[i64](v)` writes them out.
 

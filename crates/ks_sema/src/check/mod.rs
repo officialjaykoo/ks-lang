@@ -1,4 +1,6 @@
 mod addresses;
+mod arg_names;
+mod bound_calls;
 mod closures;
 mod comptime_eval;
 mod ctors;
@@ -322,11 +324,32 @@ pub fn check_modules_timed(
 
 fn check_modules_inner(
     modules: &[SourceModule],
-    timings: Option<&mut SemaTimings>,
+    mut timings: Option<&mut SemaTimings>,
 ) -> Result<HirModule, Failure> {
+    match check_program(modules, timings.as_deref_mut(), Default::default()) {
+        Checked::Done(result) => *result,
+        Checked::Again(calls) => match check_program(modules, timings, calls) {
+            Checked::Done(result) => *result,
+            Checked::Again(_) => unreachable!("only the first check notes calls"),
+        },
+    }
+}
+
+enum Checked {
+    Done(Box<Result<HirModule, Failure>>),
+    /// See `bound_calls`.
+    Again(bound_calls::BoundCalls),
+}
+
+fn check_program(
+    modules: &[SourceModule],
+    timings: Option<&mut SemaTimings>,
+    calls: bound_calls::BoundCalls,
+) -> Checked {
     let t_sema = timings.as_ref().map(|_| std::time::Instant::now());
     let stubs = std::cell::OnceCell::new();
     let mut mono = MonoContext::new();
+    mono.bound_calls = calls;
 
     // Expand `@derive(...)` attributes into AST `impl` blocks before registration.
     let mut expanded_mods: Vec<SourceModule> = Vec::with_capacity(modules.len());
@@ -437,6 +460,10 @@ fn check_modules_inner(
         let numbered: Vec<_> = modules.iter().enumerate().map(|(idx, sm)| (idx + 1, &sm.ast)).collect();
         let found = generic_bodies::check_generic_bodies(&mut mono, &numbered, &stubs);
         mono.errors.extend(found);
+        let wrong = mono.bound_calls.wrong();
+        if !wrong.is_empty() {
+            return Checked::Again(bound_calls::BoundCalls::with(wrong));
+        }
     }
     mono.errors.retain(|e| !e.code.is_empty());
 
@@ -495,12 +522,13 @@ fn check_modules_inner(
         bit_ops: mono.bit_ops,
     };
     if errors.is_empty() {
-        return Ok(hir);
+        return Checked::Done(Box::new(Ok(hir)));
     }
     sort_errors(&mut errors);
     let written = recover::written_functions(modules);
     recover::keep_first_of_each_mistake(&mut errors, &written);
-    Err(Failure { errors, rest: types_are_whole.then(|| Box::new(Rest { hir, failed, failed_at, written })) })
+    let rest = types_are_whole.then(|| Box::new(Rest { hir, failed, failed_at, written }));
+    Checked::Done(Box::new(Err(Failure { errors, rest })))
 }
 
 /// Runs `check` for each item of the module, and records the errors.

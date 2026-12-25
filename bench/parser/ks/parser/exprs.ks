@@ -633,6 +633,7 @@ impl Parser {
                 let _ = self.expect(TokenKind.Colon, "`:`")?
                 arg_name = Some(n)
             }
+            let value_at = self.peek().span.start
             let mark = if self.eat(TokenKind.Amp) {
                 self.no_amp_mut()?
                 ArgMark.Inout
@@ -646,7 +647,7 @@ impl Parser {
             let check = if mark == ArgMark.None && !is_call { self.eat_checked() } else { None }
             let a_expr = marked(check, self.parse_expr()?)
             let a_span = a_start.merge(a_expr.span)
-            args.push(CallArg(name: arg_name, mark: mark, expr: a_expr, span: a_span))
+            args.push(CallArg(name: arg_name, value_at: value_at, mark: mark, expr: a_expr, span: a_span))
             if !self.eat(TokenKind.Comma) {
                 break
             }
@@ -995,9 +996,10 @@ impl Parser {
                 while !self.at_end(TokenKind.RParen) {
                     let (f_name, f_start) = self.expect_ident()?
                     let _ = self.expect(TokenKind.Colon, "`:`")?
+                    let value_at = self.peek().span.start
                     let value = self.parse_expr()?
                     let f_span = f_start.merge(value.span)
-                    fields.push(FieldInit(name: f_name, value: value, span: f_span))
+                    fields.push(FieldInit(name: f_name, value_at: value_at, value: value, span: f_span))
                     if !self.eat(TokenKind.Comma) {
                         break
                     }

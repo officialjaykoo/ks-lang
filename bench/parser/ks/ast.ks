@@ -271,6 +271,8 @@ pub enum ArgMark { None, Inout, Move }
 @derive(Debug)
 pub type CallArg {
     pub name: Option[String],
+    // Where the source goes on after the name and its `:`.
+    pub value_at: usize,
     pub mark: ArgMark,
     pub expr: Expr,
     pub span: Span,
@@ -297,6 +299,8 @@ pub type ClosureParam {
 @derive(Debug)
 pub type FieldInit {
     pub name: String,
+    // Where the source goes on after the name and its `:`.
+    pub value_at: usize,
     pub value: Expr,
     pub span: Span,
 }

@@ -378,6 +378,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
+                self.check_in_loop("break", span)?;
                 self.leave_iteration(true, span)?;
                 let partial_drops = self.snapshot_partial_drops();
                 Ok(HirExpr {
@@ -392,6 +393,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         "`continue` is not allowed inside `defer` or `errdefer`",
                         span,
                     ));
+                }
+                if self.body_id != PAR_KERNEL_BODY {
+                    self.check_in_loop("continue", span)?;
                 }
                 self.leave_iteration(false, span)?;
                 let partial_drops = self.snapshot_partial_drops();
@@ -976,7 +980,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let enum_target: Option<(usize, String, &[TypeArg])> = match &base.kind {
             ExprKind::Ident(ename) => {
                 if let Some(ResolvedTypeTarget::Enum(em, en)) =
-                    self.mono.resolve_type_target(self.mod_id, None, ename, base.span)?
+                    self.type_in_expr(None, ename, base.span)?
                 {
                     Some((em, en, &[]))
                 } else {
@@ -985,7 +989,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             ExprKind::TypeApp { qualifier, name, type_args } => {
                 if let Some(ResolvedTypeTarget::Enum(em, en)) =
-                    self.mono.resolve_type_target(self.mod_id, qualifier.as_deref(), name, base.span)?
+                    self.type_in_expr(qualifier.as_deref(), name, base.span)?
                 {
                     Some((em, en, type_args.as_slice()))
                 } else {
@@ -1383,6 +1387,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ty,
             span,
         })
+    }
+
+    fn check_in_loop(&self, word: &str, span: Span) -> Result<(), SemaError> {
+        if !self.loops.is_empty() {
+            return Ok(());
+        }
+        let in_closure = self.body_id != 0;
+        let mut e = err(format!("`{word}` outside of a loop"), span);
+        e.code = "E0062";
+        e.hint = Some(if in_closure {
+            format!("a closure is a function of its own: `{word}` cannot reach a loop around it; return a value and check it there")
+        } else {
+            "remove it, or write `return` to leave the function".into()
+        });
+        Err(e)
     }
 
     fn check_return(&mut self, val: Option<&Expr>, span: Span) -> Result<HirExpr, SemaError> {

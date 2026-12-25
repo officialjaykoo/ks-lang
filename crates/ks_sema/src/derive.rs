@@ -191,6 +191,7 @@ fn arg_val(expr: Expr) -> CallArg {
     let span = expr.span;
     CallArg {
         name: None,
+        value_at: 0,
         mark: ArgMark::None,
         expr,
         span,
@@ -201,6 +202,7 @@ fn arg_inout(expr: Expr) -> CallArg {
     let span = expr.span;
     CallArg {
         name: None,
+        value_at: 0,
         mark: ArgMark::Inout,
         expr,
         span,
@@ -537,6 +539,7 @@ fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
         .iter()
         .map(|f| FieldInit {
             name: f.name.clone(),
+            value_at: 0,
             value: e_method(
                 e_field(e_ident("self", span), &f.name, span),
                 "std.copy",

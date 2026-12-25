@@ -9,7 +9,7 @@ use super::prelude::prelude_variant;
 use super::{err, FnChecker, SemaError, PRELUDE_MOD};
 
 /// A variant that a later std may add, in what `FnChecker::uncovered` finds.
-const NOT_YET: &str = "_ of std";
+const NOT_YET: &str = "_ of std ";
 
 impl<'a, 'm> FnChecker<'a, 'm> {
     pub(super) fn check_match(
@@ -515,8 +515,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let Some(mut missing) = self.uncovered(std::slice::from_ref(scr_ty), &rows) else {
             return Ok(());
         };
-        let can_grow = missing[0].contains(NOT_YET) || matches!(scr_ty, Ty::Enum(id) if self.can_grow(&self.mono.enums[*id]));
-        missing[0] = missing[0].replace(NOT_YET, "_");
+        let mut grows = match scr_ty {
+            Ty::Enum(id) if self.can_grow(*id) => Some(self.mono.enums[*id].name.clone()),
+            _ => None,
+        };
+        while let Some((before, after)) = missing[0].split_once(NOT_YET) {
+            let (name, rest) = after.split_once(';').expect("the name of the enum");
+            grows.get_or_insert(name.to_string());
+            missing[0] = format!("{before}_{rest}");
+        }
         let message = match scr_ty {
             Ty::Bool => "non-exhaustive `match` on `bool`".to_string(),
             Ty::Enum(eid) => {
@@ -536,15 +543,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             _ => "non-exhaustive `match`: add a wildcard `_ => ...` arm".to_string(),
         };
         let mut e = err(message, span);
-        if can_grow {
-            e.hint = Some("a later std can have more kinds of `IoError`: write an arm for all others, as in `_ => ...`".into());
+        if let Some(name) = grows {
+            e.hint = Some(format!("a later std can have more kinds of `{name}`: write an arm for all others, as in `_ => ...`"));
         }
         Err(e)
     }
 
-    /// Std can add variants to this enum, so a `match` of a program on it needs a `_` arm.
-    pub(super) fn can_grow(&self, def: &HirEnum) -> bool {
-        self.mod_id != PRELUDE_MOD && def.lang == Some(LangItem::IoError)
+    /// Std can add variants to this enum, so a `match` of a program on it needs a `_` arm: that is so
+    /// for every error of std.
+    pub(super) fn can_grow(&self, enum_id: usize) -> bool {
+        let (owner, name, _) = &self.mono.enum_origin[enum_id];
+        self.mod_id != PRELUDE_MOD && *owner == PRELUDE_MOD && name.ends_with("Error")
     }
 
     /// Values of the types `tys` that no row matches, written as one pattern for each column
@@ -606,8 +615,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     })
                 })
                 .or_else(|| {
-                    let unknown = self.can_grow(edef).then(|| specialized(&[], &|_| false))??;
-                    Some(join(NOT_YET.into(), unknown.1))
+                    let unknown = self.can_grow(*eid).then(|| specialized(&[], &|_| false))??;
+                    Some(join(format!("{NOT_YET}{};", edef.name), unknown.1))
                 })
             }
             Ty::Tuple(subs) => {

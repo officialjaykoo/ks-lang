@@ -726,6 +726,7 @@ impl Parser<'_> {
             } else {
                 None
             };
+            let value_at = self.peek().span.start;
             let mark = if self.eat(&TokenKind::Amp) {
                 if let TokenKind::Ident(s) = &self.peek().kind
                     && s == "mut"
@@ -765,6 +766,7 @@ impl Parser<'_> {
             let a_span = a_start.merge(a_expr.span);
             args.push(CallArg {
                 name: arg_name,
+                value_at,
                 mark,
                 expr: a_expr,
                 span: a_span,
@@ -1169,10 +1171,12 @@ impl Parser<'_> {
                         while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
                             let (f_name, f_start) = self.expect_ident()?;
                             self.expect(TokenKind::Colon, "`:`")?;
+                            let value_at = self.peek().span.start;
                             let value = self.parse_expr()?;
                             let f_span = f_start.merge(value.span);
                             fields.push(FieldInit {
                                 name: f_name,
+                                value_at,
                                 value,
                                 span: f_span,
                             });

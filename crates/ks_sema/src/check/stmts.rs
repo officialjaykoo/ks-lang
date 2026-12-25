@@ -161,6 +161,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         self.loops.push(LoopFrame {
             entry_partial: self.partial_moved.clone(),
+            // A `for` and a `while` can also end before an iteration.
+            left_partial: (!matches!(kind, LoopKind::Loop)).then(|| self.partial_moved.clone()),
             breaks: false,
             left,
             next: vec![false; known],
@@ -169,8 +171,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut frame = self.loops.pop().unwrap();
         let hb = res?;
         self.check_tail_used(body, &hb)?;
-        self.check_loop_partial_moves(&frame.entry_partial, body.span)?;
-        if !hir_block_diverges(&hb) {
+        let diverges = hir_block_diverges(&hb);
+        if !diverges {
+            self.check_loop_partial_moves(&frame.entry_partial, body.span)?;
+        }
+        let after = frame.left_partial.take().unwrap_or(frame.entry_partial);
+        self.partial_moved[..known].clone_from_slice(&after[..known]);
+        if !diverges {
             join_moved(&mut frame.next, &self.moved);
         }
         Ok(CheckedLoop { cond, body: hb, breaks: frame.breaks, left: frame.left, next: frame.next })
@@ -200,6 +207,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ty,
                 value,
             } => {
+                super::items::check_variable_name(name, stmt.span)?;
                 let expected = match ty {
                     Some(t) => Some(self.mono.resolve_type(self.mod_id, t, self.subst)?),
                     None => None,
@@ -578,6 +586,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 end,
                 body,
             } => {
+                super::items::check_variable_name(var, stmt.span)?;
                 let end_hint = self
                     .infer_int_hint(end)
                     .or_else(|| self.infer_int_hint(start))
@@ -919,6 +928,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: ks_syntax::Span,
         out: &mut Vec<HirStmt>,
     ) -> Result<(), SemaError> {
+        bindings.iter().try_for_each(|name| super::items::check_variable_name(name, span))?;
         // Direct `for p in ps` over a `List[T]` place (both `@soa` and normal AoS):
         // borrows each element read-only without copying, and for `@soa` projects `p.f`
         // directly to field `f`'s array without touching untouched fields.

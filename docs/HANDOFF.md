@@ -2,9 +2,9 @@
 
 Each session overwrites "Current state", "Stage plan", "Open questions for J", and "Known issues", replaces the single latest session entry below, and adds the full entry to the top of the current stage's history file (see `docs/HISTORY.md`, currently `docs/history/stage4.md`). `HANDOFF.md` must not grow over time.
 
-## Current state (2026-12-26, language freeze part 1 done)
+## Current state (2026-12-26, language freeze parts 1 and 1b done)
 
-- **Language freeze, part 1 — DONE (2026-12-26):** what could not change later without breaking programs is settled (SPEC §2, §3, §10): moves in loops, types that contain themselves (E0061), names of the program before those of std, one `use` for a name, reserved words, the place of a `{`, `pub` fields, an arm for other kinds of `IoError`, the shortest text of floats, escapes of `Debug`. Tests: `settled_rules.rs`. The full suite has not run since; it runs at the end of the freeze.
+- **Language freeze, parts 1 and 1b — DONE (2026-12-26):** what could not change later without breaking programs is settled (SPEC §2, §3, §10): moves in loops, types that contain themselves (E0061), names of the program before those of std, one declaration for a name, reserved words, no names for arguments, the bounds decide in generic bodies, an `impl` is for every type argument, nothing declared is passed over, the place of a `{`, `pub` fields, an arm for other kinds of the errors of std, the shortest text of floats, escapes of `Debug`. Tests: `settled_rules.rs`. The full suite has not run since; it runs at the end of the freeze.
 - **Stage 3 — CLOSED at `183c44b` (`bench/results/results.csv`, `75ca61e`):** Verdict 1t (Balanced power): all-17 geomean **1.22×**, general **1.03×**, edge **1.55×**; edge below 1.1×: `mandelbrot`, `aliasing-kernel`; floor miss: `nbody` only (**0.890×**); 6t geomean **1.16×**. Laptop power switched to Best performance on 2026-12-20; compare only same-run ratios across that change.
 - **Stage 4.0 — DONE (`bb1394d`):** `@cold`/`cold_path()`, `--time-report`, `-g`/`-g1`, `--why-slow`/`--why-slow-json`, `--error-format=json`/`E0039`/`ksc fix`/`ksc check`/VS Code ext, partial field moves, `@reference`/`@reference_case`, `Simd[T, N]`/`Mask[T, N]` + `nbody-simd` edge bench (`1.211×` Rust-safe, `1.149×` Rust-best), `@multiversion(avx2, avx512)` + `--target-cpu`.
 - **Pre-4.1 Priorities 1–3 — DONE (2026-12-21):** Per-feature review (`pre-mir-baseline`), full `ks_mir` CFG IR as sole codegen path, and 5-crate architectural refactor (`ks_codegen`, `ks_mir`, `ks_sema`, `ksc`).
@@ -26,18 +26,16 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
   - **4.2 Image processing** (CLI filters testing `vector for`, `@soa`, `@fast_math`) — **DONE (`201d394`, 2026-12-21).**
   - **Before 4.3:** `Condvar` and bounded/unbounded MPMC channels — **DONE (`5215188`, 2026-12-22).**
   - **4.3 HTTP server** and **4.4 async (`IocpIo`)** — in `examples/http`, one task for each connection (`1e9419e`).
-  - **Language freeze** — part 1 **DONE (2026-12-26).**
+  - **Language freeze** — parts 1 and 1b **DONE (2026-12-26).**
 - **Stage 5 — Platforms:** Windows x64 and Linux x64 first; includes 9b NEON multiversioning and NEON SIMD sort on ARM.
 - **Stage 6 — Self-hosting:** starts with the parser only (validated against the Rust parser).
 
 ## Open questions for J
 
-All of these can break programs if they change after the freeze:
-1. Argument names in calls of methods are ignored: `P.mk(b: 1, a: 5)` passes `a = 1`. *Proposal:* an error, as for functions.
-2. In a generic body, a method of a bound picks an own method of the type with the same name instead of the one of the trait. *Proposal:* the trait of the bound.
-3. Enums of std other than `IoError` that a program can match without a `_` arm: `Utf8Error`, `TryRecvError`, `Ordering`. *Proposal:* the same rule for the errors.
-4. Words to reserve for later (`async`, `await`, `as`, `const`, `static`, `where`, `yield`, `try`), and names of number types (`f16`, `bf16`, `i256`).
-5. A `use` with the name of a declaration of the same file is silently without effect. *Proposal:* an error.
+These can break programs if they change after the freeze:
+1. A type with only `Copy` fields is `Copy` by itself, so a new field of type `String` breaks the users of a type. *Proposal:* only with `@derive(Copy)`, and an error at the first use after a move that says so.
+2. Integer overflow wraps without a word in a normal build. *Proposal:* keep it, and say in SPEC that a program must not depend on it outside `wrapping_*`.
+3. The text of a derived `Debug` is not written down in SPEC. *Proposal:* say that it can change.
 
 ## Known issues
 
@@ -46,12 +44,13 @@ All of these can break programs if they change after the freeze:
 - User PATH has Android NDK clang and WinLibs UCRT gcc; always use `scripts/devenv.*`.
 - Parallel linking of `ksc` integration tests ran `ld` out of memory on the laptop; use `cargo test --workspace -j 1` or `cargo test -p ksc --no-fail-fast -j 1`.
 
-- `break` outside of a loop is only found by the MIR lowering, without a code and a place.
-- A field moved just before a `break` in a loop is rejected (E0011), although it is safe.
+- With `T: SimdElem + Q`, a call of a method of `Q` is ambiguous (E0006) if another trait of the program has the same method for that number type.
+- A field moved before a `break` in a `for` or `while` is still rejected (E0011) if the field is not moved on every way out; in a `loop` it is accepted.
+- A `break` of a loop inside of a `defer` is rejected (E0023), although it is safe.
 
 ## Session log
 
-### 2026-12-26: Language freeze, part 1
-- Eleven rules that would break programs later, with errors that say what to write, `ksc fix` for the place of a `{` and a repeated `use`, and the parser in KS brought in line. Machine code of the benchmarks is the same except for the text of floats. Full log in `docs/history/stage4.md`.
+### 2026-12-26: Language freeze, part 1b
+- The open questions of part 1 are settled as errors, and more declarations that were passed over were found, above all `impl Q for List[i64]`, which was there for every `List`. New error E0062. Machine code of the benchmarks is the same. Full log in `docs/history/stage4.md`.
 
 Older session entries are archived by stage in `docs/history/` (indexed in `docs/HISTORY.md`).

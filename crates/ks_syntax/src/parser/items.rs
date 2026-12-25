@@ -411,20 +411,6 @@ impl Parser<'_> {
                 ParamConv::Inout
             } else if self.eat(&TokenKind::Move) {
                 ParamConv::Sink
-            } else if matches!(self.peek().kind, TokenKind::Sink) {
-                let sp = self.bump().span;
-                return Err(ParseError {
-                    code: "E0002",
-                    message: "`sink` parameter mode was renamed to `move`".into(),
-                    hint: Some("replace `sink x: T` / `sink self` with `move x: T` / `move self`".into()),
-                    span: sp,
-                    fixes: vec![crate::diag::Fix::single(
-                        "replace `sink` with `move`",
-                        crate::diag::Applicability::MachineApplicable,
-                        sp,
-                        "move",
-                    )],
-                });
             } else if self.eat(&TokenKind::Comptime) {
                 ParamConv::Comptime
             } else {
@@ -624,20 +610,6 @@ impl Parser<'_> {
                 ParamConv::Inout
             } else if self.eat(&TokenKind::Move) {
                 ParamConv::Sink
-            } else if matches!(self.peek().kind, TokenKind::Sink) {
-                let sp = self.bump().span;
-                return Err(ParseError {
-                    code: "E0002",
-                    message: "`sink` parameter mode was renamed to `move`".into(),
-                    hint: Some("replace `sink x: T` / `sink self` with `move x: T` / `move self`".into()),
-                    span: sp,
-                    fixes: vec![crate::diag::Fix::single(
-                        "replace `sink` with `move`",
-                        crate::diag::Applicability::MachineApplicable,
-                        sp,
-                        "move",
-                    )],
-                });
             } else {
                 ParamConv::Let
             };
@@ -704,15 +676,25 @@ impl Parser<'_> {
         let start = self.expect(TokenKind::Impl, "`impl`")?;
         let generics = self.parse_generics()?;
         let (first_mod, first_name) = self.parse_opt_qualified_ident()?;
-        let first_args = if self.eat(&TokenKind::LBracket) {
-            let (args, _) = self.parse_type_arg_list()?;
-            args
+        let args_start = self.peek().span;
+        let (first_args, args_end) = if self.eat(&TokenKind::LBracket) {
+            let (args, end) = self.parse_type_arg_list()?;
+            (args, Some(end))
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
 
         let (trait_mod, trait_name, target_mod, target, target_args) =
             if self.eat(&TokenKind::For) {
+                if let Some(end) = args_end {
+                    return Err(ParseError {
+                        code: "E0002",
+                        message: "a trait takes no type arguments".into(),
+                        hint: Some("give the types with `type Name = ...` in the `impl`, for each `type Name` of the trait".into()),
+                        span: args_start.merge(end),
+                        fixes: Vec::new(),
+                    });
+                }
                 let (tmod, tname) = self.parse_opt_qualified_ident()?;
                 let targs = if self.eat(&TokenKind::LBracket) {
                     let (args, _) = self.parse_type_arg_list()?;

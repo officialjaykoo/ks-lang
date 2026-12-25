@@ -4,6 +4,8 @@
 
 - A type has at most one `impl` of a trait (E0017).
 - The trait or the type must be your own (E0018): for `impl Add for i64`, wrap the `i64` in a `type`.
+- An `impl` is for every type argument: `impl[T] Metric for List[T]`, not `List[i64]` (E0016).
+- A trait has no type parameters: use an associated type.
 
 ```ks
 trait Metric {

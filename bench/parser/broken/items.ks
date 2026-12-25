@@ -25,6 +25,8 @@ impl F for {
 }
 impl[T: Iter[Item: i64], U: Iter[Item]] G for T {}
 impl H for a.b.C {}
+impl H[i64] for C {}
+fn async(where: i64) {}
 use a.b.
 use a.b as c
 extern fn puts(s: Ptr[u8]) -> i32

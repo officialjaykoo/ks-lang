@@ -391,6 +391,8 @@ pub enum ArgMark {
 #[derive(Debug, Clone)]
 pub struct CallArg {
     pub name: Option<String>,
+    /// Where the source goes on after the name and its `:`.
+    pub value_at: usize,
     pub mark: ArgMark,
     pub expr: Expr,
     pub span: Span,
@@ -420,6 +422,8 @@ pub struct ClosureParam {
 #[derive(Debug, Clone)]
 pub struct FieldInit {
     pub name: String,
+    /// Where the source goes on after the name and its `:`.
+    pub value_at: usize,
     pub value: Expr,
     pub span: Span,
 }

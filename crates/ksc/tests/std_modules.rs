@@ -106,9 +106,12 @@ fn names_of_the_program_come_first() {
     let text = "type Duration { days: i64 }\nfn matmul_add(a: i64) -> i64 { a + 1 }\n\
                 @test\nfn t() {\n    let d = Duration(days: 3)\n    assert(matmul_add(d.days) == 4)\n}\n";
     compiles("own", &[("main.ks", text)]);
-    compiles("own_and_use", &[("main.ks", &format!("use std.time.Duration\nuse std.matmul.matmul_add\n{text}"))]);
     let other = "pub type Duration { pub days: i64 }\npub fn matmul_add(a: i64) -> i64 { a + 2 }\n";
-    compiles("own_and_own_use", &[("main.ks", &format!("use other.Duration\nuse other.matmul_add\n{text}")), ("other.ks", other)]);
+    for line in ["use std.time.Duration", "use other.matmul_add"] {
+        let out = ksc(&["check"], &program("own_and_use", &[("main.ks", &format!("{line}\n{text}")), ("other.ks", other)]));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && stderr.contains("E0007") && stderr.contains(line), "{line}: {stderr}");
+    }
     let module = "use time\n@test\nfn t() { assert(time.Duration(days: 3).days == 3) }\n";
     compiles("module_name", &[("main.ks", module), ("time.ks", other)]);
     let local = "use std.io\nuse std.time\nfn say(io: Io, time: time.Duration) {\n    \

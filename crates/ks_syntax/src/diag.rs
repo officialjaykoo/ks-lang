@@ -156,6 +156,7 @@ pub const ERROR_CATALOG: &[ErrorInfo] = &[
     error_entry!("E0059", "Wait where nothing can be interrupted"),
     error_entry!("E0060", "Thread blocked in a function that waits"),
     error_entry!("E0061", "Type that contains itself"),
+    error_entry!("E0062", "`break` or `continue` outside of a loop"),
 ];
 
 /// What to read about an error, as `ksc doc TOPIC`. Only where the rule behind it needs more than the message

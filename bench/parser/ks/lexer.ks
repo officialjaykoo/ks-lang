@@ -89,7 +89,6 @@ pub enum TokenKind {
     Pub,
     Move,
     Inout,
-    Sink,
     Comptime,
     Defer,
     ErrDefer,
@@ -172,6 +171,28 @@ fn reserved_name(name: Str) -> Option[Str] {
         "cancel_shield"
     } else if name == "ensures" {
         "ensures"
+    } else if name == "async" {
+        "async"
+    } else if name == "await" {
+        "await"
+    } else if name == "as" {
+        "as"
+    } else if name == "const" {
+        "const"
+    } else if name == "static" {
+        "static"
+    } else if name == "where" {
+        "where"
+    } else if name == "yield" {
+        "yield"
+    } else if name == "try" {
+        "try"
+    } else if name == "mod" {
+        "mod"
+    } else if name == "dyn" {
+        "dyn"
+    } else if name == "macro" {
+        "macro"
     } else {
         return None
     })
@@ -241,7 +262,6 @@ impl TokenKind {
             TokenKind.Pub => "pub",
             TokenKind.Move => "move",
             TokenKind.Inout => "inout",
-            TokenKind.Sink => "sink",
             TokenKind.Comptime => "comptime",
             TokenKind.Defer => "defer",
             TokenKind.ErrDefer => "errdefer",
@@ -509,7 +529,6 @@ fn keyword(word: Str) -> Option[TokenKind] {
             if word == "return" { return Some(TokenKind.Return) }
             if word == "region" { return Some(TokenKind.Region) }
         }
-        115u8 => if word == "sink" { return Some(TokenKind.Sink) }
         116u8 => {
             if word == "type" { return Some(TokenKind.Type) }
             if word == "true" { return Some(TokenKind.True) }

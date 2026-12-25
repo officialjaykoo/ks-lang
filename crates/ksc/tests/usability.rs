@@ -414,7 +414,7 @@ fn a_view_to_write_to_has_to_be_a_var() {
 
 #[test]
 fn a_reserved_word_is_no_name() {
-    rejects("sink", "fn main() { let sink = 3 }\n", "E0002", "`sink` is a reserved word");
+    rejects("yield", "fn main() { let yield = 3 }\n", "E0002", "`yield` is a reserved word");
     rejects("task_group", "fn f(task_group: i64) {}\nfn main() {}\n", "E0002", "`task_group` is a reserved word");
 }
 

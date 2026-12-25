@@ -632,7 +632,8 @@ fn for_any_type(mut e: ModuleError, body: &GenericBody) -> ModuleError {
     let is_silent = ("E0049"..="E0056").contains(&e.code);
     // `io: Io` makes a function generic too, but few errors in one are about that.
     let is_generic = body.bounds.iter().any(|b| !b.trim_end_matches('`').ends_with(": Io"));
-    if is_generic && !is_silent {
+    let is_ambiguous = e.message.starts_with("ambiguous ");
+    if is_generic && !is_silent && !is_ambiguous {
         let bounds = body.bounds.join(", ");
         let advice = match (e.code, e.hint) {
             ("E0011", _) => "; write `T: Copy` if only values that own nothing are meant, or take a `move` parameter".to_string(),
@@ -662,11 +663,18 @@ fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], bod
         mono.errors.truncate(1);
         return std::mem::take(&mut mono.errors);
     };
-    if mono.failed_bodies.contains(&(body.mod_id, span.start)) {
+    let failed = (body.mod_id, span.start);
+    let has_failed = mono.failed_bodies.contains(&failed);
+    if has_failed && !mono.bound_calls.is_open((body.mod_id, span)) {
         return Vec::new();
     }
+    mono.bound_calls.body = Some((body.mod_id, span));
     let _ = super::comptime_eval::drain_worklist(mono);
-    let failed = (body.mod_id, span.start);
+    mono.bound_calls.body = None;
+    if has_failed {
+        mono.errors.clear();
+        return Vec::new();
+    }
     // The next try, and a later body, start without what this one found.
     mono.failed_bodies.remove(&failed);
     let mut errors = std::mem::take(&mut mono.errors);

@@ -23,7 +23,7 @@ use super::{err, FnChecker, SemaError};
 impl<'a, 'm> FnChecker<'a, 'm> {
     /// True if `name` is std's `Box` in this module.
     fn names_box(&self, name: &str, span: Span) -> Result<bool, SemaError> {
-        let target = self.mono.resolve_type_target(self.mod_id, None, name, span)?;
+        let target = self.type_in_expr(None, name, span)?;
         Ok(matches!(
             target,
             Some(ResolvedTypeTarget::Struct(m, n)) if self.mono.lang_of(m, &n) == Some(LangItem::Box)
@@ -33,6 +33,60 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     /// True if `name.x` is about an imported module: a local of that name comes first.
     pub(super) fn names_module(&self, name: &str) -> bool {
         self.mono.is_imported_mod(self.mod_id, name) && self.lookup_local(name).is_none() && !self.capture_map.contains_key(name)
+    }
+
+    /// The type that `name` means in `name.f(..)`, `name(x: 1)` or `name.Variant`. If a type parameter has the
+    /// name, it is that one, and there is nothing to do with it yet.
+    pub(super) fn type_in_expr(&self, module: Option<&str>, name: &str, span: Span) -> Result<Option<ResolvedTypeTarget>, SemaError> {
+        let found = self.mono.resolve_type_target(self.mod_id, module, name, span)?;
+        let Some(ResolvedTypeTarget::Struct(owner, real) | ResolvedTypeTarget::Enum(owner, real)) = &found else {
+            return Ok(found);
+        };
+        let origin = match self.subst.get(name).filter(|_| module.is_none()) {
+            None | Some(Ty::Comptime(_)) => return Ok(found),
+            Some(Ty::Struct(id)) => Some(&self.mono.struct_origin[*id]),
+            Some(Ty::Enum(id)) => Some(&self.mono.enum_origin[*id]),
+            Some(_) => None,
+        };
+        if origin.is_some_and(|(o, n, _)| o == owner && n == real) {
+            return Ok(found);
+        }
+        let mut e = err(format!("`{name}` is a type parameter here, not the type `{name}`"), span);
+        e.code = "E0005";
+        e.hint = Some("rename the type parameter".into());
+        Err(e)
+    }
+
+    /// Module, name and type arguments, if `base` in `base.f(..)` can name a type.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn named_type<'e>(&self, base: &'e Expr) -> Option<(Option<&'e str>, &'e str, &'e [TypeArg])> {
+        match &base.kind {
+            // Values come first, as in `check_ident_expr`.
+            ExprKind::Ident(name) | ExprKind::TypeApp { qualifier: None, name, .. }
+                if self.lookup_local(name).is_some()
+                    || self.capture_map.contains_key(name)
+                    || self.mono.comptime_const_vis.contains_key(&(self.mod_id, name.clone())) =>
+            {
+                None
+            }
+            ExprKind::Ident(name) => Some((None, name.as_str(), &[])),
+            ExprKind::TypeApp { qualifier, name, type_args } => {
+                Some((qualifier.as_deref(), name.as_str(), type_args.as_slice()))
+            }
+            ExprKind::Field {
+                base: mod_base,
+                field: tname,
+            } => {
+                if let ExprKind::Ident(mname) = &mod_base.kind
+                    && self.names_module(mname)
+                {
+                    Some((Some(mname.as_str()), tname.as_str(), &[]))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn check_call(
@@ -261,7 +315,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     /// True if `name(..)` calls a local, or a function that the program declares.
-    fn names_function(&self, name: &str) -> bool {
+    pub(super) fn names_function(&self, name: &str) -> bool {
         let ty = match self.lookup_local(name) {
             Some(id) => Some(&self.locals[id].ty),
             None => self.capture_map.get(name).map(|c| &c.ty),
@@ -781,6 +835,23 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        self.check_names_of_args(base, method, args)?;
+        let of_bound = self.call_of_bound(base, method, span);
+        let outer = self.mono.bound_calls.enter(of_bound);
+        let called = self.check_method_call_inner(base, method, type_args, args, expected, span);
+        self.mono.bound_calls.enter(outer);
+        called
+    }
+
+    fn check_method_call_inner(
+        &mut self,
+        base: &Expr,
+        method: &str,
+        type_args: &[TypeArg],
+        args: &[CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
         let (from, method) = side(self.mod_id, method);
         // 0. `f"...".to_string()` — compile-time f-string lowering into a single `String` buffer
         if let ExprKind::FStr(parts) = &base.kind {
@@ -801,6 +872,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && method == "args"
             && self.lookup_local("env").is_none()
             && !self.mono.is_imported_mod(self.mod_id, "env")
+            && !self.mono.comptime_const_vis.contains_key(&(self.mod_id, name.clone()))
         {
             if !args.is_empty() {
                 return Err(err("`env.args()` takes no arguments", span));
@@ -932,6 +1004,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     .iter()
                     .map(|a| FieldInit {
                         name: a.name.clone().unwrap(),
+                        value_at: a.value_at,
                         value: a.expr.clone(),
                         span: a.span,
                     })
@@ -942,37 +1015,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         // 3. Qualified enum variant constructor: `Shape.Circle(...)`, `Option[i64].Some(5)`, `math.Shape.Circle(...)`
-        let static_target: Option<(Option<&str>, &str, &[TypeArg])> = match &base.kind {
-            // Values come first, as in `check_ident_expr`.
-            ExprKind::Ident(name) | ExprKind::TypeApp { qualifier: None, name, .. }
-                if self.lookup_local(name).is_some()
-                    || self.capture_map.contains_key(name)
-                    || self.mono.comptime_const_vis.contains_key(&(self.mod_id, name.clone())) =>
-            {
-                None
-            }
-            ExprKind::Ident(name) => Some((None, name.as_str(), &[])),
-            ExprKind::TypeApp { qualifier, name, type_args } => {
-                Some((qualifier.as_deref(), name.as_str(), type_args.as_slice()))
-            }
-            ExprKind::Field {
-                base: mod_base,
-                field: tname,
-            } => {
-                if let ExprKind::Ident(mname) = &mod_base.kind
-                    && self.names_module(mname)
-                {
-                    Some((Some(mname.as_str()), tname.as_str(), &[]))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        if let Some((qmod, tname, type_args)) = static_target
-            && let Some(resolved) = self
-                .mono
-                .resolve_type_target(self.mod_id, qmod, tname, base.span)?
+        if let Some((qmod, tname, type_args)) = self.named_type(base)
+            && let Some(resolved) = self.type_in_expr(qmod, tname, base.span)?
         {
             if let ResolvedTypeTarget::Enum(em, ref en) = resolved {
                 let (_, edef) = self.mono.enum_defs[&(em, en.clone())];
@@ -1041,6 +1085,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // 5. What the program declares comes before all of std, which can then grow.
         if from != PRELUDE_MOD && self.mono.impls.program_has(method) {
             let recv_ty = self.peek_expr_type(base)?;
+            self.note_call(&recv_ty, method, span);
             if self.mono.program_method(from, &recv_ty, method).is_some()
                 && !has_callable_field(self.mono, &recv_ty, method)
                 && let Some(called) = self.check_declared_method(from, base, &recv_ty, method, type_args, args, expected, span)?
@@ -1058,6 +1103,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         // 6. Instance method: `Simd`/`Mask` methods, `*T` raw pointer methods, `buf.write_format(f"...")`, tuple `.show`/`.debug`, callable struct field, inherent impl, Iter adapters/consumers, then trait impl.
         let recv_ty = self.peek_expr_type(base)?;
+        if from != PRELUDE_MOD {
+            self.note_call(&recv_ty, method, span);
+        }
+        let is_of_bound = self.mono.bound_calls.is_inside(method);
         if let Ty::Simd { elem, len } = &recv_ty {
             return self.check_simd_instance_method(base, (**elem).clone(), *len, method, args, span);
         }
@@ -1164,7 +1213,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         {
             return self.check_tuple_fmt_method(base, method == "debug", args, span);
         }
-        if let Ty::Struct(sid) = recv_ty
+        if !is_of_bound
+            && let Ty::Struct(sid) = recv_ty
             && let Some((fidx, fty)) = self.mono.structs[sid]
                 .fields
                 .iter()
@@ -1187,7 +1237,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 return Ok(called);
             }
         }
-        if let (Ty::Struct(sid), [_]) = (&recv_ty, type_args)
+        if !is_of_bound
+            && let (Ty::Struct(sid), [_]) = (&recv_ty, type_args)
             && self.mono.structs[*sid].fields.iter().any(|(n, _)| n == method)
         {
             let field = ExprKind::Field { base: Box::new(base.clone()), field: method.into() };
@@ -1625,7 +1676,10 @@ pub(super) fn type_args_in_order(
 }
 
 /// `x.name(..)` calls the function in the field `name`, not a method.
-fn has_callable_field(mono: &MonoContext<'_>, ty: &Ty, name: &str) -> bool {
+pub(super) fn has_callable_field(mono: &MonoContext<'_>, ty: &Ty, name: &str) -> bool {
+    if mono.bound_calls.is_inside(name) {
+        return false;
+    }
     let Ty::Struct(sid) = ty else {
         return false;
     };

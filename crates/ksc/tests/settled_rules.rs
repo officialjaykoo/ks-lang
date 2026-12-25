@@ -1,6 +1,7 @@
 //! Rules that cannot change later without breaking programs (SPEC §2): moves in loops, types without a size,
 //! names of a program before names of std, `use` lines, reserved words, the place of a `{`, `pub` fields,
-//! `match` on `IoError`, and the text of floats and of `Debug`.
+//! `match` on errors of std, the text of floats and of `Debug`, names of arguments, methods of a bound,
+//! declarations that nothing could reach, and `break` outside of a loop.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -248,7 +249,7 @@ impl[T] Mine for List[T] {
 trait Empty { fn is_empty(self) -> i64 }
 impl[T] Empty for List[T] { fn is_empty(self) -> i64 { 44 } }
 trait Get { fn get(self, k: Str) -> i64 }
-impl Get for Map[String, i64] { fn get(self, k: Str) -> i64 { 70 } }
+impl[K, V] Get for Map[K, V] { fn get(self, k: Str) -> i64 { 70 } }
 fn main() {
     let io = BlockingIo.new()
     var xs = List[String].new()
@@ -536,5 +537,617 @@ fn main() {
     let quote: Option[String] = Some("\"".to_string())
     io.println(f"{common:?} {odd:?} {'\n':?} {'\'':?} {quote:?}".to_string().as_str())
 }
+"##);
+}
+
+/// Only fields have names: a name that the compiler passed over could be wrong.
+#[test]
+fn arguments_have_no_names() {
+    check_cases(r##"
+=== own_method | E0009 & no names & clamp(low, high) & remove the names
+type P { x: i64 }
+impl P { fn clamp(self, low: i64, high: i64) -> i64 { low } }
+fn main() { let _ = P(x: 1).clamp(low: 0, high: 9) }
+=== swapped | E0009 & add(a, b)
+type P { x: i64 }
+impl P { fn add(self, a: i64, b: i64) -> i64 { a } }
+fn main() { let _ = P(x: 1).add(b: 0, a: 9) }
+=== function_of_a_type | E0009 & new(x)
+type P { x: i64 }
+impl P { fn new(x: i64) -> P { P(x: x) } }
+fn main() { let _ = P.new(x: 1) }
+=== trait_method | E0009
+trait T { fn go(self, n: i64) -> i64 }
+impl T for i64 { fn go(self, n: i64) -> i64 { n } }
+fn main() { let _ = 5.go(n: 1) }
+=== std_method | E0009 & push(val)
+fn main() { var xs = List[i64].new()
+ xs.push(item: 1) }
+=== std_function | E0009
+fn main() { let _ = List[i64].filled(n: 1, x: 2) }
+=== array | E0009
+fn main() { let a: Array[i64, 3] = Array.filled(value: 2)
+ let _ = a.len() }
+=== std_module_fn | E0009
+use std.time
+fn main() { let _ = time.Duration.from_secs(secs: 2) }
+=== function | E0009 & add(a, b)
+fn add(a: i64, b: i64) -> i64 { a + b }
+fn main() { let _ = add(a: 1, b: 2) }
+=== closure | E0009
+fn main() { let f = fn(a: i64) => a
+ let _ = f(a: 1) }
+=== function_of_a_module | E0009 & add(a, b)
+use m
+fn main() { let _ = m.add(a: 1, b: 2) }
+--- m.ks
+pub fn add(a: i64, b: i64) -> i64 { a + b }
+=== mixed_function_of_a_module | E0009
+use m
+fn main() { let _ = m.add(1, b: 2) }
+--- m.ks
+pub fn add(a: i64, b: i64) -> i64 { a + b }
+=== par | E0009
+fn main() { var xs = List.filled(8, 0)
+ par for (i, c) in xs.chunks_mut(size: 4) { c[0] = 1 } }
+=== variants_and_structs_have_names | 3 7 4
+use m
+enum S { R(w: i64, h: i64) }
+fn w(s: S) -> i64 { match s { S.R(w, h) => w * h } }
+fn main() { BlockingIo.new().println(f"{w(S.R(h: 1, w: 3))} {m.P(x: 7).x} {m.E.V(n: 4).n()}") }
+--- m.ks
+pub type P { pub x: i64 }
+pub enum E { V(n: i64) }
+impl E { pub fn n(self) -> i64 { match self { E.V(n) => n } } }
+=== mixed_variant | E0009 & R(w: .., h: ..)
+enum S { R(w: i64, h: i64) }
+fn main() { let _ = S.R(1, h: 3) }
+=== variant_twice | E0007 & duplicate field
+enum S { R(w: i64, h: i64) }
+fn main() { let _ = S.R(h: 1, h: 3) }
+=== generic_body | E0009
+trait T { fn go(self, n: i64) -> i64 }
+fn f[X: T](x: X) -> i64 { x.go(n: 1) }
+fn main() {}
+=== closure_with_brackets | E0009
+fn each(f: fn(i64) -> i64) -> i64 { f(x: 1) }
+fn main() { let _ = each(fn(x) => x) }
+"##);
+}
+
+#[test]
+fn names_of_arguments_are_removed_if_they_are_right() {
+    let decl = "type P { x: i64 }\nimpl P { fn add(self, inout a: i64, b: i64) { a += b } }\nfn sub(a: i64, b: i64) -> i64 { a - b }\n";
+    fixes(
+        "arg_names",
+        &format!("{decl}fn main() {{\n    var n = 1\n    P(x: 1).add(a: &n, b : (1 + 2) * 3)\n    assert(sub(a: n, b: 4) == 6)\n}}\n"),
+        &format!("{decl}fn main() {{\n    var n = 1\n    P(x: 1).add(&n, (1 + 2) * 3)\n    assert(sub(n, 4) == 6)\n}}\n"),
+    );
+}
+
+/// `t.go()` on a `T: Q` is the `go` of `Q`, whatever else the type has.
+#[test]
+fn a_bound_decides_the_method() {
+    check_cases(r##"
+=== own_method_is_not_the_one_of_the_bound | 2 1 2
+trait Q { fn go(self) -> i64 }
+type A { x: i64 }
+impl A { pub fn go(self) -> i64 { 1 } }
+impl Q for A { fn go(self) -> i64 { 2 } }
+fn g[T: Q](t: T) -> i64 { t.go() }
+fn h[T: Q](ts: Slice[T]) -> i64 {
+    var n = 0
+    for t in ts { n += t.go() }
+    n
+}
+fn main() {
+    let a = A(x: 1)
+    let xs = [A(x: 1)]
+    BlockingIo.new().println(f"{g(a)} {a.go()} {h(xs[..])}")
+}
+=== a_field_with_a_function | 2 3
+trait Q { fn go(self, n: i64) -> i64 }
+type A { go: Box[fn(i64) -> i64] }
+impl Q for A { fn go(self, n: i64) -> i64 { 2 } }
+fn g[T: Q](t: T) -> i64 { t.go(3) }
+fn main() {
+    let f = A(go: Box.new(fn(x: i64) => x))
+    BlockingIo.new().println(f"{g(f)} {f.go(3)}")
+}
+=== another_trait_with_the_method | 1 2
+trait Q { fn go(self) -> i64 }
+trait R { fn go(self) -> i64 }
+impl Q for i64 { fn go(self) -> i64 { 1 } }
+impl R for i64 { fn go(self) -> i64 { 2 } }
+fn q[T: Q](t: T) -> i64 { t.go() }
+fn r[T: R](t: T) -> i64 { t.go() }
+fn main() { BlockingIo.new().println(f"{q(5)} {r(5)}") }
+=== a_generic_function_calls_another | 1 2 12
+trait Q { fn go(self) -> i64 }
+trait R { fn go(self) -> i64 }
+type A { x: i64 }
+impl Q for A { fn go(self) -> i64 { 1 } }
+impl R for A { fn go(self) -> i64 { 2 } }
+fn q[T: Q](t: T) -> i64 { t.go() }
+fn r[T: R](t: T) -> i64 { t.go() }
+fn both[T: Q + R](t: T) -> i64 { q(t) * 10 + r(t) }
+fn main() { let a = A(x: 1)
+ BlockingIo.new().println(f"{q(a)} {r(a)} {both(a)}") }
+=== two_bounds_with_the_method | E0006 & ambiguous & rename one of the methods
+trait Q { fn go(self) -> i64 }
+trait R { fn go(self) -> i64 }
+fn q[T: Q + R](t: T) -> i64 { t.go() }
+fn main() {}
+=== a_bound_of_std | true false
+type A { x: i64 }
+trait P { fn hash(self) -> i64 }
+impl P for A { fn hash(self) -> i64 { 3 } }
+impl A { pub fn eq(self, o: Self) -> bool { false } }
+impl Eq for A { fn eq(self, rhs: Self) -> bool { true } }
+fn same[T: Eq](a: T, b: T) -> bool { a.eq(b) && a == b }
+fn main() { let a = A(x: 1)
+ BlockingIo.new().println(f"{same(a, a)} {a.eq(a)}") }
+=== default_method_of_a_trait | 21 1
+trait Q {
+    fn go(self) -> i64
+    fn twice(self) -> i64 { self.go() * 10 + 1 }
+}
+type A { x: i64 }
+impl A { pub fn go(self) -> i64 { 1 } }
+impl Q for A { fn go(self) -> i64 { 2 } }
+fn main() { let a = A(x: 1)
+ BlockingIo.new().println(f"{a.twice()} {a.go()}") }
+=== generic_type_and_closure | 2 2
+trait Q { fn go(self) -> i64 }
+type A { x: i64 }
+impl A { pub fn go(self) -> i64 { 1 } }
+impl Q for A { fn go(self) -> i64 { 2 } }
+type W[T] { t: T }
+impl[T: Q] W[T] {
+    fn a(self) -> i64 { self.t.go() }
+    fn b(self) -> i64 { let f = fn(n: i64) => n + self.t.go()
+     f(0) }
+}
+fn main() { let w = W(t: A(x: 1))
+ BlockingIo.new().println(f"{w.a()} {w.b()}") }
+=== arguments_with_closures_and_generics | 11 2
+trait Q { fn go[U](self, u: U) -> i64
+ fn add(self, o: Self) -> i64 }
+type A { x: i64 }
+impl A { pub fn go[U](self, u: U) -> i64 { 1 }
+ pub fn add(self, o: Self) -> i64 { 100 } }
+impl Q for A { fn go[U](self, u: U) -> i64 { 10 }
+ fn add(self, o: Self) -> i64 { 1 } }
+fn g[T: Q](a: T, b: T) -> i64 { a.go("x") + a.add(b) }
+fn main() { let a = A(x: 1)
+ BlockingIo.new().println(f"{g(a, a)} {A(x: 1).go(3) + a.go(a)}") }
+=== private_method_of_the_type | 2
+use m
+trait Q { fn go(self) -> i64 }
+impl Q for m.A { fn go(self) -> i64 { 2 } }
+fn g[T: Q](t: T) -> i64 { t.go() }
+fn main() { BlockingIo.new().println(f"{g(m.make())}") }
+--- m.ks
+pub type A { x: i64 }
+pub fn make() -> A { A(x: 1) }
+impl A { fn go(self) -> i64 { 1 } }
+=== error_in_the_other_copy | E0004
+trait Q { fn go(self) -> i64 }
+type A { x: i64 }
+impl A { pub fn go(self) -> Str { "" } }
+impl Q for A { fn go(self) -> i64 { 2 } }
+fn g[T: Q](t: T) -> i64 { let n: i64 = t.go()
+ n + t.none() }
+fn main() { let _ = g(A(x: 1)) }
+=== the_other_method_has_other_types | 2
+trait Q { fn go(self) -> i64 }
+type A { x: i64 }
+impl A { pub fn go(self) -> Str { "" } }
+impl Q for A { fn go(self) -> i64 { 2 } }
+fn g[T: Q](t: T) -> i64 { t.go() }
+fn main() { BlockingIo.new().println(f"{g(A(x: 1))}") }
+=== iterators | 12
+trait It { fn next(self) -> i64 }
+type C { n: i64 }
+impl C { pub fn next(self) -> i64 { 1 } }
+impl It for C { fn next(self) -> i64 { 5 } }
+impl Iter for C { type Item = i64
+ fn next(inout self) -> Option[i64] { if self.n > 3 { return None }
+ self.n += 1
+ Some(self.n) } }
+fn sum[I: Iter, I.Item = i64](move it: I) -> i64 { var it = move it
+ var s = 0
+ loop { match it.next() { Some(x) => { s += x }
+ None => { break } } }
+ s }
+fn main() { BlockingIo.new().println(f"{sum(C(n: 2)) + it(C(n: 1))}") }
+fn it[T: It](t: T) -> i64 { t.next() }
+"##);
+}
+
+/// Words and built-in types that may come later.
+#[test]
+fn words_and_types_for_later_are_no_names() {
+    check_cases(r##"
+=== words | E0002 & `async` is a reserved word
+fn async() {}
+fn main() {}
+=== word_var | E0002 & `where` is a reserved
+fn main() { let where = 1 }
+=== word_field | E0002 & `as` is a reserved
+type P { as: i64 }
+fn main() {}
+=== sink_is_a_name | 3
+fn sink(sink: i64) -> i64 { sink }
+fn main() { BlockingIo.new().println(f"{sink(3)}") }
+=== f16 | E0007 & later version
+type f16 { x: i64 }
+fn main() {}
+=== u256_param | E0007
+fn f[u256](x: u256) {}
+fn main() {}
+=== const_still_helps | E0039
+const X: i64 = 3
+fn main() {}
+=== try_word | E0002
+fn main() { let x = try 3 }
+"##);
+}
+
+/// A declaration that nothing could reach, or a part of one that meant nothing, is an error.
+#[test]
+fn no_declaration_is_passed_over() {
+    check_cases(r##"
+=== own_fn_Some | E0007 & Option
+fn Some(x: i64) -> i64 { x }
+fn main() { BlockingIo.new().println(f"{Some(3).is_some()}") }
+=== own_type_None | E0007
+type None { x: i64 }
+fn main() { let a = None(x: 1) }
+=== own_const_None | E0007
+comptime let None = 3
+fn main() { let a: Option[i64] = None
+ let _ = a }
+=== local_Some | E0007
+fn main() { let Some = fn(x: i64) => x
+ let a = Some(1)
+ BlockingIo.new().println(f"{a}") }
+=== param_None | E0007
+fn f(None: i64) -> i64 { None }
+fn main() { BlockingIo.new().println(f"{f(1)}") }
+=== type_param_is_own_type | E0005 & is a type parameter here
+type A { x: i64 }
+impl A { fn make() -> i64 { 7 } }
+fn f[A](a: A) -> i64 { A.make() }
+fn main() { BlockingIo.new().println(f"{f(1)}") }
+=== type_param_is_std_type | E0005
+fn f[String](a: String) { let s = String.new()
+ BlockingIo.new().println(s.as_str()) }
+fn main() { f(1) }
+=== type_param_struct_lit | E0005
+type A { x: i64 }
+fn f[A](a: A) -> i64 { let b = A(x: 1)
+ b.x }
+fn main() { BlockingIo.new().println(f"{f(1)}") }
+=== type_param_enum | E0005
+enum E { X, Y }
+fn f[E](a: E) -> i64 { let b = E.X
+ match b { E.X => 1, E.Y => 2 } }
+fn main() { BlockingIo.new().println(f"{f(1)}") }
+=== type_param_const | 5
+comptime let N = 3usize
+fn f[comptime N: usize](a: i64) -> usize { N }
+fn main() { BlockingIo.new().println(f"{f[5](1)}") }
+=== type_param_and_value_param | E0007
+fn f[comptime n: usize](n: i64) -> i64 { n }
+fn main() { BlockingIo.new().println(f"{f[5](1)}") }
+=== type_and_fn | E0007 & declares it twice
+type P { x: i64 }
+fn P(x: i64) -> i64 { x }
+fn main() { BlockingIo.new().println(f"{P(3)}{P(x: 1).x}") }
+=== type_and_trait | E0007
+type P { x: i64 }
+trait P { fn go(self) }
+fn main() {}
+=== type_and_const | E0007
+type P { x: i64 }
+impl P { fn make() -> i64 { 1 } }
+comptime let P = 3
+fn main() { BlockingIo.new().println(f"{P.make()}") }
+=== const_and_fn | E0007
+fn P() -> i64 { 1 }
+comptime let P = 3
+fn main() { BlockingIo.new().println(f"{P} {P()}") }
+=== callable_field_and_method | E0007 & calls the function in the field
+type A { go: Box[fn(i64) -> i64] }
+impl A { fn go(self, x: i64) -> i64 { 100 } }
+fn main() { let a = A(go: Box.new(fn(x: i64) => x))
+ BlockingIo.new().println(f"{a.go(1)}") }
+=== two_impls_same_method | E0007 & another `impl` block
+type A { x: i64 }
+impl A { fn go(self) -> i64 { 1 } }
+impl A { fn go(self) -> i64 { 2 } }
+fn main() { BlockingIo.new().println(f"{A(x: 1).go()}") }
+=== own_copy | E0007 & Copyable
+type A { x: i64 }
+impl A { fn copy(self) -> i64 { 1 } }
+fn main() { let a = A(x: 5)
+ BlockingIo.new().println(f"{a.copy().x}") }
+=== own_drop | E0007 & Drop
+type A { x: i64 }
+impl A { fn drop(self) -> i64 { 1 } }
+fn main() { let a = A(x: 5)
+ let _ = a }
+=== trait_copy | E0007
+trait C { fn copy(self) -> i64 }
+impl C for i64 { fn copy(self) -> i64 { 1 } }
+fn main() { BlockingIo.new().println(f"{5.copy()}") }
+=== variant_and_fn | E0007 & is the variant
+enum E { A(x: i64), B }
+impl E { fn A(x: i64) -> i64 { 1 }
+ fn B() -> i64 { 2 } }
+fn main() { let e = E.A(1)
+ let _ = e }
+=== main_with_params | E0006 & `main` has no parameters
+fn main(x: i64) { }
+=== main_generic | E0006
+fn main[T]() { }
+=== main_returns | E0006
+fn main() -> i64 { 3 }
+=== use_module_and_fn | E0007 & `use m` brings it in
+use m
+fn m() -> i64 { 1 }
+fn main() { BlockingIo.new().println(f"{m()} {m.f()}") }
+--- m.ks
+pub fn f() -> i64 { 2 }
+=== inherent_in_two_modules | 2
+use m
+impl m.A { fn go(self) -> i64 { 2 } }
+fn main() { BlockingIo.new().println(f"{m.make().go()}") }
+--- m.ks
+pub type A { x: i64 }
+pub fn make() -> A { A(x: 1) }
+impl A { pub fn go(self) -> i64 { 1 } }
+=== main_result | E0006 & returns nothing
+fn main() -> Result[(), i64] { Err(3) }
+=== main_unit | ok
+fn main() -> () { BlockingIo.new().println("ok") }
+=== assoc_const_like | E0007
+trait Q { type T
+ fn go[T](self, t: T) -> i64 }
+fn main() {}
+=== pub_on_trait_impl | E0002 & `pub` has no meaning
+trait Q { fn go(self) }
+impl Q for i64 { pub fn go(self) {} }
+fn main() {}
+=== pub_on_impl | E0002 & methods that other modules may call
+type A { x: i64 }
+pub impl A { fn go(self) {} }
+fn main() {}
+=== pub_use | E0002
+use m.A
+fn main() {}
+--- m.ks
+pub use n.A
+--- n.ks
+pub type A { x: i64 }
+=== generic_trait | E0002 & a trait takes no type arguments
+trait C[T] { fn conv(self) -> T }
+impl C[i64] for bool { fn conv(self) -> i64 { 3 } }
+fn main() { BlockingIo.new().println(f"{true.conv()}") }
+=== generic_trait_unused | E0014 & write `type T` in the trait
+trait C[T] { fn conv(self, t: T) -> i64 }
+fn main() { }
+=== special_impl2 | E0016 & write `impl[T] A[T]
+type A[T] { x: T }
+impl A[i64] { fn go(self) -> i64 { 2 } }
+fn main() { let a = A(x: true)
+ BlockingIo.new().println(f"{a.go()}") }
+=== special_trait | E0016 & write `impl[T] Q for A[T]
+type A[T] { x: T }
+trait Q { fn go(self) -> i64 }
+impl Q for A[i64] { fn go(self) -> i64 { 2 } }
+fn g[T: Q](t: T) -> i64 { t.go() }
+fn main() { let a = A(x: true)
+ BlockingIo.new().println(f"{a.go()} {g(a)}") }
+=== partly | E0016
+type A[K, V] { x: K, y: V }
+impl[V] A[V, i64] { fn go(self) -> i64 { self.y } }
+fn main() { let a = A(x: true, y: 3)
+ BlockingIo.new().println(f"{a.go()}") }
+=== swapped | E0016 & write `impl[K, V] A[K, V]
+type A[K, V] { x: K, y: V }
+impl[V, K] A[K, V] { fn go(self) -> K { self.x } }
+fn main() { let a = A(x: true, y: 3)
+ BlockingIo.new().println(f"{a.go()}") }
+=== list_i64 | E0016 & write `impl[T] S for List[T]
+trait S { fn total(self) -> i64 }
+impl S for List[i64] { fn total(self) -> i64 { 5 } }
+fn main() { let a = List.filled(3, true)
+ BlockingIo.new().println(f"{a.total()}") }
+=== use_of_an_own_name | E0007 & `use m.f` brings it in & write `use m` and then `m.f`
+use m.f
+fn f() -> i64 { 1 }
+fn main() { let _ = f() }
+--- m.ks
+pub fn f() -> i64 { 2 }
+=== two_modules_two_methods | E0007 & another `impl` block
+use m
+impl m.A { pub fn go(self) -> i64 { 2 } }
+fn main() { let _ = m.make().go() }
+--- m.ks
+pub type A { x: i64 }
+pub fn make() -> A { A(x: 1) }
+impl A { pub fn go(self) -> i64 { 1 } }
+"##);
+}
+
+/// The errors of std need a `_` arm, as `IoError` does. `Ordering` is complete.
+#[test]
+fn errors_of_std_can_grow() {
+    check_cases(r##"
+=== utf8 | E0012 & more kinds of `Utf8Error`
+fn f(s: Slice[u8]) -> i64 { match Str.try_from_utf8(s) { Ok(_) => 1, Err(Utf8Error.InvalidUtf8) => 2 } }
+fn main() { let _ = f("a".as_bytes()) }
+=== recv | E0012 & more kinds of `TryRecvError`
+use std.sync.TryRecvError
+fn f(e: TryRecvError) -> i64 { match e { TryRecvError.Empty => 1, TryRecvError.Disconnected => 2 } }
+fn main() { let _ = f(TryRecvError.Empty) }
+=== recv_ok | 1
+use std.sync.TryRecvError
+fn f(e: TryRecvError) -> i64 { match e { TryRecvError.Empty => 1, TryRecvError.Disconnected => 2, _ => 3 } }
+fn main() { BlockingIo.new().println(f"{f(TryRecvError.Empty)}") }
+=== ordering_closed | 1
+use std.sync.Ordering
+fn f(e: Ordering) -> i64 { match e { Ordering.Relaxed => 1, Ordering.Acquire => 2, Ordering.Release => 3, Ordering.AcqRel => 4, Ordering.SeqCst => 5 } }
+fn main() { BlockingIo.new().println(f"{f(Ordering.Relaxed)}") }
+=== own_error | 1
+enum MyError { A, B }
+fn f(e: MyError) -> i64 { match e { MyError.A => 1, MyError.B => 2 } }
+fn main() { BlockingIo.new().println(f"{f(MyError.A)}") }
+"##);
+}
+
+/// `break` and `continue` outside of a loop, and a field moved just before a `break`.
+#[test]
+fn break_needs_a_loop() {
+    check_cases(r##"
+=== plain | E0062 & break
+fn main() { break }
+=== cont | E0062 & continue
+fn main() { continue }
+=== in_closure | E0062
+fn main() { for i in 0..3 { let f = fn(x: i64) -> i64 { if x > 1 { break }
+ x }
+ let _ = f(i) } }
+=== in_closure_plain | E0062
+fn main() { let f = fn(x: i64) -> i64 { if x > 1 { break }
+ x }
+ let _ = f(1) }
+=== in_defer | E0023
+fn main() { for i in 0..3 { defer { break } } }
+=== par_for | E0034
+fn main() { var xs = List.filled(8, 0)
+ par for i in 0..xs.len() { if i == 3 { break }
+ xs[i] = 1 } }
+=== par_for_continue | 7
+fn main() { var xs = List.filled(8, 0)
+ par for i in 0..xs.len() { if i == 3 { continue }
+ xs[i] = 1 }
+ BlockingIo.new().println(f"{xs.iter().sum()}") }
+=== vector_for | E0036
+fn main() { var xs = [0, 0, 0, 0, 0, 0, 0, 0]
+ vector for i in 0..xs.len() { if i == 3 { break }
+ xs[i] = 1 } }
+=== par_in_loop | E0034
+fn main() { var xs = List.filled(8, 0)
+ for _ in 0..2 { par for i in 0..xs.len() { if i == 3 { break }
+ xs[i] = 1 } } }
+=== spawn | E0062
+use std.thread.thread_scope
+fn main() { for _ in 0..2 { thread_scope(fn(s) { s.spawn(fn() { break }) }) } }
+=== region | 0
+fn main() { for i in 0..3 { region r { if i == 1 { break }
+ BlockingIo.new().println(f"{i}") } } }
+=== region_outside | E0062
+fn main() { region r { break } }
+=== comptime | E0062
+comptime { break }
+fn main() {}
+=== unsafe | E0062
+fn main() { unsafe { break } }
+=== match_arm | E0062
+fn f(x: Option[i64]) -> i64 { match x { Some(v) => v, None => break } }
+fn main() { let _ = f(None) }
+=== generic | E0062
+fn f[T](x: T) { break }
+fn main() { f(1) }
+=== while_cond | E0062
+fn main() { while { break } { } }
+=== field_then_break | ab b
+type P { a: String, b: String }
+fn take(io: Io, move s: String) { io.print(s.as_str()) }
+fn main() { let io = BlockingIo.new()
+ let p = P(a: "a".to_string(), b: "b".to_string())
+ var n = 0
+ loop { n += 1
+ if n == 3 { take(io, move p.a)
+ break } }
+ io.println(f"{p.b} {p.b}") }
+=== field_then_break_at_end | ab
+type P { a: String, b: String }
+fn take(io: Io, move s: String) { io.print(s.as_str()) }
+fn main() { let io = BlockingIo.new()
+ let p = P(a: "a".to_string(), b: "b".to_string())
+ loop { take(io, move p.a)
+ break }
+ io.println(p.b.as_str()) }
+=== field_used_after | E0011 & use of moved field
+type P { a: String, b: String }
+fn take(move s: String) { }
+fn main() {
+ let p = P(a: "a".to_string(), b: "b".to_string())
+ loop { take(move p.a)
+ break }
+ BlockingIo.new().println(p.a.as_str()) }
+=== field_two_breaks | E0011 & only some of the places
+type P { a: String, b: String }
+fn take(move s: String) { }
+fn main() {
+ let p = P(a: "a".to_string(), b: "b".to_string())
+ var n = 0
+ loop { n += 1
+ if n == 5 { break }
+ if n == 3 { take(move p.a)
+ break } } }
+=== field_two_breaks_same | b
+type P { a: String, b: String }
+fn take(move s: String) { }
+fn main() {
+ let p = P(a: "a".to_string(), b: "b".to_string())
+ var n = 0
+ loop { n += 1
+ if n == 5 { take(move p.a)
+ break }
+ if n == 3 { take(move p.a)
+ break } }
+ BlockingIo.new().println(p.b.as_str()) }
+=== field_in_for | E0011 & only some of the places
+type P { a: String, b: String }
+fn take(move s: String) { }
+fn main() {
+ let p = P(a: "a".to_string(), b: "b".to_string())
+ for i in 0..3 { if i == 1 { take(move p.a)
+ break } } }
+=== field_continue | E0011
+type P { a: String, b: String }
+fn take(move s: String) { }
+fn main() {
+ let p = P(a: "a".to_string(), b: "b".to_string())
+ var n = 0
+ loop { n += 1
+ if n == 3 { take(move p.a)
+ continue }
+ if n == 4 { break } } }
+=== field_return | x
+type P { a: String, b: String }
+fn take(move s: String) { }
+fn f() { let p = P(a: "a".to_string(), b: "b".to_string())
+ for i in 0..3 { if i == 1 { take(move p.a)
+ return } } }
+fn main() { f()
+ BlockingIo.new().println("x") }
+=== drops_once | a;b;c;
+type D { n: String }
+impl Drop for D { fn drop(inout self) { let io = 1
+ let _ = io } }
+type P { a: String, b: String }
+fn take(io: Io, move s: String) { io.print(f"{s};") }
+fn main() { let io = BlockingIo.new()
+ let p = P(a: "a".to_string(), b: "b".to_string())
+ loop { take(io, move p.a)
+ take(io, move p.b)
+ break }
+ io.print("c;") }
 "##);
 }

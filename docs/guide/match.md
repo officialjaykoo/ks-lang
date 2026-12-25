@@ -2,7 +2,7 @@
 
 Patterns: values, tuples, structs, nested ones.
 
-A `match` is an expression and must cover every value, else it is an error (E0012). There are no guards, ranges or `1 | 2`: use `if`. For enums see [enums](enums.md).
+A `match` is an expression and must cover every value, else it is an error (E0012). There are no guards, ranges or `1 | 2`: use `if`. A `match` on an error of std, such as `IoError`, always needs a `_` arm: std can get more kinds. For enums see [enums](enums.md).
 
 ```ks
 fn classify(n: i64) -> i64 {

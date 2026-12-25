@@ -2,6 +2,15 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-26: Language freeze, part 1b — the open questions of part 1
+- **Names of arguments:** `P.mk(b: 1, a: 5)` passed `a = 1`. A name in a call of a function or method, also of std, is an error (E0009, `check/arg_names.rs`): only fields have names, as functions never took them. `ksc fix` removes names that are right. The values of a variant have all a name or none, and a field given twice is an error.
+- **Generic bodies:** with `T: Q`, `t.go()` is the `go` of `Q`, not one of the type, of a field or of another trait. The check with stand-ins notes the trait of each call; only if a copy called something else is the program checked a second time with these traits (`check/bound_calls.rs`). Two bounds with the same method are ambiguous (E0006).
+- **Words:** `async await as const static where yield try mod dyn macro` cannot be declared (E0002), nor `f16 bf16 f128 i256 u256` (E0007). `sink` is an ordinary name again; it was only there to say that it is called `move` now.
+- **Passed over before, errors now:** a name declared twice in a file in whatever way (type and function, `use` and own item); `Some`, `None`, `Ok`, `Err` as a name; `impl Q for List[i64]`, which was there for every `List[T]` (E0016); type parameters of a trait and type arguments for one; `pub` on an `impl`, a `use`, a `comptime` block or a method of a trait; parameters and a result of `main`; methods `copy` and `drop` outside their traits; a function named like a variant, a method named like a field with a function; the same method in two `impl` blocks; a type parameter named like an associated type or used like a type of the same name.
+- **Errors of std:** a `match` on any enum of std whose name ends with `Error` needs an arm for all others. `Ordering` stays closed.
+- **`break` and `continue`** outside of a loop are E0062, with a place. A field moved right before a `break` is accepted if every way out of the loop agrees which fields are moved.
+- **Checked:** 2356 programs of the repository, docs and tests give the same result as before, except one that uses `sink` as a name. The IR of the benchmarks is the same; only the parser in KS differs, as its source does. `bench/parser` `compare` finds no difference.
+
 ## 2026-12-26: Language freeze, part 1 — what would break programs if it changed later
 - **Wrong programs that were accepted:** a value moved in a loop could be used again in a later iteration or after a `break` (E0011 now, `check/moves.rs`); a type could contain itself by value (E0061, `check/sizes.rs`); a value that a `defer` uses could be moved before the scope ends. A move in a `match` arm that returns no longer counts after the `match`. About 80 more wrong programs (moves, views, missing returns, dead code) were tried and are rejected.
 - **A function named like one of C** (`sqrt`, `floor`, `pow`) was computed by LLVM as if it were that one: `fn sqrt(a: f64) -> f64 { a }` gave 2 for 4. a KS function with a name that LLVM knows now gets another symbol (`c_names.rs`).

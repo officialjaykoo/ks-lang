@@ -75,8 +75,6 @@ pub enum RawToken {
     Move,
     #[token("inout")]
     Inout,
-    #[token("sink")]
-    Sink,
     #[token("comptime")]
     Comptime,
     #[token("defer")]
@@ -239,7 +237,6 @@ pub enum TokenKind {
     Pub,
     Move,
     Inout,
-    Sink,
     Comptime,
     Defer,
     ErrDefer,
@@ -518,7 +515,6 @@ pub(crate) fn lex_all(src: &str) -> (Vec<Token>, Vec<LexError>) {
             RawToken::Pub => TokenKind::Pub,
             RawToken::Move => TokenKind::Move,
             RawToken::Inout => TokenKind::Inout,
-            RawToken::Sink => TokenKind::Sink,
             RawToken::Comptime => TokenKind::Comptime,
             RawToken::Defer => TokenKind::Defer,
             RawToken::ErrDefer => TokenKind::ErrDefer,
@@ -660,7 +656,6 @@ impl TokenKind {
             TokenKind::Pub => "pub",
             TokenKind::Move => "move",
             TokenKind::Inout => "inout",
-            TokenKind::Sink => "sink",
             TokenKind::Comptime => "comptime",
             TokenKind::Defer => "defer",
             TokenKind::ErrDefer => "errdefer",
@@ -672,7 +667,10 @@ impl TokenKind {
             TokenKind::True => "true",
             TokenKind::False => "false",
             TokenKind::Ident(name) => {
-                const NAMES: [&str; 7] = ["self", "Self", "vector", "select", "timeout", "cancel_shield", "ensures"];
+                const NAMES: [&str; 18] = [
+                    "self", "Self", "vector", "select", "timeout", "cancel_shield", "ensures", "async", "await", "as",
+                    "const", "static", "where", "yield", "try", "mod", "dyn", "macro",
+                ];
                 NAMES.into_iter().find(|word| word == name)?
             }
             _ => return None,

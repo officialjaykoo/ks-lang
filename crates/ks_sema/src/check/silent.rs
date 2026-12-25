@@ -124,7 +124,7 @@ impl FnChecker<'_, '_> {
             Some(HirPattern::BoolLit(_)) => heads.len() == 2,
             Some(HirPattern::Variant { enum_id, .. }) => {
                 let def = &self.mono.enums[*enum_id];
-                heads.len() == def.variants.len() && !self.can_grow(def)
+                heads.len() == def.variants.len() && !self.can_grow(*enum_id)
             }
             Some(HirPattern::Tuple(_) | HirPattern::Struct(_)) => true,
             Some(_) => false,

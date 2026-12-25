@@ -422,17 +422,6 @@ impl Parser {
                 ParamConv.Inout
             } else if self.eat(TokenKind.Move) {
                 ParamConv.Sink
-            } else if self.at(TokenKind.Sink) {
-                let span = self.bump_span()
-                return Err(exprs.fixable(
-                    Code.E0002,
-                    "`sink` parameter mode was renamed to `move`",
-                    "replace `sink x: T` / `sink self` with `move x: T` / `move self`",
-                    span,
-                    "replace `sink` with `move`",
-                    span,
-                    "move",
-                ))
             } else if !in_trait && self.eat(TokenKind.Comptime) {
                 ParamConv.Comptime
             } else {
@@ -647,12 +636,28 @@ impl Parser {
         let start = self.expect(TokenKind.Impl, "`impl`")?
         let generics = self.parse_generics()?
         let (first_mod, first_name) = self.parse_opt_qualified_ident()?
-        let first_args = self.parse_opt_type_args()?
+        let args_start = self.peek().span
+        var first_args = List[TypeArg].new()
+        var args_end: Option[Span] = None
+        if self.eat(TokenKind.LBracket) {
+            let (args, end) = self.parse_type_arg_list()?
+            first_args = args
+            args_end = Some(end)
+        }
 
         var trait_mod: Option[String] = None
         var trait_name: Option[String] = None
         var (target_mod, target, target_args) = (first_mod, first_name, first_args)
         if self.eat(TokenKind.For) {
+            match args_end {
+                Some(end) => return Err(ParseError.with_hint(
+                    Code.E0002,
+                    "a trait takes no type arguments".to_string(),
+                    "give the types with `type Name = ...` in the `impl`, for each `type Name` of the trait",
+                    args_start.merge(end),
+                ))
+                None => {}
+            }
             let (for_mod, for_name) = self.parse_opt_qualified_ident()?
             let for_args = self.parse_opt_type_args()?
             trait_mod = target_mod

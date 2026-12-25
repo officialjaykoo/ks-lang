@@ -221,6 +221,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) stand_ins: HashSet<usize>,
     /// The associated types of stand-ins that a bound like `I.Item = i64` fixes.
     pub(super) stand_in_assoc: HashMap<(Ty, String), Ty>,
+    pub(super) bound_calls: super::bound_calls::BoundCalls,
 }
 
 impl<'a> MonoContext<'a> {
@@ -373,6 +374,7 @@ impl<'a> MonoContext<'a> {
             multiversion_fns: Vec::new(),
             stand_ins: HashSet::new(),
             stand_in_assoc: HashMap::new(),
+            bound_calls: Default::default(),
         }
     }
 
@@ -1558,11 +1560,14 @@ impl<'a> MonoContext<'a> {
         target_key: &TargetKey,
         method_name: &str,
     ) -> Option<(usize, &'a ImplDef, &'a ks_syntax::ImplMethod)> {
+        if self.trait_of_call(from_mod, target_key, method_name).is_some() {
+            return None;
+        }
         let mut blocks = self.impls.with_method(target_key, method_name);
         if from_mod == PRELUDE_MOD {
             blocks.retain(|(impl_mod, _)| *impl_mod == PRELUDE_MOD);
         } else {
-            blocks.sort_by_key(|(impl_mod, _)| *impl_mod == PRELUDE_MOD);
+            blocks.sort_by_key(|(impl_mod, _)| (*impl_mod == PRELUDE_MOD, *impl_mod != from_mod));
         }
         let mut found = None;
         for (impl_mod, imp) in blocks {
@@ -1582,6 +1587,9 @@ impl<'a> MonoContext<'a> {
             return None;
         }
         let target_key = TargetKey::from_ty(ty, self)?;
+        if let Some(of) = self.trait_of_call(from_mod, &target_key, method_name) {
+            return (of.0 != PRELUDE_MOD).then_some(ProgramMethod::OfTrait);
+        }
         if let Some((impl_mod, _, m)) = self.inherent_method(from_mod, &target_key, method_name)
             && impl_mod != PRELUDE_MOD
             && is_visible(from_mod, impl_mod, m.is_pub)

@@ -285,6 +285,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     && type_args.is_empty()
                     && !self.calls_own_method(base, method)
                 {
+                    self.check_names_of_args(base, method, args)?;
                     let plan = self.check_par_chunk_iter(base, method, args, lent, src_ast.span)?;
                     let start_zero = HirExpr {
                         kind: HirExprKind::IntLit(0),

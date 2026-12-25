@@ -108,8 +108,6 @@ fn main() {
 
     // Negative cases: old syntax / names must produce clear errors naming the new form.
     let bad_cases = [
-        ("fn f(sink x: i64) -> i64 { x }\nfn main() {}\n", "move"),
-        ("type S { v: i64 }\nimpl S { fn f(sink self) -> i64 { self.v } }\nfn main() {}\n", "move"),
         ("@relaxed\nfn f(x: f64) -> f64 { x + 1.0 }\nfn main() {}\n", "@fast_math"),
         ("fn f(x: f64) -> f64 { @relaxed { x + 1.0 } }\nfn main() {}\n", "@fast_math"),
         ("fn main() { let _ = Str.from_utf8(\"hi\".as_bytes()) }\n", "try_from_utf8"),

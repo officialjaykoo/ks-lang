@@ -15,6 +15,7 @@ pub(super) fn register_module_items<'a>(
     items: &'a [Item],
 ) -> Result<(), SemaError> {
     for item in items {
+        check_no_useless_pub(item)?;
         check_declared_names(&item.kind, item.span)?;
         check_no_name_twice(&item.kind)?;
         let is_pub = item.is_pub;
@@ -245,6 +246,16 @@ pub(super) fn register_module_items<'a>(
                 mono.enum_defs.insert(key, (is_pub, e));
             }
             ItemKind::Trait(tr) => {
+                if let Some(g) = tr.generics.first() {
+                    let mut e = err(format!("trait `{}` cannot have type parameters", tr.name), g.span);
+                    e.code = "E0014";
+                    e.hint = Some(format!("write `type {}` in the trait: each `impl` gives it a type", g.name));
+                    return Err(e);
+                }
+                let on_value = |m: &&ks_syntax::TraitMethod| m.params.first().is_some_and(|p| p.is_self) && is_word_method(&m.name);
+                if let Some(m) = tr.methods.iter().find(on_value) {
+                    no_word_method(&m.name, m.span)?;
+                }
                 let key = (mod_id, tr.name.clone());
                 if mono.trait_defs.contains_key(&key) {
                     return Err(err(format!("duplicate trait `{}`", tr.name), tr.span));
@@ -253,6 +264,9 @@ pub(super) fn register_module_items<'a>(
                 mono.trait_defs.insert(key, (is_pub, tr));
             }
             ItemKind::Fn(f) => {
+                if mod_id == 1 && f.name == "main" {
+                    check_main(f)?;
+                }
                 let key = (mod_id, f.name.clone());
                 if mono.fn_defs.contains_key(&key) || mono.extern_fn_defs.contains_key(&key) {
                     return Err(err(format!("duplicate function `{}`", f.name), f.span));
@@ -334,10 +348,18 @@ pub(super) fn register_module_items<'a>(
     Ok(())
 }
 
+/// Built-in types that may come later.
+const LATER_TYPES: [&str; 5] = ["f16", "bf16", "f128", "i256", "u256"];
+
 /// Rejects items and type parameters that take the name of a built-in type: the built-in would win
 /// in some places and the declaration in others.
 fn check_declared_names(item: &ItemKind, span: Span) -> Result<(), SemaError> {
     let check = |name: &str, span: Span| {
+        if LATER_TYPES.contains(&name) {
+            let mut e = err(format!("duplicate definition of `{name}`: the name is kept for a built-in type of a later version"), span);
+            e.hint = Some("choose another name".into());
+            return Err(e);
+        }
         if BuiltinType::parse(name).is_none() && Ty::from_primitive_name(name).is_none() && name != "Self" {
             return Ok(());
         }
@@ -350,14 +372,17 @@ fn check_declared_names(item: &ItemKind, span: Span) -> Result<(), SemaError> {
     match item {
         ItemKind::Type(t) => {
             check(&t.name, t.span)?;
+            check_not_variant_of_std(&t.name, t.span)?;
             check_generics(&t.generics)
         }
         ItemKind::Enum(e) => {
             check(&e.name, e.span)?;
+            check_not_variant_of_std(&e.name, e.span)?;
             check_generics(&e.generics)
         }
         ItemKind::Trait(t) => {
             check(&t.name, t.span)?;
+            check_not_variant_of_std(&t.name, t.span)?;
             check_generics(&t.generics)?;
             t.assoc_types.iter().try_for_each(|a| check(a, t.span))?;
             t.methods.iter().try_for_each(|m| check_generics(&m.generics))
@@ -368,17 +393,38 @@ fn check_declared_names(item: &ItemKind, span: Span) -> Result<(), SemaError> {
         }
         ItemKind::Fn(f) => {
             check(&f.name, f.span)?;
+            check_not_variant_of_std(&f.name, f.span)?;
             check_generics(&f.generics)
         }
-        ItemKind::ComptimeConst { name, .. } => check(name, span),
-        ItemKind::ExternFn(_) | ItemKind::Use(_) | ItemKind::ComptimeBlock(_) => Ok(()),
+        ItemKind::ComptimeConst { name, .. } => check(name, span).and_then(|()| check_not_variant_of_std(name, span)),
+        ItemKind::ExternFn(f) => check_not_variant_of_std(&f.name, f.span),
+        ItemKind::Use(_) | ItemKind::ComptimeBlock(_) => Ok(()),
     }
+}
+
+/// Rejects `Some`, `None`, `Ok` and `Err` as the name of an item or a variable: they mean the variants of std
+/// wherever they are written without the enum.
+fn check_not_variant_of_std(name: &str, span: Span) -> Result<(), SemaError> {
+    let Some((item, _)) = super::prelude::prelude_variant(name) else {
+        return Ok(());
+    };
+    let mut e = err(format!("duplicate definition of `{name}`: it is a variant of `{}` everywhere", item.text()), span);
+    e.hint = Some("choose another name; only a variant of an `enum` can have this one".into());
+    Err(e)
+}
+
+/// The name of a new variable.
+pub(super) fn check_variable_name(name: &str, span: Span) -> Result<(), SemaError> {
+    check_not_variant_of_std(name, span)
 }
 
 /// Rejects a name that is declared twice in one list, where one of the two would win silently.
 pub(super) fn check_names<'n>(what: &str, names: impl IntoIterator<Item = (&'n str, Span)>) -> Result<(), SemaError> {
     let mut seen = std::collections::HashSet::new();
     for (name, span) in names {
+        if matches!(what, "parameter" | "name") {
+            check_variable_name(name, span)?;
+        }
         if name != "_" && !seen.insert(name) {
             return Err(err(format!("duplicate {what} `{name}`"), span));
         }
@@ -390,7 +436,11 @@ fn check_no_name_twice(item: &ItemKind) -> Result<(), SemaError> {
     let generics = |all: &[&[GenericParam]]| {
         check_names("type parameter", all.iter().flat_map(|g| g.iter()).map(|g| (g.name.as_str(), g.span)))
     };
-    let params = |params: &[Param]| check_names("parameter", params.iter().map(|p| (p.name.as_str(), p.span)));
+    // `n` in `fn f[comptime n: usize](n: i64)` could be either.
+    let params = |generics: &[GenericParam], params: &[Param]| {
+        let values = generics.iter().filter(|g| g.is_comptime).map(|g| (g.name.as_str(), g.span));
+        check_names("parameter", values.chain(params.iter().map(|p| (p.name.as_str(), p.span))))
+    };
     match item {
         ItemKind::Type(t) => generics(&[&t.generics]),
         ItemKind::Enum(e) => {
@@ -400,18 +450,24 @@ fn check_no_name_twice(item: &ItemKind) -> Result<(), SemaError> {
         ItemKind::Trait(t) => {
             check_names("associated type", t.assoc_types.iter().map(|a| (a.as_str(), t.span)))?;
             check_names("method", t.methods.iter().map(|m| (m.name.as_str(), m.span)))?;
-            t.methods.iter().try_for_each(|m| generics(&[&t.generics, &m.generics]).and_then(|()| params(&m.params)))
+            t.methods.iter().try_for_each(|m| {
+                let assoc = t.assoc_types.iter().map(|a| (a.as_str(), t.span));
+                check_names("type parameter", assoc.chain(m.generics.iter().map(|g| (g.name.as_str(), g.span))))?;
+                params(&m.generics, &m.params)
+            })
         }
         ItemKind::Impl(i) => {
             check_names("associated type", i.assoc_types.iter().map(|(a, _, span)| (a.as_str(), *span)))?;
             i.methods.iter().try_for_each(|m| {
                 generics(&[&i.generics, &m.def.generics])?;
-                params(&m.def.params)
+                let assoc = i.assoc_types.iter().map(|(a, _, span)| (a.as_str(), *span));
+                check_names("type parameter", assoc.chain(m.def.generics.iter().map(|g| (g.name.as_str(), g.span))))?;
+                params(&[&i.generics[..], &m.def.generics].concat(), &m.def.params)
             })
         }
         ItemKind::Fn(f) => {
             generics(&[&f.generics])?;
-            params(&f.params)
+            params(&f.generics, &f.params)
         }
         ItemKind::ExternFn(_) | ItemKind::ComptimeConst { .. } | ItemKind::Use(_) | ItemKind::ComptimeBlock(_) => Ok(()),
     }
@@ -437,16 +493,148 @@ fn name_brought_in_twice(name: &str, first: &[String], second: &[String], span: 
     e
 }
 
-/// Each `use` line of a module brings in a name of its own.
+/// The name that an item declares in its file, and where. A `use` line brings one in.
+fn declared_name(item: &Item) -> Option<(&str, Span)> {
+    Some(match &item.kind {
+        ItemKind::Type(t) => (&t.name, t.span),
+        ItemKind::Enum(e) => (&e.name, e.span),
+        ItemKind::Trait(t) => (&t.name, t.span),
+        ItemKind::Fn(f) => (&f.name, f.span),
+        ItemKind::ExternFn(f) => (&f.name, f.span),
+        ItemKind::ComptimeConst { name, .. } => (name, item.span),
+        ItemKind::Use(segments) => (segments.last()?, item.span),
+        ItemKind::Impl(_) | ItemKind::ComptimeBlock(_) => return None,
+    })
+}
+
+/// A name stands for one thing in a file. Of a type and a constant called `P`, only one could have `P.f()`.
 pub(super) fn check_brought_in_once(mono: &mut MonoContext<'_>, mod_id: usize, items: &[Item]) {
-    let mut brought_in: HashMap<&str, &[String]> = HashMap::new();
+    let mut known: HashMap<&str, &Item> = HashMap::new();
     for item in items {
-        let ItemKind::Use(segments) = &item.kind else { continue };
-        let Some(name) = segments.last() else { continue };
-        if let Some(first) = brought_in.insert(name, segments) {
-            mono.record(mod_id, name_brought_in_twice(name, first, segments, item.span));
+        let Some((name, span)) = declared_name(item) else { continue };
+        let Some(first) = known.insert(name, item) else { continue };
+        let e = match (&first.kind, &item.kind) {
+            (ItemKind::Use(a), ItemKind::Use(b)) => name_brought_in_twice(name, a, b, span),
+            (ItemKind::Use(segments), _) => declared_and_brought_in(name, segments, first.span),
+            (_, ItemKind::Use(segments)) => declared_and_brought_in(name, segments, span),
+            (ItemKind::ExternFn(_), ItemKind::ExternFn(_)) => continue,
+            _ => {
+                let mut e = err(format!("duplicate name `{name}`: this file declares it twice"), span);
+                e.hint = Some("rename one of the two".into());
+                e
+            }
+        };
+        mono.record(mod_id, e);
+    }
+}
+
+/// `use m.f` in a file with a `fn f`: every `f` would mean the one of the file, and the line do nothing.
+fn declared_and_brought_in(name: &str, segments: &[String], span: Span) -> SemaError {
+    let mut e = err(format!("duplicate name `{name}`: this file declares it, and `use {}` brings it in", segments.join(".")), span);
+    e.hint = Some(match segments {
+        [module @ .., _] if module.len() > 1 || module.first().is_some_and(|m| m != "std") => {
+            format!("remove the line; for the other one, write `use {}` and then `{}.{name}`", module.join("."), module[module.len() - 1])
+        }
+        _ => "rename the declaration, or remove the line".into(),
+    });
+    e
+}
+
+/// `pub` in front of what has no visibility of its own.
+fn check_no_useless_pub(item: &Item) -> Result<(), SemaError> {
+    let (what, hint) = match &item.kind {
+        ItemKind::Impl(_) => ("an `impl`", "write `pub` in front of the methods that other modules may call"),
+        ItemKind::Use(_) => ("a `use` line", "a name can be used only from the module that declares it"),
+        ItemKind::ComptimeBlock(_) => ("a `comptime` block", "remove `pub`"),
+        _ => return Ok(()),
+    };
+    if !item.is_pub {
+        return Ok(());
+    }
+    let mut e = err(format!("`pub` has no meaning in front of {what}"), item.span);
+    (e.code, e.hint) = ("E0002", Some(hint.into()));
+    Err(e)
+}
+
+/// `main` is called without arguments, and nothing would look at what it returns.
+fn check_main(f: &ks_syntax::FnDef) -> Result<(), SemaError> {
+    let returns = f.ret_ty.as_ref().filter(|t| {
+        !matches!(&t.kind, ks_syntax::TypeExprKind::Unit) && !matches!(&t.kind, ks_syntax::TypeExprKind::Named { name, .. } if name == "Never")
+    });
+    if f.params.is_empty() && f.generics.is_empty() && returns.is_none() {
+        return Ok(());
+    }
+    let span = returns.map_or(f.span, |t| t.span);
+    let mut e = err("`main` has no parameters and returns nothing", span);
+    e.code = "E0006";
+    e.hint = Some("write `fn main() { ... }`; read the arguments with `io.args()`, and handle an error in `main`".into());
+    Err(e)
+}
+
+/// Rejects the methods of an `impl` that no call could reach.
+fn check_reachable(mono: &MonoContext<'_>, mod_id: usize, imp: &ks_syntax::ImplDef, target: &TargetKey) -> Result<(), SemaError> {
+    use ks_syntax::TypeExprKind;
+    let name = target.display_name();
+    let is_method = |m: &ks_syntax::ImplMethod| m.def.params.first().is_some_and(|p| p.is_self);
+    let fails = |message: String, hint: String, span: Span| {
+        let mut e = err(message, span);
+        (e.code, e.hint) = ("E0007", Some(hint));
+        Err(e)
+    };
+    if let Some(m) = imp.methods.iter().find(|m| is_method(m) && is_word_method(&m.def.name)) {
+        return no_word_method(&m.def.name, m.def.span);
+    }
+    let TargetKey::Named(owner, type_name) = target else {
+        return check_blocks(mono, mod_id, imp, target);
+    };
+    let key = (*owner, type_name.clone());
+    if let Some((_, def)) = mono.enum_defs.get(&key)
+        && let Some(m) = imp.methods.iter().find(|m| !is_method(m) && def.variants.iter().any(|v| v.name == m.def.name))
+    {
+        let f = &m.def.name;
+        return fails(format!("duplicate name `{f}`: `{name}.{f}(..)` is the variant of the enum"), "rename the function or the variant".into(), m.def.span);
+    }
+    let holds_fn = |t: &ks_syntax::TypeExpr| match &t.kind {
+        TypeExprKind::Fn { .. } => true,
+        TypeExprKind::Named { qualifier: None, name, args } if name == "Box" => {
+            matches!(&args[..], [ks_syntax::TypeArg::Type(t)] if matches!(t.kind, TypeExprKind::Fn { .. }))
+        }
+        _ => false,
+    };
+    if let Some((_, def)) = mono.type_defs.get(&key)
+        && let Some(m) = imp.methods.iter().find(|m| is_method(m) && def.fields.iter().any(|f| f.name == m.def.name && holds_fn(&f.ty)))
+    {
+        let f = &m.def.name;
+        return fails(format!("duplicate name `{f}`: `x.{f}(..)` calls the function in the field `{f}` of `{name}`"), "rename the method or the field".into(), m.def.span);
+    }
+    check_blocks(mono, mod_id, imp, target)
+}
+
+/// A method of the same type in another `impl` block. One that only its own module sees is no obstacle.
+fn check_blocks(mono: &MonoContext<'_>, mod_id: usize, imp: &ks_syntax::ImplDef, target: &TargetKey) -> Result<(), SemaError> {
+    for m in &imp.methods {
+        let name = &m.def.name;
+        let clashes = |(other, block): &(usize, &ks_syntax::ImplDef)| {
+            *other != PRELUDE_MOD
+                && block.methods.iter().any(|o| o.def.name == *name && (*other == mod_id || (o.is_pub && m.is_pub)))
+        };
+        if mono.impls.with_method(target, name).iter().any(clashes) {
+            return Err(err(format!("duplicate method `{name}` on `{}`: another `impl` block has it", target.display_name()), m.def.span));
         }
     }
+    Ok(())
+}
+
+/// `x.copy()` and `x.drop()` always mean `Copyable` and `Drop`.
+fn is_word_method(name: &str) -> bool {
+    matches!(name, "copy" | "drop")
+}
+
+fn no_word_method(name: &str, span: Span) -> Result<(), SemaError> {
+    let of = if name == "copy" { "Copyable" } else { "Drop" };
+    let mut e = err(format!("duplicate name `{name}`: `x.{name}()` always means the `{name}` of the trait `{of}`"), span);
+    e.hint = Some(format!("write `impl {of} for ...`, or choose another name"));
+    Err(e)
 }
 
 /// Pass 2: resolve `use` declarations across modules and enforce `pub` visibility on item imports.
@@ -549,6 +737,8 @@ pub(super) fn register_module_impls<'a>(
                 &imp.target,
                 imp.span,
             )?;
+            mono.check_covers_type(imp, &target_key)?;
+            check_reachable(mono, mod_id, imp, &target_key)?;
             mono.impls.add_inherent(target_key, (mod_id, imp));
         }
     }

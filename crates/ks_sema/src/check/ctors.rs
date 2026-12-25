@@ -4,6 +4,7 @@ use ks_syntax::{CallArg, Expr, FieldInit, Span, TypeArg};
 
 use crate::hir::*;
 
+use super::arg_names::names_of_args;
 use super::modules::{ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::methods::type_args_in_order;
 use super::{err, FnChecker, SemaError};
@@ -68,7 +69,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         if let Some(ResolvedTypeTarget::Struct(smod, sname)) =
-            self.mono.resolve_type_target(self.mod_id, qualifier, name, span)?
+            self.type_in_expr(qualifier, name, span)?
         {
             let (_, tdef) = self.mono.type_defs[&(smod, sname.clone())];
             let resolved_args = if !type_args.is_empty() {
@@ -146,6 +147,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     format!("{ename}."),
                 ),
             ));
+        }
+        if qualifier.is_none() && self.names_function(name) {
+            let given = fields.iter().map(|f| (f.name.as_str(), f.span.start, f.value_at)).collect::<Vec<_>>();
+            let params = self.params_of_fn(None, name, span);
+            return Err(names_of_args(name, &given, fields.len(), params.as_deref(), fields[0].span));
         }
         Err(err(format!("unknown struct `{name}`"), span))
     }
@@ -325,6 +331,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
+        if let Some(bare) = args.iter().find(|a| a.name.is_none()).filter(|_| args.iter().any(|a| a.name.is_some())) {
+            let mut e = err(format!("some values of variant `{vname}` have a name and some have none"), bare.span);
+            e.code = "E0009";
+            let names: Vec<_> = vfields.iter().map(|(n, _)| format!("{n}: ..")).collect();
+            e.hint = Some(format!("name all of them, `{vname}({})`, or none", names.join(", ")));
+            return Err(e);
+        }
         let mut ordered: Vec<Option<HirExpr>> = vec![None; vfields.len()];
         let mut order = Vec::with_capacity(args.len());
         for (pos, arg) in args.iter().enumerate() {
@@ -340,6 +353,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             } else {
                 (pos, vfields[pos].1.clone())
             };
+            if ordered[idx].is_some() {
+                return Err(err(format!("duplicate field `{}`", vfields[idx].0), arg.span));
+            }
             let val = self.check_expr(&arg.expr, Some(&fty))?;
             let val = self.consume_if_non_copy(val)?;
             if val.ty != fty {
