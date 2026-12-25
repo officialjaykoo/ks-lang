@@ -416,7 +416,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             par_call: false,
         };
         check.bodies.insert(self.body_id, Body { locals: &self.locals, ops: Rc::new(ops) });
-        if self.mono.closures.iter().any(|c| c.holds_str) {
+        if self.mono.closures_hold_str {
             check.mark_params(self.body_id, params, |_| Root::Caller);
         }
         check.run_body(self.body_id, params)?;

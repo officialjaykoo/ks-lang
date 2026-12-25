@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use ks_sema::{
-    Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirParam, HirStmt, LangItem, ModuleError, Rest, Ty,
+    parallel, Builtin, HirBlock, HirCallee, HirExpr, HirExprKind, HirFn, HirModule, HirParam, HirStmt, LangItem, ModuleError, Rest, Ty,
 };
 use ks_syntax::{BinOp, ParamConv, Span};
 
@@ -18,6 +18,9 @@ use crate::passes::unproven::UnprovenAccess;
 use crate::passes::regions::{self, RegionLocals};
 use crate::passes::versioning::{version_loops, ForLoop};
 use crate::passes::{bounds, lengths, par, suspend, Cx};
+
+/// How many functions a thread takes at a time.
+pub(crate) const GRAIN: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirLowerError {
@@ -107,7 +110,10 @@ struct Notes {
 
 /// The bodies of all functions.
 fn lower_bodies(hir: &HirModule) -> Result<(Vec<MirBody>, Vec<Notes>), MirLowerError> {
-    let lowered = (0..hir.functions.len()).map(|f| lower_fn(hir, f)).collect::<Result<Vec<_>, _>>()?;
+    let lowered = {
+        let cx = Cx::new(hir);
+        parallel::map(hir.functions.len(), GRAIN, |f| lower_fn(hir, cx, f)).into_iter().collect::<Result<Vec<_>, _>>()?
+    };
     let (mut bodies, notes): (Vec<_>, Vec<_>) = lowered.into_iter().unzip();
     par::spread_constant_captures(&mut bodies);
     Ok((bodies, notes))
@@ -117,21 +123,21 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
     let (mut bodies, notes) = lower_bodies(hir)?;
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
     let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
-    let mut unproven = Vec::new();
-    par::visit_in_order(&mut bodies, cx, &mut |body| {
+    let unproven = par::visit_in_order(&mut bodies, cx, &|body| {
+        let mut unproven = Vec::new();
         // Std keeps its runtime checks.
-        let before = unproven.len();
         if hir.functions[body.fn_id].mod_idx.is_some() {
             crate::passes::unproven::unproven_accesses(hir, cx, body, &mut unproven);
         }
         version_loops(body, &notes[body.fn_id].loops, cx);
         match bounds::drop_checks(body, cx).first() {
-            Some(call) if unproven[before..].iter().all(|u| u.kind == "divide") => {
+            Some(call) if unproven.iter().all(|u| u.kind == "divide") => {
                 Err(MirError::Internal(format!("`{}`: nothing proves `{}` for a call", body.name, call.requires.text)))
             }
-            _ => Ok(()),
+            _ => Ok(unproven),
         }
     })?;
+    let unproven = unproven.concat();
     let errors = unproven_errors(hir, &unproven, true);
     if !errors.is_empty() {
         return Err(MirError::Program(errors));
@@ -209,14 +215,14 @@ pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, MirError> {
 }
 
 /// Lowers one function. The rest needs all of them.
-fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<(MirBody, Notes), MirLowerError> {
+fn lower_fn(hir: &HirModule, cx: Cx<'_>, fn_id: usize) -> Result<(MirBody, Notes), MirLowerError> {
     let f = &hir.functions[fn_id];
     let mut builder = MirBuilder::new(hir, fn_id, f);
     builder.lower_body(f)?;
     let loops = std::mem::take(&mut builder.for_loops);
     let flags = std::mem::take(&mut builder.drop_flags);
     let mut body = builder.finish();
-    crate::passes::run_passes(&mut body, Cx::new(hir));
+    crate::passes::run_passes(&mut body, cx);
     let regions = regions::locals(&body, &flags, hir);
     Ok((body, Notes { loops, regions }))
 }
@@ -225,16 +231,18 @@ fn lower_fn(hir: &HirModule, fn_id: usize) -> Result<(MirBody, Notes), MirLowerE
 /// calls that miss something. Without `std`, only those of the program.
 pub fn unproven_accesses(hir: &HirModule, std: bool) -> Result<Vec<UnprovenAccess>, MirLowerError> {
     let (mut bodies, _) = lower_bodies(hir)?;
-    let mut out = Vec::new();
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
     let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
-    par::visit_in_order(&mut bodies, cx, &mut |body| {
+    let out = par::visit_in_order(&mut bodies, cx, &|body| {
+        let mut out = Vec::new();
         if std || hir.functions[body.fn_id].mod_idx.is_some() {
             crate::passes::unproven::unproven_accesses(hir, cx, body, &mut out);
         }
-        Ok(())
+        Ok::<_, MirLowerError>(out)
     })?;
-    Ok(out)
+    // The compiler ends soon after this, and freeing them one by one takes a while.
+    std::mem::forget(bodies);
+    Ok(out.concat())
 }
 
 /// The errors of the prover for a program with `errors`: only for functions that reach none of

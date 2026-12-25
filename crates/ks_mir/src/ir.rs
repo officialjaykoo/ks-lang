@@ -148,7 +148,7 @@ pub struct ExclusiveList {
 }
 
 /// CFG body of a single monomorphized KS-Lang function.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct MirBody {
     pub fn_id: usize,
     pub name: String,

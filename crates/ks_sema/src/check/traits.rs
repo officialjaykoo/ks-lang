@@ -171,7 +171,8 @@ impl<'a> MonoContext<'a> {
             }
         }
 
-        self.trait_impls.insert(coh_key, (impl_mod, imp));
+        let (trait_key, target) = coh_key;
+        self.add_trait_impl(trait_key, target, (impl_mod, imp));
         Ok(())
     }
 
@@ -875,15 +876,10 @@ impl<'a> MonoContext<'a> {
                 span,
             ));
         };
-        let found = self.trait_impls.iter().find_map(|((_, tkey), &(imod, imp))| {
-            if *tkey == tk {
-                imp.assoc_types
-                    .iter()
-                    .find(|(n, _, _)| n == assoc_name)
-                    .map(|(_, aty, _)| (imod, imp, aty))
-            } else {
-                None
-            }
+        let found = self.traits_of.get(&tk).into_iter().flatten().find_map(|key| {
+            let &(imod, imp) = self.trait_impls.get(&(key.clone(), tk.clone()))?;
+            let (_, aty, _) = imp.assoc_types.iter().find(|(n, _, _)| n == assoc_name)?;
+            Some((imod, imp, aty))
         });
         let Some((impl_mod, imp, assoc_ty_expr)) = found else {
             return Err(err(
@@ -1023,7 +1019,7 @@ impl<'a> MonoContext<'a> {
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);
-        self.worklist.push_back(MonoTask {
+        self.queue(MonoTask {
             fn_id,
             mod_id: body_mod,
             mangled_name,
@@ -1067,10 +1063,7 @@ impl<'a> MonoContext<'a> {
             return Vec::new();
         };
         let has_it = |key: &(usize, String)| self.trait_defs[key].1.methods.iter().any(|m| m.name == method_name);
-        (self.trait_impls.keys())
-            .filter(|(key, target)| *target == tk && has_it(key))
-            .map(|(key, _)| key.clone())
-            .collect()
+        self.traits_of.get(&tk).into_iter().flatten().filter(|key| has_it(key)).cloned().collect()
     }
 
     /// Module, type parameters, parameters and return type of the method that `x.method_name()`

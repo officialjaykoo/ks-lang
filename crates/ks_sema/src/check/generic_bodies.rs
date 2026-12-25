@@ -113,6 +113,9 @@ enum BodyKind {
 struct Builder<'b, 'a> {
     mono: &'b mut MonoContext<'a>,
     stubs: Stubs,
+    fn_uses: Uses,
+    /// Those of structs and enums.
+    type_uses: [Uses; 2],
 }
 
 /// Checks every generic body of the user's modules. Leaves the functions and types in `mono` as
@@ -128,7 +131,7 @@ pub(super) fn check_generic_bodies<'a>(
     let sizes = (mono.structs.len(), mono.enums.len(), mono.closures.len(), mono.extern_fns.len());
     let multiversion = mono.multiversion_fns.len();
     let std_fns = (mono.task_fns, mono.task_fns_found, mono.job_fns, mono.job_fns_found, mono.cell_fns);
-    let mut builder = Builder { mono, stubs: Stubs::default() };
+    let mut builder = Builder { mono, stubs: Stubs::default(), fn_uses: Uses::default(), type_uses: Default::default() };
     let mut errors = Vec::new();
     for (idx, sm) in modules.iter().enumerate() {
         builder.collect(idx + 1, &sm.ast, &mut errors);
@@ -420,12 +423,13 @@ impl Builder<'_, '_> {
     }
 
     /// The arguments of the first use of a function, for its comptime parameters.
-    fn used_args(&self, mod_id: usize, name: &str) -> Option<Vec<Ty>> {
-        first_use(&self.mono.fn_insts, mod_id, name)
+    fn used_args(&mut self, mod_id: usize, name: &str) -> Option<Vec<Ty>> {
+        self.fn_uses.first(&self.mono.fn_insts, mod_id, name)
     }
 
-    fn used_type_args(&self, mod_id: usize, name: &str) -> Option<Vec<Ty>> {
-        first_use(&self.mono.struct_insts, mod_id, name).or_else(|| first_use(&self.mono.enum_insts, mod_id, name))
+    fn used_type_args(&mut self, mod_id: usize, name: &str) -> Option<Vec<Ty>> {
+        let [structs, enums] = &mut self.type_uses;
+        structs.first(&self.mono.struct_insts, mod_id, name).or_else(|| enums.first(&self.mono.enum_insts, mod_id, name))
     }
 
     fn stand_in(&mut self, mod_id: usize, g: &GenericParam) -> Result<Arg, SemaError> {
@@ -536,9 +540,34 @@ fn shown_name(g: &GenericParam) -> &str {
     g.name.split('(').next().unwrap_or(&g.name)
 }
 
-fn first_use(insts: &HashMap<(usize, String, Vec<Ty>), usize>, mod_id: usize, name: &str) -> Option<Vec<Ty>> {
-    let uses = insts.iter().filter(|((m, n, _), _)| *m == mod_id && n == name);
-    uses.min_by_key(|(_, id)| **id).map(|((_, _, args), _)| args.clone())
+type Instances = HashMap<(usize, String, Vec<Ty>), usize>;
+
+/// The first instance of each item by module and name, with its number.
+#[derive(Default)]
+struct Uses {
+    first: HashMap<usize, HashMap<String, (usize, Vec<Ty>)>>,
+    /// How many instances there were.
+    seen: usize,
+}
+
+impl Uses {
+    fn first(&mut self, insts: &Instances, mod_id: usize, name: &str) -> Option<Vec<Ty>> {
+        // Instances are only ever added.
+        if self.seen != insts.len() {
+            self.seen = insts.len();
+            for ((m, name, args), &id) in insts {
+                let of_module = self.first.entry(*m).or_default();
+                match of_module.get_mut(name) {
+                    Some(first) if first.0 <= id => {}
+                    Some(first) => *first = (id, args.clone()),
+                    None => {
+                        of_module.insert(name.clone(), (id, args.clone()));
+                    }
+                }
+            }
+        }
+        self.first.get(&mod_id)?.get(name).map(|(_, args)| args.clone())
+    }
 }
 
 fn declare<'a>(mono: &mut MonoContext<'a>, stubs: &'a Stubs) -> Result<(), ModuleError> {
@@ -550,7 +579,7 @@ fn declare<'a>(mono: &mut MonoContext<'a>, stubs: &'a Stubs) -> Result<(), Modul
         mono.stand_ins.insert(sid);
     }
     for i in &stubs.impls {
-        mono.trait_impls.insert((i.trait_key.clone(), i.target.clone()), (i.trait_key.0, &i.imp));
+        mono.add_trait_impl(i.trait_key.clone(), i.target.clone(), (i.trait_key.0, &i.imp));
     }
     Ok(())
 }

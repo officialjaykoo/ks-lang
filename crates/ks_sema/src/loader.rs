@@ -55,12 +55,21 @@ pub fn load_program_with_overrides(
     loaded_by_name.insert(root_name.clone(), 0);
     queue.push_back((root_name, root_file.to_path_buf()));
 
-    while let Some((mod_name, path)) = queue.pop_front() {
-        let src = if let Some(overridden) = overrides.get(&path) {
-            overridden.clone()
-        } else {
-            match std::fs::read_to_string(&path) {
-                Ok(src) => src,
+    // All files that are known so far at once.
+    let read = |(_, path): &(String, PathBuf)| {
+        let src = overrides.get(path).map_or_else(|| std::fs::read_to_string(path), |text| Ok(text.clone()))?;
+        let parsed = ks_syntax::parse_all(&src);
+        Ok::<_, std::io::Error>((src, parsed))
+    };
+    let mut parsed = VecDeque::new();
+    while !queue.is_empty() {
+        if parsed.is_empty() {
+            parsed.extend(crate::parallel::map(queue.len(), 1, |i| read(&queue[i])));
+        }
+        let Some(((mod_name, path), file)) = queue.pop_front().zip(parsed.pop_front()) else { break };
+        let (src, (ast, parse_errors)) = {
+            match file {
+                Ok(file) => file,
                 Err(e) => {
                     errors.push(LoadError {
                         code: "E0020",
@@ -75,7 +84,6 @@ pub fn load_program_with_overrides(
                 }
             }
         };
-        let (ast, parse_errors) = ks_syntax::parse_all(&src);
         let in_file = errors.len();
         errors.extend(parse_errors.into_iter().map(|e| LoadError {
             code: e.code,

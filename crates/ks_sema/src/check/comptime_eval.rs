@@ -171,10 +171,6 @@ fn check_function(mono: &mut MonoContext<'_>, task: MonoTask<'_>) -> Result<(), 
         body,
     };
     checker.mono.functions[task.fn_id] = Some(hir_fn);
-    if task.fn_id >= checker.mono.fn_is_prelude.len() {
-        checker.mono.fn_is_prelude.resize(task.fn_id + 1, false);
-    }
-    checker.mono.fn_is_prelude[task.fn_id] = task_mod == super::modules::PRELUDE_MOD;
     Ok(())
 }
 

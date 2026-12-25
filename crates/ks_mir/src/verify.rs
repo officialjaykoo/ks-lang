@@ -1,8 +1,9 @@
 use std::fmt;
 
-use ks_sema::{Ty, TyTables};
+use ks_sema::{parallel, Ty, TyTables};
 
 use crate::ir::*;
+use crate::lower::GRAIN;
 use crate::passes::facts::State;
 use crate::passes::par::Around;
 use crate::passes::soa::whole_element;
@@ -29,8 +30,9 @@ impl std::error::Error for VerifyError {}
 
 pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
-    for f in &module.functions {
-        if let Err(errs) = verify_body(&f.body) {
+    let bodies = parallel::map(module.functions.len(), GRAIN, |f| verify_body(&module.functions[f].body));
+    for (f, found) in module.functions.iter().zip(bodies) {
+        if let Err(errs) = found {
             errors.extend(errs);
         }
         if f.params.len() != f.body.params.len() {
@@ -47,6 +49,7 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
     }
     let cx = Cx {
         tables: module.tables(),
+        has_soa: module.structs.iter().any(|s| s.soa_elem.is_some()),
         len_fns: &module.len_fns,
         requires: &module.requires,
         len_effects: &module.len_effects,
@@ -57,9 +60,10 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
     let cx = Cx { kept: Some(&kept), ..cx };
     let lists = alias::exclusive_lists(&module.functions, cx.tables);
     let written = alias::written_params(&module.functions, cx.tables);
-    let mut around = Around::new();
-    for ((f, lists), written) in module.functions.iter().zip(lists).zip(&written) {
-        errors.extend(verify_accesses(module, &f.body));
+    let found = parallel::map(module.functions.len(), GRAIN, |i| {
+        let (f, lists, written) = (&module.functions[i], &lists[i], &written[i]);
+        let mut around = Around::new();
+        let mut errors: Vec<VerifyError> = verify_accesses(module, &f.body);
         let unproven = bounds::check(&f.body, &module.functions, cx, &mut around).into_iter().map(|(block, m)| (Some(block), m));
         let params = verify_params(f, written, cx.tables).into_iter().map(|m| (None, m));
         // Some of the lists that stay apart also stay apart from each other.
@@ -70,6 +74,14 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
             block,
             message,
         }));
+        (errors, around)
+    });
+    let mut around = Around::new();
+    for (found, states) in found {
+        errors.extend(found);
+        for (k, states) in states {
+            around.entry(k).or_default().extend(states);
+        }
     }
     for (k, f) in module.functions.iter().enumerate().filter(|(_, f)| !f.body.given.is_empty()) {
         let found = State::join(around.get(&k).map_or(&[], Vec::as_slice));

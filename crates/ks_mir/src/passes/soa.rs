@@ -168,9 +168,6 @@ impl Split<'_> {
 }
 
 pub fn split_elements(body: &mut MirBody, tables: TyTables<'_>) {
-    if tables.structs.iter().all(|s| s.soa_elem.is_none()) {
-        return;
-    }
     let mut split = Split { locals: &mut body.locals, tables, out: Vec::new() };
     for bb in &mut body.blocks {
         for s in std::mem::take(&mut bb.statements) {

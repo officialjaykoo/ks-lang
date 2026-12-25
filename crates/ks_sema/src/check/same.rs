@@ -156,8 +156,7 @@ impl FnChecker<'_, '_> {
 
     /// True if std declares `f`, whether its body was checked already or not.
     fn is_std_fn(&self, f: usize) -> bool {
-        self.mono.fn_is_prelude.get(f) == Some(&true)
-            || self.mono.worklist.iter().any(|t| t.fn_id == f && t.mod_id == super::modules::PRELUDE_MOD)
+        self.mono.fn_in_prelude(f)
     }
 
     fn is_same_place(&self, a: &HirPlace, b: &HirPlace) -> bool {

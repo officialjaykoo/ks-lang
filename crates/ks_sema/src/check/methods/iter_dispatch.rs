@@ -68,7 +68,7 @@ impl<'a> MonoContext<'a> {
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);
-        self.worklist.push_back(MonoTask {
+        self.queue(MonoTask {
             fn_id,
             mod_id,
             mangled_name,
@@ -172,7 +172,7 @@ impl<'a> MonoContext<'a> {
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);
-        self.worklist.push_back(MonoTask {
+        self.queue(MonoTask {
             fn_id,
             mod_id: impl_mod,
             mangled_name,

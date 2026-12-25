@@ -19,6 +19,20 @@ use link::{link, LinkOpts};
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// GCC ignores the `#pragma` that lets Windows start mimalloc 3, and until then it gets each page of
+/// memory from the system and gives it back.
+#[cfg(all(windows, target_env = "gnu"))]
+fn start_allocator() {
+    unsafe extern "C" {
+        fn _mi_auto_process_init();
+    }
+    // SAFETY: this is the main thread, and there is no other yet.
+    unsafe { _mi_auto_process_init() }
+}
+
+#[cfg(not(all(windows, target_env = "gnu")))]
+fn start_allocator() {}
+
 const USAGE: &str = "\
 usage:
   ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4>] [--emit-llvm] [--count-allocs] [--time-report] [--check-overflow[=all]] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json]  compile a .ks file to a native executable
@@ -36,6 +50,7 @@ environment:
   KS_CC   C compiler driver used to link (default: clang)";
 
 fn main() -> ExitCode {
+    start_allocator();
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("build") => build(&args[1..]),

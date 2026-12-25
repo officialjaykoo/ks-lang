@@ -515,6 +515,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ret_ty: provisional_ret.clone(),
         });
         self.mono.functions.push(None);
+        self.mono.closures_hold_str |= holds_str;
         self.mono.closures.push(HirClosure {
             makes_io: false,
             env_struct_id,

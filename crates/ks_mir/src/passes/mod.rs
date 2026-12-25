@@ -33,6 +33,8 @@ use crate::ir::MirBody;
 #[derive(Clone, Copy)]
 pub struct Cx<'a> {
     pub tables: TyTables<'a>,
+    /// Whether there are lists of `@soa` types.
+    pub has_soa: bool,
     /// See `MirModule::len_fns`.
     pub len_fns: &'a HashMap<usize, LenFn>,
     /// See `MirModule::len_effects`.
@@ -49,6 +51,7 @@ impl<'a> Cx<'a> {
     pub fn new(hir: &'a HirModule) -> Self {
         Self {
             tables: hir.tables(),
+            has_soa: hir.structs.iter().any(|s| s.soa_elem.is_some()),
             len_fns: &hir.len_fns,
             requires: &hir.requires,
             len_effects: &hir.len_effects,
@@ -60,6 +63,8 @@ impl<'a> Cx<'a> {
 
 /// Runs the MIR passes that look at one function on a freshly lowered `MirBody`.
 pub fn run_passes(body: &mut MirBody, cx: Cx<'_>) {
-    soa::split_elements(body, cx.tables);
+    if cx.has_soa {
+        soa::split_elements(body, cx.tables);
+    }
     let _ = state_machine::optimize_state_machines(body);
 }

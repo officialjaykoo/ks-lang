@@ -9,6 +9,7 @@ pub mod hir;
 mod iter_index;
 pub mod lang;
 pub mod loader;
+pub mod parallel;
 
 pub use check::{
     check_module, check_modules, check_modules_timed, name_suggestion, prelude_files, prelude_source, sort_errors, Failure, ModuleError, Rest,

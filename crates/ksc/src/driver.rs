@@ -603,6 +603,8 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
             if let Some(all) = unproven {
                 print_unproven(error_format, &file_sources, &hir, &list, all);
             }
+            // The process ends now, and freeing all of it takes a while.
+            std::mem::forget((hir, source_mods));
             Ok(())
         }
         Err(e) => Err(emit_module_errors(error_format, &file_sources, &all_errors(e))),

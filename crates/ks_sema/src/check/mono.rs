@@ -143,6 +143,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) comptime_const_vis: HashMap<(usize, String), bool>,
     pub(super) impl_defs: HashMap<TargetKey, Vec<(usize, &'a ImplDef)>>,
     pub(super) trait_impls: HashMap<((usize, String), TargetKey), (usize, &'a ImplDef)>,
+    /// The traits in `trait_impls` by the type.
+    pub(super) traits_of: HashMap<TargetKey, Vec<(usize, String)>>,
     /// Per-module unqualified user enum variant name -> owning enum name (for suggestion diagnostics).
     pub(super) user_variant_owner: HashMap<(usize, String), String>,
 
@@ -195,6 +197,8 @@ pub(super) struct MonoContext<'a> {
     /// Marker traits to check again when no type is open: trait, type, use, position.
     pub(super) marker_checks: RefCell<Vec<(LangItem, Ty, String, Span)>>,
     pub(super) closures: Vec<HirClosure>,
+    /// One of them has `holds_str`.
+    pub(super) closures_hold_str: bool,
     /// For each closure, the name and root of the value behind each environment field.
     pub(super) closure_captures: Vec<Vec<(String, super::moves::CaptureRoot)>>,
     /// For each closure, how many `region` blocks are around each of its locals.
@@ -223,6 +227,12 @@ pub(super) struct LangDef {
 }
 
 impl<'a> MonoContext<'a> {
+    pub(super) fn add_trait_impl(&mut self, trait_key: (usize, String), target: TargetKey, imp: (usize, &'a ImplDef)) {
+        if self.trait_impls.insert((trait_key.clone(), target.clone()), imp).is_none() {
+            self.traits_of.entry(target).or_default().push(trait_key);
+        }
+    }
+
     /// The std item called `name` in module `mod_id`, if the compiler knows it.
     pub(super) fn lang_of(&self, mod_id: usize, name: &str) -> Option<LangItem> {
         if mod_id != PRELUDE_MOD {
@@ -295,7 +305,15 @@ impl<'a> MonoContext<'a> {
 
     pub(super) fn fn_in_prelude(&self, fn_id: usize) -> bool {
         self.fn_is_prelude.get(fn_id) == Some(&true)
-            || self.worklist.iter().any(|t| t.fn_id == fn_id && t.mod_id == PRELUDE_MOD)
+    }
+
+    /// Has the body of a function checked later.
+    pub(super) fn queue(&mut self, task: MonoTask<'a>) {
+        if task.fn_id >= self.fn_is_prelude.len() {
+            self.fn_is_prelude.resize(task.fn_id + 1, false);
+        }
+        self.fn_is_prelude[task.fn_id] = task.mod_id == PRELUDE_MOD;
+        self.worklist.push_back(task);
     }
 
     pub(super) fn new() -> Self {
@@ -330,6 +348,7 @@ impl<'a> MonoContext<'a> {
             comptime_const_vis: HashMap::new(),
             impl_defs: HashMap::new(),
             trait_impls: HashMap::new(),
+            traits_of: HashMap::new(),
             user_variant_owner: HashMap::new(),
             structs: Vec::new(),
             struct_insts: HashMap::new(),
@@ -363,6 +382,7 @@ impl<'a> MonoContext<'a> {
             open_types: 0,
             marker_checks: RefCell::new(Vec::new()),
             closures: Vec::new(),
+            closures_hold_str: false,
             closure_captures: Vec::new(),
             closure_regions: Vec::new(),
             closure_labels: Vec::new(),
@@ -1221,7 +1241,7 @@ impl<'a> MonoContext<'a> {
             self.multiversion_fns.push(HirMultiversion { fn_id, targets });
         }
         self.note_noinline(mod_id, name, fn_id);
-        self.worklist.push_back(MonoTask {
+        self.queue(MonoTask {
             fn_id,
             mod_id,
             mangled_name,
@@ -1508,7 +1528,7 @@ impl<'a> MonoContext<'a> {
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);
-        self.worklist.push_back(MonoTask {
+        self.queue(MonoTask {
             fn_id,
             mod_id,
             mangled_name,
@@ -1702,7 +1722,7 @@ impl<'a> MonoContext<'a> {
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);
-        self.worklist.push_back(MonoTask {
+        self.queue(MonoTask {
             fn_id,
             mod_id: impl_mod,
             mangled_name,

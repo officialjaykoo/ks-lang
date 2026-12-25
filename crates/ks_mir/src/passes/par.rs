@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ks_sema::{Ty, TyTables};
+use ks_sema::{parallel, Ty, TyTables};
 use ks_syntax::ParamConv;
 
 use super::bounds::has_goals;
@@ -16,6 +16,7 @@ use super::cfg::Cfg;
 use super::facts::{Facts, Start, State};
 use super::Cx;
 use crate::ir::*;
+use crate::lower::GRAIN;
 
 /// How often each local gets a value, and the one from an assignment, if there is one.
 pub(super) fn values(body: &MirBody) -> (Vec<usize>, Vec<Option<Operand>>) {
@@ -200,46 +201,67 @@ pub(super) fn look_around<'b>(
     }
 }
 
-/// Calls `visit` for each body, a kernel after those that start it, with `given` set.
-pub fn visit_in_order<E>(
+/// Calls `visit` for each body, a kernel after those that start it, with `given` set. What it returns
+/// is in this order.
+pub fn visit_in_order<T: Send, E: Send>(
     bodies: &mut [MirBody],
     cx: Cx<'_>,
-    visit: &mut dyn FnMut(&mut MirBody) -> Result<(), E>,
-) -> Result<(), E> {
+    visit: &(dyn Fn(&mut MirBody) -> Result<T, E> + Sync),
+) -> Result<Vec<T>, E> {
     let inside: Vec<Vec<usize>> = bodies.iter().map(|b| starts(b, cx.tables).map(|(_, k)| k).collect()).collect();
     let mut waits = vec![0usize; bodies.len()];
     inside.iter().flatten().for_each(|&k| waits[k] += 1);
-    let mut order: Vec<usize> = (0..bodies.len()).filter(|&f| waits[f] == 0).collect();
-    let mut next = 0;
-    while let Some(&f) = order.get(next) {
-        next += 1;
-        for &k in &inside[f] {
+    // Those of a wave start none of each other.
+    let mut waves: Vec<Vec<usize>> = Vec::new();
+    let mut wave: Vec<usize> = (0..bodies.len()).filter(|&f| waits[f] == 0).collect();
+    while !wave.is_empty() {
+        let mut next = Vec::new();
+        for &k in wave.iter().flat_map(|&f| &inside[f]) {
             waits[k] -= 1;
             if waits[k] == 0 {
-                order.push(k);
+                next.push(k);
             }
         }
+        waves.push(std::mem::replace(&mut wave, next));
     }
-    assert_eq!(order.len(), bodies.len(), "no kernel starts itself");
+    assert_eq!(waves.iter().map(Vec::len).sum::<usize>(), bodies.len(), "no kernel starts itself");
     // Kernels that have something to prove, or start one that does.
-    let mut wanted: Vec<bool> = bodies.iter().map(|b| has_goals(b, cx)).collect();
-    for &f in order.iter().rev() {
+    let mut wanted: Vec<bool> = parallel::map(bodies.len(), GRAIN, |f| has_goals(&bodies[f], cx));
+    for &f in waves.iter().rev().flatten() {
         wanted[f] |= inside[f].iter().any(|&k| wanted[k]);
     }
     let mut around = Around::new();
-    for f in order {
-        if let Some(states) = around.remove(&f) {
-            bodies[f].given = State::join(&states).facts().map(|(fact, _)| fact).collect();
+    let mut all = Vec::with_capacity(bodies.len());
+    for wave in waves {
+        let mut open: Vec<(usize, MirBody)> = wave.iter().map(|&f| (f, std::mem::take(&mut bodies[f]))).collect();
+        for (f, body) in &mut open {
+            if let Some(states) = around.remove(f) {
+                body.given = State::join(&states).facts().map(|(fact, _)| fact).collect();
+            }
         }
-        visit(&mut bodies[f])?;
-        if inside[f].iter().any(|&k| wanted[k]) {
-            let body = &bodies[f];
-            let cfg = Cfg::new(body);
-            let facts = Facts::new(body, &cfg, cx, true);
-            look_around(body, &facts, &|k| &bodies[k], &|k| wanted[k], &mut around);
-            let known = facts.known();
-            bodies[f].known = Some(known);
+        let rest = &*bodies;
+        let done = parallel::map_mut(&mut open, GRAIN, |(f, body)| {
+            let out = visit(body)?;
+            let mut around = Around::new();
+            if inside[*f].iter().any(|&k| wanted[k]) {
+                let cfg = Cfg::new(body);
+                let facts = Facts::new(body, &cfg, cx, true);
+                look_around(body, &facts, &|k| &rest[k], &|k| wanted[k], &mut around);
+                let known = facts.known();
+                body.known = Some(known);
+            }
+            Ok((out, around))
+        });
+        for (f, body) in open {
+            bodies[f] = body;
+        }
+        for one in done {
+            let (out, states) = one?;
+            all.push(out);
+            for (k, states) in states {
+                around.entry(k).or_default().extend(states);
+            }
         }
     }
-    Ok(())
+    Ok(all)
 }
