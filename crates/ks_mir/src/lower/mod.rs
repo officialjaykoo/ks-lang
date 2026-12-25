@@ -319,6 +319,8 @@ struct MirBuilder<'a> {
     blocks: Vec<BasicBlockData>,
     cur_bb: BasicBlockId,
     in_relaxed: bool,
+    /// The next call writes its result to the return place. See `lower_to_return`.
+    call_to_return: bool,
     loop_stack: Vec<LoopTarget>,
     scope_stack: Vec<MirScopeFrame<'a>>,
     /// The call each hidden place local gets its pointer from.
@@ -405,6 +407,7 @@ impl<'a> MirBuilder<'a> {
             blocks: vec![BasicBlockData::new(false)],
             cur_bb: START_BLOCK,
             in_relaxed: f.relaxed,
+            call_to_return: false,
             loop_stack: Vec::new(),
             scope_stack: Vec::new(),
             place_calls: std::collections::HashMap::new(),
@@ -609,7 +612,7 @@ impl<'a> MirBuilder<'a> {
             cleanups: root_cleanups,
         });
 
-        let val = self.lower_block_inner(&f.body, false, true)?;
+        let val = self.lower_block_inner(&f.body, false, true, true)?;
         if !self.is_terminated() {
             let err_cond = if self.cur_ret_is_result {
                 Some(self.emit_return_place_is_err(f.span))
@@ -840,7 +843,7 @@ impl<'a> MirBuilder<'a> {
         relaxed: bool,
     ) -> Result<(), MirLowerError> {
         let prev = std::mem::replace(&mut self.in_relaxed, relaxed);
-        let res = self.lower_block_inner(block, false, false);
+        let res = self.lower_block_inner(block, false, false, false);
         self.in_relaxed = prev;
         res.map(|_| ())
     }

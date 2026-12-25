@@ -591,27 +591,64 @@ fn wildcard_arm(body: Expr, span: Span) -> MatchArm {
     }
 }
 
+/// The number of the variant that `scrut` has. LLVM makes one load of it.
+fn enum_tag(edef: &EnumDef, scrut: &str, span: Span) -> Expr {
+    let arms = edef
+        .variants
+        .iter()
+        .enumerate()
+        .map(|(idx, v)| MatchArm {
+            pattern: variant_pat(&edef.name, &v.name, vec!["_".into(); v.fields.len()], span),
+            body: e_i64(idx as u128, span),
+            span,
+        })
+        .collect();
+    Expr {
+        kind: ExprKind::Match {
+            scrutinee: Box::new(e_ident(scrut, span)),
+            arms,
+        },
+        span,
+    }
+}
+
+/// `if cond { return value }`
+fn stmt_return_if(cond: Expr, value: Expr, span: Span) -> Stmt {
+    stmt_expr(Expr {
+        kind: ExprKind::If {
+            cond: Box::new(cond),
+            then_block: Block {
+                stmts: vec![stmt_expr(Expr { kind: ExprKind::Return(Some(Box::new(value))), span })],
+                tail: None,
+                span,
+            },
+            else_branch: None,
+        },
+        span,
+    })
+}
+
+/// Compares which variants they are first, as a jump by the variant of `self` costs more than most
+/// comparisons, which find two different ones.
 fn derive_enum_eq(edef: &EnumDef, span: Span) -> FnDef {
-    let mut arms = Vec::with_capacity(edef.variants.len());
-    for v in &edef.variants {
+    let has_more = edef.variants.len() > 1;
+    let same_tag = |op| e_bin(op, enum_tag(edef, "self", span), enum_tag(edef, "rhs", span), span);
+    let mut arms = Vec::new();
+    for v in edef.variants.iter().filter(|v| !v.fields.is_empty()) {
         let a_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__a{i}")).collect();
         let b_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__b{i}")).collect();
-        let cmp = if v.fields.is_empty() {
-            e_bool(true, span)
-        } else {
-            let mut iter = a_names
-                .iter()
-                .zip(b_names.iter())
-                .map(|(a, b)| e_bin(BinOp::Eq, e_ident(a, span), e_ident(b, span), span));
-            let first = iter.next().unwrap();
-            iter.fold(first, |acc, c| e_bin(BinOp::And, acc, c, span))
-        };
+        let cmp = a_names
+            .iter()
+            .zip(b_names.iter())
+            .map(|(a, b)| e_bin(BinOp::Eq, e_ident(a, span), e_ident(b, span), span))
+            .reduce(|acc, c| e_bin(BinOp::And, acc, c, span))
+            .unwrap();
         let mut inner_arms = vec![MatchArm {
             pattern: variant_pat(&edef.name, &v.name, b_names, span),
             body: cmp,
             span,
         }];
-        if edef.variants.len() > 1 {
+        if has_more {
             inner_arms.push(wildcard_arm(e_bool(false, span), span));
         }
         arms.push(MatchArm {
@@ -626,6 +663,22 @@ fn derive_enum_eq(edef: &EnumDef, span: Span) -> FnDef {
             span,
         });
     }
+    let (stmts, tail) = if arms.is_empty() {
+        (Vec::new(), if has_more { same_tag(BinOp::Eq) } else { e_bool(true, span) })
+    } else {
+        if arms.len() < edef.variants.len() {
+            arms.push(wildcard_arm(e_bool(true, span), span));
+        }
+        let first = has_more.then(|| stmt_return_if(same_tag(BinOp::Ne), e_bool(false, span), span));
+        let fields = Expr {
+            kind: ExprKind::Match {
+                scrutinee: Box::new(e_ident("self", span)),
+                arms,
+            },
+            span,
+        };
+        (first.into_iter().collect(), fields)
+    };
     FnDef {
         is_unsafe: false,
         is_relaxed: false,
@@ -636,14 +689,8 @@ fn derive_enum_eq(edef: &EnumDef, span: Span) -> FnDef {
         ret_ty: Some(ty_named("bool", span)),
         ret_place: None,
         body: Block {
-            stmts: Vec::new(),
-            tail: Some(Box::new(Expr {
-                kind: ExprKind::Match {
-                    scrutinee: Box::new(e_ident("self", span)),
-                    arms,
-                },
-                span,
-            })),
+            stmts,
+            tail: Some(Box::new(tail)),
             span,
         },
         span,
@@ -651,38 +698,13 @@ fn derive_enum_eq(edef: &EnumDef, span: Span) -> FnDef {
 }
 
 fn derive_enum_ord(edef: &EnumDef, span: Span) -> FnDef {
-    let tag_match = |scrut: &str| -> Expr {
-        let arms = edef
-            .variants
-            .iter()
-            .enumerate()
-            .map(|(idx, v)| MatchArm {
-                pattern: variant_pat(
-                    &edef.name,
-                    &v.name,
-                    vec!["_".into(); v.fields.len()],
-                    span,
-                ),
-                body: e_i64(idx as u128, span),
-                span,
-            })
-            .collect();
-        Expr {
-            kind: ExprKind::Match {
-                scrutinee: Box::new(e_ident(scrut, span)),
-                arms,
-            },
-            span,
-        }
-    };
-
     let stmts = vec![
         Stmt {
             kind: StmtKind::Binding {
                 mutable: false,
                 name: "__t1".into(),
                 ty: None,
-                value: tag_match("self"),
+                value: enum_tag(edef, "self", span),
             },
             span,
         },
@@ -691,7 +713,7 @@ fn derive_enum_ord(edef: &EnumDef, span: Span) -> FnDef {
                 mutable: false,
                 name: "__t2".into(),
                 ty: None,
-                value: tag_match("rhs"),
+                value: enum_tag(edef, "rhs", span),
             },
             span,
         },

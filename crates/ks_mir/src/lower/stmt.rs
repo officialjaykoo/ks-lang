@@ -8,7 +8,7 @@ use super::{LoopTarget, MirBuilder, MirCleanup, MirLowerError, MirScopeFrame};
 
 impl<'a> MirBuilder<'a> {
     pub(super) fn lower_block(&mut self, block: &'a HirBlock) -> Result<Option<Operand>, MirLowerError> {
-        self.lower_block_inner(block, false, false)
+        self.lower_block_inner(block, false, false, false)
     }
 
     pub(super) fn lower_block_inner(
@@ -16,6 +16,7 @@ impl<'a> MirBuilder<'a> {
         block: &'a HirBlock,
         is_loop_body: bool,
         is_fn_body: bool,
+        to_return: bool,
     ) -> Result<Option<Operand>, MirLowerError> {
         let depth = self.scope_stack.len();
         self.scope_stack.push(MirScopeFrame {
@@ -33,27 +34,17 @@ impl<'a> MirBuilder<'a> {
         let mut val = if self.is_terminated() {
             None
         } else if let Some(ref tail) = block.tail {
-            let v = self.lower_expr(tail)?;
-            if is_fn_body
-                && !self.is_terminated()
-                && let Some(op) = v
-            {
-                let consumed = self.consume_operand(op, tail.span);
-                let ret_ty = self.locals[RETURN_PLACE.0 as usize].ty.clone();
-                let ret_place = Place::from_local(RETURN_PLACE, ret_ty);
-                self.push_stmt(
-                    StatementKind::Assign(ret_place, Rvalue::Use(consumed)),
-                    tail.span,
-                );
+            if to_return {
+                self.lower_to_return(tail)?;
                 None
             } else {
-                v
+                self.lower_expr(tail)?
             }
         } else {
             None
         };
 
-        if !is_fn_body && !self.is_terminated() {
+        if !to_return && !self.is_terminated() {
             val = self.hold_block_value(val, depth, block.tail.as_ref().map_or(self.fn_span, |t| t.span));
         }
 
@@ -324,7 +315,7 @@ impl<'a> MirBuilder<'a> {
                     break_bb: exit_bb,
                     continue_bb: cond_bb,
                 });
-                let _ = self.lower_block_inner(body, true, false)?;
+                let _ = self.lower_block_inner(body, true, false, false)?;
                 self.loop_stack.pop();
                 if !self.is_terminated() {
                     self.terminate(TerminatorKind::Goto { target: cond_bb }, cond.span);
@@ -342,7 +333,7 @@ impl<'a> MirBuilder<'a> {
                     break_bb: exit_bb,
                     continue_bb: body_bb,
                 });
-                let _ = self.lower_block_inner(body, true, false)?;
+                let _ = self.lower_block_inner(body, true, false, false)?;
                 self.loop_stack.pop();
                 if !self.is_terminated() {
                     self.terminate(TerminatorKind::Goto { target: body_bb }, self.fn_span);
@@ -436,7 +427,7 @@ impl<'a> MirBuilder<'a> {
         span: Span,
     ) -> Result<(), MirLowerError> {
         self.emit_counted_loop(var_id, var_ty, start_op, end_op, 1, span, |b| {
-            b.lower_block_inner(body, true, false).map(|_| ())
+            b.lower_block_inner(body, true, false, false).map(|_| ())
         })
     }
 

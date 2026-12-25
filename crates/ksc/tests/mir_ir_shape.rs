@@ -311,3 +311,123 @@ fn main() {
         "`defer` inside `@fast_math` lost its flags:\n{ir}"
     );
 }
+
+/// The result of a `match`, an `if` or a block at the end of a function goes to the caller without a
+/// copy on the way, after which locals are dropped and `defer` runs.
+#[test]
+fn large_results_are_made_in_the_return_place() {
+    let ir = build_ir(
+        "return_place",
+        r#"type Big { name: String, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64 }
+
+// Not inlined, as `pick`.
+@cold
+fn big(name: Str, n: i64) -> Big {
+    Big(name: name.to_string(), a: n, b: n + 1, c: n + 2, d: n + 3, e: n + 4, f: n + 5)
+}
+
+@cold
+fn pick(k: i64) -> Big {
+    match k {
+        0 => big("zero", 0),
+        1 => if k == 1 { big("one", 1) } else { big("no", 9) },
+        2 => return big("two", 2)
+        _ => {
+            let n = k * 2
+            big("more", n)
+        }
+    }
+}
+
+// The argument is dropped after the call, and `defer` sees the locals as they were.
+fn with_locals(k: i64, inout log: List[i64]) -> Big {
+    let text = f"local {k}".to_string()
+    defer { log.push(text.byte_len().wrapping_to_i64()) }
+    match k {
+        0 => {
+            let inner = f"{text} inner".to_string()
+            defer { log.push(inner.byte_len().wrapping_to_i64()) }
+            big(inner.as_str(), 5)
+        }
+        _ => { big(text.as_str(), k) }
+    }
+}
+
+fn tried(k: i64, inout log: List[i64]) -> Result[Big, String] {
+    errdefer { log.push(-1) }
+    match k {
+        0 => Ok(big("ok", 1)),
+        1 => Err("one".to_string()),
+        _ => {
+            let b = tried(k - 1, &log)?
+            Ok(b)
+        }
+    }
+}
+
+fn main() {
+    let zero = pick(0)
+    assert(zero.name.as_str() == "zero")
+    let one = pick(1)
+    assert(one.name.as_str() == "one" && one.f == 6)
+    let two = pick(2)
+    assert(two.name.as_str() == "two" && two.a == 2)
+    let more = pick(5)
+    assert(more.name.as_str() == "more" && more.a == 10)
+    var log = List[i64].new()
+    let l = with_locals(0, &log)
+    assert(l.name.as_str() == "local 0 inner" && l.a == 5)
+    let m = with_locals(12, &log)
+    assert(m.name.as_str() == "local 12" && m.a == 12)
+    assert(log.len() == 3 && log[0] == 13 && log[1] == 7 && log[2] == 8)
+    log.clear()
+    let ok = tried(0, &log).unwrap()
+    assert(ok.a == 1 && log.is_empty())
+    match tried(3, &log) {
+        Ok(_) => assert(false),
+        Err(e) => assert(e.as_str() == "one"),
+    }
+    assert(log.len() == 3)
+}
+"#,
+    );
+    let pick = ir_fn(&ir, "pick");
+    assert_eq!(pick.matches("@big(ptr %0,").count(), 4, "not all calls write to the result:\n{pick}");
+    assert!(!pick.contains("alloca %Big"), "a copy on the way:\n{pick}");
+}
+
+/// Two values of different variants are different after one comparison, however many variants there are.
+#[test]
+fn derived_eq_compares_variants_first() {
+    let plain: Vec<String> = (0..40).map(|i| format!("V{i}")).collect();
+    let src = format!(
+        r#"@derive(Eq)
+enum Kind {{ Name(String), Pair(i64, i64), {} }}
+
+@derive(Eq)
+enum One {{ Only(i64) }}
+
+@derive(Eq)
+enum Plain {{ A, B, C }}
+
+fn main() {{
+    let name = Kind.Name("a".to_string())
+    assert(name == Kind.Name("a".to_string()) && name != Kind.Name("b".to_string()))
+    assert(name != Kind.V3 && Kind.V3 != name && Kind.V3 == Kind.V3 && Kind.V3 != Kind.V4)
+    assert(Kind.Pair(1, 2) == Kind.Pair(1, 2) && Kind.Pair(1, 2) != Kind.Pair(1, 3))
+    assert(One.Only(1) == One.Only(1) && One.Only(1) != One.Only(2))
+    let all = [Plain.A, Plain.B, Plain.C]
+    for i in 0..3 {{
+        for j in 0..3 {{ assert((all[i] == all[j]) == (i == j)) }}
+    }}
+    let io = BlockingIo.new()
+    var kinds = List[Kind].new()
+    for i in 0..io.args().len() {{ kinds.push(if i == 0 {{ Kind.V7 }} else {{ Kind.V8 }}) }}
+    assert(kinds.iter().all(fn(k) => k == Kind.V7))
+}}
+"#,
+        plain.join(", ")
+    );
+    let ir = build_ir("derived_eq", &src);
+    assert!(!ir.contains("i32 30, label"), "a jump by variant:\n{ir}");
+}

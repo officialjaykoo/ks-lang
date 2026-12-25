@@ -11,6 +11,7 @@ impl<'a> MirBuilder<'a> {
         scrutinee: &'a HirExpr,
         arms: &'a [HirMatchArm],
         res_ty: &Ty,
+        to_return: bool,
         span: Span,
     ) -> Result<Option<Operand>, MirLowerError> {
         let Some(mut scr_place) = self.try_materialize_place(scrutinee)? else {
@@ -26,7 +27,7 @@ impl<'a> MirBuilder<'a> {
             scr_place = copy;
         }
         let merge_bb = self.new_block(false);
-        let res_place = if *res_ty != Ty::Unit {
+        let res_place = if *res_ty != Ty::Unit && !to_return {
             let tmp = self.new_temp(res_ty.clone(), span);
             Some(Place::from_local(tmp, res_ty.clone()))
         } else {
@@ -57,7 +58,12 @@ impl<'a> MirBuilder<'a> {
             self.lower_pattern_test(&arm.pattern, &scr_place, arm_bb, next_bb, cold_hint, span)?;
 
             self.cur_bb = arm_bb;
-            let val = self.lower_expr(&arm.body)?;
+            let val = if to_return {
+                self.lower_to_return(&arm.body)?;
+                None
+            } else {
+                self.lower_expr(&arm.body)?
+            };
             if !self.is_terminated() {
                 if let (Some(dst), Some(v)) = (&res_place, val) {
                     let consumed = self.consume_operand(v, arm.body.span);

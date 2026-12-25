@@ -92,6 +92,42 @@ impl<'a> MirBuilder<'a> {
         }
     }
 
+    /// Lowers `expr` and writes its value to the return place. A large value is made there: a `match`,
+    /// an `if` or a call would else have a temporary of its own, and LLVM keeps the copies out of it.
+    pub(super) fn lower_to_return(&mut self, expr: &'a HirExpr) -> Result<(), MirLowerError> {
+        let ret_ty = self.locals[RETURN_PLACE.0 as usize].ty.clone();
+        if ret_ty.is_aggregate() && expr.ty == ret_ty {
+            match &expr.kind {
+                HirExprKind::Match { scrutinee, arms } => {
+                    self.lower_match(scrutinee, arms, &expr.ty, true, expr.span)?;
+                    return Ok(());
+                }
+                HirExprKind::If { cond, then_block, else_branch: Some(e) } => {
+                    self.lower_if(cond, then_block, Some(e), &expr.ty, true, expr.span)?;
+                    return Ok(());
+                }
+                HirExprKind::Block(b) => {
+                    self.lower_block_inner(b, false, false, true)?;
+                    return Ok(());
+                }
+                HirExprKind::Call { callee: HirCallee::Fn(_), .. } => {
+                    self.call_to_return = true;
+                    self.lower_expr(expr)?;
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        if let Some(op) = self.lower_expr(expr)?
+            && !self.is_terminated()
+        {
+            let consumed = self.consume_operand(op, expr.span);
+            let ret_place = Place::from_local(RETURN_PLACE, ret_ty);
+            self.push_stmt(StatementKind::Assign(ret_place, Rvalue::Use(consumed)), expr.span);
+        }
+        Ok(())
+    }
+
     pub(super) fn lower_expr(&mut self, expr: &'a HirExpr) -> Result<Option<Operand>, MirLowerError> {
         match &expr.kind {
             HirExprKind::IntLit(_)
@@ -213,23 +249,13 @@ impl<'a> MirBuilder<'a> {
                 cond,
                 then_block,
                 else_branch,
-            } => self.lower_if(cond, then_block, else_branch.as_deref(), &expr.ty, expr.span),
+            } => self.lower_if(cond, then_block, else_branch.as_deref(), &expr.ty, false, expr.span),
             HirExprKind::Return {
                 value,
                 partial_drops,
             } => {
                 if let Some(v) = value {
-                    if let Some(op) = self.lower_expr(v)? {
-                        if !self.is_terminated() {
-                            let consumed = self.consume_operand(op, v.span);
-                            let ret_ty = self.locals[RETURN_PLACE.0 as usize].ty.clone();
-                            let ret_place = Place::from_local(RETURN_PLACE, ret_ty);
-                            self.push_stmt(
-                                StatementKind::Assign(ret_place, Rvalue::Use(consumed)),
-                                expr.span,
-                            );
-                        }
-                    }
+                    self.lower_to_return(v)?;
                 } else {
                     let ret_place = Place::from_local(RETURN_PLACE, Ty::Unit);
                     self.push_stmt(
@@ -280,6 +306,7 @@ impl<'a> MirBuilder<'a> {
                 Ok(None)
             }
             HirExprKind::Call { callee, args } => {
+                let to_return = std::mem::take(&mut self.call_to_return);
                 if matches!(callee, HirCallee::Builtin(Builtin::Abort)) {
                     let reason = match args.first() {
                         Some(HirArg::Value(HirExpr { kind: HirExprKind::StrLit(s), .. })) => s.clone(),
@@ -334,6 +361,8 @@ impl<'a> MirBuilder<'a> {
                 let next_bb = self.new_block(false);
                 let (dest, ret_tmp_opt) = if expr.ty == Ty::Unit {
                     (None, None)
+                } else if to_return {
+                    (Some(Place::from_local(RETURN_PLACE, expr.ty.clone())), None)
                 } else {
                     let tmp = self.new_temp(expr.ty.clone(), expr.span);
                     let dst = Place::from_local(tmp, expr.ty.clone());
@@ -537,7 +566,7 @@ impl<'a> MirBuilder<'a> {
                 Ok(Some(Operand::Copy(dst)))
             }
             HirExprKind::Match { scrutinee, arms } => {
-                self.lower_match(scrutinee, arms, &expr.ty, expr.span)
+                self.lower_match(scrutinee, arms, &expr.ty, false, expr.span)
             }
             HirExprKind::Try {
                 expr: inner,
@@ -1067,6 +1096,7 @@ impl<'a> MirBuilder<'a> {
         then_block: &'a HirBlock,
         else_branch: Option<&'a HirExpr>,
         res_ty: &Ty,
+        to_return: bool,
         span: Span,
     ) -> Result<Option<Operand>, MirLowerError> {
         let Some(c) = self.lower_expr(cond)? else {
@@ -1085,7 +1115,7 @@ impl<'a> MirBuilder<'a> {
             cold_targets.push(else_bb);
         }
 
-        let res_place = if *res_ty != Ty::Unit {
+        let res_place = if *res_ty != Ty::Unit && !to_return {
             let tmp = self.new_temp(res_ty.clone(), span);
             Some(Place::from_local(tmp, res_ty.clone()))
         } else {
@@ -1105,7 +1135,7 @@ impl<'a> MirBuilder<'a> {
         let mut merge_reachable = false;
 
         self.cur_bb = then_bb;
-        let tv = self.lower_block(then_block)?;
+        let tv = self.lower_block_inner(then_block, false, false, to_return)?;
         if !self.is_terminated() {
             if let (Some(dst), Some(v)) = (&res_place, tv) {
                 let consumed = self.consume_operand(v, span);
@@ -1121,7 +1151,12 @@ impl<'a> MirBuilder<'a> {
 
         self.cur_bb = else_bb;
         if let Some(eb) = else_branch {
-            let ev = self.lower_expr(eb)?;
+            let ev = if to_return {
+                self.lower_to_return(eb)?;
+                None
+            } else {
+                self.lower_expr(eb)?
+            };
             if !self.is_terminated() {
                 if let (Some(dst), Some(v)) = (&res_place, ev) {
                     let consumed = self.consume_operand(v, eb.span);
