@@ -79,14 +79,11 @@ fn __fmt_i128(val: i128, inout buf: String) {
     __fmt_u128(if val < 0i128 { 0u128 - bits } else { bits }, val < 0i128, &buf)
 }
 
-// `prec` is -1 for up to 6 digits in all.
+/// `val` with `prec` digits after the point.
 fn __fmt_f64(val: f64, prec: i32, inout buf: String) {
-    if prec >= 0i32 && __fmt_fixed(val, prec.wrapping_to_usize(), &buf) {
-        return
+    if !__fmt_fixed(val, prec.wrapping_to_usize(), &buf) {
+        __fmt_f64_shortest(val, &buf)
     }
-    // At most 13 characters: `-1.23457e-308`.
-    buf.buf.reserve(64usize)
-    buf.buf.len += __fmt_f64_buf(val, -1i32, __ptr_offset[u8](buf.buf.ptr, buf.buf.len).addr(), 64usize)
 }
 
 fn __fmt_escaped_char_inner(c: char, quote_double: bool, inout buf: String) {
@@ -94,6 +91,7 @@ fn __fmt_escaped_char_inner(c: char, quote_double: bool, inout buf: String) {
         '\n' => buf.push_str("\\n"),
         '\r' => buf.push_str("\\r"),
         '\t' => buf.push_str("\\t"),
+        '\0' => buf.push_str("\\0"),
         '\\' => buf.push_str("\\\\"),
         '"' => {
             if quote_double {
@@ -109,7 +107,17 @@ fn __fmt_escaped_char_inner(c: char, quote_double: bool, inout buf: String) {
                 buf.push('\'')
             }
         }
-        _ => buf.push(c),
+        _ => {
+            let code = c.to_u32()
+            // The control characters of Unicode.
+            if code < 32u32 || (code >= 127u32 && code < 160u32) {
+                buf.push_str("\\u{")
+                __fmt_u64_base(code.to_u64(), 16u64, false, &buf)
+                buf.push('}')
+            } else {
+                buf.push(c)
+            }
+        }
     }
 }
 
@@ -407,13 +415,13 @@ impl Debug for u128 {
 }
 
 impl Show for f32 {
-    fn show(self, inout buf: String) { __fmt_f64(self.to_f64(), -1i32, &buf) }
+    fn show(self, inout buf: String) { __fmt_f32_shortest(self, &buf) }
 }
 impl Debug for f32 {
     fn debug(self, inout buf: String) { self.show(&buf) }
 }
 impl Show for f64 {
-    fn show(self, inout buf: String) { __fmt_f64(self, -1i32, &buf) }
+    fn show(self, inout buf: String) { __fmt_f64_shortest(self, &buf) }
 }
 impl Debug for f64 {
     fn debug(self, inout buf: String) { self.show(&buf) }

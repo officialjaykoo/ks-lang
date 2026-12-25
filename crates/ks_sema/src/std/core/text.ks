@@ -410,6 +410,168 @@ fn __fmt_fixed(x: f64, prec: usize, inout buf: String) -> bool {
     true
 }
 
+/// The upper 128 bits of 10 to the power of `k`, from -292 to 324. One more if that leaves something out.
+fn __pow10_u128(k: i64) -> u128 {
+    // 10^k is 10^(20 * (i - 15)) * 10^r. The first is in the tables, as 192 bits rounded down.
+    let high: Array[u64, 32] = [
+        0xAB70FE17C79AC6CAu64, 0xE858AD248F5C22C9u64, 0x9D71AC8FADA6C9B5u64, 0xD5605FCDCF32E1D6u64,
+        0x9096EA6F3848984Fu64, 0xC3F490AA77BD60FCu64, 0x84C8D4DFD2C63F3Bu64, 0xB3F4E093DB73A093u64,
+        0xF3E2F893DEC3F126u64, 0xA54394FE1EEDB8FEu64, 0xDFF9772470297EBDu64, 0x97C560BA6B0919A5u64,
+        0xCDB02555653131B6u64, 0x8B61313BBABCE2C6u64, 0xBCE5086492111AEAu64, 0x8000000000000000u64,
+        0xAD78EBC5AC620000u64, 0xEB194F8E1AE525FDu64, 0x9F4F2726179A2245u64, 0xD7E77A8F87DAF7FBu64,
+        0x924D692CA61BE758u64, 0xC646D63501A1511Du64, 0x865B86925B9BC5C2u64, 0xB616A12B7FE617AAu64,
+        0xF6C69A72A3989F5Bu64, 0xA738C6BEBB12D16Cu64, 0xE2A0B5DC971F303Au64, 0x9991A6F3D6BF1765u64,
+        0xD01FEF10A657842Cu64, 0x8D07E33455637EB2u64, 0xBF21E44003ACDD2Cu64, 0x81842F29F2CCE375u64,
+    ]
+    let middle: Array[u64, 32] = [
+        0x6DBD630A48AAF406u64, 0xD1B3400F8F9CFF68u64, 0x6F773FC3603DB4A9u64, 0xFB1E4A9A90880A64u64,
+        0x3FF0D2C85DEF7621u64, 0xBEDBFC4411068A9Cu64, 0x29ECD9F40041E073u64, 0x59ED216765690F56u64,
+        0x5A89DBA3C3EFCCFAu64, 0xC2974EB4EE658828u64, 0x59787E2B93BC56F7u64, 0xDCCD879FC967D41Au64,
+        0x3792F412CB06794Du64, 0x2323AC4B3B3DA015u64, 0x88F4BB1CA6BCF584u64, 0x0000000000000000u64,
+        0x0000000000000000u64, 0x5DCFAB0800000000u64, 0x01D762422C946590u64, 0xDC33745EC97BE906u64,
+        0x593C2626705F9C56u64, 0xB281E1FD541501B8u64, 0x0B8A2392BA45A9B2u64, 0x577B986B314D6009u64,
+        0x8AAD549E57273D45u64, 0xB428F8AC016561DBu64, 0x2E44AE64840FD61Du64, 0xACCA6DA1E0A8EF29u64,
+        0x2D2B7569B0432D85u64, 0xDB0B487B6423E1E8u64, 0xE0470A63E6BD56C3u64, 0xE6A1158300D46640u64,
+    ]
+    let low: Array[u64, 32] = [
+        0x8CC946F70D834E0Bu64, 0xF910F9F648232F14u64, 0x463D96FF273DC67Du64, 0xEB30854F603DA8FCu64,
+        0x94BF6773709BDDABu64, 0xF7954E1CEA8679B1u64, 0x75A99F7943138E73u64, 0x8FE5B452E6B166CDu64,
+        0xD8ECB58659BE9C90u64, 0x9F36C7501C2FFA80u64, 0x40626443927A9C5Bu64, 0x021DA8C6F15375A1u64,
+        0x256BFA5628F185F9u64, 0x3B62BE7BC1A0042Bu64, 0x181EA8059F76532Au64, 0x0000000000000000u64,
+        0x0000000000000000u64, 0x0000000000000000u64, 0xD910000000000000u64, 0x3298E889D933B040u64,
+        0x72047108D3E55592u64, 0xBFC0BA97646C0C8Fu64, 0x5C6658D409FB8BF7u64, 0x2381CF8591999D63u64,
+        0x0E4709B7DB8059DCu64, 0x40A0F74CDA221398u64, 0xE028965C3F580ABCu64, 0x036EE4519D59A838u64,
+        0x05FF7CAF730B919Du64, 0x7EC63730F500B406u64, 0x52522C084FC8E10Eu64, 0x21CEB9EC7B8C62EDu64,
+    ]
+    let i = (k + 300).wrapping_to_usize() / 20usize
+    let r = __pow10_u64((k + 300).wrapping_to_usize() % 20usize)
+    let by = (r << __clz_u64(r)).to_u128()
+    let rest = middle[i & 31usize].to_u128() * by + (low[i & 31usize].to_u128() * by >> 64u128)
+    let top = high[i & 31usize].to_u128() * by + (rest >> 64u128)
+    // The first bit is a 1, or else the second one is.
+    let bits = if top >> 127u128 == 1u128 { top } else { top << 1u128 | (rest >> 63u128 & 1u128) }
+    if k < 0 || k > 55 { bits + 1u128 } else { bits }
+}
+
+/// The part of `a * b` above its lowest 128 bits. Its lowest bit also says that something follows.
+fn __mul_top(a: u128, b: u64) -> u64 {
+    let low = (a & 0xFFFFFFFFFFFFFFFFu128) * b.to_u128() >> 64u128
+    let all = (a >> 64u128) * b.to_u128() + low
+    (all >> 64u128).wrapping_to_u64() | (all.wrapping_to_u64() > 1u64).to_u8().to_u64()
+}
+
+/// The shortest decimal number that reads back as `m * 2^e`, and of those the nearest one: digits, and
+/// the power of 10 for them. `is_closer` if the next smaller value is only half as far away as the
+/// next larger one. This is the Schubfach algorithm of Raffaello Giulietti.
+fn __shortest_decimal(m: u64, e: i64, is_closer: bool) -> (u64, i64) {
+    let k = (e * 1262611 - (if is_closer { 524031 } else { 0 })) >> 22
+    let power = __pow10_u128(0 - k)
+    let up = (e + ((0 - k) * 1741647 >> 19) + 1).wrapping_to_u64()
+    // Everything below is 4 times as large as it says, so that the middles between two values are whole.
+    let lower = __mul_top(power, (4u64 * m - (if is_closer { 1u64 } else { 2u64 })) << up)
+    let value = __mul_top(power, (4u64 * m) << up)
+    let upper = __mul_top(power, (4u64 * m + 2u64) << up)
+    // A middle belongs to the value whose last bit is 0.
+    let is_odd = m & 1u64
+    let least = lower + is_odd
+    let most = upper - is_odd
+    let digits = value / 4u64
+    if digits >= 10u64 {
+        let fewer = digits / 10u64
+        let below = least <= 40u64 * fewer
+        let above = 40u64 * fewer + 40u64 <= most
+        if below != above {
+            return (fewer + above.to_u8().to_u64(), k + 1)
+        }
+    }
+    let below = least <= 4u64 * digits
+    let above = 4u64 * digits + 4u64 <= most
+    if below != above {
+        return (digits + above.to_u8().to_u64(), k)
+    }
+    let half = 4u64 * digits + 2u64
+    let is_more = value > half || (value == half && digits & 1u64 == 1u64)
+    (digits + is_more.to_u8().to_u64(), k)
+}
+
+/// `m * 2^e` as the shortest text that reads back as the same number: `0.1`, `3`, `1e16`, `1.5e-6`.
+fn __fmt_shortest(is_negative: bool, m: u64, e: i64, is_closer: bool, inout buf: String) {
+    if is_negative {
+        buf.push('-')
+    }
+    if m == 0u64 {
+        buf.push('0')
+        return
+    }
+    var (digits, k) = __shortest_decimal(m, e, is_closer)
+    while digits % 10u64 == 0u64 {
+        digits = digits / 10u64
+        k += 1
+    }
+    let len = __decimal_len(digits)
+    // How many digits are in front of the point.
+    let whole = len.wrapping_to_i64() + k
+    buf.buf.reserve(32usize)
+    if whole < -4 || whole > 16 {
+        let scale = __pow10_u64(len - 1usize)
+        __fmt_decimal(digits / scale, false, &buf)
+        if len > 1usize {
+            buf.push('.')
+            __write_digits(buf.buf.ptr, buf.buf.len, len - 1usize, digits % scale)
+            buf.buf.len += len - 1usize
+        }
+        buf.push('e')
+        __fmt_i64(whole - 1, &buf)
+        return
+    }
+    if k >= 0 {
+        __fmt_decimal(digits, false, &buf)
+        for _ in 0..k {
+            buf.push('0')
+        }
+        return
+    }
+    let places = (0 - k).wrapping_to_usize()
+    let scale = if whole > 0 { __pow10_u64(places) } else { 0u64 }
+    __fmt_decimal(if whole > 0 { digits / scale } else { 0u64 }, false, &buf)
+    buf.push('.')
+    __write_digits(buf.buf.ptr, buf.buf.len, places, if whole > 0 { digits % scale } else { digits })
+    buf.buf.len += places
+}
+
+fn __fmt_not_finite(is_nan: bool, is_negative: bool, inout buf: String) {
+    buf.push_str(if is_nan { "nan" } else if is_negative { "-inf" } else { "inf" })
+}
+
+fn __fmt_f64_shortest(x: f64, inout buf: String) {
+    let bits = __f64_bits(x)
+    let low = bits & 0xFFFFFFFFFFFFFu64
+    let exponent = (bits >> 52u64 & 2047u64).wrapping_to_i64()
+    let is_negative = bits >> 63u64 == 1u64
+    if exponent == 2047 {
+        __fmt_not_finite(low != 0u64, is_negative, &buf)
+    } else if exponent == 0 {
+        __fmt_shortest(is_negative, low, -1074, false, &buf)
+    } else {
+        __fmt_shortest(is_negative, low | 0x10000000000000u64, exponent - 1075, low == 0u64 && exponent > 1, &buf)
+    }
+}
+
+fn __fmt_f32_shortest(x: f32, inout buf: String) {
+    let v = x
+    let bits = unsafe { ptr_of(&v).cast[u32]().read() }.to_u64()
+    let low = bits & 0x7FFFFFu64
+    let exponent = (bits >> 23u64 & 255u64).wrapping_to_i64()
+    let is_negative = bits >> 31u64 == 1u64
+    if exponent == 255 {
+        __fmt_not_finite(low != 0u64, is_negative, &buf)
+    } else if exponent == 0 {
+        __fmt_shortest(is_negative, low, -149, false, &buf)
+    } else {
+        __fmt_shortest(is_negative, low | 0x800000u64, exponent - 150, low == 0u64 && exponent > 1, &buf)
+    }
+}
+
 // --- Numbers from text ---
 
 /// Digits from `at` on: `value` with them behind it, wrapped if they are too many, and the index

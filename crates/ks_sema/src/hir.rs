@@ -917,7 +917,6 @@ pub enum Builtin {
     BoolToU8,
     Abort,
     // Formatting & CLI args intrinsics (Stage 2 M3)
-    FmtF64Buf,
     IoArgc,
     IoArgvAt,
     // Comptime assertion/error builtin (Stage 2 M4)
@@ -1019,7 +1018,7 @@ impl Builtin {
             | Builtin::StrFromParts | Builtin::BitAndU64 | Builtin::BitOrU64 | Builtin::BitXorU64 | Builtin::BitShlU64
             | Builtin::BitShrU64 | Builtin::WrappingMulU64 | Builtin::WrappingAddU64 | Builtin::BitAndU8 | Builtin::BitOrU8
             | Builtin::BitShlU8 | Builtin::BitShrU8 | Builtin::BitAndBool | Builtin::BitOrBool | Builtin::BoolToU8 | Builtin::Abort
-            | Builtin::FmtF64Buf | Builtin::IoArgc | Builtin::IoArgvAt | Builtin::CompileError | Builtin::SimdMatchU8x16
+            | Builtin::IoArgc | Builtin::IoArgvAt | Builtin::CompileError | Builtin::SimdMatchU8x16
             | Builtin::CtzU32 | Builtin::CtzU64 | Builtin::ClzU64 | Builtin::PopcntU32 | Builtin::SimdHasAvx2 | Builtin::SimdLoadU32x8
             | Builtin::SimdStoreU32x8 | Builtin::SimdPermuteU32x8 | Builtin::MemReadU64Unaligned | Builtin::IoStdinBuf
             | Builtin::IoWriteStderrBytes | Builtin::HashSeed | Builtin::FoldedMulU64 | Builtin::ThreadJoin | Builtin::MutexLock

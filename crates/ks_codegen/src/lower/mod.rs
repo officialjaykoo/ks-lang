@@ -1,3 +1,4 @@
+mod c_names;
 mod debug;
 mod stop;
 mod drop;
@@ -246,7 +247,6 @@ pub fn build_module<'ctx>(
         extern_fn_values: &extern_fn_values,
         env_drop_fns: HashMap::new(),
         printf,
-        snprintf,
         strlen,
         flush_before_trap,
         free,
@@ -492,8 +492,8 @@ impl<'ctx> Fns<'_, 'ctx> {
             (symbol, Linkage::External)
         } else if f.name == "main" {
             ("__ks_main", Linkage::Private)
-        } else if mir.extern_fns.iter().any(|e| e.name == f.name) {
-            // Calls of the C function must not end up here.
+        } else if c_names::is_known_to_llvm(&f.name) || mir.extern_fns.iter().any(|e| e.name == f.name) {
+            // Calls of the C function must not end up here, and calls of this one are not calls of the C function.
             renamed = format!("{}.ks", f.name);
             (renamed.as_str(), Linkage::Private)
         } else {
@@ -557,7 +557,6 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) extern_fn_values: &'a [FunctionValue<'ctx>],
     pub(super) env_drop_fns: HashMap<usize, FunctionValue<'ctx>>,
     pub(super) printf: FunctionValue<'ctx>,
-    pub(super) snprintf: FunctionValue<'ctx>,
     pub(super) strlen: FunctionValue<'ctx>,
     pub(super) flush_before_trap: FunctionValue<'ctx>,
     pub(super) free: FunctionValue<'ctx>,

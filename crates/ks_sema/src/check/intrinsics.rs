@@ -73,7 +73,6 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__bit_or_bool"
             | "__bool_to_u8"
             | "__abort"
-            | "__fmt_f64_buf"
             | "__io_argc"
             | "__io_argv_at"
             | "__simd_match_u8x16"
@@ -611,16 +610,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 Ty::U8,
             ),
             "__abort" => (HirCallee::Builtin(Builtin::Abort), vec![(ParamConv::Let, Ty::Str)], Ty::Unit),
-            "__fmt_f64_buf" => (
-                HirCallee::Builtin(Builtin::FmtF64Buf),
-                vec![
-                    (ParamConv::Let, Ty::F64),
-                    (ParamConv::Let, Ty::I32),
-                    (ParamConv::Let, Ty::Usize),
-                    (ParamConv::Let, Ty::Usize),
-                ],
-                Ty::Usize,
-            ),
             "__io_argc" => (HirCallee::Builtin(Builtin::IoArgc), vec![], Ty::Usize),
             "__io_argv_at" => (
                 HirCallee::Builtin(Builtin::IoArgvAt),
@@ -880,7 +869,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     let (fid, true) = self
                         .mono
                         .instantiate_inherent_method(
-                            self.mod_id,
+                            PRELUDE_MOD,
                             &tk,
                             &base_ty,
                             targs,
