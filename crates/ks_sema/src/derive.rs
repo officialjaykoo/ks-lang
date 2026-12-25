@@ -1,4 +1,5 @@
 //! AST-level `@derive(...)` expansion for `Eq`, `Ord`, `Hash`, `Show`, `Debug`, and `Copyable`.
+//! `Copy` has no methods: `check/copies.rs` looks for it. It includes `Copyable`.
 //!
 //! Expanding derives at the AST level before semantic analysis ensures that generated
 //! `impl` blocks go through the exact same coherence, orphan-rule, trait-bound,
@@ -10,6 +11,7 @@ use std::collections::HashSet;
 
 use crate::check::{err, SemaError, OF_STD};
 
+/// What `@derive` writes an `impl` for, also for tuples.
 pub(crate) const SUPPORTED_DERIVES: &[&str] = &["Eq", "Ord", "Hash", "Show", "Debug", "Copyable"];
 
 /// Expands all `@derive(...)` attributes in a module into appended `ItemKind::Impl` items.
@@ -67,14 +69,20 @@ fn expand_derive(item: &Item, attr: &Attr, names: &HashSet<&str>, generated: &mu
         ));
     }
     for trait_name in &attr.args {
-        if !SUPPORTED_DERIVES.contains(&trait_name.as_str()) {
+        if !SUPPORTED_DERIVES.contains(&trait_name.as_str()) && trait_name != "Copy" {
             return Err(err(
                 format!(
-                    "unknown `@derive` trait `{trait_name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`)"
+                    "unknown `@derive` trait `{trait_name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`, `Copy`)"
                 ),
                 attr.span,
             ));
         }
+        let is_listed = |name: &str| item.attrs.iter().any(|a| a.name == "derive" && a.args.iter().any(|t| t == name));
+        let trait_name = match trait_name.as_str() {
+            "Copy" if is_listed("Copyable") => continue,
+            "Copy" => "Copyable",
+            name => name,
+        };
         match &item.kind {
             ItemKind::Type(tdef) => {
                 generated.push(with_std_names(derive_for_struct(tdef, trait_name, names, attr.span), names));

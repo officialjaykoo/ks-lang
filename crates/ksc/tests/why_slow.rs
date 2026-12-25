@@ -271,6 +271,7 @@ fn why_slow_ks_checks_and_json_output() {
     let exe_g1 = dir.join(if cfg!(windows) { "checks_g1.exe" } else { "checks_g1" });
 
     let src = "\
+@derive(Copy)
 type BigBuf {
     data: Array[i64, 16]
 }
@@ -853,6 +854,7 @@ fn std_has_no_access_that_is_not_proven_or_marked() {
 use std.collections.Deque
 use std.net.SocketAddr
 use std.thread.thread_scope
+@derive(Copy)
 @soa type P { x: f64, y: i64 }
 @derive(Copyable) type K { a: i64 }
 fn main() {

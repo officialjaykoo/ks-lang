@@ -180,6 +180,7 @@ fn main() { let _ = work(List[i64].new(), 3) }
     }
 
     const SOA: &str = r#"
+@derive(Copy)
 @soa
 type P { x: f64, y: f64 }
 fn keep(inout ps: List[P], i: usize, xs: Slice[f64]) -> f64 {

@@ -95,25 +95,46 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn check_can_move(&self, local_id: usize, span: Span) -> Result<(), SemaError> {
         if !self.is_owned_local(local_id) {
-            return Err(err(
+            let e = err(
                 format!(
                     "cannot move out of borrowed value `{}`; call `.copy()` or declare parameter as `move`",
                     self.locals[local_id].name
                 ),
                 span,
-            ));
+            );
+            return Err(self.or_derive_copy(e, &self.locals[local_id].ty));
         }
         Ok(())
     }
 
     fn moved_error(&self, local_id: usize, span: Span) -> SemaError {
         let name = &self.locals[local_id].name;
-        if !self.moved_by_loop.contains(&local_id) {
-            return err(format!("use of moved value `{name}`"), span);
+        let mut e = err(format!("use of moved value `{name}`"), span);
+        if self.moved_by_loop.contains(&local_id) {
+            e = err(format!("use of moved value `{name}`: an earlier iteration of the loop moved it"), span);
+            e.hint = Some(format!("move `{name}.copy()`, or give `{name}` a new value before the next iteration"));
         }
-        let mut e = err(format!("use of moved value `{name}`: an earlier iteration of the loop moved it"), span);
-        e.hint = Some(format!("move `{name}.copy()`, or give `{name}` a new value before the next iteration"));
+        // A written `move` takes a `Copy` value too.
+        if self.moved_unmarked.contains(&(local_id, Vec::new())) {
+            e = self.or_derive_copy(e, &self.locals[local_id].ty);
+        }
         e
+    }
+
+    /// `e` is about the field at `path`, which moved.
+    fn moved_field_error(&self, e: SemaError, root: usize, path: &[usize]) -> SemaError {
+        if !self.moved_unmarked.contains(&(root, path.to_vec())) {
+            return e;
+        }
+        let mut ty = &self.locals[root].ty;
+        for &i in path {
+            ty = match ty {
+                Ty::Struct(sid) => &self.mono.structs[*sid].fields[i].1,
+                Ty::Tuple(parts) => &parts[i],
+                _ => return e,
+            };
+        }
+        self.or_derive_copy(e, ty)
     }
 
     /// Checks a `break` or `continue`, and notes what is moved there.
@@ -243,20 +264,24 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if self.is_owned_local(root) {
                 self.check_no_drop_along_path(place, span)?;
                 self.check_capture_move(root, &path, span)?;
-                self.mark_field_moved(root, path);
+                self.mark_field_moved(root, path.clone());
+                if !explicit_move {
+                    self.moved_unmarked.insert((root, path));
+                }
                 return Ok(Some(HirExpr {
                     kind: HirExprKind::MoveField(place.clone()),
                     ty: ty.clone(),
                     span,
                 }));
             } else if explicit_move {
-                return Err(err(
+                let e = err(
                     format!(
                         "cannot move out of borrowed value `{}`; call `.copy()` or declare parameter as `move`",
                         self.locals[root].name
                     ),
                     span,
-                ));
+                );
+                return Err(self.or_derive_copy(e, ty));
             }
         }
         Ok(None)
@@ -273,6 +298,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if let HirPlaceKind::Local(id) = place.kind {
                 self.check_can_move(id, expr.span)?;
                 self.mark_moved(id);
+                self.moved_unmarked.insert((id, Vec::new()));
                 return Ok(HirExpr {
                     kind: HirExprKind::MoveLocal(id),
                     ty: expr.ty,
@@ -318,7 +344,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut e = err(format!("{what}: `{ty}` is not `Copy`"), span);
         e.code = "E0011";
         e.hint = Some(format!("use it in place, {copy}{take}"));
-        e
+        self.or_derive_copy(e, &place.ty)
     }
 
     pub(super) fn lookup_local(&self, name: &str) -> Option<usize> {
@@ -348,14 +374,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let mut paths: Vec<&Vec<usize>> = self.partial_moved[local_id].iter().collect();
             paths.sort();
             let mp = paths[0];
-            return Err(err(
+            let e = err(
                 format!(
                     "use of partially moved value `{}` (field `{}` was moved)",
                     self.locals[local_id].name,
                     self.format_field_path(local_id, mp)
                 ),
                 span,
-            ));
+            );
+            return Err(self.moved_field_error(e, local_id, mp));
         }
         Ok(())
     }
@@ -378,20 +405,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         paths.sort();
         for mp in paths {
             if path.starts_with(mp.as_slice()) {
-                return Err(err(
-                    format!("use of moved field `{}`", self.format_field_path(root, mp)),
-                    span,
-                ));
+                let e = err(format!("use of moved field `{}`", self.format_field_path(root, mp)), span);
+                return Err(self.moved_field_error(e, root, mp));
             }
             if mp.starts_with(path.as_slice()) {
-                return Err(err(
+                let e = err(
                     format!(
                         "use of partially moved value `{}` (field `{}` was moved)",
                         self.format_field_path(root, &path),
                         self.format_field_path(root, mp)
                     ),
                     span,
-                ));
+                );
+                return Err(self.moved_field_error(e, root, mp));
             }
         }
         Ok(())
@@ -407,11 +433,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     pub(super) fn mark_moved(&mut self, local_id: usize) {
         self.moved[local_id] = true;
+        self.moved_unmarked.remove(&(local_id, Vec::new()));
         self.partial_moved[local_id].clear();
     }
 
     pub(super) fn mark_field_moved(&mut self, local_id: usize, path: Vec<usize>) {
         self.partial_moved[local_id].retain(|p| !p.starts_with(path.as_slice()));
+        self.moved_unmarked.remove(&(local_id, path.clone()));
         self.partial_moved[local_id].insert(path);
     }
 

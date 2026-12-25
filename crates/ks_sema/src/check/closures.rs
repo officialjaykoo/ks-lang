@@ -183,13 +183,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ));
                         }
                         if !self.mono.ty_is_copy(&var_ty) {
-                            return Err(err(
+                            let e = err(
                                 format!(
                                     "cannot move non-Copy captured value `{}` out of enclosing closure; call `.copy()`",
                                     cap.name
                                 ),
                                 cap.span,
-                            ));
+                            );
+                            return Err(self.or_derive_copy(e, &var_ty));
                         }
                         CaptureKind::Move { copies: true }
                     }
@@ -229,12 +230,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 } else if self.mono.ty_is_copy(&var_ty) {
                     CaptureKind::LetCopy
                 } else {
-                    return Err(err(
+                    let e = err(
                         format!(
                             "cannot capture non-Copy value `{name}` from enclosing closure; call `.copy()` or pass it as a parameter"
                         ),
                         span,
-                    ));
+                    );
+                    return Err(self.or_derive_copy(e, &var_ty));
                 };
                 seen_caps.insert(name.clone());
                 cap_specs.push((name, CapSource::Parent(parent_cb), var_ty, kind, span));
@@ -546,6 +548,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             partial_moved: Vec::new(),
             loops: Vec::new(),
             moved_by_loop: HashSet::new(),
+            moved_unmarked: Default::default(),
             starts_once: false,
             freezes_captures: false,
             may_move_captures: starts_once,

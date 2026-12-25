@@ -66,3 +66,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0060](E0060.md) | Thread blocked in a function that waits |
 | [E0061](E0061.md) | Type that contains itself |
 | [E0062](E0062.md) | `break` or `continue` outside of a loop |
+| [E0063](E0063.md) | Type that cannot be `Copy` |

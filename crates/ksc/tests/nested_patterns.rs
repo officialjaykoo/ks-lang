@@ -19,7 +19,8 @@ fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
     (out.status.success(), text.replace("\r\n", "\n"))
 }
 
-const HEAD: &str = r#"type P { x: i64, y: i64 }
+const HEAD: &str = r#"@derive(Copy)
+type P { x: i64, y: i64 }
 extern "C" fn putchar(c: i32) -> i32
 fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
 type D { n: i64 }

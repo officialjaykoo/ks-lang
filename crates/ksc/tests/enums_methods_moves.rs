@@ -95,6 +95,7 @@ fn ksc_test_runs_enum_match_impl_and_move_copy() {
     std::fs::write(
         &ks_file,
         "\
+@derive(Copy)
 type Point { x: i64, y: i64 }
 
 impl Point {

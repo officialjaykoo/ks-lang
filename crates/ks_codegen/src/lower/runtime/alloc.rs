@@ -742,10 +742,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Builtin::MemAlignOf(ty) => {
                 Ok(Some(i64_t.const_int(self.ty_align(ty), false).into()))
             }
-            Builtin::TyIsCopy(ty) => Ok(Some(
+            Builtin::TyIsCopy(ty, may) => Ok(Some(
                 self.ctx
                     .bool_type()
-                    .const_int(u64::from(!self.mir.ty_needs_drop(ty)), false)
+                    .const_int(u64::from(*may && !self.mir.ty_needs_drop(ty)), false)
                     .into(),
             )),
             Builtin::IsZeroBits(ty) => {

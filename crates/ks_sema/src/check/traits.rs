@@ -412,7 +412,7 @@ impl<'a> MonoContext<'a> {
     }
 
     /// A view that may write, or a lent element: a second one of the same place is no copy.
-    fn is_exclusive(&self, ty: &Ty) -> bool {
+    pub(super) fn is_exclusive(&self, ty: &Ty) -> bool {
         match ty {
             Ty::SliceMut(_) | Ty::CapturePtr { .. } | Ty::Closure(_) => true,
             Ty::Struct(id) => {
@@ -499,10 +499,6 @@ impl<'a> MonoContext<'a> {
             }
             _ => false,
         }
-    }
-
-    pub(super) fn ty_is_copy(&self, ty: &Ty) -> bool {
-        !self.ty_needs_drop(ty)
     }
 
     /// If `ty` is prelude `List[T]`, returns `Some(T)`.
@@ -810,6 +806,9 @@ impl<'a> MonoContext<'a> {
                         span,
                     );
                     e.hint = built_in_hint(self.trait_lang(&trait_key));
+                    if matches!(self.trait_lang(&trait_key), Some(LangItem::Copy | LangItem::Copyable)) {
+                        self.lacks_copy.replace(Some((span, cty.clone())));
+                    }
                     return Err(e);
                 }
             }
@@ -1166,17 +1165,17 @@ fn of_one_side(from_mod: usize, mut traits: Vec<(usize, String)>) -> Vec<(usize,
     traits
 }
 
-/// `unsafe impl` where a plain `impl` is meant.
 /// What to do about a type without a trait that only the compiler gives.
 fn built_in_hint(item: Option<LangItem>) -> Option<String> {
     let text = match item? {
-        LangItem::Copy => "a type is `Copy` if nothing in it needs a `drop` and it is not a view that writes; pass a `Copy` value, or let the function take it by `move`",
+        LangItem::Copy => "a `type` or `enum` is `Copy` with `@derive(Copy)`, if all its parts are; pass a `Copy` value, or let the function take it by `move`",
         LangItem::SimdElem => "only `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` and `f64` are `SimdElem`",
         _ => return None,
     };
     Some(text.into())
 }
 
+/// `unsafe impl` where a plain `impl` is meant.
 pub(super) fn misplaced_unsafe_impl(imp: &ImplDef) -> SemaError {
     let mut e = err("`unsafe impl` is only for `Sendable` and `Sync`", imp.span);
     e.code = "E0016";

@@ -40,6 +40,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__mem_size_of"
             | "__mem_align_of"
             | "__ty_is_copy"
+            | "__copies_bits"
             | "__is_zero_bits"
             | "__ty_is_interior"
             | "__ty_sort_kind"
@@ -431,9 +432,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let t = one_ty(self)?;
                 (HirCallee::Builtin(Builtin::MemAlignOf(t)), vec![], Ty::Usize)
             }
+            // Values of `T` need no `drop`.
             "__ty_is_copy" => {
                 let t = one_ty(self)?;
-                (HirCallee::Builtin(Builtin::TyIsCopy(t)), vec![], Ty::Bool)
+                (HirCallee::Builtin(Builtin::TyIsCopy(t, true)), vec![], Ty::Bool)
+            }
+            // `.copy()` of a `T` does no more than copy it.
+            "__copies_bits" => {
+                let t = one_ty(self)?;
+                let may = self.mono.copies_bits(&t);
+                (HirCallee::Builtin(Builtin::TyIsCopy(t, may)), vec![], Ty::Bool)
             }
             "__is_zero_bits" => {
                 let t = one_ty(self)?;

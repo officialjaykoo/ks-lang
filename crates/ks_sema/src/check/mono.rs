@@ -222,6 +222,11 @@ pub(super) struct MonoContext<'a> {
     /// The associated types of stand-ins that a bound like `I.Item = i64` fixes.
     pub(super) stand_in_assoc: HashMap<(Ty, String), Ty>,
     pub(super) bound_calls: super::bound_calls::BoundCalls,
+    /// What the types of the program say about copies.
+    pub(super) declared_copies: HashMap<(usize, String), super::copies::Declared>,
+    /// The type and the place of the last error about a type that is not `Copy` or `Copyable`. Only `record`
+    /// knows the module of the place.
+    pub(super) lacks_copy: std::cell::RefCell<Option<(Span, Ty)>>,
 }
 
 impl<'a> MonoContext<'a> {
@@ -375,6 +380,8 @@ impl<'a> MonoContext<'a> {
             stand_ins: HashSet::new(),
             stand_in_assoc: HashMap::new(),
             bound_calls: Default::default(),
+            declared_copies: HashMap::new(),
+            lacks_copy: Default::default(),
         }
     }
 

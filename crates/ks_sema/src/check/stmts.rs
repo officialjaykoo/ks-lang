@@ -1164,7 +1164,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     bindings[0].clone(),
                     elem_ty.clone(),
                     false,
-                    true,
+                    !self.mono.owns_nothing(&elem_ty),
                     false,
                 );
                 self.borrowed[elem_local] = true;
@@ -1189,9 +1189,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.scopes.pop();
                 let mut loop_stmts = Vec::with_capacity(hb.stmts.len() + 2);
                 loop_stmts.push(hold);
-                loop_stmts.push(HirStmt::BindBorrow {
-                    local_id: elem_local,
-                    place: elem_place,
+                loop_stmts.push(if self.locals[elem_local].is_param_ptr {
+                    HirStmt::BindBorrow { local_id: elem_local, place: elem_place }
+                } else {
+                    // Read once: what is known about it stays true.
+                    let (ty, span) = (elem_place.ty.clone(), elem_place.span);
+                    let value = HirExpr { kind: HirExprKind::Place(elem_place), ty, span };
+                    HirStmt::Let { local_id: elem_local, value }
                 });
                 loop_stmts.extend(hb.stmts);
                 out.push(HirStmt::For {
@@ -1288,7 +1292,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             });
 
             let idx_local = self.add_local("__for_idx".into(), Ty::Usize, false, false);
-            let is_copy = self.mono.ty_is_copy(&elem_ty);
+            // Lent or not, a value that owns nothing is read once.
+            let is_copy = self.mono.owns_nothing(&elem_ty);
             self.scopes.push(HashMap::new());
             let mut loop_stmts = Vec::new();
             let elem_local = self.add_local_with_drop(
@@ -1302,9 +1307,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 !is_copy,
                 false,
             );
-            if !is_copy {
-                self.borrowed[elem_local] = true;
-            }
+            self.borrowed[elem_local] = !self.mono.ty_is_copy(&elem_ty);
 
             let ptr_place = HirExpr {
                 kind: HirExprKind::Place(HirPlace {
@@ -1376,7 +1379,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     if bname == "_" {
                         continue;
                     }
-                    let ety_copy = self.mono.ty_is_copy(ety);
+                    let ety_copy = self.mono.owns_nothing(ety);
                     let blid = self.add_local_with_drop(
                         bname.clone(),
                         ety.clone(),
@@ -1384,9 +1387,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         !ety_copy,
                         false,
                     );
-                    if !ety_copy {
-                        self.borrowed[blid] = true;
-                    }
+                    self.borrowed[blid] = !self.mono.ty_is_copy(ety);
                     let place = HirPlace {
                         kind: HirPlaceKind::TupleIndex {
                             base: Box::new(HirPlace {
@@ -1509,7 +1510,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ));
             }
             for (idx, (bname, ety)) in bindings.iter().zip(elem_tys.iter()).enumerate() {
-                let ety_copy = self.mono.ty_is_copy(ety);
+                let ety_copy = self.mono.owns_nothing(ety);
                 if bname == "_" && ety_copy {
                     continue;
                 }

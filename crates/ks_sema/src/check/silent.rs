@@ -207,7 +207,7 @@ impl FnChecker<'_, '_> {
         let ExprKind::Ident(name) = &root.kind else { return None };
         let id = self.find_local(name)?;
         let is_plain = matches!(self.locals[id].ty, Ty::Struct(_) | Ty::Tuple(_)) || self.locals[id].ty.is_int() || self.locals[id].ty.is_float() || self.locals[id].ty == Ty::Bool;
-        if self.read[id].get() || !is_plain || !self.mono.ty_is_copy(&self.locals[id].ty) {
+        if self.read[id].get() || !is_plain || !self.mono.owns_nothing(&self.locals[id].ty) {
             return None;
         }
         let mut used = Vec::new();

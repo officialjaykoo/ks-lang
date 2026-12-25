@@ -593,6 +593,7 @@ use std.collections.Deque
 fn q() -> Deque[String] { Deque[String].new() }
 fn main() { let s = q()[0] }
 === soa_get2 | 4,1,true
+@derive(Copy)
 @soa type P { a: i64, b: i64 }
 fn main() {
     var ps = List[P].new()
@@ -904,6 +905,7 @@ fn soa_lists_have_iterators() {
     check_cases(
         r##"
 === soa_iter_map | 6,(1, 4),4,5,3.1.,1,true,4,3,0
+@derive(Copy)
 @soa type P { a: i64, b: i64 }
 fn total(ps: List[P]) -> i64 { ps.iter().map(fn(p: P) => p.b).sum() }
 fn main() {
@@ -925,6 +927,7 @@ fn main() {
     io.println(f"{alloc_count() - n}")
 }
 === soa_iter_stale | E0041
+@derive(Copy)
 @soa type P { a: i64, b: i64 }
 fn main() {
     var ps = List[P].new()
@@ -933,6 +936,7 @@ fn main() {
     let n = it.count()
 }
 === soa_iter_moved | E0041
+@derive(Copy)
 @soa type P { a: i64, b: i64 }
 fn main() {
     let ps = List[P].new()
@@ -941,6 +945,7 @@ fn main() {
     let n = it.count()
 }
 === soa_iter_temp | 3
+@derive(Copy)
 @soa type P { a: i64, b: i64 }
 fn mk() -> List[P] {
     var ps = List[P].new()
@@ -949,6 +954,7 @@ fn mk() -> List[P] {
 }
 fn main() { BlockingIo.new().println(f"{mk().iter().map(fn(p) => p.a).sum()}") }
 === soa_iter_temp_stale | E0041
+@derive(Copy)
 @soa type P { a: i64, b: i64 }
 fn mk() -> List[P] { List[P].new() }
 fn main() {
@@ -956,6 +962,7 @@ fn main() {
     let n = it.count()
 }
 === soa_iter_str | E0041
+@derive(Copy)
 @soa type P { a: Str, b: i64 }
 fn main() {
     let io = BlockingIo.new()
@@ -966,6 +973,7 @@ fn main() {
     match o { Some(p) => io.println(p.a), None => {} }
 }
 === soa_iter_capture | 7
+@derive(Copy)
 @soa type P { a: i64, b: i64 }
 type W { ps: List[P] }
 fn main() {

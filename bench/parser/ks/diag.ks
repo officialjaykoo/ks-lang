@@ -3,7 +3,7 @@
 use lexer.Span
 
 // How safe a suggested fix is to apply automatically.
-@derive(Eq, Show)
+@derive(Eq, Show, Copy)
 pub enum Applicability {
     // Safe to apply automatically without changing user intent.
     MachineApplicable,

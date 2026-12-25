@@ -23,6 +23,7 @@ pub type JsonError {
     pub code: i64,
 }
 
+@derive(Copy)
 pub type JsonNode {
     tag: u8,
     a: u64,
@@ -51,6 +52,7 @@ fn frame_array() -> u8 { 0u8 }
 fn frame_object() -> u8 { 1u8 }
 fn max_depth() -> usize { 512usize }
 
+@derive(Copy)
 type ContainerFrame {
     kind: u8,
     node_idx: usize,

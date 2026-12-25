@@ -2,9 +2,9 @@
 
 Each session overwrites "Current state", "Stage plan", "Open questions for J", and "Known issues", replaces the single latest session entry below, and adds the full entry to the top of the current stage's history file (see `docs/HISTORY.md`, currently `docs/history/stage4.md`). `HANDOFF.md` must not grow over time.
 
-## Current state (2026-12-26, language freeze parts 1 and 1b done)
+## Current state (2026-12-26, language freeze parts 1, 1b and `Copy` done)
 
-- **Language freeze, parts 1 and 1b — DONE (2026-12-26):** what could not change later without breaking programs is settled (SPEC §2, §3, §10): moves in loops, types that contain themselves (E0061), names of the program before those of std, one declaration for a name, reserved words, no names for arguments, the bounds decide in generic bodies, an `impl` is for every type argument, nothing declared is passed over, the place of a `{`, `pub` fields, an arm for other kinds of the errors of std, the shortest text of floats, escapes of `Debug`. Tests: `settled_rules.rs`. The full suite has not run since; it runs at the end of the freeze.
+- **Language freeze, parts 1 and 1b — DONE (2026-12-26):** what could not change later without breaking programs is settled (SPEC §2, §3, §10): moves in loops, types that contain themselves (E0061), names of the program before those of std, one declaration for a name, reserved words, no names for arguments, the bounds decide in generic bodies, an `impl` is for every type argument, nothing declared is passed over, the place of a `{`, `pub` fields, an arm for other kinds of the errors of std, the shortest text of floats, escapes of `Debug`. A type of a program is `Copy` only with `@derive(Copy)` (SPEC §4, E0063); the text of a derived `Debug` may change, and no program may rely on overflow outside of `wrapping_*`. Tests: `settled_rules.rs`. The full suite has not run since; it runs at the end of the freeze.
 - **Stage 3 — CLOSED at `183c44b` (`bench/results/results.csv`, `75ca61e`):** Verdict 1t (Balanced power): all-17 geomean **1.22×**, general **1.03×**, edge **1.55×**; edge below 1.1×: `mandelbrot`, `aliasing-kernel`; floor miss: `nbody` only (**0.890×**); 6t geomean **1.16×**. Laptop power switched to Best performance on 2026-12-20; compare only same-run ratios across that change.
 - **Stage 4.0 — DONE (`bb1394d`):** `@cold`/`cold_path()`, `--time-report`, `-g`/`-g1`, `--why-slow`/`--why-slow-json`, `--error-format=json`/`E0039`/`ksc fix`/`ksc check`/VS Code ext, partial field moves, `@reference`/`@reference_case`, `Simd[T, N]`/`Mask[T, N]` + `nbody-simd` edge bench (`1.211×` Rust-safe, `1.149×` Rust-best), `@multiversion(avx2, avx512)` + `--target-cpu`.
 - **Pre-4.1 Priorities 1–3 — DONE (2026-12-21):** Per-feature review (`pre-mir-baseline`), full `ks_mir` CFG IR as sole codegen path, and 5-crate architectural refactor (`ks_codegen`, `ks_mir`, `ks_sema`, `ksc`).
@@ -32,10 +32,7 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
 
 ## Open questions for J
 
-These can break programs if they change after the freeze:
-1. A type with only `Copy` fields is `Copy` by itself, so a new field of type `String` breaks the users of a type. *Proposal:* only with `@derive(Copy)`, and an error at the first use after a move that says so.
-2. Integer overflow wraps without a word in a normal build. *Proposal:* keep it, and say in SPEC that a program must not depend on it outside `wrapping_*`.
-3. The text of a derived `Debug` is not written down in SPEC. *Proposal:* say that it can change.
+None.
 
 ## Known issues
 
@@ -50,7 +47,7 @@ These can break programs if they change after the freeze:
 
 ## Session log
 
-### 2026-12-26: Language freeze, part 1b
-- The open questions of part 1 are settled as errors, and more declarations that were passed over were found, above all `impl Q for List[i64]`, which was there for every `List`. New error E0062. Machine code of the benchmarks is the same. Full log in `docs/history/stage4.md`.
+### 2026-12-26: `Copy` only with `@derive(Copy)`
+- Whether a type may be copied is what its author says, and whether it is read as one value is what the compiler sees: a type that owns nothing gives the same machine code with and without the derive. New error E0063. Full log in `docs/history/stage4.md`.
 
 Older session entries are archived by stage in `docs/history/` (indexed in `docs/HISTORY.md`).

@@ -858,7 +858,8 @@ pub enum Builtin {
     MemZero(Ty),
     MemSizeOf(Ty),
     MemAlignOf(Ty),
-    TyIsCopy(Ty),
+    /// False if the `bool` is, or if a value of the type has to be dropped.
+    TyIsCopy(Ty, bool),
     /// Whether all bits of a value are 0, but for padding. False if its type does not tell.
     IsZeroBits(Ty),
     /// A shared value of the type may change: it has a `Mutex`, an atomic or the like in it.
@@ -1001,7 +1002,7 @@ impl Builtin {
             Builtin::PtrCast(from, to) => vec![from, to],
             Builtin::MemAlloc(ty) | Builtin::MemRealloc(ty) | Builtin::MemDealloc(ty) | Builtin::MemRead(ty) | Builtin::MemWrite(ty)
             | Builtin::MemDropInPlace(ty) | Builtin::MemForget(ty) | Builtin::MemCopyNonoverlapping(ty) | Builtin::MemCopy(ty)
-            | Builtin::MemZero(ty) | Builtin::MemSizeOf(ty) | Builtin::MemAlignOf(ty) | Builtin::TyIsCopy(ty)
+            | Builtin::MemZero(ty) | Builtin::MemSizeOf(ty) | Builtin::MemAlignOf(ty) | Builtin::TyIsCopy(ty, _)
             | Builtin::IsZeroBits(ty) | Builtin::TyIsInterior(ty) | Builtin::TySortKind(ty) | Builtin::SortKeyEncode(ty)
             | Builtin::PtrAlloc(ty) | Builtin::PtrPrefetch(ty) | Builtin::PtrAllocZeroed(ty) | Builtin::PtrRealloc(ty)
             | Builtin::PtrDealloc(ty) | Builtin::PtrReadAt(ty) | Builtin::PtrWriteAt(ty) | Builtin::PtrDropInPlace(ty)

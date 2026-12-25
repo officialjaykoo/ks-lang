@@ -417,6 +417,7 @@ fn large_values_are_reduced() {
     check_cases(
         r##"
 === vectors | 80000 80000
+@derive(Copy)
 type W { a: Simd[f64, 4], b: Simd[f64, 4], c: Simd[f64, 4] }
 fn add(x: W, y: W) -> W { W(a: x.a + y.a, b: x.b + y.b, c: x.c + y.c) }
 fn main() {
@@ -428,6 +429,7 @@ fn main() {
 }
 === aligned to 128 | 20000 199990000
 @align(128)
+@derive(Copy)
 type W { a: i64, b: i64 }
 fn add(x: W, y: W) -> W { W(a: x.a + y.a, b: x.b + y.b) }
 fn main() {

@@ -498,6 +498,7 @@ fn with(s: ThreadScope, f: fn(ThreadScope)) { f(s) }
 #[test]
 fn returned_and_stored_views() {
     const HELPERS: &str = r#"
+@derive(Copy)
 type P { name: Str, n: i64 }
 type W { xs: List[i64] }
 impl W {

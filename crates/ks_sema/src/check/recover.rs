@@ -76,7 +76,13 @@ pub(super) fn keep_first_of_each_mistake(errors: &mut Vec<ModuleError>, written:
 
 impl MonoContext<'_> {
     /// Adds an error of module `mod_id`, unless it is about an item that is wrong itself.
-    pub(super) fn record(&mut self, mod_id: usize, e: SemaError) {
+    pub(super) fn record(&mut self, mod_id: usize, mut e: SemaError) {
+        if let Some((span, ty)) = self.lacks_copy.take()
+            && span == e.span
+            && matches!(e.code, "E0015" | "E0037")
+        {
+            e = self.or_derive_copy(mod_id, e, &ty);
+        }
         let follows = has_word(&e.message, &self.broken_names);
         let is_retry = self.hide_borrowed_moves && e.message.contains("cannot move out of borrowed value");
         self.failed = true;

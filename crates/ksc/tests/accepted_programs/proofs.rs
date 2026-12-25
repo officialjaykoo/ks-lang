@@ -885,6 +885,7 @@ fn an_index_of_nothing_is_checked() {
         r##"
 === soa read | trap
 @soa
+@derive(Copy)
 type P { u: (), v: i64 }
 fn main() {
     var xs = List[P].new()
@@ -905,6 +906,7 @@ fn main() {
 }
 === soa of nothing read | trap
 @soa
+@derive(Copy)
 type U { u: (), w: () }
 fn main() {
     var xs = List[U].new()
@@ -924,6 +926,7 @@ fn main() {
     BlockingIo.new().println("went on")
 }
 === struct of nothing | trap
+@derive(Copy)
 type U { u: (), w: () }
 fn main() {
     var xs = List[U].new()
@@ -964,6 +967,7 @@ fn main() {
 }
 === in bounds | 5 1
 @soa
+@derive(Copy)
 type P { u: (), v: i64 }
 fn main() {
     var xs = List[P].new()

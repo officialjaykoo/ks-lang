@@ -1,7 +1,7 @@
 //! Rules that cannot change later without breaking programs (SPEC §2): moves in loops, types without a size,
 //! names of a program before names of std, `use` lines, reserved words, the place of a `{`, `pub` fields,
 //! `match` on errors of std, the text of floats and of `Debug`, names of arguments, methods of a bound,
-//! declarations that nothing could reach, and `break` outside of a loop.
+//! declarations that nothing could reach, `break` outside of a loop, and `@derive(Copy)`.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -1150,4 +1150,198 @@ fn main() { let io = BlockingIo.new()
  break }
  io.print("c;") }
 "##);
+}
+
+#[test]
+fn a_type_is_copy_only_with_the_derive() {
+    check_cases(r##"
+=== reuse_after_move | E0011 & add `@derive(Copy)` to `P`
+type P { x: i64 }
+fn main() { let a = P(x: 1)
+ let b = a
+ BlockingIo.new().println(f"{a.x} {b.x}") }
+=== derived | 1 1
+@derive(Copy)
+type P { x: i64 }
+fn main() { let a = P(x: 1)
+ let b = a
+ let c = a.copy()
+ let _ = c.x
+ BlockingIo.new().println(f"{a.x} {b.x}") }
+=== with_string | E0063 & the field `s`
+@derive(Copy)
+type P { x: i64, s: String }
+fn main() {}
+=== nested_underived | E0063 & add `@derive(Copy)` to `Q`
+type Q { x: i64 }
+@derive(Copy)
+type P { q: Q }
+fn main() {}
+=== enum_variant | E0063 & the variant `A`
+@derive(Copy)
+enum E { A(List[i64]), B }
+fn main() {}
+=== drop | E0063 & implements `Drop`
+@derive(Copy)
+type P { x: i64 }
+impl Drop for P { fn drop(inout self) {} }
+fn main() {}
+=== own_copyable_too | E0017
+@derive(Copy)
+type P { x: i64 }
+impl Copyable for P { fn copy(self) -> P { P(x: self.x + 1) } }
+fn main() {}
+=== both_derives | 1
+@derive(Copyable, Copy, Eq)
+type P { x: i64 }
+fn main() { let a = P(x: 1)
+ let b = a
+ assert(a == b)
+ BlockingIo.new().println(f"{a.x}") }
+=== generic | 1 1 hi
+@derive(Copy)
+type B[T] { v: T }
+fn main() { let a = B(v: 1)
+ let b = a
+ let s = B(v: "hi".to_string())
+ let t = s.copy()
+ let u = s
+ let _ = u.v.as_str()
+ BlockingIo.new().println(f"{a.v} {b.v} {t.v}") }
+=== generic_not_copy | E0011
+@derive(Copy)
+type B[T] { v: T }
+fn main() { let s = B(v: "hi".to_string())
+ let u = s
+ BlockingIo.new().println(f"{s.v} {u.v}") }
+=== generic_list | E0063
+@derive(Copy)
+type B[T] { v: List[T] }
+fn main() {}
+=== generic_bounded_nested | E0063 & `Q`
+trait Tr { fn go(self) }
+type Q[T: Tr] { v: T }
+@derive(Copy)
+type B[T: Tr] { v: Q[T] }
+fn main() {}
+=== comptime_param | 4
+@derive(Copy)
+type B[comptime N: usize] { v: Array[i64, N] }
+fn main() { let a = B[2](v: [4, 5])
+ let b = a
+ let _ = b.v[1]
+ BlockingIo.new().println(f"{a.v[0]}") }
+=== bound_Copy | E0015 & add `@derive(Copy)` to `P`
+type P { x: i64 }
+fn id[T: Copy](x: T) -> T { x }
+fn main() { let _ = id(P(x: 1)).x }
+=== option_of_plain | E0011
+type P { x: i64 }
+fn main() { let a = Some(P(x: 1))
+ let b = a
+ let _ = b.is_some()
+ let _ = a.is_some() }
+=== tuple_of_plain | E0011
+type P { x: i64 }
+fn main() { let a = (P(x: 1), 2)
+ let b = a
+ BlockingIo.new().println(f"{a.1} {b.1}") }
+=== match_plain_stays | 3 3
+type P { x: i64 }
+enum E { A(P), B }
+fn main() { let e = E.A(P(x: 3))
+ let io = BlockingIo.new()
+ let n = match e { E.A(p) => p.x, E.B => 0 }
+ let m = match e { E.A(p) => p.x, E.B => 0 }
+ io.println(f"{n} {m}") }
+=== match_moves_out | E0011
+type P { x: i64 }
+enum E { A(P), B }
+fn main() { let e = E.A(P(x: 3))
+ let p = match e { E.A(p) => p, E.B => P(x: 0) }
+ let q = match e { E.A(p) => p, E.B => P(x: 0) }
+ BlockingIo.new().println(f"{p.x} {q.x}") }
+=== match_temp_moves | 3
+type P { x: i64 }
+enum E { A(P), B }
+fn mk() -> E { E.A(P(x: 3)) }
+fn main() { let p = match mk() { E.A(p) => p, E.B => P(x: 0) }
+ BlockingIo.new().println(f"{p.x}") }
+=== lent_loop_elem | E0011
+type P { x: i64 }
+fn main() { let xs = [P(x: 1), P(x: 2)]
+ var ys = List[P].new()
+ for p in xs[..] { ys.push(move p) }
+ for p in xs[..] { ys.push(move p) } }
+=== list_iter_elem_keep | E0011
+type P { x: i64 }
+fn main() { var xs = List[P].new()
+ xs.push(P(x: 1))
+ var ys = List[P].new()
+ for p in xs.iter() { ys.push(move p) } }
+=== list_iter_sum | 3
+type P { x: i64 }
+fn main() { var xs = List[P].new()
+ xs.push(P(x: 1))
+ xs.push(P(x: 2))
+ var n = 0
+ for p in xs.iter() { n += p.x }
+ BlockingIo.new().println(f"{n}") }
+=== hand_written_copy_runs | 11 11
+type P { x: i64 }
+impl Copyable for P { fn copy(self) -> P { P(x: self.x + 10) } }
+fn main() { var xs = List[P].new()
+ xs.push(P(x: 1))
+ let ys = xs.copy()
+ var zs = List[P].new()
+ zs.extend_from_slice(xs[..])
+ BlockingIo.new().println(f"{ys[checked 0].x} {zs[checked 0].x}") }
+=== capture | E0011
+type P { x: i64 }
+fn main() { let p = P(x: 1)
+ let f = fn[move p]() => p.x
+ let _ = f()
+ BlockingIo.new().println(f"{p.x}") }
+=== unit_enum | E0011 & add `@derive(Copy)` to `C`
+enum C { R, G }
+fn main() { let a = C.R
+ let b = a
+ let n = match a { C.R => 1, C.G => 2 }
+ let m = match b { C.R => 1, C.G => 2 }
+ BlockingIo.new().println(f"{n}{m}") }
+=== deque | E0011
+use std.collections.Deque
+type P { x: i64 }
+fn main() { var q = Deque[P].new()
+ q.push_back(P(x: 1))
+ let a = q[checked 0]
+ BlockingIo.new().println(f"{a.x}") }
+=== swap_via_temp | 2 1
+type P { x: i64 }
+fn main() { var a = P(x: 1)
+ var b = P(x: 2)
+ let t = a
+ a = b
+ b = t
+ BlockingIo.new().println(f"{a.x} {b.x}") }
+=== other_module | E0011
+use m
+fn main() { let a = m.mk()
+ let b = a
+ BlockingIo.new().println(f"{a.x} {b.x}") }
+--- m.ks
+pub type P { pub x: i64 }
+pub fn mk() -> P { P(x: 1) }
+=== atomic_copy | E0011
+use std.sync.AtomicI64
+fn main() { let a = AtomicI64.new(1)
+ let b = a
+ let _ = a.load()
+ let _ = b.load() }
+"##);
+    fixes(
+        "derive_copy",
+        "@derive(Eq)\ntype Q { a: i64 }\n@derive(Eq)\ntype P { q: Q, b: i64 }\nfn main() {\n    let p = P(q: Q(a: 1), b: 2)\n    let r = p\n    assert(p.b == r.b)\n}\n",
+        "@derive(Eq, Copy)\ntype Q { a: i64 }\n@derive(Eq, Copy)\ntype P { q: Q, b: i64 }\nfn main() {\n    let p = P(q: Q(a: 1), b: 2)\n    let r = p\n    assert(p.b == r.b)\n}\n",
+    );
 }

@@ -2,6 +2,13 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-26: `Copy` only with `@derive(Copy)`
+- **The rule (decided by J):** a `type` or `enum` of a program is `Copy` only with `@derive(Copy)`, which includes `Copyable`. A part that is not `Copy`, or a `Drop`, is an error at the declaration (E0063). A generic type is `Copy` if its arguments are. Numbers, tuples, arrays, `Simd`, closures and the types of std are as before. So a new field of type `String` breaks the declaration of a type and not its users.
+- **Two questions instead of one:** `ty_is_copy` was `!ty_needs_drop`, and also chose how values are read. Now `ty_is_copy` (`check/copies.rs`) says what a program may do, and `owns_nothing` how it is done. The IR of all 36 programs of `bench` and `examples` is the same. In between, `aliasing-kernel` had lost the proof for an index, as a loop over a type without the derive lent its elements instead of reading them; loops read whatever owns nothing by value now.
+- **Errors:** a use after a move names `@derive(Copy)`, and `ksc fix` adds it to the type and to the types in it, if all of them are in the same file and none has an `impl Copyable`. It converted `bench` and `examples` by itself.
+- **Converted:** 2 types in `bench/aliasing-kernel`, 1 in `nbody`, 3 files of the KS parser, `examples/json`, and about 30 programs in the tests. Of 6545 programs and pieces of programs in the repository 32 give another result; all of these were looked at.
+- SPEC says too that the text of a derived `Debug` may change, and that a program must not rely on overflow outside of `wrapping_*`.
+
 ## 2026-12-26: Language freeze, part 1b — the open questions of part 1
 - **Names of arguments:** `P.mk(b: 1, a: 5)` passed `a = 1`. A name in a call of a function or method, also of std, is an error (E0009, `check/arg_names.rs`): only fields have names, as functions never took them. `ksc fix` removes names that are right. The values of a variant have all a name or none, and a field given twice is an error.
 - **Generic bodies:** with `T: Q`, `t.go()` is the `go` of `Q`, not one of the type, of a field or of another trait. The check with stand-ins notes the trait of each call; only if a copy called something else is the program checked a second time with these traits (`check/bound_calls.rs`). Two bounds with the same method are ambiguous (E0006).

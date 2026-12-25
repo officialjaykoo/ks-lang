@@ -565,6 +565,7 @@ fn std_sort_unstable_and_stable_correctness_and_stability() {
     let out = run_ks(
         "std_sort_suite",
         r#"
+@derive(Copy)
 type Pair {
     key: i64,
     orig: i64,
@@ -714,6 +715,7 @@ fn main() {
 #[test]
 fn std_sort_randomized_hardening_all_sizes_and_patterns() {
     let src = r#"
+@derive(Copy)
 type Item {
     key: i64,
     orig: i64,
@@ -875,11 +877,13 @@ fn main() {
 #[test]
 fn std_sort_type_dispatch_floats_and_sort_by_key() {
     let src = r#"
+@derive(Copy)
 type Rec {
     k: u64,
     orig: usize,
 }
 
+@derive(Copy)
 type WideRec {
     k: u64,
     orig: usize,

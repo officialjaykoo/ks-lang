@@ -42,6 +42,7 @@ fn first_item[I: Iter](inout it: I) -> Option[I.Item] {
     it.next()
 }
 
+@derive(Copy)
 type Meter { v: i64 }
 
 impl Metric for Meter {

@@ -433,15 +433,10 @@ fn rc_and_arc_over_aligned_type_has_aligned_value_offset() {
         r#"
 use std.rc.Rc
 use std.sync.Arc
+@derive(Copy)
 @align(32)
 type Simd8 {
     lanes: Array[f64, 4],
-}
-
-impl Copyable for Simd8 {
-    fn copy(self) -> Simd8 {
-        Simd8(lanes: self.lanes)
-    }
 }
 
 fn main() {

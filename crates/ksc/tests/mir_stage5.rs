@@ -10,6 +10,7 @@ fn ksc_test_with_mir_executes_simd_soa_vector_for_par_for_multiversion_and_bound
     std::fs::write(
         &src_path,
         r#"
+@derive(Copy)
 @soa
 type Point2 {
     x: f64,

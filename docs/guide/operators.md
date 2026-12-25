@@ -5,6 +5,7 @@ Operators for your own types; bitwise operators and precedence.
 Implement the trait of the operator: `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Index`. `Eq` also gives `!=`, and `Ord` with its `lt` gives all four comparisons. `a += b` is `a = a + b`, for every such operator.
 
 ```ks
+@derive(Copy)
 type Meter { v: i64 }
 
 impl Add for Meter {

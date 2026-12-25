@@ -457,6 +457,7 @@ fn main() {
 #[test]
 fn multiversion_dispatcher_abi_shapes() {
     let src = r#"
+@derive(Copy)
 type Big4 {
     a: f64,
     b: f64,

@@ -2,7 +2,9 @@
 
 Equality, order, hash, copy and formatting for your types.
 
-`@derive` can write `Eq`, `Ord`, `Hash`, `Show`, `Debug` and `Copyable`. Type parameters get the bounds they need.
+`@derive` can write `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable` and `Copy`. Type parameters get the bounds they need.
+
+Without `Copy`, `let b = a` moves `a`, also for a type of plain numbers. `@derive(Copy)` lets it copy; all fields have to be `Copy` (E0063). It includes `Copyable`, which gives `a.copy()` to a type that owns something. The text of `Debug` can change in a later version: do not parse it.
 
 ```ks
 @derive(Eq, Ord, Hash, Show, Debug, Copyable)
@@ -37,4 +39,16 @@ fn test_derive() {
 }
 ```
 
-<!-- also: @derive, eq, copyable -->
+```ks
+@derive(Copy, Eq)
+type Cell { row: i64, col: i64 }
+
+@test
+fn test_copy() {
+    let a = Cell(row: 1, col: 2)
+    let b = a
+    assert(a == b)
+}
+```
+
+<!-- also: @derive, eq, copyable, copy, move -->

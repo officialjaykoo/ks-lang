@@ -19,7 +19,7 @@ use parser.types
 
 // The code of an error. A `Str` cannot say that it is a literal, so what holds one could not be
 // returned from a function with a temporary argument.
-@derive(Eq, Show)
+@derive(Eq, Show, Copy)
 pub enum Code { E0001, E0002, E0027, E0039, E0047, E0050 }
 
 pub type ParseError {

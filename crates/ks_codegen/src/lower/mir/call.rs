@@ -347,11 +347,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                     Ok(())
                 }
-                Builtin::TyIsCopy(ty) => {
+                Builtin::TyIsCopy(ty, may) => {
                     let v = self
                         .ctx
                         .bool_type()
-                        .const_int(u64::from(!self.mir.ty_needs_drop(ty)), false);
+                        .const_int(u64::from(*may && !self.mir.ty_needs_drop(ty)), false);
                     if let Some(dst) = destination {
                         let ptr =
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;

@@ -238,7 +238,7 @@ impl[T: Copyable] List[T] {
             return List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)
         }
         // A small one is faster to write here. A size that wraps stops in `__ptr_alloc`.
-        if __ty_is_copy[T]() && len.wrapping_mul(__mem_size_of[T]()) >= 65536usize && __is_zero_bits[T](val) {
+        if __copies_bits[T]() && len.wrapping_mul(__mem_size_of[T]()) >= 65536usize && __is_zero_bits[T](val) {
             return List[T](ptr: __ptr_alloc_zeroed[T](len), len: len, cap: len)
         }
         let p = __ptr_alloc[T](len)
@@ -258,7 +258,7 @@ impl[T: Copyable] List[T] {
         self.reserve(n)
         let src = __slice_raw_ptr[T](other)
         let dst = __ptr_offset[T](self.ptr, self.len)
-        if __ty_is_copy[T]() {
+        if __copies_bits[T]() {
             __ptr_copy_nonoverlapping[T](src, dst, n)
         } else {
             var i: usize = 0usize

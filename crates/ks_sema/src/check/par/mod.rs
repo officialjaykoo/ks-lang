@@ -700,13 +700,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         // The pool copies the values of its parts bitwise.
         if !self.mono.ty_is_copy(&acc_ty) {
-            return Err(err(
+            let e = err(
                 format!(
-                    "par for error: reduction type `{}` owns memory; `reduce` needs a `Copy` type",
+                    "par for error: reduction type `{}` is not `Copy`, and `reduce` copies it",
                     acc_ty.display(&self.mono.structs, &self.mono.enums)
                 ),
                 red.span,
-            ));
+            );
+            return Err(self.or_derive_copy(e, &acc_ty));
         }
         let custom_fn = if let ParReduceOp::Custom(op_ast) = &red.op {
             let exp_sig = Ty::FnSig {
@@ -837,6 +838,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             partial_moved: Vec::new(),
             loops: Vec::new(),
             moved_by_loop: Default::default(),
+            moved_unmarked: Default::default(),
             starts_once: false,
             freezes_captures: false,
             may_move_captures: false,
@@ -994,12 +996,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 });
             }
             // As in a plain `for`, a value that is not `Copy` is only lent to the body.
-            let is_lent = !child.mono.ty_is_copy(et);
+            // One that owns nothing is read once.
+            let is_lent = !child.mono.owns_nothing(et);
             let src_ty = child.locals[src_lid].ty.clone();
             let is_soa = matches!(&src_ty, Ty::Struct(sid) if child.mono.structs[*sid].soa_elem.is_some());
             let elem_local =
                 child.add_local_with_drop(var.to_string(), et.clone(), false, is_lent && !is_soa, false);
-            child.borrowed[elem_local] = is_lent;
+            child.borrowed[elem_local] = !child.mono.ty_is_copy(et);
             let idx_usize = HirExpr {
                 kind: HirExprKind::Cast {
                     expr: Box::new(HirExpr {

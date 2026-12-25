@@ -123,6 +123,7 @@ impl<'a> MonoContext<'a> {
                 format!("`@soa` `List[{elem_name}]` stores each field in a separate array, so `.{method_name}()` cannot lend a whole element, and `{elem_name}` is not `Copy`"),
                 span,
             );
+            self.lacks_copy.replace(Some((span, elem_ty)));
             e.hint = Some(if method_name == "iter" {
                 "loop over the list itself, which reads only the fields it uses: `for p in ps { ... p.field ... }`".into()
             } else {
@@ -1419,7 +1420,7 @@ impl<'a> MonoContext<'a> {
                 let mut copy_stmts = Vec::new();
                 for (fi, (_, fty)) in elem_fields.iter().enumerate() {
                     let pty = Ty::Ptr(Box::new(fty.clone()));
-                    if self.ty_is_copy(fty) {
+                    if self.copies_bits(fty) {
                         copy_stmts.push(HirStmt::Expr(builtin_call(
                             Builtin::PtrCopyNonoverlapping(fty.clone()),
                             vec![

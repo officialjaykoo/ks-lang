@@ -1,5 +1,6 @@
 // n-body benchmark in KS-Lang (Stage 1, milestone 1)
 
+@derive(Copy)
 type Body {
     x: f64,
     y: f64,

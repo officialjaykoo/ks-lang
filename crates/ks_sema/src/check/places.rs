@@ -324,13 +324,13 @@ impl FnChecker<'_, '_> {
                 span,
             );
             e.hint = Some("use the place directly, or copy it with `.copy()`".into());
-            return Err(e);
+            return Err(self.or_derive_copy(e, &place.ty));
         }
         if local.name == DEQUE_ELEMENT {
             let mut e = err(format!("cannot move an element out by index: `{}` is not `Copy`", self.show(&place.ty)), span);
             e.code = "E0011";
             e.hint = Some("use it in place, copy it with `.copy()`, or take it out with `.pop_front()` or `.pop_back()`".into());
-            return Err(e);
+            return Err(self.or_derive_copy(e, &place.ty));
         }
         let name = local.name.trim_start_matches(PLACE_LOCAL);
         let mut e = err(
@@ -342,7 +342,7 @@ impl FnChecker<'_, '_> {
             span,
         );
         e.hint = Some("use the place directly, or copy it with `.copy()`".into());
-        Err(e)
+        Err(self.or_derive_copy(e, &place.ty))
     }
 
     /// Checks `expr` where the pointer `want` to a lent element is needed, as in `Some(x)` for an

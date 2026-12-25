@@ -1,7 +1,7 @@
 // Problem 12 with prefetch: the nodes of the edge 16 places ahead start to load while this one is computed.
 // Same work, same order and same result as aliasing-kernel.ks.
 
-@derive(Copyable)
+@derive(Copy)
 type Node {
     val: f64,
     vel: f64,
@@ -9,7 +9,7 @@ type Node {
     mass: f64,
 }
 
-@derive(Copyable)
+@derive(Copy)
 type Edge {
     u: usize,
     v: usize,

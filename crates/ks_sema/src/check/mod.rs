@@ -3,6 +3,7 @@ mod arg_names;
 mod bound_calls;
 mod closures;
 mod comptime_eval;
+mod copies;
 mod ctors;
 mod exprs;
 mod fmt;
@@ -209,6 +210,8 @@ struct FnChecker<'a, 'm> {
     loops: Vec<moves::LoopFrame>,
     /// Locals that an earlier iteration of a loop around the current statement may have moved.
     moved_by_loop: HashSet<usize>,
+    /// Locals, and fields of locals, that moved without a `move` in the source.
+    moved_unmarked: HashSet<(usize, Vec<usize>)>,
     /// The closure literal checked next is started exactly once, as a thread or a task.
     starts_once: bool,
     /// The closure literal checked next must not change its captured values.
@@ -384,6 +387,10 @@ fn check_program(
     // Pass 3: register impl blocks (inherent and `impl Trait for Type`, enforcing coherence & orphan rule).
     for (idx, sm) in modules.iter().enumerate() {
         each_item(&mut mono, idx + 1, sm, items::register_module_impls);
+    }
+
+    for (idx, sm) in modules.iter().enumerate() {
+        each_item(&mut mono, idx + 1, sm, |mono, mod_id, items| items.iter().try_for_each(|item| mono.check_derived_copy(mod_id, item)));
     }
 
     // Pass 3.5: evaluate module-level `comptime let` constants and `comptime { ... }` blocks.

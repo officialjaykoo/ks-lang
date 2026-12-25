@@ -15,6 +15,7 @@ There are no reference types and no lifetimes. How a parameter is passed is part
 - `Str` and `Slice[T]` can be returned if they come from a parameter that is not `move`.
 
 ```ks
+@derive(Copyable)
 type Counter { n: i64 }
 
 fn read_count(c: Counter) -> i64 {

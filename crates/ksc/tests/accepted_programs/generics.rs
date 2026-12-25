@@ -214,6 +214,7 @@ type P { a: String }
 impl Copy for P {}
 fn main() { }
 === c_struct | 3
+@derive(Copy)
 type P { a: i64, b: i64 }
 fn two[T: Copy](x: T) -> (T, T) { (x, x) }
 fn push2[T: Copy](inout xs: List[T], x: T) { xs.push(move x) }

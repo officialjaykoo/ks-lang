@@ -26,7 +26,8 @@ fn run(tag: &str, src: &str) -> (bool, String) {
 /// `inout` elements, indices, slice bounds, f-strings, block values, assignments, moves, ranges.
 #[test]
 fn operands_are_read_in_order() {
-    let src = r#"type P { x: i64, y: i64 }
+    let src = r#"@derive(Copy)
+type P { x: i64, y: i64 }
 type Q { b: i64, a: i64, c: i64 }
 type C { v: i64, p: P, k: usize }
 type V { n: i64 }

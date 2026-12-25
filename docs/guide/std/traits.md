@@ -3,8 +3,8 @@
 See [traits](../traits.md), [derive](../derive.md), [unsafe](../unsafe.md).
 
 ```text
-trait Copyable: copy(self) -> Self  // has `x.copy()`: every `Copy` type, and a `type` or `enum` that owns memory with `@derive(Copyable)`
-trait Copy  // `let b = a` copies, and `a` stays usable. A type is `Copy` by its fields, if none owns memory or is a view that writes: there is no `@derive` or `impl` for it. A variable for a `move` parameter still needs `move a` or `a.copy()`, unless it is a number, `bool`, `char` or `Simd`
+trait Copyable: copy(self) -> Self  // has `x.copy()`: every `Copy` type, and a `type` or `enum` with `@derive(Copyable)`
+trait Copy  // `let b = a` copies, and `a` stays usable. A `type` or `enum` is `Copy` with `@derive(Copy)`, if all its fields are; there is no `impl` for it. A variable for a `move` parameter still needs `move a` or `a.copy()`, unless it is a number, `bool`, `char` or `Simd`
 trait Eq: eq(self, rhs: Self) -> bool  // == !=
 trait Ord: lt(self, rhs: Self) -> bool  // < <= > >=
 trait Hash: hash(self) -> u64  // can be a key

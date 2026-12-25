@@ -38,6 +38,7 @@ fn stage3_soa_list_layout_ops_iter_and_ir() {
     std::fs::write(
         &ks_file,
         r#"
+@derive(Copy)
 @soa
 type Particle {
     x: f64,

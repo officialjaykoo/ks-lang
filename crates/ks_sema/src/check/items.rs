@@ -231,6 +231,7 @@ pub(super) fn register_module_items<'a>(
                 if let Some(al) = explicit_align {
                     mono.type_align.insert(key.clone(), al);
                 }
+                mono.declared_copies.insert(key.clone(), super::copies::declared(item));
                 mono.type_defs.insert(key, (is_pub, t));
             }
             ItemKind::Enum(e) => {
@@ -243,6 +244,7 @@ pub(super) fn register_module_items<'a>(
                         .entry((mod_id, v.name.clone()))
                         .or_insert_with(|| e.name.clone());
                 }
+                mono.declared_copies.insert(key.clone(), super::copies::declared(item));
                 mono.enum_defs.insert(key, (is_pub, e));
             }
             ItemKind::Trait(tr) => {

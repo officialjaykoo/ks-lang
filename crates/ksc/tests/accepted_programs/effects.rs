@@ -541,6 +541,7 @@ fn main() {
 === rg_ok_tree | 26
 use std.mem.Region
 use std.mem.RegionId
+@derive(Copy)
 type Node { l: RegionId[Node], r: RegionId[Node], v: i64 }
 fn mk(inout r: Region, d: i64) -> RegionId[Node] {
     if d == 0 { return RegionId[Node].invalid() }

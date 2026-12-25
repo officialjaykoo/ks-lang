@@ -95,6 +95,7 @@ fn test_sizes() {
 #[test]
 fn zeroed_buffers() {
     let src = r#"
+@derive(Copy)
 type P {
     a: u8,
     b: f64,

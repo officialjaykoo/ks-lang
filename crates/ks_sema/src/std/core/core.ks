@@ -683,8 +683,8 @@ impl[T: Copy] SliceMut[T] {
 @lang(Sync) pub trait Sync {}
 
 // A value of a `Copy` type is used again after it was passed on: the type owns nothing that needs a
-// `drop`, and is not the only view that may write to a place. The compiler decides this from the
-// fields, so there is no `impl Copy`.
+// `drop`, and is not the only view that may write to a place. A type of a program asks for it with
+// `@derive(Copy)`; the compiler checks the fields, so there is no `impl Copy`.
 @lang(Copy) pub trait Copy {}
 
 // The types a `Simd` can hold: `i8` to `i64`, `u8` to `u64`, `f32` and `f64`.

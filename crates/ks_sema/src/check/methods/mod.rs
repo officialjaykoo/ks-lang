@@ -1058,7 +1058,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             let recv_ty = self.peek_expr_type(base)?;
             let copyable_key = self.mono.lang_key(LangItem::Copyable);
-            if matches!(recv_ty, Ty::Tuple(_) | Ty::Array { .. }) && self.mono.ty_is_copy(&recv_ty) {
+            let is_plain = matches!(recv_ty, Ty::Tuple(_) | Ty::Array { .. }) || self.mono.is_of_program(&recv_ty);
+            if is_plain && self.mono.ty_is_copy(&recv_ty) {
                 return self.check_expr(base, expected);
             }
             if let Some((fid, true)) = self.mono.instantiate_trait_method(
@@ -1073,13 +1074,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if self.mono.ty_is_copy(&recv_ty) {
                 return self.check_expr(base, expected);
             }
-            return Err(err(
+            let mut e = err(
                 format!(
                     "type `{}` does not implement trait `Copyable` (required by `.copy()`)",
                     recv_ty.display(&self.mono.structs, &self.mono.enums)
                 ),
                 span,
-            ));
+            );
+            if self.mono.is_of_program(&recv_ty) {
+                e.hint = Some("add `@derive(Copyable)` to the type, or write an `impl Copyable`".into());
+            }
+            return Err(self.or_derive_copy(e, &recv_ty));
         }
 
         // 5. What the program declares comes before all of std, which can then grow.

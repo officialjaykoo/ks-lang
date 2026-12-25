@@ -2,6 +2,7 @@
 
 use text
 
+@derive(Copy)
 pub type Span { pub start: usize, pub end: usize }
 
 impl Span {

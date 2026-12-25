@@ -29,7 +29,7 @@ What Rust, C++, Python or Go write, and the KS form.
 |---|---|
 | `f(&mut x)`, `f(x)` to give `x` away | `f(&x)`, `f(move x)`; `f(x)` lends it |
 | `xs.push(p)` for a `type` | `xs.push(move p)`; a value made in the call needs no `move` |
-| `x.clone()`, everything `Copy` that looks small | `x.copy()`; a `type` needs `@derive(Copyable)` for it |
+| `x.clone()`, everything `Copy` that looks small | `x.copy()`; a `type` needs `@derive(Copyable)` for it, and `@derive(Copy)` to be copied without it |
 | `let s = xs[i]` for a `String` | use it in place, `xs[i].trim()`, or `xs[i].copy()` |
 | `map[key]`, `*map.entry(k).or_insert(0) += 1` | `map.get(key)`, `map.update(k, 0, fn(v) => v + 1)` |
 | storing `&T` or `&[T]` in a `type` | store an index, a `Handle`, or the value |
