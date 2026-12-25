@@ -586,7 +586,7 @@ impl Parser {
 
     fn parse_binary(inout self, min_prec: u8) -> Result[Expr, ParseError] {
         var lhs = self.parse_unary()?
-        while true {
+        loop {
             let (prec, op) = match binop_prec(self.peek().kind) {
                 Some(found) => found,
                 None => break
@@ -669,7 +669,7 @@ impl Parser {
 
     fn parse_postfix(inout self) -> Result[Expr, ParseError] {
         var expr = self.parse_primary()?
-        while true {
+        loop {
             if self.eat(TokenKind.Dot) {
                 expr = self.parse_member(move expr)?
             } else if self.eat(TokenKind.LBracket) {

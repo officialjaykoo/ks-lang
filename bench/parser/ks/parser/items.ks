@@ -221,7 +221,7 @@ impl Parser {
                 let (first, first_end) = self.expect_ident()?
                 var end = first_end
                 path.push(move first)
-                while true {
+                loop {
                     self.check_rust_double_colon()?
                     if !self.eat(TokenKind.Dot) {
                         break
@@ -349,14 +349,13 @@ impl Parser {
 
     // `A + B` after the `:` of a type parameter.
     fn parse_bounds(inout self, inout bounds: List[String]) -> Result[Span, ParseError] {
-        while true {
+        loop {
             let (b, end) = self.expect_ident()?
             bounds.push(move b)
             if !self.eat(TokenKind.Plus) {
                 return Ok(end)
             }
         }
-        Ok(self.peek().span)
     }
 
     // The rest of `I.Item: A + B` or `I.Item = T`, after the dot.

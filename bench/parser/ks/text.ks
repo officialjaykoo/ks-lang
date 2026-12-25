@@ -75,7 +75,7 @@ fn shortest_digits(v: f64) -> (String, i64) {
         digits.push(b)
     }
     var n = 1usize
-    while true {
+    loop {
         var rounded = String.new()
         var (first, at) = (digits[checked ..n].iter().collect[List[u8]](), point)
         round_up(digits[..], n, &first, &at)
@@ -85,7 +85,6 @@ fn shortest_digits(v: f64) -> (String, i64) {
         }
         n += 1
     }
-    (String.new(), 0)
 }
 
 // Rounds the first `n` of `digits`, which are in `first`, by those behind them.

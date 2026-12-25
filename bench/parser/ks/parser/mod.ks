@@ -277,7 +277,7 @@ impl Parser {
         let error = self.pos
         self.pos = at
         var depth = 0usize
-        while true {
+        loop {
             match self.peek().kind {
                 TokenKind.Eof => return Ok(())
                 TokenKind.LBrace => { depth += 1 }
@@ -290,7 +290,6 @@ impl Parser {
             }
             self.pos += 1
         }
-        Ok(())
     }
 
     // The error for an item that a method cannot be, inside of an impl or trait.
@@ -316,7 +315,7 @@ impl Parser {
         }
         self.pos = at
         var depth = 0usize
-        while true {
+        loop {
             match self.peek().kind {
                 TokenKind.Eof => return Ok(())
                 TokenKind.LBrace => { depth += 1 }
@@ -334,7 +333,6 @@ impl Parser {
             }
             self.pos += 1
         }
-        Ok(())
     }
 
     pub fn peek(self) -> let Token {

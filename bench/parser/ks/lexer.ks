@@ -289,7 +289,7 @@ pub fn unescape_mapped(inner: Str, start: usize, keep_quotes: bool) -> Result[(S
     var chars = inner.chars()
     var i = 0usize
     var ahead = chars.next()
-    while true {
+    loop {
         let c = match ahead {
             Some(c) => c,
             None => break
