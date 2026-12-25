@@ -30,4 +30,4 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build and run test suite
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast

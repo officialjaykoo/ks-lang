@@ -30,7 +30,8 @@ pub(crate) fn link(obj: &Path, exe: &Path, link_opts: &LinkOpts) -> Result<(), S
     }
     #[cfg(not(windows))]
     {
-        cmd.arg("-lpthread");
+        // `-lm` for `fma` and others that LLVM calls. Both stand behind the object that needs them.
+        cmd.args(["-lpthread", "-lm"]);
     }
     cmd.arg("-o").arg(exe);
     let status = cmd
