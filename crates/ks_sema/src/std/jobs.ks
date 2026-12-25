@@ -62,9 +62,39 @@ fn __job_push(s: usize, w: usize, kind: usize, at: usize, scope: usize) -> bool 
     __atomic_store[usize](slot + 8usize, at, 0i32)
     __atomic_store[usize](slot + 16usize, scope, 0i32)
     __atomic_store[i64](w + 2624usize, b.wrapping_add(1i64), 2i32)
-    let _ = __atomic_fetch_add[usize](s + 576usize, 1usize, 2i32)
     __jobs_notify(s)
     true
+}
+
+/// True if there is a job in a deque.
+fn __jobs_any(s: usize) -> bool { __atomic_load[usize](s + 576usize, 4i32) != 0usize && __jobs_any_far(s) }
+
+@noinline
+fn __jobs_any_far(s: usize) -> bool {
+    for i in 0usize..__atomic_load[usize](s + 704usize, 4i32) {
+        let w = __slot_worker(s, i)
+        if w != 0usize && __atomic_load[i64](w + 2560usize, 4i32) < __atomic_load[i64](w + 2624usize, 4i32) {
+            return true
+        }
+    }
+    false
+}
+
+/// Worker `w`, which this thread is, opens a loop or a group. Only the first one costs the others anything.
+fn __jobs_open(s: usize, w: usize) {
+    let n = __word(w + 2712usize)
+    __set_word(w + 2712usize, n + 1usize)
+    if n == 0usize {
+        let _ = __atomic_fetch_add[usize](s + 576usize, 1usize, 4i32)
+    }
+}
+
+fn __jobs_close(s: usize, w: usize) {
+    let n = __word(w + 2712usize) - 1usize
+    __set_word(w + 2712usize, n)
+    if n == 0usize {
+        let _ = __atomic_fetch_sub[usize](s + 576usize, 1usize, 4i32)
+    }
 }
 
 fn __no_job() -> __Job { __Job(kind: 0usize, at: 0usize, scope: 0usize) }
@@ -94,7 +124,6 @@ fn __job_pop(s: usize, w: usize, within: usize) -> __Job {
             return __no_job()
         }
     }
-    let _ = __atomic_fetch_sub[usize](s + 576usize, 1usize, 0i32)
     job
 }
 
@@ -118,7 +147,6 @@ fn __job_steal(s: usize, from: usize, within: usize) -> __Job {
     if !__is_within(job.scope, within) || !__atomic_cmpxchg[i64](from + 2560usize, top, top.wrapping_add(1i64), 4i32, 0i32).0 {
         return __no_job()
     }
-    let _ = __atomic_fetch_sub[usize](s + 576usize, 1usize, 0i32)
     job
 }
 
@@ -145,6 +173,8 @@ fn __job_find(s: usize, w: usize, within: usize) -> __Job {
 fn __job_run(s: usize, w: usize, job: __Job) {
     let outer = __word(w + 2688usize)
     __set_word(w + 2688usize, job.scope)
+    // The loop or group of the job is open, so what the job opens needs not be counted for the others.
+    __set_word(w + 2712usize, __word(w + 2712usize) + 1usize)
     if job.kind == 1usize {
         __part_run(s, w, job.at)
     } else if job.kind == 2usize {
@@ -152,6 +182,7 @@ fn __job_run(s: usize, w: usize, job: __Job) {
     } else {
         __group_job_run(s, w, job.at)
     }
+    __set_word(w + 2712usize, __word(w + 2712usize) - 1usize)
     __set_word(w + 2688usize, outer)
 }
 
@@ -174,21 +205,27 @@ fn __jobs_help(s: usize, w: usize, done: usize, within: usize) {
 
 // Scopes
 
-/// A scope in the current one, or 0 if too many are open.
-fn __scope_open(w: usize) -> usize {
+/// The scope of a loop in the current one, or 0 if too many are open.
+fn __scope_open(s: usize, w: usize) -> usize {
     let n = __word(w + 2696usize)
     if n == 1024usize {
         return 0usize
     }
     __set_word(w + 2696usize, n + 1usize)
     let scope = w + 101056usize + n * 16usize
-    let outer = __word(w + 2688usize)
-    __atomic_store[usize](scope, outer, 0i32)
-    __atomic_store[usize](scope + 8usize, if outer == 0usize { 1usize } else { __word(outer + 8usize) + 1usize }, 0i32)
+    __scope_new(w, scope)
+    __jobs_open(s, w)
     scope
 }
 
-fn __scope_close(w: usize) {
+fn __scope_new(w: usize, scope: usize) {
+    let outer = __word(w + 2688usize)
+    __atomic_store[usize](scope, outer, 0i32)
+    __atomic_store[usize](scope + 8usize, if outer == 0usize { 1usize } else { __word(outer + 8usize) + 1usize }, 0i32)
+}
+
+fn __scope_close(s: usize, w: usize) {
+    __jobs_close(s, w)
     __set_word(w + 2696usize, __word(w + 2696usize) - 1usize)
 }
 
@@ -211,13 +248,13 @@ fn __par_for(start: usize, end: usize, grain: usize, code: usize, env: usize) {
         // Another thread may be worker 0. Then this one does the work alone.
         let w = if own != 0usize { own } else { __slot_claim(s, 0usize) }
         if w != 0usize {
-            let scope = __scope_open(w)
+            let scope = __scope_open(s, w)
             if scope != 0usize {
                 let outer = __word(w + 2688usize)
                 __set_word(w + 2688usize, scope)
                 __par_split(s, w, start, end, least, nt.wrapping_to_i64() * 2i64, code, env)
                 __set_word(w + 2688usize, outer)
-                __scope_close(w)
+                __scope_close(s, w)
             } else {
                 let _ = __call_c(code, start, end, env, 0usize, 0usize, 0usize, 0usize, 0usize)
             }
@@ -293,14 +330,14 @@ fn __par_reduce(
         let own = __worker(s)
         let w = if own != 0usize { own } else { __slot_claim(s, 0usize) }
         if w != 0usize {
-            let scope = __scope_open(w)
+            let scope = __scope_open(s, w)
             if scope != 0usize {
                 let outer = __word(w + 2688usize)
                 __set_word(w + 2688usize, scope)
                 var all: Array[usize, 11] = [start, end, least, nt * 2usize, code, env, 0usize, join, out, size, align]
                 __fold_split(s, w, ptr_of(&all).addr())
                 __set_word(w + 2688usize, outer)
-                __scope_close(w)
+                __scope_close(s, w)
             } else {
                 let _ = __call_c(code, start, end, env, out, 0usize, 0usize, 0usize, 0usize)
             }
@@ -380,47 +417,97 @@ fn __fold_run(s: usize, w: usize, at: usize) {
 }
 
 // Groups of tasks that do not wait. The body of a group may hold a lock that a task takes, so the start
-// of a task never runs one. A group is a block: 8 its tasks that are not done, 16 the tasks that no
-// deque took, the last one first, 24 its scope, or 0 if all tasks go to that list, 32 the worker that
-// this thread is only for the group.
+// of a task never runs one. A group is a block:
+//  0  the tasks that no deque took, the last one first
+//  8  the tasks that are not done, as far as other threads started or ended them. The rest is at 12, which
+//     only the thread of the group touches: what one thread does alone needs no atomic operation.
+// 16  0, as a late `__group_leave` may look for a task here
+// 24  where tasks go: 0 to the list at 0, 1 to the deques, 2 (a single thread) to the list at 32
+// 28  1 if this thread is a worker only for the group
+// 32  tasks of the thread of the group, the last one first     40  the worker that this thread is, or 0
+// 48  the scope
 
 @noinline
 fn __jobs_new() -> usize {
     let s = __sched()
     var w = __worker(s)
+    var ours = 0u32
+    let n = __threads(s)
+    if n > 1usize {
+        __sched_threads(s)
+    }
+    if w == 0usize {
+        w = __slot_claim(s, 0usize)
+        ours = if w != 0usize { 1u32 } else { 0u32 }
+    }
     let g = __block_take(s, w, 17usize)
     __atomic_store[u32](g + 8usize, 0u32, 0i32)
+    __atomic_store[u32](g + 12usize, 0u32, 0i32)
+    __atomic_store[usize](g, 0usize, 0i32)
     __atomic_store[usize](g + 16usize, 0usize, 0i32)
-    __set_word(g + 24usize, 0usize)
+    __atomic_store[u32](g + 24usize, if w == 0usize { 0u32 } else if n > 1usize { 1u32 } else { 2u32 }, 0i32)
+    __atomic_store[u32](g + 28usize, ours, 0i32)
     __set_word(g + 32usize, 0usize)
-    if __threads(s) > 1usize {
-        __sched_threads(s)
-        if w == 0usize {
-            w = __slot_claim(s, 0usize)
-            __set_word(g + 32usize, w)
-        }
-        if w != 0usize {
-            __set_word(g + 24usize, __scope_open(w))
-        }
+    __set_word(g + 40usize, w)
+    if w != 0usize && n > 1usize {
+        __scope_new(w, g + 48usize)
+        __jobs_open(s, w)
     }
     g
 }
 
-fn __group_job_start(s: usize, g: usize, t: usize) {
-    let w = __worker(s)
-    let scope = __word(g + 24usize)
-    if scope != 0usize && w != 0usize && __job_push(s, w, 3usize, t, scope) {
-        return
+/// The scope of a group, or 0 if its tasks do not go to the deques.
+fn __group_scope(g: usize) -> usize {
+    if __atomic_load[u32](g + 24usize, 0i32) == 1u32 { g + 48usize } else { 0usize }
+}
+
+/// Adds `n` to the tasks of a group that are not done. `w` is the worker that this thread is, or 0.
+fn __jobs_count(g: usize, w: usize, n: u32) {
+    if w != 0usize && w == __word(g + 40usize) {
+        __atomic_store[u32](g + 12usize, __atomic_load[u32](g + 12usize, 0i32).wrapping_add(n), 0i32)
+    } else {
+        let _ = __atomic_fetch_add[u32](g + 8usize, n, 2i32)
     }
-    var first = __atomic_load[usize](g + 16usize, 0i32)
+}
+
+/// `w` is the worker that this thread is, or 0.
+fn __group_job_start(s: usize, w: usize, g: usize, t: usize) {
+    if w != 0usize {
+        let to = __atomic_load[u32](g + 24usize, 0i32)
+        if to == 1u32 && __job_push(s, w, 3usize, t, g + 48usize) {
+            return
+        }
+        if to == 2u32 && w == __word(g + 40usize) {
+            __set_word(t, __word(g + 32usize))
+            __set_word(g + 32usize, t)
+            return
+        }
+    }
+    var first = __atomic_load[usize](g, 0i32)
     loop {
         __set_word(t, first)
-        let swapped = __atomic_cmpxchg[usize](g + 16usize, first, t, 2i32, 0i32)
+        let swapped = __atomic_cmpxchg[usize](g, first, t, 2i32, 0i32)
         if swapped.0 {
             return
         }
         first = swapped.1
     }
+}
+
+/// Takes back the task `t`, which this thread started, if no other thread can have met it.
+fn __group_take_back(s: usize, w: usize, g: usize, t: usize) -> bool {
+    if w == 0usize {
+        return false
+    }
+    let to = __atomic_load[u32](g + 24usize, 0i32)
+    if to == 1u32 {
+        return __job_take_back(s, w, t)
+    }
+    if to == 2u32 && w == __word(g + 40usize) && __word(g + 32usize) == t {
+        __set_word(g + 32usize, __word(t))
+        return true
+    }
+    false
 }
 
 fn __group_job_run(s: usize, w: usize, t: usize) {
@@ -432,12 +519,17 @@ fn __group_job_run(s: usize, w: usize, t: usize) {
     } else {
         __cell_leave(cell)
     }
-    let _ = __atomic_fetch_sub[u32](g + 8usize, 1u32, 2i32)
+    __jobs_count(g, w, !0u32)
 }
 
 /// Runs the tasks that no deque took in the order they started, or gives them to the other workers.
 fn __group_run_later(s: usize, w: usize, g: usize) {
-    var t = __atomic_swap[usize](g + 16usize, 0usize, 1i32)
+    var t = __word(g + 32usize)
+    if t != 0usize {
+        __set_word(g + 32usize, 0usize)
+    } else {
+        t = __atomic_swap[usize](g, 0usize, 1i32)
+    }
     var first = 0usize
     while t != 0usize {
         let next = __word(t)
@@ -445,10 +537,10 @@ fn __group_run_later(s: usize, w: usize, g: usize) {
         first = t
         t = next
     }
-    let scope = __word(g + 24usize)
+    let scope = __group_scope(g)
     while first != 0usize {
         let next = __word(first)
-        if scope == 0usize {
+        if scope == 0usize || w == 0usize {
             __group_job_run(s, w, first)
         } else if !__job_push(s, w, 3usize, first, scope) {
             __job_run(s, w, __Job(kind: 3usize, at: first, scope: scope))
@@ -457,19 +549,25 @@ fn __group_run_later(s: usize, w: usize, g: usize) {
     }
 }
 
-/// Helps with the tasks of a group until the `u32` at `at` is `end`.
-fn __jobs_run(g: usize, at: usize, end: u32) {
-    let s = __sched_state()
-    let w = __worker(s)
-    let scope = __word(g + 24usize)
+/// Helps with the tasks of a group until a result is in `cell`, or if that is 0, until all are done.
+fn __jobs_run(s: usize, w: usize, g: usize, cell: usize) {
+    let scope = __group_scope(g)
     var step = 0u32
-    while __atomic_load[u32](at, 1i32) != end {
-        if __atomic_load[usize](g + 16usize, 0i32) != 0usize {
+    loop {
+        if cell != 0usize {
+            if __cell_is_done(cell) {
+                return
+            }
+        } else if __atomic_load[u32](g + 8usize, 1i32).wrapping_add(__atomic_load[u32](g + 12usize, 0i32)) == 0u32 {
+            return
+        }
+        // Only the thread of the group may look at its own list.
+        if (w != 0usize && w == __word(g + 40usize) && __word(g + 32usize) != 0usize) || __atomic_load[usize](g, 0i32) != 0usize {
             __group_run_later(s, w, g)
             step = 0u32
             continue
         }
-        let job = if scope == 0usize { __no_job() } else { __job_find(s, w, scope) }
+        let job = if scope == 0usize || w == 0usize { __no_job() } else { __job_find(s, w, scope) }
         if job.kind != 0usize {
             __job_run(s, w, job)
             step = 0u32
@@ -482,17 +580,18 @@ fn __jobs_run(g: usize, at: usize, end: u32) {
     }
 }
 
-/// Waits for the tasks of a group.
+/// Waits for the tasks of a group, in the thread that made it.
 @noinline
 fn __jobs_wait(g: usize) {
-    __jobs_run(g, g + 8usize, 0u32)
     let s = __sched_state()
-    if __word(g + 24usize) != 0usize {
-        __scope_close(__worker(s))
+    let w = __word(g + 40usize)
+    __jobs_run(s, w, g, 0usize)
+    if __group_scope(g) != 0usize {
+        __jobs_close(s, w)
     }
-    let ours = __word(g + 32usize)
-    if ours != 0usize {
-        __slot_leave(s, ours)
+    let ours = __atomic_load[u32](g + 28usize, 0i32)
+    __block_give(s, w, 17usize, g)
+    if ours != 0u32 {
+        __slot_leave(s, w)
     }
-    __block_give(s, __worker(s), 17usize, g)
 }

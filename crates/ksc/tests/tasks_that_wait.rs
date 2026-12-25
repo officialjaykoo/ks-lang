@@ -93,6 +93,11 @@ fn a_thread_runs_the_task_it_waits_for() {
 }
 
 #[test]
+fn jobs_in_jobs_all_run_once() {
+    runs("nested_jobs", 12, &"2584 1265 182280000\n".repeat(5));
+}
+
+#[test]
 fn short_sleeps_end_and_never_too_early() {
     runs("short_sleeps", 10, "1 0\n3 0\n40 0\n400 0\n");
 }

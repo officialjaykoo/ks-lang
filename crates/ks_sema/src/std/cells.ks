@@ -104,7 +104,8 @@ fn __wake_all(at: usize) {
 
 // A cell is a block of `std/tasks.ks` for the result of a task, which starts at 64, or only for the end of
 // a thread. 24 the group of the task, 40 the class of the block, and 8 its state: 0 it runs, 1 it runs and
-// something waits for it, 2 it is done, 3 it runs and nobody wants the result.
+// something waits for it, 2 it is done, 3 it runs and nobody wants the result, 5 the thread
+// that waits for it runs it, so no other one looks at this.
 //
 // 32 the task, if it is one of `std/jobs.ks`. The thread that waits for it may run it, wherever it lies in
 // a deque. If it is the newest there, the thread takes it out. Otherwise 48 is 1 if that thread has begun,
@@ -155,6 +156,10 @@ fn __cell_claim(cell: usize, who: u32) -> bool { __atomic_cmpxchg[u32](cell + 48
 
 /// The result is there. True if nobody wants it.
 fn __cell_done(cell: usize) -> bool {
+    if __atomic_load[u32](cell + 8usize, 0i32) == 5u32 {
+        __atomic_store[u32](cell + 8usize, 2u32, 0i32)
+        return false
+    }
     let before = __atomic_swap[u32](cell + 8usize, 2u32, 4i32)
     if before == 1u32 {
         // If the cell is gone already, that wakes others too early, and they look again.
@@ -188,15 +193,16 @@ fn __cell_help(cell: usize) {
         let s = __sched_state()
         let w = __worker(s)
         let t = __word(cell + 32usize)
-        let scope = __word(group + 24usize)
+        let scope = __group_scope(group)
         // Mostly it is the task that this thread started last. Then nobody else meets it any more.
-        var ours = scope != 0usize && w != 0usize && __job_take_back(s, w, t)
+        var ours = __group_take_back(s, w, group, t)
         if ours || __cell_claim(cell, 1u32) {
             if !ours {
                 // Once claimed, the task does not come into the list again, so it is first there only if
                 // it always was.
-                ours = __atomic_load[usize](group + 16usize, 0i32) == t && __atomic_cmpxchg[usize](group + 16usize, t, __word(t), 4i32, 0i32).0
+                ours = __atomic_load[usize](group, 0i32) == t && __atomic_cmpxchg[usize](group, t, __word(t), 4i32, 0i32).0
             }
+            __atomic_store[u32](cell + 8usize, 5u32, 0i32)
             if scope == 0usize || w == 0usize {
                 let _ = __task_run(__word(t + 16usize), t + 64usize, t)
             } else {
@@ -208,11 +214,11 @@ fn __cell_help(cell: usize) {
             if ours {
                 __atomic_store[u32](cell + 48usize, 0u32, 0i32)
                 __block_give(s, w, __word(t + 40usize), t)
-                let _ = __atomic_fetch_sub[u32](group + 8usize, 1u32, 2i32)
+                __jobs_count(group, w, !0u32)
             }
             return
         }
-        __jobs_run(group, cell + 8usize, 2u32)
+        __jobs_run(s, w, group, cell)
         return
     }
     // A task that may wait, and this thread is one of the workers: it does what the others would.

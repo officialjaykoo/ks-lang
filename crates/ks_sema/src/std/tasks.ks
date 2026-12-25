@@ -42,7 +42,7 @@
 // 496  1 as soon as a stream has a limit for how long it waits (std/iocp.ks); 504 and 512 are its calls
 // 520  what `par_set_threads` set             528  what the system or `KS_THREADS` says
 // 536  what alarms need of the system, or 1 if it has none (__port_alarm); 544 and 552 belong to it
-// 576  how many jobs are in the deques        640  how many workers have no work
+// 576  how many workers have an open loop or group of jobs            640  how many workers have no work
 // 704  how many places for workers are in use
 // 1024 the address of the worker at each of 128 places               2048  1 for each that a thread is
 
@@ -53,8 +53,9 @@
 // 192  free blocks of each class: the first, and how many
 // 512  its queue
 // 2560 its jobs: how many were taken by others                       2624  how many were put in
-// 2688 the scope of the job that it runs     2696  how many scopes it has open
-// 2704 1 if there was a job since it slept   2752  its jobs, 24 bytes each      101056  its scopes
+// 2688 the scope of the job that it runs     2696  how many scopes of loops it has open
+// 2704 1 if there was a job since it slept   2712 how many loops and groups it has open
+// 2752  its jobs, 24 bytes each      101056  its scopes
 
 extern "C" fn malloc(size: usize) -> *u8
 extern "C" fn free(at: *u8)
@@ -524,7 +525,7 @@ fn __task_wake(t: usize) {
 /// Runs tasks and jobs until the `u32` at `done` is not 0, or for good if `done` is 0.
 fn __worker_loop(s: usize, w: usize, done: usize) {
     while done == 0usize || __atomic_load[u32](done, 1i32) == 0u32 {
-        if __atomic_load[usize](s + 576usize, 0i32) != 0usize {
+        if __jobs_any(s) {
             let job = __job_find(s, w, 0usize)
             if job.kind != 0usize {
                 __set_word(w + 2704usize, 1usize)
@@ -561,7 +562,7 @@ fn __sched_look(s: usize) {
     let _ = __atomic_fetch_add[u32](s + 128usize, ((woken & 255usize) + (woken >> 8u32)).wrapping_to_u32(), 4i32)
     let _ = __atomic_fetch_sub[u32](s + 64usize, (woken & 255usize).wrapping_to_u32(), 4i32)
     __sched_notify(s)
-    if __atomic_load[usize](s + 576usize, 4i32) != 0usize {
+    if __jobs_any(s) {
         __jobs_notify(s)
     }
 }
@@ -724,7 +725,7 @@ fn __worker_find(s: usize, w: usize, done: usize) -> usize {
             // One thread got the calls for several.
             if i < tasks {
                 let _ = __atomic_fetch_sub[u32](s + 64usize, 1u32, 4i32)
-            } else if __atomic_load[usize](s + 576usize, 4i32) != 0usize {
+            } else if __jobs_any(s) {
                 __jobs_notify(s)
             }
         }
@@ -741,7 +742,7 @@ fn __worker_find(s: usize, w: usize, done: usize) -> usize {
 
 /// True if there is a job, or `done` is set.
 fn __worker_called(s: usize, done: usize) -> bool {
-    __atomic_load[usize](s + 576usize, 4i32) != 0usize || (done != 0usize && __atomic_load[u32](done, 4i32) != 0u32)
+    __jobs_any(s) || (done != 0usize && __atomic_load[u32](done, 4i32) != 0u32)
 }
 
 fn __worker_spin(s: usize, done: usize) -> bool {
@@ -842,13 +843,20 @@ fn __group_wait(group: usize) {
 fn __task_new(group: usize, size: usize, code: usize) -> usize {
     let s = __sched_state()
     let class = __block_class(size)
-    let t = __block_take(s, __worker(s), class)
+    let w = __worker(s)
+    let t = __block_take(s, w, class)
     __set_word(t + 16usize, code)
     __set_word(t + 24usize, group)
     __set_word(t + 32usize, t + 64usize)
     __set_word(t + 40usize, class)
     __set_word(t + 56usize, 0usize)
-    let _ = __atomic_fetch_add[u32]((group & !1usize) + 8usize, 1u32, 0i32)
+    if group & 1usize == 0usize {
+        // For `__task_start`. Not at 48, where a late message for a blocked thread may look.
+        __set_word(t, w)
+        __jobs_count(group, w, 1u32)
+    } else {
+        let _ = __atomic_fetch_add[u32](group - 1usize + 8usize, 1u32, 0i32)
+    }
     t + 64usize
 }
 
@@ -860,7 +868,7 @@ fn __task_start(memory: usize) {
         if cell != 0usize {
             __set_word(cell + 32usize, t)
         }
-        __group_job_start(__sched_state(), group, t)
+        __group_job_start(__sched_state(), __word(t), group, t)
         return
     }
     __atomic_store[u32](t + 8usize, 1u32, 2i32)
