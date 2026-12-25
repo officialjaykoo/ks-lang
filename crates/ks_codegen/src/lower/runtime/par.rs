@@ -3,16 +3,61 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_mir::ParReduce;
+use ks_mir::{ParReduce, Ty};
 use ks_syntax::ParamConv;
 
 use super::{b_err, Lowerer};
+use crate::lower::alias_facts;
 use crate::CodegenError;
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// A pointer as the number that the functions of `std/jobs.ks` take.
     fn word_of(&self, p: PointerValue<'ctx>) -> Result<BasicMetadataValueEnum<'ctx>, CodegenError> {
         Ok(self.builder.build_ptr_to_int(p, self.ctx.i64_type(), "word").map_err(b_err)?.into())
+    }
+
+    /// Loads the captures of a kernel from `p_env` in the entry block of its chunk function.
+    ///
+    /// The kernel gets a list of atomics or locks as a copy of the pointer, length and capacity on the
+    /// stack of the chunk, which then stay in registers. Behind the pointer in `p_env` they would not:
+    /// LLVM knows that such memory can be read only where it is read, so a load behind a bounds check
+    /// stays in the loop. Nothing can change the list itself while the loop runs (`noalias` and
+    /// `readonly`), and nothing that starts in a chunk outlives it: task groups and thread scopes are
+    /// not `Sync`. Other lists stay where they are: with their pointers in registers, LLVM turns short
+    /// sums over `a[i[k]]` into gathers, which made a sparse matrix product 1.3x slower.
+    /// `copy_lists` is false if the kernel has a result that could hold more than a number.
+    fn push_captures(
+        &self,
+        kargs: &mut Vec<BasicMetadataValueEnum<'ctx>>,
+        p_env: PointerValue<'ctx>,
+        env_struct_id: usize,
+        kernel_fn_id: usize,
+        num_caps: usize,
+        copy_lists: bool,
+    ) -> Result<(), CodegenError> {
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let env_st = self.struct_types[env_struct_id];
+        let params = self.mir.functions[kernel_fn_id].params[2..2 + num_caps].iter();
+        for (ci, ((_, fty), param)) in self.mir.structs[env_struct_id].fields.iter().zip(params).enumerate() {
+            let llvm_fi = self.struct_field_indices[env_struct_id][ci];
+            let fptr = self.builder.build_struct_gep(env_st, p_env, llvm_fi, "cf").map_err(b_err)?;
+            if !matches!(param.conv, ParamConv::Inout) && !param.ty.is_aggregate() {
+                kargs.push(self.builder.build_load(self.lower_ty(fty), fptr, "cv").map_err(b_err)?.into());
+                continue;
+            }
+            let from = self.builder.build_load(ptr_t, fptr, "cp").map_err(b_err)?;
+            let of_cells = matches!(&param.ty, Ty::Struct(sid) if self.mir.is_list(*sid)
+                && matches!(&self.mir.structs[*sid].fields[0].1, Ty::Ptr(elem) if ks_mir::ty_has_interior_mutability(elem, self.mir.tables())));
+            if !(copy_lists && of_cells && param.noalias && param.readonly && alias_facts()) {
+                kargs.push(from.into());
+                continue;
+            }
+            let copy = self.build_entry_alloca_for_ty(&param.ty, "cap.list")?;
+            let list = self.builder.build_load(self.lower_ty(&param.ty), from.into_pointer_value(), "cap.v").map_err(b_err)?;
+            self.builder.build_store(copy, list).map_err(b_err)?;
+            kargs.push(copy.into());
+        }
+        Ok(())
     }
 
     pub(in crate::lower) fn emit_par_for_values(
@@ -27,11 +72,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
         let void_t = self.ctx.void_type();
-        let env_st = self.struct_types[env_struct_id];
 
         let kernel_fn = self.resolve_mv_helper(kernel_fn_id);
-        let kernel_hir = &self.mir.functions[kernel_fn_id];
-        let env_hir_fields = &self.mir.structs[env_struct_id].fields;
 
         if let Some((out_acc, ParReduce { combine_fn_id: comb_fid, ty: aty, .. })) = reduce {
             let comb_fn = self.resolve_mv_helper(*comb_fid);
@@ -80,21 +122,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let mut kargs: Vec<BasicMetadataValueEnum<'ctx>> = Vec::with_capacity(num_caps + 4);
                 kargs.push(p_lo.into());
                 kargs.push(p_hi.into());
-                for ci in 0..num_caps {
-                    let llvm_fi = self.struct_field_indices[env_struct_id][ci];
-                    let fptr = self
-                        .builder
-                        .build_struct_gep(env_st, p_env, llvm_fi, "cf")
-                        .map_err(b_err)?;
-                    let fty = &env_hir_fields[ci].1;
-                    let param = &kernel_hir.params[ci + 2];
-                    let val = if matches!(param.conv, ParamConv::Inout) || param.ty.is_aggregate() {
-                        self.builder.build_load(ptr_t, fptr, "cp").map_err(b_err)?
-                    } else {
-                        self.builder.build_load(self.lower_ty(fty), fptr, "cv").map_err(b_err)?
-                    };
-                    kargs.push(val.into());
-                }
+                self.push_captures(&mut kargs, p_env, env_struct_id, kernel_fn_id, num_caps, !aty.is_aggregate())?;
                 if aty.is_aggregate() {
                     kargs.push(p_init.into());
                 } else {
@@ -202,21 +230,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let mut kargs: Vec<BasicMetadataValueEnum<'ctx>> = Vec::with_capacity(num_caps + 2);
                 kargs.push(p_lo.into());
                 kargs.push(p_hi.into());
-                for ci in 0..num_caps {
-                    let llvm_fi = self.struct_field_indices[env_struct_id][ci];
-                    let fptr = self
-                        .builder
-                        .build_struct_gep(env_st, p_env, llvm_fi, "cf")
-                        .map_err(b_err)?;
-                    let fty = &env_hir_fields[ci].1;
-                    let param = &kernel_hir.params[ci + 2];
-                    let val = if matches!(param.conv, ParamConv::Inout) || param.ty.is_aggregate() {
-                        self.builder.build_load(ptr_t, fptr, "cp").map_err(b_err)?
-                    } else {
-                        self.builder.build_load(self.lower_ty(fty), fptr, "cv").map_err(b_err)?
-                    };
-                    kargs.push(val.into());
-                }
+                self.push_captures(&mut kargs, p_env, env_struct_id, kernel_fn_id, num_caps, true)?;
                 self.builder.build_call(kernel_fn, &kargs, "").map_err(b_err)?;
                 self.builder.build_return(None).map_err(b_err)?;
                 if let Some(bb) = saved_bb {

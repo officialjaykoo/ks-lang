@@ -266,6 +266,44 @@ fn main() {
 }
 
 #[test]
+fn par_for_keeps_the_pointer_of_a_list_of_atomics_in_a_register() {
+    let dir = std::env::temp_dir().join(format!("ks_par_atomics_ir_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("bins.ks");
+    let exe = dir.join(if cfg!(windows) { "bins.exe" } else { "bins" });
+    let text = r#"
+fn main() {
+    // The program has one argument, its name, but the compiler does not know that.
+    let n = 2048usize * env.args().len()
+    var bins = List[AtomicU64].with_capacity(n)
+    for _ in 0usize..n { bins.push(AtomicU64.new(0u64)) }
+    par for i in 0usize..100000usize {
+        let _ = bins[checked (i.wrapping_mul(7usize) & 2047usize)].fetch_add(1u64, Ordering.Relaxed)
+    }
+    var sum = 0u64
+    for b in bins[..] { sum += b.load(Ordering.Relaxed) }
+    let io = BlockingIo.new()
+    io.println(f"{sum}".to_string().as_str())
+}
+"#;
+    std::fs::write(&src, text).unwrap();
+    let args = ["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), "--emit-llvm"];
+    let build = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).output().unwrap();
+    assert!(build.status.success(), "build failed:\n{}", String::from_utf8_lossy(&build.stderr));
+    let run = Command::new(&exe).output().unwrap();
+    let ir = std::fs::read_to_string(exe.with_extension("ll")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "100000");
+
+    let chunk = ir.split("\ndefine ").find(|f| f.lines().next().unwrap().contains("@__ks_par_chunk_")).expect("a chunk function");
+    let chunk = &chunk[..chunk.find("\n}").unwrap()];
+    let (_, in_loop) = chunk.split_once(" = phi ").expect("a loop");
+    assert!(in_loop.contains("atomicrmw"), "no atomic operation in the loop:\n{chunk}");
+    assert!(in_loop.contains("@llvm.trap()"), "the index is no longer checked, so this tests nothing:\n{chunk}");
+    assert!(!in_loop.contains("= load ptr"), "the loop loads the pointer of the list:\n{chunk}");
+}
+
+#[test]
 fn rejection_par_for_races_and_task_group_safety() {
     // 1. Direct write to outer scalar -> E0034
     expect_err(
