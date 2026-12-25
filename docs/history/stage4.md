@@ -2,8 +2,12 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-26: Docs brought up to date
+- The docs from 2026-12-22 on were behind the code. This pass brought HANDOFF, ROADMAP, SCOPE, DESIGN, SPEC, BENCH, FASTEST, SETUP and TESTS up to date, added the entries of 2026-12-22 to 12-25 below, and the decisions of 2026-12-22 to 12-26 to `docs/DECISIONS.md`. No code changed.
+- **Decided by J:** an error that leaves a group cancels the rest, and a `defer` or `errdefer` that uses an `Io` is shielded by itself. Both stay as built in part 2 of the freeze. `g.start` without a result stays `()`; `Task[()]` can come later.
+
 ## 2026-12-26: Language freeze, part 2 — canceling tasks
-- **Rules (SPEC §9.3, all proposals of this session):** a cancel is a request and stays until the task ends (Trio, Swift; Zig delivers it once, and code that drops that error hangs). A wait with an `Io` returns its result or `Canceled`, never both. `t.wait` and the end of a group wait to the end, since tasks borrow. An error that leaves a group cancels its other tasks; an error that a task returns does nothing by itself. `cancel_shield { }` is a block with a value; a `defer` that uses an `Io` has a shield by itself, as `?` is not allowed there. Threads and the body of a `par for` are not canceled.
+- **Rules (SPEC §9.3; proposals of this session, two of them decided since, see above):** a cancel is a request and stays until the task ends (Trio, Swift; Zig delivers it once, and code that drops that error hangs). A wait with an `Io` returns its result or `Canceled`, never both. `t.wait` and the end of a group wait to the end, since tasks borrow. An error that leaves a group cancels its other tasks; an error that a task returns does nothing by itself. `cancel_shield { }` is a block with a value; a `defer` that uses an `Io` has a shield by itself, as `?` is not allowed there. Threads and the body of a `par for` are not canceled.
 - **Changed for programs:** `io.sleep` and `cv.wait_on` return `Result[(), IoError]`; `RecvError` and `SendError` have `Canceled`; `cancel_shield` is a keyword.
 - **How (`std/core/cancel.ks`):** a task has flags at 12 of its block (canceled, and how many shields are open), and a place in the list of its group; a group has a place in the list of its task. A cancel goes down these lists and wakes whoever sleeps. The current task is in the storage of the thread. `IocpIo` asks the system to give up an operation (`CancelIoEx`) and still waits until it is done with the buffer. A thread of `BlockingIo` sleeps on a word that the cancel changes.
 - **Cost:** `__cancels()` is known when the program is built, and conditions with it are decided before the frames are laid out. Of 36 programs of `bench` and `examples` 28 have the same IR. The parser differs as its source does. The other 7 use tasks that wait, channels or results of tasks: `io.sleep` returns a value now, and the frame of a wait for a channel is 8 to 16 bytes larger. Not measured in time.
@@ -35,6 +39,67 @@ For current state, stage plan, open questions, and known issues, see `docs/HANDO
 - **Fields** are private to their module without `pub`. A `match` on `IoError` outside std needs an arm for all others (`can_grow` in `check/patterns.rs`).
 - **Output:** `{x}` of `f64` and `f32` is the shortest text that reads back (Schubfach, in `std/core/text.ks`; 400,000 random numbers compared with Python); it was `%g` with 6 digits. `{x:?}` escapes every control character.
 - **Converted:** 4 `{` in `bench` and 1 in the tests; 140 `pub` in `bench/parser`, 13 in `examples`, 7 in the tests, 2 in the guide; 13 repeated `use` lines in 5 programs of the tests; 1 test function named `vector`. Nothing in std. `bench/parser/ks` has the new parser rules; `compare` finds no difference to the Rust parser.
+
+## 2026-12-25: The parser of ksc in KS
+- `a18443e`, `b0c079a`: the lexer and parser of `ks_syntax` written in KS (`bench/parser`). `run.py compare` checks that tokens, trees and errors are the same as those of the Rust one, `run.py race` compares their speed. No race result is recorded in the repository.
+- `2dfcbe2`: found on the way: the result of a `match`, an `if` or a call at the end of a function is made in the return place, and a derived `Eq` of an enum compares the variants first.
+
+## 2026-12-25: Modules of std
+- `86de979`: a build script makes an index of std, and a program parses only what it uses of it. `f005a6b`: `use std.time.Duration` and `use std.time` work like the modules of a program; only the basics need no `use`. A missing line is an error that names it, and `ksc fix` adds it. A test checks all of std, also with the files of the other platform.
+
+## 2026-12-25: Profile-guided optimization, on request
+- `9daa827`: `ksc build --pgo=train`, run, `ksc build --pgo=use`. Against plain KS on 1 thread: binary-trees +9.0%, json +4.9%, graph-bfs +2.2%, **fasta-revcomp -1.0%, k-nucleotide -2.1%, fannkuch-redux -5.1%**. Without the option the IR is the same.
+
+## 2026-12-25: Compile time
+- `479201e`: LLVM no longer joins a large program into one function. `0c54b68`: a program above 70,000 LLVM instructions becomes parts that are built on all cores: 50,000 lines in 23 s instead of 165 s (Rust: 33 s in the same run). `68e56e2`: parts that did not change keep their objects (`KSC_CACHE`). `dc9ee43`: `ksc check` uses all cores. Smaller programs, with all benchmarks, stay one module.
+
+## 2026-12-25: Async (Stage 4.5) and one scheduler
+- **`IocpIo` (`d935990`):** whatever gets one becomes a state machine with a frame of fixed size, and the frames of callees lie in the frame of the caller. `io.sleep`, `io.now`, `Duration`, `Instant`. E0058: a function that waits calls itself. E0059: a wait goes through something that cannot be interrupted.
+- **One scheduler in KS (`b6d3409`, `2423b53`):** it runs `par for`, `task_group` and tasks that wait; `ks_pool.c` is gone. No 6-thread benchmark changed beyond noise; tiny `par for` loops are 3.5x faster than with the C pool, groups of 5000 tiny tasks 1.5x, a recursive fork-join 90x.
+- **Waits (`71fc5ce`, `03bdabb`):** `Task[T]` with `t.wait(io)`; `recv_on`, `send_on`, `wait_on` and `join_on`. What blocks the thread is an error in a function that waits (E0060).
+- **HTTP (`1e9419e`):** the example serves each connection in a task. `01035a7`: timers wake on time; `bench/tasks` races against Rayon and Tokio. Its results are not in the repository.
+- **Fixed:** a time limit that `BlockingIo` set on a stream did not hold for `IocpIo` (`7936705`).
+
+## 2026-12-24 to 12-25: Faster benchmarks and std
+Ratios are x-times Rust-safe on 1 thread unless said otherwise, each from the commit that made the change. They are not a full run of the suite, and none of them is in `bench/results/results.csv`.
+- **JSON:** 1.69x `serde_json`, was 1.13x (`10b531c`); on real files citm 1.77x, canada 1.61x, twitter 1.69x (`6e33899`). `examples/json` is exact like `serde_json` now (`1232181`).
+- **nbody:** 1.015x, was 0.926x: loop-carried floats stay in one register (`8816702`). `approx_recip_sqrt` makes `nbody-simd` 1.06x faster (`d3e669a`).
+- **Matmul:** `matmul_add` in std, packed: 2.71x, and 1.10x of the `gemm` crate (`614d2b3`), later 3.25x with one thread for both (`74856f9`). Element buffers from 4 KB on start at a cache line (`74856f9`): plain matmul 1.8x faster at n = 256.
+- **Sort:** a vectorized quicksort after vqsort for all numbers of 32 and 64 bits; par-sort 1.34x at 1 thread, 1.03x at 6, **0.92x on 4 E-cores** (`f60c898`, `645281d`, `e0bf9ba`).
+- **Fannkuch:** `fannkuch-simd`, 8 permutations together: 5.28x, 2.28x Rust-best (`aa6fa6b`), then 1.09x faster (`2390a79`).
+- **Others with their own Rust-best:** `fasta-revcomp-simd` 29x, **0.86x Rust-best** (`8489527`), then 1.17x faster (`49d3076`); `spectral-norm-simd` 7.2x, 1.02x Rust-best (`bcb8adc`); `graph-bfs-dir` 7.1x, **0.93x Rust-best** (`8e37a03`); `aliasing-kernel-prefetch` 1.03x Rust-best (`c9cfea3`).
+- **Against new Rust-best programs (`bc6ab7e`):** **k-nucleotide 0.87x**, par-sort 1.08x, **graph-bfs 0.26x, binary-trees 0.51x, fannkuch-simd 0.91x**. A `region` in a loop keeps its memory since then: binary-trees 18 is 1.62x Rust-safe, **0.73x Rust-best** (`d991c22`). `016cae7`: graph-bfs from 0.972x to **0.992x** Rust-safe.
+- **Std:** `Map` and `Set` iterators 1.5x to 4x faster (`377b05e`), `TrustedKey` (`a78e9f5`), byte functions with vectors (`8eedcb3`), zeros from `calloc` (`49d3076`), `prefetch` (`980c187`), text and numbers: 24 of 26 small tasks as fast as Rust std or faster (`10ec920`), integers of a known length (`74bd325`), `push` in loops (`2f2e54a`).
+
+## 2026-12-24: Audits, silent mistakes, and `ksc doc`
+- **Audits (`516eba7` to `576001d`, `aaac53e`, `71e6372`):** closures that changed what the prover relied on; `par for` copied elements that are not `Copy`; `reduce` counted `init` once per chunk; a waiting thread took tasks that needed a lock held around the wait; `noalias` on parameters that a function changes; allocation sizes; lines of any length. Generated programs now check proofs, alias facts and views (`KSC_CHECK_PROOFS`, `KSC_NO_ALIAS_FACTS`, `scripts/check_proofs.py`).
+- **Divisions (`25d5945`, `bfe3e00`):** an integer division whose divisor is not proven is an error (E0048).
+- **Mistakes that compiled silently are errors (`93bddbd`, `dc516d3`, `d31aca0`):** E0049 to E0057. One run reports every mistake (`44385b1`). A program that stops says where and why, and `ksc test` checks overflow (`2ea3e59`, `44385b1`).
+- **`ksc doc` (`b9aa7b8`, `8de1838`):** looks up topics, types and methods; the guide is one file per topic, with a start page; tests compare it with std.
+- **Input and output (`5bd9c1a`):** all of stdin at once or into a buffer, one output buffer, integers from bytes.
+
+## 2026-12-23: The prover: `requires`, `checked`, E0046
+- **Proofs (`3c9140f`, `06c6494`, `5a1fff1`, `404b402`, `9821522`, `09a3f70`):** linear facts about numbers and lengths are followed along the MIR, and each check that is dropped has a proof that the verifier checks again.
+- **`requires` and `checked` (`1db0cb5`, `92c35ab`, `40eb7ee`):** a function asks its callers for a condition, proven at every call; `xs[checked i]` keeps the check when the program runs.
+- **E0046 (`0f112f4`):** an access that nothing proves is a compile error. All of std, benches and examples are proven or marked before that (`e5568cc`, `0e61900`, `999aab7`, `e2f2380`). `ksc check --unproven` lists what is not.
+- **Limits (`7a5b236`, `067bcc9`):** the prover has a fixed work limit; what it always proves is written down in `bounds.rs` and locked by `proven_set.rs`.
+
+## 2026-12-23: MIR has all that codegen needs
+- `f2a1941`, `29d7554`, `acd3f5b`, `ecc1f95`: codegen reads only MIR and no longer depends on `ks_sema`. `vector for` bodies, alignment, the schedule of `par for` and `@soa` accesses are explicit, `noalias`, `readonly` and separate lists are MIR data that the verifier computes again, and every function has a body. On the way, matmul at 1 thread went from 0.989x to 1.143x Rust-safe (`acd3f5b`), and an `x.to_T()` that may lose something became an error.
+
+## 2026-12-22 to 12-23: HTTP server (Stage 4.4)
+- `6e7b8a3`, `03d656e`: TCP in `Io` with Winsock, an HTTP/1.1 parser that allocates nothing, a server on threads, `Box[fn(..) + Sendable + Sync]`, and E0043 (no lock during a call that gets an `Io`). `8dc1c4d`: `Str` lookups in `Map[String, V]`, `bench/http`. `56b0c5a`: the parser scans with SIMD.
+- **First result (`bench/results/http.csv`, `8dc1c4d`), requests per second against the same server on Rust `std`:** plaintext **0.998x** (1 connection) and 1.004x (2), JSON **0.999x** and 1.015x, plaintext with a pipeline of 16 1.017x.
+- `37b8e57`, `d50f3ff`: no `Io` in `drop` (E0044) or in a `Box[fn]` (E0045); generic bodies are fully checked where they are defined.
+
+## 2026-12-22: Memory rules and usability (Stage 4.3)
+- **Loans and exclusivity (`253647d`, `d910ce3`, `acc476b`, `bdb8f57`, `63a9145`, `133dcfb`, `f146bba`):** one list of accesses and one loan check replace the case-by-case rules (E0040, E0041). Views are shared or exclusive; `par for` and running tasks use the same check. Functions may return `Str` and `Slice` that borrow from a parameter. Design: `docs/design/stage4.3.md`.
+- **Types (`2fa13ef`, `7c15681`, `7f963d8`):** known types by language item and not by name, `UnsafeCell`, `Sendable` and `Sync` as traits, `unsafe impl`, private std.
+- **Places and order (`bdc14a4`, `fda73fe`, `fc6ce98`, `40b7a43`, `975c6f9`):** `-> let T` and `-> inout T`, guards with `value` and `value_mut`, strict evaluation from left to right, moved operands dropped on early exits.
+- **No silent copies (`e3772ef`, `78a4e77`, `e68fa7f`, `c013a0c`):** owning a part of a value needs `.copy()`, and iterators and accessors lend. Generic bodies are checked against their bounds.
+- **Usability (`1659cb5`, `316292d`, `73a04bf`, `2f37d61`):** nested patterns, `Never`, tables at compile time, `Deque`, f-strings that print without allocating, `io: Io`, E0042.
+- **Channels (`eb989de`, `0ffac22`):** lock-free, bounded and unbounded. Problem 18: **0.9987x** at 1 thread, 9.46x at 6 (`bench/results/results.csv`, `eb989de`).
+- **Harness (`7306f6c`):** `run.ps1` alternates the commands every round; before, each command ran as one block. `67ccd4f`: mandelbrot and k-nucleotide are back at their speed from before MIR.
 
 ## 2026-12-22: Condvar + MPMC channels (`5215188`) and full `docs/` synchronization
 - **`Condvar` & MPMC channels (`5215188`):** Added sequence-counter futex `Condvar` (`new`, `wait[T](inout guard)`, `notify_one`, `notify_all`; Win32 `WaitOnAddress`/`WakeByAddressSingle`/`WakeByAddressAll` and Linux `SYS_futex`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `SendError`, `RecvError`, `TryRecvError`) in `std/sync.ks`, with interior-mutability `noalias`/`readonly` suppression on `Condvar`, `Sendable`/`Sync` propagation on `Sender`/`Receiver`, and integration test `crates/ksc/tests/condvar_and_channels.rs`.

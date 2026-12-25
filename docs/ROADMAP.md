@@ -1,6 +1,6 @@
 # KS-Lang Roadmap
 
-Status: synced 2026-12-22. There are seven stages (0–6), taken in order. Each stage targets its **benchmark gate** in `docs/BENCH.md` (gates are targets, not blockers; a missed gate is recorded in `docs/HANDOFF.md` and never stops development): same machine, same run, interleaved, with Rust alongside. See DESIGN §2 for the metric.
+Status: synced 2026-12-26. There are seven stages (0–6). Stages 0–4.5 are done; the language freeze is under way, and [After the freeze](#after-the-freeze) lists what comes next. Each stage targets its **benchmark gate** in `docs/BENCH.md` (gates are targets, not blockers; a missed gate is recorded in `docs/HANDOFF.md` and never stops development): same machine, same run, interleaved, with Rust alongside. See DESIGN §2 for the metric.
 
 ## Stages
 
@@ -35,7 +35,7 @@ Verdict recorded in `bench/results/results.csv` (`75ca61e`), 1t Balanced power: 
 - **Gate target (`docs/BENCH.md`):** verdict at **1 thread** (6t reference only) across problems 1–17: general problems 1t geomean **≥ 0.95× Rust-safe**, edge problems each **≥ 1.1×** and geomean **≥ 1.2×**, none below **0.90×**.
 
 ### Stage 4: Three real programs + async
-Only the standard library needed to build three real programs, in order, followed by the first evented async backend:
+Only the standard library needed to build three real programs, followed by the first evented async backend. The order of 4.3 to 4.5 is the one of 2026-12-22 (`docs/DECISIONS.md`):
 - **4.0 Explainability, tooling, SIMD & dispatch — DONE (`bb1394d`):**
   1. `@cold` + `cold_path()` (`1b05329`, `2212d5c`).
   2. `ksc build --time-report` (`47d95b9`).
@@ -54,30 +54,43 @@ Only the standard library needed to build three real programs, in order, followe
 - **4.1 JSON parser — DONE (`6692aaa`, 2026-12-21):** RFC 8259 flat-arena Tape parser (`examples/json/{json,main}.ks`), 32B ASCII + 16B Keiser-Lemire SIMD UTF-8 validation (`std/bytes_string.ks`), and MIR **direct state-machine jumps** (`ks_mir/src/passes/state_machine.rs`) threading constant-state `loop { match state { ... } }` transitions directly to target arms without new syntax.
 - **4.2 Image processing — DONE (`201d394`, 2026-12-21):** pure-KS PPM (`P6`) image filter CLI (`examples/imgproc/{imgproc,main}.ks`) exercising `@soa`, `@fast_math`, and 2D `vector for` (`grayscale`, `contrast`, `sepia`, 5-tap Gaussian `blur`, 3×3 `sobel`), plus `f32`/`f64` float literal suffixes and `BlockingIo.read_file_bytes`/`write_file_bytes`.
 - **Before 4.3 (`Condvar` and MPMC channels) — DONE (`5215188`, 2026-12-22):** sequence-counter futex `Condvar` (`new`, `wait`, `notify_one`, `notify_all`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `SendError`, `RecvError`, `TryRecvError`) in `std/sync.ks`.
-- **4.3 HTTP server (`BlockingIo` + threads) — NEXT:** judged against an idiomatic Rust `std` synchronous server. Every I/O call goes through an `io: Io` parameter so 4.4 can swap the backend without rewriting the server.
-- **4.4 Async (first evented `Io` backend):** `IocpIo` (Windows IOCP first; later backends unscheduled), measured on the same 4.3 HTTP server (`BlockingIo` vs `IocpIo`, plus a `tokio` Rust async reference). Last because it is a compiler feature and the riskiest item.
-  - **4.4 prerequisites:** prove fixed-size stackless task frames work through function pointers and generics, and that async recursion is a compile error; resolve the contradiction that SPEC §9.1 says waiting on `Mutex` suspends the task while the current `Mutex` blocks the OS thread.
-- Full Rust-level stdlib scope, package manager (`ksc add` fetching GitHub repos with version tags; no central registry), formatter, and tooling are decided after the Stage-3 verdict.
-- **Deferred, decide on evidence:**
-  - Light `requires` contracts (integer comparisons and `len()` only, to drop bounds checks): add only when `--why-slow` shows remaining bounds checks cost real time in a bench.
-- **Reviewed and not adopted (2026-12-19):** from Rattle, Gleam, Pony, Julia, Koka, Roc and Vale: proof systems, an own backend, linear types by default, actor-only concurrency, syntax changes.
-- **Gate (`docs/BENCH.md`, stages 4–5):** problems 1–17 show no regression greater than **3%** against stage 3.
+- **4.3 Memory rules and usability — DONE (2026-12-22, `253647d` to `c013a0c`):** one model of accesses and loans for all checks, exclusive views, `UnsafeCell` and `Sendable`/`Sync` as traits, functions that return a place, private std, strict evaluation order, generic bodies checked against their bounds, no silent copies, nested patterns, `Deque`, f-strings that print without allocating. This was the memory-model checkpoint that had been planned for the end of Stage 4 (`docs/design/stage4.3.md`).
+- **4.4 HTTP server — DONE (2026-12-23, `6e7b8a3`, `03d656e`, `8dc1c4d`, `56b0c5a`):** TCP in `Io` (Windows), an HTTP/1.1 parser and server in `examples/http` on `BlockingIo` and threads. First result against the same server on Rust `std`: 0.998× to 1.017× requests per second (`bench/results/http.csv`, `8dc1c4d`).
+- **Between 4.4 and 4.5 — DONE (2026-12-23 to 12-25):** MIR carries all that codegen needs; a built-in prover with `requires` and `checked`, and an error for what is not proven (E0046, E0048); audits; mistakes that compiled silently are errors; `ksc doc`; faster benchmarks (`docs/history/stage4.md`).
+- **4.5 Async — DONE (2026-12-25, `d935990`, `b6d3409`, `71fc5ce`, `1e9419e`):** `IocpIo`, frames of fixed size, one scheduler in KS for `par for`, `task_group` and tasks, `Task[T]`, waits with an `Io`; the HTTP example serves each connection in a task. The prerequisites are settled: a function that waits cannot call itself (E0058) or wait through a function pointer (E0059), and a `Mutex` blocks the thread but cannot be held over a wait (E0043).
+- **After 4.5 — DONE (2026-12-25):** split and cached builds, parallel `ksc check`, `--pgo`, modules of std, the lexer and parser of ksc in KS (`bench/parser`).
+- **Language freeze — parts 1, 1b, `Copy` and 2 DONE (2026-12-26);** the full test suite ends it. Before the freeze only what would break programs later is done.
+- **Reviewed and not adopted (2026-12-19):** from Rattle, Gleam, Pony, Julia, Koka, Roc and Vale: an own backend, linear types by default, actor-only concurrency, syntax changes. Proof systems were on this list too; since 2026-12-23 the compiler has a small prover of its own. No Z3 (2026-12-25).
+- **Gate (`docs/BENCH.md`, stages 4–5):** problems 1–17 show no regression greater than **3%** against stage 3. **Not measured yet:** there was no full run of all problems since the Stage 3 verdict.
+
+### After the freeze
+
+In this order:
+
+1. Layout of enums and fewer copies; then race the KS parser against the Rust one again.
+2. The reuse fuzzer.
+3. String utilities.
+4. `ksc doc --json`.
+5. An extension of the built-in prover.
+6. The parts of std that the compiler needs.
+7. A flat, fast parser, and self-hosting (Stage 6).
+
+JSON becomes a package, not a part of std. `ensures`, `select`, `timeout` and `Task[()]` can come later without breaking programs. Packages (`ksc add`, GitHub repos with version tags, no central registry), a formatter and a language server have no date. AVX-512 work is postponed.
 
 ### Stage 5: Platforms
 - Windows x64 and Linux x64 first (macOS and ARM later if needed); no WASM, no embedded, no `@no_std`.
 - **Deferred for ARM (9b):** NEON `@multiversion` dispatch and ARM NEON SIMD sort (`vqsort` reference), with the macOS/ARM targets.
-- **Deferred for x86 SIMD sort:** Enable the AVX2/AVX-512 SIMD sort by default only after it beats `ipnsort` by >=5% on a measured CPU (tie on i3-1315U AVX2, 2026-12-19).
-
-- **Memory-model checkpoint (end of Stage 4):** workarounds for memory rules found while building the 4.1-4.4 programs are logged during Stage 4; at the end of Stage 4 the memory rules are reviewed against that log and frozen before Stage 6 starts.
+- **Done for x86 SIMD sort:** the vectorized quicksort for AVX2 is the default for numbers (`645281d`, `e0bf9ba`). An AVX-512 one is postponed.
+- The network, `IocpIo` and the evented waits exist only on Windows; Linux has no evented backend yet.
 
 ### Stage 6: Self-hosting
-- Starts with the parser only: a KS-written parser validated against the Rust parser; the Rust compiler stays as the bootstrap and reference. Whether to self-host the full compiler is decided after that.
+- Starts with the parser only: a KS-written parser validated against the Rust parser. A first port exists and gives the same tokens, trees and errors (`bench/parser`, `a18443e`); the Rust compiler stays as the bootstrap and reference. Whether to self-host the full compiler is decided after that.
 
 GUI, games, operating systems and drivers belong to the ecosystem, not the language roadmap.
 
 ## Benchmark suite
 
-Canonical problem definitions, baselines, and gates live in `docs/BENCH.md`. Current problem numbering (1–17):
+Canonical problem definitions, baselines, and gates live in `docs/BENCH.md`. Current problem numbering (1–18):
 
 | # | Benchmark | Measures | Stage | Group |
 |---|---|---|---|---|
@@ -99,6 +112,7 @@ Canonical problem definitions, baselines, and gates live in `docs/BENCH.md`. Cur
 | 15 | `struct-buffers` | 9 owned `List[f64]` fields in `&mut self` | 3.1 | edge (aliasing) |
 | 16 | `particles` | `@soa` layout transform | 3.4 | edge (`@soa`) |
 | 17 | `float-reduce` | `@fast_math` + `vector for` FP reduction | 3.3 | edge (`@fast_math` + `vector for`) |
+| 18 | `channel` | bounded MPMC channel | 4.3 | outside the Stage 3 verdict |
 
 ## Measurement rules
 

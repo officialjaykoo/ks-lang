@@ -7,7 +7,7 @@ Verified on 2026-12-17 on Windows 11 (x86-64), as a non-admin user. Nothing here
 | Rust | 1.99.1 stable, `x86_64-pc-windows-gnu` (rustc is built on LLVM 23.1.1) | rustup |
 | LLVM (dev libs, `llvm-config`) | 23.1.8 | MSYS2 MINGW64 `mingw-w64-x86_64-llvm` |
 | clang, lld | 23.1.8 | MSYS2 MINGW64 |
-| gcc / binutils (Rust's GNU linker) | gcc 16.2.0 | MSYS2 MINGW64 |
+| gcc / binutils (Rust's GNU linker, and the C++ shim `crates/ks_codegen/cpp/pgo.cpp`) | gcc 16.2.0 | MSYS2 MINGW64 |
 | hyperfine | 2.0.0 | winget `sharkdp.hyperfine` |
 | inkwell / llvm-sys | 0.11.0 (`llvm23-1-force-static`) / 231.0.6 | crates.io |
 
@@ -15,7 +15,7 @@ Verified on 2026-12-17 on Windows 11 (x86-64), as a non-admin user. Nothing here
 
 - Rust's `x86_64-pc-windows-gnu` target links **msvcrt**. MSYS2's **MINGW64** environment is also msvcrt plus libstdc++, so the static LLVM libraries link into `ksc` without CRT mismatches. Do not use UCRT64 or CLANG64 with this Rust target.
 - The official LLVM Windows installer ships no `llvm-config` or static libraries. The MSVC route would need Visual Studio Build Tools, which needs admin rights.
-- KS-Lang, Rust and C benchmark binaries all link the same MinGW CRT, so the comparison is fair.
+- KS-Lang and Rust benchmark binaries all link the same MinGW CRT, so the comparison is fair.
 
 ## Steps
 

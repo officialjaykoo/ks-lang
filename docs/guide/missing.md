@@ -2,11 +2,11 @@
 
 Things from other languages that KS-Lang and its std do not have.
 
-- In std: random numbers, a clock and dates, regular expressions, JSON, a priority queue, a sorted map, a search for one byte (`memchr`), numbers from or to bytes (`from_le_bytes`), `black_box`.
+- In std: random numbers, dates and the time of day, regular expressions, JSON, a priority queue, a sorted map, numbers to bytes, `black_box`.
 - In the language: macros, guaranteed tail calls, `goto` and labels on loops, inheritance, exceptions, default values for parameters.
 - For `Simd`: a conversion to another element type.
 
-What has another name here is in [habits](habits.md). A C function can fill a gap in std: [c-calls](c-calls.md).
+What has another name here is in [habits](habits.md). A clock is `io.now()`, `memchr` is `find_byte` of a `Slice[u8]`, and `u64.from_le_bytes` reads a number from bytes. A C function can fill a gap in std: [c-calls](c-calls.md).
 
 A small helper is an ordinary function, and the compiler inlines it:
 

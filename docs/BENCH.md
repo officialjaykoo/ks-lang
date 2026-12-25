@@ -34,7 +34,7 @@ Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14,
 | 8 | matrix multiply (dense f64) | cache, data parallel | `par for`, `@align` | hand-written Rust + rayon | Stage 2 (after `par for`) |
 | 9 | parallel sort / histogram | multicore | `par_sort`, `task_group` | Rust + rayon | Stage 2 (after `par for`) |
 | 10 | binary-trees | many small allocations | `region` | Benchmarks Game | End of Stage 2 |
-| 11 | graph BFS / shortest path | pointer-heavy graph | `Pool` handles | Rust with index vectors and with `Rc<RefCell>` | End of Stage 2 |
+| 11 | graph BFS / shortest path | pointer-heavy graph | `par for`, `List[AtomicI64]` | Rust with index vectors and with `Rc<RefCell>` | End of Stage 2 |
 | 12 | aliasing kernel | in-place updates through several references | 2nd-class refs, global noalias | Write per Tree Borrows paper: a case where safe Rust needs `RefCell`, raw pointers or loses `noalias` | End of Stage 2 |
 | 13 | thread contention | shared `Atomic` counter + `Mutex<Map>` across threads | `Atomic`, `Mutex`, threads | Rust-safe (`Arc<AtomicI64>` + `Arc<Mutex<HashMap>>`) | Stage 2 (after `par for`) |
 | 14 | `Arc` clone/drop contention | atomic refcount traffic across threads | `Arc`, threads | Rust-safe (`Arc::clone` / `drop` across threads) | End of Stage 2 (after `Arc`) |
@@ -44,6 +44,8 @@ Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14,
 | 18 | `channel` | bounded MPMC channel, `1024` slots, `u64` messages | `channel[T](cap)`, `thread_scope` | Rust-safe (`std::sync::mpsc::sync_channel`, receiver shared behind a `Mutex`), Rust-best (`crossbeam-channel` bounded) | Stage 4.3 |
 
 Benchmarks Game programs and reference outputs: https://benchmarksgame-team.pages.debian.net/benchmarksgame/
+
+**Beside the problems.** These use another method or other input than the problem of the same name, so they count for no gate: `spectral-norm-simd`, `fannkuch-simd`, `fasta-revcomp-simd`, `matmul-packed`, `graph-bfs-dir`, `aliasing-kernel-prefetch`, `par-sort-sorted`, `par-sort-nearly-sorted` and `par-sort-duplicates` in `bench/run.ps1`; the HTTP server and parser (`bench/http`, results in `bench/results/http.csv`); tasks against Rayon and Tokio (`bench/tasks`); the parser of ksc in KS against the one in Rust (`bench/parser`).
 
 ### Problem 8 (`matmul`) and Problem 12 (`aliasing-kernel`, formerly Problem 8)
 
@@ -95,6 +97,8 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 18 (`channel`):** 1t `60,000,000` messages (one thread fills all `1024` slots, then drains them); 6t `6,000,000` messages (`3` producers, `3` consumers, equal shares; every consumer sums, the total is printed). Two sizes (`run.ps1` `BenchArgMT`) because a message costs `Rust-safe` over ten times more at 6t than at 1t, so no single size keeps both in 1–3 s. No Stage 3 result exists, so the Stage 4–5 gate does not cover it.
 
 ## 6. Stage-3 Verdict & Latest Numbers
+
+The table below holds official runs only (`bench/results/results.csv`), and most of it is from the Stage 3 verdict. The compiler and many programs changed since: later ratios stand in the commits and in `docs/history/stage4.md` (2026-12-24 to 12-25). **There was no full run since Stage 3, so the Stage 4–5 gate is not measured.**
 
 **Stage 3 verdict (`183c44b`, `bench/results/results.csv`, `75ca61e`, Balanced power):**
 - **1t:** all-17 geomean **1.22×**, general **1.03×**, edge **1.55×**; edge below 1.1×: `mandelbrot`, `aliasing-kernel`; floor miss: `nbody` only (**0.890×**).

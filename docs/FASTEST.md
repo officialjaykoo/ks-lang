@@ -1,6 +1,6 @@
 # Fastest known implementation per bench problem
 
-Research of Dec 20, 2026. For each bench problem: the fastest known implementation, its technique, the gap to KS, and how KS can get the technique.
+Research of Dec 20, 2026; the numbers of KS in [Priority](#priority) and [Details](#details-by-rank) are from then (commit `124d95f`). What was done since is in [Done since](#done-since). For each bench problem: the fastest known implementation, its technique, the gap to KS, and how KS can get the technique.
 
 - **Rule:** many top programs use intrinsics and `unsafe`. KS bench code must keep the same algorithm in idiomatic KS, so a technique enters KS through the compiler or the standard library, written in KS (not by importing C/asm modules). Techniques that change the algorithm are listed for library use only.
 - **Numbers:** KS values are 1t x Rust-safe, recent runs (approximate). "Same-run" gaps come from bench/results/results.csv. Benchmarks Game (BG) times are from the BG 4-core machine and are not directly comparable to the laptop.
@@ -8,7 +8,7 @@ Research of Dec 20, 2026. For each bench problem: the fastest known implementati
 
 ## Priority
 
-| Rank | Problem | KS now (x Rust-safe, 1t) | Gap to fastest known | Why |
+| Rank | Problem | KS on Dec 20 (x Rust-safe, 1t) | Gap to fastest known | Why |
 | --- | --- | --- | --- | --- |
 | 1 | #1 nbody | ~0.84-0.87 | same run: Rust-best 1.26x faster than KS | only bench below the 0.90 floor; rsqrt technique helps numeric code |
 | 2 | #8 matmul | ~1.06 (6t ~0.52) | BLIS-class reaches 70-80% of peak; gap to simple blocking unmeasured (likely large) | largest headroom; register tiling helps every loop nest |
@@ -27,6 +27,26 @@ Research of Dec 20, 2026. For each bench problem: the fastest known implementati
 | 15 | #15 struct-buffers | 1.58 | KS already faster than Rust-best | done |
 | 16 | #16 particles | 2.02 | KS 1.13x faster than manual-SoA Rust-best | done |
 | 17 | #17 float-reduce | 4.4 | KS at 0.97x of Rust-best (8 mul_add accumulators) | nearly done |
+
+## Done since
+
+x Rust-safe on 1 thread unless said otherwise, from the messages of the commits. Each compares two programs in the same run, but they are not a full run of the suite. Programs with `-simd`, `-packed`, `-dir` or `-prefetch` use the technique named below and stand beside the problem.
+
+| Rank | Problem | State |
+| --- | --- | --- |
+| 1 | #1 nbody | 1.015x since `8816702`; `nbody-simd` 1.06x faster with `approx_recip_sqrt` (`d3e669a`) |
+| 2 | #8 matmul | `matmul-packed` with `matmul_add` of std: 3.25x, one thread for both (`74856f9`); 1.10x of `gemm` (`614d2b3`) |
+| 3 | #6 JSON | 1.69x `serde_json` (`10b531c`), real files 1.61x to 1.77x (`6e33899`) |
+| 4 | #9 parallel sort | 1.34x at 1 thread, 1.03x at 6, **0.92x** on 4 E-cores (`645281d`); no NEON |
+| 5 | #3 fannkuch | `fannkuch-simd` 5.28x (`aa6fa6b`), then 1.09x faster (`2390a79`); **0.91x** of a Rust-best with the same method (`bc6ab7e`) |
+| 6 | #2 spectral-norm | `spectral-norm-simd` 7.2x, 1.02x Rust-best (`bcb8adc`) |
+| 7 | #4 k-nucleotide | counting 1.07x faster with `TrustedKey` (`a78e9f5`); **0.87x** Rust-best (`bc6ab7e`) |
+| 9 | #11 graph BFS | **0.992x** (`016cae7`), **0.26x** of a Rust-best at the same levels (`bc6ab7e`); `graph-bfs-dir` 7.1x, **0.93x** Rust-best (`8e37a03`) |
+| 10 | #5 fasta + revcomp | `fasta-revcomp-simd` 29x, **0.86x** Rust-best (`8489527`), then 1.17x faster (`49d3076`) |
+| 13 | #12 aliasing | `aliasing-kernel-prefetch` 1.45x the plain program, 1.03x Rust-best (`c9cfea3`) |
+| 14 | #10 binary-trees | at depth 18 1.62x, **0.73x** Rust-best (`d991c22`) |
+
+Open: biased reference counting (#14), a smaller `Mutex` (#13), more for mandelbrot (#7), sorts for ARM NEON.
 
 ## Details (by rank)
 

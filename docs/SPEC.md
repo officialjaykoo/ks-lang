@@ -1,15 +1,15 @@
 # KS-Lang Specification
 
-Status: synced 2026-12-22 (all syntax proposals confirmed final by J 2026-12-18). Source: the owner's spec doc "KS-Lang 명세 초안: 문법·네이밍·메모리", rev 22 plus confirmed decisions in `docs/DECISIONS.md`.
+Status: synced 2026-12-26 with the rules settled in the language freeze (all syntax proposals confirmed final by J 2026-12-18). Source: the owner's draft of the language specification (rev 22) plus confirmed decisions in `docs/DECISIONS.md`.
 
 ## 1. Principles
 
-The syntax follows no existing language. It is held to four tests:
+KS-Lang is written mainly by AI. Strict, regular rules and facts that the compiler checks come before ease of reading for people. The syntax follows no existing language. It is held to four tests:
 
 - **Cost is visible.** Allocation, copying and mutation show in the syntax or in the name. There is no hidden allocation.
 - **No aliasing.** The compiler tracks what every view borrows from, and mutation is exclusive, so the compiler may treat every pointer as `noalias`.
-- **Fast to read.** Keywords are short and have one meaning each. The grammar is LL(1): one token of lookahead decides every parse. No notation has two readings.
-- **No silent degradation.** If the compiler cannot perform an optimization it promised, it reports an error or a warning.
+- **Strict and regular.** Each thing is written in one way, keywords have one meaning each, and no notation has two readings. The grammar is LL(1): one token of lookahead decides every parse. What is most likely a mistake is an error that says what to write (§7.2).
+- **Proven, or an error.** What the compiler promises, it does or reports: a loop that is not vectorized, an index that is not proven (§7.1), a wait that would block. There is no silent fallback.
 
 ## 2. Lexical structure
 
@@ -19,10 +19,12 @@ The syntax follows no existing language. It is held to four tests:
 - An opening `{` must be on the same line as the construct it belongs to (`fn`, `if`, `for`, `match`, `type`, ...); on a later line it is an error (`E0002`), which `ksc fix` corrects. A `{` that starts a block of its own, as after `=>`, `=` or at the start of a statement, opens nothing else and may be on any line.
 - **Keywords** (minimal set): `fn let var type enum trait impl for in while loop break continue return if else match use pub move inout region unsafe comptime vector par extern task_group select cancel_shield timeout defer errdefer ensures self Self true false`. No declaration can have one of these names (`E0002`); after a `.` they are names, as in `mask.select(a, b)`. `select`, `timeout` and `ensures` have no use yet. Nor do `async await as const static where yield try mod dyn macro`, which are kept for later and cannot be declared either. The block constructs `task_group`, `select`, `cancel_shield` and `timeout` come from §9; `defer` and `errdefer` are specified in §8.
 - **Reserved type names.** A program cannot declare a type, enum, trait, associated type, function, comptime constant or type parameter with the name of a built-in type (`i64`, `Str`, `Slice`, `Array`, `Simd`, `Ptr`, ...) or `Self` (`E0007`), nor with `f16`, `bf16`, `f128`, `i256` or `u256`, which are kept for later. `Some`, `None`, `Ok` and `Err` always mean the variants of std: no item, parameter or variable can have these names, only a variant of an enum. Std types that are not built in, such as `List`, can be shadowed.
+- **Words with a meaning in one place** are ordinary names everywhere else: `requires` before the body of a function, `checked` before an index, an argument or a divisor (§7.1), `reduce`, `grain` and `width` in the head of a loop.
 - **Names of the program come first.** In code of a program, a name means the program's own declaration if there is one, and only then the one of std. This holds for types, traits and functions, and for methods: first the program's own methods of the type, then the methods of the program's own traits, then std's. Code of std sees only std's names. So std can get new items, methods and default methods, and no program changes or breaks. `.copy()` and `.drop()` belong to the language and mean `Copyable` and `Drop`; no other method with `self` can have these names (`E0007`). Two traits of the program with the same method on one type are still ambiguous.
 - **In a generic body the bounds decide.** With `T: Q`, `t.go()` is the `go` of `Q`, also if the type in use has a method, a field or another trait with a `go` of its own. Two bounds with the same method are ambiguous (`E0006`).
 - **One declaration for a name.** A file declares a name once, whatever it is: a type, a trait, a function, a constant or what a `use` line brings in (`E0007`). Nothing that is declared is passed over: a method that no call could reach is an error too, as is one that two `impl` blocks of a type have.
 - **Std is private like any module.** Only its `pub` items and methods can be named, and all fields of std types are private: user code cannot read, write or construct them (`E0021`). Private std names stay free for user code.
+- **Modules of std** follow the rule of a program's own modules: `use std.time` gives `time.Duration`, and `use std.time.Duration` gives `Duration`; no `use` brings in all names of a module. The basics need no `use` (numbers, text, `List`, `Map`, `Set`, `Box`, `Option`, `Result`, iterators, `Io`, `BlockingIo`). The others are in `std.cell`, `std.collections`, `std.ffi`, `std.io`, `std.matmul`, `std.mem`, `std.net`, `std.rc`, `std.sync`, `std.task`, `std.thread` and `std.time`. The error of a missing `use` names the line, and `ksc fix` adds it.
 - **Fields are private to their module.** Another module can read, write, match or give a field only if it is marked `pub`, as in `type P { pub x: i64, y: i64 }` (`E0021`). So a type with a private field can only be created in its own module. The payload of a variant is as public as its enum.
 - **Literals:** integers `42`, `0xFF`, `0b1010`, `1_000_000`, with an optional type suffix (`42u8`) — integer literals take their type from context (as in Rust, e.g. `0..5` used as an array index is `usize`), defaulting to `i64` only when nothing constrains the literal; floats `1.0`, `2.5e-3`, with an optional `f32`/`f64` suffix (`0.0f32`, `0.1_f32`, `1.0e-4f64`) — unsuffixed float literals infer from context and default to `f64`; `char` literals `'a'` (one Unicode scalar, 4 bytes); `true`/`false`. A string literal `"..."` is a static `Str` and does not allocate. A format literal `f"x = {x}"` is a non-allocating `Format` value (§10).
 
@@ -45,10 +47,11 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Performance loops | `vector for i in 0..n`, `par for i in 0..n` | Compile error if not vectorized / parallelized |
 | Errors | `Result[T, E]`, postfix `?` | No exceptions; panic aborts |
 | Absence | `Option[T]` | No null |
-| Compile time | `comptime n: usize`, `comptime { ... }` | Replaces most macros |
+| Compile time | `comptime n: usize`, `comptime let N = 4`, `comptime { ... }` | Replaces most macros |
 | Regions | `region r { let t = r.alloc(Tree.new()) }` | Freed in bulk at block end |
 | Low level | `unsafe { ... }`, `unsafe impl`, `*T`, `extern "C" fn` | Raw pointers and FFI only inside `unsafe` (FFI in stage 2) |
-| Attributes | `@inline`, `@soa`, `@fast_math`, `@c`, `@export("name")` | All optimization and ABI directives start with `@` |
+| Attributes | `@derive(..)`, `@soa`, `@align(n)`, `@fast_math`, `@cold`, `@multiversion(..)`, `@c`, `@export("name")`, `@link("lib")`, `@test`, `@reference(..)`, `@reference_case(..)` | All directives start with `@`; one that is not known is an error (`E0002`) |
+| Conditions | `fn f(xs: Slice[T], i: usize) requires i < xs.len()` | Proven at every call (§7.1) |
 | Modules | file = module, `use std.io`, `pub` | Paths use `.` |
 
 **Operators & precedence** (highest to lowest, matching Rust):
@@ -69,7 +72,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 
 **Rules**
 
-- Integer arithmetic wraps on overflow. With `--check-overflow`, which `ksc test` has on (`--check-overflow=off` turns it off), `+ - *` and negation stop the program instead, outside `vector for` lanes and `Simd` operations; `wrapping_add`, `wrapping_sub`, `wrapping_mul` and `wrapping_neg` always wrap. A program must not rely on `+ - *` and negation to wrap: write `wrapping_*` where that is meant. Division by zero always traps (abort). Bitwise shifts mask the shift amount by `bit_width - 1` (matching Rust release semantics; zero extra instructions on 32/64-bit x86-64/ARM64 and never LLVM poison).
+- Integer arithmetic wraps on overflow. With `--check-overflow`, which `ksc test` has on (`--check-overflow=off` turns it off), `+ - *` and negation stop the program instead, outside `vector for` lanes and `Simd` operations; `wrapping_add`, `wrapping_sub`, `wrapping_mul` and `wrapping_neg` always wrap. A program must not rely on `+ - *` and negation to wrap: write `wrapping_*` where that is meant. An integer division needs a proof that the divisor is not zero, or `checked` (`E0048`, §7.1). Bitwise shifts mask the shift amount by `bit_width - 1` (matching Rust release semantics; zero extra instructions on 32/64-bit x86-64/ARM64 and never LLVM poison).
 - There are no implicit conversions. Numeric conversions are explicit method calls following the naming rules: `x.to_T()` when lossless (int to float is allowed and rounds to nearest), `x.try_to_T()` returning `Option` when it can fail, `x.wrapping_to_T()` for bit truncation of integers, and `x.truncated_to_T()` for float to int (toward zero, saturating).
 - Operator overloading exists only through the prelude operator traits (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Not`, `Eq`, `Ord`, `Index`).
 - **Construction:** struct values are built with call syntax and named fields, `Point(x: 1.0, y: 2.0)`, the same shape as qualified enum variants such as `Shape.Circle(r: 1.0)`, whose values have all a name or none. Only fields have names in a call: the arguments of functions and methods have none (`E0009`), so a parameter can be renamed. Enum variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) in both expressions and patterns; only the prelude variants `Some`, `None`, `Ok`, `Err` may be written unqualified. This avoids the `if x == S { ... }` ambiguity of brace literals and keeps the grammar LL(1).
@@ -80,12 +83,14 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 
 ```
 file        = { item NL } ;
-item        = [ "pub" ] ( fn_def | type_def | enum_def | trait_def | impl_def | use_decl ) | attr item ;
+item        = [ "pub" ] ( fn_def | type_def | enum_def | trait_def ) | impl_def | use_decl | comptime_def | attr item ;
 attr        = "@" ident [ "(" args ")" ] ;
 use_decl    = "use" path ;
-fn_def      = "fn" ident [ generics ] "(" [ params ] ")" [ "->" [ "let" | "inout" ] type ] block ;
+comptime_def = "comptime" ( "let" ident [ ":" type ] "=" expr | block ) ;
+fn_def      = [ "unsafe" ] "fn" ident [ generics ] "(" [ params ] ")" [ "->" [ "let" | "inout" ] type ]
+              [ "requires" expr ] block ;
 generics    = "[" generic { "," generic } "]" ;
-generic     = [ "comptime" ] ident [ ":" bounds ] ;
+generic     = [ "comptime" ] ident [ ":" bounds ] | ident "." ident ( ":" bounds | "=" type ) ;
 params      = param { "," param } ;
 param       = [ "inout" | "move" | "comptime" ] ident ":" type ;
 type_def    = "type" ident [ generics ] "{" [ [ "pub" ] field { "," [ "pub" ] field } ] "}" ;
@@ -95,12 +100,14 @@ trait_def   = "trait" ident "{" { fn_sig NL } "}" ;
 impl_def    = [ "unsafe" ] "impl" [ generics ] path [ "for" type ] "{" { fn_def NL } "}" ;
 block       = "{" { stmt NL } [ expr ] "}" ;
 stmt        = ( "let" | "var" ) pattern [ ":" type ] "=" expr
-            | ( [ "vector" | "par" ] "for" ) pattern "in" expr block
+            | "for" pattern "in" expr block
+            | "vector" "for" [ "(" "width" ":" int ")" ] ident "in" expr ".." expr block
+            | "par" "for" [ "(" "grain" ":" expr ")" ] pattern "in" expr [ "reduce" "(" op ":" expr ")" ] block
             | "while" expr block | "region" ident block | "task_group" ident block
             | "defer" ( block | stmt ) | "errdefer" block | expr ;
 expr        = "if" expr block [ "else" ( block | expr ) ]
             | "match" expr "{" { mpattern "=>" expr "," } "}" | "loop" block | "unsafe" block | "comptime" block
-            | "cancel_shield" block | "timeout" "(" expr ")" block | "select" "{" { arm } "}"
+            | "cancel_shield" block
             | closure | "return" [ expr ] | "break" [ expr ] | "continue" | binary ;
 mpattern    = "_" | ident | [ "-" ] int | char | "true" | "false" | "(" mpattern { "," mpattern } ")"
             | path [ "(" [ fpattern { "," fpattern } ] [ ".." ] ")" ] ;
@@ -108,36 +115,57 @@ fpattern    = [ ident ":" ] mpattern ;
 closure     = "fn" [ "[" capture { "," capture } "]" ] "(" [ cparam { "," cparam } ] ")"
               ( "=>" expr | block ) ;
 capture     = ( "&" | "move" ) ident ;
-cparam      = ident [ ":" type ] ;
-postfix     = primary { "." ident | "(" [ args ] ")" | "[" type_or_expr { "," type_or_expr } "]" | "?" } ;
-arg         = [ "&" | "move" ] expr | ident ":" expr ;
+cparam      = [ "inout" ] ident [ ":" type ] ;
+postfix     = primary { "." ident | "(" [ args ] ")" | "[" [ "checked" ] type_or_expr { "," type_or_expr } "]" | "?" } ;
+arg         = [ "&" | "move" | "checked" ] expr | ident ":" expr ;
 ```
 
 ### Example
 
 ```
-use std.math
+@derive(Copy)
+type Vec3 { x: f64, y: f64, z: f64 }
+
+impl Vec3 {
+    fn dot(self, other: Vec3) -> f64 { self.x * other.x + self.y * other.y + self.z * other.z }
+}
+
+impl Add for Vec3 {
+    fn add(self, rhs: Vec3) -> Vec3 { Vec3(x: self.x + rhs.x, y: self.y + rhs.y, z: self.z + rhs.z) }
+}
+
+impl Mul for Vec3 {
+    fn mul(self, rhs: Vec3) -> Vec3 { Vec3(x: self.x * rhs.x, y: self.y * rhs.y, z: self.z * rhs.z) }
+}
 
 type Body { pos: Vec3, vel: Vec3, mass: f64 }
 
-fn advance(inout bodies: List[Body], dt: f64) {
+fn drift(inout bodies: List[Body], dt: f64) {
+    let step = Vec3(x: dt, y: dt, z: dt)
     for i in 0..bodies.len() {
-        for j in (i + 1)..bodies.len() {
-            let d = bodies[i].pos - bodies[j].pos
-            let mag = dt / (d.dot(d) * math.sqrt(d.dot(d)))
-            bodies[i].vel -= d * bodies[j].mass * mag
-            bodies[j].vel += d * bodies[i].mass * mag
-        }
-    }
-    vector for b in &bodies {
-        b.pos += b.vel * dt
+        bodies[i].pos += bodies[i].vel * step
     }
 }
 
+fn kinetic_energy(bodies: List[Body]) -> f64 {
+    var e = 0.0
+    for b in bodies {
+        e += 0.5 * b.mass * b.vel.dot(b.vel)
+    }
+    e
+}
+
+// The caller proves the condition. Nothing is checked when the program runs.
+fn mass_of(bodies: List[Body], i: usize) -> f64 requires i < bodies.len() {
+    bodies[i].mass
+}
+
 fn main() {
-    var bodies = load_bodies("input.txt").unwrap()
-    for _ in 0..1000 { advance(&bodies, 0.01) }
-    print(compute_energy(bodies))
+    let io = BlockingIo.new()
+    var bodies = List[Body].new()
+    bodies.push(Body(pos: Vec3(x: 0.0, y: 0.0, z: 0.0), vel: Vec3(x: 1.0, y: 2.0, z: 2.0), mass: 2.0))
+    for _ in 0..1000 { drift(&bodies, 0.01) }
+    io.println(f"{kinetic_energy(bodies)} {mass_of(bodies, checked 0)}")
 }
 ```
 
@@ -149,17 +177,17 @@ fn main() {
   - Other primitives: `bool`, `char` (one Unicode scalar, 4 bytes), and the unit type `()`.
   - `Never` is only the return type of a function that never returns: the compiler rejects one whose end can be reached, and one with a `return`. A call to it fits where any type is expected, and so does `assert(false)`: `match o { Some(x) => x, None => assert(false) }`. No value, field, parameter or type argument has type `Never`, and such a function is no function value.
 - **Compound value types:** `Array[T, N]` (fixed array with `comptime N`, using generic notation to avoid semicolons; `Copy` if `T` is `Copy`; literal syntax `[a, b, c]`, fill syntax `Array.filled(x)` with `N` taken from the type, no `[x; n]` syntax) and tuples `(A, B)` (`Copy` if all elements are `Copy`).
-- **`Copy`, `Copyable`, and `Drop`:** a use of a `Copy` value copies its bits. Primitives are `Copy`, as are arrays, tuples and std types whose parts are. A `type` or `enum` is `Copy` only with `@derive(Copy)`, so that a new field cannot break the code that uses it. The derive includes `Copyable`. All fields have to be `Copy` (`E0063`); a generic type is `Copy` if its type arguments are. Everything else moves. The derive changes what a program may write, not how fast a value is passed or read. Explicit deep copy uses `.copy()` from the `Copyable` trait; there is no `Clone`. A `Drop` type cannot be `Copy`. The text that a derived `Debug` writes is for people and can change in a later version. Arrays, and tuples of up to 12 parts, have `Eq`, `Ord`, `Hash`, `Show`, `Debug` and `Copyable` if all their parts do; the first part that differs decides the order.
+- **`Copy`, `Copyable`, and `Drop`:** a use of a `Copy` value copies its bits. Primitives are `Copy`, as are arrays, tuples and std types whose parts are. A `type` or `enum` is `Copy` only with `@derive(Copy)`, so that a new field cannot break the code that uses it. The derive includes `Copyable`. All fields have to be `Copy` (`E0063`); a generic type is `Copy` if its type arguments are. Everything else moves. The derive changes what a program may write, not how fast a value is passed or read. `@derive` also makes `Eq`, `Ord`, `Hash`, `Show`, `Debug` and `Copyable`. Explicit deep copy uses `.copy()` from the `Copyable` trait; there is no `Clone`. A `Drop` type cannot be `Copy`. The text that a derived `Debug` writes is for people and can change in a later version. Arrays, and tuples of up to 12 parts, have `Eq`, `Ord`, `Hash`, `Show`, `Debug` and `Copyable` if all their parts do; the first part that differs decides the order.
 - **Standard containers:** `Deque[T]` (ring buffer, Rust's `VecDeque`; *proposal*: the name follows `List` and `Map`), `List[T]` (including `extend_from_slice(Slice[T])` for `Copyable` `T`, which reserves once and bulk-copies via `memcpy` for plain-data `Copy` `T`, and `sort`/`sort_unstable`/`sort_by`/`sort_by_key`, where `sort_by_key` sorts small `Copy` types `<= 16` B directly and caches the key once per element for wider/non-`Copy` types and `@soa List[T]`), `Map[K, V]`, `Box[T]`, `Rc[T]`, `Arc[T]`, `Pool[T]`, `Option[T]`, `Result[T, E]`.
-- **Second-class views:** `Slice[T]` (read) and `SliceMut[T]` (mutate), obtained via `list.as_slice()`, `list.as_slice_mut()`, or Rust-style sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, with a single `a <= b <= len` check that traps on out-of-range). `for x in slice` iterates directly over `Slice[T]` / `SliceMut[T]` as a plain pointer loop with no per-element bounds checks (`Copy` elements by value, non-`Copy` elements by read-only borrow). `slice_mut.split_at_mut(mid)` returns the two halves as a tuple of views that can be written at the same time. Views can be passed as parameters and kept in locals and tuples. A function may return a `Slice[T]` or `Str` that borrows from a `let` or `inout` parameter, and a `Str` may be stored in structs and containers; struct fields cannot hold a `Slice[T]` or `SliceMut[T]`. See §6 for what a view may borrow from and how long it stays usable.
+- **Second-class views:** `Slice[T]` (read) and `SliceMut[T]` (mutate), obtained via `list.as_slice()`, `list.as_slice_mut()`, or Rust-style sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, where `a <= b <= len` needs a proof or `checked`, §7.1). `for x in slice` iterates directly over `Slice[T]` / `SliceMut[T]` as a plain pointer loop with no per-element bounds checks (`Copy` elements by value, non-`Copy` elements by read-only borrow). `slice_mut.split_at_mut(mid)` returns the two halves as a tuple of views that can be written at the same time. Views can be passed as parameters and kept in locals and tuples. A function may return a `Slice[T]` or `Str` that borrows from a `let` or `inout` parameter, and a `Str` may be stored in structs and containers; struct fields cannot hold a `Slice[T]` or `SliceMut[T]`. See §6 for what a view may borrow from and how long it stays usable.
 - **SIMD vector types:** portable `Simd[T, N]` and `Mask[T, N]` value types (implemented in Stage 4.0 step 8a; see §14).
 - **Strings:** `String` (owned), `Str` (second-class view), `Bytes` (unvalidated data), `Format` (non-allocating format value); see §10.
 - **Function types:** `fn(i32) -> i32`; escaping closures are `Box[fn(i32) -> i32]`; see §11.
-- **Concurrency & Async:** OS-thread sync (`JoinHandle[T]`, `ThreadScope`, `TaskGroup`, `Mutex[T]`, `RwLock[T]`, `Condvar`, `Atomic*`, `Ordering`, and MPMC `Sender[T]` / `Receiver[T]` via `channel[T](cap)`); `Io` (trait), `BlockingIo`, `IoError`, and planned Stage 4.4 async types (`Task[T]`, `Duration`, `Instant`); see §9 and §15.
+- **Concurrency & Async:** OS-thread sync (`JoinHandle[T]`, `ThreadScope`, `TaskGroup`, `Mutex[T]`, `RwLock[T]`, `Condvar`, `Atomic*`, `Ordering`, and MPMC `Sender[T]` / `Receiver[T]` via `channel[T](cap)`); `Io` (trait), `BlockingIo`, `IocpIo`, `IoError`, `Task[T]`, `Duration`, `Instant`; see §9 and §15.
 
 ## 5. Naming rules
 
-Names show cost. The casing is the form models have seen most: types in PascalCase (with primitive types in §4 as the only lowercase exception), everything else in snake_case.
+Names show cost. The names in the examples of this section show the patterns; not all of them are in std. The casing is the form models have seen most: types in PascalCase (with primitive types in §4 as the only lowercase exception), everything else in snake_case.
 
 | Item | Case | Example |
 |---|---|---|
@@ -238,17 +266,17 @@ The default is value semantics. There is no GC and no default reference counting
    ```
    `drop` is called automatically at scope exit in reverse declaration order and is never called directly. A `Drop` type cannot be `Copy`.
 7. **Sharing is explicit.** Use `Rc[T]` (one thread) or `Arc[T]` (many threads) only when several places must hold the same value. Mutating through one writes in place if it is the only holder and copies otherwise (copy-on-write).
-8. **Regions.** A `region r { ... }` block binds a lexical bump-allocation arena (`var r: Region`, backed by 64 KB doubling chunks via `__ks_alloc`). `r.alloc(val)` returns a second-class `RegionBox[T]` and `r.alloc_slice(len, fill)` returns a `SliceMut[T]` (convertible to read-only `Slice[T]` via `.as_slice()`). All chunks are freed in bulk when the block exits, with no per-object `free` and no per-object `Drop`. Allocating a type with non-trivial `Drop` in a region, or letting any `RegionBox[T]`, `Slice[T]`/`SliceMut[T]`, or raw pointer from `r` escape `r` (via block return, `return`, outer `var` assignment, or an outer `thread_scope`/`task_group`), is a compile error (`E0035`). `Region` and `RegionBox[T]` are non-`Sendable` and non-`Sync` (`E0033`); read-only `Slice[T]` views from `r` may be read inside nested `par for` / `thread_scope` / `task_group` blocks.
+8. **Regions.** A `region r { ... }` block binds a lexical bump-allocation arena (`var r: Region`, backed by 64 KB doubling chunks via `__ks_alloc`). `r.alloc(val)` returns a second-class `RegionBox[T]` and `r.alloc_slice(len, fill)` returns a `SliceMut[T]` (convertible to read-only `Slice[T]` via `.as_slice()`). All chunks are freed in bulk when the block exits, with no per-object `free` and no per-object `Drop`; a region in a loop keeps its memory from round to round. Allocating a type with non-trivial `Drop` in a region, or letting any `RegionBox[T]`, `Slice[T]`/`SliceMut[T]`, or raw pointer from `r` escape `r` (via block return, `return`, outer `var` assignment, or an outer `thread_scope`/`task_group`), is a compile error (`E0035`). `Region` and `RegionBox[T]` are non-`Sendable` and non-`Sync` (`E0033`); read-only `Slice[T]` views from `r` may be read inside nested `par for` / `thread_scope` / `task_group` blocks.
 9. **Graphs and cycles.** Use indices instead of pointers. The standard library provides `Pool[T]`, a typed generational slab allocator (SoA metadata + data slabs via `__ks_alloc`, starting at 64 slots and doubling) with $O(1)$ `insert`/`remove`/`get`/`set`/`with_ref`/`with_mut`, $O(1)$ intrusive free-list slot reuse, exact-once `Drop` on removal and pool drop, and 32-bit generation counters on `Copyable` `Handle[T]` (`idx: u32, gen: u32`) so stale handles are safely detected (`is_alive` returns `false`, lookups return `None`). Global `__ks_alloc` / `__ks_dealloc` call counts are exposed via `alloc_count()` and `dealloc_count()`.
 10. **No hidden allocation.** Language features never allocate on their own. Closures live on the stack by default and are inlined; an escaping closure is written explicitly as `Box[fn]`.
-11. **Threads and shared ownership.** Values cross to another thread only by `move`. A `par for` reads shared values, and the compiler splits any array it writes into disjoint pieces. Shared mutation uses `Atomic*`, `Mutex[T]`, `RwLock[T]`, `Condvar`, and MPMC channels (`channel[T](cap)` returning `(Sender[T], Receiver[T])`, both `Sendable + Sync` iff `T: Sendable`). `Rc[T]`/`RcWeak[T]` provide single-threaded reference counting (non-`Sendable`, non-`Sync`); `Arc[T]`/`ArcWeak[T]` provide atomic thread-safe reference counting (`Sendable + Sync` iff `T` is `Sendable + Sync`). Both support `with_ref` (shared, no `noalias`/`readonly`), `get_mut` (unique only), and copy-on-write `make_mut`. Strong cycles leak.
+11. **Threads and shared ownership.** Values cross to another thread only by `move`. A `Mutex` or `RwLock` blocks the thread, and its guard may not be alive during a call that gets an `Io` (`E0043`). A `par for` reads shared values, and the compiler splits any array it writes into disjoint pieces. Shared mutation uses `Atomic*`, `Mutex[T]`, `RwLock[T]`, `Condvar`, and MPMC channels (`channel[T](cap)` returning `(Sender[T], Receiver[T])`, both `Sendable + Sync` iff `T: Sendable`). `Rc[T]`/`RcWeak[T]` provide single-threaded reference counting (non-`Sendable`, non-`Sync`); `Arc[T]`/`ArcWeak[T]` provide atomic thread-safe reference counting (`Sendable + Sync` iff `T` is `Sendable + Sync`). Both support `with_ref` (shared, no `noalias`/`readonly`), `get_mut` (unique only), and copy-on-write `make_mut`. Strong cycles leak.
     - **Marker traits.** `Sendable` (may move to another thread) and `Sync` (may be shared by several threads) are traits without methods, usable as bounds. A type has them if all its fields do. `*T`, views, closures and references into a region have neither. Neither has an integer that a function computed from `p.addr()` with `+`, `-`, `&`, `|`, `^` or shifts, or a value it built from one; the difference of two addresses, `%` and comparisons are plain numbers. This is followed inside one function only. `unsafe impl[T: Sendable] Sendable for X[T] {}` replaces that answer for `X`; it must name all of the type's parameters in order, and its bounds are checked at each use. A plain `impl` of a marker trait is `E0031`; `unsafe impl` of any other trait is `E0016`.
     - **Interior mutability.** `UnsafeCell[T]` is the only type whose contents may change behind a shared reference. `c.get()` returns a `*T`; reading or writing through it is `unsafe`. It is move-only and never `Sync`. A type with an `UnsafeCell` inside, not behind a pointer, gets no `noalias` or `readonly`.
 12. **Structured concurrency.** A task lives only inside the scope that created it. A `task_group { ... }` block waits for all of its tasks when it ends, and no task outlives its scope: there are no detached background tasks. Because of this, a task may safely borrow outer variables, and tasks need no heap allocation or reference counting. Async code follows the same rule.
 13. **Regions and parallelism.** `par for` and `task_group` only read the outer region, and each task has its own region. The scope rule above guarantees the outer region is not freed before the tasks finish. These rules follow Elsman and Henriksen's work on regions with fork-join parallelism (PLDI 2023), but region inference is not adopted.
 14. **Layout.** The compiler reorders struct fields. With `@soa`, a `List` of that type is stored as one array per field, and the code does not change.
 15. **Cache layout.** `@align(N)` (power of two in `1..=4096`, e.g. `@align(64)` on `Mutex[T]` and `Condvar`) aligns structs to cache lines to prevent false sharing, and `@cold` marks cold functions `cold noinline` (see §14.1).
-16. **Allocator.** Global allocation routes through swappable `__ks_alloc`/`__ks_realloc`/`__ks_dealloc` hooks (currently the system allocator; mimalloc remains a benchmark-gated candidate). Out of memory aborts.
+16. **Allocator.** Global allocation routes through swappable `__ks_alloc`/`__ks_realloc`/`__ks_dealloc` hooks (currently the system allocator; mimalloc remains a benchmark-gated candidate). Element buffers of 4096 bytes and more start at a cache line. Out of memory aborts.
 17. **unsafe and FFI (stage 2).** Raw pointers, manual allocation and freeing, and FFI are allowed only inside `unsafe`. External C functions are declared with `extern "C" fn puts(s: *u8) -> i32` and are callable only inside `unsafe`; `@export("name")` exposes a KS-Lang function to C. FFI is implemented in stage 2. Safe code has no memory errors under the rules above, without any `unsafe`.
 
 ## 7. Performance constructs
@@ -259,17 +287,30 @@ The default is value semantics. There is no GC and no default reference counting
 | `par for` | Iterations run on the thread pool; writes are proven disjoint (or disjoint by construction via `xs.chunks_mut(n)` / `xs.split_at_offsets_mut(offsets)`). | Compile error (unprovable disjointness, shared mutation, aliasing chunked source) |
 | `@soa` | Struct-of-arrays storage for `List[T]` | Compile error if `T` cannot be split (e.g. `@c`) |
 | `@fast_math` | Allows FP reassociation and contraction in its scope | none; it only widens what is allowed |
-| `@inline` | The function is always inlined | Compile error if recursive. Not implemented yet: rejected as an unknown attribute (E0002) |
+| `@inline` | Planned: the function is always inlined | Not implemented: rejected as an unknown attribute (`E0002`) |
 | `@c` | C field order and C ABI layout | none |
 | `@cold`, `cold_path()`, `@align(N)` | Marks cold functions/paths (`cold noinline` / branch weights); power-of-two struct alignment (`1..=4096`, respected by `Rc`/`Arc`/`Region`/`__ks_alloc`) | Compile error if `N` is not a power of two in `1..=4096` |
 | `@multiversion(avx2, avx512)` | Emits baseline + per-ISA clones with CPUID+XGETBV runtime dispatch (x86-64) | Compile error on unknown/empty/duplicate targets, generic/`comptime`-param fn, or `@export` |
 | `region` | Bulk free, no per-object drop | Compile error on escape or `Drop` type (`E0035`) |
-| bounds checks | Removed where proven | Remaining checks listed by `--why-slow` / `--why-slow-json` |
+| indices, ranges, divisors | No check at run time | Compile error if not proven and not marked `checked` (§7.1); `ksc check --unproven` lists them |
+| `ksc build --pgo=train`, `--pgo=use` | Optimizes with a profile of the program; only on request | An old profile gives a warning and never changes results |
+
+### 7.1 Proofs
+
+1. **What needs a proof.** An index (`i < xs.len()`), a range (`a <= b <= len`), the lanes of a `Simd` load or store (all `E0046`), the divisor of an integer division (not zero, `E0048`), and the `requires` of a function that is called (`E0046`). Without a proof the program does not compile. `get(i)` needs none and returns an `Option`.
+2. **`checked`** in front of the index, bound, argument or divisor keeps the check when the program runs, and the program stops if it fails: `xs[checked i]`, `a / checked b`, `f(xs, checked i)`. Anywhere else the word is an error (`E0047`).
+3. **`requires`** after the signature asks the callers for a condition: comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()` and numbers, with `+`, `-` and `*` by a number. They are compared as numbers without overflow. For a divisor, `requires n != 0` works for every integer type of up to 64 bits. The body starts with the condition as a fact, and nothing is checked when it runs. All callers have to be known, so `main`, tests, exported functions, functions used as values and methods of std's traits other than `Index` have none (`E0047`).
+4. **What counts as a fact:** conditions of `if` and loops, ranges, `assert`, `requires`, and arithmetic that cannot wrap, followed through each function by itself. What is always proven is written down in `ks_mir/src/passes/bounds.rs`, locked by `tests/proven_set.rs`, and is only added to. Whether anything beyond that set is proven can depend on the code around it.
+5. The prover is part of the compiler and has a fixed work limit. Its proofs are checked again by the MIR verifier.
+
+### 7.2 Mistakes that are errors
+
+What compiles in other languages and is most often a mistake: a value that nobody uses, above all a `Result` (`E0049`; `let _ =` discards on purpose and drops at once), two things on one line (`E0050`), code or a `match` arm that never runs (`E0051`), a variable that nobody reads and that hides another one or is assigned later (`E0052`), a number that does not fit its type (`E0053`), a value assigned to or compared with itself (`E0054`), a constant shift by the width or more (`E0055`), a lock guard that is dropped at once (`E0056`), and `{name}` in a plain string that is printed (`E0057`).
 
 ## 8. Errors, panics, and cleanup
 
 - Recoverable errors use `Result[T, E]` and `?`. There are no exceptions.
-- Panics abort. There is no unwinding and there are no destructors on panic paths. `assert(cond: bool)` aborts on `false`. `@test` functions take no parameters and return `()` and are executed by `ksc test`.
+- Panics abort. There is no unwinding and there are no destructors on panic paths. A program that stops says where and why on stderr (`file:line:col: stopped: reason`). `assert(cond: bool)` aborts on `false`. `@test` functions take no parameters and return `()` and are executed by `ksc test`.
 - Out-of-memory aborts.
 - **`defer`:** `defer { ... }` or `defer stmt` runs in reverse order when the enclosing block exits — on normal exit, `?`, `return` and `break`. Canceling a task is no exit of its own: a wait returns an error (§9). A `defer` or `errdefer` that uses an `Io` runs in a `cancel_shield`, so its waits work in a canceled task too. It does not run on panic (`panic = abort`). `?` and `return` are not allowed inside `defer`.
 - **`errdefer`:** `errdefer { ... }` runs only when the enclosing block exits with `Err` (Zig-style).
@@ -283,8 +324,10 @@ I/O is passed in as a parameter, and tasks compile to fixed-size state machines.
 3. **State machines.** Each task becomes a frame whose size is fixed at compile time. The frame is placed inside the `task_group`'s scope and never moves, so there is no heap allocation per task and no need for Rust's `Pin`.
 4. **Borrowing.** Tasks cannot leave their scope, so they borrow outer variables directly. Unlike Rust, there is no `'static` requirement and so no forced `Arc`. Exclusivity still holds: two tasks cannot mutate the same value at the same time.
 5. **Cancellation.** To cancel a task is to ask it to stop; nothing ends it from outside. Its waits return the error `Canceled`, and `?` carries that out like any other error, so `defer` blocks and destructors run as always. See §9.3.
-6. **Recursion.** A recursive async call is a compile error, because its frame size cannot be fixed. Use an explicit `Box` if needed.
+6. **Recursion.** With an `Io` whose waits give up the thread, a function that waits cannot call itself, because its frame size cannot be fixed (`E0058`). Use a loop, or start the inner call as a task, which has a frame of its own.
 7. **Rejected approaches.** Go-style per-task stacks (hidden allocation), and effect handlers (stack-switching cost, still research). References: [Zig's new async plan (LWN)](https://lwn.net/Articles/1046084/), [Rust 2026 async roadmap](https://goals.rust-lang.org/2026/roadmap-just-add-async.html).
+8. **Where a wait may be.** A lock may not be held during a call that gets an `Io` (`E0043`). `drop` gets no `Io` (`E0044`), and a closure in a `Box[fn]` keeps none (`E0045`), so no wait is hidden. With an `Io` whose waits give up the thread, the body of a `par for`, a `Box[fn]`, a C callback and the like cannot wait (`E0059`), and a function that waits cannot call what blocks the thread, as `recv()` or `join()` without an `io` (`E0060`).
+9. **One scheduler,** written in KS (`std/core/tasks.ks`, `jobs.ks`), runs `par for`, the tasks of a `task_group` and tasks that wait. A thread that waits for a task, a loop or a group works for the scheduler until then.
 
 ### 9.1 Io names
 
@@ -292,14 +335,14 @@ These follow the naming rules (§5): a noun is O(1), and a verb does work. Every
 
 | Category | Names | Meaning |
 |---|---|---|
-| Interface | `Io` | Trait responsible for I/O and running tasks. Functions that do I/O take `io: Io`, which is short for `[I: Io](io: I)`; `Io` is the only trait that can be written as a parameter type. `BlockingIo.new()` is allowed only in `main` and `@test` functions, and closures in them (`E0042`). |
+| Interface | `Io` | Trait responsible for I/O and running tasks. Functions that do I/O take `io: Io`, which is short for `[I: Io](io: I)`; `Io` is the only trait that can be written as a parameter type. `BlockingIo.new()` and `IocpIo.new()` are allowed only in `main` and `@test` functions, and closures in them (`E0042`). |
 | Task group | `task_group g { }` | Waits for all tasks at block end |
 | Starting | `g.start(f)` | May run concurrently. Returns a `Task[T]`, or `()` if `f` returns nothing. |
 | Task | `Task[T]`: `t.wait(io)`, `t.cancel()`, `t.is_done()` | Wait for the result, ask it to stop, check whether it is done |
 | Group operations | `g.cancel_all()`; planned: `g.wait_next(io)`, `g.wait_all(io)` | Ask all to stop; the first task that finishes, wait for all |
 | Cancellation | `io.check_canceled()`, error `Canceled`, `cancel_shield { }` | Error if the task is canceled, the error of the waits, a block whose waits go on (§9.3) |
 | Time | `io.sleep(d)`, `io.now()`, planned: `timeout(d) { }`, types `Duration`, `Instant`, error `TimedOut` | `now` is a system call, but it is short, so it is allowed as a noun (exception) |
-| Files | Planned: `File`, `Dir`: `f.read(&buf)`, `f.read_at(&buf, pos)`, `f.write(bytes)`, `f.write_all(bytes)`, `f.write_at(bytes, pos)`, `f.stat()` | Size is `f.stat().size`, not `f.size()`, so a system call never hides behind a noun |
+| Files | Planned: `File`, `Dir`: `f.read(&buf)`, `f.read_at(&buf, pos)`, `f.write(bytes)`, `f.write_all(bytes)`, `f.write_at(bytes, pos)`, `f.stat()` | Size is `f.stat().size`, not `f.size()`, so a system call never hides behind a noun. Until then: `io.read_file(path)`, `io.write_file(path, s)` and the same with `_bytes` |
 | Network | `TcpListener`, `TcpStream`, `SocketAddr`: `io.tcp_listen(addr, backlog)`, `io.tcp_accept(l)`, `io.tcp_connect(addr)`, `io.tcp_read(s, buf)`, `io.tcp_write(s, data)`, `io.tcp_close(move s)`; planned: `UdpSocket` | |
 | Communication | `channel[T](cap) -> (Sender[T], Receiver[T])`: `send(move v)`, `recv()`, `send_on(io, move v)`, `recv_on(io)`, `try_recv()`, `close()`, `clone()`; planned: `select { }` | Bounded (`cap > 0`) / unbounded (`cap == 0`) MPMC channels passing moved values |
 | Synchronization | `Mutex[T]`, `RwLock[T]`, `Condvar`, `Atomic*` (`Ordering`) | Locks block the thread; `cv.wait_on(io, &guard)` waits with an `Io` |
@@ -307,15 +350,17 @@ These follow the naming rules (§5): a noun is O(1), and a verb does work. Every
 
 ### 9.2 Backends
 
-Each platform has its own `Io` implementation, and `default_io()` picks the fastest one on that platform. Programmers can pass any implementation directly, and implementing the `Io` trait makes a custom backend. The dev PC runs Windows, so IOCP comes first.
+Each platform has its own `Io` implementation. A `default_io()` that picks the fastest one on that platform is planned. Programmers can pass any implementation directly, and implementing the `Io` trait makes a custom backend. The dev PC runs Windows, so IOCP comes first.
 
 | Type | Platform | Mechanism | Stage |
 |---|---|---|---|
 | `BlockingIo` | all | Plain blocking calls; tasks run on the threads of `par for`, or where they are waited for. Benchmark baseline. | 1 |
-| `IocpIo` | Windows | Completion notification, for files and sockets (first evented backend, chosen first for the Windows dev laptop). Metadata operations such as rename and delete have no async form and go to a thread pool. | 4.4 |
+| `IocpIo` | Windows | Completion notification, for sockets, timers, channels, condvars, threads and tasks (first evented backend, chosen first for the Windows dev laptop). Files, stdin and stdout still block the thread. Planned: files too; metadata operations such as rename and delete have no async form and would go to a thread pool. | 4.5 |
 | `UringIo` | Linux | io_uring. Batches system calls to reduce their number. | TBD (no stage yet) |
 | `EpollIo` | Linux | Fallback where io_uring is disabled (some containers) | TBD (no stage yet) |
 | `KqueueIo` | macOS, BSD | kqueue | TBD (no stage yet) |
+
+The network needs Windows so far, also with `BlockingIo`; elsewhere its methods return `Unsupported`.
 
 *(Note: `WasiIo` and embedded custom `Io` were dropped when WASM/embedded were removed from scope in `docs/DECISIONS.md`.)*
 
@@ -343,7 +388,7 @@ Strings are always UTF-8 bytes. Length and slicing are in bytes, and character-l
 1. **Two types.** `String` is an owned UTF-8 value and moves by default. `Str` is a second-class borrowed view, obtained with `s.as_str()`. It can be a parameter, be stored in structs and containers, and be returned if it borrows from a `let` or `inout` parameter (§6). String literals are static `Str`, with no allocation.
 2. **Length.** `s.byte_len()` is O(1). There is no ambiguous `len()`. The character count is `s.count_chars()`, which is O(n).
 3. **Character access.** `s.chars()` yields Unicode scalars in order. There is no operation that indexes the n-th character. Grapheme clusters are handled by a Unicode package outside the standard library.
-4. **Slicing.** `s[a..b]` is a byte range and aborts (panic=abort) if a bound is not on a character boundary. The unchecked `s.slice_unchecked(a..b)` is allowed only inside `unsafe`.
+4. **Slicing.** `s[a..b]` is a byte range. The range needs a proof or `checked` (§7.1), and the program stops if a bound is not on a character boundary. An unchecked `s.slice_unchecked(a..b)`, only inside `unsafe`, is planned.
 5. **Validation.** `String.try_from_utf8(bytes)` uses SIMD validation (simdutf8, Lemire's method). Unvalidated data stays `Bytes`.
 6. **Small strings.** Storing short strings inside the value without a heap allocation (SSO) remains a benchmark-gated candidate (added only if a benchmark proves a win; for comparison: compact_str 24 bytes, Swift 15 bytes).
 7. **Formatting.** `f"x = {x}"` is a non-allocating `Format` value. Allocation happens only when `.to_string()` is called. To write into an existing buffer, use `buf.write_format(f"…")`. `io.print(f"…")`, `io.println(f"…")` and the same with `eprint` and `eprintln` print without allocating: the text is collected on the stack and written at once, or in parts of at most 1024 bytes and whole strings if it is longer (*proposal*: the size). Placeholders there are numbers, `bool`, `char`, `Str`, `String` and tuples of these; any other type is a compile error (`E0027`), because its `show` writes into a `String`. `{x}` of a float is the shortest text that reads back as the same number: `0.1`, `3`, `0.30000000000000004`, with an exponent below 1e-5 and from 1e16 on (`1.5e-6`, `1e16`), and `nan`, `inf`, `-inf`. `{x:?}` of text is quoted, with `\n`, `\t`, `\r`, `\0`, `\\`, the quote as `\"` or `\'`, and every other control character as `\u{1b}`.
@@ -383,7 +428,7 @@ Research consulted for the memory rules and performance work. Only the methods a
 The three items originally left open are all decided. Only benchmark-gated candidates remain:
 
 - **Strings:** decided in §10. SSO remains a benchmark-gated candidate.
-- **Async:** direction, `Io` names, and backends decided in §9. Windows IoRing and RIO remain benchmark-gated candidates (evaluated after Stage 4.4 `IocpIo`).
+- **Async:** direction, `Io` names, and backends decided in §9. Windows IoRing and RIO remain benchmark-gated candidates (evaluated against `IocpIo`).
 - **Closures:** decided in §11. Nothing left.
 - **Allocator:** swappable `__ks_alloc` hooks use the system allocator; mimalloc remains a benchmark-gated candidate.
 - **Stage 1 temporary builtins:** `arg_i64`, `print_f64`, `print_i64`, `print_i64_inline`, and `print_str` were removed in stage 2 (replaced by `io.args()`, `Str.try_parse_*`, `f"..."`, and `BlockingIo`). Only `sqrt(x)` remains as a temporary builtin until `std.math` lands.
@@ -406,9 +451,9 @@ The three items originally left open are all decided. Only benchmark-gated candi
 - Portable `Copy` value types with element `T` in `{i8, i16, i32, i64, u8, u16, u32, u64, f32, f64}` and compile-time power-of-two lane count `N` in `2..=64`.
 - **Memory & ABI:** Over-aligned in structs, containers, enums, closures, and generics; `Mask[T, N]` is stored in memory as `<N x i8>`. Neither `Simd` nor `Mask` is allowed in `extern "C" fn` or `@export` signatures.
 - **Operators:** Float `+`, `-`, `*`, `/`; integer `+`, `-`, `*` (wrapping, no `nsw`/`nuw`), `&`, `|`, `^`, `<<`, `>>` (shift RHS scalar or vector, masked to `bit_width - 1` per lane); unary `-` (float, signed int) and `!` (int); comparisons `==`, `!=`, `<`, `<=`, `>`, `>=` returning `Mask[T, N]` (for floats, `==`, `<`, `<=`, `>`, `>=` are ordered and `!=` is unordered — true when either side is NaN).
-- **Semantics:** `table_lookup_16` (`Simd[u8, 16]` / `Simd[u8, 32]`) shuffles within each 16-byte half with indices `>= 16` returning `0`. Float `min`/`max` lower to LLVM `minnum`/`maxnum`. Float `sum`/`product` are ordered unless `@fast_math`.
-- **Constructors & memory:** `Simd[T, N].splat(v)`, `Simd[T, N].from(v0, ...)`, `Simd[T, N].load(src, idx)`, `v.store(&dst, idx)`, plus `unsafe` `load_unchecked`/`store_unchecked`. Sources/destinations may be `List[T]`, `Slice[T]`, `SliceMut[T]` (stores require `SliceMut`/`List`/`Array`), or `Array[T, M]`.
-- **Operations:** `get(const_idx)`, `set(const_idx, val)`, `min`, `max`, `abs`, float `sqrt`/`floor`/`ceil`/`round`/`mul_add(b, c)`, reductions `sum`/`product`/`reduce_min`/`reduce_max`, `shuffle(i0, ...)`, `table_lookup_16(idx_vec)`.
+- **Semantics:** `table_lookup_16` (`Simd[u8, 16]` / `Simd[u8, 32]`) shuffles within each 16-byte half with indices `>= 16` returning `0`. `table_lookup_16_fast` takes one instruction, but an index from 16 to 127 counts as its lowest 4 bits. Float `min`/`max` take a number before a NaN and the first of two that are equal, also of `0.0` and `-0.0`; `min_fast`/`max_fast` are one instruction, and a NaN in `self` stays. Float `sum`/`product` are ordered unless `@fast_math`.
+- **Constructors & memory:** `Simd[T, N].splat(v)`, `Simd[T, N].from(v0, ...)`, `Simd[T, N].load(src, idx)`, `v.store(&dst, idx)`, whose lanes need a proof or `checked` (§7.1), plus `unsafe` `load_unchecked`/`store_unchecked`. Sources/destinations may be `List[T]`, `Slice[T]`, `SliceMut[T]` (stores require `SliceMut`/`List`/`Array`), or `Array[T, M]`.
+- **Operations:** `get(const_idx)`, `set(const_idx, val)`, `min`, `max`, `min_fast`, `max_fast`, `abs`, float `sqrt`/`floor`/`ceil`/`round`/`mul_add(b, c)`, `f64` `approx_recip`/`approx_recip_sqrt` (about 10 digits), reductions `sum`/`product`/`reduce_min`/`reduce_max`, `shuffle(i0, ...)`, `table_lookup_16(idx_vec)`, `table_lookup_16_fast(idx_vec)`. In generic code the bound for `T` is `SimdElem`.
 - **`Mask[T, N]` methods:** `any() -> bool`, `all() -> bool`, `to_bitmask() -> u64`, `select(a, b) -> Simd[T, N]`, plus `&`, `|`, `^`, `!`, `==`, `!=`.
 
 ### 14.5 `@multiversion` and `--target-cpu`
@@ -434,6 +479,7 @@ The three items originally left open are all decided. Only benchmark-gated candi
 - **`Condvar`:** `@align(64)` sequence-counter futex condition variable (Win32 `WaitOnAddress` / `WakeByAddressSingle` / `WakeByAddressAll` on Windows x64; `SYS_futex` on Linux x64), marked interior-mutable to suppress `noalias`/`readonly`:
   - `Condvar.new() -> Condvar`
   - `cv.wait[T](inout guard: MutexGuard[T])` (atomically releases `guard`, sleeps on `seq`, and re-acquires `guard`; always call inside a predicate `while` loop)
+  - `cv.wait_on(io, &guard) -> Result[(), IoError]` waits with an `Io` and can be canceled (§9)
   - `cv.notify_one()`, `cv.notify_all()`
 - **MPMC Channels:** `channel[T](cap: usize) -> (Sender[T], Receiver[T])`. `cap > 0` creates a bounded channel with backpressure: a lock-free ring of stamped slots, where a thread that finds it full or empty retries briefly and then sleeps on a futex. `cap == 0` creates an unbounded channel: a lock-free list of blocks of 31 values, whose `send` never waits for a receiver.
   - `Sender[T]` (`Sendable + Sync` iff `T: Sendable`): `clone() -> Sender[T]`, `send(move val: T) -> Result[(), SendError]`, `close(inout self)`. Dropping the last active `Sender` automatically closes the channel and wakes waiting receivers.

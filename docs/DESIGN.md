@@ -1,10 +1,12 @@
 # KS-Lang Design
 
-Status: synced 2026-12-22. Source: the owner's design and roadmap doc (Korean) plus confirmed decisions in `docs/DECISIONS.md`.
+Status: synced 2026-12-26. Source: the owner's design and roadmap doc (Korean) plus confirmed decisions in `docs/DECISIONS.md`.
 
 ## 1. Goal
 
 KS-Lang is a native, statically typed language. Its only goal is **runtime speed**, and it aims to beat Rust. In the end it should cover what Rust covers. The difference is that its language rules guarantee optimizations that Rust cannot guarantee.
+
+KS-Lang is written mainly by AI. So strict, regular rules and facts that the compiler checks come before ease of reading for people: one way to write each thing, an error where something cannot be proven, and messages that say what to write.
 
 Success is a number, measured on the same machine in the same run (see §2):
 
@@ -32,15 +34,15 @@ Rust, C (clang) and KS-Lang all end in LLVM. On equal IR they produce equal code
 | Opportunity | Rust today | KS-Lang rule | How it reaches LLVM |
 |---|---|---|---|
 | No aliasing | `noalias` on `&mut T` and freeze `&T` params only. Memory reached *through* them (a `Vec`'s heap buffer, pointers stored in structs) carries no aliasing facts. Raw pointers and `UnsafeCell` disable it. | Mutable value semantics: references are second-class and `inout` is exclusive. Two distinct values never share storage. | `noalias` on every pointer param, plus `!alias.scope`/`!noalias` metadata for every buffer access, including heap buffers of distinct containers. |
-| Bounds checks | Checked by default. LLVM removes them when its own analysis succeeds; a failure is silent. | Index facts proven by MIR `BoundsEnv` + loop cloning (`0..xs.len()`, dominating guards, length equalities). Checks that remain are listed by `--why-slow` / `--why-slow-json`. | Proven accesses emit no check. Others emit a check that is cold and `abort`s. |
+| Bounds checks | Checked by default. LLVM removes them when its own analysis succeeds; a failure is silent. | An index, a range or a divisor needs a proof (E0046, E0048), from facts that the MIR prover follows and from `requires`; or the source says `checked`. | Proven accesses emit no check. `checked` ones emit a check that is cold and `abort`s; loops are copied behind one check of the whole range where that is possible. |
 | Data layout | Field reordering only. SoA is rewritten by hand. | `@soa` on a type stores a `List` of it as per-field arrays. The source code does not change. | Front-end layout transform. Field loads become unit-stride and vectorizable. |
 | Vectorization | Best effort; failure is silent. | `vector for` is a compile error (`E0036`) if it cannot be vectorized. | Front-end ISPC-style SPMD lowering to `<W x T>` LLVM vectors with lane-masked control flow. |
 | Floating point | Strict IEEE only, no stable scoped opt-in. FP reductions do not vectorize. | `@fast_math` (function or block) allows reassociation and contraction. | Per-instruction fast-math flags `reassoc contract`. `nnan`/`ninf` are never implied. |
 | Iterator pipelines | Fused only if everything inlines. | Monomorphized zero-cost adapters (`Iter`) relying on LLVM inlining; automatic Futhark-style pipeline fusion is deferred (`docs/DECISIONS.md`). | Monomorphized state structs + `sret`/scalarized `Option` returns so SROA and LoopVectorize fuse into one loop. |
 | Allocation | Global allocator; arenas through crates. | `region r { }` with bulk free; no per-object drop inside regions. | Bump allocation, no destructor calls, a single free. |
 | Panics | Unwind by default. | `panic=abort` only; errors are `Result`. | `nounwind` everywhere, no landing pads. *Parity* with our tuned Rust baseline, not a win. |
-| Whole program | `codegen-units=1` and fat LTO are opt-in. | One LLVM module per program by default. | *Parity* with our tuned Rust baseline. |
-| Multicore | Through libraries (rayon). | `par for` with proven disjoint writes; `Atomic`/`Mutex[T]` only for shared mutation. | Front-end work splitting on a built-in pool. Bodies get `noalias` per chunk. |
+| Whole program | `codegen-units=1` and fat LTO are opt-in. | One LLVM module per program up to 70,000 LLVM instructions, then parts with copies of the small functions they call. | *Parity* with our tuned Rust baseline. |
+| Multicore | Through libraries (rayon). | `par for` with proven disjoint writes; `Atomic`/`Mutex[T]` only for shared mutation. | Front-end work splitting on the scheduler of std. Bodies get `noalias` per chunk. |
 | SIMD dispatch | Manual `is_x86_feature_detected!` plus `#[target_feature]`. | Portable SIMD types and per-function multiversioning (AVX2, AVX-512, NEON) chosen by the compiler. | Function clones with `target-features`. Dispatch through a CPUID-resolved pointer (COFF has no `ifunc`). |
 
 Rows marked *parity* are listed so that we never lose them, not because they beat the tuned baseline.
@@ -54,7 +56,7 @@ Rows marked *parity* are listed so that we never lose them, not because they bea
 | Compiler implementation language | Rust | Reuses marmot experience. Self-hosting starts with the parser in stage 6. |
 | Backend | LLVM only. No Cranelift. | Same speed ceiling as Rust. Cranelift capped peak speed in marmot. |
 | LLVM version and binding | LLVM 23.1 through `inkwell` 0.11 (`llvm23-1`), linked statically. Raw `llvm-sys` 231 where inkwell lacks an API. | rustc 1.99 uses LLVM 23.1, so the comparison is like for like. See §6. |
-| Syntax | Own design, follows no language. No semicolons, braces, expression-based, LL(1). See SPEC. | No compatibility constraints; easy to read and parse. |
+| Syntax | Own design, follows no language. No semicolons, braces, expression-based, LL(1). See SPEC. | No compatibility constraints; regular to write and to check. |
 | Types | Static, local inference, monomorphized generics, traits with bounds | Zero runtime cost |
 | Memory | Mutable value semantics (Hylo family) plus regions. No lifetime annotations. Confirmed 2026-12-17. | Aliasing is structurally impossible, so `noalias` applies globally where exclusivity is proven. |
 | Heap sharing | Explicit `Rc[T]` / `Arc[T]` with copy-on-write | Reference counting costs only where it is used. |
@@ -62,10 +64,11 @@ Rows marked *parity* are listed so that we never lose them, not because they bea
 | Errors | `Result[T, E]` with postfix `?`. Panic aborts. | No unwind cost |
 | Compile time | `comptime` parameters and blocks (Zig-style) plus `@` attributes. No macros. | Specialization and table generation without macro complexity |
 | Parallelism | Structured: `par for`, `task_group`, `thread_scope`, plus `Mutex`/`RwLock`/`Condvar`/MPMC channels/`Atomic*` | Value semantics rules out data races at the type level (`E0033`/`E0034`). |
-| Async | No function coloring: only functions taking `io: Io` (directly or through a generic `Io` parameter) may suspend; the compiler uses that parameter as the suspend marker (no `async` keyword). Tasks are fixed-size state-machine frames inside `task_group` (structured, never detached). Backends: `BlockingIo` (stage 1), `IocpIo` (stage 4.4, Windows first); later backends (`UringIo`, `EpollIo`, `KqueueIo`) have no stage yet (`WasiIo` dropped). See SPEC §9. | No function coloring, no per-task heap, no `Pin`, tasks may borrow |
+| Async | No function coloring: only functions taking `io: Io` (directly or through a generic `Io` parameter) may suspend; the compiler uses that parameter as the suspend marker (no `async` keyword). Tasks are fixed-size state-machine frames inside `task_group` (structured, never detached). A cancel is a request that the waits of a task return as an error. Backends: `BlockingIo` (stage 1), `IocpIo` (stage 4.5, Windows first); later backends (`UringIo`, `EpollIo`, `KqueueIo`) have no stage yet (`WasiIo` dropped). See SPEC §9. | No function coloring, no per-task heap, no `Pin`, tasks may borrow |
 | SIMD | Portable `Simd[T, N]` / `Mask[T, N]` plus `@multiversion(avx2, avx512)` | One binary runs at its best on each CPU. |
 | FFI | C ABI in both directions (stage 2) | |
-| Optimization policy | A provable problem is a compile error. No silent slowdowns. `--why-slow` / `--why-slow-json` reports LLVM remarks, remaining bounds checks, and copies. | |
+| Proofs | A built-in prover for linear facts with a fixed work limit, `requires` and `checked`; its proofs are checked again. No Z3 (2026-12-25). | What the prover cannot show, the source marks, so nothing is checked silently. |
+| Optimization policy | A provable problem is a compile error. No silent slowdowns. PGO only on request (`--pgo`). `--why-slow` / `--why-slow-json` reports LLVM remarks, remaining bounds checks, and copies. | |
 | CLI and files | Compiler binary `ksc`, source extension `.ks` | |
 
 **Risk.** Mutable value semantics is still a research direction (Hylo) with few large-scale users. The fallback would be a reduced Rust-style borrow checker. J chose value semantics on 2026-12-17. Stage 2 (safety tests and the containers gate) is where this risk is tested.
@@ -76,22 +79,22 @@ Rows marked *parity* are listed so that we never lose them, not because they bea
 .ks source
   → ks_syntax: newline-aware lexer → hand-written LL(1) recursive-descent parser → AST
   → ks_sema: module loader, @derive expansion, comptime, type check + inference, move/exclusivity/region/Sendable+Sync/par/vec checks, monomorphization → HirModule
-  → ks_mir: HIR→MIR CFG lowering + verifier + passes (flow-sensitive bounds/loop-versioning, direct state-machine jumps) → MirModule
+  → ks_mir: HIR→MIR CFG lowering + verifier + passes (prover, loop versioning, alias facts, state-machine jumps, frames of functions that wait) → MirModule
   → ks_codegen: LLVM IR (noalias + scoped alias metadata, @fast_math flags, @soa, vector for SPMD, par for, @multiversion, debug info)
   → LLVM `default<O3>` for the target CPU → object file → link
 ```
 
-- One LLVM module per program, the equivalent of `codegen-units=1` plus fat LTO.
-- `ks_mir` exists because the wins in §3 and Stage 4 (`state_machine` jumps, bounds proofs, future Stage 4.4 async frames) need CFG facts that the AST does not have and LLVM IR has already lost. This matches rustc's MIR layer.
+- One LLVM module per program, the equivalent of `codegen-units=1` plus fat LTO. A program above 70,000 LLVM instructions is split into parts that are built on all cores, and parts that did not change keep their objects (`KSC_CACHE`).
+- `ks_mir` exists because the wins in §3 and Stage 4 (`state_machine` jumps, bounds proofs, async frames) need CFG facts that the AST does not have and LLVM IR has already lost. This matches rustc's MIR layer.
 - `--why-slow` / `--why-slow-json` maps LLVM optimization remarks to KS source lines alongside remaining bounds checks and hidden copies.
 - Linking: through the C compiler driver (`clang`, overridable with `KS_CC`).
 
 **Crate layout.** The workspace contains:
-- `crates/ksc` — CLI driver (`main`, `diag`, `driver`, `fix`, `link`)
+- `crates/ksc` — CLI driver (`main`, `diag`, `doc`, `driver`, `fix`, `link`)
 - `crates/ks_syntax` — lexer, recursive-descent `parser/`, AST, error catalog
-- `crates/ks_sema` — module loader, type checker (`check/`, with `methods/` and `par/` submodules), comptime, derives, monomorphization, HIR, and `std/` prelude
-- `crates/ks_mir` — CFG middle IR (`ir`, `verify`, `pretty`), HIR→MIR `lower/{mod,stmt,expr,pattern}`, and `passes/{mod,bounds,state_machine}` (flow-sensitive bounds & loop-versioning, direct state-machine jump threading, and extension point for future CFG/async passes)
-- `crates/ks_codegen` — LLVM 23 backend (`lower/mir/{mod,place,rvalue,call,special}`, `lower/runtime/{alloc,builtins,par,sync}`, `lower/simd/{intrinsics,values,vec_for,multiversion}`, `types`, `drop`, `debug`, `harness`, `reference`)
+- `crates/ks_sema` — module loader, type checker (`check/`, with `methods/` and `par/` submodules), comptime, derives, monomorphization, HIR, and std in KS (`std/core` is always in scope, the other modules need a `use`)
+- `crates/ks_mir` — CFG middle IR (`ir`, `verify`, `pretty`), HIR→MIR `lower/{mod,stmt,expr,order,pattern,vec_for}`, and `passes/` (`facts`, `bounds`, `lengths`, `versioning` and `unproven` for proofs, `alias`, `soa`, `par`, `regions`, `state_machine`, `switches`, `drops`, and `suspend` for functions that wait)
+- `crates/ks_codegen` — LLVM 23 backend (`lower/mir/{mod,place,rvalue,call,special,poll,proofs}`, `lower/runtime/{alloc,builtins,par,print,sync}`, `lower/simd/{intrinsics,values,multiversion}`, `types`, `drop`, `debug`, `harness`, `reference`, `stop`; `parts`, `key` and `store` for split builds, `pgo`). It reads only MIR
 
 The `bench/` harness lives beside them.
 
@@ -108,8 +111,8 @@ HirModule (ks_sema) ──► MirModule (ks_mir: CFG + verify + bounds/loop-vers
   - `@fast_math` (`relaxed: bool` per function and arithmetic `Rvalue`) → LLVM `reassoc contract`
   - `cold_path()` branch weights (`cold_targets` on `SwitchInt`) → LLVM `!prof`
   - `List` / `Struct` field / `@soa` alias roots → LLVM `!alias.scope` / `!noalias`
-  - Flow-sensitive `BoundsEnv` + RyuJIT-style outermost-nest loop cloning (`for.fast`/`for.slow`), `vector for`, `par for`, `@multiversion`, `sret` vs 16 B register returns (shared `mir.ret` scalarized return), and source `Span`s (`-g`, `--why-slow`)
-- **Why before Stage 4.1:** Direct state-machine jumps (`passes/state_machine.rs`, implemented in 4.1 for the JSON parser), stackless fixed-size `async` frames (4.4), unified drop elaboration / partial moves, and KS-level copy/bounds optimizations all require an explicit CFG.
+  - Proofs of accesses, which the verifier checks again, + RyuJIT-style outermost-nest loop cloning, `vector for`, `par for`, `@multiversion`, `sret` vs 16 B register returns (shared `mir.ret` scalarized return), and source `Span`s (`-g`, `--why-slow`)
+- **Why before Stage 4.1:** Direct state-machine jumps (`passes/state_machine.rs`, implemented in 4.1 for the JSON parser), stackless fixed-size `async` frames (4.5), unified drop elaboration / partial moves, and KS-level copy/bounds optimizations all require an explicit CFG.
 - **Migration status:** Completed across Stages 1–6D (0 `Unlowered` functions across user and stdlib/prelude code, 100% workspace test pass, 17-bench `ir-ab.ps1 -Base pre-mir-baseline` hot-loop parity verified, legacy HIR `lower_fn` removed). `--emit-mir` remains available in `ksc check` for inspecting verified MIR.
 
 ## 6. Toolchain choices (stage 0)
@@ -152,7 +155,10 @@ KS-Lang shares no code with marmot.
 | `foldhash` (`hashbrown` default), `ahash`, Rust `RandomState` | Per-process seeded 128-bit folded-multiply default `Hash` (`__hash_seed()` initialized from `time`/`clock`/ASLR addresses + `__folded_mul_u64`), 8-byte chunked `__hash_bytes`, plus explicit `hash_unseeded_u64` |
 | Rustonomicon (FFI & `unsafe`), Zig `extern`, LLVM LangRef `noalias`, Rust/Swift mutable-`noalias` history | Safe raw-pointer creation (`*T`) with `unsafe`-gated `.read()`/`.write()`/`.offset()` and `extern "C" fn` calls (`E0031`), `@c` C-layout structs (by `*S` across FFI), `@export("sym")`, non-capturing `extern "C" fn(...)` callbacks, `CString` + `.as_ptr()`/`.len()` boundary (`E0032`), and conservative `ty_can_alias`-guarded LLVM `noalias` |
 | Rust `std::thread::scope`, `Send`/`Sync`, `std::sync::Condvar`, `crossbeam-channel`, `parking_lot`, C++/LLVM atomics, Swift `Sendable`, Zig `std.Thread` | Structural `Sendable`/`Sync` checking (`E0033`), `thread_spawn`/`JoinHandle[T]`, second-class `thread_scope`/`ThreadScope`, `Mutex[T]`/`RwLock[T]` with `Drop` guards, sequence-counter futex `Condvar` (Win32 `WaitOnAddress`/`WakeByAddress*`, Linux `SYS_futex`), bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`; the bounded one is `crossbeam-channel`'s array queue: slot stamps, laps, a closed bit in `tail`; the unbounded one its list queue: linked blocks, freed by their last reader), inline non-`Copy` `Atomic*` lowered to LLVM atomics with `Ordering`, and `ty_has_interior_mutability` `noalias`/`readonly` suppression (including `Condvar`) |
-| `rayon`, Chase-Lev deque (`crossbeam-deque`), Tzannes et al. Lazy Binary Splitting, Cilk / Intel TBB `task_group`, OpenMP `parallel for` & reductions, Swift `TaskGroup` | Lazily-started Chase-Lev work-stealing pool (`ks_pool.c`) shared by `par for` and `task_group`, adaptive lazy binary splitting (on-demand splitting when workers are idle, respecting explicit `grain`), `PAUSE`-spin + Dekker-ordered fast wakeup, static disjointness & reduction checker (`E0034`), zero-copy disjoint mutable chunks (`chunks_mut` / `split_at_offsets_mut`), and `noalias`-preserving per-chunk kernel outlining |
+| `rayon`, Chase-Lev deque (`crossbeam-deque`), Tzannes et al. Lazy Binary Splitting, Cilk / Intel TBB `task_group`, OpenMP `parallel for` & reductions, Swift `TaskGroup` | Lazily-started Chase-Lev work-stealing scheduler (first in C, since `b6d3409` in KS: `std/core/{tasks,jobs}.ks`) shared by `par for`, `task_group` and tasks that wait, adaptive lazy binary splitting (on-demand splitting when workers are idle, respecting explicit `grain`), `PAUSE`-spin + Dekker-ordered fast wakeup, static disjointness & reduction checker (`E0034`), zero-copy disjoint mutable chunks (`chunks_mut` / `split_at_offsets_mut`), and `noalias`-preserving per-chunk kernel outlining |
+| `vqsort` (Google Highway) | Vectorized quicksort with sorting networks for numbers of 32 and 64 bits (`std/core/sort_vq.ks`), with AVX2 |
+| BLIS | Packed matrix product with a small kernel for the CPU (`matmul_add` in `std/matmul.ks`) |
+| Tokio, Go | A queue for each worker that others steal from, one queue for tasks from outside, few workers that look for work at a time (`std/core/tasks.ks`) |
 | Orson Peters `pdqsort`, Rust `core::slice::sort_unstable` (`ipnsort`) & `core::slice::sort` (`driftsort`) | Dual `SliceMut`/`List` sort API: zero-heap-allocation iterative `pdqsort` with branchless 64-element BlockQuicksort + Tukey's ninther + heapsort fallback (`sort_unstable`/`sort_unstable_by`), and adaptive natural-run merge sort (`sort`/`sort_by`), with zero inner-loop bounds checks via prelude memory intrinsics |
 | Rust `alloc::rc::Rc` / `alloc::sync::Arc` | 16-byte header (`{ strong, weak }`) + inline `T` at `max(16, align_of(T))` (supporting `@align(N)` over-aligned types); `Rc`/`RcWeak` non-`Sendable`/`Sync` (`E0033`); `Arc`/`ArcWeak` atomic ordering (`Relaxed` inc, `Release` dec, `Acquire` fence before drop, abort on overflow > `isize::MAX`); copy-on-write `make_mut`, unique `get_mut`, shared `with_ref` with `noalias`/`readonly` suppression unless uniqueness is proven |
 | Rust `bumpalo` / `typed-arena`, Zig `ArenaAllocator`, Cyclone / Verona regions | `region r { ... }` lexical bump arena with 64 KB doubling 64-byte-aligned chunks through `__ks_alloc`, bulk free at block exit with zero per-object `free` and static rejection of `Drop` types (`E0035`); depth-based lexical region taint & escape checker (`E0035`) catching block return, `return`, outer `var` assignment, and outer `thread_scope`/`task_group` capture; `Region`/`RegionBox` non-`Sendable`/`Sync` (`E0033`) while allowing read-only `Slice[T]` inside nested fork-join |

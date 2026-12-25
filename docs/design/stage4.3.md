@@ -1,6 +1,6 @@
 # Stage 4.3 design: the memory model checkpoint
 
-Status: **proposal**. Nothing here is implemented. Written against `7306f6c`.
+Status: **record of a proposal** from 2026-12-22, written against `7306f6c`. Stage 4.3 was built from it, with changes; the rules that hold are in `docs/SPEC.md`. The rest of this page is as it was then.
 
 This is the memory-model checkpoint that must close before Stage 6. `ROADMAP.md` places that checkpoint at the end of Stage 4 and uses the number 4.3 for the HTTP server; [Order of work](#order-of-work) proposes how the two fit together.
 

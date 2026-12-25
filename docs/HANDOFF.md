@@ -2,42 +2,30 @@
 
 Each session overwrites "Current state", "Stage plan", "Open questions for J", and "Known issues", replaces the single latest session entry below, and adds the full entry to the top of the current stage's history file (see `docs/HISTORY.md`, currently `docs/history/stage4.md`). `HANDOFF.md` must not grow over time.
 
-## Current state (2026-12-26, language freeze parts 1, 1b, `Copy` and 2 done)
+## Current state (2026-12-26, before the full suite that ends the language freeze)
 
-- **Language freeze, parts 1 and 1b — DONE (2026-12-26):** what could not change later without breaking programs is settled (SPEC §2, §3, §10): moves in loops, types that contain themselves (E0061), names of the program before those of std, one declaration for a name, reserved words, no names for arguments, the bounds decide in generic bodies, an `impl` is for every type argument, nothing declared is passed over, the place of a `{`, `pub` fields, an arm for other kinds of the errors of std, the shortest text of floats, escapes of `Debug`. A type of a program is `Copy` only with `@derive(Copy)` (SPEC §4, E0063); the text of a derived `Debug` may change, and no program may rely on overflow outside of `wrapping_*`. Tests: `settled_rules.rs`. The full suite has not run since; it runs at the end of the freeze.
-- **Language freeze, part 2: canceling tasks — DONE (2026-12-26):** SPEC §9.3 has the rules, `std/core/cancel.ks` the code: `t.cancel()`, `g.cancel_all()`, `cancel_shield { }`, `io.check_canceled()`, `Canceled` in `IoError`, `RecvError` and `SendError`. `io.sleep` and `cv.wait_on` return a `Result`. Built for `BlockingIo` and `IocpIo`; `select` and `timeout` can come later without a change to the rules. Tests: `tasks_that_wait.rs`.
-- **Stage 3 — CLOSED at `183c44b` (`bench/results/results.csv`, `75ca61e`):** Verdict 1t (Balanced power): all-17 geomean **1.22×**, general **1.03×**, edge **1.55×**; edge below 1.1×: `mandelbrot`, `aliasing-kernel`; floor miss: `nbody` only (**0.890×**); 6t geomean **1.16×**. Laptop power switched to Best performance on 2026-12-20; compare only same-run ratios across that change.
-- **Stage 4.0 — DONE (`bb1394d`):** `@cold`/`cold_path()`, `--time-report`, `-g`/`-g1`, `--why-slow`/`--why-slow-json`, `--error-format=json`/`E0039`/`ksc fix`/`ksc check`/VS Code ext, partial field moves, `@reference`/`@reference_case`, `Simd[T, N]`/`Mask[T, N]` + `nbody-simd` edge bench (`1.211×` Rust-safe, `1.149×` Rust-best), `@multiversion(avx2, avx512)` + `--target-cpu`.
-- **Pre-4.1 Priorities 1–3 — DONE (2026-12-21):** Per-feature review (`pre-mir-baseline`), full `ks_mir` CFG IR as sole codegen path, and 5-crate architectural refactor (`ks_codegen`, `ks_mir`, `ks_sema`, `ksc`).
-- **Stage 4.1 (JSON parser + Direct State-Machine Jumps + SIMD UTF-8) — DONE (`6692aaa`, 2026-12-21):** `ks_mir/src/passes/state_machine.rs`, 32B ASCII + 16B Keiser-Lemire SIMD UTF-8 in `std/bytes_string.ks`, RFC 8259 flat-arena Tape JSON parser in `examples/json/{json,main}.ks` (verified on 108 MB `bench/json/input_500k.json`).
-- **Stage 4.2 (image processing) — DONE (`201d394`, 2026-12-21)** and **`Condvar` + MPMC channels — DONE (`5215188`, 2026-12-22):** see `docs/history/stage4.md`.
-- **Next up:** J's answers to the questions below, then the full suite, which ends the language freeze.
+- **Stages 0 to 4.5 are done:** three real programs in `examples` (JSON, images, an HTTP server) and async with `IocpIo`. `docs/ROADMAP.md` has the commits, `docs/history/stage4.md` the log.
+- **Language freeze — all parts DONE (2026-12-26):** rules that would break programs if they changed later (parts 1 and 1b: SPEC §2, §3, §10; `settled_rules.rs`), `Copy` only with `@derive(Copy)` (SPEC §4, E0063), canceling tasks (part 2: SPEC §9.3, `std/core/cancel.ks`, `tasks_that_wait.rs`). The docs are up to date with it.
+- **Not run since the freeze began:** the full test suite, and any timing. The related tests of each part passed.
+- **Benchmarks:** the last full run is the Stage 3 verdict (`183c44b`: all 17 at 1 thread 1.22x Rust-safe, general 1.03x, edge 1.55x; below 0.90x: `nbody`, 0.890x). Later numbers come from single commits (`docs/FASTEST.md`, "Done since"). Below 1.0x of Rust-safe there: `graph-bfs` 0.992x, par-sort on 4 E-cores 0.92x. The Stage 4 gate (no problem more than 3% slower than in Stage 3) is not measured.
+- **Next up:** the full suite, which ends the freeze; then the list under "After the freeze".
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. Run full verification with `.\scripts\verify.ps1` (or `.\scripts\verify.ps1 -Bench`); uses `-j 1` because parallel linking ran `ld` out of memory on the laptop.
 
 ## Stage plan
 
-- **Stage 3 — Edge proof** — **CLOSED at `183c44b`** (verdict in `bench/results/results.csv`, `75ca61e`).
-- **Stage 4 — Three real programs + async:**
-  - **4.0 Explainability, tooling, SIMD & dispatch** — **DONE (`bb1394d`).**
-  - **Pre-4.1 engineering (J decision 2026-12-20):**
-    1. Per-feature code review & bug fixes with regression tests — **DONE (`d2edd1e`, `pre-mir-baseline`).**
-    2. **MIR (CFG IR between HIR and LLVM)** — **DONE (2026-12-21, Stages 1–6D complete; MIR is the sole codegen path, 0 `Unlowered` fns, 17-bench IR A/B verified).**
-    3. **Per-crate refactor of what remains after MIR** — **DONE (2026-12-21, `ks_codegen`, `ks_mir`, `ks_sema`, `ksc` reorganized; 0 warnings, 17-bench IR A/B green).**
-  - **4.1 JSON parser** (with SIMD UTF-8 validation and direct state-machine jumps) — **DONE (`6692aaa`, 2026-12-21).**
-  - **4.2 Image processing** (CLI filters testing `vector for`, `@soa`, `@fast_math`) — **DONE (`201d394`, 2026-12-21).**
-  - **Before 4.3:** `Condvar` and bounded/unbounded MPMC channels — **DONE (`5215188`, 2026-12-22).**
-  - **4.3 HTTP server** and **4.4 async (`IocpIo`)** — in `examples/http`, one task for each connection (`1e9419e`).
-  - **Language freeze** — parts 1, 1b and 2 **DONE (2026-12-26).**
-- **Stage 5 — Platforms:** Windows x64 and Linux x64 first; includes 9b NEON multiversioning and NEON SIMD sort on ARM.
-- **Stage 6 — Self-hosting:** starts with the parser only (validated against the Rust parser).
+- **Stages 0–3** — **CLOSED** (Stage 3 at `183c44b`).
+- **Stage 4 — Three real programs + async:** **4.0** tooling, SIMD, dispatch; **4.1** JSON; **4.2** images; **4.3** memory rules and usability; **4.4** HTTP server; **4.5** async — all **DONE**. The **language freeze** ends with the full suite.
+- **After the freeze, in this order:** enum layout and copies, then race the KS parser against the Rust one again; reuse fuzzer; string utilities; `ksc doc --json`; extension of the built-in prover; the std that the compiler needs; flat fast parser and self-hosting (Stage 6).
+- **Stage 5 — Platforms:** Windows x64 and Linux x64 first; includes 9b NEON multiversioning and NEON SIMD sort on ARM. Its place in the order above is not decided.
 
 ## Open questions for J
 
-All are *proposals*, built as described; each would break programs if it changed after the freeze.
+Two *proposals* in SPEC that are built and were never confirmed; neither has to be settled for the freeze to be tested:
 
-1. An error that leaves a group (`?`, `return Err(..)`) cancels its other tasks, as in Trio and Swift. The other choice is an explicit `g.cancel_all()`.
-2. A `defer` or `errdefer` that uses an `Io` is shielded by itself. The other choice is a `cancel_shield` that the program must write.
-3. `g.start` of a closure without a result returns `()`, so such a task cannot be canceled or waited for alone. A `Task[()]` for `let t = g.start(..)` could come later.
+1. The name `Deque[T]` (SPEC §4), after `List` and `Map`. The name is in std, so a change after the freeze breaks programs.
+2. Printing an f-string longer than 1024 bytes writes it in parts (SPEC §10). Only the size is open, and it can change later.
+
+Possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
 ## Known issues
 
@@ -45,17 +33,18 @@ All are *proposals*, built as described; each would break programs if it changed
 - MSYS2 `llvm-config` omits `-lffi` for static links; `crates/ks_codegen/build.rs` adds it.
 - User PATH has Android NDK clang and WinLibs UCRT gcc; always use `scripts/devenv.*`.
 - Parallel linking of `ksc` integration tests ran `ld` out of memory on the laptop; use `cargo test --workspace -j 1` or `cargo test -p ksc --no-fail-fast -j 1`.
-
 - With `T: SimdElem + Q`, a call of a method of `Q` is ambiguous (E0006) if another trait of the program has the same method for that number type.
 - A field moved before a `break` in a `for` or `while` is still rejected (E0011) if the field is not moved on every way out; in a `loop` it is accepted.
 - A `break` of a loop inside of a `defer` is rejected (E0023), although it is safe.
 - `BlockingIo` cannot interrupt a network call that has begun: a canceled task goes on until the other side answers.
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
 - Nobody can cancel a group from inside one of its tasks, and a body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
+- The network and `IocpIo` exist only on Windows. On Linux the methods for TCP return `Unsupported`.
+- SPEC §9 says that a task needs no heap allocation. The scheduler takes blocks for tasks and groups from `malloc`, uses them again and never gives them back (`std/core/tasks.ks`); `alloc_count` does not count them.
 
 ## Session log
 
-### 2026-12-26: Language freeze, part 2 — canceling tasks
-- A cancel is a request that stays; the waits of the task return `Canceled`, and `?` carries it. An error that leaves a group cancels the rest. A program that cancels nothing has no code for it. Full log in `docs/history/stage4.md`.
+### 2026-12-26: Docs brought up to date
+- All docs follow the code again, history and decisions of 2026-12-22 to 12-26 are added, and J decided the two open questions on canceling (kept as built). No code changed. Full log in `docs/history/stage4.md`.
 
 Older session entries are archived by stage in `docs/history/` (indexed in `docs/HISTORY.md`).
