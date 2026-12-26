@@ -2,6 +2,14 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-26: `struct-buffers` at 6 threads: a diagnosis, no fix
+- **The language freeze is declared** (J; `docs/DECISIONS.md`).
+- **Where it starts:** `b6d3409`. Medians of 15 rounds in turns, x-times Rust-safe: `b6d3409~1` (C pool) 0.925x, `b6d3409` 0.793x, `01035a7` 0.759x, `2423b53` 0.761x, today 0.787x; sigma 8 to 14%, Rust 5.9%. 384 runs of all kinds in this diagnosis.
+- **It depends on the size of the data,** with the same total work (C pool, today): 1024 cells 2.64x, 2.97x; 4096 cells 1.63x, 1.63x; 8192 cells 1.16x, 0.77x; 16384 cells 0.93x, 0.79x; 32768 cells 0.92x, 0.85x. A cell has 1.2 KB, and the L3 cache 10 MB. So opening, sharing out and closing loops is not what got slower.
+- **Ruled out,** with copies of the program that measure themselves (C pool, today): the machine code of the loop body is the same; workers are busy for 4.6 and 4.6 of 6 threads (8192 cells), 5.0 and 5.0 (16384), so they do not wait longer; a cell runs on the same core as in the loop before in 43% and 44%; a loop has 103 and 92 parts (16384 cells). `b6d3409` itself made twice as many parts, which a later commit repaired without a gain here.
+- **What is left:** each cell takes 12 to 15% longer, on P-cores and E-cores alike, so memory answers later. The time of a loop has two modes, about 0.85 ms and 2.35 ms, for the C pool too, and today's build is in the slow one more often. The cause was not found.
+- **So nothing was changed.** Fewer pauses, fewer notifications or another budget for splitting would act on the waiting and the parts, which are the same. `mandelbrot` at 6 threads is not explained by this: it has no trend over these commits.
+
 ## 2026-12-26: Full suite and full benchmark run, the end of the language freeze
 - **Suite (`verify.ps1` at `6d01fce`):** 597 passed, 0 failed, 0 ignored, 100 suites, no warnings.
 - **Soundness (`check_proofs.py`; sizes of earlier runs were not recorded, so these are new):** `alias`: 27 programs, no difference. `gen 200 0`: 1318 functions, 4024 accesses proven, 0 false (1082 functions left out; those looked at compare a value with itself, E0054). `loans 200 0`: 4111 functions, one stop, in seed 118. There the generator had put a `break` between a write through a view and the new hash, so its own assert was wrong, with and without alias facts. `e4ccc4c` puts the `break` after the hash; seed 118 and `loans 100 200` (2045 functions) are clean.
