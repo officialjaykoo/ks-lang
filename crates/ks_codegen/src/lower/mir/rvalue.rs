@@ -331,13 +331,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 };
                 let ptr =
                     self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                let tag_p = self
-                    .builder
-                    .build_struct_gep(self.enum_types[eid], ptr, 0, "tagp")
-                    .map_err(b_err)?;
-                self.builder
-                    .build_load(self.ctx.i32_type(), tag_p, "tag")
-                    .map_err(b_err)
+                Ok(self.load_enum_variant(eid, ptr)?.into())
             }
             Rvalue::Slice { base, start, end, unchecked } => {
                 let i64_t = self.ctx.i64_type();

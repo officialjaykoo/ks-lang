@@ -63,7 +63,7 @@ fn build_fn_type<'ctx>(
 ) -> (FunctionType<'ctx>, bool) {
     let ctx = lowerer.ctx;
     let ptr_t = ctx.ptr_type(AddressSpace::default());
-    let has_sret = types::fn_uses_sret(f, lowerer.mir)
+    let has_sret = types::fn_uses_sret(f, lowerer.layouts)
         || (indirect_vec && !f.is_c_abi && is_simd_or_mask(&f.ret_ty));
     let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
         Vec::with_capacity(f.params.len() + usize::from(has_sret));
@@ -826,7 +826,7 @@ pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
             b.build_return(Some(&rv)).map_err(b_err)?;
         }
     } else {
-        let ext_has_sret = types::fn_uses_sret(f, lowerer.mir);
+        let ext_has_sret = types::fn_uses_sret(f, lowerer.layouts);
         let mut d_args: Vec<BasicMetadataValueEnum<'ctx>> =
             Vec::with_capacity(f.params.len() + usize::from(has_sret));
         let vec_sret_slot = if !ext_has_sret && is_simd_or_mask(&f.ret_ty) {

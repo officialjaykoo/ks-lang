@@ -135,6 +135,7 @@ dependencies = [
  "cc",
  "inkwell",
  "ks_mir",
+ "ks_sema",
  "ks_syntax",
  "llvm-sys",
  "sha2",

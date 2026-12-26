@@ -1,0 +1,248 @@
+//! Values of enums keep what is in them wherever their variant is stored: in a tag, or in values that a
+//! field never has. The sizes are in the unit tests of `ks_codegen/src/lower/layout.rs`.
+
+use std::process::Command;
+
+fn run(name: &str, src: &str, flags: &[&str]) -> String {
+    let dir = std::env::temp_dir().join("ks_test_enum_layout");
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join(format!("{name}.ks"));
+    std::fs::write(&file, src).expect("the program");
+    let exe = dir.join(format!("{name}{}.exe", flags.concat()));
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("build").arg(&file).args(flags).arg("-o").arg(&exe).output().expect("run ksc");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = Command::new(&exe).output().expect("run the program");
+    assert!(out.status.success(), "{name}: {} {}", out.status, String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).expect("text").replace("\r\n", "\n")
+}
+
+fn check(name: &str, src: &str, expected: &str) {
+    for flags in [&[][..], &["-g"][..]] {
+        assert_eq!(run(name, src, flags), expected, "{name} {flags:?}");
+    }
+}
+
+const TYPES: &str = r#"use std.rc.Rc
+use std.sync.Arc
+
+type D { n: i64 }
+extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
+impl Drop for D { fn drop(inout self) { show(f"-{self.n} ".to_string().as_str()) } }
+enum Tree { Leaf(i64), Node(Box[Tree], Box[Tree]), Named(String, Box[Tree]), Nothing }
+enum Many { Num(f64), Text(String), Pair(u32, u32), Flag(bool), Nothing }
+enum Outer { One(Many), Other(u32), None }
+enum Small { A, B(u8), C(u16), D(bool, char) }
+enum Alone { Only(u32, D) }
+enum Wide { A(u128, u8), B(u8), C }
+enum Owner { Two(D, String, D), One(u8, D), No }
+enum Boxes { Three(Box[D], Box[D], Box[D]), Two(Box[D], u32), No }
+"#;
+
+#[test]
+fn every_variant_comes_back() {
+    let src = format!("{TYPES}{}", r#"
+fn many(m: Many) -> String {
+    match m {
+        Many.Num(x) => f"num {x}".to_string(),
+        Many.Text(s) => f"text {s}".to_string(),
+        Many.Pair(a, b) => f"pair {a} {b}".to_string(),
+        Many.Flag(b) => f"flag {b}".to_string(),
+        Many.Nothing => "nothing".to_string(),
+    }
+}
+fn outer(o: Outer) -> String {
+    match o { Outer.One(m) => many(m), Outer.Other(n) => f"other {n}".to_string(), Outer.None => "none".to_string() }
+}
+fn deep(v: Option[Option[Outer]]) -> String {
+    match v { Some(Some(o)) => outer(o), Some(None) => "some none".to_string(), None => "none at all".to_string() }
+}
+fn small(s: Option[Small]) -> String {
+    match s {
+        Some(Small.A) => "a".to_string(),
+        Some(Small.B(n)) => f"b{n}".to_string(),
+        Some(Small.C(n)) => f"c{n}".to_string(),
+        Some(Small.D(b, c)) => f"d {b} {c}".to_string(),
+        None => "-".to_string(),
+    }
+}
+fn bools(v: Option[Option[Option[bool]]]) -> i64 {
+    match v { None => 0, Some(None) => 1, Some(Some(None)) => 2, Some(Some(Some(false))) => 3, Some(Some(Some(true))) => 4 }
+}
+fn chars(v: Result[Option[char], bool]) -> i64 {
+    match v { Ok(Some(c)) => c.to_u32().to_i64(), Ok(None) => -1, Err(true) => -2, Err(false) => -3 }
+}
+fn wide(w: Option[Wide]) -> i64 {
+    match w { Some(Wide.A(n, k)) => (n >> 100u32).wrapping_to_i64() + k.to_i64(), Some(Wide.B(k)) => k.to_i64(), Some(Wide.C) => -1, None => -2 }
+}
+fn strs(v: Option[Str]) -> i64 { match v { Some(s) => s.byte_len().wrapping_to_i64(), None => -1 } }
+fn text(v: Option[Option[String]]) -> i64 {
+    match v { Some(Some(s)) => s.byte_len().wrapping_to_i64(), Some(None) => -1, None => -2 }
+}
+fn lists(v: Result[List[i64], String]) -> i64 {
+    match v { Ok(l) => l.len().wrapping_to_i64(), Err(s) => -1 - s.byte_len().wrapping_to_i64() }
+}
+fn main() {
+    let io = BlockingIo.new()
+    let all = [
+        deep(Some(Some(Outer.One(Many.Num(1.5))))), deep(Some(Some(Outer.One(Many.Text("abc".to_string()))))),
+        deep(Some(Some(Outer.One(Many.Text(String.new()))))), deep(Some(Some(Outer.One(Many.Pair(7u32, 4294967295u32))))),
+        deep(Some(Some(Outer.One(Many.Flag(true))))), deep(Some(Some(Outer.One(Many.Nothing)))),
+        deep(Some(Some(Outer.Other(9u32)))), deep(Some(Some(Outer.None))), deep(Some(None)), deep(None),
+        small(Some(Small.A)), small(Some(Small.B(255u8))), small(Some(Small.C(65535u16))), small(Some(Small.D(true, 'é'))), small(None),
+    ]
+    for s in all[..] { io.println(s.as_str()) }
+    io.println(f"{bools(None)} {bools(Some(None))} {bools(Some(Some(None)))} {bools(Some(Some(Some(false))))} {bools(Some(Some(Some(true))))}")
+    io.println(f"{chars(Ok(Some('a')))} {chars(Ok(None))} {chars(Err(true))} {chars(Err(false))}")
+    io.println(f"{wide(Some(Wide.A(5u128 << 100u32, 3u8)))} {wide(Some(Wide.B(200u8)))} {wide(Some(Wide.C))} {wide(None)}")
+    let empty = String.new()
+    let (a, b) = (strs(Some(empty.as_str())), strs(Some("xy")))
+    io.println(f"{a} {b} {strs(None)}")
+    let c = text(Some(Some("abc".to_string())))
+    io.println(f"{text(Some(Some(String.new())))} {c} {text(Some(None))} {text(None)}")
+    let d = lists(Err("ab".to_string()))
+    var three = List[i64].new()
+    for i in 0..3 { three.push(i) }
+    io.println(f"{lists(Ok(List[i64].new()))} {lists(Ok(three))} {lists(Err(String.new()))} {d}")
+}
+"#);
+    let expected = "num 1.5\ntext abc\ntext \npair 7 4294967295\nflag true\nnothing\nother 9\nnone\nsome none\nnone at all\n\
+        a\nb255\nc65535\nd true é\n-\n0 1 2 3 4\n97 -1 -2 -3\n8 200 -1 -2\n0 2 -1\n0 3 -1 -2\n0 3 -1 -3\n";
+    check("variants", &src, expected);
+}
+
+#[test]
+fn moves_and_drops() {
+    let src = format!("{TYPES}{}", r#"
+fn sum(t: Tree) -> i64 {
+    match t {
+        Tree.Leaf(n) => n,
+        Tree.Node(a, b) => sum(a.get()) + sum(b.get()),
+        Tree.Named(s, t) => s.byte_len().wrapping_to_i64() * 100 + sum(t.get()),
+        Tree.Nothing => 0,
+    }
+}
+fn eat(move o: Option[Owner]) -> i64 {
+    match o {
+        Some(Owner.Two(a, s, _)) => a.n * 10 + s.byte_len().wrapping_to_i64(),
+        Some(Owner.One(k, d)) => d.n + k.to_i64(),
+        Some(Owner.No) => -1,
+        None => -2,
+    }
+}
+fn opened(move d: Box[D]) -> i64 { d.get().n }
+fn middle(move b: Boxes, yes: bool) -> i64 {
+    match b {
+        Boxes.Three(_, m, _) => if yes { opened(move m) } else { 0 },
+        Boxes.Two(_, k) => k.to_i64(),
+        Boxes.No => -1,
+    }
+}
+fn half(move o: Option[(Box[D], Box[D])]) -> i64 { match o { Some((a, _)) => a.get().n, None => 0 } }
+fn swap(inout o: Option[Box[D]], n: i64) { o = if n < 0 { None } else { Some(Box.new(D(n: n))) } }
+fn main() {
+    let io = BlockingIo.new()
+    let leaf = fn(n: i64) -> Box[Tree] { Box.new(Tree.Leaf(n)) }
+    let t = Tree.Node(Box.new(Tree.Named("ab".to_string(), leaf(3))), Box.new(Tree.Node(leaf(4), Box.new(Tree.Nothing))))
+    io.println(f"{sum(t)}")
+    let a = eat(Some(Owner.Two(D(n: 1), "abc".to_string(), D(n: 2))))
+    let b = eat(Some(Owner.One(5u8, D(n: 3))))
+    io.println(f"{a} {b} {eat(Some(Owner.No))} {eat(None)}")
+    var o: Option[Box[D]] = None
+    swap(&o, 4)
+    swap(&o, 5)
+    swap(&o, -1)
+    swap(&o, 6)
+    io.println(f"{o.is_some()}")
+    let taken = o.take()
+    io.println(f"{o.is_some()} {taken.is_some()}")
+    let only = Alone.Only(8u32, D(n: 7))
+    match only { Alone.Only(k, d) => io.println(f"{k} {d.n}") }
+    let shared: Option[Rc[D]] = Some(Rc.new(D(n: 9)))
+    let again: Option[Rc[D]] = match shared { Some(rc) => Some(rc.clone()), None => None }
+    let across: Option[Arc[D]] = Some(Arc.new(D(n: 10)))
+    io.println(f"{again.is_some()} {across.is_some()}")
+    let box = fn(n: i64) -> Box[D] { Box.new(D(n: n)) }
+    let m = middle(Boxes.Three(box(20), box(21), box(22)), true)
+    let n = middle(Boxes.Three(box(23), box(24), box(25)), false)
+    let k = middle(Boxes.Two(box(26), 5u32), true) + middle(Boxes.No, true)
+    let h = half(Some((box(27), box(28)))) + half(None)
+    io.println(f"{m} {n} {k} {h}")
+    var r: Result[D, String] = Ok(D(n: 11))
+    r = Err("x".to_string())
+    r = Ok(D(n: 12))
+    io.println(f"{r.is_ok()}")
+}
+"#);
+    let expected = "207\n-1 -2 -3 13 8 -1 -2\n-4 -5 true\nfalse true\n8 7\ntrue true\n-21 -22 -20 -25 -24 -23 -26 -27 -28 21 0 4 27\n-11 true\n-12 -10 -9 -7 -6 ";
+    check("drops", &src, expected);
+}
+
+#[test]
+fn in_lists_maps_closures_and_tasks() {
+    let src = format!("{TYPES}{}", r#"
+fn value(o: Option[Many]) -> i64 {
+    match o {
+        Some(Many.Num(x)) => x.truncated_to_i64(),
+        Some(Many.Text(s)) => s.byte_len().wrapping_to_i64(),
+        Some(Many.Pair(a, b)) => (a + b).to_i64(),
+        Some(Many.Flag(b)) => if b { 1 } else { 0 },
+        Some(Many.Nothing) => 50,
+        None => 100,
+    }
+}
+fn make(i: i64) -> Option[Many] {
+    match i % 6 {
+        0 => Some(Many.Num(i.to_f64())),
+        1 => Some(Many.Text("abcdefgh".to_string())),
+        2 => Some(Many.Pair(i.wrapping_to_u32(), 1u32)),
+        3 => Some(Many.Flag(true)),
+        4 => Some(Many.Nothing),
+        _ => None,
+    }
+}
+fn main() {
+    let io = BlockingIo.new()
+    var list = List[Option[Many]].new()
+    for i in 0..600 { list.push(make(i)) }
+    var sum: i64 = 0
+    for o in list { sum += value(o) }
+    assert(list.len() > 6usize)
+    list.swap(0usize, 5usize)
+    let gone = list.pop()
+    io.println(f"{sum} {value(list[checked 0usize])} {value(list[checked 5usize])} {gone.is_some()}")
+
+    var map = Map[i64, Option[String]].new()
+    for i in 0..300 { let _ = map.insert(i, if i % 3 == 0 { None } else { Some(f"{i}".to_string()) }) }
+    var some: i64 = 0
+    var none: i64 = 0
+    for i in 0..301 {
+        match map.get(i) {
+            Some(o) => match o { Some(s) => { some += s.byte_len().wrapping_to_i64() }, None => { none += 1 } },
+            None => { none += 1000 },
+        }
+    }
+    io.println(f"{some} {none}")
+
+    var calls = List[Option[Box[fn(i64) -> i64]]].new()
+    for i in 0..4 { calls.push(if i % 2 == 0 { Some(Box.new(fn[move i](x: i64) -> i64 { x * 10 + i })) } else { None }) }
+    for c in calls { match c { Some(f) => io.print(f"{f(3)} "), None => io.print("no ") } }
+    io.println("")
+
+    var parts = [make(5), make(5), make(5), make(5)]
+    par for i in 0usize..4usize { parts[i] = make(i.wrapping_to_i64()) }
+    var total: i64 = 0
+    for p in parts[..] { total += value(p) }
+    let across = task_group g {
+        let a = g.start(fn() -> Option[Many] { make(1) })
+        let b = g.start(fn() -> Result[Option[String], bool] { Ok(None) })
+        let c = g.start(fn() -> Result[Option[String], bool] { Err(true) })
+        let of_b = match b.wait(io) { Ok(None) => 1, _ => 0 }
+        let of_c = match c.wait(io) { Err(true) => 1, _ => 0 }
+        value(a.wait(io)) + of_b * 100 + of_c * 1000
+    }
+    io.println(f"{total} {across}")
+}
+"#);
+    check("containers", &src, "75600 100 0 true\n528 1100\n30 no 32 no \n12 1108\n");
+}

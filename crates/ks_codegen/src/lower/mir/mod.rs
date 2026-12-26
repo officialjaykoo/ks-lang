@@ -72,7 +72,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.in_relaxed = mir_fn.relaxed;
         self.populate_list_param_alias_md(mir, llvm_name);
 
-        let has_sret = super::types::fn_uses_sret(mir_fn, self.mir)
+        let has_sret = super::types::fn_uses_sret(mir_fn, self.layouts)
             || (indirect_vec && super::simd::is_simd_or_mask(&mir_fn.ret_ty));
         let has_reg_agg_ret =
             !has_sret && !mir_fn.is_c_abi && mir_fn.export_name.is_none() && mir_fn.ret_ty.is_aggregate();
@@ -146,7 +146,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let name = decl.name.as_deref().unwrap_or("arg");
                 dbg.declare_param(
                     self.ctx,
-                    self.mir,
+                    self.layouts,
                     fn_val,
                     name,
                     (i + 1) as u32,
@@ -168,7 +168,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 {
                     dbg.declare_local(
                         self.ctx,
-                        self.mir,
+                        self.layouts,
                         fn_val,
                         name,
                         &decl.ty,
@@ -329,16 +329,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         let p =
                             self.mir_place_ptr(place, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         if let Ty::Enum(eid) = place.ty {
-                            let tag_p = self
-                                .builder
-                                .build_struct_gep(self.enum_types[eid], p, 0, "tag")
-                                .map_err(b_err)?;
-                            self.builder
-                                .build_store(
-                                    tag_p,
-                                    self.ctx.i32_type().const_int(*variant_idx as u64, false),
-                                )
-                                .map_err(b_err)?;
+                            self.store_enum_variant(eid, *variant_idx, p)?;
                         }
                     }
                 }

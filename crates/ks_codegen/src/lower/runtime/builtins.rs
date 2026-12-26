@@ -249,22 +249,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         // Some(casted) (variant 0)
         self.builder.position_at_end(ok_bb);
         let casted = self.emit_cast_value(v, from_ty, to, CastKind::Normal)?;
-        let tag_ptr = self
-            .builder
-            .build_struct_gep(ety, res_slot, 0, "tc.tag")
-            .map_err(b_err)?;
-        self.builder
-            .build_store(tag_ptr, self.ctx.i32_type().const_int(0, false))
-            .map_err(b_err)?;
-        let pay_ptr = self
-            .builder
-            .build_struct_gep(ety, res_slot, 1, "tc.pay")
-            .map_err(b_err)?;
-        let vty = self.variant_types[option_enum_id][0];
-        let fptr = self
-            .builder
-            .build_struct_gep(vty, pay_ptr, 0, "tc.f")
-            .map_err(b_err)?;
+        self.store_enum_variant(option_enum_id, 0, res_slot)?;
+        let fptr = self.enum_field_ptr(option_enum_id, 0, 0, res_slot)?;
         self.builder.build_store(fptr, casted).map_err(b_err)?;
         self.builder
             .build_unconditional_branch(merge_bb)
@@ -272,13 +258,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
         // None (variant 1)
         self.builder.position_at_end(none_bb);
-        let tag_ptr2 = self
-            .builder
-            .build_struct_gep(ety, res_slot, 0, "tc.ntag")
-            .map_err(b_err)?;
-        self.builder
-            .build_store(tag_ptr2, self.ctx.i32_type().const_int(1, false))
-            .map_err(b_err)?;
+        self.store_enum_variant(option_enum_id, 1, res_slot)?;
         self.builder
             .build_unconditional_branch(merge_bb)
             .map_err(b_err)?;

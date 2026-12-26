@@ -66,7 +66,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                 let call_fn = self.resolve_mv_helper(cls.call_fn_id);
                 let ret_ty = destination.map(|d| d.ty.clone()).unwrap_or(Ty::Unit);
-                if super::types::ty_uses_sret(&ret_ty, self.mir) {
+                if super::types::ty_uses_sret(&ret_ty, self.layouts) {
                     let sret_ptr = if let Some(dst) = destination {
                         self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?
                     } else {
@@ -151,7 +151,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .map_err(b_err)?
                                 .into()
                         };
-                        if super::types::ty_uses_sret(c_ret_ty, self.mir) {
+                        if super::types::ty_uses_sret(c_ret_ty, self.layouts) {
                             let sret_ptr = if let Some(dst) = destination {
                                 self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?
                             } else {
@@ -251,23 +251,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(env_alloca, env_val).map_err(b_err)?;
 
-                        let tag_ptr = self
-                            .builder
-                            .build_struct_gep(ety, opt_slot, 0, "opt.tag")
-                            .map_err(b_err)?;
-                        self.builder
-                            .build_store(tag_ptr, self.ctx.i32_type().const_int(0, false))
-                            .map_err(b_err)?;
-                        let payload_ptr = self
-                            .builder
-                            .build_struct_gep(ety, opt_slot, 1, "opt.pay")
-                            .map_err(b_err)?;
-                        let vty = self.variant_types[*option_enum_id][0];
-                        let fptr = self
-                            .builder
-                            .build_struct_gep(vty, payload_ptr, 0, "opt.f0")
-                            .map_err(b_err)?;
-                        if super::types::ty_uses_sret(c_ret_ty, self.mir) {
+                        let fptr = self.enum_field_ptr(*option_enum_id, 0, 0, opt_slot)?;
+                        if super::types::ty_uses_sret(c_ret_ty, self.layouts) {
                             self.builder
                                 .build_call(
                                     call_fn,
@@ -292,18 +277,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     .map_err(b_err)?;
                             }
                         }
+                        self.store_enum_variant(*option_enum_id, 0, opt_slot)?;
                         self.builder
                             .build_unconditional_branch(merge_bb)
                             .map_err(b_err)?;
 
                         self.builder.position_at_end(shared_bb);
-                        let tag_ptr2 = self
-                            .builder
-                            .build_struct_gep(ety, opt_slot, 0, "opt.ntag")
-                            .map_err(b_err)?;
-                        self.builder
-                            .build_store(tag_ptr2, self.ctx.i32_type().const_int(1, false))
-                            .map_err(b_err)?;
+                        self.store_enum_variant(*option_enum_id, 1, opt_slot)?;
                         self.builder
                             .build_unconditional_branch(merge_bb)
                             .map_err(b_err)?;
@@ -355,7 +335,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         self.builder.build_store(env_alloca, env_val).map_err(b_err)?;
 
-                        if super::types::ty_uses_sret(c_ret_ty, self.mir) {
+                        if super::types::ty_uses_sret(c_ret_ty, self.layouts) {
                             let sret_ptr = if let Some(dst) = destination {
                                 self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?
                             } else {
@@ -447,23 +427,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .map_err(b_err)?
                                 .into()
                         };
-                    let tag_ptr = self
-                        .builder
-                        .build_struct_gep(ety, opt_slot, 0, "opt.tag")
-                        .map_err(b_err)?;
-                    self.builder
-                        .build_store(tag_ptr, self.ctx.i32_type().const_int(0, false))
-                        .map_err(b_err)?;
-                    let payload_ptr = self
-                        .builder
-                        .build_struct_gep(ety, opt_slot, 1, "opt.pay")
-                        .map_err(b_err)?;
-                    let vty = self.variant_types[*opt_eid][0];
-                    let fptr = self
-                        .builder
-                        .build_struct_gep(vty, payload_ptr, 0, "opt.f0")
-                        .map_err(b_err)?;
-                    if super::types::ty_uses_sret(c_ret_ty, self.mir) {
+                    let fptr = self.enum_field_ptr(*opt_eid, 0, 0, opt_slot)?;
+                    if super::types::ty_uses_sret(c_ret_ty, self.layouts) {
                         self.builder
                             .build_call(call_fn, &[fptr.into(), env_alloca.into(), arg1], "")
                             .map_err(b_err)?;
@@ -484,18 +449,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .map_err(b_err)?;
                         }
                     }
+                    self.store_enum_variant(*opt_eid, 0, opt_slot)?;
                     self.builder
                         .build_unconditional_branch(merge_bb)
                         .map_err(b_err)?;
 
                     self.builder.position_at_end(none_bb);
-                    let none_tag_ptr = self
-                        .builder
-                        .build_struct_gep(ety, opt_slot, 0, "opt.ntag")
-                        .map_err(b_err)?;
-                    self.builder
-                        .build_store(none_tag_ptr, self.ctx.i32_type().const_int(1, false))
-                        .map_err(b_err)?;
+                    self.store_enum_variant(*opt_eid, 1, opt_slot)?;
                     self.builder
                         .build_unconditional_branch(merge_bb)
                         .map_err(b_err)?;
@@ -516,7 +476,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .map_err(b_err)?
                                 .into()
                         };
-                    if super::types::ty_uses_sret(c_ret_ty, self.mir) {
+                    if super::types::ty_uses_sret(c_ret_ty, self.layouts) {
                         let sret_ptr = if let Some(dst) = destination {
                             self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?
                         } else {

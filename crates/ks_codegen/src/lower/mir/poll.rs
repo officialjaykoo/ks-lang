@@ -76,7 +76,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     fn size_align(&self, ty: &Ty) -> (u64, u64) {
-        let (size, align) = ty_abi_size_align(ty, self.mir);
+        let (size, align) = ty_abi_size_align(ty, self.layouts);
         (u64::from(size), u64::from(align).max(self.ty_align(ty)))
     }
 
@@ -364,7 +364,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         if let Some(iv) = frame.as_instruction() {
             let _ = iv.set_alignment(layout.align as u32);
         }
-        let has_sret = fn_uses_sret(f, self.mir);
+        let has_sret = fn_uses_sret(f, self.layouts);
         self.builder.build_store(frame, self.ctx.i32_type().const_zero()).map_err(b_err)?;
         for (i, &at) in layout.params.iter().enumerate() {
             let slot = self.in_frame(frame, at)?;
@@ -581,7 +581,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if has_result {
                     result = Some(out(self)?);
                 }
-                let by_pointer = super::super::types::ty_uses_sret(ret_ty, self.mir);
+                let by_pointer = super::super::types::ty_uses_sret(ret_ty, self.layouts);
                 if let Some((_, to)) = result.filter(|_| by_pointer) {
                     args.insert(0, to.into());
                 }

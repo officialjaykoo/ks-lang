@@ -3,6 +3,7 @@ mod debug;
 mod stop;
 mod drop;
 mod harness;
+mod layout;
 mod mir;
 pub(crate) mod reference;
 mod runtime;
@@ -28,6 +29,7 @@ use crate::key::Cover;
 use crate::parts::Plan;
 use crate::CodegenError;
 
+use self::layout::Layouts;
 use self::runtime::{AllocFns, SyncFns};
 
 pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
@@ -183,12 +185,14 @@ pub fn build_module<'ctx>(
     g_hash_seed.set_initializer(&i64_t.const_int(0x2d358dccaa6c78a5u64, false));
 
     // Build LLVM struct and enum types
-    let llvm_types = types::build_llvm_types(ctx, mir);
+    let layouts = Layouts::new(mir);
+    let llvm_types = types::build_llvm_types(ctx, &layouts);
 
     let fns = Fns {
         ctx,
         module: &module,
         mir,
+        layouts: &layouts,
         types: &llvm_types,
         facts,
         part,
@@ -242,7 +246,7 @@ pub fn build_module<'ctx>(
         struct_types: &llvm_types.structs,
         struct_field_indices: &llvm_types.struct_field_indices,
         enum_types: &llvm_types.enums,
-        variant_types: &llvm_types.variants,
+        layouts: &layouts,
         fns: &fns,
         extern_fn_values: &extern_fn_values,
         env_drop_fns: HashMap::new(),
@@ -423,6 +427,7 @@ pub(in crate::lower) struct Fns<'a, 'ctx> {
     ctx: &'ctx Context,
     module: &'a Module<'ctx>,
     mir: &'a MirModule,
+    layouts: &'a Layouts<'a>,
     types: &'a types::LlvmTypes<'ctx>,
     facts: &'a StopFacts,
     /// The part of the program that the module is for, if it is not all of it.
@@ -464,7 +469,7 @@ impl<'ctx> Fns<'_, 'ctx> {
         let (ctx, mir) = (self.ctx, self.mir);
         let ptr_t = ctx.ptr_type(AddressSpace::default());
         let basic = |ty: &Ty| types::lower_basic_ty(ctx, ty, mir, &self.types.structs, &self.types.enums);
-        let has_sret = types::fn_uses_sret(f, mir);
+        let has_sret = types::fn_uses_sret(f, self.layouts);
         let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::with_capacity(f.params.len() + usize::from(has_sret));
         if has_sret {
             param_tys.push(ptr_t.into());
@@ -552,7 +557,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) struct_types: &'a [StructType<'ctx>],
     pub(super) struct_field_indices: &'a [Vec<u32>],
     pub(super) enum_types: &'a [StructType<'ctx>],
-    pub(super) variant_types: &'a [Vec<StructType<'ctx>>],
+    pub(super) layouts: &'a Layouts<'a>,
     pub(super) fns: &'a Fns<'a, 'ctx>,
     pub(super) extern_fn_values: &'a [FunctionValue<'ctx>],
     pub(super) env_drop_fns: HashMap<usize, FunctionValue<'ctx>>,

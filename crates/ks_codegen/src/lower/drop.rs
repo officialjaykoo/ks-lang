@@ -84,21 +84,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     active_e.pop();
                     return Ok(());
                 }
-                let ety = self.enum_types[*eid];
-                let tag_ptr = self
-                    .builder
-                    .build_struct_gep(ety, ptr, 0, "drop.tagp")
-                    .map_err(b_err)?;
-                let tag = self
-                    .builder
-                    .build_load(self.ctx.i32_type(), tag_ptr, "drop.tag")
-                    .map_err(b_err)?
-                    .into_int_value();
-                let payload_ptr = self
-                    .builder
-                    .build_struct_gep(ety, ptr, 1, "drop.payp")
-                    .map_err(b_err)?;
-
+                let variant = self.load_enum_variant(*eid, ptr)?;
                 let fn_val = self.current_fn();
                 let done_bb = self.ctx.append_basic_block(fn_val, "drop.enum.done");
                 let mut cases = Vec::new();
@@ -111,12 +97,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 }
                 self.builder
-                    .build_switch(tag, done_bb, &cases)
+                    .build_switch(variant, done_bb, &cases)
                     .map_err(b_err)?;
 
                 for (vidx, bb) in arm_bbs {
                     self.builder.position_at_end(bb);
-                    let vty = self.variant_types[*eid][vidx];
                     let fields: Vec<Ty> = self.mir.enums[*eid].variants[vidx]
                         .fields
                         .iter()
@@ -124,10 +109,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .collect();
                     for (fi, fty) in fields.iter().enumerate() {
                         if self.mir.ty_needs_drop(fty) {
-                            let fptr = self
-                                .builder
-                                .build_struct_gep(vty, payload_ptr, fi as u32, "drop.vf")
-                                .map_err(b_err)?;
+                            let fptr = self.enum_field_ptr(*eid, vidx, fi, ptr)?;
                             self.emit_drop_in_place_inner(fptr, fty, active_s, active_e)?;
                         }
                     }

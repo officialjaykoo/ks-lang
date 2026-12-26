@@ -1,20 +1,21 @@
 use inkwell::context::Context;
-use inkwell::types::{BasicType, BasicTypeEnum, StructType};
+use inkwell::targets::TargetData;
+use inkwell::types::{AnyType, BasicType, BasicTypeEnum, StructType};
 use inkwell::AddressSpace;
 
 use ks_mir::{MirModule, Ty};
+
+use super::layout::Layouts;
 
 pub(super) struct LlvmTypes<'ctx> {
     pub(super) structs: Vec<StructType<'ctx>>,
     pub(super) struct_field_indices: Vec<Vec<u32>>,
     pub(super) enums: Vec<StructType<'ctx>>,
-    pub(super) variants: Vec<Vec<StructType<'ctx>>>,
 }
 
-pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, mir: &MirModule) -> LlvmTypes<'ctx> {
+pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, layouts: &Layouts<'_>) -> LlvmTypes<'ctx> {
+    let mir = layouts.mir;
     let i8_t = ctx.i8_type();
-    let i32_t = ctx.i32_type();
-    let i64_t = ctx.i64_type();
 
     let mut structs: Vec<StructType<'ctx>> = Vec::with_capacity(mir.structs.len());
     for s in &mir.structs {
@@ -32,8 +33,8 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, mir: &MirModule) -> Llv
         let mut max_align: u32 = s.align.unwrap_or(1);
         let mut max_nat_align: u32 = 1;
         for (_, ty) in &s.fields {
-            let (f_size, f_align) = ty_abi_size_align(ty, mir);
-            let f_nat_align = llvm_natural_align(ty, mir);
+            let (f_size, f_align) = ty_abi_size_align(ty, layouts);
+            let f_nat_align = llvm_natural_align(ty, layouts);
             max_align = max_align.max(f_align);
             max_nat_align = max_nat_align.max(f_nat_align);
             let target_offset = align_up(cur_offset, f_align);
@@ -55,134 +56,35 @@ pub(super) fn build_llvm_types<'ctx>(ctx: &'ctx Context, mir: &MirModule) -> Llv
         structs[idx].set_body(&field_tys, false);
         struct_field_indices.push(field_map);
     }
-    let mut variants: Vec<Vec<StructType<'ctx>>> = Vec::with_capacity(mir.enums.len());
-    for (eid, e) in mir.enums.iter().enumerate() {
-        let mut v_tys = Vec::with_capacity(e.variants.len());
-        for v in &e.variants {
-            let f_tys: Vec<BasicTypeEnum<'ctx>> = v
-                .fields
-                .iter()
-                .map(|(_, ty)| lower_basic_ty(ctx, ty, mir, &structs, &enums))
-                .collect();
-            let v_struct = ctx.struct_type(&f_tys, false);
-            v_tys.push(v_struct);
-        }
-        let (words, align) = enum_payload(eid, mir, &mut Vec::new(), &mut Vec::new());
-        let payload: BasicTypeEnum<'ctx> = match (words, align) {
-            (0, _) => {
-                enums[eid].set_body(&[i32_t.into()], false);
-                variants.push(v_tys);
-                continue;
-            }
-            (1, 8) => i64_t.into(),
-            (w, 8) => i64_t.array_type(w).into(),
-            // LLVM aligns a vector to its size, and with it the payload and the enum.
-            (w, a) => i64_t.vec_type(a / 8).array_type(w / (a / 8)).into(),
-        };
-        enums[eid].set_body(&[i32_t.into(), payload], false);
-        variants.push(v_tys);
+    for (eid, e) in enums.iter().enumerate() {
+        e.set_body(&layouts.enum_layout(eid).llvm_body(ctx), false);
     }
 
-    LlvmTypes {
+    let types = LlvmTypes {
         structs,
         struct_field_indices,
         enums,
-        variants,
+    };
+    if cfg!(debug_assertions) {
+        types.check(layouts);
     }
+    types
 }
 
-fn estimate_ty_bytes_inner(
-    ty: &Ty,
-    mir: &MirModule,
-    active_s: &mut Vec<usize>,
-    active_e: &mut Vec<usize>,
-) -> u32 {
-    match ty {
-        Ty::Never => unreachable!("sema gives a call that never returns another type"),
-        Ty::Unit | Ty::Bool | Ty::I8 | Ty::U8 => 1,
-        Ty::I16 | Ty::U16 => 2,
-        Ty::I32 | Ty::U32 | Ty::F32 | Ty::Char => 4,
-        Ty::I64
-        | Ty::U64
-        | Ty::Isize
-        | Ty::Usize
-        | Ty::F64
-        | Ty::Ptr(_)
-        | Ty::CFn { .. }
-        | Ty::CapturePtr { .. } => 8,
-        Ty::I128 | Ty::U128 | Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => 16,
-        Ty::BoxedFn { .. } => 24,
-        Ty::FnItem(_) | Ty::FnSig { .. } => 1,
-        Ty::Closure(cid) => estimate_ty_bytes_inner(
-            &Ty::Struct(mir.closures[*cid].env_struct_id),
-            mir,
-            active_s,
-            active_e,
-        ),
-        Ty::Struct(_) => ty_abi_size_align_inner(ty, mir, active_s, active_e).0,
-        Ty::Tuple(elems) => elems
-            .iter()
-            .map(|t| ((estimate_ty_bytes_inner(t, mir, active_s, active_e) + 7) / 8) * 8)
-            .sum(),
-        Ty::Enum(_) => ty_abi_size_align_inner(ty, mir, active_s, active_e).0,
-        Ty::Array { elem, len } => {
-            let eb = estimate_ty_bytes_inner(elem, mir, active_s, active_e);
-            eb * (*len as u32)
+impl LlvmTypes<'_> {
+    /// LLVM and `Layouts` agree on sizes and alignments.
+    fn check(&self, layouts: &Layouts<'_>) {
+        let target = TargetData::create("e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128");
+        for (id, t) in self.structs.iter().enumerate() {
+            let ours = ty_abi_size_align(&Ty::Struct(id), layouts).0;
+            assert_eq!(target.get_abi_size(t), u64::from(ours), "the size of `{}`", layouts.mir.structs[id].shown);
         }
-        Ty::Simd { elem, len } => {
-            let eb = estimate_ty_bytes_inner(elem, mir, active_s, active_e);
-            eb * (*len as u32)
-        }
-        Ty::Mask { len, .. } => *len as u32,
-        Ty::Comptime(_) => 0,
-    }
-}
-
-/// The size of the payload of an enum in 8-byte words and its alignment, which is at least 8. The
-/// payload starts at the first multiple of the alignment after the tag.
-fn enum_payload(id: usize, mir: &MirModule, active_s: &mut Vec<usize>, active_e: &mut Vec<usize>) -> (u32, u32) {
-    if active_e.contains(&id) {
-        return (0, 8);
-    }
-    active_e.push(id);
-    let (mut words, mut align) = (0, 8);
-    for v in &mir.enums[id].variants {
-        words = estimate_ty_words_inner(&v.fields, mir, active_s, active_e).max(words);
-        for (_, t) in &v.fields {
-            let natural = llvm_natural_align_inner(t, mir, active_s, active_e);
-            align = align.max(natural).max(ty_abi_size_align_inner(t, mir, active_s, active_e).1);
+        for (id, t) in self.enums.iter().enumerate() {
+            let ours = ty_abi_size_align(&Ty::Enum(id), layouts);
+            let llvm = (target.get_abi_size(t) as u32, target.get_abi_alignment(t));
+            assert_eq!(llvm, ours, "the size and alignment of `{}`: {}", layouts.mir.enums[id].shown, t.print_to_string());
         }
     }
-    active_e.pop();
-    (align_up(words, align / 8), align)
-}
-
-fn estimate_ty_words_inner(
-    fields: &[(String, Ty)],
-    mir: &MirModule,
-    active_s: &mut Vec<usize>,
-    active_e: &mut Vec<usize>,
-) -> u32 {
-    let has_overaligned = fields
-        .iter()
-        .any(|(_, t)| llvm_natural_align_inner(t, mir, active_s, active_e) > 8);
-    if has_overaligned {
-        let mut offset = 0u32;
-        let mut max_align = 1u32;
-        for (_, t) in fields {
-            let (fs, fa) = ty_abi_size_align_inner(t, mir, active_s, active_e);
-            let na = llvm_natural_align_inner(t, mir, active_s, active_e).max(fa);
-            max_align = max_align.max(na);
-            offset = align_up(offset, na).saturating_add(fs);
-        }
-        let total = align_up(offset, max_align);
-        return total.div_ceil(8);
-    }
-    let bytes: u32 = fields
-        .iter()
-        .map(|(_, t)| ((estimate_ty_bytes_inner(t, mir, active_s, active_e) + 7) / 8) * 8)
-        .sum();
-    (bytes + 7) / 8
 }
 
 /// Maximum byte size of an aggregate returned directly in registers for internal KS functions
@@ -197,7 +99,7 @@ pub(super) const MAX_REG_RET_BYTES: u32 = 16;
 const MAX_REG_RET_SCALARS: u32 = 4;
 
 #[inline]
-fn align_up(offset: u32, align: u32) -> u32 {
+pub(super) fn align_up(offset: u32, align: u32) -> u32 {
     if align <= 1 {
         offset
     } else {
@@ -210,24 +112,7 @@ fn align_up(offset: u32, align: u32) -> u32 {
     }
 }
 
-pub(super) fn ty_abi_size_align(ty: &Ty, mir: &MirModule) -> (u32, u32) {
-    let mut active_s = Vec::new();
-    let mut active_e = Vec::new();
-    ty_abi_size_align_inner(ty, mir, &mut active_s, &mut active_e)
-}
-
-pub(super) fn llvm_natural_align(ty: &Ty, mir: &MirModule) -> u32 {
-    let mut active_s = Vec::new();
-    let mut active_e = Vec::new();
-    llvm_natural_align_inner(ty, mir, &mut active_s, &mut active_e)
-}
-
-fn llvm_natural_align_inner(
-    ty: &Ty,
-    mir: &MirModule,
-    active_s: &mut Vec<usize>,
-    active_e: &mut Vec<usize>,
-) -> u32 {
+pub(super) fn llvm_natural_align(ty: &Ty, layouts: &Layouts<'_>) -> u32 {
     match ty {
         Ty::Never => unreachable!("sema gives a call that never returns another type"),
         Ty::Unit
@@ -252,48 +137,30 @@ fn llvm_natural_align_inner(
         | Ty::SliceMut(_)
         | Ty::BoxedFn { .. } => 8,
         Ty::I128 | Ty::U128 => 16,
-        Ty::Closure(cid) => llvm_natural_align_inner(
-            &Ty::Struct(mir.closures[*cid].env_struct_id),
-            mir,
-            active_s,
-            active_e,
-        ),
+        Ty::Closure(cid) => llvm_natural_align(&Ty::Struct(layouts.mir.closures[*cid].env_struct_id), layouts),
         Ty::Struct(id) => {
-            if active_s.contains(id) {
-                return 1;
-            }
-            active_s.push(*id);
             let mut max_align = 1u32;
-            for (_, fty) in &mir.structs[*id].fields {
-                max_align = max_align.max(llvm_natural_align_inner(fty, mir, active_s, active_e));
+            for (_, fty) in &layouts.mir.structs[*id].fields {
+                max_align = max_align.max(llvm_natural_align(fty, layouts));
             }
-            active_s.pop();
             max_align
         }
         Ty::Tuple(elems) => elems
             .iter()
-            .map(|t| llvm_natural_align_inner(t, mir, active_s, active_e))
+            .map(|t| llvm_natural_align(t, layouts))
             .max()
             .unwrap_or(1),
-        Ty::Enum(id) => match enum_payload(*id, mir, active_s, active_e) {
-            (0, _) if !active_e.contains(id) => 4,
-            (_, align) => align,
-        },
-        Ty::Array { elem, .. } => llvm_natural_align_inner(elem, mir, active_s, active_e),
+        Ty::Enum(id) => layouts.enum_layout(*id).align,
+        Ty::Array { elem, .. } => llvm_natural_align(elem, layouts),
         Ty::Simd { elem, len } => {
-            let es = ty_abi_size_align_inner(elem, mir, active_s, active_e).0;
+            let es = ty_abi_size_align(elem, layouts).0;
             es.saturating_mul(*len as u32).min(64)
         }
         Ty::Mask { len, .. } => (*len as u32).min(64),
     }
 }
 
-fn ty_abi_size_align_inner(
-    ty: &Ty,
-    mir: &MirModule,
-    active_s: &mut Vec<usize>,
-    active_e: &mut Vec<usize>,
-) -> (u32, u32) {
+pub(super) fn ty_abi_size_align(ty: &Ty, layouts: &Layouts<'_>) -> (u32, u32) {
     match ty {
         Ty::Never => unreachable!("sema gives a call that never returns another type"),
         Ty::Unit
@@ -316,49 +183,37 @@ fn ty_abi_size_align_inner(
         Ty::I128 | Ty::U128 => (16, 16),
         Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => (16, 8),
         Ty::BoxedFn { .. } => (24, 8),
-        Ty::Closure(cid) => ty_abi_size_align_inner(
-            &Ty::Struct(mir.closures[*cid].env_struct_id),
-            mir,
-            active_s,
-            active_e,
-        ),
+        Ty::Closure(cid) => ty_abi_size_align(&Ty::Struct(layouts.mir.closures[*cid].env_struct_id), layouts),
         Ty::Struct(id) => {
-            if active_s.contains(id) {
-                return (0, 1);
-            }
-            active_s.push(*id);
             let mut offset = 0u32;
-            let mut max_align = mir.structs[*id].align.unwrap_or(1);
-            for (_, fty) in &mir.structs[*id].fields {
-                let (fs, fa) = ty_abi_size_align_inner(fty, mir, active_s, active_e);
+            let mut max_align = layouts.mir.structs[*id].align.unwrap_or(1);
+            for (_, fty) in &layouts.mir.structs[*id].fields {
+                let (fs, fa) = ty_abi_size_align(fty, layouts);
                 max_align = max_align.max(fa);
                 offset = align_up(offset, fa).saturating_add(fs);
             }
-            active_s.pop();
             (align_up(offset, max_align), max_align)
         }
         Ty::Tuple(elems) => {
             let mut offset = 0u32;
             let mut max_align = 1u32;
             for ety in elems {
-                let (fs, fa) = ty_abi_size_align_inner(ety, mir, active_s, active_e);
+                let (fs, fa) = ty_abi_size_align(ety, layouts);
                 max_align = max_align.max(fa);
                 offset = align_up(offset, fa).saturating_add(fs);
             }
             (align_up(offset, max_align), max_align)
         }
-        Ty::Enum(id) => match enum_payload(*id, mir, active_s, active_e) {
-            // A recursive enum, which is behind a pointer.
-            _ if active_e.contains(id) => (8, 8),
-            (0, _) => (4, 4),
-            (words, align) => (align.saturating_add(words.saturating_mul(8)), align),
-        },
+        Ty::Enum(id) => {
+            let layout = layouts.enum_layout(*id);
+            (layout.size, layout.align)
+        }
         Ty::Array { elem, len } => {
-            let (es, ea) = ty_abi_size_align_inner(elem, mir, active_s, active_e);
+            let (es, ea) = ty_abi_size_align(elem, layouts);
             (es.saturating_mul(*len as u32), ea)
         }
         Ty::Simd { elem, len } => {
-            let (es, _) = ty_abi_size_align_inner(elem, mir, active_s, active_e);
+            let (es, _) = ty_abi_size_align(elem, layouts);
             let sz = es.saturating_mul(*len as u32);
             (sz, sz.min(64))
         }
@@ -369,12 +224,7 @@ fn ty_abi_size_align_inner(
     }
 }
 
-fn ty_leaf_scalar_count_inner(
-    ty: &Ty,
-    mir: &MirModule,
-    active_s: &mut Vec<usize>,
-    active_e: &mut Vec<usize>,
-) -> u32 {
+fn ty_leaf_scalar_count(ty: &Ty, layouts: &Layouts<'_>) -> u32 {
     match ty {
         Ty::Never => unreachable!("sema gives a call that never returns another type"),
         Ty::Unit
@@ -404,57 +254,30 @@ fn ty_leaf_scalar_count_inner(
         | Ty::Comptime(_) => 1,
         Ty::Str | Ty::Slice(_) | Ty::SliceMut(_) => 2,
         Ty::BoxedFn { .. } => 3,
-        Ty::Closure(cid) => ty_leaf_scalar_count_inner(
-            &Ty::Struct(mir.closures[*cid].env_struct_id),
-            mir,
-            active_s,
-            active_e,
-        ),
+        Ty::Closure(cid) => ty_leaf_scalar_count(&Ty::Struct(layouts.mir.closures[*cid].env_struct_id), layouts),
         Ty::Struct(id) => {
-            if active_s.contains(id) {
-                return 0;
-            }
-            active_s.push(*id);
             let mut total = 0u32;
-            for (_, fty) in &mir.structs[*id].fields {
-                total = total.saturating_add(ty_leaf_scalar_count_inner(
-                    fty, mir, active_s, active_e,
-                ));
+            for (_, fty) in &layouts.mir.structs[*id].fields {
+                total = total.saturating_add(ty_leaf_scalar_count(fty, layouts));
                 if total > MAX_REG_RET_SCALARS {
                     break;
                 }
             }
-            active_s.pop();
             total
         }
         Ty::Tuple(elems) => {
             let mut total = 0u32;
             for ety in elems {
-                total = total.saturating_add(ty_leaf_scalar_count_inner(
-                    ety, mir, active_s, active_e,
-                ));
+                total = total.saturating_add(ty_leaf_scalar_count(ety, layouts));
                 if total > MAX_REG_RET_SCALARS {
                     break;
                 }
             }
             total
         }
-        Ty::Enum(id) => {
-            if active_e.contains(id) {
-                return 2;
-            }
-            active_e.push(*id);
-            let max_words = mir.enums[*id]
-                .variants
-                .iter()
-                .map(|v| estimate_ty_words_inner(&v.fields, mir, active_s, active_e))
-                .max()
-                .unwrap_or(0);
-            active_e.pop();
-            1u32.saturating_add(max_words)
-        }
+        Ty::Enum(id) => layouts.enum_layout(*id).pieces(),
         Ty::Array { elem, len } => {
-            let ec = ty_leaf_scalar_count_inner(elem, mir, active_s, active_e);
+            let ec = ty_leaf_scalar_count(elem, layouts);
             ec.saturating_mul(*len as u32)
         }
     }
@@ -462,25 +285,21 @@ fn ty_leaf_scalar_count_inner(
 
 /// Returns true if an internal KS function returning `ty` should use a hidden `sret` output
 /// pointer instead of returning the value directly in registers.
-pub(super) fn ty_uses_sret(ty: &Ty, mir: &MirModule) -> bool {
+pub(super) fn ty_uses_sret(ty: &Ty, layouts: &Layouts<'_>) -> bool {
     if !ty.is_aggregate() {
         return false;
     }
-    let mut active_s = Vec::new();
-    let mut active_e = Vec::new();
-    let (size, _) = ty_abi_size_align_inner(ty, mir, &mut active_s, &mut active_e);
+    let (size, _) = ty_abi_size_align(ty, layouts);
     if size > MAX_REG_RET_BYTES {
         return true;
     }
-    active_s.clear();
-    active_e.clear();
-    ty_leaf_scalar_count_inner(ty, mir, &mut active_s, &mut active_e) > MAX_REG_RET_SCALARS
+    ty_leaf_scalar_count(ty, layouts) > MAX_REG_RET_SCALARS
 }
 
 /// Single source of truth for whether `f` uses a hidden `sret` output pointer.
 /// C-ABI / `@export` / C-callback functions never use KS `sret`.
-pub(super) fn fn_uses_sret(f: &ks_mir::MirFn, mir: &MirModule) -> bool {
-    !f.is_c_abi && f.export_name.is_none() && ty_uses_sret(&f.ret_ty, mir)
+pub(super) fn fn_uses_sret(f: &ks_mir::MirFn, layouts: &Layouts<'_>) -> bool {
+    !f.is_c_abi && f.export_name.is_none() && ty_uses_sret(&f.ret_ty, layouts)
 }
 
 pub(super) fn lower_basic_ty<'ctx>(

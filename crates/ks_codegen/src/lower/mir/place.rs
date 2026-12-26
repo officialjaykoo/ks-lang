@@ -71,15 +71,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 PlaceElem::Field(fi) => {
                     if let Some((eid, vidx)) = active_variant.take() {
-                        let pay_ptr = self
-                            .builder
-                            .build_struct_gep(self.enum_types[eid], ptr, 1, "payload")
-                            .map_err(b_err)?;
-                        let vty = self.variant_types[eid][vidx];
-                        ptr = self
-                            .builder
-                            .build_struct_gep(vty, pay_ptr, *fi as u32, "vf")
-                            .map_err(b_err)?;
+                        ptr = self.enum_field_ptr(eid, vidx, *fi, ptr)?;
                         cur_ty = self.mir.enums[eid].variants[vidx].fields[*fi].1.clone();
                     } else if let Ty::Struct(sid) = cur_ty {
                         let llvm_fi = self.struct_field_indices[sid][*fi];
@@ -252,7 +244,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// True for an array of more than `MAX_ARRAY_BY_ELEMENT` bytes, and for what has one in it.
     fn has_large_array(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Array { .. } => ty_abi_size_align(ty, self.mir).0 > MAX_ARRAY_BY_ELEMENT,
+            Ty::Array { .. } => ty_abi_size_align(ty, self.layouts).0 > MAX_ARRAY_BY_ELEMENT,
             Ty::Struct(s) => self.mir.structs[*s].fields.iter().any(|(_, t)| self.has_large_array(t)),
             Ty::Tuple(ts) => ts.iter().any(|t| self.has_large_array(t)),
             _ => false,
@@ -276,7 +268,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 if self.has_large_array(&src.ty) =>
             {
                 let src_ptr = self.mir_place_ptr(src, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                let align = llvm_natural_align(dst_ty, self.mir);
+                let align = llvm_natural_align(dst_ty, self.layouts);
                 let size = self.ty_size_i64(dst_ty);
                 self.builder
                     .build_memcpy(dst_ptr, align, src_ptr, align, size)
@@ -317,7 +309,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 AggregateKind::Array(elem_ty) => {
                     if let Some(table) = self.static_table(elem_ty, operands)? {
-                        let align = llvm_natural_align(dst_ty, self.mir);
+                        let align = llvm_natural_align(dst_ty, self.layouts);
                         let size = self.ty_size_i64(dst_ty);
                         self.builder
                             .build_memcpy(dst_ptr, align, table.as_pointer_value(), align, size)
@@ -344,31 +336,29 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     enum_id,
                     variant_idx,
                 } => {
-                    let ety = self.enum_types[*enum_id];
-                    let tag_p = self
-                        .builder
-                        .build_struct_gep(ety, dst_ptr, 0, "tag")
-                        .map_err(b_err)?;
-                    self.builder
-                        .build_store(
-                            tag_p,
-                            self.ctx.i32_type().const_int(*variant_idx as u64, false),
-                        )
-                        .map_err(b_err)?;
-                    if !operands.is_empty() {
-                        let pay_p = self
-                            .builder
-                            .build_struct_gep(ety, dst_ptr, 1, "payload")
-                            .map_err(b_err)?;
-                        let vty = self.variant_types[*enum_id][*variant_idx];
+                    // The new variant can have its tag and fields where an old one has the operands.
+                    let is_part = |op: &Operand| {
+                        matches!(op, Operand::Copy(p) | Operand::Move(p)
+                            if p.local == dst_place.local || borrow_ptr_slots[p.local.0 as usize])
+                    };
+                    let mut stores = Vec::new();
+                    if operands.iter().any(is_part) {
                         for (fi, op) in operands.iter().enumerate() {
-                            let fptr = self
-                                .builder
-                                .build_struct_gep(vty, pay_p, fi as u32, "vf")
-                                .map_err(b_err)?;
+                            let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                            stores.push((fi, v));
+                        }
+                    }
+                    self.store_enum_variant(*enum_id, *variant_idx, dst_ptr)?;
+                    if stores.is_empty() {
+                        for (fi, op) in operands.iter().enumerate() {
+                            let fptr = self.enum_field_ptr(*enum_id, *variant_idx, fi, dst_ptr)?;
                             let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                             self.builder.build_store(fptr, v).map_err(b_err)?;
                         }
+                    }
+                    for (fi, v) in stores {
+                        let fptr = self.enum_field_ptr(*enum_id, *variant_idx, fi, dst_ptr)?;
+                        self.builder.build_store(fptr, v).map_err(b_err)?;
                     }
                     Ok(())
                 }
@@ -461,7 +451,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let val = self.lower_mir_rvalue(rv, dst_ty, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 if *dst_ty != Ty::Unit {
                     if dst_ty.is_aggregate()
-                        && !super::types::ty_uses_sret(dst_ty, self.mir)
+                        && !super::types::ty_uses_sret(dst_ty, self.layouts)
                         && dst_place.projection.is_empty()
                     {
                         self.store_scalarized(val, dst_ptr)?;

@@ -29,7 +29,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         match callee {
             MirCallee::Fn(fid) => {
                 let callee_fn = &self.mir.functions[*fid];
-                let callee_sret = super::types::fn_uses_sret(callee_fn, self.mir);
+                let callee_sret = super::types::fn_uses_sret(callee_fn, self.layouts);
                 let mut llvm_args: Vec<BasicMetadataValueEnum<'ctx>> =
                     Vec::with_capacity(args.len() + usize::from(callee_sret));
 
@@ -454,7 +454,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into_pointer_value();
 
                 let ret_ty = destination.map(|d| d.ty.clone()).unwrap_or(Ty::Unit);
-                let has_sret = super::types::ty_uses_sret(&ret_ty, self.mir);
+                let has_sret = super::types::ty_uses_sret(&ret_ty, self.layouts);
                 let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
                     Vec::with_capacity(args.len() + 1 + usize::from(has_sret));
                 let mut llvm_args: Vec<BasicMetadataValueEnum<'ctx>> =

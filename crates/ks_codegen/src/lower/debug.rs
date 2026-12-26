@@ -21,10 +21,12 @@ use llvm_sys::debuginfo::{
 };
 use llvm_sys::prelude::{LLVMDIBuilderRef, LLVMMetadataRef};
 
-use ks_mir::{MirFn, MirModule, Ty};
+use ks_mir::{MirFn, Ty};
 use ks_syntax::Span;
 
 use crate::DebugInfoLevel;
+
+use super::layout::{Layouts, Tag};
 
 // Standard DWARF base type encodings (DW_ATE_*).
 const DW_ATE_BOOLEAN: u32 = 2;
@@ -269,7 +271,7 @@ impl<'ctx> DebugContext<'ctx> {
     pub(super) fn declare_param(
         &mut self,
         ctx: &'ctx Context,
-        mir: &MirModule,
+        layouts: &Layouts<'_>,
         fn_val: FunctionValue<'ctx>,
         name: &str,
         arg_no: u32,
@@ -288,7 +290,7 @@ impl<'ctx> DebugContext<'ctx> {
                 return;
             }
             let di_file = LLVMDIScopeGetFile(sp);
-            let di_ty = self.lower_di_type(ty, mir, di_file);
+            let di_ty = self.lower_di_type(ty, layouts, di_file);
             let var = LLVMDIBuilderCreateParameterVariable(
                 self.raw_dib,
                 sp,
@@ -327,7 +329,7 @@ impl<'ctx> DebugContext<'ctx> {
     pub(super) fn declare_local(
         &mut self,
         ctx: &'ctx Context,
-        mir: &MirModule,
+        layouts: &Layouts<'_>,
         fn_val: FunctionValue<'ctx>,
         name: &str,
         ty: &Ty,
@@ -339,7 +341,7 @@ impl<'ctx> DebugContext<'ctx> {
             return;
         }
         let (line, col) = self.line_col(self.cur_mod_idx, span);
-        let (_, align) = super::types::ty_abi_size_align(ty, mir);
+        let (_, align) = super::types::ty_abi_size_align(ty, layouts);
         let align_bits = align * 8;
         unsafe {
             let sp = LLVMGetSubprogram(fn_val.as_value_ref());
@@ -347,7 +349,7 @@ impl<'ctx> DebugContext<'ctx> {
                 return;
             }
             let di_file = LLVMDIScopeGetFile(sp);
-            let di_ty = self.lower_di_type(ty, mir, di_file);
+            let di_ty = self.lower_di_type(ty, layouts, di_file);
             let var = LLVMDIBuilderCreateAutoVariable(
                 self.raw_dib,
                 sp,
@@ -470,7 +472,7 @@ impl<'ctx> DebugContext<'ctx> {
     unsafe fn lower_di_type(
         &mut self,
         ty: &Ty,
-        mir: &MirModule,
+        layouts: &Layouts<'_>,
         di_file: LLVMMetadataRef,
     ) -> LLVMMetadataRef {
         let key = format!("{ty:?}");
@@ -506,7 +508,7 @@ impl<'ctx> DebugContext<'ctx> {
                         self.ptr_type("*opaque", u8_ty)
                     } else {
                         self.visiting.insert(key.clone());
-                        let inner_di = self.lower_di_type(inner, mir, di_file);
+                        let inner_di = self.lower_di_type(inner, layouts, di_file);
                         self.visiting.remove(&key);
                         self.ptr_type("*", inner_di)
                     }
@@ -522,7 +524,7 @@ impl<'ctx> DebugContext<'ctx> {
                     self.struct_type(di_file, "Str", 128, 64, &mut members, "ks.Str")
                 }
                 Ty::Slice(inner) | Ty::SliceMut(inner) => {
-                    let inner_di = self.lower_di_type(inner, mir, di_file);
+                    let inner_di = self.lower_di_type(inner, layouts, di_file);
                     let ptr_ty = self.ptr_type("*elem", inner_di);
                     let usize_ty = self.basic_type("usize", 64, DW_ATE_UNSIGNED);
                     let mut members = [
@@ -532,8 +534,8 @@ impl<'ctx> DebugContext<'ctx> {
                     self.struct_type(di_file, "Slice", 128, 64, &mut members, &key)
                 }
                 Ty::Array { elem, len } => {
-                    let elem_di = self.lower_di_type(elem, mir, di_file);
-                    let (elem_size, elem_align) = super::types::ty_abi_size_align(elem, mir);
+                    let elem_di = self.lower_di_type(elem, layouts, di_file);
+                    let (elem_size, elem_align) = super::types::ty_abi_size_align(elem, layouts);
                     let total_bits = (elem_size as u64)
                         .saturating_mul(*len as u64)
                         .saturating_mul(8);
@@ -552,8 +554,8 @@ impl<'ctx> DebugContext<'ctx> {
                     )
                 }
                 Ty::Simd { elem, len } => {
-                    let elem_di = self.lower_di_type(elem, mir, di_file);
-                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, mir);
+                    let elem_di = self.lower_di_type(elem, layouts, di_file);
+                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, layouts);
                     let mut sub = [LLVMDIBuilderGetOrCreateSubrange(
                         self.raw_dib,
                         0,
@@ -570,7 +572,7 @@ impl<'ctx> DebugContext<'ctx> {
                 }
                 Ty::Mask { len, .. } => {
                     let bool_di = self.basic_type("bool", 8, DW_ATE_BOOLEAN);
-                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, mir);
+                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, layouts);
                     let mut sub = [LLVMDIBuilderGetOrCreateSubrange(
                         self.raw_dib,
                         0,
@@ -586,14 +588,14 @@ impl<'ctx> DebugContext<'ctx> {
                     )
                 }
                 Ty::Tuple(elems) => {
-                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, mir);
+                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, layouts);
                     let mut offset = 0u64;
                     let mut members: Vec<LLVMMetadataRef> = Vec::with_capacity(elems.len());
                     for (i, ety) in elems.iter().enumerate() {
-                        let (es, ea) = super::types::ty_abi_size_align(ety, mir);
+                        let (es, ea) = super::types::ty_abi_size_align(ety, layouts);
                         let (es64, ea64) = (es as u64, ea.max(1) as u64);
                         offset = (offset + ea64 - 1) & !(ea64 - 1);
-                        let edi = self.lower_di_type(ety, mir, di_file);
+                        let edi = self.lower_di_type(ety, layouts, di_file);
                         members.push(self.member_type(
                             di_file,
                             &format!("_{i}"),
@@ -614,18 +616,18 @@ impl<'ctx> DebugContext<'ctx> {
                     )
                 }
                 Ty::Struct(sid) => {
-                    let st = &mir.structs[*sid];
-                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, mir);
+                    let st = &layouts.mir.structs[*sid];
+                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, layouts);
                     if !self.visiting.insert(key.clone()) {
                         return self.basic_type(&st.name, (total_size as u64) * 8, DW_ATE_UNSIGNED);
                     }
                     let mut offset = 0u64;
                     let mut members: Vec<LLVMMetadataRef> = Vec::with_capacity(st.fields.len());
                     for (fname, fty) in &st.fields {
-                        let (fs, fa) = super::types::ty_abi_size_align(fty, mir);
+                        let (fs, fa) = super::types::ty_abi_size_align(fty, layouts);
                         let (fs64, fa64) = (fs as u64, fa.max(1) as u64);
                         offset = (offset + fa64 - 1) & !(fa64 - 1);
-                        let fdi = self.lower_di_type(fty, mir, di_file);
+                        let fdi = self.lower_di_type(fty, layouts, di_file);
                         members.push(self.member_type(
                             di_file,
                             fname,
@@ -647,40 +649,27 @@ impl<'ctx> DebugContext<'ctx> {
                     )
                 }
                 Ty::Enum(eid) => {
-                    let en = &mir.enums[*eid];
-                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, mir);
+                    let en = &layouts.mir.enums[*eid];
+                    let (total_size, total_align) = super::types::ty_abi_size_align(ty, layouts);
                     let total_size64 = total_size as u64;
-                    let total_align64 = total_align as u64;
-                    let tag_di = self.basic_type("i32", 32, DW_ATE_SIGNED);
-                    let mut members: Vec<LLVMMetadataRef> =
-                        vec![self.member_type(di_file, "tag", 32, 32, 0, tag_di)];
-                    if total_size64 > 4 {
+                    let (tag, pay_offset) = match layouts.enum_layout(*eid).tag {
+                        Tag::None => (None, 0),
+                        Tag::Number { size } => (Some((0, size)), u64::from(size)),
+                        Tag::Niche { at, size, .. } => (Some((at, size)), 0),
+                    };
+                    let mut members: Vec<LLVMMetadataRef> = Vec::new();
+                    if let Some((at, size)) = tag {
+                        let bits = u64::from(size) * 8;
+                        let tag_di = self.basic_type(&format!("u{bits}"), bits, DW_ATE_UNSIGNED);
+                        members.push(self.member_type(di_file, "tag", bits, bits as u32, u64::from(at) * 8, tag_di));
+                    }
+                    let pay_bytes = total_size64.saturating_sub(pay_offset);
+                    if pay_bytes > 0 {
                         let u8_di = self.basic_type("u8", 8, DW_ATE_UNSIGNED);
-                        let pay_offset = total_align64.max(4);
-                        let pay_bytes = total_size64.saturating_sub(pay_offset);
-                        if pay_bytes > 0 {
-                            let mut sub = [LLVMDIBuilderGetOrCreateSubrange(
-                                self.raw_dib,
-                                0,
-                                pay_bytes as i64,
-                            )];
-                            let arr_di = LLVMDIBuilderCreateArrayType(
-                                self.raw_dib,
-                                pay_bytes * 8,
-                                8,
-                                u8_di,
-                                sub.as_mut_ptr(),
-                                1,
-                            );
-                            members.push(self.member_type(
-                                di_file,
-                                "payload",
-                                pay_bytes * 8,
-                                8,
-                                pay_offset * 8,
-                                arr_di,
-                            ));
-                        }
+                        let mut sub = [LLVMDIBuilderGetOrCreateSubrange(self.raw_dib, 0, pay_bytes as i64)];
+                        let arr_di =
+                            LLVMDIBuilderCreateArrayType(self.raw_dib, pay_bytes * 8, 8, u8_di, sub.as_mut_ptr(), 1);
+                        members.push(self.member_type(di_file, "payload", pay_bytes * 8, 8, pay_offset * 8, arr_di));
                     }
                     self.struct_type(
                         di_file,

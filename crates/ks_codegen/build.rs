@@ -7,6 +7,8 @@ fn main() {
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if os == "windows" && env == "gnu" {
         println!("cargo:rustc-link-lib=ffi");
+        // Again, after LLVM, for the unit tests of this crate.
+        println!("cargo:rustc-link-arg=-lffi");
     }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=cpp/pgo.cpp");

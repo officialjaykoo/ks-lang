@@ -851,7 +851,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .build_call(self.free, &[arg.into()], "")
                 .map_err(b_err)?;
 
-            if super::types::ty_uses_sret(rt, self.mir) {
+            if super::types::ty_uses_sret(rt, self.layouts) {
                 self.builder
                     .build_call(call_fn, &[res_ptr.into(), env_ptr.into()], "")
                     .map_err(b_err)?;

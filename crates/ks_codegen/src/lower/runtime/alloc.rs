@@ -694,7 +694,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     pub(in crate::lower) fn ty_align(&self, ty: &Ty) -> u64 {
-        u64::from(super::types::ty_abi_size_align(ty, self.mir).1)
+        u64::from(super::types::ty_abi_size_align(ty, self.layouts).1)
     }
 
     pub(in crate::lower) fn ty_size_i64(&self, ty: &Ty) -> IntValue<'ctx> {

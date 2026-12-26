@@ -432,8 +432,8 @@ fn emit_ref_case_fn<'a, 'ctx>(
 
     let fast_fn_val = lowerer.fns.get(check.fast_fn_id);
     let ref_fn_val = lowerer.fns.get(check.ref_fn_id);
-    let fast_sret = types::fn_uses_sret(&lowerer.mir.functions[check.fast_fn_id], lowerer.mir);
-    let ref_sret = types::fn_uses_sret(&lowerer.mir.functions[check.ref_fn_id], lowerer.mir);
+    let fast_sret = types::fn_uses_sret(&lowerer.mir.functions[check.fast_fn_id], lowerer.layouts);
+    let ref_sret = types::fn_uses_sret(&lowerer.mir.functions[check.ref_fn_id], lowerer.layouts);
 
     for (ci, vals) in cases.iter().enumerate() {
         let bb = case_bbs[ci];
