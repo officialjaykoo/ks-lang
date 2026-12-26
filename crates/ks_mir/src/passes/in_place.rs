@@ -297,8 +297,12 @@ impl Finder<'_> {
     }
 }
 
-/// `size` is the number of bytes of a type.
+/// `size` is the number of bytes of a type. Finds nothing with `KSC_NO_IN_PLACE=1` in the environment of
+/// the compiler: a program whose output changes with it has two values in one place that must be apart.
 pub fn find(mir: &MirModule, body: &MirBody, size: &dyn Fn(&Ty) -> u64) -> InPlace {
+    if std::env::var_os("KSC_NO_IN_PLACE").is_some_and(|v| !v.is_empty()) {
+        return InPlace::default();
+    }
     let mut known: HashMap<&Ty, bool> = HashMap::new();
     let mut is_big = vec![false; body.locals.len()];
     for (l, d) in body.locals.iter().enumerate() {
@@ -564,6 +568,9 @@ fn steps(finder: &Finder<'_>) -> (Vec<Vec<Step>>, Bits) {
             }
         }
     };
+    let takes = |callee: &MirCallee, i: usize| {
+        matches!(callee, MirCallee::Fn(f) if mir.functions[*f].params.get(i).is_some_and(|p| !matches!(p.conv, ParamConv::Let)))
+    };
     let steps = (body.blocks.iter())
         .map(|b| {
             let mut out = Vec::new();
@@ -607,8 +614,11 @@ fn steps(finder: &Finder<'_>) -> (Vec<Vec<Step>>, Bits) {
                     step.is_call = true;
                     callee.each_operand(&mut |op| read(&mut step, op));
                     let mut keeps = destination.as_ref().is_some_and(|d| can_point(&d.ty));
-                    for a in args {
+                    for (i, a) in args.iter().enumerate() {
                         match a {
+                            // A `let` parameter only borrows the value, also where the operand is a move: the
+                            // caller drops it, at the end of the statement.
+                            MirArg::Operand(Operand::Move(p)) if !takes(callee, i) => add(&mut step.reads, p),
                             MirArg::Operand(op) => read(&mut step, op),
                             MirArg::Inout(p) => {
                                 add(&mut step.reads, p);

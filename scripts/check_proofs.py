@@ -7,6 +7,10 @@
                                                          about pointers (KSC_NO_ALIAS_FACTS): same output
     python scripts/check_proofs.py loans KSC N [SEED]    N generated programs of 40 functions about views: what
                                                          compiles runs with the malloc in memory_oracle.c
+    python scripts/check_proofs.py values KSC N [SEED]   N generated programs about values and what they own, built
+                                                         in three ways: the output that value_programs.py knows, one
+                                                         drop for each value, and the malloc in memory_oracle.c.
+                                                         What fails is made smaller, with KS_SHRINK (400) tries
     python scripts/check_proofs.py tests KSC [NAME..]    the test binaries in target/debug/deps
 
 Prints every fact and every bounds check that was proven and turned out to be false. Each is a
@@ -27,12 +31,13 @@ import sys
 import tempfile
 
 import loan_programs
+import value_programs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def run(cmd, log=None, timeout=300, threads=None, facts=True, **more):
-    env = dict(os.environ)
+def run(cmd, log=None, timeout=300, threads=None, facts=True, settings={}, **more):
+    env = dict(os.environ, **settings)
     if not facts:
         env['KSC_NO_ALIAS_FACTS'] = '1'
     if threads:
@@ -586,9 +591,11 @@ def gen(ksc, count, first):
 # --- generated programs about views
 
 def oracle(d):
-    """Builds the malloc in memory_oracle.c. Returns what `ksc build` needs to use it."""
-    subprocess.run(['clang', '-O2', '-fno-builtin', '-c', f'{ROOT}/scripts/memory_oracle.c', '-o', f'{d}/ksmem.o'], check=True)
-    subprocess.run(['llvm-ar', 'rcs', f'{d}/libksmem.a', f'{d}/ksmem.o'], check=True)
+    """Builds the malloc in memory_oracle.c, and value_oracle.c. Returns what `ksc build` needs to use them."""
+    names = ['memory_oracle', 'value_oracle']
+    for name in names:
+        subprocess.run(['clang', '-O2', '-fno-builtin', '-c', f'{ROOT}/scripts/{name}.c', '-o', f'{d}/{name}.o'], check=True)
+    subprocess.run(['llvm-ar', 'rcs', f'{d}/libksmem.a', *(f'{d}/{name}.o' for name in names)], check=True)
     return ['-L', d, '-l', 'ksmem']
 
 
@@ -664,6 +671,93 @@ def loans(ksc, count, first):
     return holes
 
 
+# --- generated programs about values
+
+# How each program is built: the options, and what is in the environment of the compiler.
+VALUE_BUILDS = {'whole': ([], {'KSC_SPLIT': '0'}), 'parts': (['-g'], {'KSC_SPLIT': '300'}), 'apart': ([], {'KSC_SPLIT': '0', 'KSC_NO_IN_PLACE': '1'})}
+
+
+def value_run(ksc, path, flags, build, expected):
+    """What is wrong with one build: a short name of it and all of the text, or `None`. And the order of the drops."""
+    options, settings = VALUE_BUILDS[build]
+    exe = f'{path}-{build}.exe'
+    try:
+        built = run([ksc, 'build', path + '.ks', '-o', exe] + options + flags, settings=dict(settings, KSC_CACHE='0'), timeout=120)
+        if built.returncode:
+            code = re.search(r'E\d{4}', built.stderr)
+            text = re.sub(r'\x1b\[[\d;]*m', '', built.stderr)
+            errors = re.findall(r'Error: (.*)[\s\S]*?\.ks:(\d+):', text)
+            return (f'rejected {code[0]}', '; '.join(f'{line}: {e}' for e, line in errors[:4])) if code else ('compiler', text[:1500]), None
+        r = run([exe], timeout=20)
+    except subprocess.TimeoutExpired as e:
+        return ('slow', f'{e.cmd[0]} ran for too long'), None
+    finally:
+        if os.path.exists(exe):
+            os.remove(exe)
+    out, _, order = r.stdout.partition('order ')
+    if r.returncode:
+        return (f'stopped {r.returncode}', (r.stdout + r.stderr)[-400:]), None
+    if out.split() != expected.split():
+        pairs = list(zip(out.splitlines(), expected.splitlines()))
+        return ('output', '; '.join(f'{i}: {a}, not {b}' for i, (a, b) in enumerate(pairs) if a != b)), None
+    return None, order
+
+
+def value_program(job):
+    """Makes one program, builds it in each way, and makes it small if something is wrong."""
+    ksc, seed, d, flags = job
+    path = f'{d}/w{seed}'
+    p, expected = value_programs.program(seed)
+    text = p.text()
+    open(path + '.ks', 'w', newline='\n', encoding='utf-8').write(text)
+    wrong, orders = {}, {}
+    for build in VALUE_BUILDS:
+        wrong[build], orders[build] = value_run(ksc, path, flags, build, expected)
+        if wrong[build] and wrong[build][0].startswith('rejected'):
+            break
+    problems = {b: w for b, w in wrong.items() if w}
+    if not problems and len(set(orders.values())) > 1:
+        problems = {'parts': ('order', f'the order of the drops depends on the build: {orders}')}
+    if not problems:
+        os.remove(path + '.ks')
+        return seed, text.count('\n'), {}
+    build, (kind, _) = next(iter(problems.items()))
+    is_wrong = kind == 'output' or kind.startswith('stopped')
+
+    def fails(q):
+        try:
+            open(path + '-small.ks', 'w', newline='\n', encoding='utf-8').write(q.text())
+            now, order = value_run(ksc, path + '-small', flags, build, q.expected())
+            if kind == 'order':
+                return not now and value_run(ksc, path + '-small', flags, 'whole', q.expected())[1] != order
+        except (LookupError, value_programs.TooLong, TypeError):
+            return False
+        return bool(now) and (now[0] == kind or is_wrong and (now[0] == 'output' or now[0].startswith('stopped')))
+    small = value_programs.shrink(p, fails, SHRINK_TRIES)
+    open(path + '-small.ks', 'w', newline='\n', encoding='utf-8').write(small.text() + f'// expected: {" ".join(small.expected().split())}\n')
+    return seed, text.count('\n'), problems
+
+
+SHRINK_TRIES = int(os.environ.get('KS_SHRINK', '400'))
+
+
+def values(ksc, count, first):
+    d = tempfile.mkdtemp(prefix='ks-values-')
+    flags = oracle(d)
+    lines = 0
+    kinds = collections.Counter()
+    with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool:
+        for seed, n, problems in pool.map(value_program, [(ksc, first + i, d, flags) for i in range(count)]):
+            lines += n
+            if problems:
+                kinds[next(iter(problems.values()))[0]] += 1
+                print(f'{d}/w{seed}-small.ks', *(f'{b}: {kind}: {text}' for b, (kind, text) in problems.items()), sep='\n  ', flush=True)
+    print(f'{count} programs, {lines} lines; {sum(kinds.values())} with a problem: {dict(kinds.most_common())}')
+    if not kinds:
+        shutil.rmtree(d)
+    return len(kinds)
+
+
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
     if len(sys.argv) < 3:
@@ -676,6 +770,8 @@ if __name__ == '__main__':
         holes = alias(ksc)
     elif what == 'loans':
         holes = loans(ksc, int(rest[0]), int(rest[1]) if len(rest) > 1 else 0)
+    elif what == 'values':
+        holes = values(ksc, int(rest[0]), int(rest[1]) if len(rest) > 1 else 0)
     elif what == 'tests':
         holes = tests(ksc, rest)
     else:

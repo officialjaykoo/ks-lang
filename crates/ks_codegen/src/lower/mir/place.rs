@@ -289,6 +289,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                     let llvm_elem = self.lower_ty(elem_ty);
                     let i64_t = self.ctx.i64_type();
+                    // An element can be made of others that lie where the new ones go.
+                    let is_part = |op: &Operand| {
+                        matches!(op, Operand::Copy(p) | Operand::Move(p) if self.in_place.share(dst_place, p))
+                    };
+                    let mut loaded = Vec::new();
+                    if operands.iter().any(is_part) {
+                        for op in operands {
+                            loaded.push(self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?);
+                        }
+                    }
                     for (i, op) in operands.iter().enumerate() {
                         let idx = i64_t.const_int(i as u64, false);
                         let ep = unsafe {
@@ -296,7 +306,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .build_in_bounds_gep(llvm_elem, dst_ptr, &[idx], "ae")
                                 .map_err(b_err)?
                         };
-                        let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                        let v = match loaded.get(i) {
+                            Some(v) => *v,
+                            None => self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?,
+                        };
                         if *elem_ty != Ty::Unit {
                             self.builder.build_store(ep, v).map_err(b_err)?;
                         }

@@ -257,3 +257,44 @@ fn main() {
     assert_eq!(joined.matches("ptr %0,").count(), 1, "`all` is copied:\n{joined}");
     assert_eq!(climb.matches("= alloca %").count(), 3, "more than what the three calls return:\n{climb}");
 }
+
+// `v[0]` is read after the new first element is made.
+#[test]
+fn an_array_made_of_its_own_elements() {
+    let src = r#"
+@cold
+fn digits(v: Array[i64, 10]) -> i64 {
+    var s = 0
+    for e in v[..] { s = s * 10 + e }
+    s
+}
+@cold
+fn turned(n: i64) -> i64 {
+    var v: Array[i64, 10] = [n, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    v = [v[9], 3, v[0], n, v[1], 0, 0, v[0], v[2], v[0]]
+    digits(v)
+}
+fn main() { BlockingIo.new().println(f"{turned(1)}") }
+"#;
+    assert_eq!(run("own_elements", src, &[]).1, "10311200131\n");
+}
+
+// The caller drops what a `let` parameter borrows, here after the assignment.
+#[test]
+fn what_a_call_borrows_is_still_a_value_after_it() {
+    let src = r#"type D { n: i64 }
+extern "C" fn putchar(c: i32) -> i32
+impl Drop for D { fn drop(inout self) { unsafe { let _ = putchar(48i32 + self.n.wrapping_to_i32()) } } }
+enum E { V0(D, i64), V1(String), V2 }
+type T { a: (E, D), b: String }
+@cold
+fn look(t: T) -> i64 { 0 }
+@cold
+fn f(n: i64) {
+    var v: E = E.V2
+    v = E.V0(if look(T(a: (v, D(n: 1)), b: "".to_string())) < n { D(n: 2) } else { D(n: 3) }, 0)
+}
+fn main() { f(5) }
+"#;
+    assert_eq!(run("borrowed", src, &[]).1, "12");
+}
