@@ -37,6 +37,7 @@ enum Alone { Only(u32, D) }
 enum Wide { A(u128, u8), B(u8), C }
 enum Owner { Two(D, String, D), One(u8, D), No }
 enum Boxes { Three(Box[D], Box[D], Box[D]), Two(Box[D], u32), No }
+enum Shares { Three(Rc[D], Arc[D], Rc[D]), Mixed(D, Arc[D], String), Two(Rc[D], u32), No }
 "#;
 
 #[test]
@@ -245,4 +246,47 @@ fn main() {
 }
 "#);
     check("containers", &src, "75600 100 0 true\n528 1100\n30 no 32 no \n12 1108\n");
+}
+
+/// The drop of an `Rc` or `Arc` clears its pointer, which is where these variants are stored. The fields that
+/// a `match` leaves are still dropped, and only once.
+#[test]
+fn partly_moved_shares() {
+    let src = format!("{TYPES}{}", r#"
+fn count(rc: Rc[D]) -> i64 { rc.strong_count().wrapping_to_i64() }
+fn count_all(arc: Arc[D]) -> i64 { arc.strong_count().wrapping_to_i64() }
+fn some(move s: Shares, which: i64) -> i64 {
+    match s {
+        Shares.Three(a, b, _) => if which == 0 { count(a) } else { count_all(b) * 10 },
+        Shares.Mixed(_, b, _) => count_all(b) * 100,
+        Shares.Two(a, k) => count(a) * 1000 + k.to_i64(),
+        Shares.No => -1,
+    }
+}
+fn last(move s: Shares) -> Option[Rc[D]] {
+    match s { Shares.Three(_, _, c) => Some(c), Shares.Two(a, _) => Some(a), _ => None }
+}
+fn middle(move s: Shares) -> Option[Arc[D]] {
+    match s { Shares.Three(_, b, _) => Some(b), Shares.Mixed(_, b, _) => Some(b), _ => None }
+}
+fn main() {
+    let io = BlockingIo.new()
+    let r = Rc.new(D(n: 1))
+    let a = Arc.new(D(n: 2))
+    var sum: i64 = 0
+    for i in 0..3 {
+        sum += some(Shares.Three(r.clone(), a.clone(), Rc.new(D(n: 10 + i))), i)
+        sum += some(Shares.Mixed(D(n: 20 + i), a.clone(), "x".to_string()), i)
+        sum += some(Shares.Two(r.clone(), 5u32), i) + some(Shares.No, i)
+        let l = last(Shares.Three(Rc.new(D(n: 30 + i)), a.clone(), r.clone()))
+        let m = middle(Shares.Three(r.clone(), a.clone(), Rc.new(D(n: 40 + i))))
+        let k = middle(Shares.Mixed(D(n: 50 + i), Arc.new(D(n: 60 + i)), "y".to_string()))
+        let no = last(Shares.Mixed(D(n: 70 + i), a.clone(), "z".to_string()))
+        io.println(f"{l.is_some()} {m.is_some()} {k.is_some()} {no.is_some()} {r.strong_count()} {a.strong_count()}")
+    }
+    io.println(f"{sum} {r.strong_count()} {a.strong_count()}")
+}
+"#);
+    let expected = "-10 -20 -30 -40 -50 -70 true true true false 2 2\n-60 -11 -21 -31 -41 -51 -71 true true true false 2 2\n-61 -12 -22 -32 -42 -52 -72 true true true false 2 2\n-62 6654 1 1\n-2 -1 ";
+    check("shares", &src, expected);
 }

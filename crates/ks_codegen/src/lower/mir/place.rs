@@ -270,43 +270,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let src_ptr = self.mir_place_ptr(src, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let align = llvm_natural_align(dst_ty, self.layouts);
                 let size = self.ty_size_i64(dst_ty);
-                self.builder
-                    .build_memcpy(dst_ptr, align, src_ptr, align, size)
-                    .map_err(b_err)?;
+                if self.in_place.share(dst_place, src) {
+                    self.builder.build_memmove(dst_ptr, align, src_ptr, align, size).map_err(b_err)?;
+                } else {
+                    self.builder.build_memcpy(dst_ptr, align, src_ptr, align, size).map_err(b_err)?;
+                }
                 Ok(())
             }
             Rvalue::Aggregate { kind, operands } => match kind {
-                AggregateKind::Struct(sid) => {
-                    let sty = self.struct_types[*sid];
-                    for (fi, op) in operands.iter().enumerate() {
-                        let llvm_fi = self.struct_field_indices[*sid][fi];
-                        let fptr = self
-                            .builder
-                            .build_struct_gep(sty, dst_ptr, llvm_fi, "sf")
-                            .map_err(b_err)?;
-                        let fty = mir_operand_ty(op);
-                        let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                        if *fty != Ty::Unit {
-                            self.builder.build_store(fptr, v).map_err(b_err)?;
-                        }
-                    }
-                    Ok(())
-                }
-                AggregateKind::Tuple => {
-                    let tty = self.lower_ty(dst_ty).into_struct_type();
-                    for (ti, op) in operands.iter().enumerate() {
-                        let tptr = self
-                            .builder
-                            .build_struct_gep(tty, dst_ptr, ti as u32, "tf")
-                            .map_err(b_err)?;
-                        let fty = mir_operand_ty(op);
-                        let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                        if *fty != Ty::Unit {
-                            self.builder.build_store(tptr, v).map_err(b_err)?;
-                        }
-                    }
-                    Ok(())
-                }
                 AggregateKind::Array(elem_ty) => {
                     if let Some(table) = self.static_table(elem_ty, operands)? {
                         let align = llvm_natural_align(dst_ty, self.layouts);
@@ -332,55 +303,66 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                     Ok(())
                 }
-                AggregateKind::Enum {
-                    enum_id,
-                    variant_idx,
-                } => {
-                    // The new variant can have its tag and fields where an old one has the operands.
-                    let is_part = |op: &Operand| {
-                        matches!(op, Operand::Copy(p) | Operand::Move(p)
-                            if p.local == dst_place.local || borrow_ptr_slots[p.local.0 as usize])
+                AggregateKind::Struct(_) | AggregateKind::Tuple | AggregateKind::Closure(_) | AggregateKind::Enum { .. } => {
+                    let is_enum = matches!(kind, AggregateKind::Enum { .. });
+                    let part = |i: usize, op: &Operand| {
+                        let mut part = dst_place.clone();
+                        part.projection.extend(match kind {
+                            AggregateKind::Tuple => vec![PlaceElem::TupleIndex(i)],
+                            AggregateKind::Enum { variant_idx, .. } => {
+                                vec![PlaceElem::Downcast(*variant_idx), PlaceElem::Field(i)]
+                            }
+                            _ => vec![PlaceElem::Field(i)],
+                        });
+                        part.ty = mir_operand_ty(op).clone();
+                        part
                     };
-                    let mut stores = Vec::new();
-                    if operands.iter().any(is_part) {
-                        for (fi, op) in operands.iter().enumerate() {
-                            let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                            stores.push((fi, v));
+                    // Some may be there already.
+                    let is_there = |l: &Self, i: usize, op: &Operand| {
+                        matches!(op, Operand::Copy(p) | Operand::Move(p) if l.in_place.same(&part(i, op), p))
+                    };
+                    let operands: Vec<(usize, &Operand)> =
+                        operands.iter().enumerate().filter(|(i, op)| !is_there(self, *i, op)).collect();
+                    // The new value can have its tag and fields where the operands are.
+                    let is_part = |l: &Self, op: &Operand| {
+                        matches!(op, Operand::Copy(p) | Operand::Move(p)
+                            if l.in_place.share(dst_place, p) || (is_enum && borrow_ptr_slots[p.local.0 as usize]))
+                    };
+                    let mut loaded = Vec::new();
+                    if operands.iter().any(|(_, op)| is_part(self, op)) {
+                        for (_, op) in &operands {
+                            loaded.push(self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?);
                         }
                     }
-                    self.store_enum_variant(*enum_id, *variant_idx, dst_ptr)?;
-                    if stores.is_empty() {
-                        for (fi, op) in operands.iter().enumerate() {
-                            let fptr = self.enum_field_ptr(*enum_id, *variant_idx, fi, dst_ptr)?;
-                            let v = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                            self.builder.build_store(fptr, v).map_err(b_err)?;
-                        }
+                    if let AggregateKind::Enum { enum_id, variant_idx } = kind {
+                        self.store_enum_variant(*enum_id, *variant_idx, dst_ptr)?;
                     }
-                    for (fi, v) in stores {
-                        let fptr = self.enum_field_ptr(*enum_id, *variant_idx, fi, dst_ptr)?;
-                        self.builder.build_store(fptr, v).map_err(b_err)?;
-                    }
-                    Ok(())
-                }
-                AggregateKind::Closure(cid) => {
-                    let sid = self.mir.closures[*cid].env_struct_id;
-                    let sty = self.struct_types[sid];
-                    for (fi, op) in operands.iter().enumerate() {
-                        let llvm_fi = self.struct_field_indices[sid][fi];
-                        let fptr = self
-                            .builder
-                            .build_struct_gep(sty, dst_ptr, llvm_fi, "cf")
-                            .map_err(b_err)?;
-                        let fty = mir_operand_ty(op);
-                        let v = self.lower_mir_operand(
-                            op,
-                            mir,
-                            mir_locals,
-                            borrow_ptr_slots,
-                            fn_val,
-                        )?;
-                        if *fty != Ty::Unit {
-                            self.builder.build_store(fptr, v).map_err(b_err)?;
+                    for (n, &(i, op)) in operands.iter().enumerate() {
+                        let ptr = match kind {
+                            AggregateKind::Enum { enum_id, variant_idx } => {
+                                self.enum_field_ptr(*enum_id, *variant_idx, i, dst_ptr)?
+                            }
+                            AggregateKind::Tuple => {
+                                let ty = self.lower_ty(dst_ty).into_struct_type();
+                                self.builder.build_struct_gep(ty, dst_ptr, i as u32, "tf").map_err(b_err)?
+                            }
+                            AggregateKind::Struct(_) | AggregateKind::Closure(_) => {
+                                let sid = match kind {
+                                    AggregateKind::Closure(c) => self.mir.closures[*c].env_struct_id,
+                                    AggregateKind::Struct(s) => *s,
+                                    _ => unreachable!(),
+                                };
+                                let (ty, field) = (self.struct_types[sid], self.struct_field_indices[sid][i]);
+                                self.builder.build_struct_gep(ty, dst_ptr, field, "sf").map_err(b_err)?
+                            }
+                            AggregateKind::Array(_) => unreachable!("above"),
+                        };
+                        let v = match loaded.get(n) {
+                            Some(v) => *v,
+                            None => self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?,
+                        };
+                        if is_enum || *mir_operand_ty(op) != Ty::Unit {
+                            self.builder.build_store(ptr, v).map_err(b_err)?;
                         }
                     }
                     Ok(())

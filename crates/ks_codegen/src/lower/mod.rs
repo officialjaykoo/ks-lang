@@ -285,6 +285,7 @@ pub fn build_module<'ctx>(
         test_failure,
         proof_check: mir::proofs::ProofCheck::new(ctx, &module, &builder, source_files)?,
         code_fn: None,
+        in_place: Default::default(),
         code_at: Cell::new(ks_syntax::Span::new(0, 0)),
         code_block: Cell::new(0),
         code_wraps: Cell::new(false),
@@ -605,6 +606,8 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) proof_check: Option<mir::proofs::ProofCheck<'ctx>>,
     /// The function and the statement that code is made for.
     pub(super) code_fn: Option<&'a MirFn>,
+    /// Which of its locals share memory.
+    pub(super) in_place: ks_mir::passes::in_place::InPlace,
     pub(super) code_at: Cell<ks_syntax::Span>,
     /// The block of `code_fn` that code is made for.
     pub(super) code_block: Cell<usize>,

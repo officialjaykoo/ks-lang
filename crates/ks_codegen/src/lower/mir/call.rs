@@ -42,7 +42,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     llvm_args.push(sret_ptr.into());
                 }
 
-                for (param, a) in callee_fn.params.iter().zip(args.iter()) {
+                for (i, (param, a)) in callee_fn.params.iter().zip(args.iter()).enumerate() {
+                    let is_given = self.in_place.args.contains(&(self.code_block.get(), i));
                     match a {
                         MirArg::Inout(p) => {
                             let ptr =
@@ -53,9 +54,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             if !callee_fn.is_c_abi && param.ty.is_aggregate() {
                                 let ptr = match op {
                                     Operand::Copy(p) | Operand::Move(p)
-                                        if matches!(param.conv, ParamConv::Let)
-                                            && (!callee_sret
-                                                || destination.is_none_or(|d| d.local != p.local)) =>
+                                        if is_given
+                                            || (matches!(param.conv, ParamConv::Let)
+                                                && (!callee_sret
+                                                    || destination.is_none_or(|d| d.local != p.local))) =>
                                     {
                                         self.mir_place_ptr(
                                             p,

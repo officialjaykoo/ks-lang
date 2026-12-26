@@ -1,0 +1,259 @@
+//! Large values are made where they end up. What a program does stays the same: when values are dropped, what
+//! `defer` sees, and which values are apart from each other.
+
+use std::process::Command;
+
+/// Builds and runs `src`, and returns the optimized LLVM IR and the output.
+fn run(name: &str, src: &str, flags: &[&str]) -> (String, String) {
+    let dir = std::env::temp_dir().join("ks_test_in_place");
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join(format!("{name}.ks"));
+    std::fs::write(&file, src).expect("the program");
+    let exe = dir.join(format!("{name}{}.exe", flags.concat()));
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["build", "--emit-llvm"]).arg(&file).args(flags).arg("-o").arg(&exe).output().expect("run ksc");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = Command::new(&exe).output().expect("run the program");
+    assert!(out.status.success(), "{name}: {} {}", out.status, String::from_utf8_lossy(&out.stderr));
+    let ir = std::fs::read_to_string(exe.with_extension("ll")).expect("the IR");
+    (ir, String::from_utf8(out.stdout).expect("text").replace("\r\n", "\n"))
+}
+
+#[test]
+fn programs_do_the_same() {
+    let src = r#"type D { n: i64 }
+extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
+impl Drop for D { fn drop(inout self) { show(f"-{self.n} ".to_string().as_str()) } }
+
+type Big { d: D, name: String, a: i64, b: i64, c: i64 }
+type Pair { left: Big, right: Big, n: i64 }
+enum Tree { One(Big), Two(Box[Tree], Box[Tree]), Both(Big, Big), Nothing }
+@derive(Copy)
+type Plain { a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64 }
+
+@cold
+fn big(n: i64) -> Big { Big(d: D(n: n), name: f"n{n}".to_string(), a: n, b: n * 2, c: n * 3) }
+@cold
+fn tried(n: i64) -> Result[Big, String] { if n % 10 == 9 { Err(f"no {n}".to_string()) } else { Ok(big(n)) } }
+@cold
+fn maybe(n: i64) -> Option[Big] { if n % 10 == 9 { None } else { Some(big(n)) } }
+@cold
+fn grow(move b: Big) -> Big {
+    var c = b
+    c.a += 1
+    c.name = f"{c.name}+".to_string()
+    c
+}
+@cold
+fn join(move x: Big, move y: Big) -> Big {
+    Big(d: D(n: x.a + y.a), name: f"{x.name}{y.name}".to_string(), a: x.a + y.a, b: x.b, c: y.c)
+}
+@cold
+fn text(b: Big) -> String { f"[{b.d.n} {b.name} {b.a} {b.b} {b.c}]".to_string() }
+
+// The result lives through the loop, the errors of `?` and the drops of the others.
+@cold
+fn climb(from: i64, to: i64) -> Result[Big, String] {
+    var all = tried(from)?
+    for i in from + 1..to {
+        let next = tried(i)?
+        let other = grow(move next)
+        all = join(move all, move other)
+    }
+    Ok(all)
+}
+
+// What runs on the way out sees the locals as they are, and the error comes after it.
+@cold
+fn guarded(n: i64, inout log: List[String]) -> Result[Big, String] {
+    var out = tried(n)?
+    defer { log.push(text(out)) }
+    errdefer { out.a = -1 }
+    let more = tried(n + 1)?
+    out.name = f"{out.name}/{more.name}".to_string()
+    let last = tried(n + 2)?
+    out.b += last.b
+    Ok(grow(big(out.b)))
+}
+
+@cold
+fn first(move o: Option[Big], n: i64) -> Option[Big] {
+    let b = o?
+    if n == 0 { return Some(b) }
+    let c = maybe(n)?
+    Some(join(move b, move c))
+}
+
+// Its parts change places in it.
+@cold
+fn turned(move p: Pair) -> Pair { Pair(left: p.right, right: p.left, n: p.n + 1) }
+@cold
+fn turned_often(n: i64) -> Pair {
+    var p = Pair(left: big(1), right: big(2), n: 0)
+    for _ in 0..n {
+        p = Pair(left: p.right, right: p.left, n: p.n + 1)
+        p = turned(move p)
+        p = Pair(left: p.right, right: p.left, n: p.n + 1)
+    }
+    p
+}
+@cold
+fn swapped(yes: bool) -> (Big, Big) {
+    var a = big(3)
+    var b = big(4)
+    if yes {
+        let t = a
+        a = b
+        b = t
+    }
+    (a, b)
+}
+
+@cold
+fn changed(move p: Plain) -> Plain {
+    var q = p
+    q.a = q.j
+    q.j += 100
+    q
+}
+@cold
+fn sums(move p: Plain, move q: Plain) -> i64 { p.a * 1000 + q.a * 10 + p.j + q.j }
+@cold
+fn plain(n: i64) -> Plain { Plain(a: n, b: n, c: n, d: n, e: n, f: n, g: n, h: n, i: n, j: n + 1) }
+// A copied value stays what it was.
+@cold
+fn plains(n: i64) -> Plain {
+    let p = plain(n)
+    let q = changed(p.copy())
+    let r = changed(p.copy())
+    var s = Plain(a: q.j, b: q.a, c: p.a, d: p.j, e: r.a, f: r.j, g: sums(p.copy(), p.copy()), h: sums(q.copy(), p.copy()), i: 0, j: 0)
+    s = Plain(a: s.b, b: s.a, c: s.d, d: s.c, e: s.f, f: s.e, g: s.h, h: s.g, i: s.j, j: s.i + 1)
+    s = changed(changed(move s))
+    s
+}
+
+@cold
+fn build(n: i64) -> Tree {
+    match n % 4 {
+        0 => Tree.One(grow(big(n))),
+        1 => Tree.Two(Box.new(build(n / 4)), Box.new(build(n / 4 + 2))),
+        2 => {
+            let x = big(n)
+            let y = big(n + 1)
+            Tree.Both(y, x)
+        }
+        _ => Tree.Nothing,
+    }
+}
+@cold
+fn merged(move t: Tree) -> Option[Big] {
+    match t {
+        Tree.One(b) => Some(b),
+        Tree.Two(l, r) => {
+            let x = merged(l.into_inner())?
+            let y = merged(r.into_inner())
+            match y { Some(b) => Some(join(move x, move b)), None => Some(x) }
+        }
+        Tree.Both(x, _) => Some(x),
+        Tree.Nothing => None,
+    }
+}
+
+// A view of a value that is moved only later.
+@cold
+fn viewed(n: i64) -> Result[Big, String] {
+    let one = big(n)
+    let name = one.name.as_str()
+    let two = big(n + 1)
+    let both = f"{name}{two.name}{name}".to_string()
+    let three = Big(d: D(n: 0), name: both, a: one.a, b: two.b, c: one.c)
+    if n == 7 { return Err(three.name.copy()) }
+    Ok(if n == 5 { one } else { three })
+}
+
+@cold
+fn boxed(n: i64) -> Box[Pair] {
+    let l = big(n)
+    let r = grow(big(n + 1))
+    Box.new(Pair(left: l, right: r, n: n))
+}
+
+fn shown(r: Result[Big, String]) -> String { match r { Ok(b) => text(b), Err(e) => e.copy() } }
+fn shown_o(o: Option[Big]) -> String { match o { Some(b) => text(b), None => "none".to_string() } }
+
+fn main() {
+    let line = fn(s: String) { show(f"{s}\n".to_string().as_str()) }
+    line(shown(climb(1, 4)))
+    line(shown(climb(7, 12)))
+    line(shown(climb(9, 12)))
+    var log = List[String].new()
+    let list0 = [1, 7, 8, 9]
+    for n in list0[..] {
+        let r = guarded(n, &log)
+        line(shown(r))
+    }
+    for s in log { line(s.copy()) }
+    line(shown_o(first(maybe(1), 0)))
+    line(shown_o(first(maybe(1), 2)))
+    line(shown_o(first(maybe(1), 9)))
+    line(shown_o(first(maybe(9), 1)))
+    let p = turned_often(3)
+    line(f"{text(p.left)} {text(p.right)} {p.n}".to_string())
+    let (a, b) = swapped(true)
+    let (c, d) = swapped(false)
+    line(f"{text(a)} {text(b)} {text(c)} {text(d)}".to_string())
+    let q = plains(5)
+    line(f"{q.a} {q.b} {q.c} {q.d} {q.e} {q.f} {q.g} {q.h} {q.i} {q.j}".to_string())
+    let list1 = [4, 5, 9, 10, 18, 11]
+    for n in list1[..] {
+        line(shown_o(merged(build(n))))
+    }
+    let list2 = [5, 6, 7]
+    for n in list2[..] { line(shown(viewed(n))) }
+    let x = boxed(20)
+    line(f"{text(x.get().left)} {text(x.get().right)}".to_string())
+    line("end".to_string())
+}
+"#;
+    let expected = "-2 -1 -3 -4 [8 n1n2+n3+ 8 2 9]\n\
+        -8 -8 -7 -16 no 9\n\
+        no 9\n\
+        -3 -2 -1 [8 n8+ 9 16 24]\n\
+        -8 -8 -7 no 9\n\
+        -8 no 9\n\
+        no 9\n\
+        [1 n1/n2 1 8 3]\n\
+        [7 n7/n8 -1 14 21]\n\
+        [8 n8 -1 16 24]\n\
+        [1 n1 1 2 3]\n\
+        -1 -2 -1 [3 n1n2 3 2 6]\n\
+        -3 -1 none\n\
+        none\n\
+        [2 n2 2 4 6] [1 n1 1 2 3] 9\n\
+        [4 n4 4 8 12] [3 n3 3 6 9] [3 n3 3 6 9] [4 n4 4 8 12]\n\
+        101 106 6 5 106 6 6162 5062 0 201\n\
+        [4 n4+ 5 8 12]\n\
+        -4 -2 -3 -0 [4 n0+n3 4 0 9]\n\
+        -4 -2 -4 -3 [8 n3n4+ 8 6 12]\n\
+        -8 -10 [11 n11 11 22 33]\n\
+        -11 -18 [19 n19 19 38 57]\n\
+        -19 none\n\
+        -0 -6 [5 n5 5 10 15]\n\
+        -5 -7 -6 [0 n6n7n6 6 14 18]\n\
+        -0 -0 -8 -7 n7n8n7\n\
+        [20 n20 20 40 60] [21 n21+ 22 42 63]\n\
+        end\n\
+        -20 -21 -4 -3 -3 -4 -2 -1 ";
+    let (ir, out) = run("same", src, &[]);
+    assert_eq!(out, expected);
+    assert_eq!(run("same", src, &["-g"]).1, expected, "with -g");
+
+    let start = ir.find("@climb(").expect("`climb`");
+    let climb = &ir[start..start + ir[start..].find("\n}").expect("its end")];
+    // `all` is the result, from its first `?` on, and what a call takes is not copied first.
+    assert!(climb.contains("@tried(ptr %0,"), "`all` is copied:\n{climb}");
+    let joined = climb.lines().find(|l| l.contains("@join(")).expect("a call of `join`");
+    assert_eq!(joined.matches("ptr %0,").count(), 1, "`all` is copied:\n{joined}");
+    assert_eq!(climb.matches("= alloca %").count(), 3, "more than what the three calls return:\n{climb}");
+}

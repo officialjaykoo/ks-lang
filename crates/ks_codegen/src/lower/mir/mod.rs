@@ -11,7 +11,8 @@ use inkwell::basic_block::BasicBlock;
 use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_mir::{MirBody, Operand, StatementKind, TerminatorKind, RETURN_PLACE};
+use ks_mir::passes::in_place;
+use ks_mir::{MirBody, Operand, StatementKind, TerminatorKind, LocalId, Rvalue, RETURN_PLACE};
 use ks_mir::{MirFn, Ty};
 use ks_syntax::ParamConv;
 
@@ -51,6 +52,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         indirect_vec: bool,
     ) -> Result<(), CodegenError> {
         self.code_fn = Some(mir_fn);
+        let layouts = self.layouts;
+        self.in_place = in_place::find(self.mir, mir, &|ty| u64::from(types::ty_abi_size_align(ty, layouts).0));
         self.code_at.set(mir_fn.span);
         self.code_block.set(0);
         let entry = self.ctx.append_basic_block(fn_val, "entry");
@@ -125,6 +128,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let name = decl.name.as_deref().unwrap_or("borrow");
                 let ptr = self.builder.build_alloca(ptr_t, name).map_err(b_err)?;
                 mir_locals.push(ptr);
+            } else if self.in_place.places.contains_key(&LocalId(id)) {
+                borrow_ptr_slots.push(false);
+                mir_locals.push(ptr_t.const_null());
             } else {
                 borrow_ptr_slots.push(false);
                 let llvm_ty = self.lower_ty(&decl.ty);
@@ -137,6 +143,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     let _ = iv.set_alignment(align as u32);
                 }
                 mir_locals.push(ptr);
+            }
+        }
+
+        for id in 0..mir_locals.len() {
+            if let Some(place) = self.in_place.places.get(&LocalId(id as u32)).cloned() {
+                mir_locals[id] = self.mir_place_ptr(&place, mir, &mir_locals, &borrow_ptr_slots, fn_val)?;
             }
         }
 
@@ -242,6 +254,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             for stmt in &bb_data.statements {
                 self.set_debug_loc(stmt.span);
                 match &stmt.kind {
+                    StatementKind::Assign(dst, Rvalue::Use(Operand::Copy(src) | Operand::Move(src)))
+                        if self.in_place.same(dst, src) => {}
                     StatementKind::Assign(dst, rv) => {
                         self.code_wraps.set(mir.wraps.contains(&dst.local));
                         if dst.projection.is_empty()

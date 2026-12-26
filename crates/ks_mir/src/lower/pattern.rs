@@ -305,6 +305,8 @@ impl<'a> MirBuilder<'a> {
         self.cur_bb = err_bb;
         let ret_ty = self.locals[RETURN_PLACE.0 as usize].ty.clone();
         let ret_place = Place::from_local(RETURN_PLACE, ret_ty);
+        let src = &self.locals[src_place.local.0 as usize];
+        let is_temp = src_place.projection.is_empty() && src.name.is_none() && !src.is_param_ptr;
         let err_operands = if is_result
             && !self.hir.enums[src_enum_id].variants[err_variant]
                 .fields
@@ -313,7 +315,8 @@ impl<'a> MirBuilder<'a> {
             let err_fty = self.hir.enums[src_enum_id].variants[err_variant].fields[0]
                 .1
                 .clone();
-            if self.hir.ty_needs_drop(&err_fty) && src_place.projection.is_empty() {
+            // An error without a destructor leaves nothing to drop either.
+            if self.hir.ty_needs_drop(&inner.ty) && (is_temp || self.hir.ty_needs_drop(&err_fty)) && src_place.projection.is_empty() {
                 self.set_drop_flag(src_place.local, false, span);
             }
             let mut err_src = src_place.clone();
@@ -328,19 +331,19 @@ impl<'a> MirBuilder<'a> {
         } else {
             Vec::new()
         };
-        self.push_stmt(
-            StatementKind::Assign(
-                ret_place,
-                Rvalue::Aggregate {
-                    kind: AggregateKind::Enum {
-                        enum_id: ret_enum_id,
-                        variant_idx: err_variant,
-                    },
-                    operands: err_operands,
-                },
-            ),
-            span,
+        let result = StatementKind::Assign(
+            ret_place,
+            Rvalue::Aggregate {
+                kind: AggregateKind::Enum { enum_id: ret_enum_id, variant_idx: err_variant },
+                operands: err_operands,
+            },
         );
+        // Nothing changes a temporary while the scopes end, so the error can wait there. Then a local that
+        // the function returns later may lie in the return place.
+        let mut result = Some(result);
+        if !is_temp && let Some(r) = result.take() {
+            self.push_stmt(r, span);
+        }
         let err_cond = if self.cur_ret_is_result {
             Some(Operand::Const(MirConst::Bool(true)))
         } else {
@@ -348,6 +351,9 @@ impl<'a> MirBuilder<'a> {
         };
         self.emit_cleanups_from(0, err_cond, partial_drops, span)?;
         if !self.is_terminated() {
+            if let Some(r) = result {
+                self.push_stmt(r, span);
+            }
             self.terminate(TerminatorKind::Return, span);
         }
 

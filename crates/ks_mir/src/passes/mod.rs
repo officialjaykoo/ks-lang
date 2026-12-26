@@ -12,6 +12,7 @@ pub mod bounds;
 pub mod cfg;
 pub mod drops;
 pub mod facts;
+pub mod in_place;
 pub mod lengths;
 pub mod par;
 pub mod regions;

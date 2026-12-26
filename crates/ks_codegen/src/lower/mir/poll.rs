@@ -127,6 +127,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             poll.add_attribute(AttributeLoc::Function, a);
         }
         self.code_fn = Some(f);
+        self.in_place = Default::default();
         self.code_at.set(f.span);
         self.code_block.set(0);
         let entry = self.ctx.append_basic_block(poll, "entry");
