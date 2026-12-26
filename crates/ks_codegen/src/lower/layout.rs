@@ -12,7 +12,7 @@ use inkwell::types::{BasicType, BasicTypeEnum, IntType};
 use inkwell::values::{IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_mir::{MirModule, Ty};
+use ks_mir::{LangItem, MirModule, Ty};
 
 use crate::CodegenError;
 
@@ -90,7 +90,6 @@ pub(in crate::lower) struct EnumLayout {
     fields: Vec<Vec<u32>>,
     pieces: Vec<Piece>,
     /// What another enum can take when this one is in it.
-    #[allow(dead_code)]
     niche: Option<Niche>,
 }
 
@@ -305,9 +304,60 @@ impl<'a> Layouts<'a> {
         niches.max_by_key(|(i, n)| (n.count(), Reverse(*i)))
     }
 
-    /// The values that `ty` never has, for a value of it at `at`. None is known yet.
-    fn niche_at(&self, _ty: &Ty, _at: u32) -> Option<Niche> {
-        None
+    /// The values that `ty` never has, for a value of it at `at`. None in memory that others may
+    /// write while somebody asks which variant it is.
+    fn niche_at(&self, ty: &Ty, at: u32) -> Option<Niche> {
+        let not_null = |at| Some(Niche { at, size: 8, is_ptr: true, free: (0, 0) });
+        // No memory has more than `i64::MAX` bytes.
+        let count = |at| Some(Niche { at, size: 8, is_ptr: false, free: (1 << 63, u64::MAX) });
+        let best = |tys: &mut dyn Iterator<Item = &Ty>| {
+            let niches = self.offsets(tys).into_iter().enumerate().filter_map(|(i, (t, o))| Some((i, self.niche_at(t, at + o)?)));
+            niches.max_by_key(|(i, n)| (n.count(), Reverse(*i))).map(|n| n.1)
+        };
+        match ty {
+            Ty::Bool => Some(Niche { at, size: 1, is_ptr: false, free: (2, 0xff) }),
+            Ty::Char => Some(Niche { at, size: 4, is_ptr: false, free: (0x11_0000, 0xffff_ffff) }),
+            // The pointer of an empty one may be null.
+            Ty::Str => count(at + 8),
+            Ty::BoxedFn { .. } => not_null(at),
+            // The address of a place. One without bytes can be anywhere.
+            Ty::CapturePtr { ty, .. } if self.has_size(ty) => not_null(at),
+            Ty::Enum(id) => self.enum_layout(*id).niche.map(|n| Niche { at: at + n.at, ..n }),
+            Ty::Closure(cid) => self.niche_at(&Ty::Struct(self.mir.closures[*cid].env_struct_id), at),
+            Ty::Tuple(tys) => best(&mut tys.iter()),
+            Ty::Struct(id) => {
+                let s = &self.mir.structs[*id];
+                let field = |name: &str| {
+                    let i = s.fields.iter().position(|(n, _)| n == name)?;
+                    Some(at + self.offsets(&mut s.fields.iter().map(|(_, t)| t))[i].1)
+                };
+                match s.lang {
+                    _ if s.flags.interior => None,
+                    Some(LangItem::Box | LangItem::Rc | LangItem::Arc) => not_null(field("ptr")?),
+                    // An empty one has no memory, so its pointer is null. With elements of no size
+                    // the capacity can be any number.
+                    Some(LangItem::List | LangItem::Deque) => match &s.fields[0].1 {
+                        Ty::Ptr(elem) if s.soa_elem.is_none() && self.has_size(elem) => count(field("cap")?),
+                        _ => None,
+                    },
+                    Some(LangItem::Map) => count(field("cap")?),
+                    _ => best(&mut s.fields.iter().map(|(_, t)| t)),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// True if values of `ty` have at least one byte. It asks for no layout: `ty` may be behind a
+    /// pointer in an enum whose layout is being made.
+    fn has_size(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Struct(id) => self.mir.structs[*id].fields.iter().any(|(_, t)| self.has_size(t)),
+            Ty::Closure(cid) => self.has_size(&Ty::Struct(self.mir.closures[*cid].env_struct_id)),
+            Ty::Tuple(tys) => tys.iter().any(|t| self.has_size(t)),
+            Ty::Array { elem, len } => *len > 0 && self.has_size(elem),
+            _ => true,
+        }
     }
 
     /// The offsets of the fields of a struct or tuple.
@@ -554,13 +604,24 @@ enum Alone { Only(u32, u8) }
 ";
 
     #[test]
-    fn sizes_without_niches_are_the_ones_of_rust() {
+    fn sizes_are_the_ones_of_rust() {
+        use std::rc::Rc;
+        use std::sync::Arc;
         macro_rules! same {
             ($($ks:literal: $rust:ty,)*) => { vec![$(($ks, size_of::<$rust>())),*] };
         }
         let same = same! {
-            "Small": rust::Small, "Gaps": rust::Gaps, "Words": rust::Words, "Wide": rust::Wide, "Alone": rust::Alone,
+            "Small": rust::Small, "Gaps": rust::Gaps, "Words": rust::Words, "Tree": rust::Tree, "Many": rust::Many,
+            "Two": rust::Two, "Outer": rust::Outer, "Wide": rust::Wide, "Alone": rust::Alone,
+            "Option[Holds]": Option<rust::Holds>, "Option[Many]": Option<rust::Many>, "Option[Outer]": Option<rust::Outer>,
             "Option[u8]": Option<u8>, "Option[u32]": Option<u32>, "Option[i64]": Option<i64>,
+            "Option[bool]": Option<bool>, "Option[char]": Option<char>, "Option[Str]": Option<&str>,
+            "Option[Option[bool]]": Option<Option<bool>>, "Option[Option[u32]]": Option<Option<u32>>,
+            "Option[Box[i64]]": Option<Box<i64>>, "Option[Rc[i64]]": Option<Rc<i64>>, "Option[Arc[i64]]": Option<Arc<i64>>,
+            "Option[String]": Option<String>, "Option[List[i64]]": Option<Vec<i64>>,
+            "Option[(u32, String)]": Option<(u32, String)>, "Option[Option[String]]": Option<Option<String>>,
+            "Result[u32, String]": Result<u32, String>, "Result[String, String]": Result<String, String>,
+            "Result[bool, char]": Result<bool, char>, "Result[Box[i64], i64]": Result<Box<i64>, i64>,
         };
         let names: Vec<&str> = same.iter().map(|s| s.0).collect();
         let ours = use_types(TYPES, &names);
