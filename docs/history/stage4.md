@@ -2,6 +2,15 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-26: Full suite and full benchmark run, the end of the language freeze
+- **Suite (`verify.ps1` at `6d01fce`):** 597 passed, 0 failed, 0 ignored, 100 suites, no warnings.
+- **Soundness (`check_proofs.py`; sizes of earlier runs were not recorded, so these are new):** `alias`: 27 programs, no difference. `gen 200 0`: 1318 functions, 4024 accesses proven, 0 false (1082 functions left out; those looked at compare a value with itself, E0054). `loans 200 0`: 4111 functions, one stop, in seed 118. There the generator had put a `break` between a write through a view and the new hash, so its own assert was wrong, with and without alias facts. `e4ccc4c` puts the `break` after the hash; seed 118 and `loans 100 200` (2045 functions) are clean.
+- **Benchmarks (`e4ccc4c`):** `bench/run.ps1` over 29 problems in 10 batches: 51 configurations, 1,859 runs, none repeated; then `bench/tasks/run.py` (11 rounds) and `bench/parser/run.py race` (10 runs). AC power, Best performance. Numbers, gate and causes: `docs/BENCH.md` §6.
+- **Gate missed.** To find out why, the programs of the Stage 3 compiler, of `b6d3409~1`, `2423b53`, `9f70b9c~1` and of today ran in turns with Rust-safe. Only `struct-buffers` at 6 threads got slower with the compiler (0.945x, 0.897x, 0.785x, 0.770x, 0.780x). The entry of 2026-12-25 says that no 6-thread benchmark changed with the new scheduler; for this one that does not hold.
+- **Canceling (`9f70b9c`) costs nothing that shows:** task programs from before and after it, two runs of 7 rounds each, x-times Rust: mixed 1.12/1.11 and 1.12/1.12, channel-many 5.64/5.03 and 5.12/5.20, tasks-start 7.07/7.08 and 7.06/6.98, tasks-sleep 2.26/2.52 and 2.32/2.26, http-1c 0.94/0.97 and 0.95/0.95. http-64c 1.52/1.28 and 1.40/1.20 and http-512c 3.35/2.47 and 2.56/2.42 are lower after it, but with sigma up to 48%, so a loss there is not ruled out.
+- **HTTP with 1 connection, 0.88x (0.94x to 0.97x in the diagnostic runs):** KS stays at about 61,000 requests per second and Tokio varies between 64,000 and 70,000. The cause was not found; canceling is not it.
+- SPEC §9: a task's frame lies in a block of the scheduler, from `malloc` the first time.
+
 ## 2026-12-26: Docs brought up to date
 - The docs from 2026-12-22 on were behind the code. This pass brought HANDOFF, ROADMAP, SCOPE, DESIGN, SPEC, BENCH, FASTEST, SETUP and TESTS up to date, added the entries of 2026-12-22 to 12-25 below, and the decisions of 2026-12-22 to 12-26 to `docs/DECISIONS.md`. No code changed.
 - **Decided by J:** an error that leaves a group cancels the rest, and a `defer` or `errdefer` that uses an `Io` is shielded by itself. Both stay as built in part 2 of the freeze. `g.start` without a result stays `()`; `Task[()]` can come later.

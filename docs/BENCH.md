@@ -96,9 +96,67 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 17 (`float-reduce`):** `131072 16000` (`131,072`-element `f64` dot product + sum of squares over `16,000` iterations, `16,384`-element chunks, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr, normalized output rounded to 9 decimal places / `< 1e-9` relative tolerance; ~1.98–2.00 s for idiomatic `Rust-safe` 1t, ~0.43 s for `Rust-best` 1t [100% safe manual 8-way accumulators + `f64::mul_add`], ~0.44 s for KS `@fast_math` 1t).
 - **Problem 18 (`channel`):** 1t `60,000,000` messages (one thread fills all `1024` slots, then drains them); 6t `6,000,000` messages (`3` producers, `3` consumers, equal shares; every consumer sums, the total is printed). Two sizes (`run.ps1` `BenchArgMT`) because a message costs `Rust-safe` over ten times more at 6t than at 1t, so no single size keeps both in 1–3 s. No Stage 3 result exists, so the Stage 4–5 gate does not cover it.
 
-## 6. Stage-3 Verdict & Latest Numbers
+## 6. Latest numbers and the Stage 4 gate
 
-The table below holds official runs only (`bench/results/results.csv`), and most of it is from the Stage 3 verdict. The compiler and many programs changed since: later ratios stand in the commits and in `docs/history/stage4.md` (2026-12-24 to 12-25). **There was no full run since Stage 3, so the Stage 4–5 gate is not measured.**
+**Full run of 2026-12-26 (`e4ccc4c`, `bench/results/results.csv`):** the first one since the Stage 3 verdict. 29 problems, 51 configurations, 1,859 runs (1,430 measured, 10 of each command), on AC power with Best performance. All outputs matched. Every ratio is x-times Rust from the same run.
+
+- **1t:** all-17 geomean **1.33×** Rust-safe (Stage 3: 1.22×), general **1.15×** (1.03×), edge **1.63×** (1.55×). None of the 17 is below 1.0×. Edge problems below 1.1×: `mandelbrot`, `aliasing-kernel`, as in Stage 3.
+- **6t:** geomean **1.18×** (1.16×). Below 1.0×: `mandelbrot`, `thread-contention`, `arc-contention`, `struct-buffers`.
+- **Gate (no problem more than 3% below its Stage 3 ratio): missed.** At 1t by `struct-buffers` and `particles`, at 6t by `struct-buffers`, `graph-bfs`, `arc-contention` and `mandelbrot`. Only `struct-buffers` at 6t is shown to be a regression of KS; see below.
+
+Sigma is KS/Rust-safe; above 5% a row is marked noisy. Bold: below 1.0×, or more than 3% below Stage 3. Rows without a number do not count for the gate, and neither do 1b, 4b and 18.
+
+| # | Problem | 1t Rust-safe | 1t Rust-best | 1t sigma % | since Stage 3 | 6t Rust-safe | 6t Rust-best | 6t sigma % | since Stage 3 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | nbody | 1.023× | **0.962×** | 0.5/0.6 | +14.9% | — | — | — | — |
+| 1b | nbody-simd | 1.281× | 1.209× | 0.4/0.4 | — | — | — | — | — |
+| 2 | spectral-norm | 1.610× | 1.229× | 0.9/0.4 | +0.6% | 1.332× | 1.217× | 6.1/2.4 noisy | +3.1% |
+| 3 | fannkuch-redux | 1.247× | **0.541×** | 0.3/0.5 | −2.1% | 1.076× | **0.550×** | 2.6/1.2 | +13.9% |
+| 4 | k-nucleotide | 1.115× | **0.871×** | 2.6/0.6 | +14.0% | — | — | — | — |
+| 4b | k-nucleotide-defaults | 3.536× | — | 1.7/0.7 | +10.5% | — | — | — | — |
+| 5 | fasta-revcomp | 1.067× | — | 0.3/0.5 | +2.9% | — | — | — | — |
+| 6 | json | 1.594× | 1.602× | 0.5/0.6 | +39.4% | — | — | — | — |
+| 7 | mandelbrot | 1.006× | 1.004× | 0.4/0.3 | −0.2% | **0.823×** | **0.830×** | 10.6/6.6 noisy | **−4.4%** |
+| 8 | matmul | 1.146× | — | 1.7/1.1 | +13.9% | 1.072× | — | 4.2/3.8 | +16.3% |
+| 9 | par-sort | 1.413× | 1.072× | 0.8/0.4 | +43.5% | 1.101× | 1.070× | 4.3/2.3 | +29.4% |
+| 10 | binary-trees | 1.691× | **0.735×** | 0.3/0.7 | +40.3% | 1.786× | **0.595×** | 4.6/5.0 | +79.5% |
+| 11 | graph-bfs | 1.032× | **0.288×** | 0.4/0.3 | −2.6% | 1.025× | **0.305×** | 12.9/9.1 noisy | **−41.7%** |
+| 12 | aliasing-kernel | 1.017× | 1.013× | 1.9/1.7 | −1.3% | 1.019× | 1.002× | 6.5/3.9 noisy | +4.3% |
+| 13 | thread-contention | 1.030× | — | 0.3/0.5 | +3.5% | **0.962×** | — | 6.9/9.2 noisy | +22.0% |
+| 14 | arc-contention | 1.002× | — | 0.4/0.4 | +0.6% | **0.931×** | — | 6.4/14.7 noisy | **−16.8%** |
+| 15 | struct-buffers | 1.394× | 1.018× | 0.8/0.8 | **−6.6%** | **0.718×** | **0.763×** | 7.1/10.5 noisy | **−32.2%** |
+| 16 | particles | 1.826× | 1.100× | 0.5/0.2 | **−4.5%** | — | — | — | — |
+| 17 | float-reduce | 4.231× | 1.031× | 4.5/0.3 | +14.6% | 4.425× | 1.725× | 6.1/2.0 noisy | −1.1% |
+| 18 | channel | **0.993×** | **0.994×** | 0.4/0.3 | — | 10.664× | 1.179× | 5.7/4.3 noisy | — |
+| — | spectral-norm-simd | 7.205× | 1.033× | 1.1/0.2 | — | 5.169× | 1.121× | 9.8/2.8 noisy | — |
+| — | fannkuch-simd | 5.728× | **0.900×** | 1.9/0.2 | — | 3.661× | **0.928×** | 6.2/1.9 noisy | — |
+| — | fasta-revcomp-simd | 32.686× | **0.993×** | 2.2/0.5 | — | — | — | — | — |
+| — | matmul-packed | 3.284× | 1.116× | 0.4/0.5 | — | — | — | — | — |
+| — | graph-bfs-dir | 7.458× | **0.918×** | 0.6/0.3 | — | — | — | — | — |
+| — | aliasing-kernel-prefetch | 1.512× | 1.039× | 0.9/0.4 | — | 1.495× | 1.004× | 7.9/3.9 noisy | — |
+| — | par-sort-sorted | 1.291× | 1.078× | 1.5/1.8 | — | 2.182× | 1.107× | 3.4/6.7 noisy | — |
+| — | par-sort-nearly-sorted | 1.461× | 1.084× | 0.5/0.3 | — | 1.571× | 1.111× | 4.3/7.2 noisy | — |
+| — | par-sort-duplicates | 1.310× | 1.074× | 1.6/1.4 | — | 1.407× | 1.147× | 6.8/5.0 noisy | — |
+
+| Problem | 4 E-cores Rust-safe | Rust-best | sigma % |
+| --- | --- | --- | --- |
+| par-sort | **0.997×** | 1.124× | 1.7/0.8 |
+| thread-contention | **0.960×** | — | 4.1/4.7 |
+| arc-contention | **0.981×** | — | 21.0/9.8 noisy |
+
+**The misses,** checked with programs that the Stage 3 compiler and three later ones made from the sources of their time, in turns with Rust-safe (diagnostic runs, not in the CSV):
+
+- **`struct-buffers` 6t is a regression.** Stage 3 program 0.945×, before the scheduler in KS (`b6d3409~1`) 0.897×, `2423b53` 0.785×, now 0.780× (21 rounds, sigma 6 to 12%). The hot loop is the same, and the CPU time rises from 5.1 to 6.3 s. So the likely cause is the scheduler of `b6d3409` to `2423b53`: the program starts 900 loops of about 1 ms.
+- **`struct-buffers` and `particles` 1t:** the Stage 3 programs give the same as today's (1.391× and 1.395×; 1.832× and 1.840×), and against Rust-best the ratios did not move. The loop of `particles` is the same machine code. So Rust-safe moved relative to both KS and Rust-best, not KS; the likely reason is the change of the power plan.
+- **`graph-bfs` 6t:** the Stage 3 program does not repeat its 1.759× either; it gives 1.094×, and today's 1.034×, with sigma 10 to 13%. The Stage 3 number was an outlier. A loss of up to about 5% since then cannot be ruled out.
+- **`arc-contention` 6t:** the same for all five compilers (0.873× to 0.884×), so no regression, but KS is slower than Rust-safe. The loops differ by one load of a captured pointer; the likely cause is where the counter, which all threads write, lies in memory. Not proven. On 4 E-cores a shorter run (50 million operations) gave 0.71× for today's program and 0.68× for the Stage 3 one, steadier (sigma 2 to 5%) and worse than the 0.981× of the table.
+- **`mandelbrot` 6t:** below 1.0× since Stage 3, and between 0.77× and 0.91× for all five compilers without a trend. At 1t KS is as fast, so the loss is around the parallel loop: KS fills its 32 MB of rows with `push` on one thread where Rust uses `vec![0; n]`, and the split of the rows differs. Not measured apart.
+
+**Below 1.0× elsewhere:** `thread-contention` 6t and 4 E-cores (it was 0.789× at 6t in Stage 3; noisy), `par-sort` on 4 E-cores (within the noise), `channel` 1t (0.993×, small but outside of the noise).
+
+**Tasks and HTTP (`bench/tasks/run.py`, 11 rounds, 6 threads unless said otherwise), x-times Rayon or Tokio:** scaling 1.13× (1t), 1.08× (2t), 1.09× (4t), 1.11×; fork-join 1.05× (1t, noisy), 7.50× (noisy); mixed 1.12×; channel-many 5.29× (noisy); channel-pairs 6.15×; tasks-start 6.81×; tasks-sleep 2.26×; tasks-nap 2.30× (noisy); arc-shared 1.59× (noisy); arc-own 1.13× (1t), 1.14× (noisy). HTTP, requests per second: **1 connection 0.88×** (noisy), 64 connections 1.53× (noisy), 512 connections 2.81× (noisy), 64 with a pipeline of 16 1.16× (noisy). The p99 latency with 64 connections is worse than Tokio's: 1966 against 705 µs.
+
+**Parser of ksc in KS against the one in Rust (`bench/parser/run.py race`, 10 runs, sigma up to 3.6%), all phases:** std **0.86×**, bench and examples **0.88×**, 50,000 lines **0.83×**, files with errors **0.90×**. The lexer is at 1.01× to 1.08×, the parser at **0.77× to 0.81×**, freeing at **0.78× to 0.91×**. Against Rust with mimalloc all phases are at **0.71× to 0.77×**. KS needs 11 to 32% more memory for about the same number of allocations, so the layout of enums is the likely cause.
 
 **Stage 3 verdict (`183c44b`, `bench/results/results.csv`, `75ca61e`, Balanced power):**
 - **1t:** all-17 geomean **1.22×**, general **1.03×**, edge **1.55×**; edge below 1.1×: `mandelbrot`, `aliasing-kernel`; floor miss: `nbody` only (**0.890×**).
@@ -109,26 +167,3 @@ The table below holds official runs only (`bench/results/results.csv`), and most
 - Official problem 1 `nbody` stays scalar and judged vs `Rust-safe` (floor gap to be fixed in the compiler, asm comparison first).
 - New edge problem `nbody-simd` (`bench/nbody/ks/nbody-simd.ks`): safe `Simd[f64, 4]`, exact `sqrt`, `@fast_math` on `advance`; gate vs `Rust-safe`, `Rust-best` as reference (`Rust-best` uses `f32` rsqrt + Newton, no FMA). Reuses `nbody`'s Rust programs, inputs, and `expected.txt` via the `run.ps1` `KsFile` field; not part of the closed Stage 3 verdict.
 - **Run at `4114878`, 1t, Best performance:** `nbody` **0.927×** `Rust-safe` (**0.875×** `Rust-best`); `nbody-simd` **1.211×** `Rust-safe`, **1.149×** `Rust-best`.
-
-| # | Problem | 1t x-Rust | 1t Commit | 6t x-Rust | MT Commit | Notes |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | n-body | **0.8902×** | `183c44b` | — | — | Stage 3 verdict floor miss; Best perf `4114878`: `0.927×` vs `Rust-safe` (`0.875×` vs `Rust-best`) |
-| 1b | nbody-simd *(edge: `Simd`)* | **1.211×** | `4114878` | — | — | Best perf (outside Stage 3 verdict); `1.149×` vs `Rust-best` |
-| 2 | spectral-norm *(edge: `@fast_math`)* | **1.6003×** | `183c44b` | 1.2925× | `183c44b` | PASS |
-| 3 | fannkuch-redux | 1.2740× | `183c44b` | 0.9454× | `183c44b` | `n = 11` |
-| 4 | k-nucleotide | 0.9786× | `183c44b` | — | — | OK |
-| 4b | k-nucleotide-defaults *(ref)* | 3.2001× | `183c44b` | — | — | vs Rust SipHash |
-| 5 | fasta-revcomp | 1.0376× | `183c44b` | — | — | OK |
-| 6 | json | 1.1433× | `183c44b` | — | — | OK |
-| 7 | mandelbrot *(edge: `vector for`)* | **1.0083×** | `183c44b` | 0.8605× | `183c44b` | `<1.1×` edge target vs BG #4 `F64x8` |
-| 8 | matmul | 1.0066× | `183c44b` | 0.9224× | `183c44b` | OK |
-| 9 | par-sort | 0.9845× | `183c44b` | 0.8512× | `183c44b` | `ipnsort` port |
-| 10 | binary-trees | 1.2049× | `183c44b` | 0.9950× | `183c44b` | PASS |
-| 11 | graph-bfs | 1.0591× | `183c44b` | 1.7591× | `183c44b` | OK |
-| 12 | aliasing-kernel | **1.0304×** | `183c44b` | 0.9767× | `183c44b` | `<1.1×` edge target |
-| 13 | thread-contention | 0.9958× | `183c44b` | 0.7887× | `183c44b` | `016e3bc`: 1t `1.0219×`, 6t `1.0275×`, 4tE `0.9607×` |
-| 14 | arc-contention | 0.9955× | `183c44b` | 1.1188× | `183c44b` | OK |
-| 15 | struct-buffers *(edge: aliasing)* | **1.4931×** | `183c44b` | 1.0587× | `183c44b` | PASS |
-| 16 | particles *(edge: `@soa`)* | **1.9114×** | `183c44b` | — | — | PASS |
-| 17 | float-reduce *(edge: `@fast_math`)* | **3.6925×** | `183c44b` | 4.4760× | `183c44b` | PASS |
-| 18 | channel | 0.9987× | `eb989de` | 9.4640× | `eb989de` | Outside the Stage 3 verdict; vs `Rust-best` 1t `0.996×`, 6t `0.887×` |

@@ -317,11 +317,11 @@ What compiles in other languages and is most often a mistake: a value that nobod
 
 ## 9. Async
 
-I/O is passed in as a parameter, and tasks compile to fixed-size state machines. This avoids function coloring without heap allocation.
+I/O is passed in as a parameter, and tasks compile to fixed-size state machines. This avoids function coloring.
 
 1. **No function coloring (suspend-marker rule).** There is no `async fn` or `async` keyword. Only functions that take `io: Io` (directly or through a generic `Io` parameter) may suspend; the compiler uses that parameter as the suspend marker. The same code runs synchronously (`BlockingIo`) or on an event loop (`IocpIo`, and later `UringIo`/`EpollIo`/`KqueueIo`). This is the approach Zig adopted in 2025.
 2. **Starting tasks.** Inside a `task_group`, `g.start(f)` means that `f` may run at the same time as the rest. All tasks are awaited at block end. With `BlockingIo` a program may only rely on what also works if each task runs where it is waited for, or at the end of its group.
-3. **State machines.** Each task becomes a frame whose size is fixed at compile time. The frame is placed inside the `task_group`'s scope and never moves, so there is no heap allocation per task and no need for Rust's `Pin`.
+3. **State machines.** Each task becomes a frame whose size is fixed at compile time. The frame lies in a block of the scheduler and never moves, so there is no need for Rust's `Pin`. The scheduler takes a block from `malloc` only if no free one of that size is left; it uses the blocks of tasks that are done again and never gives them back. `alloc_count` does not count them.
 4. **Borrowing.** Tasks cannot leave their scope, so they borrow outer variables directly. Unlike Rust, there is no `'static` requirement and so no forced `Arc`. Exclusivity still holds: two tasks cannot mutate the same value at the same time.
 5. **Cancellation.** To cancel a task is to ask it to stop; nothing ends it from outside. Its waits return the error `Canceled`, and `?` carries that out like any other error, so `defer` blocks and destructors run as always. See §9.3.
 6. **Recursion.** With an `Io` whose waits give up the thread, a function that waits cannot call itself, because its frame size cannot be fixed (`E0058`). Use a loop, or start the inner call as a task, which has a frame of its own.
