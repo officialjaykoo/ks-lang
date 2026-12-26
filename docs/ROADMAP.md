@@ -1,6 +1,6 @@
 # KS-Lang Roadmap
 
-Status: synced 2026-12-26. There are seven stages (0–6). Stages 0–4.5 are done; the language freeze is under way, and [After the freeze](#after-the-freeze) lists what comes next. Each stage targets its **benchmark gate** in `docs/BENCH.md` (gates are targets, not blockers; a missed gate is recorded in `docs/HANDOFF.md` and never stops development): same machine, same run, interleaved, with Rust alongside. See DESIGN §2 for the metric.
+Status: synced 2026-12-26. There are seven stages (0–6). Stages 0–4.5 are done; the language freeze is complete (2026-12-26), and [After the freeze](#after-the-freeze) lists what comes next. Each stage targets its **benchmark gate** in `docs/BENCH.md` (gates are targets, not blockers; a missed gate is recorded in `docs/HANDOFF.md` and never stops development): same machine, same run, interleaved, with Rust alongside. See DESIGN §2 for the metric.
 
 ## Stages
 
@@ -59,9 +59,9 @@ Only the standard library needed to build three real programs, followed by the f
 - **Between 4.4 and 4.5 — DONE (2026-12-23 to 12-25):** MIR carries all that codegen needs; a built-in prover with `requires` and `checked`, and an error for what is not proven (E0046, E0048); audits; mistakes that compiled silently are errors; `ksc doc`; faster benchmarks (`docs/history/stage4.md`).
 - **4.5 Async — DONE (2026-12-25, `d935990`, `b6d3409`, `71fc5ce`, `1e9419e`):** `IocpIo`, frames of fixed size, one scheduler in KS for `par for`, `task_group` and tasks, `Task[T]`, waits with an `Io`; the HTTP example serves each connection in a task. The prerequisites are settled: a function that waits cannot call itself (E0058) or wait through a function pointer (E0059), and a `Mutex` blocks the thread but cannot be held over a wait (E0043).
 - **After 4.5 — DONE (2026-12-25):** split and cached builds, parallel `ksc check`, `--pgo`, modules of std, the lexer and parser of ksc in KS (`bench/parser`).
-- **Language freeze — parts 1, 1b, `Copy` and 2 DONE (2026-12-26);** the full test suite ends it. Before the freeze only what would break programs later is done.
+- **Language freeze — COMPLETE (2026-12-26):** parts 1, 1b, `Copy` and 2, and the full test suite is green.
 - **Reviewed and not adopted (2026-12-19):** from Rattle, Gleam, Pony, Julia, Koka, Roc and Vale: an own backend, linear types by default, actor-only concurrency, syntax changes. Proof systems were on this list too; since 2026-12-23 the compiler has a small prover of its own. No Z3 (2026-12-25).
-- **Gate (`docs/BENCH.md`, stages 4–5):** problems 1–17 show no regression greater than **3%** against stage 3. **Not measured yet:** there was no full run of all problems since the Stage 3 verdict.
+- **Gate (`docs/BENCH.md`, stages 4–5):** problems 1–17 show no regression greater than **3%** against stage 3. **Measured 2026-12-26 (`e4ccc4c`), missed:** numbers and causes in `docs/BENCH.md` §6.
 
 ### After the freeze
 

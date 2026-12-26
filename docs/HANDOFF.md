@@ -5,11 +5,11 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
 ## Current state (2026-12-26, after the full suite and the full benchmark run)
 
 - **Stages 0 to 4.5 are done:** three real programs in `examples` (JSON, images, an HTTP server) and async with `IocpIo`. `docs/ROADMAP.md` has the commits, `docs/history/stage4.md` the log.
-- **Language freeze — all parts DONE (2026-12-26):** rules that would break programs if they changed later (parts 1 and 1b: SPEC §2, §3, §10; `settled_rules.rs`), `Copy` only with `@derive(Copy)` (SPEC §4, E0063), canceling tasks (part 2: SPEC §9.3, `std/core/cancel.ks`, `tasks_that_wait.rs`). The docs are up to date with it.
+- **Language freeze — COMPLETE (2026-12-26):** rules that would break programs if they changed later (parts 1 and 1b: SPEC §2, §3, §10; `settled_rules.rs`), `Copy` only with `@derive(Copy)` (SPEC §4, E0063), canceling tasks (part 2: SPEC §9.3, `std/core/cancel.ks`, `tasks_that_wait.rs`). The docs are up to date with it.
 - **Full suite (`6d01fce`):** 597 passed, 0 failed, 0 ignored in 100 suites, no warnings. Soundness: `check_proofs.py alias` no difference, `gen` 200 programs no false proof, `loans` 200 programs, one stop that was a mistake of the generator (`e4ccc4c` fixes it; that seed and 100 new programs are clean).
 - **Benchmarks (`e4ccc4c`, all numbers in `docs/BENCH.md` §6):** all 17 at 1 thread 1.33x Rust-safe (Stage 3: 1.22x), at 6 threads 1.18x (1.16x). None of the 17 is below 1.0x at 1 thread. Below 1.0x of Rust-safe: `struct-buffers` 6t 0.718x, `mandelbrot` 6t 0.823x, `arc-contention` 6t 0.931x and 4 E-cores 0.981x, `thread-contention` 6t 0.962x and 4 E-cores 0.960x, `par-sort` 4 E-cores 0.997x, `channel` 1t 0.993x; HTTP with 1 connection 0.88x Tokio; the parser in KS 0.83x to 0.90x of the one in Rust.
 - **Stage 4 gate (no problem more than 3% below Stage 3): missed.** 1t: `struct-buffers` -6.6%, `particles` -4.5%. 6t: `graph-bfs` -41.7%, `struct-buffers` -32.2%, `arc-contention` -16.8%, `mandelbrot` -4.4%. Programs built by the Stage 3 compiler give the same as today's in all of these within the noise, except `struct-buffers` 6t: that one is a regression of KS, most likely from the scheduler in KS (`b6d3409` to `2423b53`).
-- **Is the freeze complete?** For the language, yes: all its parts are done, the suite is green, and nothing found changes a rule. The name `Deque[T]` below should be confirmed before that is announced. For speed the gate is open, but it does not block.
+- **The language freeze is complete (2026-12-26, decided by J).** `Deque[T]` keeps its name.
 - **Next up:** the list under "After the freeze"; not started. `struct-buffers` at 6 threads is the one regression to look at.
 - **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. Run full verification with `.\scripts\verify.ps1` (or `.\scripts\verify.ps1 -Bench`); uses `-j 1` because parallel linking ran `ld` out of memory on the laptop.
 
@@ -22,15 +22,9 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
 
 ## Open questions for J
 
-Two *proposals* in SPEC that are built and were never confirmed; the first one should be settled before the freeze is called complete:
-
-1. The name `Deque[T]` (SPEC §4), after `List` and `Map`. The name is in std, so a change after the freeze breaks programs.
-2. Printing an f-string longer than 1024 bytes writes it in parts (SPEC §10). Only the size is open, and it can change later.
-
-Two questions from the full run:
-
-3. SPEC §7.12 still says that tasks need no heap allocation; §9 is corrected (below, "Known issues"). May that sentence change too, and does the scheduler's use of `malloc` agree with §7.10, "No hidden allocation"?
-4. Does the 3% gate of stages 4 and 5 count at 1 thread only, as the Stage 3 verdict did, or at 6 threads too? `docs/BENCH.md` does not say. It is missed either way.
+1. *Proposal* in SPEC, built and never confirmed: printing an f-string longer than 1024 bytes writes it in parts (SPEC §10). Only the size is open, and it can change later.
+2. SPEC §7.10 says that language features never allocate on their own, but the scheduler takes the blocks for tasks and groups from `malloc` (§9). Should §7.10 name that as an exception?
+3. Does the 3% gate of stages 4 and 5 count at 1 thread only, as the Stage 3 verdict did, or at 6 threads too? `docs/BENCH.md` does not say. *Proposal:* the verdict is taken at 1 thread; 6 threads are reported, and a drop there is looked into only if an interleaved A/B confirms it.
 
 Possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
@@ -47,7 +41,7 @@ Possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of 
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
 - Nobody can cancel a group from inside one of its tasks, and a body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
 - The network and `IocpIo` exist only on Windows. On Linux the methods for TCP return `Unsupported`.
-- SPEC §7.12 says that tasks need no heap allocation. The scheduler takes blocks for tasks and groups from `malloc`, uses them again and never gives them back (`std/core/tasks.ks`, SPEC §9); `alloc_count` does not count them.
+- The scheduler takes blocks for tasks and groups from `malloc`, uses them again and never gives them back (`std/core/tasks.ks`, SPEC §9); `alloc_count` does not count them.
 - At 6 threads the ratios of `graph-bfs`, `mandelbrot`, `arc-contention` and `struct-buffers` spread by 6 to 21%, so a 3% gate cannot be decided from 10 runs there.
 
 ## Session log
