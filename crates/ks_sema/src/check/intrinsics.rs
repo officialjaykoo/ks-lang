@@ -16,6 +16,7 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__ptr_realloc"
             | "__ptr_dealloc"
             | "__ptr_read"
+            | "__ptr_read_unaligned"
             | "__ptr_write"
             | "__ptr_drop_in_place"
             | "__ptr_copy_nonoverlapping"
@@ -197,6 +198,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (
                     HirCallee::Builtin(Builtin::PtrReadAt(t.clone())),
                     vec![(ParamConv::Let, pt), (ParamConv::Let, Ty::Usize)],
+                    t,
+                )
+            }
+            "__ptr_read_unaligned" => {
+                let t = one_ty(self)?;
+                (
+                    HirCallee::Builtin(Builtin::PtrReadUnaligned(t.clone())),
+                    vec![(ParamConv::Let, Ty::Ptr(Box::new(Ty::U8))), (ParamConv::Let, Ty::Usize)],
                     t,
                 )
             }

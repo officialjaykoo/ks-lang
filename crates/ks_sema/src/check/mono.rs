@@ -8,6 +8,7 @@ use ks_syntax::{
     TypeDef, TypeExpr, TypeExprKind,
 };
 
+use crate::derive::SAME_FIELDS;
 use crate::hir::*;
 
 use super::recover::reported;
@@ -292,6 +293,14 @@ impl<'a> MonoContext<'a> {
         if mod_id == PRELUDE_MOD && std_index::find(Kind::Fn, name).is_some_and(|d| d.is_noinline) {
             self.noinline_fns.insert(fn_id);
         }
+    }
+
+    /// If the variants of an enum have at most four fields, all of them numbers and the like. To compare
+    /// more is so much code that `eq` would no longer be inlined with it, not even for a variant without.
+    fn has_few_fields(&self, ty: &Ty) -> bool {
+        let Ty::Enum(id) = ty else { return false };
+        let mut fields = self.enums[*id].variants.iter().flat_map(|v| &v.fields);
+        fields.clone().count() <= 4 && fields.all(|(_, ty)| ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Char))
     }
 
     pub(super) fn fn_in_prelude(&self, fn_id: usize) -> bool {
@@ -1771,6 +1780,9 @@ impl<'a> MonoContext<'a> {
             self.unsafe_methods.insert(fn_id);
         }
         self.note_std_method(fn_id, impl_mod, target_ty, method_name);
+        if method_name == SAME_FIELDS && !self.has_few_fields(target_ty) {
+            self.noinline_fns.insert(fn_id);
+        }
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);

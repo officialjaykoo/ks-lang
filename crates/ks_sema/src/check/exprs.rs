@@ -1184,7 +1184,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     span,
                 )? {
                     let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
-                    let args = if swap {
+                    // `name == "text"` calls `eq("text", name)`. In `Str.eq`, LLVM uses the length of the
+                    // first one for both, and inlines the call as two compares if it is known.
+                    let is_text = op_trait == LangItem::Eq && l.ty == Ty::Str && matches!(r.kind, HirExprKind::StrLit(_));
+                    let args = if swap || is_text {
                         vec![HirArg::Value(r), HirArg::Value(l)]
                     } else {
                         vec![HirArg::Value(l), HirArg::Value(r)]

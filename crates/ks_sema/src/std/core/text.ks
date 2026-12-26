@@ -1,35 +1,50 @@
 // Text without a loop over single bytes: compare, search, and numbers to and from decimal digits.
 
-fn __bytes_word(p: *u8, at: usize) -> u64 { __mem_read_u64_unaligned(p.addr(), at) }
+fn __bytes_word(p: *u8, at: usize) -> u64 { __ptr_read_unaligned[u64](p, at) }
 
-/// If the `n` bytes at `a` and at `b` are the same.
+/// If the `n` bytes at `a` and at `b` are the same. Up to 16 bytes, two reads that overlap have them
+/// all, and none is outside of them. With a known `n`, only the reads for that length are left.
 fn __bytes_equal(a: *u8, b: *u8, n: usize) -> bool {
-    var i: usize = 0usize
+    if n > 16usize {
+        return __bytes_equal_far(a, b, n)
+    }
     if n >= 8usize {
-        unsafe {
-            while i + 32usize <= n {
-                if (__bytes_load[32](a, i) != __bytes_load[32](b, i)).any() {
-                    return false
-                }
-                i += 32usize
-            }
+        let last = n - 8usize
+        return ((__bytes_word(a, 0usize) ^ __bytes_word(b, 0usize)) | (__bytes_word(a, last) ^ __bytes_word(b, last))) == 0u64
+    }
+    if n >= 4usize {
+        let last = n - 4usize
+        let start = __ptr_read_unaligned[u32](a, 0usize) ^ __ptr_read_unaligned[u32](b, 0usize)
+        return (start | (__ptr_read_unaligned[u32](a, last) ^ __ptr_read_unaligned[u32](b, last))) == 0u32
+    }
+    if n >= 2usize {
+        let last = n - 2usize
+        let start = __ptr_read_unaligned[u16](a, 0usize) ^ __ptr_read_unaligned[u16](b, 0usize)
+        return (start | (__ptr_read_unaligned[u16](a, last) ^ __ptr_read_unaligned[u16](b, last))) == 0u16
+    }
+    n == 0usize || __ptr_read[u8](a, 0usize) == __ptr_read[u8](b, 0usize)
+}
+
+/// `__bytes_equal` for more than 16 bytes. Not inlined, so that the code for short ones is.
+@noinline
+fn __bytes_equal_far(a: *u8, b: *u8, n: usize) -> bool {
+    unsafe {
+        if n < 32usize {
+            let last = n - 16usize
+            let same = (__bytes_load[16](a, 0usize) == __bytes_load[16](b, 0usize)) & (__bytes_load[16](a, last) == __bytes_load[16](b, last))
+            return same.all()
         }
-        while i + 8usize <= n {
-            if __bytes_word(a, i) != __bytes_word(b, i) {
+        // The last block overlaps the one before.
+        let last = n - 32usize
+        var i: usize = 0usize
+        while i < last {
+            if (__bytes_load[32](a, i) != __bytes_load[32](b, i)).any() {
                 return false
             }
-            i += 8usize
+            i += 32usize
         }
-        // The last word overlaps the one before.
-        return __bytes_word(a, n - 8usize) == __bytes_word(b, n - 8usize)
+        (__bytes_load[32](a, last) == __bytes_load[32](b, last)).all()
     }
-    while i < n {
-        if __ptr_read[u8](a, i) != __ptr_read[u8](b, i) {
-            return false
-        }
-        i += 1usize
-    }
-    true
 }
 
 /// If `a`, of `n` bytes, comes before `b`, of `m`.

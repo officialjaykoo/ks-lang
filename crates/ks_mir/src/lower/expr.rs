@@ -318,6 +318,12 @@ impl<'a> MirBuilder<'a> {
                 if matches!(callee, HirCallee::Builtin(Builtin::Cancels)) {
                     return Ok(Some(Operand::Const(MirConst::Bool(self.hir.cancels))));
                 }
+                if let (HirCallee::Builtin(Builtin::VariantOf(_)), [HirArg::Value(of)]) = (callee, args.as_slice()) {
+                    let of = self.materialize_place(of)?;
+                    let tag = Place::from_local(self.new_raw_temp(Ty::I32, expr.span), Ty::I32);
+                    self.push_stmt(StatementKind::Assign(tag.clone(), Rvalue::Discriminant(of)), expr.span);
+                    return Ok(Some(Operand::Copy(tag)));
+                }
                 let mir_callee = match callee {
                     HirCallee::Fn(id) => MirCallee::Fn(*id),
                     HirCallee::ExternFn(id) => MirCallee::ExternFn(*id),

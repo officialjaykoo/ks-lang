@@ -997,6 +997,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map_err(b_err)?;
                 Ok(Some(val))
             }
+            Builtin::PtrReadUnaligned(ty) => {
+                let p = self.eval_builtin_val(args, 0)?.into_pointer_value();
+                let at = self.eval_builtin_val(args, 1)?.into_int_value();
+                let p = unsafe { self.builder.build_in_bounds_gep(self.ctx.i8_type(), p, &[at], "up").map_err(b_err)? };
+                let val = self.builder.build_load(self.lower_ty(ty), p, "uread").map_err(b_err)?;
+                if let Some(load) = val.as_instruction_value() {
+                    load.set_alignment(1).map_err(|e| CodegenError(e.to_string()))?;
+                }
+                Ok(Some(val))
+            }
+            Builtin::VariantOf(_) => Err(CodegenError("MIR has no call of `VariantOf`".into())),
             Builtin::PtrWriteAt(ty) => {
                 let base_ptr = self.eval_builtin_val(args, 0)?.into_pointer_value();
                 let idx = self.eval_builtin_val(args, 1)?.into_int_value();

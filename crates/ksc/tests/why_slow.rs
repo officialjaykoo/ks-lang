@@ -386,9 +386,10 @@ fn main() {
         stderr.contains("ks-call") && stderr.contains("rec_work"),
         "expected call-in-loop finding for `rec_work` in stderr:\n{stderr}"
     );
+    // The element that changes is not part of the copy.
     assert!(
-        stderr.contains("ks-copy") && stderr.contains("128 bytes"),
-        "expected copy-in-loop finding (128 bytes) in stderr:\n{stderr}"
+        stderr.contains("ks-copy") && stderr.contains("120 bytes"),
+        "expected copy-in-loop finding (120 bytes) in stderr:\n{stderr}"
     );
 
     let json = std::fs::read_to_string(&json_file).expect("read findings.json");

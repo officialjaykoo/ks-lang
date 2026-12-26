@@ -12,6 +12,7 @@ use ks_syntax::{
 };
 
 use crate::comptime::ComptimeVal;
+use crate::derive::VARIANT_OF;
 use crate::hir::*;
 
 use super::intrinsics::{is_prelude_intrinsic, parse_numeric_cast};
@@ -255,6 +256,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         vec![(ParamConv::Let, Ty::Str)],
                         Ty::Unit,
                     ),
+                    VARIANT_OF => {
+                        let ty = self.subst["Self"].clone();
+                        (HirCallee::Builtin(Builtin::VariantOf(ty.clone())), vec![(ParamConv::Let, ty)], Ty::I32)
+                    }
                     callee if is_prelude_intrinsic(callee) => {
                         self.resolve_prelude_intrinsic(callee, type_args, span)?
                     }

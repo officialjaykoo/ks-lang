@@ -755,7 +755,7 @@ fn process_raw_remarks(
     let cold_or_std_fns: HashSet<String> = mir
         .functions
         .iter()
-        .filter(|f| f.is_cold || f.mod_idx.is_none())
+        .filter(|f| f.is_cold || f.noinline || f.mod_idx.is_none())
         .map(|f| normalize_fn_name(&f.name))
         .collect();
 

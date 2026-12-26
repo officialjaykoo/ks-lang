@@ -22,7 +22,7 @@ const PART: usize = 16_000;
 const ONE_MODULE: usize = 70_000;
 
 /// Each part that calls a function gets a copy if it is up to this size, with what it calls.
-const COPIED: usize = 200;
+const COPIED: usize = 320;
 
 #[derive(Default)]
 pub(crate) struct Part {

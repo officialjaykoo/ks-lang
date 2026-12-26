@@ -14,6 +14,12 @@ use crate::check::{err, SemaError, OF_STD};
 /// What `@derive` writes an `impl` for, also for tuples.
 pub(crate) const SUPPORTED_DERIVES: &[&str] = &["Eq", "Ord", "Hash", "Show", "Debug", "Copyable"];
 
+/// What derived code calls for the number of the variant that a `Self` has. No source can have this name.
+pub(crate) const VARIANT_OF: &str = "std.__variant_of";
+
+/// The method next to a derived `eq` that compares the fields of two values of the same variant.
+pub(crate) const SAME_FIELDS: &str = "__eq.fields";
+
 /// Expands all `@derive(...)` attributes in a module into appended `ItemKind::Impl` items.
 pub fn expand_derives(module: &Module) -> (Module, Vec<(usize, SemaError)>) {
     let mut out_items = module.items.clone();
@@ -88,7 +94,7 @@ fn expand_derive(item: &Item, attr: &Attr, names: &HashSet<&str>, generated: &mu
                 generated.push(with_std_names(derive_for_struct(tdef, trait_name, names, attr.span), names));
             }
             ItemKind::Enum(edef) => {
-                generated.push(with_std_names(derive_for_enum(edef, trait_name, names, attr.span), names));
+                generated.extend(derive_for_enum(edef, trait_name, names, attr.span).into_iter().map(|i| with_std_names(i, names)));
             }
             _ => {
                 return Err(err(
@@ -133,13 +139,6 @@ fn e_bool(v: bool, span: Span) -> Expr {
 fn e_u64(v: u128, span: Span) -> Expr {
     Expr {
         kind: ExprKind::IntLit(v, Some("u64".into())),
-        span,
-    }
-}
-
-fn e_i64(v: u128, span: Span) -> Expr {
-    Expr {
-        kind: ExprKind::IntLit(v, None),
         span,
     }
 }
@@ -285,7 +284,7 @@ fn build_impl_generics(generics: &[GenericParam], extra_bounds: &[&str], names: 
 
 fn wrap_impl(
     generics: Vec<GenericParam>,
-    trait_name: &str,
+    trait_name: Option<&str>,
     target: &str,
     target_args: Vec<TypeArg>,
     method: FnDef,
@@ -298,7 +297,7 @@ fn wrap_impl(
             is_unsafe: false,
             generics,
             trait_mod: None,
-            trait_name: Some(trait_name.to_string()),
+            trait_name: trait_name.map(str::to_string),
             target_mod: None,
             target: target.to_string(),
             target_args,
@@ -332,7 +331,7 @@ fn derive_for_struct(tdef: &TypeDef, trait_name: &str, names: &HashSet<&str>, sp
         "Copyable" => derive_struct_copyable(tdef, span),
         _ => unreachable!(),
     };
-    wrap_impl(impl_gens, trait_name, &tdef.name, target_args, method, span)
+    wrap_impl(impl_gens, Some(trait_name), &tdef.name, target_args, method, span)
 }
 
 /// Tuples with more parts than this have no `Eq`, `Ord` and `Hash`, and only `Copy` ones can be copied.
@@ -585,14 +584,19 @@ fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
 // Enum derives
 // ---------------------------------------------------------------------------
 
-fn derive_for_enum(edef: &EnumDef, trait_name: &str, names: &HashSet<&str>, span: Span) -> Item {
+fn derive_for_enum(edef: &EnumDef, trait_name: &str, names: &HashSet<&str>, span: Span) -> Vec<Item> {
     let bounds: &[&str] = match trait_name {
         "Ord" => &["Eq", "Ord"],
         other => &[other],
     };
     let (impl_gens, target_args) = build_impl_generics(&edef.generics, bounds, names, span);
+    let mut items = Vec::new();
     let method = match trait_name {
-        "Eq" => derive_enum_eq(edef, span),
+        "Eq" => {
+            let (eq, same_fields) = derive_enum_eq(edef, span);
+            items.extend(same_fields.map(|f| wrap_impl(impl_gens.clone(), None, &edef.name, target_args.clone(), f, span)));
+            eq
+        }
         "Ord" => derive_enum_ord(edef, span),
         "Hash" => derive_enum_hash(edef, span),
         "Show" => derive_enum_fmt(edef, false, span),
@@ -600,7 +604,8 @@ fn derive_for_enum(edef: &EnumDef, trait_name: &str, names: &HashSet<&str>, span
         "Copyable" => derive_enum_copyable(edef, span),
         _ => unreachable!(),
     };
-    wrap_impl(impl_gens, trait_name, &edef.name, target_args, method, span)
+    items.push(wrap_impl(impl_gens, Some(trait_name), &edef.name, target_args, method, span));
+    items
 }
 
 fn variant_pat(enum_name: &str, vname: &str, bindings: Vec<String>, span: Span) -> Pattern {
@@ -636,25 +641,10 @@ fn wildcard_arm(body: Expr, span: Span) -> MatchArm {
     }
 }
 
-/// The number of the variant that `scrut` has. LLVM makes one load of it.
-fn enum_tag(edef: &EnumDef, scrut: &str, span: Span) -> Expr {
-    let arms = edef
-        .variants
-        .iter()
-        .enumerate()
-        .map(|(idx, v)| MatchArm {
-            pattern: variant_pat(&edef.name, &v.name, vec!["_".into(); v.fields.len()], span),
-            body: e_i64(idx as u128, span),
-            span,
-        })
-        .collect();
-    Expr {
-        kind: ExprKind::Match {
-            scrutinee: Box::new(e_ident(scrut, span)),
-            arms,
-        },
-        span,
-    }
+/// The number of the variant that `scrut`, a `Self`, has. A `match` for it would be code for each
+/// variant, too much for `eq` to be inlined.
+fn enum_tag(scrut: &str, span: Span) -> Expr {
+    e_call(VARIANT_OF, vec![arg_val(e_ident(scrut, span))], span)
 }
 
 /// `if cond { return value }`
@@ -673,11 +663,12 @@ fn stmt_return_if(cond: Expr, value: Expr, span: Span) -> Stmt {
     })
 }
 
-/// Compares which variants they are first, as a jump by the variant of `self` costs more than most
-/// comparisons, which find two different ones.
-fn derive_enum_eq(edef: &EnumDef, span: Span) -> FnDef {
+/// `eq`, and `__eq.fields` if a variant has fields. `eq` compares which variants they are first, as a
+/// jump by the variant of `self` costs more than most comparisons, which find two different ones. It
+/// is small, so that it is inlined: `kind == Kind.Comma` is then only a compare of the variant.
+fn derive_enum_eq(edef: &EnumDef, span: Span) -> (FnDef, Option<FnDef>) {
     let has_more = edef.variants.len() > 1;
-    let same_tag = |op| e_bin(op, enum_tag(edef, "self", span), enum_tag(edef, "rhs", span), span);
+    let same_tag = |op| e_bin(op, enum_tag("self", span), enum_tag("rhs", span), span);
     let mut arms = Vec::new();
     for v in edef.variants.iter().filter(|v| !v.fields.is_empty()) {
         let a_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__a{i}")).collect();
@@ -708,27 +699,11 @@ fn derive_enum_eq(edef: &EnumDef, span: Span) -> FnDef {
             span,
         });
     }
-    let (stmts, tail) = if arms.is_empty() {
-        (Vec::new(), if has_more { same_tag(BinOp::Eq) } else { e_bool(true, span) })
-    } else {
-        if arms.len() < edef.variants.len() {
-            arms.push(wildcard_arm(e_bool(true, span), span));
-        }
-        let first = has_more.then(|| stmt_return_if(same_tag(BinOp::Ne), e_bool(false, span), span));
-        let fields = Expr {
-            kind: ExprKind::Match {
-                scrutinee: Box::new(e_ident("self", span)),
-                arms,
-            },
-            span,
-        };
-        (first.into_iter().collect(), fields)
-    };
-    FnDef {
+    let eq_fn = |name: &str, stmts, tail| FnDef {
         is_unsafe: false,
         is_relaxed: false,
         is_cold: false,
-        name: "eq".into(),
+        name: name.into(),
         generics: Vec::new(),
         params: vec![self_param(span), param(ParamConv::Let, "rhs", "Self", span)],
         ret_ty: Some(ty_named("bool", span)),
@@ -739,7 +714,39 @@ fn derive_enum_eq(edef: &EnumDef, span: Span) -> FnDef {
             span,
         },
         span,
+    };
+    if arms.is_empty() {
+        let same = if has_more { same_tag(BinOp::Eq) } else { e_bool(true, span) };
+        return (eq_fn("eq", Vec::new(), same), None);
     }
+    let of_self = |arms| Expr {
+        kind: ExprKind::Match {
+            scrutinee: Box::new(e_ident("self", span)),
+            arms,
+        },
+        span,
+    };
+    let mut same = e_method(e_ident("self", span), SAME_FIELDS, vec![arg_val(e_ident("rhs", span))], span);
+    let count = arms.len();
+    if count < edef.variants.len() {
+        arms.push(wildcard_arm(e_bool(true, span), span));
+        // Names those with or those without fields, of which there are fewer.
+        let names_empty = count * 2 > edef.variants.len();
+        let mut kinds: Vec<MatchArm> = edef
+            .variants
+            .iter()
+            .filter(|v| v.fields.is_empty() == names_empty)
+            .map(|v| MatchArm {
+                pattern: variant_pat(&edef.name, &v.name, vec!["_".into(); v.fields.len()], span),
+                body: e_bool(names_empty, span),
+                span,
+            })
+            .collect();
+        kinds.push(wildcard_arm(e_bool(!names_empty, span), span));
+        same = e_bin(BinOp::Or, of_self(kinds), same, span);
+    }
+    let first = has_more.then(|| stmt_return_if(same_tag(BinOp::Ne), e_bool(false, span), span));
+    (eq_fn("eq", first.into_iter().collect(), same), Some(eq_fn(SAME_FIELDS, Vec::new(), of_self(arms))))
 }
 
 fn derive_enum_ord(edef: &EnumDef, span: Span) -> FnDef {
@@ -749,7 +756,7 @@ fn derive_enum_ord(edef: &EnumDef, span: Span) -> FnDef {
                 mutable: false,
                 name: "__t1".into(),
                 ty: None,
-                value: enum_tag(edef, "self", span),
+                value: enum_tag("self", span),
             },
             span,
         },
@@ -758,7 +765,7 @@ fn derive_enum_ord(edef: &EnumDef, span: Span) -> FnDef {
                 mutable: false,
                 name: "__t2".into(),
                 ty: None,
-                value: enum_tag(edef, "rhs", span),
+                value: enum_tag("rhs", span),
             },
             span,
         },

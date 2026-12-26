@@ -937,6 +937,10 @@ pub enum Builtin {
     SimdStoreU32x8,
     SimdPermuteU32x8,
     MemReadU64Unaligned,
+    /// A number of this type from the bytes at a `*u8` and an offset in bytes, at any address.
+    PtrReadUnaligned(Ty),
+    /// The number of the variant that an enum has. MIR has `Rvalue::Discriminant` for it.
+    VariantOf(Ty),
     IoStdinBuf,
     IoWriteStderrBytes,
     // Seeded foldhash intrinsics (Stage 2)
@@ -1010,6 +1014,7 @@ impl Builtin {
             | Builtin::IsZeroBits(ty) | Builtin::TyIsInterior(ty) | Builtin::TySortKind(ty) | Builtin::SortKeyEncode(ty)
             | Builtin::PtrAlloc(ty) | Builtin::PtrPrefetch(ty) | Builtin::PtrAllocZeroed(ty) | Builtin::PtrRealloc(ty)
             | Builtin::PtrDealloc(ty) | Builtin::PtrReadAt(ty) | Builtin::PtrWriteAt(ty) | Builtin::PtrDropInPlace(ty)
+            | Builtin::PtrReadUnaligned(ty) | Builtin::VariantOf(ty)
             | Builtin::PtrCopyNonoverlapping(ty) | Builtin::PtrCopy(ty) | Builtin::PtrOffsetUsize(ty) | Builtin::SliceFromRaw(ty)
             | Builtin::SliceMutFromRaw(ty) | Builtin::SliceRawPtr(ty) | Builtin::SliceMutRawPtr(ty) | Builtin::SliceFromParts(ty)
             | Builtin::SliceMutFromParts(ty) | Builtin::SlicePtr(ty) | Builtin::SliceLen(ty) | Builtin::SliceMutPtr(ty)
