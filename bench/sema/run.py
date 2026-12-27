@@ -1896,6 +1896,86 @@ def generic_programs():
     return texts
 
 
+INSTANCE_FIXTURE = """type P[T] { a: T, n: i64 }
+trait Area {
+    fn area(self) -> i64
+    fn twice(self) -> i64 { self.area() + self.area() }
+}
+@derive(Copy)
+type Flat { x: i64 }
+type Owner { x: String }
+impl Area for Flat { fn area(self) -> i64 { self.x } }
+impl Area for Owner { fn area(self) -> i64 { 3 } }
+impl[T: Area] Area for P[T] { fn area(self) -> i64 { self.a.area() + self.n } }
+impl[T] P[T] {
+    fn get(move self) -> T { self.a }
+    fn count(self) -> i64 { self.n }
+    fn with[U](self, move u: U) -> P[U] { P(a: move u, n: self.n) }
+}
+fn id[T](move x: T) -> T { x }
+fn one[T](move x: T) -> List[T] {
+    var xs = List[T].new()
+    xs.push(move x)
+    xs
+}
+fn pair[T, U](move x: T, move y: U) -> (T, U) { (id(move x), id(move y)) }
+fn sum[T: Area](x: T) -> i64 { x.area() + x.twice() }
+fn sum_all[T: Area](xs: List[T]) -> i64 {
+    var n = 0
+    for x in xs { n += sum(x) }
+    n
+}
+fn copies[T: Copyable](xs: List[T]) -> List[T] {
+    var ys = List[T].new()
+    for x in xs { ys.push(x.copy()) }
+    ys
+}
+fn or_else[T](move x: Option[T], move d: T) -> T {
+    match x {
+        Some(v) => v,
+        None => d,
+    }
+}
+fn is_less[T: Ord](a: T, b: T) -> bool { a < b }
+fn wrap[T](move x: T, some: bool) -> Option[P[T]] { if some { Some(P(a: move x, n: 1)) } else { None } }
+"""
+
+
+def instance_programs():
+    """Correct programs whose generic functions and methods are used with many types."""
+    r = random.Random(13)
+
+    def value(depth=0):
+        """A value, and what can be done with its type."""
+        kind = r.randint(0, 9 if depth < 2 else 5)
+        if kind < 6:
+            return [('1', 'ord copy'), ('2.5', 'copy'), ('true', 'ord copy'), ('"t".to_string()', 'ord copy'),
+                    ('Flat(x: 1)', 'area'), ('Owner(x: "o".to_string())', 'area')][kind]
+        inner, can = value(depth + 1)
+        if kind == 6:
+            return f'P(a: {inner}, n: 2)', 'area p' if 'area' in can else 'p'
+        if kind == 7:
+            return f'({inner}, 1)', ''
+        return (f'Some({inner})', '') if kind == 8 else (f'one({inner})', '')
+
+    texts = {}
+    for i in range(500):
+        lines = []
+        for n in range(r.randint(3, 8)):
+            v, can = value()
+            uses = [f'id({v})', f'pair({v}, {value()[0]})', f'or_else(Some({v}), {v})', f'wrap({v}, true)']
+            if 'area' in can:
+                uses += [f'sum({v})', f'sum_all(one({v}))'] * 2
+            if 'ord' in can:
+                uses += [f'is_less({v}, {v})', f'copies(one({v}))'] * 2
+            if can.endswith('p'):
+                lines.append(f'let p{n} = {v}')
+                uses = [f'p{n}.count()', f'p{n}.with({value()[0]})', f'p{n}.with({value()[0]}).get()']
+            lines.append(f'let _ = {r.choice(uses)}')
+        texts[f'bench/sema/modules/instance{i:05}.ks'] = INSTANCE_FIXTURE + 'fn main() {\n' + ''.join(f'    {line}\n' for line in lines) + '}\n'
+    return texts
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -1941,12 +2021,12 @@ def hir(mutants):
             for at, lines in rust.items():
                 for a, b in zip(lines, ks[at]):
                     state = 'same' if a == b else 'open' if b.endswith('\topen') else 'different'
-                    count[state] += 1
+                    count[state, a.split(' ')[0]] += 1
                     if state == 'different':
                         first = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
                         start = max(first - 120, 0)
                         different.append(f'{at}: {a[:a.index(chr(9))]}\n    Rust ..{a[start:first + 160]}\n    KS   ..{b[start:first + 160]}')
-        print(f'{name}: {len(rust):,} programs; {count["same"]:,} bodies the same, {count["open"]:,} open, {len(different):,} different', flush=True)
+        print(f'{name}: {len(rust):,} programs; ' + ', '.join(f'{count["same", kind]:,} {what} the same and {count["open", kind]:,} open' for kind, what in (('fn', 'bodies'), ('instance', 'instances'), ('std', 'bodies of std'))) + f'; {len(different):,} different', flush=True)
         for d in different[:5]:
             print(f'  {d}')
         failed |= bool(different)
@@ -1970,6 +2050,7 @@ def inputs_of(mutants):
     inputs['matches'] = match_programs()
     inputs['methods'] = method_programs()
     inputs['generics'] = generic_programs()
+    inputs['instances'] = instance_programs()
     return inputs
 
 

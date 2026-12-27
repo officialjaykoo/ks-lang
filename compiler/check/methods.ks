@@ -21,6 +21,7 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
+use check.hir.Question
 use check.impls
 use check.lookup
 use check.lookup.Found
@@ -166,7 +167,8 @@ impl Checker {
                         None => {}
                     }
                 } else if n.qualifier == names.NO_NAME && n.name >= names.SLICE && n.name <= names.STR_TYPE {
-                    // `Simd`, `Mask` and `Ptr`.
+                    if n.name == names.STR_TYPE - 1 { return self.ptr_function(&h, s, f, c, n) }
+                    // `Simd` and `Mask`.
                     return Err(Fail.Open)
                 }
             }
@@ -333,8 +335,8 @@ impl Checker {
         let by = lookup.subst(h, method, ty)
         let (own, peeked) = self.type_args(&h, s, f, self.node(f, c.id), of, by, calls.Written(types_from: c.types_from, types: c.types, from: c.from, count: c.count), want)?
         // What the result is then is not known here.
-        if self.lends(&h, s, own)? { return Err(Fail.Open) }
         method.own = own
+        if self.lends(&h, s, own)? { self.check_lent(&h, s, method.row, own, lookup.subst(h, method, ty))? }
         Ok(peeked)
     }
 
@@ -429,7 +431,7 @@ impl Checker {
         match item.kind {
             Kind.Simd => return Err(Fail.Open),
             Kind.Mask => return Err(Fail.Open),
-            Kind.Ptr => return Err(Fail.Open),
+            Kind.Ptr => return self.ptr_method(&h, s, f, c, made),
             Kind.Closure => return Err(Fail.Open),
             Kind.FnItem => return Err(Fail.Open),
             Kind.BoxedFn => return Err(Fail.Open),
@@ -655,7 +657,7 @@ impl Checker {
         if !is_plain || !is_copy {
             let copyable = h.decls.std_item(names.COPYABLE)
             if self.has_columns(h, s, ty) { return Err(Fail.Open) }
-            match self.of_trait(h, s, copyable, ty, c.name)? {
+            match self.of_trait(&h, s, copyable, ty, c.name)? {
                 Some(method) => {
                     // What it is given is known, so a type argument is one too many.
                     let called = self.call_on(&h, s, f, Written(id: c.id, base: c.base, name: c.name, types_from: 0, types: 0, from: 0, count: 0), method, ty, made, before, NONE)?
@@ -679,8 +681,9 @@ impl Checker {
     }
 
     // The method of a trait for a type, or `None` if the type does not have the trait.
-    pub fn of_trait(self, h: Heads, s: Sources, of: u32, ty: u32, name: u32) -> Result[Option[Method], Fail] {
+    pub fn of_trait(self, inout h: Heads, s: Sources, of: u32, ty: u32, name: u32) -> Result[Option[Method], Fail] {
         if types.is_param(h.pool.item(ty).kind) {
+            h.ask_later(Question.IsBuiltIn, ty)
             let has = h.any_bound(s, ty, fn(bound: u32) -> bool => bound == of)
             return Ok(if has { Some(Method(row: h.method_of(of, name), of: of, imp: NONE, own: NONE)) } else { None })
         }

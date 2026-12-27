@@ -1,11 +1,13 @@
 // Makes types without parameters: with all that their fields need, to find one that contains itself.
 
 use check.decls.STD
+use check.abilities.is_view
 use check.head_errors.ErrorKind
 use check.head_errors.HeadError
 use check.head_errors.is_size
 use check.heads.Fail
 use check.heads.Heads
+use check.heads.Place
 use check.heads.is_known
 use check.heads.Sources
 use check.heads.State
@@ -140,7 +142,7 @@ impl Heads {
         let is_std = self.decls.module(row) == STD
         if !is_std && self.open >= MOST_OPEN && self.count_recent(item.a, self.open + 1) > MOST_OPEN {
             if !self.decls.is_broken(row.name) {
-                self.errors.push(HeadError(from: NONE, to: NONE, kind: ErrorKind.Endless, row: item.a, node: NONE, name: row.name, other: NONE, ty: types.ERROR, fix: NONE))
+                self.errors.push(HeadError(from: NONE, to: NONE, kind: ErrorKind.Endless, row: item.a, node: NONE, name: row.name, other: NONE, ty: types.ERROR, fix: NONE, is_of_instance: self.by.is_some()))
             }
             return Err(Fail.Reported)
         }
@@ -158,18 +160,52 @@ impl Heads {
         let item = self.pool.item(ty)
         let state = self.ask_row(s, item.a)
         if state == State.Open || state == State.Running || (state == State.Needs && !is_std) { return Err(Fail.Open) }
+        let is_type = self.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type
         for i in 0..self.of(item.a).len() {
             let field = self.of(item.a)[checked i]
             match self.replaced(s, field, ty) {
                 Some(made) => {
                     self.make_parts(s, made)?
                     // It was not known with the parameter in it.
-                    if !is_std && made != field && self.is_second_class(s, made)? { return Err(Fail.Open) }
+                    if !is_std && made != field && (is_view(self.pool.item(made).kind) || (is_type && self.is_second_class(s, made)?)) {
+                        // Whether a type lends is not known before all of it is made.
+                        return if self.open > 1 && self.pool.item(made).kind == Kind.Declared { Err(Fail.Open) } else { self.stores_view(s, item.a, i, made) }
+                    }
                 }
                 None => return Err(Fail.Open),
             }
         }
         if state == State.Wrong { Err(Fail.Reported) } else { Ok(()) }
+    }
+
+    // The error for field `number` of a row, all variants one behind the other, whose type lends with the arguments that are used.
+    fn stores_view(inout self, s: Sources, id: u32, number: usize, ty: u32) -> Result[(), Fail] {
+        let at = self.spot(s, id)
+        let place = Place(row: id, module: self.decls.module(self.decls.rows[checked id.to_usize()]), part: at.part, is_shown: true, is_form: false)
+        let is_enum = at.decl.kind == NodeKind.Enum
+        let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
+        var next = 0usize
+        for m in 0..count {
+            let member = s.file(at.which).tree.number(at.part, from + m)
+            let (first, fields) = if is_enum { s.file(at.which).tree.inside(at.part, s.file(at.which).tree.node(at.part, member)) } else { (from + m, 1) }
+            if number < next + fields.to_usize() {
+                let node = s.file(at.which).tree.number(at.part, first + (number - next).wrapping_to_u32())
+                let _ = self.fail(s, place, if is_enum { ErrorKind.InVariant } else { ErrorKind.InField }, node, s.file(at.which).tree.node(at.part, member).a, id, ty)?
+            }
+            next += fields.to_usize()
+        }
+        Err(Fail.Open)
+    }
+
+    // Whether there is an error about a field of this type that lends.
+    pub fn says_lent(self, id: u32) -> bool {
+        self.errors.iter().any(fn(e) => e.row == id && (e.kind == ErrorKind.InField || e.kind == ErrorKind.InVariant))
+    }
+
+    // Whether an error is about a field that lends only with some arguments, in a type that heads with type parameters use so too.
+    // Rust says it for the first use that it finds.
+    pub fn is_of_lent(self, e: HeadError) -> bool {
+        (e.kind == ErrorKind.InField || e.kind == ErrorKind.InVariant) && self.lent.contains(e.row)
     }
 
     // Makes what is written in a type, from the inside out.
@@ -277,7 +313,7 @@ impl Heads {
         let row = self.pool.item(from).a
         let node = self.field_with(s, from, next)
         let name = self.decls.rows[checked row.to_usize()].name
-        self.errors.push(HeadError(from: NONE, to: NONE, kind: if has_end { ErrorKind.NoSize } else { ErrorKind.NoEnd }, row: row, node: node, name: name, other: other, ty: from, fix: NONE))
+        self.errors.push(HeadError(from: NONE, to: NONE, kind: if has_end { ErrorKind.NoSize } else { ErrorKind.NoEnd }, row: row, node: node, name: name, other: other, ty: from, fix: NONE, is_of_instance: self.by.is_some()))
     }
 
     pub fn is_std(self, ty: u32) -> bool {

@@ -100,7 +100,14 @@ fn main() {
     let pack = std::fs::read_to_string(&args[2]).expect("a pack");
     let fields: Vec<&str> = pack.split('\0').collect();
     let programs: Vec<(&str, &str)> = fields.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+    let mut seen = std::collections::HashSet::new();
     for text in ks_sema::parallel::map(programs.len(), 1, |i| command(programs[i].0, programs[i].1)) {
-        print!("{text}");
+        // The bodies of std are the same in each program: once is enough.
+        for line in text.lines() {
+            let is_std = line.starts_with("std ");
+            if !is_std || seen.insert(line.split('\t').next().expect("the name").to_string()) {
+                println!("{line}");
+            }
+        }
     }
 }

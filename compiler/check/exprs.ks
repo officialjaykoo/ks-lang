@@ -127,7 +127,7 @@ impl Checker {
         let made = self.expr_value(&h, s, f, id, want)?
         if self.ends_here(made) { return Ok(self.never_as(&h, made, if want == NONE { types.UNIT } else { want })) }
         let node = self.body.node(made)
-        if node.op != Op.Call && node.op != Op.Try { return Ok(made) }
+        if node.op != Op.Call && node.op != Op.Try && node.op != Op.CallBuiltin { return Ok(made) }
         // A function that returns a place.
         let item = h.pool.item(node.ty)
         if !types.is_place(item.kind) { return Ok(made) }

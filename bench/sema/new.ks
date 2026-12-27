@@ -21,6 +21,7 @@ use check.copies
 use check.decls
 use base.errors.Report
 use hir_text
+use check.hir
 use check.abilities.Answer
 use check.heads.Heads
 use check.heads.Sources
@@ -110,9 +111,9 @@ fn is_done_by_bounds(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, 
     let state = h.state(id)
     if !h.all_declared || (state != State.Right && state != State.NoViews && state != State.Wrong) { return false }
     if h.decls.rows[checked id.to_usize()].flags & decls.OPEN != 0 { return false }
-    if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn { return !has_view_use(h, s, id) && (state != State.Wrong || !has_whole_use(h, id)) }
+    if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn { return !h.lent.contains(id) && (state == State.Wrong || !has_view_use(h, s, id) || h.says_lent(id)) && (state != State.Wrong || !has_whole_use(h, id)) }
     // What std needs beyond the bounds is said at the whole function.
-    if of_bodies.ask_std.contains(id) || has_view_use(h, s, id) { return false }
+    if of_bodies.ask_std.contains(id) { return false }
     !has_requires(m.file.tree, part) || body_state(h, s, of_bodies, id) != "open"
 }
 
@@ -201,7 +202,6 @@ fn body_state(h: Heads, s: Sources, of_bodies: Bodies, id: u32) -> Str {
     let state = of_bodies.states[checked id.to_usize()]
     let row = h.decls.rows[checked id.to_usize()]
     let is_by_bounds = h.is_by_bounds(s, id)
-    if is_by_bounds && has_view_use(h, s, id) { return "open" }
     if state == BodyState.Right || state == BodyState.Wrong { return "typed" }
     // Rust does not check it either.
     if is_by_bounds && h.all_declared && (h.state(id) == State.Wrong || (row.owner != tree.NONE && h.decls.rows[checked row.owner.to_usize()].flags & decls.UNFIT != 0)) { return "done" }
@@ -365,19 +365,44 @@ fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: 
 }
 
 // `fn NAME`, a tab, and its body in the form of `hir_text.ks`.
-fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[String, u32], line: Str, inout buf: String) {
+fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[String, u32], instances: Map[String, u32], line: Str, inout buf: String) {
     let end = line.find("\t").unwrap()
     buf.push_str(line[checked ..end + 1])
-    let name = line[checked 3..end]
+    let name = line[checked line.find(" ").unwrap() + 1..end]
+    if !line.starts_with("fn ") {
+        let number = instances.get(name).unwrap_or(tree.NONE)
+        if number == tree.NONE { return buf.push_str(if instances.has_key(name) { "reached\topen\n" } else { "open\n" }) }
+        push_text(reader, s, of_bodies.bodies[checked number.to_usize()], &buf)
+        return
+    }
     let row = match methods.get(name) {
         Some(row) => row,
         None => if name.starts_with("of ") { tree.NONE } else { reader.row(name) },
     }
     let number = if row == tree.NONE { tree.NONE } else { of_bodies.numbers[checked row.to_usize()] }
     if number == tree.NONE { return buf.push_str("open\n") }
-    let at = reader.heads.spot(s, row)
-    hir_text.push(reader, s.file(at.which), at.part, of_bodies.bodies[checked number.to_usize()], &buf)
+    push_text(reader, s, of_bodies.bodies[checked number.to_usize()], &buf)
+}
+
+fn push_text(reader: Reader, s: Sources, body: hir.Body, inout buf: String) {
+    let at = reader.heads.spot(s, body.row)
+    // Rust counts the places in std from this number on at its first file, with a line break between two.
+    var start = if at.which < s.std.len() { 1usize << 40usize } else { 0usize }
+    if at.which < s.std.len() { for i in 0..at.which { start += s.std[checked i].file.src.byte_len() + 1 } }
+    hir_text.push(reader, s.file(at.which), at.part, start.to_u64(), body, &buf)
     buf.push('\n')
+}
+
+// The numbers of the bodies of all instances, by their names.
+fn instances_of(reader: Reader, of_bodies: Bodies) -> Map[String, u32] {
+    var found = Map[String, u32].new()
+    for it in of_bodies.instances.list {
+        if reader.heads.has_param(it.item) { continue }
+        var name = String.new()
+        reader.push_function(it.item, &name)
+        let _ = found.insert(move name, it.number)
+    }
+    found
 }
 
 // The methods of impls with the names that they have in Rust: `module::Type__name`, with the module in front of the type
@@ -436,13 +461,14 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
     var reader = Reader.new(Heads.new(decls.enter(std, none)), move all)
     var sources = Sources(std: std, program: none)
     var methods = Map[String, u32].new()
+    var instances = Map[String, u32].new()
     var of_bodies = check.check(&reader.heads, sources, reader.all)
     var buf = String.new()
     let text = io.read_file(list).unwrap()
     for line in text.split("\n") {
         if line.is_empty() { continue }
-        if line.starts_with("fn ") {
-            push_body(&reader, sources, of_bodies, methods, line, &buf)
+        if line.starts_with("fn ") || line.starts_with("instance ") || line.starts_with("std ") {
+            push_body(&reader, sources, of_bodies, methods, instances, line, &buf)
             continue
         }
         if line.starts_with("drop ") {
@@ -476,6 +502,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
                 if reader.heads.decls.rows[checked id.to_usize()].kind == NodeKind.Type && reader.heads.has_attribute(sources, id, names.SOA) { let _ = reader.columns.insert(id) }
             }
         }
+        instances = instances_of(reader, of_bodies)
         methods = methods_of(reader.heads, sources.program, reader.all)
         push_methods_of_traits(&reader, sources, &methods)
     }

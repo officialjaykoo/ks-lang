@@ -87,6 +87,8 @@ pub type HeadError {
     pub ty: u32,
     // Where in `fixes` the types are that need `@derive(Copy)`, or `NONE`.
     pub fix: u32,
+    // It is about the types of an instance, and not about what the bounds say.
+    pub is_of_instance: bool,
 }
 
 // The rest of an error about a bound of `T.Item`.
@@ -126,7 +128,7 @@ impl Heads {
 
     pub fn fail(inout self, s: Sources, at: Place, kind: ErrorKind, node: u32, name: u32, other: u32, ty: u32) -> Result[u32, Fail] {
         if at.is_shown {
-            let e = HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: NONE)
+            let e = HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: NONE, is_of_instance: self.by.is_some())
             if !self.unsure.is_empty() && self.mentions(e, fn(n: u32) -> bool => self.unsure.contains(n)) { return Err(Fail.Open) }
             if self.mentions(e, fn(n: u32) -> bool => self.decls.is_broken(n)) { return Err(Fail.Reported) }
             let bound = if kind == ErrorKind.NoTrait { self.decls.rows[checked other.to_usize()].name } else { NONE }
@@ -134,7 +136,7 @@ impl Heads {
             if kind == ErrorKind.NotCopy || ((bound == names.COPY || bound == names.COPYABLE) && self.lang(s, other).0 == bound) {
                 fix = self.copy_fix(s, at.module, ty)?
             }
-            self.errors.push(HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: fix))
+            self.errors.push(HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: fix, is_of_instance: self.by.is_some()))
         }
         Err(Fail.Reported)
     }
@@ -215,7 +217,7 @@ impl Heads {
         let count = self.errors.len()
         for i in 0..count {
             let e = self.errors[checked (i + self.first_by_bounds) % count]
-            if e.from == HIDDEN || (!self.all_declared && self.is_of_generic(s, e)) { continue }
+            if e.from == HIDDEN || self.is_of_lent(e) || (!self.all_declared && self.is_of_generic(s, e)) { continue }
             if e.from != NONE && !self.decls.broken.is_empty() {
                 let at = self.spot(s, e.row)
                 if self.says_broken(all, s.file(at.which).text(at.part, e.from, e.to, all)) { continue }

@@ -75,9 +75,14 @@ impl<'a> Functions<'a> {
         let mut lines = Vec::new();
         for ((module, _, args), id) in &self.hir.origins.functions {
             let of_trait = self.hir.origins.trait_methods.get(id);
-            let is_whole = of_trait.map_or(args.is_empty(), |m| m.args.is_empty() && !m.is_default && m.module != 0);
-            let Some(f) = self.hir.functions.get(*id).filter(|_| is_whole && *module != 0) else { continue };
-            lines.push(format!("fn {}\t{}", self.names[id], Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new() }.function()));
+            let is_std = of_trait.map_or(*module, |m| m.module) == 0;
+            let is_whole = of_trait.map_or(args.is_empty(), |m| m.args.is_empty() && !m.is_default);
+            let Some(f) = self.hir.functions.get(*id) else { continue };
+            // What the compiler makes for closures is a job of its own.
+            if self.names[id].contains("closure") {
+                continue;
+            }
+            lines.push(format!("{} {}\t{}", if is_std { "std" } else if is_whole { "fn" } else { "instance" }, self.names[id], Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new() }.function()));
         }
         lines.sort();
         lines
@@ -137,7 +142,8 @@ impl Writer<'_> {
 
     /// One that is an expression of type `ty`. The type of a block whose end nothing reaches means nothing.
     fn block_value(&mut self, b: &HirBlock, ty: &Ty) {
-        if b.ty == *ty || b.tail.as_ref().is_some_and(|e| ends(e)) { self.inside(b) } else { self.block(b) }
+        let is_unreached = b.tail.as_ref().map_or(b.ty != Ty::Unit, |e| ends(e));
+        if b.ty == *ty || is_unreached { self.inside(b) } else { self.block(b) }
     }
 
     fn stmt(&mut self, s: &HirStmt) {

@@ -154,7 +154,7 @@ impl Heads {
     // Whether the hint of an error in a head is about the bounds. What is wrong with the bounds themselves needs no such hint.
     fn is_about_bounds(self, s: Sources, e: HeadError) -> bool {
         let row = self.decls.rows[checked e.row.to_usize()]
-        if is_size(e.kind) || (row.kind != NodeKind.Fn && row.kind != NodeKind.Impl) { return false }
+        if e.is_of_instance || is_size(e.kind) || (row.kind != NodeKind.Fn && row.kind != NodeKind.Impl) { return false }
         // Those in bodies say where they end.
         if e.from != NONE { return true }
         if row.kind == NodeKind.Fn && row.owner != NONE && self.decls.rows[checked row.owner.to_usize()].kind == NodeKind.Trait { return false }
@@ -182,6 +182,7 @@ impl Heads {
             Code.E0053 => true,
             Code.E0054 => true,
             Code.E0055 => true,
+            Code.E0064 => true,
             _ => false,
         }
         if is_silent || made.message.starts_with("ambiguous ") { return made }

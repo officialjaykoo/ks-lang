@@ -33,6 +33,7 @@ pub enum Wrong {
     NoReturnValue,
     FnReturns, // `name` returns `ty2` and not `ty`
     FnEnds,
+    Endless, // `name`
     NoTuple, // `ty`
     TupleCount, // `number` names for `other` parts
     // What would quietly do something else.
@@ -227,13 +228,15 @@ pub type BodyError {
     // The statement or expression that ends with the error.
     pub from: u32,
     pub to: u32,
+    // It is about the types of an instance, and not about what the bounds say.
+    pub is_of_instance: bool,
 }
 
 impl BodyError {
     pub fn new(kind: Wrong, first: u32, last: u32) -> BodyError {
         BodyError(
             kind: kind, row: NONE, first: first, last: last, name: names.NO_NAME, other: names.NO_NAME, ty: types.ERROR, ty2: types.ERROR, number: 0,
-            node: NONE, range_of: types.ERROR, is_mutable: false, from: first, to: last,
+            node: NONE, range_of: types.ERROR, is_mutable: false, from: first, to: last, is_of_instance: false,
         )
     }
 }
@@ -249,6 +252,7 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.Arithmetic => false,
         Wrong.ReturnInDefer => false,
         Wrong.FnEnds => false,
+        Wrong.Endless => false,
         Wrong.Unused => false,
         Wrong.UnusedResult => false,
         Wrong.UnusedFn => false,

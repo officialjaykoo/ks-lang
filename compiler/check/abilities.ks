@@ -6,6 +6,8 @@ use check.heads.Heads
 use check.heads.is_known
 use check.heads.Sources
 use check.heads.State
+use check.hir.Question
+use check.instances
 use check.sizes.MOST_OPEN
 use check.sizes.Size
 use check.types.Kind
@@ -42,7 +44,10 @@ impl Heads {
         while self.second_class.len() < self.pool.len() { self.second_class.push(Answer.Unknown) }
         match self.second_class[checked ty.to_usize()] {
             Answer.Yes => return Ok(true),
-            Answer.No => return Ok(false),
+            Answer.No => {
+                if self.notes && self.has_param(ty) { self.ask_later(Question.Lends, ty) }
+                return Ok(false)
+            }
             _ => {}
         }
         var seen = List[u32].new()
@@ -50,6 +55,7 @@ impl Heads {
         // Types may be new since.
         while self.second_class.len() < self.pool.len() { self.second_class.push(Answer.Unknown) }
         self.second_class[checked ty.to_usize()] = if found { Answer.Yes } else { Answer.No }
+        if !found && self.notes && self.has_param(ty) { self.ask_later(Question.Lends, ty) }
         Ok(found)
     }
 
@@ -96,6 +102,12 @@ impl Heads {
 
     // Whether something happens when a value of the type goes away.
     pub fn needs_drop(inout self, s: Sources, ty: u32) -> Answer {
+        let found = self.drop_of(s, ty)
+        if found == Answer.Args { self.ask_later(Question.Drops, ty) }
+        found
+    }
+
+    fn drop_of(inout self, s: Sources, ty: u32) -> Answer {
         let i = ty.to_usize()
         while self.drops.len() < self.pool.len() { self.drops.push(Answer.Unknown) }
         if self.drops[checked i] != Answer.Unknown { return self.drops[checked i] }
@@ -107,7 +119,7 @@ impl Heads {
             // What a closure holds is known with its body.
             Kind.Closure => return Answer.Unknown,
             Kind.Array => {
-                let of = self.needs_drop(s, item.a)
+                let of = self.drop_of(s, item.a)
                 if self.pool.item(item.b).kind == Kind.Param {
                     if of == Answer.Yes { Answer.Args } else { of }
                 } else if self.pool.int_bits(self.pool.item(item.b)) == 0 { Answer.No } else { of }
@@ -116,7 +128,7 @@ impl Heads {
                 var all = Answer.No
                 for i in 0..self.pool.list(item).len() {
                     let part = self.pool.list(item)[checked i]
-                    all = either(all, self.needs_drop(s, part))
+                    all = either(all, self.drop_of(s, part))
                 }
                 all
             }
@@ -134,7 +146,7 @@ impl Heads {
                     for i in 0..self.of(item.a).len() {
                         let field = self.of(item.a)[checked i]
                         match self.replaced(s, field, ty) {
-                            Some(made) => { all = either(all, self.needs_drop(s, made)) }
+                            Some(made) => { all = either(all, self.drop_of(s, made)) }
                             None => {}
                         }
                     }
@@ -172,6 +184,12 @@ impl Heads {
 
     // Whether a use that has to own a value copies it.
     pub fn is_copy(inout self, s: Sources, ty: u32) -> Answer {
+        let found = self.copy_of(s, ty)
+        if found == Answer.Args { self.ask_later(Question.Copies, ty) }
+        found
+    }
+
+    fn copy_of(inout self, s: Sources, ty: u32) -> Answer {
         let i = ty.to_usize()
         while self.copies.len() < self.pool.len() { self.copies.push(Answer.Unknown) }
         if self.copies[checked i] != Answer.Unknown { return self.copies[checked i] }
@@ -181,25 +199,25 @@ impl Heads {
             self.copies[checked i] = Answer.No
             return Answer.No
         }
-        var found = match self.needs_drop(s, ty) {
+        var found = match self.drop_of(s, ty) {
             Answer.Yes => Answer.No,
             Answer.No => Answer.Yes,
             Answer.Args => Answer.Args,
             Answer.Unknown => return Answer.Unknown,
         }
-        if item.kind == Kind.Array { found = both(found, self.is_copy(s, item.a)) }
+        if item.kind == Kind.Array { found = both(found, self.copy_of(s, item.a)) }
         // Those of a type of the program have to be `Copy` too, whether there is a value of them or not.
         if item.kind == Kind.Tuple || is_own {
             for i in 0..self.pool.list(item).len() {
                 let part = self.pool.list(item)[checked i]
-                if !is_value(self.pool.item(part).kind) { found = both(found, self.is_copy(s, part)) }
+                if !is_value(self.pool.item(part).kind) { found = both(found, self.copy_of(s, part)) }
             }
         }
         if item.kind == Kind.Declared {
             for i in 0..self.of(item.a).len() {
                 let field = self.of(item.a)[checked i]
                 match self.replaced(s, field, ty) {
-                    Some(made) => { found = both(found, self.is_copy(s, made)) }
+                    Some(made) => { found = both(found, self.copy_of(s, made)) }
                     None => {}
                 }
             }

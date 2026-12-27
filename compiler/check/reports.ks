@@ -48,7 +48,8 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
         while end < errors.len() && errors[end].row == row {
             let e = errors[end]
             end += 1
-            let made = h.with_bounds(report(e, of_bodies.missing[..], h, s, all), row, s, all)
+            let plain = report(e, of_bodies.missing[..], h, s, all)
+            let made = if e.is_of_instance { plain } else { h.with_bounds(move plain, row, s, all) }
             if of_impls.may_hide(all, made.message.as_str()) {
                 of_bodies.states[checked row.to_usize()] = BodyState.Open
                 continue
@@ -337,6 +338,11 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
         Wrong.FnEnds => {
             text.write_format(f"function `{name}` returns `Never`, but its end can be reached")
             hint.push_str("end it with a call that never returns, `assert(false)` or a `loop` without `break`")
+        }
+        Wrong.Endless => {
+            code = Code.E0064
+            text.write_format(f"`{name}` needs itself with larger types each time, without an end")
+            hint.write_format(f"call `{name}` with the same types inside of itself, or use a loop")
         }
         Wrong.NoTuple => text.write_format(f"cannot destructure non-tuple type `{ty}`"),
         Wrong.TupleCount => text.write_format(f"tuple destructuring has {e.number} bindings, expected {e.other}"),

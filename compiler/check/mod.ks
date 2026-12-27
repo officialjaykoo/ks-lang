@@ -22,6 +22,8 @@ use check.hir
 use check.hir.Body
 use check.hir.Local
 use check.hir.Op
+use check.instances
+use check.instances.Instances
 use check.loops
 use check.loops.Virtual
 use check.matches
@@ -31,6 +33,7 @@ use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.places
+use check.raw
 use check.requires
 use check.same
 use check.stmts
@@ -126,6 +129,7 @@ pub type Bodies {
     pub missing: List[u32],
     // The rows of functions whose head may still have an error, by what the body calls.
     pub ask_std: Set[u32],
+    pub instances: Instances,
 }
 
 pub type Checker {
@@ -143,6 +147,8 @@ pub type Checker {
     hidden: List[Hidden],
     // Of each name: whether it starts with `_`.
     pub private: List[bool],
+    // The functions that only std can call: see `raw.ks`.
+    pub raws: Map[u32, u32],
     // The children of the nodes that are not finished. The last list on it is the innermost one.
     pub waiting: List[u32],
     pub declared: List[Declared],
@@ -163,6 +169,8 @@ pub type Checker {
     pub is_open: bool,
     // The body calls a function of std with a type parameter. That can need more than the bounds say, which is an error of the head.
     pub asks_std: bool,
+    // The body is that of an instance, so the generic one is right.
+    pub is_again: bool,
     // The error of what just failed, if nobody recorded it.
     pub pending: Option[BodyError],
     pub errors: List[BodyError],
@@ -177,7 +185,7 @@ pub type Checker {
 // Checks each function of the program that Rust checks without a use, and once each one with type parameters: see `by_bounds.ks`.
 pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     let count = h.decls.rows.len()
-    var found = Bodies(errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(), about: Set.new(), missing: List.new(), ask_std: Set.new())
+    var found = Bodies(errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(), about: Set.new(), missing: List.new(), ask_std: Set.new(), instances: Instances.new())
     if s.program.modules.is_empty() { return found }
     var c = Checker.new(h, all)
     for id in h.decls.files[checked s.std.len()].first..count.wrapping_to_u32() {
@@ -187,7 +195,10 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
         let at = h.spot(s, id)
         if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { continue }
         c.start(h, id, at.which, at.part)
+        h.notes = !h.is_alone(s, id)
         let is_right = c.function(&h, s, s.file(at.which), at.decl)
+        h.notes = false
+        c.body.asked = h.take_asked()
         for fact in c.body.facts {
             for t in c.body.terms[checked fact.first.to_usize()..fact.first.to_usize() + fact.count.to_usize()] {
                 if t.kind != hir.IS_LEN && c.body.path(t).is_empty() { let _ = found.about.insert(id.to_u64() << 32u64 | t.param.to_u64()) }
@@ -203,6 +214,7 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
             found.bodies.push(move body)
         }
     }
+    instances.check(&c, &h, s, &found)
     swap(&found.errors, &c.errors)
     swap(&found.missing, &c.missing)
     requires.check_marked(c.marked, h, s, &found)
@@ -241,6 +253,7 @@ impl Checker {
             locals: List[u32].filled(all.len(), 0),
             hidden: List.new(),
             private: private,
+            raws: raw.table(all),
             waiting: List.new(),
             declared: List.new(),
             loops: List.new(),
@@ -253,6 +266,7 @@ impl Checker {
             skips_branch: false,
             is_open: false,
             asks_std: false,
+            is_again: false,
             pending: None,
             errors: List.new(),
             marked: List.new(),
@@ -266,7 +280,7 @@ impl Checker {
         )
     }
 
-    fn start(inout self, h: Heads, row: u32, which: usize, part: Part) {
+    pub fn start(inout self, h: Heads, row: u32, which: usize, part: Part) {
         self.body = Body.new(row)
         self.ends.clear()
         self.which = which
@@ -282,13 +296,22 @@ impl Checker {
     }
 
     // Whether the body has no error, as far as it is checked.
-    fn function(inout self, inout h: Heads, s: Sources, f: File, decl: tree.Node) -> bool {
+    pub fn function(inout self, inout h: Heads, s: Sources, f: File, decl: tree.Node) -> bool {
         if f.tree.number(self.part, decl.b) & tree.UNSAFE != 0 { self.flags |= IN_UNSAFE }
-        self.body.result = h.of(self.body.row)[checked 0]
+        match self.head_types(&h, s) {
+            Ok(_) => {}
+            Err(_) => {
+                self.is_open = true
+                self.waiting.clear()
+                return false
+            }
+        }
+        // The types of the head wait at the start of `waiting`.
+        self.body.result = self.waiting[checked 0]
         let (from, count) = f.tree.inside(self.part, decl)
         for p in 0..count {
             let param = f.tree.node(self.part, f.tree.number(self.part, from + p))
-            let ty = h.of(self.body.row)[checked p.to_usize() + 1]
+            let ty = self.waiting[checked p.to_usize() + 1]
             let is_inout = param.kind == NodeKind.InoutParam || param.kind == NodeKind.InoutSelfParam
             let is_move = param.kind == NodeKind.MoveParam || param.kind == NodeKind.MoveSelfParam
             let copy = h.is_copy(s, ty)
@@ -298,6 +321,7 @@ impl Checker {
             if !is_move && copy != Answer.Yes { self.states[checked id.to_usize()] |= BORROWED }
         }
         self.body.params = count
+        self.waiting.clear()
         let condition = f.tree.number(self.part, decl.b + 2)
         if condition != NONE {
             self.in_requires = true
@@ -344,6 +368,15 @@ impl Checker {
         }
         self.end_function()
         is_right
+    }
+
+    // The result and the parameters, with the types of the instance if it is one.
+    fn head_types(inout self, inout h: Heads, s: Sources) -> Result[(), Fail] {
+        for i in 0..h.of(self.body.row).len() {
+            let ty = h.of(self.body.row)[checked i]
+            self.waiting.push(h.here(s, ty)?)
+        }
+        Ok(())
     }
 
     fn end_function(inout self) {
@@ -492,6 +525,7 @@ impl Checker {
         with_place.row = self.body.row
         with_place.from = from
         with_place.to = to
+        with_place.is_of_instance = self.is_again
         self.errors.push(move with_place)
     }
 

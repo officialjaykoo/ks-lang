@@ -389,7 +389,7 @@ impl Checker {
         let of = h.decls.std_item(names.ITER_TRAIT)
         if !bounds.implements(&h, s, of, ty)? { return Err(self.not_a_loop(&h, s, at, ty)) }
         var all = List[u32].new()
-        match self.of_trait(h, s, of, ty, names.NEXT)? {
+        match self.of_trait(&h, s, of, ty, names.NEXT)? {
             Some(method) => lookup.push_types(&h, s, method, ty, &all)?,
             None => return Err(Fail.Open),
         }

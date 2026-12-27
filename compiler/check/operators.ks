@@ -26,7 +26,7 @@ impl Checker {
     // Calls the method that a trait of std has for an operator, or gives `NONE` if the type does not have the trait. `args` are the
     // operands: the first one has the type `ty`.
     fn trait_call(inout self, inout h: Heads, s: Sources, id: u32, of: u32, name: u32, ty: u32, args: Slice[u32], at: tree.Node) -> Result[u32, Fail] {
-        let method = match self.of_trait(h, s, of, ty, name)? {
+        let method = match self.of_trait(&h, s, of, ty, name)? {
             Some(method) => method,
             None => return Ok(NONE),
         }
@@ -80,7 +80,7 @@ impl Checker {
         let of = if at < 9 { names.ADD + at - 1 } else { names.SHL + at - 9 }
         let ty = self.ty(place)
         // It must have the trait before anything is made.
-        if self.of_trait(h, s, h.decls.std_item(of), ty, of - names.ADD + names.ADD_METHOD)?.is_none() { return Ok(NONE) }
+        if self.of_trait(&h, s, h.decls.std_item(of), ty, of - names.ADD + names.ADD_METHOD)?.is_none() { return Ok(NONE) }
         let (first, again) = self.twice(place, self.may_write(value)?)?
         let sum = self.trait_call(&h, s, id, h.decls.std_item(of), of - names.ADD + names.ADD_METHOD, ty, [first, value][..], node)?
         if sum == NONE { return Err(Fail.Open) }
@@ -187,7 +187,7 @@ impl Checker {
     // `base[index]` for the trait `Index`, or `NONE` if the type does not have it.
     pub fn index_call(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, base: u32) -> Result[u32, Fail] {
         let ty = self.ty(base)
-        let method = match self.of_trait(h, s, self.std.index, ty, names.INDEX_METHOD)? {
+        let method = match self.of_trait(&h, s, self.std.index, ty, names.INDEX_METHOD)? {
             Some(method) => method,
             None => return Ok(NONE),
         }

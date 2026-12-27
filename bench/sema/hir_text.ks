@@ -40,15 +40,45 @@ fn place_of(kinds: Slice[Op], op: Op) -> usize {
     kinds.len()
 }
 
+// The names that Rust has for some functions which only the compiler knows.
+comptime let RAW_NAMES: Array[(Str, Str), 19] = [
+    ("null", "ptr_null"),
+    ("from_addr", "ptr_from_addr"),
+    ("is_null", "ptr_is_null"),
+    ("addr", "ptr_addr"),
+    ("cast", "ptr_cast"),
+    ("read", "ptr_read"),
+    ("write", "ptr_write"),
+    ("offset", "ptr_offset"),
+    ("__ptr_write", "ptr_write_at"),
+    ("__copies_bits", "ty_is_copy"),
+    ("__uses_cancel", "cold_path"),
+    ("__mutex_trylock", "mutex_try_lock"),
+    ("__atomic_cmpxchg", "atomic_cmp_xchg"),
+    ("__rwlock_new", "rw_lock_new"),
+    ("__rwlock_read", "rw_lock_read"),
+    ("__rwlock_write", "rw_lock_write"),
+    ("__rwlock_unlock_read", "rw_lock_unlock_read"),
+    ("__rwlock_unlock_write", "rw_lock_unlock_write"),
+    ("__rwlock_free", "rw_lock_free"),
+]
+
+fn raw_name(name: Str) -> Str {
+    for i in 0..RAW_NAMES[..].len() { if RAW_NAMES[checked i].0 == name { return RAW_NAMES[checked i].1 } }
+    name
+}
+
 type Writer {
     // The number of each local in the text, plus 1.
     numbers: List[u32],
     count: u32,
+    // Where the file starts, for one of std.
+    start: u64,
     buf: String,
 }
 
-pub fn push(reader: Reader, file: File, part: Part, body: Body, inout buf: String) {
-    var w = Writer(numbers: List[u32].filled(body.locals.len(), 0), count: 0, buf: String.new())
+pub fn push(reader: Reader, file: File, part: Part, start: u64, body: Body, inout buf: String) {
+    var w = Writer(numbers: List[u32].filled(body.locals.len(), 0), count: 0, start: start, buf: String.new())
     for i in 0..body.params {
         let flags = body.locals[checked i.to_usize()].flags
         w.buf.push_str(if flags & hir.IS_INOUT != 0 { "inout " } else if flags & hir.IS_MOVE != 0 { "sink " } else { "let " })
@@ -301,7 +331,7 @@ impl Writer {
                 self.all(reader, file, part, body, body.list(node.b))
             }
             Op.CallBuiltin => {
-                let name = reader.all.name(node.a)
+                let name = raw_name(reader.all.name(node.a))
                 self.buf.push_str("call ")
                 self.buf.push_str(if name.starts_with("__") { name[checked 2..] } else { name })
                 self.buf.push('[')
@@ -359,7 +389,7 @@ impl Writer {
         self.buf.push_str("):")
         reader.push_text(node.ty, &self.buf)
         let span = file.span(part, node.first, node.last, reader.all)
-        self.buf.write_format(f"@{span.start}-{span.end}")
+        self.buf.write_format(f"@{self.start + span.start.to_u64()}-{self.start + span.end.to_u64()}")
     }
 
     fn one(inout self, head: Str, reader: Reader, file: File, part: Part, body: Body, id: u32) {

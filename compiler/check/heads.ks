@@ -26,6 +26,7 @@ use check.head_errors
 use check.head_errors.AssocError
 use check.head_errors.ErrorKind
 use check.head_errors.HeadError
+use check.hir.Asked
 use check.impls
 use check.impls.Impls
 use check.scopes
@@ -35,6 +36,7 @@ use check.sizes
 use check.sizes.MOST_OPEN
 use check.sizes.Size
 use check.substs
+use check.substs.Subst
 use check.type_exprs
 use check.types
 use check.types.Kind
@@ -154,8 +156,16 @@ pub type Heads {
     pub unsure: Set[u32],
     // The rows of std and the views in them that there is an error for.
     pub with_view: Set[u64],
+    // Types of the program that a head with type parameters uses with an argument that lends. Whether that is wrong is not said.
+    pub lent: Set[u32],
     // A type whose arguments stand for the parameters of its declaration, or `NONE`.
     pub any: u32,
+    // What stands for the type parameters of the instance whose body is checked. Not while a head is made.
+    pub by: Option[Subst],
+    // What the body that is checked depends on, if it is a generic one: see `instances.ks`.
+    pub notes: bool,
+    pub asked: List[Asked],
+    pub noted: Set[u64],
     // Types that are not whole yet: the arguments of the open ones.
     pub parts: List[u32],
     // The open row can be wrong with some arguments; `NoViews` or `Needs`, or else `Right`.
@@ -211,7 +221,12 @@ impl Heads {
             fixes: List.new(),
             unsure: Set.new(),
             with_view: Set.new(),
+            lent: Set.new(),
             any: NONE,
+            by: None,
+            notes: false,
+            asked: List.new(),
+            noted: Set.new(),
             parts: List.new(),
             needs: State.Right,
             open: 0,
@@ -602,6 +617,8 @@ impl Heads {
         let is_shown = module != STD && (row.kind == NodeKind.Impl || row.kind == NodeKind.ComptimeLet || is_by_bounds || self.is_alone(s, id))
         let at = Place(row: id, module: module, part: part, is_shown: is_shown, is_form: false)
         self.results[checked id.to_usize()].state = State.Running
+        let by = self.by
+        self.by = None
         let (base, needs, is_loose) = (self.parts.len(), self.needs, self.is_loose)
         self.needs = State.Right
         if row.kind != NodeKind.Impl && !self.is_alone(s, id) { self.is_loose = true }
@@ -620,6 +637,7 @@ impl Heads {
             },
         }
         self.is_loose = is_loose
+        self.by = by
         var state = state_of(made)
         if state == State.Right { state = self.needs }
         self.needs = needs
@@ -631,6 +649,23 @@ impl Heads {
         state
     }
 
+    // Checks the head of a function of the program with other types for its parameters, one of which lends something. The bounds do
+    // not say that it may not.
+    pub fn check_head_with(inout self, s: Sources, id: u32, by: Subst) -> Result[(), Fail] {
+        let at = self.spot(s, id)
+        let place = Place(row: id, module: self.decls.module(self.decls.rows[checked id.to_usize()]), part: at.part, is_shown: true, is_form: false)
+        let (before, base, needs, is_loose) = (self.by, self.parts.len(), self.needs, self.is_loose)
+        self.by = Some(by)
+        self.is_loose = false
+        let made = self.signature(s, s.file(at.which), place, at.decl)
+        self.by = before
+        self.is_loose = is_loose
+        self.needs = needs
+        self.parts.truncate(base)
+        let _ = made?
+        Ok(())
+    }
+
     // The result first, then the parameters.
     fn signature(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {
         let t = file.tree.inside(at.part, decl)
@@ -640,7 +675,8 @@ impl Heads {
         for p in 0..t.1 {
             let param = file.tree.node(at.part, file.tree.number(at.part, t.0 + p))
             let ty = if decls.is_self(param.kind) {
-                self.self_type(s, at)?
+                let of = self.self_type(s, at)?
+                self.here(s, of)?
             } else if self.is_io(file, at.part, param, at.row) {
                 hidden += 1
                 self.pool.pair(Kind.Param, at.row, hidden - 1)

@@ -124,6 +124,26 @@ pub comptime let IS_VALUE: u32 = 0
 pub comptime let IS_ZERO: u32 = 1
 pub comptime let IS_LEN: u32 = 2
 
+// What the form of a generic body depends on.
+@derive(Copy, Eq)
+pub enum Question {
+    // The body is for a type that is not.
+    Copies,
+    // .. for one that has something to drop.
+    Drops,
+    // .. for one that is not second-class.
+    Lends,
+    // .. for a `type` or `enum` of the program: operators and loops have other forms for those of std and the language.
+    IsBuiltIn,
+}
+
+@derive(Copy)
+pub type Asked {
+    pub what: Question,
+    pub ty: u32,
+}
+
+@derive(Copyable)
 pub type Body {
     pub row: u32,
     // The type of the result.
@@ -137,11 +157,13 @@ pub type Body {
     pub facts: List[Fact],
     pub terms: List[Term],
     pub paths: List[u32],
+    // Of a generic body: what an instance has to answer in the same way to have this form.
+    pub asked: List[Asked],
 }
 
 impl Body {
     pub fn new(row: u32) -> Body {
-        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new())
+        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new(), asked: List.new())
     }
 
     pub fn node(self, id: u32) -> Node {

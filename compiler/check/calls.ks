@@ -574,6 +574,7 @@ impl Checker {
         if !is_own && (name == names.ASSERT || (name >= names.SQRT && name <= names.THREAD_SPAWN)) { return self.call_known(&h, s, f, id, named, from, count) }
         if row == NONE {
             // It may be one that only std can call.
+            if self.module == STD { return self.raw_call(&h, s, f, id, named, from, count) }
             if self.private[checked name.to_usize()] { return Err(Fail.Open) }
             return Err(self.wrong_name(Wrong.UndefinedFn, node, name))
         }
@@ -663,13 +664,12 @@ impl Checker {
         self.note_std(h, row, own.0)
         // With a view the types of the function can be wrong.
         let has_view = self.lends(&h, s, own.0)?
-        if has_view && state == State.NoViews { return Err(Fail.Open) }
+        if has_view { self.check_lent(&h, s, row, own.0, Subst(module: by.module, row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: own.0))? }
         let types = self.waiting.len()
         for i in 0..h.of(row).len() {
             let made = h.put(s, h.of(row)[checked i], Subst(module: by.module, row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: own.0))?
             self.waiting.push(made)
         }
-        if has_view && !h.is_returnable(s, self.waiting[checked types])? { return Err(Fail.Open) }
         let args = self.waiting.len()
         self.args(&h, s, f, node, Callee(name: named.name, row: row, at: Some(at), count: params, only: NONE, types: types.wrapping_to_u32(), skip: 0), from, count, own.1)?
         let result = self.waiting[checked types]
@@ -682,6 +682,18 @@ impl Checker {
     pub fn lends(self, inout h: Heads, s: Sources, list: u32) -> Result[bool, Fail] {
         for i in 0..h.pool.list(h.pool.item(list)).len() { if h.is_second_class(s, h.pool.list(h.pool.item(list))[checked i])? { return Ok(true) } }
         Ok(false)
+    }
+
+    // Whether the head of a function is right with arguments of which one lends something.
+    pub fn check_lent(self, inout h: Heads, s: Sources, row: u32, own: u32, by: Subst) -> Result[(), Fail] {
+        if h.has_param(own) { return Err(Fail.Open) }
+        if h.decls.module(h.decls.rows[checked row.to_usize()]) != STD { return h.check_head_with(s, row, by) }
+        for i in 0..h.of(row).len() {
+            let ty = h.of(row)[checked i]
+            let kind = h.pool.item(ty).kind
+            if h.has_param(ty) && kind != Kind.Param { return Err(Fail.Open) }
+        }
+        Ok(())
     }
 
     // Keeps in mind that std gets one of the type parameters around.
@@ -758,6 +770,7 @@ impl Checker {
                 }
                 None => {}
             }
+            if callee.row == NONE && callee.types != NONE && callee.only == i { kind = NodeKind.MoveParam }
             let number = (callee.skip + i).to_usize() + 1
             let ty = if callee.types != NONE { self.waiting[checked callee.types.to_usize() + number] } else if callee.row == NONE { callee.only } else { h.of(callee.row)[checked number] }
             var known = NONE
@@ -794,7 +807,7 @@ impl Checker {
     }
 
     // One argument for a parameter of this kind and type. `known` is its node, or `NONE` if it is not checked yet.
-    fn arg(inout self, inout h: Heads, s: Sources, f: File, g: Given, kind: NodeKind, ty: u32, known: u32) -> Result[u32, Fail] {
+    pub fn arg(inout self, inout h: Heads, s: Sources, f: File, g: Given, kind: NodeKind, ty: u32, known: u32) -> Result[u32, Fail] {
         let at = self.node(f, g.node)
         if kind == NodeKind.InoutParam || kind == NodeKind.InoutSelfParam {
             if g.mark != Mark.Inout { return Err(self.wrong_arg(Wrong.NeedsInout, f, g)) }

@@ -64,7 +64,20 @@ impl Heads {
     // What a name stands for in this place without a lookup: a type parameter, `Self`, or an associated type of the trait or
     // of the impl it is in. Else `NONE`.
     fn known(inout self, s: Sources, file: File, at: Place, id: u32, name: u32) -> Result[u32, Fail] {
-        let param = self.param(file, at, name)
+        let ty = self.known_here(s, file, at, id, name)?
+        if ty == NONE { Ok(NONE) } else { self.here(s, ty) }
+    }
+
+    // The type for the instance whose body is checked.
+    pub fn here(inout self, s: Sources, ty: u32) -> Result[u32, Fail] {
+        match self.by {
+            Some(by) => self.put(s, ty, by),
+            None => Ok(ty),
+        }
+    }
+
+    fn known_here(inout self, s: Sources, file: File, at: Place, id: u32, name: u32) -> Result[u32, Fail] {
+        let param = self.param(s, file, at, name)
         if param != NONE { return Ok(param) }
         let owner = self.decls.rows[checked at.row.to_usize()].owner
         if owner == NONE { return Ok(NONE) }
@@ -89,10 +102,12 @@ impl Heads {
     }
 
     // The type parameter with this name, of the row or the impl or trait it is in, or `NONE`.
-    fn param(inout self, file: File, at: Place, name: u32) -> u32 {
+    fn param(inout self, s: Sources, file: File, at: Place, name: u32) -> u32 {
         let (row, number) = self.param_of(file, at.row, name)
         if self.any != NONE && row != NONE && self.pool.item(self.any).a == row { return self.pool.list(self.pool.item(self.any))[checked number.to_usize()] }
-        if row == NONE { NONE } else { self.pool.pair(Kind.Param, row, number) }
+        if row == NONE { return NONE }
+        let ty = self.pool.pair(Kind.Param, row, number)
+        self.here(s, ty).unwrap_or(ty)
     }
 
     // The same as its row and number.
@@ -315,7 +330,7 @@ impl Heads {
         if !is_type_node(node.kind) { return Err(Fail.Open) }
         if node.kind == NodeKind.NameType {
             if node.b == names.NO_NAME {
-                let param = self.param(file, at, node.a)
+                let param = self.param(s, file, at, node.a)
                 if param != NONE { return Ok(param) }
             }
             let _ = self.find_constant(s, at, id, node.a, node.b)?
@@ -328,8 +343,8 @@ impl Heads {
         let node = file.tree.node(at.part, id)
         if node.kind == NodeKind.ConstInt { return Ok(self.pool.int(types.USIZE, tree.join_u64(node.a, node.b).to_u128())) }
         if !is_type_node(node.kind) { return Err(Fail.Open) }
-        if node.kind == NodeKind.NameType && !(node.b == names.NO_NAME && self.param(file, at, node.a) != NONE) {
-            let is_member = node.b != names.NO_NAME && (node.b == names.SELF_TYPE || self.param(file, at, node.b) != NONE)
+        if node.kind == NodeKind.NameType && !(node.b == names.NO_NAME && self.param(s, file, at, node.a) != NONE) {
+            let is_member = node.b != names.NO_NAME && (node.b == names.SELF_TYPE || self.param(s, file, at, node.b) != NONE)
             if !is_member { let _ = self.find_constant(s, at, id, node.a, node.b)? }
         }
         let ty = self.resolve(s, file, at, id)?
@@ -406,6 +421,7 @@ impl Heads {
                 if !is_param { grows = true }
                 if at.is_shown && self.is_second_class(s, arg)? {
                     if module != STD {
+                        let _ = self.lent.insert(row)
                         // Whoever looks for its uses finds it.
                         let _ = self.ended(Kind.Declared, row, base)
                         return Err(Fail.Open)
@@ -431,6 +447,7 @@ impl Heads {
         if module == STD && has_second { self.check_std_fields(s, at, id, row, base)? }
         if module != STD && (has_params || self.is_loose) {
             if grows { self.no_views() }
+            if has_second { let _ = self.lent.insert(row) }
             let state = self.ask_row(s, row)
             if state == State.Wrong {
                 let _ = self.ended(Kind.Declared, row, base)
@@ -451,7 +468,6 @@ impl Heads {
         self.pool.start()
         for i in base..self.parts.len() { self.pool.push(self.parts[checked i]) }
         let ty = self.pool.end(Kind.Declared, row)
-        if !has_params && !self.is_loose && module != STD && has_second { return Err(Fail.Open) }
         if has_params {
             if module == STD { self.no_views() }
         } else if self.size_of(ty) == Size.Broken {

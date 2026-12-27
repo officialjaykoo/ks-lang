@@ -73,7 +73,7 @@ impl Checker {
     // that something else was meant.
     pub fn check_read(inout self, inout h: Heads, s: Sources, f: File, from: usize) -> Result[(), Fail] {
         // A branch that was left out may read it.
-        if self.skips_branch { return Ok(()) }
+        if self.skips_branch || self.is_again { return Ok(()) }
         for i in from..self.declared.len() {
             let d = self.declared[checked i]
             let state = self.states[checked d.local.to_usize()]

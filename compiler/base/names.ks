@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 213] = [
+comptime let KNOWN: Array[Str, 221] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -56,13 +56,14 @@ comptime let KNOWN: Array[Str, 213] = [
     "with_ref", "with_mut", "get_mut", "make_mut", "start", "spawn", "alloc", "alloc_id", "alloc_slice", "Region",
     "write_format", "eprint", "eprintln", "show", "debug", "wait", "cancel", "is_done", "read_with", "byte_len",
     "map", "filter", "enumerate", "zip", "take", "skip", "chain", "fold", "sum", "count", "any", "all", "find", "collect",
+    "null", "from_addr", "is_null", "addr", "cast", "read", "write", "offset",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
 comptime let CASTS: Array[Str, 4] = ["to_", "wrapping_to_", "truncated_to_", "try_to_"]
 pub comptime let CAST_TYPES: u32 = 15
-pub comptime let FIRST_CAST: u32 = 263
-pub comptime let LAST_CAST: u32 = 322
+pub comptime let FIRST_CAST: u32 = 271
+pub comptime let LAST_CAST: u32 = 330
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -216,6 +217,15 @@ pub comptime let BYTE_LEN: u32 = 248
 // From `map` to `collect` are the methods that every iterator has.
 pub comptime let FIRST_OF_ITER: u32 = 249
 pub comptime let LAST_OF_ITER: u32 = 262
+// The functions and methods of raw pointers.
+pub comptime let NULL: u32 = 263
+pub comptime let FROM_ADDR: u32 = 264
+pub comptime let IS_NULL: u32 = 265
+pub comptime let ADDR: u32 = 266
+pub comptime let CAST: u32 = 267
+pub comptime let READ: u32 = 268
+pub comptime let WRITE: u32 = 269
+pub comptime let OFFSET: u32 = 270
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -463,6 +473,7 @@ fn test_names() {
     assert(names.name(OPTION) == "Option" && names.name(LIST) == "List" && names.name(ABORT) == "abort" && names.name(ARGS) == "args")
     assert(names.name(SOA) == "soa" && names.name(BYTES) == "Bytes" && names.name(AS_SLICE) == "as_slice" && names.name(ITER) == "iter" && names.name(PTR_OFFSET_USIZE) == "__ptr_offset_usize")
     assert(names.name(FIRST_CAST) == "to_char" && names.name(FIRST_CAST + CAST_TYPES) == "wrapping_to_char" && names.name(LAST_CAST) == "try_to_f64")
+    assert(names.name(NULL) == "null" && names.name(OFFSET) == "offset")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()
