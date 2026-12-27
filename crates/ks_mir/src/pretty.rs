@@ -218,6 +218,9 @@ fn format_const(out: &mut String, c: &MirConst, mir: &MirModule) {
             let _ = write!(out, "const {s:?}");
         }
         MirConst::Unit => out.push_str("const ()"),
+        MirConst::Aggregate { kind: AggregateKind::Enum { variant_idx, .. }, .. } => {
+            let _ = write!(out, "const variant {variant_idx}");
+        }
         MirConst::Aggregate { parts, .. } => {
             out.push_str("const {");
             for (i, part) in parts.iter().enumerate() {

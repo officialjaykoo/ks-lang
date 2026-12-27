@@ -1,4 +1,4 @@
-use ks_sema::{
+use ks_sema::{HirEnum, 
     arg_may_exit, arg_may_write, may_write, place_may_write, Builtin, HirArg, HirBlock, HirCallee, HirExpr, HirExprKind, HirPlace, HirPlaceKind, HirTerm,
     RcAccessKind, Ty,
 };
@@ -138,7 +138,7 @@ impl<'a> MirBuilder<'a> {
             | HirExprKind::BoolLit(_)
             | HirExprKind::CharLit(_)
             | HirExprKind::StrLit(_)
-            | HirExprKind::UnitLit => Ok(constant(expr).map(Operand::Const)),
+            | HirExprKind::UnitLit => Ok(constant(expr, &self.hir.enums).map(Operand::Const)),
             HirExprKind::FnItemLit(id) => Ok(Some(Operand::Const(MirConst::FnItem(*id)))),
             HirExprKind::CFnPtr(id) => Ok(Some(Operand::Const(MirConst::CFnPtr(*id)))),
             HirExprKind::Place(p) => {
@@ -443,7 +443,7 @@ impl<'a> MirBuilder<'a> {
                 let Ty::Array { elem, .. } = &expr.ty else {
                     return Err(self.unsupported("non-Array ArrayLit"));
                 };
-                let ops = if let Some(MirConst::Aggregate { parts, .. }) = table_constant(expr) {
+                let ops = if let Some(MirConst::Aggregate { parts, .. }) = table_constant(expr, &self.hir.enums) {
                     parts.into_iter().map(Operand::Const).collect()
                 } else if let Some(ops) = self.lower_owned_operands(elems, &[])? {
                     ops
@@ -1432,10 +1432,11 @@ fn is_scalar_lit(e: &HirExpr) -> bool {
     )
 }
 
-/// The value of a literal, or of a struct, tuple or array made only of literals.
-fn constant(e: &HirExpr) -> Option<MirConst> {
+/// The value of a literal, of a variant of an enum whose variants have no fields, or of a struct, tuple
+/// or array made only of those.
+fn constant(e: &HirExpr, enums: &[HirEnum]) -> Option<MirConst> {
     let ty = e.ty.clone();
-    let parts = |of: &[HirExpr]| of.iter().map(constant).collect::<Option<Vec<_>>>();
+    let parts = |of: &[HirExpr]| of.iter().map(|e| constant(e, enums)).collect::<Option<Vec<_>>>();
     Some(match &e.kind {
         HirExprKind::IntLit(v) => MirConst::Int { val: *v as i128, ty },
         HirExprKind::U8Lit(v) => MirConst::UInt { val: *v as u128, ty: Ty::U8 },
@@ -1453,6 +1454,10 @@ fn constant(e: &HirExpr) -> Option<MirConst> {
         HirExprKind::StructLit { struct_id, fields, .. } => {
             MirConst::Aggregate { kind: AggregateKind::Struct(*struct_id), parts: parts(fields)?, ty }
         }
+        HirExprKind::EnumLit { enum_id, variant_idx, .. } if enums[*enum_id].variants.iter().all(|v| v.fields.is_empty()) => {
+            let kind = AggregateKind::Enum { enum_id: *enum_id, variant_idx: *variant_idx };
+            MirConst::Aggregate { kind, parts: Vec::new(), ty }
+        }
         HirExprKind::TupleLit(elems) => MirConst::Aggregate { kind: AggregateKind::Tuple, parts: parts(elems)?, ty },
         HirExprKind::ArrayLit(elems) => {
             let Ty::Array { elem, .. } = &e.ty else {
@@ -1465,6 +1470,6 @@ fn constant(e: &HirExpr) -> Option<MirConst> {
 }
 
 /// `constant`, for arrays that are large enough to live in static memory.
-fn table_constant(e: &HirExpr) -> Option<MirConst> {
-    constant(e).filter(|c| c.leaves() >= MirConst::STATIC_LEAVES)
+fn table_constant(e: &HirExpr, enums: &[HirEnum]) -> Option<MirConst> {
+    constant(e, enums).filter(|c| c.leaves() >= MirConst::STATIC_LEAVES)
 }

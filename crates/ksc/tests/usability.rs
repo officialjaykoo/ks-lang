@@ -69,6 +69,18 @@ fn main() {
     assert!(ok, "{text}");
     let body = ir.split("@at(").nth(1).and_then(|b| b.split("\n}").next()).unwrap_or_default();
     assert!(body.contains("getelementptr") && !body.contains("store"), "{ir}");
+    // Of variants without fields too, alone and in a tuple.
+    let src = "@derive(Copy, Eq)\nenum Kind { A, B, C }\nfn kinds() -> Array[Kind, 40] {\n    var t: Array[Kind, 40] = Array.filled(Kind.A)\n    t[2] = Kind.B\n    t[5] = Kind.B\n    t\n}\ncomptime let KINDS: Array[Kind, 40] = kinds()\n\
+        comptime let NUMBERED = [(7, Kind.C), (8, Kind.A), (9, Kind.B)]\n\
+        @export(\"at\")\npub fn at(i: usize) -> bool { KINDS[checked i] == Kind.B }\n\
+        fn main() {\n    let k = BlockingIo.new().args().len()\n    assert(at(k + 1) && !at(k) && at(k + 4))\n    \
+        let (n, kind) = NUMBERED[checked k]\n    assert(n == 8 && kind == Kind.A)\n}\n";
+    let (ok, text, ir) = ksc("enum_ir", &["build", "--emit-llvm", "-o", "t.exe"], src);
+    assert!(ok, "{text}");
+    let body = ir.split("@at(").nth(1).and_then(|b| b.split("\n}").next()).unwrap_or_default();
+    assert!(body.contains("icmp") && !body.contains("store") && !body.contains("alloca"), "{ir}");
+    let (ok, text, _) = ksc("enum_run", &["run"], src);
+    assert!(ok, "{text}");
     rejects("oob", r##"comptime let SQ = [0, 1]
 fn main() { let x = SQ[2usize] }
 "##, "E00", "out of");

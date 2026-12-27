@@ -114,8 +114,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         Ok(sty.const_named_struct(&fields).into())
                     }
                     AggregateKind::Tuple => Ok(llvm_ty.into_struct_type().const_named_struct(&vals).into()),
-                    AggregateKind::Enum { .. } | AggregateKind::Closure(_) => {
-                        Err(CodegenError("MIR constant of an enum or closure".into()))
+                    // Without fields there is only the number.
+                    AggregateKind::Enum { variant_idx, .. } => {
+                        let sty = llvm_ty.into_struct_type();
+                        let number = sty.get_field_type_at_index(0).map(|t| t.into_int_type().const_int(*variant_idx as u64, false));
+                        Ok(sty.const_named_struct(&[number.ok_or_else(|| CodegenError("enum without a number".into()))?.into()]).into())
+                    }
+                    AggregateKind::Closure(_) => {
+                        Err(CodegenError("MIR constant of a closure".into()))
                     }
                 }
             }

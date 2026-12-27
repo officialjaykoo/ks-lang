@@ -317,7 +317,7 @@ pub enum MirConst {
     Unit,
     FnItem(usize),
     CFnPtr(usize),
-    /// A struct, tuple or array inside a constant table.
+    /// A struct, tuple, array or variant without fields inside a constant table.
     Aggregate { kind: AggregateKind, parts: Vec<MirConst>, ty: Ty },
 }
 
@@ -329,6 +329,7 @@ impl MirConst {
     /// The number of scalars in the value.
     pub fn leaves(&self) -> usize {
         match self {
+            MirConst::Aggregate { kind: AggregateKind::Enum { .. }, .. } => 1,
             MirConst::Aggregate { parts, .. } => parts.iter().map(MirConst::leaves).sum(),
             _ => 1,
         }
