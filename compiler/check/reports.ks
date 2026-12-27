@@ -3,6 +3,7 @@
 use check.Bodies
 use check.BodyState
 use check.casts
+use check.matches
 use coherence.Coherence
 use decls
 use errors
@@ -115,6 +116,29 @@ pub enum Wrong {
     TryOption,
     TryResult,
     TryFailure, // `ty` and not `ty2`
+    // `match`. `name` is that in the pattern, and `other` that of the type.
+    NoArms,
+    Arms, // `ty` and `ty2`
+    TwiceInPattern,
+    NoBoolValue,
+    NoIntValue,
+    NoCharValue,
+    PatternRange, // `ty`; `number` and `node` are the halves of the value
+    NoTupleValue, // `ty`
+    PatternParts, // `number` for `other` parts
+    NoEnumValue, // `ty`
+    NoModule,
+    OtherModule,
+    OtherEnum,
+    OtherType,
+    RestOfVariant,
+    NamedInVariant,
+    VariantParts, // it has `number`, and the pattern `other`
+    NoPatternName,
+    FieldTwice,
+    LeavesOut, // the names from `number` on in `missing`, `other` of them
+    NotCovered, // `ty`; from `number` on in `missing`: the number of variants that no arm names, these, and a value. `name` can grow
+    ArmNotReached, // `number` is 1 if one before it matches everything
     // Values of types and variants. `other` is the type.
     NoVariant,
     NeedsValues,
@@ -250,6 +274,11 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.TryOption => false,
         Wrong.TryResult => false,
         Wrong.TryFailure => false,
+        Wrong.NoModule => false,
+        Wrong.FieldTwice => false,
+        Wrong.TwiceInPattern => false,
+        Wrong.NotCovered => false,
+        Wrong.ArmNotReached => false,
         Wrong.UnknownStruct => false,
         Wrong.CannotMake => false,
         Wrong.SomeNamed => false,
@@ -280,7 +309,7 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
         while end < errors.len() && errors[end].row == row {
             let e = errors[end]
             end += 1
-            let made = report(e, h, s, all)
+            let made = report(e, of_bodies.missing[..], h, s, all)
             if of_impls.may_hide(all, made.message.as_str()) {
                 of_bodies.states[checked row.to_usize()] = BodyState.Open
                 continue
@@ -472,7 +501,7 @@ fn named_args(e: BodyError, span: Span, h: Heads, s: Sources, all: Names) -> Rep
     if is_right && in_order { made.fixed("remove the names of the arguments", move edits) } else { made }
 }
 
-fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
+fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -> Report {
     let at = h.spot(s, e.row)
     let span = s.file(at.which).span(at.part, e.first, e.last, all)
     let start = Span(start: span.start, end: span.start)
@@ -780,6 +809,86 @@ fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
             text.write_format(f"`?` error type mismatch: expression has `{ty}`, function returns `{ty2}`")
             hint.push_str(ONLY_OPTIONS)
         }
+        Wrong.NoArms => text.push_str("`match` must have at least one arm"),
+        Wrong.Arms => text.write_format(f"`match` arm type mismatch: expected `{ty}`, found `{ty2}`"),
+        Wrong.TwiceInPattern => {
+            code = Code.E0007
+            text.write_format(f"duplicate name `{name}` in pattern")
+            hint.push_str("rename one of the duplicate definitions")
+        }
+        Wrong.NoBoolValue => text.push_str("bool pattern on non-`bool` scrutinee"),
+        Wrong.NoIntValue => text.push_str("integer pattern on non-integer scrutinee"),
+        Wrong.NoCharValue => text.push_str("char pattern on non-`char` scrutinee"),
+        Wrong.PatternRange => text.write_format(f"integer pattern `{tree.join_u64(e.number, e.node).wrapping_to_i64()}` is out of range for type `{ty}`"),
+        Wrong.NoTupleValue => text.write_format(f"tuple pattern on non-tuple type `{ty}`"),
+        Wrong.PatternParts => text.write_format(f"tuple pattern has {e.number} elements, expected {e.other}"),
+        Wrong.NoEnumValue => text.write_format(f"variant pattern `{name}` on non-enum type `{ty}`"),
+        Wrong.NoModule => {
+            code = Code.E0020
+            text.write_format(f"unknown module `{name}`")
+            hint.push_str("verify the `.ks` file path and exported item name")
+        }
+        Wrong.OtherModule => text.write_format(f"pattern module `{name}` does not match scrutinee enum `{other}`"),
+        Wrong.OtherEnum => text.write_format(f"pattern enum `{name}` does not match scrutinee `{other}`"),
+        Wrong.OtherType => text.write_format(f"pattern `{name}` does not match scrutinee `{other}`"),
+        Wrong.RestOfVariant => {
+            text.write_format(f"`..` in a pattern for variant `{name}`")
+            hint.push_str("give every field of the variant a pattern; `_` ignores one")
+        }
+        Wrong.NamedInVariant => {
+            text.write_format(f"field name in a pattern for variant `{name}`")
+            hint.push_str("the fields of a variant are matched by position: write only the pattern")
+        }
+        Wrong.VariantParts => text.write_format(f"variant `{name}` has {e.number} fields, pattern has {e.other}"),
+        Wrong.NoPatternName => {
+            text.write_format(f"pattern for `{name}` without a field name")
+            hint.push_str("write `field: pattern`, or just `field` to bind the field to its own name")
+        }
+        Wrong.FieldTwice => {
+            code = Code.E0007
+            text.write_format(f"duplicate field `{name}` in pattern")
+            hint.push_str("rename one of the duplicate definitions")
+        }
+        Wrong.LeavesOut => {
+            text.write_format(f"pattern for `{name}` leaves out ")
+            for i in 0..e.other {
+                if i > 0 { text.push_str(", ") }
+                text.write_format(f"`{all.name(missing[checked (e.number + i).to_usize()])}`")
+            }
+            hint.push_str("give every field a pattern, or end the pattern with `..`")
+        }
+        Wrong.NotCovered => {
+            code = Code.E0012
+            let at = e.number.to_usize()
+            let unnamed = missing[checked at].to_usize()
+            var (value, growing) = (String.new(), e.name)
+            let _ = push_missing(missing, at + 1 + unnamed, all, &value, &growing)
+            if e.ty == types.BOOL {
+                text.push_str("non-exhaustive `match` on `bool`")
+            } else if e.other != names.NO_NAME {
+                text.write_format(f"non-exhaustive `match` on `{ty}`: missing ")
+                for i in 0..unnamed {
+                    if i > 0 { text.push_str(", ") }
+                    text.push_str(all.name(missing[checked at + 1 + i]))
+                }
+                if unnamed == 0 { text.write_format(f"`{value}`") }
+            } else if value.as_str() != "_" {
+                text.write_format(f"non-exhaustive `match`: missing `{value}`")
+            } else {
+                text.push_str("non-exhaustive `match`: add a wildcard `_ => ...` arm")
+            }
+            if growing == names.NO_NAME {
+                hint.push_str("add arms for the missing cases or a catch-all `_ => ...` arm")
+            } else {
+                hint.write_format(f"a later std can have more kinds of `{all.name(growing)}`: write an arm for all others, as in `_ => ...`")
+            }
+        }
+        Wrong.ArmNotReached => {
+            code = Code.E0051
+            text.push_str("this arm is never reached: ")
+            text.push_str(if e.number == 1 { "an arm before it matches everything" } else { "the arms before it match all of its values" })
+            hint.push_str(if e.number == 1 { "put the arm that matches everything last" } else { "remove it, or correct its pattern" })
+        }
         Wrong.CastArgs => text.write_format(f"`.{name}()` takes no arguments"),
         Wrong.NoCast => {
             code = Code.E0022
@@ -934,6 +1043,43 @@ pub comptime let IGNORED: u32 = 1
 pub comptime let EQUAL: u32 = 2
 
 // For an element that an iterator lends, in the types of the message.
+// The value in `missing` from `at` on, as a pattern. Gives where the next one is. `growing` is the first `enum` in it that std may add
+// variants to.
+fn push_missing(missing: Slice[u32], at: usize, all: Names, inout text: String, inout growing: u32) -> usize {
+    let kind = missing[checked at]
+    let first = if kind == matches.ANY || kind == matches.FALSE || kind == matches.TRUE { 0u32 } else { missing[checked at + 1] }
+    if kind == matches.ANY || kind == matches.LATER {
+        text.push('_')
+        if kind == matches.ANY { return at + 1 }
+        if growing == names.NO_NAME { growing = first }
+        return at + 2
+    }
+    if kind == matches.FALSE || kind == matches.TRUE {
+        text.push_str(if kind == matches.TRUE { "true" } else { "false" })
+        return at + 1
+    }
+    var (count, next) = (first, at + 2)
+    if kind == matches.STRUCT {
+        text.push_str(all.name(first))
+        count = missing[checked at + 2]
+        next = at + 3 + count.to_usize()
+    } else if kind == matches.VARIANT {
+        if first != names.NO_NAME { text.write_format(f"{all.name(first)}.") }
+        text.push_str(all.name(missing[checked at + 2]))
+        count = missing[checked at + 3]
+        next = at + 4
+        if count == 0 { return next }
+    }
+    text.push('(')
+    for i in 0..count.to_usize() {
+        if i > 0 { text.push_str(", ") }
+        if kind == matches.STRUCT { text.write_format(f"{all.name(missing[checked at + 3 + i])}: ") }
+        next = push_missing(missing, next, all, &text, &growing)
+    }
+    text.push(')')
+    next
+}
+
 fn place_hint(text: Str) -> Option[String] {
     if text.contains("[let ") {
         return Some("`let T` is an element that stays in its container; to get a value of your own, take it out with `match` and copy it: `Some(x) => Some(x.copy())`".to_string())

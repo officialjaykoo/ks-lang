@@ -779,6 +779,11 @@ impl Heads {
         }
     }
 
+    // Hides the errors at the node since there were `count`: one that the check of the body found there comes first.
+    pub fn hide_errors(inout self, count: usize, row: u32, node: u32) {
+        for i in count..self.errors.len() { if self.errors[i].row == row && self.errors[i].node == node { self.errors[i].from = HIDDEN } }
+    }
+
     // The type at a node in the declaration of `any`, whose arguments stand for the parameters. Errors at the node are not
     // shown, and those at the declarations of other types are.
     pub fn with_args(inout self, s: Sources, file: File, at: Place, id: u32, any: u32) -> Result[u32, Fail] {

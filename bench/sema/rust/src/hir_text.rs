@@ -233,8 +233,9 @@ impl Writer<'_> {
                 self.place(base);
             }
             HirPlaceKind::Call { call, .. } => {
+                // The place around it has the same span and the `checked`.
                 self.out.push_str("(call_place ");
-                self.expr(call);
+                self.unmarked(call);
             }
         }
         self.end(&p.ty, p.span);
@@ -281,11 +282,16 @@ impl Writer<'_> {
     }
 
     fn expr(&mut self, e: &HirExpr) {
-        use HirExprKind as K;
-        let value = |w: &mut Self, text: String| w.out.push_str(&text);
         if self.of.hir.checked.contains(&(self.f.mod_idx, e.span)) {
             self.out.push_str("checked ");
         }
+        self.unmarked(e);
+    }
+
+    /// `e` without its `checked`.
+    fn unmarked(&mut self, e: &HirExpr) {
+        use HirExprKind as K;
+        let value = |w: &mut Self, text: String| w.out.push_str(&text);
         match &e.kind {
             // A place that is read has the place and type of the read.
             K::Place(p) => return self.place(p),

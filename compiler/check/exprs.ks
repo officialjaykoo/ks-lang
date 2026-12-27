@@ -204,6 +204,7 @@ impl Checker {
             NodeKind.Break => self.jump(node),
             NodeKind.Continue => self.jump(node),
             NodeKind.Try => self.try_value(&h, s, f, node),
+            NodeKind.Match => self.match_value(&h, s, f, node, want),
             NodeKind.Field => self.member(&h, s, f, id, node, want),
             NodeKind.TupleField => self.tuple_part(&h, s, f, node),
             NodeKind.Index => self.index(&h, s, f, node),

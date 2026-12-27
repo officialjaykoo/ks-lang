@@ -119,8 +119,12 @@ def difference(ks, rust):
     missing = [e for e in rust.errors if e not in known]
     # Of two errors in one place the first counts: it can be one of a statement that Rust stopped earlier.
     extra = {e[:2] for e in ks.errors if e not in is_open and moved.intersection(area_of(e[0], e[1]))}
+    # That a variable cannot change is said once: in KS at the first place, where Rust may say that the variable is moved.
+    immutable = lambda e: re.findall(r'"cannot (?:pass|mutate) immutable (?:binding )?`(\w+)`', e[2])
+    later_at = {e[:2] for e in rust.errors if code_of(e) in LATER}
+    told = {(name, area) for e in ks.errors if e[:2] in extra & later_at for name in immutable(e) for area in area_of(e[0], e[1])}
     for e in missing:
-        if not is_open[e] and e[:2] not in extra:
+        if not is_open[e] and e[:2] not in extra and not any((name, area) in told for name in immutable(e) for area in area_of(e[0], e[1])):
             return f'only in Rust: {e}', 0
     later = {mistake(e) for e in missing}
     # Not hidden, but the same one with another place or hint.
@@ -612,7 +616,7 @@ class Bodies:
     def operand(self, ty, depth):
         """A value next to an operator, where an `if` or a block needs parentheses."""
         value = self.value(ty, depth)
-        return f'({value})' if value.startswith(('if ', '{', 'unsafe ', '@fast_math ', 'checked ', 'move ')) else value
+        return f'({value})' if value.startswith(('if ', 'match ', '{', 'unsafe ', '@fast_math ', 'checked ', 'move ')) else value
 
     def value(self, ty, depth):
         r = self.r
@@ -1193,6 +1197,229 @@ def loop_programs():
     return {f'bench/sema/modules/loop{i:05}.ks': t for i, t in enumerate(texts)}
 
 
+MATCH_FIXTURE = LOOP_FIXTURE + """enum Kept { Nothing, One(String), Two(Plain, i64), Shut(Closes) }
+type Nest { kept: Kept, tone: Tone }
+fn kept() -> Kept { Kept.Nothing }
+fn some(a: i64) -> Option[Plain] { None }
+fn read() -> Result[String, IoError] { Ok(String.new()) }
+"""
+# The patterns of each type, and the types of their parts. Those of a `type` have names.
+SHAPES = {
+    'Tone': [('Tone.Low', []), ('Tone.High', []), ('Tone.Other', ['i64'])],
+    'Tree[i64]': [('Tree.Leaf', []), ('Tree.Node', ['i64']), ('Tree.Two', ['i64', 'i64'])],
+    'parts.Part': [('Part.Empty', []), ('parts.Part.One', ['i64']), ('Part.Both', ['i64', 'u8'])],
+    'Option[i64]': [('Some', ['i64']), ('None', [])],
+    'Option[Plain]': [('Some', ['Plain']), ('None', [])],
+    'Option[Option[String]]': [('Some', ['Option[String]']), ('None', [])],
+    'Option[String]': [('Some', ['String']), ('None', [])],
+    'Option[Kept]': [('Some', ['Kept']), ('None', [])],
+    'Result[i64, Str]': [('Ok', ['i64']), ('Err', ['Str'])],
+    'Result[String, IoError]': [('Ok', ['String']), ('Err', ['IoError'])],
+    'Kept': [('Kept.Nothing', []), ('Kept.One', ['String']), ('Kept.Two', ['Plain', 'i64']), ('Kept.Shut', ['Closes'])],
+    'bool': [('true', []), ('false', [])],
+    '(i64, bool)': [('', ['i64', 'bool'])],
+    '(Tone, bool)': [('', ['Tone', 'bool'])],
+    '(String, u8)': [('', ['String', 'u8'])],
+    '(Kept, Option[i64])': [('', ['Kept', 'Option[i64]'])],
+    'Small': [('Small', [('a', 'i64')])],
+    'Plain': [('Plain', [('a', 'i64'), ('name', 'String')])],
+    'Closes': [('Closes', [('a', 'i64')])],
+    'Row': [('Row', [('xs', 'List[i64]'), ('n', 'usize'), ('small', 'Small')])],
+    'Nest': [('Nest', [('kept', 'Kept'), ('tone', 'Tone')])],
+    'shapes.Point': [('shapes.Point', [('x', 'i64')])],
+    'parts.Open': [('parts.Open', [('x', 'i64'), ('name', 'String')])],
+}
+LITERALS = {**{t: ['0', '1', '7', '100', '127'] for t in INTS}, 'i64': ['0', '-1', '9_223_372_036_854_775_807', '1', '3'], 'i8': ['-128', '127', '0'], 'char': ["'a'", "'b'", "'\\n'"]}
+
+
+class Matches(Loops):
+    """With `match`."""
+
+    def ty(self):
+        return self.r.choice([*SHAPES]) if self.is_head and not self.is_result and self.r.random() < 0.5 else super().ty()
+
+    def pattern(self, ty, depth):
+        """A pattern, its variables, and whether it matches all values."""
+        r = self.r
+        self.count += 1
+        kind = r.random()
+        if r.random() < self.wrong / 3:
+            ty = r.choice([*SHAPES, *LITERALS])
+        if kind < 0.35 or ty not in SHAPES and ty not in LITERALS:
+            return '_', [], True
+        if kind < 0.7 or not depth:
+            name = f'm{self.count}' if r.random() > self.wrong / 4 else r.choice(['m', 'a0', 'Low'])
+            return name, [(name, ty)], True
+        if ty in LITERALS:
+            return r.choice(LITERALS[ty] + ['300', '-129'] * (r.random() < self.wrong and ty != 'char')), [], False
+        name, parts = r.choice(SHAPES[ty])
+        text, given, is_all = self.shape(name, parts, depth)
+        return text, given, is_all and len(SHAPES[ty]) == 1
+
+    def shape(self, name, parts, depth):
+        r, made, given, is_all = self.r, [], [], True
+        wrong = r.random() < self.wrong / 2
+        rest = False
+        for part in parts:
+            of = part[1] if isinstance(part, tuple) else part
+            text, more, whole = self.pattern(of, depth - 1)
+            if isinstance(part, tuple):
+                kind = r.random()
+                if kind < 0.3:
+                    rest = True
+                    continue
+                if kind < 0.6:
+                    self.count += 1
+                    text, more, whole = part[0], [(part[0], of)], True
+                else:
+                    text = f'{part[0]}: {text}'
+            made.append(text)
+            given += more
+            is_all &= whole
+        if parts and isinstance(parts[0], tuple):
+            r.shuffle(made)
+        if rest:
+            made.append('..')
+        if wrong:
+            kind = r.randrange(6)
+            if kind < 2 and made:
+                made = [made[1:], made + made[:1]][kind]
+            elif kind == 2:
+                made.append('..')
+            elif kind == 3:
+                name = r.choice(['Low', 'Tone.Lo', 'Ton.Low', 'gone.Tone.Low', 'shapes.Tone.Low', 'Plain', 'Some', 'shapes.Plain', 'std.Some', 'parts.Shut', 'a.b.Plain', 'Kept.One', 'Option.Some'])
+            elif kind == 4 and made:
+                made[0] = 'zz: ' + made[0]
+        return name + (f'({", ".join(made)})' if made or not name else ''), given, is_all
+
+    def matched(self, ty, depth):
+        """A `match` that gives a value of type `ty`, or nothing if that is `None`."""
+        r = self.r
+        known = [t for scope in self.scopes for _, t in scope if t in SHAPES or t in LITERALS]
+        of = r.choice(known) if known and r.random() < 0.8 else r.choice([*SHAPES, 'i64', 'char'])
+        # What an outer `match` just gave a name.
+        inner = [(n, t) for n, t in self.scopes[-1] if n.startswith('m') and t in SHAPES]
+        names = self.names(of)
+        if inner and r.random() < 0.7:
+            name, of = r.choice(inner)
+            names = [name]
+        value = r.choice(names) if names and r.random() < 0.85 else {'Kept': 'kept()', 'Option[Plain]': 'some(1)', 'Result[String, IoError]': 'read()'}.get(of) or (self.value(of, 1) if of in MADE or of in INTS + ['bool', 'char'] else None)
+        if value is None:
+            return None
+        arms, needs_rest = [], True
+        if of in SHAPES and r.random() < 0.85:
+            needs_rest = False
+            for name, parts in SHAPES[of]:
+                if r.random() < 0.12 + self.wrong / 2:
+                    needs_rest = True
+                    continue
+                text, given, is_all = self.shape(name, parts, 0 if r.random() < 0.6 else 2)
+                needs_rest |= not is_all
+                arms.append((text, given))
+            r.shuffle(arms)
+        else:
+            seen = set()
+            for _ in range(r.randint(1, 4)):
+                text, given, is_all = self.pattern(of, 2)
+                if is_all and of in SHAPES and len(SHAPES[of]) > 1 or text in seen and r.random() > self.wrong:
+                    continue
+                seen.add(text)
+                arms.append((text, given))
+                if is_all:
+                    needs_rest = False
+                    break
+        if needs_rest and r.random() > 2 * self.wrong or not needs_rest and r.random() < self.wrong / 3 or not arms and r.random() > self.wrong / 4:
+            self.count += 1
+            arms.append(r.choice([('_', []), (f'm{self.count}', [(f'm{self.count}', of)])]))
+        lines = []
+        for text, given in arms:
+            self.scopes.append(given)
+            owned = [n for n, t in given if t in ('String', 'Plain', 'Kept', 'Closes', 'Option[String]', 'Row')]
+            if ty is None:
+                body = self.block(None, max(depth - 1, 0), 2)
+                nested = self.matched(None, depth - 1) if depth > 0 and r.random() < 0.5 and any(t in SHAPES for _, t in given) else None
+                if nested:
+                    body = f'{{ {nested} }}'
+                elif owned and r.random() < 0.4:
+                    self.count += 1
+                    body = f'{{ let v{self.count} = {r.choice(["", "move "])}{r.choice(owned)}\n{body[2:]}'
+            elif r.random() < 0.05:
+                body = f'return {self.value(self.result, 0)}' if self.result != '()' else 'return'
+            else:
+                body = self.value(ty if r.random() > self.wrong / 3 else self.ty(), max(depth - 1, 0))
+            self.scopes.pop()
+            lines.append(f'{text} => {body}')
+        return f'match {value} {{ ' + '\n'.join(lines) + ' }'
+
+    def value(self, ty, depth):
+        if depth and ty != '()' and self.r.random() < 0.12:
+            text = self.matched(ty, depth)
+            if text:
+                return text
+        return super().value(ty, depth)
+
+    def stmt(self, depth):
+        if depth and self.r.random() < 0.3:
+            text = self.matched(None, depth)
+            if text:
+                return text
+        return super().stmt(depth)
+
+    def covering(self, ty, depth, name):
+        """Patterns that match all values of `ty` between them, one of them with the variable `name` for a part that owns something, and the type of it."""
+        r = self.r
+        if ty in ('String', 'IoError') or ty in SHAPES and depth and r.random() < 0.2:
+            return [name], ty
+        if ty not in SHAPES or not depth:
+            return ['_'], None
+        shapes = list(SHAPES[ty])
+        at = r.choice([i for i, (_, parts) in enumerate(shapes) if parts] or [0])
+        made, found = [], None
+        for i, (of, parts) in enumerate(shapes):
+            rows = [[]]
+            for part in parts:
+                field, part = part if isinstance(part, tuple) else ('', part)
+                texts, more = self.covering(part, depth - 1, name) if i == at and not found else (['true', 'false'], None) if part == 'bool' else (['_'], None)
+                found = found or more
+                rows = [row + [f'{field}: {t}' if field else t] for row in rows for t in texts]
+            made += [of + (f'({", ".join(row)})' if row or not of else '') for row in rows]
+        return made, found
+
+    def nest(self, n):
+        """A function with a `match` on a variable that a pattern around it made, and so on. The last may move away."""
+        r = self.r
+        of = r.choice(['Kept', 'Nest', 'Option[Plain]', 'Option[Kept]', 'Option[Option[String]]', 'Result[String, IoError]', '(String, u8)', '(Kept, Option[i64])', '(Tone, bool)', 'bool', 'Plain'])
+        head = f'fn n{n}({"move " if r.random() > self.wrong * 5 else ""}p: {of}) {{\n'
+        lines, name, tail = [], 'p', ''
+        for level in range(r.randint(1, 4)):
+            texts, more = self.covering(of, 2, f'q{level}')
+            if r.random() < self.wrong * 4:
+                texts.pop(r.randrange(len(texts)))
+            at = next((i for i, t in enumerate(texts) if f'q{level}' in t), None)
+            others = [f'{t} => {{ }}' for i, t in enumerate(texts) if i != at]
+            if at is None:
+                lines.append(f'match {name} {{ ' + '\n'.join(others) + ' }' if others else '')
+                break
+            before = r.randrange(len(others) + 1)
+            lines.append(f'match {name} {{ ' + '\n'.join(others[:before] + [f'{texts[at]} => {{ ']))
+            tail = ' }' + ''.join('\n' + t for t in others[before:]) + ' }' + tail
+            of, name = more, f'q{level}'
+            if r.random() < 0.3 or of not in SHAPES:
+                lines.append(r.choice(['', f'let v = {name}', f'let v = move {name}', f'let v = {name}\nlet w = 1', 'let v: bool = 1' if r.random() < self.wrong * 5 else 'let w = 1']))
+                break
+        return head + ''.join(lines) + tail + '\n}\n'
+
+
+def match_programs():
+    """Functions with `match` and patterns."""
+    r = random.Random(11)
+    texts = []
+    for i in range(6000):
+        matches = Matches(r, 0 if i % 3 == 0 else 0.02 if i % 3 == 1 else 0.08)
+        texts.append(MATCH_FIXTURE + '\n'.join(matches.function(n, r.choice([1, 2, 4])) for n in range(r.randint(1, 4))) + '\n' + ''.join(matches.nest(n) for n in range(4)) + 'fn main() {}\n')
+    return {f'bench/sema/modules/match{i:05}.ks': t for i, t in enumerate(texts)}
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -1264,6 +1491,7 @@ def inputs_of(mutants):
     inputs['calls'] = call_programs()
     inputs['places'] = place_programs()
     inputs['loops'] = loop_programs()
+    inputs['matches'] = match_programs()
     return inputs
 
 

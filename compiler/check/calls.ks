@@ -228,7 +228,7 @@ impl Checker {
     }
 
     // An error with two names.
-    fn wrong_names(inout self, kind: Wrong, at: tree.Node, name: u32, other: u32) -> Fail {
+    pub fn wrong_names(inout self, kind: Wrong, at: tree.Node, name: u32, other: u32) -> Fail {
         var e = BodyError.new(kind, at.first, at.last)
         e.name = name
         e.other = other
@@ -685,7 +685,7 @@ impl Checker {
     // The value of a place moves out of it because the program says so. `at` is where.
     pub fn moved(inout self, inout h: Heads, s: Sources, id: u32, at: tree.Node) -> Result[u32, Fail] {
         let node = self.body.node(id)
-        if node.op == Op.Local && self.states[checked node.a.to_usize()] & check.BORROWED == 0 { return Ok(self.add(Op.Move, id, 0, node.ty, tree.Node(kind: NodeKind.Move, first: node.first, last: node.last, a: 0, b: 0))) }
+        if node.op == Op.Local && self.take(node.a) { return Ok(self.add(Op.Move, id, 0, node.ty, tree.Node(kind: NodeKind.Move, first: node.first, last: node.last, a: 0, b: 0))) }
         let made = self.consume(&h, s, id)?
         if self.op(made) == Op.Move {
             self.body.nodes[checked made.to_usize()].first = at.first

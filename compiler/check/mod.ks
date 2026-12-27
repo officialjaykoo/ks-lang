@@ -18,6 +18,9 @@ use check.stmts
 use check.casts
 use check.loops
 use check.loops.Virtual
+use check.matches
+use check.matches.OpenMatch
+use decls.STD
 use files.File
 use heads.Answer
 use heads.Fail
@@ -48,6 +51,8 @@ pub comptime let BROKEN: u32 = 8
 pub comptime let NAMED: u32 = 16
 // It is one of `virtuals`.
 pub comptime let VIRTUAL: u32 = 32
+// From this bit on: the number of the one in `matches` that the local gets a part of, plus 1.
+pub comptime let MATCH: u32 = 8
 
 // Where the check is.
 pub comptime let IN_DEFER: u32 = 1
@@ -115,6 +120,8 @@ pub type Bodies {
     pub bodies: List[Body],
     // The rows of functions and the numbers of their parameters that `requires` asks something of.
     pub about: Set[u64],
+    // Values that a `match` leaves out, for its error: see `matches`.
+    pub missing: List[u32],
 }
 
 pub type Checker {
@@ -138,6 +145,13 @@ pub type Checker {
     // Of each loop around: whether a `break` leaves it.
     pub loops: List[bool],
     pub virtuals: List[Virtual],
+    // Those around whose variables may still take the value away.
+    pub matches: List[OpenMatch],
+    // Lists of patterns, one behind the other, while a `match` is checked.
+    pub rows: List[u32],
+    pub missing: List[u32],
+    // The rows of the `enum`s of std that a later std may add variants to.
+    pub growing: Set[u32],
     // A statement used a name whose declaration failed.
     pub uses_broken: bool,
     // A branch was left out, because its condition is known.
@@ -157,7 +171,7 @@ pub type Checker {
 // Checks each function of the program that Rust checks without a use, and that has no parameters for types or values.
 pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     let count = h.decls.rows.len()
-    var found = Bodies(errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(), about: Set.new())
+    var found = Bodies(errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(), about: Set.new(), missing: List.new())
     if s.program.modules.is_empty() { return found }
     var c = Checker.new(h, all)
     for id in h.decls.files[checked s.std.len()].first..count.wrapping_to_u32() {
@@ -181,6 +195,7 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
         }
     }
     swap(&found.errors, &c.errors)
+    swap(&found.missing, &c.missing)
     requires.check_marked(c.marked, h, s, &found)
     found
 }
@@ -189,6 +204,11 @@ impl Checker {
     pub fn new(h: Heads, all: Names) -> Checker {
         var private = List[bool].with_capacity(all.len())
         for id in 0..all.len() { private.push(all.name(id.wrapping_to_u32()).starts_with("_")) }
+        var growing = Set[u32].new()
+        for id in 0..h.decls.rows.len().wrapping_to_u32() {
+            let row = h.decls.rows[checked id.to_usize()]
+            if h.decls.module(row) == STD && row.kind == NodeKind.Enum && all.name(row.name).ends_with("Error") { let _ = growing.insert(id) }
+        }
         Checker(
             body: Body.new(NONE),
             ends: List.new(),
@@ -204,6 +224,10 @@ impl Checker {
             declared: List.new(),
             loops: List.new(),
             virtuals: List.new(),
+            matches: List.new(),
+            rows: List.new(),
+            missing: List.new(),
+            growing: growing,
             uses_broken: false,
             skips_branch: false,
             is_open: false,
@@ -532,7 +556,11 @@ impl Checker {
             failed = true
         }
         if failed {
-            if tail != NONE && self.flags & IN_PEEK == 0 { self.look_for_errors(&h, s, f, tail, want, true) }
+            if tail != NONE && self.flags & IN_PEEK == 0 {
+                let before = h.error_count()
+                self.look_for_errors(&h, s, f, tail, want, true)
+                if tail == never_runs { h.hide_errors(before, self.body.row, tail) }
+            }
             self.leave(scope)
             self.waiting.truncate(base)
             self.declared.truncate(declared)
@@ -621,11 +649,21 @@ impl Checker {
             at = self.body.nodes[checked at.to_usize()].a
             if self.has_own_drop(h, self.ty(at)) { return Err(Fail.Open) }
         }
-        if self.op(at) != Op.Local || self.states[checked self.body.nodes[checked at.to_usize()].a.to_usize()] & BORROWED != 0 {
-            return Err(Fail.Open)
-        }
+        if self.op(at) != Op.Local || !self.take(self.body.nodes[checked at.to_usize()].a) { return Err(Fail.Open) }
         let place = self.body.nodes[checked id.to_usize()]
         Ok(self.add(Op.Move, id, 0, ty, tree.Node(kind: NodeKind.Move, first: place.first, last: place.last, a: 0, b: 0)))
+    }
+
+    // Whether something can move out of the local. If it is a part of what a `match` is about, that takes its value then.
+    pub fn take(inout self, local: u32) -> bool {
+        if self.states[checked local.to_usize()] & BORROWED != 0 { return false }
+        var at = local
+        loop {
+            let number = self.states[checked at.to_usize()] >> MATCH
+            if number == 0 { return true }
+            self.matches[checked number.to_usize() - 1].takes = true
+            at = self.matches[checked number.to_usize() - 1].local
+        }
     }
 
     pub fn has_own_drop(self, h: Heads, ty: u32) -> bool {
