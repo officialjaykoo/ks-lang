@@ -207,6 +207,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) open_types: usize,
     /// The types that `check_sizes` has seen.
     pub(super) sized: super::sizes::SizedTypes,
+    /// The fields of structs, by module, name and number, of which it was said that they only lend.
+    pub(super) said_lent: HashSet<(usize, String, usize)>,
     /// Marker traits to check again when no type is open: trait, type, use, position.
     pub(super) marker_checks: RefCell<Vec<(LangItem, Ty, String, Span)>>,
     pub(super) closures: Vec<HirClosure>,
@@ -349,6 +351,7 @@ impl<'a> MonoContext<'a> {
             broken_names: HashSet::new(),
             broken_structs: HashSet::new(),
             broken_enums: HashSet::new(),
+            said_lent: HashSet::new(),
             failed_bodies: HashSet::new(),
             wrong_methods: HashSet::new(),
             failed_at: Vec::new(),
@@ -1065,22 +1068,9 @@ impl<'a> MonoContext<'a> {
         let mut fields = Vec::with_capacity(def.fields.len());
         for f in &def.fields {
             let ty = self.resolve_type(mod_id, &f.ty, &subst)?;
-            if ty.is_slice_view() || (mod_id != PRELUDE_MOD && self.ty_is_second_class(&ty)) {
-                let mut e = err(
-                    format!(
-                        "`{}` is second-class and cannot be stored in struct `{name}` field `{}`",
-                        ty.display(&self.structs, &self.enums),
-                        f.name
-                    ),
-                    f.span,
-                );
-                if let Ty::Struct(sid) = ty
-                    && let Some(LangItem::MutexGuard | LangItem::RwLockReadGuard | LangItem::RwLockWriteGuard) =
-                        self.structs[sid].lang
-                {
-                    e.hint = Some("a guard borrows its lock, and a struct could outlive that lock; store the lock itself (or an `Arc` of it), and call `.lock()`, `.read()` or `.write()` where you need the value".into());
-                }
-                return Err(e);
+            // Whether another type lends is known when all types are there: see `check_lent_fields`.
+            if ty.is_slice_view() {
+                return Err(self.stores_view(&ty, name, &f.name, f.span));
             }
             if is_repr_c {
                 self.check_c_abi_type(&ty, false, true, &format!("`@c` struct `{name}` field `{}`", f.name), f.span)?;

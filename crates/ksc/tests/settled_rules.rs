@@ -182,6 +182,26 @@ fn main() {
 }
 
 #[test]
+fn a_type_cannot_store_a_function_through_a_recursive_enum() {
+    check_cases(r##"
+=== generic_first | E0024 & cannot be stored in struct `W`
+type W[T] { a: T }
+enum D { N, Y(fn(A)) }
+type A { x: W[D] }
+fn main() {}
+=== generic_last | E0024 & cannot be stored in struct `W`
+type A { x: W[D] }
+enum D { N, Y(fn(A)) }
+type W[T] { a: T }
+fn main() {}
+=== through_a_box | E0024 & cannot be stored in struct `B`
+enum D { N, X(fn(i64)), Z(B) }
+type B { y: Option[Box[D]] }
+fn main() {}
+"##);
+}
+
+#[test]
 fn a_type_that_contains_itself_needs_a_box() {
     check_cases(r##"
 === field | E0061 & contains itself & Box

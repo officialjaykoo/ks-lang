@@ -108,12 +108,17 @@ impl Heads {
             let start = self.made_enums[checked i]
             if self.is_cycle_from(s, start, &path) { found = true }
         }
+        let row = self.pool.item(ty).a
+        if found { self.forget_fields(row) }
+        if self.check_lent_fields(s, types, row)? { found = true }
         if !found { return made }
         self.break_type(ty)
-        // Rust forgets another error in the fields of this one.
-        let row = self.pool.item(ty).a
-        self.errors.retain(fn(e) => e.row != row || is_size(e.kind))
         Err(Fail.Reported)
+    }
+
+    // Rust forgets another error in the fields of a type that has no size or lends.
+    fn forget_fields(inout self, row: u32) {
+        self.errors.retain(fn(e) => e.row != row || is_size(e.kind))
     }
 
     fn is_cycle_from(inout self, s: Sources, start: u32, inout path: List[u32]) -> bool {
@@ -160,22 +165,102 @@ impl Heads {
         let item = self.pool.item(ty)
         let state = self.ask_row(s, item.a)
         if state == State.Open || state == State.Running || (state == State.Needs && !is_std) { return Err(Fail.Open) }
-        let is_type = self.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type
         for i in 0..self.of(item.a).len() {
             let field = self.of(item.a)[checked i]
             match self.replaced(s, field, ty) {
                 Some(made) => {
                     self.make_parts(s, made)?
                     // It was not known with the parameter in it.
-                    if !is_std && made != field && (is_view(self.pool.item(made).kind) || (is_type && self.is_second_class(s, made)?)) {
-                        // Whether a type lends is not known before all of it is made.
-                        return if self.open > 1 && self.pool.item(made).kind == Kind.Declared { Err(Fail.Open) } else { self.stores_view(s, item.a, i, made) }
-                    }
+                    if !is_std && made != field && is_view(self.pool.item(made).kind) { return self.stores_view(s, item.a, i, made) }
                 }
                 None => return Err(Fail.Open),
             }
         }
         if state == State.Wrong { Err(Fail.Reported) } else { Ok(()) }
+    }
+
+    // A `type` of the program that was made since there were `first` cannot have a field that only lends. That is known when all types
+    // are there, as they may contain each other. Says it at the types that others with such a field contain.
+    fn check_lent_fields(inout self, s: Sources, first: usize, row: u32) -> Result[bool, Fail] {
+        var lent = List[u32].new()
+        for i in first..self.made_types.len() {
+            let ty = self.made_types[checked i]
+            if self.is_std(ty) || self.size_of(ty) == Size.Broken { continue }
+            if self.lent_field(s, ty, [NONE][..], true)?.is_some() { lent.push(ty) }
+        }
+        if lent.is_empty() { return Ok(false) }
+        self.forget_fields(row)
+        var is_said = false
+        for i in 0..lent.len() {
+            match self.lent_field(s, lent[i], lent[..], false)? {
+                Some(at) => {
+                    is_said = true
+                    // Once for all arguments that a generic type is used with.
+                    if self.said_lent.insert(self.pool.item(lent[i]).a) { let _ = self.stores_view(s, self.pool.item(lent[i]).a, at.0, at.1) }
+                }
+                None => {}
+            }
+        }
+        // Each one because of the others.
+        if !is_said {
+            for i in 0..lent.len() {
+                if self.contains_one(s, lent[i], NONE, [NONE][..]) { continue }
+                let at = self.lent_field(s, lent[i], [NONE][..], true)?.unwrap()
+                let _ = self.stores_view(s, self.pool.item(lent[i]).a, at.0, at.1)
+                break
+            }
+        }
+        for ty in lent { self.break_type(ty) }
+        Ok(true)
+    }
+
+    // The first field of a type that only lends, and its type. If not `any`, it has none of the `others` in it and none that is broken.
+    fn lent_field(inout self, s: Sources, ty: u32, others: Slice[u32], any: bool) -> Result[Option[(usize, u32)], Fail] {
+        let row = self.pool.item(ty).a
+        for i in 0..self.of(row).len() {
+            let field = self.of(row)[checked i]
+            let made = match self.replaced(s, field, ty) {
+                Some(made) => made,
+                None => return Err(Fail.Open),
+            }
+            var seen = List[u32].new()
+            if self.lends(s, made, &seen)? && (any || !self.contains_one(s, made, ty, others)) { return Ok(Some((i, made))) }
+        }
+        Ok(None)
+    }
+
+    // Whether a value of the type has a broken type of the program in it, or one of `others` that is not `but`: not behind a pointer,
+    // or as a type argument.
+    fn contains_one(inout self, s: Sources, ty: u32, but: u32, others: Slice[u32]) -> bool {
+        var seen = List[u32].new()
+        self.contains_in(s, ty, but, others, &seen)
+    }
+
+    fn contains_in(inout self, s: Sources, ty: u32, but: u32, others: Slice[u32], inout seen: List[u32]) -> bool {
+        let item = self.pool.item(ty)
+        if item.kind == Kind.Array { return self.contains_in(s, item.a, but, others, &seen) }
+        if item.kind != Kind.Tuple && item.kind != Kind.Declared { return false }
+        if item.kind == Kind.Declared {
+            for known in seen { if known == ty { return false } }
+            seen.push(ty)
+        }
+        let is_type = item.kind == Kind.Declared && self.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type
+        if is_type && (self.size_of(ty) == Size.Broken || (ty != but && others.iter().any(fn(other) => other == ty))) { return true }
+        if item.kind == Kind.Tuple || is_type {
+            for i in 0..self.pool.list(item).len() {
+                let part = self.pool.list(item)[checked i]
+                if self.contains_in(s, part, but, others, &seen) { return true }
+            }
+        }
+        if item.kind == Kind.Tuple { return false }
+        for i in 0..self.of(item.a).len() {
+            let field = self.of(item.a)[checked i]
+            match self.replaced(s, field, ty) {
+                Some(made) => { if self.contains_in(s, made, but, others, &seen) { return true } }
+                None => {}
+            }
+        }
+        false
     }
 
     // The error for field `number` of a row, all variants one behind the other, whose type lends with the arguments that are used.

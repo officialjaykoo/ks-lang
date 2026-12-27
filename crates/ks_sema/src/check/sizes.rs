@@ -79,7 +79,77 @@ impl MonoContext<'_> {
                 self.record(e.0, e.1);
             }
         }
+        failed |= self.check_lent_fields(structs);
         if failed { Err(reported()) } else { Ok(()) }
+    }
+
+    /// A `type` from number `first` on cannot have a field that only lends. That is known when all types are there, as they may
+    /// contain each other. Says it at the types that others with such a field contain.
+    fn check_lent_fields(&mut self, first: usize) -> bool {
+        let is_new = |c: &Self, id: &usize| c.struct_origin[*id].0 != PRELUDE_MOD && !c.broken_structs.contains(id);
+        let lends = |c: &Self, id: &usize| c.structs[*id].fields.iter().any(|f| c.ty_is_second_class(&f.1));
+        let lent: Vec<usize> = (first..self.structs.len()).filter(|id| is_new(self, id) && lends(self, id)).collect();
+        // The first field of each that lends, but not because of another one of them.
+        let at = |c: &Self, id: usize| {
+            let other = |n: usize| n != id && (lent.contains(&n) || c.broken_structs.contains(&n));
+            c.structs[id].fields.iter().position(|f| c.ty_is_second_class(&f.1) && !c.contains_struct(&f.1, &other, &mut Vec::new()))
+        };
+        let mut found: Vec<(usize, usize)> = lent.iter().filter_map(|&id| Some((id, at(self, id)?))).collect();
+        // Each one because of the others.
+        if found.is_empty()
+            && let Some(&id) = lent.iter().find(|&&id| self.structs[id].fields.iter().all(|f| !self.contains_struct(&f.1, &|n| self.broken_structs.contains(&n), &mut Vec::new())))
+        {
+            found.push((id, self.structs[id].fields.iter().position(|f| self.ty_is_second_class(&f.1)).unwrap_or(0)));
+        }
+        for (id, field) in found {
+            let (mod_id, name, _) = self.struct_origin[id].clone();
+            // Once for all arguments that a generic type is used with.
+            if !self.said_lent.insert((mod_id, name.clone(), field)) {
+                continue;
+            }
+            let (field_name, ty) = self.structs[id].fields[field].clone();
+            let e = self.stores_view(&ty, &name, &field_name, self.field_span(Node::Struct(id), field));
+            self.record(mod_id, e);
+        }
+        for &id in &lent {
+            self.broken_structs.insert(id);
+            // So that nothing else is said about what contains it.
+            self.structs[id].fields.clear();
+        }
+        !lent.is_empty()
+    }
+
+    /// Whether a value of type `ty` has one of the structs `is_it` in it, not behind a pointer, or as a type argument.
+    fn contains_struct(&self, ty: &Ty, is_it: &impl Fn(usize) -> bool, seen: &mut Vec<Node>) -> bool {
+        let node = match ty {
+            Ty::Struct(id) => {
+                if is_it(*id) || (!seen.contains(&Node::Struct(*id)) && self.struct_origin[*id].2.iter().any(|t| self.contains_struct(t, is_it, seen))) {
+                    return true;
+                }
+                Node::Struct(*id)
+            }
+            Ty::Enum(id) => Node::Enum(*id),
+            Ty::Tuple(parts) => return parts.iter().any(|t| self.contains_struct(t, is_it, seen)),
+            Ty::Array { elem, .. } => return self.contains_struct(elem, is_it, seen),
+            _ => return false,
+        };
+        if seen.contains(&node) {
+            return false;
+        }
+        seen.push(node);
+        self.field_types(node).iter().any(|t| self.contains_struct(t, is_it, seen))
+    }
+
+    /// The error for a field of type `ty`, which only lends.
+    pub(super) fn stores_view(&self, ty: &Ty, name: &str, field: &str, span: Span) -> SemaError {
+        let shown = ty.display(&self.structs, &self.enums);
+        let mut e = err(format!("`{shown}` is second-class and cannot be stored in struct `{name}` field `{field}`"), span);
+        if let Ty::Struct(sid) = ty
+            && let Some(LangItem::MutexGuard | LangItem::RwLockReadGuard | LangItem::RwLockWriteGuard) = self.structs[*sid].lang
+        {
+            e.hint = Some("a guard borrows its lock, and a struct could outlive that lock; store the lock itself (or an `Arc` of it), and call `.lock()`, `.read()` or `.write()` where you need the value".into());
+        }
+        e
     }
 
     fn find_cycle(&self, node: Node, path: &mut Vec<Node>, was_seen: &mut impl FnMut(Node) -> bool) -> Option<Vec<Node>> {

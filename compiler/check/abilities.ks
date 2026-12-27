@@ -52,14 +52,14 @@ impl Heads {
         }
         var seen = List[u32].new()
         let found = self.lends(s, ty, &seen)?
-        // Types may be new since.
+        // Types may be new since. While some are being made, it is not sure.
         while self.second_class.len() < self.pool.len() { self.second_class.push(Answer.Unknown) }
-        self.second_class[checked ty.to_usize()] = if found { Answer.Yes } else { Answer.No }
+        if self.open == 0 { self.second_class[checked ty.to_usize()] = if found { Answer.Yes } else { Answer.No } }
         if !found && self.notes && self.has_param(ty) { self.ask_later(Question.Lends, ty) }
         Ok(found)
     }
 
-    fn lends(inout self, s: Sources, ty: u32, inout seen: List[u32]) -> Result[bool, Fail] {
+    pub fn lends(inout self, s: Sources, ty: u32, inout seen: List[u32]) -> Result[bool, Fail] {
         let item = self.pool.item(ty)
         if is_view(item.kind) || item.kind == Kind.FnType || item.kind == Kind.Closure || item.kind == Kind.LetPlace || item.kind == Kind.InoutPlace || item.kind == Kind.Lent {
             return Ok(true)
@@ -72,6 +72,8 @@ impl Heads {
             if seen.len() > MOST_OPEN && self.count_same(seen[..], item.a) > MOST_OPEN { return Ok(false) }
             seen.push(ty)
             if self.lang(s, item.a).1 { return Ok(true) }
+            // For Rust a wrong one has no fields.
+            if self.size_of(ty) == Size.Broken && self.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type { return Ok(false) }
         }
         if item.kind == Kind.Tuple || self.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type {
             for i in 0..self.pool.list(item).len() {

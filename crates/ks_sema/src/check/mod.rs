@@ -388,6 +388,7 @@ enum ByBounds {
 struct FoundByBounds {
     errors: Vec<ModuleError>,
     bodies: HashSet<(usize, usize)>,
+    said_lent: HashSet<(usize, String, usize)>,
 }
 
 fn check_program(
@@ -402,6 +403,7 @@ fn check_program(
     mono.bound_calls = calls;
     if let ByBounds::Known(found) = &by_bounds {
         mono.failed_bodies.clone_from(&found.bodies);
+        mono.said_lent.clone_from(&found.said_lent);
     }
 
     // Expand `@derive(...)` attributes into AST `impl` blocks before registration.
@@ -529,8 +531,9 @@ fn check_program(
         }
         ByBounds::First => {
             mono.failed_bodies.clear();
+            mono.said_lent.clear();
             let errors = generic_bodies::check_generic_bodies(&mut mono, &numbered, &stubs, all_declared, true);
-            return Checked::Found(FoundByBounds { errors, bodies: mono.failed_bodies });
+            return Checked::Found(FoundByBounds { errors, bodies: mono.failed_bodies, said_lent: mono.said_lent });
         }
         ByBounds::Known(found) => {
             // The first of two errors at one place stays.

@@ -158,6 +158,8 @@ pub type Heads {
     pub with_view: Set[u64],
     // Types of the program that a head with type parameters uses with an argument that lends. Whether that is wrong is not said.
     pub lent: Set[u32],
+    // Types of which it was said that a field only lends.
+    pub said_lent: Set[u32],
     // A type whose arguments stand for the parameters of its declaration, or `NONE`.
     pub any: u32,
     // What stands for the type parameters of the instance whose body is checked. Not while a head is made.
@@ -222,6 +224,7 @@ impl Heads {
             unsure: Set.new(),
             with_view: Set.new(),
             lent: Set.new(),
+            said_lent: Set.new(),
             any: NONE,
             by: None,
             notes: false,
@@ -737,7 +740,8 @@ impl Heads {
             let id = file.tree.number(at.part, t.0 + f)
             let field = file.tree.node(at.part, id)
             let ty = self.resolve(s, file, at, field.b)?
-            if is_view(self.pool.item(ty).kind) || (at.module != STD && self.is_second_class(s, ty)?) {
+            // Whether another type lends is known when all types are there: see `check_lent_fields`.
+            if is_view(self.pool.item(ty).kind) {
                 return self.fail(s, at, ErrorKind.InField, id, field.a, at.row, ty)
             }
             self.parts.push(ty)
